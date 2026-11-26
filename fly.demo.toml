@@ -1,0 +1,28 @@
+# One machine only: two instances online together would both trade.
+# Deploy with: flyctl deploy --remote-only --ha=false --config fly.demo.toml
+app = "sunshine-arb-demo"
+primary_region = "sin"
+kill_signal = "SIGTERM"
+kill_timeout = 60
+
+[build]
+  dockerfile = "Dockerfile"
+
+[deploy]
+  strategy = "rolling"
+
+[env]
+  ARB_ENV = "demo"
+  METRICS_PORT = "9091"
+
+# No [http_service] or [[services]]: the app is not reachable from the internet.
+[metrics]
+  port = 9091
+  path = "/metrics"
+
+[[restart]]
+  policy = "always"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "1gb"

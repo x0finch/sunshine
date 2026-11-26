@@ -1,0 +1,26 @@
+# Risk limits. Human-owned: see .github/CODEOWNERS. Agents propose changes in a
+# separate pull request with the reasoning.
+venue: OKX
+allowed_families: [BTC-USD]
+max_leverage: "1.0"
+max_open_cycles_per_day: 1
+max_orders_per_day: 40
+max_data_age_secs: 60
+
+# A sell may not be priced more than this far below mark; a buy not this far above.
+max_sell_discount_to_mark: "0.20"
+max_buy_premium_to_mark: "0.50"
+
+# Margin ratio lines stay off until the venue's definition is confirmed on demo.
+margin_ratio_alert: null
+margin_ratio_halt: null
+max_daily_loss_ratio: "0.08"
+
+reconcile_time_utc: "08:30"
+sample_interval_secs: 60
+
+# Second gate inside the framework's own risk engine.
+engine:
+  max_order_submit_rate: "5/00:00:10"
+  max_order_modify_rate: "5/00:00:10"
+  max_notional_per_order_btc: "5"

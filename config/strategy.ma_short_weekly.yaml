@@ -1,0 +1,24 @@
+# Strategy parameters. Values marked "backtest" come from the reference backtest;
+# the rest are starting points to tune on the demo account.
+strategy: ma_short_weekly
+venue: OKX
+family: BTC-USD
+index_symbol: BTC-USD
+
+check_time_utc: "08:00"       # backtest
+ma_window_days: 30            # backtest
+target_delta: "0.25"          # backtest
+delta_band: ["0.18", "0.32"]  # backtest
+delta_wide_band: ["0.10", "0.42"]  # backtest
+expiry_days: {min: 3, max: 14, target: 7}  # backtest
+leverage: "1.0"               # backtest
+max_spread_ratio: "0.25"
+
+chaser:
+  step_secs: 20
+  open_timeout_secs: 300
+  steps_to_touch: 4
+  close_cap_mark_ratio: "1.5"
+
+catchup_hours: 6
+clock_interval_secs: 5

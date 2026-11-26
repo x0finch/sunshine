@@ -1,0 +1,48 @@
+name: Deploy live
+
+# Manual only. The `live` environment must require a human reviewer and holds its
+# own FLY_API_TOKEN scoped to the live app.
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: Type "deploy live" to confirm
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-live
+  cancel-in-progress: false
+
+jobs:
+  test:
+    uses: ./.github/workflows/ci.yml
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    environment: live
+    steps:
+      - name: Check confirmation
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+        run: test "$CONFIRM" = "deploy live"
+      - name: Refuse to deploy around the daily decision
+        run: |
+          now=$((10#$(date -u +%H) * 60 + 10#$(date -u +%M)))
+          if [ "$now" -ge 450 ] && [ "$now" -lt 540 ]; then
+            echo "Deploys are blocked from 07:30 to 09:00 UTC." >&2
+            exit 1
+          fi
+      - uses: actions/checkout@v7
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+        with:
+          version: 0.5.18
+      - run: >
+          flyctl deploy --remote-only --ha=false --strategy rolling
+          --config fly.live.toml
+          --build-arg ARB_VERSION=${GITHUB_SHA::7}
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}

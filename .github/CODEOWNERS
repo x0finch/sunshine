@@ -1,0 +1,4 @@
+# Risk limits and the deploy pipeline are human-owned.
+/config/risk*.yaml        @x0finch
+/.github/                 @x0finch
+/fly.live.toml            @x0finch

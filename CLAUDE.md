@@ -1,0 +1,83 @@
+# Sunshine
+
+A trading service on NautilusTrader that runs pluggable arbitrage strategies behind an
+independent risk layer. Phase one: sell weekly OKX coin-margined BTC options with a
+moving-average filter, on the OKX demo environment.
+
+## Hard rules (override everything else)
+
+1. **Never modify framework source.** NautilusTrader is installed from the package index
+   at a pinned version. All extensions live in this repository.
+2. **Never touch secrets.** Do not read, print or commit API keys or passphrases. Secrets
+   arrive only through environment variables; `.env` stays in `.gitignore`. Live keys are
+   set by a human only.
+3. **Every order goes through the risk layer.** A strategy never calls a trading client;
+   it hands an `OrderIntent` to `OrderRouter`.
+4. **Only humans change risk limits.** `config/risk*.yaml` is protected by CODEOWNERS. An
+   agent that needs a change opens a separate pull request and explains why.
+5. **Agents deploy the demo app only.** Deploying, configuring, starting or stopping the
+   live app needs human approval.
+6. **Follow the official docs, not memory.** Read the docs for the pinned version first
+   (index: https://nautilustrader.io/llms.txt). The installed `.pyi` stubs are the ground
+   truth for signatures. The 1.x API (`TradingNode`, `on_quote_tick`, …) does not apply.
+7. **No merge with failing tests.** Never skip, delete or loosen a test to get green.
+8. **Stop and ask when unsure.** List every assumption in the pull request description.
+9. **No hard-coded contract numbers.** Multiplier, minimum size and price tick come from
+   the venue's instrument definition.
+
+## Language
+
+- Talk to the maintainer in Chinese.
+- Everything in the repository is English: code, comments, docs, test names, commits.
+- Comments say only what the code cannot: the reason behind a non-obvious choice.
+
+## Layout
+
+```
+src/arb/
+  core/        framework-free logic: signal, expiry, selection, sizing, decision,
+               chaser, daily cycle, ports
+  risk/        gate (pre-trade), router (the only way out), monitor (continuous)
+  strategies/  one file per strategy; orchestration only
+  runtime/     NautilusTrader wiring: node, venue adapter, entry point
+  store/       PostgreSQL store, in-memory store, SQL migrations
+  obs/         metrics, Telegram and heartbeat outbox, event fan-out
+config/        one YAML per strategy, plus risk.yaml
+tests/         unit tests on fakes; no framework or network needed
+```
+
+Adding a strategy means one file in `strategies/` and one YAML in `config/`. Shared
+pieces (chaser, risk, notifications) never move into a strategy file.
+
+## Design rules
+
+- Decision logic is pure functions; the strategy class only orchestrates. Anything that
+  can be tested without starting the framework must be.
+- `core/` and `risk/` never import `nautilus_trader`. Only `runtime/` and `strategies/` do.
+- The risk gate re-reads positions, equity, quotes and contract terms itself. It does not
+  trust numbers computed by a strategy.
+- The trading state only tightens automatically (ACTIVE → REDUCING → HALTED). Only a human
+  moves it back (`python -m arb.cli resume`).
+- The database, dashboards and alerts sit off the order path: a failure there is reported
+  and never blocks or breaks an order.
+- One live order at a time. A reprice is cancel, wait for the confirmation, resubmit.
+- `DRY_RUN` defaults to true and `TRADING_ENABLED` to false. Sending orders is always an
+  explicit choice.
+- One node per process, one machine per app. Never run the live node in a notebook.
+
+## Commands
+
+```
+uv sync                 install pinned dependencies
+uv run pytest -q        tests
+uv run ruff check .     lint
+uv run ruff format .    format
+uv run mypy             types
+uv run python -m arb.main          run the node (reads .env values from the environment)
+uv run python -m arb.cli migrate   apply database migrations
+```
+
+## Git
+
+- Branch from `main`; never push to `main`. Small commits, conventional-commit messages.
+- Each commit passes tests, lint and types.

@@ -1,0 +1,155 @@
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from datetime import time, timedelta
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from arb.core.chaser import ChaserParams
+from arb.core.decision import StrategyParams
+from arb.core.selection import DeltaBand, SelectionParams
+from arb.risk.limits import RiskLimits
+
+TRUE_VALUES = {"1", "true", "yes", "on"}
+
+
+def env_flag(name: str, default: bool) -> bool:
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in TRUE_VALUES
+
+
+def _time(text: str) -> time:
+    hours, minutes = text.split(":")
+    return time(int(hours), int(minutes))
+
+
+def _decimal(value: Any) -> Decimal | None:
+    return None if value is None else Decimal(str(value))
+
+
+def _required(value: Any) -> Decimal:
+    return Decimal(str(value))
+
+
+@dataclass(frozen=True, slots=True)
+class StrategySettings:
+    venue: str
+    family: str
+    index_symbol: str
+    check_time: time
+    params: StrategyParams
+    chaser: ChaserParams
+    catchup: timedelta
+    clock_interval_secs: int
+
+
+@dataclass(frozen=True, slots=True)
+class RiskSettings:
+    limits: RiskLimits
+    reconcile_time: time
+    sample_interval_secs: int
+    engine_submit_rate: str
+    engine_modify_rate: str
+    engine_max_notional_btc: Decimal
+
+
+@dataclass(frozen=True, slots=True)
+class Runtime:
+    """Deployment switches. Secrets are read from the environment by their consumers."""
+
+    environment: str
+    dry_run: bool
+    database_url: str | None
+    metrics_port: int
+    telegram_token: str | None
+    telegram_chat_id: str | None
+    heartbeat_alive_url: str | None
+    heartbeat_decision_url: str | None
+    version: str
+
+    @staticmethod
+    def from_env() -> Runtime:
+        environment = os.environ.get("ARB_ENV", "demo").lower()
+        if environment not in ("demo", "live"):
+            raise ValueError(f"ARB_ENV must be demo or live, got {environment!r}")
+        return Runtime(
+            environment=environment,
+            # Unset means dry run: sending orders is always an explicit choice.
+            dry_run=env_flag("DRY_RUN", True),
+            database_url=os.environ.get("DATABASE_URL") or None,
+            metrics_port=int(os.environ.get("METRICS_PORT", "9091")),
+            telegram_token=os.environ.get("TELEGRAM_BOT_TOKEN") or None,
+            telegram_chat_id=os.environ.get("TELEGRAM_CHAT_ID") or None,
+            heartbeat_alive_url=os.environ.get("HEARTBEAT_ALIVE_URL") or None,
+            heartbeat_decision_url=os.environ.get("HEARTBEAT_DECISION_URL") or None,
+            version=os.environ.get("ARB_VERSION", "dev"),
+        )
+
+
+def trading_enabled() -> bool:
+    """Kill switch, read on every order so it can be flipped without a deploy."""
+    return env_flag("TRADING_ENABLED", False)
+
+
+def load_strategy(path: Path) -> StrategySettings:
+    raw = yaml.safe_load(path.read_text())
+    days = raw["expiry_days"]
+    chaser = raw["chaser"]
+    return StrategySettings(
+        venue=raw["venue"],
+        family=raw["family"],
+        index_symbol=raw["index_symbol"],
+        check_time=_time(raw["check_time_utc"]),
+        params=StrategyParams(
+            ma_window=int(raw["ma_window_days"]),
+            min_days=int(days["min"]),
+            max_days=int(days["max"]),
+            target_days=int(days["target"]),
+            leverage=_required(raw["leverage"]),
+            selection=SelectionParams(
+                target_delta=_required(raw["target_delta"]),
+                band=DeltaBand(*(_required(v) for v in raw["delta_band"])),
+                wide_band=DeltaBand(*(_required(v) for v in raw["delta_wide_band"])),
+                max_spread_ratio=_required(raw["max_spread_ratio"]),
+            ),
+        ),
+        chaser=ChaserParams(
+            step_secs=int(chaser["step_secs"]),
+            open_timeout_secs=int(chaser["open_timeout_secs"]),
+            steps_to_touch=int(chaser["steps_to_touch"]),
+            close_cap_mark_ratio=_required(chaser["close_cap_mark_ratio"]),
+        ),
+        catchup=timedelta(hours=float(raw["catchup_hours"])),
+        clock_interval_secs=int(raw["clock_interval_secs"]),
+    )
+
+
+def load_risk(path: Path) -> RiskSettings:
+    raw = yaml.safe_load(path.read_text())
+    engine = raw["engine"]
+    return RiskSettings(
+        limits=RiskLimits(
+            venue=raw["venue"],
+            allowed_families=tuple(raw["allowed_families"]),
+            max_leverage=_required(raw["max_leverage"]),
+            max_open_cycles_per_day=int(raw["max_open_cycles_per_day"]),
+            max_orders_per_day=int(raw["max_orders_per_day"]),
+            max_data_age_secs=int(raw["max_data_age_secs"]),
+            max_sell_discount_to_mark=_required(raw["max_sell_discount_to_mark"]),
+            max_buy_premium_to_mark=_required(raw["max_buy_premium_to_mark"]),
+            margin_ratio_alert=_decimal(raw["margin_ratio_alert"]),
+            margin_ratio_halt=_decimal(raw["margin_ratio_halt"]),
+            max_daily_loss_ratio=_decimal(raw["max_daily_loss_ratio"]),
+        ),
+        reconcile_time=_time(raw["reconcile_time_utc"]),
+        sample_interval_secs=int(raw["sample_interval_secs"]),
+        engine_submit_rate=str(engine["max_order_submit_rate"]),
+        engine_modify_rate=str(engine["max_order_modify_rate"]),
+        engine_max_notional_btc=_required(engine["max_notional_per_order_btc"]),
+    )
