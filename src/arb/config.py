@@ -124,7 +124,7 @@ def load_strategy(path: Path) -> StrategySettings:
         chaser=ChaserParams(
             step_secs=int(chaser["step_secs"]),
             open_timeout_secs=int(chaser["open_timeout_secs"]),
-            steps_to_touch=int(chaser["steps_to_touch"]),
+            step_spread_fraction=_required(chaser["step_spread_fraction"]),
             close_cap_mark_ratio=_required(chaser["close_cap_mark_ratio"]),
         ),
         catchup=timedelta(hours=float(raw["catchup_hours"])),

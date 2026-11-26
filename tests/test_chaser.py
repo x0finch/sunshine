@@ -42,15 +42,15 @@ def test_open_starts_at_mid_and_steps_to_bid() -> None:
     assert first.intent.limit_price == D("0.0110") and first.intent.contracts == D(10)
     chaser.on_submitted("o1")
     assert chaser.on_tick(at(19), BID, ASK, MARK) == []
-    prices = [walk(chaser, 20 * k, k + 1).intent.limit_price for k in range(1, 5)]
-    assert prices == [D("0.0108"), D("0.0105"), D("0.0103"), D("0.0100")]
+    prices = [walk(chaser, 20 * k, k + 1).intent.limit_price for k in range(1, 3)]
+    assert prices == [D("0.0105"), D("0.0100")]
 
 
 def test_open_stays_at_bid_and_never_goes_below() -> None:
     chaser = make(Intent.SELL_OPEN)
     chaser.on_tick(at(0), BID, ASK, MARK)
     chaser.on_submitted("o1")
-    for k in range(1, 5):
+    for k in range(1, 3):
         walk(chaser, 20 * k, k + 1)
     assert chaser.on_tick(at(100), BID, ASK, MARK) == []
     moved = only(chaser.on_tick(at(120), D("0.0090"), ASK, MARK), Cancel)
@@ -103,8 +103,8 @@ def test_close_steps_to_ask_follows_it_and_never_gives_up() -> None:
     first = only(chaser.on_tick(at(0), BID, ASK, MARK), Submit)
     assert first.intent.limit_price == D("0.0110")
     chaser.on_submitted("o1")
-    prices = [walk(chaser, 20 * k, k + 1).intent.limit_price for k in range(1, 5)]
-    assert prices == [D("0.0112"), D("0.0115"), D("0.0117"), D("0.0120")]
+    prices = [walk(chaser, 20 * k, k + 1).intent.limit_price for k in range(1, 3)]
+    assert prices == [D("0.0115"), D("0.0120")]
 
     late = chaser.on_tick(at(300), BID, D("0.0130"), MARK)
     only(late, Alert)

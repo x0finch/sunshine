@@ -1,0 +1,50 @@
+# Findings against the kickoff spec
+
+Checked on 2026-11-26 against NautilusTrader `2.0.0rc9` (installed stubs, upstream source
+at that tag, and runs against OKX demo **public** data). Nothing here was exercised with
+OKX credentials, so every statement about orders, fills and account data is still
+unverified until M0 runs on the demo account.
+
+## Answers to "find out and report back"
+
+| Question | Answer | Status |
+|---|---|---|
+| Does OKX demo support BTC-USD option orders, with usable quotes? | Demo lists 812 BTC-USD options; 465 are two-sided, including 33–59 per weekly expiry. Displayed size is often 1 contract, so a 100-contract order will fill slowly or partially. Order placement itself is untested. | Quotes verified; orders unverified |
+| How to get 30 daily 08:00 UTC index prices at startup? | Not through the adapter (no index candles). Public REST `history-index-candles`: the open of the intraday candle starting 08:00 UTC. Daily bars open at 16:00 or 00:00 UTC and are useless here. Demo publishes its own index series, a few dollars off live. | Verified |
+| How does a component set the engine to HALTED? | It cannot. `2.0.0rc9` has no Python call for the risk engine's trading state. Our risk gate enforces ACTIVE / REDUCING / HALTED itself and pulls working orders on HALTED. | Verified (absence) |
+| Which delta convention, and how to get Black-Scholes? | The stream carries both; `greeks_convention="BLACK_SCHOLES"` selects it. We read `deltaBS` from the public `opt-summary` endpoint instead, one call for the whole chain. | Verified |
+| Contract multiplier, minimum size, tick | Multiplier 0.01 BTC, lot and minimum 1 contract, tick 0.0001 BTC, inverse, settles in BTC, expires 08:00 UTC. Always read from the instrument, never hard-coded. | Verified on demo |
+| Real OKX option fees vs the backtest's 0.03% | Not checked: the fee endpoint needs credentials. | Open |
+| What does expiry look like in the framework? | No event at all. The settled position lingers in the framework cache. We take positions from OKX's own positions endpoint and treat "the venue shows flat" as settlement done. | From source and docs; unverified live |
+
+## Deviations from the spec, and why
+
+1. **PostgreSQL is not the framework's cache backend.** The wheel's Postgres client has no
+   TLS and aborts the process against an SSL-only server such as Neon. Our own tables
+   (decisions, fills, equity, risk events, trading state) live in Neon through `psycopg`;
+   framework state is rebuilt from venue reconciliation at every start. Revisit when the
+   framework ships TLS.
+2. **"Halt" is our gate, not the framework's HALTED state** (see above). The framework
+   risk engine still runs as a second gate with order-rate limits.
+3. **No per-order notional cap in the framework risk engine.** It is keyed by exact
+   instrument id, which cannot be listed ahead for weekly options. The leverage rule in
+   our gate covers it.
+4. **Quotes, marks and deltas come from three family-wide REST calls every 5 seconds**, not
+   from stream subscriptions. Subscribing ~300 contracts hit OKX's subscription throttle
+   and starved the feed. Only the index price uses the stream.
+5. **Reprice is cancel-then-resubmit**, not amend, so two orders can never be live together
+   whatever the venue does with an amend.
+6. **Price sanity is one-sided**: a sell may not be more than 20% under mark, a buy not more
+   than 50% over. A symmetric 20% band would contradict the close cap of 1.5 × mark.
+7. **Quote freshness uses the snapshot fetch time.** OKX only updates a quiet contract's
+   own timestamp when its book changes.
+
+## Not done
+
+- **M2 backtest reconciliation.** The spec's "historical data source" is blank, and the
+  reference result is only reachable by its author. Needs: the data source, or the
+  reference trade list.
+- **Anything needing credentials**: demo orders, fills, fees, account equity and margin
+  ratio parsing, reconciliation, settlement. Margin-ratio lines stay unset until the
+  venue's ratio is seen on the demo account.
+- **Deployment.** Files and workflows exist; no app was created and nothing was deployed.

@@ -178,6 +178,7 @@ def run() -> None:
             clock_interval_secs=settings.clock_interval_secs,
             sample_interval_secs=risk.sample_interval_secs,
             reconcile_time=risk.reconcile_time,
+            max_data_age_secs=risk.limits.max_data_age_secs,
             alive_url=runtime.heartbeat_alive_url,
             strategy_id=StrategyId(ma_short_weekly.STRATEGY_ID),
             use_hyphens_in_client_order_ids=False,

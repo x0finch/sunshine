@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
-from typing import Any
+from functools import wraps
+from typing import Any, cast
 
 from nautilus_trader.adapters.okx import OKX_VENUE
 from nautilus_trader.common import TimeEvent
@@ -40,6 +42,7 @@ class HostConfig(StrategyConfig):
         clock_interval_secs: int,
         sample_interval_secs: int,
         reconcile_time: time,
+        max_data_age_secs: int,
         alive_url: str | None,
         **_kwargs: Any,
     ) -> None:
@@ -49,7 +52,27 @@ class HostConfig(StrategyConfig):
         self.clock_interval_secs = clock_interval_secs
         self.sample_interval_secs = sample_interval_secs
         self.reconcile_time = reconcile_time
+        self.max_data_age_secs = max_data_age_secs
         self.alive_url = alive_url
+
+
+def guarded[**P](method: Callable[P, None]) -> Callable[P, None]:
+    """Turn any unexpected error in a callback into a halt instead of a silent failure.
+
+    After an unknown fault the in-flight state cannot be trusted, so trading stops and
+    working orders are pulled until a human has looked.
+    """
+
+    @wraps(method)
+    def wrapper(*args: P.args, **kwargs: P.kwargs) -> None:
+        host = cast("OptionSellerHost", args[0])
+        try:
+            method(*args, **kwargs)
+        except Exception as exc:
+            host.log.error(f"uncaught error in {method.__name__}: {exc!r}")
+            host.halt_on_fault(f"uncaught {type(exc).__name__} in {method.__name__}")
+
+    return wrapper
 
 
 def _dt(ts_ns: int) -> datetime:
@@ -73,6 +96,8 @@ class OptionSellerHost(Strategy):
         self._clock_interval = timedelta(seconds=config.clock_interval_secs)
         self._sample_interval = timedelta(seconds=config.sample_interval_secs)
         self._reconcile_time = config.reconcile_time
+        self._max_data_age_secs = config.max_data_age_secs
+        self._stale_alerted = False
         self._alive_url = config.alive_url
         self._index_id = InstrumentId.from_str(f"{config.family}-SWAP.{OKX_VENUE}")
         self._contracts: dict[str, t.OptionContract] = {}
@@ -128,6 +153,7 @@ class OptionSellerHost(Strategy):
         if self._cycle is not None:
             self._cycle.on_stop()
 
+    @guarded
     def _on_clock(self, _event: TimeEvent) -> None:
         assert self._cycle is not None and self._monitor is not None
         now = self._now()
@@ -135,9 +161,18 @@ class OptionSellerHost(Strategy):
         self._reconcile_if_due(now)
         self._update_metrics(now)
 
+    @guarded
     def _on_sample(self, _event: TimeEvent) -> None:
         assert self._monitor is not None
         self._monitor.sample(self._now())
+
+    def halt_on_fault(self, reason: str) -> None:
+        if self._monitor is None:
+            return
+        try:
+            self._monitor.halt(TradingState.HALTED, reason, self._now())
+        except Exception as exc:
+            self.log.error(f"halt failed: {exc!r}")
 
     def _on_alive(self, _event: TimeEvent) -> None:
         if self._outbox is not None:
@@ -171,8 +206,14 @@ class OptionSellerHost(Strategy):
             m.index_price.set(float(index.value))
         chain = self._poller.chain()
         feeds = [ts for ts in (self._index_ts, chain.ts if chain else None) if ts is not None]
-        if feeds:
-            m.staleness.set(max((now - ts).total_seconds() for ts in feeds))
+        if not feeds:
+            return
+        staleness = max((now - ts).total_seconds() for ts in feeds)
+        m.staleness.set(staleness)
+        stale = staleness > self._max_data_age_secs
+        if stale and not self._stale_alerted and self._events is not None:
+            self._events.alert(f"market data is {staleness:.0f}s old")
+        self._stale_alerted = stale
 
     # -- instruments and subscriptions -----------------------------------------------
 
@@ -348,6 +389,7 @@ class OptionSellerHost(Strategy):
 
     # -- order events ----------------------------------------------------------------
 
+    @guarded
     def on_order_filled(self, event: Any) -> None:
         assert self._cycle is not None and self._store is not None and self._events is not None
         now = self._now()
@@ -366,6 +408,7 @@ class OptionSellerHost(Strategy):
         self._events.fill(fill)
         self._cycle.on_order_filled(fill.order_id, contracts, now)
 
+    @guarded
     def on_order_canceled(self, event: Any) -> None:
         assert self._cycle is not None
         self._cycle.on_order_canceled(str(event.client_order_id), self._now())
@@ -373,6 +416,7 @@ class OptionSellerHost(Strategy):
     def on_order_expired(self, event: Any) -> None:
         self.on_order_canceled(event)
 
+    @guarded
     def on_order_rejected(self, event: Any) -> None:
         assert self._cycle is not None
         self._cycle.on_order_rejected(str(event.client_order_id), str(event.reason), self._now())
@@ -380,6 +424,7 @@ class OptionSellerHost(Strategy):
     def on_order_denied(self, event: Any) -> None:
         self.on_order_rejected(event)
 
+    @guarded
     def on_order_cancel_rejected(self, event: Any) -> None:
         assert self._cycle is not None
         self._cycle.on_cancel_rejected(str(event.client_order_id))

@@ -84,7 +84,10 @@ STRATEGY = StrategyParams(
 )
 
 CHASER = ChaserParams(
-    step_secs=20, open_timeout_secs=300, steps_to_touch=4, close_cap_mark_ratio=D("1.5")
+    step_secs=20,
+    open_timeout_secs=300,
+    step_spread_fraction=D("0.25"),
+    close_cap_mark_ratio=D("1.5"),
 )
 
 LIMITS = RiskLimits(

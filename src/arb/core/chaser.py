@@ -11,7 +11,8 @@ from arb.core.types import Intent, OptionContract, OrderIntent
 class ChaserParams:
     step_secs: int
     open_timeout_secs: int
-    steps_to_touch: int
+    # Share of the bid-ask spread given up per step.
+    step_spread_fraction: Decimal
     close_cap_mark_ratio: Decimal
 
 
@@ -88,12 +89,12 @@ class Chaser:
         return int((now - self._started_at).total_seconds() // self._params.step_secs)
 
     def _price(self, step: int, bid: Decimal, ask: Decimal, mark: Decimal | None) -> Decimal:
-        fraction = Decimal(min(step, self._params.steps_to_touch)) / self._params.steps_to_touch
         mid = (bid + ask) / 2
+        concession = (ask - bid) * self._params.step_spread_fraction * step
         tick = self.contract.price_tick
         if self.intent is Intent.SELL_OPEN:
-            return max(_round_to_tick(mid - (mid - bid) * fraction, tick, ROUND_CEILING), bid)
-        price = min(_round_to_tick(mid + (ask - mid) * fraction, tick, ROUND_FLOOR), ask)
+            return max(_round_to_tick(mid - concession, tick, ROUND_CEILING), bid)
+        price = min(_round_to_tick(mid + concession, tick, ROUND_FLOOR), ask)
         if mark is not None:
             cap = _round_to_tick(mark * self._params.close_cap_mark_ratio, tick, ROUND_FLOOR)
             price = min(price, cap)
@@ -140,7 +141,7 @@ class Chaser:
             self.intent is Intent.BUY_CLOSE
             and mark is not None
             and price < ask
-            and step >= self._params.steps_to_touch
+            and price < (bid + ask) / 2 + (ask - bid) * self._params.step_spread_fraction * step
             and not self._cap_alerted
         ):
             self._cap_alerted = True
