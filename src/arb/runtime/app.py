@@ -1,0 +1,207 @@
+from __future__ import annotations
+
+import logging
+import os
+from datetime import UTC, datetime
+from pathlib import Path
+
+from nautilus_trader.adapters.okx import (
+    OKXDataClientConfig,
+    OKXDataClientFactory,
+    OKXEnvironment,
+    OKXExecutionClientConfig,
+    OKXExecutionClientFactory,
+    OKXInstrumentType,
+    OKXMarginMode,
+)
+from nautilus_trader.common import Environment, LogLevel
+from nautilus_trader.config import LiveExecutionEngineConfig, LiveRiskEngineConfig, LoggerConfig
+from nautilus_trader.live import LiveNode
+from nautilus_trader.model import AccountId, StrategyId, TraderId
+
+from arb.config import (
+    RiskSettings,
+    Runtime,
+    StrategySettings,
+    load_risk,
+    load_strategy,
+    trading_enabled,
+)
+from arb.core.ports import Store
+from arb.obs.events import EventFanout
+from arb.obs.metrics import Metrics
+from arb.obs.outbox import Outbox
+from arb.risk.gate import RiskGate
+from arb.risk.monitor import RiskMonitor
+from arb.risk.router import OrderRouter
+from arb.runtime.host import HostConfig, OptionSellerHost
+from arb.runtime.okx_rest import OkxRest
+from arb.runtime.poller import VenuePoller
+from arb.store.memory import MemoryStore
+from arb.store.mirrored import MirroredStore
+from arb.store.postgres import PostgresStore, migrate
+from arb.strategies import ma_short_weekly
+
+log = logging.getLogger(__name__)
+
+CONFIG_DIR = Path(os.environ.get("ARB_CONFIG_DIR", "config"))
+ACCOUNT_ID = "OKX-001"
+POLL_INTERVAL_SECS = 5.0
+CONNECT_TIMEOUT_SECS = 60
+POSITION_CHECK_INTERVAL_SECS = 60.0
+OPEN_CHECK_INTERVAL_SECS = 10.0
+
+
+def _okx_environment(runtime: Runtime) -> OKXEnvironment:
+    return OKXEnvironment.LIVE if runtime.environment == "live" else OKXEnvironment.DEMO
+
+
+def _build_node(
+    runtime: Runtime, settings: StrategySettings, risk: RiskSettings, with_exec: bool
+) -> LiveNode:
+    # The inverse perpetual is loaded only so the index stream has an instrument id to
+    # arrive on; nothing ever trades it.
+    instrument_types = [OKXInstrumentType.OPTION, OKXInstrumentType.SWAP]
+    families = [settings.family]
+    environment = _okx_environment(runtime)
+    # The adapter's own clients ignore the proxy environment variables.
+    proxy_url = os.environ.get("OKX_PROXY_URL") or None
+    label = runtime.environment.upper()
+    builder = (
+        LiveNode.builder(f"SUNSHINE-{label}", TraderId(f"SUNSHINE-{label}"), Environment.LIVE)
+        .with_logging(LoggerConfig(stdout_level=LogLevel.INFO))
+        .with_risk_engine_config(
+            LiveRiskEngineConfig(
+                bypass=False,
+                max_order_submit_rate=risk.engine_submit_rate,
+                max_order_modify_rate=risk.engine_modify_rate,
+            )
+        )
+        .with_timeout_connection(CONNECT_TIMEOUT_SECS)
+        .add_data_client(
+            None,
+            OKXDataClientFactory(),
+            OKXDataClientConfig(
+                instrument_types=instrument_types,
+                instrument_families=families,
+                environment=environment,
+                proxy_url=proxy_url,
+            ),
+        )
+    )
+    if with_exec:
+        builder = builder.with_exec_engine_config(
+            LiveExecutionEngineConfig(
+                reconciliation=True,
+                open_check_interval_secs=OPEN_CHECK_INTERVAL_SECS,
+                position_check_interval_secs=POSITION_CHECK_INTERVAL_SECS,
+            )
+        ).add_exec_client(
+            None,
+            OKXExecutionClientFactory(),
+            OKXExecutionClientConfig(
+                account_id=AccountId(ACCOUNT_ID),
+                margin_mode=OKXMarginMode.CROSS,
+                instrument_types=instrument_types,
+                instrument_families=families,
+                environment=environment,
+                proxy_url=proxy_url,
+            ),
+        )
+    return builder.build()
+
+
+def _build_store(
+    runtime: Runtime, outbox: Outbox, label: str
+) -> tuple[Store, MirroredStore | None]:
+    if runtime.database_url is None:
+        if os.environ.get("FLY_APP_NAME"):
+            raise RuntimeError("DATABASE_URL is required when running on Fly")
+        log.warning("no DATABASE_URL: state is kept in memory and lost on restart")
+        return MemoryStore(), None
+    applied = migrate(runtime.database_url)
+    if applied:
+        log.info("applied migrations: %s", ", ".join(applied))
+    mirrored = MirroredStore(
+        PostgresStore(runtime.database_url),
+        on_error=lambda text: outbox.message(f"[{label}] ALERT: {text}"),
+    )
+    mirrored.start(datetime.now(UTC).date())
+    return mirrored, mirrored
+
+
+def run() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    # httpx logs full request URLs at INFO, and the Telegram URL carries the bot token.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+
+    runtime = Runtime.from_env()
+    settings = load_strategy(CONFIG_DIR / ma_short_weekly.CONFIG_FILE)
+    risk = load_risk(CONFIG_DIR / "risk.yaml")
+    label = f"{runtime.environment}{' dry-run' if runtime.dry_run else ''}"
+
+    has_keys = OkxRest.has_credentials()
+    if not has_keys and not runtime.dry_run:
+        raise RuntimeError("OKX credentials are required unless DRY_RUN is true")
+    if not has_keys:
+        log.warning("no OKX credentials: public market data only, paper equity for decisions")
+
+    metrics = Metrics()
+    metrics.serve(runtime.metrics_port)
+    outbox = Outbox(runtime.telegram_token, runtime.telegram_chat_id)
+    outbox.start()
+    events = EventFanout(metrics, outbox, runtime.heartbeat_decision_url, label)
+    store, mirrored = _build_store(runtime, outbox, label)
+
+    check = settings.check_time
+    rest = OkxRest(
+        demo=runtime.environment != "live",
+        check_time_ms=(check.hour * 3600 + check.minute * 60) * 1000,
+    )
+    poller = VenuePoller(
+        rest=rest,
+        currency=settings.family.split("-")[0],
+        family=settings.family,
+        index_symbol=settings.index_symbol,
+        history_days=settings.params.ma_window,
+        check_time=check,
+        interval_secs=POLL_INTERVAL_SECS,
+        with_account=has_keys,
+        paper_equity=runtime.paper_equity,
+        on_error=events.alert,
+    )
+
+    host = OptionSellerHost(
+        HostConfig(
+            family=settings.family,
+            window_days=settings.params.max_days + 1,
+            clock_interval_secs=settings.clock_interval_secs,
+            sample_interval_secs=risk.sample_interval_secs,
+            reconcile_time=risk.reconcile_time,
+            alive_url=runtime.heartbeat_alive_url,
+            strategy_id=StrategyId(ma_short_weekly.STRATEGY_ID),
+            use_hyphens_in_client_order_ids=False,
+        )
+    )
+    gate = RiskGate(risk.limits, host, store, trading_enabled)
+    router = OrderRouter(gate, host, store, events, runtime.dry_run)
+    monitor = RiskMonitor(risk.limits, host, store, host, events)
+    cycle = ma_short_weekly.build(settings, host, router, store, events)
+    host.bind(poller, metrics, cycle, monitor, store, events, outbox)
+
+    node = _build_node(runtime, settings, risk, with_exec=has_keys)
+    node.add_strategy(host)
+    poller.start()
+    events.lifecycle(f"started, version {runtime.version}, dry_run={runtime.dry_run}")
+    try:
+        # Connects and reconciles with the venue before the strategy's on_start runs,
+        # and returns after a graceful shutdown on SIGTERM or SIGINT.
+        node.run()
+    finally:
+        node.dispose()
+        poller.close()
+        rest.close()
+        events.lifecycle(f"stopped, version {runtime.version}")
+        if mirrored is not None:
+            mirrored.close()
+        outbox.close()

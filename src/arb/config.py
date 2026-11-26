@@ -56,7 +56,6 @@ class RiskSettings:
     sample_interval_secs: int
     engine_submit_rate: str
     engine_modify_rate: str
-    engine_max_notional_btc: Decimal
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,6 +71,8 @@ class Runtime:
     heartbeat_alive_url: str | None
     heartbeat_decision_url: str | None
     version: str
+    # Used only for a dry run without credentials.
+    paper_equity: Decimal | None
 
     @staticmethod
     def from_env() -> Runtime:
@@ -89,6 +90,7 @@ class Runtime:
             heartbeat_alive_url=os.environ.get("HEARTBEAT_ALIVE_URL") or None,
             heartbeat_decision_url=os.environ.get("HEARTBEAT_DECISION_URL") or None,
             version=os.environ.get("ARB_VERSION", "dev"),
+            paper_equity=_decimal(os.environ.get("PAPER_EQUITY_BTC") or None),
         )
 
 
@@ -151,5 +153,4 @@ def load_risk(path: Path) -> RiskSettings:
         sample_interval_secs=int(raw["sample_interval_secs"]),
         engine_submit_rate=str(engine["max_order_submit_rate"]),
         engine_modify_rate=str(engine["max_order_modify_rate"]),
-        engine_max_notional_btc=_required(engine["max_notional_per_order_btc"]),
     )

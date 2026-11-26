@@ -19,8 +19,9 @@ max_daily_loss_ratio: "0.08"
 reconcile_time_utc: "08:30"
 sample_interval_secs: 60
 
-# Second gate inside the framework's own risk engine.
+# Second gate inside the framework's own risk engine. Its per-order notional cap is
+# keyed by exact instrument id, which cannot be listed ahead of time for weekly
+# options, so only the rate limits are used.
 engine:
   max_order_submit_rate: "5/00:00:10"
   max_order_modify_rate: "5/00:00:10"
-  max_notional_per_order_btc: "5"
