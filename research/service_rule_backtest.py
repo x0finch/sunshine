@@ -112,7 +112,7 @@ def hourly_spot(first: dt.date, last: dt.date) -> dict[dt.date, list[float]]:
     return out
 
 
-def run(data, start, end, params, hourly=None, hourly_check=None, stop_loss=None):
+def run(data, start, end, params, hourly=None, hourly_check=None, stop_loss=None, allow=None):
     equity, held, qty, peak, max_dd, mark = 1.0, None, 0.0, 1.0, 0.0, 1.0
     intraday_dd, worst_day, prev_mark = 0.0, 0.0, 1.0
     entry_premium, emergencies, worst_ratio = 0.0, 0, 0.0
@@ -141,6 +141,10 @@ def run(data, start, end, params, hourly=None, hourly_check=None, stop_loss=None
                     stats["fees"] += qty * FEE
                     stats["breach"] += 1
                     held = None
+                elif d.action is Action.OPEN and allow and not allow(day):
+                    # An entry filter vetoed today; stay flat and look again tomorrow.
+                    stats["skipped"] += 1
+                    break
                 elif d.action is Action.OPEN and day < end:
                     held, qty = d.contract, float(d.contracts)
                     premium = qty * value(spot, surface, held, day)
