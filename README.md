@@ -8,6 +8,7 @@ spot crosses the strike. The three-year replication is in `research/`.
 - Rules for contributors and agents: [CLAUDE.md](CLAUDE.md)
 - Setup, switches, recovery: [docs/operations.md](docs/operations.md)
 - What was verified, what differs from the spec, what is open: [docs/findings.md](docs/findings.md)
+- Strategy records (claim, rules, backtest, targets): [docs/strategies/](docs/strategies/)
 
 ## Run locally
 
