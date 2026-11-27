@@ -1,15 +1,15 @@
 # Operations
 
-Everything a human has to set up or decide. An agent may deploy the demo app only.
+Everything a human has to set up or decide. There is one deployed app, `sunshine-live`,
+and it runs against the live OKX account. Every deploy needs human approval.
 
 ## One-time setup
 
 ### OKX
 1. Create a sub-account that holds only this strategy's funds, and enable options trading
    on it (otherwise orders fail with error 51198).
-2. Demo: switch to Demo Trading and create an API key there. Demo keys are a separate set.
-3. Live (later, humans only): create a key with **trade** permission, **withdrawal off**,
-   bound to the Fly egress IPs below.
+2. Create an API key with **trade** permission, **withdrawal off**, bound to the Fly
+   egress IPs below.
 
 ### Neon (PostgreSQL)
 Create a project in the Singapore region and copy the pooled connection string with
@@ -21,27 +21,27 @@ Create a project in the Singapore region and copy the pooled connection string w
   - `alive`: period 5 minutes, grace 5 minutes.
   - `decision`: period 1 day, grace 1 hour (pinged after each daily decision).
 
+Without these the service still runs, but every notification only reaches the logs. Set
+them before sending real orders.
+
 ### Fly.io
 ```
-fly apps create sunshine-arb-demo
-fly ips allocate-egress --app sunshine-arb-demo -r sin   # IPv4 + IPv6: whitelist both on the OKX key
-fly secrets set --app sunshine-arb-demo \
+fly ips allocate-egress --app sunshine-live -r sin   # IPv4 + IPv6: whitelist both on the OKX key
+fly secrets set --app sunshine-live \
   OKX_API_KEY=... OKX_API_SECRET=... OKX_API_PASSPHRASE=... \
   DATABASE_URL=... TELEGRAM_BOT_TOKEN=... TELEGRAM_CHAT_ID=... \
-  HEARTBEAT_ALIVE_URL=... HEARTBEAT_DECISION_URL=... \
-  DRY_RUN=true TRADING_ENABLED=false
-fly tokens create deploy --app sunshine-arb-demo          # -> GitHub secret FLY_API_TOKEN
+  HEARTBEAT_ALIVE_URL=... HEARTBEAT_DECISION_URL=...
+fly tokens create deploy --app sunshine-live          # -> FLY_API_TOKEN in the GitHub environment
 ```
-App names are globally unique; if `sunshine-arb-demo` is taken, change `app` in
-`fly.demo.toml`.
-
-The live app `sunshine-live` already exists. Its deploy token goes into the GitHub
-**environment** `live`, never into repository secrets.
 
 ### GitHub
-- Repository secret `FLY_API_TOKEN`: the demo deploy token.
-- Environment `live` with required reviewers and its own `FLY_API_TOKEN`.
+- Environment `live` with required reviewers, holding `FLY_API_TOKEN`. Never a repository
+  secret.
 - Branch protection on `main`: require the CI check and code-owner review.
+
+## Deploying
+Actions → "Deploy live" → Run workflow, type `deploy live`, then approve. Deploys are
+refused from 08:30 to 10:00 UTC, around the daily decision.
 
 ## Switches
 
@@ -49,10 +49,15 @@ The live app `sunshine-live` already exists. Its deploy token goes into the GitH
 |---|---|---|
 | `DRY_RUN` | `true` | Decide and log, send nothing |
 | `TRADING_ENABLED` | `false` | Kill switch read on every order |
-| `ARB_ENV` | `demo` | `demo` or `live`; set by the Fly config |
+| `ARB_ENV` | `demo` | `live` on the deployed app (set in `fly.live.toml`); `demo` locally |
 
-Go-live order on demo: deploy with both defaults, compare three days of decisions with
-`scripts/shadow.py --demo --compare`, then `fly secrets set DRY_RUN=false TRADING_ENABLED=true`.
+Go-live order, all on the live account:
+1. Deploy with both defaults (nothing is sent). For a few days compare each decision with
+   `python scripts/shadow.py --compare`.
+2. Fund the sub-account with a small amount and run
+   `fly secrets set --app sunshine-live DRY_RUN=false TRADING_ENABLED=true`. Let it go
+   through at least one open and one close or expiry.
+3. Add the real funds.
 
 ## Trading state
 
@@ -68,12 +73,12 @@ The service moves itself only towards safety: `ACTIVE → REDUCING → HALTED`.
 
 Recovery is manual, after the cause is understood:
 ```
-fly ssh console --app sunshine-arb-demo -C "python -m arb.cli state"
-fly ssh console --app sunshine-arb-demo -C "python -m arb.cli resume --reason '<why>'"
-fly apps restart sunshine-arb-demo
+fly ssh console --app sunshine-live -C "python -m arb.cli state"
+fly ssh console --app sunshine-live -C "python -m arb.cli resume --reason '<why>'"
+fly apps restart sunshine-live
 ```
 
-## Drills (required before M5 sign-off)
+## Drills (before adding real funds)
 - Restart while holding a position: no duplicate order, the day stays decided.
 - Stop the machine: the `alive` heartbeat alert must arrive.
 

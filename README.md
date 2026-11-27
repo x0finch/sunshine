@@ -22,8 +22,8 @@ DRY_RUN=true TRADING_ENABLED=true PAPER_EQUITY_BTC=1 uv run python -m arb.main
 python scripts/shadow.py --demo
 ```
 
-With OKX demo credentials in the environment (see `.env.example`) the same command reads
-the real account. Orders are sent only when `DRY_RUN=false` and `TRADING_ENABLED=true`.
+Locally the service talks to OKX's demo environment (`ARB_ENV=demo`). The deployed app
+`sunshine-live` runs against the live account. Orders are sent only when `DRY_RUN=false` and `TRADING_ENABLED=true`.
 
 ## How an order leaves the process
 
