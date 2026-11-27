@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import logging
 import queue
+import re
 import threading
+from html import unescape
 
 import httpx
 
@@ -11,6 +13,8 @@ log = logging.getLogger(__name__)
 TELEGRAM_API = "https://api.telegram.org"
 HTTP_TIMEOUT_SECS = 10.0
 MAX_QUEUED = 500
+HTTP_BAD_REQUEST = 400
+TAG = re.compile(r"</?(?:b|i|u|s|code|pre)>")
 
 
 class Outbox:
@@ -67,7 +71,12 @@ class Outbox:
         if not self._token or not self._chat_id:
             log.info("telegram not configured: %s", payload)
             return
-        self._client.post(
-            f"{TELEGRAM_API}/bot{self._token}/sendMessage",
-            json={"chat_id": self._chat_id, "text": payload, "disable_web_page_preview": True},
-        ).raise_for_status()
+        url = f"{TELEGRAM_API}/bot{self._token}/sendMessage"
+        body = {"chat_id": self._chat_id, "text": payload, "disable_web_page_preview": True}
+        response = self._client.post(url, json=body | {"parse_mode": "HTML"})
+        if response.status_code == HTTP_BAD_REQUEST:
+            # Telegram refuses a message whose markup it cannot parse. The content
+            # matters more than the styling, so send it again as plain text.
+            plain = unescape(TAG.sub("", payload))
+            response = self._client.post(url, json=body | {"text": plain})
+        response.raise_for_status()

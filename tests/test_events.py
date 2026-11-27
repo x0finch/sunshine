@@ -39,15 +39,15 @@ def test_decision_message_is_chinese_and_complete() -> None:
     )  # fmt: skip
     events.decision(record, Position(CALL, D(-10)), D("0.0999620749"))
     assert outbox.messages == [
-        "📋 每日决策 2026-11-27\n"
-        "动作：开仓\n"
+        "<b>📋 每日决策 2026-11-27</b>\n"
+        "动作：<b>开仓</b>\n"
         "原因：行权价 70000 最接近均线\n"
-        "指数：61,735.4　均线：69,692.5\n"
+        "指数：<code>61,735.4</code>　均线：<code>69,692.5</code>\n"
         "方向：卖 Call（看涨）\n"
-        "合约：BTC-USD-261211-70000-C\n"
+        "合约：<code>BTC-USD-261211-70000-C</code>\n"
         "成交：10 / 10 张\n"
-        "持仓：-10 张 BTC-USD-261211-70000-C\n"
-        "权益：0.09996 BTC"
+        "持仓：-10 张 <code>BTC-USD-261211-70000-C</code>\n"
+        "权益：<code>0.09996</code> BTC"
     ]
     assert outbox.pings == ["https://hc/decision"]
 
@@ -57,8 +57,9 @@ def test_skip_without_contract_and_dry_run_tag() -> None:
     record = DecisionRecord(date(2026, 11, 27), True, "SKIP", "no listed expiry in range")
     events.decision(record, None, None)
     text = outbox.messages[0]
-    assert text.startswith("📋 每日决策 2026-11-27（演练，不下单）")
-    assert "原因：没有符合天数范围的到期日" in text and "持仓：无" in text and "权益：— BTC" in text
+    assert text.startswith("<b>📋 每日决策 2026-11-27（演练，不下单）</b>")
+    assert "原因：没有符合天数范围的到期日" in text and "持仓：无" in text
+    assert "权益：<code>—</code> BTC" in text
     assert "合约" not in text and "成交" not in text
 
 
@@ -74,12 +75,21 @@ def test_fill_reject_state_and_alert_messages() -> None:
     events.state_change(TradingState.ACTIVE, TradingState.HALTED, "daily loss 0.0912 > 0.08")
     events.alert("SELL_OPEN BTC-USD-261211-70000-C.OKX not filled in time")
     fill, reject, state, alert = outbox.messages
-    assert (
-        fill == "✅ 成交\n卖出 10 张 BTC-USD-261211-70000-C\n价格：0.0048 BTC\n手续费：0.00003 BTC"
+    assert fill == (
+        "<b>✅ 成交</b>\n"
+        "<b>卖出</b> 10 张 <code>BTC-USD-261211-70000-C</code>\n"
+        "价格：<code>0.0048</code> BTC\n"
+        "手续费：<code>0.00003</code> BTC"
     )
-    assert "规则：数据新鲜度" in reject and "卖出开仓 10 张" in reject
-    assert "正常 → 停机" in state and "当日亏损比例 0.0912 超过上限 0.08" in state
-    assert alert == "⚠️ 报警\n卖出开仓 BTC-USD-261211-70000-C.OKX 超时未成交"
+    assert "规则：<b>数据新鲜度</b>" in reject and "卖出开仓 10 张" in reject
+    assert "正常 → <b>停机</b>" in state and "当日亏损比例 0.0912 超过上限 0.08" in state
+    assert alert == "<b>⚠️ 报警</b>\n卖出开仓 BTC-USD-261211-70000-C.OKX 超时未成交"
+
+
+def test_venue_text_is_escaped_so_it_cannot_break_the_markup() -> None:
+    events, outbox = fanout()
+    events.alert("close order rejected, will retry: price <0.01 & size>5")
+    assert outbox.messages[0].endswith("平仓单被拒，将重试：price &lt;0.01 &amp; size&gt;5")
 
 
 def test_translate_covers_compound_reasons_and_passes_unknown_text() -> None:
@@ -89,3 +99,24 @@ def test_translate_covers_compound_reasons_and_passes_unknown_text() -> None:
     )
     assert zh.translate("dry run: strike not breached") == "演练，未发单：未破行权价"
     assert zh.translate("something new") == "something new"
+
+
+def test_outbox_sends_html_and_falls_back_to_plain_text() -> None:
+    import httpx
+
+    from arb.obs.outbox import Outbox
+
+    seen: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        import json
+
+        body = json.loads(request.content)
+        seen.append(body)
+        return httpx.Response(400 if "parse_mode" in body else 200, json={"ok": True})
+
+    outbox = Outbox("token", "42")
+    outbox._client = httpx.Client(transport=httpx.MockTransport(handler))
+    outbox._send("telegram", "<b>标题</b>\n值：<code>a &lt; b</code>")
+    assert seen[0]["parse_mode"] == "HTML" and seen[0]["chat_id"] == "42"
+    assert "parse_mode" not in seen[1] and seen[1]["text"] == "标题\n值：a < b"

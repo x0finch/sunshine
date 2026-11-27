@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 from datetime import UTC, datetime
 from decimal import Decimal
+from html import escape
 
 from arb.core.ports import DecisionRecord, FillRecord, TradingState
 from arb.core.types import OptionKind, OrderIntent, Position
@@ -29,6 +30,16 @@ def _symbol(instrument_id: str | None) -> str:
     return instrument_id.removesuffix(VENUE_SUFFIX) if instrument_id else "—"
 
 
+def _code(text: object) -> str:
+    """Monospace, which also makes a value copyable with one tap in Telegram."""
+    return f"<code>{escape(str(text))}</code>"
+
+
+def _text(text: str) -> str:
+    # Reasons can quote venue error text; it must not be read as markup.
+    return escape(zh.translate(text))
+
+
 class EventFanout:
     """Turns domain events into logs, metrics, Telegram messages and heartbeats.
 
@@ -45,7 +56,7 @@ class EventFanout:
         self._tag = "（演练，不下单）" if dry_run else ""
 
     def _send(self, title: str, lines: list[str]) -> None:
-        self._outbox.message("\n".join([f"{title}{self._tag}", *lines]))
+        self._outbox.message("\n".join([f"<b>{title}{self._tag}</b>", *lines]))
 
     def decision(
         self, record: DecisionRecord, position: Position | None, equity: Decimal | None
@@ -65,22 +76,22 @@ class EventFanout:
         )  # fmt: skip
 
         lines = [
-            f"动作：{zh.ACTIONS.get(record.action, record.action)}",
-            f"原因：{zh.translate(record.reason)}",
-            f"指数：{_num(record.index_price, 1, True)}　"
-            f"均线：{_num(record.moving_average, 1, True)}",
+            f"动作：<b>{zh.ACTIONS.get(record.action, escape(record.action))}</b>",
+            f"原因：{_text(record.reason)}",
+            f"指数：{_code(_num(record.index_price, 1, True))}　"
+            f"均线：{_code(_num(record.moving_average, 1, True))}",
             f"方向：{zh.TARGETS.get(record.target or '', '—')}",
         ]
         if record.instrument_id:
-            lines.append(f"合约：{_symbol(record.instrument_id)}")
+            lines.append(f"合约：{_code(_symbol(record.instrument_id))}")
         if record.contracts:
             lines.append(f"成交：{_contracts(record.filled)} / {_contracts(record.contracts)} 张")
         held = (
-            f"{_contracts(position.contracts)} 张 {_symbol(position.contract.instrument_id)}"
+            f"{_contracts(position.contracts)} 张 {_code(_symbol(position.contract.instrument_id))}"
             if position
             else "无"
         )
-        lines += [f"持仓：{held}", f"权益：{_num(equity, 5)} BTC"]
+        lines += [f"持仓：{held}", f"权益：{_code(_num(equity, 5))} BTC"]
         self._send(f"📋 每日决策 {record.day}", lines)
         self._outbox.ping(self._decision_url)
 
@@ -92,16 +103,16 @@ class EventFanout:
         self._send(
             "✅ 成交",
             [
-                f"{zh.SIDES.get(fill.side, fill.side)} {_contracts(fill.contracts)} 张 "
-                f"{_symbol(fill.instrument_id)}",
-                f"价格：{fill.price} BTC",
-                f"手续费：{abs(fill.fee):f} BTC",
+                f"<b>{zh.SIDES.get(fill.side, escape(fill.side))}</b> "
+                f"{_contracts(fill.contracts)} 张 {_code(_symbol(fill.instrument_id))}",
+                f"价格：{_code(fill.price)} BTC",
+                f"手续费：{_code(f'{abs(fill.fee):f}')} BTC",
             ],
         )
 
     def alert(self, message: str) -> None:
         log.warning("ALERT: %s", message)
-        self._send("⚠️ 报警", [zh.translate(message)])
+        self._send("⚠️ 报警", [_text(message)])
 
     def risk_reject(self, rule: str, intent: OrderIntent, detail: str) -> None:
         self._metrics.orders_rejected.labels(rule=rule).inc()
@@ -113,10 +124,10 @@ class EventFanout:
         self._send(
             "🚫 风控拒单",
             [
-                f"规则：{zh.RULES.get(rule, rule)}",
+                f"规则：<b>{zh.RULES.get(rule, escape(rule))}</b>",
                 f"订单：{zh.INTENTS[intent.intent.value]} {_contracts(intent.contracts)} 张 "
-                f"{_symbol(intent.contract.instrument_id)} @ {intent.limit_price}",
-                f"详情：{zh.translate(detail)}",
+                f"{_code(_symbol(intent.contract.instrument_id))} @ {_code(intent.limit_price)}",
+                f"详情：{_text(detail)}",
             ],
         )
 
@@ -126,8 +137,8 @@ class EventFanout:
         self._send(
             "🛑 交易状态变化",
             [
-                f"{zh.STATES[old.value]} → {zh.STATES[new.value]}",
-                f"原因：{zh.translate(reason)}",
+                f"{zh.STATES[old.value]} → <b>{zh.STATES[new.value]}</b>",
+                f"原因：{_text(reason)}",
                 "恢复需要人工操作。",
             ],
         )
@@ -145,8 +156,8 @@ class EventFanout:
 
     def started(self, version: str) -> None:
         log.info("started, version %s", version)
-        self._send("🟢 程序启动", [f"版本：{version}"])
+        self._send("🟢 程序启动", [f"版本：{_code(version)}"])
 
     def stopped(self, version: str) -> None:
         log.info("stopped, version %s", version)
-        self._send("⚪ 程序退出", [f"版本：{version}"])
+        self._send("⚪ 程序退出", [f"版本：{_code(version)}"])
