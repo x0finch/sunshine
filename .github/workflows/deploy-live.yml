@@ -1,13 +1,11 @@
 name: Deploy live
 
-# Manual only. The `live` environment must require a human reviewer and holds its
-# own FLY_API_TOKEN scoped to the live app.
+# Runs when a `live-v*` tag is pushed. The `live` environment must require a human
+# reviewer and holds its own FLY_API_TOKEN scoped to the live app.
 on:
-  workflow_dispatch:
-    inputs:
-      confirm:
-        description: Type "deploy live" to confirm
-        required: true
+  push:
+    tags:
+      - "live-v*"
 
 permissions:
   contents: read
@@ -25,10 +23,6 @@ jobs:
     runs-on: ubuntu-latest
     environment: live
     steps:
-      - name: Check confirmation
-        env:
-          CONFIRM: ${{ inputs.confirm }}
-        run: test "$CONFIRM" = "deploy live"
       - name: Refuse to deploy around the daily decision
         run: |
           now=$((10#$(date -u +%H) * 60 + 10#$(date -u +%M)))
@@ -43,6 +37,6 @@ jobs:
       - run: >
           flyctl deploy --remote-only --ha=false --strategy rolling
           --config fly.live.toml
-          --build-arg ARB_VERSION=${GITHUB_SHA::7}
+          --build-arg ARB_VERSION=${GITHUB_REF_NAME}
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}

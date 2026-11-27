@@ -40,8 +40,12 @@ fly tokens create deploy --app sunshine-live          # -> FLY_API_TOKEN in the 
 - Branch protection on `main`: require the CI check and code-owner review.
 
 ## Deploying
-Actions → "Deploy live" → Run workflow, type `deploy live`, then approve. Deploys are
-refused from 08:30 to 10:00 UTC, around the daily decision.
+Tag the commit on `main` and push the tag, then approve the run in GitHub:
+```
+git tag live-v0.1.0 && git push origin live-v0.1.0
+```
+The tag name becomes the version in the start-up message. Deploys are refused from 08:30
+to 10:00 UTC, around the daily decision; re-run the workflow afterwards.
 
 ## Switches
 
