@@ -82,7 +82,7 @@ def test_fill_reject_state_and_alert_messages() -> None:
         "手续费：<code>0.00003</code> BTC"
     )
     assert "规则：<b>数据新鲜度</b>" in reject and "卖出开仓 10 张" in reject
-    assert "正常 → <b>停机</b>" in state and "当日亏损比例 0.0912 超过上限 0.08" in state
+    assert "正常 → <b>停机</b>" in state and "当日亏损 9.12% 超过上限 8.00%" in state
     assert alert == "<b>⚠️ 报警</b>\n卖出开仓 BTC-USD-261211-70000-C.OKX 超时未成交"
 
 
@@ -99,6 +99,23 @@ def test_translate_covers_compound_reasons_and_passes_unknown_text() -> None:
     )
     assert zh.translate("dry run: strike not breached") == "演练，未发单：未破行权价"
     assert zh.translate("something new") == "something new"
+
+
+def test_translate_risk_details() -> None:
+    cases = {
+        "index is 75s old": "指数价已 75 秒未更新",
+        "greeks is missing": "缺少希腊值",
+        "HALTED: daily loss 0.0912 > 0.08": "已停机：当日亏损 9.12% 超过上限 8.00%",
+        "position loss 0.1600 > 0.15": "持仓浮亏 16.00% 超过上限 15.00%",
+        "buy 51 exceeds short 50": "买入 51 张超过了空头持仓 50 张",
+        "sell 0.0083 below floor 0.0084": "卖价 0.0083 低于下限 0.0084",
+        "short notional 1.01 would exceed 1.0": "空头名义 1.01 BTC 将超过上限 1.0 BTC",
+        "daily open cap reached": "已达到每日开仓次数上限",
+        "already holding BTC-USD-261211-70000-C.OKX": "已持有 BTC-USD-261211-70000-C.OKX",
+        "TRADING_ENABLED is not true": "交易总开关未打开",
+    }
+    for english, chinese in cases.items():
+        assert zh.translate(english) == chinese
 
 
 def test_outbox_sends_html_and_falls_back_to_plain_text() -> None:

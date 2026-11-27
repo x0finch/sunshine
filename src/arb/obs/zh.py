@@ -32,6 +32,13 @@ RULES = {
     "leverage": "杠杆上限",
 }
 
+FEEDS = {"index": "指数价", "quote": "盘口报价", "greeks": "希腊值"}
+
+
+def _pct(ratio: str) -> str:
+    return f"{float(ratio) * 100:.2f}%"
+
+
 _PATTERNS: list[tuple[str, str | Callable[[re.Match[str]], str]]] = [
     (r"dry run: ", "演练，未发单："),
     (r"strike (\S+) nearest to average", r"行权价 \1 最接近均线"),
@@ -63,8 +70,36 @@ _PATTERNS: list[tuple[str, str | Callable[[re.Match[str]], str]]] = [
     (r"venue polling has failed (\d+) times in a row", r"读取 OKX 已连续失败 \1 次"),
     (r"margin ratio (\S+) below alert line (\S+)", r"保证金率 \1 低于报警线 \2"),
     (r"margin ratio (\S+) < (\S+)", r"保证金率 \1 低于停机线 \2"),
-    (r"position loss (\S+) > (\S+)", r"持仓浮亏比例 \1 超过上限 \2"),
-    (r"daily loss (\S+) > (\S+)", r"当日亏损比例 \1 超过上限 \2"),
+    (
+        r"position loss ([\d.]+) > ([\d.]+)",
+        lambda m: f"持仓浮亏 {_pct(m.group(1))} 超过上限 {_pct(m.group(2))}",
+    ),
+    (
+        r"daily loss ([\d.]+) > ([\d.]+)",
+        lambda m: f"当日亏损 {_pct(m.group(1))} 超过上限 {_pct(m.group(2))}",
+    ),
+    (r"^HALTED: ", "已停机："),
+    (r"^REDUCING: ", "只许平仓："),
+    (r"(\S+) is not on (\S+)", r"\1 不在 \2 交易所"),
+    (r"(\S+) is not a known option", r"\1 不是已知的期权合约"),
+    (r"family (\S+) is not allowed", r"品种 \1 不在白名单内"),
+    (r"quantity and price must be positive", "数量和价格必须为正"),
+    (r"buy (\S+) exceeds short (\S+)", r"买入 \1 张超过了空头持仓 \2 张"),
+    (r"(SELL_OPEN|BUY_CLOSE|\S+) is not allowed", r"不允许的动作 \1"),
+    (r"daily order cap reached", "已达到每日订单数上限"),
+    (r"daily open cap reached", "已达到每日开仓次数上限"),
+    (
+        r"(index|quote|greeks) is (\d+)s old",
+        lambda m: f"{FEEDS[m.group(1)]}已 {m.group(2)} 秒未更新",
+    ),
+    (r"(index|quote|greeks) is missing", lambda m: f"缺少{FEEDS[m.group(1)]}"),
+    (r"mark price is missing", "缺少标记价"),
+    (r"sell (\S+) below floor (\S+)", r"卖价 \1 低于下限 \2"),
+    (r"buy (\S+) above ceiling (\S+)", r"买价 \1 高于上限 \2"),
+    (r"already holding (\S+)", r"已持有 \1"),
+    (r"account equity is missing", "读不到账户权益"),
+    (r"contract terms are missing", "读不到合约参数"),
+    (r"short notional (\S+) would exceed (\S+)", r"空头名义 \1 BTC 将超过上限 \2 BTC"),
     (r"reconciliation mismatch: venue=(.*) local=(.*)", r"对账不一致：交易所 \1，本地 \2"),
     (r"database write failed: (\S+)", r"数据库写入失败（\1）"),
     (r"uncaught (\S+) in (\S+)", r"程序内部错误 \1（位置 \2）"),
