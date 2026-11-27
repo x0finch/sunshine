@@ -50,11 +50,17 @@ class EventFanout:
     """
 
     def __init__(
-        self, metrics: Metrics, outbox: Outbox, decision_heartbeat_url: str | None, dry_run: bool
+        self,
+        metrics: Metrics,
+        outbox: Outbox,
+        decision_heartbeat_url: str | None,
+        dry_run: bool,
+        now: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self._metrics = metrics
         self._outbox = outbox
         self._decision_url = decision_heartbeat_url
+        self._now = now
         self._tag = "（演练，不下单）" if dry_run else ""
         self._keyboard: Callable[[], Keyboard] = lambda: ()
         self._used_params: Callable[[], str] = lambda: ""
@@ -80,7 +86,7 @@ class EventFanout:
             self._metrics.ma30.set(float(record.moving_average))
         if record.target is not None:
             self._metrics.signal_side.set(1 if record.target == OptionKind.PUT.name else -1)
-        self._metrics.last_check.set(datetime.now(UTC).timestamp())
+        self._metrics.last_check.set(self._now().timestamp())
         log.info(
             "Decision %s: %s (%s) index=%s ma=%s target=%s contract=%s filled=%s/%s equity=%s",
             record.day, record.action, record.reason, record.index_price,
@@ -101,6 +107,7 @@ class EventFanout:
             lines.append(f"成交：{_contracts(record.filled)} / {_contracts(record.contracts)} 张")
         held = (
             f"{_contracts(position.contracts)} 张 {_code(_symbol(position.contract.instrument_id))}"
+            f" · {zh.describe_expiry(position.contract.expiry, self._now())}"
             if position
             else "无"
         )

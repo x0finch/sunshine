@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
+from datetime import UTC, datetime
 
 ACTIONS = {
     "OPEN": "开仓",
@@ -116,3 +117,16 @@ def translate(text: str) -> str:
     for pattern, replacement in _COMPILED:
         text = pattern.sub(replacement, text)
     return text
+
+
+def describe_expiry(expiry: datetime, now: datetime) -> str:
+    """When a contract expires and how long that is from now."""
+    left = expiry - now
+    when = expiry.astimezone(UTC).strftime("%m-%d %H:%M UTC")
+    if left.total_seconds() <= 0:
+        return f"{when} 已到期，等待结算"
+    if left.days >= 1:
+        remaining = f"{left.days} 天"
+    else:
+        remaining = f"{max(int(left.total_seconds() // 3600), 1)} 小时"
+    return f"{when} 到期（剩 {remaining}）"
