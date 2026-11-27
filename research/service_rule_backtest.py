@@ -13,9 +13,11 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import math
 import pathlib
 import statistics
 import sys
+import urllib.request
 from decimal import Decimal
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
@@ -28,6 +30,7 @@ from arb.core.types import DailyPrice, OptionContract, OptionKind, OptionQuote, 
 
 CACHE = pathlib.Path(__file__).parent / ".cache"
 FEE = 0.0003
+FEAR_GREED_URL = "https://api.alternative.me/fng/?limit=0"
 EXPIRY_HOUR = 8
 
 
@@ -236,22 +239,143 @@ def params(lo: int, hi: int, target: int, leverage: str = "1.0") -> StrategyPara
     return StrategyParams(30, lo, hi, target, Decimal(leverage), Decimal("0.25"))
 
 
-if __name__ == "__main__":
+def entry_filters(data, hourly):
+    """The entry filters that were tried: each returns True when opening is allowed."""
+    spot = {d: v[0] for d, v in data.items()}
+    iv = {d: implied_vol(v[1], 14, v[0], True) for d, v in data.items()}
+    day = dt.timedelta(days=1)
+
+    def realized(d, n=14):
+        r = [
+            math.log(spot[d - i * day] / spot[d - (i + 1) * day])
+            for i in range(n)
+            if d - (i + 1) * day in spot
+        ]
+        return statistics.pstdev(r) * math.sqrt(365) if len(r) > 5 else None
+
+    def iv_change(d, n=3):
+        before = iv.get(d - n * day)
+        return iv[d] / before - 1 if before and iv[d] else 0.0
+
+    def iv_rank(d, n=90):
+        past = [x for i in range(1, n + 1) if (x := iv.get(d - i * day))]
+        return sum(x < iv[d] for x in past) / len(past) if len(past) > 20 and iv[d] else 0.5
+
+    def move(d):
+        before = spot.get(d - day)
+        return abs(spot[d] / before - 1) if before else 0.0
+
+    def day_range(d):
+        bars = hourly.get(d - day, [])
+        return max(b[1] for b in bars) / min(b[2] for b in bars) - 1 if bars else 0.0
+
+    fng: dict[dt.date, int] = {}
+    try:
+        request = urllib.request.Request(FEAR_GREED_URL, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(request, timeout=20) as response:
+            for row in json.load(response)["data"]:
+                when = dt.datetime.fromtimestamp(int(row["timestamp"]), dt.UTC).date()
+                fng[when] = int(row["value"])
+    except OSError as exc:
+        print("fear and greed index unavailable:", type(exc).__name__)
+
+    def fear(d):
+        return fng.get(d) or fng.get(d - day) or 50
+
+    filters = {
+        "none": None,
+        "IV > 14d realized vol": lambda d: realized(d) is None or (iv[d] or 0) > realized(d),
+        "IV > realized + 5 pts": lambda d: realized(d) is None or (iv[d] or 0) > realized(d) + 0.05,
+        "IV 3d change < +15%": lambda d: iv_change(d) < 0.15,
+        "IV rank(90d) >= 50%": lambda d: iv_rank(d) >= 0.5,
+        "IV rank(90d) >= 20%": lambda d: iv_rank(d) >= 0.2,
+        "prior day |move| < 4%": lambda d: move(d) < 0.04,
+        "prior day range < 6%": lambda d: day_range(d) < 0.06,
+    }
+    if fng:
+        filters |= {
+            "fear&greed > 20": lambda d: fear(d) > 20,
+            "fear&greed 25..75": lambda d: 25 <= fear(d) <= 75,
+            "fear&greed < 75": lambda d: fear(d) < 75,
+        }
+    return filters
+
+
+def main() -> None:
     end, first = dt.date(2026, 11, 24), dt.date(2023, 10, 20)
+    three, one, split = dt.date(2023, 11, 25), dt.date(2025, 11, 25), dt.date(2025, 5, 25)
     data = {}
     for i in range((end - first).days + 1):
-        loaded = load_day(first + dt.timedelta(days=i))
+        day = first + dt.timedelta(days=i)
+        # A day with no cached trades reuses the previous day's market.
+        loaded = load_day(day) or data.get(day - dt.timedelta(days=1))
         if loaded:
-            data[first + dt.timedelta(days=i)] = loaded
-    three, one = dt.date(2023, 11, 25), dt.date(2025, 11, 25)
-    two = params(8, 21, 14, "2.0")
-    cases = [
-        ("1x no stop", three, params(8, 21, 14), None, None),
-        ("2x no stop", three, two, None, None),
-        ("2x stop 5%", three, two, None, 0.05),
-        ("2x stop 7.5%", three, two, None, 0.075),
-        ("2x stop 15%", three, two, None, 0.15),
-    ]
+            data[day] = loaded
     hourly = hourly_spot(first, end)
-    for name, start, p, check, stop in cases:
-        print(f"{name:14}", run(data, start, end, p, hourly, check, stop))
+
+    def show(title, rows):
+        print(f"\n## {title}")
+        for name, result in rows:
+            keep = (
+                "cagr%",
+                "maxdd%",
+                "intraday_dd%",
+                "worst_day%",
+                "opened",
+                "breach",
+                "expired",
+                "emergency",
+                "worst_position_loss%",
+                "skip_days",
+            )
+            print(f"{name:30}", {k: result[k] for k in keep})
+
+    def case(start, lo, hi, target, lev="1.0", check=None, stop=None, allow=None, until=end):
+        return run(data, start, until, params(lo, hi, target, lev), hourly, check, stop, allow)
+
+    show(
+        "Tenor and leverage, 3 years",
+        [
+            ("7d (4-14) 1x", case(three, 4, 14, 7)),
+            ("14d (8-21) 1x", case(three, 8, 21, 14)),
+            ("14d (8-21) 2x", case(three, 8, 21, 14, "2.0")),
+            ("14d (8-21) 3x", case(three, 8, 21, 14, "3.0")),
+            ("14d (8-21) 1x, last year", case(one, 8, 21, 14)),
+        ],
+    )
+    show(
+        "Hourly breach check, 3 years, 14d",
+        [
+            (f"{lev[0]}x {label}", case(three, 8, 21, 14, lev, check))
+            for lev in ("1.0", "2.0")
+            for label, check in (
+                ("daily", None),
+                ("hourly, reopen now", "reopen_now"),
+                ("hourly, reopen 09:00", "reopen_next"),
+            )
+        ],
+    )
+    show(
+        "Emergency close line, 3 years, 14d",
+        [
+            (
+                f"{lev[0]}x stop {'none' if stop > 1 else f'{stop:.1%}'}",
+                case(three, 8, 21, 14, lev, None, stop),
+            )
+            for lev in ("1.0", "2.0", "3.0")
+            for stop in (9.0, 0.05, 0.075, 0.10, 0.15)
+        ],
+    )
+    print("\n## Entry filters, 14d 2x: 3 years | first half | second half (cagr%)")
+    for name, allow in entry_filters(data, hourly).items():
+        full = case(three, 8, 21, 14, "2.0", allow=allow)
+        a = case(three, 8, 21, 14, "2.0", allow=allow, until=split)
+        b = case(split, 8, 21, 14, "2.0", allow=allow)
+        print(
+            f"{name:26} cagr {full['cagr%']:5} maxdd {full['maxdd%']:6} "
+            f"vetoed {full['skip_days']:4} | {a['cagr%']:5} | {b['cagr%']:5}"
+        )
+
+
+if __name__ == "__main__":
+    main()
