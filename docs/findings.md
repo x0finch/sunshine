@@ -49,6 +49,20 @@ reference three-year result on real Deribit trades (18.0% a year against 17.9%, 
 replication prices at traded implied volatility with no bid-ask spread, an exact-average
 strike and an exact seven-day tenor; with real listed expiries it gives 16.5% and -9.1%.
 
+`research/service_rule_backtest.py` then runs the service's own `decide` on the contracts
+that really traded each day (listed expiries, listed strikes, out-of-the-money rule),
+three years, 3 bp fees, no bid-ask spread:
+
+| Target tenor (range) | Return a year | Max drawdown | Opens | Breach closes |
+|---|---|---|---|---|
+| 7 days (4–14) | 9.4% | -9.7% | 195 | 61 |
+| 14 days (8–21) | 15.5% | -6.1% | 108 | 41 |
+| 14 days, 2x leverage | 32.5% | -12.6% | 108 | 41 |
+
+The configured target is therefore 14 days. Real contracts cost the idealised result
+several points: the nearest out-of-the-money strike sits on average 0.6–1.3% away from
+the average.
+
 Demo caveat seen on the first run: with spot 13% under the average, the demo book had no
 quote at the strikes near the average, so the service correctly skipped the day. The
 live book was quoted (0.0011 / 0.0012 at the same strike). Demo will skip more days than

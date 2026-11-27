@@ -17,7 +17,7 @@ def build(
     store: Store,
     events: Events,
 ) -> DailyCycle:
-    """Sell a roughly one-week option struck at the 30-day moving average.
+    """Sell a roughly two-week option struck at the 30-day moving average.
 
     Above the average sell the put, below it the call. Check once a day and buy back
     when spot crosses the held strike. The rules live in `arb.core.decision`; this only
