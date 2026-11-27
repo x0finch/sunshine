@@ -48,6 +48,10 @@ The tag name becomes the version in the start-up message. Deploys are refused fr
 to 09:20 UTC, while the daily decision is being executed; re-run the workflow afterwards,
 or push a tag ending in `-force` (for example `live-v0.1.1-force`) to skip the check.
 
+The same workflow can be started by hand (Actions → Deploy live → Run workflow, on
+`main`), which is also how an agent starts a deploy when asked to. Either way the run
+waits for approval in the `live` environment.
+
 ## Switches
 
 | Variable | Default | Meaning |

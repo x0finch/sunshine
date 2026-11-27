@@ -1,11 +1,17 @@
 name: Deploy live
 
-# Runs when a `live-v*` tag is pushed. The `live` environment must require a human
+# Runs when a `live-v*` tag is pushed, or when started by hand. The `live` environment must require a human
 # reviewer and holds its own FLY_API_TOKEN scoped to the live app.
 on:
   push:
     tags:
       - "live-v*"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Skip the deploy-time block
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -26,9 +32,9 @@ jobs:
       # A restart is safe at any time: the app pulls its working orders on shutdown and
       # resumes the day's decision on start. The block only keeps a restart from landing
       # in the minutes when orders are most likely being worked. A tag ending in
-      # `-force` skips it, for a fix that cannot wait.
+      # `-force`, or the `force` input of a manual run, skips it for a fix that cannot wait.
       - name: Refuse to deploy while the daily decision is being executed
-        if: ${{ !endsWith(github.ref_name, '-force') }}
+        if: ${{ !endsWith(github.ref_name, '-force') && !inputs.force }}
         run: |
           now=$((10#$(date -u +%H) * 60 + 10#$(date -u +%M)))
           if [ "$now" -ge 535 ] && [ "$now" -lt 560 ]; then
@@ -42,6 +48,6 @@ jobs:
       - run: >
           flyctl deploy --remote-only --ha=false --strategy rolling
           --config fly.live.toml
-          --build-arg ARB_VERSION=${GITHUB_REF_NAME}
+          --build-arg ARB_VERSION=${GITHUB_REF_NAME}-${GITHUB_SHA::7}
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
