@@ -1,0 +1,80 @@
+"""Chinese wording for the notifications the maintainer reads on Telegram.
+
+The core emits short English reasons; this turns them into Chinese at the edge so the
+trading code stays free of presentation. Anything unrecognised passes through as is.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable
+
+ACTIONS = {
+    "OPEN": "开仓",
+    "HOLD": "持有",
+    "CLOSE": "平仓",
+    "SKIP": "跳过",
+    "AWAIT_SETTLEMENT": "等待结算",
+}
+TARGETS = {"PUT": "卖 Put（看跌）", "CALL": "卖 Call（看涨）"}
+INTENTS = {"SELL_OPEN": "卖出开仓", "BUY_CLOSE": "买回平仓"}
+SIDES = {"SELL": "卖出", "BUY": "买入"}
+STATES = {"ACTIVE": "正常", "REDUCING": "只许平仓", "HALTED": "停机"}
+RULES = {
+    "kill_switch": "总开关",
+    "trading_state": "交易状态",
+    "instrument": "品种白名单",
+    "action": "动作白名单",
+    "frequency": "频率上限",
+    "freshness": "数据新鲜度",
+    "price": "价格合理性",
+    "single_position": "单一持仓",
+    "leverage": "杠杆上限",
+}
+
+_PATTERNS: list[tuple[str, str | Callable[[re.Match[str]], str]]] = [
+    (r"dry run: ", "演练，未发单："),
+    (r"strike (\S+) nearest to average", r"行权价 \1 最接近均线"),
+    (r"strike not breached", "未破行权价"),
+    (r"spot (\S+) crossed strike (\S+)", r"现价 \1 已穿过行权价 \2"),
+    (r"position settles today", "持仓今日到期结算"),
+    (r"no listed expiry in range", "没有符合天数范围的到期日"),
+    (r"no quoted out-of-the-money strike", "均线附近没有可成交的虚值行权价"),
+    (r"equity below one minimum order", "权益不足以下一张"),
+    (
+        r"index history incomplete: missing (\d+) of (\d+) days, e\.g\. (\S+)",
+        r"指数历史不全：\2 天中缺 \1 天（如 \3）",
+    ),
+    (r"missed the catch-up window", "已错过补做时限"),
+    (r"market data never became ready", "行情数据始终未就绪"),
+    (r"open timed out", "开仓超时，未成交部分已撤"),
+    (r"rejected: ", "被拒："),
+    (
+        r"(SELL_OPEN|BUY_CLOSE) (\S+) not filled in time",
+        lambda m: f"{INTENTS[m.group(1)]} {m.group(2)} 超时未成交",
+    ),
+    (r"close of (\S+) capped below ask", r"\1 平仓价已到上限，低于卖一价"),
+    (r"close order rejected, will retry: ", "平仓单被拒，将重试："),
+    (r"emergency close of (\S+): ", r"紧急平仓 \1："),
+    (r"emergency close done: bought back (\S+)", r"紧急平仓完成，已买回 \1 张"),
+    (r"emergency close incomplete: bought back (\S+)", r"紧急平仓未完成，已买回 \1 张"),
+    (r"daily decision is waiting for market data", "每日决策在等待行情或账户数据"),
+    (r"market data is (\d+)s old", r"行情数据已 \1 秒未更新"),
+    (r"venue polling has failed (\d+) times in a row", r"读取 OKX 已连续失败 \1 次"),
+    (r"margin ratio (\S+) below alert line (\S+)", r"保证金率 \1 低于报警线 \2"),
+    (r"margin ratio (\S+) < (\S+)", r"保证金率 \1 低于停机线 \2"),
+    (r"position loss (\S+) > (\S+)", r"持仓浮亏比例 \1 超过上限 \2"),
+    (r"daily loss (\S+) > (\S+)", r"当日亏损比例 \1 超过上限 \2"),
+    (r"reconciliation mismatch: venue=(.*) local=(.*)", r"对账不一致：交易所 \1，本地 \2"),
+    (r"database write failed: (\S+)", r"数据库写入失败（\1）"),
+    (r"uncaught (\S+) in (\S+)", r"程序内部错误 \1（位置 \2）"),
+    (r"resumed by operator: ", "人工恢复："),
+    (r"TRADING_ENABLED is not true", "交易总开关未打开"),
+]
+_COMPILED = [(re.compile(pattern), replacement) for pattern, replacement in _PATTERNS]
+
+
+def translate(text: str) -> str:
+    for pattern, replacement in _COMPILED:
+        text = pattern.sub(replacement, text)
+    return text
