@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import os
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -112,7 +113,7 @@ def _build_node(
 
 
 def _build_store(
-    runtime: Runtime, outbox: Outbox, label: str
+    runtime: Runtime, on_error: Callable[[str], None]
 ) -> tuple[Store, MirroredStore | None]:
     if runtime.database_url is None:
         if os.environ.get("FLY_APP_NAME"):
@@ -124,7 +125,7 @@ def _build_store(
         log.info("applied migrations: %s", ", ".join(applied))
     mirrored = MirroredStore(
         PostgresStore(runtime.database_url),
-        on_error=lambda text: outbox.message(f"[{label}] ALERT: {text}"),
+        on_error=on_error,
     )
     mirrored.start(datetime.now(UTC).date())
     return mirrored, mirrored
@@ -138,7 +139,6 @@ def run() -> None:
     runtime = Runtime.from_env()
     settings = load_strategy(CONFIG_DIR / sma_strike.CONFIG_FILE)
     risk = load_risk(CONFIG_DIR / "risk.yaml")
-    label = f"{runtime.environment}{' dry-run' if runtime.dry_run else ''}"
 
     has_keys = OkxRest.has_credentials()
     if not has_keys and not runtime.dry_run:
@@ -150,8 +150,8 @@ def run() -> None:
     metrics.serve(runtime.metrics_port)
     outbox = Outbox(runtime.telegram_token, runtime.telegram_chat_id)
     outbox.start()
-    events = EventFanout(metrics, outbox, runtime.heartbeat_decision_url, label)
-    store, mirrored = _build_store(runtime, outbox, label)
+    events = EventFanout(metrics, outbox, runtime.heartbeat_decision_url, runtime.dry_run)
+    store, mirrored = _build_store(runtime, events.alert)
 
     check = settings.check_time
     rest = OkxRest(
@@ -193,7 +193,7 @@ def run() -> None:
     node = _build_node(runtime, settings, risk, with_exec=has_keys)
     node.add_strategy(host)
     poller.start()
-    events.lifecycle(f"started, version {runtime.version}, dry_run={runtime.dry_run}")
+    events.started(runtime.version)
     try:
         # Connects and reconciles with the venue before the strategy's on_start runs,
         # and returns after a graceful shutdown on SIGTERM or SIGINT.
@@ -202,7 +202,7 @@ def run() -> None:
         node.dispose()
         poller.close()
         rest.close()
-        events.lifecycle(f"stopped, version {runtime.version}")
+        events.stopped(runtime.version)
         if mirrored is not None:
             mirrored.close()
         outbox.close()
