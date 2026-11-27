@@ -44,8 +44,9 @@ Tag the commit on `main` and push the tag, then approve the run in GitHub:
 ```
 git tag live-v0.1.0 && git push origin live-v0.1.0
 ```
-The tag name becomes the version in the start-up message. Deploys are refused from 08:30
-to 10:00 UTC, around the daily decision; re-run the workflow afterwards.
+The tag name becomes the version in the start-up message. Deploys are refused from 08:55
+to 09:20 UTC, while the daily decision is being executed; re-run the workflow afterwards,
+or push a tag ending in `-force` (for example `live-v0.1.1-force`) to skip the check.
 
 ## Switches
 

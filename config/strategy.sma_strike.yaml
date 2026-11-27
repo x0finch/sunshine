@@ -8,7 +8,7 @@ index_symbol: BTC-USD
 check_time_utc: "09:00"       # backtest; OKX options settle at 08:00
 ma_window_days: 30            # backtest
 expiry_days: {min: 8, max: 21, target: 14}  # backtest: research/service_rule_backtest.py
-leverage: "2.0"               # maintainer decision; backtest: 32.5% a year, -12.6% drawdown
+leverage: "1.0"               # maintainer decision for the first live rounds; 2.0 later
 max_spread_ratio: "0.25"
 
 chaser:
