@@ -23,6 +23,7 @@ from arb.control.types import Action, Status
 from arb.core import types as t
 from arb.core.cycle import DailyCycle
 from arb.core.ports import Events, FillRecord, Store, TradingState
+from arb.obs import zh
 from arb.obs.metrics import Metrics
 from arb.obs.outbox import Outbox
 from arb.risk.monitor import RiskMonitor
@@ -198,7 +199,8 @@ class OptionSellerHost(Strategy):
         held = None
         if position is not None:
             symbol = position.contract.instrument_id.removesuffix(f".{OKX_VENUE}")
-            held = f"{position.contracts.normalize():f} 张 <code>{symbol}</code>"
+            expiry = zh.describe_expiry(position.contract.expiry, now)
+            held = f"{position.contracts.normalize():f} 张 <code>{symbol}</code> · {expiry}"
         self.status = Status(
             ts=now,
             equity=account.equity if account else None,

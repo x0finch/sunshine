@@ -8,6 +8,15 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+# Every time shown to the maintainer is in this zone. Logs, the database and the trading
+# schedule stay in UTC. A place name, not an offset, so daylight saving is followed.
+DISPLAY_TZ = ZoneInfo("America/Vancouver")
+# Zone abbreviations changed when Canadian zones stopped switching clocks and now read
+# oddly (Vancouver reports "MST" in winter), so times are labelled as local instead.
+LOCAL = "本地时间"
 
 ACTIONS = {
     "OPEN": "开仓",
@@ -116,3 +125,16 @@ def translate(text: str) -> str:
     for pattern, replacement in _COMPILED:
         text = pattern.sub(replacement, text)
     return text
+
+
+def describe_expiry(expiry: datetime, now: datetime) -> str:
+    """When a contract expires and how long that is from now."""
+    left = expiry - now
+    when = f"{LOCAL} {expiry.astimezone(DISPLAY_TZ):%m-%d %H:%M}"
+    if left.total_seconds() <= 0:
+        return f"{when} 已到期，等待结算"
+    if left.days >= 1:
+        remaining = f"{left.days} 天"
+    else:
+        remaining = f"{max(int(left.total_seconds() // 3600), 1)} 小时"
+    return f"{when} 到期（剩 {remaining}）"

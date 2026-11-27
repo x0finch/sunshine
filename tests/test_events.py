@@ -28,7 +28,14 @@ class RecordingOutbox:
 
 def fanout(dry_run: bool = False) -> tuple[EventFanout, RecordingOutbox]:
     outbox = RecordingOutbox()
-    return EventFanout(Metrics(), outbox, "https://hc/decision", dry_run), outbox  # type: ignore[arg-type]
+    events = EventFanout(
+        Metrics(),
+        outbox,  # type: ignore[arg-type]
+        "https://hc/decision",
+        dry_run,
+        now=lambda: utc(2026, 11, 27, 22),
+    )
+    return events, outbox
 
 
 def test_decision_message_is_chinese_and_complete() -> None:
@@ -48,7 +55,7 @@ def test_decision_message_is_chinese_and_complete() -> None:
         "方向：卖 Call（看涨）\n"
         "合约：<code>BTC-USD-261211-70000-C</code>\n"
         "成交：10 / 10 张\n"
-        "持仓：-10 张 <code>BTC-USD-261211-70000-C</code>\n"
+        "持仓：-10 张 <code>BTC-USD-261211-70000-C</code> · 本地时间 12-11 01:00 到期（剩 13 天）\n"
         "权益：<code>0.09996</code> BTC"
     ]
     assert outbox.pings == ["https://hc/decision"]
@@ -164,3 +171,28 @@ def test_an_open_decision_names_the_parameters_it_used() -> None:
         "本次使用：杠杆 <code>2</code> · 到期目标天数 <code>14</code>"
     )
     assert "本次使用" not in outbox.messages[1]
+
+
+def test_expiry_is_described_with_the_time_left() -> None:
+    expiry = utc(2026, 12, 11)
+    assert (
+        zh.describe_expiry(expiry, utc(2026, 11, 27, 22)) == "本地时间 12-11 01:00 到期（剩 13 天）"
+    )
+    assert (
+        zh.describe_expiry(expiry, utc(2026, 12, 10, 9))
+        == "本地时间 12-11 01:00 到期（剩 23 小时）"
+    )
+    assert (
+        zh.describe_expiry(expiry, utc(2026, 12, 11, 7, 40))
+        == "本地时间 12-11 01:00 到期（剩 1 小时）"
+    )
+    assert (
+        zh.describe_expiry(expiry, utc(2026, 12, 11, 8)) == "本地时间 12-11 01:00 已到期，等待结算"
+    )
+
+
+def test_display_times_use_the_configured_zone_all_year() -> None:
+    assert (
+        zh.describe_expiry(utc(2026, 7, 10), utc(2026, 7, 1))
+        == "本地时间 07-10 01:00 到期（剩 9 天）"
+    )
