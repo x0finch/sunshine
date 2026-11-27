@@ -1,8 +1,9 @@
 # Sunshine
 
 A NautilusTrader service that runs arbitrage strategies behind an independent risk
-layer. First strategy: sell a weekly out-of-the-money OKX BTC option on the side a 30-day
-moving average points to, flipping by buying back first. No leverage.
+layer. First strategy: sell a roughly one-week OKX BTC option struck at the 30-day moving
+average (a put above it, a call below), check once a day at 09:00 UTC and buy back when
+spot crosses the strike. The three-year replication is in `research/`.
 
 - Rules for contributors and agents: [CLAUDE.md](CLAUDE.md)
 - Setup, switches, recovery: [docs/operations.md](docs/operations.md)

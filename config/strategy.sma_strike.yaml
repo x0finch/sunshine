@@ -1,0 +1,21 @@
+# Strategy parameters. Values marked "backtest" come from the replicated three-year
+# backtest (research/ma_strike_real_iv.py); the rest are starting points to tune on demo.
+strategy: sma_strike
+venue: OKX
+family: BTC-USD
+index_symbol: BTC-USD
+
+check_time_utc: "09:00"       # backtest; OKX options settle at 08:00
+ma_window_days: 30            # backtest
+expiry_days: {min: 4, max: 14, target: 7}  # backtest: 7 to 14 days work best
+leverage: "1.0"               # backtest; the risk limit caps it independently
+max_spread_ratio: "0.25"
+
+chaser:
+  step_secs: 20
+  open_timeout_secs: 300
+  step_spread_fraction: "0.25"
+  close_cap_mark_ratio: "1.5"
+
+catchup_hours: 6
+clock_interval_secs: 5

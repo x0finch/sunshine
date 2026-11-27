@@ -20,7 +20,6 @@ from nautilus_trader.trading import Strategy
 
 from arb.core import types as t
 from arb.core.cycle import DailyCycle
-from arb.core.expiry import is_weekly_expiry
 from arb.core.ports import Events, FillRecord, Store, TradingState
 from arb.obs.metrics import Metrics
 from arb.obs.outbox import Outbox
@@ -291,7 +290,7 @@ class OptionSellerHost(Strategy):
         )
 
     def quotes(self) -> list[t.OptionQuote]:
-        """Weekly contracts inside the selection window; the rest of the chain is noise."""
+        """Contracts inside the selection window; the rest of the chain is noise."""
         chain = self._poller.chain()
         if chain is None:
             return []
@@ -303,7 +302,7 @@ class OptionSellerHost(Strategy):
             if quote is None:
                 continue
             expiry = quote.contract.expiry
-            if now < expiry <= horizon and is_weekly_expiry(expiry):
+            if now < expiry <= horizon:
                 result.append(quote)
         return result
 

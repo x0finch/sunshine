@@ -32,8 +32,8 @@ jobs:
       - name: Refuse to deploy around the daily decision
         run: |
           now=$((10#$(date -u +%H) * 60 + 10#$(date -u +%M)))
-          if [ "$now" -ge 450 ] && [ "$now" -lt 540 ]; then
-            echo "Deploys are blocked from 07:30 to 09:00 UTC." >&2
+          if [ "$now" -ge 510 ] && [ "$now" -lt 600 ]; then
+            echo "Deploys are blocked from 08:30 to 10:00 UTC." >&2
             exit 1
           fi
       - uses: actions/checkout@v7

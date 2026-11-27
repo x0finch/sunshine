@@ -87,8 +87,8 @@ def test_hold_when_position_matches() -> None:
     assert rig.store.decisions[DAY.date()].action == "HOLD"
 
 
-def test_flip_closes_first_and_opens_only_once_flat() -> None:
-    rig = Rig(last="70000")  # below the average: target is calls
+def test_breach_closes_first_and_reopens_only_once_flat() -> None:
+    rig = Rig(last="70000")  # spot is under the held put strike of 92000
     rig.world.fill(PUT, D(-100))
     rig.clock(DAY)
     assert rig.cycle.phase is Phase.CLOSING

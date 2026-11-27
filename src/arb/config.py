@@ -11,7 +11,6 @@ import yaml
 
 from arb.core.chaser import ChaserParams
 from arb.core.decision import StrategyParams
-from arb.core.selection import DeltaBand, SelectionParams
 from arb.risk.limits import RiskLimits
 
 TRUE_VALUES = {"1", "true", "yes", "on"}
@@ -114,12 +113,7 @@ def load_strategy(path: Path) -> StrategySettings:
             max_days=int(days["max"]),
             target_days=int(days["target"]),
             leverage=_required(raw["leverage"]),
-            selection=SelectionParams(
-                target_delta=_required(raw["target_delta"]),
-                band=DeltaBand(*(_required(v) for v in raw["delta_band"])),
-                wide_band=DeltaBand(*(_required(v) for v in raw["delta_wide_band"])),
-                max_spread_ratio=_required(raw["max_spread_ratio"]),
-            ),
+            max_spread_ratio=_required(raw["max_spread_ratio"]),
         ),
         chaser=ChaserParams(
             step_secs=int(chaser["step_secs"]),

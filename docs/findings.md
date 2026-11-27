@@ -39,11 +39,25 @@ unverified until M0 runs on the demo account.
 7. **Quote freshness uses the snapshot fetch time.** OKX only updates a quiet contract's
    own timestamp when its book changes.
 
+## Strategy change (2026-11-27)
+
+The maintainer replaced the delta-selected strategy with the SMA-strike one: strike at
+the 30-day average, about one week to expiry, checked daily at 09:00 UTC, bought back
+when spot crosses the held strike. `research/ma_strike_real_iv.py` reproduces the
+reference three-year result on real Deribit trades (18.0% a year against 17.9%, drawdown
+-7.7% against -7.6%, 195 rounds against 196, 65 breach closes against 65). That
+replication prices at traded implied volatility with no bid-ask spread, an exact-average
+strike and an exact seven-day tenor; with real listed expiries it gives 16.5% and -9.1%.
+
+Demo caveat seen on the first run: with spot 13% under the average, the demo book had no
+quote at the strikes near the average, so the service correctly skipped the day. The
+live book was quoted (0.0011 / 0.0012 at the same strike). Demo will skip more days than
+live would.
+
 ## Not done
 
-- **M2 backtest reconciliation.** The spec's "historical data source" is blank, and the
-  reference result is only reachable by its author. Needs: the data source, or the
-  reference trade list.
+- **M2 inside the framework.** The replication above is a standalone script, not a
+  NautilusTrader backtest of the service's own code path.
 - **Anything needing credentials**: demo orders, fills, fees, account equity and margin
   ratio parsing, reconciliation, settlement. Margin-ratio lines stay unset until the
   venue's ratio is seen on the demo account.

@@ -1,8 +1,8 @@
 # Sunshine
 
 A trading service on NautilusTrader that runs pluggable arbitrage strategies behind an
-independent risk layer. Phase one: sell weekly OKX coin-margined BTC options with a
-moving-average filter, on the OKX demo environment.
+independent risk layer. Phase one: sell roughly one-week OKX coin-margined BTC options
+struck at the 30-day moving average, on the OKX demo environment.
 
 ## Hard rules (override everything else)
 

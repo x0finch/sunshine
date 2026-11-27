@@ -7,7 +7,6 @@ from decimal import Decimal
 from arb.core.chaser import ChaserParams
 from arb.core.decision import StrategyParams
 from arb.core.ports import DecisionRecord, FillRecord, TradingState
-from arb.core.selection import DeltaBand, SelectionParams
 from arb.core.types import (
     DailyPrice,
     OptionContract,
@@ -71,16 +70,11 @@ def flat_history(today: date, price: str = "100000", last: str | None = None) ->
 
 STRATEGY = StrategyParams(
     ma_window=30,
-    min_days=3,
+    min_days=4,
     max_days=14,
     target_days=7,
     leverage=D("1.0"),
-    selection=SelectionParams(
-        target_delta=D("0.25"),
-        band=DeltaBand(D("0.18"), D("0.32")),
-        wide_band=DeltaBand(D("0.10"), D("0.42")),
-        max_spread_ratio=D("0.25"),
-    ),
+    max_spread_ratio=D("0.25"),
 )
 
 CHASER = ChaserParams(

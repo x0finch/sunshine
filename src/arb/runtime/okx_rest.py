@@ -18,9 +18,10 @@ HTTP_TIMEOUT_SECS = 10.0
 # OKX answers the default client user agents with 403.
 USER_AGENT = "Mozilla/5.0 (compatible; arb-service)"
 DAY_MS = 86_400_000
-CANDLE_BAR = "4H"
+# Hourly, so any whole-hour check time has a candle that opens on it.
+CANDLE_BAR = "1H"
 CANDLE_PAGE = 100
-MAX_CANDLE_PAGES = 6
+MAX_CANDLE_PAGES = 12
 
 
 class OkxError(Exception):

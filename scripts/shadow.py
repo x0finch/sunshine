@@ -9,7 +9,7 @@ not a tautology. Standard library only.
     python scripts/shadow.py --compare       # also diff against DATABASE_URL decisions
 
 It models a flat account. On days the service holds a position, compare the signal
-side and treat the contract choice as "what would be opened if flat".
+breach rule yourself and treat the contract choice as "what would be opened if flat".
 """
 
 from __future__ import annotations
@@ -25,10 +25,8 @@ import urllib.request
 HOST = "https://www.okx.com"
 FAMILY = "BTC-USD"
 MA_DAYS = 30
-TARGET_DELTA = 0.25
-BAND = (0.18, 0.32)
-WIDE_BAND = (0.10, 0.42)
-DAYS_MIN, DAYS_MAX, DAYS_TARGET = 3, 14, 7
+CHECK_HOUR = 9
+DAYS_MIN, DAYS_MAX, DAYS_TARGET = 4, 14, 7
 MAX_SPREAD = 0.25
 HOUR_MS = 3_600_000
 
@@ -45,8 +43,8 @@ def get(path: str, demo: bool, **params: str) -> list:
     return body["data"]
 
 
-def index_at_0800(day_count: int, demo: bool) -> dict[dt.date, float]:
-    """Open of the hourly candle that starts at 08:00 UTC."""
+def index_at_check(day_count: int, demo: bool) -> dict[dt.date, float]:
+    """Open of the hourly candle that starts at the check hour."""
     out: dict[dt.date, float] = {}
     after = ""
     while len(out) < day_count:
@@ -59,14 +57,14 @@ def index_at_0800(day_count: int, demo: bool) -> dict[dt.date, float]:
             break
         for ts, opened, *_ in rows:
             when = dt.datetime.fromtimestamp(int(ts) / 1000, dt.UTC)
-            if when.hour == 8:
+            if when.hour == CHECK_HOUR:
                 out[when.date()] = float(opened)
         after = rows[-1][0]
     return out
 
 
 def expected(today: dt.date, demo: bool) -> dict:
-    prices = index_at_0800(MA_DAYS + 2, demo)
+    prices = index_at_check(MA_DAYS + 2, demo)
     window = [today - dt.timedelta(days=i) for i in range(MA_DAYS)]
     missing = [d.isoformat() for d in window if d not in prices]
     if missing:
@@ -81,50 +79,42 @@ def expected(today: dt.date, demo: bool) -> dict:
         "target": "PUT" if kind == "P" else "CALL",
     }
 
-    fridays = []
-    for offset in range(DAYS_MIN, DAYS_MAX + 1):
-        candidate = today + dt.timedelta(days=offset)
-        if candidate.weekday() == 4:
-            fridays.append((abs(offset - DAYS_TARGET), candidate))
     tickers = {
         t["instId"]: t
         for t in get("/api/v5/market/tickers", demo, instType="OPTION", instFamily=FAMILY)
     }
-    deltas = {
-        s["instId"]: s["deltaBS"]
-        for s in get("/api/v5/public/opt-summary", demo, instFamily=FAMILY)
-    }
-    listed = {inst_id.split("-")[2] for inst_id in tickers}
-    fridays = [f for f in sorted(fridays) if f[1].strftime("%y%m%d") in listed]
-    if not fridays:
-        return result | {"action": "SKIP", "reason": "no weekly expiry in range"}
-    expiry = fridays[0][1]
+    listed = {}
+    for inst_id in tickers:
+        expiry = dt.datetime.strptime(inst_id.split("-")[2], "%y%m%d").date()
+        offset = (expiry - today).days
+        if DAYS_MIN <= offset <= DAYS_MAX:
+            listed[expiry] = (abs(offset - DAYS_TARGET), offset)
+    if not listed:
+        return result | {"action": "SKIP", "reason": "no listed expiry in range"}
+    expiry = min(listed, key=lambda e: listed[e])
     code = expiry.strftime("%y%m%d")
 
     candidates = []
     for inst_id, ticker in tickers.items():
         _, _, exp, strike, side = inst_id.split("-")
-        if exp != code or side != kind or not deltas.get(inst_id):
+        if exp != code or side != kind or not ticker["bidPx"] or not ticker["askPx"]:
             continue
-        if not ticker["bidPx"] or not ticker["askPx"]:
+        level = float(strike)
+        if (level >= spot) if kind == "P" else (level <= spot):
             continue
         bid, ask = float(ticker["bidPx"]), float(ticker["askPx"])
         if bid <= 0 or ask < bid or (ask - bid) / ((ask + bid) / 2) > MAX_SPREAD:
             continue
-        candidates.append((abs(float(deltas[inst_id])), float(strike), inst_id))
-
-    for low, high in (BAND, WIDE_BAND):
-        inside = [c for c in candidates if low <= c[0] <= high]
-        if inside:
-            delta, _, inst_id = min(inside, key=lambda c: (abs(c[0] - TARGET_DELTA), c[1]))
-            return result | {
-                "action": "OPEN",
-                "expiry": expiry.isoformat(),
-                "contract": f"{inst_id}.OKX",
-                "abs_delta": round(delta, 4),
-                "widened": (low, high) != BAND,
-            }
-    return result | {"action": "SKIP", "reason": "no contract inside delta bands"}
+        candidates.append((abs(level - average), level, inst_id))
+    if not candidates:
+        return result | {"action": "SKIP", "reason": "no quoted out-of-the-money strike"}
+    _, level, inst_id = min(candidates)
+    return result | {
+        "action": "OPEN",
+        "expiry": expiry.isoformat(),
+        "contract": f"{inst_id}.OKX",
+        "strike": level,
+    }
 
 
 def compare(shadow: dict) -> int:

@@ -61,7 +61,7 @@ The service moves itself only towards safety: `ACTIVE → REDUCING → HALTED`.
 |---|---|
 | Margin ratio under the halt line | REDUCING (closes only) |
 | Daily equity drop over the limit | HALTED |
-| 08:30 UTC reconciliation mismatch | HALTED |
+| 09:30 UTC reconciliation mismatch | HALTED |
 | Unexpected error in a callback | HALTED |
 
 Recovery is manual, after the cause is understood:

@@ -40,7 +40,7 @@ from arb.runtime.poller import VenuePoller
 from arb.store.memory import MemoryStore
 from arb.store.mirrored import MirroredStore
 from arb.store.postgres import PostgresStore, migrate
-from arb.strategies import ma_short_weekly
+from arb.strategies import sma_strike
 
 log = logging.getLogger(__name__)
 
@@ -136,7 +136,7 @@ def run() -> None:
     logging.getLogger("httpx").setLevel(logging.WARNING)
 
     runtime = Runtime.from_env()
-    settings = load_strategy(CONFIG_DIR / ma_short_weekly.CONFIG_FILE)
+    settings = load_strategy(CONFIG_DIR / sma_strike.CONFIG_FILE)
     risk = load_risk(CONFIG_DIR / "risk.yaml")
     label = f"{runtime.environment}{' dry-run' if runtime.dry_run else ''}"
 
@@ -180,14 +180,14 @@ def run() -> None:
             reconcile_time=risk.reconcile_time,
             max_data_age_secs=risk.limits.max_data_age_secs,
             alive_url=runtime.heartbeat_alive_url,
-            strategy_id=StrategyId(ma_short_weekly.STRATEGY_ID),
+            strategy_id=StrategyId(sma_strike.STRATEGY_ID),
             use_hyphens_in_client_order_ids=False,
         )
     )
     gate = RiskGate(risk.limits, host, store, trading_enabled)
     router = OrderRouter(gate, host, store, events, runtime.dry_run)
     monitor = RiskMonitor(risk.limits, host, store, host, events)
-    cycle = ma_short_weekly.build(settings, host, router, store, events)
+    cycle = sma_strike.build(settings, host, router, store, events)
     host.bind(poller, metrics, cycle, monitor, store, events, outbox)
 
     node = _build_node(runtime, settings, risk, with_exec=has_keys)

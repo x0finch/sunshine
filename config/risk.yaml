@@ -16,7 +16,7 @@ margin_ratio_alert: null
 margin_ratio_halt: null
 max_daily_loss_ratio: "0.08"
 
-reconcile_time_utc: "08:30"
+reconcile_time_utc: "09:30"
 sample_interval_secs: 60
 
 # Second gate inside the framework's own risk engine. Its per-order notional cap is
