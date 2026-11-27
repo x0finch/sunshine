@@ -20,7 +20,7 @@ from decimal import Decimal
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 
-from ma_strike_backtest import bs
+from ma_strike_backtest import bs, call
 from ma_strike_real_iv import implied_vol
 
 from arb.core.decision import Action, StrategyParams, decide
@@ -81,8 +81,37 @@ def value(spot, surface, held: OptionContract, day: dt.date) -> float:
     return bs(spot, strike, max(left, 0) / 365, iv or 0.5, put) / spot
 
 
-def run(data, start, end, params: StrategyParams):
+def hourly_spot(first: dt.date, last: dt.date) -> dict[dt.date, list[float]]:
+    """Hourly BTC-PERPETUAL highs and lows per check-to-check day, for the intraday stress."""
+    path = CACHE / "hourly.json"
+    if path.exists():
+        raw = json.loads(path.read_text())
+    else:
+        raw, cursor = [], dt.datetime.combine(first, dt.time(), dt.UTC)
+        stop = dt.datetime.combine(last + dt.timedelta(days=2), dt.time(), dt.UTC)
+        while cursor < stop:
+            nxt = min(cursor + dt.timedelta(days=150), stop)
+            bars = call(
+                "get_tradingview_chart_data",
+                instrument_name="BTC-PERPETUAL",
+                start_timestamp=int(cursor.timestamp() * 1000),
+                end_timestamp=int(nxt.timestamp() * 1000),
+                resolution=60,
+            )
+            raw += list(zip(bars["ticks"], bars["high"], bars["low"], strict=True))
+            cursor = nxt
+        path.write_text(json.dumps(raw))
+    out: dict[dt.date, list[float]] = {}
+    for ts, high, low in raw:
+        # Hours after a 09:00 check belong to that check's day until the next check.
+        when = dt.datetime.fromtimestamp(ts / 1000, dt.UTC) - dt.timedelta(hours=9)
+        out.setdefault(when.date(), []).extend((high, low))
+    return out
+
+
+def run(data, start, end, params: StrategyParams, hourly=None):
     equity, held, qty, peak, max_dd, mark = 1.0, None, 0.0, 1.0, 0.0, 1.0
+    intraday_dd, worst_day, prev_mark = 0.0, 0.0, 1.0
     stats = dict(opened=0, breach=0, expired=0, skipped=0, fees=0.0, premium=0.0, paid=0.0)
     tenors, gaps = [], []
     history: list[DailyPrice] = []
@@ -124,12 +153,24 @@ def run(data, start, end, params: StrategyParams):
             mark = equity - (qty * value(spot, surface, held, day) if held else 0.0)
             peak = max(peak, mark)
             max_dd = min(max_dd, mark / peak - 1)
+            worst_day = min(worst_day, mark / prev_mark - 1)
+            prev_mark = mark
+            if held and hourly:
+                # Worst mark between this check and the next, at today's volatility.
+                put, strike = held.kind is OptionKind.PUT, float(held.strike)
+                left = (held.expiry.date() - day).days
+                iv = implied_vol(surface, left, strike, put) or 0.5
+                for price in hourly.get(day, []):
+                    low = equity - qty * bs(price, strike, max(left, 0.5) / 365, iv, put) / price
+                    intraday_dd = min(intraday_dd, low / peak - 1)
         day += dt.timedelta(days=1)
     years = (end - start).days / 365
     return {
         "pnl": round(mark - 1, 3),
         "cagr%": round((mark ** (1 / years) - 1) * 100, 1),
         "maxdd%": round(max_dd * 100, 1),
+        "intraday_dd%": round(intraday_dd * 100, 1),
+        "worst_day%": round(worst_day * 100, 1),
         "opened": stats["opened"],
         "breach": stats["breach"],
         "expired": stats["expired"],
@@ -160,6 +201,8 @@ if __name__ == "__main__":
         ("3y target 10d (6-17)", three, params(6, 17, 10)),
         ("1y target 14d (8-21)", one, params(8, 21, 14)),
         ("3y target 14d, 2x", three, params(8, 21, 14, "2.0")),
+        ("3y target 14d, 3x", three, params(8, 21, 14, "3.0")),
     ]
+    hourly = hourly_spot(first, end)
     for name, start, p in cases:
-        print(f"{name:22}", run(data, start, end, p))
+        print(f"{name:22}", run(data, start, end, p, hourly))
