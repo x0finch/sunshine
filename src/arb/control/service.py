@@ -366,6 +366,7 @@ class ControlService:
         ]
         if held:
             lines += ["<b>当前持仓</b>（按开仓时的参数）", held]
+            lines += status.notes.get(control.name, ()) if status else ()
             if used:
                 lines.append(
                     " · ".join(

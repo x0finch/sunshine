@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 from datetime import datetime
+from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 # Every time shown to the maintainer is in this zone. Logs, the database and the trading
@@ -138,3 +139,29 @@ def describe_expiry(expiry: datetime, now: datetime) -> str:
     else:
         remaining = f"{max(int(left.total_seconds() // 3600), 1)} 小时"
     return f"{when} 到期（剩 {remaining}）"
+
+
+def describe_short_option(
+    is_put: bool,
+    strike: Decimal,
+    spot: Decimal | None,
+    contracts: Decimal,
+    multiplier: Decimal,
+    equity: Decimal | None,
+) -> list[str]:
+    """What a short option position is betting on and how large it is, in plain words."""
+    level = f"<code>{strike:,.0f}</code>"
+    bet = f"赌到期前 BTC 不{'跌破' if is_put else '涨过'} {level}"
+    if spot is not None and spot > 0:
+        room = (spot - strike) / spot if is_put else (strike - spot) / spot
+        if room > 0:
+            bet += f"（现价 {spot:,.0f}，还有 {room * 100:.1f}% 空间）"
+        else:
+            bet += f"（现价 {spot:,.0f}，⚠️ 已越过行权价，下次检查会平仓）"
+    lines = [bet]
+    notional = abs(contracts) * multiplier
+    size = f"名义 <code>{notional.normalize():f}</code> BTC"
+    if equity is not None and equity > 0:
+        size += f"，实际杠杆 <code>{notional / equity:.2f}</code> 倍"
+    lines.append(size)
+    return lines
