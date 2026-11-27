@@ -1,0 +1,28 @@
+name: Create live app
+
+# One-time creation of the live Fly app, run by a human. It only creates the app: no
+# machine, no deploy. FLY_ORG_TOKEN is needed only here; revoke it afterwards.
+on:
+  workflow_dispatch:
+    inputs:
+      org:
+        description: Fly organization slug
+        required: true
+        default: personal
+
+permissions:
+  contents: read
+
+jobs:
+  create:
+    runs-on: ubuntu-latest
+    environment: live
+    env:
+      FLY_API_TOKEN: ${{ secrets.FLY_ORG_TOKEN }}
+      APP: sunshine-live
+      ORG: ${{ inputs.org }}
+    steps:
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+        with:
+          version: 0.5.18
+      - run: flyctl apps create "$APP" --org "$ORG" --yes

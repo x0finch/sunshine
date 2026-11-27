@@ -1,6 +1,6 @@
 # One machine only: two instances online together would both trade.
 # Deploy with: flyctl deploy --remote-only --ha=false --config fly.live.toml
-app = "sunshine-arb-live"
+app = "sunshine-live"
 primary_region = "sin"
 kill_signal = "SIGTERM"
 kill_timeout = 60
