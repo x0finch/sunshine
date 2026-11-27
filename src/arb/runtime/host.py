@@ -197,15 +197,29 @@ class OptionSellerHost(Strategy):
         account = self._poller.account()
         position = self.position()
         held = None
+        notes: tuple[str, ...] = ()
         if position is not None:
-            symbol = position.contract.instrument_id.removesuffix(f".{OKX_VENUE}")
-            expiry = zh.describe_expiry(position.contract.expiry, now)
+            contract = position.contract
+            symbol = contract.instrument_id.removesuffix(f".{OKX_VENUE}")
+            expiry = zh.describe_expiry(contract.expiry, now)
             held = f"{position.contracts.normalize():f} 张 <code>{symbol}</code> · {expiry}"
+            index = self.cache.index_price(self._index_id)
+            notes = tuple(
+                zh.describe_short_option(
+                    contract.kind is t.OptionKind.PUT,
+                    contract.strike,
+                    Decimal(str(index.value)) if index is not None else None,
+                    position.contracts,
+                    contract.multiplier,
+                    account.equity if account else None,
+                )
+            )
         self.status = Status(
             ts=now,
             equity=account.equity if account else None,
             margin_ratio=account.margin_ratio if account else None,
             positions={self._control_name: held} if held else {},
+            notes={self._control_name: notes} if held else {},
             trading_state=self._store.get_trading_state()[0].value,
             dry_run=self._dry_run,
         )

@@ -40,6 +40,8 @@ class Status:
     margin_ratio: Decimal | None
     # Open position per strategy name, already formatted; absent means flat.
     positions: Mapping[str, str]
+    # Extra lines for the strategy page: what the position bets on, its real size.
+    notes: Mapping[str, tuple[str, ...]]
     trading_state: str
     dry_run: bool
 

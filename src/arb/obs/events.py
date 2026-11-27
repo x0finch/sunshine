@@ -111,7 +111,18 @@ class EventFanout:
             if position
             else "无"
         )
-        lines += [f"持仓：{held}", f"权益：{_code(_num(equity, 5))} BTC"]
+        lines.append(f"持仓：{held}")
+        if position:
+            contract = position.contract
+            lines += zh.describe_short_option(
+                contract.kind is OptionKind.PUT,
+                contract.strike,
+                record.index_price,
+                position.contracts,
+                contract.multiplier,
+                equity,
+            )
+        lines.append(f"权益：{_code(_num(equity, 5))} BTC")
         used = self._used_params() if record.action == "OPEN" else ""
         if used:
             lines.append(f"本次使用：{used}")

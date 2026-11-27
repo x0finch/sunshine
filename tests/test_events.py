@@ -56,6 +56,8 @@ def test_decision_message_is_chinese_and_complete() -> None:
         "合约：<code>BTC-USD-261211-70000-C</code>\n"
         "成交：10 / 10 张\n"
         "持仓：-10 张 <code>BTC-USD-261211-70000-C</code> · 本地时间 12-11 01:00 到期（剩 13 天）\n"
+        "赌到期前 BTC 不涨过 <code>70,000</code>（现价 61,735，还有 13.4% 空间）\n"
+        "名义 <code>0.1</code> BTC，实际杠杆 <code>1.00</code> 倍\n"
         "权益：<code>0.09996</code> BTC"
     ]
     assert outbox.pings == ["https://hc/decision"]
@@ -196,3 +198,18 @@ def test_display_times_use_the_configured_zone_all_year() -> None:
         zh.describe_expiry(utc(2026, 7, 10), utc(2026, 7, 1))
         == "本地时间 07-10 01:00 到期（剩 9 天）"
     )
+
+
+def test_a_short_option_is_described_as_a_bet_with_its_real_size() -> None:
+    call = zh.describe_short_option(False, D(70000), D("61600"), D(-10), D("0.01"), D("0.1"))
+    assert call == [
+        "赌到期前 BTC 不涨过 <code>70,000</code>（现价 61,600，还有 13.6% 空间）",
+        "名义 <code>0.1</code> BTC，实际杠杆 <code>1.00</code> 倍",
+    ]
+    put = zh.describe_short_option(True, D(60000), D("66000"), D(-200), D("0.01"), D("1"))
+    assert put[0] == "赌到期前 BTC 不跌破 <code>60,000</code>（现价 66,000，还有 9.1% 空间）"
+    assert put[1] == "名义 <code>2</code> BTC，实际杠杆 <code>2.00</code> 倍"
+    breached = zh.describe_short_option(True, D(60000), D("59000"), D(-10), D("0.01"), None)
+    assert "⚠️ 已越过行权价" in breached[0] and breached[1] == "名义 <code>0.1</code> BTC"
+    unknown = zh.describe_short_option(False, D(70000), None, D(-10), D("0.01"), D("0.1"))
+    assert unknown[0] == "赌到期前 BTC 不涨过 <code>70,000</code>"
