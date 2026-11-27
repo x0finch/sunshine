@@ -35,10 +35,8 @@ fly tokens create deploy --app sunshine-arb-demo          # -> GitHub secret FLY
 App names are globally unique; if `sunshine-arb-demo` is taken, change `app` in
 `fly.demo.toml`.
 
-The live app is `sunshine-live`. Create it with the **Create live app** workflow, which
-reads the `live` environment secret `FLY_ORG_TOKEN` (a short-lived org token from the Fly
-dashboard: organization, then **Tokens**). Create the `live` environment with required
-reviewers first. Revoke the org token afterwards; the rest of the live setup is manual.
+The live app `sunshine-live` already exists. Its deploy token goes into the GitHub
+**environment** `live`, never into repository secrets.
 
 ### GitHub
 - Repository secret `FLY_API_TOKEN`: the demo deploy token.
