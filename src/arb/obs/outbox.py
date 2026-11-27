@@ -5,8 +5,12 @@ import queue
 import re
 import threading
 from html import unescape
+from typing import Any
 
 import httpx
+
+from arb.control.telegram import inline_keyboard
+from arb.control.types import Keyboard
 
 log = logging.getLogger(__name__)
 
@@ -28,7 +32,7 @@ class Outbox:
     def __init__(self, telegram_token: str | None, telegram_chat_id: str | None) -> None:
         self._token = telegram_token
         self._chat_id = telegram_chat_id
-        self._queue: queue.Queue[tuple[str, str] | None] = queue.Queue(maxsize=MAX_QUEUED)
+        self._queue: queue.Queue[tuple[str, str, Keyboard] | None] = queue.Queue(maxsize=MAX_QUEUED)
         self._thread = threading.Thread(target=self._drain, name="outbox", daemon=True)
         self._client = httpx.Client(timeout=HTTP_TIMEOUT_SECS)
 
@@ -40,14 +44,14 @@ class Outbox:
         self._thread.join(timeout_secs)
         self._client.close()
 
-    def message(self, text: str) -> None:
-        self._put(("telegram", text))
+    def message(self, text: str, buttons: Keyboard = ()) -> None:
+        self._put(("telegram", text, buttons))
 
     def ping(self, url: str | None) -> None:
         if url:
-            self._put(("ping", url))
+            self._put(("ping", url, ()))
 
-    def _put(self, item: tuple[str, str]) -> None:
+    def _put(self, item: tuple[str, str, Keyboard]) -> None:
         try:
             self._queue.put_nowait(item)
         except queue.Full:
@@ -58,13 +62,13 @@ class Outbox:
             item = self._queue.get()
             if item is None:
                 return
-            kind, payload = item
+            kind, payload, buttons = item
             try:
-                self._send(kind, payload)
+                self._send(kind, payload, buttons)
             except httpx.HTTPError as exc:
                 log.warning("%s send failed: %s", kind, type(exc).__name__)
 
-    def _send(self, kind: str, payload: str) -> None:
+    def _send(self, kind: str, payload: str, buttons: Keyboard = ()) -> None:
         if kind == "ping":
             self._client.get(payload).raise_for_status()
             return
@@ -72,7 +76,13 @@ class Outbox:
             log.info("telegram not configured: %s", payload)
             return
         url = f"{TELEGRAM_API}/bot{self._token}/sendMessage"
-        body = {"chat_id": self._chat_id, "text": payload, "disable_web_page_preview": True}
+        body: dict[str, Any] = {
+            "chat_id": self._chat_id,
+            "text": payload,
+            "disable_web_page_preview": True,
+        }
+        if buttons:
+            body["reply_markup"] = inline_keyboard(buttons)
         response = self._client.post(url, json=body | {"parse_mode": "HTML"})
         if response.status_code == HTTP_BAD_REQUEST:
             # Telegram refuses a message whose markup it cannot parse. The content

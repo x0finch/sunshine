@@ -41,6 +41,13 @@ class MirroredStore:
         for _ in range(max(extra, 0)):
             self._memory.record_order(today, "", Intent.BUY_CLOSE)
         self._memory.set_trading_state(*self._durable.get_trading_state())
+        for strategy, values in self._durable.param_overrides().items():
+            for key, value in values.items():
+                self._memory.set_param_override(strategy, key, value)
+        for strategy, values in self._durable.open_params().items():
+            self._memory.set_open_params(strategy, values)
+        for strategy in self._durable.paused():
+            self._memory.set_paused(strategy, True)
         opening = self._durable.day_open_equity(today)
         if opening is not None:
             midnight = datetime.combine(today, datetime.min.time(), tzinfo=UTC)
@@ -100,3 +107,27 @@ class MirroredStore:
     def set_trading_state(self, state: TradingState, reason: str) -> None:
         self._memory.set_trading_state(state, reason)
         self._queue.put(lambda: self._durable.set_trading_state(state, reason))
+
+    def param_overrides(self) -> dict[str, dict[str, str]]:
+        return self._memory.param_overrides()
+
+    def set_param_override(self, strategy: str, key: str, value: str | None) -> None:
+        self._memory.set_param_override(strategy, key, value)
+        self._queue.put(lambda: self._durable.set_param_override(strategy, key, value))
+
+    def open_params(self) -> dict[str, dict[str, str]]:
+        return self._memory.open_params()
+
+    def set_open_params(self, strategy: str, values: dict[str, str]) -> None:
+        self._memory.set_open_params(strategy, values)
+        self._queue.put(lambda: self._durable.set_open_params(strategy, values))
+
+    def paused(self) -> set[str]:
+        return self._memory.paused()
+
+    def set_paused(self, strategy: str, paused: bool) -> None:
+        self._memory.set_paused(strategy, paused)
+        self._queue.put(lambda: self._durable.set_paused(strategy, paused))
+
+    def record_control(self, ts: datetime, user: str, command: str, outcome: str) -> None:
+        self._queue.put(lambda: self._durable.record_control(ts, user, command, outcome))

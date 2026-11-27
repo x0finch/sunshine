@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import queue
 from collections.abc import Callable
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
@@ -18,6 +19,7 @@ from nautilus_trader.model import (
 )
 from nautilus_trader.trading import Strategy
 
+from arb.control.types import Action, Status
 from arb.core import types as t
 from arb.core.cycle import DailyCycle
 from arb.core.ports import Events, FillRecord, Store, TradingState
@@ -105,6 +107,11 @@ class OptionSellerHost(Strategy):
         self._poller: VenuePoller
         self._metrics: Metrics
         self._cycle: DailyCycle | None = None
+        self._dry_run = False
+        self._control_name = ""
+        # Written by the trading thread, read by the control thread.
+        self.status: Status | None = None
+        self.actions: queue.Queue[Action] = queue.Queue()
         self._monitor: RiskMonitor | None = None
         self._store: Store | None = None
         self._events: Events | None = None
@@ -119,6 +126,8 @@ class OptionSellerHost(Strategy):
         store: Store,
         events: Events,
         outbox: Outbox,
+        dry_run: bool,
+        control_name: str,
     ) -> None:
         self._poller = poller
         self._metrics = metrics
@@ -127,6 +136,8 @@ class OptionSellerHost(Strategy):
         self._store = store
         self._events = events
         self._outbox = outbox
+        self._dry_run = dry_run
+        self._control_name = control_name
 
     def _now(self) -> datetime:
         now: datetime = self.clock.utc_now()
@@ -156,14 +167,46 @@ class OptionSellerHost(Strategy):
     def _on_clock(self, _event: TimeEvent) -> None:
         assert self._cycle is not None and self._monitor is not None
         now = self._now()
+        self._run_operator_actions(now)
         self._cycle.on_clock(now)
         self._reconcile_if_due(now)
+        self._publish_status(now)
         self._update_metrics(now)
 
     @guarded
     def _on_sample(self, _event: TimeEvent) -> None:
         assert self._monitor is not None
         self._monitor.sample(self._now())
+
+    def _run_operator_actions(self, now: datetime) -> None:
+        """Carry out requests queued by the control thread, here on the trading thread."""
+        assert self._cycle is not None and self._monitor is not None
+        while True:
+            try:
+                action = self.actions.get_nowait()
+            except queue.Empty:
+                return
+            if action.kind == "halt":
+                self._monitor.halt(TradingState.HALTED, "operator halt", now)
+            elif action.kind == "close":
+                self._cycle.emergency_close(now, "operator request")
+
+    def _publish_status(self, now: datetime) -> None:
+        assert self._store is not None
+        account = self._poller.account()
+        position = self.position()
+        held = None
+        if position is not None:
+            symbol = position.contract.instrument_id.removesuffix(f".{OKX_VENUE}")
+            held = f"{position.contracts.normalize():f} 张 <code>{symbol}</code>"
+        self.status = Status(
+            ts=now,
+            equity=account.equity if account else None,
+            margin_ratio=account.margin_ratio if account else None,
+            positions={self._control_name: held} if held else {},
+            trading_state=self._store.get_trading_state()[0].value,
+            dry_run=self._dry_run,
+        )
 
     def halt_on_fault(self, reason: str) -> None:
         if self._monitor is None:

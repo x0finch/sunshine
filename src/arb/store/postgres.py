@@ -129,3 +129,54 @@ class PostgresStore:
             "UPDATE trading_state SET state = %s, reason = %s, updated_at = now()",
             (state.value, reason),
         )
+
+    def param_overrides(self) -> dict[str, dict[str, str]]:
+        result: dict[str, dict[str, str]] = {}
+        for strategy, key, value in self._run("SELECT strategy, key, value FROM strategy_params"):
+            result.setdefault(strategy, {})[key] = value
+        return result
+
+    def set_param_override(self, strategy: str, key: str, value: str | None) -> None:
+        if value is None:
+            self._run(
+                "DELETE FROM strategy_params WHERE strategy = %s AND key = %s", (strategy, key)
+            )
+            return
+        self._run(
+            "INSERT INTO strategy_params (strategy, key, value) VALUES (%s,%s,%s) "
+            "ON CONFLICT (strategy, key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()",
+            (strategy, key, value),
+        )
+
+    def open_params(self) -> dict[str, dict[str, str]]:
+        result: dict[str, dict[str, str]] = {}
+        for strategy, key, value in self._run("SELECT strategy, key, value FROM open_params"):
+            result.setdefault(strategy, {})[key] = value
+        return result
+
+    def set_open_params(self, strategy: str, values: dict[str, str]) -> None:
+        with psycopg.connect(self._dsn, connect_timeout=self._timeout) as conn:
+            conn.execute("DELETE FROM open_params WHERE strategy = %s", (strategy,))
+            for key, value in values.items():
+                conn.execute(
+                    "INSERT INTO open_params (strategy, key, value) VALUES (%s,%s,%s)",
+                    (strategy, key, value),
+                )
+
+    def paused(self) -> set[str]:
+        return {row[0] for row in self._run("SELECT strategy FROM strategy_pause")}
+
+    def set_paused(self, strategy: str, paused: bool) -> None:
+        if paused:
+            self._run(
+                "INSERT INTO strategy_pause (strategy) VALUES (%s) ON CONFLICT DO NOTHING",
+                (strategy,),
+            )
+        else:
+            self._run("DELETE FROM strategy_pause WHERE strategy = %s", (strategy,))
+
+    def record_control(self, ts: datetime, user: str, command: str, outcome: str) -> None:
+        self._run(
+            "INSERT INTO control_log (ts, user_id, command, outcome) VALUES (%s,%s,%s,%s)",
+            (ts, user, command, outcome),
+        )

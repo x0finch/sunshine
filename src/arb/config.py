@@ -67,6 +67,8 @@ class Runtime:
     metrics_port: int
     telegram_token: str | None
     telegram_chat_id: str | None
+    # Telegram user ids allowed to send commands. Empty means nobody can.
+    telegram_admin_ids: frozenset[int]
     heartbeat_alive_url: str | None
     heartbeat_decision_url: str | None
     version: str
@@ -86,11 +88,25 @@ class Runtime:
             metrics_port=int(os.environ.get("METRICS_PORT", "9091")),
             telegram_token=os.environ.get("TELEGRAM_BOT_TOKEN") or None,
             telegram_chat_id=os.environ.get("TELEGRAM_CHAT_ID") or None,
+            telegram_admin_ids=_admin_ids(),
             heartbeat_alive_url=os.environ.get("HEARTBEAT_ALIVE_URL") or None,
             heartbeat_decision_url=os.environ.get("HEARTBEAT_DECISION_URL") or None,
             version=os.environ.get("ARB_VERSION", "dev"),
             paper_equity=_decimal(os.environ.get("PAPER_EQUITY_BTC") or None),
         )
+
+
+def _admin_ids() -> frozenset[int]:
+    raw = os.environ.get("TELEGRAM_ADMIN_IDS", "")
+    ids = {int(part) for part in raw.replace(",", " ").split() if part.strip().isdigit()}
+    if not ids:
+        # A private chat's id is the user's own id, so a bot that already notifies one
+        # person can take that person's commands without extra setup. Group ids are
+        # negative and never qualify.
+        chat = os.environ.get("TELEGRAM_CHAT_ID", "")
+        if chat.isdigit():
+            ids.add(int(chat))
+    return frozenset(ids)
 
 
 def trading_enabled() -> bool:

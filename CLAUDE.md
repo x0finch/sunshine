@@ -43,6 +43,7 @@ src/arb/
   runtime/     NautilusTrader wiring: node, venue adapter, entry point
   store/       PostgreSQL store, in-memory store, SQL migrations
   obs/         metrics, Telegram and heartbeat outbox, event fan-out
+  control/     operator commands: tunable parameters, pause, close, halt (Telegram)
 config/        one YAML per strategy, plus risk.yaml
 tests/         unit tests on fakes; no framework or network needed
 ```
