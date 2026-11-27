@@ -46,17 +46,20 @@ def load_day(day: dt.date):
             continue
         by_contract.setdefault((expiry, float(strike), kind == "P"), []).append(iv / 100)
         surface.setdefault((expiry - day).days, []).append((float(strike), kind == "P", iv / 100))
+    return spot, surface, build_quotes(day, spot, by_contract), by_contract
+
+
+def build_quotes(day: dt.date, spot: float, by_contract) -> list[OptionQuote]:
     now = dt.datetime.combine(day, dt.time(9), dt.UTC)
     quotes = []
     for (expiry, strike, put), ivs in by_contract.items():
         years = (expiry - day).days / 365
         price = Decimal(str(bs(spot, strike, years, statistics.median(ivs), put) / spot))
-        if price <= 0:
-            continue
-        quotes.append(
-            OptionQuote(contract_for(expiry, strike, put), price, price, None, price, now)
-        )
-    return spot, surface, quotes
+        if price > 0:
+            quotes.append(
+                OptionQuote(contract_for(expiry, strike, put), price, price, None, price, now)
+            )
+    return quotes
 
 
 def contract_for(expiry: dt.date, strike: float, put: bool) -> OptionContract:
@@ -73,8 +76,8 @@ def contract_for(expiry: dt.date, strike: float, put: bool) -> OptionContract:
     )
 
 
-def value(spot, surface, held: OptionContract, day: dt.date) -> float:
-    left = (held.expiry.date() - day).days
+def value(spot, surface, held: OptionContract, day: dt.date, elapsed: float = 0.0) -> float:
+    left = (held.expiry.date() - day).days - elapsed
     put = held.kind is OptionKind.PUT
     strike = float(held.strike)
     iv = implied_vol(surface, left, strike, put) if left > 0 else 0.0
@@ -82,7 +85,7 @@ def value(spot, surface, held: OptionContract, day: dt.date) -> float:
 
 
 def hourly_spot(first: dt.date, last: dt.date) -> dict[dt.date, list[float]]:
-    """Hourly BTC-PERPETUAL highs and lows per check-to-check day, for the intraday stress."""
+    """Hourly BTC-PERPETUAL bars per check-to-check day, the first one opening at 09:00."""
     path = CACHE / "hourly.json"
     if path.exists():
         raw = json.loads(path.read_text())
@@ -98,18 +101,18 @@ def hourly_spot(first: dt.date, last: dt.date) -> dict[dt.date, list[float]]:
                 end_timestamp=int(nxt.timestamp() * 1000),
                 resolution=60,
             )
-            raw += list(zip(bars["ticks"], bars["high"], bars["low"], strict=True))
+            raw += list(zip(bars["ticks"], bars["open"], bars["high"], bars["low"], strict=True))
             cursor = nxt
         path.write_text(json.dumps(raw))
-    out: dict[dt.date, list[float]] = {}
-    for ts, high, low in raw:
+    out: dict[dt.date, list[tuple[float, float, float]]] = {}
+    for ts, opened, high, low in sorted(raw):
         # Hours after a 09:00 check belong to that check's day until the next check.
         when = dt.datetime.fromtimestamp(ts / 1000, dt.UTC) - dt.timedelta(hours=9)
-        out.setdefault(when.date(), []).extend((high, low))
+        out.setdefault(when.date(), []).append((opened, high, low))
     return out
 
 
-def run(data, start, end, params: StrategyParams, hourly=None):
+def run(data, start, end, params: StrategyParams, hourly=None, hourly_check=None):
     equity, held, qty, peak, max_dd, mark = 1.0, None, 0.0, 1.0, 0.0, 1.0
     intraday_dd, worst_day, prev_mark = 0.0, 0.0, 1.0
     stats = dict(opened=0, breach=0, expired=0, skipped=0, fees=0.0, premium=0.0, paid=0.0)
@@ -118,7 +121,7 @@ def run(data, start, end, params: StrategyParams, hourly=None):
     day = min(data)
     while day <= end:
         if day in data:
-            spot, surface, quotes = data[day]
+            spot, surface, quotes, by_contract = data[day]
         history = [*history[-40:], DailyPrice(day, Decimal(str(spot)))]
         if day >= start:
             for _ in range(2):  # a close and a reopen may both happen on one day
@@ -155,14 +158,39 @@ def run(data, start, end, params: StrategyParams, hourly=None):
             max_dd = min(max_dd, mark / peak - 1)
             worst_day = min(worst_day, mark / prev_mark - 1)
             prev_mark = mark
-            if held and hourly:
-                # Worst mark between this check and the next, at today's volatility.
-                put, strike = held.kind is OptionKind.PUT, float(held.strike)
-                left = (held.expiry.date() - day).days
-                iv = implied_vol(surface, left, strike, put) or 0.5
-                for price in hourly.get(day, []):
-                    low = equity - qty * bs(price, strike, max(left, 0.5) / 365, iv, put) / price
-                    intraday_dd = min(intraday_dd, low / peak - 1)
+            for index, (opened, high, low) in enumerate(hourly.get(day, []) if hourly else []):
+                elapsed = index / 24
+                if index and hourly_check and held:
+                    put = held.kind is OptionKind.PUT
+                    if (opened <= float(held.strike)) if put else (opened >= float(held.strike)):
+                        cost = qty * value(opened, surface, held, day, elapsed)
+                        equity -= cost + qty * FEE
+                        stats["paid"] += cost
+                        stats["fees"] += qty * FEE
+                        stats["breach"] += 1
+                        held = None
+                        if hourly_check == "reopen_now" and day < end:
+                            now_history = [*history[:-1], DailyPrice(day, Decimal(str(opened)))]
+                            d = decide(
+                                day,
+                                now_history,
+                                None,
+                                build_quotes(day, opened, by_contract),
+                                Decimal(str(equity)),
+                                params,
+                            )
+                            if d.action is Action.OPEN:
+                                held, qty = d.contract, float(d.contracts)
+                                premium = qty * value(opened, surface, held, day, elapsed)
+                                equity += premium - qty * FEE
+                                stats["premium"] += premium
+                                stats["fees"] += qty * FEE
+                                stats["opened"] += 1
+                if held:
+                    # Worst mark inside the hour, at today's volatility.
+                    for price in (high, low):
+                        low_mark = equity - qty * value(price, surface, held, day, elapsed)
+                        intraday_dd = min(intraday_dd, low_mark / peak - 1)
         day += dt.timedelta(days=1)
     years = (end - start).days / 365
     return {
@@ -196,13 +224,14 @@ if __name__ == "__main__":
             data[first + dt.timedelta(days=i)] = loaded
     three, one = dt.date(2023, 11, 25), dt.date(2025, 11, 25)
     cases = [
-        ("3y target 7d  (4-14)", three, params(4, 14, 7)),
-        ("3y target 14d (8-21)", three, params(8, 21, 14)),
-        ("3y target 10d (6-17)", three, params(6, 17, 10)),
-        ("1y target 14d (8-21)", one, params(8, 21, 14)),
-        ("3y target 14d, 2x", three, params(8, 21, 14, "2.0")),
-        ("3y target 14d, 3x", three, params(8, 21, 14, "3.0")),
+        ("14d 1x daily check", three, params(8, 21, 14), None),
+        ("14d 1x hourly, reopen now", three, params(8, 21, 14), "reopen_now"),
+        ("14d 1x hourly, reopen 09:00", three, params(8, 21, 14), "reopen_next"),
+        ("14d 2x daily check", three, params(8, 21, 14, "2.0"), None),
+        ("14d 2x hourly, reopen now", three, params(8, 21, 14, "2.0"), "reopen_now"),
+        ("14d 2x hourly, reopen 09:00", three, params(8, 21, 14, "2.0"), "reopen_next"),
+        ("7d 1x daily check", three, params(4, 14, 7), None),
     ]
     hourly = hourly_spot(first, end)
-    for name, start, p in cases:
-        print(f"{name:22}", run(data, start, end, p, hourly))
+    for name, start, p, check in cases:
+        print(f"{name:28}", run(data, start, end, p, hourly, check))
