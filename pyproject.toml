@@ -39,6 +39,9 @@ select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
 "src/arb/obs/zh.py" = ["RUF001", "RUF002", "RUF003"]
 "src/arb/obs/events.py" = ["RUF001", "RUF002", "RUF003"]
 "tests/test_events.py" = ["RUF001", "RUF002", "RUF003"]
+"tests/test_control.py" = ["RUF001", "RUF002", "RUF003"]
+"src/arb/control/*.py" = ["RUF001", "RUF002", "RUF003"]
+"src/arb/strategies/*.py" = ["RUF001", "RUF002", "RUF003"]
 
 [tool.mypy]
 python_version = "3.13"

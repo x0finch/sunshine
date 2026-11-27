@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 from datetime import UTC, date, datetime
 from decimal import Decimal
 
@@ -20,6 +21,8 @@ class MemoryStore:
         self.overrides: dict[str, dict[str, str]] = {}
         self.paused_strategies: set[str] = set()
         self.control_log: list[tuple[datetime, str, str, str]] = []
+        # The control thread writes these while the trading thread reads them.
+        self._control_lock = threading.Lock()
 
     def get_decision(self, day: date) -> DecisionRecord | None:
         return self.decisions.get(day)
@@ -58,23 +61,27 @@ class MemoryStore:
         self._state = (state, reason)
 
     def param_overrides(self) -> dict[str, dict[str, str]]:
-        return {name: dict(values) for name, values in self.overrides.items()}
+        with self._control_lock:
+            return {name: dict(values) for name, values in self.overrides.items()}
 
     def set_param_override(self, strategy: str, key: str, value: str | None) -> None:
-        values = self.overrides.setdefault(strategy, {})
-        if value is None:
-            values.pop(key, None)
-        else:
-            values[key] = value
+        with self._control_lock:
+            values = self.overrides.setdefault(strategy, {})
+            if value is None:
+                values.pop(key, None)
+            else:
+                values[key] = value
 
     def paused(self) -> set[str]:
-        return set(self.paused_strategies)
+        with self._control_lock:
+            return set(self.paused_strategies)
 
     def set_paused(self, strategy: str, paused: bool) -> None:
-        if paused:
-            self.paused_strategies.add(strategy)
-        else:
-            self.paused_strategies.discard(strategy)
+        with self._control_lock:
+            if paused:
+                self.paused_strategies.add(strategy)
+            else:
+                self.paused_strategies.discard(strategy)
 
     def record_control(self, ts: datetime, user: str, command: str, outcome: str) -> None:
         self.control_log.append((ts, user, command, outcome))

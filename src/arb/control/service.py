@@ -1,0 +1,321 @@
+from __future__ import annotations
+
+import secrets
+import threading
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from decimal import Decimal
+from html import escape
+
+from arb.control.tunables import InvalidValue, Tunable, effective
+from arb.control.types import Action, Button, Keyboard, Reply, Status
+from arb.core.ports import Store
+
+CONFIRM_TTL = timedelta(seconds=60)
+STATE_NAMES = {"ACTIVE": "正常", "REDUCING": "只许平仓", "HALTED": "停机"}
+NO_PERMISSION = "无权操作"
+EXPIRED = "按钮已过期，请重新发送 /status"
+HELP_FOOTER = (
+    "点 /status 下方的按钮即可操作。\n"
+    "按钮里没有的数值：<code>/set 参数 数值</code>，例如 <code>/set leverage 1.2</code>\n"
+    "恢复默认：<code>/reset 参数</code>\n"
+    "解除停机只能在服务器上执行，不能在这里操作。"
+)
+
+
+@dataclass(frozen=True, slots=True)
+class StrategyControl:
+    """What a strategy exposes to the operator. Registering one is all a new strategy needs."""
+
+    name: str
+    title: str
+    tunables: tuple[Tunable, ...]
+    defaults: Mapping[str, Decimal]
+    # Hard ceilings from the risk limits; an operator can never set past them.
+    caps: Mapping[str, Decimal]
+    validate: Callable[[Mapping[str, Decimal]], None]
+
+    def tunable(self, key: str) -> Tunable | None:
+        return next((t for t in self.tunables if t.key == key), None)
+
+
+@dataclass(frozen=True, slots=True)
+class _Pending:
+    user_id: int
+    verb: str
+    args: tuple[str, ...]
+    expires: datetime
+
+
+class ControlService:
+    """Operator commands, independent of any chat platform.
+
+    Rules it enforces: only listed operators; a change that adds risk needs a second
+    press; nothing can exceed a risk cap; and it only ever loosens what an operator
+    tightened here (a pause), never a halt raised by the risk layer.
+    """
+
+    def __init__(
+        self,
+        strategies: list[StrategyControl],
+        store: Store,
+        admins: frozenset[int],
+        status: Callable[[], Status | None],
+        enqueue: Callable[[Action], None],
+        now: Callable[[], datetime],
+        boot: str | None = None,
+    ) -> None:
+        self._strategies = {s.name: s for s in strategies}
+        self._store = store
+        self._admins = admins
+        self._status = status
+        self._enqueue = enqueue
+        self._now = now
+        # Buttons from before a restart carry an old value and are refused.
+        self._boot = boot or secrets.token_hex(2)
+        self._pending: dict[str, _Pending] = {}
+        self._lock = threading.Lock()
+
+    # -- read side, used by the trading thread -----------------------------------------
+
+    def params(self, strategy: str) -> dict[str, Decimal]:
+        control = self._strategies[strategy]
+        with self._lock:
+            overrides = self._store.param_overrides().get(strategy, {})
+        values = effective(control.tunables, control.defaults, overrides)
+        for key, cap in control.caps.items():
+            if key in values:
+                values[key] = min(values[key], cap)
+        return values
+
+    def is_paused(self, strategy: str) -> bool:
+        with self._lock:
+            return strategy in self._store.paused()
+
+    # -- entry points ------------------------------------------------------------------
+
+    def handle_command(self, user_id: int, user: str, text: str) -> Reply | None:
+        """A typed command. Strangers get no answer at all, to keep group chats quiet."""
+        if user_id not in self._admins:
+            return None
+        parts = text.strip().split()
+        verb = parts[0].lstrip("/").split("@")[0].lower()
+        args = tuple(parts[1:])
+        if verb in ("start", "status"):
+            return self._status_reply()
+        if verb == "help":
+            return self._help()
+        if verb in ("set", "reset", "pause", "resume", "close", "halt"):
+            return self._dispatch(user_id, user, verb, args, confirmed=False)
+        return Reply(text="不认识这个指令。发送 /help 查看可用操作。")
+
+    def handle_button(self, user_id: int, user: str, data: str) -> Reply:
+        if user_id not in self._admins:
+            return Reply(notice=NO_PERMISSION)
+        boot, _, rest = data.partition("|")
+        if boot != self._boot or not rest:
+            return Reply(notice=EXPIRED)
+        verb, *args = rest.split("|")
+        if verb == "status":
+            return self._status_reply()
+        if verb in ("ok", "no"):
+            return self._resolve(user_id, user, verb, args[0] if args else "")
+        return self._dispatch(user_id, user, verb, tuple(args), confirmed=False)
+
+    def keyboard(self) -> Keyboard:
+        rows: list[tuple[Button, ...]] = []
+        paused = self._store.paused()
+        for control in self._strategies.values():
+            for tunable in control.tunables:
+                if tunable.choices:
+                    rows.append(
+                        tuple(
+                            self._button(
+                                f"{tunable.label} {c}", "set", control.name, tunable.key, c
+                            )
+                            for c in tunable.choices
+                        )
+                    )
+            toggle = (
+                self._button("▶️ 恢复开仓", "resume", control.name)
+                if control.name in paused
+                else self._button("⏸ 暂停开仓", "pause", control.name)
+            )
+            rows.append((toggle, self._button("🚪 立刻平仓", "close", control.name)))
+        rows.append((self._button("🔄 刷新", "status"), self._button("🛑 全部停机", "halt")))
+        return tuple(rows)
+
+    # -- commands ----------------------------------------------------------------------
+
+    def _button(self, text: str, *parts: str) -> Button:
+        return Button(text, "|".join((self._boot, *parts)))
+
+    def _pick(self, args: tuple[str, ...]) -> tuple[StrategyControl | None, tuple[str, ...]]:
+        """The strategy name is optional while there is only one strategy."""
+        if args and args[0] in self._strategies:
+            return self._strategies[args[0]], args[1:]
+        if len(self._strategies) == 1:
+            return next(iter(self._strategies.values())), args
+        return None, args
+
+    def _dispatch(
+        self, user_id: int, user: str, verb: str, args: tuple[str, ...], confirmed: bool
+    ) -> Reply:
+        if verb == "halt":
+            if not confirmed:
+                return self._ask(
+                    user_id, verb, args, "停止全部交易并撤掉挂单？恢复只能在服务器上操作。"
+                )
+            self._enqueue(Action("halt"))
+            return self._done(user, "halt", "已发出停机指令。")
+        control, rest = self._pick(args)
+        if control is None:
+            names = "、".join(self._strategies)
+            return Reply(text=f"请指明策略：{escape(names)}")
+        if verb == "pause":
+            self._store.set_paused(control.name, True)
+            return self._done(
+                user, f"pause {control.name}", f"{control.title}：已暂停开仓，现有持仓不受影响。"
+            )
+        if verb == "resume":
+            self._store.set_paused(control.name, False)
+            return self._done(
+                user, f"resume {control.name}", f"{control.title}：已恢复开仓，下次决策生效。"
+            )
+        if verb == "close":
+            if not confirmed:
+                return self._ask(
+                    user_id,
+                    verb,
+                    (control.name,),
+                    f"{control.title}：立刻买回全部持仓，并暂停开仓？",
+                )
+            self._store.set_paused(control.name, True)
+            self._enqueue(Action("close", control.name))
+            return self._done(
+                user, f"close {control.name}", f"{control.title}：已发出平仓指令，并暂停开仓。"
+            )
+        if verb in ("set", "reset"):
+            return self._change(user_id, user, control, verb, rest, confirmed)
+        return Reply(notice="未知操作")
+
+    def _change(
+        self,
+        user_id: int,
+        user: str,
+        control: StrategyControl,
+        verb: str,
+        args: tuple[str, ...],
+        confirmed: bool,
+    ) -> Reply:
+        needed = 2 if verb == "set" else 1
+        if len(args) != needed:
+            usage = "/set 参数 数值" if verb == "set" else "/reset 参数"
+            return Reply(text=f"用法：<code>{usage}</code>。发送 /help 查看参数。")
+        tunable = control.tunable(args[0])
+        if tunable is None:
+            return Reply(text=f"没有这个参数：{escape(args[0])}。发送 /help 查看参数。")
+        current = self.params(control.name)
+        old = current[tunable.key]
+        try:
+            new = tunable.parse(args[1]) if verb == "set" else control.defaults[tunable.key]
+            cap = control.caps.get(tunable.key)
+            if cap is not None and new > cap:
+                raise InvalidValue(f"{tunable.label}不能超过风控上限 {tunable.show(cap)}")
+            control.validate(current | {tunable.key: new})
+        except InvalidValue as exc:
+            return Reply(text=f"⚠️ 未修改：{escape(str(exc))}", notice="未修改")
+        if new == old and verb == "set":
+            return Reply(text=f"{tunable.label}已经是 {tunable.show(new)}。", notice="无变化")
+        if tunable.adds_risk(old, new) and not confirmed:
+            return self._ask(
+                user_id,
+                verb,
+                (control.name, *args),
+                f"{control.title}：{tunable.label} {tunable.show(old)} → "
+                f"<b>{tunable.show(new)}</b>，风险会增加。确认修改？",
+            )
+        self._store.set_param_override(
+            control.name, tunable.key, tunable.show(new) if verb == "set" else None
+        )
+        return self._done(
+            user,
+            f"{verb} {control.name} {' '.join(args)}",
+            f"{control.title}：{tunable.label} {tunable.show(old)} → <b>{tunable.show(new)}</b>。\n"
+            "下次开仓生效，现有持仓不变。",
+        )
+
+    # -- confirmation ------------------------------------------------------------------
+
+    def _ask(self, user_id: int, verb: str, args: tuple[str, ...], question: str) -> Reply:
+        token = secrets.token_hex(4)
+        with self._lock:
+            self._pending[token] = _Pending(user_id, verb, args, self._now() + CONFIRM_TTL)
+        return Reply(
+            text=f"❓ {question}\n（{int(CONFIRM_TTL.total_seconds())} 秒内有效）",
+            buttons=((self._button("✅ 确认", "ok", token), self._button("取消", "no", token)),),
+            notice="请确认",
+        )
+
+    def _resolve(self, user_id: int, user: str, verb: str, token: str) -> Reply:
+        with self._lock:
+            pending = self._pending.pop(token, None)
+        if pending is None or pending.expires < self._now():
+            return Reply(notice="确认已过期，请重新操作")
+        if pending.user_id != user_id:
+            # Put it back: only the person who asked may confirm.
+            with self._lock:
+                self._pending[token] = pending
+            return Reply(notice=NO_PERMISSION)
+        if verb == "no":
+            return Reply(text="已取消。", notice="已取消")
+        return self._dispatch(user_id, user, pending.verb, pending.args, confirmed=True)
+
+    def _done(self, user: str, command: str, text: str) -> Reply:
+        self._store.record_control(self._now(), user, command, "applied")
+        return Reply(text=f"✅ {text}", notice="已执行")
+
+    # -- views -------------------------------------------------------------------------
+
+    def _status_reply(self) -> Reply:
+        status = self._status()
+        lines = ["<b>📊 当前状态</b>"]
+        if status is None:
+            lines.append("程序刚启动，账户数据还没读到，请稍后点刷新。")
+        else:
+            if status.dry_run:
+                lines[0] += "（演练，不下单）"
+            state = STATE_NAMES.get(status.trading_state, status.trading_state)
+            equity = "—" if status.equity is None else f"{status.equity:.5f}"
+            margin = "—" if status.margin_ratio is None else f"{status.margin_ratio:.2f}"
+            lines += [
+                f"交易状态：<b>{state}</b>",
+                f"权益：<code>{equity}</code> BTC　保证金率：<code>{margin}</code>",
+                f"持仓：{status.position or '无'}",
+            ]
+        paused = self._store.paused()
+        overrides = self._store.param_overrides()
+        for control in self._strategies.values():
+            running = "⏸ 已暂停开仓" if control.name in paused else "运行中"
+            lines += ["", f"<b>{escape(control.title)}</b> · {running}"]
+            values = self.params(control.name)
+            for tunable in control.tunables:
+                cap = control.caps.get(tunable.key)
+                suffix = f"（上限 {tunable.show(cap)}）" if cap is not None else ""
+                mark = " ✎" if tunable.key in overrides.get(control.name, {}) else ""
+                shown = tunable.show(values[tunable.key])
+                lines.append(f"{tunable.label}：<code>{shown}</code>{suffix}{mark}")
+        lines += ["", "✎ 表示已手动调整。参数修改在下次开仓生效。"]
+        return Reply(text="\n".join(lines), buttons=self.keyboard(), notice="已刷新")
+
+    def _help(self) -> Reply:
+        lines = ["<b>📖 可用操作</b>", "/status 查看状态并显示操作按钮", ""]
+        for control in self._strategies.values():
+            lines.append(f"<b>{escape(control.title)}</b>（<code>{control.name}</code>）可调参数：")
+            for tunable in control.tunables:
+                low, high = tunable.show(tunable.minimum), tunable.show(tunable.maximum)
+                lines.append(f"<code>{tunable.key}</code> {tunable.label}，{low} 到 {high}")
+            lines.append("")
+        lines.append(HELP_FOOTER)
+        return Reply(text="\n".join(lines))

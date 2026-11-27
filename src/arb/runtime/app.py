@@ -28,6 +28,8 @@ from arb.config import (
     load_strategy,
     trading_enabled,
 )
+from arb.control.service import ControlService
+from arb.control.telegram import TelegramControl
 from arb.core.ports import Store
 from arb.obs.events import EventFanout
 from arb.obs.metrics import Metrics
@@ -187,8 +189,31 @@ def run() -> None:
     gate = RiskGate(risk.limits, host, store, trading_enabled)
     router = OrderRouter(gate, host, store, events, runtime.dry_run)
     monitor = RiskMonitor(risk.limits, host, store, host, events, host.emergency_close)
-    cycle = sma_strike.build(settings, host, router, store, events)
-    host.bind(poller, metrics, cycle, monitor, store, events, outbox)
+    control = ControlService(
+        strategies=[sma_strike.control(settings, risk.limits)],
+        store=store,
+        admins=runtime.telegram_admin_ids,
+        status=lambda: host.status,
+        enqueue=host.actions.put,
+        now=lambda: datetime.now(UTC),
+    )
+    events.set_keyboard(control.keyboard)
+    cycle = sma_strike.build(
+        settings,
+        host,
+        router,
+        store,
+        events,
+        params_source=lambda: sma_strike.resolve(settings.params, control.params(sma_strike.NAME)),
+        paused=lambda: control.is_paused(sma_strike.NAME),
+    )
+    host.bind(poller, metrics, cycle, monitor, store, events, outbox, runtime.dry_run)
+    bot: TelegramControl | None = None
+    if runtime.telegram_token and runtime.telegram_admin_ids:
+        bot = TelegramControl(runtime.telegram_token, control)
+        bot.start()
+    else:
+        log.warning("telegram control is off: it needs a bot token and an operator id")
 
     node = _build_node(runtime, settings, risk, with_exec=has_keys)
     node.add_strategy(host)
@@ -200,6 +225,8 @@ def run() -> None:
         node.run()
     finally:
         node.dispose()
+        if bot is not None:
+            bot.close()
         poller.close()
         rest.close()
         events.stopped(runtime.version)

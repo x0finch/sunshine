@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
@@ -40,8 +41,12 @@ class DailyCycle:
         check_time: time,
         catchup: timedelta,
         not_ready_alert_after: timedelta = timedelta(minutes=5),
+        params_source: Callable[[], StrategyParams] | None = None,
+        paused: Callable[[], bool] = lambda: False,
     ) -> None:
         self._params = params
+        self._params_source = params_source
+        self._paused = paused
         self._chaser_params = chaser_params
         self._market = market
         self._router = router
@@ -89,6 +94,9 @@ class DailyCycle:
             return
         self._day = day
         self._not_ready_alerted = False
+        if self._params_source is not None:
+            # Read once per day: a change made while the decision runs waits for tomorrow.
+            self._params = self._params_source()
         self.phase = Phase.PENDING
 
     def _evaluate(self, now: datetime) -> None:
@@ -110,6 +118,9 @@ class DailyCycle:
             return
 
         decision = decide(day, history, self._market.position(), quotes, equity, self._params)
+        if decision.action is Action.OPEN and self._paused():
+            # A pause stops new positions only; holding, closing and settling go on.
+            decision = Decision(day, Action.SKIP, "opening paused by operator", decision.signal)
         self._decision = decision
         if decision.action in (Action.HOLD, Action.SKIP):
             self._complete(decision, Decimal(0))

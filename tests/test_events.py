@@ -15,10 +15,12 @@ CALL = contract(utc(2026, 12, 11), 70000, OptionKind.CALL)
 class RecordingOutbox:
     def __init__(self) -> None:
         self.messages: list[str] = []
+        self.buttons: list[tuple] = []
         self.pings: list[str | None] = []
 
-    def message(self, text: str) -> None:
+    def message(self, text: str, buttons: tuple = ()) -> None:
         self.messages.append(text)
+        self.buttons.append(buttons)
 
     def ping(self, url: str | None) -> None:
         self.pings.append(url)
@@ -137,3 +139,15 @@ def test_outbox_sends_html_and_falls_back_to_plain_text() -> None:
     outbox._send("telegram", "<b>标题</b>\n值：<code>a &lt; b</code>")
     assert seen[0]["parse_mode"] == "HTML" and seen[0]["chat_id"] == "42"
     assert "parse_mode" not in seen[1] and seen[1]["text"] == "标题\n值：a < b"
+
+
+def test_decision_and_fill_carry_the_operator_buttons_but_alerts_do_not() -> None:
+    from arb.control.types import Button
+
+    events, outbox = fanout()
+    keyboard = ((Button("刷新", "x|status"),),)
+    events.set_keyboard(lambda: keyboard)
+    record = DecisionRecord(date(2026, 11, 27), True, "HOLD", "strike not breached")
+    events.decision(record, None, None)
+    events.alert("market data is 75s old")
+    assert outbox.buttons == [keyboard, ()]

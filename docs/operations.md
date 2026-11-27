@@ -68,6 +68,32 @@ Go-live order, all on the live account:
    through at least one open and one close or expiry.
 3. Add the real funds.
 
+## Telegram control
+
+The bot that sends notifications also takes commands, by long polling: no inbound port is
+opened. Send `/status` (or pick it from the bot's menu) and use the buttons under the
+reply; decision and fill notifications carry the same buttons.
+
+| Action | Effect | Second press needed |
+|---|---|---|
+| Parameter buttons, `/set <param> <value>`, `/reset <param>` | applies from the next open; the open position is untouched | only when the change adds risk |
+| Pause / resume opening | survives restarts; holding and closing continue | no |
+| Close now | buys the position back at once and pauses opening | yes |
+| Halt everything | trading state HALTED, working orders pulled | yes |
+
+Rules:
+- Only the Telegram users in `TELEGRAM_ADMIN_IDS` (comma-separated numeric ids) can act.
+  Unset, it falls back to `TELEGRAM_CHAT_ID` when that is a private chat. The bot may sit
+  in a group: other members see notifications, and their button presses are refused.
+- A parameter can never pass its cap in `config/risk.yaml`; raising a cap needs a deploy.
+- Telegram only tightens or undoes an operator's own pause. Leaving HALTED or REDUCING
+  still needs the command line below.
+- One bot can be polled by one app only: give every deployed app its own bot.
+- Every applied command is written to the `control_log` table.
+
+A new strategy registers a `StrategyControl` with its list of `Tunable`s; commands,
+buttons and `/help` then cover it without further changes.
+
 ## Trading state
 
 The service moves itself only towards safety: `ACTIVE → REDUCING → HALTED`.
