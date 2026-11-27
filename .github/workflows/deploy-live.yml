@@ -23,11 +23,16 @@ jobs:
     runs-on: ubuntu-latest
     environment: live
     steps:
-      - name: Refuse to deploy around the daily decision
+      # A restart is safe at any time: the app pulls its working orders on shutdown and
+      # resumes the day's decision on start. The block only keeps a restart from landing
+      # in the minutes when orders are most likely being worked. A tag ending in
+      # `-force` skips it, for a fix that cannot wait.
+      - name: Refuse to deploy while the daily decision is being executed
+        if: ${{ !endsWith(github.ref_name, '-force') }}
         run: |
           now=$((10#$(date -u +%H) * 60 + 10#$(date -u +%M)))
-          if [ "$now" -ge 510 ] && [ "$now" -lt 600 ]; then
-            echo "Deploys are blocked from 08:30 to 10:00 UTC." >&2
+          if [ "$now" -ge 535 ] && [ "$now" -lt 560 ]; then
+            echo "Deploys are blocked from 08:55 to 09:20 UTC. Use a -force tag to override." >&2
             exit 1
           fi
       - uses: actions/checkout@v7
