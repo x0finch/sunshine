@@ -49,3 +49,6 @@ class OrderRouter:
 
     def cancel(self, order_id: str) -> None:
         self._broker.cancel(order_id)
+
+    def cancel_all(self) -> None:
+        self._broker.cancel_all()

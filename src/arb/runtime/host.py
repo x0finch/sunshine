@@ -173,6 +173,10 @@ class OptionSellerHost(Strategy):
         except Exception as exc:
             self.log.error(f"halt failed: {exc!r}")
 
+    def emergency_close(self, reason: str, now: datetime) -> None:
+        if self._cycle is not None:
+            self._cycle.emergency_close(now, reason)
+
     def _on_alive(self, _event: TimeEvent) -> None:
         if self._outbox is not None:
             self._outbox.ping(self._alive_url)
@@ -258,6 +262,10 @@ class OptionSellerHost(Strategy):
     def margin_ratio(self) -> Decimal | None:
         account = self._poller.account()
         return account.margin_ratio if account else None
+
+    def unrealized_pnl(self) -> Decimal | None:
+        account = self._poller.account()
+        return account.unrealized if account else None
 
     def index_ts(self) -> datetime | None:
         return self._index_ts

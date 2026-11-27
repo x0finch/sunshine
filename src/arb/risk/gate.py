@@ -56,6 +56,8 @@ class RiskGate:
     def _trading_state(self, intent: OrderIntent, now: datetime) -> Rejection | None:
         state, reason = self._store.get_trading_state()
         if state is TradingState.HALTED:
+            if intent.emergency and intent.intent is Intent.BUY_CLOSE:
+                return None
             return Rejection("trading_state", f"HALTED: {reason}")
         if state is TradingState.REDUCING and intent.intent is not Intent.BUY_CLOSE:
             return Rejection("trading_state", f"REDUCING: {reason}")

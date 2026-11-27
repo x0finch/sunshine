@@ -96,6 +96,7 @@ LIMITS = RiskLimits(
     margin_ratio_alert=D("5"),
     margin_ratio_halt=D("3"),
     max_daily_loss_ratio=D("0.08"),
+    emergency_close_loss_ratio=D("0.15"),
 )
 
 
@@ -110,6 +111,7 @@ class FakeWorld:
     equity_value: Decimal | None = Decimal(1)
     margin: Decimal | None = Decimal(10)
     index_time: datetime | None = None
+    floating: Decimal | None = None
     submitted: list[tuple[str, OrderIntent]] = field(default_factory=list)
     canceled: list[str] = field(default_factory=list)
     cancel_all_calls: int = 0
@@ -157,6 +159,9 @@ class FakeWorld:
 
     def margin_ratio(self) -> Decimal | None:
         return self.margin
+
+    def unrealized_pnl(self) -> Decimal | None:
+        return self.floating
 
     def submit_limit(self, intent: OrderIntent) -> str:
         order_id = f"O-{len(self.submitted) + 1}"

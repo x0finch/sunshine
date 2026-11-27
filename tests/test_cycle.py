@@ -229,3 +229,42 @@ def test_dry_run_decides_but_sends_nothing(last: str) -> None:
     record = rig.store.decisions[DAY.date()]
     assert record.done and record.reason.startswith("dry run")
     assert rig.world.submitted == [] and rig.events.orders == [("DRY-RUN", True)]
+
+
+def test_emergency_close_buys_back_and_does_not_reopen() -> None:
+    rig = Rig()
+    rig.world.fill(PUT, D(-100))
+    rig.clock(DAY)  # the day is decided: hold
+    assert rig.world.submitted == []
+
+    later = DAY + timedelta(hours=5)
+    rig.world.touch(later)
+    rig.cycle.emergency_close(later, "position loss")
+    assert rig.cycle.phase is Phase.CLOSING
+    _, intent = rig.world.submitted[0]
+    assert intent.intent.value == "BUY_CLOSE" and intent.contracts == D(100)
+    assert intent.emergency
+    rig.cycle.emergency_close(later, "position loss")
+    assert len(rig.world.submitted) == 1, "a second trigger does not stack orders"
+
+    rig.fill_last(later)
+    assert rig.cycle.phase is Phase.IDLE
+    rig.clock(later + timedelta(minutes=1))
+    assert len(rig.world.submitted) == 1, "no new position the same day"
+    assert any("emergency close done" in a for a in rig.events.alerts)
+
+
+def test_emergency_close_without_a_position_does_nothing() -> None:
+    rig = Rig()
+    rig.cycle.emergency_close(DAY, "margin")
+    assert rig.cycle.phase is Phase.IDLE and rig.world.submitted == []
+
+
+def test_emergency_close_cancels_a_working_open_first() -> None:
+    rig = Rig()
+    rig.clock(DAY)
+    rig.fill_last(DAY, "30")
+    rig.cycle.emergency_close(DAY + timedelta(seconds=5), "margin")
+    assert rig.world.cancel_all_calls == 1
+    _, intent = rig.world.submitted[-1]
+    assert intent.intent.value == "BUY_CLOSE" and intent.contracts == D(30)

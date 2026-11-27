@@ -55,6 +55,7 @@ class DailyCycle:
         self._chaser: Chaser | None = None
         self._not_ready_alerted = False
         self._decision: Decision | None = None
+        self._emergency = False
 
     def _due(self, day: date) -> datetime:
         return datetime.combine(day, self._check_time, tzinfo=UTC)
@@ -118,6 +119,30 @@ class DailyCycle:
         else:
             self._begin_order(decision, now)
 
+    def emergency_close(self, now: datetime, reason: str) -> None:
+        """Buy back the open position now, outside the daily rule. Never reopens."""
+        if self.phase in (Phase.CLOSING, Phase.AWAIT_FLAT):
+            return
+        position = self._market.position()
+        if position is None or position.contracts >= 0:
+            return
+        if self._chaser is not None:
+            # An open that is still working must not add to the position being closed.
+            self._router.cancel_all()
+        self._emergency = True
+        self._chaser = Chaser(
+            cycle_id=f"{now.astimezone(UTC).date().isoformat()}-EMERGENCY",
+            intent=Intent.BUY_CLOSE,
+            contract=position.contract,
+            contracts=abs(position.contracts),
+            params=self._chaser_params,
+            started_at=now,
+            emergency=True,
+        )
+        self.phase = Phase.CLOSING
+        self._events.alert(f"emergency close of {position.contract.instrument_id}: {reason}")
+        self._tick_chaser(now)
+
     def _begin_order(self, decision: Decision, now: datetime) -> None:
         assert decision.contract is not None
         closing = decision.action is Action.CLOSE
@@ -161,6 +186,9 @@ class DailyCycle:
                 elif result.dry_run:
                     # Nothing was sent, so there is nothing to chase.
                     self._chaser = None
+                    if self._emergency:
+                        self._end_emergency()
+                        return
                     assert self._decision is not None
                     self._complete(
                         replace(self._decision, reason=f"dry run: {self._decision.reason}"),
@@ -175,8 +203,16 @@ class DailyCycle:
 
     def _on_finished(self, finished: Finished) -> None:
         chaser = self._chaser
-        assert chaser is not None and self._decision is not None
+        assert chaser is not None
         self._chaser = None
+        if self._emergency:
+            self._events.alert(
+                f"emergency close {'done' if finished.completed else 'incomplete'}: "
+                f"bought back {finished.filled}"
+            )
+            self._end_emergency()
+            return
+        assert self._decision is not None
         if chaser.intent is Intent.BUY_CLOSE and finished.completed:
             # The new side opens only after the venue confirms the account is flat.
             self.phase = Phase.AWAIT_FLAT
@@ -185,6 +221,13 @@ class DailyCycle:
         if not finished.completed:
             decision = replace(decision, reason=f"{decision.reason}; {finished.reason}")
         self._complete(decision, finished.filled)
+
+    def _end_emergency(self) -> None:
+        # The trading state stays tightened, so nothing reopens until a human resumes.
+        self._emergency = False
+        self._day = None
+        self._decision = None
+        self.phase = Phase.IDLE
 
     def _complete(self, decision: Decision, filled: Decimal) -> None:
         record = self._save(decision, done=True, filled=filled)

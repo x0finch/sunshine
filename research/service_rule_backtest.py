@@ -112,9 +112,10 @@ def hourly_spot(first: dt.date, last: dt.date) -> dict[dt.date, list[float]]:
     return out
 
 
-def run(data, start, end, params: StrategyParams, hourly=None, hourly_check=None):
+def run(data, start, end, params, hourly=None, hourly_check=None, stop_loss=None):
     equity, held, qty, peak, max_dd, mark = 1.0, None, 0.0, 1.0, 0.0, 1.0
     intraday_dd, worst_day, prev_mark = 0.0, 0.0, 1.0
+    entry_premium, emergencies, worst_ratio = 0.0, 0, 0.0
     stats = dict(opened=0, breach=0, expired=0, skipped=0, fees=0.0, premium=0.0, paid=0.0)
     tenors, gaps = [], []
     history: list[DailyPrice] = []
@@ -143,6 +144,7 @@ def run(data, start, end, params: StrategyParams, hourly=None, hourly_check=None
                 elif d.action is Action.OPEN and day < end:
                     held, qty = d.contract, float(d.contracts)
                     premium = qty * value(spot, surface, held, day)
+                    entry_premium = premium
                     equity += premium - qty * FEE
                     stats["premium"] += premium
                     stats["fees"] += qty * FEE
@@ -186,6 +188,19 @@ def run(data, start, end, params: StrategyParams, hourly=None, hourly_check=None
                                 stats["premium"] += premium
                                 stats["fees"] += qty * FEE
                                 stats["opened"] += 1
+                if index and stop_loss and held:
+                    # Emergency exit: floating loss on the position against the equity
+                    # it was opened with. Trading resumes at the next daily check.
+                    worth = qty * value(opened, surface, held, day, elapsed)
+                    worst_ratio = max(
+                        worst_ratio, (worth - entry_premium) / (equity - entry_premium)
+                    )
+                    if (worth - entry_premium) / (equity - entry_premium) > stop_loss:
+                        equity -= worth + qty * FEE
+                        stats["paid"] += worth
+                        stats["fees"] += qty * FEE
+                        emergencies += 1
+                        held = None
                 if held:
                     # Worst mark inside the hour, at today's volatility.
                     for price in (high, low):
@@ -199,6 +214,8 @@ def run(data, start, end, params: StrategyParams, hourly=None, hourly_check=None
         "maxdd%": round(max_dd * 100, 1),
         "intraday_dd%": round(intraday_dd * 100, 1),
         "worst_day%": round(worst_day * 100, 1),
+        "emergency": emergencies,
+        "worst_position_loss%": round(worst_ratio * 100, 1),
         "opened": stats["opened"],
         "breach": stats["breach"],
         "expired": stats["expired"],
@@ -223,15 +240,14 @@ if __name__ == "__main__":
         if loaded:
             data[first + dt.timedelta(days=i)] = loaded
     three, one = dt.date(2023, 11, 25), dt.date(2025, 11, 25)
+    two = params(8, 21, 14, "2.0")
     cases = [
-        ("14d 1x daily check", three, params(8, 21, 14), None),
-        ("14d 1x hourly, reopen now", three, params(8, 21, 14), "reopen_now"),
-        ("14d 1x hourly, reopen 09:00", three, params(8, 21, 14), "reopen_next"),
-        ("14d 2x daily check", three, params(8, 21, 14, "2.0"), None),
-        ("14d 2x hourly, reopen now", three, params(8, 21, 14, "2.0"), "reopen_now"),
-        ("14d 2x hourly, reopen 09:00", three, params(8, 21, 14, "2.0"), "reopen_next"),
-        ("7d 1x daily check", three, params(4, 14, 7), None),
+        ("1x no stop", three, params(8, 21, 14), None, None),
+        ("2x no stop", three, two, None, None),
+        ("2x stop 5%", three, two, None, 0.05),
+        ("2x stop 7.5%", three, two, None, 0.075),
+        ("2x stop 15%", three, two, None, 0.15),
     ]
     hourly = hourly_spot(first, end)
-    for name, start, p, check in cases:
-        print(f"{name:28}", run(data, start, end, p, hourly, check))
+    for name, start, p, check, stop in cases:
+        print(f"{name:14}", run(data, start, end, p, hourly, check, stop))

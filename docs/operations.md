@@ -59,7 +59,8 @@ The service moves itself only towards safety: `ACTIVE → REDUCING → HALTED`.
 
 | Trigger | New state |
 |---|---|
-| Margin ratio under the halt line | REDUCING (closes only) |
+| Margin ratio under the halt line | REDUCING, and the position is bought back at once |
+| Position floating loss over the emergency limit | REDUCING, and the position is bought back at once |
 | Daily equity drop over the limit | HALTED |
 | 09:30 UTC reconciliation mismatch | HALTED |
 | Unexpected error in a callback | HALTED |

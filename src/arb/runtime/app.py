@@ -186,7 +186,7 @@ def run() -> None:
     )
     gate = RiskGate(risk.limits, host, store, trading_enabled)
     router = OrderRouter(gate, host, store, events, runtime.dry_run)
-    monitor = RiskMonitor(risk.limits, host, store, host, events)
+    monitor = RiskMonitor(risk.limits, host, store, host, events, host.emergency_close)
     cycle = sma_strike.build(settings, host, router, store, events)
     host.bind(poller, metrics, cycle, monitor, store, events, outbox)
 

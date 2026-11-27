@@ -63,6 +63,18 @@ The configured target is therefore 14 days. Real contracts cost the idealised re
 several points: the nearest out-of-the-money strike sits on average 0.6–1.3% away from
 the average.
 
+Two more results from the same script:
+
+- **Checking the breach every hour is worse than once a day.** At 1x it gives 7.0% a year
+  (reopening at once) or 11.3% (reopening at the next 09:00) against 15.5%, with no
+  improvement in the deepest intraday loss: most intraday crossings reverse.
+- **Emergency close.** The monitor buys the position back at once when its floating loss
+  passes `emergency_close_loss_ratio` of equity, or when the margin ratio falls under the
+  halt line. At 2x the worst floating loss in three years was 9.9%, so the configured 15%
+  never fired and costs nothing historically; 5% or 7.5% fired 6 and 1 times and lowered
+  the return to about 30% with a deeper drawdown. An emergency buy-back is allowed even
+  when trading is HALTED, since the gate still checks that it only shrinks a short.
+
 Demo caveat seen on the first run: with spot 13% under the average, the demo book had no
 quote at the strikes near the average, so the service correctly skipped the day. The
 live book was quoted (0.0011 / 0.0012 at the same strike). Demo will skip more days than

@@ -81,7 +81,7 @@ def test_account_is_signed_and_parsed(monkeypatch: pytest.MonkeyPatch) -> None:
             )
         return ok(
             [
-                {"instId": "BTC-USD-261204-62000-C", "pos": "-100"},
+                {"instId": "BTC-USD-261204-62000-C", "pos": "-100", "upl": "-0.02"},
                 {"instId": "BTC-USD-261204-50000-P", "pos": "0"},
             ]
         )
@@ -89,6 +89,7 @@ def test_account_is_signed_and_parsed(monkeypatch: pytest.MonkeyPatch) -> None:
     snapshot = rest_with(handler).account("BTC", "BTC-USD")
     assert snapshot.equity == Decimal("1.5") and snapshot.margin_ratio == Decimal("12")
     assert snapshot.positions == {"BTC-USD-261204-62000-C": Decimal(-100)}
+    assert snapshot.unrealized == Decimal("-0.02")
     for request in seen:
         assert request.method == "GET"
         assert request.headers["OK-ACCESS-KEY"] == "key" and request.headers["OK-ACCESS-SIGN"]

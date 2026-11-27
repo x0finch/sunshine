@@ -35,6 +35,8 @@ class AccountSnapshot:
     margin_ratio: Decimal | None
     # Signed contracts by venue instrument id, e.g. "BTC-USD-261204-90000-P".
     positions: dict[str, Decimal]
+    # Venue-reported floating profit on the option positions, in coin.
+    unrealized: Decimal = Decimal(0)
 
 
 @dataclass(frozen=True, slots=True)
@@ -175,8 +177,10 @@ class OkxRest:
             "/api/v5/account/positions", {"instType": "OPTION", "instFamily": family}, signed=True
         )
         positions: dict[str, Decimal] = {}
+        unrealized = Decimal(0)
         for row in rows:
             size = _decimal(row.get("pos"))
             if size:
                 positions[row["instId"]] = positions.get(row["instId"], Decimal(0)) + size
-        return AccountSnapshot(datetime.now(UTC), equity, margin_ratio, positions)
+                unrealized += _decimal(row.get("upl")) or Decimal(0)
+        return AccountSnapshot(datetime.now(UTC), equity, margin_ratio, positions, unrealized)

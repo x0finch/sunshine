@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from decimal import Decimal
 
@@ -13,13 +13,20 @@ class RiskMonitor:
     """Continuous checks. It can only tighten the trading state; a human loosens it."""
 
     def __init__(
-        self, limits: RiskLimits, view: RiskView, store: Store, broker: Broker, events: Events
+        self,
+        limits: RiskLimits,
+        view: RiskView,
+        store: Store,
+        broker: Broker,
+        events: Events,
+        on_emergency: Callable[[str, datetime], None] = lambda reason, now: None,
     ) -> None:
         self._limits = limits
         self._view = view
         self._store = store
         self._broker = broker
         self._events = events
+        self._on_emergency = on_emergency
         self._margin_alerted = False
 
     def restore(self) -> TradingState:
@@ -47,6 +54,7 @@ class RiskMonitor:
             return
         self._store.record_equity(EquitySnapshot(now, equity, None, margin_ratio))
         self._check_margin(margin_ratio, now)
+        self._check_position_loss(equity, now)
         self._check_daily_loss(equity, now)
 
     def _check_margin(self, margin_ratio: Decimal | None, now: datetime) -> None:
@@ -55,7 +63,7 @@ class RiskMonitor:
         halt_at = self._limits.margin_ratio_halt
         alert_at = self._limits.margin_ratio_alert
         if halt_at is not None and margin_ratio < halt_at:
-            self.halt(TradingState.REDUCING, f"margin ratio {margin_ratio} < {halt_at}", now)
+            self._emergency(f"margin ratio {margin_ratio} < {halt_at}", now)
             return
         if alert_at is not None and margin_ratio < alert_at:
             if not self._margin_alerted:
@@ -63,6 +71,25 @@ class RiskMonitor:
                 self._events.alert(f"margin ratio {margin_ratio} below alert line {alert_at}")
             return
         self._margin_alerted = False
+
+    def _emergency(self, reason: str, now: datetime) -> None:
+        """Stop opening and buy the position back now, without waiting for the daily check.
+
+        Called on every sample while the condition holds, so a close that could not start
+        (stale data, a rejected order) is retried.
+        """
+        self.halt(TradingState.REDUCING, reason, now)
+        self._on_emergency(reason, now)
+
+    def _check_position_loss(self, equity: Decimal, now: datetime) -> None:
+        limit = self._limits.emergency_close_loss_ratio
+        floating = self._view.unrealized_pnl()
+        if limit is None or floating is None or floating >= 0:
+            return
+        # Equity already includes the floating loss; measure against equity without it.
+        base = equity - floating
+        if base > 0 and -floating / base > limit:
+            self._emergency(f"position loss {-floating / base:.4f} > {limit}", now)
 
     def _check_daily_loss(self, equity: Decimal, now: datetime) -> None:
         limit = self._limits.max_daily_loss_ratio

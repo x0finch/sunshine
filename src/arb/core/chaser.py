@@ -61,11 +61,13 @@ class Chaser:
         contracts: Decimal,
         params: ChaserParams,
         started_at: datetime,
+        emergency: bool = False,
     ) -> None:
         self.cycle_id = cycle_id
         self.intent = intent
         self.contract = contract
         self.total = contracts
+        self.emergency = emergency
         self.filled = Decimal(0)
         self.finished = False
         self._params = params
@@ -155,7 +157,14 @@ class Chaser:
             self._order_price = price
             actions.append(
                 Submit(
-                    OrderIntent(self.cycle_id, self.intent, self.contract, self.remaining, price)
+                    OrderIntent(
+                        self.cycle_id,
+                        self.intent,
+                        self.contract,
+                        self.remaining,
+                        price,
+                        self.emergency,
+                    )
                 )
             )
             return actions

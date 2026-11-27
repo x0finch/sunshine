@@ -142,6 +142,7 @@ def load_risk(path: Path) -> RiskSettings:
             margin_ratio_alert=_decimal(raw["margin_ratio_alert"]),
             margin_ratio_halt=_decimal(raw["margin_ratio_halt"]),
             max_daily_loss_ratio=_decimal(raw["max_daily_loss_ratio"]),
+            emergency_close_loss_ratio=_decimal(raw["emergency_close_loss_ratio"]),
         ),
         reconcile_time=_time(raw["reconcile_time_utc"]),
         sample_interval_secs=int(raw["sample_interval_secs"]),

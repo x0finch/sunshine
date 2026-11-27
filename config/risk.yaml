@@ -15,6 +15,9 @@ max_buy_premium_to_mark: "0.50"
 margin_ratio_alert: null
 margin_ratio_halt: null
 max_daily_loss_ratio: "0.08"
+# Buy the position back at once when its floating loss passes this share of equity.
+# The worst seen in the three-year backtest at 2x leverage was 9.9%, so 15% never fired.
+emergency_close_loss_ratio: "0.15"
 
 reconcile_time_utc: "09:30"
 sample_interval_secs: 60

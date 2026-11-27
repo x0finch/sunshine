@@ -76,6 +76,9 @@ class OrderIntent:
     contract: OptionContract
     contracts: Decimal
     limit_price: Decimal
+    # A risk-triggered buy-back. It may pass even when trading is halted, because the
+    # gate still verifies that it can only shrink an existing short.
+    emergency: bool = False
 
     @property
     def side(self) -> Side:

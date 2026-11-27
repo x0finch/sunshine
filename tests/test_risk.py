@@ -129,6 +129,10 @@ def test_trading_state(world: FakeWorld) -> None:
     assert gate(world, store).check(buy("50"), NOW) is None
     store.set_trading_state(TradingState.HALTED, "loss")
     assert rule(gate(world, store).check(buy("50"), NOW)) == "trading_state"
+    assert gate(world, store).check(replace(buy("50"), emergency=True), NOW) is None
+    assert rule(gate(world, store).check(replace(buy("51"), emergency=True), NOW)) == "action"
+    halted_sell = gate(world, store).check(replace(sell("10"), emergency=True), NOW)
+    assert rule(halted_sell) == "trading_state"
 
 
 def router(world: FakeWorld, store: MemoryStore, events: RecordingEvents, dry_run: bool):
@@ -154,8 +158,11 @@ def test_dry_run_sends_nothing(world: FakeWorld) -> None:
     assert events.orders == [("DRY-RUN", True)] and len(events.rejects) == 1
 
 
-def monitor(world: FakeWorld, store: MemoryStore, events: RecordingEvents) -> RiskMonitor:
-    return RiskMonitor(LIMITS, world, store, world, events)
+def monitor(
+    world: FakeWorld, store: MemoryStore, events: RecordingEvents, calls: list | None = None
+) -> RiskMonitor:
+    sink = calls if calls is not None else []
+    return RiskMonitor(LIMITS, world, store, world, events, lambda reason, now: sink.append(reason))
 
 
 def test_margin_alert_then_reducing(world: FakeWorld) -> None:
@@ -169,6 +176,30 @@ def test_margin_alert_then_reducing(world: FakeWorld) -> None:
     m.sample(NOW + timedelta(minutes=2))
     assert store.get_trading_state()[0] is TradingState.REDUCING
     assert world.state is TradingState.REDUCING
+
+
+def test_margin_under_the_halt_line_triggers_an_emergency_close(world: FakeWorld) -> None:
+    store, calls = MemoryStore(), []
+    m = monitor(world, store, RecordingEvents(), calls)
+    world.margin = D("2.9")
+    m.sample(NOW)
+    m.sample(NOW + timedelta(minutes=1))
+    assert len(calls) == 2, "repeated while the condition holds so a failed close retries"
+
+
+def test_position_loss_triggers_an_emergency_close(world: FakeWorld) -> None:
+    store, calls = MemoryStore(), []
+    m = monitor(world, store, RecordingEvents(), calls)
+    # Equity 0.87 with a floating loss of 0.13: 13% of the 1.00 it was opened with.
+    world.equity_value, world.floating = D("0.87"), D("-0.13")
+    m.sample(NOW)
+    assert calls == [] and store.get_trading_state()[0] is TradingState.ACTIVE
+    world.equity_value, world.floating = D("0.84"), D("-0.16")
+    m.sample(NOW + timedelta(minutes=1))
+    assert len(calls) == 1 and store.get_trading_state()[0] is TradingState.REDUCING
+    world.floating = D("0.2")
+    m.sample(NOW + timedelta(minutes=2))
+    assert len(calls) == 1
 
 
 def test_daily_loss_halts_and_never_self_recovers(world: FakeWorld) -> None:

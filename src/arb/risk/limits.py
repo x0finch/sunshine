@@ -18,3 +18,6 @@ class RiskLimits:
     margin_ratio_alert: Decimal | None
     margin_ratio_halt: Decimal | None
     max_daily_loss_ratio: Decimal | None
+    # Floating loss on the open position, as a share of the equity it was opened with,
+    # beyond which the position is bought back at once instead of at the daily check.
+    emergency_close_loss_ratio: Decimal | None
