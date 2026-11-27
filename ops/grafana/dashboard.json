@@ -22,10 +22,10 @@
       {
         "name": "app",
         "type": "textbox",
-        "query": "sunshine-arb-demo",
+        "query": "sunshine-live",
         "current": {
-          "text": "sunshine-arb-demo",
-          "value": "sunshine-arb-demo"
+          "text": "sunshine-live",
+          "value": "sunshine-live"
         }
       }
     ]
