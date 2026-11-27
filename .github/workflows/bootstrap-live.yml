@@ -1,0 +1,96 @@
+name: Bootstrap live app
+
+# One-time setup of the live Fly app, run by a human. It creates the app, allocates
+# static egress IPs and stages secrets. It never deploys or starts a machine, and it
+# always stages DRY_RUN=true and TRADING_ENABLED=false.
+#
+# Safe to re-run: an existing app or egress IP is kept. Run it once without the OKX
+# secrets to learn the egress IPs, bind the live key to them, add the OKX secrets to the
+# `live` environment and run it again.
+#
+# FLY_ORG_TOKEN is needed only here. Revoke it once the app exists; deploys use the
+# app-scoped FLY_API_TOKEN in the same environment.
+on:
+  workflow_dispatch:
+    inputs:
+      org:
+        description: Fly organization slug
+        required: true
+        default: personal
+      confirm:
+        description: Type "bootstrap sunshine-live" to confirm
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-live
+  cancel-in-progress: false
+
+env:
+  APP: sunshine-live
+  REGION: sin
+
+jobs:
+  bootstrap:
+    runs-on: ubuntu-latest
+    environment: live
+    env:
+      FLY_API_TOKEN: ${{ secrets.FLY_ORG_TOKEN }}
+    steps:
+      - name: Check confirmation
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+        run: test "$CONFIRM" = "bootstrap $APP"
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+        with:
+          version: 0.5.18
+      - name: Create app
+        env:
+          ORG: ${{ inputs.org }}
+        run: |
+          if flyctl apps list --org "$ORG" --quiet | grep -qx "$APP"; then
+            echo "$APP already exists"
+          else
+            flyctl apps create "$APP" --org "$ORG" --yes
+          fi
+      - name: Allocate egress IPs
+        run: |
+          # A second allocation would bill another pair of IPs, so check by type.
+          if flyctl ips list --app "$APP" --json \
+              | jq -e '[.[] | (.Type // .type // "") | select(startswith("egress"))] | length > 0' >/dev/null; then
+            echo "egress IPs already allocated"
+          else
+            flyctl ips allocate-egress --app "$APP" --region "$REGION" --yes
+          fi
+          echo "Bind the OKX live API key to these egress IPs (IPv4 and IPv6):"
+          flyctl ips list --app "$APP"
+      - name: Stage secrets
+        env:
+          OKX_API_KEY: ${{ secrets.OKX_API_KEY }}
+          OKX_API_SECRET: ${{ secrets.OKX_API_SECRET }}
+          OKX_API_PASSPHRASE: ${{ secrets.OKX_API_PASSPHRASE }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          HEARTBEAT_ALIVE_URL: ${{ secrets.HEARTBEAT_ALIVE_URL }}
+          HEARTBEAT_DECISION_URL: ${{ secrets.HEARTBEAT_DECISION_URL }}
+        # Values go through stdin so they never appear on a command line. Unset ones
+        # are skipped, so a first run without the OKX key still succeeds.
+        run: |
+          {
+            echo "DRY_RUN=true"
+            echo "TRADING_ENABLED=false"
+            for name in OKX_API_KEY OKX_API_SECRET OKX_API_PASSPHRASE DATABASE_URL \
+                        TELEGRAM_BOT_TOKEN TELEGRAM_CHAT_ID \
+                        HEARTBEAT_ALIVE_URL HEARTBEAT_DECISION_URL; do
+              if [ -n "${!name}" ]; then
+                printf '%s=%s\n' "$name" "${!name}"
+              else
+                echo "skipped $name: not set" >&2
+              fi
+            done
+          } | flyctl secrets import --app "$APP" --stage
+          echo "Staged secret names:"
+          flyctl secrets list --app "$APP"

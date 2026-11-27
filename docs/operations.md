@@ -33,9 +33,24 @@ fly secrets set --app sunshine-arb-demo \
 fly tokens create deploy --app sunshine-arb-demo          # -> GitHub secret FLY_API_TOKEN
 ```
 App names are globally unique; if `sunshine-arb-demo` is taken, change `app` in
-`fly.demo.toml`. The live app repeats these steps with `sunshine-arb-live`, and its deploy
-token goes into the GitHub **environment** `live` (required reviewers on), never into
-repository secrets.
+`fly.demo.toml`.
+
+The live app is `sunshine-live` and is set up from GitHub Actions, never by an agent:
+1. Create the GitHub environment `live` with required reviewers **before** the first run;
+   a workflow that names a missing environment creates it unprotected.
+2. In the Fly dashboard pick the organization, then **Tokens**, and create a short-lived
+   org token. Store it as the `live` environment secret `FLY_ORG_TOKEN`, together with
+   `DATABASE_URL`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `HEARTBEAT_ALIVE_URL` and
+   `HEARTBEAT_DECISION_URL`.
+3. Run **Bootstrap live app**. It creates the app, allocates egress IPs, prints them and
+   stages the secrets with `DRY_RUN=true TRADING_ENABLED=false`. It never deploys.
+4. Create the OKX live key (trade only, withdrawal off) bound to those IPs, add
+   `OKX_API_KEY`, `OKX_API_SECRET` and `OKX_API_PASSPHRASE` to the `live` environment and
+   run the bootstrap again.
+5. In the Fly dashboard open `sunshine-live`, then **Tokens**, and create a deploy token:
+   the `live` environment secret `FLY_API_TOKEN`. Revoke the org token and delete
+   `FLY_ORG_TOKEN`.
+6. Deploy with **Deploy live**.
 
 ### GitHub
 - Repository secret `FLY_API_TOKEN`: the demo deploy token.
