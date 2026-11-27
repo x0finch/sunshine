@@ -2,7 +2,7 @@
 
 A trading service on NautilusTrader that runs pluggable arbitrage strategies behind an
 independent risk layer. Phase one: sell roughly two-week OKX coin-margined BTC options
-struck at the 30-day moving average, on the OKX demo environment.
+struck at the 30-day moving average, on one live OKX account.
 
 ## Hard rules (override everything else)
 
@@ -15,8 +15,9 @@ struck at the 30-day moving average, on the OKX demo environment.
    it hands an `OrderIntent` to `OrderRouter`.
 4. **Only humans change risk limits.** `config/risk*.yaml` is protected by CODEOWNERS. An
    agent that needs a change opens a separate pull request and explains why.
-5. **Agents deploy the demo app only.** Deploying, configuring, starting or stopping the
-   live app needs human approval.
+5. **The live app is human-controlled.** There is one app, `sunshine-live`, and it trades
+   real funds. Deploying, configuring, starting or stopping it needs human approval
+   every time; an agent never sets its secrets or switches.
 6. **Follow the official docs, not memory.** Read the docs for the pinned version first
    (index: https://nautilustrader.io/llms.txt). The installed `.pyi` stubs are the ground
    truth for signatures. The 1.x API (`TradingNode`, `on_quote_tick`, …) does not apply.
