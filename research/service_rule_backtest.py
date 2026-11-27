@@ -90,7 +90,7 @@ def run(data, start, end, params: StrategyParams):
     while day <= end:
         if day in data:
             spot, surface, quotes = data[day]
-        history = [h for h in history if h.day != day][-40:] + [DailyPrice(day, Decimal(str(spot)))]
+        history = [*history[-40:], DailyPrice(day, Decimal(str(spot)))]
         if day >= start:
             for _ in range(2):  # a close and a reopen may both happen on one day
                 position = Position(held, Decimal(str(-qty))) if held else None
