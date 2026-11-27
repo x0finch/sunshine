@@ -151,3 +151,16 @@ def test_decision_and_fill_carry_the_operator_buttons_but_alerts_do_not() -> Non
     events.decision(record, None, None)
     events.alert("market data is 75s old")
     assert outbox.buttons == [keyboard, ()]
+
+
+def test_an_open_decision_names_the_parameters_it_used() -> None:
+    events, outbox = fanout()
+    events.set_used_params(lambda: "杠杆 <code>2</code> · 到期目标天数 <code>14</code>")
+    opened = DecisionRecord(date(2026, 12, 11), True, "OPEN", "strike 68000 nearest to average")
+    held = DecisionRecord(date(2026, 12, 12), True, "HOLD", "strike not breached")
+    events.decision(opened, None, None)
+    events.decision(held, None, None)
+    assert outbox.messages[0].endswith(
+        "本次使用：杠杆 <code>2</code> · 到期目标天数 <code>14</code>"
+    )
+    assert "本次使用" not in outbox.messages[1]

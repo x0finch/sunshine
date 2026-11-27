@@ -20,6 +20,7 @@ class MemoryStore:
         self._state: tuple[TradingState, str] = (TradingState.ACTIVE, "")
         self.overrides: dict[str, dict[str, str]] = {}
         self.paused_strategies: set[str] = set()
+        self.opened_with: dict[str, dict[str, str]] = {}
         self.control_log: list[tuple[datetime, str, str, str]] = []
         # The control thread writes these while the trading thread reads them.
         self._control_lock = threading.Lock()
@@ -71,6 +72,14 @@ class MemoryStore:
                 values.pop(key, None)
             else:
                 values[key] = value
+
+    def open_params(self) -> dict[str, dict[str, str]]:
+        with self._control_lock:
+            return {name: dict(values) for name, values in self.opened_with.items()}
+
+    def set_open_params(self, strategy: str, values: dict[str, str]) -> None:
+        with self._control_lock:
+            self.opened_with[strategy] = dict(values)
 
     def paused(self) -> set[str]:
         with self._control_lock:

@@ -79,6 +79,7 @@ def build(
     events: Events,
     params_source: Callable[[], StrategyParams] | None = None,
     paused: Callable[[], bool] = lambda: False,
+    on_opened: Callable[[], None] = lambda: None,
 ) -> DailyCycle:
     """Sell a roughly two-week option struck at the 30-day moving average.
 
@@ -97,4 +98,5 @@ def build(
         catchup=settings.catchup,
         params_source=params_source,
         paused=paused,
+        on_opened=on_opened,
     )

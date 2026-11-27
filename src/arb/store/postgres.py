@@ -148,6 +148,21 @@ class PostgresStore:
             (strategy, key, value),
         )
 
+    def open_params(self) -> dict[str, dict[str, str]]:
+        result: dict[str, dict[str, str]] = {}
+        for strategy, key, value in self._run("SELECT strategy, key, value FROM open_params"):
+            result.setdefault(strategy, {})[key] = value
+        return result
+
+    def set_open_params(self, strategy: str, values: dict[str, str]) -> None:
+        with psycopg.connect(self._dsn, connect_timeout=self._timeout) as conn:
+            conn.execute("DELETE FROM open_params WHERE strategy = %s", (strategy,))
+            for key, value in values.items():
+                conn.execute(
+                    "INSERT INTO open_params (strategy, key, value) VALUES (%s,%s,%s)",
+                    (strategy, key, value),
+                )
+
     def paused(self) -> set[str]:
         return {row[0] for row in self._run("SELECT strategy FROM strategy_pause")}
 

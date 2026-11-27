@@ -57,10 +57,15 @@ class EventFanout:
         self._decision_url = decision_heartbeat_url
         self._tag = "（演练，不下单）" if dry_run else ""
         self._keyboard: Callable[[], Keyboard] = lambda: ()
+        self._used_params: Callable[[], str] = lambda: ""
 
     def set_keyboard(self, keyboard: Callable[[], Keyboard]) -> None:
         """Attach the operator buttons to the messages an operator is likely to act on."""
         self._keyboard = keyboard
+
+    def set_used_params(self, describe: Callable[[], str]) -> None:
+        """Supplies the parameter line shown when a decision opens a position."""
+        self._used_params = describe
 
     def _send(self, title: str, lines: list[str], actionable: bool = False) -> None:
         buttons = self._keyboard() if actionable else ()
@@ -100,6 +105,9 @@ class EventFanout:
             else "无"
         )
         lines += [f"持仓：{held}", f"权益：{_code(_num(equity, 5))} BTC"]
+        used = self._used_params() if record.action == "OPEN" else ""
+        if used:
+            lines.append(f"本次使用：{used}")
         self._send(f"📋 每日决策 {record.day}", lines, actionable=True)
         self._outbox.ping(self._decision_url)
 

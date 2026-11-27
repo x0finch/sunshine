@@ -198,14 +198,18 @@ def run() -> None:
         now=lambda: datetime.now(UTC),
     )
     events.set_keyboard(control.keyboard)
+    events.set_used_params(lambda: control.describe_used(sma_strike.NAME))
     cycle = sma_strike.build(
         settings,
         host,
         router,
         store,
         events,
-        params_source=lambda: sma_strike.resolve(settings.params, control.params(sma_strike.NAME)),
+        params_source=lambda: sma_strike.resolve(
+            settings.params, control.snapshot(sma_strike.NAME)
+        ),
         paused=lambda: control.is_paused(sma_strike.NAME),
+        on_opened=lambda: control.record_open(sma_strike.NAME),
     )
     host.bind(
         poller, metrics, cycle, monitor, store, events, outbox, runtime.dry_run, sma_strike.NAME

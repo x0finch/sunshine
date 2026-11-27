@@ -140,8 +140,8 @@ def test_one_strategy_goes_straight_to_its_page() -> None:
         "权益：<code>0.09996</code> BTC",
         "保证金率：<code>28.55</code>",
         "<b>均线期权</b> · 运行中",
-        f"持仓：{HELD}",
-        "杠杆：<code>1</code>（上限 2）",
+        f"<b>当前持仓</b>（按开仓时的参数）\n{HELD}",
+        "<b>下次开仓</b>\n杠杆：<code>1</code>（上限 2）",
         "到期目标天数：<code>7</code>",
     ):
         assert part in reply.text, part
@@ -188,7 +188,7 @@ def test_an_action_refreshes_the_page_it_was_pressed_on() -> None:
     assert rig.store.paused() == {"us_stocks"} and not rig.service.is_paused("sma_strike")
 
     reply = rig.press("set|us_stocks|per_stock|1000")
-    assert "单票上限：<code>1000</code> ✎" in reply.text
+    assert "单票上限：<code>1000</code>" in reply.text
     assert rig.service.params("us_stocks")["per_stock"] == D(1000)
     assert rig.leverage() == D(1), "strategies do not share parameters"
 
@@ -215,6 +215,52 @@ def test_the_button_under_notifications_opens_a_new_message() -> None:
     assert not reply.edit and "<b>📊 当前状态</b>" in reply.text
 
 
+# -- set values against the values in use -----------------------------------------------
+
+
+def test_a_change_is_marked_until_the_next_open_uses_it() -> None:
+    rig = Rig(TWO_X)
+    rig.service.snapshot("sma_strike")
+    rig.service.record_open("sma_strike")
+    page = rig.cmd("/status").text
+    assert "杠杆 1 · 到期目标天数 7 · 最短到期天数 4 · 最长到期天数 14 · 价差上限 0.25" in page
+    assert "与当前持仓不同" not in page
+
+    rig.confirm(rig.press("set|sma_strike|leverage|2"))
+    page = rig.cmd("/status").text
+    assert "杠杆 1 · 到期目标天数 7" in page, "the open position keeps what it was opened with"
+    assert "杠杆：<code>2</code>（上限 2） ← 与当前持仓不同" in page
+    assert page.count("与当前持仓不同") == 1, "only the changed parameter is marked"
+
+    rig.service.snapshot("sma_strike")
+    rig.service.record_open("sma_strike")
+    page = rig.cmd("/status").text
+    assert "杠杆 2 · 到期目标天数 7" in page and "与当前持仓不同" not in page
+
+
+def test_an_open_records_the_values_the_decision_started_with() -> None:
+    rig = Rig()
+    rig.service.snapshot("sma_strike")
+    rig.cmd("/set leverage 0.5")  # changed while the order is still being worked
+    rig.service.record_open("sma_strike")
+    assert rig.store.open_params()["sma_strike"]["leverage"] == "1"
+    assert "杠杆 <code>1</code> · 到期目标天数 <code>7</code>" in rig.service.describe_used(
+        "sma_strike"
+    )
+
+
+def test_no_position_and_unrecorded_positions_show_no_marker() -> None:
+    rig = Rig()
+    rig.cmd("/set leverage 0.5")
+    page = rig.cmd("/status").text
+    assert "（按开仓时的参数）" in page and "与当前持仓不同" not in page, "opened before recording"
+
+    rig.service.record_open("sma_strike")
+    rig.status = replace(rig.status, positions={})  # type: ignore[type-var]
+    page = rig.cmd("/status").text
+    assert "<b>当前持仓</b>\n无" in page and "与当前持仓不同" not in page
+
+
 # -- changes ----------------------------------------------------------------------------
 
 
@@ -222,7 +268,7 @@ def test_lowering_risk_applies_at_once_and_is_logged() -> None:
     rig = Rig()
     reply = rig.press("set|sma_strike|leverage|0.5")
     assert reply.notice == "均线期权：杠杆 1 → 0.5。下次开仓生效，现有持仓不变。"
-    assert "杠杆：<code>0.5</code>（上限 1） ✎" in reply.text
+    assert "杠杆：<code>0.5</code>（上限 1）" in reply.text
     assert rig.leverage() == D("0.5")
     assert rig.store.control_log[-1][2] == "set sma_strike leverage 0.5"
 
@@ -363,6 +409,29 @@ def test_a_changed_leverage_sizes_the_next_open() -> None:
     cycle, world = cycle_rig(rig.store, rig.service)
     cycle.on_clock(DAY)
     assert world.submitted[0][1].contracts == D(50)
+
+
+def test_an_open_that_fills_reports_it_and_a_close_does_not() -> None:
+    rig = Rig()
+    cycle, world = cycle_rig(rig.store, rig.service)
+    opened: list[int] = []
+    cycle._on_opened = lambda: opened.append(1)
+    cycle.on_clock(DAY)
+    order_id = world.submitted[0][0]
+    world.fill(PUT, D(-30))
+    cycle.on_order_filled(order_id, D(30), DAY)
+    assert opened == [], "still working the rest"
+    cycle.on_order_filled(order_id, D(70), DAY)
+    assert opened == [1]
+
+    rig = Rig()
+    cycle, world = cycle_rig(rig.store, rig.service)
+    cycle._on_opened = lambda: opened.append(2)
+    world.history_rows = flat_history(DAY.date(), last="70000")
+    world.fill(PUT, D(-100))
+    cycle.on_clock(DAY)
+    cycle.on_order_filled(world.submitted[0][0], D(100), DAY)
+    assert opened == [1]
 
 
 def test_pause_blocks_opening_but_not_closing() -> None:

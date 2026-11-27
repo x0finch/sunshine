@@ -43,10 +43,12 @@ class DailyCycle:
         not_ready_alert_after: timedelta = timedelta(minutes=5),
         params_source: Callable[[], StrategyParams] | None = None,
         paused: Callable[[], bool] = lambda: False,
+        on_opened: Callable[[], None] = lambda: None,
     ) -> None:
         self._params = params
         self._params_source = params_source
         self._paused = paused
+        self._on_opened = on_opened
         self._chaser_params = chaser_params
         self._market = market
         self._router = router
@@ -229,6 +231,8 @@ class DailyCycle:
             self.phase = Phase.AWAIT_FLAT
             return
         decision = self._decision
+        if chaser.intent is Intent.SELL_OPEN and finished.filled > 0:
+            self._on_opened()
         if not finished.completed:
             decision = replace(decision, reason=f"{decision.reason}; {finished.reason}")
         self._complete(decision, finished.filled)

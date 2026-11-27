@@ -44,6 +44,8 @@ class MirroredStore:
         for strategy, values in self._durable.param_overrides().items():
             for key, value in values.items():
                 self._memory.set_param_override(strategy, key, value)
+        for strategy, values in self._durable.open_params().items():
+            self._memory.set_open_params(strategy, values)
         for strategy in self._durable.paused():
             self._memory.set_paused(strategy, True)
         opening = self._durable.day_open_equity(today)
@@ -112,6 +114,13 @@ class MirroredStore:
     def set_param_override(self, strategy: str, key: str, value: str | None) -> None:
         self._memory.set_param_override(strategy, key, value)
         self._queue.put(lambda: self._durable.set_param_override(strategy, key, value))
+
+    def open_params(self) -> dict[str, dict[str, str]]:
+        return self._memory.open_params()
+
+    def set_open_params(self, strategy: str, values: dict[str, str]) -> None:
+        self._memory.set_open_params(strategy, values)
+        self._queue.put(lambda: self._durable.set_open_params(strategy, values))
 
     def paused(self) -> set[str]:
         return self._memory.paused()

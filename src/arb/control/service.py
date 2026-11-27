@@ -87,6 +87,7 @@ class ControlService:
         # Buttons from before a restart carry an old value and are refused.
         self._boot = boot or secrets.token_hex(2)
         self._pending: dict[str, _Pending] = {}
+        self._snapshots: dict[str, dict[str, Decimal]] = {}
         self._lock = threading.Lock()
 
     # -- read side, used by the trading thread -----------------------------------------
@@ -100,6 +101,35 @@ class ControlService:
             if key in values:
                 values[key] = min(values[key], cap)
         return values
+
+    def snapshot(self, strategy: str) -> dict[str, Decimal]:
+        """The values a decision is about to run with; kept so an open can record them."""
+        values = self.params(strategy)
+        with self._lock:
+            self._snapshots[strategy] = values
+        return values
+
+    def record_open(self, strategy: str) -> None:
+        """Remember what the new position was opened with, to show pending changes later."""
+        control = self._strategies[strategy]
+        with self._lock:
+            values = self._snapshots.get(strategy)
+        if values is None:
+            values = self.params(strategy)
+        self._store.set_open_params(
+            strategy, {t.key: t.show(values[t.key]) for t in control.tunables}
+        )
+
+    def describe_used(self, strategy: str) -> str:
+        """One line for the decision notice: the parameter values this open ran with."""
+        control = self._strategies[strategy]
+        with self._lock:
+            values = self._snapshots.get(strategy)
+        if values is None:
+            values = self.params(strategy)
+        return " · ".join(
+            f"{t.label} <code>{t.show(values[t.key])}</code>" for t in control.tunables
+        )
 
     def is_paused(self, strategy: str) -> bool:
         with self._lock:
@@ -326,22 +356,36 @@ class ControlService:
         status = self._status()
         single = len(self._strategies) == 1
         paused = control.name in self._store.paused()
-        overridden = self._store.param_overrides().get(control.name, {})
-        held = (status.positions.get(control.name) if status else None) or "无"
+        held = status.positions.get(control.name) if status else None
+        used = self._store.open_params().get(control.name, {}) if held else {}
         lines = [
             *self._account_lines(status),
             "",
             f"<b>{escape(control.title)}</b> · {'⏸ 已暂停开仓' if paused else '运行中'}",
-            f"持仓：{held}",
+            "",
         ]
+        if held:
+            lines += ["<b>当前持仓</b>（按开仓时的参数）", held]
+            if used:
+                lines.append(
+                    " · ".join(
+                        f"{t.label} {escape(used[t.key])}"
+                        for t in control.tunables
+                        if t.key in used
+                    )
+                )
+        else:
+            lines += ["<b>当前持仓</b>", "无"]
+        lines += ["", "<b>下次开仓</b>"]
         values = self.params(control.name)
         for tunable in control.tunables:
             cap = control.caps.get(tunable.key)
             suffix = f"（上限 {tunable.show(cap)}）" if cap is not None else ""
-            mark = " ✎" if tunable.key in overridden else ""
             shown = tunable.show(values[tunable.key])
-            lines.append(f"{tunable.label}：<code>{shown}</code>{suffix}{mark}")
-        lines += ["", "✎ 表示已手动调整。参数修改在下次开仓生效。"]
+            # Only a recorded value can differ; a position opened before values were
+            # recorded shows no marker rather than a guess.
+            pending = " ← 与当前持仓不同" if used.get(tunable.key, shown) != shown else ""
+            lines.append(f"{tunable.label}：<code>{shown}</code>{suffix}{pending}")
 
         rows: list[tuple[Button, ...]] = [
             tuple(

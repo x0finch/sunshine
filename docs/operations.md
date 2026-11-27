@@ -93,6 +93,11 @@ Rules:
 - One bot can be polled by one app only: give every deployed app its own bot.
 - Every applied command is written to the `control_log` table.
 
+A strategy page shows two sets of values: what the open position was opened with
+(recorded at each open) and what the next open will use. A parameter whose set value
+differs from the one in use is marked until the next open picks it up; the decision
+notice for that open lists the values it ran with.
+
 A new strategy registers a `StrategyControl` with its list of `Tunable`s; commands,
 buttons and `/help` then cover it without further changes.
 
