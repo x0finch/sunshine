@@ -108,6 +108,7 @@ class OptionSellerHost(Strategy):
         self._metrics: Metrics
         self._cycle: DailyCycle | None = None
         self._dry_run = False
+        self._control_name = ""
         # Written by the trading thread, read by the control thread.
         self.status: Status | None = None
         self.actions: queue.Queue[Action] = queue.Queue()
@@ -126,6 +127,7 @@ class OptionSellerHost(Strategy):
         events: Events,
         outbox: Outbox,
         dry_run: bool,
+        control_name: str,
     ) -> None:
         self._poller = poller
         self._metrics = metrics
@@ -135,6 +137,7 @@ class OptionSellerHost(Strategy):
         self._events = events
         self._outbox = outbox
         self._dry_run = dry_run
+        self._control_name = control_name
 
     def _now(self) -> datetime:
         now: datetime = self.clock.utc_now()
@@ -200,7 +203,7 @@ class OptionSellerHost(Strategy):
             ts=now,
             equity=account.equity if account else None,
             margin_ratio=account.margin_ratio if account else None,
-            position=held,
+            positions={self._control_name: held} if held else {},
             trading_state=self._store.get_trading_state()[0].value,
             dry_run=self._dry_run,
         )

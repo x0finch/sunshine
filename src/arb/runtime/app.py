@@ -207,7 +207,9 @@ def run() -> None:
         params_source=lambda: sma_strike.resolve(settings.params, control.params(sma_strike.NAME)),
         paused=lambda: control.is_paused(sma_strike.NAME),
     )
-    host.bind(poller, metrics, cycle, monitor, store, events, outbox, runtime.dry_run)
+    host.bind(
+        poller, metrics, cycle, monitor, store, events, outbox, runtime.dry_run, sma_strike.NAME
+    )
     bot: TelegramControl | None = None
     if runtime.telegram_token and runtime.telegram_admin_ids:
         bot = TelegramControl(runtime.telegram_token, control)

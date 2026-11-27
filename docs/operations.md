@@ -72,7 +72,9 @@ Go-live order, all on the live account:
 
 The bot that sends notifications also takes commands, by long polling: no inbound port is
 opened. Send `/status` (or pick it from the bot's menu) and use the buttons under the
-reply; decision and fill notifications carry the same buttons.
+reply. With one strategy that reply is the strategy's page; with several it is an overview
+with one button per strategy. Pressing a button rewrites the page in place. Decision and
+fill notifications carry a single button that opens the same page.
 
 | Action | Effect | Second press needed |
 |---|---|---|

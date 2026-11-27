@@ -20,10 +20,36 @@ MAX_COMMAND_AGE_SECS = 120
 RETRY_SECS = 5
 CONFLICT_RETRY_SECS = 30
 HTTP_CONFLICT = 409
+HTTP_BAD_REQUEST = 400
+HTTP_TOO_MANY = 429
+MAX_RETRY_AFTER_SECS = 30
+MAX_MESSAGE_CHARS = 4096
 MENU = [
     {"command": "status", "description": "查看状态和操作按钮"},
     {"command": "help", "description": "可调参数和用法"},
 ]
+
+
+def split_message(text: str, limit: int = MAX_MESSAGE_CHARS) -> list[str]:
+    """Break a message at line ends so each part fits Telegram's size limit."""
+    parts: list[str] = []
+    current = ""
+    for line in text.split("\n"):
+        while len(line) > limit:
+            if current:
+                parts.append(current)
+                current = ""
+            parts.append(line[:limit])
+            line = line[limit:]
+        candidate = f"{current}\n{line}" if current else line
+        if len(candidate) > limit:
+            parts.append(current)
+            current = line
+        else:
+            current = candidate
+    if current or not parts:
+        parts.append(current)
+    return parts
 
 
 def inline_keyboard(buttons: Keyboard) -> dict[str, Any]:
@@ -59,6 +85,18 @@ class TelegramControl:
 
     def _call(self, method: str, **payload: Any) -> Any:
         response = self._client.post(f"{self._base}/{method}", json=payload)
+        if response.status_code == HTTP_TOO_MANY:
+            # Telegram says how long to back off; honour it once, then give up.
+            wait = response.json().get("parameters", {}).get("retry_after", 1)
+            self._stop.wait(min(float(wait), MAX_RETRY_AFTER_SECS))
+            response = self._client.post(f"{self._base}/{method}", json=payload)
+        if (
+            response.status_code == HTTP_BAD_REQUEST
+            and method == "editMessageText"
+            and "not modified" in response.json().get("description", "")
+        ):
+            # Refreshing a page whose content did not change is refused; that is fine.
+            return None
         response.raise_for_status()
         return response.json().get("result")
 
@@ -99,10 +137,15 @@ class TelegramControl:
             query = update["callback_query"]
             sender = query["from"]
             reply = self._service.handle_button(sender["id"], _name(sender), query.get("data", ""))
-            self._call("answerCallbackQuery", callback_query_id=query["id"], text=reply.notice)
+            self._call(
+                "answerCallbackQuery",
+                callback_query_id=query["id"],
+                text=reply.notice,
+                show_alert=reply.alert,
+            )
             message = query.get("message")
             if reply.text and message:
-                self._send(message["chat"]["id"], reply)
+                self._send(message["chat"]["id"], reply, message.get("message_id"))
             return
         message = update.get("message") or {}
         text = message.get("text", "")
@@ -116,16 +159,23 @@ class TelegramControl:
         if answer is not None and answer.text:
             self._send(message["chat"]["id"], answer)
 
-    def _send(self, chat_id: int, reply: Reply) -> None:
-        payload: dict[str, Any] = {
-            "chat_id": chat_id,
-            "text": reply.text,
-            "parse_mode": "HTML",
-            "disable_web_page_preview": True,
-        }
-        if reply.buttons:
-            payload["reply_markup"] = inline_keyboard(reply.buttons)
-        self._call("sendMessage", **payload)
+    def _send(self, chat_id: int, reply: Reply, on_message: int | None = None) -> None:
+        parts = split_message(reply.text)
+        markup = {"reply_markup": inline_keyboard(reply.buttons)} if reply.buttons else {}
+        common = {"chat_id": chat_id, "parse_mode": "HTML", "disable_web_page_preview": True}
+        if reply.edit and on_message is not None and len(parts) == 1:
+            # An empty keyboard is sent on purpose: it removes the buttons of the old page.
+            self._call(
+                "editMessageText",
+                message_id=on_message,
+                text=parts[0],
+                reply_markup=inline_keyboard(reply.buttons),
+                **common,
+            )
+            return
+        for index, part in enumerate(parts):
+            last = index == len(parts) - 1
+            self._call("sendMessage", text=part, **common, **(markup if last else {}))
 
 
 def _name(sender: dict[str, Any]) -> str:

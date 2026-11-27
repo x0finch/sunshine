@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
@@ -16,11 +17,18 @@ class Button:
 
 @dataclass(frozen=True, slots=True)
 class Reply:
-    """What goes back to the operator: a message, and/or a short pop-up for a button press."""
+    """What goes back to the operator.
+
+    `text` is a message; `notice` is the short pop-up a button press gets. `edit` asks
+    the transport to rewrite the message the button sits on instead of sending a new
+    one, which keeps a chat from filling up with pages. `alert` makes the pop-up modal.
+    """
 
     text: str = ""
     buttons: Keyboard = ()
     notice: str = ""
+    edit: bool = False
+    alert: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,7 +38,8 @@ class Status:
     ts: datetime
     equity: Decimal | None
     margin_ratio: Decimal | None
-    position: str | None
+    # Open position per strategy name, already formatted; absent means flat.
+    positions: Mapping[str, str]
     trading_state: str
     dry_run: bool
 
