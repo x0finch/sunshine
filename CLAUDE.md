@@ -102,12 +102,16 @@ Checked against the installed `2.0.0rc9` stubs. Look here before building anythi
 Undocumented parts of a pre-release may be incomplete: prove them with a small experiment
 before a design depends on them.
 
-Known gaps that forced our own code: no index candles and no venue equity or margin ratio
-in the OKX adapter, no event at option expiry on a live venue, no Python call to set the
-engine's trading state, no TLS in the framework's PostgreSQL client, no execution algorithm
-usable on a live node from Python (the native TWAP registers on a backtest engine only), and Polymarket's Chainlink streams
-(`PolymarketCryptoPrice`, `PolymarketCryptoTwap`) need venue API keys, so the validation
-environment reads the public feed with the `websockets` library (see `docs/findings.md`).
+Known gaps that forced our own code, each checked against the source at the pinned tag
+(evidence in `docs/findings.md`): no index candles and no venue equity or margin ratio in
+the OKX adapter; no event at option expiry on a live venue; no Python call to set the
+engine's trading state; no TLS in the framework's PostgreSQL client; no execution
+algorithm usable on a live node from Python (the native TWAP registers on a backtest
+engine only); Polymarket's Chainlink streams (`PolymarketCryptoPrice`,
+`PolymarketCryptoTwap`) need venue API keys, so the validation environment reads the
+public feed with the `websockets` library; the simulated venue needs an index instrument
+the OKX adapter does not load before it can settle options
+(`runtime/settlement_index.py`).
 
 ## Commands
 

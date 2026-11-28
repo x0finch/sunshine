@@ -31,8 +31,9 @@ unverified until M0 runs on the demo account.
    our gate covers it.
 4. **Quotes, marks and deltas come from the framework's streams, for a watchlist only**:
    the expiry today's decision would trade, both kinds, the three listed strikes on each
-   side of the moving average, plus anything held (about a dozen contracts). Subscribing the whole chain (~300)
-   hit OKX's subscription throttle and starved the feed; 60 contracts ran clean.
+   side of the moving average, plus anything held (about a dozen contracts). Subscribing
+   the whole chain (~300) hit OKX's subscription throttle and starved the feed; 60
+   contracts ran clean.
 5. **Reprice is cancel-then-resubmit**, not amend, so two orders can never be live together
    whatever the venue does with an amend.
 6. **Price sanity is one-sided**: a sell may not be more than 20% under mark, a buy not more
@@ -82,11 +83,27 @@ quote at the strikes near the average, so the service correctly skipped the day.
 live book was quoted (0.0011 / 0.0012 at the same strike). Demo will skip more days than
 live would.
 
+## Framework gaps, with evidence
+
+Checked on 2026-11-28 against the source and docs at tag `v2.0.0rc9`, and by experiment
+where marked.
+
+| Gap | Evidence |
+|---|---|
+| OKX account state carries no venue equity or margin ratio | Source: `parse_account_state` reads `cashBal`/`availBal` and `imr`/`mmr`; `totalEq`, `mgnRatio`, `upl` are deserialized and dropped; the margin ratio only reaches a log line. Docs agree. `Portfolio.equity` exists but is computed by the framework. |
+| No index candles on OKX | Source: no `index-candle` endpoint or channel. Experiment: the index is not an instrument, OKX rejects the subscription, and perpetual candles differ from the index by about 35 USD. |
+| Trading state cannot be set from Python | Source: `set_trading_state` exists only in Rust; no binding. |
+| No expiry event for options on a live venue | Source and docs: the OKX adapter emits no `InstrumentClose`; a settled position is closed by reconciliation at its entry price. |
+| No execution algorithm for a Python live node | Source: the native TWAP registers on a backtest engine only and slices market orders; OKX "chase" orders cannot be submitted through the adapter. |
+| PostgreSQL client without TLS | Source: `sqlx` is built without a TLS feature. Experiment: an SSL-only local server rejects it and the process aborts. Redis is the other backend and supports TLS. |
+| Polymarket Chainlink streams need API keys | Experiment: the venue answers `auth_required`. |
+| Simulated venue cannot settle OKX options as loaded | Experiment: without an index instrument named after the coin the position stays open with one warning; with it, settlement is correct (zero out of the money, intrinsic value in the money). |
+
 ## Not done
 
-- **M2 inside the framework.** The replication above is a standalone script, not a
-  NautilusTrader backtest of the service's own code path.
-- **Anything needing credentials**: demo orders, fills, fees, account equity and margin
-  ratio parsing, reconciliation, settlement. Margin-ratio lines stay unset until the
-  venue's ratio is seen on the demo account.
-- **Deployment.** Files and workflows exist; no app was created and nothing was deployed.
+- **A live order cycle on streamed quotes with real keys.** Everything on the live path was
+  run without credentials; orders, fills and the held-position watchlist were exercised
+  only against the simulated venue.
+- **Margin-ratio lines** stay unset in `config/risk.yaml` until a human sets them.
+- **Strategy state through the framework** (`on_save` / `on_load`): it works with Redis
+  over TLS or Postgres without; our own PostgreSQL tables are used instead.
