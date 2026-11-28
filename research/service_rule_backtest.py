@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import os
 import math
 import pathlib
 import statistics
@@ -28,7 +29,8 @@ from ma_strike_real_iv import implied_vol
 from arb.core.decision import Action, StrategyParams, decide
 from arb.core.types import DailyPrice, OptionContract, OptionKind, OptionQuote, Position
 
-CACHE = pathlib.Path(__file__).parent / ".cache"
+CURRENCY = os.environ.get("BACKTEST_CCY", "BTC")
+CACHE = pathlib.Path(__file__).parent / ".cache" / ("" if CURRENCY == "BTC" else CURRENCY)
 FEE = 0.0003
 FEAR_GREED_URL = "https://api.alternative.me/fng/?limit=0"
 EXPIRY_HOUR = 8
@@ -99,7 +101,7 @@ def hourly_spot(first: dt.date, last: dt.date) -> dict[dt.date, list[float]]:
             nxt = min(cursor + dt.timedelta(days=150), stop)
             bars = call(
                 "get_tradingview_chart_data",
-                instrument_name="BTC-PERPETUAL",
+                instrument_name=f"{CURRENCY}-PERPETUAL",
                 start_timestamp=int(cursor.timestamp() * 1000),
                 end_timestamp=int(nxt.timestamp() * 1000),
                 resolution=60,

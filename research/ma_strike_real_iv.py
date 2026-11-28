@@ -9,13 +9,15 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import os
 import pathlib
 import statistics
 import sys
 
 from ma_strike_backtest import bs
 
-CACHE = pathlib.Path(__file__).parent / ".cache"
+CURRENCY = os.environ.get("BACKTEST_CCY", "BTC")
+CACHE = pathlib.Path(__file__).parent / ".cache" / ("" if CURRENCY == "BTC" else CURRENCY)
 SMA_DAYS = 30
 
 
