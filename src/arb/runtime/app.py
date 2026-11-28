@@ -51,6 +51,8 @@ log = logging.getLogger(__name__)
 CONFIG_DIR = Path(os.environ.get("ARB_CONFIG_DIR", "config"))
 ACCOUNT_ID = "OKX-001"
 POLL_INTERVAL_SECS = 5.0
+# Per expiry and option kind, on each side of the moving average.
+WATCH_STRIKES_PER_SIDE = 3
 CONNECT_TIMEOUT_SECS = 60
 POSITION_CHECK_INTERVAL_SECS = 60.0
 OPEN_CHECK_INTERVAL_SECS = 10.0
@@ -178,7 +180,7 @@ def run() -> None:
     host = OptionSellerHost(
         HostConfig(
             family=settings.family,
-            window_days=settings.params.max_days + 1,
+            watch_strikes_per_side=WATCH_STRIKES_PER_SIDE,
             clock_interval_secs=settings.clock_interval_secs,
             sample_interval_secs=risk.sample_interval_secs,
             reconcile_time=risk.reconcile_time,
@@ -215,7 +217,16 @@ def run() -> None:
         on_opened=lambda: control.record_open(sma_strike.NAME),
     )
     host.bind(
-        poller, metrics, cycle, monitor, store, events, outbox, runtime.dry_run, sma_strike.NAME
+        poller,
+        metrics,
+        cycle,
+        monitor,
+        store,
+        events,
+        outbox,
+        runtime.dry_run,
+        sma_strike.NAME,
+        params=lambda: sma_strike.resolve(settings.params, control.snapshot(sma_strike.NAME)),
     )
     bot: TelegramControl | None = None
     if runtime.telegram_token and (runtime.telegram_admin_ids or runtime.telegram_viewer_chats):

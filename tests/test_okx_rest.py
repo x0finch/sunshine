@@ -46,27 +46,6 @@ def test_daily_index_takes_the_open_of_the_check_time_candle() -> None:
     ]
 
 
-def test_chain_merges_tickers_marks_and_bs_delta() -> None:
-    def handler(request: httpx.Request) -> httpx.Response:
-        assert request.headers["x-simulated-trading"] == "1"
-        path = request.url.path
-        if path.endswith("/tickers"):
-            return ok(
-                [
-                    {"instId": "A", "bidPx": "0.01", "askPx": "0.012"},
-                    {"instId": "B", "bidPx": "", "askPx": "0.5"},
-                ]
-            )
-        if path.endswith("/mark-price"):
-            return ok([{"instId": "A", "markPx": "0.011"}])
-        return ok([{"instId": "A", "deltaBS": "-0.25", "delta": "-0.26"}])
-
-    rows = rest_with(handler).chain("BTC-USD").rows
-    assert rows["A"].bid == Decimal("0.01") and rows["A"].mark == Decimal("0.011")
-    assert rows["A"].delta == Decimal("-0.25")
-    assert rows["B"].bid is None and rows["B"].delta is None
-
-
 def test_account_is_signed_and_parsed(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("OKX_API_KEY", "key")
     monkeypatch.setenv("OKX_API_SECRET", SECRET)
@@ -104,7 +83,7 @@ def test_public_calls_carry_no_credentials(monkeypatch: pytest.MonkeyPatch) -> N
         assert "x-simulated-trading" not in request.headers
         return ok([])
 
-    rest_with(handler, demo=False).chain("BTC-USD")
+    rest_with(handler, demo=False).daily_index_prices("BTC-USD", 30)
 
 
 def test_venue_error_code_raises() -> None:
@@ -112,7 +91,7 @@ def test_venue_error_code_raises() -> None:
         return httpx.Response(200, json={"code": "50011", "msg": "rate limit", "data": []})
 
     with pytest.raises(OkxError):
-        rest_with(handler).chain("BTC-USD")
+        rest_with(handler).daily_index_prices("BTC-USD", 30)
 
 
 def test_poller_keeps_last_good_data_and_alerts_once() -> None:
@@ -132,12 +111,12 @@ def test_poller_keeps_last_good_data_and_alerts_once() -> None:
         interval_secs=5, with_account=False, paper_equity=Decimal(1), on_error=alerts.append,
     )  # fmt: skip
     poller.refresh()
-    chain = poller.chain()
-    assert chain is not None and "A" in chain.rows
+    history = poller.history()
+    assert history
     account = poller.account()
     assert account is not None and account.equity == Decimal(1)
 
     healthy["on"] = False
     for _ in range(8):
         poller.refresh()
-    assert poller.chain() is chain and len(alerts) == 1
+    assert poller.history() == history and len(alerts) == 1

@@ -39,20 +39,6 @@ class AccountSnapshot:
     unrealized: Decimal = Decimal(0)
 
 
-@dataclass(frozen=True, slots=True)
-class ChainRow:
-    bid: Decimal | None
-    ask: Decimal | None
-    mark: Decimal | None
-    delta: Decimal | None
-
-
-@dataclass(frozen=True, slots=True)
-class ChainSnapshot:
-    ts: datetime
-    rows: dict[str, ChainRow]
-
-
 def _decimal(raw: Any) -> Decimal | None:
     return Decimal(raw) if raw not in (None, "") else None
 
@@ -136,30 +122,6 @@ class OkxRest:
         return [
             DailyPrice(datetime.fromtimestamp(ts / 1000, UTC).date(), price) for ts, price in latest
         ]
-
-    def chain(self, family: str) -> ChainSnapshot:
-        """Quotes, marks and Black-Scholes deltas for every option in the family.
-
-        Three family-wide calls replace hundreds of per-contract stream subscriptions,
-        which OKX throttles hard enough to starve the feed. Demo and live have separate
-        books, so the demo header applies to these public endpoints too.
-        """
-        family_params = {"instType": "OPTION", "instFamily": family}
-        tickers = self._get("/api/v5/market/tickers", family_params, signed=False)
-        marks = self._get("/api/v5/public/mark-price", family_params, signed=False)
-        summary = self._get("/api/v5/public/opt-summary", {"instFamily": family}, signed=False)
-        mark_by_id = {row["instId"]: _decimal(row.get("markPx")) for row in marks}
-        delta_by_id = {row["instId"]: _decimal(row.get("deltaBS")) for row in summary}
-        rows = {
-            row["instId"]: ChainRow(
-                bid=_decimal(row.get("bidPx")),
-                ask=_decimal(row.get("askPx")),
-                mark=mark_by_id.get(row["instId"]),
-                delta=delta_by_id.get(row["instId"]),
-            )
-            for row in tickers
-        }
-        return ChainSnapshot(datetime.now(UTC), rows)
 
     def account(self, currency: str, family: str) -> AccountSnapshot:
         balance = self._get("/api/v5/account/balance", {"ccy": currency}, signed=True)

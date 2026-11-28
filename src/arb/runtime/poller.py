@@ -9,7 +9,7 @@ from decimal import Decimal
 import httpx
 
 from arb.core.types import DailyPrice
-from arb.runtime.okx_rest import AccountSnapshot, ChainSnapshot, OkxError, OkxRest
+from arb.runtime.okx_rest import AccountSnapshot, OkxError, OkxRest
 
 log = logging.getLogger(__name__)
 
@@ -17,7 +17,7 @@ FAILURES_BEFORE_ALERT = 6
 
 
 class VenuePoller:
-    """Keeps venue truth (option chain, equity, margin ratio, positions, index history) fresh.
+    """Keeps venue truth (equity, margin ratio, positions, index history) fresh.
 
     Runs on its own thread so a slow HTTP call never stalls the trading loop; readers
     get the last good snapshot and decide for themselves whether it is fresh enough.
@@ -48,7 +48,6 @@ class VenuePoller:
         self._on_error = on_error
         self._lock = threading.Lock()
         self._account: AccountSnapshot | None = None
-        self._chain: ChainSnapshot | None = None
         self._history: list[DailyPrice] = []
         self._stop = threading.Event()
         self._failures = 0
@@ -65,10 +64,6 @@ class VenuePoller:
     def account(self) -> AccountSnapshot | None:
         with self._lock:
             return self._account
-
-    def chain(self) -> ChainSnapshot | None:
-        with self._lock:
-            return self._chain
 
     def history(self) -> list[DailyPrice]:
         with self._lock:
@@ -89,9 +84,6 @@ class VenuePoller:
                 history = self._rest.daily_index_prices(self._index_symbol, self._history_days)
                 with self._lock:
                     self._history = history
-            chain = self._rest.chain(self._family)
-            with self._lock:
-                self._chain = chain
             if self._with_account:
                 snapshot = self._rest.account(self._currency, self._family)
                 with self._lock:

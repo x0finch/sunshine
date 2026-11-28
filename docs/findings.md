@@ -12,7 +12,7 @@ unverified until M0 runs on the demo account.
 | Does OKX demo support BTC-USD option orders, with usable quotes? | Demo lists 812 BTC-USD options; 465 are two-sided, including 33–59 per weekly expiry. Displayed size is often 1 contract, so a 100-contract order will fill slowly or partially. Order placement itself is untested. | Quotes verified; orders unverified |
 | How to get 30 daily 08:00 UTC index prices at startup? | Not through the adapter (no index candles). Public REST `history-index-candles`: the open of the intraday candle starting 08:00 UTC. Daily bars open at 16:00 or 00:00 UTC and are useless here. Demo publishes its own index series, a few dollars off live. | Verified |
 | How does a component set the engine to HALTED? | It cannot. `2.0.0rc9` has no Python call for the risk engine's trading state. Our risk gate enforces ACTIVE / REDUCING / HALTED itself and pulls working orders on HALTED. | Verified (absence) |
-| Which delta convention, and how to get Black-Scholes? | The stream carries both; `greeks_convention="BLACK_SCHOLES"` selects it. We read `deltaBS` from the public `opt-summary` endpoint instead, one call for the whole chain. | Verified |
+| Which delta convention, and how to get Black-Scholes? | The stream carries both; each contract gets one message per convention, and we keep the one marked `BLACK_SCHOLES`. | Verified |
 | Contract multiplier, minimum size, tick | Multiplier 0.01 BTC, lot and minimum 1 contract, tick 0.0001 BTC, inverse, settles in BTC, expires 08:00 UTC. Always read from the instrument, never hard-coded. | Verified on demo |
 | Real OKX option fees vs the backtest's 0.03% | Not checked: the fee endpoint needs credentials. | Open |
 | What does expiry look like in the framework? | No event at all. The settled position lingers in the framework cache. We take positions from OKX's own positions endpoint and treat "the venue shows flat" as settlement done. | From source and docs; unverified live |
@@ -29,15 +29,17 @@ unverified until M0 runs on the demo account.
 3. **No per-order notional cap in the framework risk engine.** It is keyed by exact
    instrument id, which cannot be listed ahead for weekly options. The leverage rule in
    our gate covers it.
-4. **Quotes, marks and deltas come from three family-wide REST calls every 5 seconds**, not
-   from stream subscriptions. Subscribing ~300 contracts hit OKX's subscription throttle
-   and starved the feed. Only the index price uses the stream.
+4. **Quotes, marks and deltas come from the framework's streams, for a watchlist only**:
+   the expiry today's decision would trade, both kinds, the three listed strikes on each
+   side of the moving average, plus anything held (about a dozen contracts). Subscribing the whole chain (~300)
+   hit OKX's subscription throttle and starved the feed; 60 contracts ran clean.
 5. **Reprice is cancel-then-resubmit**, not amend, so two orders can never be live together
    whatever the venue does with an amend.
 6. **Price sanity is one-sided**: a sell may not be more than 20% under mark, a buy not more
    than 50% over. A symmetric 20% band would contradict the close cap of 1.5 × mark.
-7. **Quote freshness uses the snapshot fetch time.** OKX only updates a quiet contract's
-   own timestamp when its book changes.
+7. **A quote is as old as the newer of its book and mark updates.** The book stream speaks
+   only when the top changes; the mark stream arrives every second, so a quiet book on a
+   contract whose mark is still arriving is current.
 
 ## Strategy change (2026-11-27)
 
