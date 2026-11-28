@@ -31,7 +31,7 @@ from arb.obs import zh
 from arb.obs.metrics import Metrics
 from arb.obs.outbox import Outbox
 from arb.risk.monitor import RiskMonitor
-from arb.runtime import shared, watchdog
+from arb.runtime import settlement_index, shared, watchdog
 from arb.runtime.okx_rest import AccountSnapshot
 from arb.runtime.poller import VenuePoller
 
@@ -379,6 +379,8 @@ class OptionSellerHost(Strategy):
 
     def on_index_price(self, index: Any) -> None:
         self._index_ts = _dt(index.ts_event)
+        if self._simulated:
+            settlement_index.relay(index)
 
     def on_quote(self, quote: Any) -> None:
         bid = Decimal(str(quote.bid_price)) if quote.bid_size.as_double() > 0 else None

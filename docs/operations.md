@@ -73,10 +73,11 @@ Go-live order, all on the live account:
 Same image, `ARB_ENV=sandbox`: live market data, simulated execution, no trading keys.
 It runs the Polymarket paper strategy and the live option-selling strategy on a simulated
 0.1 BTC account, through the same gate, router and daily cycle as live. This replaces
-watching a `DRY_RUN` on the live app as the way to try a change. Option expiry there is
-untested: the framework's simulated venue has settlement logic for options, but it needs
-an underlying instrument the OKX adapter does not load, so a position may simply stop
-counting at expiry with its final result not booked.
+watching a `DRY_RUN` on the live app as the way to try a change. At expiry the simulated venue
+settles an option against the last index price within a minute (`runtime/settlement_index.py`
+supplies the index instrument it needs): out of the money at zero, in the money at
+intrinsic value. That is the index at the sweep, not OKX's delivery price, and no exercise
+fee or margin is modelled.
 It redeploys on every push to `main` (`deploy-demo.yml`). One-time setup by a human:
 
 ```

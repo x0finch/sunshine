@@ -34,7 +34,7 @@ from nautilus_trader.adapters.sandbox import (
     SandboxExecutionClientFactory,
 )
 from nautilus_trader.common import Environment, LogLevel
-from nautilus_trader.config import LiveRiskEngineConfig, LoggerConfig
+from nautilus_trader.config import DataClientConfig, LiveRiskEngineConfig, LoggerConfig
 from nautilus_trader.execution import CappedOptionFeeModel, StaticLatencyModel
 from nautilus_trader.live import LiveNode
 from nautilus_trader.model import AccountId, AccountType, BookType, Money, OmsType, TraderId
@@ -44,7 +44,7 @@ from arb.config import CONFIG_DIR, Runtime, load_strategy
 from arb.obs.events import EventFanout
 from arb.obs.metrics import Metrics, PaperMetrics
 from arb.obs.outbox import Outbox
-from arb.runtime import shared, watchdog
+from arb.runtime import settlement_index, shared, watchdog
 from arb.runtime.app import POLL_INTERVAL_SECS, option_seller_wiring
 from arb.runtime.okx_rest import OkxRest
 from arb.runtime.poller import VenuePoller
@@ -103,6 +103,10 @@ def _add_polymarket(builder: Any, venue: dict[str, Any]) -> Any:
 
 def _add_okx(builder: Any, venue: dict[str, Any]) -> Any:
     fees = venue["fees"]
+    settlement_index.configure(venue["family"].split("-")[0])
+    builder = builder.add_data_client(
+        settlement_index.CLIENT_NAME, settlement_index.SettlementIndexFactory, DataClientConfig()
+    )
     return builder.add_data_client(
         None,
         OKXDataClientFactory(),
