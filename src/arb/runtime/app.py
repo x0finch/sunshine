@@ -137,52 +137,20 @@ def _build_store(
     return mirrored, mirrored
 
 
-def run() -> None:
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
-    # httpx logs full request URLs at INFO, and the Telegram URL carries the bot token.
-    logging.getLogger("httpx").setLevel(logging.WARNING)
-    watchdog.enable()
+def option_seller_wiring(
+    runtime: Runtime,
+    store: Store,
+    events: EventFanout,
+    poller: VenuePoller,
+    metrics: Metrics,
+    outbox: Outbox,
+    bots: list[TelegramControl],
+) -> Callable[[OptionSellerHost, StrategySettings, RiskSettings], None]:
+    """How an option-selling strategy built by the framework gets its risk layer.
 
-    runtime = Runtime.from_env()
-    env = yaml.safe_load((CONFIG_DIR / ENV_FILE).read_text())
-    listed = env["strategies"]
-    if len(listed) != 1:
-        raise RuntimeError("the live node runs exactly one strategy on its one account")
-    entry = listed[0]
-    settings = load_strategy(CONFIG_DIR / entry["config"]["settings_file"])
-    risk = load_risk(CONFIG_DIR / entry["config"]["risk_file"])
-
-    has_keys = OkxRest.has_credentials()
-    if not has_keys and not runtime.dry_run:
-        raise RuntimeError("OKX credentials are required unless DRY_RUN is true")
-    if not has_keys:
-        log.warning("no OKX credentials: public market data only, paper equity for decisions")
-
-    metrics = Metrics()
-    metrics.serve(runtime.metrics_port)
-    outbox = Outbox(runtime.telegram_token, runtime.telegram_chat_id)
-    outbox.start()
-    events = EventFanout(metrics, outbox, runtime.heartbeat_decision_url, runtime.dry_run)
-    store, mirrored = _build_store(runtime, events.alert)
-
-    check = settings.check_time
-    rest = OkxRest(
-        demo=runtime.environment != "live",
-        check_time_ms=(check.hour * 3600 + check.minute * 60) * 1000,
-    )
-    poller = VenuePoller(
-        rest=rest,
-        currency=settings.family.split("-")[0],
-        family=settings.family,
-        index_symbol=settings.index_symbol,
-        history_days=settings.params.ma_window,
-        check_time=check,
-        interval_secs=POLL_INTERVAL_SECS,
-        with_account=has_keys,
-        paper_equity=runtime.paper_equity,
-        on_error=events.alert,
-    )
-    bots: list[TelegramControl] = []
+    Shared by the live node and the validation node, so both run the same gate, router,
+    monitor and daily cycle; only the venue behind them differs.
+    """
 
     def wire(host: OptionSellerHost, settings: StrategySettings, risk: RiskSettings) -> None:
         gate = RiskGate(risk.limits, host, store, trading_enabled)
@@ -231,6 +199,56 @@ def run() -> None:
         else:
             log.warning("telegram control is off: it needs a bot token and a chat or operator id")
 
+    return wire
+
+
+def run() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    # httpx logs full request URLs at INFO, and the Telegram URL carries the bot token.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    watchdog.enable()
+
+    runtime = Runtime.from_env()
+    env = yaml.safe_load((CONFIG_DIR / ENV_FILE).read_text())
+    listed = env["strategies"]
+    if len(listed) != 1:
+        raise RuntimeError("the live node runs exactly one strategy on its one account")
+    entry = listed[0]
+    settings = load_strategy(CONFIG_DIR / entry["config"]["settings_file"])
+    risk = load_risk(CONFIG_DIR / entry["config"]["risk_file"])
+
+    has_keys = OkxRest.has_credentials()
+    if not has_keys and not runtime.dry_run:
+        raise RuntimeError("OKX credentials are required unless DRY_RUN is true")
+    if not has_keys:
+        log.warning("no OKX credentials: public market data only, paper equity for decisions")
+
+    metrics = Metrics()
+    metrics.serve(runtime.metrics_port)
+    outbox = Outbox(runtime.telegram_token, runtime.telegram_chat_id)
+    outbox.start()
+    events = EventFanout(metrics, outbox, runtime.heartbeat_decision_url, runtime.dry_run)
+    store, mirrored = _build_store(runtime, events.alert)
+
+    check = settings.check_time
+    rest = OkxRest(
+        demo=runtime.environment != "live",
+        check_time_ms=(check.hour * 3600 + check.minute * 60) * 1000,
+    )
+    poller = VenuePoller(
+        rest=rest,
+        currency=settings.family.split("-")[0],
+        family=settings.family,
+        index_symbol=settings.index_symbol,
+        history_days=settings.params.ma_window,
+        check_time=check,
+        interval_secs=POLL_INTERVAL_SECS,
+        with_account=has_keys,
+        paper_equity=runtime.paper_equity,
+        on_error=events.alert,
+    )
+    bots: list[TelegramControl] = []
+    wire = option_seller_wiring(runtime, store, events, poller, metrics, outbox, bots)
     shared.provide_wiring(wire)
     node = _build_node(runtime, settings, risk, with_exec=has_keys)
     node.add_strategy_from_config(

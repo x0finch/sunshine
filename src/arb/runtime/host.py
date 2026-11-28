@@ -32,6 +32,7 @@ from arb.obs.metrics import Metrics
 from arb.obs.outbox import Outbox
 from arb.risk.monitor import RiskMonitor
 from arb.runtime import shared, watchdog
+from arb.runtime.okx_rest import AccountSnapshot
 from arb.runtime.poller import VenuePoller
 
 CLOCK_TIMER = "arb-clock"
@@ -47,12 +48,14 @@ class HostConfig(StrategyConfig):
         settings_file: str,
         risk_file: str,
         watch_strikes_per_side: int,
+        simulated: bool = False,
         **_kwargs: Any,
     ) -> None:
         super().__init__()
         self.settings_file = settings_file
         self.risk_file = risk_file
         self.watch_strikes_per_side = watch_strikes_per_side
+        self.simulated = simulated
 
 
 def guarded[**P](method: Callable[P, None]) -> Callable[P, None]:
@@ -94,6 +97,7 @@ class OptionSellerHost(Strategy):
         risk = load_risk(CONFIG_DIR / config.risk_file)
         self._family = settings.family
         self._watch_strikes_per_side = config.watch_strikes_per_side
+        self._simulated = config.simulated
         self._clock_interval = timedelta(seconds=settings.clock_interval_secs)
         self._sample_interval = timedelta(seconds=risk.sample_interval_secs)
         self._reconcile_time = risk.reconcile_time
@@ -211,7 +215,7 @@ class OptionSellerHost(Strategy):
 
     def _publish_status(self, now: datetime) -> None:
         assert self._store is not None
-        account = self._poller.account()
+        account = self._account()
         position = self.position()
         held = None
         notes: tuple[str, ...] = ()
@@ -269,7 +273,7 @@ class OptionSellerHost(Strategy):
 
     def _update_metrics(self, now: datetime) -> None:
         m = self._metrics
-        account = self._poller.account()
+        account = self._account()
         if account is not None:
             if account.equity is not None:
                 m.equity.set(float(account.equity))
@@ -339,7 +343,7 @@ class OptionSellerHost(Strategy):
             for instrument in self.cache.instruments(venue=OKX_VENUE)
             if (contract := self._contract(instrument)) is not None
         ]
-        account = self._poller.account()
+        account = self._account()
         held = [f"{symbol}.{OKX_VENUE}" for symbol in account.positions] if account else []
         wanted = watchlist(
             contracts,
@@ -398,21 +402,58 @@ class OptionSellerHost(Strategy):
             _dt(greeks.ts_event),
         )
 
+    def _account(self) -> AccountSnapshot | None:
+        if not self._simulated:
+            return self._poller.account()
+        return self._simulated_account()
+
+    def _simulated_account(self) -> AccountSnapshot | None:
+        """The framework's simulated account, in the shape the venue's REST account has.
+
+        Short options are marked to market so equity moves as it would at the venue.
+        The simulated venue does not settle an option at expiry: an expired position
+        simply stops counting, and its final profit or loss is not booked.
+        """
+        account = self.portfolio.account(venue=OKX_VENUE)
+        if account is None:
+            return None
+        now = self._now()
+        coin = self._family.split("-")[0]
+        equity = sum(
+            (b.total.as_decimal() for b in account.balances().values() if b.currency.code == coin),
+            Decimal(0),
+        )
+        positions: dict[str, Decimal] = {}
+        unrealized = Decimal(0)
+        for position in self.cache.positions_open(venue=OKX_VENUE):
+            instrument_id = str(position.instrument_id)
+            contract = self.contract(instrument_id)
+            if contract is None or contract.expiry <= now:
+                continue
+            signed = Decimal(str(position.signed_qty))
+            entry = Decimal(str(position.avg_px_open))
+            mark = self._marks.get(instrument_id)
+            price = mark[0] if mark else entry
+            positions[instrument_id.removesuffix(f".{OKX_VENUE}")] = signed
+            equity += signed * contract.multiplier * price
+            unrealized += signed * contract.multiplier * (price - entry)
+        return AccountSnapshot(now, equity, None, positions, unrealized)
+
     # -- MarketView / RiskView -------------------------------------------------------
 
     def history(self) -> list[t.DailyPrice]:
         return self._poller.history()
 
     def equity(self) -> Decimal | None:
-        account = self._poller.account()
+        account = self._account()
         return account.equity if account else None
 
     def margin_ratio(self) -> Decimal | None:
-        account = self._poller.account()
+        account = self._account()
         return account.margin_ratio if account else None
 
     def unrealized_pnl(self) -> Decimal | None:
-        account = self._poller.account()
+        account = self._account()
         return account.unrealized if account else None
 
     def index_ts(self) -> datetime | None:
@@ -458,7 +499,7 @@ class OptionSellerHost(Strategy):
         return result
 
     def _venue_positions(self) -> list[t.Position] | None:
-        account = self._poller.account()
+        account = self._account()
         if account is None:
             return None
         positions = []
