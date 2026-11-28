@@ -1,0 +1,11 @@
+# What the live node runs. One strategy: it owns the one OKX account.
+strategies:
+  - strategy_path: "arb.runtime.host:OptionSellerHost"
+    config_path: "arb.runtime.host:HostConfig"
+    config:
+      strategy_id: "SmaStrike-001"
+      use_hyphens_in_client_order_ids: false
+      settings_file: strategy.sma_strike.yaml
+      risk_file: risk.yaml
+      # Per option kind, on each side of the moving average.
+      watch_strikes_per_side: 3

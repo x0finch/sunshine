@@ -6,7 +6,9 @@ cannot be handed objects. The entry point puts the shared ones here before the n
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
 from arb.obs.metrics import PaperMetrics
 from arb.obs.outbox import Outbox
@@ -30,3 +32,18 @@ def services() -> Services:
     if _services is None:
         raise RuntimeError("shared services were not provided before the node started")
     return _services
+
+
+_wiring: Callable[..., None] | None = None
+
+
+def provide_wiring(wiring: Callable[..., None]) -> None:
+    """Register how a configuration-built strategy gets its collaborators."""
+    global _wiring
+    _wiring = wiring
+
+
+def wire(strategy: Any, *context: Any) -> None:
+    if _wiring is None:
+        raise RuntimeError("no wiring was provided before the strategy was built")
+    _wiring(strategy, *context)

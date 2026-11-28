@@ -57,15 +57,15 @@ src/arb/
   obs/         metrics, Telegram and heartbeat outbox, event fan-out
   control/     operator commands: tunable parameters, pause, close, halt (Telegram)
 config/        one YAML per strategy, one risk YAML per strategy family, and
-               env/sandbox.yaml listing what the validation environment runs
+               env/live.yaml and env/sandbox.yaml listing what each environment runs
 tests/         unit tests on fakes; no framework or network needed
 ```
 
 Adding a strategy means one file in `strategies/` and one YAML in `config/`. Shared
 pieces (chaser, risk, notifications) never move into a strategy file. A new strategy
-starts in `config/env/sandbox.yaml`, where the framework loads it by import path
-(`ImportableStrategyConfig`); it takes only JSON values, so shared services come from
-`runtime/shared.py`.
+starts in `config/env/sandbox.yaml`. In both environments the framework loads
+strategies by import path (`ImportableStrategyConfig`); that takes only JSON values, so
+a strategy gets its collaborators through `runtime/shared.py`.
 
 ## Design rules
 

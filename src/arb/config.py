@@ -13,6 +13,7 @@ from arb.core.chaser import ChaserParams
 from arb.core.decision import StrategyParams
 from arb.risk.limits import RiskLimits
 
+CONFIG_DIR = Path(os.environ.get("ARB_CONFIG_DIR", "config"))
 TRUE_VALUES = {"1", "true", "yes", "on"}
 
 

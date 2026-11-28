@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import queue
 from collections.abc import Callable
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from functools import wraps
 from typing import Any, cast
@@ -20,6 +20,7 @@ from nautilus_trader.model import (
 )
 from nautilus_trader.trading import Strategy
 
+from arb.config import CONFIG_DIR, load_risk, load_strategy
 from arb.control.types import Action, Status
 from arb.core import types as t
 from arb.core.cycle import DailyCycle
@@ -30,7 +31,7 @@ from arb.obs import zh
 from arb.obs.metrics import Metrics
 from arb.obs.outbox import Outbox
 from arb.risk.monitor import RiskMonitor
-from arb.runtime import watchdog
+from arb.runtime import shared, watchdog
 from arb.runtime.poller import VenuePoller
 
 CLOCK_TIMER = "arb-clock"
@@ -43,23 +44,15 @@ class HostConfig(StrategyConfig):
     def __init__(
         self,
         *,
-        family: str,
+        settings_file: str,
+        risk_file: str,
         watch_strikes_per_side: int,
-        clock_interval_secs: int,
-        sample_interval_secs: int,
-        reconcile_time: time,
-        max_data_age_secs: int,
-        alive_url: str | None,
         **_kwargs: Any,
     ) -> None:
         super().__init__()
-        self.family = family
+        self.settings_file = settings_file
+        self.risk_file = risk_file
         self.watch_strikes_per_side = watch_strikes_per_side
-        self.clock_interval_secs = clock_interval_secs
-        self.sample_interval_secs = sample_interval_secs
-        self.reconcile_time = reconcile_time
-        self.max_data_age_secs = max_data_age_secs
-        self.alive_url = alive_url
 
 
 def guarded[**P](method: Callable[P, None]) -> Callable[P, None]:
@@ -97,15 +90,17 @@ class OptionSellerHost(Strategy):
     # arrive through `bind`, never the constructor.
     def __init__(self, config: HostConfig) -> None:
         super().__init__(config)
-        self._family = config.family
+        settings = load_strategy(CONFIG_DIR / config.settings_file)
+        risk = load_risk(CONFIG_DIR / config.risk_file)
+        self._family = settings.family
         self._watch_strikes_per_side = config.watch_strikes_per_side
-        self._clock_interval = timedelta(seconds=config.clock_interval_secs)
-        self._sample_interval = timedelta(seconds=config.sample_interval_secs)
-        self._reconcile_time = config.reconcile_time
-        self._max_data_age_secs = config.max_data_age_secs
+        self._clock_interval = timedelta(seconds=settings.clock_interval_secs)
+        self._sample_interval = timedelta(seconds=risk.sample_interval_secs)
+        self._reconcile_time = risk.reconcile_time
+        self._max_data_age_secs = risk.limits.max_data_age_secs
         self._stale_alerted = False
-        self._alive_url = config.alive_url
-        self._index_id = InstrumentId.from_str(f"{config.family}-SWAP.{OKX_VENUE}")
+        self._alive_url: str | None = None
+        self._index_id = InstrumentId.from_str(f"{self._family}-SWAP.{OKX_VENUE}")
         self._contracts: dict[str, t.OptionContract] = {}
         self._index_ts: datetime | None = None
         self._params: Callable[[], StrategyParams]
@@ -127,6 +122,9 @@ class OptionSellerHost(Strategy):
         self._store: Store | None = None
         self._events: Events | None = None
         self._outbox: Outbox | None = None
+        # The framework builds this object from configuration, so it asks for its
+        # collaborators instead of being handed them.
+        shared.wire(self, settings, risk)
 
     def bind(
         self,
@@ -140,7 +138,9 @@ class OptionSellerHost(Strategy):
         dry_run: bool,
         control_name: str,
         params: Callable[[], StrategyParams],
+        alive_url: str | None,
     ) -> None:
+        self._alive_url = alive_url
         self._params = params
         self._poller = poller
         self._metrics = metrics

@@ -4,8 +4,8 @@ import logging
 import os
 from collections.abc import Callable
 from datetime import UTC, datetime
-from pathlib import Path
 
+import yaml
 from nautilus_trader.adapters.okx import (
     OKXDataClientConfig,
     OKXDataClientFactory,
@@ -18,9 +18,11 @@ from nautilus_trader.adapters.okx import (
 from nautilus_trader.common import Environment, LogLevel
 from nautilus_trader.config import LiveExecutionEngineConfig, LiveRiskEngineConfig, LoggerConfig
 from nautilus_trader.live import LiveNode
-from nautilus_trader.model import AccountId, StrategyId, TraderId
+from nautilus_trader.model import AccountId, TraderId
+from nautilus_trader.trading import ImportableStrategyConfig
 
 from arb.config import (
+    CONFIG_DIR,
     RiskSettings,
     Runtime,
     StrategySettings,
@@ -30,6 +32,7 @@ from arb.config import (
 )
 from arb.control.service import ControlService
 from arb.control.telegram import TelegramControl
+from arb.core.decision import StrategyParams
 from arb.core.ports import Store
 from arb.obs.events import EventFanout
 from arb.obs.metrics import Metrics
@@ -37,8 +40,8 @@ from arb.obs.outbox import Outbox
 from arb.risk.gate import RiskGate
 from arb.risk.monitor import RiskMonitor
 from arb.risk.router import OrderRouter
-from arb.runtime import watchdog
-from arb.runtime.host import HostConfig, OptionSellerHost
+from arb.runtime import shared, watchdog
+from arb.runtime.host import OptionSellerHost
 from arb.runtime.okx_rest import OkxRest
 from arb.runtime.poller import VenuePoller
 from arb.store.memory import MemoryStore
@@ -48,11 +51,9 @@ from arb.strategies import sma_strike
 
 log = logging.getLogger(__name__)
 
-CONFIG_DIR = Path(os.environ.get("ARB_CONFIG_DIR", "config"))
+ENV_FILE = "env/live.yaml"
 ACCOUNT_ID = "OKX-001"
 POLL_INTERVAL_SECS = 5.0
-# Per expiry and option kind, on each side of the moving average.
-WATCH_STRIKES_PER_SIDE = 3
 CONNECT_TIMEOUT_SECS = 60
 POSITION_CHECK_INTERVAL_SECS = 60.0
 OPEN_CHECK_INTERVAL_SECS = 10.0
@@ -143,8 +144,13 @@ def run() -> None:
     watchdog.enable()
 
     runtime = Runtime.from_env()
-    settings = load_strategy(CONFIG_DIR / sma_strike.CONFIG_FILE)
-    risk = load_risk(CONFIG_DIR / "risk.yaml")
+    env = yaml.safe_load((CONFIG_DIR / ENV_FILE).read_text())
+    listed = env["strategies"]
+    if len(listed) != 1:
+        raise RuntimeError("the live node runs exactly one strategy on its one account")
+    entry = listed[0]
+    settings = load_strategy(CONFIG_DIR / entry["config"]["settings_file"])
+    risk = load_risk(CONFIG_DIR / entry["config"]["risk_file"])
 
     has_keys = OkxRest.has_credentials()
     if not has_keys and not runtime.dry_run:
@@ -176,67 +182,66 @@ def run() -> None:
         paper_equity=runtime.paper_equity,
         on_error=events.alert,
     )
+    bots: list[TelegramControl] = []
 
-    host = OptionSellerHost(
-        HostConfig(
-            family=settings.family,
-            watch_strikes_per_side=WATCH_STRIKES_PER_SIDE,
-            clock_interval_secs=settings.clock_interval_secs,
-            sample_interval_secs=risk.sample_interval_secs,
-            reconcile_time=risk.reconcile_time,
-            max_data_age_secs=risk.limits.max_data_age_secs,
+    def wire(host: OptionSellerHost, settings: StrategySettings, risk: RiskSettings) -> None:
+        gate = RiskGate(risk.limits, host, store, trading_enabled)
+        router = OrderRouter(gate, host, store, events, runtime.dry_run)
+        monitor = RiskMonitor(risk.limits, host, store, host, events, host.emergency_close)
+        control = ControlService(
+            strategies=[sma_strike.control(settings, risk.limits)],
+            store=store,
+            admins=runtime.telegram_admin_ids,
+            status=lambda: host.status,
+            enqueue=host.actions.put,
+            now=lambda: datetime.now(UTC),
+            viewer_chats=runtime.telegram_viewer_chats,
+        )
+
+        def params() -> StrategyParams:
+            return sma_strike.resolve(settings.params, control.snapshot(sma_strike.NAME))
+
+        events.set_keyboard(control.keyboard)
+        events.set_used_params(lambda: control.describe_used(sma_strike.NAME))
+        cycle = sma_strike.build(
+            settings,
+            host,
+            router,
+            store,
+            events,
+            params_source=params,
+            paused=lambda: control.is_paused(sma_strike.NAME),
+            on_opened=lambda: control.record_open(sma_strike.NAME),
+        )
+        host.bind(
+            poller,
+            metrics,
+            cycle,
+            monitor,
+            store,
+            events,
+            outbox,
+            runtime.dry_run,
+            sma_strike.NAME,
+            params=params,
             alive_url=runtime.heartbeat_alive_url,
-            strategy_id=StrategyId(sma_strike.STRATEGY_ID),
-            use_hyphens_in_client_order_ids=False,
+        )
+        if runtime.telegram_token and (runtime.telegram_admin_ids or runtime.telegram_viewer_chats):
+            bots.append(TelegramControl(runtime.telegram_token, control))
+        else:
+            log.warning("telegram control is off: it needs a bot token and a chat or operator id")
+
+    shared.provide_wiring(wire)
+    node = _build_node(runtime, settings, risk, with_exec=has_keys)
+    node.add_strategy_from_config(
+        ImportableStrategyConfig(
+            strategy_path=entry["strategy_path"],
+            config_path=entry["config_path"],
+            config=entry["config"],
         )
     )
-    gate = RiskGate(risk.limits, host, store, trading_enabled)
-    router = OrderRouter(gate, host, store, events, runtime.dry_run)
-    monitor = RiskMonitor(risk.limits, host, store, host, events, host.emergency_close)
-    control = ControlService(
-        strategies=[sma_strike.control(settings, risk.limits)],
-        store=store,
-        admins=runtime.telegram_admin_ids,
-        status=lambda: host.status,
-        enqueue=host.actions.put,
-        now=lambda: datetime.now(UTC),
-        viewer_chats=runtime.telegram_viewer_chats,
-    )
-    events.set_keyboard(control.keyboard)
-    events.set_used_params(lambda: control.describe_used(sma_strike.NAME))
-    cycle = sma_strike.build(
-        settings,
-        host,
-        router,
-        store,
-        events,
-        params_source=lambda: sma_strike.resolve(
-            settings.params, control.snapshot(sma_strike.NAME)
-        ),
-        paused=lambda: control.is_paused(sma_strike.NAME),
-        on_opened=lambda: control.record_open(sma_strike.NAME),
-    )
-    host.bind(
-        poller,
-        metrics,
-        cycle,
-        monitor,
-        store,
-        events,
-        outbox,
-        runtime.dry_run,
-        sma_strike.NAME,
-        params=lambda: sma_strike.resolve(settings.params, control.snapshot(sma_strike.NAME)),
-    )
-    bot: TelegramControl | None = None
-    if runtime.telegram_token and (runtime.telegram_admin_ids or runtime.telegram_viewer_chats):
-        bot = TelegramControl(runtime.telegram_token, control)
+    for bot in bots:
         bot.start()
-    else:
-        log.warning("telegram control is off: it needs a bot token and a chat or operator id")
-
-    node = _build_node(runtime, settings, risk, with_exec=has_keys)
-    node.add_strategy(host)
     poller.start()
     events.started(runtime.version)
     watchdog.arm(watchdog.STARTUP_SECS)
@@ -246,7 +251,7 @@ def run() -> None:
         node.run()
     finally:
         node.dispose()
-        if bot is not None:
+        for bot in bots:
             bot.close()
         poller.close()
         rest.close()
