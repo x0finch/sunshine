@@ -153,9 +153,84 @@ def describe(p: UpDownParams) -> str:
     )
 
 
+def stats(results: list[float]) -> dict:
+    n = len(results)
+    if n < 2:
+        return {"trades": n, "roi%": 0.0, "t": 0.0, "pnl": 0.0}
+    mean = sum(results) / n
+    sd = math.sqrt(sum((r - mean) ** 2 for r in results) / (n - 1))
+    return {
+        "trades": n,
+        "roi%": round(100 * mean / STAKE, 2),
+        "t": round(mean / (sd / math.sqrt(n)), 2) if sd else 0.0,
+        "pnl": round(sum(results), 1),
+    }
+
+
+def profits(markets, params: UpDownParams, latency: int, slip: float) -> list[float]:
+    """Per-trade profit, the same rule as `simulate` without the summary."""
+    out = []
+    for m in markets:
+        probs, asks = m["probs"][params.vol_window_secs], m["asks"]
+        for t in range(params.earliest_sec, min(params.latest_sec, WINDOW - 1) + 1):
+            pick = choose(probs[t], asks[t][0], asks[t][1], t, params)
+            if pick is None:
+                continue
+            index = 0 if pick.outcome is Outcome.UP else 1
+            fill = asks[t + latency][index]
+            if fill is None or fill > pick.price + slip:
+                continue
+            out.append(settle(pick.outcome, m["up_won"], STAKE / fill, fill, params.fee_rate))
+            break
+    return out
+
+
+def leave_one_day_out(markets, latency: int, slip: float) -> None:
+    """Tune on six days, trade the seventh with that choice, rotate through every day.
+
+    Every traded day is one the chosen parameters never saw, so the pooled result is an
+    honest estimate of what tuning buys, on seven times the data of a single split.
+    """
+    days = sorted({m["day"] for m in markets})
+    by_day = {d: [m for m in markets if m["day"] == d] for d in days}
+    table = {
+        params: {d: profits(by_day[d], params, latency, slip) for d in days} for params in grid()
+    }
+    pooled: list[float] = []
+    chosen = []
+    for held in days:
+        best, best_t = None, -9.0
+        for params, per_day in table.items():
+            rest = [x for d in days if d != held for x in per_day[d]]
+            if len(rest) < max(100, len(markets) // 14):
+                continue
+            score = stats(rest)["t"]
+            if score > best_t:
+                best, best_t = params, score
+        if best is None:
+            continue
+        pooled += table[best][held]
+        chosen.append(f"{held}: {describe(best)} -> {stats(table[best][held])}")
+    print(f"\n## Leave one day out, latency {latency}s, slip {slip:.2f}")
+    for line in chosen:
+        print("  ", line)
+    print("   POOLED OUT-OF-SAMPLE:", stats(pooled))
+    untuned = [x for d in days for x in profits(by_day[d], BASE, latency, slip)]
+    print(
+        "   untuned baseline, same days:",
+        stats(untuned),
+        "| by day roi%:",
+        [stats(profits(by_day[d], BASE, latency, slip))["roi%"] for d in days],
+    )
+
+
 def main() -> None:
     markets = load()
     days = sorted({m["day"] for m in markets})
+    if len(sys.argv) > 1 and sys.argv[1] == "lodo":
+        for latency, slip in ((1, 0.02), (2, 0.02), (3, 0.02), (1, 0.0)):
+            leave_one_day_out(markets, latency, slip)
+        return
     holdout = int(sys.argv[1]) if len(sys.argv) > 1 else 2
     train = [m for m in markets if m["day"] in days[:-holdout]]
     test = [m for m in markets if m["day"] in days[-holdout:]]
