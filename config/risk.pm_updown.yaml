@@ -1,0 +1,7 @@
+# Limits for the Polymarket Up/Down paper strategy. Human-owned (CODEOWNERS).
+max_stake: 10.0
+max_orders_per_window: 5
+max_trades_per_window: 1
+max_trades_per_day: 300
+max_daily_loss: 100.0
+min_balance: 100.0

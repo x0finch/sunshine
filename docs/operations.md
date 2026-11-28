@@ -68,6 +68,22 @@ Go-live order, all on the live account:
    through at least one open and one close or expiry.
 3. Add the real funds.
 
+## Validation environment (`sunshine-demo`)
+
+Same image, `ARB_ENV=sandbox`: live Polymarket data, simulated execution, no trading keys.
+It redeploys on every push to `main` (`deploy-demo.yml`). One-time setup by a human:
+
+```
+fly apps create sunshine-demo
+fly tokens create deploy --app sunshine-demo      # → GitHub secret FLY_API_TOKEN_DEMO
+```
+
+Optional: `fly secrets set --app sunshine-demo TELEGRAM_BOT_TOKEN=… TELEGRAM_CHAT_ID=…`
+for an hourly result line. What runs there is listed in `config/env/sandbox.yaml`.
+Results: `arb_paper_*` metrics and the `pm_updown {...}` log lines (`order`, `fill`,
+`no_fill`, `settled`). After a restart the strategy needs about 12 minutes of prices
+before it trades, and results are counted from the restart.
+
 ## Telegram control
 
 The bot that sends notifications also takes commands, by long polling: no inbound port is

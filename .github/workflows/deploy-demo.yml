@@ -1,0 +1,34 @@
+name: Deploy demo
+
+# The validation environment redeploys itself on every change to main. It trades nothing
+# real, so no reviewer is needed; its token is scoped to the demo app only.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-demo
+  cancel-in-progress: true
+
+jobs:
+  test:
+    uses: ./.github/workflows/ci.yml
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+        with:
+          version: 0.5.18
+      - run: >
+          flyctl deploy --remote-only --ha=false --strategy rolling
+          --config fly.demo.toml
+          --build-arg ARB_VERSION=demo-${GITHUB_SHA::7}
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN_DEMO }}

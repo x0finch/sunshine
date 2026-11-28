@@ -1,0 +1,87 @@
+# Polymarket BTC 5-minute Up/Down (paper)
+
+Strategy record: the rule, how it was backtested, what is and is not proven, and what the
+validation environment must show before any real money is considered.
+
+## 1. Summary
+
+Every five minutes Polymarket lists "Bitcoin Up or Down". We estimate the probability of
+"Up" from the reference price, and buy whichever side trades at least 8 cents under that
+estimate after the fee. One trade a window, $5 a trade, held to resolution.
+
+- Backtest, seven days, parameters chosen with one day held out in turn: +10.9% a trade
+  when the order lands within one second (t = 2.05, 719 trades), +4.4% at two seconds
+  (t = 1.1), -1.3% at three.
+- So the edge is small, statistically weak, and exists only for a fast order. Paper only.
+
+## 2. The market
+
+- Slug `btc-updown-5m-<start>`, `start` a Unix time divisible by 300. Two tokens, Up and
+  Down; the winner pays 1, the loser 0. Collateral pUSD, tick 0.01, minimum 5 shares.
+- Resolves Up when the Chainlink BTC/USD 60-second average at the end of the window is at
+  or above the same average at its start.
+- Observed, not specified by the venue: the boundary value equals the mean of the 60
+  one-second samples ending 3 seconds before the boundary (three of four boundaries
+  checked; the fourth matched at 2 seconds).
+- Taker fee per share `0.05 * p * (1 - p)`; makers pay nothing. The rate is read from
+  each instrument.
+
+## 3. The rule
+
+Code: `arb.core.updown` (pure), `arb.strategies.pm_updown` (orchestration).
+
+1. Strike = mean of the samples `start-62 .. start-3`.
+2. Each second, model the reference price as a driftless random walk with the volatility
+   of the last 900 seconds. Before the closing average starts, P(Up) depends on the
+   distance to the strike and the time left; inside it, the seconds already seen are fixed.
+3. Buy the side whose `probability - ask - fee >= 0.08`, if its ask is within 0.15-0.85
+   and the window is 5-235 seconds old. Limit order at the ask plus 0.02, immediate-or-cancel.
+4. Nothing is sent when the reference feed is older than 4 seconds, covers less than 80%
+   of the seconds it should, or the quote is older than 3 seconds or has no size.
+
+Settings: `config/strategy.pm_updown.yaml`. Limits (human-owned):
+`config/risk.pm_updown.yaml`.
+
+## 4. Backtest
+
+```
+python research/pm_updown_fetch.py 7
+uv run python research/pm_updown_backtest.py lodo
+```
+
+- Data: every public trade of each market, the resolved outcome, and one-second OKX
+  BTC-USDT closes standing in for Chainlink (no public history of that stream exists;
+  the stand-in reproduces 98.3% of outcomes).
+- No historical order book exists. An ask is inferred from prints, and an order fills only
+  if a taker buy printed at or below its limit in the second it arrives.
+- Parameters are chosen on six days and judged on the seventh, for each day in turn.
+
+| Order delay | Trades | Return a trade | t |
+|---|---|---|---|
+| 1 s | 719 | +10.9% | 2.05 |
+| 2 s | | +4.4% | 1.1 |
+| 3 s | | -1.3% | |
+| 1 s, untuned baseline | | +8.6% | 2.06 |
+
+Tuning adds little over the baseline, which is the reassuring part. The chosen values
+were stable across the held-out days: edge 0.08, price 0.15-0.85, volatility window 900 s.
+
+## 5. Not proven
+
+- Seven days is one market regime. A t of 2 on a rule chosen among many is weak.
+- Fills are inferred from prints, not from a book: real fill rates may be lower.
+- The stand-in price is not the settlement stream; the live feed arrives 0.7-1.7 s late
+  and drops samples.
+- Real order delay to Polymarket from where we would run is unmeasured, and the result
+  turns negative between two and three seconds.
+
+## 6. Validation environment
+
+`sunshine-demo` runs this rule on live quotes with the framework's simulated venue: real
+fee model, a configured order delay (`config/env/sandbox.yaml`, 500 ms), fills only
+against the quoted top of book, settlement from the venue's real resolution.
+
+Compare with the backtest after at least 500 settled trades (about four days):
+return a trade (`arb_paper_pnl / arb_paper_staked`), win rate, and the share of orders
+that fill (`arb_paper_orders`). Promotion to real funds needs that comparison in a pull
+request, a measured order delay, and a human decision.

@@ -11,6 +11,7 @@ dependencies = [
     "psycopg[binary]>=3.2",
     # Slim container images ship no time zone database.
     "tzdata>=2025.1",
+    "websockets>=15",
 ]
 
 [dependency-groups]
@@ -43,6 +44,7 @@ select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
 "tests/test_events.py" = ["RUF001", "RUF002", "RUF003"]
 "tests/test_control.py" = ["RUF001", "RUF002", "RUF003"]
 "src/arb/control/*.py" = ["RUF001", "RUF002", "RUF003"]
+"tests/test_updown_live.py" = ["RUF001", "RUF002", "RUF003"]
 "src/arb/strategies/*.py" = ["RUF001", "RUF002", "RUF003"]
 
 [tool.mypy]

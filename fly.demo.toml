@@ -1,0 +1,31 @@
+# The validation environment: live market data, simulated execution. It holds no trading
+# keys and cannot place a real order.
+# Deploy with: flyctl deploy --remote-only --ha=false --config fly.demo.toml
+app = "sunshine-demo"
+primary_region = "sin"
+kill_signal = "SIGTERM"
+kill_timeout = 30
+
+[build]
+  dockerfile = "Dockerfile"
+
+[deploy]
+  strategy = "rolling"
+
+[env]
+  ARB_ENV = "sandbox"
+  METRICS_PORT = "9091"
+  # Simulated orders only: there is no venue account behind them.
+  TRADING_ENABLED = "true"
+
+# No [http_service] or [[services]]: the app is not reachable from the internet.
+[metrics]
+  port = 9091
+  path = "/metrics"
+
+[[restart]]
+  policy = "always"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "1gb"

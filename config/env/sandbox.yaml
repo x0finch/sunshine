@@ -1,0 +1,19 @@
+# The validation environment: live market data, simulated execution, no trading keys.
+# A strategy runs here until its results justify a pull request that adds it to live.
+venue:
+  name: POLYMARKET
+  starting_balance: "1000 pUSD"
+  # Delay between sending an order and the simulated venue seeing it.
+  order_latency_ms: 500
+  instruments:
+    assets: [btc]
+    interval_mins: 5
+    periods: 3
+
+strategies:
+  - strategy_path: "arb.strategies.pm_updown:UpDownStrategy"
+    config_path: "arb.strategies.pm_updown:UpDownConfig"
+    config:
+      strategy_id: "PM-UPDOWN-001"
+      settings_file: strategy.pm_updown.yaml
+      risk_file: risk.pm_updown.yaml

@@ -1,8 +1,9 @@
 # Sunshine
 
 A trading service on NautilusTrader that runs pluggable arbitrage strategies behind an
-independent risk layer. Phase one: sell roughly two-week OKX coin-margined BTC options
-struck at the 30-day moving average, on one live OKX account.
+independent risk layer. One codebase, two environments: `sunshine-live` sells roughly
+two-week OKX coin-margined BTC options struck at the 30-day moving average with real
+funds; `sunshine-demo` paper-trades candidate strategies on live market data.
 
 ## Hard rules (override everything else)
 
@@ -11,13 +12,17 @@ struck at the 30-day moving average, on one live OKX account.
 2. **Never touch secrets.** Do not read, print or commit API keys or passphrases. Secrets
    arrive only through environment variables; `.env` stays in `.gitignore`. Live keys are
    set by a human only.
-3. **Every order goes through the risk layer.** A strategy never calls a trading client;
-   it hands an `OrderIntent` to `OrderRouter`.
+3. **Every order goes through the risk layer.** A live strategy never calls a trading
+   client; it hands an `OrderIntent` to `OrderRouter`. A paper strategy asks its gate
+   (`risk/stake_gate.py`) before every simulated order.
 4. **Only humans change risk limits.** `config/risk*.yaml` is protected by CODEOWNERS. An
    agent that needs a change opens a separate pull request and explains why.
-5. **The live app is human-controlled.** There is one app, `sunshine-live`, and it trades
-   real funds. Deploying, configuring, starting or stopping it needs human approval
-   every time; an agent never sets its secrets or switches.
+5. **The live app is human-controlled.** `sunshine-live` trades real funds. Deploying,
+   configuring, starting or stopping it needs human approval every time; an agent never
+   sets its secrets or switches. `sunshine-demo` is the validation environment: simulated
+   execution only, redeployed automatically from `main`, and it never holds a trading key
+   of any venue. A strategy moves from demo to live only through a pull request that a
+   human approves, with its demo results in the description.
 6. **Follow the official docs, not memory.** Read the docs for the pinned version first
    (index: https://nautilustrader.io/llms.txt). The installed `.pyi` stubs are the ground
    truth for signatures. The 1.x API (`TradingNode`, `on_quote_tick`, …) does not apply.
@@ -46,16 +51,21 @@ src/arb/
                chaser, daily cycle, ports
   risk/        gate (pre-trade), router (the only way out), monitor (continuous)
   strategies/  one file per strategy; orchestration only
-  runtime/     NautilusTrader wiring: node, venue adapter, entry point
+  runtime/     NautilusTrader wiring: live node (`app.py`), validation node
+               (`sandbox_app.py`), venue adapters, entry point
   store/       PostgreSQL store, in-memory store, SQL migrations
   obs/         metrics, Telegram and heartbeat outbox, event fan-out
   control/     operator commands: tunable parameters, pause, close, halt (Telegram)
-config/        one YAML per strategy, plus risk.yaml
+config/        one YAML per strategy, one risk YAML per strategy family, and
+               env/sandbox.yaml listing what the validation environment runs
 tests/         unit tests on fakes; no framework or network needed
 ```
 
 Adding a strategy means one file in `strategies/` and one YAML in `config/`. Shared
-pieces (chaser, risk, notifications) never move into a strategy file.
+pieces (chaser, risk, notifications) never move into a strategy file. A new strategy
+starts in `config/env/sandbox.yaml`, where the framework loads it by import path
+(`ImportableStrategyConfig`); it takes only JSON values, so shared services come from
+`runtime/shared.py`.
 
 ## Design rules
 
@@ -91,7 +101,9 @@ before a design depends on them.
 
 Known gaps that forced our own code: no index candles and no venue equity or margin ratio
 in the OKX adapter, no event at option expiry, no Python call to set the engine's trading
-state, and no TLS in the framework's PostgreSQL client (see `docs/findings.md`).
+state, no TLS in the framework's PostgreSQL client, and Polymarket's Chainlink streams
+(`PolymarketCryptoPrice`, `PolymarketCryptoTwap`) need venue API keys, so the validation
+environment reads the public feed with the `websockets` library (see `docs/findings.md`).
 
 ## Commands
 
@@ -101,7 +113,8 @@ uv run pytest -q        tests
 uv run ruff check .     lint
 uv run ruff format .    format
 uv run mypy             types
-uv run python -m arb.main          run the node (reads .env values from the environment)
+uv run python -m arb.main          run the live node (reads .env values from the environment)
+ARB_ENV=sandbox TRADING_ENABLED=true uv run python -m arb.main   run the validation node
 uv run python -m arb.cli migrate   apply database migrations
 ```
 

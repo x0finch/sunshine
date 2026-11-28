@@ -43,3 +43,38 @@ class Metrics:
 
     def serve(self, port: int) -> None:
         start_http_server(port, registry=self.registry)
+
+
+class PaperMetrics:
+    """Results of a paper strategy, labelled by strategy so several can share a node."""
+
+    def __init__(self, registry: CollectorRegistry | None = None) -> None:
+        self.registry = registry or CollectorRegistry()
+        labels = ["strategy"]
+        self.balance = Gauge(
+            "arb_paper_balance", "Simulated account balance", registry=self.registry
+        )
+        self.pnl = Gauge(
+            "arb_paper_pnl", "Realised profit since start", labels, registry=self.registry
+        )
+        self.staked = Counter(
+            "arb_paper_staked", "Money put into filled trades", labels, registry=self.registry
+        )
+        self.trades = Counter(
+            "arb_paper_trades", "Settled trades", [*labels, "result"], registry=self.registry
+        )
+        self.orders = Counter(
+            "arb_paper_orders",
+            "Orders by what became of them",
+            [*labels, "outcome"],
+            registry=self.registry,
+        )
+        self.reference_age = Gauge(
+            "arb_paper_reference_age_seconds",
+            "Age of the newest reference price",
+            labels,
+            registry=self.registry,
+        )
+
+    def serve(self, port: int) -> None:
+        start_http_server(port, registry=self.registry)
