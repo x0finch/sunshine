@@ -410,34 +410,33 @@ class OptionSellerHost(Strategy):
     def _simulated_account(self) -> AccountSnapshot | None:
         """The framework's simulated account, in the shape the venue's REST account has.
 
-        Short options are marked to market so equity moves as it would at the venue.
-        The simulated venue does not settle an option at expiry: an expired position
-        simply stops counting, and its final profit or loss is not booked.
+        Equity and floating profit are the portfolio's own: balance plus open positions
+        at their mark.
         """
-        account = self.portfolio.account(venue=OKX_VENUE)
-        if account is None:
+        if self.portfolio.account(venue=OKX_VENUE) is None:
             return None
         now = self._now()
         coin = self._family.split("-")[0]
-        equity = sum(
-            (b.total.as_decimal() for b in account.balances().values() if b.currency.code == coin),
-            Decimal(0),
-        )
+
+        def in_coin(amounts: dict[Any, Any]) -> Decimal:
+            return sum((m.as_decimal() for c, m in amounts.items() if c.code == coin), Decimal(0))
+
         positions: dict[str, Decimal] = {}
-        unrealized = Decimal(0)
         for position in self.cache.positions_open(venue=OKX_VENUE):
             instrument_id = str(position.instrument_id)
             contract = self.contract(instrument_id)
             if contract is None or contract.expiry <= now:
                 continue
-            signed = Decimal(str(position.signed_qty))
-            entry = Decimal(str(position.avg_px_open))
-            mark = self._marks.get(instrument_id)
-            price = mark[0] if mark else entry
-            positions[instrument_id.removesuffix(f".{OKX_VENUE}")] = signed
-            equity += signed * contract.multiplier * price
-            unrealized += signed * contract.multiplier * (price - entry)
-        return AccountSnapshot(now, equity, None, positions, unrealized)
+            positions[instrument_id.removesuffix(f".{OKX_VENUE}")] = Decimal(
+                str(position.signed_qty)
+            )
+        return AccountSnapshot(
+            now,
+            in_coin(self.portfolio.equity(OKX_VENUE)),
+            None,
+            positions,
+            in_coin(self.portfolio.unrealized_pnls(OKX_VENUE)),
+        )
 
     # -- MarketView / RiskView -------------------------------------------------------
 

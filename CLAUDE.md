@@ -95,13 +95,17 @@ Checked against the installed `2.0.0rc9` stubs. Look here before building anythi
 | Adding or stopping strategies at runtime | `trading.Controller`, `LiveNodeBuilder.with_controller` | no |
 | Polymarket, including 5-minute Up/Down markets | `adapters.polymarket`: `PolymarketUpDownEventSlugConfig`, `PolymarketCryptoTwap`, `PolymarketFeeModel` | yes |
 | Backtests | `backtest.BacktestEngine`, option fee models | yes |
+| Account equity and floating profit, computed | `Portfolio.equity`, `Portfolio.unrealized_pnls` (balance plus positions at mark; not the venue's own figure) | yes |
+| Polymarket historical trades | `adapters.polymarket.PolymarketDataLoader.load_trades` (no keys) | yes |
+| Strategy state across restarts | `on_save` / `on_load` with `with_save_state`; needs a cache database (Redis with TLS, or Postgres without) | yes |
 
 Undocumented parts of a pre-release may be incomplete: prove them with a small experiment
 before a design depends on them.
 
 Known gaps that forced our own code: no index candles and no venue equity or margin ratio
-in the OKX adapter, no event at option expiry, no Python call to set the engine's trading
-state, no TLS in the framework's PostgreSQL client, and Polymarket's Chainlink streams
+in the OKX adapter, no event at option expiry on a live venue, no Python call to set the
+engine's trading state, no TLS in the framework's PostgreSQL client, no execution algorithm
+usable on a live node from Python (the native TWAP registers on a backtest engine only), and Polymarket's Chainlink streams
 (`PolymarketCryptoPrice`, `PolymarketCryptoTwap`) need venue API keys, so the validation
 environment reads the public feed with the `websockets` library (see `docs/findings.md`).
 

@@ -1,14 +1,15 @@
 """Cache Polymarket BTC 5-minute Up/Down markets: every trade, the result, and 1s spot.
 
-    python research/pm_updown_fetch.py 7      # the last 7 full UTC days
+    uv run python research/pm_updown_fetch.py 7      # the last 7 full UTC days
 
-One file per day under research/.cache/pm/. Trades come from Polymarket's public data
-API, results from the Gamma API, and one-second BTC-USDT closes from OKX as a stand-in
-for the Chainlink stream the markets settle on (no public history exists for that).
+One file per day under research/.cache/pm/. Trades and results come through the
+framework's `PolymarketDataLoader` (public, no keys), and one-second BTC-USDT closes from
+OKX stand in for the Chainlink stream the markets settle on (no public history exists for that).
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 import pathlib
 import sys
@@ -17,13 +18,16 @@ import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
+from nautilus_trader.adapters.polymarket import PolymarketDataLoader
+from nautilus_trader.model import AggressorSide
+
 CACHE = pathlib.Path(__file__).parent / ".cache" / "pm"
-GAMMA = "https://gamma-api.polymarket.com/events"
-TRADES = "https://data-api.polymarket.com/v2/trades"
 CANDLES = "https://www.okx.com/api/v5/market/history-candles"
 WINDOW = 300
 DAY = 86_400
-MAX_TRADE_PAGES = 12
+MARKETS_AT_ONCE = 6
+OUTCOME_INDEXES = (0, 1)
+NANOS = 1_000_000_000
 
 
 def get(url: str, **params: str):
@@ -38,31 +42,39 @@ def get(url: str, **params: str):
     return None
 
 
-def market(start: int):
-    event = get(GAMMA, slug=f"btc-updown-5m-{start}")
-    if not event:
-        return None
-    info = event[0]["markets"][0]
-    prices = json.loads(info.get("outcomePrices") or "[]")
-    if not info.get("closed") or not prices or prices[0] not in ("0", "1"):
-        return None
-    trades, cursor = [], None
-    for _ in range(MAX_TRADE_PAGES):
-        params = {"condition_id": info["conditionId"], "limit": "1000"}
-        if cursor:
-            params["cursor"] = cursor
-        page = get(TRADES, **params)
-        if not page:
-            break
-        trades += [
-            [t["timestamp"] - start, t["outcome_index"], t["side"], t["price"], t["size"]]
-            for t in page["data"]
-        ]
-        paging = page.get("pagination", {})
-        if not paging.get("has_more") or paging.get("next_cursor") == cursor:
-            break
-        cursor = paging.get("next_cursor")
-    return {"start": start, "up_won": prices[0] == "1", "trades": trades}
+async def market(start: int, gate: asyncio.Semaphore):
+    """One resolved market: its result and every trade, through the framework's loader."""
+    slug = f"btc-updown-5m-{start}"
+    async with gate:
+        for attempt in range(4):
+            try:
+                info = await PolymarketDataLoader.query_market_by_slug(slug)
+                prices = json.loads(info.get("outcomePrices") or "[]")
+                if not info.get("closed") or not prices or prices[0] not in ("0", "1"):
+                    return None
+                trades = []
+                for index in OUTCOME_INDEXES:
+                    loader = await PolymarketDataLoader.from_market_slug(slug, token_index=index)
+                    trades += [
+                        [
+                            tick.ts_event // NANOS - start,
+                            index,
+                            "BUY" if tick.aggressor_side == AggressorSide.BUY else "SELL",
+                            float(tick.price),
+                            float(tick.size),
+                        ]
+                        for tick in await loader.load_trades()
+                    ]
+                return {"start": start, "up_won": prices[0] == "1", "trades": trades}
+            except (RuntimeError, ValueError, OSError):
+                await asyncio.sleep(1.5 * (attempt + 1))
+    return None
+
+
+async def markets_of(day_start: int):
+    gate = asyncio.Semaphore(MARKETS_AT_ONCE)
+    starts = range(day_start, day_start + DAY, WINDOW)
+    return [m for m in await asyncio.gather(*(market(s, gate) for s in starts)) if m]
 
 
 def spot(until_ms: int):
@@ -74,9 +86,7 @@ def fetch_day(day_start: int) -> None:
     target = CACHE / f"{time.strftime('%Y-%m-%d', time.gmtime(day_start))}.json"
     if target.exists():
         return
-    starts = range(day_start, day_start + DAY, WINDOW)
-    with ThreadPoolExecutor(6) as pool:
-        markets = [m for m in pool.map(market, starts) if m]
+    markets = asyncio.run(markets_of(day_start))
     lo, hi = day_start - 400, day_start + DAY + 320
     prices: dict[int, float] = {}
     with ThreadPoolExecutor(4) as pool:
