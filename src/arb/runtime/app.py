@@ -37,6 +37,7 @@ from arb.obs.outbox import Outbox
 from arb.risk.gate import RiskGate
 from arb.risk.monitor import RiskMonitor
 from arb.risk.router import OrderRouter
+from arb.runtime import watchdog
 from arb.runtime.host import HostConfig, OptionSellerHost
 from arb.runtime.okx_rest import OkxRest
 from arb.runtime.poller import VenuePoller
@@ -137,6 +138,7 @@ def run() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     # httpx logs full request URLs at INFO, and the Telegram URL carries the bot token.
     logging.getLogger("httpx").setLevel(logging.WARNING)
+    watchdog.enable()
 
     runtime = Runtime.from_env()
     settings = load_strategy(CONFIG_DIR / sma_strike.CONFIG_FILE)
@@ -226,6 +228,7 @@ def run() -> None:
     node.add_strategy(host)
     poller.start()
     events.started(runtime.version)
+    watchdog.arm(watchdog.STARTUP_SECS)
     try:
         # Connects and reconciles with the venue before the strategy's on_start runs,
         # and returns after a graceful shutdown on SIGTERM or SIGINT.
@@ -240,3 +243,4 @@ def run() -> None:
         if mirrored is not None:
             mirrored.close()
         outbox.close()
+        watchdog.disarm()

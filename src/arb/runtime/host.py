@@ -27,6 +27,7 @@ from arb.obs import zh
 from arb.obs.metrics import Metrics
 from arb.obs.outbox import Outbox
 from arb.risk.monitor import RiskMonitor
+from arb.runtime import watchdog
 from arb.runtime.poller import VenuePoller
 
 CLOCK_TIMER = "arb-clock"
@@ -159,6 +160,7 @@ class OptionSellerHost(Strategy):
         )
 
     def on_stop(self) -> None:
+        watchdog.arm(watchdog.SHUTDOWN_SECS)
         # Working orders are pulled; open positions are deliberately left alone.
         self.cancel_all()
         if self._cycle is not None:
@@ -166,6 +168,8 @@ class OptionSellerHost(Strategy):
 
     @guarded
     def _on_clock(self, _event: TimeEvent) -> None:
+        # First thing on every tick: a tick that never comes, or never returns, trips it.
+        watchdog.arm(watchdog.STALL_SECS)
         assert self._cycle is not None and self._monitor is not None
         now = self._now()
         self._run_operator_actions(now)
