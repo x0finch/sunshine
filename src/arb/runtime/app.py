@@ -196,6 +196,7 @@ def run() -> None:
         status=lambda: host.status,
         enqueue=host.actions.put,
         now=lambda: datetime.now(UTC),
+        viewer_chats=runtime.telegram_viewer_chats,
     )
     events.set_keyboard(control.keyboard)
     events.set_used_params(lambda: control.describe_used(sma_strike.NAME))
@@ -215,11 +216,11 @@ def run() -> None:
         poller, metrics, cycle, monitor, store, events, outbox, runtime.dry_run, sma_strike.NAME
     )
     bot: TelegramControl | None = None
-    if runtime.telegram_token and runtime.telegram_admin_ids:
+    if runtime.telegram_token and (runtime.telegram_admin_ids or runtime.telegram_viewer_chats):
         bot = TelegramControl(runtime.telegram_token, control)
         bot.start()
     else:
-        log.warning("telegram control is off: it needs a bot token and an operator id")
+        log.warning("telegram control is off: it needs a bot token and a chat or operator id")
 
     node = _build_node(runtime, settings, risk, with_exec=has_keys)
     node.add_strategy(host)

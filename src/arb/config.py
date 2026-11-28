@@ -69,6 +69,8 @@ class Runtime:
     telegram_chat_id: str | None
     # Telegram user ids allowed to send commands. Empty means nobody can.
     telegram_admin_ids: frozenset[int]
+    # The notification chat: its members may read status, admins alone may change things.
+    telegram_viewer_chats: frozenset[int]
     heartbeat_alive_url: str | None
     heartbeat_decision_url: str | None
     version: str
@@ -89,6 +91,7 @@ class Runtime:
             telegram_token=os.environ.get("TELEGRAM_BOT_TOKEN") or None,
             telegram_chat_id=os.environ.get("TELEGRAM_CHAT_ID") or None,
             telegram_admin_ids=_admin_ids(),
+            telegram_viewer_chats=_viewer_chats(),
             heartbeat_alive_url=os.environ.get("HEARTBEAT_ALIVE_URL") or None,
             heartbeat_decision_url=os.environ.get("HEARTBEAT_DECISION_URL") or None,
             version=os.environ.get("ARB_VERSION", "dev"),
@@ -107,6 +110,11 @@ def _admin_ids() -> frozenset[int]:
         if chat.isdigit():
             ids.add(int(chat))
     return frozenset(ids)
+
+
+def _viewer_chats() -> frozenset[int]:
+    chat = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+    return frozenset({int(chat)}) if chat.lstrip("-").isdigit() else frozenset()
 
 
 def trading_enabled() -> bool:

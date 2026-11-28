@@ -84,9 +84,12 @@ fill notifications carry a single button that opens the same page.
 | Halt everything | trading state HALTED, working orders pulled | yes |
 
 Rules:
-- Only the Telegram users in `TELEGRAM_ADMIN_IDS` (comma-separated numeric ids) can act.
-  Unset, it falls back to `TELEGRAM_CHAT_ID` when that is a private chat. The bot may sit
-  in a group: other members see notifications, and their button presses are refused.
+- Reading (`/status`, `/help`, opening a page, refresh) is open to every member of the
+  notification chat `TELEGRAM_CHAT_ID`, and only inside that chat.
+- Changing anything (parameters, pause, resume, close, halt, confirming) is for the
+  Telegram users in `TELEGRAM_ADMIN_IDS` (comma-separated numeric ids) alone. Unset, it
+  falls back to `TELEGRAM_CHAT_ID` when that is a private chat. Other members who press
+  a write button get "admins only"; people outside the chat get no answer.
 - A parameter can never pass its cap in `config/risk.yaml`; raising a cap needs a deploy.
 - Telegram only tightens or undoes an operator's own pause. Leaving HALTED or REDUCING
   still needs the command line below.
