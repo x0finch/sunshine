@@ -16,6 +16,9 @@ from arb.core.ports import Store
 CONFIRM_TTL = timedelta(seconds=60)
 STATE_NAMES = {"ACTIVE": "正常", "REDUCING": "只许平仓", "HALTED": "停机"}
 NO_PERMISSION = "无权操作"
+ADMIN_ONLY = "仅管理员可操作"
+READ_COMMANDS = ("start", "status", "help")
+READ_BUTTONS = ("open", "status", "view")
 EXPIRED = "按钮已过期，请重新发送 /status"
 TAG = re.compile(r"<[^>]+>")
 HELP_FOOTER = (
@@ -77,10 +80,13 @@ class ControlService:
         enqueue: Callable[[Action], None],
         now: Callable[[], datetime],
         boot: str | None = None,
+        viewer_chats: frozenset[int] = frozenset(),
     ) -> None:
         self._strategies = {s.name: s for s in strategies}
         self._store = store
         self._admins = admins
+        # Chats whose members may look but not touch: they already see the notifications.
+        self._viewer_chats = viewer_chats
         self._status = status
         self._enqueue = enqueue
         self._now = now
@@ -137,13 +143,18 @@ class ControlService:
 
     # -- entry points ------------------------------------------------------------------
 
-    def handle_command(self, user_id: int, user: str, text: str) -> Reply | None:
+    def handle_command(
+        self, user_id: int, user: str, text: str, chat_id: int | None = None
+    ) -> Reply | None:
         """A typed command. Strangers get no answer at all, to keep group chats quiet."""
-        if user_id not in self._admins:
+        admin = user_id in self._admins
+        if not admin and chat_id not in self._viewer_chats:
             return None
         parts = text.strip().split()
         verb = parts[0].lstrip("/").split("@")[0].lower()
         args = tuple(parts[1:])
+        if not admin and verb not in READ_COMMANDS:
+            return Reply(text=f"{ADMIN_ONLY}。")
         if verb in ("start", "status"):
             return self._home()
         if verb == "help":
@@ -155,13 +166,18 @@ class ControlService:
             return outcome.ask
         return Reply(text=f"{'✅' if outcome.ok else '⚠️ 未修改：'}{outcome.text}")
 
-    def handle_button(self, user_id: int, user: str, data: str) -> Reply:
-        if user_id not in self._admins:
+    def handle_button(
+        self, user_id: int, user: str, data: str, chat_id: int | None = None
+    ) -> Reply:
+        admin = user_id in self._admins
+        if not admin and chat_id not in self._viewer_chats:
             return Reply(notice=NO_PERMISSION)
         boot, _, rest = data.partition("|")
         if boot != self._boot or not rest:
             return Reply(notice=EXPIRED, alert=True)
         verb, *args = rest.split("|")
+        if not admin and verb not in READ_BUTTONS:
+            return Reply(notice=ADMIN_ONLY)
         if verb == "open":
             # Pressed under a notification: answer below it, leave the notification intact.
             return self._home()

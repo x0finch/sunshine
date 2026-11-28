@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import os
 import pathlib
 import sys
 import time
@@ -16,7 +17,9 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
 URL = "https://history.deribit.com/api/v2/public/get_last_trades_by_currency_and_time?"
-CACHE = pathlib.Path(__file__).parent / ".cache"
+# BTC keeps the original cache location; any other currency gets its own folder.
+CURRENCY = os.environ.get("BACKTEST_CCY", "BTC")
+CACHE = pathlib.Path(__file__).parent / ".cache" / ("" if CURRENCY == "BTC" else CURRENCY)
 TRADE_HOUR = 9
 WINDOW_MS = 3_600_000
 MAX_PAGES = 4
@@ -31,7 +34,7 @@ def fetch(day: dt.date) -> None:
     for _ in range(MAX_PAGES):
         query = urllib.parse.urlencode(
             {
-                "currency": "BTC",
+                "currency": CURRENCY,
                 "kind": "option",
                 "start_timestamp": start,
                 "end_timestamp": end,
@@ -61,7 +64,7 @@ def fetch(day: dt.date) -> None:
 
 
 if __name__ == "__main__":
-    CACHE.mkdir(exist_ok=True)
+    CACHE.mkdir(parents=True, exist_ok=True)
     first, last = dt.date.fromisoformat(sys.argv[1]), dt.date.fromisoformat(sys.argv[2])
     days = [first + dt.timedelta(days=i) for i in range((last - first).days + 1)]
     with ThreadPoolExecutor(4) as pool:

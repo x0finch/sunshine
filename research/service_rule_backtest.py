@@ -14,6 +14,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import math
+import os
 import pathlib
 import statistics
 import sys
@@ -28,7 +29,8 @@ from ma_strike_real_iv import implied_vol
 from arb.core.decision import Action, StrategyParams, decide
 from arb.core.types import DailyPrice, OptionContract, OptionKind, OptionQuote, Position
 
-CACHE = pathlib.Path(__file__).parent / ".cache"
+CURRENCY = os.environ.get("BACKTEST_CCY", "BTC")
+CACHE = pathlib.Path(__file__).parent / ".cache" / ("" if CURRENCY == "BTC" else CURRENCY)
 FEE = 0.0003
 FEAR_GREED_URL = "https://api.alternative.me/fng/?limit=0"
 EXPIRY_HOUR = 8
@@ -99,7 +101,7 @@ def hourly_spot(first: dt.date, last: dt.date) -> dict[dt.date, list[float]]:
             nxt = min(cursor + dt.timedelta(days=150), stop)
             bars = call(
                 "get_tradingview_chart_data",
-                instrument_name="BTC-PERPETUAL",
+                instrument_name=f"{CURRENCY}-PERPETUAL",
                 start_timestamp=int(cursor.timestamp() * 1000),
                 end_timestamp=int(nxt.timestamp() * 1000),
                 resolution=60,
@@ -115,9 +117,33 @@ def hourly_spot(first: dt.date, last: dt.date) -> dict[dt.date, list[float]]:
     return out
 
 
-def run(data, start, end, params, hourly=None, hourly_check=None, stop_loss=None, allow=None):
-    equity, held, qty, peak, max_dd, mark = 1.0, None, 0.0, 1.0, 0.0, 1.0
-    intraday_dd, worst_day, prev_mark = 0.0, 0.0, 1.0
+def run(
+    data,
+    start,
+    end,
+    params,
+    hourly=None,
+    hourly_check=None,
+    stop_loss=None,
+    allow=None,
+    linear=False,
+):
+    """Replay the daily rule. `linear` keeps the account in USD instead of coin.
+
+    A USD-margined account starts with one coin's worth of dollars, so both modes begin
+    at the same notional; premiums, payouts and fees are then dollars, and the result
+    carries no exposure to the coin's own price.
+    """
+    base = next(v[0] for d, v in sorted(data.items()) if d >= start) if linear else 1.0
+    equity, held, qty, peak, max_dd, mark = base, None, 0.0, base, 0.0, base
+    intraday_dd, worst_day, prev_mark = 0.0, 0.0, base
+
+    def unit(price):
+        return price if linear else 1.0
+
+    def worth_of(price, elapsed=0.0):
+        return qty * value(price, surface, held, day, elapsed) * unit(price)
+
     entry_premium, emergencies, worst_ratio = 0.0, 0, 0.0
     stats = dict(opened=0, breach=0, expired=0, skipped=0, fees=0.0, premium=0.0, paid=0.0)
     tenors, gaps = [], []
@@ -130,18 +156,20 @@ def run(data, start, end, params, hourly=None, hourly_check=None, stop_loss=None
         if day >= start:
             for _ in range(2):  # a close and a reopen may both happen on one day
                 position = Position(held, Decimal(str(-qty))) if held else None
-                d = decide(day, history, position, quotes, Decimal(str(equity)), params)
+                d = decide(
+                    day, history, position, quotes, Decimal(str(equity / unit(spot))), params
+                )
                 if d.action is Action.AWAIT_SETTLEMENT:
-                    payout = qty * value(spot, surface, held, day)
+                    payout = worth_of(spot)
                     equity -= payout
                     stats["paid"] += payout
                     stats["expired"] += 1
                     held = None
                 elif d.action is Action.CLOSE:
-                    cost = qty * value(spot, surface, held, day)
-                    equity -= cost + qty * FEE
+                    cost = worth_of(spot)
+                    equity -= cost + qty * FEE * unit(spot)
                     stats["paid"] += cost
-                    stats["fees"] += qty * FEE
+                    stats["fees"] += qty * FEE * unit(spot)
                     stats["breach"] += 1
                     held = None
                 elif d.action is Action.OPEN and allow and not allow(day):
@@ -150,11 +178,11 @@ def run(data, start, end, params, hourly=None, hourly_check=None, stop_loss=None
                     break
                 elif d.action is Action.OPEN and day < end:
                     held, qty = d.contract, float(d.contracts)
-                    premium = qty * value(spot, surface, held, day)
+                    premium = worth_of(spot)
                     entry_premium = premium
-                    equity += premium - qty * FEE
+                    equity += premium - qty * FEE * unit(spot)
                     stats["premium"] += premium
-                    stats["fees"] += qty * FEE
+                    stats["fees"] += qty * FEE * unit(spot)
                     stats["opened"] += 1
                     tenors.append((held.expiry.date() - day).days)
                     gaps.append(abs(float(held.strike) / float(d.signal.moving_average) - 1))
@@ -162,7 +190,7 @@ def run(data, start, end, params, hourly=None, hourly_check=None, stop_loss=None
                 else:
                     stats["skipped"] += d.action is Action.SKIP
                     break
-            mark = equity - (qty * value(spot, surface, held, day) if held else 0.0)
+            mark = equity - (worth_of(spot) if held else 0.0)
             peak = max(peak, mark)
             max_dd = min(max_dd, mark / peak - 1)
             worst_day = min(worst_day, mark / prev_mark - 1)
@@ -172,10 +200,10 @@ def run(data, start, end, params, hourly=None, hourly_check=None, stop_loss=None
                 if index and hourly_check and held:
                     put = held.kind is OptionKind.PUT
                     if (opened <= float(held.strike)) if put else (opened >= float(held.strike)):
-                        cost = qty * value(opened, surface, held, day, elapsed)
-                        equity -= cost + qty * FEE
+                        cost = worth_of(opened, elapsed)
+                        equity -= cost + qty * FEE * unit(opened)
                         stats["paid"] += cost
-                        stats["fees"] += qty * FEE
+                        stats["fees"] += qty * FEE * unit(opened)
                         stats["breach"] += 1
                         held = None
                         if hourly_check == "reopen_now" and day < end:
@@ -185,39 +213,39 @@ def run(data, start, end, params, hourly=None, hourly_check=None, stop_loss=None
                                 now_history,
                                 None,
                                 build_quotes(day, opened, by_contract),
-                                Decimal(str(equity)),
+                                Decimal(str(equity / unit(opened))),
                                 params,
                             )
                             if d.action is Action.OPEN:
                                 held, qty = d.contract, float(d.contracts)
-                                premium = qty * value(opened, surface, held, day, elapsed)
-                                equity += premium - qty * FEE
+                                premium = worth_of(opened, elapsed)
+                                equity += premium - qty * FEE * unit(opened)
                                 stats["premium"] += premium
-                                stats["fees"] += qty * FEE
+                                stats["fees"] += qty * FEE * unit(opened)
                                 stats["opened"] += 1
                 if index and stop_loss and held:
                     # Emergency exit: floating loss on the position against the equity
                     # it was opened with. Trading resumes at the next daily check.
-                    worth = qty * value(opened, surface, held, day, elapsed)
+                    worth = worth_of(opened, elapsed)
                     worst_ratio = max(
                         worst_ratio, (worth - entry_premium) / (equity - entry_premium)
                     )
                     if (worth - entry_premium) / (equity - entry_premium) > stop_loss:
-                        equity -= worth + qty * FEE
+                        equity -= worth + qty * FEE * unit(opened)
                         stats["paid"] += worth
-                        stats["fees"] += qty * FEE
+                        stats["fees"] += qty * FEE * unit(opened)
                         emergencies += 1
                         held = None
                 if held:
                     # Worst mark inside the hour, at today's volatility.
                     for price in (high, low):
-                        low_mark = equity - qty * value(price, surface, held, day, elapsed)
+                        low_mark = equity - worth_of(price, elapsed)
                         intraday_dd = min(intraday_dd, low_mark / peak - 1)
         day += dt.timedelta(days=1)
     years = (end - start).days / 365
     return {
-        "pnl": round(mark - 1, 3),
-        "cagr%": round((mark ** (1 / years) - 1) * 100, 1),
+        "pnl": round(mark / base - 1, 3),
+        "cagr%": round(((mark / base) ** (1 / years) - 1) * 100, 1),
         "maxdd%": round(max_dd * 100, 1),
         "intraday_dd%": round(intraday_dd * 100, 1),
         "worst_day%": round(worst_day * 100, 1),
@@ -229,9 +257,9 @@ def run(data, start, end, params, hourly=None, hourly_check=None, stop_loss=None
         "skip_days": stats["skipped"],
         "avg_tenor": round(statistics.mean(tenors), 1),
         "strike_gap%": round(100 * statistics.mean(gaps), 2),
-        "premium": round(stats["premium"], 3),
-        "paid": round(stats["paid"], 3),
-        "fees": round(stats["fees"], 3),
+        "premium": round(stats["premium"] / base, 3),
+        "paid": round(stats["paid"] / base, 3),
+        "fees": round(stats["fees"] / base, 3),
     }
 
 

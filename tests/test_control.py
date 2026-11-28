@@ -32,7 +32,8 @@ from tests.fakes import (
     utc,
 )
 
-ME, STRANGER = 111, 999
+ME, STRANGER, MEMBER = 111, 999, 555
+GROUP = -500
 NOW = utc(2026, 11, 27, 12)
 BOOT = "b00t"
 HELD = "-10 张 <code>BTC-USD-261211-70000-C</code>"
@@ -86,6 +87,7 @@ class Rig:
             enqueue=self.actions.append,
             now=lambda: self.now,
             boot=BOOT,
+            viewer_chats=frozenset({GROUP}),
         )
 
     def cmd(self, text: str, user: int = ME) -> Reply:
@@ -132,6 +134,43 @@ def test_strangers_get_silence_for_commands_and_a_notice_for_buttons() -> None:
     reply = rig.press("pause|sma_strike", STRANGER)
     assert reply.notice == "无权操作" and reply.text == ""
     assert rig.store.paused() == set() and rig.leverage() == D(1)
+
+
+def test_group_members_may_read_but_not_change_anything() -> None:
+    rig = Rig()
+    read = rig.service.handle_command(MEMBER, "m", "/status", GROUP)
+    assert read is not None and "<b>📊 当前状态</b>" in read.text and read.buttons
+    helped = rig.service.handle_command(MEMBER, "m", "/help", GROUP)
+    assert helped is not None and "可用操作" in helped.text
+    for verb in ("status", "view|sma_strike", "open"):
+        page = rig.service.handle_button(MEMBER, "m", f"{BOOT}|{verb}", GROUP)
+        assert page.text, verb
+
+    denied = rig.service.handle_command(MEMBER, "m", "/set leverage 0.5", GROUP)
+    assert denied is not None and denied.text == "仅管理员可操作。"
+    for data in ("pause|sma_strike", "set|sma_strike|leverage|0.5", "close|sma_strike", "halt"):
+        reply = rig.service.handle_button(MEMBER, "m", f"{BOOT}|{data}", GROUP)
+        assert reply.notice == "仅管理员可操作" and reply.text == "", data
+    assert rig.store.paused() == set() and rig.leverage() == D(1) and rig.actions == []
+    assert rig.store.control_log == []
+
+
+def test_a_member_cannot_confirm_what_an_admin_asked() -> None:
+    rig = Rig()
+    ask = rig.press("close|sma_strike")
+    token = ask.buttons[0][0].data
+    assert rig.service.handle_button(MEMBER, "m", token, GROUP).notice == "仅管理员可操作"
+    assert rig.actions == []
+    rig.confirm(ask)
+    assert rig.actions == [Action("close", "sma_strike")]
+
+
+def test_reading_is_tied_to_the_notification_chat() -> None:
+    rig = Rig()
+    assert rig.service.handle_command(MEMBER, "m", "/status", MEMBER) is None, "a private chat"
+    assert rig.service.handle_command(MEMBER, "m", "/status", -777) is None, "another group"
+    assert rig.service.handle_button(MEMBER, "m", f"{BOOT}|status", -777).notice == "无权操作"
+    assert rig.cmd("/status").text, "an admin can use the bot from any chat"
 
 
 # -- pages ------------------------------------------------------------------------------
@@ -529,12 +568,22 @@ def test_stale_commands_and_strangers_are_ignored() -> None:
     bot, fake, rig = bot_with(
         [
             message(1, "/pause", age=600),
-            message(2, "/pause", user=STRANGER),
+            message(2, "/pause", user=STRANGER, chat=-777),
             message(3, "hello"),
         ]
     )
     bot.poll_once()
     assert fake.sent("sendMessage") == [] and rig.store.paused() == set()
+
+
+def test_the_transport_passes_the_chat_so_members_can_read() -> None:
+    bot, fake, rig = bot_with(
+        [message(1, "/status", user=MEMBER), press(2, "pause|sma_strike", MEMBER)]
+    )
+    bot.poll_once()
+    assert "<b>📊 当前状态</b>" in fake.sent("sendMessage")[0]["text"]
+    assert fake.sent("answerCallbackQuery")[0]["text"] == "仅管理员可操作"
+    assert rig.store.paused() == set()
 
 
 def test_a_button_press_edits_the_page_instead_of_sending_a_new_message() -> None:
@@ -543,7 +592,10 @@ def test_a_button_press_edits_the_page_instead_of_sending_a_new_message() -> Non
     )
     bot.poll_once()
     answers = fake.sent("answerCallbackQuery")
-    assert [a["text"] for a in answers] == ["无权操作", "均线期权：已暂停开仓，现有持仓不受影响。"]
+    assert [a["text"] for a in answers] == [
+        "仅管理员可操作",
+        "均线期权：已暂停开仓，现有持仓不受影响。",
+    ]
     assert fake.sent("sendMessage") == []
     edit = fake.sent("editMessageText")[0]
     assert edit["message_id"] == 42 and edit["chat_id"] == -500

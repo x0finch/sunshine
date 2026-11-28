@@ -136,14 +136,19 @@ class TelegramControl:
         if "callback_query" in update:
             query = update["callback_query"]
             sender = query["from"]
-            reply = self._service.handle_button(sender["id"], _name(sender), query.get("data", ""))
+            message = query.get("message")
+            reply = self._service.handle_button(
+                sender["id"],
+                _name(sender),
+                query.get("data", ""),
+                message["chat"]["id"] if message else None,
+            )
             self._call(
                 "answerCallbackQuery",
                 callback_query_id=query["id"],
                 text=reply.notice,
                 show_alert=reply.alert,
             )
-            message = query.get("message")
             if reply.text and message:
                 self._send(message["chat"]["id"], reply, message.get("message_id"))
             return
@@ -155,7 +160,9 @@ class TelegramControl:
         if time.time() - message.get("date", 0) > MAX_COMMAND_AGE_SECS:
             log.info("ignored a stale command")
             return
-        answer = self._service.handle_command(sender["id"], _name(sender), text)
+        answer = self._service.handle_command(
+            sender["id"], _name(sender), text, message["chat"]["id"]
+        )
         if answer is not None and answer.text:
             self._send(message["chat"]["id"], answer)
 
