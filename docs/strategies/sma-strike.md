@@ -122,7 +122,16 @@ uv sync
 python research/fetch_deribit_trades.py 2023-10-20 2026-11-24   # ~1100 requests, cached
 python research/ma_strike_real_iv.py                             # idealised run
 uv run python research/service_rule_backtest.py                  # service-rule tables
+uv run python research/sma_strike_engine_backtest.py 1 2         # same rule on the framework's engine
 ```
+
+The last script is a cross-check on NautilusTrader's own `BacktestEngine`: the same data
+and decision code, with the engine filling orders at real prints, settling expiries and
+keeping the account. A contract that did not print on a day is priced the way the
+service-rule script prices it. Over 2023-11-25 → 2026-11-24 it makes the same 215
+decisions and returns 15.4% a year at 1x (drawdown -6.6%) and 32.5% at 2x (-13.0%),
+against 15.5% (-6.1%) and 32.5% (-12.6%). The drawdown differs because the engine marks
+at single real prints.
 
 ### Results: idealised run against the original
 

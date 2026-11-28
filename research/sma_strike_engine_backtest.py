@@ -3,28 +3,40 @@
 Same data and same decision code as `service_rule_backtest.py`, but the engine keeps the
 books: one inverse `CryptoOption` per contract that printed, trade ticks at the traded
 price, market orders filled by the simulated venue, expiry settled by the engine against
-the index. Nothing is repriced from implied volatility.
+the index.
 
-Known bias: a breached contract often has no print in the day's window, and the venue
-then fills the buy-back at a print from before the breach. `stale` in the output counts
-those fills; they are too cheap, so the return is overstated and the drawdown understated
-(the daily mark has the same flaw). Read the result as an upper bound, not as a target.
+A contract that did not print in a day's window would leave the venue with a price from an
+earlier day, so a breach buy-back would fill, and the position would be marked, at a price
+from before the move. Each day, every contract the rule could be holding (it printed on an
+earlier day with a tenor the rule accepts, and has not expired) that did not print gets one
+repriced tick at the close of the window: the reference's own `value`, which is
+Black-Scholes at the implied volatility traded that day at the nearest tenor and strike. A
+contract that printed keeps its real prints and gets no repriced tick. The output counts
+fills and daily marks by the kind of tick behind them: `real`, `repriced`, or `stale` (the
+contract's last tick is older than the day's window; expected to be zero).
 
 Assumptions that differ from the service and from the reference script:
 
 - The cache holds the 09:00-10:00 UTC prints of each day. The strategy decides at 10:00,
   when the window has closed, so it only sees prints that already happened. The signal
   still uses the reference's daily spot (median index of the first 25 prints).
-- "Listed" on a day means: printed in that day's window. Bid, ask and mark of a contract
-  are all its last print.
-- Orders are market orders. The venue's book is the last print of the contract (L1 built
-  from trade ticks), so an open fills at a print at most an hour old and a buy-back fills
-  at the last print however old it is. Prints carry no size here, so depth is unlimited.
-  Short options lock no margin, so leverage is never limited by the venue.
-- Fee: 3 bp of the underlying per contract and no cap, as in the reference. The engine
-  charges nothing at expiry.
+- "Listed" on a day means: printed in that day's window, so an open always fills at a real
+  print. Bid, ask and mark of a contract are all its last tick.
+- A repriced tick uses only that day's window (spot and implied volatilities), is stamped
+  one nanosecond before the decision, and inherits the reference's conventions: whole days
+  to expiry, the day's median spot, the previous day's market on a day with no cached
+  trades, 50% volatility when nothing traded. It is rounded to the price tick and floored
+  at one tick. It is a model value with no bid-ask spread, not a price anyone traded at.
+- Orders are market orders. The venue's book is the last tick of the contract (L1 built
+  from trade ticks), so every fill is at a print or a repriced value at most an hour old.
+  Ticks carry no size here, so depth is unlimited. Short options lock no margin, so
+  leverage is never limited by the venue.
+- Fee: 3 bp of the underlying per contract, capped by the framework's fee model at 12.5%
+  of the premium as on Deribit (the reference has no cap; it binds only on fills below
+  0.0024). The engine charges nothing at expiry.
 - Expiry is 08:00 UTC. The engine settles at the latest index value it has by then; the
-  only one in the cache outside the window is the hourly BTC-PERPETUAL open.
+  only one in the cache outside the window is the hourly BTC-PERPETUAL open. The reference
+  settles at the next window's spot instead.
 - Contract terms are Deribit's: 1 BTC multiplier, 0.1 lot, 0.0001 price tick (the finest
   increment in the cache; Deribit's coarser tick above 0.005 is not modelled).
 
@@ -39,6 +51,7 @@ import datetime as dt
 import json
 import pathlib
 import statistics
+import sys
 import time
 from dataclasses import dataclass, field
 from decimal import Decimal
@@ -68,6 +81,10 @@ from nautilus_trader.model import (
 from nautilus_trader.model import OptionKind as VenueOptionKind
 from nautilus_trader.trading import Strategy
 
+sys.path.insert(0, str(pathlib.Path(__file__).parent))
+
+import service_rule_backtest as reference
+
 from arb.core.decision import Action, StrategyParams, decide
 from arb.core.types import DailyPrice, OptionContract, OptionKind, OptionQuote, Position
 
@@ -90,6 +107,9 @@ WINDOW_OPEN_HOUR = 9
 DECISION_HOUR = 10
 # Orders sent at the decision fill at the same timestamp; the mark must come after them.
 MARK_DELAY = 60 * SEC
+# A repriced tick must reach the venue after the window's prints and before the decision.
+REPRICE_LEAD = 1
+REPRICED_ID = "BS"
 EXPIRY_HOUR = 8
 SPOT_SAMPLE = 25
 
@@ -124,6 +144,7 @@ class Market:
     spot: dict[dt.date, Decimal] = field(default_factory=dict)
     printed: dict[dt.date, list[InstrumentId]] = field(default_factory=dict)
     trade_ticks: int = 0
+    repriced_ticks: int = 0
     index_updates: int = 0
 
 
@@ -172,9 +193,24 @@ def index_update(value: float, ts: int) -> IndexPriceUpdate:
     return IndexPriceUpdate(INDEX_ID, Price.from_str(f"{value:.2f}"), ts, ts)
 
 
+def trade_tick(instrument_id: InstrumentId, price: float, trade_id: str, ts: int) -> TradeTick:
+    return TradeTick(
+        instrument_id,
+        Price.from_str(f"{price:.{PRICE_PRECISION}f}"),
+        PRINT_SIZE,
+        AggressorSide.NO_AGGRESSOR,
+        TradeId(trade_id),
+        ts,
+        ts,
+    )
+
+
 def load_market() -> Market:
     market = Market()
     ids: dict[str, InstrumentId] = {}
+    # Contracts the rule could be holding: once printed with a tenor it accepts, unexpired.
+    holdable: dict[str, OptionContract] = {}
+    priced = None
     day = FIRST_DAY
     while day <= END_DAY:
         path = CACHE / f"{day}.json"
@@ -184,6 +220,10 @@ def load_market() -> Market:
         elif day - dt.timedelta(days=1) in market.spot:
             # A day with no cached trades reuses the previous day's spot, as the reference does.
             market.spot[day] = market.spot[day - dt.timedelta(days=1)]
+        # A day with no cached trades is valued on the previous day's market, as the
+        # reference does.
+        priced = reference.load_day(day) or priced
+        holdable = {n: c for n, c in holdable.items() if c.expiry.date() > day}
         printed: dict[InstrumentId, None] = {}
         last_index = None
         for i, (name, price, _iv, index, ts_ms) in enumerate(rows):
@@ -195,25 +235,29 @@ def load_market() -> Market:
                 instrument = option(name, expiry, strike, kind)
                 market.instruments.append(instrument)
                 ids[name] = instrument.id
+            if MIN_DAYS <= (expiry - day).days <= MAX_DAYS and name not in holdable:
+                holdable[name] = reference.contract_for(expiry, float(strike), kind == "P")
             ts = ts_ms * 1_000_000
-            market.data.append(
-                TradeTick(
-                    ids[name],
-                    Price.from_str(f"{price:.{PRICE_PRECISION}f}"),
-                    PRINT_SIZE,
-                    AggressorSide.NO_AGGRESSOR,
-                    TradeId(f"{day:%y%m%d}-{i}"),
-                    ts,
-                    ts,
-                )
-            )
+            market.data.append(trade_tick(ids[name], price, f"{day:%y%m%d}-{i}", ts))
+            market.trade_ticks += 1
             printed[ids[name]] = None
             if index != last_index:
                 market.data.append(index_update(index, ts))
                 market.index_updates += 1
                 last_index = index
-        market.trade_ticks += len(market.data) - market.index_updates - market.trade_ticks
         market.printed[day] = list(printed)
+        if priced and day >= START_DAY:
+            spot, surface = priced[:2]
+            ts = at_hour(day, DECISION_HOUR) - REPRICE_LEAD
+            for name, contract in holdable.items():
+                if ids[name] in printed:
+                    continue
+                # An inverse contract cannot be valued at a zero price, and the venue
+                # quotes nothing below one tick.
+                price = max(reference.value(spot, surface, contract, day), float(PRICE_TICK))
+                trade_id = f"{REPRICED_ID}-{day:%y%m%d}-{market.repriced_ticks}"
+                market.data.append(trade_tick(ids[name], price, trade_id, ts))
+                market.repriced_ticks += 1
         day += dt.timedelta(days=1)
 
     hourly = CACHE / "hourly.json"
@@ -249,10 +293,10 @@ class SmaStrikeSeller(Strategy):
         self.today = START_DAY
         self.pending: dict[str, object] = {}
         self.events: list[dict[str, object]] = []
-        self.marks: list[tuple[dt.date, Decimal]] = []
-        self.stats = dict(
-            opened=0, breach=0, stale=0, expired=0, skipped=0, unsettled=0, rejected=0
-        )
+        self.marks: list[tuple[dt.date, Decimal, str | None]] = []
+        self.stats = dict(opened=0, breach=0, expired=0, skipped=0, unsettled=0, rejected=0)
+        self.fills = dict(real=0, repriced=0, stale=0)
+        self.mark_days = dict(real=0, repriced=0, stale=0)
         self.premium = Decimal(0)
         self.paid = Decimal(0)
         self.fees = Decimal(0)
@@ -268,7 +312,16 @@ class SmaStrikeSeller(Strategy):
         self.step()
 
     def on_mark_time(self, event: object) -> None:
-        self.marks.append((day_of(event.ts_event), self.equity(marked=True)))
+        source = self.price_source(self.held) if self.held is not None else None
+        if source is not None:
+            self.mark_days[source] += 1
+        self.marks.append((day_of(event.ts_event), self.equity(marked=True), source))
+
+    def price_source(self, instrument_id: InstrumentId) -> str:
+        last = self.cache.trade(instrument_id)
+        if last.ts_event < at_hour(self.today, WINDOW_OPEN_HOUR):
+            return "stale"
+        return "repriced" if str(last.trade_id).startswith(REPRICED_ID) else "real"
 
     def equity(self, marked: bool = False) -> Decimal:
         if marked:
@@ -327,7 +380,6 @@ class SmaStrikeSeller(Strategy):
             return
         instrument_id = InstrumentId.from_str(d.contract.instrument_id)
         instrument = self.cache.instrument(instrument_id)
-        last = self.cache.trade(instrument_id)
         self.pending = dict(
             day=str(today),
             action=d.action.value,
@@ -336,10 +388,10 @@ class SmaStrikeSeller(Strategy):
             spot=float(d.signal.price),
             sma=float(d.signal.moving_average),
             equity=float(equity),
-            print_age_s=(self.clock.timestamp_ns() - last.ts_event) // SEC,
+            source=self.price_source(instrument_id),
         )
-        # A market order: the simulated book is the contract's last print on both sides,
-        # so a limit at that print would fill at the same price.
+        # A market order: the simulated book is the contract's last tick on both sides,
+        # so a limit at that tick would fill at the same price.
         self.submit_order(
             self.order_factory.market(
                 instrument_id=instrument_id,
@@ -357,6 +409,7 @@ class SmaStrikeSeller(Strategy):
         if event.order_side == OrderSide.SELL:
             self.premium += amount
             self.stats["opened"] += 1
+            self.fills[self.pending["source"]] += 1
             self.held = event.instrument_id
             self.events.append({**self.pending, "px": float(event.last_px)})
             return
@@ -374,7 +427,7 @@ class SmaStrikeSeller(Strategy):
             )
         else:
             self.stats["breach"] += 1
-            self.stats["stale"] += self.pending["print_age_s"] > HOUR // SEC
+            self.fills[self.pending["source"]] += 1
             self.events.append({**self.pending, "px": float(event.last_px)})
 
     def on_position_closed(self, event: object) -> None:
@@ -418,7 +471,7 @@ def run(market: Market, leverage: Decimal) -> tuple[dict[str, object], list[dict
     engine.run()
 
     peak, max_dd = STARTING_BTC, Decimal(0)
-    for _day, mark in strategy.marks:
+    for _day, mark, _source in strategy.marks:
         peak = max(peak, mark)
         max_dd = min(max_dd, mark / peak - 1)
     final = strategy.marks[-1][1]
@@ -429,11 +482,16 @@ def run(market: Market, leverage: Decimal) -> tuple[dict[str, object], list[dict
         "maxdd%": round(float(max_dd) * 100, 1),
         "pnl": round(float(final - STARTING_BTC), 3),
         **strategy.stats,
+        **{f"fill_{k}": v for k, v in strategy.fills.items()},
+        **{f"mark_{k}": v for k, v in strategy.mark_days.items()},
         "premium": round(float(strategy.premium), 3),
         "paid": round(float(strategy.paid), 3),
         "fees": round(float(strategy.fees), 3),
     }
-    events = [*strategy.events, *({"day": str(d), "mark": float(m)} for d, m in strategy.marks)]
+    events = [
+        *strategy.events,
+        *({"day": str(d), "mark": float(m), "source": s} for d, m, s in strategy.marks),
+    ]
     engine.dispose()
     return result, events
 
@@ -449,7 +507,8 @@ def main() -> None:
     loaded = time.perf_counter()
     print(
         f"{START_DAY} -> {END_DAY}: {len(market.instruments)} contracts, "
-        f"{market.trade_ticks} trade ticks, {market.index_updates} index updates "
+        f"{market.trade_ticks} trade ticks, {market.repriced_ticks} repriced ticks, "
+        f"{market.index_updates} index updates "
         f"(loaded in {loaded - started:.1f}s)"
     )
     results = []
@@ -459,9 +518,9 @@ def main() -> None:
         if args.events:
             pathlib.Path(f"{args.events}.{value}.json").write_text(json.dumps(events, indent=0))
     columns = list(results[0])
-    print(" ".join(f"{c:>9}" for c in columns))
+    print(" ".join(f"{c:>13}" for c in columns))
     for result in results:
-        print(" ".join(f"{result[c]!s:>9}" for c in columns))
+        print(" ".join(f"{result[c]!s:>13}" for c in columns))
     print(f"engine runs: {time.perf_counter() - loaded:.1f}s")
 
 
