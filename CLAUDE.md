@@ -25,6 +25,12 @@ struck at the 30-day moving average, on one live OKX account.
 8. **Stop and ask when unsure.** List every assumption in the pull request description.
 9. **No hard-coded contract numbers.** Multiplier, minimum size and price tick come from
    the venue's instrument definition.
+10. **Reuse before you build.** Before writing any component, check what already exists,
+    in this order: the pinned NautilusTrader version (the installed `.pyi` stubs are the
+    truth, then the docs), then a mature, maintained library. Build your own only when
+    nothing fits, and say in the pull request what you checked and why it did not fit.
+    Never claim something is "best practice" without a source; say when the docs are
+    silent.
 
 ## Language
 
@@ -66,6 +72,26 @@ pieces (chaser, risk, notifications) never move into a strategy file.
 - `DRY_RUN` defaults to true and `TRADING_ENABLED` to false. Sending orders is always an
   explicit choice.
 - One node per process, one machine per app. Never run the live node in a notebook.
+
+## What the framework already provides
+
+Checked against the installed `2.0.0rc9` stubs. Look here before building anything similar.
+
+| Need | Already in NautilusTrader | Documented? |
+|---|---|---|
+| A validation environment | `Environment.SANDBOX`: real-time data, simulated execution | definition only |
+| Simulated fills, fees, latency | `adapters.sandbox.SandboxExecutionClientConfig` (fill, fee, margin and latency models), `LiveNodeBuilder.add_simulated_exec_client` | no |
+| Strategies chosen by configuration | `trading.ImportableStrategyConfig`, `LiveNode.add_strategy_from_config` | no |
+| Adding or stopping strategies at runtime | `trading.Controller`, `LiveNodeBuilder.with_controller` | no |
+| Polymarket, including 5-minute Up/Down markets | `adapters.polymarket`: `PolymarketUpDownEventSlugConfig`, `PolymarketCryptoTwap`, `PolymarketFeeModel` | yes |
+| Backtests | `backtest.BacktestEngine`, option fee models | yes |
+
+Undocumented parts of a pre-release may be incomplete: prove them with a small experiment
+before a design depends on them.
+
+Known gaps that forced our own code: no index candles and no venue equity or margin ratio
+in the OKX adapter, no event at option expiry, no Python call to set the engine's trading
+state, and no TLS in the framework's PostgreSQL client (see `docs/findings.md`).
 
 ## Commands
 
