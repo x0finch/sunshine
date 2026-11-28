@@ -8,6 +8,7 @@ from decimal import Decimal
 
 import httpx
 
+from arb.core.quote_board import Snapshot
 from arb.core.types import DailyPrice
 from arb.runtime.okx_rest import AccountSnapshot, OkxError, OkxRest
 
@@ -17,7 +18,8 @@ FAILURES_BEFORE_ALERT = 6
 
 
 class VenuePoller:
-    """Keeps venue truth (equity, margin ratio, positions, index history) fresh.
+    """Keeps venue truth fresh: equity, margin ratio, positions, index history, and the
+    book of the contracts in focus (held, or being worked).
 
     Runs on its own thread so a slow HTTP call never stalls the trading loop; readers
     get the last good snapshot and decide for themselves whether it is fresh enough.
@@ -49,6 +51,8 @@ class VenuePoller:
         self._lock = threading.Lock()
         self._account: AccountSnapshot | None = None
         self._history: list[DailyPrice] = []
+        self._focus: frozenset[str] = frozenset()
+        self._snapshots: dict[str, Snapshot] = {}
         self._stop = threading.Event()
         self._failures = 0
         self._thread = threading.Thread(target=self._run, name="venue-poller", daemon=True)
@@ -64,6 +68,16 @@ class VenuePoller:
     def account(self) -> AccountSnapshot | None:
         with self._lock:
             return self._account
+
+    def set_focus(self, symbols: frozenset[str]) -> None:
+        """Venue symbols whose book is read from the venue on every poll."""
+        with self._lock:
+            self._focus = symbols
+            self._snapshots = {s: q for s, q in self._snapshots.items() if s in symbols}
+
+    def snapshots(self) -> dict[str, Snapshot]:
+        with self._lock:
+            return dict(self._snapshots)
 
     def history(self) -> list[DailyPrice]:
         with self._lock:
@@ -93,6 +107,13 @@ class VenuePoller:
                 paper = AccountSnapshot(datetime.now(UTC), self._paper_equity, None, {})
                 with self._lock:
                     self._account = paper
+            with self._lock:
+                focus = self._focus
+            for symbol in sorted(focus):
+                snapshot_ = self._rest.snapshot(symbol)
+                with self._lock:
+                    if symbol in self._focus:
+                        self._snapshots[symbol] = snapshot_
             self._failures = 0
         except (httpx.HTTPError, OkxError, KeyError, ValueError) as exc:
             self._failures += 1

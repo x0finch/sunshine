@@ -33,14 +33,25 @@ unverified until M0 runs on the demo account.
    the expiry today's decision would trade, both kinds, the three listed strikes on each
    side of the moving average, plus anything held (about a dozen contracts). Subscribing
    the whole chain (~300) hit OKX's subscription throttle and starved the feed; 60
-   contracts ran clean.
+   contracts ran clean. A decision can therefore only pick among those strikes; when
+   none of them is quoted the day is skipped, where the whole chain might have offered
+   one further out.
+   Streams have three weaknesses the old chain snapshot did not: a newly subscribed
+   contract's fields arrive one by one, the adapter keeps showing a book side that has
+   emptied, and a dead book stream looks the same as a quiet book (subscribing again
+   does not reliably bring a fresh one). So a decision waits 20 seconds after any new
+   subscription and for a mark on every watched contract, and for the contracts money
+   depends on (held, or with an order being worked) the book and mark are read from the
+   venue's REST API on every poll and win over the streams while fresh.
 5. **Reprice is cancel-then-resubmit**, not amend, so two orders can never be live together
    whatever the venue does with an amend.
 6. **Price sanity is one-sided**: a sell may not be more than 20% under mark, a buy not more
    than 50% over. A symmetric 20% band would contradict the close cap of 1.5 × mark.
 7. **A quote is as old as the newer of its book and mark updates.** The book stream speaks
    only when the top changes; the mark stream arrives every second, so a quiet book on a
-   contract whose mark is still arriving is current.
+   contract whose mark is still arriving is current. This applies to the
+   candidates of a decision only; see 4 for the contracts in focus. Freshness of the
+   delta is required to open, never to buy back.
 
 ## Strategy change (2026-11-27)
 

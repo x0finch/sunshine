@@ -160,6 +160,8 @@ def run() -> None:
     logging.getLogger("httpx").setLevel(logging.WARNING)
     watchdog.enable()
 
+    if OkxRest.has_credentials():
+        raise RuntimeError("the validation environment must not hold trading keys")
     env = yaml.safe_load((CONFIG_DIR / ENV_FILE).read_text())
     # Orders here reach only a simulated venue, so nothing is held back as a dry run, and
     # the operator bot stays with the live app: one bot can be polled by one app.

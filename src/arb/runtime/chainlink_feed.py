@@ -80,6 +80,9 @@ class ChainlinkFeed:
                 self._stream()
             except (OSError, TimeoutError, WebSocketException) as error:
                 log.warning("chainlink feed reconnecting: %r", error)
+            except Exception:
+                # The thread must outlive anything: without it the strategy goes blind.
+                log.exception("chainlink feed failed unexpectedly, reconnecting")
             self._stop.wait(RECONNECT_SECS)
 
     def _stream(self) -> None:

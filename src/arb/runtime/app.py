@@ -52,6 +52,7 @@ from arb.strategies import sma_strike
 log = logging.getLogger(__name__)
 
 ENV_FILE = "env/live.yaml"
+LIVE_STRATEGY_PATH = "arb.runtime.host:OptionSellerHost"
 ACCOUNT_ID = "OKX-001"
 POLL_INTERVAL_SECS = 5.0
 CONNECT_TIMEOUT_SECS = 60
@@ -169,7 +170,9 @@ def option_seller_wiring(
         def params() -> StrategyParams:
             return sma_strike.resolve(settings.params, control.snapshot(sma_strike.NAME))
 
-        events.set_keyboard(control.keyboard)
+        if runtime.telegram_admin_ids or runtime.telegram_viewer_chats:
+            # Buttons only where a bot is listening for them.
+            events.set_keyboard(control.keyboard)
         events.set_used_params(lambda: control.describe_used(sma_strike.NAME))
         cycle = sma_strike.build(
             settings,
@@ -191,7 +194,8 @@ def option_seller_wiring(
             outbox,
             runtime.dry_run,
             sma_strike.NAME,
-            params=params,
+            # Read on every tick, so it must not overwrite what the decision recorded.
+            params=lambda: sma_strike.resolve(settings.params, control.params(sma_strike.NAME)),
             alive_url=runtime.heartbeat_alive_url,
         )
         if runtime.telegram_token and (runtime.telegram_admin_ids or runtime.telegram_viewer_chats):
@@ -214,6 +218,8 @@ def run() -> None:
     if len(listed) != 1:
         raise RuntimeError("the live node runs exactly one strategy on its one account")
     entry = listed[0]
+    if entry["strategy_path"] != LIVE_STRATEGY_PATH or entry["config"].get("simulated"):
+        raise RuntimeError("the live node runs only the option seller, on the real account")
     settings = load_strategy(CONFIG_DIR / entry["config"]["settings_file"])
     risk = load_risk(CONFIG_DIR / entry["config"]["risk_file"])
 

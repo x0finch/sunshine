@@ -43,6 +43,7 @@ NAME = "pm_updown"
 TITLE = "Polymarket BTC 5 分钟涨跌"
 OUTCOMES = {"Up": Outcome.UP, "Down": Outcome.DOWN}
 NANOS = 1_000_000_000
+KEEP_SECS = 3600
 
 
 @dataclass(frozen=True, slots=True)
@@ -205,6 +206,11 @@ class UpDownStrategy(Strategy):
         if self._ids:
             self.unsubscribe_quotes(list(self._ids.values()))
         self._window, self._strike, self._working, self._last_refusal = window, None, None, ""
+        # Orders of windows long resolved are of no further use.
+        stale = [i for i, sent in self._sent.items() if sent["window"] < window - KEEP_SECS]
+        for order_id in stale:
+            del self._sent[order_id]
+            self._filled.discard(order_id)
         slug = window_slug(self._settings.asset, self._settings.params.window_secs, window)
         self._ids = {
             OUTCOMES[i.outcome]: i.id

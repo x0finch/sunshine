@@ -120,3 +120,40 @@ def test_poller_keeps_last_good_data_and_alerts_once() -> None:
     for _ in range(8):
         poller.refresh()
     assert poller.history() == history and len(alerts) == 1
+
+
+def test_snapshot_reads_one_contract_and_treats_an_empty_side_as_missing() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.params["instId"] == "A"
+        if request.url.path.endswith("/ticker"):
+            return ok([{"instId": "A", "bidPx": "", "askPx": "0.012"}])
+        return ok([{"instId": "A", "markPx": "0.011"}])
+
+    snapshot = rest_with(handler).snapshot("A")
+    assert snapshot.bid is None and snapshot.ask == Decimal("0.012")
+    assert snapshot.mark == Decimal("0.011")
+
+
+def test_poller_reads_the_book_of_contracts_in_focus_only() -> None:
+    asked: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "candles" in request.url.path:
+            return ok([[str(DAY0 + 8 * H), "60000", "0", "0", "1", "1"]])
+        asked.append(request.url.params["instId"])
+        if request.url.path.endswith("/ticker"):
+            return ok([{"instId": "A", "bidPx": "0.01", "askPx": "0.012"}])
+        return ok([{"instId": "A", "markPx": "0.011"}])
+
+    poller = VenuePoller(
+        rest_with(handler), "BTC", "BTC-USD", "BTC-USD", 30,
+        check_time=time(8, 0),
+        interval_secs=5, with_account=False, paper_equity=Decimal(1), on_error=lambda _: None,
+    )  # fmt: skip
+    poller.refresh()
+    assert poller.snapshots() == {} and asked == []
+    poller.set_focus(frozenset({"A"}))
+    poller.refresh()
+    assert poller.snapshots()["A"].bid == Decimal("0.01") and asked == ["A", "A"]
+    poller.set_focus(frozenset())
+    assert poller.snapshots() == {}, "a contract out of focus is forgotten at once"

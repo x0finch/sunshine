@@ -23,9 +23,10 @@ from nautilus_trader.trading import Strategy
 from arb.config import CONFIG_DIR, load_risk, load_strategy
 from arb.control.types import Action, Status
 from arb.core import types as t
-from arb.core.cycle import DailyCycle
+from arb.core.cycle import DailyCycle, Phase
 from arb.core.decision import StrategyParams
 from arb.core.ports import Events, FillRecord, Store, TradingState
+from arb.core.quote_board import QuoteBoard
 from arb.core.watchlist import watchlist
 from arb.obs import zh
 from arb.obs.metrics import Metrics
@@ -39,6 +40,11 @@ CLOCK_TIMER = "arb-clock"
 SAMPLE_TIMER = "arb-sample"
 ALIVE_TIMER = "arb-alive"
 ALIVE_INTERVAL = timedelta(minutes=5)
+# A newly subscribed contract needs a moment before its book, mark and delta have all
+# arrived; deciding on a half-filled picture would pick the wrong strike.
+WATCH_WARMUP = timedelta(seconds=20)
+# A venue snapshot older than a few polls no longer overrides the streams.
+SNAPSHOT_MAX_AGE = timedelta(seconds=20)
 
 
 class HostConfig(StrategyConfig):
@@ -55,7 +61,8 @@ class HostConfig(StrategyConfig):
         self.settings_file = settings_file
         self.risk_file = risk_file
         self.watch_strikes_per_side = watch_strikes_per_side
-        self.simulated = simulated
+        # Only a real boolean: a string from a careless YAML would be truthy.
+        self.simulated = simulated is True
 
 
 def guarded[**P](method: Callable[P, None]) -> Callable[P, None]:
@@ -110,9 +117,9 @@ class OptionSellerHost(Strategy):
         self._params: Callable[[], StrategyParams]
         # Live feeds for the watched contracts only, keyed by instrument id.
         self._watched: set[str] = set()
-        self._books: dict[str, tuple[Decimal | None, Decimal | None, datetime]] = {}
-        self._marks: dict[str, tuple[Decimal, datetime]] = {}
-        self._deltas: dict[str, tuple[Decimal, datetime]] = {}
+        self._watch_changed_at: datetime | None = None
+        self._watch_failed = False
+        self._board = QuoteBoard(SNAPSHOT_MAX_AGE)
         self._reconciled_on: date | None = None
         self._poller: VenuePoller
         self._metrics: Metrics
@@ -287,7 +294,12 @@ class OptionSellerHost(Strategy):
         index = self.cache.index_price(self._index_id)
         if index is not None:
             m.index_price.set(float(index.value))
-        marks = max((ts for _, ts in self._marks.values()), default=None)
+        # With a position, its own feed is the one that must not go quiet.
+        marks = (
+            self._board.mark_ts(position.contract.instrument_id)
+            if position
+            else self._board.newest_mark_ts()
+        )
         feeds = [ts for ts in (self._index_ts, marks) if ts is not None]
         if not feeds:
             return
@@ -333,44 +345,69 @@ class OptionSellerHost(Strategy):
         index = self.cache.index_price(self._index_id)
         return Decimal(str(index.value)) if index is not None else None
 
-    def _refresh_watchlist(self, now: datetime) -> None:
-        centre = self._watch_centre()
-        if centre is None:
-            return
-        params = self._params()
-        contracts = [
-            contract
-            for instrument in self.cache.instruments(venue=OKX_VENUE)
-            if (contract := self._contract(instrument)) is not None
-        ]
+    def _focus(self) -> list[str]:
+        """Contracts money depends on right now: held, or with an order being worked."""
         account = self._account()
-        held = [f"{symbol}.{OKX_VENUE}" for symbol in account.positions] if account else []
-        wanted = watchlist(
-            contracts,
-            self._family,
-            centre,
-            now.date(),
-            params.min_days,
-            params.max_days,
-            params.target_days,
-            self._watch_strikes_per_side,
-            held,
-        )
+        focus = [f"{symbol}.{OKX_VENUE}" for symbol in account.positions] if account else []
+        working = self._cycle.working_contract if self._cycle is not None else None
+        if working is not None and working not in focus:
+            focus.append(working)
+        return focus
+
+    def _refresh_watchlist(self, now: datetime) -> None:
+        # A feed problem must never stop the tick: operator actions, the close chaser
+        # and the risk checks all run after this.
+        try:
+            self._update_watchlist(now)
+            self._watch_failed = False
+        except Exception as error:
+            if not self._watch_failed and self._events is not None:
+                self._events.alert(f"watchlist refresh failed: {type(error).__name__}")
+            self._watch_failed = True
+
+    def _update_watchlist(self, now: datetime) -> None:
+        focus = self._focus()
+        if not self._simulated:
+            self._poller.set_focus(frozenset(i.removesuffix(f".{OKX_VENUE}") for i in focus))
+            self._board.set_snapshots(
+                {f"{s}.{OKX_VENUE}": q for s, q in self._poller.snapshots().items()}
+            )
+        centre = self._watch_centre()
+        wanted = set(focus)
+        if centre is not None:
+            params = self._params()
+            contracts = [
+                contract
+                for instrument in self.cache.instruments(venue=OKX_VENUE)
+                if (contract := self._contract(instrument)) is not None
+            ]
+            wanted = watchlist(
+                contracts,
+                self._family,
+                centre,
+                now.date(),
+                params.min_days,
+                params.max_days,
+                params.target_days,
+                self._watch_strikes_per_side,
+                focus,
+            )
+        if self._cycle is not None and self._cycle.phase is not Phase.IDLE:
+            # A decision in progress froze its parameters; its feeds stay until it ends.
+            wanted |= self._watched
         added = [InstrumentId.from_str(i) for i in sorted(wanted - self._watched)]
         dropped = sorted(self._watched - wanted)
         if added:
             self.subscribe_quotes(added)
             self.subscribe_mark_prices(added)
             self.subscribe_option_greeks(added)
+            self._watch_changed_at = now
         if dropped:
             ids = [InstrumentId.from_str(i) for i in dropped]
             self.unsubscribe_quotes(ids)
             self.unsubscribe_mark_prices(ids)
             self.unsubscribe_option_greeks(ids)
-            for instrument_id in dropped:
-                self._books.pop(instrument_id, None)
-                self._marks.pop(instrument_id, None)
-                self._deltas.pop(instrument_id, None)
+            self._board.drop(dropped)
         if added or dropped:
             self.log.info(f"watching {len(wanted)} contracts (+{len(added)} -{len(dropped)})")
         self._watched = wanted
@@ -385,23 +422,18 @@ class OptionSellerHost(Strategy):
     def on_quote(self, quote: Any) -> None:
         bid = Decimal(str(quote.bid_price)) if quote.bid_size.as_double() > 0 else None
         ask = Decimal(str(quote.ask_price)) if quote.ask_size.as_double() > 0 else None
-        self._books[str(quote.instrument_id)] = (
-            bid if bid else None,
-            ask if ask else None,
-            _dt(quote.ts_event),
-        )
+        self._board.on_book(str(quote.instrument_id), bid, ask, _dt(quote.ts_event))
 
     def on_mark_price(self, mark: Any) -> None:
-        self._marks[str(mark.instrument_id)] = (Decimal(str(mark.value)), _dt(mark.ts_event))
+        self._board.on_mark(str(mark.instrument_id), Decimal(str(mark.value)), _dt(mark.ts_event))
 
     def on_option_greeks(self, greeks: Any) -> None:
         # The venue publishes two deltas per contract; the Black-Scholes one is the
         # share of the underlying the option behaves like.
         if greeks.convention != GreeksConvention.BLACK_SCHOLES:
             return
-        self._deltas[str(greeks.instrument_id)] = (
-            Decimal(str(greeks.delta)),
-            _dt(greeks.ts_event),
+        self._board.on_delta(
+            str(greeks.instrument_id), Decimal(str(greeks.delta)), _dt(greeks.ts_event)
         )
 
     def _account(self) -> AccountSnapshot | None:
@@ -469,29 +501,16 @@ class OptionSellerHost(Strategy):
 
     def quote(self, instrument_id: str) -> t.OptionQuote | None:
         contract = self.contract(instrument_id)
-        mark = self._marks.get(instrument_id)
-        book = self._books.get(instrument_id)
-        if contract is None or (mark is None and book is None):
-            return None
-        delta = self._deltas.get(instrument_id)
-        bid, ask, book_ts = book if book is not None else (None, None, None)
-        # The book stream speaks only when the top changes, the mark stream every
-        # second. A quiet book on a contract whose mark is still arriving is current,
-        # so the pair is as old as the newer of the two.
-        stamps = [ts for ts in (book_ts, mark[1] if mark else None) if ts is not None]
-        return t.OptionQuote(
-            contract=contract,
-            bid=bid,
-            ask=ask,
-            delta=delta[0] if delta else None,
-            mark=mark[0] if mark else None,
-            ts=max(stamps),
-            greeks_ts=delta[1] if delta else None,
-        )
+        return self._board.quote(contract, self._now()) if contract is not None else None
 
     def quotes(self) -> list[t.OptionQuote]:
-        """The watched contracts that have not expired."""
+        """The watched contracts that have not expired; empty until their feeds are in."""
         now = self._now()
+        changed = self._watch_changed_at
+        if changed is not None and now - changed < WATCH_WARMUP:
+            return []
+        if not self._board.has_marks(self._watched):
+            return []
         result = []
         for instrument_id in self._watched:
             quote = self.quote(instrument_id)

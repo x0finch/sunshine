@@ -11,6 +11,7 @@ from typing import Any
 
 import httpx
 
+from arb.core.quote_board import Snapshot
 from arb.core.types import DailyPrice
 
 BASE_URL = "https://www.okx.com"
@@ -122,6 +123,25 @@ class OkxRest:
         return [
             DailyPrice(datetime.fromtimestamp(ts / 1000, UTC).date(), price) for ts, price in latest
         ]
+
+    def snapshot(self, symbol: str) -> Snapshot:
+        """Top of book and mark of one contract, as the venue has them right now.
+
+        Demo and live have separate books, so the demo header applies to these public
+        endpoints too.
+        """
+        ticker = self._get("/api/v5/market/ticker", {"instId": symbol}, signed=False)
+        marks = self._get(
+            "/api/v5/public/mark-price", {"instType": "OPTION", "instId": symbol}, signed=False
+        )
+        row = ticker[0] if ticker else {}
+        bid, ask = _decimal(row.get("bidPx")), _decimal(row.get("askPx"))
+        return Snapshot(
+            bid=bid if bid and bid > 0 else None,
+            ask=ask if ask and ask > 0 else None,
+            mark=_decimal(marks[0].get("markPx")) if marks else None,
+            ts=datetime.now(UTC),
+        )
 
     def account(self, currency: str, family: str) -> AccountSnapshot:
         balance = self._get("/api/v5/account/balance", {"ccy": currency}, signed=True)
