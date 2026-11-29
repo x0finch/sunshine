@@ -56,12 +56,13 @@ class EventFanout:
         decision_heartbeat_url: str | None,
         dry_run: bool,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
+        simulated: bool = False,
     ) -> None:
         self._metrics = metrics
         self._outbox = outbox
         self._decision_url = decision_heartbeat_url
         self._now = now
-        self._tag = "（演练，不下单）" if dry_run else ""
+        self._tag = "（模拟盘）" if simulated else "（演练，不下单）" if dry_run else ""
         self._keyboard: Callable[[], Keyboard] = lambda: ()
         self._used_params: Callable[[], str] = lambda: ""
 

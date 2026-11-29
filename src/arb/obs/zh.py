@@ -165,3 +165,17 @@ def describe_short_option(
         size += f"，实际杠杆 <code>{notional / equity:.2f}</code> 倍"
     lines.append(size)
     return lines
+
+
+def paper_summary(
+    name: str, hours: float, trades: int, wins: int, pnl: float, staked: float, balance: float
+) -> str:
+    """Periodic result line for a paper strategy."""
+    if not trades:
+        return f"<b>模拟盘 · {name}</b>\n过去 {hours:g} 小时没有成交\n模拟余额 {balance:,.2f}"
+    return (
+        f"<b>模拟盘 · {name}</b>\n"
+        f"累计 {trades} 笔，胜 {wins} 笔（{wins / trades:.0%}）\n"
+        f"盈亏 {pnl:+,.2f}，投入 {staked:,.2f}，每笔收益率 {pnl / staked:+.1%}\n"
+        f"模拟余额 {balance:,.2f}"
+    )

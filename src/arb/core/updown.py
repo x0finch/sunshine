@@ -16,6 +16,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from itertools import pairwise
+from typing import Protocol
 
 
 class Outcome(StrEnum):
@@ -123,3 +124,71 @@ def settle(outcome: Outcome, up_won: bool, shares: float, price: float, fee_rate
     """Profit of a filled buy held to resolution, net of the taker fee."""
     won = (outcome is Outcome.UP) == up_won
     return shares * ((1.0 if won else 0.0) - price - taker_fee(price, fee_rate))
+
+
+class Reference(Protocol):
+    """Per-second reference prices, as `arb.core.tape.PriceTape` keeps them."""
+
+    def latest(self) -> tuple[int, float] | None: ...
+    def mean(self, last_sec: int, count: int, min_samples: int) -> float | None: ...
+    def known(self, first_sec: int, last_sec: int) -> tuple[float, int]: ...
+    def recent(self, count: int, upto_sec: int) -> list[float]: ...
+
+
+@dataclass(frozen=True, slots=True)
+class ReferenceParams:
+    # The resolution average ends this many seconds before each window boundary.
+    lag_secs: int
+    # An average or a volatility built from fewer samples than this share is not trusted.
+    min_coverage: float
+    max_age_secs: int
+
+
+def strike_from(
+    reference: Reference, window_start: int, params: UpDownParams, ref: ReferenceParams
+) -> float | None:
+    """The price to beat: the closing average of the previous window."""
+    needed = math.ceil(params.average_secs * ref.min_coverage)
+    return reference.mean(window_start - ref.lag_secs, params.average_secs, needed)
+
+
+def probability_from(
+    reference: Reference,
+    strike: float,
+    window_start: int,
+    now_sec: int,
+    params: UpDownParams,
+    ref: ReferenceParams,
+) -> float | None:
+    """Fair probability of "Up" from the samples seen so far, or None when they are stale."""
+    latest = reference.latest()
+    if latest is None or now_sec - latest[0] > ref.max_age_secs:
+        return None
+    last_sec, price = latest
+    history = reference.recent(params.vol_window_secs, last_sec)
+    if len(history) < params.vol_window_secs * ref.min_coverage:
+        return None
+    # Everything the venue averages is shifted back by the lag, so the model runs on a
+    # window that starts and ends that much earlier than the market's own clock.
+    start = window_start - ref.lag_secs
+    elapsed = last_sec - start
+    if elapsed < 0 or elapsed > params.window_secs:
+        return None
+    average_from = start + params.window_secs - params.average_secs + 1
+    expected = max(last_sec - average_from + 1, 0)
+    known_sum, known_count = reference.known(average_from, last_sec)
+    if expected and known_count < expected * ref.min_coverage:
+        return None
+    if known_count:
+        # Missing seconds are filled with the mean of the seconds that did arrive.
+        known_sum, known_count = known_sum / known_count * expected, expected
+    return fair_up_probability(
+        strike,
+        price,
+        volatility(history),
+        elapsed,
+        params.window_secs,
+        params.average_secs,
+        known_sum,
+        known_count,
+    )

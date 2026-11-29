@@ -15,8 +15,6 @@ from arb.risk.router import OrderRouter
 
 NAME = "sma_strike"
 TITLE = "均线期权"
-CONFIG_FILE = "strategy.sma_strike.yaml"
-STRATEGY_ID = "SmaStrike-001"
 
 D = Decimal
 TUNABLES = (

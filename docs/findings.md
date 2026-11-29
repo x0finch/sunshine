@@ -12,7 +12,7 @@ unverified until M0 runs on the demo account.
 | Does OKX demo support BTC-USD option orders, with usable quotes? | Demo lists 812 BTC-USD options; 465 are two-sided, including 33–59 per weekly expiry. Displayed size is often 1 contract, so a 100-contract order will fill slowly or partially. Order placement itself is untested. | Quotes verified; orders unverified |
 | How to get 30 daily 08:00 UTC index prices at startup? | Not through the adapter (no index candles). Public REST `history-index-candles`: the open of the intraday candle starting 08:00 UTC. Daily bars open at 16:00 or 00:00 UTC and are useless here. Demo publishes its own index series, a few dollars off live. | Verified |
 | How does a component set the engine to HALTED? | It cannot. `2.0.0rc9` has no Python call for the risk engine's trading state. Our risk gate enforces ACTIVE / REDUCING / HALTED itself and pulls working orders on HALTED. | Verified (absence) |
-| Which delta convention, and how to get Black-Scholes? | The stream carries both; `greeks_convention="BLACK_SCHOLES"` selects it. We read `deltaBS` from the public `opt-summary` endpoint instead, one call for the whole chain. | Verified |
+| Which delta convention, and how to get Black-Scholes? | The stream carries both; each contract gets one message per convention, and we keep the one marked `BLACK_SCHOLES`. | Verified |
 | Contract multiplier, minimum size, tick | Multiplier 0.01 BTC, lot and minimum 1 contract, tick 0.0001 BTC, inverse, settles in BTC, expires 08:00 UTC. Always read from the instrument, never hard-coded. | Verified on demo |
 | Real OKX option fees vs the backtest's 0.03% | Not checked: the fee endpoint needs credentials. | Open |
 | What does expiry look like in the framework? | No event at all. The settled position lingers in the framework cache. We take positions from OKX's own positions endpoint and treat "the venue shows flat" as settlement done. | From source and docs; unverified live |
@@ -29,15 +29,29 @@ unverified until M0 runs on the demo account.
 3. **No per-order notional cap in the framework risk engine.** It is keyed by exact
    instrument id, which cannot be listed ahead for weekly options. The leverage rule in
    our gate covers it.
-4. **Quotes, marks and deltas come from three family-wide REST calls every 5 seconds**, not
-   from stream subscriptions. Subscribing ~300 contracts hit OKX's subscription throttle
-   and starved the feed. Only the index price uses the stream.
+4. **Quotes, marks and deltas come from the framework's streams, for a watchlist only**:
+   the expiry today's decision would trade, both kinds, the three listed strikes on each
+   side of the moving average, plus anything held (about a dozen contracts). Subscribing
+   the whole chain (~300) hit OKX's subscription throttle and starved the feed; 60
+   contracts ran clean. A decision can therefore only pick among those strikes; when
+   none of them is quoted the day is skipped, where the whole chain might have offered
+   one further out.
+   Streams have three weaknesses the old chain snapshot did not: a newly subscribed
+   contract's fields arrive one by one, the adapter keeps showing a book side that has
+   emptied, and a dead book stream looks the same as a quiet book (subscribing again
+   does not reliably bring a fresh one). So a decision waits 20 seconds after any new
+   subscription and for a mark on every watched contract, and for the contracts money
+   depends on (held, or with an order being worked) the book and mark are read from the
+   venue's REST API on every poll and win over the streams while fresh.
 5. **Reprice is cancel-then-resubmit**, not amend, so two orders can never be live together
    whatever the venue does with an amend.
 6. **Price sanity is one-sided**: a sell may not be more than 20% under mark, a buy not more
    than 50% over. A symmetric 20% band would contradict the close cap of 1.5 × mark.
-7. **Quote freshness uses the snapshot fetch time.** OKX only updates a quiet contract's
-   own timestamp when its book changes.
+7. **A quote is as old as the newer of its book and mark updates.** The book stream speaks
+   only when the top changes; the mark stream arrives every second, so a quiet book on a
+   contract whose mark is still arriving is current. This applies to the
+   candidates of a decision only; see 4 for the contracts in focus. Freshness of the
+   delta is required to open, never to buy back.
 
 ## Strategy change (2026-11-27)
 
@@ -80,11 +94,27 @@ quote at the strikes near the average, so the service correctly skipped the day.
 live book was quoted (0.0011 / 0.0012 at the same strike). Demo will skip more days than
 live would.
 
+## Framework gaps, with evidence
+
+Checked on 2026-11-28 against the source and docs at tag `v2.0.0rc9`, and by experiment
+where marked.
+
+| Gap | Evidence |
+|---|---|
+| OKX account state carries no venue equity or margin ratio | Source: `parse_account_state` reads `cashBal`/`availBal` and `imr`/`mmr`; `totalEq`, `mgnRatio`, `upl` are deserialized and dropped; the margin ratio only reaches a log line. Docs agree. `Portfolio.equity` exists but is computed by the framework. |
+| No index candles on OKX | Source: no `index-candle` endpoint or channel. Experiment: the index is not an instrument, OKX rejects the subscription, and perpetual candles differ from the index by about 35 USD. |
+| Trading state cannot be set from Python | Source: `set_trading_state` exists only in Rust; no binding. |
+| No expiry event for options on a live venue | Source and docs: the OKX adapter emits no `InstrumentClose`; a settled position is closed by reconciliation at its entry price. |
+| No execution algorithm for a Python live node | Source: the native TWAP registers on a backtest engine only and slices market orders; OKX "chase" orders cannot be submitted through the adapter. |
+| PostgreSQL client without TLS | Source: `sqlx` is built without a TLS feature. Experiment: an SSL-only local server rejects it and the process aborts. Redis is the other backend and supports TLS. |
+| Polymarket Chainlink streams need API keys | Experiment: the venue answers `auth_required`. |
+| Simulated venue cannot settle OKX options as loaded | Experiment: without an index instrument named after the coin the position stays open with one warning; with it, settlement is correct (zero out of the money, intrinsic value in the money). |
+
 ## Not done
 
-- **M2 inside the framework.** The replication above is a standalone script, not a
-  NautilusTrader backtest of the service's own code path.
-- **Anything needing credentials**: demo orders, fills, fees, account equity and margin
-  ratio parsing, reconciliation, settlement. Margin-ratio lines stay unset until the
-  venue's ratio is seen on the demo account.
-- **Deployment.** Files and workflows exist; no app was created and nothing was deployed.
+- **A live order cycle on streamed quotes with real keys.** Everything on the live path was
+  run without credentials; orders, fills and the held-position watchlist were exercised
+  only against the simulated venue.
+- **Margin-ratio lines** stay unset in `config/risk.yaml` until a human sets them.
+- **Strategy state through the framework** (`on_save` / `on_load`): it works with Redis
+  over TLS or Postgres without; our own PostgreSQL tables are used instead.

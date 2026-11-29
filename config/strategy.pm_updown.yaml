@@ -1,0 +1,30 @@
+# Paper strategy: Polymarket "Bitcoin Up or Down" 5-minute markets.
+# Buys the side whose model probability beats its ask by at least `min_edge` after fees.
+venue: POLYMARKET
+asset: btc
+reference_symbol: btc/usd
+
+window_secs: 300
+average_secs: 60
+
+# Chosen on seven days of trades with one day held out in turn
+# (research/pm_updown_backtest.py lodo); see docs/strategies/pm-updown.md.
+min_edge: 0.08
+min_price: 0.15
+max_price: 0.85
+earliest_sec: 5
+latest_sec: 235
+vol_window_secs: 900
+
+# Dollars per trade, and how far above the quoted ask the limit may sit.
+stake: 5.0
+max_slippage: 0.02
+
+reference:
+  # The venue's closing average ends about three seconds before each boundary.
+  lag_secs: 3
+  min_coverage: 0.8
+  max_age_secs: 4
+max_quote_age_secs: 3
+
+summary_interval_mins: 60

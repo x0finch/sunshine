@@ -13,6 +13,7 @@ from arb.core.chaser import ChaserParams
 from arb.core.decision import StrategyParams
 from arb.risk.limits import RiskLimits
 
+CONFIG_DIR = Path(os.environ.get("ARB_CONFIG_DIR", "config"))
 TRUE_VALUES = {"1", "true", "yes", "on"}
 
 
@@ -80,8 +81,8 @@ class Runtime:
     @staticmethod
     def from_env() -> Runtime:
         environment = os.environ.get("ARB_ENV", "demo").lower()
-        if environment not in ("demo", "live"):
-            raise ValueError(f"ARB_ENV must be demo or live, got {environment!r}")
+        if environment not in ("demo", "live", "sandbox"):
+            raise ValueError(f"ARB_ENV must be demo, live or sandbox, got {environment!r}")
         return Runtime(
             environment=environment,
             # Unset means dry run: sending orders is always an explicit choice.

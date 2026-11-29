@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import queue
 from collections.abc import Callable
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from functools import wraps
 from typing import Any, cast
@@ -12,6 +12,7 @@ from nautilus_trader.common import TimeEvent
 from nautilus_trader.config import StrategyConfig
 from nautilus_trader.model import (
     ClientOrderId,
+    GreeksConvention,
     InstrumentId,
     OptionKind,
     OrderSide,
@@ -19,44 +20,49 @@ from nautilus_trader.model import (
 )
 from nautilus_trader.trading import Strategy
 
+from arb.config import CONFIG_DIR, load_risk, load_strategy
 from arb.control.types import Action, Status
 from arb.core import types as t
-from arb.core.cycle import DailyCycle
+from arb.core.cycle import DailyCycle, Phase
+from arb.core.decision import StrategyParams
 from arb.core.ports import Events, FillRecord, Store, TradingState
+from arb.core.quote_board import QuoteBoard
+from arb.core.watchlist import watchlist
 from arb.obs import zh
 from arb.obs.metrics import Metrics
 from arb.obs.outbox import Outbox
 from arb.risk.monitor import RiskMonitor
-from arb.runtime import watchdog
+from arb.runtime import settlement_index, shared, watchdog
+from arb.runtime.okx_rest import AccountSnapshot
 from arb.runtime.poller import VenuePoller
 
 CLOCK_TIMER = "arb-clock"
 SAMPLE_TIMER = "arb-sample"
 ALIVE_TIMER = "arb-alive"
 ALIVE_INTERVAL = timedelta(minutes=5)
+# A newly subscribed contract needs a moment before its book, mark and delta have all
+# arrived; deciding on a half-filled picture would pick the wrong strike.
+WATCH_WARMUP = timedelta(seconds=20)
+# A venue snapshot older than a few polls no longer overrides the streams.
+SNAPSHOT_MAX_AGE = timedelta(seconds=20)
 
 
 class HostConfig(StrategyConfig):
     def __init__(
         self,
         *,
-        family: str,
-        window_days: int,
-        clock_interval_secs: int,
-        sample_interval_secs: int,
-        reconcile_time: time,
-        max_data_age_secs: int,
-        alive_url: str | None,
+        settings_file: str,
+        risk_file: str,
+        watch_strikes_per_side: int,
+        simulated: bool = False,
         **_kwargs: Any,
     ) -> None:
         super().__init__()
-        self.family = family
-        self.window_days = window_days
-        self.clock_interval_secs = clock_interval_secs
-        self.sample_interval_secs = sample_interval_secs
-        self.reconcile_time = reconcile_time
-        self.max_data_age_secs = max_data_age_secs
-        self.alive_url = alive_url
+        self.settings_file = settings_file
+        self.risk_file = risk_file
+        self.watch_strikes_per_side = watch_strikes_per_side
+        # Only a real boolean: a string from a careless YAML would be truthy.
+        self.simulated = simulated is True
 
 
 def guarded[**P](method: Callable[P, None]) -> Callable[P, None]:
@@ -94,17 +100,26 @@ class OptionSellerHost(Strategy):
     # arrive through `bind`, never the constructor.
     def __init__(self, config: HostConfig) -> None:
         super().__init__(config)
-        self._family = config.family
-        self._window_days = config.window_days
-        self._clock_interval = timedelta(seconds=config.clock_interval_secs)
-        self._sample_interval = timedelta(seconds=config.sample_interval_secs)
-        self._reconcile_time = config.reconcile_time
-        self._max_data_age_secs = config.max_data_age_secs
+        settings = load_strategy(CONFIG_DIR / config.settings_file)
+        risk = load_risk(CONFIG_DIR / config.risk_file)
+        self._family = settings.family
+        self._watch_strikes_per_side = config.watch_strikes_per_side
+        self._simulated = config.simulated
+        self._clock_interval = timedelta(seconds=settings.clock_interval_secs)
+        self._sample_interval = timedelta(seconds=risk.sample_interval_secs)
+        self._reconcile_time = risk.reconcile_time
+        self._max_data_age_secs = risk.limits.max_data_age_secs
         self._stale_alerted = False
-        self._alive_url = config.alive_url
-        self._index_id = InstrumentId.from_str(f"{config.family}-SWAP.{OKX_VENUE}")
+        self._alive_url: str | None = None
+        self._index_id = InstrumentId.from_str(f"{self._family}-SWAP.{OKX_VENUE}")
         self._contracts: dict[str, t.OptionContract] = {}
         self._index_ts: datetime | None = None
+        self._params: Callable[[], StrategyParams]
+        # Live feeds for the watched contracts only, keyed by instrument id.
+        self._watched: set[str] = set()
+        self._watch_changed_at: datetime | None = None
+        self._watch_failed = False
+        self._board = QuoteBoard(SNAPSHOT_MAX_AGE)
         self._reconciled_on: date | None = None
         self._poller: VenuePoller
         self._metrics: Metrics
@@ -118,6 +133,9 @@ class OptionSellerHost(Strategy):
         self._store: Store | None = None
         self._events: Events | None = None
         self._outbox: Outbox | None = None
+        # The framework builds this object from configuration, so it asks for its
+        # collaborators instead of being handed them.
+        shared.wire(self, settings, risk)
 
     def bind(
         self,
@@ -130,7 +148,11 @@ class OptionSellerHost(Strategy):
         outbox: Outbox,
         dry_run: bool,
         control_name: str,
+        params: Callable[[], StrategyParams],
+        alive_url: str | None,
     ) -> None:
+        self._alive_url = alive_url
+        self._params = params
         self._poller = poller
         self._metrics = metrics
         self._cycle = cycle
@@ -153,6 +175,7 @@ class OptionSellerHost(Strategy):
         state = self._monitor.restore()
         self._metrics.set_state(state)
         self.subscribe_index_prices(self._index_id)
+        self._refresh_watchlist(self._now())
         self.clock.set_timer(CLOCK_TIMER, self._clock_interval, callback=self._on_clock)
         self.clock.set_timer(SAMPLE_TIMER, self._sample_interval, callback=self._on_sample)
         self.clock.set_timer(
@@ -172,6 +195,7 @@ class OptionSellerHost(Strategy):
         watchdog.arm(watchdog.STALL_SECS)
         assert self._cycle is not None and self._monitor is not None
         now = self._now()
+        self._refresh_watchlist(now)
         self._run_operator_actions(now)
         self._cycle.on_clock(now)
         self._reconcile_if_due(now)
@@ -198,7 +222,7 @@ class OptionSellerHost(Strategy):
 
     def _publish_status(self, now: datetime) -> None:
         assert self._store is not None
-        account = self._poller.account()
+        account = self._account()
         position = self.position()
         held = None
         notes: tuple[str, ...] = ()
@@ -256,7 +280,7 @@ class OptionSellerHost(Strategy):
 
     def _update_metrics(self, now: datetime) -> None:
         m = self._metrics
-        account = self._poller.account()
+        account = self._account()
         if account is not None:
             if account.equity is not None:
                 m.equity.set(float(account.equity))
@@ -270,8 +294,13 @@ class OptionSellerHost(Strategy):
         index = self.cache.index_price(self._index_id)
         if index is not None:
             m.index_price.set(float(index.value))
-        chain = self._poller.chain()
-        feeds = [ts for ts in (self._index_ts, chain.ts if chain else None) if ts is not None]
+        # With a position, its own feed is the one that must not go quiet.
+        marks = (
+            self._board.mark_ts(position.contract.instrument_id)
+            if position
+            else self._board.newest_mark_ts()
+        )
+        feeds = [ts for ts in (self._index_ts, marks) if ts is not None]
         if not feeds:
             return
         staleness = max((now - ts).total_seconds() for ts in feeds)
@@ -308,10 +337,140 @@ class OptionSellerHost(Strategy):
         self._contracts[instrument_id] = contract
         return contract
 
+    def _watch_centre(self) -> Decimal | None:
+        """Where the next strike will be chosen: the moving average, else the index."""
+        history = self._poller.history()
+        if history:
+            return sum((p.price for p in history), Decimal(0)) / len(history)
+        index = self.cache.index_price(self._index_id)
+        return Decimal(str(index.value)) if index is not None else None
+
+    def _focus(self) -> list[str]:
+        """Contracts money depends on right now: held, or with an order being worked."""
+        account = self._account()
+        focus = [f"{symbol}.{OKX_VENUE}" for symbol in account.positions] if account else []
+        working = self._cycle.working_contract if self._cycle is not None else None
+        if working is not None and working not in focus:
+            focus.append(working)
+        return focus
+
+    def _refresh_watchlist(self, now: datetime) -> None:
+        # A feed problem must never stop the tick: operator actions, the close chaser
+        # and the risk checks all run after this.
+        try:
+            self._update_watchlist(now)
+            self._watch_failed = False
+        except Exception as error:
+            if not self._watch_failed and self._events is not None:
+                self._events.alert(f"watchlist refresh failed: {type(error).__name__}")
+            self._watch_failed = True
+
+    def _update_watchlist(self, now: datetime) -> None:
+        focus = self._focus()
+        if not self._simulated:
+            self._poller.set_focus(frozenset(i.removesuffix(f".{OKX_VENUE}") for i in focus))
+            self._board.set_snapshots(
+                {f"{s}.{OKX_VENUE}": q for s, q in self._poller.snapshots().items()}
+            )
+        centre = self._watch_centre()
+        wanted = set(focus)
+        if centre is not None:
+            params = self._params()
+            contracts = [
+                contract
+                for instrument in self.cache.instruments(venue=OKX_VENUE)
+                if (contract := self._contract(instrument)) is not None
+            ]
+            wanted = watchlist(
+                contracts,
+                self._family,
+                centre,
+                now.date(),
+                params.min_days,
+                params.max_days,
+                params.target_days,
+                self._watch_strikes_per_side,
+                focus,
+            )
+        if self._cycle is not None and self._cycle.phase is not Phase.IDLE:
+            # A decision in progress froze its parameters; its feeds stay until it ends.
+            wanted |= self._watched
+        added = [InstrumentId.from_str(i) for i in sorted(wanted - self._watched)]
+        dropped = sorted(self._watched - wanted)
+        if added:
+            self.subscribe_quotes(added)
+            self.subscribe_mark_prices(added)
+            self.subscribe_option_greeks(added)
+            self._watch_changed_at = now
+        if dropped:
+            ids = [InstrumentId.from_str(i) for i in dropped]
+            self.unsubscribe_quotes(ids)
+            self.unsubscribe_mark_prices(ids)
+            self.unsubscribe_option_greeks(ids)
+            self._board.drop(dropped)
+        if added or dropped:
+            self.log.info(f"watching {len(wanted)} contracts (+{len(added)} -{len(dropped)})")
+        self._watched = wanted
+
     # -- market data -----------------------------------------------------------------
 
     def on_index_price(self, index: Any) -> None:
         self._index_ts = _dt(index.ts_event)
+        if self._simulated:
+            settlement_index.relay(index)
+
+    def on_quote(self, quote: Any) -> None:
+        bid = Decimal(str(quote.bid_price)) if quote.bid_size.as_double() > 0 else None
+        ask = Decimal(str(quote.ask_price)) if quote.ask_size.as_double() > 0 else None
+        self._board.on_book(str(quote.instrument_id), bid, ask, _dt(quote.ts_event))
+
+    def on_mark_price(self, mark: Any) -> None:
+        self._board.on_mark(str(mark.instrument_id), Decimal(str(mark.value)), _dt(mark.ts_event))
+
+    def on_option_greeks(self, greeks: Any) -> None:
+        # The venue publishes two deltas per contract; the Black-Scholes one is the
+        # share of the underlying the option behaves like.
+        if greeks.convention != GreeksConvention.BLACK_SCHOLES:
+            return
+        self._board.on_delta(
+            str(greeks.instrument_id), Decimal(str(greeks.delta)), _dt(greeks.ts_event)
+        )
+
+    def _account(self) -> AccountSnapshot | None:
+        if not self._simulated:
+            return self._poller.account()
+        return self._simulated_account()
+
+    def _simulated_account(self) -> AccountSnapshot | None:
+        """The framework's simulated account, in the shape the venue's REST account has.
+
+        Equity and floating profit are the portfolio's own: balance plus open positions
+        at their mark.
+        """
+        if self.portfolio.account(venue=OKX_VENUE) is None:
+            return None
+        now = self._now()
+        coin = self._family.split("-")[0]
+
+        def in_coin(amounts: dict[Any, Any]) -> Decimal:
+            return sum((m.as_decimal() for c, m in amounts.items() if c.code == coin), Decimal(0))
+
+        positions: dict[str, Decimal] = {}
+        for position in self.cache.positions_open(venue=OKX_VENUE):
+            instrument_id = str(position.instrument_id)
+            contract = self.contract(instrument_id)
+            if contract is None or contract.expiry <= now:
+                continue
+            positions[instrument_id.removesuffix(f".{OKX_VENUE}")] = Decimal(
+                str(position.signed_qty)
+            )
+        return AccountSnapshot(
+            now,
+            in_coin(self.portfolio.equity(OKX_VENUE)),
+            None,
+            positions,
+            in_coin(self.portfolio.unrealized_pnls(OKX_VENUE)),
+        )
 
     # -- MarketView / RiskView -------------------------------------------------------
 
@@ -319,15 +478,15 @@ class OptionSellerHost(Strategy):
         return self._poller.history()
 
     def equity(self) -> Decimal | None:
-        account = self._poller.account()
+        account = self._account()
         return account.equity if account else None
 
     def margin_ratio(self) -> Decimal | None:
-        account = self._poller.account()
+        account = self._account()
         return account.margin_ratio if account else None
 
     def unrealized_pnl(self) -> Decimal | None:
-        account = self._poller.account()
+        account = self._account()
         return account.unrealized if account else None
 
     def index_ts(self) -> datetime | None:
@@ -341,44 +500,26 @@ class OptionSellerHost(Strategy):
         return self._contract(instrument) if instrument is not None else None
 
     def quote(self, instrument_id: str) -> t.OptionQuote | None:
-        chain = self._poller.chain()
         contract = self.contract(instrument_id)
-        if chain is None or contract is None:
-            return None
-        row = chain.rows.get(instrument_id.removesuffix(f".{OKX_VENUE}"))
-        if row is None:
-            return None
-        # A chain snapshot is the venue's state at fetch time, so the fetch time is the
-        # honest age for the book and the greeks alike.
-        return t.OptionQuote(
-            contract=contract,
-            bid=row.bid if row.bid and row.bid > 0 else None,
-            ask=row.ask if row.ask and row.ask > 0 else None,
-            delta=row.delta,
-            mark=row.mark,
-            ts=chain.ts,
-            greeks_ts=chain.ts,
-        )
+        return self._board.quote(contract, self._now()) if contract is not None else None
 
     def quotes(self) -> list[t.OptionQuote]:
-        """Contracts inside the selection window; the rest of the chain is noise."""
-        chain = self._poller.chain()
-        if chain is None:
-            return []
+        """The watched contracts that have not expired; empty until their feeds are in."""
         now = self._now()
-        horizon = now + timedelta(days=self._window_days)
+        changed = self._watch_changed_at
+        if changed is not None and now - changed < WATCH_WARMUP:
+            return []
+        if not self._board.has_marks(self._watched):
+            return []
         result = []
-        for symbol in chain.rows:
-            quote = self.quote(f"{symbol}.{OKX_VENUE}")
-            if quote is None:
-                continue
-            expiry = quote.contract.expiry
-            if now < expiry <= horizon:
+        for instrument_id in self._watched:
+            quote = self.quote(instrument_id)
+            if quote is not None and quote.contract.expiry > now:
                 result.append(quote)
         return result
 
     def _venue_positions(self) -> list[t.Position] | None:
-        account = self._poller.account()
+        account = self._account()
         if account is None:
             return None
         positions = []

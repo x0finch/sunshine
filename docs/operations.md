@@ -68,6 +68,29 @@ Go-live order, all on the live account:
    through at least one open and one close or expiry.
 3. Add the real funds.
 
+## Validation environment (`sunshine-demo`)
+
+Same image, `ARB_ENV=sandbox`: live market data, simulated execution, no trading keys.
+It runs the Polymarket paper strategy and the live option-selling strategy on a simulated
+0.1 BTC account, through the same gate, router and daily cycle as live. This replaces
+watching a `DRY_RUN` on the live app as the way to try a change. At expiry the simulated venue
+settles an option against the last index price within a minute (`runtime/settlement_index.py`
+supplies the index instrument it needs): out of the money at zero, in the money at
+intrinsic value. That is the index at the sweep, not OKX's delivery price, and no exercise
+fee or margin is modelled.
+It redeploys on every push to `main` (`deploy-demo.yml`). One-time setup by a human:
+
+```
+fly apps create sunshine-demo
+fly tokens create deploy --app sunshine-demo      # → GitHub secret FLY_API_TOKEN_DEMO
+```
+
+Optional: `fly secrets set --app sunshine-demo TELEGRAM_BOT_TOKEN=… TELEGRAM_CHAT_ID=…`
+for an hourly result line. What runs there is listed in `config/env/sandbox.yaml`.
+Results: `arb_paper_*` metrics and the `pm_updown {...}` log lines (`order`, `fill`,
+`no_fill`, `settled`). After a restart the strategy needs about 12 minutes of prices
+before it trades, and results are counted from the restart.
+
 ## Telegram control
 
 The bot that sends notifications also takes commands, by long polling: no inbound port is

@@ -289,6 +289,11 @@ class DailyCycle:
         if self._chaser is not None:
             self._chaser.on_cancel_rejected(order_id)
 
+    @property
+    def working_contract(self) -> str | None:
+        """The contract an order is being worked on, if any."""
+        return self._chaser.contract.instrument_id if self._chaser is not None else None
+
     def on_stop(self) -> None:
         """Leave positions alone; the host cancels working orders through the broker."""
         self._chaser = None

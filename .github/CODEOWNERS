@@ -2,3 +2,4 @@
 /config/risk*.yaml        @x0finch
 /.github/                 @x0finch
 /fly.live.toml            @x0finch
+/config/env/              @x0finch

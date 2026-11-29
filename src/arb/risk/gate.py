@@ -105,8 +105,11 @@ class RiskGate:
         sources = {
             "index": self._view.index_ts(),
             "quote": quote.ts if quote is not None else None,
-            "greeks": quote.greeks_ts if quote is not None else None,
         }
+        # No rule reads the delta; it is only recorded with an open. Buying back a short
+        # must never wait on it.
+        if intent.intent is Intent.SELL_OPEN:
+            sources["greeks"] = quote.greeks_ts if quote is not None else None
         for name, ts in sources.items():
             if ts is None:
                 return Rejection("freshness", f"{name} is missing")

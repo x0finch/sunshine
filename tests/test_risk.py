@@ -110,6 +110,13 @@ def test_stale_or_missing_data(world: FakeWorld) -> None:
     assert rule(gate(world).check(sell(), NOW)) == "freshness"
 
 
+def test_a_buy_back_does_not_wait_for_greeks(world: FakeWorld) -> None:
+    world.held = [Position(PUT, D(-100))]
+    world.chain[PUT.instrument_id] = replace(world.chain[PUT.instrument_id], greeks_ts=None)
+    assert gate(world).check(buy(), NOW) is None
+    assert rule(gate(world).check(buy(), NOW + timedelta(seconds=61))) == "freshness"
+
+
 def test_price_sanity(world: FakeWorld) -> None:
     # mark is 0.0105: sells may not go below 0.0084, buys not above 0.01575
     assert gate(world).check(sell(price="0.0084"), NOW) is None

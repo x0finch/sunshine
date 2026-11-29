@@ -46,27 +46,6 @@ def test_daily_index_takes_the_open_of_the_check_time_candle() -> None:
     ]
 
 
-def test_chain_merges_tickers_marks_and_bs_delta() -> None:
-    def handler(request: httpx.Request) -> httpx.Response:
-        assert request.headers["x-simulated-trading"] == "1"
-        path = request.url.path
-        if path.endswith("/tickers"):
-            return ok(
-                [
-                    {"instId": "A", "bidPx": "0.01", "askPx": "0.012"},
-                    {"instId": "B", "bidPx": "", "askPx": "0.5"},
-                ]
-            )
-        if path.endswith("/mark-price"):
-            return ok([{"instId": "A", "markPx": "0.011"}])
-        return ok([{"instId": "A", "deltaBS": "-0.25", "delta": "-0.26"}])
-
-    rows = rest_with(handler).chain("BTC-USD").rows
-    assert rows["A"].bid == Decimal("0.01") and rows["A"].mark == Decimal("0.011")
-    assert rows["A"].delta == Decimal("-0.25")
-    assert rows["B"].bid is None and rows["B"].delta is None
-
-
 def test_account_is_signed_and_parsed(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("OKX_API_KEY", "key")
     monkeypatch.setenv("OKX_API_SECRET", SECRET)
@@ -104,7 +83,7 @@ def test_public_calls_carry_no_credentials(monkeypatch: pytest.MonkeyPatch) -> N
         assert "x-simulated-trading" not in request.headers
         return ok([])
 
-    rest_with(handler, demo=False).chain("BTC-USD")
+    rest_with(handler, demo=False).daily_index_prices("BTC-USD", 30)
 
 
 def test_venue_error_code_raises() -> None:
@@ -112,7 +91,7 @@ def test_venue_error_code_raises() -> None:
         return httpx.Response(200, json={"code": "50011", "msg": "rate limit", "data": []})
 
     with pytest.raises(OkxError):
-        rest_with(handler).chain("BTC-USD")
+        rest_with(handler).daily_index_prices("BTC-USD", 30)
 
 
 def test_poller_keeps_last_good_data_and_alerts_once() -> None:
@@ -132,12 +111,49 @@ def test_poller_keeps_last_good_data_and_alerts_once() -> None:
         interval_secs=5, with_account=False, paper_equity=Decimal(1), on_error=alerts.append,
     )  # fmt: skip
     poller.refresh()
-    chain = poller.chain()
-    assert chain is not None and "A" in chain.rows
+    history = poller.history()
+    assert history
     account = poller.account()
     assert account is not None and account.equity == Decimal(1)
 
     healthy["on"] = False
     for _ in range(8):
         poller.refresh()
-    assert poller.chain() is chain and len(alerts) == 1
+    assert poller.history() == history and len(alerts) == 1
+
+
+def test_snapshot_reads_one_contract_and_treats_an_empty_side_as_missing() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.params["instId"] == "A"
+        if request.url.path.endswith("/ticker"):
+            return ok([{"instId": "A", "bidPx": "", "askPx": "0.012"}])
+        return ok([{"instId": "A", "markPx": "0.011"}])
+
+    snapshot = rest_with(handler).snapshot("A")
+    assert snapshot.bid is None and snapshot.ask == Decimal("0.012")
+    assert snapshot.mark == Decimal("0.011")
+
+
+def test_poller_reads_the_book_of_contracts_in_focus_only() -> None:
+    asked: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "candles" in request.url.path:
+            return ok([[str(DAY0 + 8 * H), "60000", "0", "0", "1", "1"]])
+        asked.append(request.url.params["instId"])
+        if request.url.path.endswith("/ticker"):
+            return ok([{"instId": "A", "bidPx": "0.01", "askPx": "0.012"}])
+        return ok([{"instId": "A", "markPx": "0.011"}])
+
+    poller = VenuePoller(
+        rest_with(handler), "BTC", "BTC-USD", "BTC-USD", 30,
+        check_time=time(8, 0),
+        interval_secs=5, with_account=False, paper_equity=Decimal(1), on_error=lambda _: None,
+    )  # fmt: skip
+    poller.refresh()
+    assert poller.snapshots() == {} and asked == []
+    poller.set_focus(frozenset({"A"}))
+    poller.refresh()
+    assert poller.snapshots()["A"].bid == Decimal("0.01") and asked == ["A", "A"]
+    poller.set_focus(frozenset())
+    assert poller.snapshots() == {}, "a contract out of focus is forgotten at once"
