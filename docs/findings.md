@@ -162,6 +162,33 @@ Same script and listing, 1x, filled at the mark. The unchanged rule: 13.4% a yea
   it in the first half of the period and trail in the second, which filter looks best
   changed when the listing was corrected, and the best of ten overstates what comes next.
 
+### Search for a higher return (2026-11-30)
+
+Three independent searches for about 30% a year with a drawdown no deeper than -30%,
+without simply raising leverage. Each tuned on 2019-07 to 2022-12, then ran the choice
+untouched on 2023-01 to 2026-11, on the real listing with taker costs. Each reproduced
+the baseline first. None found it.
+
+| Search | Tried | Chosen on 2019-2022 | Its return there | On 2023-2026 | Unchanged rule, 2023-2026 |
+|---|---|---|---|---|---|
+| Variants of this rule (`explore_variants_*`) | about 285 | strike 2% toward spot, 45 days, buy back at 90% of premium | 35.4% | 14.6% | 17.8% |
+| Other seller structures (`explore_others_*`) | 133 | 0.20-delta strangle, 28 days, close at twice the premium | 30.8% | -10.2% | 17.7% |
+| Sizing and timing (`explore_sizing_*`) | about 135 | size so a 15% move costs 12% of equity | 21.8% | 20.9% | 28.0% at the same drawdown |
+
+- **What wins before 2023 does not win after it.** In every search the in-sample leaders
+  trailed the unchanged rule out of sample. The sizing schemes that looked best on BTC
+  ranked the opposite way on ETH.
+- **The premium itself shrank.** Fourteen-day implied volatility less the volatility
+  that followed was 5 to 9 points in 2019, 2021 and 2022 and 0 to 3 points since 2023.
+  With its spot exposure hedged away the unchanged rule earns 2.5% a year since 2023
+  against 18.3% unhedged: its recent return is the moving-average direction, not the
+  premium, which is why neutral premium harvesting (hedged straddles, strangles, condors)
+  cannot replace it.
+- **The honest way to more return is leverage, at a proportional drawdown**: about 1.37x
+  gives 16.8% a year as a taker for a -30% drawdown.
+- The 30-day window and 14-day tenor were themselves chosen with 2023-2026 in view, so
+  the unchanged rule's figures for those years are probably flattered too.
+
 Demo caveat seen on the first run: with spot 13% under the average, the demo book had no
 quote at the strikes near the average, so the service correctly skipped the day. The
 live book was quoted (0.0011 / 0.0012 at the same strike). Demo will skip more days than
