@@ -117,6 +117,8 @@ def test_poller_keeps_last_good_data_and_alerts_once() -> None:
     assert account is not None and account.equity == Decimal(1)
 
     healthy["on"] = False
+    # Guarantees a request on every poll whatever the time of day.
+    poller.set_focus(frozenset({"A"}))
     for _ in range(8):
         poller.refresh()
     assert poller.history() == history and len(alerts) == 1

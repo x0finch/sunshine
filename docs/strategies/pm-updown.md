@@ -77,7 +77,7 @@ were stable across the held-out days: edge 0.08, price 0.15-0.85, volatility win
 
 ## 6. Validation environment
 
-`sunshine-demo` runs this rule on live quotes with the framework's simulated venue: real
+`sunshine-sandbox` runs this rule on live quotes with the framework's simulated venue: real
 fee model, a configured order delay (`config/env/sandbox.yaml`, 500 ms), fills only
 against the quoted top of book, settlement from the venue's real resolution.
 

@@ -1,11 +1,11 @@
 name: Deploy live
 
-# Runs when a `live-v*` tag is pushed, or when started by hand. The `live` environment must require a human
-# reviewer and holds its own FLY_API_TOKEN scoped to the live app.
+# Runs on every push to the `live` branch, or when started by hand on it. `main` deploys
+# nothing. The `live` environment must require a human reviewer and holds its own
+# FLY_API_TOKEN scoped to the live app.
 on:
   push:
-    tags:
-      - "live-v*"
+    branches: [live]
   workflow_dispatch:
     inputs:
       force:
@@ -27,18 +27,19 @@ jobs:
   deploy:
     needs: test
     runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/live'
     environment: live
     steps:
       # A restart is safe at any time: the app pulls its working orders on shutdown and
       # resumes the day's decision on start. The block only keeps a restart from landing
-      # in the minutes when orders are most likely being worked. A tag ending in
-      # `-force`, or the `force` input of a manual run, skips it for a fix that cannot wait.
+      # in the minutes when orders are most likely being worked. The `force` input of a manual
+      # run skips it for a fix that cannot wait.
       - name: Refuse to deploy while the daily decision is being executed
-        if: ${{ !endsWith(github.ref_name, '-force') && !inputs.force }}
+        if: ${{ !inputs.force }}
         run: |
           now=$((10#$(date -u +%H) * 60 + 10#$(date -u +%M)))
           if [ "$now" -ge 535 ] && [ "$now" -lt 560 ]; then
-            echo "Deploys are blocked from 08:55 to 09:20 UTC. Use a -force tag to override." >&2
+            echo "Deploys are blocked from 08:55 to 09:20 UTC. Start the run by hand with force to override." >&2
             exit 1
           fi
       - uses: actions/checkout@v7

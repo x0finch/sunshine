@@ -1,7 +1,7 @@
 # The validation environment: live market data, simulated execution. It holds no trading
 # keys and cannot place a real order.
-# Deploy with: flyctl deploy --remote-only --ha=false --config fly.demo.toml
-app = "sunshine-demo"
+# Deploy with: flyctl deploy --remote-only --ha=false --config fly.sandbox.toml
+app = "sunshine-sandbox"
 primary_region = "sin"
 kill_signal = "SIGTERM"
 kill_timeout = 30

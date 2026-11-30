@@ -1,0 +1,36 @@
+name: Deploy sandbox
+
+# The validation environment redeploys itself on every push to the `sandbox` branch;
+# `main` deploys nothing. It trades nothing
+# real, so no reviewer is needed; its token is scoped to the sandbox app only.
+on:
+  push:
+    branches: [sandbox]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-sandbox
+  cancel-in-progress: true
+
+jobs:
+  test:
+    uses: ./.github/workflows/ci.yml
+
+  deploy:
+    needs: test
+    if: github.ref == 'refs/heads/sandbox'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+        with:
+          version: 0.5.18
+      - run: >
+          flyctl deploy --remote-only --ha=false --strategy rolling
+          --config fly.sandbox.toml
+          --build-arg ARB_VERSION=sandbox-${GITHUB_SHA::7}
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN_SANDBOX }}
