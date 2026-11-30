@@ -68,7 +68,7 @@ Go-live order, all on the live account:
    through at least one open and one close or expiry.
 3. Add the real funds.
 
-## Validation environment (`sunshine-demo`)
+## Validation environment (`sunshine-sandbox`)
 
 Same image, `ARB_ENV=sandbox`: live market data, simulated execution, no trading keys.
 It runs the Polymarket paper strategy and the live option-selling strategy on a simulated
@@ -78,14 +78,14 @@ settles an option against the last index price within a minute (`runtime/settlem
 supplies the index instrument it needs): out of the money at zero, in the money at
 intrinsic value. That is the index at the sweep, not OKX's delivery price, and no exercise
 fee or margin is modelled.
-It redeploys on every push to `main` (`deploy-demo.yml`). One-time setup by a human:
+It redeploys on every push to `main` (`deploy-sandbox.yml`). One-time setup by a human:
 
 ```
-fly apps create sunshine-demo
-fly tokens create deploy --app sunshine-demo      # → GitHub secret FLY_API_TOKEN_DEMO
+fly apps create sunshine-sandbox
+fly tokens create deploy --app sunshine-sandbox      # → GitHub secret FLY_API_TOKEN_SANDBOX
 ```
 
-Optional: `fly secrets set --app sunshine-demo TELEGRAM_BOT_TOKEN=… TELEGRAM_CHAT_ID=…`
+Optional: `fly secrets set --app sunshine-sandbox TELEGRAM_BOT_TOKEN=… TELEGRAM_CHAT_ID=…`
 for an hourly result line. What runs there is listed in `config/env/sandbox.yaml`.
 Results: `arb_paper_*` metrics and the `pm_updown {...}` log lines (`order`, `fill`,
 `no_fill`, `settled`). After a restart the strategy needs about 12 minutes of prices
