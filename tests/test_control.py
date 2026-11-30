@@ -8,6 +8,7 @@ from datetime import time, timedelta
 import httpx
 import pytest
 
+from arb.config import Runtime
 from arb.control.service import ControlService, StrategyControl
 from arb.control.telegram import TelegramControl, split_message
 from arb.control.tunables import InvalidValue, RiskDirection, Tunable, effective
@@ -644,3 +645,15 @@ def test_long_messages_are_split_at_line_ends() -> None:
     assert "\n".join(part["text"] for part in sent) == text
     assert [("reply_markup" in part) for part in sent] == [False] * (len(sent) - 1) + [True]
     assert fake.sent("editMessageText") == [], "too long to fit the edited message"
+
+
+def test_a_read_only_runtime_keeps_its_operators_as_viewers_only() -> None:
+    env = {"TELEGRAM_ADMIN_IDS": "42", "TELEGRAM_CHAT_ID": "-100"}
+    with pytest.MonkeyPatch.context() as patch:
+        for name, value in env.items():
+            patch.setenv(name, value)
+        runtime = Runtime.from_env().read_only()
+
+    assert runtime.telegram_admin_ids == frozenset()
+    # The group, and the operator's direct chat, whose id is the operator's own.
+    assert runtime.telegram_viewer_chats == frozenset({-100, 42})
