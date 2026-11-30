@@ -8,7 +8,15 @@ import pytest
 from arb.core.tape import PriceTape
 from arb.core.updown import ReferenceParams, UpDownParams, probability_from, strike_from
 from arb.obs import zh
-from arb.runtime.chainlink_feed import parse, subscription
+from arb.runtime.chainlink_feed import (
+    ChainlinkFeed,
+    Credentials,
+    Refused,
+    auth,
+    authed,
+    parse,
+    subscription,
+)
 
 PARAMS = UpDownParams(300, 60, 0.08, 0.05, 0.15, 0.85, 5, 235, 120)
 REF = ReferenceParams(lag_secs=3, min_coverage=0.8, max_age_secs=4)
@@ -81,40 +89,83 @@ def test_after_the_shifted_end_there_is_nothing_to_say() -> None:
     assert probability_from(tape(flat(START - 200, last)), 100.0, START, last, PARAMS, REF) is None
 
 
-def test_subscription_filter_is_compact_json() -> None:
-    sub = json.loads(subscription("btc/usd"))["subscriptions"][0]
-    assert sub["topic"] == "crypto_prices_chainlink"
-    assert sub["filters"] == '{"symbol":"btc/usd"}'
+def test_subscription_names_the_pair_and_pins_the_provider() -> None:
+    sub = json.loads(subscription("btc/usd", "chainlink"))["subscriptions"][0]
+    assert sub == {
+        "channel": "price.crypto",
+        "filter": {"symbol": "btcusd", "provider": "chainlink"},
+    }
+
+
+def test_the_chainlink_key_decides_the_provider_and_rides_on_the_auth_frame() -> None:
+    plain = Credentials("k", "s", "p", None)
+    assert plain.provider == "pyth"
+    assert json.loads(auth(plain)) == {
+        "op": "auth",
+        "rid": "auth",
+        "auth": {"apiKey": "k", "secret": "s", "passphrase": "p"},
+    }
+    keyed = Credentials("k", "s", "p", "user")
+    assert keyed.provider == "chainlink"
+    assert json.loads(auth(keyed))["chainlink_api_key"] == "user"
+
+
+def test_credentials_need_all_three_parts(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("POLYBOLT_API_KEY", "POLYBOLT_API_SECRET", "CHAINLINK_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("POLYBOLT_API_KEY", "k")
+    monkeypatch.setenv("POLYBOLT_API_PASSPHRASE", "p")
+    assert Credentials.from_env() is None
+    monkeypatch.setenv("POLYBOLT_API_SECRET", "s")
+    assert Credentials.from_env() == Credentials("k", "s", "p", None)
+
+
+def frame(payload: dict[str, object]) -> str:
+    return json.dumps({"v": 1, "channel": "price.crypto", "seq": 1, "ts": 1, "payload": payload})
 
 
 def test_parse_reads_updates_and_snapshots() -> None:
-    update = json.dumps(
-        {"payload": {"symbol": "btc/usd", "timestamp": 1795851908000, "value": 59708.45}}
+    update = frame(
+        {"symbol": "btcusd", "timestamp": 1795851908000, "value": 59708.45, "source": "chainlink"}
     )
     assert parse(update, "btc/usd") == [(1795851908000, 59708.45)]
-    snapshot = json.dumps(
+    snapshot = frame(
         {
-            "payload": {
-                "symbol": "btc/usd",
-                "data": [{"timestamp": 1000, "value": 1.5}, {"timestamp": 2000, "value": 2.5}],
-            }
+            "symbol": "btcusd",
+            "data": [{"timestamp": 1000, "value": 1.5}, {"timestamp": 2000, "value": 2.5}],
         }
     )
     assert parse(snapshot, "btc/usd") == [(1000, 1.5), (2000, 2.5)]
+    assert parse(frame({"symbol": "btcusd", "data": []}), "btc/usd") == []
 
 
 def test_parse_ignores_everything_else() -> None:
     assert parse("", "btc/usd") == []
     assert parse("not json", "btc/usd") == []
     assert parse("[1, 2]", "btc/usd") == []
-    assert (
-        parse(json.dumps({"payload": {"symbol": "eth/usd", "value": 1, "timestamp": 1}}), "btc/usd")
-        == []
-    )
-    assert (
-        parse(json.dumps({"payload": {"symbol": "btc/usd", "data": [{"value": "x"}]}}), "btc/usd")
-        == []
-    )
+    assert parse(json.dumps({"op": "subscribed", "channel": "price.crypto"}), "btc/usd") == []
+    assert parse(frame({"symbol": "ethusd", "value": 1, "timestamp": 1}), "btc/usd") == []
+    assert parse(frame({"symbol": "btcusd", "data": [{"value": "x"}]}), "btc/usd") == []
+
+
+def test_an_error_frame_is_a_refusal_with_the_servers_code() -> None:
+    with pytest.raises(Refused, match="auth_required"):
+        parse(json.dumps({"op": "error", "code": "auth_required"}), "btc/usd")
+    with pytest.raises(Refused, match="chainlink_key_required"):
+        authed(json.dumps({"op": "error", "code": "chainlink_key_required"}))
+    assert authed(json.dumps({"op": "authed", "rid": "auth"}))
+    assert not authed(json.dumps({"op": "pong"}))
+
+
+def test_a_feed_without_credentials_reports_once_and_stays_off(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("POLYBOLT_API_KEY", raising=False)
+    problems: list[str] = []
+    feed = ChainlinkFeed(PriceTape(keep_secs=60), "btc/usd", problems.append)
+    feed.start()
+    feed.close()
+    assert len(problems) == 1 and "POLYBOLT_API_KEY" in problems[0]
 
 
 def test_paper_summary_wording() -> None:

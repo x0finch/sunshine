@@ -107,7 +107,7 @@ where marked.
 | No expiry event for options on a live venue | Source and docs: the OKX adapter emits no `InstrumentClose`; a settled position is closed by reconciliation at its entry price. |
 | No execution algorithm for a Python live node | Source: the native TWAP registers on a backtest engine only and slices market orders; OKX "chase" orders cannot be submitted through the adapter. |
 | PostgreSQL client without TLS | Source: `sqlx` is built without a TLS feature. Experiment: an SSL-only local server rejects it and the process aborts. Redis is the other backend and supports TLS. |
-| Polymarket Chainlink streams need API keys | Experiment: the venue answers `auth_required`. |
+| Polymarket reference prices | On 2026-11-30 the venue moved price data to PolyBolt (`wss://ws-live-v2.polymarket.com/ws`); the old public endpoint answers only with a notice. Experiment: every provider answers `auth_required` without API credentials, and bad credentials answer `auth_invalid`. Per the venue's docs Chainlink prices also need a Chainlink key and Pyth or Binance do not; neither was exercised with real credentials. Whether the pinned adapter's streams still work was not tested. |
 | Simulated venue cannot settle OKX options as loaded | Experiment: without an index instrument named after the coin the position stays open with one warning; with it, settlement is correct (zero out of the money, intrinsic value in the money). |
 
 ## Not done

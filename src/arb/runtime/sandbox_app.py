@@ -1,4 +1,4 @@
-"""The validation environment: live market data, simulated execution, no trading keys.
+"""The validation environment: live market data, simulated execution, no key that can trade.
 
 Everything here is the framework's own: the sandbox environment, the simulated execution
 client with the venue's fee model, and strategies loaded from configuration. Which

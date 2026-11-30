@@ -71,7 +71,8 @@ Go-live order, all on the live account:
 
 ## Validation environment (`sunshine-sandbox`)
 
-Same image, `ARB_ENV=sandbox`: live market data, simulated execution, no trading keys.
+Same image, `ARB_ENV=sandbox`: live market data, simulated execution, no key that can
+place an order.
 It runs the Polymarket paper strategy and the live option-selling strategy on a simulated
 0.1 BTC account, through the same gate, router and daily cycle as live. This replaces
 watching a `DRY_RUN` on the live app as the way to try a change. At expiry the simulated venue
@@ -85,6 +86,20 @@ It redeploys on every push to the `sandbox` branch (`deploy-sandbox.yml`). One-t
 fly apps create sunshine-sandbox
 fly tokens create deploy --app sunshine-sandbox      # → FLY_API_TOKEN in the GitHub environment `sandbox`
 ```
+
+The Polymarket strategy needs reference prices, and the venue's price stream needs API
+credentials. Create them from a new wallet that never holds funds, keep its private key
+off the app, and set only the three derived values:
+
+```
+fly secrets set --app sunshine-sandbox \
+  POLYBOLT_API_KEY=… POLYBOLT_API_SECRET=… POLYBOLT_API_PASSPHRASE=…
+```
+
+With `CHAINLINK_API_KEY` as well (the value labelled Username under Data Streams in the
+Chainlink app) prices come from Chainlink, the source the markets resolve on; without it
+they come from Pyth, which is close but not the same number. Without the three values the
+strategy places nothing and says so once in the notification chat.
 
 Optional: `fly secrets set --app sunshine-sandbox TELEGRAM_BOT_TOKEN=… TELEGRAM_CHAT_ID=…`
 for notifications and an hourly result line. Give it its own bot, never the live one:

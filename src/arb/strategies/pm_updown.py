@@ -134,7 +134,9 @@ class UpDownStrategy(Strategy):
         self._settings = load_settings(config_dir / config.settings_file)
         self._gate = StakeGate(load_limits(config_dir / config.risk_file), trading_enabled)
         self._tape = PriceTape(keep_secs=self._settings.params.vol_window_secs + 600)
-        self._feed = ChainlinkFeed(self._tape, self._settings.reference_symbol)
+        self._feed = ChainlinkFeed(
+            self._tape, self._settings.reference_symbol, on_problem=self._on_feed_problem
+        )
         self._window = 0
         self._ids: dict[Outcome, InstrumentId] = {}
         self._strike: float | None = None
@@ -383,6 +385,12 @@ class UpDownStrategy(Strategy):
             trades=self._trades,
             wins=self._wins,
             balance=round(self._balance(), 4),
+        )
+
+    def _on_feed_problem(self, text: str) -> None:
+        # Without prices the strategy places nothing, which looks like a quiet market.
+        self._services.outbox.message(
+            f"<b>⚠️ 报警（模拟盘）</b>\n{TITLE}：没有参考价格，已停止下单。\n{text}"
         )
 
     def _on_summary(self, _event: Any) -> None:
