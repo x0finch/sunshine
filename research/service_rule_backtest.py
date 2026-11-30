@@ -127,6 +127,8 @@ def run(
     stop_loss=None,
     allow=None,
     linear=False,
+    check_hours=None,
+    trace=None,
 ):
     """Replay the daily rule. `linear` keeps the account in USD instead of coin.
 
@@ -195,9 +197,12 @@ def run(
             max_dd = min(max_dd, mark / peak - 1)
             worst_day = min(worst_day, mark / prev_mark - 1)
             prev_mark = mark
+            if trace is not None:
+                trace.append((day, spot, mark / base, held.instrument_id if held else None))
             for index, (opened, high, low) in enumerate(hourly.get(day, []) if hourly else []):
                 elapsed = index / 24
-                if index and hourly_check and held:
+                due = check_hours is None or index in check_hours
+                if index and hourly_check and held and due:
                     put = held.kind is OptionKind.PUT
                     if (opened <= float(held.strike)) if put else (opened >= float(held.strike)):
                         cost = worth_of(opened, elapsed)
