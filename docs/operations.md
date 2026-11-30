@@ -87,7 +87,11 @@ fly tokens create deploy --app sunshine-sandbox      # → FLY_API_TOKEN in the 
 ```
 
 Optional: `fly secrets set --app sunshine-sandbox TELEGRAM_BOT_TOKEN=… TELEGRAM_CHAT_ID=…`
-for an hourly result line. What runs there is listed in `config/env/sandbox.yaml`.
+for notifications and an hourly result line. Give it its own bot, never the live one:
+Telegram hands a bot's messages to a single poller, so a shared bot would take commands
+away from the live app. The sandbox bot is read-only: `/status` and its view buttons work
+in the notification chat and, for the ids in `TELEGRAM_ADMIN_IDS`, in a direct message;
+nothing can be changed through it. What runs there is listed in `config/env/sandbox.yaml`.
 Results: `arb_paper_*` metrics and the `pm_updown {...}` log lines (`order`, `fill`,
 `no_fill`, `settled`). After a restart the strategy needs about 12 minutes of prices
 before it trades, and results are counted from the restart.

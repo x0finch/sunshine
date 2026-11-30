@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import time, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -77,6 +77,18 @@ class Runtime:
     version: str
     # Used only for a dry run without credentials.
     paper_equity: Decimal | None
+
+    def read_only(self) -> Runtime:
+        """The same operators, able to read status and nothing else.
+
+        A private chat's id is its user's id, so listing the operators as viewer chats
+        lets each of them ask in a direct message as well as in the notification chat.
+        """
+        return replace(
+            self,
+            telegram_admin_ids=frozenset(),
+            telegram_viewer_chats=self.telegram_viewer_chats | self.telegram_admin_ids,
+        )
 
     @staticmethod
     def from_env() -> Runtime:

@@ -41,6 +41,7 @@ from nautilus_trader.model import AccountId, AccountType, BookType, Money, OmsTy
 from nautilus_trader.trading import ImportableStrategyConfig
 
 from arb.config import CONFIG_DIR, Runtime, load_strategy
+from arb.control.telegram import TelegramControl
 from arb.obs.events import EventFanout
 from arb.obs.metrics import Metrics, PaperMetrics
 from arb.obs.outbox import Outbox
@@ -163,14 +164,13 @@ def run() -> None:
     if OkxRest.has_credentials():
         raise RuntimeError("the validation environment must not hold trading keys")
     env = yaml.safe_load((CONFIG_DIR / ENV_FILE).read_text())
-    # Orders here reach only a simulated venue, so nothing is held back as a dry run, and
-    # the operator bot stays with the live app: one bot can be polled by one app.
+    # Orders here reach only a simulated venue, so nothing is held back as a dry run.
+    # Its bot answers status questions only, and must be its own: Telegram hands a bot's
+    # messages to one poller, so sharing the live bot would steal the live app's commands.
     runtime = replace(
-        Runtime.from_env(),
+        Runtime.from_env().read_only(),
         dry_run=False,
         database_url=None,
-        telegram_admin_ids=frozenset(),
-        telegram_viewer_chats=frozenset(),
         heartbeat_alive_url=None,
         heartbeat_decision_url=None,
     )
@@ -182,6 +182,7 @@ def run() -> None:
     shared.provide(shared.Services(metrics=paper, outbox=outbox))
 
     closers = []
+    bots: list[TelegramControl] = []
     for strategy in env["strategies"]:
         if not strategy["config"].get("simulated"):
             continue
@@ -203,7 +204,7 @@ def run() -> None:
             on_error=events.alert,
         )
         shared.provide_wiring(
-            option_seller_wiring(runtime, MemoryStore(), events, poller, metrics, outbox, [])
+            option_seller_wiring(runtime, MemoryStore(), events, poller, metrics, outbox, bots)
         )
         poller.start()
         closers += [poller.close, rest.close]
@@ -218,11 +219,16 @@ def run() -> None:
             )
         )
         log.info("loaded strategy %s", strategy["config"].get("strategy_id"))
+    # A strategy is wired when the framework builds it, so the bots exist only now.
+    for bot in bots:
+        bot.start()
     watchdog.arm(watchdog.STARTUP_SECS)
     try:
         node.run()
     finally:
         node.dispose()
+        for bot in bots:
+            bot.close()
         for close in closers:
             close()
         outbox.close()
