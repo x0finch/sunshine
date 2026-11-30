@@ -116,7 +116,8 @@ and 0.5-1% under it since, and bought 0.2-0.9% over it.
 Returns compound: every open is sized on the equity of that day.
 
 - **Order size is not modelled, and it is the weak point.** The contract the rule picked
-  traded a median of under 1 BTC in that hour, and not at all on a third of the days,
+  traded a median of 2 BTC or less in that hour in every year, and not at all on a third
+  of the days,
   while a 5 BTC account at 2x needs 10 to 40 BTC. Whether the book would have absorbed
   that at these prices cannot be told from trades. This is Deribit; the live venue is
   OKX, whose option books are thinner.
