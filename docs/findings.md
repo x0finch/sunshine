@@ -142,10 +142,10 @@ unchanged rule gives 16.0% a year, -20.1% drawdown, worst day -10.0%.
   option back at the next check, so the wing pays off only inside one day and gives up
   a third to three quarters of the return every other day. At 2x with a 10% wing the
   result (12.8%, -32.4%) is worse than 1x without one.
-- **No entry filter is a clear improvement.** Three of eleven lower the drawdown by
-  three to six points at about the same return, but only one lowers the worst day, each
-  is better in one half of the period and no better in the other, and picking the best
-  of eleven overstates what it will do next. None is adopted.
+- **No entry filter is a clear improvement.** Four of ten lower the drawdown by
+  three to six points at about the same return, but only one of those lowers the worst
+  day, each is better in the first half of the period and worse in the second, and
+  picking the best of ten overstates what it will do next. None is adopted.
 - The wing is priced at the volatility of the nearest traded strike with no bid-ask
   spread, which flatters it: far strikes are the widest quoted.
 
