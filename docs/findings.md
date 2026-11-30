@@ -97,57 +97,69 @@ average, exact seven-day tenor) gives 11.2% a year, -26.2% drawdown and 488 roun
 against his 12.17%, -24.6% and 493.
 
 The tables above count only contracts that traded in the hour after the check as listed.
-That understates what the venue quotes, most of all before 2022: the chosen strike sat
-2.25% from the average on the long period. With every weekly strike quoted (spacing 250,
-500 or 1000 by spot level, untraded strikes priced at the nearest traded volatility) the
-gap is 0.64%. Both are without bid-ask spread; the real figure lies between, nearer the
-second.
+That understates the listing, most of all before 2022: on the long period the chosen
+strike sat 2.25% from the average and the rule returned 6.2% a year. The long backtest
+therefore takes the listing from the venue's own instrument history (0.79% from the
+average) and prices a contract that did not trade at the volatility of the nearest
+strike that did. The cost of crossing the spread comes from the same trades: takers in
+near-the-money options one to four weeks out sold about 3% under the mark in 2019-2020
+and 0.5-1% under it since, and bought 0.2-0.9% over it.
 
-| Rule, 2019-07 to 2026-11, 1x | Traded contracts only | Every strike quoted |
-|---|---|---|
-| 14 days, daily check | 6.2% a year, -25.1% | 16.0% a year, -20.1% |
-| 14 days, plus a 21:00 check, reopen at once | 14.9%, -13.2% | 14.1%, -19.1% |
-| 14 days, plus a 21:00 check, reopen next 09:00 | 6.6%, -22.0% | 15.6%, -17.1% |
-| 7 days, daily check | 7.2%, -34.2% | 11.8%, -31.5% |
+| 14 days, daily check, 2019-07 to 2026-11 | Return a year | Max drawdown | Worst day | Growth of 1 |
+|---|---|---|---|---|
+| 1x, filled at the mark | 13.4% | -21.9% | -12.4% | 2.53 |
+| 1x, filled as a taker | 11.9% | -22.0% | -12.5% | 2.31 |
+| 1.5x, filled as a taker | 17.6% | -31.6% | -19.4% | 3.34 |
+| 2x, filled at the mark | 26.4% | -40.8% | -25.9% | 5.69 |
+| 2x, filled as a taker | 23.2% | -41.3% | -24.9% | 4.69 |
 
-- **The three-year figures above are conservative for the same reason**: with every
-  strike quoted the 14-day rule returns 13.1%, 25.0% and 13.0% in 2024, 2025 and 2026.
-- **A second check at 21:00 does not raise the return** once every strike is quoted. It
-  lowers the worst day from -10.0% to about -7%. The large gain it shows on traded
-  contracts only does not survive, so it is not evidence for a change.
-- **March 2020 cost nothing.** The put was bought back on 2020-02-26 when spot crossed
-  its strike; a call was held through the fall from 7,366 to 5,406.
+Returns compound: every open is sized on the equity of that day.
+
+- **Order size is not modelled, and it is the weak point.** The contract the rule picked
+  traded a median of under 1 BTC in that hour, and not at all on a third of the days,
+  while a 5 BTC account at 2x needs 10 to 40 BTC. Whether the book would have absorbed
+  that at these prices cannot be told from trades. This is Deribit; the live venue is
+  OKX, whose option books are thinner.
+- **The three-year figures above are conservative for the same reason as the 6.2%**: on
+  the real listing the 14-day rule returns 13.2%, 24.2% and 13.1% in 2024, 2025 and 2026.
+- **The deepest drawdown is 2021-04-17 to 2021-06-19**, recovered in January 2022. From
+  a 2019-07 start the account was last under its starting size in April 2020.
+- **At 2x the configured limits are too tight for the long period.** The worst floating
+  loss on one position passes 15% three times, and the buy-back it forces lowers the
+  return (25.3% against 26.4%).
+- **March 2020 cost nothing.** The put was bought back in late February when spot
+  crossed its strike; a call was held through the fall from 7,366 to 5,406.
 - **Losses come from fast moves against the held option.** Days when spot moved more
-  than 5% toward the strike are 106 of 2,707 and sum to -176%; all other adverse days
-  sum to -193%, favourable days to +487%. The worst day was 2019-10-26: spot up 24.6%
-  against a short call, -10.0%.
-- **The 15% emergency line** fired on no day at 1x with every strike quoted.
+  than 5% toward the strike are 108 of 2,707 and sum to -191%; all other adverse days
+  sum to -183%, favourable days to +476%. The worst day was 2019-10-26: spot up 24.6%
+  against a short call.
 
 ### What was tried against fast moves (2026-11-30)
 
-Same script, every weekly strike quoted, 14 days, daily check, 2019-07 to 2026-11. The
-unchanged rule gives 16.0% a year, -20.1% drawdown, worst day -10.0%.
+Same script and listing, 1x, filled at the mark. The unchanged rule: 13.4% a year,
+-21.9% drawdown, worst day -12.4%.
 
 | Change | Return a year | Max drawdown | Worst day |
 |---|---|---|---|
-| Buy the option 5% further out | 4.1% | -12.7% | -6.1% |
-| Buy the option 10% further out | 6.6% | -17.3% | -7.3% |
-| Buy the option 20% further out | 11.3% | -19.6% | -8.7% |
-| Open only when implied volatility is 5 points over 14-day realized | 16.4% | -15.6% | -10.3% |
-| Open only when the 90-day volatility rank is at least 20% | 18.3% | -17.5% | -7.2% |
-| Open only when the fear and greed index is 25 to 75 | 17.2% | -14.1% | -10.2% |
-| Skip the day after a 4% move | 13.9% | -23.8% | -9.5% |
+| A second check at 21:00, reopen at once | 15.0% | -18.4% | -7.1% |
+| A second check at 21:00, reopen next 09:00 | 12.5% | -22.4% | -8.3% |
+| Buy the option 5% further out | 3.9% | -13.1% | -6.5% |
+| Buy the option 10% further out | 6.8% | -17.6% | -7.5% |
+| Buy the option 20% further out | 10.5% | -21.2% | -12.5% |
+| Open only when the 90-day volatility rank is at least 20% | 16.4% | -16.4% | -8.8% |
+| Open only when the fear and greed index is 25 to 75 | 15.3% | -14.5% | -8.9% |
+| Open only when implied volatility is over 14-day realized | 10.1% | -21.5% | -12.6% |
 
 - **A bought wing costs more than it saves.** The breach rule already buys the short
   option back at the next check, so the wing pays off only inside one day and gives up
-  a third to three quarters of the return every other day. At 2x with a 10% wing the
-  result (12.8%, -32.4%) is worse than 1x without one.
-- **No entry filter is a clear improvement.** Four of ten lower the drawdown by
-  three to six points at about the same return, but only one of those lowers the worst
-  day, each is better in the first half of the period and worse in the second, and
-  picking the best of ten overstates what it will do next. None is adopted.
-- The wing is priced at the volatility of the nearest traded strike with no bid-ask
-  spread, which flatters it: far strikes are the widest quoted.
+  a fifth to two thirds of the return. It is priced with no spread, which flatters it.
+- **The 21:00 check helps before 2022 and hurts since**: 40.6% and 46.4% in 2020 and
+  2021 against 25.6% and 17.0%, then 1.8% and 7.1% in 2025 and 2026 against 24.2% and
+  13.1%. Its buy-back is priced at the morning's volatility, which flatters it on the
+  days it matters.
+- **No entry filter is adopted.** Two of ten look better on every column, but both earn
+  it in the first half of the period and trail in the second, which filter looks best
+  changed when the listing was corrected, and the best of ten overstates what comes next.
 
 Demo caveat seen on the first run: with spot 13% under the average, the demo book had no
 quote at the strikes near the average, so the service correctly skipped the day. The

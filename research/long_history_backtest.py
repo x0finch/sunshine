@@ -1,10 +1,11 @@
 """The service's daily rule over the reference author's full period, 2019-07 on.
 
-Same method and caveats as `service_rule_backtest.py`, run twice: on the contracts that
-traded in the hour after the check, and with every weekly strike quoted. The first
-understates what the venue lists, badly in the thin early years; the second prices
-untraded strikes at the nearest traded volatility. The truth lies between, nearer the
-second.
+Same method as `service_rule_backtest.py`, on the contracts the venue really listed each
+day (its own instrument history), each priced at the volatility of the nearest strike
+that traded in the hour after the check. Counting only contracts that traded in that hour
+understates the listing badly in the thin early years, so that run is shown for contrast
+only. The cost of crossing the spread is measured from the same trades: how far from the
+mark takers sold and bought. Order size is not modelled.
 
     uv run python research/long_history_backtest.py
 """
@@ -19,12 +20,13 @@ import sys
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 
 from service_rule_backtest import (
+    crossing_costs,
     entry_filters,
     hourly_spot,
     load_day,
     params,
     run,
-    with_full_grid,
+    with_real_listing,
 )
 
 FIRST, START, END = dt.date(2019, 5, 20), dt.date(2019, 7, 1), dt.date(2026, 11, 28)
@@ -101,7 +103,7 @@ def where_the_losses_are(trace) -> None:
 
 
 def softening(data, hourly) -> None:
-    """What was tried against fast moves, every weekly strike quoted, 14 days, daily."""
+    """What was tried against fast moves, on the real listing, 14 days, daily check."""
 
     def case(lev="1.0", start=START, end=END, **kwargs):
         return run(data, start, end, params(8, 21, 14, lev), hourly, **kwargs)
@@ -133,9 +135,18 @@ def main() -> None:
             traded[day] = loaded
     hourly = hourly_spot(FIRST, END)
     report("Contracts that traded in the hour", traded, hourly)
-    quoted = with_full_grid(traded)
-    where_the_losses_are(report("Every weekly strike quoted", quoted, hourly))
-    softening(quoted, hourly)
+    listed = with_real_listing(traded)
+    where_the_losses_are(report("Contracts the venue listed", listed, hourly))
+    costs = crossing_costs(FIRST, END)
+    print("\n## Crossing the spread, 14d daily: none, half, all of it; then growth of 1")
+    for lev in ("1.0", "1.5", "2.0"):
+        for share in (0.0, 0.5, 1.0):
+            trace: list = []
+            result = run(listed, START, END, params(8, 21, 14, lev), hourly, trace=trace,
+                         crossing=costs, crossing_share=share)  # fmt: skip
+            print(f"{lev}x share {share:3}", {k: result[k] for k in KEEP[:4]},
+                  f"x{trace[-1][2]:.2f}")  # fmt: skip
+    softening(listed, hourly)
 
 
 if __name__ == "__main__":

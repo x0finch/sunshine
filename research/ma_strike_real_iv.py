@@ -29,7 +29,7 @@ def load(day: dt.date):
     if not rows:
         return None
     surface: dict[int, list[tuple[float, bool, float]]] = {}
-    for name, _price, iv, _index, _ts in rows:
+    for name, _price, iv, *_ in rows:
         _, expiry, strike, kind = name.split("-")
         dte = (dt.datetime.strptime(expiry, "%d%b%y").date() - day).days
         if dte > 0 and iv and iv > 0:

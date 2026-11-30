@@ -34,11 +34,12 @@ CACHE = pathlib.Path(__file__).parent / ".cache" / ("" if CURRENCY == "BTC" else
 FEE = 0.0003
 FEAR_GREED_URL = "https://api.alternative.me/fng/?limit=0"
 EXPIRY_HOUR = 8
-# Strike spacing by spot level, and how far out the synthetic grid reaches.
-GRID_STEPS = ((12_000, 250), (25_000, 500), (math.inf, 1000))
+# How far from spot and how far out a listed contract is still considered.
 GRID_WIDTH = 0.3
 GRID_DAYS = 28
-FRIDAY = 4
+CROSSING_DAYS = 30
+CROSSING_TENOR = (5, 25)
+CROSSING_MONEYNESS = 0.15
 
 
 def load_day(day: dt.date):
@@ -49,7 +50,7 @@ def load_day(day: dt.date):
     spot = statistics.median(r[3] for r in rows[:25])
     by_contract: dict[tuple[dt.date, float, bool], list[float]] = {}
     surface: dict[int, list[tuple[float, bool, float]]] = {}
-    for name, _price, iv, _index, _ts in rows:
+    for name, _price, iv, *_ in rows:
         _, code, strike, kind = name.split("-")
         expiry = dt.datetime.strptime(code, "%d%b%y").date()
         if expiry <= day or not iv or iv <= 0:
@@ -59,37 +60,63 @@ def load_day(day: dt.date):
     return spot, surface, build_quotes(day, spot, by_contract), by_contract
 
 
-def full_grid(day: dt.date, spot: float, surface) -> dict[tuple[dt.date, float, bool], list[float]]:
-    """Every weekly strike near spot, each at the volatility of the nearest traded one.
+def with_real_listing(data):
+    """The same days with the contracts the venue really listed at the check time.
 
-    Counting only contracts that printed in one hour understates what is listed, most
-    of all in thin years: the venue quotes every strike. The spacing is an approximation
-    of the venue's, not its historical listing.
+    A listed contract that did not trade in the hour is priced at the volatility of the
+    nearest strike that did.
     """
-    step = next(size for below, size in GRID_STEPS if spot < below)
-    fridays = [day + dt.timedelta(days=i) for i in range(1, GRID_DAYS + 1)]
-    out: dict[tuple[dt.date, float, bool], list[float]] = {}
-    for expiry in (d for d in fridays if d.weekday() == FRIDAY):
-        for k in range(
-            int(spot * (1 - GRID_WIDTH) / step), int(spot * (1 + GRID_WIDTH) / step) + 2
-        ):
-            for put in (True, False):
-                iv = implied_vol(surface, (expiry - day).days, k * step, put)
-                if iv:
-                    out[(expiry, float(k * step), put)] = [iv]
-    return out
-
-
-def with_full_grid(data):
-    """The same days with every strike quoted. Repeated days share one object."""
+    by_expiry: dict[dt.date, list[tuple[float, bool, int]]] = {}
+    for name, created, _expires in json.loads((CACHE / "instruments.json").read_text()):
+        _, code, strike, kind = name.split("-")
+        expiry = dt.datetime.strptime(code, "%d%b%y").date()
+        by_expiry.setdefault(expiry, []).append((float(strike), kind == "P", created))
     done: dict[int, tuple] = {}
     out = {}
     for day, loaded in data.items():
         if id(loaded) not in done:
             spot, surface, _quotes, _traded = loaded
-            listed = full_grid(day, spot, surface)
+            check = dt.datetime.combine(day, dt.time(9), dt.UTC).timestamp() * 1000
+            listed = {}
+            for ahead in range(1, GRID_DAYS + 1):
+                expiry = day + dt.timedelta(days=ahead)
+                for strike, put, created in by_expiry.get(expiry, []):
+                    iv = implied_vol(surface, ahead, strike, put)
+                    if created <= check and iv and abs(strike / spot - 1) <= GRID_WIDTH:
+                        listed[(expiry, strike, put)] = [iv]
             done[id(loaded)] = (spot, surface, build_quotes(day, spot, listed), listed)
         out[day] = done[id(loaded)]
+    return out
+
+
+def crossing_costs(first: dt.date, last: dt.date) -> dict[dt.date, tuple[float, float]]:
+    """Per day: how far below the mark takers sold, and above it they bought.
+
+    The median over the previous `CROSSING_DAYS` days of trades in contracts like the
+    ones the rule sells: near the money, one to four weeks out.
+    """
+    daily: dict[dt.date, tuple[list[float], list[float]]] = {}
+    day = first
+    while day <= last:
+        path = CACHE / f"{day}.json"
+        sells, buys = [], []
+        for name, price, _iv, index, _ts, side, mark, _amount in (
+            json.loads(path.read_text()) if path.exists() else []
+        ):
+            _, code, strike, _kind = name.split("-")
+            ahead = (dt.datetime.strptime(code, "%d%b%y").date() - day).days
+            near = abs(float(strike) / index - 1) <= CROSSING_MONEYNESS
+            if mark and CROSSING_TENOR[0] <= ahead <= CROSSING_TENOR[1] and near:
+                (sells if side == "sell" else buys).append(price / mark - 1)
+        daily[day] = (sells, buys)
+        day += dt.timedelta(days=1)
+    out = {}
+    for day in daily:
+        window = [daily.get(day - dt.timedelta(days=i), ([], [])) for i in range(CROSSING_DAYS)]
+        sells = [x for w in window for x in w[0]]
+        buys = [x for w in window for x in w[1]]
+        if sells and buys:
+            out[day] = (statistics.median(sells), statistics.median(buys))
     return out
 
 
@@ -185,6 +212,8 @@ def run(
     check_hours=None,
     trace=None,
     wing=None,
+    crossing=None,
+    crossing_share=1.0,
 ):
     """Replay the daily rule. `linear` keeps the account in USD instead of coin.
 
@@ -208,6 +237,13 @@ def run(
 
     def fee(price):
         return qty * FEE * (2 if hedge else 1) * unit(price)
+
+    def sell():
+        # What a sale really fetched against the mark, from that month's taker sells.
+        return 1 + crossing[day][0] * crossing_share if crossing and day in crossing else 1.0
+
+    def buy():
+        return 1 + crossing[day][1] * crossing_share if crossing and day in crossing else 1.0
 
     hedge = None
 
@@ -234,7 +270,7 @@ def run(
                     held = None
                 elif d.action is Action.CLOSE:
                     cost = worth_of(spot)
-                    equity -= cost + fee(spot)
+                    equity -= cost * buy() + fee(spot)
                     stats["paid"] += cost
                     stats["fees"] += fee(spot)
                     stats["breach"] += 1
@@ -248,7 +284,7 @@ def run(
                     hedge = pick_wing(quotes, held, wing)
                     premium = worth_of(spot)
                     entry_premium = premium
-                    equity += premium - fee(spot)
+                    equity += premium * sell() - fee(spot)
                     stats["premium"] += premium
                     stats["fees"] += fee(spot)
                     stats["opened"] += 1
@@ -272,7 +308,7 @@ def run(
                     put = held.kind is OptionKind.PUT
                     if (opened <= float(held.strike)) if put else (opened >= float(held.strike)):
                         cost = worth_of(opened, elapsed)
-                        equity -= cost + fee(opened)
+                        equity -= cost * buy() + fee(opened)
                         stats["paid"] += cost
                         stats["fees"] += fee(opened)
                         stats["breach"] += 1
@@ -291,7 +327,7 @@ def run(
                                 held, qty = d.contract, float(d.contracts)
                                 hedge = pick_wing(quotes, held, wing)
                                 premium = worth_of(opened, elapsed)
-                                equity += premium - fee(opened)
+                                equity += premium * sell() - fee(opened)
                                 stats["premium"] += premium
                                 stats["fees"] += fee(opened)
                                 stats["opened"] += 1
@@ -303,7 +339,7 @@ def run(
                         worst_ratio, (worth - entry_premium) / (equity - entry_premium)
                     )
                     if (worth - entry_premium) / (equity - entry_premium) > stop_loss:
-                        equity -= worth + fee(opened)
+                        equity -= worth * buy() + fee(opened)
                         stats["paid"] += worth
                         stats["fees"] += fee(opened)
                         emergencies += 1
