@@ -37,20 +37,21 @@ fly tokens create deploy --app sunshine-live          # -> FLY_API_TOKEN in the 
 ### GitHub
 - Environment `live` with required reviewers, holding `FLY_API_TOKEN`. Never a repository
   secret.
-- Branch protection on `main`: require the CI check and code-owner review.
+- Branch protection on `main` and `live`: require the CI check and code-owner review.
 
 ## Deploying
-Tag the commit on `main` and push the tag, then approve the run in GitHub:
-```
-git tag live-v0.1.0 && git push origin live-v0.1.0
-```
-The tag name becomes the version in the start-up message. Deploys are refused from 08:55
-to 09:20 UTC, while the daily decision is being executed; re-run the workflow afterwards,
-or push a tag ending in `-force` (for example `live-v0.1.1-force`) to skip the check.
+Deploys follow branches; `main` deploys nothing.
 
-The same workflow can be started by hand (Actions → Deploy live → Run workflow, on
-`main`), which is also how an agent starts a deploy when asked to. Either way the run
-waits for approval in the `live` environment.
+| Branch | Deploys | How it moves |
+|---|---|---|
+| `sandbox` | `sunshine-sandbox` | fast-forward to a commit on `main`: `git push origin origin/main:sandbox` |
+| `live` | `sunshine-live` | a pull request from `main` into `live`, approved by a human |
+
+The version in the start-up message is the branch name and the commit. Live deploys are
+refused from 08:55 to 09:20 UTC, while the daily decision is being executed; re-run the
+workflow afterwards, or start it by hand on `live` with `force` (Actions → Deploy live →
+Run workflow) for a fix that cannot wait. Either way the run waits for approval in the
+`live` environment.
 
 ## Switches
 
@@ -78,7 +79,7 @@ settles an option against the last index price within a minute (`runtime/settlem
 supplies the index instrument it needs): out of the money at zero, in the money at
 intrinsic value. That is the index at the sweep, not OKX's delivery price, and no exercise
 fee or margin is modelled.
-It redeploys on every push to `main` (`deploy-sandbox.yml`). One-time setup by a human:
+It redeploys on every push to the `sandbox` branch (`deploy-sandbox.yml`). One-time setup by a human:
 
 ```
 fly apps create sunshine-sandbox

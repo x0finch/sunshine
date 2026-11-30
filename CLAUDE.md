@@ -20,9 +20,9 @@ funds; `sunshine-sandbox` paper-trades candidate strategies on live market data.
 5. **The live app is human-controlled.** `sunshine-live` trades real funds. Deploying,
    configuring, starting or stopping it needs human approval every time; an agent never
    sets its secrets or switches. `sunshine-sandbox` is the validation environment: simulated
-   execution only, redeployed automatically from `main`, and it never holds a trading key
-   of any venue. A strategy moves from sandbox to live only through a pull request that a
-   human approves, with its sandbox results in the description.
+   execution only, and it never holds a trading key of any venue. A strategy moves from
+   sandbox to live only through a pull request into the `live` branch that a human
+   approves, with its sandbox results in the description.
 6. **Follow the official docs, not memory.** Read the docs for the pinned version first
    (index: https://nautilustrader.io/llms.txt). The installed `.pyi` stubs are the ground
    truth for signatures. The 1.x API (`TradingNode`, `on_quote_tick`, …) does not apply.
@@ -129,4 +129,8 @@ uv run python -m arb.cli migrate   apply database migrations
 ## Git
 
 - Branch from `main`; never push to `main`. Small commits, conventional-commit messages.
+- Deploys follow branches: a push to `sandbox` deploys `sunshine-sandbox`, a push to
+  `live` deploys `sunshine-live`, and `main` deploys nothing. Both
+  branches only ever move forward to a commit already on `main`; `live` moves only
+  through a pull request a human approves.
 - Each commit passes tests, lint and types.

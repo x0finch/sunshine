@@ -1,10 +1,11 @@
 name: Deploy sandbox
 
-# The validation environment redeploys itself on every change to main. It trades nothing
+# The validation environment redeploys itself on every push to the `sandbox` branch;
+# `main` deploys nothing. It trades nothing
 # real, so no reviewer is needed; its token is scoped to the sandbox app only.
 on:
   push:
-    branches: [main]
+    branches: [sandbox]
   workflow_dispatch:
 
 permissions:
@@ -20,6 +21,7 @@ jobs:
 
   deploy:
     needs: test
+    if: github.ref == 'refs/heads/sandbox'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
