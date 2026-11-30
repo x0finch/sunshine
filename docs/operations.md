@@ -83,7 +83,7 @@ It redeploys on every push to the `sandbox` branch (`deploy-sandbox.yml`). One-t
 
 ```
 fly apps create sunshine-sandbox
-fly tokens create deploy --app sunshine-sandbox      # → GitHub secret FLY_API_TOKEN_SANDBOX
+fly tokens create deploy --app sunshine-sandbox      # → FLY_API_TOKEN in the GitHub environment `sandbox`
 ```
 
 Optional: `fly secrets set --app sunshine-sandbox TELEGRAM_BOT_TOKEN=… TELEGRAM_CHAT_ID=…`
