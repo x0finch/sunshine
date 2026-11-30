@@ -18,11 +18,20 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 
-from service_rule_backtest import hourly_spot, load_day, params, run, with_full_grid
+from service_rule_backtest import (
+    entry_filters,
+    hourly_spot,
+    load_day,
+    params,
+    run,
+    with_full_grid,
+)
 
 FIRST, START, END = dt.date(2019, 5, 20), dt.date(2019, 7, 1), dt.date(2026, 11, 28)
 SECOND_CHECK = {12}  # 21:00 UTC, twelve hours after the daily check
 ADVERSE_MOVE = 0.05
+MIDDLE = dt.date(2023, 3, 15)
+SOFTEN = ("cagr%", "maxdd%", "intraday_dd%", "worst_day%", "opened", "skip_days", "fees")
 KEEP = ("cagr%", "maxdd%", "intraday_dd%", "worst_day%", "opened", "breach", "emergency",
         "strike_gap%")  # fmt: skip
 CASES = {
@@ -91,6 +100,30 @@ def where_the_losses_are(trace) -> None:
             print(day, f"{spot:9.0f} {mark:7.4f}", held)
 
 
+def softening(data, hourly) -> None:
+    """What was tried against fast moves, every weekly strike quoted, 14 days, daily."""
+
+    def case(lev="1.0", start=START, end=END, **kwargs):
+        return run(data, start, end, params(8, 21, 14, lev), hourly, **kwargs)
+
+    def line(name, result):
+        ratio = result["cagr%"] / -result["maxdd%"]
+        print(f"{name:34}", {k: result[k] for k in SOFTEN}, f"return/drawdown {ratio:.2f}")
+
+    print("\n## Bought wing: the same-expiry option this far beyond the one sold")
+    for lev in ("1.0", "2.0"):
+        for wing in (None, 0.05, 0.10, 0.15, 0.20):
+            line(f"{lev[0]}x wing {f'{wing:.0%}' if wing else 'none'}", case(lev, wing=wing))
+    late = dict(hourly_check="reopen_next", check_hours=SECOND_CHECK)
+    line("1x wing 10% + 21:00 check", case(wing=0.10, **late))
+
+    print("\n## Entry filters, 1x: whole period, then pnl% of each half")
+    for name, allow in entry_filters(data, hourly).items():
+        first, second = case(end=MIDDLE, allow=allow), case(start=MIDDLE, allow=allow)
+        line(name, case(allow=allow))
+        print(f"{'':34} halves {first['pnl'] * 100:6.1f} {second['pnl'] * 100:6.1f}")
+
+
 def main() -> None:
     traded = {}
     for i in range((END - FIRST).days + 1):
@@ -100,7 +133,9 @@ def main() -> None:
             traded[day] = loaded
     hourly = hourly_spot(FIRST, END)
     report("Contracts that traded in the hour", traded, hourly)
-    where_the_losses_are(report("Every weekly strike quoted", with_full_grid(traded), hourly))
+    quoted = with_full_grid(traded)
+    where_the_losses_are(report("Every weekly strike quoted", quoted, hourly))
+    softening(quoted, hourly)
 
 
 if __name__ == "__main__":

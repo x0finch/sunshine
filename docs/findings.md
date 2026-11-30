@@ -123,6 +123,32 @@ second.
   against a short call, -10.0%.
 - **The 15% emergency line** fired on no day at 1x with every strike quoted.
 
+### What was tried against fast moves (2026-11-30)
+
+Same script, every weekly strike quoted, 14 days, daily check, 2019-07 to 2026-11. The
+unchanged rule gives 16.0% a year, -20.1% drawdown, worst day -10.0%.
+
+| Change | Return a year | Max drawdown | Worst day |
+|---|---|---|---|
+| Buy the option 5% further out | 4.1% | -12.7% | -6.1% |
+| Buy the option 10% further out | 6.6% | -17.3% | -7.3% |
+| Buy the option 20% further out | 11.3% | -19.6% | -8.7% |
+| Open only when implied volatility is 5 points over 14-day realized | 16.4% | -15.6% | -10.3% |
+| Open only when the 90-day volatility rank is at least 20% | 18.3% | -17.5% | -7.2% |
+| Open only when the fear and greed index is 25 to 75 | 17.2% | -14.1% | -10.2% |
+| Skip the day after a 4% move | 13.9% | -23.8% | -9.5% |
+
+- **A bought wing costs more than it saves.** The breach rule already buys the short
+  option back at the next check, so the wing pays off only inside one day and gives up
+  a third to three quarters of the return every other day. At 2x with a 10% wing the
+  result (12.8%, -32.4%) is worse than 1x without one.
+- **No entry filter is a clear improvement.** Three of eleven lower the drawdown by
+  three to six points at about the same return, but only one lowers the worst day, each
+  is better in one half of the period and no better in the other, and picking the best
+  of eleven overstates what it will do next. None is adopted.
+- The wing is priced at the volatility of the nearest traded strike with no bid-ask
+  spread, which flatters it: far strikes are the widest quoted.
+
 Demo caveat seen on the first run: with spot 13% under the average, the demo book had no
 quote at the strikes near the average, so the service correctly skipped the day. The
 live book was quoted (0.0011 / 0.0012 at the same strike). Demo will skip more days than

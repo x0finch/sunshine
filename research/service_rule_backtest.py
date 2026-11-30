@@ -128,6 +128,22 @@ def value(spot, surface, held: OptionContract, day: dt.date, elapsed: float = 0.
     return bs(spot, strike, max(left, 0) / 365, iv or 0.5, put) / spot
 
 
+def pick_wing(quotes, short: OptionContract, wing: float | None) -> OptionContract | None:
+    """The same-expiry option about `wing` further out of the money than the one sold."""
+    if not wing:
+        return None
+    put = short.kind is OptionKind.PUT
+    target = float(short.strike) * (1 - wing if put else 1 + wing)
+    further = [
+        q.contract
+        for q in quotes
+        if q.contract.expiry == short.expiry
+        and q.contract.kind is short.kind
+        and ((float(q.contract.strike) <= target) if put else (float(q.contract.strike) >= target))
+    ]
+    return min(further, key=lambda c: abs(float(c.strike) - target), default=None)
+
+
 def hourly_spot(first: dt.date, last: dt.date) -> dict[dt.date, list[float]]:
     """Hourly BTC-PERPETUAL bars per check-to-check day, the first one opening at 09:00."""
     path = CACHE / "hourly.json"
@@ -168,6 +184,7 @@ def run(
     linear=False,
     check_hours=None,
     trace=None,
+    wing=None,
 ):
     """Replay the daily rule. `linear` keeps the account in USD instead of coin.
 
@@ -183,7 +200,16 @@ def run(
         return price if linear else 1.0
 
     def worth_of(price, elapsed=0.0):
-        return qty * value(price, surface, held, day, elapsed) * unit(price)
+        # With a bought wing the position is a spread: every premium, buy-back, payout
+        # and mark is the short leg less the long one.
+        short = value(price, surface, held, day, elapsed)
+        cover = value(price, surface, hedge, day, elapsed) if hedge else 0.0
+        return qty * (short - cover) * unit(price)
+
+    def fee(price):
+        return qty * FEE * (2 if hedge else 1) * unit(price)
+
+    hedge = None
 
     entry_premium, emergencies, worst_ratio = 0.0, 0, 0.0
     stats = dict(opened=0, breach=0, expired=0, skipped=0, fees=0.0, premium=0.0, paid=0.0)
@@ -208,9 +234,9 @@ def run(
                     held = None
                 elif d.action is Action.CLOSE:
                     cost = worth_of(spot)
-                    equity -= cost + qty * FEE * unit(spot)
+                    equity -= cost + fee(spot)
                     stats["paid"] += cost
-                    stats["fees"] += qty * FEE * unit(spot)
+                    stats["fees"] += fee(spot)
                     stats["breach"] += 1
                     held = None
                 elif d.action is Action.OPEN and allow and not allow(day):
@@ -219,11 +245,12 @@ def run(
                     break
                 elif d.action is Action.OPEN and day < end:
                     held, qty = d.contract, float(d.contracts)
+                    hedge = pick_wing(quotes, held, wing)
                     premium = worth_of(spot)
                     entry_premium = premium
-                    equity += premium - qty * FEE * unit(spot)
+                    equity += premium - fee(spot)
                     stats["premium"] += premium
-                    stats["fees"] += qty * FEE * unit(spot)
+                    stats["fees"] += fee(spot)
                     stats["opened"] += 1
                     tenors.append((held.expiry.date() - day).days)
                     gaps.append(abs(float(held.strike) / float(d.signal.moving_average) - 1))
@@ -245,9 +272,9 @@ def run(
                     put = held.kind is OptionKind.PUT
                     if (opened <= float(held.strike)) if put else (opened >= float(held.strike)):
                         cost = worth_of(opened, elapsed)
-                        equity -= cost + qty * FEE * unit(opened)
+                        equity -= cost + fee(opened)
                         stats["paid"] += cost
-                        stats["fees"] += qty * FEE * unit(opened)
+                        stats["fees"] += fee(opened)
                         stats["breach"] += 1
                         held = None
                         if hourly_check == "reopen_now" and day < end:
@@ -262,10 +289,11 @@ def run(
                             )
                             if d.action is Action.OPEN:
                                 held, qty = d.contract, float(d.contracts)
+                                hedge = pick_wing(quotes, held, wing)
                                 premium = worth_of(opened, elapsed)
-                                equity += premium - qty * FEE * unit(opened)
+                                equity += premium - fee(opened)
                                 stats["premium"] += premium
-                                stats["fees"] += qty * FEE * unit(opened)
+                                stats["fees"] += fee(opened)
                                 stats["opened"] += 1
                 if index and stop_loss and held:
                     # Emergency exit: floating loss on the position against the equity
@@ -275,9 +303,9 @@ def run(
                         worst_ratio, (worth - entry_premium) / (equity - entry_premium)
                     )
                     if (worth - entry_premium) / (equity - entry_premium) > stop_loss:
-                        equity -= worth + qty * FEE * unit(opened)
+                        equity -= worth + fee(opened)
                         stats["paid"] += worth
-                        stats["fees"] += qty * FEE * unit(opened)
+                        stats["fees"] += fee(opened)
                         emergencies += 1
                         held = None
                 if held:
