@@ -89,6 +89,40 @@ Two more results from the same script:
   the return to about 30% with a deeper drawdown. An emergency buy-back is allowed even
   when trading is HALTED, since the gate still checks that it only shrinks a short.
 
+### Seven and a half years (2026-11-30)
+
+`research/long_history_backtest.py` runs the same rule from 2019-07, the period of the
+reference author's later charts. The idealised replication (strike exactly at the
+average, exact seven-day tenor) gives 11.2% a year, -26.2% drawdown and 488 rounds
+against his 12.17%, -24.6% and 493.
+
+The tables above count only contracts that traded in the hour after the check as listed.
+That understates what the venue quotes, most of all before 2022: the chosen strike sat
+2.25% from the average on the long period. With every weekly strike quoted (spacing 250,
+500 or 1000 by spot level, untraded strikes priced at the nearest traded volatility) the
+gap is 0.64%. Both are without bid-ask spread; the real figure lies between, nearer the
+second.
+
+| Rule, 2019-07 to 2026-11, 1x | Traded contracts only | Every strike quoted |
+|---|---|---|
+| 14 days, daily check | 6.2% a year, -25.1% | 16.0% a year, -20.1% |
+| 14 days, plus a 21:00 check, reopen at once | 14.9%, -13.2% | 14.1%, -19.1% |
+| 14 days, plus a 21:00 check, reopen next 09:00 | 6.6%, -22.0% | 15.6%, -17.1% |
+| 7 days, daily check | 7.2%, -34.2% | 11.8%, -31.5% |
+
+- **The three-year figures above are conservative for the same reason**: with every
+  strike quoted the 14-day rule returns 13.1%, 25.0% and 13.0% in 2024, 2025 and 2026.
+- **A second check at 21:00 does not raise the return** once every strike is quoted. It
+  lowers the worst day from -10.0% to about -7%. The large gain it shows on traded
+  contracts only does not survive, so it is not evidence for a change.
+- **March 2020 cost nothing.** The put was bought back on 2020-02-26 when spot crossed
+  its strike; a call was held through the fall from 7,366 to 5,406.
+- **Losses come from fast moves against the held option.** Days when spot moved more
+  than 5% toward the strike are 106 of 2,707 and sum to -176%; all other adverse days
+  sum to -193%, favourable days to +487%. The worst day was 2019-10-26: spot up 24.6%
+  against a short call, -10.0%.
+- **The 15% emergency line** fired on no day at 1x with every strike quoted.
+
 Demo caveat seen on the first run: with spot 13% under the average, the demo book had no
 quote at the strikes near the average, so the service correctly skipped the day. The
 live book was quoted (0.0011 / 0.0012 at the same strike). Demo will skip more days than

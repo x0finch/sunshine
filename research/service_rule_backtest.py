@@ -34,6 +34,11 @@ CACHE = pathlib.Path(__file__).parent / ".cache" / ("" if CURRENCY == "BTC" else
 FEE = 0.0003
 FEAR_GREED_URL = "https://api.alternative.me/fng/?limit=0"
 EXPIRY_HOUR = 8
+# Strike spacing by spot level, and how far out the synthetic grid reaches.
+GRID_STEPS = ((12_000, 250), (25_000, 500), (math.inf, 1000))
+GRID_WIDTH = 0.3
+GRID_DAYS = 28
+FRIDAY = 4
 
 
 def load_day(day: dt.date):
@@ -52,6 +57,40 @@ def load_day(day: dt.date):
         by_contract.setdefault((expiry, float(strike), kind == "P"), []).append(iv / 100)
         surface.setdefault((expiry - day).days, []).append((float(strike), kind == "P", iv / 100))
     return spot, surface, build_quotes(day, spot, by_contract), by_contract
+
+
+def full_grid(day: dt.date, spot: float, surface) -> dict[tuple[dt.date, float, bool], list[float]]:
+    """Every weekly strike near spot, each at the volatility of the nearest traded one.
+
+    Counting only contracts that printed in one hour understates what is listed, most
+    of all in thin years: the venue quotes every strike. The spacing is an approximation
+    of the venue's, not its historical listing.
+    """
+    step = next(size for below, size in GRID_STEPS if spot < below)
+    fridays = [day + dt.timedelta(days=i) for i in range(1, GRID_DAYS + 1)]
+    out: dict[tuple[dt.date, float, bool], list[float]] = {}
+    for expiry in (d for d in fridays if d.weekday() == FRIDAY):
+        for k in range(
+            int(spot * (1 - GRID_WIDTH) / step), int(spot * (1 + GRID_WIDTH) / step) + 2
+        ):
+            for put in (True, False):
+                iv = implied_vol(surface, (expiry - day).days, k * step, put)
+                if iv:
+                    out[(expiry, float(k * step), put)] = [iv]
+    return out
+
+
+def with_full_grid(data):
+    """The same days with every strike quoted. Repeated days share one object."""
+    done: dict[int, tuple] = {}
+    out = {}
+    for day, loaded in data.items():
+        if id(loaded) not in done:
+            spot, surface, _quotes, _traded = loaded
+            listed = full_grid(day, spot, surface)
+            done[id(loaded)] = (spot, surface, build_quotes(day, spot, listed), listed)
+        out[day] = done[id(loaded)]
+    return out
 
 
 def build_quotes(day: dt.date, spot: float, by_contract) -> list[OptionQuote]:
