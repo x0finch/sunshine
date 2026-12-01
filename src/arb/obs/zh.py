@@ -167,6 +167,63 @@ def describe_short_option(
     return lines
 
 
+def paper_status(
+    name: str,
+    reference: tuple[float, float, str] | None,
+    stale_after_secs: float,
+    window: tuple[datetime, datetime],
+    strike: float | None,
+    held: list[tuple[str, float, float]],
+    balance: float,
+    hours: float,
+    totals: tuple[int, int, float, float],
+    recent: list[tuple[datetime, str, float]],
+    refusal: str,
+    trading: bool,
+) -> str:
+    """The status page of a paper strategy: is it healthy, what it holds, how it has done.
+
+    `reference` is (price, age in seconds, provider), too old to trade on past
+    `stale_after_secs`; `totals` is (settled trades, wins,
+    profit, staked); `recent` is (settled at, outcome, profit), newest first.
+    """
+    sides = {"UP": "涨", "DOWN": "跌"}
+    lines = [f"<b>{name}</b> · {'运行中' if trading else '已关闭下单'}"]
+    if reference is None:
+        lines.append("⚠️ 参考价格：没有数据，不会下单")
+    else:
+        price, age, provider = reference
+        stale = "　⚠️ 已过期" if age > stale_after_secs else ""
+        lines.append(f"参考价格：<code>{price:,.2f}</code>（{provider}，{age:.0f} 秒前）{stale}")
+    start, end = (t.astimezone(DISPLAY_TZ) for t in window)
+    lines += ["", f"<b>本轮</b>（{LOCAL} {start:%H:%M}–{end:%H:%M}）"]
+    lines.append(
+        "基准价：—（价格还没攒够）" if strike is None else f"基准价：<code>{strike:,.2f}</code>"
+    )
+    if held:
+        for side, shares, cost in held:
+            lines.append(f"持仓：买{sides.get(side, side)} {shares:g} 份，成本 {cost:,.2f}")
+    else:
+        lines.append("持仓：无")
+    if refusal:
+        lines.append(f"风控拒绝：{refusal}")
+    trades, wins, pnl, staked = totals
+    lines += ["", f"<b>启动以来</b>（{hours:g} 小时）"]
+    if trades:
+        lines.append(f"已结算 {trades} 笔，胜 {wins} 笔（{wins / trades:.0%}）")
+        lines.append(f"盈亏 {pnl:+,.2f}，投入 {staked:,.2f}")
+    else:
+        lines.append("还没有结算的交易")
+    lines.append(f"模拟余额：<code>{balance:,.2f}</code>")
+    if recent:
+        lines += ["", "<b>最近几笔</b>"]
+        for when, side, profit in recent:
+            mark = "✅" if profit > 0 else "❌"
+            local = when.astimezone(DISPLAY_TZ)
+            lines.append(f"{mark} {local:%m-%d %H:%M} 买{sides.get(side, side)} {profit:+,.2f}")
+    return "\n".join(lines)
+
+
 def paper_summary(
     name: str, hours: float, trades: int, wins: int, pnl: float, staked: float, balance: float
 ) -> str:

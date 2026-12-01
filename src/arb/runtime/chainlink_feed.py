@@ -147,6 +147,10 @@ class ChainlinkFeed:
         self._reported = False
         self._thread = threading.Thread(target=self._run, name="chainlink-feed", daemon=True)
 
+    @property
+    def provider(self) -> str:
+        return self._provider
+
     def start(self) -> None:
         if self._credentials is None:
             # Nothing to retry: the strategy stays blind until a human sets them.

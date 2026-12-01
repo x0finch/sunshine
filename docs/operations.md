@@ -105,8 +105,12 @@ says so once in the notification chat.
 Optional: `fly secrets set --app sunshine-sandbox TELEGRAM_BOT_TOKEN=… TELEGRAM_CHAT_ID=…`
 for notifications and an hourly result line. Give it its own bot, never the live one:
 Telegram hands a bot's messages to a single poller, so a shared bot would take commands
-away from the live app. The status bot belongs to the option seller, so it runs only
-while that strategy is listed; it is read-only and nothing can be changed through it. What runs there is listed in `config/env/sandbox.yaml`.
+away from the live app. The sandbox bot is read-only: `/status`, and the button under each
+notice, show every paper strategy's page (is the reference price arriving, this window's
+strike and position, results since start, the last five settled trades) in the
+notification chat and, for the ids in `TELEGRAM_ADMIN_IDS`, in a direct message. A paper
+strategy publishes its page through `shared.services().board`. If an option seller is
+listed too, its own page takes the bot instead, since one token allows one poller. What runs there is listed in `config/env/sandbox.yaml`.
 Results: `arb_paper_*` metrics and the `pm_updown {...}` log lines (`order`, `fill`,
 `no_fill`, `settled`). After a restart the strategy needs about 12 minutes of prices
 before it trades, and results are counted from the restart.

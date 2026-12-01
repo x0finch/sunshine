@@ -41,6 +41,7 @@ from nautilus_trader.model import AccountId, AccountType, BookType, Money, OmsTy
 from nautilus_trader.trading import ImportableStrategyConfig
 
 from arb.config import CONFIG_DIR, Runtime, load_strategy
+from arb.control.paper import PaperControl, StatusBoard
 from arb.control.telegram import TelegramControl
 from arb.obs.events import EventFanout
 from arb.obs.metrics import Metrics, PaperMetrics
@@ -179,7 +180,16 @@ def run() -> None:
     paper.serve(runtime.metrics_port)
     outbox = Outbox(runtime.telegram_token, runtime.telegram_chat_id)
     outbox.start()
-    shared.provide(shared.Services(metrics=paper, outbox=outbox))
+    board = StatusBoard()
+    paper_control = PaperControl(board, runtime.telegram_viewer_chats)
+    shared.provide(
+        shared.Services(
+            metrics=paper,
+            outbox=outbox,
+            board=board,
+            keyboard=paper_control.keyboard if runtime.telegram_token else tuple,
+        )
+    )
 
     closers = []
     bots: list[TelegramControl] = []
@@ -220,6 +230,10 @@ def run() -> None:
         )
         log.info("loaded strategy %s", strategy["config"].get("strategy_id"))
     # A strategy is wired when the framework builds it, so the bots exist only now.
+    # One token allows one poller: the paper page gets the bot unless an option seller
+    # has already taken it for its own page.
+    if not bots and runtime.telegram_token:
+        bots.append(TelegramControl(runtime.telegram_token, paper_control))
     for bot in bots:
         bot.start()
     watchdog.arm(watchdog.STARTUP_SECS)

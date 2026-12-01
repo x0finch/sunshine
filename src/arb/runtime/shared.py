@@ -7,9 +7,11 @@ cannot be handed objects. The entry point puts the shared ones here before the n
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
+from arb.control.paper import StatusBoard
+from arb.control.types import Keyboard
 from arb.obs.metrics import PaperMetrics
 from arb.obs.outbox import Outbox
 
@@ -18,6 +20,9 @@ from arb.obs.outbox import Outbox
 class Services:
     metrics: PaperMetrics
     outbox: Outbox
+    # Where a paper strategy publishes its status page, and the button under its notices.
+    board: StatusBoard = field(default_factory=StatusBoard)
+    keyboard: Callable[[], Keyboard] = tuple
 
 
 _services: Services | None = None
