@@ -73,13 +73,12 @@ Go-live order, all on the live account:
 
 Same image, `ARB_ENV=sandbox`: live market data, simulated execution, no key that can
 place an order.
-It runs the Polymarket paper strategy and the live option-selling strategy on a simulated
-0.1 BTC account, through the same gate, router and daily cycle as live. This replaces
-watching a `DRY_RUN` on the live app as the way to try a change. At expiry the simulated venue
-settles an option against the last index price within a minute (`runtime/settlement_index.py`
-supplies the index instrument it needs): out of the money at zero, in the money at
-intrinsic value. That is the index at the sweep, not OKX's delivery price, and no exercise
-fee or margin is modelled.
+It runs the Polymarket paper strategy only (maintainer decision, 2026-12-02). The live
+option-selling strategy can run here too on a simulated account, through the same gate,
+router and daily cycle as live, by adding back its `okx` venue and strategy entry in
+`config/env/sandbox.yaml`; the simulated venue then settles an option at expiry against
+the last index price within a minute (`runtime/settlement_index.py`), with no exercise
+fee or margin modelled.
 It redeploys on every push to the `sandbox` branch (`deploy-sandbox.yml`). One-time setup by a human:
 
 ```
@@ -106,9 +105,8 @@ says so once in the notification chat.
 Optional: `fly secrets set --app sunshine-sandbox TELEGRAM_BOT_TOKEN=… TELEGRAM_CHAT_ID=…`
 for notifications and an hourly result line. Give it its own bot, never the live one:
 Telegram hands a bot's messages to a single poller, so a shared bot would take commands
-away from the live app. The sandbox bot is read-only: `/status` and its view buttons work
-in the notification chat and, for the ids in `TELEGRAM_ADMIN_IDS`, in a direct message;
-nothing can be changed through it. What runs there is listed in `config/env/sandbox.yaml`.
+away from the live app. The status bot belongs to the option seller, so it runs only
+while that strategy is listed; it is read-only and nothing can be changed through it. What runs there is listed in `config/env/sandbox.yaml`.
 Results: `arb_paper_*` metrics and the `pm_updown {...}` log lines (`order`, `fill`,
 `no_fill`, `settled`). After a restart the strategy needs about 12 minutes of prices
 before it trades, and results are counted from the restart.
