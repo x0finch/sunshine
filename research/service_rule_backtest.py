@@ -34,6 +34,12 @@ CACHE = pathlib.Path(__file__).parent / ".cache" / ("" if CURRENCY == "BTC" else
 FEE = 0.0003
 FEAR_GREED_URL = "https://api.alternative.me/fng/?limit=0"
 EXPIRY_HOUR = 8
+# How far from spot and how far out a listed contract is still considered.
+GRID_WIDTH = 0.3
+GRID_DAYS = 28
+CROSSING_DAYS = 30
+CROSSING_TENOR = (5, 25)
+CROSSING_MONEYNESS = 0.15
 
 
 def load_day(day: dt.date):
@@ -44,7 +50,7 @@ def load_day(day: dt.date):
     spot = statistics.median(r[3] for r in rows[:25])
     by_contract: dict[tuple[dt.date, float, bool], list[float]] = {}
     surface: dict[int, list[tuple[float, bool, float]]] = {}
-    for name, _price, iv, _index, _ts in rows:
+    for name, _price, iv, *_ in rows:
         _, code, strike, kind = name.split("-")
         expiry = dt.datetime.strptime(code, "%d%b%y").date()
         if expiry <= day or not iv or iv <= 0:
@@ -52,6 +58,66 @@ def load_day(day: dt.date):
         by_contract.setdefault((expiry, float(strike), kind == "P"), []).append(iv / 100)
         surface.setdefault((expiry - day).days, []).append((float(strike), kind == "P", iv / 100))
     return spot, surface, build_quotes(day, spot, by_contract), by_contract
+
+
+def with_real_listing(data):
+    """The same days with the contracts the venue really listed at the check time.
+
+    A listed contract that did not trade in the hour is priced at the volatility of the
+    nearest strike that did.
+    """
+    by_expiry: dict[dt.date, list[tuple[float, bool, int]]] = {}
+    for name, created, _expires in json.loads((CACHE / "instruments.json").read_text()):
+        _, code, strike, kind = name.split("-")
+        expiry = dt.datetime.strptime(code, "%d%b%y").date()
+        by_expiry.setdefault(expiry, []).append((float(strike), kind == "P", created))
+    done: dict[int, tuple] = {}
+    out = {}
+    for day, loaded in data.items():
+        if id(loaded) not in done:
+            spot, surface, _quotes, _traded = loaded
+            check = dt.datetime.combine(day, dt.time(9), dt.UTC).timestamp() * 1000
+            listed = {}
+            for ahead in range(1, GRID_DAYS + 1):
+                expiry = day + dt.timedelta(days=ahead)
+                for strike, put, created in by_expiry.get(expiry, []):
+                    iv = implied_vol(surface, ahead, strike, put)
+                    if created <= check and iv and abs(strike / spot - 1) <= GRID_WIDTH:
+                        listed[(expiry, strike, put)] = [iv]
+            done[id(loaded)] = (spot, surface, build_quotes(day, spot, listed), listed)
+        out[day] = done[id(loaded)]
+    return out
+
+
+def crossing_costs(first: dt.date, last: dt.date) -> dict[dt.date, tuple[float, float]]:
+    """Per day: how far below the mark takers sold, and above it they bought.
+
+    The median over the previous `CROSSING_DAYS` days of trades in contracts like the
+    ones the rule sells: near the money, one to four weeks out.
+    """
+    daily: dict[dt.date, tuple[list[float], list[float]]] = {}
+    day = first
+    while day <= last:
+        path = CACHE / f"{day}.json"
+        sells, buys = [], []
+        for name, price, _iv, index, _ts, side, mark, _amount in (
+            json.loads(path.read_text()) if path.exists() else []
+        ):
+            _, code, strike, _kind = name.split("-")
+            ahead = (dt.datetime.strptime(code, "%d%b%y").date() - day).days
+            near = abs(float(strike) / index - 1) <= CROSSING_MONEYNESS
+            if mark and CROSSING_TENOR[0] <= ahead <= CROSSING_TENOR[1] and near:
+                (sells if side == "sell" else buys).append(price / mark - 1)
+        daily[day] = (sells, buys)
+        day += dt.timedelta(days=1)
+    out = {}
+    for day in daily:
+        window = [daily.get(day - dt.timedelta(days=i), ([], [])) for i in range(CROSSING_DAYS)]
+        sells = [x for w in window for x in w[0]]
+        buys = [x for w in window for x in w[1]]
+        if sells and buys:
+            out[day] = (statistics.median(sells), statistics.median(buys))
+    return out
 
 
 def build_quotes(day: dt.date, spot: float, by_contract) -> list[OptionQuote]:
@@ -87,6 +153,22 @@ def value(spot, surface, held: OptionContract, day: dt.date, elapsed: float = 0.
     strike = float(held.strike)
     iv = implied_vol(surface, left, strike, put) if left > 0 else 0.0
     return bs(spot, strike, max(left, 0) / 365, iv or 0.5, put) / spot
+
+
+def pick_wing(quotes, short: OptionContract, wing: float | None) -> OptionContract | None:
+    """The same-expiry option about `wing` further out of the money than the one sold."""
+    if not wing:
+        return None
+    put = short.kind is OptionKind.PUT
+    target = float(short.strike) * (1 - wing if put else 1 + wing)
+    further = [
+        q.contract
+        for q in quotes
+        if q.contract.expiry == short.expiry
+        and q.contract.kind is short.kind
+        and ((float(q.contract.strike) <= target) if put else (float(q.contract.strike) >= target))
+    ]
+    return min(further, key=lambda c: abs(float(c.strike) - target), default=None)
 
 
 def hourly_spot(first: dt.date, last: dt.date) -> dict[dt.date, list[float]]:
@@ -127,6 +209,11 @@ def run(
     stop_loss=None,
     allow=None,
     linear=False,
+    check_hours=None,
+    trace=None,
+    wing=None,
+    crossing=None,
+    crossing_share=1.0,
 ):
     """Replay the daily rule. `linear` keeps the account in USD instead of coin.
 
@@ -142,7 +229,23 @@ def run(
         return price if linear else 1.0
 
     def worth_of(price, elapsed=0.0):
-        return qty * value(price, surface, held, day, elapsed) * unit(price)
+        # With a bought wing the position is a spread: every premium, buy-back, payout
+        # and mark is the short leg less the long one.
+        short = value(price, surface, held, day, elapsed)
+        cover = value(price, surface, hedge, day, elapsed) if hedge else 0.0
+        return qty * (short - cover) * unit(price)
+
+    def fee(price):
+        return qty * FEE * (2 if hedge else 1) * unit(price)
+
+    def sell():
+        # What a sale really fetched against the mark, from that month's taker sells.
+        return 1 + crossing[day][0] * crossing_share if crossing and day in crossing else 1.0
+
+    def buy():
+        return 1 + crossing[day][1] * crossing_share if crossing and day in crossing else 1.0
+
+    hedge = None
 
     entry_premium, emergencies, worst_ratio = 0.0, 0, 0.0
     stats = dict(opened=0, breach=0, expired=0, skipped=0, fees=0.0, premium=0.0, paid=0.0)
@@ -167,9 +270,9 @@ def run(
                     held = None
                 elif d.action is Action.CLOSE:
                     cost = worth_of(spot)
-                    equity -= cost + qty * FEE * unit(spot)
+                    equity -= cost * buy() + fee(spot)
                     stats["paid"] += cost
-                    stats["fees"] += qty * FEE * unit(spot)
+                    stats["fees"] += fee(spot)
                     stats["breach"] += 1
                     held = None
                 elif d.action is Action.OPEN and allow and not allow(day):
@@ -178,11 +281,12 @@ def run(
                     break
                 elif d.action is Action.OPEN and day < end:
                     held, qty = d.contract, float(d.contracts)
+                    hedge = pick_wing(quotes, held, wing)
                     premium = worth_of(spot)
                     entry_premium = premium
-                    equity += premium - qty * FEE * unit(spot)
+                    equity += premium * sell() - fee(spot)
                     stats["premium"] += premium
-                    stats["fees"] += qty * FEE * unit(spot)
+                    stats["fees"] += fee(spot)
                     stats["opened"] += 1
                     tenors.append((held.expiry.date() - day).days)
                     gaps.append(abs(float(held.strike) / float(d.signal.moving_average) - 1))
@@ -195,15 +299,18 @@ def run(
             max_dd = min(max_dd, mark / peak - 1)
             worst_day = min(worst_day, mark / prev_mark - 1)
             prev_mark = mark
+            if trace is not None:
+                trace.append((day, spot, mark / base, held.instrument_id if held else None))
             for index, (opened, high, low) in enumerate(hourly.get(day, []) if hourly else []):
                 elapsed = index / 24
-                if index and hourly_check and held:
+                due = check_hours is None or index in check_hours
+                if index and hourly_check and held and due:
                     put = held.kind is OptionKind.PUT
                     if (opened <= float(held.strike)) if put else (opened >= float(held.strike)):
                         cost = worth_of(opened, elapsed)
-                        equity -= cost + qty * FEE * unit(opened)
+                        equity -= cost * buy() + fee(opened)
                         stats["paid"] += cost
-                        stats["fees"] += qty * FEE * unit(opened)
+                        stats["fees"] += fee(opened)
                         stats["breach"] += 1
                         held = None
                         if hourly_check == "reopen_now" and day < end:
@@ -218,10 +325,11 @@ def run(
                             )
                             if d.action is Action.OPEN:
                                 held, qty = d.contract, float(d.contracts)
+                                hedge = pick_wing(quotes, held, wing)
                                 premium = worth_of(opened, elapsed)
-                                equity += premium - qty * FEE * unit(opened)
+                                equity += premium * sell() - fee(opened)
                                 stats["premium"] += premium
-                                stats["fees"] += qty * FEE * unit(opened)
+                                stats["fees"] += fee(opened)
                                 stats["opened"] += 1
                 if index and stop_loss and held:
                     # Emergency exit: floating loss on the position against the equity
@@ -231,9 +339,9 @@ def run(
                         worst_ratio, (worth - entry_premium) / (equity - entry_premium)
                     )
                     if (worth - entry_premium) / (equity - entry_premium) > stop_loss:
-                        equity -= worth + qty * FEE * unit(opened)
+                        equity -= worth * buy() + fee(opened)
                         stats["paid"] += worth
-                        stats["fees"] += qty * FEE * unit(opened)
+                        stats["fees"] += fee(opened)
                         emergencies += 1
                         held = None
                 if held:

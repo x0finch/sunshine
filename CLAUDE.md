@@ -20,7 +20,9 @@ funds; `sunshine-sandbox` paper-trades candidate strategies on live market data.
 5. **The live app is human-controlled.** `sunshine-live` trades real funds. Deploying,
    configuring, starting or stopping it needs human approval every time; an agent never
    sets its secrets or switches. `sunshine-sandbox` is the validation environment: simulated
-   execution only, and it never holds a trading key of any venue. A strategy moves from
+   execution only, and it never holds a key that can place an order: no OKX key, and from
+   Polymarket only the API credentials of an unfunded wallet, which its price stream
+   requires, never that wallet's private key. A strategy moves from
    sandbox to live only through a pull request into the `live` branch that a human
    approves, with its sandbox results in the description.
 6. **Follow the official docs, not memory.** Read the docs for the pinned version first
@@ -107,9 +109,9 @@ Known gaps that forced our own code, each checked against the source at the pinn
 the OKX adapter; no event at option expiry on a live venue; no Python call to set the
 engine's trading state; no TLS in the framework's PostgreSQL client; no execution
 algorithm usable on a live node from Python (the native TWAP registers on a backtest
-engine only); Polymarket's Chainlink streams (`PolymarketCryptoPrice`,
-`PolymarketCryptoTwap`) need venue API keys, so the validation environment reads the
-public feed with the `websockets` library; the simulated venue needs an index instrument
+engine only); the adapter's Chainlink streams (`PolymarketCryptoPrice`,
+`PolymarketCryptoTwap`) predate the venue's move of price data to PolyBolt, so the
+validation environment reads that stream with the `websockets` library; the simulated venue needs an index instrument
 the OKX adapter does not load before it can settle options
 (`runtime/settlement_index.py`).
 
