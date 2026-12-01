@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
+from arb.control.paper import PaperControl, StatusBoard
 from arb.core.tape import PriceTape
 from arb.core.updown import ReferenceParams, UpDownParams, probability_from, strike_from
 from arb.obs import zh
@@ -186,6 +188,61 @@ def test_a_feed_without_credentials_reports_once_and_stays_off(
     feed.start()
     feed.close()
     assert len(problems) == 1 and "POLYBOLT_API_KEY" in problems[0]
+
+
+WINDOW = (datetime(2026, 12, 1, 23, 45, tzinfo=UTC), datetime(2026, 12, 1, 23, 50, tzinfo=UTC))
+
+
+def test_paper_status_says_what_a_viewer_needs() -> None:
+    quiet = zh.paper_status(
+        "X", (59497.76, 2.0, "chainlink"), 4, WINDOW, None, [], 1000.0, 0.1, (0, 0, 0.0, 0.0),
+        [], "", True,
+    )  # fmt: skip
+    assert "运行中" in quiet and "59,497.76" in quiet and "chainlink" in quiet
+    assert "价格还没攒够" in quiet and "持仓：无" in quiet and "还没有结算" in quiet
+    local = WINDOW[0].astimezone(zh.DISPLAY_TZ)
+    assert f"{local:%H:%M}–" in quiet and "已过期" not in quiet
+
+    busy = zh.paper_status(
+        "X", (59497.76, 30.0, "pyth"), 4, WINDOW, 59500.0, [("UP", 20.0, 9.8)], 1004.5, 3.0,
+        (10, 6, 4.5, 50.0), [(WINDOW[0], "DOWN", -5.0), (WINDOW[0], "UP", 4.2)], "daily loss",
+        False,
+    )  # fmt: skip
+    assert "已关闭下单" in busy and "已过期" in busy and "基准价：<code>59,500.00" in busy
+    assert "买涨 20 份" in busy and "风控拒绝：daily loss" in busy
+    assert "已结算 10 笔，胜 6 笔（60%）" in busy and "+4.50" in busy
+    stamp = f"{WINDOW[0].astimezone(zh.DISPLAY_TZ):%m-%d %H:%M}"
+    assert f"❌ {stamp} 买跌 -5.00" in busy and f"✅ {stamp} 买涨 +4.20" in busy
+
+    blind = zh.paper_status(
+        "X", None, 4, WINDOW, None, [], 1000.0, 0.1, (0, 0, 0.0, 0.0), [], "", True
+    )
+    assert "没有数据，不会下单" in blind
+
+
+def test_the_paper_bot_shows_the_board_to_its_chat_and_nothing_to_strangers() -> None:
+    board = StatusBoard()
+    bot = PaperControl(board, frozenset({-100}))
+    assert bot.handle_command(1, "u", "/status", 999) is None
+    assert bot.handle_button(1, "u", "paper|refresh", 999).text == ""
+
+    empty = bot.handle_command(1, "u", "/status", -100)
+    assert empty is not None and "还没有数据" in empty.text
+    board.publish("a", "page a")
+    board.publish("b", "page b")
+    board.publish("a", "page a2")
+    page = bot.handle_command(1, "u", "/status@some_bot", -100)
+    assert page is not None and "模拟盘" in page.text
+    assert "page a2" in page.text and "page b" in page.text and "page a\n" not in page.text
+    assert page.buttons[0][0].data == "paper|refresh"
+
+    refreshed = bot.handle_button(1, "u", "paper|refresh", -100)
+    assert refreshed.edit and refreshed.text == page.text
+    # A button left over from the earlier bot, or the one under a notice, opens the page.
+    assert not bot.handle_button(1, "u", "ab12|open", -100).edit
+    assert bot.keyboard()[0][0].data == "paper|open"
+    denied = bot.handle_command(1, "u", "/halt", -100)
+    assert denied is not None and "只能查看" in denied.text
 
 
 def test_paper_summary_wording() -> None:

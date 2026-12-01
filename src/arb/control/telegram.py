@@ -7,8 +7,7 @@ from typing import Any
 
 import httpx
 
-from arb.control.service import ControlService
-from arb.control.types import Keyboard, Reply
+from arb.control.types import Keyboard, Reply, Responder
 
 log = logging.getLogger(__name__)
 
@@ -68,7 +67,7 @@ class TelegramControl:
     each deployed app needs its own bot.
     """
 
-    def __init__(self, token: str, service: ControlService) -> None:
+    def __init__(self, token: str, service: Responder) -> None:
         self._base = f"{API}/bot{token}"
         self._service = service
         self._client = httpx.Client(timeout=POLL_TIMEOUT_SECS + 10)
