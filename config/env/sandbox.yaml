@@ -9,15 +9,6 @@ venues:
       assets: [btc]
       interval_mins: 5
       periods: 3
-  okx:
-    family: BTC-USD
-    starting_balance: "0.1 BTC"
-    order_latency_ms: 200
-    # Option fees as a share of the underlying, capped at a share of the premium.
-    fees:
-      maker: "0.0002"
-      taker: "0.0003"
-      premium_cap: "0.125"
 
 strategies:
   - strategy_path: "arb.strategies.pm_updown:UpDownStrategy"
@@ -27,13 +18,3 @@ strategies:
       strategy_id: "PM-UPDOWN-002"
       settings_file: strategy.pm_updown.yaml
       risk_file: risk.pm_updown.yaml
-  # The live strategy, on a simulated account: the same gate, router and daily cycle.
-  - strategy_path: "arb.runtime.host:OptionSellerHost"
-    config_path: "arb.runtime.host:HostConfig"
-    config:
-      strategy_id: "SmaStrike-001"
-      use_hyphens_in_client_order_ids: false
-      settings_file: strategy.sma_strike.yaml
-      risk_file: risk.yaml
-      watch_strikes_per_side: 3
-      simulated: true
