@@ -96,10 +96,12 @@ fly secrets set --app sunshine-sandbox \
   POLYBOLT_API_KEY=… POLYBOLT_API_SECRET=… POLYBOLT_API_PASSPHRASE=…
 ```
 
-With `CHAINLINK_API_KEY` as well (the value labelled Username under Data Streams in the
-Chainlink app) prices come from Chainlink, the source the markets resolve on; without it
-they come from Pyth, which is close but not the same number. Without the three values the
-strategy places nothing and says so once in the notification chat.
+The feed asks for Chainlink prices, the source the markets resolve on. The venue's docs
+say those need `CHAINLINK_API_KEY` as well (the value labelled Username under Data Streams
+in the Chainlink app); on 2026-12-01 they were served without it. If the server starts
+demanding the key and none is set, prices come from Pyth, which is close but not the same
+number, and the log says so. Without the three values the strategy places nothing and
+says so once in the notification chat.
 
 Optional: `fly secrets set --app sunshine-sandbox TELEGRAM_BOT_TOKEN=… TELEGRAM_CHAT_ID=…`
 for notifications and an hourly result line. Give it its own bot, never the live one:

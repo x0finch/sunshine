@@ -1,9 +1,11 @@
 """Reference prices from Polymarket's PolyBolt stream.
 
-Every price subscription there needs the venue's API credentials, and prices served by
-Chainlink (the source the markets resolve on) need a Chainlink key as well. Without that
-key the feed falls back to a provider that needs none, which is close to the resolution
-price but not the same number. Samples can be dropped, so consumers check coverage.
+Every price subscription there needs the venue's API credentials. The docs say prices
+served by Chainlink (the source the markets resolve on) need a Chainlink key as well; on
+2026-12-01 the server served them without one. The feed therefore asks for Chainlink
+first and, only when told the key is required, falls back to a provider that needs none,
+which is close to the resolution price but not the same number. Samples can be dropped,
+so consumers check coverage.
 """
 
 from __future__ import annotations
@@ -32,6 +34,7 @@ RECONNECT_SECS = 1.0
 # A refusal will not change by asking again quickly.
 REFUSED_RETRY_SECS = 60.0
 REPORT_AFTER_SECS = 120.0
+KEY_REQUIRED = "chainlink_key_required"
 
 
 class Refused(Exception):
@@ -54,10 +57,6 @@ class Credentials:
             return None
         chainlink = os.environ.get("CHAINLINK_API_KEY") or None
         return Credentials(str(values[0]), str(values[1]), str(values[2]), chainlink)
-
-    @property
-    def provider(self) -> str:
-        return RESOLUTION_PROVIDER if self.chainlink_key else FALLBACK_PROVIDER
 
 
 def channel_symbol(symbol: str) -> str:
@@ -142,6 +141,7 @@ class ChainlinkFeed:
         self._symbol = symbol
         self._on_problem = on_problem
         self._credentials = credentials or Credentials.from_env()
+        self._provider = RESOLUTION_PROVIDER
         self._stop = threading.Event()
         self._failing_secs = 0.0
         self._reported = False
@@ -152,11 +152,6 @@ class ChainlinkFeed:
             # Nothing to retry: the strategy stays blind until a human sets them.
             self._report("no POLYBOLT_API_KEY / _SECRET / _PASSPHRASE: the price feed is off")
             return
-        if self._credentials.chainlink_key is None:
-            log.warning(
-                "no CHAINLINK_API_KEY: prices come from %s, not the resolution source",
-                FALLBACK_PROVIDER,
-            )
         self._thread.start()
 
     def close(self, timeout_secs: float = 5.0) -> None:
@@ -177,6 +172,15 @@ class ChainlinkFeed:
             try:
                 self._stream()
             except Refused as refusal:
+                if str(refusal) == KEY_REQUIRED and self._provider != FALLBACK_PROVIDER:
+                    log.warning(
+                        "the server wants a Chainlink key: prices now come from %s, "
+                        "not the resolution source",
+                        FALLBACK_PROVIDER,
+                    )
+                    self._provider = FALLBACK_PROVIDER
+                    self._stop.wait(RECONNECT_SECS)
+                    continue
                 wait = REFUSED_RETRY_SECS
                 reason = f"refused by the server ({refusal})"
                 # A refusal needs a human, so it is reported at once.
@@ -201,7 +205,7 @@ class ChainlinkFeed:
             # A subscription sent before the acknowledgement is refused as unauthenticated.
             while not authed(socket.recv(timeout=SILENCE_SECS)):
                 pass
-            socket.send(subscription(self._symbol, credentials.provider))
+            socket.send(subscription(self._symbol, self._provider))
             while not self._stop.is_set():
                 for ts_ms, price in parse(socket.recv(timeout=SILENCE_SECS), self._symbol):
                     self._tape.add(ts_ms, price)

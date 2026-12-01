@@ -97,16 +97,14 @@ def test_subscription_names_the_pair_and_pins_the_provider() -> None:
     }
 
 
-def test_the_chainlink_key_decides_the_provider_and_rides_on_the_auth_frame() -> None:
+def test_the_chainlink_key_rides_on_the_auth_frame_only_when_there_is_one() -> None:
     plain = Credentials("k", "s", "p", None)
-    assert plain.provider == "pyth"
     assert json.loads(auth(plain)) == {
         "op": "auth",
         "rid": "auth",
         "auth": {"apiKey": "k", "secret": "s", "passphrase": "p"},
     }
     keyed = Credentials("k", "s", "p", "user")
-    assert keyed.provider == "chainlink"
     assert json.loads(auth(keyed))["chainlink_api_key"] == "user"
 
 
@@ -118,6 +116,26 @@ def test_credentials_need_all_three_parts(monkeypatch: pytest.MonkeyPatch) -> No
     assert Credentials.from_env() is None
     monkeypatch.setenv("POLYBOLT_API_SECRET", "s")
     assert Credentials.from_env() == Credentials("k", "s", "p", None)
+
+
+def test_the_feed_leaves_chainlink_only_when_the_server_demands_its_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    asked: list[str] = []
+    feed = ChainlinkFeed(
+        PriceTape(keep_secs=60), "btc/usd", credentials=Credentials("k", "s", "p", None)
+    )
+
+    def stream() -> None:
+        asked.append(feed._provider)
+        if len(asked) == 1:
+            raise Refused("chainlink_key_required")
+        feed._stop.set()
+
+    monkeypatch.setattr(feed, "_stream", stream)
+    monkeypatch.setattr("arb.runtime.chainlink_feed.RECONNECT_SECS", 0.0)
+    feed._run()
+    assert asked == ["chainlink", "pyth"]
 
 
 def frame(payload: dict[str, object]) -> str:
@@ -137,6 +155,8 @@ def test_parse_reads_updates_and_snapshots() -> None:
     )
     assert parse(snapshot, "btc/usd") == [(1000, 1.5), (2000, 2.5)]
     assert parse(frame({"symbol": "btcusd", "data": []}), "btc/usd") == []
+    # As served on 2026-12-01: a snapshot carries no symbol.
+    assert parse(frame({"data": [{"timestamp": 1000, "value": 1.5}]}), "btc/usd") == [(1000, 1.5)]
 
 
 def test_parse_ignores_everything_else() -> None:
