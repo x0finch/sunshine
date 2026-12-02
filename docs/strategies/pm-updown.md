@@ -112,3 +112,30 @@ What this does not show: that an edge remains. The reference arrives a median 1.
 seconds late (90th percentile 1.8), and the backtest found a positive return only for an
 order landing within one second. Expect few trades; judge the rule again after a few
 hundred.
+
+### 2026-12-02: the market's prices are fair
+
+After the volatility fix the rule bought only underdogs (0.17 to 0.36) and was up 18.5 on
+six trades, one of them an 18.6 win. To see whether the market underprices underdogs,
+`research/pm_updown_calibration.py` compares price paid with realised win rate on the
+seven cached days (2,016 markets; one observation per market and price band, the first
+taker buy in seconds 5 to 235):
+
+| Price band | Observations | Mean price | Won | Return a dollar after the fee | t |
+|---|---|---|---|---|---|
+| 0.05-0.15 | 1,865 | 0.135 | 0.128 | -10.8% | -1.9 |
+| 0.15-0.25 | 1,995 | 0.225 | 0.224 | -4.5% | -1.1 |
+| 0.25-0.35 | 2,003 | 0.325 | 0.333 | -0.8% | -0.3 |
+| 0.35-0.45 | 1,935 | 0.405 | 0.421 | +1.0% | +0.4 |
+| 0.45-0.55 | 1,755 | 0.482 | 0.483 | -1.9% | -0.7 |
+| 0.55-0.65 | 1,932 | 0.586 | 0.576 | -3.7% | -1.9 |
+| 0.65-0.75 | 1,996 | 0.663 | 0.654 | -3.1% | -1.9 |
+| 0.75-0.85 | 2,006 | 0.756 | 0.748 | -2.3% | -1.8 |
+| 0.85-0.95 | 1,910 | 0.855 | 0.853 | -1.0% | -1.1 |
+
+Underdogs under 0.35 cost 0.231 on average and won 0.231 of the time: no bias, and -5.2%
+a dollar after the fee. No band is profitable beyond noise, in either half of the window,
+and the underdog result changes sign from day to day. So where the model disagrees with
+the price by eight points, the price is the better estimate, and the six-trade gain is
+luck. Without a faster reference than the market's there is no edge here to find by
+tuning the model.
