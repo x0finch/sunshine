@@ -15,7 +15,6 @@ import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
-from itertools import pairwise
 from typing import Protocol
 
 
@@ -36,6 +35,8 @@ class UpDownParams:
     earliest_sec: int
     latest_sec: int
     vol_window_secs: int
+    # Horizon of the price changes the volatility is measured on; see `volatility`.
+    vol_step_secs: int = 1
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,13 +51,19 @@ def _normal_cdf(x: float) -> float:
     return 0.5 * (1.0 + math.erf(x / math.sqrt(2.0)))
 
 
-def volatility(prices: Sequence[float]) -> float:
-    """Standard deviation of one-step price changes; zero when there is too little data."""
-    if len(prices) < 3:
+def volatility(prices: Sequence[float], step: int = 1) -> float:
+    """Per-sample standard deviation of price changes, measured over `step` samples.
+
+    A smoothed stream moves less from one sample to the next than a random walk of the
+    same reach would, so its one-step changes understate how far it travels in a minute.
+    Measuring over a longer step and scaling back by its square root gives the figure
+    that holds at that horizon. Zero when there is too little data.
+    """
+    if len(prices) < step + 2:
         return 0.0
-    steps = [b - a for a, b in pairwise(prices)]
+    steps = [b - a for a, b in zip(prices, prices[step:], strict=False)]
     mean = sum(steps) / len(steps)
-    return math.sqrt(sum((s - mean) ** 2 for s in steps) / len(steps))
+    return math.sqrt(sum((s - mean) ** 2 for s in steps) / len(steps) / step)
 
 
 def fair_up_probability(
@@ -185,7 +192,7 @@ def probability_from(
     return fair_up_probability(
         strike,
         price,
-        volatility(history),
+        volatility(history, params.vol_step_secs),
         elapsed,
         params.window_secs,
         params.average_secs,

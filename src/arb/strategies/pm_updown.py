@@ -77,6 +77,7 @@ def load_settings(path: Path) -> Settings:
             earliest_sec=int(raw["earliest_sec"]),
             latest_sec=int(raw["latest_sec"]),
             vol_window_secs=int(raw["vol_window_secs"]),
+            vol_step_secs=int(raw["vol_step_secs"]),
         ),
         reference=ReferenceParams(
             lag_secs=int(ref["lag_secs"]),
