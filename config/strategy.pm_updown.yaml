@@ -15,6 +15,10 @@ max_price: 0.85
 earliest_sec: 5
 latest_sec: 235
 vol_window_secs: 900
+# The reference stream is smoothed: on 2026-12-02 its one-second changes implied a
+# volatility 1.5 times too low at 30 seconds and 1.8 times at two minutes, which made the
+# model sure of itself where the market was not (6 wins in 19 paper trades).
+vol_step_secs: 30
 
 # Dollars per trade, and how far above the quoted ask the limit may sit.
 stake: 5.0

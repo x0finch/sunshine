@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import random
+
 import pytest
 
 from arb.core.updown import (
@@ -57,6 +59,20 @@ def test_volatility_is_the_spread_of_one_step_changes() -> None:
     assert volatility([100, 101, 100, 101, 100]) == pytest.approx(1.0)
     assert volatility([100, 100, 100]) == 0.0
     assert volatility([100]) == 0.0
+
+
+def test_volatility_over_a_longer_step_sees_what_smoothing_hides() -> None:
+    # A random walk scales with the square root of the step, so every step agrees.
+    rng = random.Random(7)
+    walk = [0.0]
+    for _ in range(4000):
+        walk.append(walk[-1] + rng.choice((1.0, -1.0)))
+    assert volatility(walk, 30) == pytest.approx(volatility(walk), rel=0.35)
+    # Smoothing it hides most of the one-step movement but not the distance travelled.
+    smooth = [sum(walk[i - 9 : i + 1]) / 10 for i in range(9, len(walk))]
+    assert volatility(smooth) < 0.5 * volatility(walk)
+    assert volatility(smooth, 30) > 2 * volatility(smooth)
+    assert volatility([1.0, 2.0, 3.0], 30) == 0.0
 
 
 def test_fee_peaks_at_even_odds() -> None:
