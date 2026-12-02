@@ -25,6 +25,11 @@ import time
 import pm_profit_mechanical_common as c
 
 TOP_N = 120
+TOP_REPORT = 40
+MAX_TRADE_PAGES = 20
+TRADE_WINDOW_S = 2 * 86400
+MARKOUT_S = (300, 3600)
+MIN_RATE = 1.0
 QUOTE_USD = 1000.0
 SINGLE_SIDED_DIVISOR = 3.0
 HIST_DAYS = 3
@@ -39,7 +44,7 @@ def reward_markets() -> list[dict]:
         if cur:
             p["next_cursor"] = cur
         r = c.get(f"{c.CLOB}/rewards/markets/multi", p)
-        if not r:
+        if not r or not r.get("data"):
             break
         for m in r.get("data", []):
             rate = sum(
@@ -51,7 +56,10 @@ def reward_markets() -> list[dict]:
                 m["rate_active"] = rate
                 out.append(m)
         cur = r.get("next_cursor")
-        if not cur or cur == "LTE=":
+        last_rates = [
+            float(x.get("rate_per_day") or 0) for x in r["data"][-1].get("rewards_config") or []
+        ]
+        if not cur or cur == "LTE=" or max(last_rates, default=0) < MIN_RATE:
             break
     return out
 
@@ -168,6 +176,54 @@ def minute_moves(token: str) -> list[float]:
     return [abs(b - a) for a, b in itertools.pairwise(pts)], len(pts)
 
 
+def trades(cid: str, since: float) -> list[dict]:
+    out, cursor = [], None
+    for _ in range(MAX_TRADE_PAGES):
+        params = {"condition": cid, "limit": 500}
+        if cursor:
+            params["cursor"] = cursor
+        r = c.get("https://data-api.polymarket.com/v2/trades", params)
+        rows = (r or {}).get("data") or []
+        out.extend(x for x in rows if x["timestamp"] >= since)
+        pg = (r or {}).get("pagination") or {}
+        cursor = pg.get("next_cursor")
+        if not rows or not pg.get("has_more") or not cursor or rows[-1]["timestamp"] < since:
+            break
+    return out
+
+
+def markout(cid: str) -> dict:
+    """Maker P&L per share filled: a taker buy means the maker sold at the trade price."""
+    now = time.time()
+    tr = trades(cid, now - TRADE_WINDOW_S)
+    pts = sorted(
+        (
+            x["timestamp"],
+            x["price"] if x["outcome_index"] == 0 else 1 - x["price"],
+            (1 if x["side"] == "BUY" else -1) * (1 if x["outcome_index"] == 0 else -1),
+            x["size"],
+        )
+        for x in tr
+    )
+    res: dict = {"n_trades": len(pts)}
+    if not pts:
+        res.update({"taker_shares_day": 0.0, "maker_pnl_5m": None, "maker_pnl_1h": None})
+        return res
+    span_days = max((now - pts[0][0]) / 86400, 0.25)
+    res["taker_shares_day"] = sum(p[3] for p in pts) / span_days
+    for h in MARKOUT_S:
+        num = den = 0.0
+        for t0, y, d, s in pts:
+            fut = [y2 for t2, y2, _, _ in pts if t0 + h <= t2 <= t0 + h + 1800]
+            if not fut:
+                continue
+            v = statistics.median(fut)
+            num += d * (y - v) * s
+            den += s
+        res[f"maker_pnl_{'5m' if h == 300 else '1h'}"] = num / den if den else None
+    return res
+
+
 def report() -> dict:
     paths = sorted(glob.glob(str(c.CACHE / SNAP_GLOB)))
     snaps = [json.loads(pathlib.Path(f).read_text()) for f in paths]
@@ -213,17 +269,24 @@ def report() -> dict:
         if r["cid"] not in best or r["reward_day"] > best[r["cid"]]["reward_day"]:
             best[r["cid"]] = r
     ranked = sorted(best.values(), key=lambda r: -r["reward_day"] / r["capital"])
-    for r in ranked[:25]:
+    for r in ranked[:TOP_REPORT]:
         moves, npts = minute_moves(r["token"])
         days = max(npts / 1440, 1e-9)
-        excess = sum(max(m * 100 - r["delta_c"], 0) for m in moves) / 100  # $ per share, both sides
         r["hist_minutes"] = npts
-        r["adverse_per_share_day"] = excess / days
-        r["adverse_day"] = (
-            r["adverse_per_share_day"] * r["capital"] / max(1 - r["delta_c"] / 50, 0.01)
-        )
         r["big_moves_day"] = sum(1 for m in moves if m * 100 > r["delta_c"]) / days
-        r["net_day"] = r["reward_day"] - r["adverse_day"]
+        mk = markout(r["cid"])
+        r.update(mk)
+        b = c.books([r["token"]]).get(r["token"]) or {"bids": [], "asks": []}
+        lo, hi = r["mid"] - r["delta_c"] / 100 - 1e-9, r["mid"] + r["delta_c"] / 100 + 1e-9
+        ahead = (
+            sum(s for p_, s in b["bids"] if p_ >= lo) + sum(s for p_, s in b["asks"] if p_ <= hi)
+        ) / 2
+        our = r["capital"] / max(1 - r["delta_c"] / 50, 0.01)
+        r["fill_share"] = our / (our + ahead)
+        r["our_fills_day"] = r["taker_shares_day"] * r["fill_share"]
+        pnl_1h = r.get("maker_pnl_1h")
+        r["adverse_day"] = -r["our_fills_day"] * pnl_1h if pnl_1h is not None else None
+        r["net_day"] = r["reward_day"] - r["adverse_day"] if r["adverse_day"] is not None else None
     res = {
         "n_snaps": len(snaps),
         "span_min": (snaps[-1]["unix"] - snaps[0]["unix"]) / 60,
@@ -259,12 +322,18 @@ if __name__ == "__main__":
             "total $/day",
             round(r["total_rate"]),
         )
-        for x in r["ranked"][:25]:
+
+        def f(v, fmt="8.2f"):
+            return "    n/a" if v is None else format(v, fmt)
+
+        for x in r["ranked"][:TOP_REPORT]:
             print(
-                f"{x['reward_day']:7.2f}/d (hi {x['reward_day_hi']:6.2f}) cap={x['capital']:6.0f} "
-                f"rate={x['rate']:6.0f} share={x['share']:.3f} "
-                f"mid={x['mid']:.3f} v={x['v']} d={x['delta_c']:.2f} spr={x['spread_c']:.1f}c "
-                f"adv={x.get('adverse_day', float('nan')):7.2f}/d "
-                f"jumps={x.get('big_moves_day', float('nan')):5.1f}/d "
-                f"net={x.get('net_day', float('nan')):7.2f} | {x['question'][:55]}"
+                f"rew={x['reward_day']:7.2f}/d cap={x['capital']:5.0f} rate={x['rate']:5.0f} "
+                f"share={x['share']:.2f} mid={x['mid']:.3f} v={x['v']} d={x['delta_c']:.2f} "
+                f"spr={x['spread_c']:.1f}c trades={x.get('n_trades')} "
+                f"vol/d={f(x.get('taker_shares_day'), '8.0f')} "
+                f"fills/d={f(x.get('our_fills_day'), '7.0f')} "
+                f"mk5m={f(x.get('maker_pnl_5m'), '.4f')} "
+                f"mk1h={f(x.get('maker_pnl_1h'), '.4f')} adv={f(x.get('adverse_day'))} "
+                f"net={f(x.get('net_day'))} | {x['question'][:50]}"
             )

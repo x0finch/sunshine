@@ -1,6 +1,6 @@
 """How often does a side priced 0.95+ before resolution actually lose?
 
-    uv run python research/pm_profit_mechanical_resolved.py fetch [DAYS] [PER_DAY]
+    uv run python research/pm_profit_mechanical_resolved.py fetch [DAYS] [PER_DAY] [nonsports]
     uv run python research/pm_profit_mechanical_resolved.py report
 
 `fetch` lists resolved markets (end date in each of the last DAYS UTC days, volume at
@@ -26,7 +26,7 @@ DIR.mkdir(exist_ok=True)
 MIN_VOLUME = 10_000
 HORIZONS_H = (1, 6, 24, 72, 168)
 STALE_H = 3
-BANDS = ((0.95, 0.97), (0.97, 0.99), (0.99, 1.0001))
+BANDS = ((0.95, 0.97), (0.97, 0.99), (0.99, 0.995), (0.995, 1.0001))
 SEED = 7
 
 
@@ -91,7 +91,7 @@ def list_day(day: dt.date) -> list[dict]:
     return out
 
 
-def fetch(days: int, per_day: int) -> None:
+def fetch(days: int, per_day: int, non_sports_only: bool = False) -> None:
     rng = random.Random(SEED)
     today = dt.datetime.now(dt.UTC).date()
     for k in range(1, days + 1):
@@ -102,7 +102,8 @@ def fetch(days: int, per_day: int) -> None:
         else:
             ms = list_day(day)
             f.write_text(json.dumps(ms))
-        sample = ms if len(ms) <= per_day else rng.sample(ms, per_day)
+        pool = [m for m in ms if category(m) != "sports"] if non_sports_only else ms
+        sample = pool if len(pool) <= per_day else rng.sample(pool, per_day)
         hf = DIR / f"hist_{day.isoformat()}.jsonl"
         done = set()
         if hf.exists():
@@ -180,6 +181,14 @@ def category(m: dict) -> str:
     return "other"
 
 
+def wilson_upper(k: int, n: int, z: float = 1.96) -> float | None:
+    if not n:
+        return None
+    p = k / n
+    d = 1 + z * z / n
+    return (p + z * z / (2 * n) + z * ((p * (1 - p) + z * z / (4 * n)) / n) ** 0.5) / d
+
+
 def report() -> dict:
     markets = {}
     for f in sorted(DIR.glob("markets_*.json")):
@@ -192,7 +201,7 @@ def report() -> dict:
                 r = json.loads(line)
                 hist[r["id"]] = r["history"]
     n_markets = n_clean = 0
-    stats: dict = defaultdict(lambda: [0, 0])  # (horizon, band, cat) -> [n, lost]
+    stats: dict = defaultdict(lambda: [0, 0, 0.0])  # (horizon, band, cat) -> [n, lost, sum price]
     losers: list = []
     for mid, h in hist.items():
         m = markets.get(mid)
@@ -221,10 +230,11 @@ def report() -> dict:
                     for key in ((hz, lo, cat), (hz, lo, "all")):
                         stats[key][0] += 1
                         stats[key][1] += 0 if fav_won else 1
+                        stats[key][2] += fav_p
                     if not fav_won:
                         losers.append((hz, round(fav_p, 4), cat, m["question"], m["closedTime"]))
     rows = []
-    for (hz, lo, cat), (n, lost) in sorted(stats.items()):
+    for (hz, lo, cat), (n, lost, psum) in sorted(stats.items()):
         rows.append(
             {
                 "horizon_h": hz,
@@ -233,6 +243,9 @@ def report() -> dict:
                 "n": n,
                 "lost": lost,
                 "loss_rate": lost / n if n else None,
+                "avg_price": psum / n if n else None,
+                "edge_per_share": (1 - lost / n) - psum / n if n else None,
+                "loss_rate_95_upper": wilson_upper(lost, n),
             }
         )
     out = {
@@ -250,6 +263,7 @@ if __name__ == "__main__":
         fetch(
             int(sys.argv[2]) if len(sys.argv) > 2 else 30,
             int(sys.argv[3]) if len(sys.argv) > 3 else 300,
+            "nonsports" in sys.argv,
         )
     else:
         r = report()

@@ -33,10 +33,12 @@ MONTHS = {
     )
 }
 UP_WORDS = re.compile(
-    r"(\b(above|over|more than|at least|or more|reach|hit|higher|greater|exceed|up)\b|\d\+|≥|>|↑)",
+    r"(\b(above|over|more than|at least|or more|higher|greater|exceed|up)\b|\(high\)|\d\+|≥|>|↑)",
     re.I,
 )
-DOWN_WORDS = re.compile(r"(\b(below|under|less than|fewer|lower|dip|drop|fall|down)\b|≤|<|↓)", re.I)
+DOWN_WORDS = re.compile(
+    r"(\b(below|under|less than|fewer|lower|dip|drop|fall|down)\b|\(low\)|≤|<|↓)", re.I
+)
 NUM = re.compile(r"(?<![\w.])\$?(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s*([kKmMbB%]?)")
 DATE = re.compile(
     r"\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s*(20\d\d))?",
@@ -217,11 +219,13 @@ def date_value(txt: str, default_year: int) -> float | None:
         return None
     mon, day, year = found[0]
     try:
-        return dt.date(
-            int(year) if year else default_year, MONTHS[mon.lower()[:3]], int(day)
-        ).toordinal()
+        d = dt.date(int(year) if year else default_year, MONTHS[mon.lower()[:3]], int(day))
     except ValueError:
         return None
+    # A deadline without a year that already passed means next year's date.
+    if not year and d < dt.date.today() - dt.timedelta(days=7):
+        d = d.replace(year=d.year + 1)
+    return d.toordinal()
 
 
 def ladders(events: list[dict], bk: dict, now: dt.datetime) -> tuple[list[dict], int, int]:
