@@ -225,6 +225,14 @@ year, -28.9% drawdown. Ours, on the real listing, bought as a taker, 2020-09 to 
   14 and 21 times their premium; without the best three trades the mean is a loss of 0.6
   of the premium, and every setting with a 40-day slow EMA loses 8% to 30% a year. The
   hour sampled has a median of 26 SOL option trades and none on 45 days.
+- **A trend outlasts the option only sometimes.** After a signal the trend held a
+  median of 18 days: under 14 days for 17 of 35 signals, over 60 for 10. On BTC a 21- or
+  30-day option does slightly better than 14 (36.9% and 35.9% a year, -26% and -23%
+  drawdown) and the 30-day result leans less on a few trades (best three 6.9, 6.6 and 6.5
+  times the premium; 2022 at -1% instead of -18%). Beyond that it falls: 28% at 45 days,
+  19% at 60, 16% at 90. Buying again at expiry while the trend still holds adds 99 trades
+  that average +0.39 of the premium against +1.27 for the first purchase, and deepens
+  the drawdown to -62% at 5% a trade.
 - Not modelled: order size, and the venue's 08:00 settlement price (the 09:00 price of
   the expiry day is used).
 

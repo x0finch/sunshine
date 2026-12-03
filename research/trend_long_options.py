@@ -25,6 +25,7 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 
+import service_rule_backtest as rule
 from ma_strike_backtest import bs, cdf
 from ma_strike_real_iv import implied_vol
 from service_rule_backtest import crossing_costs, load_day, with_real_listing
@@ -48,7 +49,9 @@ def delta(spot: float, strike: float, years: float, iv: float, put: bool) -> flo
     return cdf(d1) - 1 if put else cdf(d1)
 
 
-def load():
+def load(horizon_days: int = 28):
+    """Days with the real listing out to `horizon_days`."""
+    rule.GRID_DAYS = horizon_days
     data = {}
     for i in range((END - FIRST).days + 1):
         day = FIRST + i * DAY
@@ -56,6 +59,13 @@ def load():
         if loaded:
             data[day] = loaded
     return with_real_listing(data)
+
+
+def trend(data, fast: int, slow: int) -> dict[dt.date, bool]:
+    """Whether the fast EMA is above the slow one, by day."""
+    days = sorted(data)
+    spot = [data[d][0] for d in days]
+    return {d: a > b for d, a, b in zip(days, ema(spot, fast), ema(spot, slow), strict=True)}
 
 
 def signals(data, fast: int, slow: int, rank_below: float | None, window: int = 365):
@@ -83,7 +93,8 @@ def signals(data, fast: int, slow: int, rank_below: float | None, window: int = 
 def pick(data, day: dt.date, put: bool, tenor: int, target_delta: float):
     """The listed contract nearest the wanted tenor and delta: (expiry, strike, iv)."""
     spot, _surface, _quotes, listed = data[day]
-    expiries = {e for (e, _k, p) in listed if p == put and 8 <= (e - day).days <= 21}
+    near, far = (8, 21) if tenor <= 14 else (round(tenor * 0.6), round(tenor * 1.5))
+    expiries = {e for (e, _k, p) in listed if p == put and near <= (e - day).days <= far}
     if not expiries:
         return None
     expiry = min(expiries, key=lambda e: (abs((e - day).days - tenor), e))
@@ -98,7 +109,9 @@ def pick(data, day: dt.date, put: bool, tenor: int, target_delta: float):
     return (expiry, best[1], best[2]) if best else None
 
 
-def run(data, entries, budget=0.05, tenor=14, target=0.40, costs=None, start=None):
+def run(data, entries, budget=0.05, tenor=14, target=0.40, costs=None, start=None, renew=None):
+    """`renew` maps a day to whether the trend is up: an option that expires while the
+    trend still points its way is replaced the same day."""
     equity, trades, marks, open_ = 1.0, [], [], []
     todo = {day: put for day, put in entries if start is None or day >= start}
     first = min(todo) if todo else None
@@ -111,6 +124,8 @@ def run(data, entries, budget=0.05, tenor=14, target=0.40, costs=None, start=Non
             payoff /= 1 if LINEAR else spot
             equity += position["qty"] * payoff
             trades.append((position["day"], put, position["paid"], position["qty"] * payoff))
+            if renew is not None and renew.get(day) == (not put) and day not in todo:
+                todo[day] = put
         if day in todo and (chosen := pick(data, day, todo[day], tenor, target)):
             expiry, strike, iv = chosen
             scale = 1 if LINEAR else spot
