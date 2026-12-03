@@ -189,6 +189,33 @@ the baseline first. None found it.
 - The 30-day window and 14-day tenor were themselves chosen with 2023-2026 in view, so
   the unchanged rule's figures for those years are probably flattered too.
 
+### A trend rule that buys options (2026-12-03)
+
+`research/trend_long_options.py` replicates a rule posted by the reference author: when
+the 6-day EMA crosses the 60-day EMA and 30-day at-the-money implied volatility is under
+the 38th percentile of its last 365 days, buy the listed option about 14 days out with a
+delta nearest 0.40 (a call on a cross up, a put on a cross down), spend 5% of equity on
+premium and hold to expiry. Posted: 38 trades in 6.4 years, 39.5% won, +667%, 37.1% a
+year, -28.9% drawdown. Ours, on the real listing, bought as a taker, 2020-09 to 2026-11:
+35 trades, 40% won, 5.68 times, 32.4% a year, -24.9% drawdown (daily marks).
+
+- **It replicates, and does not hang on its exact settings.** Of 36 neighbouring
+  settings (fast EMA 4 to 10, slow 40 to 80, volatility rank 25% to 50%) 34 are
+  positive, most between 15% and 45% a year; a slow EMA of 80 is the weak spot (-4% to
+  +20%). Every delta from 0.25 to 0.50 and tenor from 7 to 21 days is positive.
+- **The evidence is thin all the same.** 35 trades; the mean return a trade is +1.27
+  times the premium with t = 2.2, and +0.48 without the best three. Two calendar years
+  carry it: +100% in 2023 and +171% in 2026, against -18% in 2022, 0% in 2021 (no trade
+  passed the filter for seventeen months) and +3% to +16% in the others. To 2023-08 it
+  made 3.3% a year, since then 62.7%.
+- **Six trades in ten lose the whole premium**, so a run of four losers costs about 19%.
+- **It does not hedge the option seller.** Daily results are uncorrelated (0.03), but on
+  the seller's eight worst days the buyer held nothing, and both lost in 2022. On one
+  account (seller at 1x, buyer at 5% a trade) the backtest gives 50.8% a year with a
+  -33.9% drawdown; with the buyer at 2.5% a trade, 32.7% and -26.9%.
+- Not modelled: order size, and the venue's 08:00 settlement price (the 09:00 price of
+  the expiry day is used).
+
 Demo caveat seen on the first run: with spot 13% under the average, the demo book had no
 quote at the strikes near the average, so the service correctly skipped the day. The
 live book was quoted (0.0011 / 0.0012 at the same strike). Demo will skip more days than

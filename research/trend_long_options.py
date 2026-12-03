@@ -159,7 +159,8 @@ def main() -> None:
     describe("filled as a taker", trades, marks)
     for day, put, paid, got in trades:
         print(
-            f"   {day} {'put ' if put else 'call'} paid {paid:.4f} got {got:.4f} ({got / paid - 1:+.1f}x)"
+            f"   {day} {'put ' if put else 'call'} paid {paid:.4f} got {got:.4f} "
+            f"({got / paid - 1:+.1f}x)"
         )
     without = sorted(trades, key=lambda x: x[3] / x[2])[:-3]
     print("   mean return a trade without the best three:",
