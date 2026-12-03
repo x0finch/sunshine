@@ -131,3 +131,31 @@ def test_a_start_long_after_the_check_time_says_nothing_that_day() -> None:
     assert rig.calls == 0 and rig.sent == []
     rig.advisor.tick(DUE + timedelta(days=1))
     assert rig.calls == 1
+
+
+def test_the_status_page_gets_the_advisors_state() -> None:
+    rig = Rig(last=151.0)
+    assert "正在读取数据" in "\n".join(rig.advisor.status_lines())
+    rig.advisor.look(DUE - timedelta(hours=1))  # before today's check: nothing for today yet
+    assert "数据没取到" in "\n".join(rig.advisor.status_lines()) and rig.sent == []
+
+    rig.advisor.tick(DUE)
+    text = "\n".join(rig.advisor.status_lines())
+    assert "不下单" in text and "没有信号" in text and "向下" in text
+    assert "够便宜" in text and "均线上穿" in text and "启动以来没有" in text
+
+    bought = Rig()
+    bought.advisor.tick(DUE)
+    text = "\n".join(bought.advisor.status_lines())
+    assert "已发提示" in text and "建议买入 BTC-USD-261218-320-C" in text
+
+    dear = Rig(vol=0.9)
+    dear.advisor.tick(DUE)
+    text = "\n".join(dear.advisor.status_lines())
+    assert "期权偏贵" in text and "并且期权变便宜" in text and "未买" in text
+
+
+def test_a_look_at_start_fills_the_page_without_sending() -> None:
+    rig = Rig()
+    rig.advisor.look(DUE + timedelta(hours=10))
+    assert rig.sent == [] and "已发提示" in "\n".join(rig.advisor.status_lines())

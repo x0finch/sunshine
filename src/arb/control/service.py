@@ -81,6 +81,7 @@ class ControlService:
         now: Callable[[], datetime],
         boot: str | None = None,
         viewer_chats: frozenset[int] = frozenset(),
+        extras: Callable[[], list[str]] = list,
     ) -> None:
         self._strategies = {s.name: s for s in strategies}
         self._store = store
@@ -89,6 +90,8 @@ class ControlService:
         # Chats whose members may look but not touch: they already see the notifications.
         self._viewer_chats = viewer_chats
         self._status = status
+        # Lines other parts of the service add under every page, such as an advisor's state.
+        self._extras = extras
         self._enqueue = enqueue
         self._now = now
         # Buttons from before a restart carry an old value and are refused.
@@ -211,6 +214,9 @@ class ControlService:
 
     def _page(self, lines: list[str], rows: list[tuple[Button, ...]]) -> Reply:
         """With no operator at all, a page offers only what a viewer can press."""
+        extra = self._extras()
+        if extra:
+            lines = [*lines, "", *extra]
         if self._read_only:
             allowed = tuple(f"{self._boot}|{verb}" for verb in READ_BUTTONS)
             kept = [tuple(b for b in row if b.data.startswith(allowed)) for row in rows]
