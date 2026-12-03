@@ -189,6 +189,53 @@ the baseline first. None found it.
 - The 30-day window and 14-day tenor were themselves chosen with 2023-2026 in view, so
   the unchanged rule's figures for those years are probably flattered too.
 
+### A trend rule that buys options (2026-12-03)
+
+`research/trend_long_options.py` replicates a rule posted by the reference author: when
+the 6-day EMA crosses the 60-day EMA and 30-day at-the-money implied volatility is under
+the 38th percentile of its last 365 days, buy the listed option about 14 days out with a
+delta nearest 0.40 (a call on a cross up, a put on a cross down), spend 5% of equity on
+premium and hold to expiry. Posted: 38 trades in 6.4 years, 39.5% won, +667%, 37.1% a
+year, -28.9% drawdown. Ours, on the real listing, bought as a taker, 2020-09 to 2026-11:
+35 trades, 40% won, 5.68 times, 32.4% a year, -24.9% drawdown (daily marks).
+
+- **It replicates, and does not hang on its exact settings.** Of 36 neighbouring
+  settings (fast EMA 4 to 10, slow 40 to 80, volatility rank 25% to 50%) 34 are
+  positive, most between 15% and 45% a year; a slow EMA of 80 is the weak spot (-4% to
+  +20%). Every delta from 0.25 to 0.50 and tenor from 7 to 21 days is positive.
+- **The evidence is thin all the same.** 35 trades; the mean return a trade is +1.27
+  times the premium with t = 2.2, and +0.48 without the best three. Two calendar years
+  carry it: +100% in 2023 and +171% in 2026, against -18% in 2022, 0% in 2021 (no trade
+  passed the filter for seventeen months) and +3% to +16% in the others. To 2023-08 it
+  made 3.3% a year, since then 62.7%.
+- **Six trades in ten lose the whole premium**, so a run of four losers costs about 19%.
+- **It does not hedge the option seller.** Daily results are uncorrelated (0.03), but on
+  the seller's eight worst days the buyer held nothing, and both lost in 2022. On one
+  account (seller at 1x, buyer at 5% a trade) the backtest gives 50.8% a year with a
+  -33.9% drawdown; with the buyer at 2.5% a trade, 32.7% and -26.9%.
+- **On ETH the same rule barely works** (`BACKTEST_CCY=ETH`, same period): 26 trades,
+  35% won, 4.5% a year, -36.6% drawdown, t = 0.6, and a loss without the best three
+  trades (one put in January 2026 returned 14 times its premium). Neighbouring settings
+  are mostly positive but small, with drawdowns to -60%, and the slow EMA that is weakest
+  on BTC (80) is the best on ETH. A second asset was the only out-of-sample test
+  available, and it does not confirm the BTC result; treat that result as unproven.
+- **SOL has too little history to say.** Its USDC-settled options list from 2024-02, so
+  the rule runs from 2025-06 only (`BACKTEST_CCY=USDC BACKTEST_UNDERLYING=SOL_USDC
+  BACKTEST_LINEAR=1`): 18 trades, 33% won, 1.91 times. Two calls in August 2026 returned
+  14 and 21 times their premium; without the best three trades the mean is a loss of 0.6
+  of the premium, and every setting with a 40-day slow EMA loses 8% to 30% a year. The
+  hour sampled has a median of 26 SOL option trades and none on 45 days.
+- **A trend outlasts the option only sometimes.** After a signal the trend held a
+  median of 18 days: under 14 days for 17 of 35 signals, over 60 for 10. On BTC a 21- or
+  30-day option does slightly better than 14 (36.9% and 35.9% a year, -26% and -23%
+  drawdown) and the 30-day result leans less on a few trades (best three 6.9, 6.6 and 6.5
+  times the premium; 2022 at -1% instead of -18%). Beyond that it falls: 28% at 45 days,
+  19% at 60, 16% at 90. Buying again at expiry while the trend still holds adds 99 trades
+  that average +0.39 of the premium against +1.27 for the first purchase, and deepens
+  the drawdown to -62% at 5% a trade.
+- Not modelled: order size, and the venue's 08:00 settlement price (the 09:00 price of
+  the expiry day is used).
+
 Demo caveat seen on the first run: with spot 13% under the average, the demo book had no
 quote at the strikes near the average, so the service correctly skipped the day. The
 live book was quoted (0.0011 / 0.0012 at the same strike). Demo will skip more days than

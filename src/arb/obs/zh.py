@@ -8,9 +8,17 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
-from datetime import datetime
-from decimal import Decimal
+from datetime import date, datetime
+from decimal import ROUND_DOWN, Decimal
 from zoneinfo import ZoneInfo
+
+from arb.core.trend import (
+    TrendParams,
+    TrendSignal,
+    contracts_for_budget,
+    premium_per_contract,
+)
+from arb.core.types import OptionKind, OptionQuote
 
 # Every time shown to the maintainer is in this zone. Logs, the database and the trading
 # schedule stay in UTC. A place name, not an offset, so daylight saving is followed.
@@ -165,6 +173,90 @@ def describe_short_option(
         size += f"，实际杠杆 <code>{notional / equity:.2f}</code> 倍"
     lines.append(size)
     return lines
+
+
+def _trend_lines(signal: TrendSignal, params: TrendParams) -> list[str]:
+    up = signal.kind is OptionKind.CALL
+    cross = "上穿" if up else "下穿"
+    return [
+        f"趋势：<b>{'向上' if up else '向下'}</b>"
+        f"（{params.fast_days} 日均线 {signal.fast:,.0f} {cross} "
+        f"{params.slow_days} 日均线 {signal.slow:,.0f}，现价 {signal.price:,.0f}）",
+        f"期权贵不贵：波动率 {signal.volatility:.1%}，比过去一年里 {signal.rank:.0%} 的日子高"
+        f"（低于 {params.max_rank:.0%} 才买）",
+    ]
+
+
+def trend_buy(
+    signal: TrendSignal,
+    quote: OptionQuote,
+    equity: Decimal | None,
+    params: TrendParams,
+    now: datetime,
+) -> str:
+    """A signal with the exact option to buy. Nothing is ordered by the service."""
+    contract = quote.contract
+    call = contract.kind is OptionKind.CALL
+    assert quote.ask is not None and quote.delta is not None
+    each = premium_per_contract(quote.ask, contract)
+    each_usd = each * signal.price
+    lines = [
+        f"<b>📈 趋势信号 {signal.day:%Y-%m-%d}：买入{'看涨' if call else '看跌'}期权</b>",
+        *_trend_lines(signal, params),
+        "",
+        "<b>买哪一张</b>",
+        f"合约：<code>{contract.instrument_id}</code>",
+        f"行权价 <code>{contract.strike:,.0f}</code>，Delta {abs(quote.delta):.2f}",
+        describe_expiry(contract.expiry, now),
+        f"卖一价 <code>{quote.ask.normalize():f}</code> BTC，"
+        f"每张 <code>{each.normalize():f}</code> BTC（约 {each_usd:,.2f} U）",
+        "",
+        "<b>买多少</b>",
+    ]
+    if equity is not None and equity > 0:
+        budget = equity * params.budget
+        contracts = contracts_for_budget(budget, quote.ask, contract)
+        lines.append(
+            f"按账户 {equity:.4f} BTC 的 {params.budget:.1%}："
+            f"<code>{contracts.normalize():f}</code> 张，"
+            f"约花 <code>{(contracts * each).normalize():f}</code> BTC"
+        )
+    per_thousand = (Decimal(1000) / each_usd).to_integral_value(rounding=ROUND_DOWN)
+    lines += [
+        f"每 1,000 U 预算：约 <code>{per_thousand}</code> 张",
+        "",
+        "买入后一直拿到到期，中途不加仓、不止损。亏损最多是付出的权利金。",
+        "<i>这只是提示，程序不会下单，买不买由你决定。</i>",
+    ]
+    return "\n".join(lines)
+
+
+def trend_too_dear(signal: TrendSignal, params: TrendParams) -> str:
+    return "\n".join(
+        [
+            f"<b>📈 趋势掉头 {signal.day:%Y-%m-%d}：这次不买</b>",
+            *_trend_lines(signal, params),
+            "期权现在偏贵，按规则跳过，等下一次掉头。",
+        ]
+    )
+
+
+def trend_no_contract(signal: TrendSignal, params: TrendParams) -> str:
+    return "\n".join(
+        [
+            f"<b>📈 趋势信号 {signal.day:%Y-%m-%d}：没有合适的合约</b>",
+            *_trend_lines(signal, params),
+            f"规则要买，但 {params.min_days} 到 {params.max_days} 天后到期的合约里"
+            "没有带卖价和 Delta 的，这次跳过。",
+        ]
+    )
+
+
+def trend_failed(day: date, reason: str) -> str:
+    return (
+        f"<b>⚠️ 趋势信号 {day:%Y-%m-%d} 没算出来</b>\n"
+        f"数据没取到，今天不给结论，明天照常检查。\n{translate(reason)}"
+    )
 
 
 def paper_status(

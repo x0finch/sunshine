@@ -32,6 +32,8 @@ from arb.core.types import DailyPrice, OptionContract, OptionKind, OptionQuote, 
 CURRENCY = os.environ.get("BACKTEST_CCY", "BTC")
 CACHE = pathlib.Path(__file__).parent / ".cache" / ("" if CURRENCY == "BTC" else CURRENCY)
 FEE = 0.0003
+# Deribit lists some underlyings under a shared currency (SOL_USDC under USDC): keep one.
+UNDERLYING = os.environ.get("BACKTEST_UNDERLYING", "")
 FEAR_GREED_URL = "https://api.alternative.me/fng/?limit=0"
 EXPIRY_HOUR = 8
 # How far from spot and how far out a listed contract is still considered.
@@ -45,12 +47,15 @@ CROSSING_MONEYNESS = 0.15
 def load_day(day: dt.date):
     path = CACHE / f"{day}.json"
     rows = json.loads(path.read_text()) if path.exists() else []
+    rows = [r for r in rows if r[0].startswith(UNDERLYING)]
     if not rows:
         return None
     spot = statistics.median(r[3] for r in rows[:25])
     by_contract: dict[tuple[dt.date, float, bool], list[float]] = {}
     surface: dict[int, list[tuple[float, bool, float]]] = {}
     for name, _price, iv, *_ in rows:
+        if not name.startswith(UNDERLYING):
+            continue
         _, code, strike, kind = name.split("-")
         expiry = dt.datetime.strptime(code, "%d%b%y").date()
         if expiry <= day or not iv or iv <= 0:
@@ -68,6 +73,8 @@ def with_real_listing(data):
     """
     by_expiry: dict[dt.date, list[tuple[float, bool, int]]] = {}
     for name, created, _expires in json.loads((CACHE / "instruments.json").read_text()):
+        if not name.startswith(UNDERLYING):
+            continue
         _, code, strike, kind = name.split("-")
         expiry = dt.datetime.strptime(code, "%d%b%y").date()
         by_expiry.setdefault(expiry, []).append((float(strike), kind == "P", created))
@@ -103,6 +110,8 @@ def crossing_costs(first: dt.date, last: dt.date) -> dict[dt.date, tuple[float, 
         for name, price, _iv, index, _ts, side, mark, _amount in (
             json.loads(path.read_text()) if path.exists() else []
         ):
+            if not name.startswith(UNDERLYING):
+                continue
             _, code, strike, _kind = name.split("-")
             ahead = (dt.datetime.strptime(code, "%d%b%y").date() - day).days
             near = abs(float(strike) / index - 1) <= CROSSING_MONEYNESS

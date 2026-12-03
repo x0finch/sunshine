@@ -1,0 +1,24 @@
+# Advice only: this rule never sends an order. On a signal it tells the maintainer in
+# Telegram which option to buy. Values marked "backtest" come from
+# research/trend_long_options.py (35 trades, 2020-09 to 2026-11).
+advisor: trend_options
+family: BTC-USD
+index_symbol: BTC-USD
+# Deribit's 30-day volatility index stands in for at-the-money implied volatility: on the
+# backtest's 44 crosses since 2022 it gave the same verdict 40 times.
+volatility_currency: BTC
+
+check_time_utc: "09:00"       # backtest
+# The option seller decides at the same time; this waits for it and for the hourly bars.
+delay_mins: 5
+catchup_hours: 6
+
+fast_days: 6                  # backtest
+slow_days: 60                 # backtest
+history_days: 250
+rank_window_days: 365         # backtest
+max_rank: "0.38"              # backtest
+expiry_days: {min: 8, max: 21, target: 14}  # backtest
+target_delta: "0.40"          # backtest
+# Share of equity to spend on premium for one signal. Six signals in ten lose all of it.
+budget: "0.025"
