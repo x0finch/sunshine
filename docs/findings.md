@@ -219,6 +219,12 @@ year, -28.9% drawdown. Ours, on the real listing, bought as a taker, 2020-09 to 
   are mostly positive but small, with drawdowns to -60%, and the slow EMA that is weakest
   on BTC (80) is the best on ETH. A second asset was the only out-of-sample test
   available, and it does not confirm the BTC result; treat that result as unproven.
+- **SOL has too little history to say.** Its USDC-settled options list from 2024-02, so
+  the rule runs from 2025-06 only (`BACKTEST_CCY=USDC BACKTEST_UNDERLYING=SOL_USDC
+  BACKTEST_LINEAR=1`): 18 trades, 33% won, 1.91 times. Two calls in August 2026 returned
+  14 and 21 times their premium; without the best three trades the mean is a loss of 0.6
+  of the premium, and every setting with a 40-day slow EMA loses 8% to 30% a year. The
+  hour sampled has a median of 26 SOL option trades and none on 45 days.
 - Not modelled: order size, and the venue's 08:00 settlement price (the 09:00 price of
   the expiry day is used).
 

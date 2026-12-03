@@ -18,6 +18,7 @@ from __future__ import annotations
 import datetime as dt
 import itertools
 import math
+import os
 import pathlib
 import statistics
 import sys
@@ -31,6 +32,8 @@ from service_rule_backtest import crossing_costs, load_day, with_real_listing
 FIRST, END = dt.date(2019, 5, 20), dt.date(2026, 11, 28)
 DAY = dt.timedelta(days=1)
 FEE, FEE_CAP = 0.0003, 0.125
+# A USDC-settled option is priced and paid in dollars, not in the coin.
+LINEAR = bool(os.environ.get("BACKTEST_LINEAR"))
 
 
 def ema(values: list[float], span: int) -> list[float]:
@@ -104,14 +107,16 @@ def run(data, entries, budget=0.05, tenor=14, target=0.40, costs=None, start=Non
         for position in [p for p in open_ if p["expiry"] <= day]:
             open_.remove(position)
             put, strike = position["put"], position["strike"]
-            payoff = max(strike - spot, 0) / spot if put else max(spot - strike, 0) / spot
+            payoff = max(strike - spot, 0) if put else max(spot - strike, 0)
+            payoff /= 1 if LINEAR else spot
             equity += position["qty"] * payoff
             trades.append((position["day"], put, position["paid"], position["qty"] * payoff))
         if day in todo and (chosen := pick(data, day, todo[day], tenor, target)):
             expiry, strike, iv = chosen
-            price = bs(spot, strike, (expiry - day).days / 365, iv, todo[day]) / spot
+            scale = 1 if LINEAR else spot
+            price = bs(spot, strike, (expiry - day).days / 365, iv, todo[day]) / scale
             price *= 1 + (costs[day][1] if costs and day in costs else 0.0)
-            unit = price + min(FEE, FEE_CAP * price)
+            unit = price + min(FEE * (spot if LINEAR else 1), FEE_CAP * price)
             paid = budget * equity
             equity -= paid
             open_.append(dict(day=day, put=todo[day], strike=strike, expiry=expiry,
@@ -120,7 +125,8 @@ def run(data, entries, budget=0.05, tenor=14, target=0.40, costs=None, start=Non
         for p in open_:
             left = (p["expiry"] - day).days
             iv = implied_vol(data[day][1], left, p["strike"], p["put"]) or 0.5
-            held += p["qty"] * bs(spot, p["strike"], left / 365, iv, p["put"]) / spot
+            worth = bs(spot, p["strike"], left / 365, iv, p["put"])
+            held += p["qty"] * worth / (1 if LINEAR else spot)
         marks.append((day, equity + held))
     return trades, marks
 
