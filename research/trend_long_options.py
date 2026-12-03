@@ -60,12 +60,11 @@ def signals(data, fast: int, slow: int, rank_below: float | None, window: int = 
     days = sorted(data)
     spot = [data[d][0] for d in days]
     quick, slack = ema(spot, fast), ema(spot, slow)
-    vols = [
-        statistics.mean(
-            v for put in (True, False) if (v := implied_vol(data[d][1], 30, data[d][0], put))
-        )
-        for d in days
-    ]
+    vols: list[float] = []
+    for d in days:
+        seen = [v for put in (True, False) if (v := implied_vol(data[d][1], 30, data[d][0], put))]
+        # A day with no usable trade keeps the last known volatility.
+        vols.append(statistics.mean(seen) if seen else (vols[-1] if vols else 0.0))
     out = []
     for i in range(window, len(days)):
         was, now = quick[i - 1] > slack[i - 1], quick[i] > slack[i]

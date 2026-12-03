@@ -213,6 +213,12 @@ year, -28.9% drawdown. Ours, on the real listing, bought as a taker, 2020-09 to 
   the seller's eight worst days the buyer held nothing, and both lost in 2022. On one
   account (seller at 1x, buyer at 5% a trade) the backtest gives 50.8% a year with a
   -33.9% drawdown; with the buyer at 2.5% a trade, 32.7% and -26.9%.
+- **On ETH the same rule barely works** (`BACKTEST_CCY=ETH`, same period): 26 trades,
+  35% won, 4.5% a year, -36.6% drawdown, t = 0.6, and a loss without the best three
+  trades (one put in January 2026 returned 14 times its premium). Neighbouring settings
+  are mostly positive but small, with drawdowns to -60%, and the slow EMA that is weakest
+  on BTC (80) is the best on ETH. A second asset was the only out-of-sample test
+  available, and it does not confirm the BTC result; treat that result as unproven.
 - Not modelled: order size, and the venue's 08:00 settlement price (the 09:00 price of
   the expiry day is used).
 
