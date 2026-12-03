@@ -4,6 +4,7 @@ import base64
 import hashlib
 import hmac
 import os
+import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -12,7 +13,7 @@ from typing import Any
 import httpx
 
 from arb.core.quote_board import Snapshot
-from arb.core.types import DailyPrice
+from arb.core.types import DailyPrice, OptionContract, OptionKind, OptionQuote
 
 BASE_URL = "https://www.okx.com"
 HTTP_TIMEOUT_SECS = 10.0
@@ -23,6 +24,9 @@ DAY_MS = 86_400_000
 CANDLE_BAR = "1H"
 CANDLE_PAGE = 100
 MAX_CANDLE_PAGES = 12
+# The venue allows ten candle requests in two seconds, shared with the poller's own
+# reads; a long history stays under that.
+LONG_HISTORY_PAUSE_SECS = 0.25
 
 
 class OkxError(Exception):
@@ -97,7 +101,9 @@ class OkxRest:
             "OK-ACCESS-PASSPHRASE": os.environ["OKX_API_PASSPHRASE"],
         }
 
-    def daily_index_prices(self, index_symbol: str, days: int) -> list[DailyPrice]:
+    def daily_index_prices(
+        self, index_symbol: str, days: int, max_pages: int = MAX_CANDLE_PAGES
+    ) -> list[DailyPrice]:
         """Index price at the daily check time for the most recent `days` days.
 
         OKX daily candles open at 16:00 or 00:00 UTC, so the value is the open of the
@@ -105,7 +111,9 @@ class OkxRest:
         """
         found: dict[int, Decimal] = {}
         after = ""
-        for _ in range(MAX_CANDLE_PAGES):
+        for page in range(max_pages):
+            if page and max_pages > MAX_CANDLE_PAGES:
+                time.sleep(LONG_HISTORY_PAUSE_SECS)
             params = {"instId": index_symbol, "bar": CANDLE_BAR, "limit": str(CANDLE_PAGE)}
             if after:
                 params["after"] = after
@@ -123,6 +131,50 @@ class OkxRest:
         return [
             DailyPrice(datetime.fromtimestamp(ts / 1000, UTC).date(), price) for ts, price in latest
         ]
+
+    def option_chain(self, family: str) -> list[OptionQuote]:
+        """Every listed option of a family with its offer and delta, from public endpoints.
+
+        For advice only: the trading path reads its quotes from the framework's streams.
+        """
+        scope = {"instType": "OPTION", "instFamily": family}
+        tickers = {r["instId"]: r for r in self._get("/api/v5/market/tickers", scope, False)}
+        greeks = {
+            r["instId"]: r
+            for r in self._get("/api/v5/public/opt-summary", {"instFamily": family}, False)
+        }
+        marks = {r["instId"]: r for r in self._get("/api/v5/public/mark-price", scope, False)}
+        now = datetime.now(UTC)
+        quotes = []
+        for row in self._get("/api/v5/public/instruments", scope, signed=False):
+            if row.get("state") != "live":
+                continue
+            symbol = row["instId"]
+            contract = OptionContract(
+                instrument_id=symbol,
+                family=family,
+                kind=OptionKind.PUT if row["optType"] == "P" else OptionKind.CALL,
+                strike=Decimal(row["stk"]),
+                expiry=datetime.fromtimestamp(int(row["expTime"]) / 1000, UTC),
+                multiplier=Decimal(row["ctVal"]) * Decimal(row["ctMult"]),
+                lot_size=Decimal(row["lotSz"]),
+                min_quantity=Decimal(row["minSz"]),
+                price_tick=Decimal(row["tickSz"]),
+            )
+            ticker = tickers.get(symbol, {})
+            bid, ask = _decimal(ticker.get("bidPx")), _decimal(ticker.get("askPx"))
+            quotes.append(
+                OptionQuote(
+                    contract=contract,
+                    bid=bid if bid and bid > 0 else None,
+                    ask=ask if ask and ask > 0 else None,
+                    # The Black-Scholes delta, not the venue's coin-margined one.
+                    delta=_decimal(greeks.get(symbol, {}).get("deltaBS")),
+                    mark=_decimal(marks.get(symbol, {}).get("markPx")),
+                    ts=now,
+                )
+            )
+        return quotes
 
     def snapshot(self, symbol: str) -> Snapshot:
         """Top of book and mark of one contract, as the venue has them right now.

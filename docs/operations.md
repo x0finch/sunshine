@@ -69,6 +69,14 @@ Go-live order, all on the live account:
    through at least one open and one close or expiry.
 3. Add the real funds.
 
+## Advisors on the live app
+
+`config/env/live.yaml` lists rules that only advise. `strategy.trend_options.yaml` checks
+once a day at 09:05 UTC and, about nine times a year, sends a Telegram message: either
+which option to buy and how many, or that the trend turned but options are too dear.
+It never orders anything; see `docs/strategies/trend-options.md`. Its daily verdict is in
+the log as `trend {...}`.
+
 ## Validation environment (`sunshine-sandbox`)
 
 Same image, `ARB_ENV=sandbox`: live market data, simulated execution, no key that can

@@ -11,6 +11,7 @@ import yaml
 
 from arb.core.chaser import ChaserParams
 from arb.core.decision import StrategyParams
+from arb.core.trend import TrendParams
 from arb.risk.limits import RiskLimits
 
 CONFIG_DIR = Path(os.environ.get("ARB_CONFIG_DIR", "config"))
@@ -47,6 +48,18 @@ class StrategySettings:
     chaser: ChaserParams
     catchup: timedelta
     clock_interval_secs: int
+
+
+@dataclass(frozen=True, slots=True)
+class TrendSettings:
+    family: str
+    index_symbol: str
+    volatility_currency: str
+    check_time: time
+    # Wait after the check time before reading the day's data.
+    delay: timedelta
+    catchup: timedelta
+    params: TrendParams
 
 
 @dataclass(frozen=True, slots=True)
@@ -160,6 +173,31 @@ def load_strategy(path: Path) -> StrategySettings:
         ),
         catchup=timedelta(hours=float(raw["catchup_hours"])),
         clock_interval_secs=int(raw["clock_interval_secs"]),
+    )
+
+
+def load_trend(path: Path) -> TrendSettings:
+    raw = yaml.safe_load(path.read_text())
+    days = raw["expiry_days"]
+    return TrendSettings(
+        family=raw["family"],
+        index_symbol=raw["index_symbol"],
+        volatility_currency=raw["volatility_currency"],
+        check_time=_time(raw["check_time_utc"]),
+        delay=timedelta(minutes=float(raw["delay_mins"])),
+        catchup=timedelta(hours=float(raw["catchup_hours"])),
+        params=TrendParams(
+            fast_days=int(raw["fast_days"]),
+            slow_days=int(raw["slow_days"]),
+            history_days=int(raw["history_days"]),
+            rank_window_days=int(raw["rank_window_days"]),
+            max_rank=float(raw["max_rank"]),
+            min_days=int(days["min"]),
+            max_days=int(days["max"]),
+            target_days=int(days["target"]),
+            target_delta=_required(raw["target_delta"]),
+            budget=_required(raw["budget"]),
+        ),
     )
 
 
