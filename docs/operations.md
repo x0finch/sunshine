@@ -79,6 +79,10 @@ the log as `trend {...}`.
 
 ## Validation environment (`sunshine-sandbox`)
 
+**Switched off on 2026-12-03.** The app is scaled to zero machines and a push to the
+`sandbox` branch keeps it there (`deploy-sandbox.yml`). What follows describes it as it
+ran; to run it again, restore the deploy step in that workflow and push `sandbox`.
+
 Same image, `ARB_ENV=sandbox`: live market data, simulated execution, no key that can
 place an order.
 It runs the Polymarket paper strategy only (maintainer decision, 2026-12-02). The live
