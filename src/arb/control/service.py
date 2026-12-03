@@ -81,13 +81,17 @@ class ControlService:
         now: Callable[[], datetime],
         boot: str | None = None,
         viewer_chats: frozenset[int] = frozenset(),
+        extras: Callable[[], list[str]] = list,
     ) -> None:
         self._strategies = {s.name: s for s in strategies}
         self._store = store
         self._admins = admins
+        self._read_only = not admins
         # Chats whose members may look but not touch: they already see the notifications.
         self._viewer_chats = viewer_chats
         self._status = status
+        # Lines other parts of the service add under every page, such as an advisor's state.
+        self._extras = extras
         self._enqueue = enqueue
         self._now = now
         # Buttons from before a restart carry an old value and are refused.
@@ -200,12 +204,24 @@ class ControlService:
 
     def keyboard(self) -> Keyboard:
         """The single button placed under notifications; the pages hold the real controls."""
-        return ((self._button("📊 查看状态与操作", "open"),),)
+        label = "📊 查看状态" if self._read_only else "📊 查看状态与操作"
+        return ((self._button(label, "open"),),)
 
     # -- commands ----------------------------------------------------------------------
 
     def _button(self, text: str, *parts: str) -> Button:
         return Button(text, "|".join((self._boot, *parts)))
+
+    def _page(self, lines: list[str], rows: list[tuple[Button, ...]]) -> Reply:
+        """With no operator at all, a page offers only what a viewer can press."""
+        extra = self._extras()
+        if extra:
+            lines = [*lines, "", *extra]
+        if self._read_only:
+            allowed = tuple(f"{self._boot}|{verb}" for verb in READ_BUTTONS)
+            kept = [tuple(b for b in row if b.data.startswith(allowed)) for row in rows]
+            rows = [row for row in kept if row]
+        return Reply(text="\n".join(lines), buttons=tuple(rows))
 
     def _pick(self, args: tuple[str, ...]) -> tuple[StrategyControl | None, tuple[str, ...]]:
         """The strategy name is optional while there is only one strategy."""
@@ -366,7 +382,7 @@ class ControlService:
         names = [self._button(c.title, "view", c.name) for c in self._strategies.values()]
         rows = [tuple(names[i : i + 2]) for i in range(0, len(names), 2)]
         rows.append((self._button("🔄 刷新", "status"), self._button("🛑 全部停机", "halt")))
-        return Reply(text="\n".join(lines), buttons=tuple(rows))
+        return self._page(lines, rows)
 
     def _detail(self, control: StrategyControl) -> Reply:
         status = self._status()
@@ -423,7 +439,7 @@ class ControlService:
             rows.append((refresh, self._button("🛑 全部停机", "halt")))
         else:
             rows.append((self._button("← 返回", "status"), refresh))
-        return Reply(text="\n".join(lines), buttons=tuple(rows))
+        return self._page(lines, rows)
 
     def _help(self) -> Reply:
         lines = ["<b>📖 可用操作</b>", "/status 查看状态并显示操作按钮", ""]

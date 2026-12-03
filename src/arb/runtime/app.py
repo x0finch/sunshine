@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import logging
+import math
 import os
 from collections.abc import Callable
 from datetime import UTC, datetime
+from decimal import Decimal
 
 import yaml
 from nautilus_trader.adapters.okx import (
@@ -28,6 +30,7 @@ from arb.config import (
     StrategySettings,
     load_risk,
     load_strategy,
+    load_trend,
     trading_enabled,
 )
 from arb.control.service import ControlService
@@ -41,9 +44,11 @@ from arb.risk.gate import RiskGate
 from arb.risk.monitor import RiskMonitor
 from arb.risk.router import OrderRouter
 from arb.runtime import shared, watchdog
+from arb.runtime.deribit_dvol import daily_volatility
 from arb.runtime.host import OptionSellerHost
-from arb.runtime.okx_rest import OkxRest
+from arb.runtime.okx_rest import CANDLE_PAGE, OkxRest
 from arb.runtime.poller import VenuePoller
+from arb.runtime.trend_advisor import TrendAdvisor
 from arb.store.memory import MemoryStore
 from arb.store.mirrored import MirroredStore
 from arb.store.postgres import PostgresStore, migrate
@@ -146,6 +151,7 @@ def option_seller_wiring(
     metrics: Metrics,
     outbox: Outbox,
     bots: list[TelegramControl],
+    extras: Callable[[], list[str]] = list,
 ) -> Callable[[OptionSellerHost, StrategySettings, RiskSettings], None]:
     """How an option-selling strategy built by the framework gets its risk layer.
 
@@ -165,6 +171,7 @@ def option_seller_wiring(
             enqueue=host.actions.put,
             now=lambda: datetime.now(UTC),
             viewer_chats=runtime.telegram_viewer_chats,
+            extras=extras,
         )
 
         def params() -> StrategyParams:
@@ -204,6 +211,36 @@ def option_seller_wiring(
             log.warning("telegram control is off: it needs a bot token and a chat or operator id")
 
     return wire
+
+
+def trend_advisor(
+    entry: dict[str, str], runtime: Runtime, poller: VenuePoller, outbox: Outbox
+) -> tuple[TrendAdvisor, OkxRest]:
+    """An advisor with its own read-only client: it shares nothing with the order path
+    but the account's equity, which it only reads."""
+    settings = load_trend(CONFIG_DIR / entry["settings_file"])
+    check, params = settings.check_time, settings.params
+    rest = OkxRest(
+        demo=runtime.environment != "live",
+        check_time_ms=(check.hour * 3600 + check.minute * 60) * 1000,
+    )
+    pages = math.ceil(params.history_days * 24 / CANDLE_PAGE) + 2
+
+    def equity() -> Decimal | None:
+        account = poller.account()
+        return account.equity if account else None
+
+    advisor = TrendAdvisor(
+        settings,
+        prices=lambda: rest.daily_index_prices(settings.index_symbol, params.history_days, pages),
+        volatility=lambda now: daily_volatility(
+            settings.volatility_currency, params.rank_window_days + 1, check.hour, now
+        ),
+        chain=lambda: rest.option_chain(settings.family),
+        equity=equity,
+        send=outbox.message,
+    )
+    return advisor, rest
 
 
 def run() -> None:
@@ -254,7 +291,12 @@ def run() -> None:
         on_error=events.alert,
     )
     bots: list[TelegramControl] = []
-    wire = option_seller_wiring(runtime, store, events, poller, metrics, outbox, bots)
+    advisors = [trend_advisor(item, runtime, poller, outbox) for item in env.get("advisors", [])]
+
+    def advice() -> list[str]:
+        return [line for advisor, _client in advisors for line in advisor.status_lines()]
+
+    wire = option_seller_wiring(runtime, store, events, poller, metrics, outbox, bots, advice)
     shared.provide_wiring(wire)
     node = _build_node(runtime, settings, risk, with_exec=has_keys)
     node.add_strategy_from_config(
@@ -267,6 +309,8 @@ def run() -> None:
     for bot in bots:
         bot.start()
     poller.start()
+    for advisor, _client in advisors:
+        advisor.start()
     events.started(runtime.version)
     watchdog.arm(watchdog.STARTUP_SECS)
     try:
@@ -277,6 +321,9 @@ def run() -> None:
         node.dispose()
         for bot in bots:
             bot.close()
+        for advisor, client in advisors:
+            advisor.close()
+            client.close()
         poller.close()
         rest.close()
         events.stopped(runtime.version)

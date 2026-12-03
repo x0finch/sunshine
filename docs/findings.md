@@ -89,6 +89,153 @@ Two more results from the same script:
   the return to about 30% with a deeper drawdown. An emergency buy-back is allowed even
   when trading is HALTED, since the gate still checks that it only shrinks a short.
 
+### Seven and a half years (2026-11-30)
+
+`research/long_history_backtest.py` runs the same rule from 2019-07, the period of the
+reference author's later charts. The idealised replication (strike exactly at the
+average, exact seven-day tenor) gives 11.2% a year, -26.2% drawdown and 488 rounds
+against his 12.17%, -24.6% and 493.
+
+The tables above count only contracts that traded in the hour after the check as listed.
+That understates the listing, most of all before 2022: on the long period the chosen
+strike sat 2.25% from the average and the rule returned 6.2% a year. The long backtest
+therefore takes the listing from the venue's own instrument history (0.79% from the
+average) and prices a contract that did not trade at the volatility of the nearest
+strike that did. The cost of crossing the spread comes from the same trades: takers in
+near-the-money options one to four weeks out sold about 3% under the mark in 2019-2020
+and 0.5-1% under it since, and bought 0.2-0.9% over it.
+
+| 14 days, daily check, 2019-07 to 2026-11 | Return a year | Max drawdown | Worst day | Growth of 1 |
+|---|---|---|---|---|
+| 1x, filled at the mark | 13.4% | -21.9% | -12.4% | 2.53 |
+| 1x, filled as a taker | 11.9% | -22.0% | -12.5% | 2.31 |
+| 1.5x, filled as a taker | 17.6% | -31.6% | -19.4% | 3.34 |
+| 2x, filled at the mark | 26.4% | -40.8% | -25.9% | 5.69 |
+| 2x, filled as a taker | 23.2% | -41.3% | -24.9% | 4.69 |
+
+Returns compound: every open is sized on the equity of that day.
+
+- **Order size is not modelled, and it is the weak point.** The contract the rule picked
+  traded a median of 2 BTC or less in that hour in every year, and not at all on a third
+  of the days,
+  while a 5 BTC account at 2x needs 10 to 40 BTC. Whether the book would have absorbed
+  that at these prices cannot be told from trades. This is Deribit; the live venue is
+  OKX, whose option books are thinner.
+- **The three-year figures above are conservative for the same reason as the 6.2%**: on
+  the real listing the 14-day rule returns 13.2%, 24.2% and 13.1% in 2024, 2025 and 2026.
+- **The deepest drawdown is 2021-04-17 to 2021-06-19**, recovered in January 2022. From
+  a 2019-07 start the account was last under its starting size in April 2020.
+- **At 2x the configured limits are too tight for the long period.** The worst floating
+  loss on one position passes 15% three times, and the buy-back it forces lowers the
+  return (25.3% against 26.4%).
+- **March 2020 cost nothing.** The put was bought back in late February when spot
+  crossed its strike; a call was held through the fall from 7,366 to 5,406.
+- **Losses come from fast moves against the held option.** Days when spot moved more
+  than 5% toward the strike are 108 of 2,707 and sum to -191%; all other adverse days
+  sum to -183%, favourable days to +476%. The worst day was 2019-10-26: spot up 24.6%
+  against a short call.
+
+### What was tried against fast moves (2026-11-30)
+
+Same script and listing, 1x, filled at the mark. The unchanged rule: 13.4% a year,
+-21.9% drawdown, worst day -12.4%.
+
+| Change | Return a year | Max drawdown | Worst day |
+|---|---|---|---|
+| A second check at 21:00, reopen at once | 15.0% | -18.4% | -7.1% |
+| A second check at 21:00, reopen next 09:00 | 12.5% | -22.4% | -8.3% |
+| Buy the option 5% further out | 3.9% | -13.1% | -6.5% |
+| Buy the option 10% further out | 6.8% | -17.6% | -7.5% |
+| Buy the option 20% further out | 10.5% | -21.2% | -12.5% |
+| Open only when the 90-day volatility rank is at least 20% | 16.4% | -16.4% | -8.8% |
+| Open only when the fear and greed index is 25 to 75 | 15.3% | -14.5% | -8.9% |
+| Open only when implied volatility is over 14-day realized | 10.1% | -21.5% | -12.6% |
+
+- **A bought wing costs more than it saves.** The breach rule already buys the short
+  option back at the next check, so the wing pays off only inside one day and gives up
+  a fifth to two thirds of the return. It is priced with no spread, which flatters it.
+- **The 21:00 check helps before 2022 and hurts since**: 40.6% and 46.4% in 2020 and
+  2021 against 25.6% and 17.0%, then 1.8% and 7.1% in 2025 and 2026 against 24.2% and
+  13.1%. Its buy-back is priced at the morning's volatility, which flatters it on the
+  days it matters.
+- **No entry filter is adopted.** Two of ten look better on every column, but both earn
+  it in the first half of the period and trail in the second, which filter looks best
+  changed when the listing was corrected, and the best of ten overstates what comes next.
+
+### Search for a higher return (2026-11-30)
+
+Three independent searches for about 30% a year with a drawdown no deeper than -30%,
+without simply raising leverage. Each tuned on 2019-07 to 2022-12, then ran the choice
+untouched on 2023-01 to 2026-11, on the real listing with taker costs. Each reproduced
+the baseline first. None found it.
+
+| Search | Tried | Chosen on 2019-2022 | Its return there | On 2023-2026 | Unchanged rule, 2023-2026 |
+|---|---|---|---|---|---|
+| Variants of this rule (`explore_variants_*`) | about 285 | strike 2% toward spot, 45 days, buy back at 90% of premium | 35.4% | 14.6% | 17.8% |
+| Other seller structures (`explore_others_*`) | 133 | 0.20-delta strangle, 28 days, close at twice the premium | 30.8% | -10.2% | 17.7% |
+| Sizing and timing (`explore_sizing_*`) | about 135 | size so a 15% move costs 12% of equity | 21.8% | 20.9% | 28.0% at the same drawdown |
+
+- **What wins before 2023 does not win after it.** In every search the in-sample leaders
+  trailed the unchanged rule out of sample. The sizing schemes that looked best on BTC
+  ranked the opposite way on ETH.
+- **The premium itself shrank.** Fourteen-day implied volatility less the volatility
+  that followed was 5 to 9 points in 2019, 2021 and 2022 and 0 to 3 points since 2023.
+  With its spot exposure hedged away the unchanged rule earns 2.5% a year since 2023
+  against 18.3% unhedged: its recent return is the moving-average direction, not the
+  premium, which is why neutral premium harvesting (hedged straddles, strangles, condors)
+  cannot replace it.
+- **The honest way to more return is leverage, at a proportional drawdown**: about 1.37x
+  gives 16.8% a year as a taker for a -30% drawdown.
+- The 30-day window and 14-day tenor were themselves chosen with 2023-2026 in view, so
+  the unchanged rule's figures for those years are probably flattered too.
+
+### A trend rule that buys options (2026-12-03)
+
+`research/trend_long_options.py` replicates a rule posted by the reference author: when
+the 6-day EMA crosses the 60-day EMA and 30-day at-the-money implied volatility is under
+the 38th percentile of its last 365 days, buy the listed option about 14 days out with a
+delta nearest 0.40 (a call on a cross up, a put on a cross down), spend 5% of equity on
+premium and hold to expiry. Posted: 38 trades in 6.4 years, 39.5% won, +667%, 37.1% a
+year, -28.9% drawdown. Ours, on the real listing, bought as a taker, 2020-09 to 2026-11:
+35 trades, 40% won, 5.68 times, 32.4% a year, -24.9% drawdown (daily marks).
+
+- **It replicates, and does not hang on its exact settings.** Of 36 neighbouring
+  settings (fast EMA 4 to 10, slow 40 to 80, volatility rank 25% to 50%) 34 are
+  positive, most between 15% and 45% a year; a slow EMA of 80 is the weak spot (-4% to
+  +20%). Every delta from 0.25 to 0.50 and tenor from 7 to 21 days is positive.
+- **The evidence is thin all the same.** 35 trades; the mean return a trade is +1.27
+  times the premium with t = 2.2, and +0.48 without the best three. Two calendar years
+  carry it: +100% in 2023 and +171% in 2026, against -18% in 2022, 0% in 2021 (no trade
+  passed the filter for seventeen months) and +3% to +16% in the others. To 2023-08 it
+  made 3.3% a year, since then 62.7%.
+- **Six trades in ten lose the whole premium**, so a run of four losers costs about 19%.
+- **It does not hedge the option seller.** Daily results are uncorrelated (0.03), but on
+  the seller's eight worst days the buyer held nothing, and both lost in 2022. On one
+  account (seller at 1x, buyer at 5% a trade) the backtest gives 50.8% a year with a
+  -33.9% drawdown; with the buyer at 2.5% a trade, 32.7% and -26.9%.
+- **On ETH the same rule barely works** (`BACKTEST_CCY=ETH`, same period): 26 trades,
+  35% won, 4.5% a year, -36.6% drawdown, t = 0.6, and a loss without the best three
+  trades (one put in January 2026 returned 14 times its premium). Neighbouring settings
+  are mostly positive but small, with drawdowns to -60%, and the slow EMA that is weakest
+  on BTC (80) is the best on ETH. A second asset was the only out-of-sample test
+  available, and it does not confirm the BTC result; treat that result as unproven.
+- **SOL has too little history to say.** Its USDC-settled options list from 2024-02, so
+  the rule runs from 2025-06 only (`BACKTEST_CCY=USDC BACKTEST_UNDERLYING=SOL_USDC
+  BACKTEST_LINEAR=1`): 18 trades, 33% won, 1.91 times. Two calls in August 2026 returned
+  14 and 21 times their premium; without the best three trades the mean is a loss of 0.6
+  of the premium, and every setting with a 40-day slow EMA loses 8% to 30% a year. The
+  hour sampled has a median of 26 SOL option trades and none on 45 days.
+- **A trend outlasts the option only sometimes.** After a signal the trend held a
+  median of 18 days: under 14 days for 17 of 35 signals, over 60 for 10. On BTC a 21- or
+  30-day option does slightly better than 14 (36.9% and 35.9% a year, -26% and -23%
+  drawdown) and the 30-day result leans less on a few trades (best three 6.9, 6.6 and 6.5
+  times the premium; 2022 at -1% instead of -18%). Beyond that it falls: 28% at 45 days,
+  19% at 60, 16% at 90. Buying again at expiry while the trend still holds adds 99 trades
+  that average +0.39 of the premium against +1.27 for the first purchase, and deepens
+  the drawdown to -62% at 5% a trade.
+- Not modelled: order size, and the venue's 08:00 settlement price (the 09:00 price of
+  the expiry day is used).
+
 Demo caveat seen on the first run: with spot 13% under the average, the demo book had no
 quote at the strikes near the average, so the service correctly skipped the day. The
 live book was quoted (0.0011 / 0.0012 at the same strike). Demo will skip more days than
@@ -107,7 +254,7 @@ where marked.
 | No expiry event for options on a live venue | Source and docs: the OKX adapter emits no `InstrumentClose`; a settled position is closed by reconciliation at its entry price. |
 | No execution algorithm for a Python live node | Source: the native TWAP registers on a backtest engine only and slices market orders; OKX "chase" orders cannot be submitted through the adapter. |
 | PostgreSQL client without TLS | Source: `sqlx` is built without a TLS feature. Experiment: an SSL-only local server rejects it and the process aborts. Redis is the other backend and supports TLS. |
-| Polymarket Chainlink streams need API keys | Experiment: the venue answers `auth_required`. |
+| Polymarket reference prices | On 2026-11-30 the venue moved price data to PolyBolt (`wss://ws-live-v2.polymarket.com/ws`); the old public endpoint answers only with a notice. Experiment: every provider answers `auth_required` without API credentials, and bad credentials answer `auth_invalid`. On 2026-12-01, with the API credentials of a new unfunded wallet (created by one signed call to `clob.polymarket.com/auth/api-key`), both Pyth and Chainlink prices were served: a two-minute snapshot, then one sample a second. The venue's docs say Chainlink prices also need a Chainlink key; the server did not ask for one. Whether the pinned adapter's streams still work was not tested. |
 | Simulated venue cannot settle OKX options as loaded | Experiment: without an index instrument named after the coin the position stays open with one warning; with it, settlement is correct (zero out of the money, intrinsic value in the money). |
 
 ## Not done

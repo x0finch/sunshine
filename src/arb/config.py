@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import time, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -11,6 +11,7 @@ import yaml
 
 from arb.core.chaser import ChaserParams
 from arb.core.decision import StrategyParams
+from arb.core.trend import TrendParams
 from arb.risk.limits import RiskLimits
 
 CONFIG_DIR = Path(os.environ.get("ARB_CONFIG_DIR", "config"))
@@ -50,6 +51,18 @@ class StrategySettings:
 
 
 @dataclass(frozen=True, slots=True)
+class TrendSettings:
+    family: str
+    index_symbol: str
+    volatility_currency: str
+    check_time: time
+    # Wait after the check time before reading the day's data.
+    delay: timedelta
+    catchup: timedelta
+    params: TrendParams
+
+
+@dataclass(frozen=True, slots=True)
 class RiskSettings:
     limits: RiskLimits
     reconcile_time: time
@@ -77,6 +90,18 @@ class Runtime:
     version: str
     # Used only for a dry run without credentials.
     paper_equity: Decimal | None
+
+    def read_only(self) -> Runtime:
+        """The same operators, able to read status and nothing else.
+
+        A private chat's id is its user's id, so listing the operators as viewer chats
+        lets each of them ask in a direct message as well as in the notification chat.
+        """
+        return replace(
+            self,
+            telegram_admin_ids=frozenset(),
+            telegram_viewer_chats=self.telegram_viewer_chats | self.telegram_admin_ids,
+        )
 
     @staticmethod
     def from_env() -> Runtime:
@@ -148,6 +173,31 @@ def load_strategy(path: Path) -> StrategySettings:
         ),
         catchup=timedelta(hours=float(raw["catchup_hours"])),
         clock_interval_secs=int(raw["clock_interval_secs"]),
+    )
+
+
+def load_trend(path: Path) -> TrendSettings:
+    raw = yaml.safe_load(path.read_text())
+    days = raw["expiry_days"]
+    return TrendSettings(
+        family=raw["family"],
+        index_symbol=raw["index_symbol"],
+        volatility_currency=raw["volatility_currency"],
+        check_time=_time(raw["check_time_utc"]),
+        delay=timedelta(minutes=float(raw["delay_mins"])),
+        catchup=timedelta(hours=float(raw["catchup_hours"])),
+        params=TrendParams(
+            fast_days=int(raw["fast_days"]),
+            slow_days=int(raw["slow_days"]),
+            history_days=int(raw["history_days"]),
+            rank_window_days=int(raw["rank_window_days"]),
+            max_rank=float(raw["max_rank"]),
+            min_days=int(days["min"]),
+            max_days=int(days["max"]),
+            target_days=int(days["target"]),
+            target_delta=_required(raw["target_delta"]),
+            budget=_required(raw["budget"]),
+        ),
     )
 
 

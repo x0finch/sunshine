@@ -8,6 +8,7 @@ from datetime import time, timedelta
 import httpx
 import pytest
 
+from arb.config import Runtime
 from arb.control.service import ControlService, StrategyControl
 from arb.control.telegram import TelegramControl, split_message
 from arb.control.tunables import InvalidValue, RiskDirection, Tunable, effective
@@ -65,9 +66,13 @@ class Settings:
 
 class Rig:
     def __init__(
-        self, limits: RiskLimits = LIMITS, extra: tuple[StrategyControl, ...] = ()
+        self,
+        limits: RiskLimits = LIMITS,
+        extra: tuple[StrategyControl, ...] = (),
+        admins: frozenset[int] = frozenset({ME}),
     ) -> None:
         self.store = MemoryStore()
+        self.extras: list[str] = []
         self.actions: list[Action] = []
         self.now = NOW
         self.status: Status | None = Status(
@@ -82,12 +87,13 @@ class Rig:
         self.service = ControlService(
             strategies=[sma_strike.control(Settings(), limits), *extra],  # type: ignore[arg-type]
             store=self.store,
-            admins=frozenset({ME}),
+            admins=admins,
             status=lambda: self.status,
             enqueue=self.actions.append,
             now=lambda: self.now,
             boot=BOOT,
             viewer_chats=frozenset({GROUP}),
+            extras=lambda: self.extras,
         )
 
     def cmd(self, text: str, user: int = ME) -> Reply:
@@ -644,3 +650,40 @@ def test_long_messages_are_split_at_line_ends() -> None:
     assert "\n".join(part["text"] for part in sent) == text
     assert [("reply_markup" in part) for part in sent] == [False] * (len(sent) - 1) + [True]
     assert fake.sent("editMessageText") == [], "too long to fit the edited message"
+
+
+def test_a_read_only_runtime_keeps_its_operators_as_viewers_only() -> None:
+    env = {"TELEGRAM_ADMIN_IDS": "42", "TELEGRAM_CHAT_ID": "-100"}
+    with pytest.MonkeyPatch.context() as patch:
+        for name, value in env.items():
+            patch.setenv(name, value)
+        runtime = Runtime.from_env().read_only()
+
+    assert runtime.telegram_admin_ids == frozenset()
+    # The group, and the operator's direct chat, whose id is the operator's own.
+    assert runtime.telegram_viewer_chats == frozenset({-100, 42})
+
+
+def test_a_service_without_operators_offers_only_what_a_viewer_can_press() -> None:
+    rig = Rig(admins=frozenset())
+    page = rig.service.handle_command(MEMBER, "m", "/status", GROUP)
+    assert page is not None
+    verbs = {button.data.split("|")[1] for row in page.buttons for button in row}
+    assert verbs == {"view"}
+    assert rig.service.keyboard()[0][0].text == "📊 查看状态"
+
+    several = Rig(admins=frozenset(), extra=(STOCKS,))
+    overview = several.service.handle_command(MEMBER, "m", "/status", GROUP)
+    assert overview is not None
+    verbs = {button.data.split("|")[1] for row in overview.buttons for button in row}
+    assert verbs == {"view", "status"}
+
+
+def test_extra_lines_appear_under_every_page() -> None:
+    rig = Rig()
+    plain = rig.service.handle_command(ME, "me", "/status")
+    assert plain is not None and "advisor says" not in plain.text
+    rig.extras = ["<b>advisor says</b>", "nothing today"]
+    page = rig.service.handle_command(ME, "me", "/status")
+    assert page is not None and page.text.endswith("\n\n<b>advisor says</b>\nnothing today")
+    assert page.buttons == plain.buttons

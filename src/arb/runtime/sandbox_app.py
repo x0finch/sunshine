@@ -1,4 +1,4 @@
-"""The validation environment: live market data, simulated execution, no trading keys.
+"""The validation environment: live market data, simulated execution, no key that can trade.
 
 Everything here is the framework's own: the sandbox environment, the simulated execution
 client with the venue's fee model, and strategies loaded from configuration. Which
@@ -41,6 +41,8 @@ from nautilus_trader.model import AccountId, AccountType, BookType, Money, OmsTy
 from nautilus_trader.trading import ImportableStrategyConfig
 
 from arb.config import CONFIG_DIR, Runtime, load_strategy
+from arb.control.paper import PaperControl, StatusBoard
+from arb.control.telegram import TelegramControl
 from arb.obs.events import EventFanout
 from arb.obs.metrics import Metrics, PaperMetrics
 from arb.obs.outbox import Outbox
@@ -163,14 +165,13 @@ def run() -> None:
     if OkxRest.has_credentials():
         raise RuntimeError("the validation environment must not hold trading keys")
     env = yaml.safe_load((CONFIG_DIR / ENV_FILE).read_text())
-    # Orders here reach only a simulated venue, so nothing is held back as a dry run, and
-    # the operator bot stays with the live app: one bot can be polled by one app.
+    # Orders here reach only a simulated venue, so nothing is held back as a dry run.
+    # Its bot answers status questions only, and must be its own: Telegram hands a bot's
+    # messages to one poller, so sharing the live bot would steal the live app's commands.
     runtime = replace(
-        Runtime.from_env(),
+        Runtime.from_env().read_only(),
         dry_run=False,
         database_url=None,
-        telegram_admin_ids=frozenset(),
-        telegram_viewer_chats=frozenset(),
         heartbeat_alive_url=None,
         heartbeat_decision_url=None,
     )
@@ -179,9 +180,19 @@ def run() -> None:
     paper.serve(runtime.metrics_port)
     outbox = Outbox(runtime.telegram_token, runtime.telegram_chat_id)
     outbox.start()
-    shared.provide(shared.Services(metrics=paper, outbox=outbox))
+    board = StatusBoard()
+    paper_control = PaperControl(board, runtime.telegram_viewer_chats)
+    shared.provide(
+        shared.Services(
+            metrics=paper,
+            outbox=outbox,
+            board=board,
+            keyboard=paper_control.keyboard if runtime.telegram_token else tuple,
+        )
+    )
 
     closers = []
+    bots: list[TelegramControl] = []
     for strategy in env["strategies"]:
         if not strategy["config"].get("simulated"):
             continue
@@ -203,7 +214,7 @@ def run() -> None:
             on_error=events.alert,
         )
         shared.provide_wiring(
-            option_seller_wiring(runtime, MemoryStore(), events, poller, metrics, outbox, [])
+            option_seller_wiring(runtime, MemoryStore(), events, poller, metrics, outbox, bots)
         )
         poller.start()
         closers += [poller.close, rest.close]
@@ -218,11 +229,20 @@ def run() -> None:
             )
         )
         log.info("loaded strategy %s", strategy["config"].get("strategy_id"))
+    # A strategy is wired when the framework builds it, so the bots exist only now.
+    # One token allows one poller: the paper page gets the bot unless an option seller
+    # has already taken it for its own page.
+    if not bots and runtime.telegram_token:
+        bots.append(TelegramControl(runtime.telegram_token, paper_control))
+    for bot in bots:
+        bot.start()
     watchdog.arm(watchdog.STARTUP_SECS)
     try:
         node.run()
     finally:
         node.dispose()
+        for bot in bots:
+            bot.close()
         for close in closers:
             close()
         outbox.close()

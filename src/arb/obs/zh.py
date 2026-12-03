@@ -8,9 +8,19 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
-from datetime import datetime
-from decimal import Decimal
+from datetime import UTC, date, datetime
+from decimal import ROUND_DOWN, Decimal
 from zoneinfo import ZoneInfo
+
+from arb.config import TrendSettings
+from arb.core.trend import (
+    TrendParams,
+    TrendSignal,
+    Verdict,
+    contracts_for_budget,
+    premium_per_contract,
+)
+from arb.core.types import OptionKind, OptionQuote
 
 # Every time shown to the maintainer is in this zone. Logs, the database and the trading
 # schedule stay in UTC. A place name, not an offset, so daylight saving is followed.
@@ -165,6 +175,192 @@ def describe_short_option(
         size += f"，实际杠杆 <code>{notional / equity:.2f}</code> 倍"
     lines.append(size)
     return lines
+
+
+def _trend_lines(signal: TrendSignal, params: TrendParams) -> list[str]:
+    up = signal.kind is OptionKind.CALL
+    cross = "上穿" if up else "下穿"
+    return [
+        f"趋势：<b>{'向上' if up else '向下'}</b>"
+        f"（{params.fast_days} 日均线 {signal.fast:,.0f} {cross} "
+        f"{params.slow_days} 日均线 {signal.slow:,.0f}，现价 {signal.price:,.0f}）",
+        f"期权贵不贵：波动率 {signal.volatility:.1%}，比过去一年里 {signal.rank:.0%} 的日子高"
+        f"（低于 {params.max_rank:.0%} 才买）",
+    ]
+
+
+def trend_buy(
+    signal: TrendSignal,
+    quote: OptionQuote,
+    equity: Decimal | None,
+    params: TrendParams,
+    now: datetime,
+) -> str:
+    """A signal with the exact option to buy. Nothing is ordered by the service."""
+    contract = quote.contract
+    call = contract.kind is OptionKind.CALL
+    assert quote.ask is not None and quote.delta is not None
+    each = premium_per_contract(quote.ask, contract)
+    each_usd = each * signal.price
+    lines = [
+        f"<b>📈 趋势信号 {signal.day:%Y-%m-%d}：买入{'看涨' if call else '看跌'}期权</b>",
+        *_trend_lines(signal, params),
+        "",
+        "<b>买哪一张</b>",
+        f"合约：<code>{contract.instrument_id}</code>",
+        f"行权价 <code>{contract.strike:,.0f}</code>，Delta {abs(quote.delta):.2f}",
+        describe_expiry(contract.expiry, now),
+        f"卖一价 <code>{quote.ask.normalize():f}</code> BTC，"
+        f"每张 <code>{each.normalize():f}</code> BTC（约 {each_usd:,.2f} U）",
+        "",
+        "<b>买多少</b>",
+    ]
+    if equity is not None and equity > 0:
+        budget = equity * params.budget
+        contracts = contracts_for_budget(budget, quote.ask, contract)
+        lines.append(
+            f"按账户 {equity:.4f} BTC 的 {params.budget:.1%}："
+            f"<code>{contracts.normalize():f}</code> 张，"
+            f"约花 <code>{(contracts * each).normalize():f}</code> BTC"
+        )
+    per_thousand = (Decimal(1000) / each_usd).to_integral_value(rounding=ROUND_DOWN)
+    lines += [
+        f"每 1,000 U 预算：约 <code>{per_thousand}</code> 张",
+        "",
+        "买入后一直拿到到期，中途不加仓、不止损。亏损最多是付出的权利金。",
+        "<i>这只是提示，程序不会下单，买不买由你决定。</i>",
+    ]
+    return "\n".join(lines)
+
+
+def trend_too_dear(signal: TrendSignal, params: TrendParams) -> str:
+    return "\n".join(
+        [
+            f"<b>📈 趋势掉头 {signal.day:%Y-%m-%d}：这次不买</b>",
+            *_trend_lines(signal, params),
+            "期权现在偏贵，按规则跳过，等下一次掉头。",
+        ]
+    )
+
+
+def trend_no_contract(signal: TrendSignal, params: TrendParams) -> str:
+    return "\n".join(
+        [
+            f"<b>📈 趋势信号 {signal.day:%Y-%m-%d}：没有合适的合约</b>",
+            *_trend_lines(signal, params),
+            f"规则要买，但 {params.min_days} 到 {params.max_days} 天后到期的合约里"
+            "没有带卖价和 Delta 的，这次跳过。",
+        ]
+    )
+
+
+def trend_status(
+    seen: tuple[TrendSignal, datetime] | None,
+    settings: TrendSettings,
+    last_notice: tuple[date, Verdict, str] | None,
+    failed: bool,
+) -> list[str]:
+    """The trend advisor's lines on the status page."""
+    params = settings.params
+    due = datetime.combine(date.today(), settings.check_time, tzinfo=UTC) + settings.delay
+    lines = [
+        "<b>趋势期权提示</b> · 只提示，不下单",
+        f"每天 {LOCAL} {due.astimezone(DISPLAY_TZ):%H:%M} 检查一次",
+    ]
+    if seen is None:
+        lines.append("⚠️ 数据没取到，还没有结论" if failed else "程序刚启动，正在读取数据")
+        return lines
+    signal, checked = seen
+    verdicts = {
+        Verdict.QUIET: "没有信号",
+        Verdict.BUY: "有信号，已发提示",
+        Verdict.TOO_DEAR: "趋势掉头，但期权偏贵，未买",
+    }
+    up = signal.fast > signal.slow
+    cheap = signal.rank < params.max_rank
+    if last_notice is None:
+        notice = "启动以来没有"
+    else:
+        day, verdict, symbol = last_notice
+        what = f"建议买入 {symbol}" if symbol else verdicts[verdict]
+        notice = f"{day:%m-%d} {what}"
+    lines += [
+        f"最近结论（{signal.day:%m-%d}）：<b>{verdicts[signal.verdict]}</b>",
+        f"趋势：{'向上' if up else '向下'}（{params.fast_days} 日均线 {signal.fast:,.0f}，"
+        f"{params.slow_days} 日均线 {signal.slow:,.0f}）",
+        f"期权{'够便宜' if cheap else '偏贵'}：波动率 {signal.volatility:.1%}，"
+        f"比过去一年里 {signal.rank:.0%} 的日子高（低于 {params.max_rank:.0%} 才买）",
+        f"在等：均线{'下穿' if up else '上穿'}" + ("" if cheap else "，并且期权变便宜"),
+        f"最近一次提示：{notice}",
+    ]
+    if failed:
+        lines.append("⚠️ 最近一次检查没取到数据，以上是之前的结论")
+    lines.append(f"<i>读取于 {LOCAL} {checked.astimezone(DISPLAY_TZ):%m-%d %H:%M}</i>")
+    return lines
+
+
+def trend_failed(day: date, reason: str) -> str:
+    return (
+        f"<b>⚠️ 趋势信号 {day:%Y-%m-%d} 没算出来</b>\n"
+        f"数据没取到，今天不给结论，明天照常检查。\n{translate(reason)}"
+    )
+
+
+def paper_status(
+    name: str,
+    reference: tuple[float, float, str] | None,
+    stale_after_secs: float,
+    window: tuple[datetime, datetime],
+    strike: float | None,
+    held: list[tuple[str, float, float]],
+    balance: float,
+    hours: float,
+    totals: tuple[int, int, float, float],
+    recent: list[tuple[datetime, str, float]],
+    refusal: str,
+    trading: bool,
+) -> str:
+    """The status page of a paper strategy: is it healthy, what it holds, how it has done.
+
+    `reference` is (price, age in seconds, provider), too old to trade on past
+    `stale_after_secs`; `totals` is (settled trades, wins,
+    profit, staked); `recent` is (settled at, outcome, profit), newest first.
+    """
+    sides = {"UP": "涨", "DOWN": "跌"}
+    lines = [f"<b>{name}</b> · {'运行中' if trading else '已关闭下单'}"]
+    if reference is None:
+        lines.append("⚠️ 参考价格：没有数据，不会下单")
+    else:
+        price, age, provider = reference
+        stale = "　⚠️ 已过期" if age > stale_after_secs else ""
+        lines.append(f"参考价格：<code>{price:,.2f}</code>（{provider}，{age:.0f} 秒前）{stale}")
+    start, end = (t.astimezone(DISPLAY_TZ) for t in window)
+    lines += ["", f"<b>本轮</b>（{LOCAL} {start:%H:%M}–{end:%H:%M}）"]
+    lines.append(
+        "基准价：—（价格还没攒够）" if strike is None else f"基准价：<code>{strike:,.2f}</code>"
+    )
+    if held:
+        for side, shares, cost in held:
+            lines.append(f"持仓：买{sides.get(side, side)} {shares:g} 份，成本 {cost:,.2f}")
+    else:
+        lines.append("持仓：无")
+    if refusal:
+        lines.append(f"风控拒绝：{refusal}")
+    trades, wins, pnl, staked = totals
+    lines += ["", f"<b>启动以来</b>（{hours:g} 小时）"]
+    if trades:
+        lines.append(f"已结算 {trades} 笔，胜 {wins} 笔（{wins / trades:.0%}）")
+        lines.append(f"盈亏 {pnl:+,.2f}，投入 {staked:,.2f}")
+    else:
+        lines.append("还没有结算的交易")
+    lines.append(f"模拟余额：<code>{balance:,.2f}</code>")
+    if recent:
+        lines += ["", "<b>最近几笔</b>"]
+        for when, side, profit in recent:
+            mark = "✅" if profit > 0 else "❌"
+            local = when.astimezone(DISPLAY_TZ)
+            lines.append(f"{mark} {local:%m-%d %H:%M} 买{sides.get(side, side)} {profit:+,.2f}")
+    return "\n".join(lines)
 
 
 def paper_summary(

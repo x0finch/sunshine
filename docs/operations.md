@@ -69,25 +69,56 @@ Go-live order, all on the live account:
    through at least one open and one close or expiry.
 3. Add the real funds.
 
+## Advisors on the live app
+
+`config/env/live.yaml` lists rules that only advise. `strategy.trend_options.yaml` checks
+once a day at 09:05 UTC and, about nine times a year, sends a Telegram message: either
+which option to buy and how many, or that the trend turned but options are too dear.
+It never orders anything; see `docs/strategies/trend-options.md`. Its daily verdict is in
+the log as `trend {...}`.
+
 ## Validation environment (`sunshine-sandbox`)
 
-Same image, `ARB_ENV=sandbox`: live market data, simulated execution, no trading keys.
-It runs the Polymarket paper strategy and the live option-selling strategy on a simulated
-0.1 BTC account, through the same gate, router and daily cycle as live. This replaces
-watching a `DRY_RUN` on the live app as the way to try a change. At expiry the simulated venue
-settles an option against the last index price within a minute (`runtime/settlement_index.py`
-supplies the index instrument it needs): out of the money at zero, in the money at
-intrinsic value. That is the index at the sweep, not OKX's delivery price, and no exercise
-fee or margin is modelled.
+Same image, `ARB_ENV=sandbox`: live market data, simulated execution, no key that can
+place an order.
+It runs the Polymarket paper strategy only (maintainer decision, 2026-12-02). The live
+option-selling strategy can run here too on a simulated account, through the same gate,
+router and daily cycle as live, by adding back its `okx` venue and strategy entry in
+`config/env/sandbox.yaml`; the simulated venue then settles an option at expiry against
+the last index price within a minute (`runtime/settlement_index.py`), with no exercise
+fee or margin modelled.
 It redeploys on every push to the `sandbox` branch (`deploy-sandbox.yml`). One-time setup by a human:
 
 ```
 fly apps create sunshine-sandbox
-fly tokens create deploy --app sunshine-sandbox      # → GitHub secret FLY_API_TOKEN_SANDBOX
+fly tokens create deploy --app sunshine-sandbox      # → FLY_API_TOKEN in the GitHub environment `sandbox`
 ```
 
+The Polymarket strategy needs reference prices, and the venue's price stream needs API
+credentials. Create them from a new wallet that never holds funds, keep its private key
+off the app, and set only the three derived values:
+
+```
+fly secrets set --app sunshine-sandbox \
+  POLYBOLT_API_KEY=… POLYBOLT_API_SECRET=… POLYBOLT_API_PASSPHRASE=…
+```
+
+The feed asks for Chainlink prices, the source the markets resolve on. The venue's docs
+say those need `CHAINLINK_API_KEY` as well (the value labelled Username under Data Streams
+in the Chainlink app); on 2026-12-01 they were served without it. If the server starts
+demanding the key and none is set, prices come from Pyth, which is close but not the same
+number, and the log says so. Without the three values the strategy places nothing and
+says so once in the notification chat.
+
 Optional: `fly secrets set --app sunshine-sandbox TELEGRAM_BOT_TOKEN=… TELEGRAM_CHAT_ID=…`
-for an hourly result line. What runs there is listed in `config/env/sandbox.yaml`.
+for notifications and an hourly result line. Give it its own bot, never the live one:
+Telegram hands a bot's messages to a single poller, so a shared bot would take commands
+away from the live app. The sandbox bot is read-only: `/status`, and the button under each
+notice, show every paper strategy's page (is the reference price arriving, this window's
+strike and position, results since start, the last five settled trades) in the
+notification chat and, for the ids in `TELEGRAM_ADMIN_IDS`, in a direct message. A paper
+strategy publishes its page through `shared.services().board`. If an option seller is
+listed too, its own page takes the bot instead, since one token allows one poller. What runs there is listed in `config/env/sandbox.yaml`.
 Results: `arb_paper_*` metrics and the `pm_updown {...}` log lines (`order`, `fill`,
 `no_fill`, `settled`). After a restart the strategy needs about 12 minutes of prices
 before it trades, and results are counted from the restart.

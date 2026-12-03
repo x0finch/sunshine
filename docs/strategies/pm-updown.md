@@ -32,7 +32,7 @@ Code: `arb.core.updown` (pure), `arb.strategies.pm_updown` (orchestration).
 
 1. Strike = mean of the samples `start-62 .. start-3`.
 2. Each second, model the reference price as a driftless random walk with the volatility
-   of the last 900 seconds. Before the closing average starts, P(Up) depends on the
+   of the last 900 seconds, measured on 30-second changes (see the first paper result). Before the closing average starts, P(Up) depends on the
    distance to the strike and the time left; inside it, the seconds already seen are fixed.
 3. Buy the side whose `probability - ask - fee >= 0.08`, if its ask is within 0.15-0.85
    and the window is 5-235 seconds old. Limit order at the ask plus 0.02, immediate-or-cancel.
@@ -85,3 +85,57 @@ Compare with the backtest after at least 500 settled trades (about four days):
 return a trade (`arb_paper_pnl / arb_paper_staked`), win rate, and the share of orders
 that fill (`arb_paper_orders`). Promotion to real funds needs that comparison in a pull
 request, a measured order delay, and a human decision.
+
+## Paper results
+
+### 2026-12-02: the model was overconfident
+
+First two hours on the sandbox with the real reference stream: 19 trades, 6 won, -48.7 on
+5 a trade. The strikes were right (they match the venue's own `priceToBeat` to within
+0.3). The volatility was not. The backtest ran on one-second exchange closes; the live
+reference is Chainlink's stream, which is smoothed. Eleven minutes of it, recorded that
+day:
+
+| Change measured over | Implied per-second volatility | Against one second |
+|---|---|---|
+| 1 s | 3.00 | 1.00 |
+| 10 s | 3.96 | 1.32 |
+| 30 s | 4.57 | 1.52 |
+| 120 s | 5.39 | 1.80 |
+
+With a volatility 1.5 times too low the model called 0.84 what the market priced at
+0.72. Rescaling the 19 trades' probabilities by that factor brings their average from
+0.77 to 0.70 against an average price of 0.65, and leaves 3 of the 19 above the minimum
+edge. `vol_step_secs: 30` now measures the volatility on 30-second changes.
+
+What this does not show: that an edge remains. The reference arrives a median 1.3
+seconds late (90th percentile 1.8), and the backtest found a positive return only for an
+order landing within one second. Expect few trades; judge the rule again after a few
+hundred.
+
+### 2026-12-02: the market's prices are fair
+
+After the volatility fix the rule bought only underdogs (0.17 to 0.36) and was up 18.5 on
+six trades, one of them an 18.6 win. To see whether the market underprices underdogs,
+`research/pm_updown_calibration.py` compares price paid with realised win rate on the
+seven cached days (2,016 markets; one observation per market and price band, the first
+taker buy in seconds 5 to 235):
+
+| Price band | Observations | Mean price | Won | Return a dollar after the fee | t |
+|---|---|---|---|---|---|
+| 0.05-0.15 | 1,865 | 0.135 | 0.128 | -10.8% | -1.9 |
+| 0.15-0.25 | 1,995 | 0.225 | 0.224 | -4.5% | -1.1 |
+| 0.25-0.35 | 2,003 | 0.325 | 0.333 | -0.8% | -0.3 |
+| 0.35-0.45 | 1,935 | 0.405 | 0.421 | +1.0% | +0.4 |
+| 0.45-0.55 | 1,755 | 0.482 | 0.483 | -1.9% | -0.7 |
+| 0.55-0.65 | 1,932 | 0.586 | 0.576 | -3.7% | -1.9 |
+| 0.65-0.75 | 1,996 | 0.663 | 0.654 | -3.1% | -1.9 |
+| 0.75-0.85 | 2,006 | 0.756 | 0.748 | -2.3% | -1.8 |
+| 0.85-0.95 | 1,910 | 0.855 | 0.853 | -1.0% | -1.1 |
+
+Underdogs under 0.35 cost 0.231 on average and won 0.231 of the time: no bias, and -5.2%
+a dollar after the fee. No band is profitable beyond noise, in either half of the window,
+and the underdog result changes sign from day to day. So where the model disagrees with
+the price by eight points, the price is the better estimate, and the six-trade gain is
+luck. Without a faster reference than the market's there is no edge here to find by
+tuning the model.

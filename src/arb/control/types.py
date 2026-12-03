@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Literal, Protocol
 
 Keyboard = tuple[tuple["Button", ...], ...]
 
@@ -29,6 +29,18 @@ class Reply:
     notice: str = ""
     edit: bool = False
     alert: bool = False
+
+
+class Responder(Protocol):
+    """What a chat transport needs from whatever answers commands and buttons."""
+
+    def handle_command(
+        self, user_id: int, user: str, text: str, chat_id: int | None = None
+    ) -> Reply | None: ...
+
+    def handle_button(
+        self, user_id: int, user: str, data: str, chat_id: int | None = None
+    ) -> Reply: ...
 
 
 @dataclass(frozen=True, slots=True)

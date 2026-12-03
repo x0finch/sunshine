@@ -2,7 +2,8 @@ name: Deploy sandbox
 
 # The validation environment redeploys itself on every push to the `sandbox` branch;
 # `main` deploys nothing. It trades nothing
-# real, so no reviewer is needed; its token is scoped to the sandbox app only.
+# real, so no reviewer is needed; the `sandbox`
+# environment holds its own FLY_API_TOKEN scoped to the sandbox app.
 on:
   push:
     branches: [sandbox]
@@ -23,6 +24,7 @@ jobs:
     needs: test
     if: github.ref == 'refs/heads/sandbox'
     runs-on: ubuntu-latest
+    environment: sandbox
     steps:
       - uses: actions/checkout@v7
       - uses: superfly/flyctl-actions/setup-flyctl@master
@@ -33,4 +35,4 @@ jobs:
           --config fly.sandbox.toml
           --build-arg ARB_VERSION=sandbox-${GITHUB_SHA::7}
         env:
-          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN_SANDBOX }}
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}

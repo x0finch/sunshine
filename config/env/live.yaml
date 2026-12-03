@@ -9,3 +9,8 @@ strategies:
       risk_file: risk.yaml
       # Per option kind, on each side of the moving average.
       watch_strikes_per_side: 3
+
+# Rules that only advise: they read public data and send a Telegram message. None of
+# them holds a trading client or can reach the order path.
+advisors:
+  - settings_file: strategy.trend_options.yaml

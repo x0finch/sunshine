@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+from collections import deque
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -44,6 +45,7 @@ TITLE = "Polymarket BTC 5 分钟涨跌"
 OUTCOMES = {"Up": Outcome.UP, "Down": Outcome.DOWN}
 NANOS = 1_000_000_000
 KEEP_SECS = 3600
+RECENT_TRADES = 5
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,6 +77,7 @@ def load_settings(path: Path) -> Settings:
             earliest_sec=int(raw["earliest_sec"]),
             latest_sec=int(raw["latest_sec"]),
             vol_window_secs=int(raw["vol_window_secs"]),
+            vol_step_secs=int(raw["vol_step_secs"]),
         ),
         reference=ReferenceParams(
             lag_secs=int(ref["lag_secs"]),
@@ -134,7 +137,9 @@ class UpDownStrategy(Strategy):
         self._settings = load_settings(config_dir / config.settings_file)
         self._gate = StakeGate(load_limits(config_dir / config.risk_file), trading_enabled)
         self._tape = PriceTape(keep_secs=self._settings.params.vol_window_secs + 600)
-        self._feed = ChainlinkFeed(self._tape, self._settings.reference_symbol)
+        self._feed = ChainlinkFeed(
+            self._tape, self._settings.reference_symbol, on_problem=self._on_feed_problem
+        )
         self._window = 0
         self._ids: dict[Outcome, InstrumentId] = {}
         self._strike: float | None = None
@@ -147,6 +152,7 @@ class UpDownStrategy(Strategy):
         self._pnl = self._staked = 0.0
         self._started_at = 0.0
         self._last_refusal = ""
+        self._recent: deque[tuple[datetime, str, float]] = deque(maxlen=RECENT_TRADES)
 
     # -- lifecycle ---------------------------------------------------------------------
 
@@ -192,6 +198,7 @@ class UpDownStrategy(Strategy):
         latest = self._tape.latest()
         if latest is not None:
             metrics.reference_age.labels(NAME).set(now - latest[0])
+        self._publish(now, window)
         if len(self._ids) != len(OUTCOMES):
             return
         if self._strike is None:
@@ -201,6 +208,31 @@ class UpDownStrategy(Strategy):
             self._say("strike", window=window, strike=round(self._strike, 2))
         if self._working is None and not self._held_in(window):
             self._consider(now, window)
+
+    def _publish(self, now: float, window: int) -> None:
+        """Hand the status page its text; the bot reads it from another thread."""
+        latest = self._tape.latest()
+        start = datetime.fromtimestamp(window, UTC)
+        self._services.board.publish(
+            NAME,
+            zh.paper_status(
+                TITLE,
+                (latest[1], now - latest[0], self._feed.provider) if latest else None,
+                self._settings.reference.max_age_secs,
+                (start, start + timedelta(seconds=self._settings.params.window_secs)),
+                self._strike,
+                [
+                    (entry["outcome"], entry["shares"], entry["cost"])
+                    for entry in self._held.values()
+                ],
+                self._balance(),
+                round((now - self._started_at) / 3600, 1),
+                (self._trades, self._wins, self._pnl, self._staked),
+                list(self._recent),
+                self._last_refusal,
+                trading_enabled(),
+            ),
+        )
 
     def _roll(self, window: int) -> None:
         if self._ids:
@@ -369,6 +401,9 @@ class UpDownStrategy(Strategy):
         self._wins += won
         self._pnl += pnl
         self._gate.record_result(entry["day"], pnl)
+        self._recent.appendleft(
+            (datetime.fromtimestamp(self._now(), UTC), str(entry["outcome"]), pnl)
+        )
         metrics = self._services.metrics
         metrics.trades.labels(NAME, "won" if won else "lost").inc()
         metrics.pnl.labels(NAME).set(self._pnl)
@@ -385,6 +420,13 @@ class UpDownStrategy(Strategy):
             balance=round(self._balance(), 4),
         )
 
+    def _on_feed_problem(self, text: str) -> None:
+        # Without prices the strategy places nothing, which looks like a quiet market.
+        self._services.outbox.message(
+            f"<b>⚠️ 报警（模拟盘）</b>\n{TITLE}：没有参考价格，已停止下单。\n{text}",
+            self._services.keyboard(),
+        )
+
     def _on_summary(self, _event: Any) -> None:
         hours = (self._now() - self._started_at) / 3600
         self._services.outbox.message(
@@ -396,5 +438,6 @@ class UpDownStrategy(Strategy):
                 self._pnl,
                 self._staked,
                 self._balance(),
-            )
+            ),
+            self._services.keyboard(),
         )
