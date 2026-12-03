@@ -41,6 +41,9 @@ The option is held to expiry: no stop, no adding, no early sale.
   OKX and Deribit endpoints plus the account's equity, read from the poller.
 - A failure is retried every five minutes for 45 minutes, then reported once in
   Telegram. Nothing on the order path waits for it.
+- Its state is on the live status page (`/status`): the latest verdict, the two
+  averages, how dear options are, what it is waiting for, and the last message it sent.
+  It is read once at start, so the page is filled even after a late restart.
 - It keeps no state: after a restart later than 15:05 UTC it says nothing that day, and
   a restart between 09:05 and 15:05 on a signal day repeats that day's message.
 - It does not report how an option it advised ended.

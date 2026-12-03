@@ -151,6 +151,7 @@ def option_seller_wiring(
     metrics: Metrics,
     outbox: Outbox,
     bots: list[TelegramControl],
+    extras: Callable[[], list[str]] = list,
 ) -> Callable[[OptionSellerHost, StrategySettings, RiskSettings], None]:
     """How an option-selling strategy built by the framework gets its risk layer.
 
@@ -170,6 +171,7 @@ def option_seller_wiring(
             enqueue=host.actions.put,
             now=lambda: datetime.now(UTC),
             viewer_chats=runtime.telegram_viewer_chats,
+            extras=extras,
         )
 
         def params() -> StrategyParams:
@@ -289,9 +291,13 @@ def run() -> None:
         on_error=events.alert,
     )
     bots: list[TelegramControl] = []
-    wire = option_seller_wiring(runtime, store, events, poller, metrics, outbox, bots)
-    shared.provide_wiring(wire)
     advisors = [trend_advisor(item, runtime, poller, outbox) for item in env.get("advisors", [])]
+
+    def advice() -> list[str]:
+        return [line for advisor, _client in advisors for line in advisor.status_lines()]
+
+    wire = option_seller_wiring(runtime, store, events, poller, metrics, outbox, bots, advice)
+    shared.provide_wiring(wire)
     node = _build_node(runtime, settings, risk, with_exec=has_keys)
     node.add_strategy_from_config(
         ImportableStrategyConfig(

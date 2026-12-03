@@ -8,13 +8,15 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from decimal import ROUND_DOWN, Decimal
 from zoneinfo import ZoneInfo
 
+from arb.config import TrendSettings
 from arb.core.trend import (
     TrendParams,
     TrendSignal,
+    Verdict,
     contracts_for_budget,
     premium_per_contract,
 )
@@ -250,6 +252,51 @@ def trend_no_contract(signal: TrendSignal, params: TrendParams) -> str:
             "没有带卖价和 Delta 的，这次跳过。",
         ]
     )
+
+
+def trend_status(
+    seen: tuple[TrendSignal, datetime] | None,
+    settings: TrendSettings,
+    last_notice: tuple[date, Verdict, str] | None,
+    failed: bool,
+) -> list[str]:
+    """The trend advisor's lines on the status page."""
+    params = settings.params
+    due = datetime.combine(date.today(), settings.check_time, tzinfo=UTC) + settings.delay
+    lines = [
+        "<b>趋势期权提示</b> · 只提示，不下单",
+        f"每天 {LOCAL} {due.astimezone(DISPLAY_TZ):%H:%M} 检查一次",
+    ]
+    if seen is None:
+        lines.append("⚠️ 数据没取到，还没有结论" if failed else "程序刚启动，正在读取数据")
+        return lines
+    signal, checked = seen
+    verdicts = {
+        Verdict.QUIET: "没有信号",
+        Verdict.BUY: "有信号，已发提示",
+        Verdict.TOO_DEAR: "趋势掉头，但期权偏贵，未买",
+    }
+    up = signal.fast > signal.slow
+    cheap = signal.rank < params.max_rank
+    if last_notice is None:
+        notice = "启动以来没有"
+    else:
+        day, verdict, symbol = last_notice
+        what = f"建议买入 {symbol}" if symbol else verdicts[verdict]
+        notice = f"{day:%m-%d} {what}"
+    lines += [
+        f"最近结论（{signal.day:%m-%d}）：<b>{verdicts[signal.verdict]}</b>",
+        f"趋势：{'向上' if up else '向下'}（{params.fast_days} 日均线 {signal.fast:,.0f}，"
+        f"{params.slow_days} 日均线 {signal.slow:,.0f}）",
+        f"期权{'够便宜' if cheap else '偏贵'}：波动率 {signal.volatility:.1%}，"
+        f"比过去一年里 {signal.rank:.0%} 的日子高（低于 {params.max_rank:.0%} 才买）",
+        f"在等：均线{'下穿' if up else '上穿'}" + ("" if cheap else "，并且期权变便宜"),
+        f"最近一次提示：{notice}",
+    ]
+    if failed:
+        lines.append("⚠️ 最近一次检查没取到数据，以上是之前的结论")
+    lines.append(f"<i>读取于 {LOCAL} {checked.astimezone(DISPLAY_TZ):%m-%d %H:%M}</i>")
+    return lines
 
 
 def trend_failed(day: date, reason: str) -> str:

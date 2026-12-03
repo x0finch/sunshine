@@ -52,6 +52,12 @@ class TrendAdvisor:
         self._now = now
         self._done: date | None = None
         self._retry_at: datetime | None = None
+        # What the status page shows; written here, read by the Telegram thread.
+        self._lock = threading.Lock()
+        self._seen: tuple[TrendSignal, datetime] | None = None
+        # The last message sent: its day, verdict and, for a purchase, the contract.
+        self._last_notice: tuple[date, Verdict, str] | None = None
+        self._failed = False
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, name="trend-advisor", daemon=True)
 
@@ -61,7 +67,36 @@ class TrendAdvisor:
     def close(self) -> None:
         self._stop.set()
 
+    def status_lines(self) -> list[str]:
+        """The advisor's state for the status page."""
+        with self._lock:
+            seen, notice, failed = self._seen, self._last_notice, self._failed
+        return zh.trend_status(seen, self._settings, notice, failed)
+
+    def look(self, now: datetime) -> None:
+        """Fill the status page without advising: used once at start, when the day's
+        check is already over or not yet due."""
+        day = now.astimezone(UTC).date()
+        due = datetime.combine(day, self._settings.check_time, tzinfo=UTC) + self._settings.delay
+        if now < due:
+            day -= timedelta(days=1)
+        try:
+            signal = evaluate(self._prices(), self._volatility(now), day, self._settings.params)
+        except DATA_ERRORS as exc:
+            log.warning("trend advisor: no data for the status page (%s)", type(exc).__name__)
+            with self._lock:
+                self._failed = True
+            return
+        with self._lock:
+            self._seen, self._failed = (signal, now), False
+
     def _run(self) -> None:
+        try:
+            self.tick(self._now())
+            if self._seen is None:
+                self.look(self._now())
+        except Exception:
+            log.exception("trend advisor failed at start")
         while not self._stop.wait(POLL_SECS):
             try:
                 self.tick(self._now())
@@ -90,6 +125,8 @@ class TrendAdvisor:
             log.warning("trend advisor: no verdict yet (%s)", reason or type(exc).__name__)
             if now - due >= GIVE_UP_AFTER:
                 self._done, self._retry_at = day, None
+                with self._lock:
+                    self._failed = True
                 self._send(zh.trend_failed(day, reason or type(exc).__name__))
             else:
                 self._retry_at = now + RETRY_EVERY
@@ -103,15 +140,24 @@ class TrendAdvisor:
         params = self._settings.params
         signal = evaluate(self._prices(), self._volatility(now), day, params)
         self._log(signal)
+        with self._lock:
+            self._seen, self._failed = (signal, now), False
         if signal.verdict is Verdict.QUIET:
             return None
         if signal.verdict is Verdict.TOO_DEAR:
+            self._note(day, Verdict.TOO_DEAR, "")
             return zh.trend_too_dear(signal, params)
         assert signal.kind is not None
         picked = choose(self._chain(), day, signal.kind, params)
         if picked is None:
+            self._note(day, Verdict.BUY, "")
             return zh.trend_no_contract(signal, params)
+        self._note(day, Verdict.BUY, picked.contract.instrument_id)
         return zh.trend_buy(signal, picked, self._equity(), params, now)
+
+    def _note(self, day: date, verdict: Verdict, symbol: str) -> None:
+        with self._lock:
+            self._last_notice = (day, verdict, symbol)
 
     @staticmethod
     def _log(signal: TrendSignal) -> None:

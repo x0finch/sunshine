@@ -72,6 +72,7 @@ class Rig:
         admins: frozenset[int] = frozenset({ME}),
     ) -> None:
         self.store = MemoryStore()
+        self.extras: list[str] = []
         self.actions: list[Action] = []
         self.now = NOW
         self.status: Status | None = Status(
@@ -92,6 +93,7 @@ class Rig:
             now=lambda: self.now,
             boot=BOOT,
             viewer_chats=frozenset({GROUP}),
+            extras=lambda: self.extras,
         )
 
     def cmd(self, text: str, user: int = ME) -> Reply:
@@ -675,3 +677,13 @@ def test_a_service_without_operators_offers_only_what_a_viewer_can_press() -> No
     assert overview is not None
     verbs = {button.data.split("|")[1] for row in overview.buttons for button in row}
     assert verbs == {"view", "status"}
+
+
+def test_extra_lines_appear_under_every_page() -> None:
+    rig = Rig()
+    plain = rig.service.handle_command(ME, "me", "/status")
+    assert plain is not None and "advisor says" not in plain.text
+    rig.extras = ["<b>advisor says</b>", "nothing today"]
+    page = rig.service.handle_command(ME, "me", "/status")
+    assert page is not None and page.text.endswith("\n\n<b>advisor says</b>\nnothing today")
+    assert page.buttons == plain.buttons
