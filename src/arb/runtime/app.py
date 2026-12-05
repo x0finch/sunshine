@@ -17,7 +17,7 @@ from nautilus_trader.adapters.okx import (
     OKXInstrumentType,
     OKXMarginMode,
 )
-from nautilus_trader.common import Environment, LogLevel
+from nautilus_trader.common import CacheConfig, Environment, LogLevel
 from nautilus_trader.config import LiveExecutionEngineConfig, LiveRiskEngineConfig, LoggerConfig
 from nautilus_trader.live import LiveNode
 from nautilus_trader.model import AccountId, TraderId
@@ -63,6 +63,10 @@ POLL_INTERVAL_SECS = 5.0
 CONNECT_TIMEOUT_SECS = 60
 POSITION_CHECK_INTERVAL_SECS = 60.0
 OPEN_CHECK_INTERVAL_SECS = 10.0
+# The cache reserves this much history for every instrument it hears about, and OKX pushes
+# a status for every option it lists at each settlement. The default of 10,000 took about
+# 0.7 MB per contract, more than the machine has. Only the latest value is ever read.
+CACHE_HISTORY_PER_INSTRUMENT = 16
 
 
 def _okx_environment(runtime: Runtime) -> OKXEnvironment:
@@ -83,6 +87,7 @@ def _build_node(
     builder = (
         LiveNode.builder(f"SUNSHINE-{label}", TraderId(f"SUNSHINE-{label}"), Environment.LIVE)
         .with_logging(LoggerConfig(stdout_level=LogLevel.INFO))
+        .with_cache_config(CacheConfig(tick_capacity=CACHE_HISTORY_PER_INSTRUMENT))
         .with_risk_engine_config(
             LiveRiskEngineConfig(
                 bypass=False,

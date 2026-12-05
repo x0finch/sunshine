@@ -139,3 +139,12 @@ and the underdog result changes sign from day to day. So where the model disagre
 the price by eight points, the price is the better estimate, and the six-trade gain is
 luck. Without a faster reference than the market's there is no edge here to find by
 tuning the model.
+
+
+### 2026-12-03: stopped
+
+After the volatility fix the rule stood at 238 trades, 113 won, +89.7 at 05:15 UTC on
+2026-12-03, about 1.3 standard deviations above what fair prices give. Later the same
+day it hit its 100-dollar daily loss limit and stopped ordering, which gave all of that
+back. That is what fair prices predict, and it agrees with the calibration result above.
+The sandbox was switched off the same day.

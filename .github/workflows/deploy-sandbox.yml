@@ -1,9 +1,9 @@
 name: Deploy sandbox
 
-# The validation environment redeploys itself on every push to the `sandbox` branch;
-# `main` deploys nothing. It trades nothing
-# real, so no reviewer is needed; the `sandbox`
-# environment holds its own FLY_API_TOKEN scoped to the sandbox app.
+# The validation environment is switched off (maintainer decision, 2026-12-03): nothing
+# is being validated there and a running machine costs money. A push to the `sandbox`
+# branch now scales the app to zero machines instead of deploying it. To bring it back,
+# restore the `flyctl deploy` step from the history of this file.
 on:
   push:
     branches: [sandbox]
@@ -30,9 +30,6 @@ jobs:
       - uses: superfly/flyctl-actions/setup-flyctl@master
         with:
           version: 0.5.18
-      - run: >
-          flyctl deploy --remote-only --ha=false --strategy rolling
-          --config fly.sandbox.toml
-          --build-arg ARB_VERSION=sandbox-${GITHUB_SHA::7}
+      - run: flyctl scale count 0 --app sunshine-sandbox --yes
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
