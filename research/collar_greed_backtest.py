@@ -117,14 +117,16 @@ def open_collar(day, spot, vols, floor, tenor):
     return best[1:] if best else None
 
 
-def run(floor: float, tenor: int, threshold: int, first: dt.date, last: dt.date):
+def run(floor: float, tenor: int, threshold: int, first: dt.date, last: dt.date, wanted=None):
+    """`wanted(day)` replaces the sentiment threshold when given."""
     spots, greed = hourly_spot(), sentiment()
     collars = []
     day, busy_until = first, first
     while day <= last:
         level = greed.get(day)
         spot = spots.get(dt.datetime.combine(day, dt.time(CHECK_HOUR), dt.UTC))
-        if day >= busy_until and level is not None and level >= threshold and spot:
+        fire = wanted(day) if wanted else level is not None and level >= threshold
+        if day >= busy_until and fire and spot:
             found = open_collar(day, spot, traded_vols(day), floor, tenor)
             if found:
                 expiry, put_strike, call_strike, credit = found
@@ -136,7 +138,7 @@ def run(floor: float, tenor: int, threshold: int, first: dt.date, last: dt.date)
                         {
                             "day": day,
                             "expiry": expiry,
-                            "greed": level,
+                            "greed": level or 0,
                             "spot": spot,
                             "put": put_strike,
                             "call": call_strike,
