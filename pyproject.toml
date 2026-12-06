@@ -45,6 +45,7 @@ select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
 "tests/test_control.py" = ["RUF001", "RUF002", "RUF003"]
 "src/arb/control/*.py" = ["RUF001", "RUF002", "RUF003"]
 "tests/test_updown_live.py" = ["RUF001", "RUF002", "RUF003"]
+"tests/test_collar_advisor.py" = ["RUF001", "RUF002", "RUF003"]
 "src/arb/strategies/*.py" = ["RUF001", "RUF002", "RUF003"]
 
 [tool.mypy]

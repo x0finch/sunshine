@@ -14,3 +14,4 @@ strategies:
 # them holds a trading client or can reach the order path.
 advisors:
   - settings_file: strategy.trend_options.yaml
+  - settings_file: strategy.collar.yaml

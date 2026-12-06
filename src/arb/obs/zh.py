@@ -12,7 +12,8 @@ from datetime import UTC, date, datetime
 from decimal import ROUND_DOWN, Decimal
 from zoneinfo import ZoneInfo
 
-from arb.config import TrendSettings
+from arb.config import CollarSettings, TrendSettings
+from arb.core.collar import Collar, Mood, Reading
 from arb.core.trend import (
     TrendParams,
     TrendSignal,
@@ -375,3 +376,124 @@ def paper_summary(
         f"盈亏 {pnl:+,.2f}，投入 {staked:,.2f}，每笔收益率 {pnl / staked:+.1%}\n"
         f"模拟余额 {balance:,.2f}"
     )
+
+
+MOODS = {
+    "Extreme Fear": "极度恐惧",
+    "Fear": "恐惧",
+    "Neutral": "中性",
+    "Greed": "贪婪",
+    "Extreme Greed": "极度贪婪",
+}
+# What the rule did on its past signals; said with every list so it is not read as a sell call.
+COLLAR_RECORD = "历史（2020 年至今）：信号响过 7 次，2 次是大顶，5 次不是；3 个大顶漏过 1 个。"
+
+
+def _mood(mood: Mood | None) -> str:
+    if mood is None:
+        return "贪婪指数：没取到"
+    return f"贪婪指数：<b>{mood.value}</b>（{MOODS.get(mood.label, mood.label)}）"
+
+
+def _collar_reading(reading: Reading, settings: CollarSettings) -> list[str]:
+    params = settings.params
+    return [
+        f"离近 {params.high_days // 365} 年最高点（{reading.high:,.0f}）：{reading.from_high:+.1%}",
+        f"近 {params.rise_days} 天涨跌：{reading.rise:+.1%}",
+    ]
+
+
+def _collar_rule(settings: CollarSettings) -> str:
+    params = settings.params
+    return (
+        f"离最高点 {params.near_high:.0%} 以内，且近 {params.rise_days} 天涨幅不到 "
+        f"{params.max_rise:.0%}"
+    )
+
+
+def collar_offers(
+    reading: Reading,
+    mood: Mood | None,
+    found: list[Collar],
+    settings: CollarSettings,
+    now: datetime,
+    asked: bool,
+) -> str:
+    """Every zero-cost collar on offer, per coin held. Nothing is ordered by the service."""
+    if asked:
+        title = "<b>🛡 领口方案（手动查询）</b>"
+        state = "信号：<b>已触发</b>" if reading.fired else "信号：未触发，以下仅供参考"
+    else:
+        title = f"<b>🛡 领口信号 {reading.day:%Y-%m-%d}：价格在高位停住了</b>"
+        state = "这不是见顶信号，只表示现在买保险不花钱、被封顶的风险相对小"
+    lines = [
+        title,
+        f"BTC 指数 <code>{reading.price:,.0f}</code>　{_mood(mood)}",
+        *_collar_reading(reading, settings),
+        state,
+        "",
+    ]
+    if not found:
+        lines.append("此刻没有不花钱的领口：盘口上卖 call 收的钱不够付 put。")
+    else:
+        lines.append("<b>不花钱的领口</b>（每持有 1 BTC；保底 = 买 put，封顶 = 卖 call）")
+    expiry: datetime | None = None
+    for collar in found:
+        put, call = collar.put, collar.call
+        assert put.ask is not None and call.bid is not None
+        if put.contract.expiry != expiry:
+            expiry = put.contract.expiry
+            lines += ["", f"<b>{describe_expiry(expiry, now)}</b>"]
+        lines += [
+            f"保底 <code>{put.contract.strike:,.0f}</code>（{collar.floor:+.0%}）· "
+            f"封顶 <code>{call.contract.strike:,.0f}</code>（{collar.cap:+.0%}）· "
+            f"净收 {collar.credit.normalize():f} BTC（约 {collar.credit * reading.price:,.0f} U）",
+            f"　买 <code>{put.contract.instrument_id}</code> 卖一 {put.ask.normalize():f}；"
+            f"卖 <code>{call.contract.instrument_id}</code> 买一 {call.bid.normalize():f}",
+        ]
+    if found:
+        each = 1 / found[0].put.contract.multiplier
+        lines += [
+            "",
+            f"每 1 BTC 两边各 {each.normalize():f} 张。价格是此刻的盘口，下单前以实际盘口为准。",
+            "保底越近，封顶也越近；只给一部分币做，其余留着吃上涨。",
+        ]
+    lines += ["", COLLAR_RECORD, "只提示，不下单。"]
+    return "\n".join(lines)
+
+
+def collar_status(
+    seen: tuple[Reading, datetime] | None,
+    mood: Mood | None,
+    settings: CollarSettings,
+    pushed: date | None,
+    failed: bool,
+) -> list[str]:
+    """The collar advisor's lines on the status page."""
+    due = datetime.combine(date.today(), settings.check_time, tzinfo=UTC) + settings.delay
+    lines = [
+        "<b>领口提示</b> · 只提示，不下单",
+        f"每天 {LOCAL} {due.astimezone(DISPLAY_TZ):%H:%M} 检查一次",
+        _mood(mood),
+    ]
+    if seen is None:
+        lines.append("⚠️ 数据没取到，还没有结论" if failed else "程序刚启动，正在读取数据")
+        return lines
+    reading, _checked = seen
+    lines += [
+        *_collar_reading(reading, settings),
+        f"信号（{reading.day:%m-%d}）：<b>{'已触发' if reading.fired else '未触发'}</b>"
+        f"（条件：{_collar_rule(settings)}）",
+        f"最近一次推送：{f'{pushed:%m-%d}' if pushed else '启动以来没有'}",
+    ]
+    if failed:
+        lines.append("⚠️ 最近一次检查没取到数据，以上是之前的结论")
+    return lines
+
+
+def collar_failed(day: date) -> str:
+    return f"<b>⚠️ 领口提示 {day:%Y-%m-%d} 没算出来</b>\n数据没取到，明天照常检查。"
+
+
+def collar_unavailable() -> str:
+    return "⚠️ 领口方案没算出来：行情数据暂时取不到，请稍后再点。"
