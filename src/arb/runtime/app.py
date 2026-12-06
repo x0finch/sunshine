@@ -261,7 +261,7 @@ def collar_advisor(
     rest = OkxRest(demo=runtime.environment != "live", check_time_ms=0)
     advisor = CollarAdvisor(
         settings,
-        history=lambda: rest.daily_index_closes(settings.index_symbol, settings.params.high_days),
+        history=lambda days: rest.daily_index_closes(settings.index_symbol, days),
         price=lambda: rest.index_price(settings.index_symbol),
         chain=lambda: rest.option_chain(settings.family),
         mood=fear_greed,

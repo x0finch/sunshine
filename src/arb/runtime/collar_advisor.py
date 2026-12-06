@@ -27,6 +27,8 @@ log = logging.getLogger(__name__)
 POLL_SECS = 30.0
 RETRY_EVERY = timedelta(minutes=5)
 GIVE_UP_AFTER = timedelta(minutes=45)
+# A top-up re-reads this many days it already has, so a late-arriving close is not missed.
+TOP_UP_OVERLAP_DAYS = 2
 DATA_ERRORS = (IncompleteHistory, httpx.HTTPError, OkxError, KeyError, ValueError, TypeError)
 
 
@@ -34,7 +36,7 @@ class CollarAdvisor:
     def __init__(
         self,
         settings: CollarSettings,
-        history: Callable[[], Sequence[DailyPrice]],
+        history: Callable[[int], Sequence[DailyPrice]],
         price: Callable[[], Decimal],
         chain: Callable[[], Sequence[OptionQuote]],
         mood: Callable[[], Mood],
@@ -50,8 +52,9 @@ class CollarAdvisor:
         self._now = now
         self._done: date | None = None
         self._retry_at: datetime | None = None
-        # Daily closes change once a day and take many requests; the price is read fresh.
-        self._closes: tuple[date, Sequence[DailyPrice]] | None = None
+        # The full history takes many requests, so it is read once and then topped up
+        # with the days that have ended since. The price is read fresh every time.
+        self._closes: tuple[date, dict[date, DailyPrice]] | None = None
         # Written by this thread and by a button press, read by the status page.
         self._lock = threading.Lock()
         self._seen: tuple[Reading, datetime] | None = None
@@ -134,15 +137,28 @@ class CollarAdvisor:
             self._pushed = day
         self._send(zh.collar_offers(reading, mood, found, settings, now, asked=False))
 
+    def _history_for(self, day: date, days: int) -> list[DailyPrice]:
+        if self._closes is None:
+            known = {p.day: p for p in self._history(days)}
+        elif self._closes[0] == day:
+            return list(self._closes[1].values())
+        else:
+            known = dict(self._closes[1])
+            missing = (day - max(known)).days
+            known.update((p.day, p) for p in self._history(missing + TOP_UP_OVERLAP_DAYS))
+            for old in [d for d in known if d < day - timedelta(days=days)]:
+                del known[old]
+        self._closes = (day, known)
+        return list(known.values())
+
     def _look(
         self, now: datetime, with_chain: bool = True
     ) -> tuple[Reading, Mood | None, list[Collar]]:
         day = now.astimezone(UTC).date()
-        if self._closes is None or self._closes[0] != day:
-            self._closes = (day, self._history())
-        price = self._price()
         params = self._settings.params
-        reading = read(self._closes[1], price, day, params)
+        closes = self._history_for(day, params.high_days)
+        price = self._price()
+        reading = read(closes, price, day, params)
         try:
             mood: Mood | None = self._mood()
         except DATA_ERRORS as exc:

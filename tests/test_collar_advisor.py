@@ -46,6 +46,7 @@ class Rig:
         self.fail: Exception | None = None
         self.mood_fail: Exception | None = None
         self.history_calls = 0
+        self.asked: list[int] = []
         self.now = DUE
         self.advisor = CollarAdvisor(
             SETTINGS,
@@ -57,11 +58,12 @@ class Rig:
             now=lambda: self.now,
         )
 
-    def _history(self) -> list[DailyPrice]:
+    def _history(self, days: int) -> list[DailyPrice]:
         self.history_calls += 1
+        self.asked.append(days)
         if self.fail is not None:
             raise self.fail
-        return history(self.level, self.now.date())
+        return history(self.level, self.now.date())[-days:]
 
     def _mood(self) -> Mood:
         if self.mood_fail is not None:
@@ -174,3 +176,26 @@ def test_a_start_long_after_the_check_time_pushes_nothing_that_day() -> None:
     rig = Rig()
     rig.advisor.tick(DUE + SETTINGS.catchup + timedelta(minutes=1))
     assert rig.sent == [] and rig.history_calls == 0
+
+
+def test_after_the_first_read_only_the_days_since_are_fetched() -> None:
+    rig = Rig()
+    rig.advisor.on_request()
+    rig.now = DUE + timedelta(days=1)
+    rig.advisor.on_request()
+    rig.advisor.on_request()
+    rig.now = DUE + timedelta(days=4)
+    text = rig.advisor.on_request()
+    assert rig.asked == [SETTINGS.params.high_days, 4, 6]
+    assert "已触发" in text
+
+
+def test_a_failed_top_up_keeps_what_was_known_and_is_tried_again() -> None:
+    rig = Rig()
+    rig.advisor.on_request()
+    rig.now = DUE + timedelta(days=1)
+    rig.fail = httpx.ConnectError("down")
+    assert "没算出来" in rig.advisor.on_request()
+    rig.fail = None
+    assert "领口方案" in rig.advisor.on_request()
+    assert rig.asked == [SETTINGS.params.high_days, 4, 4]
