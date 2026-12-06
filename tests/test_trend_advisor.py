@@ -153,9 +153,18 @@ def test_the_status_page_gets_the_advisors_state() -> None:
     dear.advisor.tick(DUE)
     text = "\n".join(dear.advisor.status_lines())
     assert "期权偏贵" in text and "并且期权变便宜" in text and "未买" in text
+    assert text.count("<blockquote>") == text.count("</blockquote>") == 1
 
 
 def test_a_look_at_start_fills_the_page_without_sending() -> None:
     rig = Rig()
     rig.advisor.look(DUE + timedelta(hours=10))
     assert rig.sent == [] and "已发提示" in "\n".join(rig.advisor.status_lines())
+
+
+def test_the_overview_line_gives_the_verdict() -> None:
+    rig = Rig()
+    assert "读取中" in rig.advisor.summary()
+    rig.advisor.tick(DUE)
+    assert rig.advisor.summary().startswith("📈 <b>趋势提示</b> · ")
+    assert "读取中" not in rig.advisor.summary()

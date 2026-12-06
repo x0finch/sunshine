@@ -46,6 +46,7 @@ class Rig:
         self.fail: Exception | None = None
         self.mood_fail: Exception | None = None
         self.history_calls = 0
+        self.asked: list[int] = []
         self.now = DUE
         self.advisor = CollarAdvisor(
             SETTINGS,
@@ -57,11 +58,12 @@ class Rig:
             now=lambda: self.now,
         )
 
-    def _history(self) -> list[DailyPrice]:
+    def _history(self, days: int) -> list[DailyPrice]:
         self.history_calls += 1
+        self.asked.append(days)
         if self.fail is not None:
             raise self.fail
-        return history(self.level, self.now.date())
+        return history(self.level, self.now.date())[-days:]
 
     def _mood(self) -> Mood:
         if self.mood_fail is not None:
@@ -90,10 +92,13 @@ def test_a_signal_pushes_the_offers_once() -> None:
     text = rig.sent[0]
     assert "领口信号 2026-12-06" in text
     assert "BTC-USD-270226-90-P" in text and "BTC-USD-270226-115-C" in text
-    assert "极度贪婪" in text and "81" in text
-    assert "净收 0.001 BTC（约 0 U）" in text
+    assert "贪婪指数 <b>81</b> · 极度贪婪" in text
+    assert "     90  -10%       115  +15%       0 U" in text
+    assert "净收 0.001 BTC" in text
     assert "两边各 100 张" in text
     assert "2 次是大顶，5 次不是" in text
+    assert text.count("<pre>") == text.count("</pre>") == 1
+    assert text.count("<blockquote") == text.count("</blockquote>") == 2
     assert "不是见顶信号" in text
 
 
@@ -116,22 +121,22 @@ def test_without_a_signal_only_the_status_page_changes() -> None:
     rig.advisor.tick(DUE)
     assert rig.sent == []
     page = "\n".join(rig.advisor.status_lines())
-    assert "贪婪指数：<b>81</b>（极度贪婪）" in page
-    assert "未触发" in page and "+25.0%" in page
-    assert "启动以来没有" in page
+    assert "贪婪指数 <b>81</b> · 极度贪婪" in page
+    assert "信号未触发" in page and "+25.0%" in page
+    assert "最近推送：无" in page
 
 
 def test_the_status_page_names_the_last_push() -> None:
     rig = Rig()
     rig.advisor.tick(DUE)
     page = "\n".join(rig.advisor.status_lines())
-    assert "已触发" in page and "最近一次推送：12-06" in page
+    assert "信号已触发" in page and "最近推送：12-06" in page
 
 
 def test_a_request_lists_offers_whatever_the_signal_says_and_sends_nothing() -> None:
     rig = Rig(level=80.0)
     text = rig.advisor.on_request()
-    assert "手动查询" in text and "未触发，以下仅供参考" in text
+    assert "手动查询" in text and "信号未触发，以下仅供参考" in text
     assert "BTC-USD-270226-90-P" in text
     assert rig.sent == []
 
@@ -153,7 +158,7 @@ def test_a_missing_mood_index_does_not_stop_the_rule() -> None:
     rig = Rig()
     rig.mood_fail = httpx.ConnectError("down")
     rig.advisor.tick(DUE)
-    assert len(rig.sent) == 1 and "贪婪指数：没取到" in rig.sent[0]
+    assert len(rig.sent) == 1 and "贪婪指数 —（没取到）" in rig.sent[0]
 
 
 def test_missing_data_is_retried_then_reported_once() -> None:
@@ -174,3 +179,47 @@ def test_a_start_long_after_the_check_time_pushes_nothing_that_day() -> None:
     rig = Rig()
     rig.advisor.tick(DUE + SETTINGS.catchup + timedelta(minutes=1))
     assert rig.sent == [] and rig.history_calls == 0
+
+
+def test_after_the_first_read_only_the_days_since_are_fetched() -> None:
+    rig = Rig()
+    rig.advisor.on_request()
+    rig.now = DUE + timedelta(days=1)
+    rig.advisor.on_request()
+    rig.advisor.on_request()
+    rig.now = DUE + timedelta(days=4)
+    text = rig.advisor.on_request()
+    assert rig.asked == [SETTINGS.params.high_days, 4, 6]
+    assert "已触发" in text
+
+
+def test_a_failed_top_up_keeps_what_was_known_and_is_tried_again() -> None:
+    rig = Rig()
+    rig.advisor.on_request()
+    rig.now = DUE + timedelta(days=1)
+    rig.fail = httpx.ConnectError("down")
+    assert "没算出来" in rig.advisor.on_request()
+    rig.fail = None
+    assert "领口方案" in rig.advisor.on_request()
+    assert rig.asked == [SETTINGS.params.high_days, 4, 4]
+
+
+def test_the_overview_line_gives_the_mood_and_the_signal() -> None:
+    rig = Rig(level=80.0)
+    assert "读取中" in rig.advisor.summary()
+    rig.advisor.tick(DUE)
+    assert (
+        rig.advisor.summary()
+        == "🛡 <b>领口提示</b> · ⚪ 未触发\n　 🤑 贪婪指数 <b>81</b> · 极度贪婪"
+    )
+
+
+def test_a_message_too_long_for_telegram_drops_the_contract_details() -> None:
+    from arb.core.collar import offers, read
+    from arb.obs import zh
+
+    reading = read(history(100.0), D(100), DAY, SETTINGS.params)
+    found = offers(chain(), D(100), DAY, SETTINGS.params) * 60
+    text = zh.collar_offers(reading, None, found, SETTINGS, DUE, asked=True)
+    assert len(text) <= zh.COLLAR_MESSAGE_ROOM
+    assert "<pre>" in text and "合约与盘口" not in text

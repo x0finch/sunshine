@@ -12,7 +12,7 @@ from arb.config import Runtime
 from arb.control.service import ControlService, StrategyControl
 from arb.control.telegram import TelegramControl, split_message
 from arb.control.tunables import InvalidValue, RiskDirection, Tunable, effective
-from arb.control.types import Action, Reply, Status, Tool
+from arb.control.types import Action, Reply, Section, Status, Tool
 from arb.core.cycle import DailyCycle, Phase
 from arb.core.types import OptionKind
 from arb.risk.gate import RiskGate
@@ -70,10 +70,9 @@ class Rig:
         limits: RiskLimits = LIMITS,
         extra: tuple[StrategyControl, ...] = (),
         admins: frozenset[int] = frozenset({ME}),
-        tools: tuple[Tool, ...] = (),
+        sections: tuple[Section, ...] = (),
     ) -> None:
         self.store = MemoryStore()
-        self.extras: list[str] = []
         self.actions: list[Action] = []
         self.now = NOW
         self.status: Status | None = Status(
@@ -94,8 +93,7 @@ class Rig:
             now=lambda: self.now,
             boot=BOOT,
             viewer_chats=frozenset({GROUP}),
-            extras=lambda: self.extras,
-            tools=tools,
+            sections=sections,
         )
 
     def cmd(self, text: str, user: int = ME) -> Reply:
@@ -194,8 +192,8 @@ def test_one_strategy_goes_straight_to_its_page() -> None:
         "权益：<code>0.09996</code> BTC",
         "保证金率：<code>28.55</code>",
         "<b>均线期权</b> · 运行中",
-        f"<b>当前持仓</b>（按开仓时的参数）\n{HELD}\n{NOTES[0]}\n{NOTES[1]}",
-        "<b>下次开仓</b>\n杠杆：<code>1</code>（上限 2）",
+        f"<b>当前持仓</b>（按开仓时的参数）\n<blockquote>{HELD}\n{NOTES[0]}\n{NOTES[1]}",
+        "<b>下次开仓</b>\n<blockquote>杠杆：<code>1</code>（上限 2）",
         "到期目标天数：<code>7</code>",
     ):
         assert part in reply.text, part
@@ -312,7 +310,7 @@ def test_no_position_and_unrecorded_positions_show_no_marker() -> None:
     rig.service.record_open("sma_strike")
     rig.status = replace(rig.status, positions={}, notes={})  # type: ignore[type-var]
     page = rig.cmd("/status").text
-    assert "<b>当前持仓</b>\n无" in page and "与当前持仓不同" not in page
+    assert "<b>当前持仓</b>：无" in page and "与当前持仓不同" not in page
 
 
 # -- changes ----------------------------------------------------------------------------
@@ -681,47 +679,83 @@ def test_a_service_without_operators_offers_only_what_a_viewer_can_press() -> No
     assert verbs == {"view", "status"}
 
 
-def test_extra_lines_appear_under_every_page() -> None:
-    rig = Rig()
-    plain = rig.service.handle_command(ME, "me", "/status")
-    assert plain is not None and "advisor says" not in plain.text
-    rig.extras = ["<b>advisor says</b>", "nothing today"]
-    page = rig.service.handle_command(ME, "me", "/status")
-    assert page is not None and page.text.endswith("\n\n<b>advisor says</b>\nnothing today")
-    assert page.buttons == plain.buttons
+def advisor(answer=lambda: "three collars") -> Section:  # type: ignore[no-untyped-def]
+    return Section(
+        "collar",
+        "collar page",
+        lambda: "<b>collar</b> · quiet",
+        lambda: ["<b>collar advisor</b>", "nothing today"],
+        (Tool("offers", "collars", answer),),
+    )
 
 
-def test_a_tool_adds_a_button_that_answers_in_a_new_message() -> None:
+def find(reply: Reply, text: str):  # type: ignore[no-untyped-def]
+    return next(b for row in reply.buttons for b in row if b.text == text)
+
+
+def test_without_sections_one_strategy_still_opens_on_its_own_page() -> None:
+    page = Rig().cmd("/status")
+    assert "下次开仓" in page.text
+
+
+def test_with_sections_the_home_page_is_a_short_overview() -> None:
+    rig = Rig(sections=(advisor(),))
+    page = rig.cmd("/status")
+    assert "<b>collar</b> · quiet" in page.text
+    assert "nothing today" not in page.text and "下次开仓" not in page.text
+    assert find(page, "collar page") and find(page, "均线期权")
+
+
+def test_a_section_opens_on_its_own_page_with_its_tools_and_a_way_back() -> None:
+    rig = Rig(sections=(advisor(),))
+    page = rig.service.handle_button(ME, "me", find(rig.cmd("/status"), "collar page").data)
+    assert page.edit and page.text == "<b>collar advisor</b>\nnothing today"
+    assert find(page, "collars")
+    home = rig.service.handle_button(ME, "me", find(page, "← 返回").data)
+    assert "<b>collar</b> · quiet" in home.text
+
+
+def test_the_strategy_page_has_a_way_back_when_there_are_sections() -> None:
+    rig = Rig(sections=(advisor(),))
+    page = rig.press("view|sma_strike")
+    assert "下次开仓" in page.text and "nothing today" not in page.text
+    assert find(page, "← 返回")
+
+
+def test_a_tool_answers_in_a_new_message_and_changes_nothing() -> None:
     asked: list[int] = []
 
     def answer() -> str:
         asked.append(1)
         return "three collars"
 
-    rig = Rig(tools=(Tool("collar", "collars", answer),))
-    page = rig.cmd("/status")
-    button = next(b for row in page.buttons for b in row if b.text == "collars")
-    reply = rig.service.handle_button(ME, "me", button.data)
+    rig = Rig(sections=(advisor(answer),))
+    reply = rig.press("ask|collar|offers")
     assert reply.text == "three collars" and not reply.edit
     assert asked == [1]
     assert rig.actions == [] and rig.store.control_log == []
 
 
-def test_a_viewer_may_press_a_tool_button_and_a_stranger_may_not() -> None:
-    rig = Rig(tools=(Tool("collar", "collars", lambda: "three collars"),))
-    viewer = rig.service.handle_button(MEMBER, "them", f"{BOOT}|ask|collar", chat_id=GROUP)
+def test_a_viewer_may_open_a_section_and_press_its_tool_and_a_stranger_may_not() -> None:
+    rig = Rig(sections=(advisor(),))
+    page = rig.service.handle_button(MEMBER, "them", f"{BOOT}|section|collar", chat_id=GROUP)
+    assert "nothing today" in page.text
+    viewer = rig.service.handle_button(MEMBER, "them", f"{BOOT}|ask|collar|offers", chat_id=GROUP)
     assert viewer.text == "three collars"
-    stranger = rig.service.handle_button(STRANGER, "them", f"{BOOT}|ask|collar", chat_id=None)
+    stranger = rig.service.handle_button(STRANGER, "them", f"{BOOT}|ask|collar|offers")
     assert stranger.text == ""
 
 
-def test_an_unknown_tool_is_refused() -> None:
-    rig = Rig(tools=(Tool("collar", "collars", lambda: "x"),))
-    assert rig.press("ask|other").alert
+def test_an_unknown_section_or_tool_is_refused() -> None:
+    rig = Rig(sections=(advisor(),))
+    assert rig.press("section|other").alert
+    assert rig.press("ask|collar|other").alert
+    assert rig.press("ask|other|offers").alert
 
 
-def test_a_read_only_page_keeps_the_tool_button() -> None:
-    rig = Rig(admins=frozenset(), tools=(Tool("collar", "collars", lambda: "x"),))
+def test_a_read_only_bot_keeps_the_section_and_tool_buttons() -> None:
+    rig = Rig(admins=frozenset(), sections=(advisor(),))
     page = rig.service.handle_command(MEMBER, "them", "/status", chat_id=GROUP)
-    assert page is not None
-    assert any(b.text == "collars" for row in page.buttons for b in row)
+    assert page is not None and find(page, "collar page")
+    inside = rig.service.handle_button(MEMBER, "them", f"{BOOT}|section|collar", chat_id=GROUP)
+    assert find(inside, "collars") and find(inside, "← 返回")

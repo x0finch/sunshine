@@ -36,7 +36,7 @@ from arb.config import (
 )
 from arb.control.service import ControlService
 from arb.control.telegram import TelegramControl
-from arb.control.types import Tool
+from arb.control.types import Section, Tool
 from arb.core.decision import StrategyParams
 from arb.core.ports import Store
 from arb.obs.events import EventFanout
@@ -160,8 +160,7 @@ def option_seller_wiring(
     metrics: Metrics,
     outbox: Outbox,
     bots: list[TelegramControl],
-    extras: Callable[[], list[str]] = list,
-    tools: Sequence[Tool] = (),
+    sections: Sequence[Section] = (),
 ) -> Callable[[OptionSellerHost, StrategySettings, RiskSettings], None]:
     """How an option-selling strategy built by the framework gets its risk layer.
 
@@ -181,8 +180,7 @@ def option_seller_wiring(
             enqueue=host.actions.put,
             now=lambda: datetime.now(UTC),
             viewer_chats=runtime.telegram_viewer_chats,
-            extras=extras,
-            tools=tools,
+            sections=sections,
         )
 
         def params() -> StrategyParams:
@@ -261,7 +259,7 @@ def collar_advisor(
     rest = OkxRest(demo=runtime.environment != "live", check_time_ms=0)
     advisor = CollarAdvisor(
         settings,
-        history=lambda: rest.daily_index_closes(settings.index_symbol, settings.params.high_days),
+        history=lambda days: rest.daily_index_closes(settings.index_symbol, days),
         price=lambda: rest.index_price(settings.index_symbol),
         chain=lambda: rest.option_chain(settings.family),
         mood=fear_greed,
@@ -272,21 +270,26 @@ def collar_advisor(
 
 def build_advisors(
     listed: list[dict[str, str]], runtime: Runtime, poller: VenuePoller, outbox: Outbox
-) -> tuple[list[tuple[TrendAdvisor | CollarAdvisor, OkxRest]], list[Tool]]:
-    """Each advisor by the `advisor` name in its settings file, and the buttons they offer."""
+) -> tuple[list[tuple[TrendAdvisor | CollarAdvisor, OkxRest]], list[Section]]:
+    """Each advisor by the `advisor` name in its settings file, and its page for the bot."""
     advisors: list[tuple[TrendAdvisor | CollarAdvisor, OkxRest]] = []
-    tools: list[Tool] = []
+    sections: list[Section] = []
     for entry in listed:
         kind = yaml.safe_load((CONFIG_DIR / entry["settings_file"]).read_text())["advisor"]
         if kind == "trend_options":
-            advisors.append(trend_advisor(entry, runtime, poller, outbox))
+            trend, client = trend_advisor(entry, runtime, poller, outbox)
+            advisors.append((trend, client))
+            sections.append(Section("trend", "📈 趋势提示", trend.summary, trend.status_lines))
         elif kind == "collar":
             collar, client = collar_advisor(entry, runtime, outbox)
             advisors.append((collar, client))
-            tools.append(Tool("collar", "🛡 领口方案", collar.on_request))
+            ask = Tool("offers", "🛡 计算领口方案", collar.on_request)
+            sections.append(
+                Section("collar", "🛡 领口提示", collar.summary, collar.status_lines, (ask,))
+            )
         else:
             raise RuntimeError(f"unknown advisor: {kind}")
-    return advisors, tools
+    return advisors, sections
 
 
 def run() -> None:
@@ -337,14 +340,9 @@ def run() -> None:
         on_error=events.alert,
     )
     bots: list[TelegramControl] = []
-    advisors, tools = build_advisors(env.get("advisors", []), runtime, poller, outbox)
+    advisors, sections = build_advisors(env.get("advisors", []), runtime, poller, outbox)
 
-    def advice() -> list[str]:
-        return [line for advisor, _client in advisors for line in advisor.status_lines()]
-
-    wire = option_seller_wiring(
-        runtime, store, events, poller, metrics, outbox, bots, advice, tools
-    )
+    wire = option_seller_wiring(runtime, store, events, poller, metrics, outbox, bots, sections)
     shared.provide_wiring(wire)
     node = _build_node(runtime, settings, risk, with_exec=has_keys)
     node.add_strategy_from_config(
