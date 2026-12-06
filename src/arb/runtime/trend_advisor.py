@@ -73,6 +73,11 @@ class TrendAdvisor:
             seen, notice, failed = self._seen, self._last_notice, self._failed
         return zh.trend_status(seen, self._settings, notice, failed)
 
+    def summary(self) -> str:
+        with self._lock:
+            seen, failed = self._seen, self._failed
+        return zh.trend_summary(seen, failed)
+
     def look(self, now: datetime) -> None:
         """Fill the status page without advising: used once at start, when the day's
         check is already over or not yet due."""

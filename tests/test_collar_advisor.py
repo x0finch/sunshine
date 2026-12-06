@@ -199,3 +199,10 @@ def test_a_failed_top_up_keeps_what_was_known_and_is_tried_again() -> None:
     rig.fail = None
     assert "领口方案" in rig.advisor.on_request()
     assert rig.asked == [SETTINGS.params.high_days, 4, 4]
+
+
+def test_the_overview_line_gives_the_mood_and_the_signal() -> None:
+    rig = Rig(level=80.0)
+    assert "读取中" in rig.advisor.summary()
+    rig.advisor.tick(DUE)
+    assert rig.advisor.summary() == "<b>领口提示</b> · 贪婪指数 81（极度贪婪） · 未触发"

@@ -10,7 +10,7 @@ from decimal import Decimal
 from html import escape
 
 from arb.control.tunables import InvalidValue, Tunable, effective
-from arb.control.types import Action, Button, Keyboard, Reply, Status, Tool
+from arb.control.types import Action, Button, Keyboard, Reply, Section, Status
 from arb.core.ports import Store
 
 CONFIRM_TTL = timedelta(seconds=60)
@@ -18,7 +18,7 @@ STATE_NAMES = {"ACTIVE": "正常", "REDUCING": "只许平仓", "HALTED": "停机
 NO_PERMISSION = "无权操作"
 ADMIN_ONLY = "仅管理员可操作"
 READ_COMMANDS = ("start", "status", "help")
-READ_BUTTONS = ("open", "status", "view", "ask")
+READ_BUTTONS = ("open", "status", "view", "section", "ask")
 EXPIRED = "按钮已过期，请重新发送 /status"
 TAG = re.compile(r"<[^>]+>")
 HELP_FOOTER = (
@@ -81,8 +81,7 @@ class ControlService:
         now: Callable[[], datetime],
         boot: str | None = None,
         viewer_chats: frozenset[int] = frozenset(),
-        extras: Callable[[], list[str]] = list,
-        tools: Sequence[Tool] = (),
+        sections: Sequence[Section] = (),
     ) -> None:
         self._strategies = {s.name: s for s in strategies}
         self._store = store
@@ -91,9 +90,8 @@ class ControlService:
         # Chats whose members may look but not touch: they already see the notifications.
         self._viewer_chats = viewer_chats
         self._status = status
-        # Lines other parts of the service add under every page, such as an advisor's state.
-        self._extras = extras
-        self._tools = {tool.key: tool for tool in tools}
+        # Advisors and the like: one line each on the overview, a page each behind a button.
+        self._sections = {section.key: section for section in sections}
         self._enqueue = enqueue
         self._now = now
         # Buttons from before a restart carry an old value and are refused.
@@ -194,8 +192,15 @@ class ControlService:
             if control is None:
                 return Reply(notice=EXPIRED, alert=True)
             return replace(self._detail(control), edit=True, notice="已刷新")
+        if verb == "section":
+            section = self._sections.get(args[0]) if args else None
+            if section is None:
+                return Reply(notice=EXPIRED, alert=True)
+            return replace(self._section(section), edit=True, notice="已刷新")
         if verb == "ask":
-            tool = self._tools.get(args[0]) if args else None
+            section = self._sections.get(args[0]) if args else None
+            tools = {t.key: t for t in section.tools} if section else {}
+            tool = tools.get(args[1]) if len(args) > 1 else None
             if tool is None:
                 return Reply(notice=EXPIRED, alert=True)
             # A new message under the page: the answer is long and worth keeping.
@@ -222,12 +227,6 @@ class ControlService:
 
     def _page(self, lines: list[str], rows: list[tuple[Button, ...]]) -> Reply:
         """With no operator at all, a page offers only what a viewer can press."""
-        extra = self._extras()
-        if extra:
-            lines = [*lines, "", *extra]
-        if self._tools:
-            asks = tuple(self._button(t.label, "ask", t.key) for t in self._tools.values())
-            rows = [*rows, asks]
         if self._read_only:
             allowed = tuple(f"{self._boot}|{verb}" for verb in READ_BUTTONS)
             kept = [tuple(b for b in row if b.data.startswith(allowed)) for row in rows]
@@ -359,7 +358,7 @@ class ControlService:
 
     def _home(self) -> Reply:
         """One strategy: straight to its page. Several: an overview with a button each."""
-        if len(self._strategies) == 1:
+        if len(self._strategies) == 1 and not self._sections:
             return self._detail(next(iter(self._strategies.values())))
         return self._overview()
 
@@ -390,14 +389,29 @@ class ControlService:
             running = "⏸ 已暂停" if control.name in paused else "运行中"
             held = (status.positions.get(control.name) if status else None) or "无持仓"
             lines.append(f"<b>{escape(control.title)}</b> · {running} · {held}")
+        if self._sections:
+            lines.append("")
+            lines += [section.summary() for section in self._sections.values()]
         names = [self._button(c.title, "view", c.name) for c in self._strategies.values()]
+        names += [self._button(s.title, "section", s.key) for s in self._sections.values()]
         rows = [tuple(names[i : i + 2]) for i in range(0, len(names), 2)]
         rows.append((self._button("🔄 刷新", "status"), self._button("🛑 全部停机", "halt")))
         return self._page(lines, rows)
 
+    def _section(self, section: Section) -> Reply:
+        rows: list[tuple[Button, ...]] = []
+        if section.tools:
+            rows.append(
+                tuple(self._button(t.label, "ask", section.key, t.key) for t in section.tools)
+            )
+        rows.append(
+            (self._button("← 返回", "status"), self._button("🔄 刷新", "section", section.key))
+        )
+        return self._page(section.lines(), rows)
+
     def _detail(self, control: StrategyControl) -> Reply:
         status = self._status()
-        single = len(self._strategies) == 1
+        single = len(self._strategies) == 1 and not self._sections
         paused = control.name in self._store.paused()
         held = status.positions.get(control.name) if status else None
         used = self._store.open_params().get(control.name, {}) if held else {}

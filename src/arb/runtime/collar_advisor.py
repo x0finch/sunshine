@@ -75,6 +75,11 @@ class CollarAdvisor:
             seen, felt, pushed, failed = self._seen, self._felt, self._pushed, self._failed
         return zh.collar_status(seen, felt, self._settings, pushed, failed)
 
+    def summary(self) -> str:
+        with self._lock:
+            seen, felt, failed = self._seen, self._felt, self._failed
+        return zh.collar_summary(seen, felt, failed)
+
     def on_request(self) -> str:
         """The collars on offer right now, whatever the signal says."""
         now = self._now()

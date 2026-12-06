@@ -497,3 +497,24 @@ def collar_failed(day: date) -> str:
 
 def collar_unavailable() -> str:
     return "⚠️ 领口方案没算出来：行情数据暂时取不到，请稍后再点。"
+
+
+def trend_summary(seen: tuple[TrendSignal, datetime] | None, failed: bool) -> str:
+    """The trend advisor in one line, for the overview."""
+    if seen is None:
+        return f"<b>趋势提示</b> · {'数据没取到' if failed else '读取中'}"
+    verdicts = {Verdict.QUIET: "没有信号", Verdict.BUY: "有信号", Verdict.TOO_DEAR: "期权偏贵未买"}
+    return f"<b>趋势提示</b> · {verdicts[seen[0].verdict]}" + ("（数据未更新）" if failed else "")
+
+
+def collar_summary(seen: tuple[Reading, datetime] | None, mood: Mood | None, failed: bool) -> str:
+    """The collar advisor in one line, for the overview."""
+    felt = (
+        "贪婪指数 —"
+        if mood is None
+        else f"贪婪指数 {mood.value}（{MOODS.get(mood.label, mood.label)}）"
+    )
+    if seen is None:
+        return f"<b>领口提示</b> · {felt} · {'数据没取到' if failed else '读取中'}"
+    state = "已触发" if seen[0].fired else "未触发"
+    return f"<b>领口提示</b> · {felt} · {state}" + ("（数据未更新）" if failed else "")
