@@ -21,7 +21,12 @@ import statistics
 from collections import defaultdict
 
 CACHE = pathlib.Path(__file__).parent / ".cache"
-MONTHS = {m: i + 1 for i, m in enumerate("JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC".split())}
+MONTHS = {
+    m: i + 1
+    for i, m in enumerate(
+        ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"]
+    )
+}
 CHECK_HOUR = 9
 EXPIRY_HOUR = 8
 # Paid on top of the traded price when buying, given up when selling: half a spread.
