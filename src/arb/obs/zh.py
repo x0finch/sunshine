@@ -379,27 +379,30 @@ def paper_summary(
 
 
 MOODS = {
-    "Extreme Fear": "极度恐惧",
-    "Fear": "恐惧",
-    "Neutral": "中性",
-    "Greed": "贪婪",
-    "Extreme Greed": "极度贪婪",
+    "Extreme Fear": ("😱", "极度恐惧"),
+    "Fear": ("😟", "恐惧"),
+    "Neutral": ("😐", "中性"),
+    "Greed": ("🙂", "贪婪"),
+    "Extreme Greed": ("🤑", "极度贪婪"),
 }
 # What the rule did on its past signals; said with every list so it is not read as a sell call.
-COLLAR_RECORD = "历史（2020 年至今）：信号响过 7 次，2 次是大顶，5 次不是；3 个大顶漏过 1 个。"
+COLLAR_RECORD = "2020 年至今信号响过 7 次：2 次是大顶，5 次不是；3 个大顶漏过 1 个"
+# Telegram refuses a longer message, and a pushed message is not split.
+COLLAR_MESSAGE_ROOM = 3900
 
 
 def _mood(mood: Mood | None) -> str:
     if mood is None:
-        return "贪婪指数：没取到"
-    return f"贪婪指数：<b>{mood.value}</b>（{MOODS.get(mood.label, mood.label)}）"
+        return "贪婪指数 —（没取到）"
+    face, name = MOODS.get(mood.label, ("", mood.label))
+    return f"{face} 贪婪指数 <b>{mood.value}</b> · {name}"
 
 
 def _collar_reading(reading: Reading, settings: CollarSettings) -> list[str]:
     params = settings.params
     return [
-        f"离近 {params.high_days // 365} 年最高点（{reading.high:,.0f}）：{reading.from_high:+.1%}",
-        f"近 {params.rise_days} 天涨跌：{reading.rise:+.1%}",
+        f"距 {params.high_days // 365} 年高点 {reading.high:,.0f}：<b>{reading.from_high:+.1%}</b>",
+        f"近 {params.rise_days} 天：<b>{reading.rise:+.1%}</b>",
     ]
 
 
@@ -409,6 +412,29 @@ def _collar_rule(settings: CollarSettings) -> str:
         f"离最高点 {params.near_high:.0%} 以内，且近 {params.rise_days} 天涨幅不到 "
         f"{params.max_rise:.0%}"
     )
+
+
+def _collar_table(rows: list[Collar], price: Decimal) -> str:
+    """Numbers only, so the columns line up in a fixed-width block."""
+    lines = ["   保底            封顶          净收"]
+    for c in rows:
+        lines.append(
+            f"{c.put.contract.strike:>7,.0f} {c.floor:>+5.0%}   "
+            f"{c.call.contract.strike:>7,.0f} {c.cap:>+5.0%}   {c.credit * price:>5,.0f} U"
+        )
+    return "<pre>" + "\n".join(lines) + "</pre>"
+
+
+def _collar_legs(rows: list[Collar]) -> str:
+    lines = ["<b>合约与盘口</b>（点开）"]
+    for c in rows:
+        assert c.put.ask is not None and c.call.bid is not None
+        lines += [
+            f"买 <code>{c.put.contract.instrument_id}</code> @ {c.put.ask.normalize():f}",
+            f"卖 <code>{c.call.contract.instrument_id}</code> @ {c.call.bid.normalize():f}"
+            f"　净收 {c.credit.normalize():f} BTC",
+        ]
+    return "<blockquote expandable>" + "\n".join(lines) + "</blockquote>"
 
 
 def collar_offers(
@@ -421,45 +447,50 @@ def collar_offers(
 ) -> str:
     """Every zero-cost collar on offer, per coin held. Nothing is ordered by the service."""
     if asked:
-        title = "<b>🛡 领口方案（手动查询）</b>"
-        state = "信号：<b>已触发</b>" if reading.fired else "信号：未触发，以下仅供参考"
+        title = "🛡 <b>领口方案</b> · 手动查询"
+        state = "🟢 信号已触发" if reading.fired else "⚪ 信号未触发，以下仅供参考"
     else:
-        title = f"<b>🛡 领口信号 {reading.day:%Y-%m-%d}：价格在高位停住了</b>"
-        state = "这不是见顶信号，只表示现在买保险不花钱、被封顶的风险相对小"
-    lines = [
+        title = f"🛡 <b>领口信号 {reading.day:%Y-%m-%d}</b> · 价格在高位停住了"
+        state = "🟢 不是见顶信号：只表示现在买保险不花钱、被封顶的风险相对小"
+    head = [
         title,
-        f"BTC 指数 <code>{reading.price:,.0f}</code>　{_mood(mood)}",
-        *_collar_reading(reading, settings),
+        "<blockquote>"
+        + "\n".join(
+            [
+                f"BTC <b>{reading.price:,.0f}</b>　{_mood(mood)}",
+                *_collar_reading(reading, settings),
+            ]
+        )
+        + "</blockquote>",
         state,
-        "",
     ]
+    foot = ["", f"<i>{COLLAR_RECORD}。只提示，不下单。</i>"]
     if not found:
-        lines.append("此刻没有不花钱的领口：盘口上卖 call 收的钱不够付 put。")
-    else:
-        lines.append("<b>不花钱的领口</b>（每持有 1 BTC；保底 = 买 put，封顶 = 卖 call）")
-    expiry: datetime | None = None
+        return "\n".join([*head, "", "此刻没有不花钱的领口：卖 call 收的钱不够付 put。", *foot])
+    by_expiry: dict[datetime, list[Collar]] = {}
     for collar in found:
-        put, call = collar.put, collar.call
-        assert put.ask is not None and call.bid is not None
-        if put.contract.expiry != expiry:
-            expiry = put.contract.expiry
-            lines += ["", f"<b>{describe_expiry(expiry, now)}</b>"]
-        lines += [
-            f"保底 <code>{put.contract.strike:,.0f}</code>（{collar.floor:+.0%}）· "
-            f"封顶 <code>{call.contract.strike:,.0f}</code>（{collar.cap:+.0%}）· "
-            f"净收 {collar.credit.normalize():f} BTC（约 {collar.credit * reading.price:,.0f} U）",
-            f"　买 <code>{put.contract.instrument_id}</code> 卖一 {put.ask.normalize():f}；"
-            f"卖 <code>{call.contract.instrument_id}</code> 买一 {call.bid.normalize():f}",
-        ]
-    if found:
-        each = 1 / found[0].put.contract.multiplier
-        lines += [
-            "",
-            f"每 1 BTC 两边各 {each.normalize():f} 张。价格是此刻的盘口，下单前以实际盘口为准。",
-            "保底越近，封顶也越近；只给一部分币做，其余留着吃上涨。",
-        ]
-    lines += ["", COLLAR_RECORD, "只提示，不下单。"]
-    return "\n".join(lines)
+        by_expiry.setdefault(collar.put.contract.expiry, []).append(collar)
+    each = 1 / found[0].put.contract.multiplier
+    note = (
+        f"每持有 1 BTC：买 put 保底、卖 call 封顶，两边各 {each.normalize():f} 张。"
+        "净收按此刻盘口折算，下单前以实际盘口为准。"
+    )
+
+    def body(with_legs: bool) -> str:
+        lines = [*head, "", note]
+        for expiry, rows in by_expiry.items():
+            lines += [
+                "",
+                f"📅 <b>{describe_expiry(expiry, now)}</b>",
+                _collar_table(rows, reading.price),
+            ]
+            if with_legs:
+                lines.append(_collar_legs(rows))
+        lines += ["", "💡 保底越近，封顶也越近。只给一部分币做，其余留着吃上涨。", *foot]
+        return "\n".join(lines)
+
+    text = body(with_legs=True)
+    return text if len(text) <= COLLAR_MESSAGE_ROOM else body(with_legs=False)
 
 
 def collar_status(
@@ -469,22 +500,24 @@ def collar_status(
     pushed: date | None,
     failed: bool,
 ) -> list[str]:
-    """The collar advisor's lines on the status page."""
+    """The collar advisor's page."""
     due = datetime.combine(date.today(), settings.check_time, tzinfo=UTC) + settings.delay
-    lines = [
-        "<b>领口提示</b> · 只提示，不下单",
-        f"每天 {LOCAL} {due.astimezone(DISPLAY_TZ):%H:%M} 检查一次",
-        _mood(mood),
-    ]
+    lines = ["🛡 <b>领口提示</b> · 只提示，不下单"]
     if seen is None:
-        lines.append("⚠️ 数据没取到，还没有结论" if failed else "程序刚启动，正在读取数据")
+        lines += [
+            f"<blockquote>{_mood(mood)}</blockquote>",
+            "⚠️ 数据没取到，还没有结论" if failed else "⏳ 程序刚启动，正在读取数据",
+        ]
         return lines
     reading, _checked = seen
+    box = [f"BTC <b>{reading.price:,.0f}</b>　{_mood(mood)}", *_collar_reading(reading, settings)]
     lines += [
-        *_collar_reading(reading, settings),
-        f"信号（{reading.day:%m-%d}）：<b>{'已触发' if reading.fired else '未触发'}</b>"
-        f"（条件：{_collar_rule(settings)}）",
-        f"最近一次推送：{f'{pushed:%m-%d}' if pushed else '启动以来没有'}",
+        "<blockquote>" + "\n".join(box) + "</blockquote>",
+        f"{'🟢 信号已触发' if reading.fired else '⚪ 信号未触发'}（{reading.day:%m-%d}）",
+        "",
+        f"<i>触发条件：{_collar_rule(settings)}</i>",
+        f"<i>每天{LOCAL} {due.astimezone(DISPLAY_TZ):%H:%M} 检查 · "
+        f"最近推送：{f'{pushed:%m-%d}' if pushed else '无'}</i>",
     ]
     if failed:
         lines.append("⚠️ 最近一次检查没取到数据，以上是之前的结论")
@@ -492,7 +525,7 @@ def collar_status(
 
 
 def collar_failed(day: date) -> str:
-    return f"<b>⚠️ 领口提示 {day:%Y-%m-%d} 没算出来</b>\n数据没取到，明天照常检查。"
+    return f"⚠️ <b>领口提示 {day:%Y-%m-%d} 没算出来</b>\n数据没取到，明天照常检查。"
 
 
 def collar_unavailable() -> str:
@@ -502,19 +535,20 @@ def collar_unavailable() -> str:
 def trend_summary(seen: tuple[TrendSignal, datetime] | None, failed: bool) -> str:
     """The trend advisor in one line, for the overview."""
     if seen is None:
-        return f"<b>趋势提示</b> · {'数据没取到' if failed else '读取中'}"
-    verdicts = {Verdict.QUIET: "没有信号", Verdict.BUY: "有信号", Verdict.TOO_DEAR: "期权偏贵未买"}
-    return f"<b>趋势提示</b> · {verdicts[seen[0].verdict]}" + ("（数据未更新）" if failed else "")
+        return f"📈 <b>趋势提示</b> · {'数据没取到' if failed else '读取中'}"
+    verdicts = {
+        Verdict.QUIET: "⚪ 没有信号",
+        Verdict.BUY: "🟢 有信号",
+        Verdict.TOO_DEAR: "🟡 期权偏贵未买",
+    }
+    return f"📈 <b>趋势提示</b> · {verdicts[seen[0].verdict]}" + (
+        "（数据未更新）" if failed else ""
+    )
 
 
 def collar_summary(seen: tuple[Reading, datetime] | None, mood: Mood | None, failed: bool) -> str:
     """The collar advisor in one line, for the overview."""
-    felt = (
-        "贪婪指数 —"
-        if mood is None
-        else f"贪婪指数 {mood.value}（{MOODS.get(mood.label, mood.label)}）"
-    )
     if seen is None:
-        return f"<b>领口提示</b> · {felt} · {'数据没取到' if failed else '读取中'}"
-    state = "已触发" if seen[0].fired else "未触发"
-    return f"<b>领口提示</b> · {felt} · {state}" + ("（数据未更新）" if failed else "")
+        return f"🛡 <b>领口提示</b> · {'数据没取到' if failed else '读取中'}"
+    state = "🟢 已触发" if seen[0].fired else "⚪ 未触发"
+    return f"🛡 <b>领口提示</b> · {state}\n　 {_mood(mood)}" + ("（数据未更新）" if failed else "")

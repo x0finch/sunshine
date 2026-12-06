@@ -388,7 +388,7 @@ class ControlService:
         for control in self._strategies.values():
             running = "⏸ 已暂停" if control.name in paused else "运行中"
             held = (status.positions.get(control.name) if status else None) or "无持仓"
-            lines.append(f"<b>{escape(control.title)}</b> · {running} · {held}")
+            lines.append(f"⚙️ <b>{escape(control.title)}</b> · {running} · {held}")
         if self._sections:
             lines.append("")
             lines += [section.summary() for section in self._sections.values()]

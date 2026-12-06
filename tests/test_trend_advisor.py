@@ -165,5 +165,5 @@ def test_the_overview_line_gives_the_verdict() -> None:
     rig = Rig()
     assert "读取中" in rig.advisor.summary()
     rig.advisor.tick(DUE)
-    assert rig.advisor.summary().startswith("<b>趋势提示</b> · ")
+    assert rig.advisor.summary().startswith("📈 <b>趋势提示</b> · ")
     assert "读取中" not in rig.advisor.summary()
