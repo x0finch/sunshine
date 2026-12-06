@@ -22,6 +22,7 @@ USER_AGENT = "Mozilla/5.0 (compatible; arb-service)"
 DAY_MS = 86_400_000
 # Hourly, so any whole-hour check time has a candle that opens on it.
 CANDLE_BAR = "1H"
+DAILY_BAR = "1Dutc"
 CANDLE_PAGE = 100
 MAX_CANDLE_PAGES = 12
 # The venue allows ten candle requests in two seconds, shared with the poller's own
@@ -131,6 +132,35 @@ class OkxRest:
         return [
             DailyPrice(datetime.fromtimestamp(ts / 1000, UTC).date(), price) for ts, price in latest
         ]
+
+    def daily_index_closes(self, index_symbol: str, days: int) -> list[DailyPrice]:
+        """The index at the end of each of the last `days` completed UTC days."""
+        found: dict[int, Decimal] = {}
+        after = ""
+        for page in range(days // CANDLE_PAGE + 2):
+            if page:
+                time.sleep(LONG_HISTORY_PAUSE_SECS)
+            params = {"instId": index_symbol, "bar": DAILY_BAR, "limit": str(CANDLE_PAGE)}
+            if after:
+                params["after"] = after
+            rows = self._get("/api/v5/market/history-index-candles", params, signed=False)
+            if not rows:
+                break
+            for row in rows:
+                # The last field marks a finished candle; today's is still moving.
+                if row[5] == "1":
+                    found[int(row[0])] = Decimal(row[4])
+            after = rows[-1][0]
+            if len(found) >= days:
+                break
+        latest = sorted(found.items())[-days:]
+        return [
+            DailyPrice(datetime.fromtimestamp(ts / 1000, UTC).date(), price) for ts, price in latest
+        ]
+
+    def index_price(self, index_symbol: str) -> Decimal:
+        rows = self._get("/api/v5/market/index-tickers", {"instId": index_symbol}, signed=False)
+        return Decimal(rows[0]["idxPx"])
 
     def option_chain(self, family: str) -> list[OptionQuote]:
         """Every listed option of a family with its offer and delta, from public endpoints.
