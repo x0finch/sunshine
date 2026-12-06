@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
@@ -29,6 +29,15 @@ class Reply:
     notice: str = ""
     edit: bool = False
     alert: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class Tool:
+    """A read-only question a button asks: it changes nothing and answers with text."""
+
+    key: str
+    label: str
+    answer: Callable[[], str]
 
 
 class Responder(Protocol):

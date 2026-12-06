@@ -12,7 +12,7 @@ from arb.config import Runtime
 from arb.control.service import ControlService, StrategyControl
 from arb.control.telegram import TelegramControl, split_message
 from arb.control.tunables import InvalidValue, RiskDirection, Tunable, effective
-from arb.control.types import Action, Reply, Status
+from arb.control.types import Action, Reply, Status, Tool
 from arb.core.cycle import DailyCycle, Phase
 from arb.core.types import OptionKind
 from arb.risk.gate import RiskGate
@@ -70,6 +70,7 @@ class Rig:
         limits: RiskLimits = LIMITS,
         extra: tuple[StrategyControl, ...] = (),
         admins: frozenset[int] = frozenset({ME}),
+        tools: tuple[Tool, ...] = (),
     ) -> None:
         self.store = MemoryStore()
         self.extras: list[str] = []
@@ -94,6 +95,7 @@ class Rig:
             boot=BOOT,
             viewer_chats=frozenset({GROUP}),
             extras=lambda: self.extras,
+            tools=tools,
         )
 
     def cmd(self, text: str, user: int = ME) -> Reply:
@@ -687,3 +689,39 @@ def test_extra_lines_appear_under_every_page() -> None:
     page = rig.service.handle_command(ME, "me", "/status")
     assert page is not None and page.text.endswith("\n\n<b>advisor says</b>\nnothing today")
     assert page.buttons == plain.buttons
+
+
+def test_a_tool_adds_a_button_that_answers_in_a_new_message() -> None:
+    asked: list[int] = []
+
+    def answer() -> str:
+        asked.append(1)
+        return "three collars"
+
+    rig = Rig(tools=(Tool("collar", "collars", answer),))
+    page = rig.cmd("/status")
+    button = next(b for row in page.buttons for b in row if b.text == "collars")
+    reply = rig.service.handle_button(ME, "me", button.data)
+    assert reply.text == "three collars" and not reply.edit
+    assert asked == [1]
+    assert rig.actions == [] and rig.store.control_log == []
+
+
+def test_a_viewer_may_press_a_tool_button_and_a_stranger_may_not() -> None:
+    rig = Rig(tools=(Tool("collar", "collars", lambda: "three collars"),))
+    viewer = rig.service.handle_button(MEMBER, "them", f"{BOOT}|ask|collar", chat_id=GROUP)
+    assert viewer.text == "three collars"
+    stranger = rig.service.handle_button(STRANGER, "them", f"{BOOT}|ask|collar", chat_id=None)
+    assert stranger.text == ""
+
+
+def test_an_unknown_tool_is_refused() -> None:
+    rig = Rig(tools=(Tool("collar", "collars", lambda: "x"),))
+    assert rig.press("ask|other").alert
+
+
+def test_a_read_only_page_keeps_the_tool_button() -> None:
+    rig = Rig(admins=frozenset(), tools=(Tool("collar", "collars", lambda: "x"),))
+    page = rig.service.handle_command(MEMBER, "them", "/status", chat_id=GROUP)
+    assert page is not None
+    assert any(b.text == "collars" for row in page.buttons for b in row)

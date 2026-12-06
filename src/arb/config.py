@@ -10,6 +10,7 @@ from typing import Any
 import yaml
 
 from arb.core.chaser import ChaserParams
+from arb.core.collar import CollarParams
 from arb.core.decision import StrategyParams
 from arb.core.trend import TrendParams
 from arb.risk.limits import RiskLimits
@@ -60,6 +61,18 @@ class TrendSettings:
     delay: timedelta
     catchup: timedelta
     params: TrendParams
+
+
+@dataclass(frozen=True, slots=True)
+class CollarSettings:
+    family: str
+    index_symbol: str
+    check_time: time
+    delay: timedelta
+    catchup: timedelta
+    # While a signal lasts, say it again only after this long.
+    repeat_after: timedelta
+    params: CollarParams
 
 
 @dataclass(frozen=True, slots=True)
@@ -197,6 +210,29 @@ def load_trend(path: Path) -> TrendSettings:
             target_days=int(days["target"]),
             target_delta=_required(raw["target_delta"]),
             budget=_required(raw["budget"]),
+        ),
+    )
+
+
+def load_collar(path: Path) -> CollarSettings:
+    raw = yaml.safe_load(path.read_text())
+    days = raw["expiry_days"]
+    return CollarSettings(
+        family=raw["family"],
+        index_symbol=raw["index_symbol"],
+        check_time=_time(raw["check_time_utc"]),
+        delay=timedelta(minutes=float(raw["delay_mins"])),
+        catchup=timedelta(hours=float(raw["catchup_hours"])),
+        repeat_after=timedelta(days=float(raw["repeat_after_days"])),
+        params=CollarParams(
+            high_days=int(raw["high_days"]),
+            near_high=_required(raw["near_high"]),
+            rise_days=int(raw["rise_days"]),
+            max_rise=_required(raw["max_rise"]),
+            min_days=int(days["min"]),
+            max_days=int(days["max"]),
+            floors=tuple(_required(f) for f in raw["floors"]),
+            floor_slack=_required(raw["floor_slack"]),
         ),
     )
 

@@ -1,0 +1,25 @@
+# Advice only: this rule never sends an order. It shows market mood every day and, when
+# the price sits near its high while the rise has slowed, lists collars that cost
+# nothing (buy a put, sell a call that pays for it) for a holder of the coin. The same
+# list is available on request from the status page. Values marked "backtest" come from
+# research/collar_trigger_backtest.py: seven spells since 2020, two at a cycle high, one
+# cycle high missed.
+advisor: collar
+family: BTC-USD
+index_symbol: BTC-USD
+
+check_time_utc: "09:00"       # backtest
+delay_mins: 7
+catchup_hours: 6
+# A spell lasted up to 13 days in the backtest; one message covers it.
+repeat_after_days: 14
+
+# "The high" is the highest daily close in four years, long enough to span a cycle.
+high_days: 1460
+near_high: "0.03"             # backtest
+rise_days: 30                 # backtest
+max_rise: "0.10"              # backtest
+# 60 to 90 days held up across the backtest's settings; 30 days did not.
+expiry_days: {min: 45, max: 120}
+floors: ["0.05", "0.10", "0.15", "0.20", "0.25"]
+floor_slack: "0.03"
