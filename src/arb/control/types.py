@@ -40,6 +40,21 @@ class Tool:
     answer: Callable[[], str]
 
 
+@dataclass(frozen=True, slots=True)
+class Section:
+    """Something beside the strategies that reports its own state, such as an advisor.
+
+    The overview shows `summary` as one line; its own page shows `lines` and a button
+    for each tool.
+    """
+
+    key: str
+    title: str
+    summary: Callable[[], str]
+    lines: Callable[[], list[str]]
+    tools: tuple[Tool, ...] = ()
+
+
 class Responder(Protocol):
     """What a chat transport needs from whatever answers commands and buttons."""
 
