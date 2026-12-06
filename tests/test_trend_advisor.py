@@ -153,6 +153,7 @@ def test_the_status_page_gets_the_advisors_state() -> None:
     dear.advisor.tick(DUE)
     text = "\n".join(dear.advisor.status_lines())
     assert "期权偏贵" in text and "并且期权变便宜" in text and "未买" in text
+    assert text.count("<blockquote>") == text.count("</blockquote>") == 1
 
 
 def test_a_look_at_start_fills_the_page_without_sending() -> None:

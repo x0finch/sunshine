@@ -192,8 +192,8 @@ def test_one_strategy_goes_straight_to_its_page() -> None:
         "权益：<code>0.09996</code> BTC",
         "保证金率：<code>28.55</code>",
         "<b>均线期权</b> · 运行中",
-        f"<b>当前持仓</b>（按开仓时的参数）\n{HELD}\n{NOTES[0]}\n{NOTES[1]}",
-        "<b>下次开仓</b>\n杠杆：<code>1</code>（上限 2）",
+        f"<b>当前持仓</b>（按开仓时的参数）\n<blockquote>{HELD}\n{NOTES[0]}\n{NOTES[1]}",
+        "<b>下次开仓</b>\n<blockquote>杠杆：<code>1</code>（上限 2）",
         "到期目标天数：<code>7</code>",
     ):
         assert part in reply.text, part
@@ -310,7 +310,7 @@ def test_no_position_and_unrecorded_positions_show_no_marker() -> None:
     rig.service.record_open("sma_strike")
     rig.status = replace(rig.status, positions={}, notes={})  # type: ignore[type-var]
     page = rig.cmd("/status").text
-    assert "<b>当前持仓</b>\n无" in page and "与当前持仓不同" not in page
+    assert "<b>当前持仓</b>：无" in page and "与当前持仓不同" not in page
 
 
 # -- changes ----------------------------------------------------------------------------

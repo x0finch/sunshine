@@ -375,11 +375,11 @@ class ControlService:
         state = STATE_NAMES.get(status.trading_state, status.trading_state)
         equity = "—" if status.equity is None else f"{status.equity:.5f}"
         margin = "—" if status.margin_ratio is None else f"{status.margin_ratio:.2f}"
-        return [
-            title,
-            f"交易状态：<b>{state}</b>",
-            f"权益：<code>{equity}</code> BTC　保证金率：<code>{margin}</code>",
-        ]
+        box = (
+            f"交易状态：<b>{state}</b>\n"
+            f"权益：<code>{equity}</code> BTC　保证金率：<code>{margin}</code>"
+        )
+        return [title, f"<blockquote>{box}</blockquote>"]
 
     def _overview(self) -> Reply:
         status = self._status()
@@ -418,23 +418,27 @@ class ControlService:
         lines = [
             *self._account_lines(status),
             "",
-            f"<b>{escape(control.title)}</b> · {'⏸ 已暂停开仓' if paused else '运行中'}",
+            f"⚙️ <b>{escape(control.title)}</b> · {'⏸ 已暂停开仓' if paused else '运行中'}",
             "",
         ]
         if held:
-            lines += ["<b>当前持仓</b>（按开仓时的参数）", held]
-            lines += status.notes.get(control.name, ()) if status else ()
+            box = [held, *(status.notes.get(control.name, ()) if status else ())]
             if used:
-                lines.append(
+                box.append(
                     " · ".join(
                         f"{t.label} {escape(used[t.key])}"
                         for t in control.tunables
                         if t.key in used
                     )
                 )
+            lines += [
+                "📦 <b>当前持仓</b>（按开仓时的参数）",
+                "<blockquote>" + "\n".join(box) + "</blockquote>",
+            ]
         else:
-            lines += ["<b>当前持仓</b>", "无"]
-        lines += ["", "<b>下次开仓</b>"]
+            lines.append("📦 <b>当前持仓</b>：无")
+        lines += ["", "🎛 <b>下次开仓</b>"]
+        settings: list[str] = []
         values = self.params(control.name)
         for tunable in control.tunables:
             cap = control.caps.get(tunable.key)
@@ -443,7 +447,8 @@ class ControlService:
             # Only a recorded value can differ; a position opened before values were
             # recorded shows no marker rather than a guess.
             pending = " ← 与当前持仓不同" if used.get(tunable.key, shown) != shown else ""
-            lines.append(f"{tunable.label}：<code>{shown}</code>{suffix}{pending}")
+            settings.append(f"{tunable.label}：<code>{shown}</code>{suffix}{pending}")
+        lines.append("<blockquote>" + "\n".join(settings) + "</blockquote>")
 
         rows: list[tuple[Button, ...]] = [
             tuple(
