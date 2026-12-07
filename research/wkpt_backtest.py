@@ -388,8 +388,7 @@ def main() -> None:
         for scenario in ("mark", "mark+fee", "bid+fee"):
             r = run(quotes, venue, scenario)
             results[f"{venue} {scenario}"] = r
-            label = "mid" if venue == "okx" and scenario != "bid+fee" else scenario
-            label = label.replace("mark", "mid") if venue == "okx" else label
+            label = scenario.replace("mark", "mid") if venue == "okx" else scenario
             rows.append((f"{venue} {label}, full history", r))
     if d_quotes:
         start, end = d_quotes[0].friday, d_quotes[-1].friday
