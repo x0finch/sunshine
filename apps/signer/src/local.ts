@@ -1,0 +1,64 @@
+// The signer's own storage (a Fly volume): only what the item store must not be trusted for.
+import { closeSync, fsyncSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
+import type { ChainHead } from "./chain.ts";
+
+export interface LocalState {
+  /** The last receipt this signer wrote; a chain that ends before it lost its tail. */
+  head: ChainHead | null;
+  /** The next nonce each strategy may use. */
+  nonces: Record<string, number>;
+  /** Items that passed their checks and wait for approval; their nonce is already spent. */
+  waiting: string[];
+  /** Items handed to the venue whose outcome no receipt records yet: ask, never resend blind. */
+  placing: string[];
+  /** Set when the signer may only reduce risk; cleared only by a human's approval. */
+  tightenOnly: string | null;
+}
+
+export function emptyState(): LocalState {
+  return { head: null, nonces: {}, waiting: [], placing: [], tightenOnly: null };
+}
+
+export interface Local {
+  load(): LocalState | null;
+  save(state: LocalState): void;
+}
+
+export class LocalFile implements Local {
+  private readonly path: string;
+
+  constructor(path: string) {
+    this.path = path;
+  }
+
+  load(): LocalState | null {
+    let text: string;
+    try {
+      text = readFileSync(this.path, "utf8");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw error;
+    }
+    return { ...emptyState(), ...(JSON.parse(text) as Partial<LocalState>) };
+  }
+
+  /** Write, flush, then rename, so a crash leaves either the old file or the new one. */
+  save(state: LocalState): void {
+    const tmp = `${this.path}.tmp`;
+    const fd = openSync(tmp, "w");
+    try {
+      writeFileSync(fd, JSON.stringify(state));
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(tmp, this.path);
+    const dir = openSync(dirname(this.path), "r");
+    try {
+      fsyncSync(dir);
+    } finally {
+      closeSync(dir);
+    }
+  }
+}

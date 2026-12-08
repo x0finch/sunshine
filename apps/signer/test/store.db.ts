@@ -60,7 +60,11 @@ describe("item store accounts", () => {
   });
 
   it("refuses an account that was never granted anything", async () => {
-    await asRole(store.url, "postgres", "CREATE ROLE stranger NOLOGIN");
+    await asRole(
+      store.url,
+      "postgres",
+      "DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'stranger') THEN CREATE ROLE stranger NOLOGIN; END IF; END $$",
+    );
     await expect(asRole(store.url, "stranger", "SELECT * FROM items")).rejects.toThrow(
       /permission denied/,
     );

@@ -1,0 +1,136 @@
+import { createHmac } from "node:crypto";
+import { describe, expect, it } from "vite-plus/test";
+import { OkxVenue, decimal } from "../src/okx.ts";
+
+interface Call {
+  url: string;
+  init: RequestInit;
+}
+
+function venue(reply: (call: Call) => Response | Promise<Response>, demo = true) {
+  const calls: Call[] = [];
+  const v = new OkxVenue(
+    { apiKey: "key", secret: "secret", passphrase: "pass" },
+    {
+      demo,
+      now: () => new Date("2026-12-08T09:08:57.715Z"),
+      fetch: (async (url: string, init: RequestInit) => {
+        const call = { url, init };
+        calls.push(call);
+        return reply(call);
+      }) as typeof fetch,
+    },
+  );
+  return { v, calls };
+}
+
+const json = (body: object, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+const ref = { clOrdId: "abc", subaccount: "sma", instrument: "BTC-USD-261218-92000-P" };
+
+describe("OKX client", () => {
+  it("signs timestamp + method + path + body as the docs describe", async () => {
+    const { v, calls } = venue(() =>
+      json({ code: "0", msg: "", data: [{ ordId: "1", sCode: "0", sMsg: "" }] }),
+    );
+    await v.place({ ...ref, side: "sell", size: "12", price: "0.0155" });
+    const call = calls[0]!;
+    const headers = call.init.headers as Record<string, string>;
+    const body = call.init.body as string;
+    const want = createHmac("sha256", "secret")
+      .update(`2026-12-08T09:08:57.715ZPOST/api/v5/trade/order${body}`)
+      .digest("base64");
+    expect(headers["OK-ACCESS-SIGN"]).toBe(want);
+    expect(headers["x-simulated-trading"]).toBe("1");
+    expect(JSON.parse(body)).toEqual({
+      instId: ref.instrument,
+      tdMode: "cross",
+      clOrdId: "abc",
+      side: "sell",
+      ordType: "limit",
+      px: "0.0155",
+      sz: "12",
+    });
+  });
+
+  it("signs the query string of a GET as part of the path", async () => {
+    const { v, calls } = venue(() =>
+      json({ code: "51603", msg: "Order does not exist", data: [] }),
+    );
+    expect(await v.query(ref)).toEqual({ kind: "absent" });
+    const path = new URL(calls[0]!.url).pathname + new URL(calls[0]!.url).search;
+    const headers = calls[0]!.init.headers as Record<string, string>;
+    const want = createHmac("sha256", "secret")
+      .update(`2026-12-08T09:08:57.715ZGET${path}`)
+      .digest("base64");
+    expect(headers["OK-ACCESS-SIGN"]).toBe(want);
+  });
+
+  it("never marks live orders as demo ones", async () => {
+    const { v, calls } = venue(() => json({ code: "0", msg: "", data: [] }), false);
+    await v.cancel(ref);
+    expect(
+      (calls[0]!.init.headers as Record<string, string>)["x-simulated-trading"],
+    ).toBeUndefined();
+  });
+
+  it("tells a refusal from a lost answer", async () => {
+    const refused = venue(() =>
+      json({
+        code: "1",
+        msg: "",
+        data: [{ ordId: "", sCode: "51008", sMsg: "Insufficient balance" }],
+      }),
+    );
+    expect(await refused.v.place({ ...ref, side: "sell", size: "1", price: "1" })).toEqual({
+      kind: "refused",
+      reason: "51008 Insufficient balance",
+    });
+    const lost = venue(() => {
+      throw new Error("socket hang up");
+    });
+    expect(await lost.v.place({ ...ref, side: "sell", size: "1", price: "1" })).toEqual({
+      kind: "unknown",
+    });
+    const down = venue(() => json({}, 503));
+    expect(await down.v.place({ ...ref, side: "sell", size: "1", price: "1" })).toEqual({
+      kind: "unknown",
+    });
+  });
+
+  it("reads order states", async () => {
+    const row = (state: string, accFillSz: string, avgPx: string) =>
+      venue(() => json({ code: "0", msg: "", data: [{ ordId: "7", state, accFillSz, avgPx }] })).v;
+    expect(await row("live", "0", "").query(ref)).toEqual({
+      kind: "live",
+      venueOrderId: "7",
+      filled: "0",
+      avgPrice: null,
+    });
+    expect(await row("partially_filled", "5", "0.0150").query(ref)).toEqual({
+      kind: "live",
+      venueOrderId: "7",
+      filled: "5",
+      avgPrice: "0.015",
+    });
+    expect(await row("filled", "12", "0.0155").query(ref)).toEqual({
+      kind: "done",
+      filled: "12",
+      avgPrice: "0.0155",
+    });
+    expect(await row("canceled", "0", "").query(ref)).toEqual({
+      kind: "done",
+      filled: "0",
+      avgPrice: null,
+    });
+    expect(await row("weird", "0", "").query(ref)).toEqual({ kind: "failed" });
+  });
+
+  it("normalises venue decimals to the contract form", () => {
+    expect(decimal("12.0")).toBe("12");
+    expect(decimal("0.01550")).toBe("0.0155");
+    expect(decimal("007")).toBe("7");
+    expect(decimal("")).toBeNull();
+    expect(() => decimal("-1")).toThrow("not a decimal");
+  });
+});

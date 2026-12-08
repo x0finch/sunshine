@@ -1,0 +1,60 @@
+import type { Sealed } from "./codec.ts";
+import type { Assertion } from "./passkey.ts";
+import type { ReceiptBody, Side } from "./types.ts";
+
+export interface VenueOrder {
+  clOrdId: string;
+  subaccount: string;
+  instrument: string;
+  side: Side;
+  size: string;
+  price: string;
+}
+
+export interface OrderRef {
+  clOrdId: string;
+  subaccount: string;
+  instrument: string;
+}
+
+export type PlaceResult =
+  | { kind: "sent"; venueOrderId: string }
+  | { kind: "refused"; reason: string }
+  // Timed out or the connection dropped: the order may exist.
+  | { kind: "unknown" };
+
+export type QueryResult =
+  | { kind: "live"; venueOrderId: string; filled: string; avgPrice: string | null }
+  | { kind: "done"; filled: string; avgPrice: string | null }
+  | { kind: "absent" }
+  | { kind: "failed" };
+
+export interface Venue {
+  place(order: VenueOrder): Promise<PlaceResult>;
+  query(ref: OrderRef): Promise<QueryResult>;
+  cancel(ref: OrderRef): Promise<void>;
+  mark(instrument: string): Promise<string | null>;
+}
+
+export interface StoredItem {
+  pos: number;
+  record: unknown;
+}
+
+export interface StoredApproval {
+  pos: number;
+  item: string;
+  assertion: Assertion;
+}
+
+/** The item store as the signer sees it: it reads items and approvals and appends receipts. */
+export interface ItemStore {
+  itemsAfter(pos: number): Promise<StoredItem[]>;
+  approvalsAfter(pos: number): Promise<StoredApproval[]>;
+  receipts(): Promise<Sealed<ReceiptBody>[]>;
+  appendReceipt(receipt: Sealed<ReceiptBody>): Promise<void>;
+}
+
+export interface Alerts {
+  alert(message: string): void;
+}

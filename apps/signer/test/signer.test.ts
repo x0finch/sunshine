@@ -1,0 +1,277 @@
+import { createPublicKey, generateKeyPairSync } from "node:crypto";
+import type { KeyObject } from "node:crypto";
+import { beforeEach, describe, expect, it } from "vite-plus/test";
+import { verifyChain } from "../src/chain.ts";
+import { bodyHash, clientOrderId, seal } from "../src/codec.ts";
+import { Signer } from "../src/signer.ts";
+import type { ItemBody, Order } from "../src/types.ts";
+import { FakeVenue, MemoryLocal, MemoryStore } from "./helpers/fakes.ts";
+import { softPasskey } from "./helpers/passkey.ts";
+
+const INSTRUMENT = "BTC-USD-261218-92000-P";
+const strategyKey = generateKeyPairSync("ed25519").privateKey;
+const receiptKey = generateKeyPairSync("ed25519").privateKey;
+const passkey = softPasskey();
+
+let store: MemoryStore;
+let venue: FakeVenue;
+let local: MemoryLocal;
+let alerts: string[];
+let now: Date;
+let nonce: number;
+
+function signer(): Signer {
+  return new Signer({
+    store,
+    venue,
+    local,
+    alerts: { alert: (m) => alerts.push(m) },
+    receiptKey,
+    env: "preview",
+    strategies: new Map([
+      ["SmaStrike-001", { publicKey: createPublicKey(strategyKey), subaccount: "sma" }],
+    ]),
+    passkey: passkey.config,
+    rules: { instruments: ["BTC-USD-"], maxSize: "20", priceBand: 0.2 },
+    now: () => now,
+  });
+}
+
+function submit(
+  action: ItemBody["action"],
+  key: KeyObject = strategyKey,
+  over: Partial<ItemBody> = {},
+) {
+  const body: ItemBody = {
+    version: 1,
+    type: "item",
+    strategy: "SmaStrike-001",
+    nonce: nonce++,
+    expires_at: "2026-12-08T09:30:00Z",
+    env: "preview",
+    subaccount: "sma",
+    action,
+    ...over,
+  };
+  const sealed = seal(body, key);
+  store.addItem(sealed);
+  return sealed.id;
+}
+
+const order = (over: Partial<Order> = {}): Order => ({
+  instrument: INSTRUMENT,
+  side: "sell",
+  size: "12",
+  price: "0.0155",
+  ...over,
+});
+const open = (over: Partial<Order> = {}) => submit({ kind: "open", order: order(over) });
+const approve = (id: string) => store.addApproval(id, passkey.approve(id));
+
+beforeEach(() => {
+  store = new MemoryStore();
+  venue = new FakeVenue();
+  venue.marks.set(INSTRUMENT, "0.016");
+  local = new MemoryLocal();
+  alerts = [];
+  now = new Date("2026-12-08T09:00:00Z");
+  nonce = 0;
+});
+
+describe("signer", () => {
+  it("sends nothing until a human approves, then places once and reports the fill", async () => {
+    const s = signer();
+    await s.start();
+    const id = open();
+    await s.tick();
+    expect(venue.placed()).toEqual([]);
+    approve(id);
+    await s.tick();
+    expect(venue.placed()).toEqual([`place ${clientOrderId(id)} sell 12@0.0155`]);
+    venue.fill(clientOrderId(id), "12", true);
+    await s.tick();
+    expect(store.statuses(id)).toEqual(["accepted", "sent", "filled"]);
+    const last = store.receiptRows.at(-1)!;
+    expect(last.body.fill).toEqual({ size: "12", avg_price: "0.0155" });
+    expect(verifyChain(store.receiptRows, createPublicKey(receiptKey), null)?.seq).toBe(2);
+  });
+
+  it("lets an unapproved item expire", async () => {
+    const s = signer();
+    await s.start();
+    const id = open();
+    await s.tick();
+    now = new Date("2026-12-08T09:30:00Z");
+    await s.tick();
+    expect(store.statuses(id)).toEqual(["expired"]);
+    approve(id);
+    await s.tick();
+    expect(venue.placed()).toEqual([]);
+  });
+
+  it("ignores an approval made for another item or by another passkey", async () => {
+    const s = signer();
+    await s.start();
+    const id = open();
+    store.addApproval(id, passkey.approve("c".repeat(64)));
+    store.addApproval(id, softPasskey().approve(id));
+    await s.tick();
+    expect(venue.placed()).toEqual([]);
+    expect(alerts).toHaveLength(2);
+  });
+
+  it("rejects forged, replayed and foreign items", async () => {
+    const s = signer();
+    await s.start();
+    const forged = submit(
+      { kind: "open", order: order({ price: "0.0157" }) },
+      generateKeyPairSync("ed25519").privateKey,
+    );
+    nonce = 0;
+    const first = open();
+    nonce = 0;
+    const replay = open({ price: "0.016" });
+    const other = submit({ kind: "open", order: order() }, strategyKey, { env: "release" });
+    store.addItem(store.items[1]!.record);
+    await s.tick();
+    expect(store.statuses(forged)).toEqual(["rejected"]);
+    expect(store.statuses(first)).toEqual([]);
+    expect(store.statuses(replay)).toEqual(["rejected"]);
+    expect(store.statuses(other)).toEqual(["rejected"]);
+  });
+
+  it("rejects what breaks its own rules, whoever approved it", async () => {
+    const s = signer();
+    await s.start();
+    const big = open({ size: "21" });
+    const cheap = open({ price: "0.012" });
+    const elsewhere = open({ instrument: "ETH-USD-261218-3000-P" });
+    await s.tick();
+    for (const id of [big, cheap, elsewhere]) expect(store.statuses(id)).toEqual(["rejected"]);
+    const ok = open();
+    await s.tick();
+    venue.marks.set(INSTRUMENT, "0.03");
+    approve(ok);
+    await s.tick();
+    expect(store.statuses(ok)).toEqual(["rejected"]);
+    expect(venue.placed()).toEqual([]);
+  });
+
+  it("cancels without approval", async () => {
+    const s = signer();
+    await s.start();
+    const id = open();
+    approve(id);
+    await s.tick();
+    const cancel = submit({ kind: "cancel", parent: id });
+    await s.tick();
+    expect(venue.calls).toContain(`cancel ${clientOrderId(id)}`);
+    await s.tick();
+    expect(store.statuses(id).at(-1)).toBe("canceled");
+    expect(store.statuses(cancel).at(-1)).toBe("canceled");
+  });
+
+  it("reprices by cancelling first and sending what is left", async () => {
+    const s = signer();
+    await s.start();
+    const id = open();
+    approve(id);
+    await s.tick();
+    venue.fill(clientOrderId(id), "5", false);
+    const reprice = submit({ kind: "reprice", parent: id, price: "0.015" });
+    approve(reprice);
+    await s.tick();
+    expect(venue.placed().at(-1)).toBe(`place ${clientOrderId(reprice)} sell 7@0.015`);
+    expect(store.statuses(id).at(-1)).toBe("filled");
+    expect(venue.calls.indexOf(`cancel ${clientOrderId(id)}`)).toBeLessThan(
+      venue.calls.indexOf(`place ${clientOrderId(reprice)} sell 7@0.015`),
+    );
+  });
+
+  it("after a crash mid-send, asks the venue instead of sending again", async () => {
+    const s = signer();
+    await s.start();
+    const id = open();
+    approve(id);
+    venue.nextPlace = "lost-after-create";
+    await s.tick();
+    expect(s.statusOf(id)).toEqual({ atVenue: "working" });
+    expect(venue.placed()).toHaveLength(1);
+
+    // Same again, but the process dies right after handing the order over.
+    const id2 = open({ price: "0.0156" });
+    approve(id2);
+    const crashing = new FakeVenue();
+    crashing.marks = venue.marks;
+    const placeOnce = crashing.place.bind(crashing);
+    crashing.place = async (o) => {
+      await placeOnce(o);
+      throw new Error("process killed");
+    };
+    const s2 = new Signer({ ...(s as unknown as { deps: object }).deps, venue: crashing } as never);
+    await s2.start();
+    await expect(s2.tick()).rejects.toThrow("process killed");
+    expect(local.state?.placing).toContain(id2);
+
+    const s3 = new Signer({ ...(s as unknown as { deps: object }).deps, venue: crashing } as never);
+    await s3.start();
+    expect(crashing.placed()).toHaveLength(1);
+    expect(s3.statusOf(id2)).toEqual({ atVenue: "working" });
+  });
+
+  it("halts when a receipt is changed or the tail is cut", async () => {
+    const s = signer();
+    await s.start();
+    const id = open();
+    approve(id);
+    await s.tick();
+    store.receiptRows.pop();
+    const s2 = signer();
+    await s2.start();
+    expect(s2.halted).toMatch(/remembered head/);
+    expect(alerts.at(-1)).toMatch(/chain broken/);
+    approve(open());
+    await s2.tick();
+    expect(venue.placed()).toHaveLength(1);
+  });
+
+  it("only reduces risk after losing its local storage", async () => {
+    const s = signer();
+    await s.start();
+    const id = open();
+    approve(id);
+    await s.tick();
+    venue.fill(clientOrderId(id), "12", true);
+    await s.tick();
+    local.state = null;
+    const s2 = signer();
+    await s2.start();
+    expect(s2.tightenOnly).toMatch(/lost/);
+    const more = open();
+    const close = submit({
+      kind: "close",
+      parent: id,
+      order: order({ side: "buy", price: "0.017" }),
+    });
+    approve(close);
+    await s2.tick();
+    expect(store.statuses(more)).toEqual(["rejected"]);
+    expect(store.statuses(close)).toEqual(["accepted", "sent"]);
+  });
+
+  it("treats a venue refusal as final", async () => {
+    const s = signer();
+    await s.start();
+    const id = open();
+    approve(id);
+    venue.nextPlace = "refuse";
+    await s.tick();
+    expect(store.statuses(id)).toEqual(["accepted", "rejected"]);
+    expect(store.receiptRows.at(-1)?.body.detail).toMatch(/51008/);
+  });
+
+  it("keeps the id of a record equal to the hash of its body", () => {
+    const body = { a: 1 };
+    expect(seal(body, strategyKey).id).toBe(bodyHash(body));
+  });
+});

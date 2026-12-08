@@ -7,9 +7,11 @@
     "test": "vp test --project unit",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "node src/migrate.ts",
-    "test:db": "vp test --project db"
+    "test:db": "vp test --project db",
+    "typecheck": "tsc -p ."
   },
   "dependencies": {
+    "@simplewebauthn/server": "^13.3.3",
     "ajv": "catalog:",
     "canonicalize": "catalog:",
     "drizzle-orm": "catalog:",

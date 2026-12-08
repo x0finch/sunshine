@@ -1,0 +1,71 @@
+import { asc, gt } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/node-postgres";
+import type { NodePgDatabase } from "drizzle-orm/node-postgres";
+import pg from "pg";
+import type { Sealed } from "../codec.ts";
+import type { ItemStore, StoredApproval, StoredItem } from "../ports.ts";
+import type { ReceiptBody } from "../types.ts";
+import { approvals, items, receipts } from "./schema.ts";
+
+export class PgItemStore implements ItemStore {
+  private readonly db: NodePgDatabase;
+  private readonly pool: pg.Pool;
+
+  constructor(pool: pg.Pool) {
+    this.pool = pool;
+    this.db = drizzle(pool);
+  }
+
+  async itemsAfter(pos: number): Promise<StoredItem[]> {
+    const rows = await this.db
+      .select()
+      .from(items)
+      .where(gt(items.pos, pos))
+      .orderBy(asc(items.pos));
+    // Handed to the schema check as one untrusted record, exactly as stored.
+    return rows.map((r) => ({
+      pos: r.pos,
+      record: { id: r.id, body: r.body, signature: r.signature },
+    }));
+  }
+
+  async approvalsAfter(pos: number): Promise<StoredApproval[]> {
+    const rows = await this.db
+      .select()
+      .from(approvals)
+      .where(gt(approvals.pos, pos))
+      .orderBy(asc(approvals.pos));
+    return rows.map((r) => ({
+      pos: r.pos,
+      item: r.item,
+      assertion: {
+        credentialId: r.credentialId,
+        authenticatorData: r.authenticatorData,
+        clientDataJson: r.clientDataJson,
+        signature: r.signature,
+      },
+    }));
+  }
+
+  async receipts(): Promise<Sealed<ReceiptBody>[]> {
+    const rows = await this.db.select().from(receipts).orderBy(asc(receipts.seq));
+    return rows.map((r) => ({ id: r.id, body: r.body as ReceiptBody, signature: r.signature }));
+  }
+
+  async appendReceipt(r: Sealed<ReceiptBody>): Promise<void> {
+    await this.db
+      .insert(receipts)
+      .values({ seq: r.body.seq, id: r.id, body: r.body, signature: r.signature });
+  }
+
+  /** Calls `wake` on every new item or approval; the caller also polls, so a lost one only delays. */
+  async listen(wake: () => void): Promise<() => Promise<void>> {
+    const client = await this.pool.connect();
+    client.on("notification", wake);
+    await client.query("LISTEN items");
+    await client.query("LISTEN approvals");
+    return async () => {
+      client.release(true);
+    };
+  }
+}
