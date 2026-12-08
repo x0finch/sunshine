@@ -8,6 +8,8 @@
 #   docker build -t sunshine-web -f apps/web/Dockerfile .
 #   docker build -t sunshine-engine-v2 -f apps/engine/Dockerfile.v2 .
 #   REHEARSAL_PG=postgresql://postgres@localhost:5432 bash ops/rehearsal/run.sh
+# REHEARSAL_VIDEO=<dir> also records the browser, with captions, and writes rehearsal.mp4
+# there (needs ffmpeg).
 # It drops and recreates the databases itemsim, mainsim and websim there. Every key it uses
 # is a throwaway made for the run; it never touches a real exchange.
 set -u
@@ -40,7 +42,7 @@ psql -q $PG/itemsim -c "ALTER ROLE item_engine LOGIN PASSWORD 'engine-sim'; ALTE
 (cd $R/apps/web && WEB_DATABASE_OWNER_URL=$PG/websim pnpm -s db:migrate)
 (cd $R/apps/engine && DATABASE_URL=$PG/mainsim uv run -q python -m arb.cli migrate 2>/dev/null)
 psql -q $PG/mainsim -c "ALTER ROLE arb_supervisor LOGIN PASSWORD 'arbsup-sim';"
-rm -f $S/signer.json $S/passkey.json $S/signer-state.json $S/vault.json $S/*.png $S/*.log
+rm -f $S/checks.txt $S/signer.json $S/passkey.json $S/signer-state.json $S/vault.json $S/*.png $S/*.log
 
 node $S/fake-okx.mjs > $S/okx.log 2>&1 &
 docker run -d --name sim-web --network host -e PORT=3210 -e WEB_DATABASE_URL=$PG/websim \
@@ -50,6 +52,13 @@ docker run -d --name sim-web --network host -e PORT=3210 -e WEB_DATABASE_URL=$PG
   sunshine-web >/dev/null
 for i in $(seq 60); do curl -s --noproxy '*' -o /dev/null http://localhost:3210/login && break; sleep 1; done
 
+# The browser's cards show the other components' logs as they happen.
+(while true; do
+  docker logs sim-sup > $S/supervisor.tmp 2>&1 && mv $S/supervisor.tmp $S/supervisor.log
+  docker logs sim-signer > $S/signer.tmp 2>&1 && mv $S/signer.tmp $S/signer.log
+  sleep 1
+done) &
+LOGS=$!
 node $S/browser.cjs > $S/human.log 2>&1 &
 HUMAN=$!
 for i in $(seq 60); do [ -f $S/passkey.json ] && break; sleep 1; done
@@ -87,22 +96,28 @@ docker run -d --name sim-signer --network host -v $S/signer-config.json:/config/
   -e SIGNER_VAULT_PATH=/data/vault.json -e SIGNER_MASTER_KEY=$SIGNER_MASTER -e SIGNER_INTAKE_KEY=$SIGNER_INTAKE_KEY \
   sunshine-signer >/dev/null
 
-wait $HUMAN
-for i in $(seq 30); do docker logs sim-sup 2>&1 | grep -q "item filled" && break; sleep 1; done
+for i in $(seq 120); do docker logs sim-sup 2>&1 | grep -q "item filled\|REJECTED\|timed out" && break; sleep 1; done
+sleep 1
 docker logs sim-sup > $S/supervisor.log 2>&1; docker logs sim-signer > $S/signer.log 2>&1
 docker exec sim-signer cat /data/vault.json > $S/vault.json 2>/dev/null
-for i in $(seq 30); do grep -q "item filled\|REJECTED\|timed out" $S/supervisor.log && break; sleep 1; done
-sleep 1
+{
+  echo "receipts (seq | status | item | fill):"
+  psql $PG/itemsim -tAc "SELECT seq, body->>'status', left(body->>'item',12), body->'fill' FROM receipts ORDER BY seq" | sed 's/^/  /'
+  echo "key requests left in the item store: $(psql $PG/itemsim -tAc 'SELECT count(*) FROM key_requests')"
+  echo "strategy_secrets (strategy | kind | shown | sealed, first 16 chars):"
+  psql $PG/mainsim -tAc "SELECT strategy, kind, left(public_info,16), left(sealed,16) FROM strategy_secrets ORDER BY kind" | sed 's/^/  /'
+  echo "files holding a plaintext secret: $(grep -l 'sim-trade-secret\|sim-read-secret' $S/vault.json $S/signer-state.json 2>/dev/null | wc -l)"
+  echo "rows holding a plaintext secret: $(psql $PG/mainsim -tAc "SELECT count(*) FROM strategy_secrets WHERE sealed LIKE '%sim-%'") (main), $(psql $PG/itemsim -tAc "SELECT count(*) FROM receipts WHERE body::text LIKE '%sim-%secret%'") (item store)"
+  echo "engine role reading key requests: $(psql postgresql://item_engine:engine-sim@$H/itemsim -tAc 'SELECT count(*) FROM key_requests' 2>&1 | head -1)"
+  echo "supervisor role reading fills: $(psql postgresql://arb_supervisor:arbsup-sim@$H/mainsim -tAc 'SELECT count(*) FROM fills' 2>&1 | head -1)"
+} > $S/checks.tmp && mv $S/checks.tmp $S/checks.txt
+wait $HUMAN
+kill $LOGS 2>/dev/null
 for f in okx human signer supervisor; do echo "== $f"; grep -v "UV_NATIVE\|GET /\|POST /" $S/$f.log | cut -c1-220; done
-echo "== receipts"
-psql $PG/itemsim -tAc "SELECT seq, body->>'status', left(body->>'item',12), body->'fill' FROM receipts ORDER BY seq"
-echo "== key_requests left: $(psql $PG/itemsim -tAc 'SELECT count(*) FROM key_requests')"
-echo "== strategy_secrets"; psql $PG/mainsim -tAc "SELECT strategy, kind, left(public_info,16), left(sealed,16) FROM strategy_secrets ORDER BY kind"
-echo "== plaintext secrets on disk or in the DB (expect none):"
-grep -l "sim-trade-secret\|sim-read-secret" $S/vault.json $S/signer-state.json 2>/dev/null
-psql $PG/mainsim -tAc "SELECT count(*) FROM strategy_secrets WHERE sealed LIKE '%sim-read%'"
-psql $PG/itemsim -tAc "SELECT count(*) FROM receipts WHERE body::text LIKE '%sim-%secret%'"
-echo "== role checks (expect errors)"
-psql postgresql://item_engine:engine-sim@$H/itemsim -tAc "SELECT count(*) FROM key_requests" 2>&1 | head -1
-psql postgresql://arb_supervisor:arbsup-sim@$H/mainsim -tAc "SELECT count(*) FROM fills" 2>&1 | head -1
+echo "== checks"; cat $S/checks.txt
+if [ -n "${REHEARSAL_VIDEO:-}" ]; then
+  webm=$(ls -t $REHEARSAL_VIDEO/*.webm | head -1)
+  ffmpeg -loglevel error -y -i "$webm" -c:v libx264 -pix_fmt yuv420p -crf 23 -movflags +faststart "$REHEARSAL_VIDEO/rehearsal.mp4"
+  echo "video: $REHEARSAL_VIDEO/rehearsal.mp4"
+fi
 pkill -f "fake-okx.mjs"; docker rm -f sim-web sim-sup sim-signer >/dev/null 2>&1
