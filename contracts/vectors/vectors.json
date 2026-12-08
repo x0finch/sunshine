@@ -1,0 +1,91 @@
+{
+  "test_private_key_seed": "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60",
+  "test_public_key": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+  "cases": [
+    {
+      "name": "open a short put",
+      "schema": "item",
+      "body": {
+        "version": 1,
+        "type": "item",
+        "strategy": "SmaStrike-001",
+        "nonce": 7,
+        "expires_at": "2026-12-08T09:15:00Z",
+        "env": "preview",
+        "subaccount": "sma-strike",
+        "action": {
+          "kind": "open",
+          "order": {
+            "instrument": "BTC-USD-261218-92000-P",
+            "side": "sell",
+            "size": "12",
+            "price": "0.0155"
+          }
+        }
+      },
+      "canonical": "{\"action\":{\"kind\":\"open\",\"order\":{\"instrument\":\"BTC-USD-261218-92000-P\",\"price\":\"0.0155\",\"side\":\"sell\",\"size\":\"12\"}},\"env\":\"preview\",\"expires_at\":\"2026-12-08T09:15:00Z\",\"nonce\":7,\"strategy\":\"SmaStrike-001\",\"subaccount\":\"sma-strike\",\"type\":\"item\",\"version\":1}",
+      "id": "60affbbde682b94c067ed75b0629d9b4fda1eb5e73e39171e608f8c67fdc9d64",
+      "signature": "lOJsk-yL9AiTU4TKEDlGt7w4KxfXzo6D9HSB01ieLCDm6ZcN6ffolfVaSfRttGwuyN8o36CpjVDNDiTNjH1WCw",
+      "client_order_id": "60affbbde682b94c067ed75b0629d9b4"
+    },
+    {
+      "name": "reprice the order above",
+      "schema": "item",
+      "body": {
+        "action": {
+          "price": "0.015",
+          "parent": "60affbbde682b94c067ed75b0629d9b4fda1eb5e73e39171e608f8c67fdc9d64",
+          "kind": "reprice"
+        },
+        "type": "item",
+        "version": 1,
+        "subaccount": "sma-strike",
+        "strategy": "SmaStrike-001",
+        "nonce": 8,
+        "env": "preview",
+        "expires_at": "2026-12-08T09:20:00Z"
+      },
+      "canonical": "{\"action\":{\"kind\":\"reprice\",\"parent\":\"60affbbde682b94c067ed75b0629d9b4fda1eb5e73e39171e608f8c67fdc9d64\",\"price\":\"0.015\"},\"env\":\"preview\",\"expires_at\":\"2026-12-08T09:20:00Z\",\"nonce\":8,\"strategy\":\"SmaStrike-001\",\"subaccount\":\"sma-strike\",\"type\":\"item\",\"version\":1}",
+      "id": "4dcbedaa72dec720a075da32934d1a21ef2c66ed5c23a4cf9d9ab43e8198a6fe",
+      "signature": "z0tRy9E91JORXogGDEgJSb_gvve-n_HmZ5OHz_QB3ca1uAWysDPKsw8JAeLGlFb31yl0TX-vLNUH4quO_mWnDg",
+      "client_order_id": "4dcbedaa72dec720a075da32934d1a21"
+    },
+    {
+      "name": "first receipt of the chain",
+      "schema": "receipt",
+      "body": {
+        "version": 1,
+        "type": "receipt",
+        "seq": 0,
+        "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+        "ts": "2026-12-08T09:00:05Z",
+        "status": "accepted",
+        "item": "60affbbde682b94c067ed75b0629d9b4fda1eb5e73e39171e608f8c67fdc9d64",
+        "detail": "通过, 价格在范围内"
+      },
+      "canonical": "{\"detail\":\"通过, 价格在范围内\",\"item\":\"60affbbde682b94c067ed75b0629d9b4fda1eb5e73e39171e608f8c67fdc9d64\",\"prev\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"seq\":0,\"status\":\"accepted\",\"ts\":\"2026-12-08T09:00:05Z\",\"type\":\"receipt\",\"version\":1}",
+      "id": "f0926f41d97bca683926b5aeac4fb7fbe865935d703cd47de886bf7ae1517ad2",
+      "signature": "TGIER6NatgxXT7BatnDDQCQxDDITW5tCKbhcJz5Kz0knV5h_YHEN-fAhjblPhWQR-QQNvxKfyMtNwaC_W3EHBA"
+    },
+    {
+      "name": "second receipt, chained to the first",
+      "schema": "receipt",
+      "body": {
+        "version": 1,
+        "type": "receipt",
+        "seq": 1,
+        "prev": "f0926f41d97bca683926b5aeac4fb7fbe865935d703cd47de886bf7ae1517ad2",
+        "ts": "2026-12-08T09:03:41Z",
+        "status": "filled",
+        "item": "60affbbde682b94c067ed75b0629d9b4fda1eb5e73e39171e608f8c67fdc9d64",
+        "fill": {
+          "size": "12",
+          "avg_price": "0.0155"
+        }
+      },
+      "canonical": "{\"fill\":{\"avg_price\":\"0.0155\",\"size\":\"12\"},\"item\":\"60affbbde682b94c067ed75b0629d9b4fda1eb5e73e39171e608f8c67fdc9d64\",\"prev\":\"f0926f41d97bca683926b5aeac4fb7fbe865935d703cd47de886bf7ae1517ad2\",\"seq\":1,\"status\":\"filled\",\"ts\":\"2026-12-08T09:03:41Z\",\"type\":\"receipt\",\"version\":1}",
+      "id": "cd2dccf2e691a64812d7cd1a37c099da19c97588c40800f832da6253b09ccd36",
+      "signature": "1dUTe0Bk0qZSZvH3cOyHJ8ckSpuiYKBVc9htOrfHK9sVNX5wn1LFQLFAyiUbIGv2srH8PWzRp_t3p7NqPoujCA"
+    }
+  ]
+}

@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sunshine.local/contracts/defs.schema.json",
+  "title": "Shared types",
+  "$defs": {
+    "hash": {
+      "description": "Lower-case hex SHA-256 of the RFC 8785 encoding of a body.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "decimal": {
+      "description": "A non-negative decimal number as a string; floats lose digits between languages.",
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]*[1-9])?$"
+    },
+    "timestamp": {
+      "description": "UTC, whole seconds, so every language prints it the same way.",
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+    },
+    "strategy": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,63}$"
+    },
+    "signature": {
+      "description": "Base64url, unpadded, Ed25519 over the 32 raw bytes of the body hash.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{86}$"
+    },
+    "counter": {
+      "description": "Kept below 2^53 so JavaScript reads it exactly.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    }
+  }
+}

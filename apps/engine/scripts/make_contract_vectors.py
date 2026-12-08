@@ -1,0 +1,105 @@
+"""Write /contracts/vectors/vectors.json from the bodies below.
+
+Run after a schema change, review the diff, commit it. Every implementation must
+reproduce each canonical form, hash, client order id and signature exactly.
+"""
+
+from __future__ import annotations
+
+import json
+import pathlib
+
+import rfc8785
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from arb.items.codec import body_hash, client_order_id, seal
+
+# RFC 8032 section 7.1, test 1: a published key, never used for anything real.
+TEST_SEED = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"
+OUT = pathlib.Path(__file__).resolve().parents[3] / "contracts" / "vectors" / "vectors.json"
+
+
+def bodies() -> list[tuple[str, str, dict]]:
+    open_item = {
+        "version": 1,
+        "type": "item",
+        "strategy": "SmaStrike-001",
+        "nonce": 7,
+        "expires_at": "2026-12-08T09:15:00Z",
+        "env": "preview",
+        "subaccount": "sma-strike",
+        "action": {
+            "kind": "open",
+            "order": {
+                "instrument": "BTC-USD-261218-92000-P",
+                "side": "sell",
+                "size": "12",
+                "price": "0.0155",
+            },
+        },
+    }
+    parent = body_hash(open_item)
+    reprice = {
+        # Keys out of order on purpose: the encoding sorts them.
+        "action": {"price": "0.015", "parent": parent, "kind": "reprice"},
+        "type": "item",
+        "version": 1,
+        "subaccount": "sma-strike",
+        "strategy": "SmaStrike-001",
+        "nonce": 8,
+        "env": "preview",
+        "expires_at": "2026-12-08T09:20:00Z",
+    }
+    receipt0 = {
+        "version": 1,
+        "type": "receipt",
+        "seq": 0,
+        "prev": "0" * 64,
+        "ts": "2026-12-08T09:00:05Z",
+        "status": "accepted",
+        "item": parent,
+        # Non-ASCII on purpose: the encoding keeps it as UTF-8, unescaped.
+        "detail": "通过, 价格在范围内",
+    }
+    receipt1 = {
+        "version": 1,
+        "type": "receipt",
+        "seq": 1,
+        "prev": body_hash(receipt0),
+        "ts": "2026-12-08T09:03:41Z",
+        "status": "filled",
+        "item": parent,
+        "fill": {"size": "12", "avg_price": "0.0155"},
+    }
+    return [
+        ("item", "open a short put", open_item),
+        ("item", "reprice the order above", reprice),
+        ("receipt", "first receipt of the chain", receipt0),
+        ("receipt", "second receipt, chained to the first", receipt1),
+    ]
+
+
+def main() -> None:
+    key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex(TEST_SEED))
+    public = key.public_key().public_bytes_raw().hex()
+    cases = []
+    for schema, name, body in bodies():
+        sealed = seal(body, key)
+        case = {
+            "name": name,
+            "schema": schema,
+            "body": body,
+            "canonical": rfc8785.dumps(body).decode(),
+            "id": sealed["id"],
+            "signature": sealed["signature"],
+        }
+        if schema == "item":
+            case["client_order_id"] = client_order_id(sealed["id"])
+        cases.append(case)
+    doc = {"test_private_key_seed": TEST_SEED, "test_public_key": public, "cases": cases}
+    OUT.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n")
+    print(f"wrote {len(cases)} cases to {OUT}")
+
+
+if __name__ == "__main__":
+    main()

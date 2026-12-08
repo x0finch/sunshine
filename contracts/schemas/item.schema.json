@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sunshine.local/contracts/item.schema.json",
+  "title": "Item",
+  "description": "A request to the signing machine. Its id is the hash of body; the submitter signs that hash.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "body", "signature"],
+  "properties": {
+    "id": {"$ref": "defs.schema.json#/$defs/hash"},
+    "signature": {"$ref": "defs.schema.json#/$defs/signature"},
+    "body": {"$ref": "#/$defs/body"}
+  },
+  "$defs": {
+    "body": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "type", "strategy", "nonce", "expires_at", "env", "subaccount", "action"],
+      "properties": {
+        "version": {"const": 1},
+        "type": {"const": "item"},
+        "strategy": {"$ref": "defs.schema.json#/$defs/strategy"},
+        "nonce": {
+          "description": "The strategy's own counter; the signing machine accepts only the next one.",
+          "$ref": "defs.schema.json#/$defs/counter"
+        },
+        "expires_at": {"$ref": "defs.schema.json#/$defs/timestamp"},
+        "env": {"enum": ["preview", "release"]},
+        "subaccount": {"type": "string", "minLength": 1, "maxLength": 64},
+        "action": {
+          "oneOf": [
+            {"$ref": "#/$defs/open"},
+            {"$ref": "#/$defs/reprice"},
+            {"$ref": "#/$defs/close"},
+            {"$ref": "#/$defs/cancel"}
+          ]
+        }
+      }
+    },
+    "order": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["instrument", "side", "size", "price"],
+      "properties": {
+        "instrument": {"type": "string", "minLength": 1, "maxLength": 64},
+        "side": {"enum": ["buy", "sell"]},
+        "size": {"$ref": "defs.schema.json#/$defs/decimal"},
+        "price": {"$ref": "defs.schema.json#/$defs/decimal"}
+      }
+    },
+    "open": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "order"],
+      "properties": {
+        "kind": {"const": "open"},
+        "order": {"$ref": "#/$defs/order"}
+      }
+    },
+    "reprice": {
+      "description": "Cancel the live order of an approved item and resend at a new price.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "parent", "price"],
+      "properties": {
+        "kind": {"const": "reprice"},
+        "parent": {"$ref": "defs.schema.json#/$defs/hash"},
+        "price": {"$ref": "defs.schema.json#/$defs/decimal"}
+      }
+    },
+    "close": {
+      "description": "Reduce the position an approved item opened; never adds to it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "parent", "order"],
+      "properties": {
+        "kind": {"const": "close"},
+        "parent": {"$ref": "defs.schema.json#/$defs/hash"},
+        "order": {"$ref": "#/$defs/order"}
+      }
+    },
+    "cancel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "parent"],
+      "properties": {
+        "kind": {"const": "cancel"},
+        "parent": {"$ref": "defs.schema.json#/$defs/hash"}
+      }
+    }
+  }
+}

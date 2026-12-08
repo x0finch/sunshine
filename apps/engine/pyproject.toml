@@ -12,10 +12,19 @@ dependencies = [
     # Slim container images ship no time zone database.
     "tzdata>=2025.1",
     "websockets>=15",
+    "rfc8785>=0.1.4",
+    "cryptography>=44",
 ]
 
 [dependency-groups]
-dev = ["pytest>=8", "ruff>=0.8", "mypy>=1.13", "types-PyYAML"]
+dev = [
+    "pytest>=8",
+    "ruff>=0.8",
+    "mypy>=1.13",
+    "types-PyYAML",
+    "jsonschema>=4.23",
+    "types-jsonschema>=4.26.0.20261006",
+]
 
 [build-system]
 requires = ["hatchling"]

@@ -69,11 +69,13 @@ apps/engine/       the NautilusTrader engine; every command below runs here
     runtime/     NautilusTrader wiring: live node (`app.py`), validation node
                  (`sandbox_app.py`), venue adapters, entry point
     store/       PostgreSQL store, in-memory store, SQL migrations
+    items/       hashing, signing and chain checks for items and receipts
     obs/         metrics, Telegram and heartbeat outbox, event fan-out
     control/     operator commands: tunable parameters, pause, close, halt (Telegram)
   config/        one YAML per strategy, one risk YAML per strategy family, and
                  env/live.yaml and env/sandbox.yaml listing what each environment runs
   tests/         unit tests on fakes; no framework or network needed
+contracts/         item and receipt schemas and shared test vectors (engine, signer, web)
 docs/              findings, operations, strategy records
 ```
 
