@@ -15,6 +15,13 @@
       "when": 1796761556973,
       "tag": "0001_roles",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796762545206,
+      "tag": "0002_item_order",
+      "breakpoints": true
     }
   ]
 }

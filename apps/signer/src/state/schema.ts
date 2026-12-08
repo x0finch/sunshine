@@ -56,6 +56,8 @@ export const items = pgTable("items", {
   record: jsonb("record").notNull(),
   state: jsonb("state").notNull(),
   context: jsonb("context").notNull(),
+  /** The order this item puts at the venue, as placed: a reprice's size shrinks to what is left. */
+  order: jsonb("order"),
   receivedAt: timestamp("received_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });

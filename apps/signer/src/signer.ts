@@ -184,7 +184,7 @@ export class Signer {
     });
     if (t.canonical && isItem(row.record) && !t.state.matches("received")) {
       t.item = row.record;
-      t.order = this.effectiveOrder(t.item);
+      t.order = (row.order as Order | null) ?? this.effectiveOrder(t.item);
     }
   }
 
@@ -252,7 +252,8 @@ export class Signer {
       if (FINAL.has(receipt.status)) {
         this.resolve(t, receipt.status, filled, avgPrice);
       } else if (receipt.status === "accepted") {
-        const placing = rb.placing.includes(item.id);
+        // With its database lost the signer cannot know whether it called the venue: ask.
+        const placing = lost || rb.placing.includes(item.id);
         this.resolve(t, { atVenue: placing ? "uncertain" : "sending" }, filled, avgPrice, 1);
         resume.push({ t, place: !placing });
       } else {
@@ -554,6 +555,11 @@ export class Signer {
       await this.dispatch(t, { type: "DONE", filled: "0", avgPrice: null });
       return;
     }
+    if (this.state.tightenOnly !== null && (action.kind === "open" || action.kind === "reprice")) {
+      const reason = `approved but not placed: the signer is tighten-only (${this.state.tightenOnly})`;
+      await this.dispatch(t, { type: "WITHHOLD", reason });
+      return;
+    }
     if (action.kind === "reprice") {
       // One live order at a time: the old one must be gone before the new one goes out.
       const parent = this.byItem(action.parent);
@@ -570,6 +576,8 @@ export class Signer {
         return;
       }
       if (t.order !== null) t.order = { ...t.order, size: left };
+      // Kept with the row before the venue sees it: a later reprice starts from this size.
+      await this.save({ items: [rowOf(t)] });
     }
     if (t.order === null) throw new Error(`record ${t.pos} has no order`);
     // The row is in atVenue.sending in the database already: a restart asks before resending.
@@ -650,13 +658,14 @@ export class Signer {
   }
 }
 
-function rowOf(t: Pick<Tracked, "pos" | "id" | "record" | "state">): ItemRow {
+function rowOf(t: Pick<Tracked, "pos" | "id" | "record" | "state" | "order">): ItemRow {
   return {
     pos: t.pos,
     id: t.id,
     record: t.record,
     state: t.state.value,
     context: t.state.context,
+    order: t.order,
   };
 }
 

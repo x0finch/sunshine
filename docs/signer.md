@@ -21,11 +21,20 @@ are in `v2-setup.md`.
   continues the item store's chain; otherwise the signer halts.
 - Before the venue is called, the item is committed as being placed. After a crash at any
   point after that, the signer asks the venue about the order before it sends it again.
+- The order an item puts at the venue is kept with its row as placed: a reprice's size is cut
+  to what its parent left unfilled before the venue sees it, and a later reprice, after a
+  restart too, starts from that size.
 - A cancel needs no approval and goes from `received` straight to the venue.
 - When the database cannot be reached, the signer places nothing: the process alerts on
   standard error and stops, and Fly restarts it. It never falls back to memory or a file.
 - An empty database with receipts already in the item store means the state was lost: the
   signer rebuilds its items from the receipts and only reduces risk until a human resumes.
+  An item whose last receipt is `accepted` is asked about at the venue before anything is
+  sent: the signer cannot know whether it called the venue.
+- Tighten-only, for whatever reason, sends no `open` and no `reprice` that has not reached
+  the venue, an approved one included: the item ends `rejected` with the detail "approved but
+  not placed: the signer is tighten-only (…)". A `close` and a cancel are still sent; an
+  order the venue already has is tracked as usual.
 - Trade keys are stored as before: AES-256-GCM under `SIGNER_MASTER_KEY`, the subaccount as
   associated data. The master key never enters the database, and no plaintext key is
   written, logged or sent as a query parameter.

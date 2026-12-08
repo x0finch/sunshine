@@ -34,6 +34,8 @@ export interface ItemRow {
   /** The order machine's state value and context, as resolveState takes them back. */
   state: unknown;
   context: unknown;
+  /** The order the item puts at the venue once its checks passed; null before or for a cancel. */
+  order: unknown;
 }
 
 /** Everything one state change writes, committed together or not at all. */
@@ -105,6 +107,7 @@ export class StateDb {
         record: x.record,
         state: x.state,
         context: x.context,
+        order: x.order,
       })),
       outbox: o.map((x) => ({ id: x.id, body: x.body as ReceiptBody, signature: x.signature })),
     };
@@ -217,7 +220,7 @@ async function write(tx: StateDatabase, change: Change): Promise<void> {
       .values(row)
       .onConflictDoUpdate({
         target: items.pos,
-        set: { state: row.state, context: row.context, updatedAt: new Date() },
+        set: { state: row.state, context: row.context, order: row.order, updatedAt: new Date() },
       });
   }
   for (const r of change.receipts ?? []) {

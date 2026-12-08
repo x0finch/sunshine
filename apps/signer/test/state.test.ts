@@ -152,6 +152,83 @@ describe("the signer's own database", () => {
   });
 });
 
+describe("restarts and lost state at the venue", () => {
+  it("after a restart, a second reprice places only what is left, not the open's full size", async () => {
+    const s = w.signer();
+    await s.start();
+    const open = w.open({ size: "10" });
+    w.approve(open);
+    await s.tick();
+    w.venue.fill(clientOrderId(open), "4", false);
+    const first = w.submit({ kind: "reprice", parent: open, price: "0.0154" });
+    w.approve(first);
+    await s.tick();
+    expect(w.venue.placed().at(-1)).toBe(`place ${clientOrderId(first)} sell 6@0.0154`);
+
+    const again = w.signer();
+    await again.start();
+    const second = w.submit({ kind: "reprice", parent: first, price: "0.0153" });
+    w.approve(second);
+    await again.tick();
+    expect(w.venue.placed().at(-1)).toBe(`place ${clientOrderId(second)} sell 6@0.0153`);
+  });
+
+  /** An approved item whose placement died with the process, then the signer's database lost. */
+  async function approvedThenLost(action: Parameters<World["submit"]>[0], reaches: boolean) {
+    const s = w.signer();
+    await s.start();
+    const id = w.submit(action);
+    w.approve(id);
+    const dying = new FakeVenue();
+    dying.marks = w.venue.marks;
+    dying.place = async (o) => {
+      if (reaches) await w.venue.place(o);
+      throw new Error("process killed");
+    };
+    const s1 = w.signer({ venue: dying });
+    await s1.start();
+    await expect(s1.tick()).rejects.toThrow("process killed");
+    expect(w.statuses(id)).toEqual(["accepted"]);
+    w.db = await freshStateDb();
+    const lost = w.signer();
+    await lost.start();
+    expect(lost.tightenOnly).toMatch(/lost/);
+    return { id, lost };
+  }
+
+  it("with its database lost, asks the venue before placing an approved item", async () => {
+    const { id, lost } = await approvedThenLost({ kind: "open", order: order() }, true);
+    expect(w.venue.calls.at(-1)).toBe(`query ${clientOrderId(id)}`);
+    expect(w.venue.placed()).toHaveLength(1);
+    expect(lost.statusOf(id)).toEqual({ atVenue: "working" });
+    expect(w.statuses(id)).toEqual(["accepted", "sent"]);
+  });
+
+  it("tighten-only never sends an approved open the venue has not seen, but still sends a close", async () => {
+    const s = w.signer();
+    await s.start();
+    const filled = w.open();
+    w.approve(filled);
+    await s.tick();
+    w.venue.fill(clientOrderId(filled), "12", true);
+    await s.tick();
+
+    const { id: open } = await approvedThenLost({ kind: "open", order: order() }, false);
+    expect(w.venue.placed().filter((p) => p.includes(clientOrderId(open)))).toEqual([]);
+    expect(w.statuses(open)).toEqual(["accepted", "rejected"]);
+    expect(w.store.receiptRows.at(-1)?.body.detail).toMatch(
+      /approved but not placed.*tighten-only/,
+    );
+
+    const { id: close } = await approvedThenLost(
+      { kind: "close", parent: filled, order: order({ side: "buy", price: "0.017" }) },
+      false,
+    );
+    expect(w.venue.placed().at(-1)).toBe(`place ${clientOrderId(close)} buy 12@0.017`);
+    expect(w.statuses(close)).toEqual(["accepted", "sent"]);
+  });
+});
+
 describe("the one-time import of state.json and vault.json", () => {
   const MASTER = "22".repeat(32);
   const KEY = { apiKey: "ak-9", secret: "sk-9", passphrase: "pp-9" };

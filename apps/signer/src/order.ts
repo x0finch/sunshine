@@ -21,6 +21,8 @@ export type OrderEvent =
   | { type: "VOID"; reason: string }
   | { type: "SENT"; venueOrderId: string }
   | { type: "SEND_REFUSED"; reason: string }
+  /** The signer itself does not send it: tighten-only reached it before the venue did. */
+  | { type: "WITHHOLD"; reason: string }
   | { type: "SEND_UNKNOWN" }
   | { type: "LIVE"; venueOrderId: string }
   | { type: "NOT_FOUND" }
@@ -161,6 +163,13 @@ export const orderMachine = setup({
               actions: {
                 type: "receipt",
                 params: ({ event }) => ({ status: "rejected", detail: `venue: ${event.reason}` }),
+              },
+            },
+            WITHHOLD: {
+              target: "#order.rejected",
+              actions: {
+                type: "receipt",
+                params: ({ event }) => ({ status: "rejected", detail: event.reason }),
               },
             },
             // A timeout or dropped connection: the order may exist. Ask; never resend blind.
