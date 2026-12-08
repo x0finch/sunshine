@@ -10,3 +10,4 @@ __pycache__/
 .ruff_cache/
 dist/
 apps/engine/research/.cache/
+node_modules/

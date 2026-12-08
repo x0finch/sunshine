@@ -1,0 +1,20 @@
+{
+  "name": "signer",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "test": "node --test test/",
+    "typecheck": "tsc"
+  },
+  "dependencies": {
+    "ajv": "^8.20.0",
+    "canonicalize": "^5.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "typescript": "5.9"
+  }
+}
