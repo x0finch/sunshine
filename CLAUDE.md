@@ -99,6 +99,11 @@ a strategy gets its collaborators through `runtime/shared.py`.
 
 - Decision logic is pure functions; the strategy class only orchestrates. Anything that
   can be tested without starting the framework must be.
+- Test behaviour, not units for their own sake. A test drives the code from the outside
+  the way production does and asserts what an outsider can observe (an order, a receipt,
+  a message, what a restart recovers), and is named for that behaviour. Fakes stand in
+  only for the outside world: venue, network, clock. Do not write a test that only
+  restates an internal function or a mock's own wiring.
 - `core/` and `risk/` never import `nautilus_trader`. Only `runtime/` and `strategies/` do.
 - The risk gate re-reads positions, equity, quotes and contract terms itself. It does not
   trust numbers computed by a strategy.
