@@ -9,22 +9,34 @@ funds; `sunshine-sandbox` paper-trades candidate strategies on live market data.
 
 1. **Never modify framework source.** NautilusTrader is installed from the package index
    at a pinned version. All extensions live in this repository.
-2. **Never touch secrets.** Do not read, print or commit API keys or passphrases. Secrets
-   arrive only through environment variables; `.env` stays in `.gitignore`. Live keys are
-   set by a human only.
+2. **Never touch secrets.** Do not read, print or commit API keys or passphrases. Each
+   strategy has two exchange keys, both entered by a human in the web console and
+   encrypted in the browser. The trade key is held and decrypted only by the signing
+   machine and is bound to its egress IP; the read-only key is decrypted by the process
+   manager, which hands each live strategy process its own key only. Master keys arrive
+   only through environment variables; `.env` stays in `.gitignore`. Writing or replacing
+   a key needs a passkey-signed approval. No other component, the web layer included, ever
+   sees a plaintext key. An agent never enters, reads or replaces a key. Each component
+   connects to the database with its own role, granted only the tables it needs.
 3. **Every order goes through the risk layer.** A live strategy never calls a trading
    client; it hands an `OrderIntent` to `OrderRouter`. A paper strategy asks its gate
-   (`risk/stake_gate.py`) before every simulated order.
-4. **Only humans change risk limits.** `config/risk*.yaml` is protected by CODEOWNERS. An
-   agent that needs a change opens a separate pull request and explains why.
-5. **The live app is human-controlled.** `sunshine-live` trades real funds. Deploying,
-   configuring, starting or stopping it needs human approval every time; an agent never
-   sets its secrets or switches. `sunshine-sandbox` is the validation environment: simulated
-   execution only, and it never holds a key that can place an order: no OKX key, and from
-   Polymarket only the API credentials of an unfunded wallet, which its price stream
-   requires, never that wallet's private key. A strategy moves from
-   sandbox to live only through a pull request into the `live` branch that a human
-   approves, with its sandbox results in the description.
+   (`risk/stake_gate.py`) before every simulated order. An agent strategy is a strategy,
+   and its orders follow the same path.
+4. **Only humans change risk limits.** The limits in `config/risk*.yaml` are hard caps,
+   protected by CODEOWNERS and changed only through a pull request a human approves. The
+   console may set lower values; raising one within its cap needs a passkey-signed
+   approval, and the gate applies the lower of the two. The signing machine's rules are
+   risk limits too, and it verifies the approval itself before loosening one.
+5. **The live app is human-controlled.** Deploying a release, enabling a live strategy,
+   putting a strategy code version live and resuming from HALTED need a human's
+   passkey-signed approval every time. Strategy code an agent submits runs on the service
+   only after a human has reviewed that exact version; agents test their code outside the
+   service, on machines that hold no key. A live strategy trades only through its own
+   `OrderRouter`, within limits a human approved. The `OrderRouter` hands every order to
+   the signing machine, the only component that holds a key able to trade, and the signing
+   machine checks it again against its own rules. At first every trade needs a human's
+   passkey approval; automatic approval is widened step by step, and each widening is
+   itself approved.
 6. **Follow the official docs, not memory.** Read the docs for the pinned version first
    (index: https://nautilustrader.io/llms.txt). The installed `.pyi` stubs are the ground
    truth for signatures. The 1.x API (`TradingNode`, `on_quote_tick`, …) does not apply.
@@ -78,8 +90,10 @@ a strategy gets its collaborators through `runtime/shared.py`.
   trust numbers computed by a strategy.
 - The trading state only tightens automatically (ACTIVE → REDUCING → HALTED). Only a human
   moves it back (`python -m arb.cli resume`).
-- The database, dashboards and alerts sit off the order path: a failure there is reported
-  and never blocks or breaks an order.
+- The main database, dashboards and alerts sit off the order path: a failure there is
+  reported and never blocks or breaks an order. The item store is the one database on it:
+  the signing machine trusts nothing there that it cannot verify by signature, and when its
+  receipt chain does not match, it only tightens.
 - One live order at a time. A reprice is cancel, wait for the confirmation, resubmit.
 - `DRY_RUN` defaults to true and `TRADING_ENABLED` to false. Sending orders is always an
   explicit choice.
@@ -131,8 +145,9 @@ uv run python -m arb.cli migrate   apply database migrations
 ## Git
 
 - Branch from `main`; never push to `main`. Small commits, conventional-commit messages.
-- Deploys follow branches: a push to `sandbox` deploys `sunshine-sandbox`, a push to
-  `live` deploys `sunshine-live`, and `main` deploys nothing. Both
-  branches only ever move forward to a commit already on `main`; `live` moves only
-  through a pull request a human approves.
+- Two environments: preview, temporary while the platform is being built, and release,
+  which deploys only with a human's approval. Agent strategy code is not deployed this
+  way; it follows the reviewed-version flow.
+- `v2` collects the platform described in the design doc; until release replaces them,
+  the current `sandbox` and `live` branches keep deploying the current apps.
 - Each commit passes tests, lint and types.
