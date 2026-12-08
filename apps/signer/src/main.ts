@@ -1,15 +1,21 @@
 // The signing machine. It opens no port: it reads the item store, talks to OKX and writes
-// receipts. Any error ends the process; Fly restarts it and it rebuilds from the receipt chain.
+// receipts. When its database or the item store fails it waits in process (runner.ts) and
+// resumes from its own database; a missing setting ends the process at boot.
+import { drizzle } from "drizzle-orm/node-postgres";
 import pg from "pg";
 import { privateKeyFromSeedHex } from "./codec.ts";
 import { loadConfig } from "./config.ts";
-import { LocalFile } from "./local.ts";
 import { intakeKeyFromBase64 } from "./intake.ts";
 import { KeyIntake } from "./keys.ts";
 import { VenueBook } from "./okx.ts";
+import { Runner } from "./runner.ts";
 import { Signer } from "./signer.ts";
+import { StateDb } from "./state/db.ts";
+import { Bot, httpsTransport } from "./telegram.ts";
+import { importLegacy } from "./state/legacy.ts";
 import { PgItemStore } from "./store/pg.ts";
-import { FileVault } from "./vault.ts";
+import { DbVault } from "./vault.ts";
+import { started } from "./zh.ts";
 
 const POLL_MS = 2000;
 
@@ -27,39 +33,91 @@ const heartbeat = process.env.SIGNER_HEARTBEAT_URL;
 // The direct (non-pooled) address: LISTEN does not pass through a transaction pooler.
 const pool = new pg.Pool({ connectionString: required("ITEM_STORE_URL"), max: 3 });
 const store = new PgItemStore(pool);
-const alerts = { alert: (message: string) => console.error(`ALERT ${message}`) };
+// The signer's own bot (#39 B7): token, chat and the one user whose taps count, set by a human.
+const token = process.env.SIGNER_TELEGRAM_TOKEN;
+const chatId = process.env.SIGNER_TELEGRAM_CHAT_ID;
+const userId = process.env.SIGNER_TELEGRAM_USER_ID;
+let bot: Bot | null = null;
+if (token && chatId) {
+  bot = new Bot({
+    transport: httpsTransport(token),
+    chatId,
+    userId: userId || null,
+    now: () => new Date(),
+  });
+  if (!userId) console.error("SIGNER_TELEGRAM_USER_ID is not set: no button tap counts");
+} else {
+  console.error(
+    "Telegram is off (SIGNER_TELEGRAM_TOKEN or SIGNER_TELEGRAM_CHAT_ID not set): alerts go to standard error only",
+  );
+}
+const alerts = bot ?? { alert: (message: string) => console.error(`ALERT ${message}`) };
+// The signer's own database, reached only with its own role (docs/v2-setup.md).
+const statePool = new pg.Pool({ connectionString: required("SIGNER_DB_URL"), max: 2 });
+const db = new StateDb(drizzle(statePool));
 // Trade keys come only through key intake, each checked with OKX before use.
 const venues = new VenueBook({ demo: config.env === "preview", ...(baseUrl ? { baseUrl } : {}) });
-const intake = new KeyIntake({
-  store,
-  vault: new FileVault(required("SIGNER_VAULT_PATH"), required("SIGNER_MASTER_KEY")),
-  venues,
-  intakeKey: intakeKeyFromBase64(required("SIGNER_INTAKE_KEY")),
-  passkey: config.passkey,
-  subaccountOf: (name) => signer.registration(name)?.subaccount,
-  alerts,
-  now: () => new Date(),
-});
-const signer = new Signer({
-  store,
-  venue: venues,
-  local: new LocalFile(required("SIGNER_STATE_PATH")),
-  alerts,
-  receiptKey: privateKeyFromSeedHex(required("SIGNER_RECEIPT_KEY_SEED")),
-  env: config.env,
-  strategies: config.strategies,
-  passkey: config.passkey,
-  rules: config.rules,
-  now: () => new Date(),
-});
+const masterKey = required("SIGNER_MASTER_KEY");
+const intakeKey = intakeKeyFromBase64(required("SIGNER_INTAKE_KEY"));
+const receiptKey = privateKeyFromSeedHex(required("SIGNER_RECEIPT_KEY_SEED"));
 
-function fail(error: unknown): never {
-  console.error("signer stopping:", error);
-  process.exit(1);
+let signer: Signer | null = null;
+
+/** A signer and its key intake, started from the databases: at boot and after each outage. */
+async function open() {
+  // Set only for the one-time import of a signer that ran on files before.
+  const imported = await importLegacy(db, {
+    state: process.env.SIGNER_STATE_PATH,
+    vault: process.env.SIGNER_VAULT_PATH,
+  });
+  if (imported !== null) console.log(`signer state: ${imported}`);
+  const k = new KeyIntake({
+    store,
+    vault: new DbVault(db, masterKey),
+    venues,
+    intakeKey,
+    passkey: config.passkey,
+    subaccountOf: (name) => s.registration(name)?.subaccount,
+    alerts,
+    now: () => new Date(),
+    telegram: bot,
+    holdMs: config.holdMs,
+  });
+  const s: Signer = new Signer({
+    store,
+    venue: venues,
+    db,
+    alerts,
+    receiptKey,
+    env: config.env,
+    strategies: config.strategies,
+    passkey: config.passkey,
+    rules: config.rules,
+    now: () => new Date(),
+    telegram: bot,
+    holdMs: config.holdMs,
+    heldElsewhere: (id) => k.holds(id),
+  });
+  await k.start();
+  await s.start();
+  signer = s;
+  console.log(`signer started (${config.env}); halted=${s.halted ?? "no"}`);
+  return {
+    tick: async () => {
+      await k.tick();
+      await s.tick();
+    },
+  };
 }
 
-await intake.start();
-await signer.start();
+// Its own database or the item store unreachable: the runner stops ticking, so nothing is
+// placed, alerts once, retries with a growing pause, and alerts once more when it recovers.
+const runner = new Runner({
+  open,
+  alerts,
+  sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+});
+
 let busy = false;
 let again = false;
 let lastHeadDay = "";
@@ -72,22 +130,50 @@ async function run(): Promise<void> {
   try {
     do {
       again = false;
-      await intake.tick();
-      await signer.tick();
+      await runner.run();
     } while (again);
+    const current = signer;
+    if (current === null) return;
     const day = new Date().toISOString().slice(0, 10);
     if (day !== lastHeadDay) {
-      await signer.writeChainHead();
+      await current.writeChainHead();
       lastHeadDay = day;
     }
     // Reports healthy only while the chain matches; an outside monitor alerts on silence.
-    if (heartbeat && signer.halted === null) {
+    if (heartbeat && current.halted === null) {
       await fetch(heartbeat, { signal: AbortSignal.timeout(5000) }).catch(() => {});
     }
+  } catch (error) {
+    // The chain head's write failed: the next run meets the same outage and the runner waits.
+    console.error("signer run:", error);
   } finally {
     busy = false;
   }
 }
-await store.listen(() => void run().catch(fail));
-setInterval(() => void run().catch(fail), POLL_MS);
-console.log(`signer started (${config.env}); halted=${signer.halted ?? "no"}`);
+
+bot?.send(started(config.env, config.holdMs / 1000));
+await run();
+await store
+  .listen(() => void run())
+  .catch((error: unknown) => {
+    // Polling below still picks everything up; LISTEN only makes it sooner.
+    console.error(
+      `item store LISTEN failed: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  });
+setInterval(() => void run(), POLL_MS);
+
+/** Button taps, read beside the ticks; a tap is acted on by the next tick, one at a time. */
+async function listen(b: Bot): Promise<void> {
+  for (;;) {
+    try {
+      if ((await b.poll()) > 0) void run();
+    } catch (error) {
+      console.error(
+        `telegram poll failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 5000));
+    }
+  }
+}
+if (bot !== null) void listen(bot);

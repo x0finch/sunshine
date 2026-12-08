@@ -5,7 +5,9 @@ import { verifyChain } from "../src/chain.ts";
 import { bodyHash, clientOrderId, seal } from "../src/codec.ts";
 import { Signer } from "../src/signer.ts";
 import type { ItemBody, Order } from "../src/types.ts";
-import { FakeVenue, MemoryLocal, MemoryStore } from "./helpers/fakes.ts";
+import { FakeVenue, MemoryStore } from "./helpers/fakes.ts";
+import { freshStateDb } from "./helpers/state.ts";
+import type { StateDb } from "../src/state/db.ts";
 import { softPasskey } from "./helpers/passkey.ts";
 
 const INSTRUMENT = "BTC-USD-261218-92000-P";
@@ -15,7 +17,7 @@ const passkey = softPasskey();
 
 let store: MemoryStore;
 let venue: FakeVenue;
-let local: MemoryLocal;
+let db: StateDb;
 let alerts: string[];
 let now: Date;
 let nonce: number;
@@ -24,7 +26,7 @@ function signer(): Signer {
   return new Signer({
     store,
     venue,
-    local,
+    db,
     alerts: { alert: (m) => alerts.push(m) },
     receiptKey,
     env: "preview",
@@ -34,6 +36,8 @@ function signer(): Signer {
     passkey: passkey.config,
     rules: { instruments: ["BTC-USD-"], maxSize: "20", priceBand: 0.2 },
     now: () => now,
+    // The hold has its own tests (hold.test.ts); here an approved item goes out in the same tick.
+    holdMs: 0,
   });
 }
 
@@ -68,11 +72,11 @@ const order = (over: Partial<Order> = {}): Order => ({
 const open = (over: Partial<Order> = {}) => submit({ kind: "open", order: order(over) });
 const approve = (id: string) => store.addApproval(id, passkey.approve(id));
 
-beforeEach(() => {
+beforeEach(async () => {
   store = new MemoryStore();
   venue = new FakeVenue();
   venue.marks.set(INSTRUMENT, "0.016");
-  local = new MemoryLocal();
+  db = await freshStateDb();
   alerts = [];
   now = new Date("2026-12-08T09:00:00Z");
   nonce = 0;
@@ -195,7 +199,7 @@ describe("signer", () => {
     approve(id);
     venue.nextPlace = "lost-after-create";
     await s.tick();
-    expect(s.statusOf(id)).toEqual({ atVenue: "working" });
+    expect(store.statuses(id)).toEqual(["accepted", "sent"]);
     expect(venue.placed()).toHaveLength(1);
 
     // Same again, but the process dies right after handing the order over.
@@ -211,12 +215,14 @@ describe("signer", () => {
     const s2 = new Signer({ ...(s as unknown as { deps: object }).deps, venue: crashing } as never);
     await s2.start();
     await expect(s2.tick()).rejects.toThrow("process killed");
-    expect(local.state?.placing).toContain(id2);
+    // The venue has the order; no receipt says so yet.
+    expect(crashing.placed()).toHaveLength(1);
+    expect(store.statuses(id2)).toEqual(["accepted"]);
 
     const s3 = new Signer({ ...(s as unknown as { deps: object }).deps, venue: crashing } as never);
     await s3.start();
     expect(crashing.placed()).toHaveLength(1);
-    expect(s3.statusOf(id2)).toEqual({ atVenue: "working" });
+    expect(store.statuses(id2)).toEqual(["accepted", "sent"]);
   });
 
   it("halts when a receipt is changed or the tail is cut", async () => {
@@ -243,7 +249,7 @@ describe("signer", () => {
     await s.tick();
     venue.fill(clientOrderId(id), "12", true);
     await s.tick();
-    local.state = null;
+    db = await freshStateDb();
     const s2 = signer();
     await s2.start();
     expect(s2.tightenOnly).toMatch(/lost/);

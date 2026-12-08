@@ -6,6 +6,7 @@ import type { Body } from "./codec.ts";
 import { verifyApproval } from "./passkey.ts";
 import type { PasskeyConfig } from "./passkey.ts";
 import type { StoredRegistration } from "./ports.ts";
+import type { Limits } from "./rules.ts";
 import { errors, isRegistration } from "./schema.ts";
 
 export interface RegistrationBody {
@@ -18,6 +19,8 @@ export interface RegistrationBody {
   config_hash: string;
   nonce: string;
   expires_at: string;
+  /** Optional; only narrows the deploy rules. Applies to an enable; a disable drops it. */
+  limits?: Limits;
 }
 
 /** The longest an approval may stay usable, so an old one cannot be replayed later. */

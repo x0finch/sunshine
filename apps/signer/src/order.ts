@@ -12,12 +12,21 @@ export interface OrderContext {
 }
 
 export type OrderEvent =
+  /** Every check of the record passed; a cancel goes on without anyone's approval. */
+  | { type: "CHECKED"; cancel: boolean }
+  | { type: "CHECK_FAILED"; reason: string }
   | { type: "APPROVE" }
+  /** The hold ended, or a human tapped place now: the rules passed once more. */
+  | { type: "RELEASE" }
+  /** A human tapped undo inside the hold: the approval is taken back. */
+  | { type: "UNDO" }
   | { type: "DECLINE"; reason: string }
   | { type: "EXPIRE" }
   | { type: "VOID"; reason: string }
   | { type: "SENT"; venueOrderId: string }
   | { type: "SEND_REFUSED"; reason: string }
+  /** The signer itself does not send it: tighten-only reached it before the venue did. */
+  | { type: "WITHHOLD"; reason: string }
   | { type: "SEND_UNKNOWN" }
   | { type: "LIVE"; venueOrderId: string }
   | { type: "NOT_FOUND" }
@@ -25,6 +34,17 @@ export type OrderEvent =
   | { type: "PARTIAL_FILL"; filled: string; avgPrice: string }
   | { type: "DONE"; filled: string; avgPrice: string | null }
   | { type: "CANCEL" };
+
+/** What the human reads in Telegram; the runtime words it (zh.ts) and decides send or edit. */
+export type NoticeKind =
+  | "digest"
+  | "refused"
+  | "confirm"
+  | "placed"
+  | "voided"
+  | "expired"
+  | "withdrawn"
+  | "notPlaced";
 
 export type ReceiptStatus =
   | "accepted"
@@ -52,9 +72,11 @@ export const orderMachine = setup({
     query: () => {},
     cancel: () => {},
     alert: (_, _params: { message: string }) => {},
+    notify: (_, _params: { kind: NoticeKind; detail?: string }) => {},
   },
   guards: {
     retriesLeft: ({ context }) => context.attempts < MAX_ATTEMPTS,
+    isCancel: ({ event }) => event.type === "CHECKED" && event.cancel,
     anythingFilled: ({ event }) => event.type === "DONE" && event.filled !== "0",
   },
 }).createMachine({
@@ -66,29 +88,114 @@ export const orderMachine = setup({
     avgPrice: null,
     attempts: 0,
   }),
-  initial: "awaitingApproval",
+  // A record enters as it came from the item store, stored before any check.
+  initial: "received",
   states: {
+    received: {
+      on: {
+        CHECKED: [
+          // Cancelling only reduces risk, so it needs no one's approval.
+          {
+            guard: "isCancel",
+            target: "atVenue",
+            actions: { type: "receipt", params: { status: "accepted" } },
+          },
+          {
+            target: "awaitingApproval",
+            actions: { type: "notify", params: { kind: "digest" } },
+          },
+        ],
+        CHECK_FAILED: {
+          target: "rejected",
+          actions: [
+            {
+              type: "receipt",
+              params: ({ event }) => ({ status: "rejected", detail: event.reason }),
+            },
+            { type: "notify", params: ({ event }) => ({ kind: "refused", detail: event.reason }) },
+          ],
+        },
+      },
+    },
     awaitingApproval: {
       on: {
+        // Nothing reaches the venue until the chance to undo the approval has passed.
         APPROVE: {
-          target: "atVenue",
-          actions: { type: "receipt", params: { status: "accepted" } },
+          target: "holding",
+          actions: [
+            { type: "receipt", params: { status: "accepted" } },
+            { type: "notify", params: { kind: "confirm" } },
+          ],
         },
         DECLINE: {
           target: "rejected",
-          actions: {
-            type: "receipt",
-            params: ({ event }) => ({ status: "rejected", detail: event.reason }),
-          },
+          actions: [
+            {
+              type: "receipt",
+              params: ({ event }) => ({ status: "rejected", detail: event.reason }),
+            },
+            { type: "notify", params: ({ event }) => ({ kind: "refused", detail: event.reason }) },
+          ],
         },
-        EXPIRE: { target: "expired", actions: { type: "receipt", params: { status: "expired" } } },
-        // The receipt chain broke before this item reached the venue.
+        EXPIRE: {
+          target: "expired",
+          actions: [
+            { type: "receipt", params: { status: "expired" } },
+            { type: "notify", params: { kind: "expired" } },
+          ],
+        },
+        // Withdrawn by the strategy's cancel before anyone approved it.
         VOID: {
           target: "voided",
-          actions: {
-            type: "receipt",
-            params: ({ event }) => ({ status: "voided", detail: event.reason }),
-          },
+          actions: [
+            {
+              type: "receipt",
+              params: ({ event }) => ({ status: "voided", detail: event.reason }),
+            },
+            { type: "notify", params: { kind: "withdrawn" } },
+          ],
+        },
+      },
+    },
+    // Approved, and nothing sent yet: the human may still take the approval back.
+    holding: {
+      on: {
+        RELEASE: "atVenue",
+        UNDO: {
+          target: "voided",
+          actions: [
+            { type: "receipt", params: { status: "voided", detail: "approval undone" } },
+            { type: "notify", params: { kind: "voided" } },
+          ],
+        },
+        // The rules, checked again when the hold ends, failed.
+        DECLINE: {
+          target: "rejected",
+          actions: [
+            {
+              type: "receipt",
+              params: ({ event }) => ({ status: "rejected", detail: event.reason }),
+            },
+            { type: "notify", params: ({ event }) => ({ kind: "refused", detail: event.reason }) },
+          ],
+        },
+        EXPIRE: {
+          target: "expired",
+          actions: [
+            { type: "receipt", params: { status: "expired" } },
+            { type: "notify", params: { kind: "expired" } },
+          ],
+        },
+        // A strategy's cancel withdraws an item in its hold like one still waiting.
+        VOID: {
+          target: "voided",
+          actions: [
+            {
+              type: "receipt",
+              params: ({ event }) => ({ status: "voided", detail: event.reason }),
+            },
+            { type: "notify", params: { kind: "withdrawn" } },
+          ],
         },
       },
     },
@@ -129,14 +236,38 @@ export const orderMachine = setup({
               actions: [
                 assign({ venueOrderId: ({ event }) => event.venueOrderId }),
                 { type: "receipt", params: { status: "sent" } },
+                { type: "notify", params: { kind: "placed" } },
               ],
             },
             SEND_REFUSED: {
               target: "#order.rejected",
-              actions: {
-                type: "receipt",
-                params: ({ event }) => ({ status: "rejected", detail: `venue: ${event.reason}` }),
-              },
+              actions: [
+                {
+                  type: "receipt",
+                  params: ({ event }) => ({ status: "rejected", detail: `venue: ${event.reason}` }),
+                },
+                {
+                  type: "notify",
+                  params: ({ event }) => ({ kind: "notPlaced", detail: `venue: ${event.reason}` }),
+                },
+                {
+                  type: "alert",
+                  params: ({ event }) => ({ message: `venue refused the order: ${event.reason}` }),
+                },
+              ],
+            },
+            WITHHOLD: {
+              target: "#order.rejected",
+              actions: [
+                {
+                  type: "receipt",
+                  params: ({ event }) => ({ status: "rejected", detail: event.reason }),
+                },
+                {
+                  type: "notify",
+                  params: ({ event }) => ({ kind: "notPlaced", detail: event.reason }),
+                },
+              ],
             },
             // A timeout or dropped connection: the order may exist. Ask; never resend blind.
             SEND_UNKNOWN: "uncertain",
@@ -150,6 +281,7 @@ export const orderMachine = setup({
               actions: [
                 assign({ venueOrderId: ({ event }) => event.venueOrderId }),
                 { type: "receipt", params: { status: "sent" } },
+                { type: "notify", params: { kind: "placed" } },
               ],
             },
             NOT_FOUND: [

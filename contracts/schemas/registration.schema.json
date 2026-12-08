@@ -35,7 +35,34 @@
         },
         "config_hash": { "$ref": "defs.schema.json#/$defs/hash" },
         "nonce": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
-        "expires_at": { "$ref": "defs.schema.json#/$defs/timestamp" }
+        "expires_at": { "$ref": "defs.schema.json#/$defs/timestamp" },
+        "limits": {
+          "description": "Optional, for an enable: the strategy's own limits. The signer enforces the tighter of these and its deploy config's rules, before and after approval; they never loosen the rules. A new enable replaces them; a disable drops them.",
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "instruments": {
+              "description": "Instrument id prefixes the strategy may trade, e.g. \"BTC-USD-\".",
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 32,
+              "items": { "type": "string", "minLength": 1, "maxLength": 64 }
+            },
+            "max_size": {
+              "description": "Largest size of one order, in contracts.",
+              "$ref": "defs.schema.json#/$defs/decimal"
+            },
+            "price_band": {
+              "description": "How far a limit price may sit on the unfavourable side of the mark, as a fraction.",
+              "$ref": "defs.schema.json#/$defs/decimal"
+            },
+            "max_orders_per_day": {
+              "description": "Most accepted opens (and reprices of opens) per UTC day; closes and cancels are not counted.",
+              "$ref": "defs.schema.json#/$defs/counter"
+            }
+          }
+        }
       }
     }
   }

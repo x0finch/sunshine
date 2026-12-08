@@ -1,0 +1,37 @@
+{
+  "description": "Item id to short code: the id's 32 bytes in Base58 (Bitcoin alphabet), first 8 characters. The signer's Telegram digest and the console's approval page both show it; each implementation's tests reproduce every case. The first ids are those of vectors.json.",
+  "cases": [
+    {
+      "id": "60affbbde682b94c067ed75b0629d9b4fda1eb5e73e39171e608f8c67fdc9d64",
+      "short_code": "7WRnDTmd"
+    },
+    {
+      "id": "4dcbedaa72dec720a075da32934d1a21ef2c66ed5c23a4cf9d9ab43e8198a6fe",
+      "short_code": "6EgkPMAw"
+    },
+    {
+      "id": "f0926f41d97bca683926b5aeac4fb7fbe865935d703cd47de886bf7ae1517ad2",
+      "short_code": "HC6Mb6jR"
+    },
+    {
+      "id": "cd2dccf2e691a64812d7cd1a37c099da19c97588c40800f832da6253b09ccd36",
+      "short_code": "Eow5tcPM"
+    },
+    {
+      "id": "0000000000000000000000000000000000000000000000000000000000000000",
+      "short_code": "11111111"
+    },
+    {
+      "id": "00ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "short_code": "14uQeVj5"
+    },
+    {
+      "id": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "short_code": "JEKNVnkb"
+    },
+    {
+      "id": "0000010101010101010101010101010101010101010101010101010101010101",
+      "short_code": "11CfhVkt"
+    }
+  ]
+}

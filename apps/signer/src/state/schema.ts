@@ -1,0 +1,90 @@
+// The signer's own database: everything it must not trust the item store for. Only the
+// signer's role reaches it (drizzle-signer/0001_roles.sql); the item store's roles get no grant.
+import {
+  bigint,
+  char,
+  check,
+  jsonb,
+  pgTable,
+  smallint,
+  text,
+  timestamp,
+} from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
+
+// One row. Its absence means the database is new: the signer then imports the old files or,
+// with receipts already in the item store, knows it lost its state and only tightens.
+export const meta = pgTable(
+  "meta",
+  {
+    id: smallint("id").primaryKey().default(1),
+    /** The last receipt this signer wrote; a chain that ends before it lost its tail. */
+    headSeq: bigint("head_seq", { mode: "number" }),
+    headId: char("head_id", { length: 64 }),
+    /** Set when the signer may only reduce risk; cleared only by a human. */
+    tightenOnly: text("tighten_only"),
+    /** The last registration read from the item store; each is acted on once. */
+    registrationPos: bigint("registration_pos", { mode: "number" }).notNull().default(0),
+    /**
+     * Set by the one-time import of state.json: the items it listed as waiting or being
+     * placed. The next start rebuilds the item rows from the receipts once, then clears it.
+     */
+    rebuild: jsonb("rebuild"),
+  },
+  (t) => [check("meta_one_row", sql`${t.id} = 1`)],
+);
+
+/** The next nonce each strategy may use. */
+export const nonces = pgTable("nonces", {
+  strategy: text("strategy").primaryKey(),
+  next: bigint("next", { mode: "number" }).notNull(),
+});
+
+/** Strategies a human put live (key as hex) or took off (null key); over the deploy config. */
+export const registry = pgTable("registry", {
+  strategy: text("strategy").primaryKey(),
+  publicKey: text("public_key"),
+  subaccount: text("subaccount"),
+  /** The registration's own limits, tightening the deploy rules; null for none. */
+  limits: jsonb("limits"),
+});
+
+// The signer's own copy of every record read from the item store's items table, stored on
+// arrival before any check, and the state of its order machine. The signer acts only on this
+// copy. Keyed by its position in the item store: a record without a usable id is kept too.
+export const items = pgTable("items", {
+  pos: bigint("pos", { mode: "number" }).primaryKey(),
+  id: char("id", { length: 64 }),
+  record: jsonb("record").notNull(),
+  state: jsonb("state").notNull(),
+  context: jsonb("context").notNull(),
+  /** The order this item puts at the venue, as placed: a reprice's size shrinks to what is left. */
+  order: jsonb("order"),
+  receivedAt: timestamp("received_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+// Receipts sealed in the same transaction as the state change they belong to, not yet known
+// to be in the item store. Appended there right after the commit, and again at start.
+export const outbox = pgTable("outbox", {
+  seq: bigint("seq", { mode: "number" }).primaryKey(),
+  id: char("id", { length: 64 }).notNull(),
+  body: jsonb("body").notNull(),
+  signature: text("signature").notNull(),
+});
+
+// Trade keys at rest: AES-256-GCM under SIGNER_MASTER_KEY, which never enters the database.
+export const vaultKeys = pgTable("vault_keys", {
+  subaccount: text("subaccount").primaryKey(),
+  iv: text("iv").notNull(),
+  ct: text("ct").notNull(),
+  fingerprint: text("fingerprint").notNull(),
+  request: char("request", { length: 64 }).notNull(),
+  storedAt: timestamp("stored_at", { withTimezone: true }).notNull(),
+});
+
+// Key request ids already used, until they expire: a replayed request could restore an old key.
+export const vaultUsed = pgTable("vault_used", {
+  request: char("request", { length: 64 }).primaryKey(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+});

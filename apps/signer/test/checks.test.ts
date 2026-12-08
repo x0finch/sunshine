@@ -67,8 +67,11 @@ describe("checkItem", () => {
     strategy: "SmaStrike-001",
     approved: true,
     live: true,
+    waiting: false,
     filled: "12",
     side: "sell",
+    instrument: "BTC-USD-261218-92000-P",
+    opens: true,
   };
   const withParent = (p: Partial<Parent> = {}) => context({}, { [parentId]: { ...parent, ...p } });
   const reprice: ItemBody = {

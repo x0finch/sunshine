@@ -20,9 +20,14 @@ export interface Parent {
   approved: boolean;
   /** Still able to take a reprice or cancel: a live order at the venue. */
   live: boolean;
+  /** Still waiting for a human's approval: a cancel withdraws it. */
+  waiting: boolean;
   /** Filled size of the parent, the most a close may take back. */
   filled: string;
   side: "buy" | "sell";
+  instrument: string;
+  /** An `open`, or a reprice whose chain leads back to one: the only kind a close may name. */
+  opens: boolean;
 }
 
 export interface CheckContext {
@@ -32,9 +37,16 @@ export interface CheckContext {
   parent(id: string): Parent | undefined;
 }
 
-export type CheckResult = { ok: true; item: Sealed<ItemBody> } | { ok: false; reason: string };
+/**
+ * `spent`: the item's signature verified and its nonce was the expected one, so the nonce is
+ * used up whatever later check refused it; the strategy has moved on to the next one too.
+ */
+export type CheckResult =
+  | { ok: true; item: Sealed<ItemBody> }
+  | { ok: false; reason: string; spent: boolean };
 
-const reject = (reason: string): CheckResult => ({ ok: false, reason });
+const reject = (reason: string): CheckResult => ({ ok: false, reason, spent: false });
+const spend = (reason: string): CheckResult => ({ ok: false, reason, spent: true });
 
 export function checkItem(raw: unknown, ctx: CheckContext): CheckResult {
   if (!isItem(raw)) return reject(`schema: ${errors(isItem)}`);
@@ -43,25 +55,32 @@ export function checkItem(raw: unknown, ctx: CheckContext): CheckResult {
   const reg = ctx.registration(body.strategy);
   if (reg === undefined) return reject(`strategy ${body.strategy} is not registered`);
   if (!verify(item, reg.publicKey)) return reject("signature or id does not match");
-  if (body.env !== ctx.env) return reject(`item is for ${body.env}, this signer is ${ctx.env}`);
-  if (body.subaccount !== reg.subaccount) {
-    return reject(`subaccount ${body.subaccount} is not ${body.strategy}'s`);
-  }
   if (body.nonce !== reg.nextNonce) return reject(`nonce ${body.nonce}, expected ${reg.nextNonce}`);
-  if (Date.parse(body.expires_at) <= ctx.now.getTime()) return reject("expired");
+  // From here on the nonce is spent: the strategy signed it and has moved past it.
+  if (body.env !== ctx.env) return spend(`item is for ${body.env}, this signer is ${ctx.env}`);
+  if (body.subaccount !== reg.subaccount) {
+    return spend(`subaccount ${body.subaccount} is not ${body.strategy}'s`);
+  }
+  if (Date.parse(body.expires_at) <= ctx.now.getTime()) return spend("expired");
   const action = body.action;
   if (action.kind === "open") return { ok: true, item };
   const parent = ctx.parent(action.parent);
-  if (parent === undefined) return reject(`parent ${action.parent} is unknown`);
-  if (parent.strategy !== body.strategy) return reject("parent belongs to another strategy");
-  if (!parent.approved) return reject("parent was never approved");
+  if (parent === undefined) return spend(`parent ${action.parent} is unknown`);
+  if (parent.strategy !== body.strategy) return spend("parent belongs to another strategy");
+  // A cancel withdraws an item that still waits for approval.
+  if (action.kind === "cancel" && parent.waiting) return { ok: true, item };
+  if (!parent.approved) return spend("parent was never approved");
   if ((action.kind === "reprice" || action.kind === "cancel") && !parent.live) {
-    return reject("parent has no live order");
+    return spend("parent has no live order");
   }
   if (action.kind === "close") {
-    if (action.order.side === parent.side) return reject("a close must trade against its parent");
+    if (!parent.opens) return spend("a close must name an item that opens");
+    if (action.order.instrument !== parent.instrument) {
+      return spend(`a close must name its parent's instrument ${parent.instrument}`);
+    }
+    if (action.order.side === parent.side) return spend("a close must trade against its parent");
     if (compareDecimal(action.order.size, parent.filled) > 0) {
-      return reject(`close size ${action.order.size} exceeds filled ${parent.filled}`);
+      return spend(`close size ${action.order.size} exceeds filled ${parent.filled}`);
     }
   }
   return { ok: true, item };

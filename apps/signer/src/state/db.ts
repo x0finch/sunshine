@@ -1,0 +1,251 @@
+// The signer's own database (state/schema.ts). It is on the order path: every write that must
+// land before the venue is called is one transaction here, and a failure stops the signer
+// instead of falling back to memory or a file.
+import { asc, eq, lt } from "drizzle-orm";
+import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
+import type { ChainHead } from "../chain.ts";
+import type { Limits } from "../rules.ts";
+import type { Sealed } from "../codec.ts";
+import type { ReceiptBody } from "../types.ts";
+import { items, meta, nonces, outbox, registry, vaultKeys, vaultUsed } from "./schema.ts";
+
+/** Node-postgres in production, PGlite in the unit tests: the same SQL either way. */
+export type StateDatabase = PgDatabase<PgQueryResultHKT>;
+
+export const MIGRATIONS = new URL("../../drizzle-signer", import.meta.url).pathname;
+
+export interface Rebuild {
+  waiting: string[];
+  placing: string[];
+}
+
+export interface Meta {
+  head: ChainHead | null;
+  tightenOnly: string | null;
+  registrationPos: number;
+  rebuild: Rebuild | null;
+}
+
+export type RegistryEntry = {
+  publicKey: string;
+  subaccount: string;
+  limits?: Limits | null;
+} | null;
+
+export interface ItemRow {
+  pos: number;
+  id: string | null;
+  record: unknown;
+  /** The order machine's state value and context, as resolveState takes them back. */
+  state: unknown;
+  context: unknown;
+  /** The order the item puts at the venue once its checks passed; null before or for a cancel. */
+  order: unknown;
+}
+
+/** Everything one state change writes, committed together or not at all. */
+export interface Change {
+  meta?: Partial<Meta>;
+  nonces?: Record<string, number>;
+  registry?: Record<string, RegistryEntry>;
+  items?: ItemRow[];
+  /** Sealed receipts; the head in `meta` must already include them. */
+  receipts?: Sealed<ReceiptBody>[];
+}
+
+export interface Loaded {
+  meta: Meta;
+  nonces: Record<string, number>;
+  registry: Record<string, RegistryEntry>;
+  items: ItemRow[];
+  outbox: Sealed<ReceiptBody>[];
+}
+
+export interface VaultEntry {
+  iv: string;
+  ct: string;
+  fingerprint: string;
+  request: string;
+  storedAt: string;
+}
+
+export class StateDb {
+  readonly db: StateDatabase;
+
+  constructor(db: StateDatabase) {
+    this.db = db;
+  }
+
+  /** Whether nothing was ever written: no state and no key. */
+  async empty(): Promise<boolean> {
+    const m = await this.db.select({ id: meta.id }).from(meta).limit(1);
+    const k = await this.db.select({ s: vaultKeys.subaccount }).from(vaultKeys).limit(1);
+    return m.length === 0 && k.length === 0;
+  }
+
+  async load(): Promise<Loaded | null> {
+    const [m] = await this.db.select().from(meta).limit(1);
+    if (m === undefined) return null;
+    const n = await this.db.select().from(nonces);
+    const r = await this.db.select().from(registry);
+    const i = await this.db.select().from(items).orderBy(asc(items.pos));
+    const o = await this.db.select().from(outbox).orderBy(asc(outbox.seq));
+    return {
+      meta: {
+        head: m.headSeq === null || m.headId === null ? null : { seq: m.headSeq, id: m.headId },
+        tightenOnly: m.tightenOnly,
+        registrationPos: m.registrationPos,
+        rebuild: (m.rebuild as Rebuild | null) ?? null,
+      },
+      nonces: Object.fromEntries(n.map((x) => [x.strategy, x.next])),
+      registry: Object.fromEntries(
+        r.map((x) => [
+          x.strategy,
+          x.publicKey === null || x.subaccount === null
+            ? null
+            : {
+                publicKey: x.publicKey,
+                subaccount: x.subaccount,
+                limits: (x.limits as Limits | null) ?? null,
+              },
+        ]),
+      ),
+      items: i.map((x) => ({
+        pos: x.pos,
+        id: x.id,
+        record: x.record,
+        state: x.state,
+        context: x.context,
+        order: x.order,
+      })),
+      outbox: o.map((x) => ({ id: x.id, body: x.body as ReceiptBody, signature: x.signature })),
+    };
+  }
+
+  async commit(change: Change): Promise<void> {
+    await this.db.transaction((tx) => write(tx, change));
+  }
+
+  /** The receipt is in the item store now. */
+  async delivered(seq: number): Promise<void> {
+    await this.db.delete(outbox).where(eq(outbox.seq, seq));
+  }
+
+  async vaultEntries(): Promise<Record<string, VaultEntry>> {
+    const rows = await this.db.select().from(vaultKeys);
+    return Object.fromEntries(
+      rows.map((r) => [
+        r.subaccount,
+        {
+          iv: r.iv,
+          ct: r.ct,
+          fingerprint: r.fingerprint,
+          request: r.request,
+          storedAt: r.storedAt.toISOString(),
+        },
+      ]),
+    );
+  }
+
+  async vaultUsed(request: string): Promise<boolean> {
+    const rows = await this.db
+      .select({ r: vaultUsed.request })
+      .from(vaultUsed)
+      .where(eq(vaultUsed.request, request));
+    return rows.length > 0;
+  }
+
+  async vaultMarkUsed(request: string, expiresAt: string): Promise<void> {
+    await this.db
+      .insert(vaultUsed)
+      .values({ request, expiresAt: new Date(expiresAt) })
+      .onConflictDoNothing();
+  }
+
+  /** Stores a sealed key and marks its request used, dropping used marks that have expired. */
+  async vaultPut(
+    subaccount: string,
+    entry: VaultEntry,
+    expiresAt: string,
+    now: Date,
+  ): Promise<void> {
+    await this.db.transaction(async (tx) => {
+      await tx.delete(vaultUsed).where(lt(vaultUsed.expiresAt, now));
+      await tx
+        .insert(vaultUsed)
+        .values({ request: entry.request, expiresAt: new Date(expiresAt) })
+        .onConflictDoNothing();
+      const v = { ...entry, storedAt: new Date(entry.storedAt) };
+      await tx
+        .insert(vaultKeys)
+        .values({ subaccount, ...v })
+        .onConflictDoUpdate({ target: vaultKeys.subaccount, set: v });
+    });
+  }
+
+  /** The one-time import of state.json and vault.json, in one transaction. */
+  async importLegacy(
+    change: Change,
+    keys: Record<string, VaultEntry>,
+    used: Record<string, string>,
+  ): Promise<void> {
+    await this.db.transaction(async (tx) => {
+      await write(tx, change);
+      for (const [subaccount, e] of Object.entries(keys)) {
+        await tx.insert(vaultKeys).values({ subaccount, ...e, storedAt: new Date(e.storedAt) });
+      }
+      for (const [request, expires] of Object.entries(used)) {
+        await tx.insert(vaultUsed).values({ request, expiresAt: new Date(expires) });
+      }
+    });
+  }
+}
+
+async function write(tx: StateDatabase, change: Change): Promise<void> {
+  if (change.meta !== undefined) {
+    const set: Partial<typeof meta.$inferInsert> = {};
+    const m = change.meta;
+    if ("head" in m) {
+      set.headSeq = m.head?.seq ?? null;
+      set.headId = m.head?.id ?? null;
+    }
+    if ("tightenOnly" in m) set.tightenOnly = m.tightenOnly ?? null;
+    if (m.registrationPos !== undefined) set.registrationPos = m.registrationPos;
+    if ("rebuild" in m) set.rebuild = m.rebuild ?? null;
+    await tx
+      .insert(meta)
+      .values({ id: 1, ...set })
+      .onConflictDoUpdate({ target: meta.id, set: Object.keys(set).length ? set : { id: 1 } });
+  }
+  for (const [strategy, next] of Object.entries(change.nonces ?? {})) {
+    await tx
+      .insert(nonces)
+      .values({ strategy, next })
+      .onConflictDoUpdate({ target: nonces.strategy, set: { next } });
+  }
+  for (const [strategy, entry] of Object.entries(change.registry ?? {})) {
+    const v = {
+      publicKey: entry?.publicKey ?? null,
+      subaccount: entry?.subaccount ?? null,
+      limits: entry?.limits ?? null,
+    };
+    await tx
+      .insert(registry)
+      .values({ strategy, ...v })
+      .onConflictDoUpdate({ target: registry.strategy, set: v });
+  }
+  for (const row of change.items ?? []) {
+    await tx
+      .insert(items)
+      .values(row)
+      .onConflictDoUpdate({
+        target: items.pos,
+        set: { state: row.state, context: row.context, order: row.order, updatedAt: new Date() },
+      });
+  }
+  for (const r of change.receipts ?? []) {
+    await tx
+      .insert(outbox)
+      .values({ seq: r.body.seq, id: r.id, body: r.body, signature: r.signature });
+  }
+}
