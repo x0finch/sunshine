@@ -30,3 +30,4 @@ export function errors(fn: ValidateFunction): string {
   return ajv.errorsText(fn.errors);
 }
 export const isKeyRequest = validator("key_request");
+export const isRegistration = validator("registration");

@@ -55,7 +55,7 @@ function setup(perm = "read_only,trade", ip = "203.0.113.7") {
     venues,
     intakeKey: intake.privateKey,
     passkey: passkey.config,
-    subaccounts: new Map([["SmaStrike-001", "sma"]]),
+    subaccountOf: (name) => (name === "SmaStrike-001" ? "sma" : undefined),
     alerts: { alert: (m) => alerts.push(m) },
     now: () => NOW,
   });
@@ -125,7 +125,7 @@ describe("key intake", () => {
       venues: again,
       intakeKey: intake.privateKey,
       passkey: t.passkey.config,
-      subaccounts: new Map(),
+      subaccountOf: () => undefined,
       alerts: { alert: () => {} },
       now: () => NOW,
     });

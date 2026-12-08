@@ -13,8 +13,9 @@ keys and a fake OKX: see `ops/rehearsal/run.sh`.
 | `sunshine-console` | `apps/web/Dockerfile` | login sessions; only ciphertext of keys | the engine's control API (private network) |
 
 The supervisor starts two kinds of children: the control API (`arb.runtime.signer_route`)
-and one live node per strategy in `config/env/live.yaml`, each with only its own read-only
-key and item signing key.
+and one live node per strategy a human put live on the console's **Strategies** page, each
+with only its own read-only key and item signing key. Adding, changing, putting live and
+taking off a strategy needs no deploy (section 6).
 
 ## 1. Generate the machine secrets
 
@@ -39,8 +40,8 @@ On your own computer, not on a shared machine:
 3. Give each a password: `ALTER ROLE item_engine LOGIN PASSWORD '...';` and the same for
    `item_signer` and `item_supervisor`.
 4. Main database: `uv run python -m arb.cli migrate` (in `apps/engine`) applies up to
-   `0006_strategy_secrets.sql`, which creates the role `arb_supervisor`; give it a password
-   the same way.
+   `0007_strategies.sql`, which creates the roles `arb_supervisor` and `arb_control`; give
+   each a password the same way.
 5. Console schema: `WEB_DATABASE_OWNER_URL=... pnpm --filter @sunshine/web db:migrate`.
 
 The signer uses LISTEN, so its item store URL must be the direct (non-pooled) address.
@@ -56,29 +57,30 @@ create the approval passkey. Copy the credential id and public key it shows.
 
 ## 4. Engine (`sunshine-engine`)
 
-1. In `config/env/live.yaml`, set each strategy's `subaccount` to its real OKX subaccount
-   name (the file says `sma` for now); this change goes through review.
-2. Secrets: `SUPERVISOR_DATABASE_URL` (main database as `arb_supervisor`), `DATABASE_URL`
+1. Secrets: `SUPERVISOR_DATABASE_URL` (main database as `arb_supervisor`),
+   `CONTROL_DATABASE_URL` (main database as `arb_control`, for the control API), `DATABASE_URL`
    (main database for the strategy processes), `ITEM_STORE_SUPERVISOR_URL` (as
    `item_supervisor`), `ITEM_STORE_ENGINE_URL` (as `item_engine`), `SUPERVISOR_MASTER_KEY`,
    `SUPERVISOR_INTAKE_KEY`, `APPROVAL_PASSKEY` (JSON: `credentialId`, `publicKeySpki`,
    `rpId` = the console's host name, `origin` = its URL), `ENGINE_CONTROL_TOKEN`,
    `SIGNER_RECEIPT_PUBLIC_KEY`, plus the existing Telegram and heartbeat values.
-3. Deploy with the command in `apps/engine/fly.v2.toml`. The log shows
-   `new item key for <strategy>: register public key <hex>`; you can also print them with
-   `fly ssh console -C "python -m arb.supervisor item-keys"`.
+2. Deploy with the command in `apps/engine/fly.v2.toml`. It starts with no strategy running.
 
 ## 5. Signer (`sunshine-signer`)
 
 1. Create the volume `signer_data`, then put `signer.json` on it (see
-   `apps/signer/config.example.json`): `passkey` from step 3, the rules, and for each
-   strategy the item public key from step 4 and the same subaccount as `live.yaml`.
+   `apps/signer/config.example.json`): `passkey` from step 3 and the rules. It lists no
+   strategy: each is registered when you put it live from the console.
 2. Secrets: `ITEM_STORE_URL` (as `item_signer`, direct address), `SIGNER_MASTER_KEY`,
    `SIGNER_INTAKE_KEY`, `SIGNER_RECEIPT_KEY_SEED`, optionally `SIGNER_HEARTBEAT_URL`.
 3. Give the signer a static egress IP (Fly's documentation on egress IPs) so the trade
    key can be bound to it. Deploy with the command in `apps/signer/fly.toml`.
 
-## 6. Exchange keys
+## 6. Strategies and exchange keys
+
+On the console's **Strategies** page, add the strategy: its id, its OKX subaccount, and which
+reviewed settings and risk files it uses. Within a few seconds the supervisor makes its item
+key and the page shows it.
 
 In OKX, for each strategy's subaccount, create two API keys: a trade key with Read and
 Trade only, bound to the signer's egress IP; a read-only key with Read only, bound to the
@@ -89,8 +91,16 @@ strategy, subaccount and both keys, and approve with your passkey. Then:
 
 - the signer logs `trade key <fingerprint> stored and enabled`, or why it refused (it asks
   OKX first and refuses a key that can withdraw, cannot trade or has no bound IP);
-- the supervisor logs `read key <fingerprint> stored` and starts the strategy, which itself
-  refuses to start if its key is anything but read-only.
+- the supervisor logs `read key <fingerprint> stored`.
+
+Back on **Strategies**, press **Put live with passkey**. The browser recomputes the
+configuration's hash, and your passkey signs it together with the item key. The signer
+verifies your passkey itself and only then trusts that item key (`registration …: <id> is
+live`); the supervisor verifies it too and starts the strategy process, which refuses to
+start if its key is anything but read-only. **Take off with passkey** revokes the item key
+at the signer, which cancels the strategy's working orders, and stops the process. Open
+positions stay as they are. Changing a live strategy's configuration stops it until you
+approve the new one.
 
 ## 7. First demo order
 
@@ -104,8 +114,15 @@ has only met a fake venue so far; this is its first contact with OKX.
 - OKX's `GET /api/v5/account/config` returns `perm` and `ip` for the requesting key
   (docs/findings.md); the signer and the strategy processes rely on it.
 - A subaccount's key can trade options (the design lists this as unverified).
-- The strategy list comes from `config/env/live.yaml`, not yet from a table the console
-  edits; enabling a strategy is a reviewed change to that file.
+- A strategy put live from the console is an instance of a class the live node can already
+  host (today only the option seller), using settings and risk files in the release. A new
+  strategy class is new code and still arrives in a reviewed release.
+- Taking a strategy off leaves its positions open (short options run to expiry); the
+  design's "close first" choice is not built yet.
+- A registration acts only within its 15-minute window. If the signer or the supervisor is
+  down for that whole window, it never acts on it, and you approve again.
+- The signer keeps registrations in its own storage. If that storage is lost, it forgets
+  them and refuses every strategy's items until you put each live again.
 - Strategy processes run as the same system user as the supervisor; the design wants a
   separate user per process, which needs the image to run the supervisor as root.
 - Receipts carry no fee; a fill recorded from a receipt has a fee of zero, and the venue

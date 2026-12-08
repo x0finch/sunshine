@@ -1,12 +1,14 @@
 """Run the supervisor: `python -m arb.supervisor`, or `python -m arb.supervisor item-keys`.
 
 The supervisor opens no port and reaches only the databases. It starts the console's control
-API and one live node per strategy in config/env/live.yaml, each with its own read-only key
-and item signing key, and nothing else of its own secrets.
+API and one live node per strategy a human put live from the console, each with its own
+read-only key and item signing key, and nothing else of its own secrets.
 """
 
 from __future__ import annotations
 
+import functools
+import itertools
 import json
 import logging
 import os
@@ -16,14 +18,20 @@ import threading
 from datetime import UTC, datetime
 
 import psycopg
-import yaml
 
-from arb.config import CONFIG_DIR
 from arb.supervisor import passkey
 from arb.supervisor.envelope import intake_key
 from arb.supervisor.intake import PgKeyRequestTables, ReadKeyIntake
 from arb.supervisor.procs import Supervisor, child_env
 from arb.supervisor.secrets import PgSecretTables, SecretStore
+from arb.supervisor.strategies import (
+    PgRegistrationTables,
+    PgStrategyTables,
+    Strategy,
+    StrategyBook,
+    child_entry,
+    plan,
+)
 
 log = logging.getLogger("arb.supervisor")
 TICK_SECS = 2.0
@@ -57,12 +65,6 @@ class PgHalts:
             )
 
 
-def live_strategies() -> dict[str, str]:
-    """Strategy id to subaccount, from the reviewed environment file."""
-    env = yaml.safe_load((CONFIG_DIR / "env" / "live.yaml").read_text())
-    return {e["config"]["strategy_id"]: e["subaccount"] for e in env["strategies"]}
-
-
 def item_keys() -> None:
     tables = PgSecretTables(_required("SUPERVISOR_DATABASE_URL"))
     for strategy, public in tables.public_infos("item_key").items():
@@ -75,23 +77,35 @@ def run() -> None:
     tables = PgSecretTables(main_dsn)
     secrets = SecretStore(tables, _required("SUPERVISOR_MASTER_KEY"))
     approval = json.loads(_required("APPROVAL_PASSKEY"))
-    strategies = live_strategies()
+    approval_passkey = passkey.PasskeyConfig(
+        approval["credentialId"], approval["publicKeySpki"], approval["rpId"], approval["origin"]
+    )
+    now = lambda: datetime.now(UTC)  # noqa: E731
+    item_store = _required("ITEM_STORE_SUPERVISOR_URL")
+
+    def make_item_key(strategy: str) -> str:
+        secrets.item_key_seed(strategy)
+        return tables.public_infos("item_key")[strategy]
+
+    book = StrategyBook(
+        PgStrategyTables(main_dsn),
+        PgRegistrationTables(item_store),
+        tables,
+        make_item_key,
+        approval_passkey,
+        now,
+    )
     intake = ReadKeyIntake(
-        PgKeyRequestTables(_required("ITEM_STORE_SUPERVISOR_URL")),
+        PgKeyRequestTables(item_store),
         secrets,
         tables,
         intake_key(_required("SUPERVISOR_INTAKE_KEY")),
-        passkey.PasskeyConfig(
-            approval["credentialId"],
-            approval["publicKeySpki"],
-            approval["rpId"],
-            approval["origin"],
-        ),
-        strategies,
-        lambda: datetime.now(UTC),
+        approval_passkey,
+        book.subaccount_of,
+        now,
     )
     engine_item_store = _required("ITEM_STORE_ENGINE_URL")
-    supervisor = Supervisor(PgHalts(main_dsn), lambda: datetime.now(UTC))
+    supervisor = Supervisor(PgHalts(main_dsn), now)
     base = dict(os.environ)
     python = [sys.executable, "-m"]
     # A local rehearsal may start a stand-in for the live node; a live supervisor never does.
@@ -106,55 +120,62 @@ def run() -> None:
             base,
             {
                 "ITEM_STORE_URL": engine_item_store,
+                "CONTROL_DATABASE_URL": _required("CONTROL_DATABASE_URL"),
                 "ENGINE_CONTROL_TOKEN": _required("ENGINE_CONTROL_TOKEN"),
             },
         ),
     )
     metrics_port = int(os.environ.get("METRICS_PORT", "9091"))
-    for index, (strategy, subaccount) in enumerate(strategies.items()):
-        seed, made = secrets.item_key_seed(strategy)
-        if made:
-            public = tables.public_infos("item_key")[strategy]
-            log.warning(
-                f"new item key for {strategy}: register public key {public} with the signer"
-            )
-        del seed
+    ports: dict[str, int] = {}
 
-        def env(
-            strategy: str = strategy, subaccount: str = subaccount, index: int = index
-        ) -> dict[str, str] | None:
-            key = secrets.read_key(strategy)
-            if key is None:
-                log.warning(f"{strategy} waits for its read-only key")
-                return None
-            return child_env(
-                base,
-                {
-                    "ARB_STRATEGY_ID": strategy,
-                    # One metrics port per process; the first keeps the one Fly scrapes.
-                    "METRICS_PORT": str(metrics_port + index),
-                    "ARB_SUBACCOUNT": subaccount,
-                    "ITEM_STORE_URL": engine_item_store,
-                    "ARB_ITEM_KEY_SEED": secrets.item_key_seed(strategy)[0],
-                    "OKX_API_KEY": key.api_key,
-                    "OKX_API_SECRET": key.secret,
-                    "OKX_API_PASSPHRASE": key.passphrase,
-                },
-            )
-
-        supervisor.add(strategy, [*python, node_module], env)
+    def strategy_env(strategy: Strategy) -> dict[str, str] | None:
+        key = secrets.read_key(strategy.id)
+        if key is None:
+            log.warning(f"{strategy.id} waits for its read-only key")
+            return None
+        # One metrics port per process, kept while it runs; the first is the one Fly scrapes.
+        if strategy.id not in ports:
+            taken = set(ports.values())
+            ports[strategy.id] = next(p for p in itertools.count(metrics_port) if p not in taken)
+        port = ports[strategy.id]
+        return child_env(
+            base,
+            {
+                "ARB_STRATEGY_ID": strategy.id,
+                **child_entry(strategy),
+                "METRICS_PORT": str(port),
+                "ARB_SUBACCOUNT": strategy.subaccount,
+                "ITEM_STORE_URL": engine_item_store,
+                "ARB_ITEM_KEY_SEED": secrets.item_key_seed(strategy.id)[0],
+                "OKX_API_KEY": key.api_key,
+                "OKX_API_SECRET": key.secret,
+                "OKX_API_PASSPHRASE": key.passphrase,
+            },
+        )
 
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
     signal.signal(signal.SIGINT, lambda *_: stop.set())
-    log.info(f"supervising {', '.join(strategies) or 'no strategies'}")
+    # What each running child was started with: a new approval restarts it with the new one.
+    running: dict[str, str] = {}
     while not stop.is_set():
         try:
-            for strategy in intake.tick():
-                supervisor.restart(strategy)
+            stops, starts = plan(book.tick(), running)
+            for name in stops:
+                supervisor.remove(name)
+                ports.pop(name, None)
+                del running[name]
+            for strategy in starts:
+                supervisor.add(
+                    strategy.id, [*python, node_module], functools.partial(strategy_env, strategy)
+                )
+                running[strategy.id] = strategy.config_hash()
+            for strategy_id in intake.tick():
+                supervisor.restart(strategy_id)
         except Exception:
-            # The intake is off the order path: report it and keep the strategies running.
-            log.exception("key intake failed")
+            # The strategy list and key intake are off the order path: report it and keep
+            # what runs running.
+            log.exception("strategy list or key intake failed")
         supervisor.tick()
         stop.wait(TICK_SECS)
     supervisor.stop_all()

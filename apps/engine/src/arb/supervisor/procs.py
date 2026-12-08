@@ -84,6 +84,13 @@ class Supervisor:
         """`env` is read at every start; None means the child cannot start yet (no key)."""
         self.children[name] = Child(name, cmd, env)
 
+    def remove(self, name: str) -> None:
+        """Stop a child for good: its strategy was taken off or its configuration changed."""
+        child = self.children.pop(name, None)
+        if child is not None and child.process is not None:
+            self._stop(child)
+            log.info(f"stopped {name}")
+
     def restart(self, name: str) -> None:
         """After a key change: stop the child; the next tick starts it with the new key."""
         child = self.children.get(name)

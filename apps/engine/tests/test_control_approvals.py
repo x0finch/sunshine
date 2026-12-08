@@ -27,6 +27,7 @@ class FakeTables:
         self.items = [Pending(ITEM, {"strategy": "s"}, "2026-12-08T09:00:00+00:00")]
         self.approvals: list[tuple[str, dict[str, str]]] = []
         self.keys: list[tuple[str, str]] = []
+        self.registrations: list[str] = []
 
     def pending(self) -> list[Pending]:
         return list(self.items)
@@ -43,6 +44,11 @@ class FakeTables:
         assertion: Mapping[str, str],
     ) -> None:
         self.keys.append((role, envelope["recipient"]))
+
+    def insert_registration(
+        self, registration_id: str, body: Mapping[str, Any], assertion: Mapping[str, str]
+    ) -> None:
+        self.registrations.append(registration_id)
 
 
 @pytest.fixture

@@ -14,10 +14,22 @@ export interface LocalState {
   placing: string[];
   /** Set when the signer may only reduce risk; cleared only by a human's approval. */
   tightenOnly: string | null;
+  /** Strategies a human put live (key as hex) or took off (null); over the deploy config. */
+  registry: Record<string, { publicKey: string; subaccount: string } | null>;
+  /** The last registration read from the item store; each is acted on once. */
+  registrationPos: number;
 }
 
 export function emptyState(): LocalState {
-  return { head: null, nonces: {}, waiting: [], placing: [], tightenOnly: null };
+  return {
+    head: null,
+    nonces: {},
+    waiting: [],
+    placing: [],
+    tightenOnly: null,
+    registry: {},
+    registrationPos: 0,
+  };
 }
 
 export interface Local {

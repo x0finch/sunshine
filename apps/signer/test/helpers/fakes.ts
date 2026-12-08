@@ -7,6 +7,7 @@ import type {
   QueryResult,
   StoredApproval,
   StoredItem,
+  StoredRegistration,
   Venue,
   VenueOrder,
 } from "../../src/ports.ts";
@@ -17,6 +18,7 @@ export class MemoryStore implements ItemStore {
   items: StoredItem[] = [];
   approvals: StoredApproval[] = [];
   receiptRows: Sealed<ReceiptBody>[] = [];
+  registrations: StoredRegistration[] = [];
 
   addItem(record: unknown): void {
     this.items.push({ pos: this.items.length + 1, record: structuredClone(record) });
@@ -29,6 +31,12 @@ export class MemoryStore implements ItemStore {
   }
   async approvalsAfter(pos: number) {
     return this.approvals.filter((a) => a.pos > pos);
+  }
+  addRegistration(id: string, body: unknown, assertion: Assertion): void {
+    this.registrations.push({ pos: this.registrations.length + 1, id, body, assertion });
+  }
+  async registrationsAfter(pos: number) {
+    return this.registrations.filter((r) => r.pos > pos);
   }
   async receipts() {
     return structuredClone(this.receiptRows);

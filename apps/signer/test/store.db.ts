@@ -97,3 +97,23 @@ describe("key requests", () => {
     ).rejects.toThrow(/key_requests_route/);
   });
 });
+
+describe("registrations", () => {
+  const insert =
+    "INSERT INTO registrations (id, strategy, body, credential_id, authenticator_data, " +
+    "client_data_json, signature) VALUES ($1,'S','{}','c','a','d','s')";
+
+  it("lets the engine append, the signer and supervisor read, and nobody change one", async () => {
+    await asRole(store.url, "item_engine", insert, ["a".repeat(64)]);
+    for (const role of ["item_signer", "item_supervisor"]) {
+      const r = await asRole(store.url, role, "SELECT strategy FROM registrations");
+      expect(r.rows).toEqual([{ strategy: "S" }]);
+      await expect(asRole(store.url, role, insert, ["b".repeat(64)])).rejects.toThrow(
+        /permission denied/,
+      );
+    }
+    await expect(
+      asRole(store.url, "postgres", "UPDATE registrations SET strategy = 'T'"),
+    ).rejects.toThrow(/append-only/);
+  });
+});

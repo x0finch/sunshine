@@ -21,8 +21,8 @@ export interface KeyIntakeDeps {
   venues: VenueBook;
   intakeKey: KeyObject;
   passkey: PasskeyConfig;
-  /** Strategy name to its registered subaccount, from the deploy config. */
-  subaccounts: Map<string, string>;
+  /** A registered strategy's subaccount; a key for one not yet live is kept by subaccount. */
+  subaccountOf: (strategy: string) => string | undefined;
   alerts: Alerts;
   now: () => Date;
 }
@@ -60,13 +60,14 @@ export class KeyIntake {
   }
 
   private async handle(r: StoredKeyRequest): Promise<string> {
-    const { vault, venues, passkey, subaccounts, now } = this.deps;
+    const { vault, venues, passkey, subaccountOf, now } = this.deps;
     if (r.role !== "trade") return "refused: not a trade key";
     const record = { id: r.id, body: r.body, envelopes: { trade: r.envelope } };
     if (!isKeyRequest(record)) return `refused: ${errors(isKeyRequest)}`;
     const body = r.body as KeyRequestBody;
     const envelope = r.envelope as Envelope;
-    if (subaccounts.get(body.strategy) !== body.subaccount) {
+    const registered = subaccountOf(body.strategy);
+    if (registered !== undefined && registered !== body.subaccount) {
       return `refused: ${body.subaccount} is not ${body.strategy}'s registered subaccount`;
     }
     const check = checkRequest(r.id, body, "trade", envelope, now());

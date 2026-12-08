@@ -8,7 +8,7 @@ import type { SnapshotFrom } from "xstate";
 import { ChainBroken, verifyChain } from "./chain.ts";
 import { checkItem } from "./checks.ts";
 import type { Parent } from "./checks.ts";
-import { GENESIS, clientOrderId, seal } from "./codec.ts";
+import { GENESIS, clientOrderId, publicKeyFromHex, seal } from "./codec.ts";
 import type { Sealed } from "./codec.ts";
 import { emptyState } from "./local.ts";
 import type { Local, LocalState } from "./local.ts";
@@ -16,7 +16,16 @@ import { orderMachine } from "./order.ts";
 import type { OrderEvent, ReceiptStatus } from "./order.ts";
 import { verifyApproval } from "./passkey.ts";
 import type { PasskeyConfig } from "./passkey.ts";
-import type { Alerts, ItemStore, OrderRef, QueryResult, StoredItem, Venue } from "./ports.ts";
+import type {
+  Alerts,
+  ItemStore,
+  OrderRef,
+  QueryResult,
+  StoredItem,
+  StoredRegistration,
+  Venue,
+} from "./ports.ts";
+import { checkRegistration } from "./registration.ts";
 import { checkOrder } from "./rules.ts";
 import type { Rules } from "./rules.ts";
 import { isItem } from "./schema.ts";
@@ -199,8 +208,56 @@ export class Signer {
     };
   }
 
+  /** A registered strategy's key and subaccount: a human's latest decision, else the config. */
+  registration(name: string): StrategyConfig | undefined {
+    const registry = this.state.registry;
+    if (!Object.hasOwn(registry, name)) return this.deps.strategies.get(name);
+    const r = registry[name];
+    return r == null
+      ? undefined
+      : { publicKey: publicKeyFromHex(r.publicKey), subaccount: r.subaccount };
+  }
+
+  private async registrations(): Promise<void> {
+    for (const r of await this.deps.store.registrationsAfter(this.state.registrationPos)) {
+      this.state.registrationPos = r.pos;
+      this.deps.local.save(this.state);
+      this.deps.alerts.alert(`registration ${r.id.slice(0, 12)}: ${await this.register(r)}`);
+    }
+  }
+
+  private async register(r: StoredRegistration): Promise<string> {
+    const check = await checkRegistration(r, this.deps.passkey, this.deps.now());
+    if (!check.ok) return `refused: ${check.reason}`;
+    const { action, strategy, subaccount, item_public_key: publicKey } = check.body;
+    if (action === "enable") {
+      this.state.registry[strategy] = { publicKey, subaccount };
+      this.deps.local.save(this.state);
+      return `${strategy} is live on ${subaccount}`;
+    }
+    this.state.registry[strategy] = null;
+    this.deps.local.save(this.state);
+    await this.takeOff(strategy);
+    return `${strategy} is off`;
+  }
+
+  /** Nothing of an offline strategy stays at the venue or waits for approval. */
+  private async takeOff(strategy: string): Promise<void> {
+    for (const t of [...this.tracked.values()]) {
+      if (t.item.body.strategy !== strategy) continue;
+      if (t.state.matches("awaitingApproval")) {
+        this.unwait(t.item.id);
+        await this.dispatch(t.item.id, { type: "DECLINE", reason: "strategy taken offline" });
+      } else if (t.state.matches({ atVenue: "working" }) && t.order !== null) {
+        await this.deps.venue.cancel(this.ref(t));
+        await this.query(t.item.id);
+      }
+    }
+  }
+
   async tick(): Promise<void> {
     if (this.halted !== null) return;
+    await this.registrations();
     for (const s of await this.deps.store.itemsAfter(this.itemPos)) {
       this.itemPos = Math.max(this.itemPos, s.pos);
       await this.handleNew(s);
@@ -230,12 +287,11 @@ export class Signer {
     const record = s.record as { id?: unknown };
     const id = typeof record.id === "string" && /^[0-9a-f]{64}$/.test(record.id) ? record.id : null;
     if (id !== null && this.tracked.has(id)) return;
-    const strategies = this.deps.strategies;
     const result = checkItem(s.record, {
       env: this.deps.env,
       now: this.deps.now(),
       registration: (name) => {
-        const c = strategies.get(name);
+        const c = this.registration(name);
         return c && { ...c, nextNonce: this.state.nonces[name] ?? 0 };
       },
       parent: (pid) => this.parent(pid),

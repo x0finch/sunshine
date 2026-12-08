@@ -275,3 +275,98 @@ describe("signer", () => {
     expect(seal(body, strategyKey).id).toBe(bodyHash(body));
   });
 });
+
+describe("strategy registration", () => {
+  const newKey = generateKeyPairSync("ed25519").privateKey;
+  const rawHex = (k: KeyObject) =>
+    createPublicKey(k).export({ format: "der", type: "spki" }).subarray(-32).toString("hex");
+
+  function register(
+    action: "enable" | "disable",
+    over: Record<string, unknown> = {},
+    by = passkey,
+  ): string {
+    const body = {
+      version: 1,
+      type: "strategy_registration",
+      action,
+      strategy: "New-001",
+      subaccount: "new",
+      item_public_key: rawHex(newKey),
+      config_hash: "ab".repeat(32),
+      nonce: "0f".repeat(16),
+      expires_at: "2026-12-08T09:10:00Z",
+      ...over,
+    };
+    const id = bodyHash(body);
+    store.addRegistration(id, body, by.approve(id));
+    return id;
+  }
+  const submitNew = (o: Partial<Order> = {}) =>
+    submit({ kind: "open", order: order(o) }, newKey, {
+      strategy: "New-001",
+      subaccount: "new",
+      nonce: 0,
+    });
+
+  it("trusts a new strategy's key only after a human's passkey puts it live", async () => {
+    const s = signer();
+    await s.start();
+    const early = submitNew({ price: "0.0156" });
+    await s.tick();
+    expect(store.statuses(early)).toEqual(["rejected"]);
+
+    register("enable", { nonce: "01".repeat(16) }, softPasskey());
+    register("enable", { nonce: "02".repeat(16), expires_at: "2026-12-08T10:00:00Z" });
+    await s.tick();
+    expect(s.registration("New-001")).toBeUndefined();
+
+    register("enable");
+    await s.tick();
+    expect(s.registration("New-001")?.subaccount).toBe("new");
+    const id = submit({ kind: "open", order: order() }, newKey, {
+      strategy: "New-001",
+      subaccount: "new",
+      nonce: 0,
+    });
+    await s.tick();
+    approve(id);
+    await s.tick();
+    expect(store.statuses(id)).toEqual(["accepted", "sent"]);
+    expect(alerts.some((a) => /passkey did not verify/.test(a))).toBe(true);
+    expect(alerts.some((a) => /expires too late/.test(a))).toBe(true);
+  });
+
+  it("taking a strategy off cancels its orders and refuses its items", async () => {
+    const s = signer();
+    await s.start();
+    register("enable");
+    await s.tick();
+    const working = submitNew();
+    await s.tick();
+    approve(working);
+    await s.tick();
+    const waiting = submit({ kind: "open", order: order() }, newKey, {
+      strategy: "New-001",
+      subaccount: "new",
+      nonce: 1,
+    });
+    await s.tick();
+    register("disable", { nonce: "03".repeat(16) });
+    await s.tick();
+    expect(store.statuses(working).at(-1)).toBe("canceled");
+    expect(store.statuses(waiting).at(-1)).toBe("rejected");
+    expect(venue.orders.get(clientOrderId(working))?.live).toBe(false);
+    const late = submit({ kind: "open", order: order() }, newKey, {
+      strategy: "New-001",
+      subaccount: "new",
+      nonce: 2,
+    });
+    await s.tick();
+    expect(store.statuses(late)).toEqual(["rejected"]);
+    // A restart keeps the decision: it lives in the signer's own storage.
+    const again = signer();
+    await again.start();
+    expect(again.registration("New-001")).toBeUndefined();
+  });
+});

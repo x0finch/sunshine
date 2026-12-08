@@ -154,7 +154,21 @@ async function type(locator, text) {
     ["Signer", logLines("signer.log", /./)],
   ]);
 
-  await go(page, `${base}/keys`, "3. Enter the strategy's two OKX keys; check the recipients' fingerprints");
+  await go(page, `${base}/strategies`, "3. Add a strategy from the console: no deploy, no config file");
+  await type(page.getByLabel("Strategy id", { exact: true }), "SmaStrike-001");
+  await type(page.getByLabel("Subaccount", { exact: true }), "sma");
+  await page.getByRole("button", { name: "Save" }).click();
+  const putLive = page.getByRole("button", { name: "Put live with passkey" });
+  for (let i = 0; i < 30; i++) {
+    await page.waitForTimeout(1000);
+    await page.reload({ waitUntil: "networkidle" });
+    if ((await putLive.count()) > 0 && (await putLive.isEnabled())) break;
+  }
+  await say(page, "Saved; the supervisor made its item key. It is off until approved");
+  await page.screenshot({ path: `${dir}/2-strategy-added.png` });
+  log("strategy added");
+
+  await go(page, `${base}/keys`, "4. Enter the strategy's two OKX keys; check the recipients' fingerprints");
   await type(page.getByLabel("Strategy", { exact: true }), "SmaStrike-001");
   await type(page.getByLabel("Subaccount", { exact: true }), "sma");
   await type(page.getByLabel("Trade API key", { exact: true }), "sim-trade-key");
@@ -171,15 +185,28 @@ async function type(locator, text) {
   await say(page, "Only ciphertext left the browser, signed with the passkey");
   log("keys page says:", await page.locator("p").last().innerText());
 
-  await page.waitForTimeout(video ? 4000 : 0);
+  await page.waitForTimeout(video ? 4000 : 2000);
   await card(page, "Each recipient checked its own key", [
     ["Fake OKX (key permission checks)", logLines("okx.log", /account\/config/)],
     ["Signer", logLines("signer.log", /ALERT/)],
-    ["Supervisor and the strategy process it started", logLines("supervisor.log", /intake|started SmaStrike|engine (child|orders|submitted)/)],
+    ["Supervisor", logLines("supervisor.log", /intake|key request/)],
+  ], 6000);
+
+  await go(page, `${base}/strategies`, "5. Put the strategy live: one passkey approval, no redeploy");
+  await page.getByRole("button", { name: "Put live with passkey" }).click();
+  await page.getByText(/^Sent as |engine answered|failed|error/i).waitFor({ timeout: 15000 });
+  log("strategies page says:", await page.getByText(/^Sent as |engine answered|failed|error/i).innerText());
+  await say(page, "The signer verifies the passkey itself, then trusts the item key in it");
+  await page.waitForTimeout(video ? 5000 : 4000);
+  await page.reload({ waitUntil: "networkidle" });
+  await page.screenshot({ path: `${dir}/3-live.png` });
+  await card(page, "Registered and started, each after its own passkey check", [
+    ["Signer", logLines("signer.log", /registration/)],
+    ["Supervisor and the strategy process it started", logLines("supervisor.log", /registration|started SmaStrike|engine (child|submitted)/)],
   ], 7000);
 
   let link = null;
-  caption = "4. The strategy's order waits for a human";
+  caption = "6. The strategy's order waits for a human";
   for (let i = 0; i < 90 && !link; i++) {
     await page.goto(`${base}/`);
     await page.waitForTimeout(2000);
@@ -187,11 +214,11 @@ async function type(locator, text) {
     if ((await a.count()) > 0) link = await a.first().getAttribute("href");
   }
   if (!link) throw new Error("no pending item appeared");
-  await say(page, "4. The strategy's order waits for a human");
+  await say(page, "6. The strategy's order waits for a human");
   await page.screenshot({ path: `${dir}/4-pending.png` });
   log("pending item", link);
 
-  await go(page, `${base}${link}`, "5. Check what is being signed");
+  await go(page, `${base}${link}`, "7. Check what is being signed");
   const approve = page.getByRole("button", { name: "Approve with passkey" });
   await approve.waitFor();
   for (let i = 0; i < 20 && !(await approve.isEnabled()); i++) await page.waitForTimeout(250);
@@ -206,10 +233,25 @@ async function type(locator, text) {
   await page.screenshot({ path: `${dir}/6-approved.png` });
   log("approved; page now", page.url());
 
-  for (let i = 0; i < 30 && !fs.existsSync(`${dir}/checks.txt`); i++) await page.waitForTimeout(1000);
+  for (let i = 0; i < 60; i++) {
+    if (/item filled/.test(fs.readFileSync(`${dir}/supervisor.log`, "utf8"))) break;
+    await page.waitForTimeout(1000);
+  }
   await card(page, "The order went out and came back as receipts", [
     ["Fake OKX", logLines("okx.log", /placed|filled/)],
     ["Engine (strategy process)", logLines("supervisor.log", /engine (submitted|cycle|item filled)/)],
+  ], 6000);
+
+  await go(page, `${base}/strategies`, "8. Take the strategy off: one passkey approval");
+  await page.getByRole("button", { name: "Take off with passkey" }).click();
+  await page.getByText(/^Sent as |engine answered|failed|error/i).waitFor({ timeout: 15000 });
+  await say(page, "The signer revokes its key and cancels its orders; the supervisor stops it");
+  for (let i = 0; i < 30 && !fs.existsSync(`${dir}/checks.txt`); i++) await page.waitForTimeout(1000);
+  await page.reload({ waitUntil: "networkidle" });
+  await page.screenshot({ path: `${dir}/7-off.png` });
+  await card(page, "Taken off", [
+    ["Signer", logLines("signer.log", /registration/)],
+    ["Supervisor", logLines("supervisor.log", /registration|stopped SmaStrike/)],
   ], 6000);
   const checks = fs.existsSync(`${dir}/checks.txt`)
     ? fs.readFileSync(`${dir}/checks.txt`, "utf8").trim().split("\n")

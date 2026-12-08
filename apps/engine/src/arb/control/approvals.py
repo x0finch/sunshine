@@ -22,8 +22,11 @@ from typing import Any, Protocol
 import jsonschema
 import psycopg
 
+from arb.config import CONFIG_DIR
+from arb.items.codec import body_hash
 from arb.supervisor.envelope import RECIPIENT, envelope_hash, request_id
 from arb.supervisor.intake import contract_validator
+from arb.supervisor.strategies import LIVE_HOSTS, STRATEGY_ID, Strategy
 
 log = logging.getLogger(__name__)
 
@@ -32,6 +35,7 @@ ASSERTION_FIELDS = ("credentialId", "authenticatorData", "clientDataJson", "sign
 # A WebAuthn assertion is a few hundred bytes; anything far larger is not one.
 MAX_BODY = 16 * 1024
 MAX_FIELD = 4096
+SAFE_FILE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}\.yaml$")
 
 
 @dataclass(frozen=True)
@@ -55,6 +59,14 @@ class ApprovalTables(Protocol):
         envelope: Mapping[str, Any],
         assertion: Mapping[str, str],
     ) -> None: ...
+    def insert_registration(
+        self, registration_id: str, body: Mapping[str, Any], assertion: Mapping[str, str]
+    ) -> None: ...
+
+
+class ConfigTables(Protocol):
+    def rows(self) -> list[Strategy]: ...
+    def save(self, strategy: Strategy) -> None: ...
 
 
 class PgApprovalTables:
@@ -109,6 +121,22 @@ class PgApprovalTables:
                 ),
             )
 
+    def insert_registration(
+        self, registration_id: str, body: Mapping[str, Any], assertion: Mapping[str, str]
+    ) -> None:
+        with psycopg.connect(self._dsn) as conn:
+            conn.execute(
+                "INSERT INTO registrations (id, strategy, body, credential_id, "
+                "authenticator_data, client_data_json, signature) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s)",
+                (
+                    registration_id,
+                    body["strategy"],
+                    json.dumps(body),
+                    *(assertion[f] for f in ASSERTION_FIELDS),
+                ),
+            )
+
 
 class BadRequest(Exception):
     pass
@@ -119,8 +147,68 @@ class NotFound(Exception):
 
 
 class ApprovalService:
-    def __init__(self, tables: ApprovalTables) -> None:
+    def __init__(self, tables: ApprovalTables, configs: ConfigTables | None = None) -> None:
         self._tables = tables
+        self._configs = configs
+
+    def _strategy_tables(self) -> ConfigTables:
+        if self._configs is None:
+            raise NotFound("strategies")
+        return self._configs
+
+    def list_strategies(self) -> list[dict[str, Any]]:
+        return [s.to_json() for s in self._strategy_tables().rows()]
+
+    def save_strategy(self, payload: Any) -> None:
+        """Add a strategy or change one; a change stops it until a human approves it again."""
+        if not isinstance(payload, dict):
+            raise BadRequest("expected an object")
+        sid, sub = payload.get("id"), payload.get("subaccount")
+        path, config = payload.get("strategy_path"), payload.get("config")
+        if not isinstance(sid, str) or not STRATEGY_ID.match(sid):
+            raise BadRequest("bad strategy id")
+        if not isinstance(sub, str) or not 0 < len(sub) <= 64:
+            raise BadRequest("bad subaccount")
+        if path not in LIVE_HOSTS:
+            raise BadRequest(f"the live node cannot host {path}")
+        if not isinstance(config, dict) or config.get("strategy_id") != sid:
+            raise BadRequest("config.strategy_id must equal the strategy id")
+        if config.get("simulated"):
+            raise BadRequest("a live strategy is not simulated")
+        for field in ("settings_file", "risk_file"):
+            name = config.get(field)
+            # Settings and hard risk caps stay reviewed files; the console only picks one.
+            if not isinstance(name, str) or not SAFE_FILE.match(name):
+                raise BadRequest(f"bad {field}")
+            if not (CONFIG_DIR / name).is_file():
+                raise BadRequest(f"{field} {name} is not in the release")
+        self._strategy_tables().save(
+            Strategy(sid, sub, path, LIVE_HOSTS[path], config, None, False, None)
+        )
+
+    def register(self, payload: Any) -> None:
+        """Pass on a human's decision to put a strategy live or take it off."""
+        if not isinstance(payload, dict):
+            raise BadRequest("expected an object")
+        registration = payload.get("registration")
+        assertion = self._assertion(payload.get("assertion"))
+        if not _registration_schema().is_valid(registration):
+            raise BadRequest("not a registration")
+        assert isinstance(registration, dict)
+        body = registration["body"]
+        if body_hash(body) != registration["id"]:
+            raise BadRequest("id does not match the body")
+        rows = {s.id: s for s in self._strategy_tables().rows()}
+        strategy = rows.get(body["strategy"])
+        if strategy is None:
+            raise NotFound(body["strategy"])
+        if body["item_public_key"] != strategy.item_public_key:
+            raise BadRequest("item key does not match the strategy's")
+        if body["subaccount"] != strategy.subaccount:
+            raise BadRequest("subaccount does not match the strategy's")
+        if body["action"] == "enable" and body["config_hash"] != strategy.config_hash():
+            raise BadRequest("configuration changed; reload and approve again")
+        self._tables.insert_registration(registration["id"], body, assertion)
 
     def list_pending(self) -> list[dict[str, Any]]:
         return [p.to_json() for p in self._tables.pending()]
@@ -181,6 +269,11 @@ class ApprovalService:
 
 
 @functools.cache
+def _registration_schema() -> jsonschema.Draft202012Validator:
+    return contract_validator("registration")
+
+
+@functools.cache
 def _key_request_schema() -> jsonschema.Draft202012Validator:
     return contract_validator("key_request")
 
@@ -212,8 +305,8 @@ def _handler(service: ApprovalService, token: str) -> type[BaseHTTPRequestHandle
                 result = call()
             except BadRequest as e:
                 self._send(400, {"error": str(e)})
-            except NotFound:
-                self._send(404, {"error": "not pending"})
+            except NotFound as e:
+                self._send(404, {"error": f"not found: {e}"})
             except Exception:
                 log.exception("control api failed")
                 self._send(500, {"error": "internal"})
@@ -223,7 +316,9 @@ def _handler(service: ApprovalService, token: str) -> type[BaseHTTPRequestHandle
         def do_GET(self) -> None:
             if not self._authorized():
                 return
-            if self.path == "/v1/items/pending":
+            if self.path == "/v1/strategies":
+                self._run(service.list_strategies)
+            elif self.path == "/v1/items/pending":
                 self._run(service.list_pending)
             elif self.path.startswith("/v1/items/pending/"):
                 item = self.path.removeprefix("/v1/items/pending/")
@@ -234,7 +329,12 @@ def _handler(service: ApprovalService, token: str) -> type[BaseHTTPRequestHandle
         def do_POST(self) -> None:
             if not self._authorized():
                 return
-            routes = {"/v1/approvals": service.approve, "/v1/keys": service.submit_keys}
+            routes = {
+                "/v1/approvals": service.approve,
+                "/v1/keys": service.submit_keys,
+                "/v1/strategies": service.save_strategy,
+                "/v1/registrations": service.register,
+            }
             handler = routes.get(self.path)
             if handler is None:
                 self._send(404, {"error": "no such path"})

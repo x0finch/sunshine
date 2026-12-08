@@ -41,7 +41,7 @@ for d in itemsim mainsim websim; do psql -q $PG/postgres -c "DROP DATABASE IF EX
 psql -q $PG/itemsim -c "ALTER ROLE item_engine LOGIN PASSWORD 'engine-sim'; ALTER ROLE item_signer LOGIN PASSWORD 'signer-sim'; ALTER ROLE item_supervisor LOGIN PASSWORD 'supervisor-sim';"
 (cd $R/apps/web && WEB_DATABASE_OWNER_URL=$PG/websim pnpm -s db:migrate)
 (cd $R/apps/engine && DATABASE_URL=$PG/mainsim uv run -q python -m arb.cli migrate 2>/dev/null)
-psql -q $PG/mainsim -c "ALTER ROLE arb_supervisor LOGIN PASSWORD 'arbsup-sim';"
+psql -q $PG/mainsim -c "ALTER ROLE arb_supervisor LOGIN PASSWORD 'arbsup-sim'; ALTER ROLE arb_control LOGIN PASSWORD 'control-sim';"
 rm -f $S/checks.txt $S/signer.json $S/passkey.json $S/signer-state.json $S/vault.json $S/*.png $S/*.log
 
 node $S/fake-okx.mjs > $S/okx.log 2>&1 &
@@ -69,24 +69,20 @@ docker run -d --name sim-sup --network host -v $S:/sim:ro \
   -e ITEM_STORE_ENGINE_URL=postgresql://item_engine:engine-sim@$H/itemsim \
   -e SUPERVISOR_MASTER_KEY=$SUPERVISOR_MASTER -e SUPERVISOR_INTAKE_KEY=$SUPERVISOR_INTAKE_KEY \
   -e APPROVAL_PASSKEY="$(cat $S/passkey.json)" \
+  -e CONTROL_DATABASE_URL=postgresql://arb_control:control-sim@$H/mainsim \
   -e ENGINE_CONTROL_TOKEN=$CONTROL_TOKEN -e ENGINE_CONTROL_HOST=127.0.0.1 \
   -e SIGNER_RECEIPT_PUBLIC_KEY=$RECEIPT_PUB -e SIM_MAIN_DSN=$PG/mainsim \
   -e SUPERVISOR_CHILD_MODULE=engine_sim -e PYTHONPATH=/sim sunshine-engine-v2 >/dev/null
 
-ITEM_PUB=""
-for i in $(seq 60); do
-  ITEM_PUB=$(cd $R/apps/engine && SUPERVISOR_DATABASE_URL=postgresql://arb_supervisor:arbsup-sim@$H/mainsim \
-    docker exec sim-sup python -m arb.supervisor item-keys 2>/dev/null | awk '$1=="SmaStrike-001"{print $2}')
-  [ -n "$ITEM_PUB" ] && break; sleep 1
-done
+for i in $(seq 60); do curl -s --noproxy '*' -o /dev/null http://localhost:8081/v1/strategies && break; sleep 1; done
+# The signer starts knowing no strategy: each is registered later by a human's passkey.
 node -e '
-const [, passkeyPath, out, pub] = process.argv;
+const [, passkeyPath, out] = process.argv;
 const passkey = JSON.parse(require("fs").readFileSync(passkeyPath, "utf8"));
 require("fs").writeFileSync(out, JSON.stringify({
   env: "preview", passkey,
   rules: { instruments: ["BTC-USD-"], maxSize: "1", priceBand: 0.2 },
-  strategies: { "SmaStrike-001": { publicKey: pub, subaccount: "sma" } },
-}, null, 2));' $S/passkey.json $S/signer.json.tmp "$ITEM_PUB" && mv $S/signer.json.tmp $S/signer.json
+}, null, 2));' $S/passkey.json $S/signer.json.tmp && mv $S/signer.json.tmp $S/signer.json
 
 cp $S/signer.json $S/signer-config.json; chmod 644 $S/signer-config.json
 docker run -d --name sim-signer --network host -v $S/signer-config.json:/config/signer.json:ro \
@@ -96,13 +92,17 @@ docker run -d --name sim-signer --network host -v $S/signer-config.json:/config/
   -e SIGNER_VAULT_PATH=/data/vault.json -e SIGNER_MASTER_KEY=$SIGNER_MASTER -e SIGNER_INTAKE_KEY=$SIGNER_INTAKE_KEY \
   sunshine-signer >/dev/null
 
-for i in $(seq 120); do docker logs sim-sup 2>&1 | grep -q "item filled\|REJECTED\|timed out" && break; sleep 1; done
+for i in $(seq 240); do docker logs sim-sup 2>&1 | grep -q "stopped SmaStrike\|REJECTED\|timed out" && break; sleep 1; done
 sleep 1
 docker logs sim-sup > $S/supervisor.log 2>&1; docker logs sim-signer > $S/signer.log 2>&1
 docker exec sim-signer cat /data/vault.json > $S/vault.json 2>/dev/null
 {
   echo "receipts (seq | status | item | fill):"
   psql $PG/itemsim -tAc "SELECT seq, body->>'status', left(body->>'item',12), body->'fill' FROM receipts ORDER BY seq" | sed 's/^/  /'
+  echo "strategies (id | enabled | item key | approved):"
+  psql $PG/mainsim -tAc "SELECT id, enabled, left(item_public_key,16), approved_hash IS NOT NULL FROM strategies" | sed 's/^/  /'
+  echo "registrations (action | strategy): $(psql $PG/itemsim -tAc "SELECT string_agg(body->>'action' || ' ' || strategy, ', ' ORDER BY pos) FROM registrations")"
+  echo "strategy processes still running: $(docker exec sim-sup python -c "import os; print(sum(b'-m\\x00engine_sim' in open(f'/proc/{p}/cmdline','rb').read() for p in os.listdir('/proc') if p.isdigit()))")"
   echo "key requests left in the item store: $(psql $PG/itemsim -tAc 'SELECT count(*) FROM key_requests')"
   echo "strategy_secrets (strategy | kind | shown | sealed, first 16 chars):"
   psql $PG/mainsim -tAc "SELECT strategy, kind, left(public_info,16), left(sealed,16) FROM strategy_secrets ORDER BY kind" | sed 's/^/  /'

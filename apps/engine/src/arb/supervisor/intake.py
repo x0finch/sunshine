@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import os
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -97,7 +97,7 @@ class ReadKeyIntake:
         tables: SecretTables,
         intake_key: ec.EllipticCurvePrivateKey,
         passkey_config: passkey.PasskeyConfig,
-        strategies: Mapping[str, str],
+        subaccount_of: Callable[[str], str | None],
         now: Callable[[], datetime],
     ) -> None:
         self._requests = requests
@@ -105,8 +105,8 @@ class ReadKeyIntake:
         self._tables = tables
         self._key = intake_key
         self._passkey = passkey_config
-        # Strategy id to the subaccount its configuration names.
-        self._strategies = strategies
+        # A strategy's subaccount, from the strategy list; None for one that does not exist.
+        self._subaccount_of = subaccount_of
         self._now = now
         self._schema = contract_validator("key_request")
 
@@ -130,7 +130,7 @@ class ReadKeyIntake:
             return "refused: does not match the contract", None
         body = row.body
         strategy = body["strategy"]
-        if self._strategies.get(strategy) != body["subaccount"]:
+        if self._subaccount_of(strategy) != body["subaccount"]:
             return f"refused: {body['subaccount']} is not {strategy}'s subaccount", None
         reason = check_request(row.id, body, "read", row.envelope, self._now())
         if reason is not None:

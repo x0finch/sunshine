@@ -94,3 +94,36 @@ export const submitKeys = createServerFn({ method: "POST" })
     });
     if (!r.ok) throw new Error(`engine answered ${r.status}`);
   });
+
+export const listStrategies = createServerFn({ method: "GET" }).handler(async () => {
+  await signedIn();
+  const r = await engine("/v1/strategies");
+  if (!r.ok) throw new Error(`engine answered ${r.status}`);
+  return (await r.json()) as { [key: string]: Json }[];
+});
+
+async function post(path: string, data: unknown): Promise<void> {
+  const r = await engine(path, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(data),
+  });
+  if (!r.ok) {
+    const detail = ((await r.json().catch(() => null)) as { error?: string } | null)?.error;
+    throw new Error(detail ?? `engine answered ${r.status}`);
+  }
+}
+
+export const saveStrategy = createServerFn({ method: "POST" })
+  .validator((input: { [key: string]: Json }) => input)
+  .handler(async ({ data }) => {
+    await signedIn();
+    await post("/v1/strategies", data);
+  });
+
+export const submitRegistration = createServerFn({ method: "POST" })
+  .validator((input: { registration: { [key: string]: Json }; assertion: Assertion }) => input)
+  .handler(async ({ data }) => {
+    await signedIn();
+    await post("/v1/registrations", data);
+  });

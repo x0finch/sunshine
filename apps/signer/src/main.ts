@@ -36,7 +36,7 @@ const intake = new KeyIntake({
   venues,
   intakeKey: intakeKeyFromBase64(required("SIGNER_INTAKE_KEY")),
   passkey: config.passkey,
-  subaccounts: new Map([...config.strategies].map(([name, s]) => [name, s.subaccount])),
+  subaccountOf: (name) => signer.registration(name)?.subaccount,
   alerts,
   now: () => new Date(),
 });

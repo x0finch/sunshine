@@ -47,10 +47,18 @@ export interface StoredApproval {
   assertion: Assertion;
 }
 
+export interface StoredRegistration {
+  pos: number;
+  id: string;
+  body: unknown;
+  assertion: Assertion;
+}
+
 /** The item store as the signer sees it: it reads items and approvals and appends receipts. */
 export interface ItemStore {
   itemsAfter(pos: number): Promise<StoredItem[]>;
   approvalsAfter(pos: number): Promise<StoredApproval[]>;
+  registrationsAfter(pos: number): Promise<StoredRegistration[]>;
   receipts(): Promise<Sealed<ReceiptBody>[]>;
   appendReceipt(receipt: Sealed<ReceiptBody>): Promise<void>;
 }

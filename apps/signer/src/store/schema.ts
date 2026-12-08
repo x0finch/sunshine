@@ -65,3 +65,17 @@ export const keyRequests = pgTable("key_requests", {
   signature: text("signature").notNull(),
   submittedAt: timestamp("submitted_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+// A human's passkey-approved decision to put a strategy live or take it off. The signer and
+// the supervisor each verify the passkey themselves; the row alone makes neither act.
+export const registrations = pgTable("registrations", {
+  pos: bigserial("pos", { mode: "number" }).primaryKey(),
+  id: char("id", { length: 64 }).notNull().unique(),
+  strategy: text("strategy").notNull(),
+  body: jsonb("body").notNull(),
+  credentialId: text("credential_id").notNull(),
+  authenticatorData: text("authenticator_data").notNull(),
+  clientDataJson: text("client_data_json").notNull(),
+  signature: text("signature").notNull(),
+  submittedAt: timestamp("submitted_at", { withTimezone: true }).notNull().defaultNow(),
+});

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import logging
 import math
 import os
@@ -310,7 +311,13 @@ def run() -> None:
     env = yaml.safe_load((CONFIG_DIR / ENV_FILE).read_text())
     listed = env["strategies"]
     chosen = os.environ.get("ARB_STRATEGY_ID")
-    if chosen:
+    given = os.environ.get("ARB_STRATEGY_ENTRY")
+    if given:
+        # Started by the supervisor from the strategy list a human approved in the console.
+        entry = json.loads(given)
+        if entry["config"]["strategy_id"] != chosen:
+            raise RuntimeError("ARB_STRATEGY_ENTRY does not belong to ARB_STRATEGY_ID")
+    elif chosen:
         # Started by the supervisor: one process per strategy, each on its own subaccount.
         matches = [e for e in listed if e["config"]["strategy_id"] == chosen]
         if len(matches) != 1:

@@ -20,6 +20,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey,
 from arb.control.approvals import ApprovalService, PgApprovalTables, serve
 from arb.items.broker import SignerBroker
 from arb.items.client import ItemClient, PgItemTables
+from arb.supervisor.strategies import PgControlTables
 
 log = logging.getLogger(__name__)
 
@@ -91,7 +92,9 @@ def control_api_from_env() -> ThreadingHTTPServer | None:
     port = int(os.environ.get("ENGINE_CONTROL_PORT", "8081"))
     # Reached by the console over the private network only.
     host = os.environ.get("ENGINE_CONTROL_HOST", "::")
-    server = serve(ApprovalService(PgApprovalTables(item_store)), token, host, port)
+    control_db = os.environ.get("CONTROL_DATABASE_URL")
+    configs = PgControlTables(control_db) if control_db else None
+    server = serve(ApprovalService(PgApprovalTables(item_store), configs), token, host, port)
     log.info(f"control API on port {port}")
     return server
 

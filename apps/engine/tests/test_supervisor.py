@@ -136,7 +136,7 @@ def intake_setup(
         tables,
         intake_key(VECTOR["private_keys_pkcs8"]["supervisor"]),
         p.config,
-        {"SmaStrike-001": subaccount},
+        {"SmaStrike-001": subaccount}.get,
         lambda: NOW,
     )
     return intake, requests, store, p

@@ -87,7 +87,9 @@ docs/              findings, operations, strategy records; `v2-setup.md` for the
 ops/rehearsal/     the whole v2 path locally against a fake OKX, from the deploy images
 ```
 
-Adding a strategy means one file in `strategies/` and one YAML in `config/`. Shared
+Adding a strategy class means one file in `strategies/` and one YAML in `config/`. A live
+instance of a class the live node already hosts is added from the console without a deploy
+(`strategies` table; a passkey-signed registration puts it live, `docs/v2-setup.md`). Shared
 pieces (chaser, risk, notifications) never move into a strategy file. A new strategy
 starts in `config/env/sandbox.yaml`. In both environments the framework loads
 strategies by import path (`ImportableStrategyConfig`); that takes only JSON values, so

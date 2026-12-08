@@ -3,3 +3,6 @@
 @import "@fontsource-variable/geist-mono";
 
 @source "./**/*.{ts,tsx}";
+/* An image build has no .git to hide dist/ from the scan: the server build would read the
+   client build and ship a stylesheet name the client never wrote. */
+@source not "../dist";

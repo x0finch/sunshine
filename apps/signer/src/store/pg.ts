@@ -9,9 +9,10 @@ import type {
   StoredApproval,
   StoredItem,
   StoredKeyRequest,
+  StoredRegistration,
 } from "../ports.ts";
 import type { ReceiptBody } from "../types.ts";
-import { approvals, items, keyRequests, receipts } from "./schema.ts";
+import { approvals, items, keyRequests, receipts, registrations } from "./schema.ts";
 
 export class PgItemStore implements ItemStore, KeyRequestStore {
   private readonly db: NodePgDatabase;
@@ -66,6 +67,25 @@ export class PgItemStore implements ItemStore, KeyRequestStore {
     return rows.map((r) => ({
       pos: r.pos,
       item: r.item,
+      assertion: {
+        credentialId: r.credentialId,
+        authenticatorData: r.authenticatorData,
+        clientDataJson: r.clientDataJson,
+        signature: r.signature,
+      },
+    }));
+  }
+
+  async registrationsAfter(pos: number): Promise<StoredRegistration[]> {
+    const rows = await this.db
+      .select()
+      .from(registrations)
+      .where(gt(registrations.pos, pos))
+      .orderBy(asc(registrations.pos));
+    return rows.map((r) => ({
+      pos: r.pos,
+      id: r.id,
+      body: r.body,
       assertion: {
         credentialId: r.credentialId,
         authenticatorData: r.authenticatorData,

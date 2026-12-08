@@ -14,6 +14,7 @@ function Pending() {
       <div className="flex items-baseline justify-between">
         <h1 className="text-[18px] font-semibold">Approvals</h1>
         <nav className="flex gap-6 text-sm text-muted-foreground">
+          <Link to="/strategies">Strategies</Link>
           <Link to="/keys">Keys</Link>
           <Link to="/passkey">Passkey</Link>
         </nav>
