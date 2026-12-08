@@ -18,6 +18,7 @@ import { verifyApproval } from "./passkey.ts";
 import type { PasskeyConfig } from "./passkey.ts";
 import type { Alerts, ItemStore, OrderRef, QueryResult, StoredItem, Venue } from "./ports.ts";
 import { checkRegistration } from "./registration.ts";
+import type { RegistrationBody } from "./registration.ts";
 import { checkOrder, dailyCap } from "./rules.ts";
 import type { Limits, Rules } from "./rules.ts";
 import { isItem } from "./schema.ts";
@@ -72,6 +73,8 @@ export interface SignerDeps {
   telegram?: Bot | null;
   /** How long an approved item waits before it is placed (`approval_hold_seconds`). */
   holdMs?: number;
+  /** Ids held by someone else reading the same bot (key intake): their taps are not ours. */
+  heldElsewhere?: (id: string) => boolean;
 }
 
 export const DEFAULT_HOLD_MS = 10_000;
@@ -104,6 +107,15 @@ export class Signer {
    * again, so it never gets shorter by accident.
    */
   private readonly holdUntil = new Map<string, number>();
+  /** A verified registration in its hold; at most one, since they apply in order. */
+  private heldRegistration: {
+    pos: number;
+    id: string;
+    body: RegistrationBody;
+    until: number;
+  } | null = null;
+  /** Registrations this process has held before, so a second hold says it restarted. */
+  private readonly seenRegistrations = new Set<string>();
   /** Set when the receipt chain does not match: the signer then acts on nothing. */
   halted: string | null = null;
 
@@ -438,26 +450,90 @@ export class Signer {
       : { publicKey: publicKeyFromHex(r.publicKey), subaccount: r.subaccount };
   }
 
+  /**
+   * A human's registrations, in order. One that verifies is held like an approved item: nothing
+   * is applied until its hold ends or place now is tapped, and undo drops it. The cursor stays
+   * before a held one, so a restart verifies it again and holds it in full; registration ids are
+   * unique in the item store, so once the cursor passes one it can never be applied.
+   */
   private async registrations(): Promise<void> {
+    const held = this.heldRegistration;
+    if (held !== null) {
+      if (this.deps.now().getTime() < held.until) return;
+      await this.applyRegistration();
+    }
     for (const r of await this.deps.store.registrationsAfter(this.state.registrationPos)) {
       const check = await checkRegistration(r, this.deps.passkey, this.deps.now());
-      const change: Change = { meta: { registrationPos: r.pos } };
-      let outcome: string;
       if (!check.ok) {
-        outcome = `refused: ${check.reason}`;
-      } else {
-        const { action, strategy, subaccount, item_public_key: publicKey, limits } = check.body;
-        // A new enable replaces the limits; a disable drops them with the registration.
-        change.registry = {
+        await this.save({ meta: { registrationPos: r.pos } });
+        this.deps.alerts.alert(`registration ${r.id.slice(0, 12)}: refused: ${check.reason}`);
+        continue;
+      }
+      const restarted = this.seenRegistrations.has(r.id);
+      this.seenRegistrations.add(r.id);
+      this.heldRegistration = {
+        pos: r.pos,
+        id: r.id,
+        body: check.body,
+        until: this.deps.now().getTime() + this.holdMs,
+      };
+      this.deps.telegram?.confirm(
+        r.id,
+        zh.registrationConfirm(
+          shortCode(r.id),
+          check.body,
+          shortCode(check.body.config_hash),
+          this.holdMs / 1000,
+          restarted,
+        ),
+        zh.REQUEST_BUTTONS,
+      );
+      if (this.holdMs > 0) return;
+      await this.applyRegistration();
+    }
+  }
+
+  /** The hold ended or place now was tapped: applied exactly as before the hold. */
+  private async applyRegistration(): Promise<void> {
+    const held = this.heldRegistration;
+    if (held === null) return;
+    this.heldRegistration = null;
+    const { action, strategy, subaccount, item_public_key: publicKey, limits } = held.body;
+    let outcome: string;
+    if (Date.parse(held.body.expires_at) <= this.deps.now().getTime()) {
+      await this.save({ meta: { registrationPos: held.pos } });
+      outcome = "refused: expired";
+    } else {
+      // A new enable replaces the limits; a disable drops them with the registration.
+      await this.save({
+        meta: { registrationPos: held.pos },
+        registry: {
           [strategy]:
             action === "enable" ? { publicKey, subaccount, limits: limits ?? null } : null,
-        };
-        outcome =
-          action === "enable" ? `${strategy} is live on ${subaccount}` : `${strategy} is off`;
-      }
-      await this.save(change);
-      if (check.ok && check.body.action === "disable") await this.takeOff(check.body.strategy);
-      this.deps.alerts.alert(`registration ${r.id.slice(0, 12)}: ${outcome}`);
+        },
+      });
+      if (action === "disable") await this.takeOff(strategy);
+      outcome = action === "enable" ? `${strategy} is live on ${subaccount}` : `${strategy} is off`;
+    }
+    this.settleRequest(held.id, outcome.startsWith("refused") ? "refused" : "applied", outcome);
+  }
+
+  /** Undo: the registration is passed over for good. */
+  private async undoRegistration(): Promise<void> {
+    const held = this.heldRegistration;
+    if (held === null) return;
+    this.heldRegistration = null;
+    await this.save({ meta: { registrationPos: held.pos } });
+    this.settleRequest(held.id, "undone", "undone in Telegram");
+  }
+
+  private settleRequest(id: string, kind: "applied" | "undone" | "refused", outcome: string) {
+    const bot = this.deps.telegram;
+    const detail = kind === "undone" ? undefined : outcome;
+    if (bot != null && bot.confirmed(id)) {
+      bot.settle(id, zh.requestOutcome(shortCode(id), kind, detail));
+    } else {
+      this.deps.alerts.alert(`registration ${id.slice(0, 12)}: ${outcome}`);
     }
   }
 
@@ -476,6 +552,7 @@ export class Signer {
 
   async tick(): Promise<void> {
     if (this.halted !== null) return;
+    await this.taps();
     await this.registrations();
     for (const s of await this.deps.store.itemsAfter(this.itemPos)) {
       await this.handleNew(s);
@@ -490,7 +567,6 @@ export class Signer {
       }
       await this.approve(t);
     }
-    await this.taps();
     const now = this.deps.now().getTime();
     for (const t of [...this.byId.values()]) {
       const waits = t.state.matches("awaitingApproval") || t.state.matches("holding");
@@ -651,10 +727,21 @@ export class Signer {
   private async taps(): Promise<void> {
     const bot = this.deps.telegram;
     if (bot == null) return;
-    for (const tap of bot.takeTaps(() => true)) await this.tap(bot, tap);
+    const theirs = this.deps.heldElsewhere ?? (() => false);
+    for (const tap of bot.takeTaps((id) => !theirs(id))) await this.tap(bot, tap);
   }
 
   private async tap(bot: Bot, tap: Tap): Promise<void> {
+    if (this.heldRegistration?.id === tap.id) {
+      if (tap.kind === "undo") {
+        bot.answer(tap.callbackId, zh.TAP.undone);
+        await this.undoRegistration();
+      } else {
+        bot.answer(tap.callbackId, zh.TAP.applying);
+        await this.applyRegistration();
+      }
+      return;
+    }
     const t = this.byId.get(tap.id);
     if (t === undefined || !t.state.matches("holding")) {
       bot.answer(tap.callbackId, zh.TAP.nothing);

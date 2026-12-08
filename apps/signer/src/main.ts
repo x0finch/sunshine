@@ -70,6 +70,8 @@ const intake = new KeyIntake({
   subaccountOf: (name) => signer.registration(name)?.subaccount,
   alerts,
   now: () => new Date(),
+  telegram: bot,
+  holdMs: config.holdMs,
 });
 const signer = new Signer({
   store,
@@ -84,6 +86,7 @@ const signer = new Signer({
   now: () => new Date(),
   telegram: bot,
   holdMs: config.holdMs,
+  heldElsewhere: (id) => intake.holds(id),
 });
 
 async function fail(error: unknown): Promise<never> {

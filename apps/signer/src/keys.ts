@@ -13,7 +13,11 @@ import { tradeKeyRefusal } from "./okx.ts";
 import { verifyApproval, type PasskeyConfig } from "./passkey.ts";
 import type { Alerts, KeyRequestStore, StoredKeyRequest } from "./ports.ts";
 import { errors, isKeyRequest } from "./schema.ts";
+import { shortCode } from "./shortcode.ts";
+import { DEFAULT_HOLD_MS } from "./signer.ts";
+import type { Bot, Tap } from "./telegram.ts";
 import type { Vault } from "./vault.ts";
+import * as zh from "./zh.ts";
 
 export interface KeyIntakeDeps {
   store: KeyRequestStore;
@@ -25,10 +29,19 @@ export interface KeyIntakeDeps {
   subaccountOf: (strategy: string) => string | undefined;
   alerts: Alerts;
   now: () => Date;
+  /** The signer's bot: the confirmation with the two buttons, edited to the outcome. */
+  telegram?: Bot | null;
+  /** The same hold as an approved item's (`approval_hold_seconds`). */
+  holdMs?: number;
 }
 
 export class KeyIntake {
   private readonly deps: KeyIntakeDeps;
+  /**
+   * Requests verified and in their hold, by id. In memory only: the request stays in the item
+   * store until it is applied or undone, so a restart verifies it again and holds it in full.
+   */
+  private readonly held = new Map<string, number>();
 
   constructor(deps: KeyIntakeDeps) {
     this.deps = deps;
@@ -51,42 +64,116 @@ export class KeyIntake {
   }
 
   async tick(): Promise<void> {
+    const requests = await this.deps.store.keyRequests();
+    const taps = this.deps.telegram?.takeTaps((id) => this.held.has(id)) ?? [];
+    for (const tap of taps) {
+      const r = requests.find((x) => x.id === tap.id);
+      if (r !== undefined && this.held.has(r.id)) await this.tap(r, tap);
+    }
+    const now = this.deps.now().getTime();
     for (const r of await this.deps.store.keyRequests()) {
-      const outcome = await this.handle(r);
-      // Handled either way: a refused request is not retried, the human submits a new one.
-      await this.deps.store.deleteKeyRequest(r.pos);
-      this.deps.alerts.alert(`key request ${r.id.slice(0, 12)}: ${outcome}`);
+      if (!this.held.has(r.id)) {
+        // Verified first; nothing is opened, checked with the venue or stored during the hold.
+        const refusal = await this.verify(r);
+        if (refusal !== null) {
+          await this.done(r, `refused: ${refusal}`);
+          continue;
+        }
+        this.held.set(r.id, now + (this.deps.holdMs ?? DEFAULT_HOLD_MS));
+        this.deps.telegram?.confirm(
+          r.id,
+          zh.keyConfirm(shortCode(r.id), r.body as KeyRequestBody, this.holdSeconds),
+          zh.REQUEST_BUTTONS,
+        );
+      }
+      if (now >= (this.held.get(r.id) ?? Infinity)) await this.apply(r);
     }
   }
 
-  private async handle(r: StoredKeyRequest): Promise<string> {
-    const { vault, venues, passkey, subaccountOf, now } = this.deps;
-    if (r.role !== "trade") return "refused: not a trade key";
+  /** Whether a request with this id is in its hold here; its taps belong to key intake. */
+  holds(id: string): boolean {
+    return this.held.has(id);
+  }
+
+  private get holdSeconds(): number {
+    return (this.deps.holdMs ?? DEFAULT_HOLD_MS) / 1000;
+  }
+
+  private async tap(r: StoredKeyRequest, tap: Tap): Promise<void> {
+    const bot = this.deps.telegram;
+    if (tap.kind === "now") {
+      bot?.answer(tap.callbackId, zh.TAP.applying);
+      await this.apply(r);
+      return;
+    }
+    // Undone for good: marked used, so the same request can never be applied later.
+    await this.deps.vault.markUsed(r.id, (r.body as KeyRequestBody).expires_at);
+    bot?.answer(tap.callbackId, zh.TAP.undone);
+    await this.done(r, "undone in Telegram", zh.requestOutcome(shortCode(r.id), "undone"));
+  }
+
+  private async apply(r: StoredKeyRequest): Promise<void> {
+    const result = await this.handle(r);
+    const code = shortCode(r.id);
+    await this.done(
+      r,
+      result.message,
+      result.ok
+        ? zh.requestOutcome(code, "applied", result.message)
+        : zh.requestOutcome(code, "refused", result.message),
+    );
+    // A key the venue check refuses is an alert as well as the edit.
+    if (!result.ok && this.deps.telegram != null) {
+      this.deps.alerts.alert(`key request ${r.id.slice(0, 12)}: ${result.message}`);
+    }
+  }
+
+  /** Handled either way: a refused request is not retried, the human submits a new one. */
+  private async done(r: StoredKeyRequest, outcome: string, settled?: string): Promise<void> {
+    this.held.delete(r.id);
+    await this.deps.store.deleteKeyRequest(r.pos);
+    const bot = this.deps.telegram;
+    if (bot != null && settled !== undefined && bot.confirmed(r.id)) bot.settle(r.id, settled);
+    else this.deps.alerts.alert(`key request ${r.id.slice(0, 12)}: ${outcome}`);
+  }
+
+  /** Every check that needs no decryption and no venue: why the request is refused, or null. */
+  private async verify(r: StoredKeyRequest): Promise<string | null> {
+    const { vault, passkey, subaccountOf, now } = this.deps;
+    if (r.role !== "trade") return "not a trade key";
     const record = { id: r.id, body: r.body, envelopes: { trade: r.envelope } };
-    if (!isKeyRequest(record)) return `refused: ${errors(isKeyRequest)}`;
+    if (!isKeyRequest(record)) return errors(isKeyRequest);
     const body = r.body as KeyRequestBody;
-    const envelope = r.envelope as Envelope;
     const registered = subaccountOf(body.strategy);
     if (registered !== undefined && registered !== body.subaccount) {
-      return `refused: ${body.subaccount} is not ${body.strategy}'s registered subaccount`;
+      return `${body.subaccount} is not ${body.strategy}'s registered subaccount`;
     }
-    const check = checkRequest(r.id, body, "trade", envelope, now());
-    if (!check.ok) return `refused: ${check.reason}`;
-    if (await vault.used(r.id)) return "refused: request already used";
-    if (!(await verifyApproval(r.id, r.assertion, passkey)))
-      return "refused: passkey did not verify";
+    const check = checkRequest(r.id, body, "trade", r.envelope as Envelope, now());
+    if (!check.ok) return check.reason;
+    if (await vault.used(r.id)) return "request already used";
+    if (!(await verifyApproval(r.id, r.assertion, passkey))) return "passkey did not verify";
+    return null;
+  }
+
+  /** Checks again, then opens the key, asks the venue and stores it, exactly as before the hold. */
+  private async handle(r: StoredKeyRequest): Promise<{ ok: boolean; message: string }> {
+    const refusal = await this.verify(r);
+    if (refusal !== null) return { ok: false, message: `refused: ${refusal}` };
+    const { vault, venues } = this.deps;
+    const body = r.body as KeyRequestBody;
     let key;
     try {
-      key = openEnvelope(envelope, this.deps.intakeKey, "signer");
+      key = openEnvelope(r.envelope as Envelope, this.deps.intakeKey, "signer");
     } catch {
-      return "refused: envelope did not open";
+      return { ok: false, message: "refused: envelope did not open" };
     }
     const fp = fingerprint(key.apiKey);
     const venue: OkxVenue = venues.venueFor(key);
-    const refusal = tradeKeyRefusal(await venue.accountConfig());
-    if (refusal !== null) return `trade key ${fp} refused: ${refusal}`;
+    const venueRefusal = tradeKeyRefusal(await venue.accountConfig());
+    if (venueRefusal !== null)
+      return { ok: false, message: `trade key ${fp} refused: ${venueRefusal}` };
     await vault.put(body.subaccount, key, r.id, body.expires_at);
     venues.set(body.subaccount, venue);
-    return `trade key ${fp} stored and enabled for ${body.subaccount}`;
+    return { ok: true, message: `trade key ${fp} stored and enabled for ${body.subaccount}` };
   }
 }

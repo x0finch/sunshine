@@ -1,6 +1,8 @@
 // Every text a human reads from the signer's Telegram bot, in Chinese, as the engine keeps its
 // own in obs/zh.py. Built only from what the signer itself checked, never from item-store text.
 import type { NoticeKind } from "./order.ts";
+import type { KeyRequestBody } from "./intake.ts";
+import type { RegistrationBody } from "./registration.ts";
 import type { ItemBody, Order } from "./types.ts";
 
 const SIDE = { buy: "买入", sell: "卖出" } as const;
@@ -26,6 +28,8 @@ export const confirm = (first: string, holdSeconds: number, restarted: boolean) 
   `${first}\n${restarted ? "签名机重启，等待期重新开始。" : "已批准。"}${holdSeconds} 秒后下单，可撤销或立即下单。`;
 
 export const BUTTONS = { undo: "撤销批准", now: "立即下单" } as const;
+/** The same two buttons on a registration or a key request. */
+export const REQUEST_BUTTONS = { undo: "撤销", now: "立即生效" } as const;
 
 const OUTCOME: Record<Exclude<NoticeKind, "digest" | "confirm">, string> = {
   refused: "已拒绝",
@@ -49,6 +53,7 @@ export const refusedRecord = (code: string | null, pos: number, reason: string) 
 export const TAP = {
   undone: "已撤销批准",
   placing: "正在下单",
+  applying: "正在生效",
   nothing: "无效：该单不在等待期内",
 } as const;
 
@@ -58,3 +63,33 @@ export const wrongSender = (who: string) => `来自未授权的聊天或用户�
 
 export const started = (env: string, holdSeconds: number) =>
   `签名机已启动（${env}），批准后等待 ${holdSeconds} 秒再下单。`;
+
+const holdLine = (holdSeconds: number) => `已验证。${holdSeconds} 秒后生效，可撤销或立即生效。`;
+
+/** A strategy registration: never any key material, only what identifies it. */
+export function registrationConfirm(
+  code: string,
+  body: RegistrationBody,
+  configCode: string,
+  holdSeconds: number,
+  restarted: boolean,
+): string {
+  return [
+    `${body.action === "enable" ? "启用策略" : "停用策略"} ${code}`,
+    `策略 ${body.strategy} · 子账户 ${body.subaccount}`,
+    ...(body.action === "enable" ? [`配置 ${configCode}`] : []),
+    restarted ? `签名机重启，等待期重新开始。${holdSeconds} 秒后生效。` : holdLine(holdSeconds),
+  ].join("\n");
+}
+
+export const keyConfirm = (code: string, body: KeyRequestBody, holdSeconds: number) =>
+  [
+    `交易密钥 ${code}`,
+    `策略 ${body.strategy} · 子账户 ${body.subaccount}`,
+    holdLine(holdSeconds),
+  ].join("\n");
+
+const REQUEST = { applied: "已生效", undone: "已撤销，未生效", refused: "已拒绝" } as const;
+
+export const requestOutcome = (code: string, kind: keyof typeof REQUEST, detail?: string) =>
+  `${code}\n${REQUEST[kind]}${detail === undefined ? "" : `：${detail}`}`;

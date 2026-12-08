@@ -10,6 +10,8 @@ export interface Vault {
   get(subaccount: string): Promise<ApiKey | null>;
   put(subaccount: string, key: ApiKey, request: string, expiresAt: string): Promise<void>;
   used(request: string): Promise<boolean>;
+  /** Marks a request used without storing anything: it can never be applied. */
+  markUsed(request: string, expiresAt: string): Promise<void>;
   fingerprints(): Promise<Record<string, string>>;
 }
 
@@ -66,6 +68,10 @@ export class DbVault implements Vault {
 
   used(request: string): Promise<boolean> {
     return this.db.vaultUsed(request);
+  }
+
+  markUsed(request: string, expiresAt: string): Promise<void> {
+    return this.db.vaultMarkUsed(request, expiresAt);
   }
 
   async fingerprints(): Promise<Record<string, string>> {

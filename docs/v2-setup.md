@@ -115,14 +115,19 @@ engine's egress IP. Start with demo-trading keys (`ARB_ENV=demo`, signer `env: p
 On the console's **Keys** page, check that both fingerprints match step 1, fill in the
 strategy, subaccount and both keys, and approve with your passkey. Then:
 
-- the signer logs `trade key <fingerprint> stored and enabled`, or why it refused (it asks
-  OKX first and refuses a key that can withdraw, cannot trade or has no bound IP);
+- the signer's bot shows the request with two buttons and applies it after the hold
+  (`approval_hold_seconds`; **撤销** drops it, **立即生效** applies it at once), then edits the
+  message to `trade key <fingerprint> stored and enabled`, or why it refused (it asks OKX
+  first and refuses a key that can withdraw, cannot trade or has no bound IP). Without
+  Telegram it logs the same line after the hold;
 - the supervisor logs `read key <fingerprint> stored`.
 
 Back on **Strategies**, press **Put live with passkey**. The browser recomputes the
 configuration's hash, and your passkey signs it together with the item key. The signer
-verifies your passkey itself and only then trusts that item key (`registration …: <id> is
-live`); the supervisor verifies it too and starts the strategy process, which refuses to
+verifies your passkey itself, holds the registration like any approval (the bot's buttons
+undo it or apply it at once) and only then trusts that item key (`… is live`). Until then
+the strategy's items are refused as unregistered, though the supervisor has already started
+it; the supervisor verifies it too and starts the strategy process, which refuses to
 start if its key is anything but read-only. **Take off with passkey** revokes the item key
 at the signer, which cancels the strategy's working orders, and stops the process. Open
 positions stay as they are. Changing a live strategy's configuration stops it until you

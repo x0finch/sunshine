@@ -155,6 +155,13 @@ export class StateDb {
     return rows.length > 0;
   }
 
+  async vaultMarkUsed(request: string, expiresAt: string): Promise<void> {
+    await this.db
+      .insert(vaultUsed)
+      .values({ request, expiresAt: new Date(expiresAt) })
+      .onConflictDoNothing();
+  }
+
   /** Stores a sealed key and marks its request used, dropping used marks that have expired. */
   async vaultPut(
     subaccount: string,

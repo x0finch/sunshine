@@ -150,3 +150,24 @@ are in `v2-setup.md`.
 - Sending never delays an order: one queue, a 5-second timeout per call, no retry; a failure
   is logged to standard error. Alerts still go to standard error every time, and to
   Telegram at most once a minute for the same text.
+
+## Registrations and trade keys are held too (#39 B8)
+
+- A registration (enable or disable) and a trade-key request arrive already passkey-signed,
+  so there is no waiting for approval: once verified, the signer sends the confirmation
+  (kind, strategy, subaccount, the request's short code, and for an enable the config
+  hash's short code; never key material) with the buttons **撤销** (undo) and **立即生效**
+  (apply now), and applies nothing for `approval_hold_seconds`.
+- During the hold an enabled strategy is still unregistered (its items are refused as
+  such), a strategy being disabled stays registered with its orders working, and a key
+  request is neither opened, nor checked with the venue, nor stored.
+- When the hold ends or apply now is tapped, it is applied exactly as before: the registry
+  entry (a disable cancels the strategy's working orders), or the key opened, checked with
+  OKX and stored. A registration that has expired by then is refused.
+- Undo drops it for good: a registration is passed over by the signer's cursor (registration
+  ids are unique in the item store), a key request is marked used and deleted from the item
+  store, and the message is edited to say so.
+- Registrations apply in order: while one is held, the ones after it wait. Held requests are
+  kept in memory only; the request stays where it was (the cursor before a registration, the
+  key request in the item store), so a restart verifies it again and holds it in full.
+- A request that fails verification is an alert, as is a key the venue's check refuses.

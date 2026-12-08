@@ -87,14 +87,14 @@ export class Bot implements Alerts {
   }
 
   /** A message with the two buttons for `id`, kept to be edited to its outcome. */
-  confirm(id: string, text: string): void {
+  confirm(id: string, text: string, labels: { undo: string; now: string } = BUTTONS): void {
     this.open.add(id);
     this.enqueue("sendMessage", async () => {
       const reply_markup = {
         inline_keyboard: [
           [
-            { text: BUTTONS.undo, callback_data: toData("u", id) },
-            { text: BUTTONS.now, callback_data: toData("p", id) },
+            { text: labels.undo, callback_data: toData("u", id) },
+            { text: labels.now, callback_data: toData("p", id) },
           ],
         ],
       };
