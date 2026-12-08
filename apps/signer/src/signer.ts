@@ -336,6 +336,7 @@ export class Signer {
         (v) => s.matches(v),
       ),
       live: s.matches({ atVenue: "working" }),
+      waiting: s.matches("awaitingApproval"),
       filled: s.context.filled,
       side: t.order.side,
     };
@@ -456,7 +457,13 @@ export class Signer {
       parent: (pid) => this.parent(pid),
     });
     if (!result.ok) {
-      await this.dispatch(t, { type: "CHECK_FAILED", reason: result.reason });
+      let spent: Change = {};
+      if (result.spent) {
+        // Only a record whose signature verified can have spent a nonce: its body is an item's.
+        const { strategy, nonce } = (t.record as Sealed<ItemBody>).body;
+        spent = { nonces: { [strategy]: nonce + 1 } };
+      }
+      await this.dispatch(t, { type: "CHECK_FAILED", reason: result.reason }, spent);
       return;
     }
     const item = result.item;
@@ -551,7 +558,13 @@ export class Signer {
     const action = t.item?.body.action;
     if (action === undefined) throw new Error(`record ${t.pos} has no item`);
     if (action.kind === "cancel") {
-      await this.deps.venue.cancel(this.ref(this.byItem(action.parent)));
+      const parent = this.byItem(action.parent);
+      if (parent.state.matches("awaitingApproval")) {
+        // Withdrawn before anyone approved it: it never reaches the venue.
+        await this.dispatch(parent, { type: "VOID", reason: `withdrawn by cancel ${t.id}` });
+      } else if (parent.state.matches("atVenue")) {
+        await this.deps.venue.cancel(this.ref(parent));
+      }
       await this.dispatch(t, { type: "DONE", filled: "0", avgPrice: null });
       return;
     }

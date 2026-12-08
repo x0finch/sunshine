@@ -109,7 +109,7 @@ export const orderMachine = setup({
           },
         },
         EXPIRE: { target: "expired", actions: { type: "receipt", params: { status: "expired" } } },
-        // The receipt chain broke before this item reached the venue.
+        // Withdrawn by the strategy's cancel before anyone approved it.
         VOID: {
           target: "voided",
           actions: {

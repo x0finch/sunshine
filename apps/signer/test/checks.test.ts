@@ -67,6 +67,7 @@ describe("checkItem", () => {
     strategy: "SmaStrike-001",
     approved: true,
     live: true,
+    waiting: false,
     filled: "12",
     side: "sell",
   };

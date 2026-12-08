@@ -43,3 +43,23 @@ are in `v2-setup.md`.
   one transaction, rebuilds its items from the receipts once, and renames the files
   `*.imported`. Nothing else reads them; a database that holds anything is never imported
   into.
+
+## Nonces (#39 B1)
+
+- An item whose signature verifies and whose nonce is the expected one uses that nonce up,
+  whatever later check refuses it (wrong environment or subaccount, expired, unknown or
+  unapproved parent, the signer's rules). The strategy's next item, with the next nonce, is
+  accepted.
+- A record whose signature does not verify, or whose nonce is not the expected one, uses
+  nothing: the expected nonce stays where it was.
+- The expected nonce is committed with the transition that spends it, so it holds across a
+  restart.
+
+## Withdrawing an item (#39 B2)
+
+- A cancel of an item that still waits for approval needs no approval: the waiting item ends
+  `voided` (detail "withdrawn by cancel …"), the cancel ends `canceled`, and the venue is not
+  called. A later approval of the voided item does nothing.
+- A cancel of an item that is approved but not yet working at the venue is still refused
+  ("parent has no live order"); by the rule above it uses its nonce up, so the strategy's
+  next item goes through.
