@@ -18,8 +18,8 @@ import { verifyApproval } from "./passkey.ts";
 import type { PasskeyConfig } from "./passkey.ts";
 import type { Alerts, ItemStore, OrderRef, QueryResult, StoredItem, Venue } from "./ports.ts";
 import { checkRegistration } from "./registration.ts";
-import { checkOrder } from "./rules.ts";
-import type { Rules } from "./rules.ts";
+import { checkOrder, dailyCap } from "./rules.ts";
+import type { Limits, Rules } from "./rules.ts";
 import { isItem } from "./schema.ts";
 import type { Change, ItemRow, Rebuild, RegistryEntry, StateDb } from "./state/db.ts";
 import type { Env, ItemBody, Order, ReceiptBody } from "./types.ts";
@@ -88,6 +88,8 @@ export class Signer {
   private readonly byId = new Map<string, Tracked>();
   private itemPos = 0;
   private approvalPos = 0;
+  /** Accepted items other than cancels, by strategy and UTC day; rebuilt from receipts. */
+  private readonly accepted = new Map<string, number>();
   /** Set when the receipt chain does not match: the signer then acts on nothing. */
   halted: string | null = null;
 
@@ -143,8 +145,12 @@ export class Signer {
       return;
     }
     await this.save({ meta: this.metaOf() });
-    if (rebuild !== null) await this.rebuild(receipts, rebuild, lost);
-    else await this.resume();
+    if (rebuild !== null) {
+      await this.rebuild(receipts, rebuild, lost);
+    } else {
+      this.count(receipts);
+      await this.resume();
+    }
   }
 
   private metaOf() {
@@ -261,6 +267,7 @@ export class Signer {
         resume.push({ t, place: false });
       }
     }
+    this.count(receipts);
     await this.save({
       items: [...this.rows.values()].map(rowOf),
       nonces,
@@ -375,8 +382,12 @@ export class Signer {
       if (!check.ok) {
         outcome = `refused: ${check.reason}`;
       } else {
-        const { action, strategy, subaccount, item_public_key: publicKey } = check.body;
-        change.registry = { [strategy]: action === "enable" ? { publicKey, subaccount } : null };
+        const { action, strategy, subaccount, item_public_key: publicKey, limits } = check.body;
+        // A new enable replaces the limits; a disable drops them with the registration.
+        change.registry = {
+          [strategy]:
+            action === "enable" ? { publicKey, subaccount, limits: limits ?? null } : null,
+        };
         outcome =
           action === "enable" ? `${strategy} is live on ${subaccount}` : `${strategy} is off`;
       }
@@ -486,8 +497,37 @@ export class Signer {
     if (this.state.tightenOnly !== null && (kind === "open" || kind === "reprice")) {
       return `tighten-only: ${this.state.tightenOnly}`;
     }
-    if (t.order === null) return kind === "cancel" ? null : "parent order is unknown";
-    return checkOrder(t.order, await this.deps.venue.mark(t.order.instrument), this.deps.rules);
+    if (kind === "cancel") return null;
+    if (t.order === null || t.item === null) return "parent order is unknown";
+    const strategy = t.item.body.strategy;
+    const limits = this.limitsOf(strategy);
+    const cap = dailyCap(this.deps.rules, limits);
+    if (cap !== null && this.acceptedToday(strategy) >= cap) {
+      return `${strategy} has reached ${cap} orders today (UTC)`;
+    }
+    const mark = await this.deps.venue.mark(t.order.instrument);
+    return checkOrder(t.order, mark, this.deps.rules, limits);
+  }
+
+  /** A registered strategy's own limits; a strategy from the deploy config has none. */
+  private limitsOf(strategy: string): Limits | null {
+    const r = this.state.registry;
+    return Object.hasOwn(r, strategy) ? (r[strategy]?.limits ?? null) : null;
+  }
+
+  private acceptedToday(strategy: string): number {
+    return this.accepted.get(`${strategy} ${dayOf(this.deps.now())}`) ?? 0;
+  }
+
+  /** Counts each `accepted` receipt of an item other than a cancel, on its receipt's UTC day. */
+  private count(receipts: Sealed<ReceiptBody>[]): void {
+    for (const r of receipts) {
+      if (r.body.status !== "accepted" || r.body.item === undefined) continue;
+      const record = this.byId.get(r.body.item)?.record;
+      if (!isItem(record) || record.body.action.kind === "cancel") continue;
+      const key = `${record.body.strategy} ${r.body.ts.slice(0, 10)}`;
+      this.accepted.set(key, (this.accepted.get(key) ?? 0) + 1);
+    }
   }
 
   private async approve(t: Tracked): Promise<void> {
@@ -535,6 +575,7 @@ export class Signer {
     });
     t.state = next;
     await this.deliver(receipts);
+    this.count(receipts);
     for (const action of actions) {
       const params = action.params as { message?: string };
       switch (action.type) {
@@ -670,6 +711,8 @@ export class Signer {
     }
   }
 }
+
+const dayOf = (d: Date) => d.toISOString().slice(0, 10);
 
 function rowOf(t: Pick<Tracked, "pos" | "id" | "record" | "state" | "order">): ItemRow {
   return {

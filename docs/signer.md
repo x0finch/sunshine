@@ -63,3 +63,35 @@ are in `v2-setup.md`.
 - A cancel of an item that is approved but not yet working at the venue is still refused
   ("parent has no live order"); by the rule above it uses its nonce up, so the strategy's
   next item goes through.
+
+## A strategy's own limits (#39 B3)
+
+- A registration (`enable`) may carry `limits`: `instruments` (name prefixes),
+  `max_size`, `price_band` (both decimal strings) and `max_orders_per_day`. The passkey
+  signature over the registration covers them.
+- They only tighten the deploy rules in `signer.json`: an instrument must match both
+  lists, and size, band and daily cap are the lower of the two. A limit looser than the
+  rule changes nothing.
+- They apply to every order the strategy sends (opens, reprices and closes), when the item
+  arrives and again after approval, against the venue's mark at that moment.
+- A new `enable` replaces them; an `enable` without `limits` leaves only the deploy rules.
+  A `disable` drops them. They are stored with the registration in the signer's database
+  and hold across a restart.
+
+## Orders per day (#39 B4)
+
+- A cap comes from the strategy's `max_orders_per_day`, from `rules.maxOrdersPerDay` in
+  `signer.json`, or from both (the lower wins). Without either there is no cap.
+- What counts: each item of the strategy with an `accepted` receipt dated that UTC day,
+  except cancels. Closes count. An item that reaches the cap is rejected with
+  "<strategy> has reached N orders today (UTC)", on arrival or at approval.
+- The count is rebuilt from the receipt chain on every start, so it holds across a
+  restart, and starts again at 00:00 UTC.
+
+## The registration contract (#39 B5)
+
+- `contracts/schemas/registration.schema.json` gained the optional `limits` object; a
+  registration without it is valid as before, so the engine and console need no change.
+- `contracts/vectors/registration.json` is a shared registration with limits. The signer's
+  tests validate it, reproduce its id and enforce its limits; the engine's validator
+  accepts it.

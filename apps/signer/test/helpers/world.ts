@@ -3,7 +3,7 @@
 // the signer's own database is PostgreSQL (PGlite).
 import { createPublicKey, generateKeyPairSync } from "node:crypto";
 import type { KeyObject } from "node:crypto";
-import { seal } from "../../src/codec.ts";
+import { bodyHash, seal } from "../../src/codec.ts";
 import { Signer } from "../../src/signer.ts";
 import type { SignerDeps } from "../../src/signer.ts";
 import type { StateDb } from "../../src/state/db.ts";
@@ -17,6 +17,9 @@ export const strategyKey = generateKeyPairSync("ed25519").privateKey;
 export const receiptKey = generateKeyPairSync("ed25519").privateKey;
 export const passkey = softPasskey();
 
+export const rawHex = (k: KeyObject) =>
+  createPublicKey(k).export({ format: "der", type: "spki" }).subarray(-32).toString("hex");
+
 export interface World {
   store: MemoryStore;
   venue: FakeVenue;
@@ -28,6 +31,8 @@ export interface World {
   submit(action: ItemBody["action"], over?: Partial<ItemBody>, key?: KeyObject): string;
   open(over?: Partial<Order>): string;
   approve(id: string): void;
+  /** A registration for SmaStrike-001 signed with the human's passkey; returns its id. */
+  register(action: "enable" | "disable", over?: Record<string, unknown>): string;
   /** Every receipt status for one item, in order. */
   statuses(id: string): string[];
 }
@@ -47,6 +52,7 @@ export async function world(): Promise<World> {
   const alerts: string[] = [];
   const clock = { now: new Date("2026-12-08T09:00:00Z") };
   let nonce = 0;
+  let registrations = 0;
   const w: World = {
     store,
     venue,
@@ -88,6 +94,26 @@ export async function world(): Promise<World> {
     },
     open: (over = {}) => w.submit({ kind: "open", order: order(over) }),
     approve: (id) => store.addApproval(id, passkey.approve(id)),
+    register: (action, over = {}) => {
+      registrations += 1;
+      const body = {
+        version: 1,
+        type: "strategy_registration",
+        action,
+        strategy: "SmaStrike-001",
+        subaccount: "sma",
+        item_public_key: rawHex(strategyKey),
+        config_hash: "ab".repeat(32),
+        nonce: registrations.toString(16).padStart(32, "0"),
+        expires_at: new Date(clock.now.getTime() + 10 * 60_000)
+          .toISOString()
+          .replace(/\.\d{3}Z$/, "Z"),
+        ...over,
+      };
+      const id = bodyHash(body);
+      store.addRegistration(id, body, passkey.approve(id));
+      return id;
+    },
     statuses: (id) => store.statuses(id),
   };
   return w;

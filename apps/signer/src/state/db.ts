@@ -4,6 +4,7 @@
 import { asc, eq, lt } from "drizzle-orm";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import type { ChainHead } from "../chain.ts";
+import type { Limits } from "../rules.ts";
 import type { Sealed } from "../codec.ts";
 import type { ReceiptBody } from "../types.ts";
 import { items, meta, nonces, outbox, registry, vaultKeys, vaultUsed } from "./schema.ts";
@@ -25,7 +26,11 @@ export interface Meta {
   rebuild: Rebuild | null;
 }
 
-export type RegistryEntry = { publicKey: string; subaccount: string } | null;
+export type RegistryEntry = {
+  publicKey: string;
+  subaccount: string;
+  limits?: Limits | null;
+} | null;
 
 export interface ItemRow {
   pos: number;
@@ -98,7 +103,11 @@ export class StateDb {
           x.strategy,
           x.publicKey === null || x.subaccount === null
             ? null
-            : { publicKey: x.publicKey, subaccount: x.subaccount },
+            : {
+                publicKey: x.publicKey,
+                subaccount: x.subaccount,
+                limits: (x.limits as Limits | null) ?? null,
+              },
         ]),
       ),
       items: i.map((x) => ({
@@ -208,7 +217,11 @@ async function write(tx: StateDatabase, change: Change): Promise<void> {
       .onConflictDoUpdate({ target: nonces.strategy, set: { next } });
   }
   for (const [strategy, entry] of Object.entries(change.registry ?? {})) {
-    const v = { publicKey: entry?.publicKey ?? null, subaccount: entry?.subaccount ?? null };
+    const v = {
+      publicKey: entry?.publicKey ?? null,
+      subaccount: entry?.subaccount ?? null,
+      limits: entry?.limits ?? null,
+    };
     await tx
       .insert(registry)
       .values({ strategy, ...v })

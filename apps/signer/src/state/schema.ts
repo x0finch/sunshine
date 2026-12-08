@@ -45,6 +45,8 @@ export const registry = pgTable("registry", {
   strategy: text("strategy").primaryKey(),
   publicKey: text("public_key"),
   subaccount: text("subaccount"),
+  /** The registration's own limits, tightening the deploy rules; null for none. */
+  limits: jsonb("limits"),
 });
 
 // The signer's own copy of every record read from the item store's items table, stored on

@@ -78,7 +78,8 @@ create the approval passkey. Copy the credential id and public key it shows.
 
 1. Create the volume `signer_data`, then put `signer.json` on it (see
    `apps/signer/config.example.json`): `passkey` from step 3 and the rules. It lists no
-   strategy: each is registered when you put it live from the console.
+   strategy: each is registered when you put it live from the console. Optionally
+   `rules.maxOrdersPerDay` caps every strategy's orders per UTC day (`docs/signer.md`).
 2. Secrets: `ITEM_STORE_URL` (as `item_signer`, direct address), `SIGNER_DB_URL` (its own
    database as `signer_state`), `SIGNER_MASTER_KEY`, `SIGNER_INTAKE_KEY`,
    `SIGNER_RECEIPT_KEY_SEED`, optionally `SIGNER_HEARTBEAT_URL`.
