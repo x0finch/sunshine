@@ -16,6 +16,21 @@ class TradingState(StrEnum):
     HALTED = "HALTED"
 
 
+# The trading-state row that holds every strategy at once.
+ALL_STRATEGIES = "*"
+
+_TIGHTNESS = {TradingState.ACTIVE: 0, TradingState.REDUCING: 1, TradingState.HALTED: 2}
+
+
+def tighter(
+    own: tuple[TradingState, str], every: tuple[TradingState, str]
+) -> tuple[TradingState, str]:
+    """The state a strategy obeys: its own, unless the state for every strategy is tighter."""
+    if _TIGHTNESS[every[0]] > _TIGHTNESS[own[0]]:
+        return every[0], f"all strategies: {every[1]}"
+    return own
+
+
 @dataclass(frozen=True, slots=True)
 class DecisionRecord:
     day: date
@@ -51,6 +66,8 @@ class EquitySnapshot:
 
 
 class Store(Protocol):
+    """One strategy's records. A store is opened for one strategy and sees only its rows."""
+
     def get_decision(self, day: date) -> DecisionRecord | None: ...
     def save_decision(self, record: DecisionRecord) -> None: ...
     def record_fill(self, fill: FillRecord) -> None: ...
@@ -60,8 +77,14 @@ class Store(Protocol):
     def record_order(self, day: date, cycle_id: str, intent: Intent) -> None: ...
     def count_orders(self, day: date) -> int: ...
     def open_cycles(self, day: date) -> set[str]: ...
-    def get_trading_state(self) -> tuple[TradingState, str]: ...
-    def set_trading_state(self, state: TradingState, reason: str) -> None: ...
+    def get_trading_state(self) -> tuple[TradingState, str]:
+        """The tighter of this strategy's state and the state for every strategy."""
+        ...
+
+    def set_trading_state(self, state: TradingState, reason: str) -> None:
+        """Sets this strategy's own state only."""
+        ...
+
     def param_overrides(self) -> dict[str, dict[str, str]]: ...
     def set_param_override(self, strategy: str, key: str, value: str | None) -> None: ...
     def open_params(self) -> dict[str, dict[str, str]]: ...

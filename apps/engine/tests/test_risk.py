@@ -5,7 +5,7 @@ from datetime import timedelta
 
 import pytest
 
-from arb.core.ports import TradingState
+from arb.core.ports import TradingState, tighter
 from arb.core.types import Intent, OptionKind, OrderIntent, Position
 from arb.risk.gate import RiskGate
 from arb.risk.monitor import RiskMonitor
@@ -140,6 +140,24 @@ def test_trading_state(world: FakeWorld) -> None:
     assert rule(gate(world, store).check(replace(buy("51"), emergency=True), NOW)) == "action"
     halted_sell = gate(world, store).check(replace(sell("10"), emergency=True), NOW)
     assert rule(halted_sell) == "trading_state"
+
+
+def test_state_for_every_strategy_overrides_a_looser_own_state(world: FakeWorld) -> None:
+    store = MemoryStore()
+    store.every_state = (TradingState.HALTED, "stop all")
+    assert rule(gate(world, store).check(sell("10"), NOW)) == "trading_state"
+    store.set_trading_state(TradingState.REDUCING, "margin")
+    assert store.get_trading_state() == (TradingState.HALTED, "all strategies: stop all")
+
+
+def test_own_state_wins_when_tighter_or_equal() -> None:
+    active = (TradingState.ACTIVE, "")
+    reducing = (TradingState.REDUCING, "margin")
+    halted = (TradingState.HALTED, "loss")
+    assert tighter(halted, reducing) == halted
+    assert tighter(reducing, (TradingState.REDUCING, "all")) == reducing
+    assert tighter(active, active) == active
+    assert tighter(active, reducing) == (TradingState.REDUCING, "all strategies: margin")
 
 
 def router(world: FakeWorld, store: MemoryStore, events: RecordingEvents, dry_run: bool):

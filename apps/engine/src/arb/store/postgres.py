@@ -7,7 +7,14 @@ from typing import Any
 
 import psycopg
 
-from arb.core.ports import DecisionRecord, EquitySnapshot, FillRecord, TradingState
+from arb.core.ports import (
+    ALL_STRATEGIES,
+    DecisionRecord,
+    EquitySnapshot,
+    FillRecord,
+    TradingState,
+    tighter,
+)
 from arb.core.types import Intent
 
 MIGRATIONS_PACKAGE = "arb.store.migrations"
@@ -54,6 +61,16 @@ def migrate(dsn: str) -> list[str]:
     return applied
 
 
+def trading_states(dsn: str) -> list[tuple[str, TradingState, str]]:
+    """Every stored trading state, the row for all strategies first."""
+    with psycopg.connect(dsn) as conn:
+        rows = conn.execute(
+            "SELECT strategy, state, reason FROM trading_state ORDER BY strategy <> %s, strategy",
+            (ALL_STRATEGIES,),
+        ).fetchall()
+    return [(strategy, TradingState(state), reason) for strategy, state, reason in rows]
+
+
 class PostgresStore:
     """One short-lived connection per call.
 
@@ -61,8 +78,9 @@ class PostgresStore:
     when idle, so nothing here holds a connection open between the daily events.
     """
 
-    def __init__(self, dsn: str, connect_timeout_secs: int = 15) -> None:
+    def __init__(self, dsn: str, strategy: str, connect_timeout_secs: int = 15) -> None:
         self._dsn = dsn
+        self._strategy = strategy
         self._timeout = connect_timeout_secs
 
     def _run(self, sql: str, args: tuple[Any, ...] = ()) -> list[tuple[Any, ...]]:
@@ -73,79 +91,103 @@ class PostgresStore:
     def get_decision(self, day: date) -> DecisionRecord | None:
         rows = self._run(
             "SELECT day, done, action, reason, index_price, moving_average, target, "
-            "instrument_id, delta, contracts, filled FROM decisions WHERE day = %s",
-            (day,),
+            "instrument_id, delta, contracts, filled FROM decisions "
+            "WHERE strategy = %s AND day = %s",
+            (self._strategy, day),
         )
         return DecisionRecord(*rows[0]) if rows else None
 
     def save_decision(self, r: DecisionRecord) -> None:
         self._run(
-            "INSERT INTO decisions (day, done, action, reason, index_price, moving_average, "
-            "target, instrument_id, delta, contracts, filled) "
-            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) "
-            "ON CONFLICT (day) DO UPDATE SET done=EXCLUDED.done, action=EXCLUDED.action, "
+            "INSERT INTO decisions (strategy, day, done, action, reason, index_price, "
+            "moving_average, target, instrument_id, delta, contracts, filled) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) "
+            "ON CONFLICT (strategy, day) DO UPDATE SET done=EXCLUDED.done, action=EXCLUDED.action, "
             "reason=EXCLUDED.reason, index_price=EXCLUDED.index_price, "
             "moving_average=EXCLUDED.moving_average, target=EXCLUDED.target, "
             "instrument_id=EXCLUDED.instrument_id, delta=EXCLUDED.delta, "
             "contracts=EXCLUDED.contracts, filled=EXCLUDED.filled, updated_at=now()",
             (
-                r.day, r.done, r.action, r.reason, r.index_price, r.moving_average,
+                self._strategy, r.day, r.done, r.action, r.reason, r.index_price, r.moving_average,
                 r.target, r.instrument_id, r.delta, r.contracts, r.filled,
             ),
         )  # fmt: skip
 
     def record_fill(self, f: FillRecord) -> None:
         self._run(
-            "INSERT INTO fills (order_id, instrument_id, side, contracts, price, fee, ts) "
-            "VALUES (%s,%s,%s,%s,%s,%s,%s)",
-            (f.order_id, f.instrument_id, f.side, f.contracts, f.price, f.fee, f.ts),
+            "INSERT INTO fills "
+            "(strategy, order_id, instrument_id, side, contracts, price, fee, ts) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
+            (
+                self._strategy,
+                f.order_id,
+                f.instrument_id,
+                f.side,
+                f.contracts,
+                f.price,
+                f.fee,
+                f.ts,
+            ),
         )
 
     def record_equity(self, s: EquitySnapshot) -> None:
         self._run(
-            "INSERT INTO equity_snapshots (ts, equity, position_value, margin_ratio) "
-            "VALUES (%s,%s,%s,%s) ON CONFLICT (ts) DO NOTHING",
-            (s.ts, s.equity, s.position_value, s.margin_ratio),
+            "INSERT INTO equity_snapshots (strategy, ts, equity, position_value, margin_ratio) "
+            "VALUES (%s,%s,%s,%s,%s) ON CONFLICT (strategy, ts) DO NOTHING",
+            (self._strategy, s.ts, s.equity, s.position_value, s.margin_ratio),
         )
 
     def day_open_equity(self, day: date) -> Decimal | None:
         rows = self._run(
             "SELECT equity FROM equity_snapshots "
-            "WHERE (ts AT TIME ZONE 'UTC')::date = %s ORDER BY ts LIMIT 1",
-            (day,),
+            "WHERE strategy = %s AND (ts AT TIME ZONE 'UTC')::date = %s ORDER BY ts LIMIT 1",
+            (self._strategy, day),
         )
         return rows[0][0] if rows else None
 
     def record_risk_event(self, ts: datetime, rule: str, detail: str, outcome: str) -> None:
         self._run(
-            "INSERT INTO risk_events (ts, rule, detail, outcome) VALUES (%s,%s,%s,%s)",
-            (ts, rule, detail, outcome),
+            "INSERT INTO risk_events (strategy, ts, rule, detail, outcome) VALUES (%s,%s,%s,%s,%s)",
+            (self._strategy, ts, rule, detail, outcome),
         )
 
     def record_order(self, day: date, cycle_id: str, intent: Intent) -> None:
         self._run(
-            "INSERT INTO orders_sent (day, cycle_id, intent) VALUES (%s,%s,%s)",
-            (day, cycle_id, intent.value),
+            "INSERT INTO orders_sent (strategy, day, cycle_id, intent) VALUES (%s,%s,%s,%s)",
+            (self._strategy, day, cycle_id, intent.value),
         )
 
     def count_orders(self, day: date) -> int:
-        return int(self._run("SELECT count(*) FROM orders_sent WHERE day = %s", (day,))[0][0])
+        rows = self._run(
+            "SELECT count(*) FROM orders_sent WHERE strategy = %s AND day = %s",
+            (self._strategy, day),
+        )
+        return int(rows[0][0])
 
     def open_cycles(self, day: date) -> set[str]:
         rows = self._run(
-            "SELECT DISTINCT cycle_id FROM orders_sent WHERE day = %s AND intent = %s",
-            (day, Intent.SELL_OPEN.value),
+            "SELECT DISTINCT cycle_id FROM orders_sent "
+            "WHERE strategy = %s AND day = %s AND intent = %s",
+            (self._strategy, day, Intent.SELL_OPEN.value),
         )
         return {row[0] for row in rows}
 
     def get_trading_state(self) -> tuple[TradingState, str]:
-        rows = self._run("SELECT state, reason FROM trading_state")
-        return TradingState(rows[0][0]), rows[0][1]
+        rows = self._run(
+            "SELECT strategy, state, reason FROM trading_state WHERE strategy IN (%s, %s)",
+            (self._strategy, ALL_STRATEGIES),
+        )
+        states = {key: (TradingState(state), reason) for key, state, reason in rows}
+        # A strategy with no row yet has never been tightened.
+        own = states.get(self._strategy, (TradingState.ACTIVE, ""))
+        return tighter(own, states[ALL_STRATEGIES])
 
     def set_trading_state(self, state: TradingState, reason: str) -> None:
         self._run(
-            "UPDATE trading_state SET state = %s, reason = %s, updated_at = now()",
-            (state.value, reason),
+            "INSERT INTO trading_state (strategy, state, reason) VALUES (%s,%s,%s) "
+            "ON CONFLICT (strategy) DO UPDATE SET state = EXCLUDED.state, "
+            "reason = EXCLUDED.reason, updated_at = now()",
+            (self._strategy, state.value, reason),
         )
 
     def param_overrides(self) -> dict[str, dict[str, str]]:

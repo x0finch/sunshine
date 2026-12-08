@@ -182,7 +182,7 @@ The service moves itself only towards safety: `ACTIVE → REDUCING → HALTED`.
 Recovery is manual, after the cause is understood:
 ```
 fly ssh console --app sunshine-live -C "python -m arb.cli state"
-fly ssh console --app sunshine-live -C "python -m arb.cli resume --reason '<why>'"
+fly ssh console --app sunshine-live -C "python -m arb.cli resume --strategy SmaStrike-001 --reason '<why>'"
 fly apps restart sunshine-live
 ```
 

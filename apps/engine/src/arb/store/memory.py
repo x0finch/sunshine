@@ -4,7 +4,7 @@ import threading
 from datetime import UTC, date, datetime
 from decimal import Decimal
 
-from arb.core.ports import DecisionRecord, EquitySnapshot, FillRecord, TradingState
+from arb.core.ports import DecisionRecord, EquitySnapshot, FillRecord, TradingState, tighter
 from arb.core.types import Intent
 
 
@@ -18,6 +18,7 @@ class MemoryStore:
         self.risk_events: list[tuple[datetime, str, str, str]] = []
         self.orders: list[tuple[date, str, Intent]] = []
         self._state: tuple[TradingState, str] = (TradingState.ACTIVE, "")
+        self.every_state: tuple[TradingState, str] = (TradingState.ACTIVE, "")
         self.overrides: dict[str, dict[str, str]] = {}
         self.paused_strategies: set[str] = set()
         self.opened_with: dict[str, dict[str, str]] = {}
@@ -56,7 +57,7 @@ class MemoryStore:
         return {c for d, c, i in self.orders if d == day and i is Intent.SELL_OPEN}
 
     def get_trading_state(self) -> tuple[TradingState, str]:
-        return self._state
+        return tighter(self._state, self.every_state)
 
     def set_trading_state(self, state: TradingState, reason: str) -> None:
         self._state = (state, reason)

@@ -134,7 +134,7 @@ def _build_node(
 
 
 def _build_store(
-    runtime: Runtime, on_error: Callable[[str], None]
+    runtime: Runtime, strategy: str, on_error: Callable[[str], None]
 ) -> tuple[Store, MirroredStore | None]:
     if runtime.database_url is None:
         if os.environ.get("FLY_APP_NAME"):
@@ -149,7 +149,7 @@ def _build_store(
             "run `uv run python -m arb.cli migrate` first"
         )
     mirrored = MirroredStore(
-        PostgresStore(runtime.database_url),
+        PostgresStore(runtime.database_url, strategy),
         on_error=on_error,
     )
     mirrored.start(datetime.now(UTC).date())
@@ -324,7 +324,7 @@ def run() -> None:
     outbox = Outbox(runtime.telegram_token, runtime.telegram_chat_id)
     outbox.start()
     events = EventFanout(metrics, outbox, runtime.heartbeat_decision_url, runtime.dry_run)
-    store, mirrored = _build_store(runtime, events.alert)
+    store, mirrored = _build_store(runtime, entry["config"]["strategy_id"], events.alert)
 
     check = settings.check_time
     rest = OkxRest(
