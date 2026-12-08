@@ -1,4 +1,4 @@
-// The four OKX V5 REST calls the signer needs (docs: https://www.okx.com/docs-v5/en/). Written
+// The OKX V5 REST calls the signer needs (docs: https://www.okx.com/docs-v5/en/). Written
 // here rather than taken from okx-api, which brings axios and ws into the one process that
 // holds a trade key.
 import { createHmac } from "node:crypto";
@@ -155,5 +155,70 @@ export class OkxVenue implements Venue {
     } catch {
       return null;
     }
+  }
+
+  /** The key's own permissions and bound IPs (docs/findings.md), or null if unreadable. */
+  async accountConfig(): Promise<{ perm: string; ip: string } | null> {
+    try {
+      const r = await this.call<{ perm: string; ip: string }>("GET", "/api/v5/account/config");
+      const row = r.data[0];
+      return r.code === "0" && row !== undefined
+        ? { perm: row.perm ?? "", ip: row.ip ?? "" }
+        : null;
+    } catch {
+      return null;
+    }
+  }
+}
+
+/** Why a trade key must not be used, or null: it may trade, never withdraw, only from bound IPs. */
+export function tradeKeyRefusal(config: { perm: string; ip: string } | null): string | null {
+  if (config === null) return "OKX did not answer the key check";
+  const perms = config.perm.split(",").map((p) => p.trim());
+  if (perms.includes("withdraw")) return "the key can withdraw";
+  if (!perms.includes("trade")) return "the key cannot trade";
+  if (config.ip.trim() === "") return "the key is not bound to an IP";
+  return null;
+}
+
+/** One trade key per subaccount; an order for a subaccount without a key is refused. */
+export class VenueBook implements Venue {
+  private readonly venues = new Map<string, OkxVenue>();
+  private readonly publicVenue: OkxVenue;
+  private readonly opts: OkxOptions;
+
+  constructor(opts: OkxOptions) {
+    this.opts = opts;
+    this.publicVenue = new OkxVenue({ apiKey: "", secret: "", passphrase: "" }, opts);
+  }
+
+  venueFor(creds: OkxCredentials): OkxVenue {
+    return new OkxVenue(creds, this.opts);
+  }
+
+  set(subaccount: string, venue: OkxVenue): void {
+    this.venues.set(subaccount, venue);
+  }
+
+  has(subaccount: string): boolean {
+    return this.venues.has(subaccount);
+  }
+
+  async place(o: VenueOrder): Promise<PlaceResult> {
+    const v = this.venues.get(o.subaccount);
+    return v ? v.place(o) : { kind: "refused", reason: `no trade key for ${o.subaccount}` };
+  }
+
+  async query(ref: OrderRef): Promise<QueryResult> {
+    const v = this.venues.get(ref.subaccount);
+    return v ? v.query(ref) : { kind: "failed" };
+  }
+
+  async cancel(ref: OrderRef): Promise<void> {
+    await this.venues.get(ref.subaccount)?.cancel(ref);
+  }
+
+  mark(instrument: string): Promise<string | null> {
+    return this.publicVenue.mark(instrument);
   }
 }

@@ -1,0 +1,20 @@
+# The console. Deploy from the repository root (a human, see docs/v2-setup.md):
+#   flyctl deploy . --config apps/web/fly.toml --dockerfile apps/web/Dockerfile
+app = "sunshine-console"
+primary_region = "sin"
+
+[env]
+PORT = "3000"
+# The engine's control API over Fly's private network only.
+ENGINE_URL = "http://sunshine-engine.internal:8081"
+
+[http_service]
+internal_port = 3000
+force_https = true
+auto_stop_machines = "stop"
+auto_start_machines = true
+min_machines_running = 0
+
+[[vm]]
+size = "shared-cpu-1x"
+memory = "512mb"

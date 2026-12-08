@@ -29,3 +29,4 @@ export const isReceipt = validator<Sealed<ReceiptBody>>("receipt");
 export function errors(fn: ValidateFunction): string {
   return ajv.errorsText(fn.errors);
 }
+export const isKeyRequest = validator("key_request");

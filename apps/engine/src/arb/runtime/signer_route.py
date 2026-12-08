@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import logging
 import os
+import signal
+import threading
 from decimal import Decimal
 from http.server import ThreadingHTTPServer
 
@@ -69,6 +71,18 @@ def recover_opens(broker: SignerBroker, item_store: str, strategy: str) -> None:
             broker.remember_open(instrument, item)
 
 
+def control_api_main() -> None:
+    """The console's control API as its own process; it holds no exchange or item key."""
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    server = control_api_from_env()
+    if server is None:
+        raise RuntimeError("ITEM_STORE_URL and ENGINE_CONTROL_TOKEN are required")
+    stop = threading.Event()
+    signal.signal(signal.SIGTERM, lambda *_: stop.set())
+    stop.wait()
+    server.shutdown()
+
+
 def control_api_from_env() -> ThreadingHTTPServer | None:
     item_store = os.environ.get("ITEM_STORE_URL")
     token = os.environ.get("ENGINE_CONTROL_TOKEN")
@@ -80,3 +94,7 @@ def control_api_from_env() -> ThreadingHTTPServer | None:
     server = serve(ApprovalService(PgApprovalTables(item_store)), token, host, port)
     log.info(f"control API on port {port}")
     return server
+
+
+if __name__ == "__main__":
+    control_api_main()

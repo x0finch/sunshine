@@ -1,0 +1,149 @@
+"""The supervisor's share of key intake: read-only keys, approved by the human's passkey."""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Protocol
+
+import jsonschema
+import psycopg
+from cryptography.hazmat.primitives.asymmetric import ec
+from referencing import Registry, Resource
+
+from arb.supervisor import passkey
+from arb.supervisor.envelope import check_request, open_envelope
+from arb.supervisor.secrets import SecretStore, SecretTables
+
+log = logging.getLogger(__name__)
+
+# In the repository the contracts sit beside apps/; the image copies them to CONTRACTS_DIR.
+SCHEMAS = (
+    Path(os.environ.get("CONTRACTS_DIR") or Path(__file__).resolve().parents[5] / "contracts")
+    / "schemas"
+)
+
+
+@dataclass(frozen=True)
+class KeyRequestRow:
+    pos: int
+    id: str
+    role: str
+    body: dict[str, Any]
+    envelope: dict[str, Any]
+    assertion: dict[str, str]
+
+
+class KeyRequestTables(Protocol):
+    def rows(self) -> list[KeyRequestRow]: ...
+    def delete(self, pos: int) -> None: ...
+
+
+class PgKeyRequestTables:
+    """The item store as `item_supervisor`: row-level security shows only its own rows."""
+
+    def __init__(self, dsn: str) -> None:
+        self._dsn = dsn
+
+    def rows(self) -> list[KeyRequestRow]:
+        with psycopg.connect(self._dsn) as conn:
+            rows = conn.execute(
+                "SELECT pos, id, role, body, envelope, credential_id, authenticator_data, "
+                "client_data_json, signature FROM key_requests ORDER BY pos"
+            ).fetchall()
+        return [
+            KeyRequestRow(
+                r[0],
+                r[1],
+                r[2],
+                r[3],
+                r[4],
+                {
+                    "credentialId": r[5],
+                    "authenticatorData": r[6],
+                    "clientDataJson": r[7],
+                    "signature": r[8],
+                },
+            )
+            for r in rows
+        ]
+
+    def delete(self, pos: int) -> None:
+        with psycopg.connect(self._dsn) as conn:
+            conn.execute("DELETE FROM key_requests WHERE pos=%s", (pos,))
+
+
+def contract_validator(name: str) -> jsonschema.Draft202012Validator:
+    schemas = {
+        s["$id"]: s for s in (json.loads(p.read_text()) for p in SCHEMAS.glob("*.schema.json"))
+    }
+    registry: Registry[Any] = Registry().with_resources(
+        (i, Resource.from_contents(s)) for i, s in schemas.items()
+    )
+    root = schemas[f"https://sunshine.local/contracts/{name}.schema.json"]
+    return jsonschema.Draft202012Validator(root, registry=registry)
+
+
+class ReadKeyIntake:
+    def __init__(
+        self,
+        requests: KeyRequestTables,
+        secrets: SecretStore,
+        tables: SecretTables,
+        intake_key: ec.EllipticCurvePrivateKey,
+        passkey_config: passkey.PasskeyConfig,
+        strategies: Mapping[str, str],
+        now: Callable[[], datetime],
+    ) -> None:
+        self._requests = requests
+        self._secrets = secrets
+        self._tables = tables
+        self._key = intake_key
+        self._passkey = passkey_config
+        # Strategy id to the subaccount its configuration names.
+        self._strategies = strategies
+        self._now = now
+        self._schema = contract_validator("key_request")
+
+    def tick(self) -> list[str]:
+        """Handle every waiting request; returns the strategies whose read key changed."""
+        changed: list[str] = []
+        for row in self._requests.rows():
+            outcome, strategy = self._handle(row)
+            # Handled either way: a refused request is not retried.
+            self._requests.delete(row.pos)
+            log.warning(f"key request {row.id[:12]}: {outcome}")
+            if strategy is not None:
+                changed.append(strategy)
+        return changed
+
+    def _handle(self, row: KeyRequestRow) -> tuple[str, str | None]:
+        if row.role != "read":
+            return "refused: not a read-only key", None
+        record = {"id": row.id, "body": row.body, "envelopes": {"read": row.envelope}}
+        if not self._schema.is_valid(record):
+            return "refused: does not match the contract", None
+        body = row.body
+        strategy = body["strategy"]
+        if self._strategies.get(strategy) != body["subaccount"]:
+            return f"refused: {body['subaccount']} is not {strategy}'s subaccount", None
+        reason = check_request(row.id, body, "read", row.envelope, self._now())
+        if reason is not None:
+            return f"refused: {reason}", None
+        if self._tables.used(row.id):
+            return "refused: request already used", None
+        if not passkey.verify(row.id, row.assertion, self._passkey):
+            return "refused: passkey did not verify", None
+        try:
+            key = open_envelope(row.envelope, self._key, "supervisor")
+        except Exception:
+            return "refused: envelope did not open", None
+        expires = datetime.fromisoformat(body["expires_at"].replace("Z", "+00:00"))
+        self._tables.mark_used(row.id, expires)
+        self._secrets.put_read_key(strategy, key, row.id)
+        return f"read key {key.fingerprint()} stored for {strategy}", strategy

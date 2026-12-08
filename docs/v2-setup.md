@@ -1,61 +1,112 @@
 # v2 setup: the steps only a human can take
 
-Everything below handles a key, a password or an approval, so an agent does not do it.
-Work through it in order; each step names what it unblocks.
+Everything here handles a key, a password or an approval, so an agent does not do it.
+Work through it in order. The whole path can be rehearsed locally first, with throwaway
+keys and a fake OKX: see `ops/rehearsal/run.sh`.
 
-## 1. Item store database
+## What runs where
+
+| Fly app | Image | Holds | Reaches |
+|---|---|---|---|
+| `sunshine-engine` | `apps/engine/Dockerfile.v2` | supervisor: master key, intake key, read-only keys (memory only) | databases; OKX through its children |
+| `sunshine-signer` | `apps/signer/Dockerfile` | trade keys (vault on its volume), master key, intake key, receipt key | item store, OKX |
+| `sunshine-console` | `apps/web/Dockerfile` | login sessions; only ciphertext of keys | the engine's control API (private network) |
+
+The supervisor starts two kinds of children: the control API (`arb.runtime.signer_route`)
+and one live node per strategy in `config/env/live.yaml`, each with only its own read-only
+key and item signing key.
+
+## 1. Generate the machine secrets
+
+On your own computer, not on a shared machine:
+
+- Two intake keypairs: run `pnpm --filter @sunshine/signer intake-keypair` twice, once
+  for the signer and once for the supervisor. Note each fingerprint; the Keys page shows
+  them, and they must match before you enter a key.
+- Two master keys: `openssl rand -hex 32`, one each for the signer and the supervisor.
+- The receipt key seed: `openssl rand -hex 32`. Its public key is needed by the engine:
+  `node -e 'const c=require("crypto");const k=c.createPrivateKey({key:Buffer.concat([Buffer.from("302e020100300506032b657004220420","hex"),Buffer.from(process.argv[1],"hex")]),format:"der",type:"pkcs8"});console.log(c.createPublicKey(k).export({format:"der",type:"spki"}).subarray(12).toString("hex"))' <seed>`
+- The control API token: `openssl rand -hex 32`.
+- The console's session secret: `openssl rand -hex 32`.
+
+## 2. Databases
 
 1. Create a separate PostgreSQL database for the item store (for example a new Neon
-   project). It must not be the main database.
-2. Apply the schema as the owner:
+   project); it must not be the main database.
+2. Item store schema, as its owner:
    `ITEM_STORE_OWNER_URL=... pnpm --filter @sunshine/signer db:migrate`.
-   This creates the append-only tables and the NOLOGIN roles `item_engine` and
-   `item_signer`.
-3. Give each role a password and the right to log in:
-   `ALTER ROLE item_engine LOGIN PASSWORD '...'; ALTER ROLE item_signer LOGIN PASSWORD '...';`
-   The engine connects as `item_engine`, the signer as `item_signer`.
+   It creates the roles `item_engine`, `item_signer` and `item_supervisor` without a login.
+3. Give each a password: `ALTER ROLE item_engine LOGIN PASSWORD '...';` and the same for
+   `item_signer` and `item_supervisor`.
+4. Main database: `uv run python -m arb.cli migrate` (in `apps/engine`) applies up to
+   `0006_strategy_secrets.sql`, which creates the role `arb_supervisor`; give it a password
+   the same way.
+5. Console schema: `WEB_DATABASE_OWNER_URL=... pnpm --filter @sunshine/web db:migrate`.
 
-## 2. Main database
+The signer uses LISTEN, so its item store URL must be the direct (non-pooled) address.
 
-`uv run python -m arb.cli migrate` applies engine migrations up to
-`0005_receipt_head.sql`.
+## 3. Console (`sunshine-console`)
 
-## 3. Console
+Secrets: `WEB_DATABASE_URL`, `BETTER_AUTH_URL` (its public URL), `BETTER_AUTH_SECRET`,
+`ALLOWED_EMAILS` (comma separated), `ENGINE_CONTROL_TOKEN`, `SIGNER_INTAKE_PUBLIC_KEY`,
+`SUPERVISOR_INTAKE_PUBLIC_KEY`. Deploy with the command in `apps/web/fly.toml`.
 
-1. Database: `WEB_DATABASE_OWNER_URL=... pnpm --filter @sunshine/web db:migrate` creates
-   the `web` schema. Run the console with a role limited to that schema.
-2. Environment: `WEB_DATABASE_URL`, `BETTER_AUTH_URL` (the public URL),
-   `BETTER_AUTH_SECRET` (at least 32 random bytes), `ALLOWED_EMAILS` (comma separated),
-   `ENGINE_URL`.
-3. Sign up with an allowed email (password of 12 characters or more), open
-   **Passkey**, create the approval passkey, and copy the credential id and public key
-   it shows.
+Sign up with an allowed email (a password of 12 characters or more), open **Passkey** and
+create the approval passkey. Copy the credential id and public key it shows.
 
-## 4. Signer
+## 4. Engine (`sunshine-engine`)
 
-1. Copy `apps/signer/config.example.json`, fill in `passkey` from step 3 (`rpId` and
-   `origin` are the console's host and URL), the rules, and each strategy's public key
-   and subaccount.
-2. Environment: `SIGNER_CONFIG`, `ITEM_STORE_URL` (as `item_signer`),
-   `SIGNER_STATE_PATH` (a persistent volume; losing it puts the signer in tighten-only
-   mode), `SIGNER_RECEIPT_KEY_SEED` (32-byte hex Ed25519 seed),
-   `OKX_TRADE_API_KEY`, `OKX_TRADE_API_SECRET`, `OKX_TRADE_API_PASSPHRASE`
-   (an OKX demo trade key first, bound to the signer's egress IP), optionally
-   `SIGNER_HEARTBEAT_URL`.
-3. `pnpm --filter @sunshine/signer start`.
+1. In `config/env/live.yaml`, set each strategy's `subaccount` to its real OKX subaccount
+   name (the file says `sma` for now); this change goes through review.
+2. Secrets: `SUPERVISOR_DATABASE_URL` (main database as `arb_supervisor`), `DATABASE_URL`
+   (main database for the strategy processes), `ITEM_STORE_SUPERVISOR_URL` (as
+   `item_supervisor`), `ITEM_STORE_ENGINE_URL` (as `item_engine`), `SUPERVISOR_MASTER_KEY`,
+   `SUPERVISOR_INTAKE_KEY`, `APPROVAL_PASSKEY` (JSON: `credentialId`, `publicKeySpki`,
+   `rpId` = the console's host name, `origin` = its URL), `ENGINE_CONTROL_TOKEN`,
+   `SIGNER_RECEIPT_PUBLIC_KEY`, plus the existing Telegram and heartbeat values.
+3. Deploy with the command in `apps/engine/fly.v2.toml`. The log shows
+   `new item key for <strategy>: register public key <hex>`; you can also print them with
+   `fly ssh console -C "python -m arb.supervisor item-keys"`.
 
-## 5. Demo trial
+## 5. Signer (`sunshine-signer`)
 
-With demo keys, approve one small order from the console and check that the console,
-the signer's receipts and OKX agree. The signer's OKX client has been tested only
-against fakes so far; this is its first contact with the venue.
+1. Create the volume `signer_data`, then put `signer.json` on it (see
+   `apps/signer/config.example.json`): `passkey` from step 3, the rules, and for each
+   strategy the item public key from step 4 and the same subaccount as `live.yaml`.
+2. Secrets: `ITEM_STORE_URL` (as `item_signer`, direct address), `SIGNER_MASTER_KEY`,
+   `SIGNER_INTAKE_KEY`, `SIGNER_RECEIPT_KEY_SEED`, optionally `SIGNER_HEARTBEAT_URL`.
+3. Give the signer a static egress IP (Fly's documentation on egress IPs) so the trade
+   key can be bound to it. Deploy with the command in `apps/signer/fly.toml`.
 
-## Not built yet
+## 6. Exchange keys
 
-- The engine's control interface the console calls (`GET /v1/items/pending`,
-  `GET /v1/items/pending/:id`, `POST /v1/approvals`). The console was tested against a
-  stub.
-- Wiring `SignerBroker` and `ItemClient` into the engine runtime (configuration and
-  environment variables for the item store and the strategy's signing key).
-- The process manager and per-strategy key generation.
-- Deployment files for the signer and the console.
+In OKX, for each strategy's subaccount, create two API keys: a trade key with Read and
+Trade only, bound to the signer's egress IP; a read-only key with Read only, bound to the
+engine's egress IP. Start with demo-trading keys (`ARB_ENV=demo`, signer `env: preview`).
+
+On the console's **Keys** page, check that both fingerprints match step 1, fill in the
+strategy, subaccount and both keys, and approve with your passkey. Then:
+
+- the signer logs `trade key <fingerprint> stored and enabled`, or why it refused (it asks
+  OKX first and refuses a key that can withdraw, cannot trade or has no bound IP);
+- the supervisor logs `read key <fingerprint> stored` and starts the strategy, which itself
+  refuses to start if its key is anything but read-only.
+
+## 7. First demo order
+
+Enable trading on the engine as before (`TRADING_ENABLED`, `DRY_RUN=false`). The first
+order appears on the console's Approvals page; check it and approve it with your passkey,
+then check that the console, the signer's receipts and OKX agree. The signer's OKX client
+has only met a fake venue so far; this is its first contact with OKX.
+
+## Assumptions to confirm
+
+- OKX's `GET /api/v5/account/config` returns `perm` and `ip` for the requesting key
+  (docs/findings.md); the signer and the strategy processes rely on it.
+- A subaccount's key can trade options (the design lists this as unverified).
+- The strategy list comes from `config/env/live.yaml`, not yet from a table the console
+  edits; enabling a strategy is a reviewed change to that file.
+- Strategy processes run as the same system user as the supervisor; the design wants a
+  separate user per process, which needs the image to run the supervisor as root.
+- Receipts carry no fee; a fill recorded from a receipt has a fee of zero, and the venue
+  poller's account figures are the source for fees.

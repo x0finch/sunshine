@@ -70,3 +70,30 @@ describe("item store accounts", () => {
     );
   });
 });
+
+describe("key requests", () => {
+  const insertKey =
+    "INSERT INTO key_requests (id, recipient, role, body, envelope, credential_id, " +
+    "authenticator_data, client_data_json, signature) VALUES ($1,$2,$3,'{}','{}','c','a','d','s')";
+
+  it("lets the engine only insert, and each recipient see and remove only its own", async () => {
+    await asRole(store.url, "item_engine", insertKey, ["e".repeat(64), "signer", "trade"]);
+    await asRole(store.url, "item_engine", insertKey, ["e".repeat(64), "supervisor", "read"]);
+    await expect(asRole(store.url, "item_engine", "SELECT * FROM key_requests")).rejects.toThrow(
+      /permission denied/,
+    );
+    const signer = await asRole(store.url, "item_signer", "SELECT role FROM key_requests");
+    expect(signer.rows).toEqual([{ role: "trade" }]);
+    const supervisor = await asRole(store.url, "item_supervisor", "SELECT role FROM key_requests");
+    expect(supervisor.rows).toEqual([{ role: "read" }]);
+    await asRole(store.url, "item_signer", "DELETE FROM key_requests");
+    const left = await asRole(store.url, "postgres", "SELECT role FROM key_requests");
+    expect(left.rows).toEqual([{ role: "read" }]);
+  });
+
+  it("refuses a key routed to the wrong recipient", async () => {
+    await expect(
+      asRole(store.url, "item_engine", insertKey, ["f".repeat(64), "supervisor", "trade"]),
+    ).rejects.toThrow(/key_requests_route/);
+  });
+});

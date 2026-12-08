@@ -102,6 +102,11 @@ class OkxRest:
             "OK-ACCESS-PASSPHRASE": os.environ["OKX_API_PASSPHRASE"],
         }
 
+    def key_permissions(self) -> str:
+        """The requesting key's permissions, for example "read_only" (docs/findings.md)."""
+        rows = self._get("/api/v5/account/config", {}, signed=True)
+        return str(rows[0].get("perm", "")) if rows else ""
+
     def daily_index_prices(
         self, index_symbol: str, days: int, max_pages: int = MAX_CANDLE_PAGES
     ) -> list[DailyPrice]:

@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "vp dev --port 3000",
     "build": "vp build",
-    "start": "node .output/server/index.mjs",
+    "start": "srvx serve --prod --entry dist/server/server.js --static ../client",
     "test": "vp test",
     "typecheck": "tsc --noEmit",
     "db:generate": "drizzle-kit generate",
@@ -26,6 +26,7 @@
     "react": "catalog:",
     "react-dom": "catalog:",
     "reicon-react": "1.2.6",
+    "srvx": "^1.0.8",
     "tailwindcss": "^4.3.5"
   },
   "devDependencies": {

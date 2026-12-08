@@ -4,9 +4,12 @@ import pg from "pg";
 import { privateKeyFromSeedHex } from "./codec.ts";
 import { loadConfig } from "./config.ts";
 import { LocalFile } from "./local.ts";
-import { OkxVenue } from "./okx.ts";
+import { intakeKeyFromBase64 } from "./intake.ts";
+import { KeyIntake } from "./keys.ts";
+import { VenueBook } from "./okx.ts";
 import { Signer } from "./signer.ts";
 import { PgItemStore } from "./store/pg.ts";
+import { FileVault } from "./vault.ts";
 
 const POLL_MS = 2000;
 
@@ -24,20 +27,24 @@ const heartbeat = process.env.SIGNER_HEARTBEAT_URL;
 // The direct (non-pooled) address: LISTEN does not pass through a transaction pooler.
 const pool = new pg.Pool({ connectionString: required("ITEM_STORE_URL"), max: 3 });
 const store = new PgItemStore(pool);
+const alerts = { alert: (message: string) => console.error(`ALERT ${message}`) };
+// Trade keys come only through key intake, each checked with OKX before use.
+const venues = new VenueBook({ demo: config.env === "preview", ...(baseUrl ? { baseUrl } : {}) });
+const intake = new KeyIntake({
+  store,
+  vault: new FileVault(required("SIGNER_VAULT_PATH"), required("SIGNER_MASTER_KEY")),
+  venues,
+  intakeKey: intakeKeyFromBase64(required("SIGNER_INTAKE_KEY")),
+  passkey: config.passkey,
+  subaccounts: new Map([...config.strategies].map(([name, s]) => [name, s.subaccount])),
+  alerts,
+  now: () => new Date(),
+});
 const signer = new Signer({
   store,
-  venue: new OkxVenue(
-    {
-      apiKey: required("OKX_TRADE_API_KEY"),
-      secret: required("OKX_TRADE_SECRET"),
-      passphrase: required("OKX_TRADE_PASSPHRASE"),
-    },
-    { demo: config.env === "preview", ...(baseUrl ? { baseUrl } : {}) },
-  ),
+  venue: venues,
   local: new LocalFile(required("SIGNER_STATE_PATH")),
-  alerts: {
-    alert: (message) => console.error(`ALERT ${message}`),
-  },
+  alerts,
   receiptKey: privateKeyFromSeedHex(required("SIGNER_RECEIPT_KEY_SEED")),
   env: config.env,
   strategies: config.strategies,
@@ -51,6 +58,7 @@ function fail(error: unknown): never {
   process.exit(1);
 }
 
+await intake.start();
 await signer.start();
 let busy = false;
 let again = false;
@@ -64,6 +72,7 @@ async function run(): Promise<void> {
   try {
     do {
       again = false;
+      await intake.tick();
       await signer.tick();
     } while (again);
     const day = new Date().toISOString().slice(0, 10);

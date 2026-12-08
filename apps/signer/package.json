@@ -7,6 +7,7 @@
     "test": "vp test --project unit",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "node src/migrate.ts",
+    "intake-keypair": "node scripts/intake-keypair.ts",
     "test:db": "vp test --project db",
     "typecheck": "tsc -p ."
   },

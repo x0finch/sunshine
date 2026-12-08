@@ -1,0 +1,41 @@
+{
+  "note": "Test keys only. Each recipient's private key opens its envelope to `plaintext`.",
+  "private_keys_pkcs8": {
+    "signer": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgRzcNWB1NmSRFzUmwlSF9QR8Azi3yt7nft/vJsNYKvbKhRANCAASDR6BEp3EoV1tCiW+Okjr42Gl8QSlS2OVu/CinGjJ/YjTn2reBf+aQL+xEZ73DHLsVBqVxO6SEB6URzNlwylzr",
+    "supervisor": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgRfyx5WhlhWOC0ekSMoJcAh2WfYON5YBt7JOrBrxE0SehRANCAASxX5m9MVwkJ3n8eM5cuahiB3ms5Ny9oa5OS4Z+ZnoLtSXZ/Dw2EFBWJEEW7Vkwqj5nPQMwl4s3SdkyowVuwUr2"
+  },
+  "plaintext": {
+    "apiKey": "test-key",
+    "secret": "test-secret",
+    "passphrase": "test-pass"
+  },
+  "request": {
+    "id": "f28f6efa725c65a4842ac9382d3926ec42ef8d39e158859255baf486fb34b08d",
+    "body": {
+      "version": 1,
+      "type": "key_request",
+      "strategy": "SmaStrike-001",
+      "subaccount": "sma",
+      "nonce": "0123456789abcdef0123456789abcdef",
+      "expires_at": "2026-12-08T09:10:00Z",
+      "envelopes": {
+        "trade": "ebdb9803dbb043d56a776eeedda04482c7f8344cb8e5b6efea5acb5750a9d732",
+        "read": "9b234abac26e458e515ef078e171efdce5d4bd4a2a925f91b7df67c780fa4000"
+      }
+    },
+    "envelopes": {
+      "trade": {
+        "recipient": "signer",
+        "epk": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEh2nXmXdeoTCmZUSt8y94Nsmx+5vJ1nZDsoTEAFzUVQ3YtZqk4dNMbg+DDG57X0iuLABwffC7hD8ayIDGy3IrdA==",
+        "iv": "AF1fX8YctlJoMiy0",
+        "ct": "te3iUPJ7JtCbEMGc91UYufugUWYSTMluX/CW3pzkOuZfJPrjj2HUxXtjw+wkPRciFG8zcLrNg63V7K6uZujBwiuUbMAjAM/b10BA1vYDENXz9v+AMQ=="
+      },
+      "read": {
+        "recipient": "supervisor",
+        "epk": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEVwhaGAPQq33y3qtRCHG8udVAs9aSVp5cSN7l9swzvNUonhKF17C41ifs5ZaWQnncV2aRHIG3ar6Q6Wzf7pqtMQ==",
+        "iv": "JjmS/c++8NTXWZu/",
+        "ct": "j5icq4WodS8UokQ+gktE4dPKSXA3YZFe/JOAq7hcpHeBzvF/TqA+1z5k0EIasF3OhiCjcS6fFcXNadM/CYgGMsudEOvcRi26+UxKa0+RaEOon4aWnw=="
+      }
+    }
+  }
+}

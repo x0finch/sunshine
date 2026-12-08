@@ -58,3 +58,18 @@ export interface ItemStore {
 export interface Alerts {
   alert(message: string): void;
 }
+
+export interface StoredKeyRequest {
+  pos: number;
+  id: string;
+  role: string;
+  body: unknown;
+  envelope: unknown;
+  assertion: Assertion;
+}
+
+/** This recipient's share of key requests; it deletes each once handled. */
+export interface KeyRequestStore {
+  keyRequests(): Promise<StoredKeyRequest[]>;
+  deleteKeyRequest(pos: number): Promise<void>;
+}

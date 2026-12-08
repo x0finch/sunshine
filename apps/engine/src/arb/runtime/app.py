@@ -53,7 +53,7 @@ from arb.runtime.fear_greed import fear_greed
 from arb.runtime.host import OptionSellerHost
 from arb.runtime.okx_rest import CANDLE_PAGE, OkxRest
 from arb.runtime.poller import VenuePoller
-from arb.runtime.signer_route import control_api_from_env, signer_from_env
+from arb.runtime.signer_route import signer_from_env
 from arb.runtime.trend_advisor import TrendAdvisor
 from arb.store.memory import MemoryStore
 from arb.store.mirrored import MirroredStore
@@ -309,9 +309,17 @@ def run() -> None:
     runtime = Runtime.from_env()
     env = yaml.safe_load((CONFIG_DIR / ENV_FILE).read_text())
     listed = env["strategies"]
-    if len(listed) != 1:
+    chosen = os.environ.get("ARB_STRATEGY_ID")
+    if chosen:
+        # Started by the supervisor: one process per strategy, each on its own subaccount.
+        matches = [e for e in listed if e["config"]["strategy_id"] == chosen]
+        if len(matches) != 1:
+            raise RuntimeError(f"{chosen} is not listed once in {ENV_FILE}")
+        entry = matches[0]
+    elif len(listed) != 1:
         raise RuntimeError("the live node runs exactly one strategy on its one account")
-    entry = listed[0]
+    else:
+        entry = listed[0]
     if entry["strategy_path"] != LIVE_STRATEGY_PATH or entry["config"].get("simulated"):
         raise RuntimeError("the live node runs only the option seller, on the real account")
     settings = load_strategy(CONFIG_DIR / entry["config"]["settings_file"])
@@ -353,7 +361,11 @@ def run() -> None:
     signer = signer_from_env(
         entry["config"]["strategy_id"], runtime.environment, runtime.database_url
     )
-    control_api_from_env()
+    if signer is not None and has_keys:
+        # Behind the signing machine this process must not be able to trade on its own.
+        perm = rest.key_permissions()
+        if perm != "read_only":
+            raise RuntimeError(f"the OKX key here must be read-only, it has: {perm or 'unknown'}")
     wire = option_seller_wiring(
         runtime, store, events, poller, metrics, outbox, bots, sections, signer
     )

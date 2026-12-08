@@ -1,0 +1,24 @@
+# The signing machine: one machine, no public port, a volume for its state and key vault.
+# Deploy from the repository root (a human, see docs/v2-setup.md):
+#   flyctl deploy . --config apps/signer/fly.toml --dockerfile apps/signer/Dockerfile --ha=false
+app = "sunshine-signer"
+primary_region = "sin"
+kill_signal = "SIGTERM"
+kill_timeout = 30
+
+[env]
+SIGNER_CONFIG = "/data/signer.json"
+SIGNER_STATE_PATH = "/data/state.json"
+SIGNER_VAULT_PATH = "/data/vault.json"
+
+# No [http_service] or [[services]]: nothing can reach the signer; it reaches out only.
+[mounts]
+source = "signer_data"
+destination = "/data"
+
+[[restart]]
+policy = "always"
+
+[[vm]]
+size = "shared-cpu-1x"
+memory = "512mb"

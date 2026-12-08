@@ -71,7 +71,10 @@ apps/engine/       the NautilusTrader engine; every command below runs here
     store/       PostgreSQL store, in-memory store, SQL migrations
     items/       hashing, signing and chain checks for items and receipts
     obs/         metrics, Telegram and heartbeat outbox, event fan-out
-    control/     operator commands: tunable parameters, pause, close, halt (Telegram)
+    control/     operator commands: tunable parameters, pause, close, halt (Telegram);
+                 the console's control API (`approvals.py`)
+    supervisor/  the process manager: key intake for read-only keys, item keys, one
+                 live node per strategy with backoff and halt
   config/        one YAML per strategy, one risk YAML per strategy family, and
                  env/live.yaml and env/sandbox.yaml listing what each environment runs
   tests/         unit tests on fakes; no framework or network needed
@@ -80,7 +83,8 @@ apps/signer/       the signing machine (TypeScript): item checks, XState order m
 apps/web/          the console (TanStack Start): Better Auth sign-in, passkey approvals
 packages/ui/       beUI components vendored from folio2; never edit them, compose them
 contracts/         item and receipt schemas and shared test vectors (engine, signer, web)
-docs/              findings, operations, strategy records
+docs/              findings, operations, strategy records; `v2-setup.md` for the human steps
+ops/rehearsal/     the whole v2 path locally against a fake OKX, from the deploy images
 ```
 
 Adding a strategy means one file in `strategies/` and one YAML in `config/`. Shared

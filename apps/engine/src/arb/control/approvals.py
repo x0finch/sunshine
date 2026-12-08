@@ -7,6 +7,7 @@ so nothing here is trusted to be honest; the token only keeps the list private.
 
 from __future__ import annotations
 
+import functools
 import hmac
 import json
 import logging
@@ -18,7 +19,11 @@ from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Protocol
 
+import jsonschema
 import psycopg
+
+from arb.supervisor.envelope import RECIPIENT, envelope_hash, request_id
+from arb.supervisor.intake import contract_validator
 
 log = logging.getLogger(__name__)
 
@@ -42,6 +47,14 @@ class Pending:
 class ApprovalTables(Protocol):
     def pending(self) -> list[Pending]: ...
     def insert_approval(self, item: str, assertion: Mapping[str, str]) -> None: ...
+    def insert_key_request(
+        self,
+        request_id: str,
+        role: str,
+        body: Mapping[str, Any],
+        envelope: Mapping[str, Any],
+        assertion: Mapping[str, str],
+    ) -> None: ...
 
 
 class PgApprovalTables:
@@ -73,6 +86,29 @@ class PgApprovalTables:
                 (item, *(assertion[f] for f in ASSERTION_FIELDS)),
             )
 
+    def insert_key_request(
+        self,
+        request_id: str,
+        role: str,
+        body: Mapping[str, Any],
+        envelope: Mapping[str, Any],
+        assertion: Mapping[str, str],
+    ) -> None:
+        with psycopg.connect(self._dsn) as conn:
+            conn.execute(
+                "INSERT INTO key_requests (id, recipient, role, body, envelope, credential_id, "
+                "authenticator_data, client_data_json, signature) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                (
+                    request_id,
+                    RECIPIENT[role],
+                    role,
+                    json.dumps(body),
+                    json.dumps(envelope),
+                    *(assertion[f] for f in ASSERTION_FIELDS),
+                ),
+            )
+
 
 class BadRequest(Exception):
     pass
@@ -97,13 +133,30 @@ class ApprovalService:
                 return p.to_json()
         raise NotFound(item)
 
-    def approve(self, payload: Any) -> None:
+    def submit_keys(self, payload: Any) -> None:
+        """Pass a key request on, one row per recipient; each recipient checks it again."""
         if not isinstance(payload, dict):
             raise BadRequest("expected an object")
-        item = payload.get("item")
-        assertion = payload.get("assertion")
-        if not isinstance(item, str) or not ITEM_ID.match(item):
-            raise BadRequest("bad item id")
+        request = payload.get("request")
+        assertion = self._assertion(payload.get("assertion"))
+        if not _key_request_schema().is_valid(request):
+            raise BadRequest("not a key request")
+        assert isinstance(request, dict)
+        body, envelopes = request["body"], request["envelopes"]
+        if request_id(body) != request["id"]:
+            raise BadRequest("id does not match the body")
+        if set(envelopes) != set(body["envelopes"]):
+            raise BadRequest("envelopes do not match the body")
+        for role, envelope in envelopes.items():
+            if envelope_hash(envelope) != body["envelopes"][role]:
+                raise BadRequest(f"{role} envelope does not match its hash")
+            if envelope["recipient"] != RECIPIENT[role]:
+                raise BadRequest(f"{role} envelope is addressed to the wrong recipient")
+        for role, envelope in envelopes.items():
+            self._tables.insert_key_request(request["id"], role, body, envelope, assertion)
+
+    @staticmethod
+    def _assertion(assertion: Any) -> dict[str, str]:
         if not isinstance(assertion, dict):
             raise BadRequest("missing assertion")
         clean: dict[str, str] = {}
@@ -112,9 +165,24 @@ class ApprovalService:
             if not isinstance(v, str) or not v or len(v) > MAX_FIELD:
                 raise BadRequest(f"bad assertion field {f}")
             clean[f] = v
+        return clean
+
+    def approve(self, payload: Any) -> None:
+        if not isinstance(payload, dict):
+            raise BadRequest("expected an object")
+        item = payload.get("item")
+        assertion = payload.get("assertion")
+        if not isinstance(item, str) or not ITEM_ID.match(item):
+            raise BadRequest("bad item id")
+        clean = self._assertion(assertion)
         if all(p.id != item for p in self._tables.pending()):
             raise NotFound(item)
         self._tables.insert_approval(item, clean)
+
+
+@functools.cache
+def _key_request_schema() -> jsonschema.Draft202012Validator:
+    return contract_validator("key_request")
 
 
 def _handler(service: ApprovalService, token: str) -> type[BaseHTTPRequestHandler]:
@@ -166,7 +234,9 @@ def _handler(service: ApprovalService, token: str) -> type[BaseHTTPRequestHandle
         def do_POST(self) -> None:
             if not self._authorized():
                 return
-            if self.path != "/v1/approvals":
+            routes = {"/v1/approvals": service.approve, "/v1/keys": service.submit_keys}
+            handler = routes.get(self.path)
+            if handler is None:
                 self._send(404, {"error": "no such path"})
                 return
             length = int(self.headers.get("content-length") or 0)
@@ -178,7 +248,7 @@ def _handler(service: ApprovalService, token: str) -> type[BaseHTTPRequestHandle
             except ValueError:
                 self._send(400, {"error": "not json"})
                 return
-            self._run(lambda: service.approve(payload))
+            self._run(lambda: handler(payload))
 
     return Handler
 

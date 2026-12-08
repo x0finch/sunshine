@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import copy
 import json
 import urllib.error
 import urllib.request
 from collections.abc import Iterator, Mapping
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -24,12 +26,23 @@ class FakeTables:
     def __init__(self) -> None:
         self.items = [Pending(ITEM, {"strategy": "s"}, "2026-12-08T09:00:00+00:00")]
         self.approvals: list[tuple[str, dict[str, str]]] = []
+        self.keys: list[tuple[str, str]] = []
 
     def pending(self) -> list[Pending]:
         return list(self.items)
 
     def insert_approval(self, item: str, assertion: Mapping[str, str]) -> None:
         self.approvals.append((item, dict(assertion)))
+
+    def insert_key_request(
+        self,
+        request_id: str,
+        role: str,
+        body: Mapping[str, Any],
+        envelope: Mapping[str, Any],
+        assertion: Mapping[str, str],
+    ) -> None:
+        self.keys.append((role, envelope["recipient"]))
 
 
 @pytest.fixture
@@ -102,3 +115,26 @@ def test_refuses_malformed_approvals(api: tuple[str, FakeTables], body: Any) -> 
 def test_refuses_a_short_token() -> None:
     with pytest.raises(ValueError):
         serve(ApprovalService(FakeTables()), "short", "127.0.0.1", 0)
+
+
+VECTOR = json.loads(
+    (Path(__file__).resolve().parents[3] / "contracts" / "vectors" / "key_intake.json").read_text()
+)
+
+
+def test_passes_a_key_request_on_to_each_recipient(api: tuple[str, FakeTables]) -> None:
+    base, tables = api
+    body = {"request": VECTOR["request"], "assertion": ASSERTION}
+    assert call(f"{base}/v1/keys", body=body)[0] == 204
+    assert sorted(tables.keys) == [("read", "supervisor"), ("trade", "signer")]
+
+
+def test_refuses_a_key_request_whose_envelope_was_swapped(api: tuple[str, FakeTables]) -> None:
+    base, tables = api
+    request = copy.deepcopy(VECTOR["request"])
+    request["envelopes"]["read"] = request["envelopes"]["trade"] | {"recipient": "supervisor"}
+    assert call(f"{base}/v1/keys", body={"request": request, "assertion": ASSERTION})[0] == 400
+    request = copy.deepcopy(VECTOR["request"])
+    request["body"]["subaccount"] = "other"
+    assert call(f"{base}/v1/keys", body={"request": request, "assertion": ASSERTION})[0] == 400
+    assert tables.keys == []

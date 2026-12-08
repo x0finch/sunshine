@@ -49,3 +49,19 @@ export const receipts = pgTable("receipts", {
   signature: text("signature").notNull(),
   writtenAt: timestamp("written_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+// A human's encrypted exchange keys, one row per recipient. The engine may only insert; each
+// recipient reads and deletes its own rows (row-level security in 0003_key_requests_roles.sql).
+export const keyRequests = pgTable("key_requests", {
+  pos: bigserial("pos", { mode: "number" }).primaryKey(),
+  id: char("id", { length: 64 }).notNull(),
+  recipient: text("recipient").notNull(),
+  role: text("role").notNull(),
+  body: jsonb("body").notNull(),
+  envelope: jsonb("envelope").notNull(),
+  credentialId: text("credential_id").notNull(),
+  authenticatorData: text("authenticator_data").notNull(),
+  clientDataJson: text("client_data_json").notNull(),
+  signature: text("signature").notNull(),
+  submittedAt: timestamp("submitted_at", { withTimezone: true }).notNull().defaultNow(),
+});

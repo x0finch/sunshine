@@ -1,13 +1,19 @@
-import { asc, gt } from "drizzle-orm";
+import { asc, eq, gt } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import pg from "pg";
 import type { Sealed } from "../codec.ts";
-import type { ItemStore, StoredApproval, StoredItem } from "../ports.ts";
+import type {
+  ItemStore,
+  KeyRequestStore,
+  StoredApproval,
+  StoredItem,
+  StoredKeyRequest,
+} from "../ports.ts";
 import type { ReceiptBody } from "../types.ts";
-import { approvals, items, receipts } from "./schema.ts";
+import { approvals, items, keyRequests, receipts } from "./schema.ts";
 
-export class PgItemStore implements ItemStore {
+export class PgItemStore implements ItemStore, KeyRequestStore {
   private readonly db: NodePgDatabase;
   private readonly pool: pg.Pool;
 
@@ -27,6 +33,28 @@ export class PgItemStore implements ItemStore {
       pos: r.pos,
       record: { id: r.id, body: r.body, signature: r.signature },
     }));
+  }
+
+  // Row-level security already limits these rows to this account's own share.
+  async keyRequests(): Promise<StoredKeyRequest[]> {
+    const rows = await this.db.select().from(keyRequests).orderBy(asc(keyRequests.pos));
+    return rows.map((r) => ({
+      pos: r.pos,
+      id: r.id,
+      role: r.role,
+      body: r.body,
+      envelope: r.envelope,
+      assertion: {
+        credentialId: r.credentialId,
+        authenticatorData: r.authenticatorData,
+        clientDataJson: r.clientDataJson,
+        signature: r.signature,
+      },
+    }));
+  }
+
+  async deleteKeyRequest(pos: number): Promise<void> {
+    await this.db.delete(keyRequests).where(eq(keyRequests.pos, pos));
   }
 
   async approvalsAfter(pos: number): Promise<StoredApproval[]> {

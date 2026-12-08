@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+# Local rehearsal of the whole v2 path, every component as its own process and DB role:
+# fake OKX, console, a human with a virtual passkey, supervisor (with control API and a
+# stand-in strategy process as children), signer.
+#
+# Needs: Docker, Node 26 with Playwright's Chromium, and a scratch PostgreSQL superuser URL:
+#   docker build -t sunshine-signer -f apps/signer/Dockerfile .
+#   docker build -t sunshine-web -f apps/web/Dockerfile .
+#   docker build -t sunshine-engine-v2 -f apps/engine/Dockerfile.v2 .
+#   REHEARSAL_PG=postgresql://postgres@localhost:5432 bash ops/rehearsal/run.sh
+# It drops and recreates the databases itemsim, mainsim and websim there. Every key it uses
+# is a throwaway made for the run; it never touches a real exchange.
+set -u
+R=$(cd "$(dirname "$0")/../.." && pwd)
+HERE=$R/ops/rehearsal
+S=${REHEARSAL_DIR:-$(mktemp -d)}
+chmod 755 "$S"
+cp $HERE/fake-okx.mjs $HERE/browser.cjs $HERE/engine_sim.py "$S"/
+export NO_PROXY=localhost,127.0.0.1,::1 no_proxy=localhost,127.0.0.1,::1
+PG=${REHEARSAL_PG:?set REHEARSAL_PG to a scratch PostgreSQL superuser URL}
+H=${PG#postgresql://*@}
+node "$HERE/make-keys.mjs" > "$S/keys.env"
+(cd $R/apps/engine && uv run -q python - >> "$S/keys.env" <<'PY'
+import secrets
+from cryptography.hazmat.primitives import serialization as s
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+for name in ("STRATEGY", "RECEIPT"):
+    seed = secrets.token_bytes(32)
+    pub = Ed25519PrivateKey.from_private_bytes(seed).public_key()
+    raw = pub.public_bytes(s.Encoding.Raw, s.PublicFormat.Raw)
+    print(f"{name}_SEED={seed.hex()}\n{name}_PUB={raw.hex()}")
+PY
+)
+set -a; . "$S/keys.env"; set +a
+echo "work directory: $S"
+pkill -f "fake-okx.mjs"; docker rm -f sim-web sim-sup sim-signer >/dev/null 2>&1; sleep 1
+for d in itemsim mainsim websim; do psql -q $PG/postgres -c "DROP DATABASE IF EXISTS $d" -c "CREATE DATABASE $d" 2>/dev/null; done
+(cd $R/apps/signer && ITEM_STORE_OWNER_URL=$PG/itemsim pnpm -s db:migrate)
+psql -q $PG/itemsim -c "ALTER ROLE item_engine LOGIN PASSWORD 'engine-sim'; ALTER ROLE item_signer LOGIN PASSWORD 'signer-sim'; ALTER ROLE item_supervisor LOGIN PASSWORD 'supervisor-sim';"
+(cd $R/apps/web && WEB_DATABASE_OWNER_URL=$PG/websim pnpm -s db:migrate)
+(cd $R/apps/engine && DATABASE_URL=$PG/mainsim uv run -q python -m arb.cli migrate 2>/dev/null)
+psql -q $PG/mainsim -c "ALTER ROLE arb_supervisor LOGIN PASSWORD 'arbsup-sim';"
+rm -f $S/signer.json $S/passkey.json $S/signer-state.json $S/vault.json $S/*.png $S/*.log
+
+node $S/fake-okx.mjs > $S/okx.log 2>&1 &
+docker run -d --name sim-web --network host -e PORT=3210 -e WEB_DATABASE_URL=$PG/websim \
+  -e BETTER_AUTH_URL=http://localhost:3210 -e BETTER_AUTH_SECRET=sim-only-secret-sim-only-secret-0123456789 \
+  -e ALLOWED_EMAILS=me@example.com -e ENGINE_URL=http://localhost:8081 -e ENGINE_CONTROL_TOKEN=$CONTROL_TOKEN \
+  -e SIGNER_INTAKE_PUBLIC_KEY=$SIGNER_INTAKE_PUB -e SUPERVISOR_INTAKE_PUBLIC_KEY=$SUPERVISOR_INTAKE_PUB \
+  sunshine-web >/dev/null
+for i in $(seq 60); do curl -s --noproxy '*' -o /dev/null http://localhost:3210/login && break; sleep 1; done
+
+node $S/browser.cjs > $S/human.log 2>&1 &
+HUMAN=$!
+for i in $(seq 60); do [ -f $S/passkey.json ] && break; sleep 1; done
+
+docker run -d --name sim-sup --network host -v $S:/sim:ro \
+  -e SUPERVISOR_DATABASE_URL=postgresql://arb_supervisor:arbsup-sim@$H/mainsim \
+  -e ITEM_STORE_SUPERVISOR_URL=postgresql://item_supervisor:supervisor-sim@$H/itemsim \
+  -e ITEM_STORE_ENGINE_URL=postgresql://item_engine:engine-sim@$H/itemsim \
+  -e SUPERVISOR_MASTER_KEY=$SUPERVISOR_MASTER -e SUPERVISOR_INTAKE_KEY=$SUPERVISOR_INTAKE_KEY \
+  -e APPROVAL_PASSKEY="$(cat $S/passkey.json)" \
+  -e ENGINE_CONTROL_TOKEN=$CONTROL_TOKEN -e ENGINE_CONTROL_HOST=127.0.0.1 \
+  -e SIGNER_RECEIPT_PUBLIC_KEY=$RECEIPT_PUB -e SIM_MAIN_DSN=$PG/mainsim \
+  -e SUPERVISOR_CHILD_MODULE=engine_sim -e PYTHONPATH=/sim sunshine-engine-v2 >/dev/null
+
+ITEM_PUB=""
+for i in $(seq 60); do
+  ITEM_PUB=$(cd $R/apps/engine && SUPERVISOR_DATABASE_URL=postgresql://arb_supervisor:arbsup-sim@$H/mainsim \
+    docker exec sim-sup python -m arb.supervisor item-keys 2>/dev/null | awk '$1=="SmaStrike-001"{print $2}')
+  [ -n "$ITEM_PUB" ] && break; sleep 1
+done
+node -e '
+const [, passkeyPath, out, pub] = process.argv;
+const passkey = JSON.parse(require("fs").readFileSync(passkeyPath, "utf8"));
+require("fs").writeFileSync(out, JSON.stringify({
+  env: "preview", passkey,
+  rules: { instruments: ["BTC-USD-"], maxSize: "1", priceBand: 0.2 },
+  strategies: { "SmaStrike-001": { publicKey: pub, subaccount: "sma" } },
+}, null, 2));' $S/passkey.json $S/signer.json.tmp "$ITEM_PUB" && mv $S/signer.json.tmp $S/signer.json
+
+cp $S/signer.json $S/signer-config.json; chmod 644 $S/signer-config.json
+docker run -d --name sim-signer --network host -v $S/signer-config.json:/config/signer.json:ro \
+  -e SIGNER_CONFIG=/config/signer.json \
+  -e ITEM_STORE_URL=postgresql://item_signer:signer-sim@$H/itemsim -e OKX_BASE_URL=http://localhost:4200 \
+  -e SIGNER_STATE_PATH=/data/state.json -e SIGNER_RECEIPT_KEY_SEED=$RECEIPT_SEED \
+  -e SIGNER_VAULT_PATH=/data/vault.json -e SIGNER_MASTER_KEY=$SIGNER_MASTER -e SIGNER_INTAKE_KEY=$SIGNER_INTAKE_KEY \
+  sunshine-signer >/dev/null
+
+wait $HUMAN
+for i in $(seq 30); do docker logs sim-sup 2>&1 | grep -q "item filled" && break; sleep 1; done
+docker logs sim-sup > $S/supervisor.log 2>&1; docker logs sim-signer > $S/signer.log 2>&1
+docker exec sim-signer cat /data/vault.json > $S/vault.json 2>/dev/null
+for i in $(seq 30); do grep -q "item filled\|REJECTED\|timed out" $S/supervisor.log && break; sleep 1; done
+sleep 1
+for f in okx human signer supervisor; do echo "== $f"; grep -v "UV_NATIVE\|GET /\|POST /" $S/$f.log | cut -c1-220; done
+echo "== receipts"
+psql $PG/itemsim -tAc "SELECT seq, body->>'status', left(body->>'item',12), body->'fill' FROM receipts ORDER BY seq"
+echo "== key_requests left: $(psql $PG/itemsim -tAc 'SELECT count(*) FROM key_requests')"
+echo "== strategy_secrets"; psql $PG/mainsim -tAc "SELECT strategy, kind, left(public_info,16), left(sealed,16) FROM strategy_secrets ORDER BY kind"
+echo "== plaintext secrets on disk or in the DB (expect none):"
+grep -l "sim-trade-secret\|sim-read-secret" $S/vault.json $S/signer-state.json 2>/dev/null
+psql $PG/mainsim -tAc "SELECT count(*) FROM strategy_secrets WHERE sealed LIKE '%sim-read%'"
+psql $PG/itemsim -tAc "SELECT count(*) FROM receipts WHERE body::text LIKE '%sim-%secret%'"
+echo "== role checks (expect errors)"
+psql postgresql://item_engine:engine-sim@$H/itemsim -tAc "SELECT count(*) FROM key_requests" 2>&1 | head -1
+psql postgresql://arb_supervisor:arbsup-sim@$H/mainsim -tAc "SELECT count(*) FROM fills" 2>&1 | head -1
+pkill -f "fake-okx.mjs"; docker rm -f sim-web sim-sup sim-signer >/dev/null 2>&1

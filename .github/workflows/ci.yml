@@ -51,3 +51,12 @@ jobs:
       - run: pnpm --filter @sunshine/signer test:db
         env:
           ITEM_STORE_TEST_URL: postgresql://postgres@localhost:5432/postgres
+
+  images:
+    # The deploy images must build; nothing is pushed.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker build -f apps/signer/Dockerfile .
+      - run: docker build -f apps/web/Dockerfile .
+      - run: docker build -f apps/engine/Dockerfile.v2 .

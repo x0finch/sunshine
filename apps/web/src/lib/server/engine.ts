@@ -73,3 +73,24 @@ export const currentUser = createServerFn({ method: "GET" }).handler(async () =>
   const session = await auth().api.getSession({ headers: getRequestHeaders() });
   return session ? { email: session.user.email } : null;
 });
+
+/** The recipients' public keys; only ciphertext made with them ever reaches this server. */
+export const intakeKeys = createServerFn({ method: "GET" }).handler(async () => {
+  await signedIn();
+  const signer = process.env.SIGNER_INTAKE_PUBLIC_KEY;
+  const supervisor = process.env.SUPERVISOR_INTAKE_PUBLIC_KEY;
+  if (!signer || !supervisor) throw new Error("intake public keys are not configured");
+  return { signer, supervisor };
+});
+
+export const submitKeys = createServerFn({ method: "POST" })
+  .validator((input: { request: { [key: string]: Json }; assertion: Assertion }) => input)
+  .handler(async ({ data }) => {
+    await signedIn();
+    const r = await engine("/v1/keys", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(data),
+    });
+    if (!r.ok) throw new Error(`engine answered ${r.status}`);
+  });

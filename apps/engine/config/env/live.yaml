@@ -1,6 +1,8 @@
 # What the live node runs. One strategy: it owns the one OKX account.
 strategies:
   - strategy_path: "arb.runtime.host:OptionSellerHost"
+    # The OKX subaccount this strategy trades on; the signer's config must name the same.
+    subaccount: "sma"
     config_path: "arb.runtime.host:HostConfig"
     config:
       strategy_id: "SmaStrike-001"

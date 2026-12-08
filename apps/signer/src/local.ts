@@ -43,22 +43,26 @@ export class LocalFile implements Local {
     return { ...emptyState(), ...(JSON.parse(text) as Partial<LocalState>) };
   }
 
-  /** Write, flush, then rename, so a crash leaves either the old file or the new one. */
   save(state: LocalState): void {
-    const tmp = `${this.path}.tmp`;
-    const fd = openSync(tmp, "w");
-    try {
-      writeFileSync(fd, JSON.stringify(state));
-      fsyncSync(fd);
-    } finally {
-      closeSync(fd);
-    }
-    renameSync(tmp, this.path);
-    const dir = openSync(dirname(this.path), "r");
-    try {
-      fsyncSync(dir);
-    } finally {
-      closeSync(dir);
-    }
+    writeAtomic(this.path, JSON.stringify(state));
+  }
+}
+
+/** Write, flush, then rename, so a crash leaves either the old file or the new one. */
+export function writeAtomic(path: string, text: string): void {
+  const tmp = `${path}.tmp`;
+  const fd = openSync(tmp, "w", 0o600);
+  try {
+    writeFileSync(fd, text);
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+  renameSync(tmp, path);
+  const dir = openSync(dirname(path), "r");
+  try {
+    fsyncSync(dir);
+  } finally {
+    closeSync(dir);
   }
 }

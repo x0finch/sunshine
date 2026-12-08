@@ -15,6 +15,20 @@
       "when": 1796718405206,
       "tag": "0001_roles",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796739208469,
+      "tag": "0002_key_requests",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796739211526,
+      "tag": "0003_key_requests_roles",
+      "breakpoints": true
     }
   ]
 }
