@@ -1,5 +1,4 @@
 import type { Sealed } from "../../src/codec.ts";
-import type { Local, LocalState } from "../../src/local.ts";
 import type {
   ItemStore,
   OrderRef,
@@ -46,16 +45,6 @@ export class MemoryStore implements ItemStore {
   }
   statuses(item: string): string[] {
     return this.receiptRows.filter((r) => r.body.item === item).map((r) => r.body.status);
-  }
-}
-
-export class MemoryLocal implements Local {
-  state: LocalState | null = null;
-  load() {
-    return this.state && structuredClone(this.state);
-  }
-  save(state: LocalState) {
-    this.state = structuredClone(state);
   }
 }
 

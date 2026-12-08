@@ -6,9 +6,13 @@ import type { OrderEvent } from "../src/order.ts";
 
 type Snapshot = SnapshotFrom<typeof orderMachine>;
 
-/** Runs events from the start and returns the final snapshot and every effect named on the way. */
+/**
+ * Runs events from an item whose checks passed and returns the final snapshot and every effect
+ * named on the way.
+ */
 function run(...events: OrderEvent[]): { state: Snapshot; effects: string[] } {
   let [state, actions] = initialTransition(orderMachine, { item: "a".repeat(64) });
+  [state, actions] = transition(orderMachine, state, { type: "CHECKED", cancel: false });
   const effects: string[] = [];
   const record = (list: typeof actions) => {
     for (const a of list) {

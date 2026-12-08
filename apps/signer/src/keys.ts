@@ -37,8 +37,8 @@ export class KeyIntake {
   /** Re-check every stored key with OKX before trading with it again. */
   async start(): Promise<void> {
     const { vault, venues, alerts } = this.deps;
-    for (const [subaccount, fp] of Object.entries(vault.fingerprints())) {
-      const key = vault.get(subaccount);
+    for (const [subaccount, fp] of Object.entries(await vault.fingerprints())) {
+      const key = await vault.get(subaccount);
       if (key === null) continue;
       const venue = venues.venueFor(key);
       const refusal = tradeKeyRefusal(await venue.accountConfig());
@@ -72,7 +72,7 @@ export class KeyIntake {
     }
     const check = checkRequest(r.id, body, "trade", envelope, now());
     if (!check.ok) return `refused: ${check.reason}`;
-    if (vault.used(r.id)) return "refused: request already used";
+    if (await vault.used(r.id)) return "refused: request already used";
     if (!(await verifyApproval(r.id, r.assertion, passkey)))
       return "refused: passkey did not verify";
     let key;
@@ -85,7 +85,7 @@ export class KeyIntake {
     const venue: OkxVenue = venues.venueFor(key);
     const refusal = tradeKeyRefusal(await venue.accountConfig());
     if (refusal !== null) return `trade key ${fp} refused: ${refusal}`;
-    vault.put(body.subaccount, key, r.id, body.expires_at);
+    await vault.put(body.subaccount, key, r.id, body.expires_at);
     venues.set(body.subaccount, venue);
     return `trade key ${fp} stored and enabled for ${body.subaccount}`;
   }

@@ -9,7 +9,7 @@ keys and a fake OKX: see `ops/rehearsal/run.sh`.
 | Fly app | Image | Holds | Reaches |
 |---|---|---|---|
 | `sunshine-engine` | `apps/engine/Dockerfile.v2` | supervisor: master key, intake key, read-only keys (memory only) | databases; OKX through its children |
-| `sunshine-signer` | `apps/signer/Dockerfile` | trade keys (vault on its volume), master key, intake key, receipt key | item store, OKX |
+| `sunshine-signer` | `apps/signer/Dockerfile` | trade keys (encrypted, in its own database), master key, intake key, receipt key | item store, its own database, OKX |
 | `sunshine-console` | `apps/web/Dockerfile` | login sessions; only ciphertext of keys | the engine's control API (private network) |
 
 The supervisor starts two kinds of children: the control API (`arb.runtime.signer_route`)
@@ -43,6 +43,14 @@ On your own computer, not on a shared machine:
    `0007_strategies.sql`, which creates the roles `arb_supervisor` and `arb_control`; give
    each a password the same way.
 5. Console schema: `WEB_DATABASE_OWNER_URL=... pnpm --filter @sunshine/web db:migrate`.
+6. The signer's own database: a third PostgreSQL database, separate from the item store and
+   the main database. Put it on another server than the item store where the platform allows
+   it: restored from a backup together with the item store, it would no longer notice a
+   rolled-back receipt chain. Apply its schema as its owner:
+   `SIGNER_DB_OWNER_URL=... pnpm --filter @sunshine/signer db:migrate:signer`.
+   It creates the role `signer_state` without a login and grants it alone the tables;
+   no other role, the item store's included, can connect or read them.
+7. Give it a password: `ALTER ROLE signer_state LOGIN PASSWORD '...';`.
 
 The signer uses LISTEN, so its item store URL must be the direct (non-pooled) address.
 
@@ -71,8 +79,14 @@ create the approval passkey. Copy the credential id and public key it shows.
 1. Create the volume `signer_data`, then put `signer.json` on it (see
    `apps/signer/config.example.json`): `passkey` from step 3 and the rules. It lists no
    strategy: each is registered when you put it live from the console.
-2. Secrets: `ITEM_STORE_URL` (as `item_signer`, direct address), `SIGNER_MASTER_KEY`,
-   `SIGNER_INTAKE_KEY`, `SIGNER_RECEIPT_KEY_SEED`, optionally `SIGNER_HEARTBEAT_URL`.
+2. Secrets: `ITEM_STORE_URL` (as `item_signer`, direct address), `SIGNER_DB_URL` (its own
+   database as `signer_state`), `SIGNER_MASTER_KEY`, `SIGNER_INTAKE_KEY`,
+   `SIGNER_RECEIPT_KEY_SEED`, optionally `SIGNER_HEARTBEAT_URL`.
+   An upgrade of a signer that ran before its own database existed: leave
+   `SIGNER_STATE_PATH` and `SIGNER_VAULT_PATH` as `fly.toml` sets them. On its first start
+   with an empty database the signer imports `state.json` and `vault.json` and renames them
+   `*.imported`; check its log for `signer state: imported …`, then keep or delete the
+   renamed files yourself. The master key must be the same one the vault was written with.
 3. Give the signer a static egress IP (Fly's documentation on egress IPs) so the trade
    key can be bound to it. Deploy with the command in `apps/signer/fly.toml`.
 
@@ -121,8 +135,9 @@ has only met a fake venue so far; this is its first contact with OKX.
   design's "close first" choice is not built yet.
 - A registration acts only within its 15-minute window. If the signer or the supervisor is
   down for that whole window, it never acts on it, and you approve again.
-- The signer keeps registrations in its own storage. If that storage is lost, it forgets
-  them and refuses every strategy's items until you put each live again.
+- The signer keeps registrations in its own database. If that database is lost, it forgets
+  them and refuses every strategy's items until you put each live again; it also turns
+  tighten-only, as it does whenever it finds receipts but no state of its own.
 - Strategy processes run as the same system user as the supervisor; the design wants a
   separate user per process, which needs the image to run the supervisor as root.
 - Receipts carry no fee; a fill recorded from a receipt has a fee of zero, and the venue

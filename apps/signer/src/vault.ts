@@ -1,95 +1,75 @@
-// Trade keys at rest: AES-256-GCM under the master key, in the signer's own storage. The item
-// store and every other component only ever see the browser's envelopes.
+// Trade keys at rest: AES-256-GCM under the master key, in the signer's own database. The
+// master key never enters the database; the item store and every other component only ever
+// see the browser's envelopes.
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
-import { readFileSync } from "node:fs";
 import type { ApiKey } from "./intake.ts";
 import { fingerprint } from "./intake.ts";
-import { writeAtomic } from "./local.ts";
-
-interface Sealed {
-  iv: string;
-  ct: string;
-}
-
-interface Entry {
-  key: Sealed;
-  fingerprint: string;
-  request: string;
-  storedAt: string;
-}
-
-interface VaultFile {
-  keys: Record<string, Entry>;
-  // Request ids already used, with their expiry: a replayed request could restore an old key.
-  used: Record<string, string>;
-}
+import type { StateDb, VaultEntry } from "./state/db.ts";
 
 export interface Vault {
-  get(subaccount: string): ApiKey | null;
-  put(subaccount: string, key: ApiKey, request: string, expiresAt: string): void;
-  used(request: string): boolean;
-  fingerprints(): Record<string, string>;
+  get(subaccount: string): Promise<ApiKey | null>;
+  put(subaccount: string, key: ApiKey, request: string, expiresAt: string): Promise<void>;
+  used(request: string): Promise<boolean>;
+  fingerprints(): Promise<Record<string, string>>;
 }
 
-export class FileVault implements Vault {
-  private readonly path: string;
+export function masterKey(hex: string): Buffer {
+  const master = Buffer.from(hex, "hex");
+  if (master.length !== 32) throw new Error("the master key must be 32 bytes of hex");
+  return master;
+}
+
+/** The subaccount is bound in as associated data, so entries cannot be swapped. */
+export function sealKey(master: Buffer, key: ApiKey, subaccount: string) {
+  const iv = randomBytes(12);
+  const c = createCipheriv("aes-256-gcm", master, iv);
+  c.setAAD(Buffer.from(subaccount));
+  const ct = Buffer.concat([c.update(JSON.stringify(key), "utf8"), c.final(), c.getAuthTag()]);
+  return { iv: iv.toString("base64"), ct: ct.toString("base64") };
+}
+
+function openKey(master: Buffer, e: { iv: string; ct: string }, subaccount: string): ApiKey {
+  const raw = Buffer.from(e.ct, "base64");
+  const d = createDecipheriv("aes-256-gcm", master, Buffer.from(e.iv, "base64"));
+  d.setAAD(Buffer.from(subaccount));
+  d.setAuthTag(raw.subarray(raw.length - 16));
+  const text = Buffer.concat([d.update(raw.subarray(0, raw.length - 16)), d.final()]);
+  return JSON.parse(text.toString("utf8")) as ApiKey;
+}
+
+export class DbVault implements Vault {
+  private readonly db: StateDb;
   private readonly master: Buffer;
-  private data: VaultFile;
+  private readonly now: () => Date;
 
-  constructor(path: string, masterHex: string) {
-    this.path = path;
-    this.master = Buffer.from(masterHex, "hex");
-    if (this.master.length !== 32) throw new Error("the master key must be 32 bytes of hex");
-    try {
-      this.data = JSON.parse(readFileSync(path, "utf8")) as VaultFile;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-      this.data = { keys: {}, used: {} };
-    }
+  constructor(db: StateDb, masterHex: string, now: () => Date = () => new Date()) {
+    this.db = db;
+    this.master = masterKey(masterHex);
+    this.now = now;
   }
 
-  private seal(text: string, aad: string): Sealed {
-    const iv = randomBytes(12);
-    const c = createCipheriv("aes-256-gcm", this.master, iv);
-    c.setAAD(Buffer.from(aad));
-    const ct = Buffer.concat([c.update(text, "utf8"), c.final(), c.getAuthTag()]);
-    return { iv: iv.toString("base64"), ct: ct.toString("base64") };
+  async get(subaccount: string): Promise<ApiKey | null> {
+    const e = (await this.db.vaultEntries())[subaccount];
+    return e === undefined ? null : openKey(this.master, e, subaccount);
   }
 
-  private open(s: Sealed, aad: string): string {
-    const raw = Buffer.from(s.ct, "base64");
-    const d = createDecipheriv("aes-256-gcm", this.master, Buffer.from(s.iv, "base64"));
-    d.setAAD(Buffer.from(aad));
-    d.setAuthTag(raw.subarray(raw.length - 16));
-    return Buffer.concat([d.update(raw.subarray(0, raw.length - 16)), d.final()]).toString("utf8");
-  }
-
-  get(subaccount: string): ApiKey | null {
-    const e = this.data.keys[subaccount];
-    // The subaccount is bound in as associated data, so entries cannot be swapped.
-    return e === undefined ? null : (JSON.parse(this.open(e.key, subaccount)) as ApiKey);
-  }
-
-  put(subaccount: string, key: ApiKey, request: string, expiresAt: string): void {
-    const now = Date.now();
-    for (const [id, exp] of Object.entries(this.data.used)) {
-      if (Date.parse(exp) < now) delete this.data.used[id];
-    }
-    this.data.used[request] = expiresAt;
-    this.data.keys[subaccount] = {
-      key: this.seal(JSON.stringify(key), subaccount),
+  async put(subaccount: string, key: ApiKey, request: string, expiresAt: string): Promise<void> {
+    const now = this.now();
+    const entry: VaultEntry = {
+      ...sealKey(this.master, key, subaccount),
       fingerprint: fingerprint(key.apiKey),
       request,
-      storedAt: new Date(now).toISOString(),
+      storedAt: now.toISOString(),
     };
-    writeAtomic(this.path, JSON.stringify(this.data));
+    await this.db.vaultPut(subaccount, entry, expiresAt, now);
   }
 
-  used(request: string): boolean {
-    return request in this.data.used;
+  used(request: string): Promise<boolean> {
+    return this.db.vaultUsed(request);
   }
 
-  fingerprints(): Record<string, string> {
-    return Object.fromEntries(Object.entries(this.data.keys).map(([s, e]) => [s, e.fingerprint]));
+  async fingerprints(): Promise<Record<string, string>> {
+    const entries = await this.db.vaultEntries();
+    return Object.fromEntries(Object.entries(entries).map(([s, e]) => [s, e.fingerprint]));
   }
 }

@@ -12,6 +12,9 @@ export interface OrderContext {
 }
 
 export type OrderEvent =
+  /** Every check of the record passed; a cancel goes on without anyone's approval. */
+  | { type: "CHECKED"; cancel: boolean }
+  | { type: "CHECK_FAILED"; reason: string }
   | { type: "APPROVE" }
   | { type: "DECLINE"; reason: string }
   | { type: "EXPIRE" }
@@ -55,6 +58,7 @@ export const orderMachine = setup({
   },
   guards: {
     retriesLeft: ({ context }) => context.attempts < MAX_ATTEMPTS,
+    isCancel: ({ event }) => event.type === "CHECKED" && event.cancel,
     anythingFilled: ({ event }) => event.type === "DONE" && event.filled !== "0",
   },
 }).createMachine({
@@ -66,8 +70,29 @@ export const orderMachine = setup({
     avgPrice: null,
     attempts: 0,
   }),
-  initial: "awaitingApproval",
+  // A record enters as it came from the item store, stored before any check.
+  initial: "received",
   states: {
+    received: {
+      on: {
+        CHECKED: [
+          // Cancelling only reduces risk, so it needs no one's approval.
+          {
+            guard: "isCancel",
+            target: "atVenue",
+            actions: { type: "receipt", params: { status: "accepted" } },
+          },
+          { target: "awaitingApproval" },
+        ],
+        CHECK_FAILED: {
+          target: "rejected",
+          actions: {
+            type: "receipt",
+            params: ({ event }) => ({ status: "rejected", detail: event.reason }),
+          },
+        },
+      },
+    },
     awaitingApproval: {
       on: {
         APPROVE: {

@@ -9,7 +9,9 @@
     "db:migrate": "node src/migrate.ts",
     "intake-keypair": "node scripts/intake-keypair.ts",
     "test:db": "vp test --project db",
-    "typecheck": "tsc -p ."
+    "typecheck": "tsc -p .",
+    "db:generate:signer": "drizzle-kit generate --config drizzle.signer.config.ts",
+    "db:migrate:signer": "node src/state/migrate.ts"
   },
   "dependencies": {
     "@simplewebauthn/server": "^13.3.3",
@@ -20,6 +22,7 @@
     "xstate": "^5.33.5"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3",
     "@types/node": "catalog:",
     "@types/pg": "catalog:",
     "drizzle-kit": "catalog:",

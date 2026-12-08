@@ -1,15 +1,17 @@
 // The signing machine. It opens no port: it reads the item store, talks to OKX and writes
-// receipts. Any error ends the process; Fly restarts it and it rebuilds from the receipt chain.
+// receipts. Any error ends the process; Fly restarts it and it resumes from its own database.
+import { drizzle } from "drizzle-orm/node-postgres";
 import pg from "pg";
 import { privateKeyFromSeedHex } from "./codec.ts";
 import { loadConfig } from "./config.ts";
-import { LocalFile } from "./local.ts";
 import { intakeKeyFromBase64 } from "./intake.ts";
 import { KeyIntake } from "./keys.ts";
 import { VenueBook } from "./okx.ts";
 import { Signer } from "./signer.ts";
+import { StateDb } from "./state/db.ts";
+import { importLegacy } from "./state/legacy.ts";
 import { PgItemStore } from "./store/pg.ts";
-import { FileVault } from "./vault.ts";
+import { DbVault } from "./vault.ts";
 
 const POLL_MS = 2000;
 
@@ -28,11 +30,20 @@ const heartbeat = process.env.SIGNER_HEARTBEAT_URL;
 const pool = new pg.Pool({ connectionString: required("ITEM_STORE_URL"), max: 3 });
 const store = new PgItemStore(pool);
 const alerts = { alert: (message: string) => console.error(`ALERT ${message}`) };
+// The signer's own database, reached only with its own role (docs/v2-setup.md).
+const statePool = new pg.Pool({ connectionString: required("SIGNER_DB_URL"), max: 2 });
+const db = new StateDb(drizzle(statePool));
+// Set only for the one-time import of a signer that ran on files before.
+const imported = await importLegacy(db, {
+  state: process.env.SIGNER_STATE_PATH,
+  vault: process.env.SIGNER_VAULT_PATH,
+});
+if (imported !== null) console.log(`signer state: ${imported}`);
 // Trade keys come only through key intake, each checked with OKX before use.
 const venues = new VenueBook({ demo: config.env === "preview", ...(baseUrl ? { baseUrl } : {}) });
 const intake = new KeyIntake({
   store,
-  vault: new FileVault(required("SIGNER_VAULT_PATH"), required("SIGNER_MASTER_KEY")),
+  vault: new DbVault(db, required("SIGNER_MASTER_KEY")),
   venues,
   intakeKey: intakeKeyFromBase64(required("SIGNER_INTAKE_KEY")),
   passkey: config.passkey,
@@ -43,7 +54,7 @@ const intake = new KeyIntake({
 const signer = new Signer({
   store,
   venue: venues,
-  local: new LocalFile(required("SIGNER_STATE_PATH")),
+  db,
   alerts,
   receiptKey: privateKeyFromSeedHex(required("SIGNER_RECEIPT_KEY_SEED")),
   env: config.env,
@@ -54,6 +65,8 @@ const signer = new Signer({
 });
 
 function fail(error: unknown): never {
+  // Its own database or the item store unreachable included: nothing is placed without them.
+  alerts.alert(`signer stopping: ${error instanceof Error ? error.message : String(error)}`);
   console.error("signer stopping:", error);
   process.exit(1);
 }

@@ -11,7 +11,7 @@ RUN pnpm install --frozen-lockfile --prod --filter @sunshine/signer
 COPY contracts contracts
 COPY apps/signer apps/signer
 WORKDIR /repo/apps/signer
-# The state and vault live on a volume the node user owns (fly.toml mounts it at /data).
+# The deploy config lives on a volume the node user owns (fly.toml mounts it at /data).
 RUN mkdir -p /data && chown node:node /data
 USER node
 CMD ["node", "src/main.ts"]

@@ -5,7 +5,9 @@ import { verifyChain } from "../src/chain.ts";
 import { bodyHash, clientOrderId, seal } from "../src/codec.ts";
 import { Signer } from "../src/signer.ts";
 import type { ItemBody, Order } from "../src/types.ts";
-import { FakeVenue, MemoryLocal, MemoryStore } from "./helpers/fakes.ts";
+import { FakeVenue, MemoryStore } from "./helpers/fakes.ts";
+import { freshStateDb } from "./helpers/state.ts";
+import type { StateDb } from "../src/state/db.ts";
 import { softPasskey } from "./helpers/passkey.ts";
 
 const INSTRUMENT = "BTC-USD-261218-92000-P";
@@ -15,7 +17,7 @@ const passkey = softPasskey();
 
 let store: MemoryStore;
 let venue: FakeVenue;
-let local: MemoryLocal;
+let db: StateDb;
 let alerts: string[];
 let now: Date;
 let nonce: number;
@@ -24,7 +26,7 @@ function signer(): Signer {
   return new Signer({
     store,
     venue,
-    local,
+    db,
     alerts: { alert: (m) => alerts.push(m) },
     receiptKey,
     env: "preview",
@@ -68,11 +70,11 @@ const order = (over: Partial<Order> = {}): Order => ({
 const open = (over: Partial<Order> = {}) => submit({ kind: "open", order: order(over) });
 const approve = (id: string) => store.addApproval(id, passkey.approve(id));
 
-beforeEach(() => {
+beforeEach(async () => {
   store = new MemoryStore();
   venue = new FakeVenue();
   venue.marks.set(INSTRUMENT, "0.016");
-  local = new MemoryLocal();
+  db = await freshStateDb();
   alerts = [];
   now = new Date("2026-12-08T09:00:00Z");
   nonce = 0;
@@ -211,7 +213,8 @@ describe("signer", () => {
     const s2 = new Signer({ ...(s as unknown as { deps: object }).deps, venue: crashing } as never);
     await s2.start();
     await expect(s2.tick()).rejects.toThrow("process killed");
-    expect(local.state?.placing).toContain(id2);
+    // The about-to-place mark was committed before the venue was called.
+    expect(s2.statusOf(id2)).toEqual({ atVenue: "sending" });
 
     const s3 = new Signer({ ...(s as unknown as { deps: object }).deps, venue: crashing } as never);
     await s3.start();
@@ -243,7 +246,7 @@ describe("signer", () => {
     await s.tick();
     venue.fill(clientOrderId(id), "12", true);
     await s.tick();
-    local.state = null;
+    db = await freshStateDb();
     const s2 = signer();
     await s2.start();
     expect(s2.tightenOnly).toMatch(/lost/);

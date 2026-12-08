@@ -1,12 +1,14 @@
 import { createPublicKey, generateKeyPairSync } from "node:crypto";
+import { drizzle } from "drizzle-orm/node-postgres";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import { clientOrderId, seal } from "../src/codec.ts";
 import { Signer } from "../src/signer.ts";
 import { PgItemStore } from "../src/store/pg.ts";
 import type { ItemBody } from "../src/types.ts";
-import { asRole, freshStore } from "./helpers/db.ts";
-import { FakeVenue, MemoryLocal } from "./helpers/fakes.ts";
+import { StateDb } from "../src/state/db.ts";
+import { asRole, freshSignerDb, freshStore } from "./helpers/db.ts";
+import { FakeVenue } from "./helpers/fakes.ts";
 import { softPasskey } from "./helpers/passkey.ts";
 
 const INSTRUMENT = "BTC-USD-261218-92000-P";
@@ -15,24 +17,34 @@ const receiptKey = generateKeyPairSync("ed25519").privateKey;
 const passkey = softPasskey();
 
 let db: { url: string; drop: () => Promise<void> };
+let own: { url: string; drop: () => Promise<void> };
 let signerUrl: string;
+let ownUrl: string;
+const as = (url: string, user: string) => {
+  const u = new URL(url);
+  u.username = user;
+  return u.toString();
+};
 beforeAll(async () => {
   db = await freshStore();
+  own = await freshSignerDb();
   await asRole(db.url, "postgres", "ALTER ROLE item_signer LOGIN");
-  const u = new URL(db.url);
-  u.username = "item_signer";
-  signerUrl = u.toString();
+  await asRole(own.url, "postgres", "ALTER ROLE signer_state LOGIN");
+  signerUrl = as(db.url, "item_signer");
+  ownUrl = as(own.url, "signer_state");
 });
 afterAll(async () => {
   await asRole(db.url, "postgres", "ALTER ROLE item_signer NOLOGIN");
+  await asRole(own.url, "postgres", "ALTER ROLE signer_state NOLOGIN");
   await db.drop();
+  await own.drop();
 });
 
-function build(pool: pg.Pool, venue: FakeVenue, local: MemoryLocal, alerts: string[]) {
+function build(pool: pg.Pool, venue: FakeVenue, state: StateDb, alerts: string[]) {
   return new Signer({
     store: new PgItemStore(pool),
     venue,
-    local,
+    db: state,
     alerts: { alert: (m) => alerts.push(m) },
     receiptKey,
     env: "preview",
@@ -78,7 +90,8 @@ describe("signer on PostgreSQL", () => {
     const pool = new pg.Pool({ connectionString: signerUrl, max: 2 });
     const venue = new FakeVenue();
     venue.marks.set(INSTRUMENT, "0.016");
-    const local = new MemoryLocal();
+    const statePool = new pg.Pool({ connectionString: ownUrl, max: 2 });
+    const local = new StateDb(drizzle(statePool));
     const alerts: string[] = [];
     let woken = 0;
     const store = new PgItemStore(pool);
@@ -118,5 +131,6 @@ describe("signer on PostgreSQL", () => {
     await tampered.start();
     expect(tampered.halted).toMatch(/bad signature/);
     await pool.end();
+    await statePool.end();
   });
 });
