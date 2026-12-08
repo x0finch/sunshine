@@ -110,3 +110,41 @@ are in `v2-setup.md`.
   close counts as that close.
 - The count comes from the item rows in the signer's database, so it holds across a
   restart.
+
+## Telegram, the hold, undo and place now (#39 B7)
+
+- The signer has its own bot (`SIGNER_TELEGRAM_TOKEN`, `SIGNER_TELEGRAM_CHAT_ID`,
+  `SIGNER_TELEGRAM_USER_ID`). Without the token or chat id it runs as before and says so
+  once at start; without the user id no tap counts.
+- Every text a human reads is in `apps/signer/src/zh.ts`, in Chinese. The first line of
+  every item message is the nonce and the short code, e.g. `#128 7Hq3vKxP`. The short code
+  is the item id's 32 bytes in Base58 (Bitcoin alphabet), first 8 characters
+  (`src/shortcode.ts`, shared vectors in `contracts/vectors/short_code.json`).
+- What is sent: the digest when an item starts waiting (built from the checked body; never
+  for a cancel or a refused item, never again after a restart); one line when an item is
+  refused at its first check, refused at approval, expired or withdrawn while it waits; the
+  confirmation with the buttons **撤销批准** (undo) and **立即下单** (place now) when a passkey
+  approval verifies, then that message edited to its outcome (placed, undone, refused,
+  expired, withdrawn, not placed), which removes its buttons; alerts. Nothing for working,
+  fills, filled or canceled.
+- Every approved item, open, reprice and close alike, is held for `approval_hold_seconds`
+  (default 10) before anything reaches the venue; a reprice's parent is not canceled during
+  the hold. A receipt `accepted` is written at approval.
+- Undo inside the hold: `voided` (detail "approval undone"), no venue call. Place now
+  inside the hold: the rules are checked again at once and the item placed, or `rejected`.
+  The first valid tap wins. A tap on an item not in its hold (still waiting, placed, ended,
+  unknown) is answered and changes nothing.
+- When the hold ends the rules are checked again, then the item is placed. An item that
+  expires during the hold ends `expired`; an open or reprice meeting tighten-only is not
+  placed; a strategy's cancel voids a held item like a waiting one; a halted signer places
+  nothing and edits nothing but says "not placed".
+- A restart inside the hold starts the full hold again, with a fresh message with buttons
+  ("签名机重启，等待期重新开始"): the hold's end is kept in memory only, so it can only get
+  longer.
+- Only callback queries are read, by long polling (`getUpdates`); the signer still opens no
+  port. A tap counts only from the configured chat and user; any other is ignored and
+  reported as an alert at most once per sender an hour. Taps are acted on in the tick, one
+  at a time with everything else.
+- Sending never delays an order: one queue, a 5-second timeout per call, no retry; a failure
+  is logged to standard error. Alerts still go to standard error every time, and to
+  Telegram at most once a minute for the same text.

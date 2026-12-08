@@ -90,6 +90,17 @@ create the approval passkey. Copy the credential id and public key it shows.
    renamed files yourself. The master key must be the same one the vault was written with.
 3. Give the signer a static egress IP (Fly's documentation on egress IPs) so the trade
    key can be bound to it. Deploy with the command in `apps/signer/fly.toml`.
+4. The signer's own Telegram bot (`docs/signer.md`, "Telegram"). In Telegram, ask
+   @BotFather for a new bot (`/newbot`); it is the signer's alone, never the engine's.
+   Create a private group or use a direct chat with the bot, send it one message, and read
+   the chat id and your own numeric user id from `https://api.telegram.org/bot<token>/getUpdates`
+   in your browser. Turn on two-step verification for your Telegram account. Then set the
+   secrets `SIGNER_TELEGRAM_TOKEN`, `SIGNER_TELEGRAM_CHAT_ID` and `SIGNER_TELEGRAM_USER_ID`
+   (only that user's taps on the buttons count), and allow `api.telegram.org` outbound from
+   the signing machine. Without the token or chat id the signer runs and logs to standard
+   error only; it says so once at start. Expect `签名机已启动` in the chat after a deploy.
+5. `approval_hold_seconds` in `signer.json` (default 10) is how long every approved item
+   waits before it is placed, so you can undo the approval. Only a deploy changes it.
 
 ## 6. Strategies and exchange keys
 

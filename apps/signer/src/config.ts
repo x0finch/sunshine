@@ -14,6 +14,8 @@ interface ConfigFile {
   /** As the console's passkey page shows it: credentialId and publicKeySpki. */
   passkey: { credentialId: string; publicKeySpki: string; rpId: string; origin: string };
   rules: Rules;
+  /** How long an approved item waits before it is placed; default 10. Only a deploy changes it. */
+  approval_hold_seconds?: number;
   /** Optional: strategies are normally registered by a human's passkey from the console. */
   strategies?: Record<string, { publicKey: string; subaccount: string }>;
 }
@@ -22,6 +24,7 @@ export interface SignerConfig {
   env: Env;
   passkey: PasskeyConfig;
   rules: Rules;
+  holdMs: number;
   strategies: Map<string, StrategyConfig>;
 }
 
@@ -36,7 +39,11 @@ export function loadConfig(path: string): SignerConfig {
   for (const [name, s] of Object.entries(file.strategies ?? {})) {
     strategies.set(name, { publicKey: publicKeyFromHex(s.publicKey), subaccount: s.subaccount });
   }
+  const hold = file.approval_hold_seconds ?? 10;
+  if (typeof hold !== "number" || !Number.isFinite(hold) || hold < 0) {
+    throw new Error(`approval_hold_seconds must be a number of seconds, not ${String(hold)}`);
+  }
   const { publicKeySpki, ...rest } = file.passkey;
   const passkey: PasskeyConfig = { ...rest, publicKey: spkiToCose(publicKeySpki) };
-  return { env: file.env, passkey, rules: file.rules, strategies };
+  return { env: file.env, passkey, rules: file.rules, holdMs: hold * 1000, strategies };
 }

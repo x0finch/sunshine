@@ -122,6 +122,10 @@ describe("the signer's own database", () => {
     const again = w.signer();
     await again.start();
     expect(again.halted).toBeNull();
+    // The approval was in its hold when the process stopped: the hold starts again (B7).
+    expect(w.statuses(id)).toEqual(["accepted"]);
+    expect(w.venue.placed()).toEqual([]);
+    await again.tick();
     expect(w.statuses(id)).toEqual(["accepted", "sent"]);
     expect(w.venue.placed()).toHaveLength(1);
     expect(chainOk()).toBe(1);

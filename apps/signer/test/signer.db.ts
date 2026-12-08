@@ -54,6 +54,7 @@ function build(pool: pg.Pool, venue: FakeVenue, state: StateDb, alerts: string[]
     passkey: passkey.config,
     rules: { instruments: ["BTC-USD-"], maxSize: "20", priceBand: 0.2 },
     now: () => new Date("2026-12-08T09:00:00Z"),
+    holdMs: 0,
   });
 }
 

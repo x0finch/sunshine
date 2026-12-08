@@ -15,6 +15,9 @@ store. All three must agree byte for byte.
 - `vectors/registration.json`: a strategy registration with the optional `limits`, its
   `item_public_key` the RFC 8032 test key. Every implementation that reads registrations
   validates it and reproduces its id.
+- `vectors/short_code.json`: item id to short code (Base58, Bitcoin alphabet, first 8
+  characters), shown by the signer's Telegram digest and the console's approval page. Both
+  reproduce every case.
 
 The approval a human signs with a passkey (P-256, WebAuthn) is a separate record, not yet
 defined here.

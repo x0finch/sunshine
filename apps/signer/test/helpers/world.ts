@@ -7,8 +7,10 @@ import { bodyHash, seal } from "../../src/codec.ts";
 import { Signer } from "../../src/signer.ts";
 import type { SignerDeps } from "../../src/signer.ts";
 import type { StateDb } from "../../src/state/db.ts";
+import { Bot } from "../../src/telegram.ts";
+import { BUTTONS } from "../../src/zh.ts";
 import type { ItemBody, Order } from "../../src/types.ts";
-import { FakeVenue, MemoryStore } from "./fakes.ts";
+import { FakeTelegram, FakeVenue, MemoryStore } from "./fakes.ts";
 import { softPasskey } from "./passkey.ts";
 import { freshStateDb } from "./state.ts";
 
@@ -16,6 +18,9 @@ export const INSTRUMENT = "BTC-USD-261218-92000-P";
 export const strategyKey = generateKeyPairSync("ed25519").privateKey;
 export const receiptKey = generateKeyPairSync("ed25519").privateKey;
 export const passkey = softPasskey();
+
+/** The chat and user the signer's bot is configured for. */
+export const HUMAN = { chat: -100200, user: 4242 };
 
 export const rawHex = (k: KeyObject) =>
   createPublicKey(k).export({ format: "der", type: "spki" }).subarray(-32).toString("hex");
@@ -26,6 +31,9 @@ export interface World {
   db: StateDb;
   alerts: string[];
   clock: { now: Date };
+  telegram: FakeTelegram;
+  /** The bot of the latest signer process. */
+  bot: Bot;
   /** A signer process on this world; call again to restart it. */
   signer(over?: Partial<SignerDeps>): Signer;
   submit(action: ItemBody["action"], over?: Partial<ItemBody>, key?: KeyObject): string;
@@ -35,6 +43,8 @@ export interface World {
   register(action: "enable" | "disable", over?: Record<string, unknown>): string;
   /** Every receipt status for one item, in order. */
   statuses(id: string): string[];
+  /** Presses a button on the latest message with buttons for `id`, and the bot polls. */
+  tap(kind: "undo" | "now", id: string, from?: { chat: number; user: number }): Promise<void>;
 }
 
 export const order = (over: Partial<Order> = {}): Order => ({
@@ -51,6 +61,15 @@ export async function world(): Promise<World> {
   venue.marks.set(INSTRUMENT, "0.016");
   const alerts: string[] = [];
   const clock = { now: new Date("2026-12-08T09:00:00Z") };
+  const telegram = new FakeTelegram();
+  const newBot = () =>
+    new Bot({
+      transport: telegram.transport,
+      chatId: String(HUMAN.chat),
+      userId: String(HUMAN.user),
+      now: () => clock.now,
+      log: () => {},
+    });
   let nonce = 0;
   let registrations = 0;
   const w: World = {
@@ -59,8 +78,11 @@ export async function world(): Promise<World> {
     db: await freshStateDb(),
     alerts,
     clock,
-    signer: (over = {}) =>
-      new Signer({
+    telegram,
+    bot: newBot(),
+    signer: (over = {}) => {
+      w.bot = newBot();
+      return new Signer({
         store,
         venue,
         db: w.db,
@@ -73,8 +95,13 @@ export async function world(): Promise<World> {
         passkey: passkey.config,
         rules: { instruments: ["BTC-USD-"], maxSize: "20", priceBand: 0.2 },
         now: () => clock.now,
+        // The hold has its own tests (hold.test.ts); elsewhere an approved item goes out in the
+        // tick that approves it.
+        holdMs: 0,
+        telegram: w.bot,
         ...over,
-      }),
+      });
+    },
     submit: (action, over = {}, key = strategyKey) => {
       const body: ItemBody = {
         version: 1,
@@ -115,6 +142,18 @@ export async function world(): Promise<World> {
       return id;
     },
     statuses: (id) => store.statuses(id),
+    tap: async (kind, id, from = HUMAN) => {
+      // The button on the latest message for this id, as the bot made it; a hand-made one for
+      // an id the bot gave no buttons (an item still waiting, for one).
+      const label = kind === "undo" ? BUTTONS.undo : BUTTONS.now;
+      const made = `${kind === "undo" ? "u" : "p"}:${Buffer.from(id, "hex").toString("base64url")}`;
+      const shown = telegram.calls
+        .filter((c) => c.method === "sendMessage")
+        .flatMap((_, i) => telegram.buttons(i + 1))
+        .filter((b) => b.text === label && b.callback_data === made);
+      telegram.press(shown.at(-1)?.callback_data ?? made, from);
+      await w.bot.poll();
+    },
   };
   return w;
 }

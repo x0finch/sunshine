@@ -36,6 +36,8 @@ function signer(): Signer {
     passkey: passkey.config,
     rules: { instruments: ["BTC-USD-"], maxSize: "20", priceBand: 0.2 },
     now: () => now,
+    // The hold has its own tests (hold.test.ts); here an approved item goes out in the same tick.
+    holdMs: 0,
   });
 }
 

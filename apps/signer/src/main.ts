@@ -9,9 +9,11 @@ import { KeyIntake } from "./keys.ts";
 import { VenueBook } from "./okx.ts";
 import { Signer } from "./signer.ts";
 import { StateDb } from "./state/db.ts";
+import { Bot, httpsTransport } from "./telegram.ts";
 import { importLegacy } from "./state/legacy.ts";
 import { PgItemStore } from "./store/pg.ts";
 import { DbVault } from "./vault.ts";
+import { started } from "./zh.ts";
 
 const POLL_MS = 2000;
 
@@ -29,7 +31,25 @@ const heartbeat = process.env.SIGNER_HEARTBEAT_URL;
 // The direct (non-pooled) address: LISTEN does not pass through a transaction pooler.
 const pool = new pg.Pool({ connectionString: required("ITEM_STORE_URL"), max: 3 });
 const store = new PgItemStore(pool);
-const alerts = { alert: (message: string) => console.error(`ALERT ${message}`) };
+// The signer's own bot (#39 B7): token, chat and the one user whose taps count, set by a human.
+const token = process.env.SIGNER_TELEGRAM_TOKEN;
+const chatId = process.env.SIGNER_TELEGRAM_CHAT_ID;
+const userId = process.env.SIGNER_TELEGRAM_USER_ID;
+let bot: Bot | null = null;
+if (token && chatId) {
+  bot = new Bot({
+    transport: httpsTransport(token),
+    chatId,
+    userId: userId || null,
+    now: () => new Date(),
+  });
+  if (!userId) console.error("SIGNER_TELEGRAM_USER_ID is not set: no button tap counts");
+} else {
+  console.error(
+    "Telegram is off (SIGNER_TELEGRAM_TOKEN or SIGNER_TELEGRAM_CHAT_ID not set): alerts go to standard error only",
+  );
+}
+const alerts = bot ?? { alert: (message: string) => console.error(`ALERT ${message}`) };
 // The signer's own database, reached only with its own role (docs/v2-setup.md).
 const statePool = new pg.Pool({ connectionString: required("SIGNER_DB_URL"), max: 2 });
 const db = new StateDb(drizzle(statePool));
@@ -62,12 +82,16 @@ const signer = new Signer({
   passkey: config.passkey,
   rules: config.rules,
   now: () => new Date(),
+  telegram: bot,
+  holdMs: config.holdMs,
 });
 
-function fail(error: unknown): never {
+async function fail(error: unknown): Promise<never> {
   // Its own database or the item store unreachable included: nothing is placed without them.
   alerts.alert(`signer stopping: ${error instanceof Error ? error.message : String(error)}`);
   console.error("signer stopping:", error);
+  // A moment for the alert to leave; never longer.
+  await Promise.race([bot?.idle(), new Promise((resolve) => setTimeout(resolve, 3000))]);
   process.exit(1);
 }
 
@@ -104,3 +128,19 @@ async function run(): Promise<void> {
 await store.listen(() => void run().catch(fail));
 setInterval(() => void run().catch(fail), POLL_MS);
 console.log(`signer started (${config.env}); halted=${signer.halted ?? "no"}`);
+bot?.send(started(config.env, config.holdMs / 1000));
+
+/** Button taps, read beside the ticks; a tap is acted on by the next tick, one at a time. */
+async function listen(b: Bot): Promise<void> {
+  for (;;) {
+    try {
+      if ((await b.poll()) > 0) void run().catch(fail);
+    } catch (error) {
+      console.error(
+        `telegram poll failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 5000));
+    }
+  }
+}
+if (bot !== null) void listen(bot);

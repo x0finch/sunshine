@@ -13,7 +13,7 @@ import type { Parent } from "./checks.ts";
 import { GENESIS, clientOrderId, publicKeyFromHex, seal } from "./codec.ts";
 import type { Sealed } from "./codec.ts";
 import { orderMachine } from "./order.ts";
-import type { OrderEvent, ReceiptStatus } from "./order.ts";
+import type { NoticeKind, OrderEvent, ReceiptStatus } from "./order.ts";
 import { verifyApproval } from "./passkey.ts";
 import type { PasskeyConfig } from "./passkey.ts";
 import type { Alerts, ItemStore, OrderRef, QueryResult, StoredItem, Venue } from "./ports.ts";
@@ -21,8 +21,11 @@ import { checkRegistration } from "./registration.ts";
 import { checkOrder, dailyCap } from "./rules.ts";
 import type { Limits, Rules } from "./rules.ts";
 import { isItem } from "./schema.ts";
+import { shortCode } from "./shortcode.ts";
 import type { Change, ItemRow, Rebuild, RegistryEntry, StateDb } from "./state/db.ts";
+import type { Bot, Tap } from "./telegram.ts";
 import type { Env, ItemBody, Order, ReceiptBody } from "./types.ts";
+import * as zh from "./zh.ts";
 
 type Snapshot = SnapshotFrom<typeof orderMachine>;
 
@@ -65,7 +68,13 @@ export interface SignerDeps {
   passkey: PasskeyConfig;
   rules: Rules;
   now: () => Date;
+  /** The signer's own bot; without it nothing is sent and no tap is read. */
+  telegram?: Bot | null;
+  /** How long an approved item waits before it is placed (`approval_hold_seconds`). */
+  holdMs?: number;
 }
+
+export const DEFAULT_HOLD_MS = 10_000;
 
 const FINAL: ReadonlySet<string> = new Set(["filled", "canceled", "rejected", "expired", "voided"]);
 
@@ -90,6 +99,11 @@ export class Signer {
   private approvalPos = 0;
   /** Accepted items other than cancels, by strategy and UTC day; rebuilt from receipts. */
   private readonly accepted = new Map<string, number>();
+  /**
+   * When each held item's hold ends. Kept in memory only: after a restart the full hold starts
+   * again, so it never gets shorter by accident.
+   */
+  private readonly holdUntil = new Map<string, number>();
   /** Set when the receipt chain does not match: the signer then acts on nothing. */
   halted: string | null = null;
 
@@ -142,6 +156,9 @@ export class Signer {
         meta: { ...this.metaOf(), tightenOnly: `receipt chain broken: ${error.message}` },
       });
       alerts.alert(`receipt chain broken, signer halted: ${error.message}`);
+      for (const t of this.rows.values()) {
+        if (t.state.matches("holding")) this.notice(t, "notPlaced", "signer halted");
+      }
       return;
     }
     await this.save({ meta: this.metaOf() });
@@ -199,6 +216,8 @@ export class Signer {
     for (const t of [...this.rows.values()]) {
       if (t.state.matches("received")) {
         await this.check(t);
+      } else if (t.state.matches("holding")) {
+        this.hold(t, true);
       } else if (t.state.matches({ atVenue: "sending" }) && t.order === null) {
         // A cancel: sending it again is harmless.
         await this.place(t);
@@ -259,9 +278,15 @@ export class Signer {
         this.resolve(t, receipt.status, filled, avgPrice);
       } else if (receipt.status === "accepted") {
         // With its database lost the signer cannot know whether it called the venue: ask.
+        // Otherwise it was approved and not yet placed: its hold starts again.
         const placing = lost || rb.placing.includes(item.id);
-        this.resolve(t, { atVenue: placing ? "uncertain" : "sending" }, filled, avgPrice, 1);
-        resume.push({ t, place: !placing });
+        if (placing) {
+          this.resolve(t, { atVenue: "uncertain" }, filled, avgPrice, 1);
+          resume.push({ t, place: false });
+        } else {
+          this.resolve(t, "holding", filled, avgPrice);
+          resume.push({ t, place: true });
+        }
       } else {
         this.resolve(t, { atVenue: "working" }, filled, avgPrice, 1);
         resume.push({ t, place: false });
@@ -275,7 +300,7 @@ export class Signer {
     });
     for (const t of unchecked) await this.check(t);
     for (const { t, place } of resume) {
-      if (place) await this.place(t);
+      if (place) this.hold(t, true);
       else await this.query(t);
     }
   }
@@ -343,7 +368,7 @@ export class Signer {
         (v) => s.matches(v),
       ),
       live: s.matches({ atVenue: "working" }),
-      waiting: s.matches("awaitingApproval"),
+      waiting: s.matches("awaitingApproval") || s.matches("holding"),
       filled: s.context.filled,
       side: t.order.side,
       instrument: t.order.instrument,
@@ -440,7 +465,7 @@ export class Signer {
   private async takeOff(strategy: string): Promise<void> {
     for (const t of [...this.byId.values()]) {
       if (t.item?.body.strategy !== strategy) continue;
-      if (t.state.matches("awaitingApproval")) {
+      if (t.state.matches("awaitingApproval") || t.state.matches("holding")) {
         await this.dispatch(t, { type: "DECLINE", reason: "strategy taken offline" });
       } else if (t.state.matches({ atVenue: "working" }) && t.order !== null) {
         await this.deps.venue.cancel(this.ref(t));
@@ -465,14 +490,15 @@ export class Signer {
       }
       await this.approve(t);
     }
+    await this.taps();
     const now = this.deps.now().getTime();
     for (const t of [...this.byId.values()]) {
-      if (
-        t.state.matches("awaitingApproval") &&
-        t.item !== null &&
-        Date.parse(t.item.body.expires_at) <= now
-      ) {
+      const waits = t.state.matches("awaitingApproval") || t.state.matches("holding");
+      if (waits && t.item !== null && Date.parse(t.item.body.expires_at) <= now) {
+        this.holdUntil.delete(t.id ?? "");
         await this.dispatch(t, { type: "EXPIRE" });
+      } else if (t.state.matches("holding") && now >= (this.holdUntil.get(t.id ?? "") ?? 0)) {
+        await this.release(t);
       } else if (t.state.matches({ atVenue: "working" }) || t.state.matches({ atVenue: "stuck" })) {
         await this.query(t);
       }
@@ -530,10 +556,13 @@ export class Signer {
     );
   }
 
-  /** Why the signer's own rules refuse this item now, or null. */
-  private async refusal(t: Tracked): Promise<string | null> {
+  /**
+   * Why the signer's own rules refuse this item now, or null. At the end of a hold the item is
+   * already counted for the day, and tighten-only is left to the placing, which withholds it.
+   */
+  private async refusal(t: Tracked, held = false): Promise<string | null> {
     const kind = t.item?.body.action.kind;
-    if (this.state.tightenOnly !== null && (kind === "open" || kind === "reprice")) {
+    if (!held && this.state.tightenOnly !== null && (kind === "open" || kind === "reprice")) {
       return `tighten-only: ${this.state.tightenOnly}`;
     }
     if (kind === "cancel") return null;
@@ -543,7 +572,7 @@ export class Signer {
     const strategy = t.item.body.strategy;
     const limits = this.limitsOf(strategy);
     const cap = dailyCap(this.deps.rules, limits);
-    if (cap !== null && this.acceptedToday(strategy) >= cap) {
+    if (cap !== null && this.acceptedToday(strategy) - (held ? 1 : 0) >= cap) {
       return `${strategy} has reached ${cap} orders today (UTC)`;
     }
     const mark = await this.deps.venue.mark(t.order.instrument);
@@ -574,10 +603,97 @@ export class Signer {
   private async approve(t: Tracked): Promise<void> {
     // The mark may have moved while the item waited.
     const refusal = await this.refusal(t);
+    if (refusal !== null) {
+      await this.dispatch(t, { type: "DECLINE", reason: refusal });
+      return;
+    }
+    this.holdUntil.set(t.id ?? "", this.deps.now().getTime() + this.holdMs);
+    await this.dispatch(t, { type: "APPROVE" });
+  }
+
+  private get holdMs(): number {
+    return this.deps.holdMs ?? DEFAULT_HOLD_MS;
+  }
+
+  /** A held item after a restart: the full hold again, and a fresh message with the buttons. */
+  private hold(t: Tracked, restarted: boolean): void {
+    this.holdUntil.set(t.id ?? "", this.deps.now().getTime() + this.holdMs);
+    this.notice(t, "confirm", undefined, restarted);
+  }
+
+  /** The hold ended, or place now was tapped: the rules once more, then the venue. */
+  private async release(t: Tracked): Promise<void> {
+    this.holdUntil.delete(t.id ?? "");
+    if (t.item !== null && Date.parse(t.item.body.expires_at) <= this.deps.now().getTime()) {
+      await this.dispatch(t, { type: "EXPIRE" });
+      return;
+    }
+    const refusal = await this.refusal(t, true);
     await this.dispatch(
       t,
-      refusal === null ? { type: "APPROVE" } : { type: "DECLINE", reason: refusal },
+      refusal === null ? { type: "RELEASE" } : { type: "DECLINE", reason: refusal },
     );
+  }
+
+  /**
+   * The buttons, under the same one-at-a-time discipline as the rest of the tick. They act only
+   * on an item in its hold: undo voids it, place now ends the hold. Anything else changes nothing.
+   */
+  private async taps(): Promise<void> {
+    const bot = this.deps.telegram;
+    if (bot == null) return;
+    for (const tap of bot.takeTaps(() => true)) await this.tap(bot, tap);
+  }
+
+  private async tap(bot: Bot, tap: Tap): Promise<void> {
+    const t = this.byId.get(tap.id);
+    if (t === undefined || !t.state.matches("holding")) {
+      bot.answer(tap.callbackId, zh.TAP.nothing);
+      return;
+    }
+    if (tap.kind === "undo") {
+      this.holdUntil.delete(tap.id);
+      await this.dispatch(t, { type: "UNDO" });
+      bot.answer(tap.callbackId, zh.TAP.undone);
+    } else {
+      bot.answer(tap.callbackId, zh.TAP.placing);
+      await this.release(t);
+    }
+  }
+
+  /**
+   * What the human reads: a new message, or an edit of the one with the buttons. Never awaited:
+   * the bot queues it, and a failure there changes nothing here.
+   */
+  private notice(t: Tracked, kind: NoticeKind, detail?: string, restarted = false): void {
+    const bot = this.deps.telegram;
+    if (bot == null) return;
+    const code = t.id === null ? null : shortCode(t.id);
+    if (t.item === null || t.id === null || code === null) {
+      // Refused before its checks passed: nothing of its body is trusted.
+      if (kind === "refused") bot.send(zh.refusedRecord(code, t.pos, detail ?? ""));
+      return;
+    }
+    const body = t.item.body;
+    const first = zh.head(body.nonce, code);
+    switch (kind) {
+      case "digest": {
+        if (t.order === null) return;
+        const a = body.action;
+        const parent = a.kind === "open" ? undefined : shortCode(a.parent);
+        bot.send(zh.digest(code, body, t.order, parent));
+        return;
+      }
+      case "confirm":
+        bot.confirm(t.id, zh.confirm(first, this.holdMs / 1000, restarted));
+        return;
+      case "placed":
+        // Only an approved item has a message to edit; a cancel or a found order has none.
+        if (bot.confirmed(t.id)) bot.settle(t.id, zh.outcome(first, "placed"));
+        return;
+      default:
+        bot.settle(t.id, zh.outcome(first, kind, detail));
+    }
   }
 
   /** Commits a change and only then takes it as the signer's state. */
@@ -618,8 +734,11 @@ export class Signer {
     await this.deliver(receipts);
     this.count(receipts);
     for (const action of actions) {
-      const params = action.params as { message?: string };
+      const params = action.params as { message?: string; kind?: NoticeKind; detail?: string };
       switch (action.type) {
+        case "notify":
+          if (params.kind !== undefined) this.notice(t, params.kind, params.detail);
+          break;
         case "place":
           await this.place(t);
           break;
@@ -641,8 +760,9 @@ export class Signer {
     if (action === undefined) throw new Error(`record ${t.pos} has no item`);
     if (action.kind === "cancel") {
       const parent = this.byItem(action.parent);
-      if (parent.state.matches("awaitingApproval")) {
-        // Withdrawn before anyone approved it: it never reaches the venue.
+      if (parent.state.matches("awaitingApproval") || parent.state.matches("holding")) {
+        // Withdrawn before it was placed: it never reaches the venue.
+        this.holdUntil.delete(parent.id ?? "");
         await this.dispatch(parent, { type: "VOID", reason: `withdrawn by cancel ${t.id}` });
       } else if (parent.state.matches("atVenue")) {
         await this.deps.venue.cancel(this.ref(parent));

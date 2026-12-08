@@ -100,3 +100,76 @@ export class FakeVenue implements Venue {
     return this.calls.filter((c) => c.startsWith("place"));
   }
 }
+
+/** Telegram's Bot API as the signer's bot meets it: records every call, answers like the API. */
+export class FakeTelegram {
+  readonly calls: { method: string; params: Record<string, unknown> }[] = [];
+  updates: unknown[] = [];
+  /** "throw": every call fails; "hang": every call never answers. Polling is not affected. */
+  mode: "ok" | "throw" | "hang" = "ok";
+  private nextId = 0;
+  private nextUpdate = 0;
+
+  readonly transport = async (method: string, params: Record<string, unknown>) => {
+    if (method === "getUpdates") {
+      const updates = this.updates;
+      this.updates = [];
+      return updates;
+    }
+    this.calls.push({ method, params });
+    if (this.mode === "throw") throw new Error("api.telegram.org unreachable");
+    if (this.mode === "hang") return new Promise<never>(() => {});
+    if (method === "sendMessage") return { message_id: ++this.nextId };
+    return true;
+  };
+
+  /** Texts of new messages, in order. */
+  sent(): string[] {
+    return this.calls.filter((c) => c.method === "sendMessage").map((c) => String(c.params.text));
+  }
+
+  /** Edits: the message they change and its new text. */
+  edits(): { messageId: unknown; text: string }[] {
+    return this.calls
+      .filter((c) => c.method === "editMessageText")
+      .map((c) => ({ messageId: c.params.message_id, text: String(c.params.text) }));
+  }
+
+  answers(): string[] {
+    return this.calls
+      .filter((c) => c.method === "answerCallbackQuery")
+      .map((c) => String(c.params.text));
+  }
+
+  /** The buttons of the message with this id, as sent. */
+  buttons(messageId: number): { text: string; callback_data: string }[] {
+    const sent = this.calls.filter((c) => c.method === "sendMessage")[messageId - 1];
+    const markup = sent?.params.reply_markup as
+      | { inline_keyboard: { text: string; callback_data: string }[][] }
+      | undefined;
+    return markup?.inline_keyboard.flat() ?? [];
+  }
+
+  /** A human pressing a button: callback data as the bot put it on the message. */
+  press(data: string, from: { chat: number; user: number }): void {
+    this.nextUpdate += 1;
+    this.updates.push({
+      update_id: this.nextUpdate,
+      callback_query: {
+        id: `cb${this.nextUpdate}`,
+        data,
+        from: { id: from.user },
+        message: { chat: { id: from.chat } },
+      },
+    });
+  }
+
+  /** Someone typing into the chat. */
+  type(text: string, from: { chat: number; user: number }): void {
+    this.nextUpdate += 1;
+    this.updates.push({
+      update_id: this.nextUpdate,
+      message: { text, chat: { id: from.chat }, from: { id: from.user } },
+    });
+  }
+}
