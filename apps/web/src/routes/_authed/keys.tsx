@@ -3,9 +3,11 @@ import { Input } from "@sunshine/ui/components/motion/input";
 import { startAuthentication } from "@simplewebauthn/browser";
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
+import { SignerLine } from "@/components/signer-line";
 import { hexToBase64Url } from "@/lib/item-hash";
 import { buildRequest, keyFingerprint, type ApiKey, type Role } from "@/lib/key-intake";
 import { intakeKeys, submitKeys, type Json } from "@/lib/server/engine";
+import { shortCode } from "@/lib/short-code";
 
 export const Route = createFileRoute("/_authed/keys")({
   loader: () => intakeKeys(),
@@ -61,6 +63,8 @@ function Keys() {
   const [read, setRead] = useState(EMPTY);
   const [prints, setPrints] = useState<{ signer: string; supervisor: string } | null>(null);
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
+  // The request the signer holds: its code is in the signer's message during the hold.
+  const [sent, setSent] = useState<{ code: string; trade: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -79,6 +83,7 @@ function Keys() {
   const send = async () => {
     setBusy(true);
     setStatus(null);
+    setSent(null);
     try {
       const keys: Partial<Record<Role, ApiKey>> = {};
       if (complete(trade)) keys.trade = trade;
@@ -105,10 +110,7 @@ function Keys() {
       });
       setTrade(EMPTY);
       setRead(EMPTY);
-      setStatus({
-        ok: true,
-        text: `Sent as ${request.id.slice(0, 12)}. The signer and the supervisor each check it and report.`,
-      });
+      setSent({ code: shortCode(request.id), trade: keys.trade !== undefined });
     } catch (e) {
       setStatus({ ok: false, text: e instanceof Error ? e.message : "Failed" });
     } finally {
@@ -162,6 +164,13 @@ function Keys() {
           <dt className="text-muted-foreground">Supervisor key</dt>
           <dd className="font-mono text-xs">{prints.supervisor}</dd>
         </dl>
+      )}
+      {sent && (
+        <SignerLine line={sent.code}>
+          {sent.trade
+            ? `Sent as ${sent.code}. Compare it with the signer's Telegram message; if it differs, press 撤销 there before the hold ends.`
+            : `Sent as ${sent.code}. The supervisor checks it and reports.`}
+        </SignerLine>
       )}
       {status && (
         <p className={status.ok ? "text-sm text-muted-foreground" : "text-sm text-destructive"}>
