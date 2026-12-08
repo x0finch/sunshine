@@ -8,7 +8,7 @@ import { transition } from "xstate";
 import type { SnapshotFrom } from "xstate";
 import { ChainBroken, verifyChain } from "./chain.ts";
 import type { ChainHead } from "./chain.ts";
-import { checkItem } from "./checks.ts";
+import { checkItem, compareDecimal } from "./checks.ts";
 import type { Parent } from "./checks.ts";
 import { GENESIS, clientOrderId, publicKeyFromHex, seal } from "./codec.ts";
 import type { Sealed } from "./codec.ts";
@@ -346,7 +346,40 @@ export class Signer {
       waiting: s.matches("awaitingApproval"),
       filled: s.context.filled,
       side: t.order.side,
+      instrument: t.order.instrument,
     };
+  }
+
+  /** The parent a close, or a reprice of one, takes back from; null for anything else. */
+  private closes(t: Tracked): string | null {
+    for (let c: Tracked | undefined = t; c?.item;) {
+      const a: ItemBody["action"] = c.item.body.action;
+      if (a.kind === "close") return a.parent;
+      if (a.kind !== "reprice") return null;
+      c = this.byId.get(a.parent);
+    }
+    return null;
+  }
+
+  /**
+   * Why a close would trade past flat: what the parent filled, less what its other closes have
+   * filled or may still fill. A close that ended gives back what it did not fill.
+   */
+  private overClose(t: Tracked): string | null {
+    const action = t.item?.body.action;
+    if (action?.kind !== "close") return null;
+    const parent = this.byId.get(action.parent);
+    if (parent === undefined) return `parent ${action.parent} is unknown`;
+    let taken = "0";
+    for (const c of this.rows.values()) {
+      if (c === t || c.order === null || c.state.matches("received")) continue;
+      if (this.closes(c) !== action.parent) continue;
+      const done = typeof c.state.value === "string" && FINAL.has(c.state.value);
+      taken = add(taken, done ? c.state.context.filled : c.order.size);
+    }
+    const filled = parent.state.context.filled;
+    if (compareDecimal(add(taken, action.order.size), filled) <= 0) return null;
+    return `close size ${action.order.size} exceeds what is left to close: ${subtract(filled, minimum(taken, filled))} (filled ${filled}, other closes ${taken})`;
   }
 
   private ref(t: Tracked): OrderRef {
@@ -499,6 +532,8 @@ export class Signer {
     }
     if (kind === "cancel") return null;
     if (t.order === null || t.item === null) return "parent order is unknown";
+    const over = this.overClose(t);
+    if (over !== null) return over;
     const strategy = t.item.body.strategy;
     const limits = this.limitsOf(strategy);
     const cap = dailyCap(this.deps.rules, limits);
@@ -744,14 +779,21 @@ function receiptFields(
   };
 }
 
+function minimum(a: string, b: string): string {
+  return compareDecimal(a, b) <= 0 ? a : b;
+}
+
+const add = (a: string, b: string): string => arithmetic(a, b, 1n);
 /** a - b for schema decimals with a >= b. */
-function subtract(a: string, b: string): string {
+const subtract = (a: string, b: string): string => arithmetic(a, b, -1n);
+
+function arithmetic(a: string, b: string, sign: bigint): string {
   const scale = Math.max(a.split(".")[1]?.length ?? 0, b.split(".")[1]?.length ?? 0);
   const toInt = (s: string) => {
     const [i = "0", f = ""] = s.split(".");
     return BigInt(i + f.padEnd(scale, "0"));
   };
-  const r = (toInt(a) - toInt(b)).toString().padStart(scale + 1, "0");
+  const r = (toInt(a) + sign * toInt(b)).toString().padStart(scale + 1, "0");
   const whole = scale === 0 ? r : `${r.slice(0, -scale)}.${r.slice(-scale)}`;
   return whole.includes(".") ? whole.replace(/\.?0+$/, "") : whole;
 }

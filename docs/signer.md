@@ -95,3 +95,15 @@ are in `v2-setup.md`.
 - `contracts/vectors/registration.json` is a shared registration with limits. The signer's
   tests validate it, reproduce its id and enforce its limits; the engine's validator
   accepts it.
+
+## A close only reduces what its parent opened (#39 B10)
+
+- A close must name its parent's instrument and trade against its side; otherwise it is
+  refused, tighten-only included.
+- Closes of one parent add up. A close is refused, on arrival and at approval, when its
+  size plus what the parent's other closes take would exceed what the parent filled. A
+  close that waits for approval or is at the venue takes its whole size; one that ended
+  takes what it filled, so a close canceled unfilled gives its size back. A reprice of a
+  close counts as that close.
+- The count comes from the item rows in the signer's database, so it holds across a
+  restart.

@@ -25,6 +25,7 @@ export interface Parent {
   /** Filled size of the parent, the most a close may take back. */
   filled: string;
   side: "buy" | "sell";
+  instrument: string;
 }
 
 export interface CheckContext {
@@ -71,6 +72,9 @@ export function checkItem(raw: unknown, ctx: CheckContext): CheckResult {
     return spend("parent has no live order");
   }
   if (action.kind === "close") {
+    if (action.order.instrument !== parent.instrument) {
+      return spend(`a close must name its parent's instrument ${parent.instrument}`);
+    }
     if (action.order.side === parent.side) return spend("a close must trade against its parent");
     if (compareDecimal(action.order.size, parent.filled) > 0) {
       return spend(`close size ${action.order.size} exceeds filled ${parent.filled}`);

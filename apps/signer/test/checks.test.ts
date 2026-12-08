@@ -70,6 +70,7 @@ describe("checkItem", () => {
     waiting: false,
     filled: "12",
     side: "sell",
+    instrument: "BTC-USD-261218-92000-P",
   };
   const withParent = (p: Partial<Parent> = {}) => context({}, { [parentId]: { ...parent, ...p } });
   const reprice: ItemBody = {
