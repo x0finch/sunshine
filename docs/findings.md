@@ -241,6 +241,26 @@ quote at the strikes near the average, so the service correctly skipped the day.
 live book was quoted (0.0011 / 0.0012 at the same strike). Demo will skip more days than
 live would.
 
+## Platform checks for v2 (2026-12-08)
+
+Read from the vendors' current docs; nothing here was run against a real account yet.
+
+| Question | What the docs say | Consequence for the design |
+|---|---|---|
+| OKX: is a repeated `clOrdId` rejected? | Unique only among pending orders; once an order is filled or canceled the same `clOrdId` is accepted again, and a query returns the latest match. Up to 32 case-sensitive alphanumerics. | Not an idempotency key on its own. The signer records "sent" locally before sending and queries by `clOrdId` before any resend. `clOrdId` is the first 32 hex digits of the item hash. |
+| OKX: how long can an order be queried? | Order history covers 21 days, but a canceled order with no fill is kept for 2 hours only. | An item expires within one hour, so a resend is never decided on a query older than the 2-hour window. |
+| OKX: can bills give start-of-day equity? | Bills list every balance change with the balance after it (`bal`), for 7 days, 3 months, or since 2021 by archive. | Only the cash balance. The equity of a coin-margined option account also holds the options at mark, which bills do not carry. The signer snapshots equity at 00:00 UTC in its local storage and measures the day's loss from it; with no snapshot it only tightens. |
+| OKX: can a key's permission and bound IP be read? | `GET /api/v5/account/config` returns `perm` (for example `read_only` or `read_only,trade`) and `ip` (empty when unbound) for the requesting key. | The signer refuses a trade key with no IP or with `withdraw`; the process manager refuses a read key that is not `read_only`. |
+| OKX: do sub-accounts trade coin-margined options? | Not stated. Self-trade prevention applies across the master and all its sub-accounts; order rate limits are per sub-account. | Two strategies on the same option cannot cross each other. Option trading in a sub-account still needs an experiment. |
+| Fly: is there a fixed egress IP? | App-scoped static egress, per region, $3.60 a month per IPv4; kept across deploys until released; with several IPs a machine gets one at random; a new machine may wait before it uses it. | One IP pair for the signer app only. The signer checks `ip` above at start and refuses to trade until OKX accepts its key. |
+| Fly: are volumes backed up? | Daily snapshots, kept 5 days by default (1 to 60); data written since the last snapshot is lost if the host fails. | A restored volume holds an older chain head, which reads as a mismatch: the signer only tightens until a human resumes with a passkey. |
+| Neon: connection limits per role under the pooler? | PgBouncer in transaction mode keeps one pool per role and database, each up to 90% of `max_connections`; all share `max_connections`. `LISTEN`/`NOTIFY` and `SET` need the direct connection. | A role cannot starve others below that cap only if it is given a `CONNECTION LIMIT`; the docs are silent on how that interacts with the pooler. Command listeners use the direct connection. |
+| iPhone: passkeys and push from a web console? | Passkeys in Safari since iOS 16, ES256 keys, no attestation. Web Push since iOS 16.4, only for a web app added to the Home Screen, and permission must follow a tap. | The signer verifies WebAuthn assertions over P-256, not Ed25519, and cannot tell which device made a passkey. The console is installed to the Home Screen to get push. |
+
+Sources: OKX V5 API reference (www.okx.com/docs-v5/en); Fly.io docs on static egress IPs and
+volume snapshots; Neon docs on connection pooling; WebKit blog posts "Web Push for Web Apps
+on iOS and iPadOS" and "WebKit Features in Safari 16.0".
+
 ## Framework gaps, with evidence
 
 Checked on 2026-11-28 against the source and docs at tag `v2.0.0rc9`, and by experiment
