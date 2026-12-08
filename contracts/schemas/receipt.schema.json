@@ -7,9 +7,9 @@
   "additionalProperties": false,
   "required": ["id", "body", "signature"],
   "properties": {
-    "id": {"$ref": "defs.schema.json#/$defs/hash"},
-    "signature": {"$ref": "defs.schema.json#/$defs/signature"},
-    "body": {"$ref": "#/$defs/body"}
+    "id": { "$ref": "defs.schema.json#/$defs/hash" },
+    "signature": { "$ref": "defs.schema.json#/$defs/signature" },
+    "body": { "$ref": "#/$defs/body" }
   },
   "$defs": {
     "body": {
@@ -17,35 +17,42 @@
       "additionalProperties": false,
       "required": ["version", "type", "seq", "prev", "ts", "status"],
       "properties": {
-        "version": {"const": 1},
-        "type": {"const": "receipt"},
-        "seq": {"$ref": "defs.schema.json#/$defs/counter"},
+        "version": { "const": 1 },
+        "type": { "const": "receipt" },
+        "seq": { "$ref": "defs.schema.json#/$defs/counter" },
         "prev": {
           "description": "Hash of the previous receipt; 64 zeros for the first.",
           "$ref": "defs.schema.json#/$defs/hash"
         },
-        "ts": {"$ref": "defs.schema.json#/$defs/timestamp"},
+        "ts": { "$ref": "defs.schema.json#/$defs/timestamp" },
         "status": {
           "enum": [
-            "accepted", "rejected", "sent", "working", "filled",
-            "canceled", "expired", "voided", "chain_head"
+            "accepted",
+            "rejected",
+            "sent",
+            "working",
+            "filled",
+            "canceled",
+            "expired",
+            "voided",
+            "chain_head"
           ]
         },
-        "item": {"$ref": "defs.schema.json#/$defs/hash"},
-        "detail": {"type": "string", "maxLength": 500},
+        "item": { "$ref": "defs.schema.json#/$defs/hash" },
+        "detail": { "type": "string", "maxLength": 500 },
         "fill": {
           "type": "object",
           "additionalProperties": false,
           "required": ["size", "avg_price"],
           "properties": {
-            "size": {"$ref": "defs.schema.json#/$defs/decimal"},
-            "avg_price": {"$ref": "defs.schema.json#/$defs/decimal"}
+            "size": { "$ref": "defs.schema.json#/$defs/decimal" },
+            "avg_price": { "$ref": "defs.schema.json#/$defs/decimal" }
           }
         }
       },
-      "if": {"properties": {"status": {"const": "chain_head"}}},
-      "then": {"not": {"required": ["item"]}},
-      "else": {"required": ["item"]}
+      "if": { "properties": { "status": { "const": "chain_head" } } },
+      "then": { "not": { "required": ["item"] } },
+      "else": { "required": ["item"] }
     }
   }
 }

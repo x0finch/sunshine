@@ -1,0 +1,31 @@
+import { readFileSync, readdirSync } from "node:fs";
+import { Ajv2020 } from "ajv/dist/2020.js";
+import type { ValidateFunction } from "ajv/dist/2020.js";
+import type { Sealed } from "./codec.ts";
+import type { ItemBody, ReceiptBody } from "./types.ts";
+
+const SCHEMAS = new URL("../../../contracts/schemas/", import.meta.url);
+
+function load(): Ajv2020 {
+  // strictRequired would reject the "no item on a chain head" rule, a `required` under `not`.
+  const ajv = new Ajv2020({ allErrors: true, strict: true, strictRequired: false });
+  for (const name of readdirSync(SCHEMAS)) {
+    ajv.addSchema(JSON.parse(readFileSync(new URL(name, SCHEMAS), "utf8")));
+  }
+  return ajv;
+}
+
+const ajv = load();
+
+function validator<T>(name: string): ValidateFunction<T> {
+  const fn = ajv.getSchema<T>(`https://sunshine.local/contracts/${name}.schema.json`);
+  if (fn === undefined) throw new Error(`schema ${name} not found`);
+  return fn;
+}
+
+export const isItem = validator<Sealed<ItemBody>>("item");
+export const isReceipt = validator<Sealed<ReceiptBody>>("receipt");
+
+export function errors(fn: ValidateFunction): string {
+  return ajv.errorsText(fn.errors);
+}

@@ -1,0 +1,53 @@
+// Mirrors contracts/schemas. ajv validates every record read from the item store against the
+// schema before these types are trusted.
+export type Env = "preview" | "release";
+export type Side = "buy" | "sell";
+
+export interface Order {
+  instrument: string;
+  side: Side;
+  size: string;
+  price: string;
+}
+
+export type Action =
+  | { kind: "open"; order: Order }
+  | { kind: "reprice"; parent: string; price: string }
+  | { kind: "close"; parent: string; order: Order }
+  | { kind: "cancel"; parent: string };
+
+export interface ItemBody {
+  [key: string]: unknown;
+  version: 1;
+  type: "item";
+  strategy: string;
+  nonce: number;
+  expires_at: string;
+  env: Env;
+  subaccount: string;
+  action: Action;
+}
+
+export type ReceiptStatus =
+  | "accepted"
+  | "rejected"
+  | "sent"
+  | "working"
+  | "filled"
+  | "canceled"
+  | "expired"
+  | "voided"
+  | "chain_head";
+
+export interface ReceiptBody {
+  [key: string]: unknown;
+  version: 1;
+  type: "receipt";
+  seq: number;
+  prev: string;
+  ts: string;
+  status: ReceiptStatus;
+  item?: string;
+  detail?: string;
+  fill?: { size: string; avg_price: string };
+}

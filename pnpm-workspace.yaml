@@ -1,0 +1,23 @@
+packages:
+  - "apps/signer"
+  - "apps/web"
+  - "packages/*"
+
+# A dependency used by 2+ packages is written here once; packages say `catalog:`.
+catalog:
+  "@types/node": ^26.0.0
+  ajv: ^8.20.0
+  canonicalize: ^5.1.0
+  drizzle-orm: ^0.45.4
+  drizzle-kit: ^0.31.0
+  pg: ^8.23.0
+  "@types/pg": ^8.15.0
+
+# Vite+ manual install: every package resolves the Vite and Vitest that vite-plus bundles.
+# Bump together with vite-plus (`vp toolchain`).
+overrides:
+  vite@*: npm:@voidzero-dev/vite-plus-core@8.4.0
+  vitest@*: 5.1.2
+
+onlyBuiltDependencies:
+  - esbuild

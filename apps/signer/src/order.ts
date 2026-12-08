@@ -1,0 +1,195 @@
+// The life of one item at the signing machine. Pure: every effect is a named action the
+// runtime performs. Paste the machine into stately.ai/viz to see it drawn.
+import { assign, setup } from "xstate";
+
+export interface OrderContext {
+  item: string;
+  venueOrderId: string | null;
+  filled: string;
+  avgPrice: string | null;
+  /** Placements sent; one confirmed absent at the venue may be sent again. */
+  attempts: number;
+}
+
+export type OrderEvent =
+  | { type: "APPROVE" }
+  | { type: "DECLINE"; reason: string }
+  | { type: "EXPIRE" }
+  | { type: "VOID"; reason: string }
+  | { type: "SENT"; venueOrderId: string }
+  | { type: "SEND_REFUSED"; reason: string }
+  | { type: "SEND_UNKNOWN" }
+  | { type: "LIVE"; venueOrderId: string }
+  | { type: "NOT_FOUND" }
+  | { type: "QUERY_FAILED" }
+  | { type: "PARTIAL_FILL"; filled: string; avgPrice: string }
+  | { type: "DONE"; filled: string; avgPrice: string | null }
+  | { type: "CANCEL" };
+
+export type ReceiptStatus =
+  | "accepted"
+  | "rejected"
+  | "sent"
+  | "working"
+  | "filled"
+  | "canceled"
+  | "expired"
+  | "voided";
+
+// A placement the venue never saw is sent at most this many times before a human looks.
+const MAX_ATTEMPTS = 2;
+
+export const orderMachine = setup({
+  types: {
+    context: {} as OrderContext,
+    events: {} as OrderEvent,
+    input: {} as { item: string },
+  },
+  actions: {
+    // The runtime supplies these with machine.provide(); here they only name the effect.
+    receipt: (_, _params: { status: ReceiptStatus; detail?: string }) => {},
+    place: () => {},
+    query: () => {},
+    cancel: () => {},
+    alert: (_, _params: { message: string }) => {},
+  },
+  guards: {
+    retriesLeft: ({ context }) => context.attempts < MAX_ATTEMPTS,
+    anythingFilled: ({ event }) => event.type === "DONE" && event.filled !== "0",
+  },
+}).createMachine({
+  id: "order",
+  context: ({ input }) => ({
+    item: input.item,
+    venueOrderId: null,
+    filled: "0",
+    avgPrice: null,
+    attempts: 0,
+  }),
+  initial: "awaitingApproval",
+  states: {
+    awaitingApproval: {
+      on: {
+        APPROVE: {
+          target: "atVenue",
+          actions: { type: "receipt", params: { status: "accepted" } },
+        },
+        DECLINE: {
+          target: "rejected",
+          actions: {
+            type: "receipt",
+            params: ({ event }) => ({ status: "rejected", detail: event.reason }),
+          },
+        },
+        EXPIRE: { target: "expired", actions: { type: "receipt", params: { status: "expired" } } },
+        // The receipt chain broke before this item reached the venue.
+        VOID: {
+          target: "voided",
+          actions: {
+            type: "receipt",
+            params: ({ event }) => ({ status: "voided", detail: event.reason }),
+          },
+        },
+      },
+    },
+    atVenue: {
+      initial: "sending",
+      // The venue's final word, from the order stream or a query, ends the order in any substate.
+      on: {
+        DONE: [
+          {
+            guard: "anythingFilled",
+            target: "filled",
+            actions: [
+              assign({
+                filled: ({ event }) => event.filled,
+                avgPrice: ({ event }) => event.avgPrice,
+              }),
+              { type: "receipt", params: { status: "filled" } },
+            ],
+          },
+          { target: "canceled", actions: { type: "receipt", params: { status: "canceled" } } },
+        ],
+        PARTIAL_FILL: {
+          actions: [
+            assign({
+              filled: ({ event }) => event.filled,
+              avgPrice: ({ event }) => event.avgPrice,
+            }),
+            { type: "receipt", params: { status: "working" } },
+          ],
+        },
+      },
+      states: {
+        sending: {
+          entry: [assign({ attempts: ({ context }) => context.attempts + 1 }), "place"],
+          on: {
+            SENT: {
+              target: "working",
+              actions: [
+                assign({ venueOrderId: ({ event }) => event.venueOrderId }),
+                { type: "receipt", params: { status: "sent" } },
+              ],
+            },
+            SEND_REFUSED: {
+              target: "#order.rejected",
+              actions: {
+                type: "receipt",
+                params: ({ event }) => ({ status: "rejected", detail: `venue: ${event.reason}` }),
+              },
+            },
+            // A timeout or dropped connection: the order may exist. Ask; never resend blind.
+            SEND_UNKNOWN: "uncertain",
+          },
+        },
+        uncertain: {
+          entry: "query",
+          on: {
+            LIVE: {
+              target: "working",
+              actions: [
+                assign({ venueOrderId: ({ event }) => event.venueOrderId }),
+                { type: "receipt", params: { status: "sent" } },
+              ],
+            },
+            NOT_FOUND: [
+              { guard: "retriesLeft", target: "sending" },
+              {
+                target: "stuck",
+                actions: { type: "alert", params: { message: "order not placed after retries" } },
+              },
+            ],
+            QUERY_FAILED: {
+              target: "stuck",
+              actions: {
+                type: "alert",
+                params: { message: "cannot tell whether the order exists" },
+              },
+            },
+          },
+        },
+        working: {
+          on: { CANCEL: "canceling" },
+        },
+        canceling: {
+          entry: "cancel",
+        },
+        // The signer cannot tell whether an order exists, so it sends nothing more for this
+        // item until the venue answers or a human checks.
+        stuck: {
+          on: {
+            LIVE: {
+              target: "working",
+              actions: assign({ venueOrderId: ({ event }) => event.venueOrderId }),
+            },
+          },
+        },
+      },
+    },
+    filled: { type: "final" },
+    canceled: { type: "final" },
+    rejected: { type: "final" },
+    expired: { type: "final" },
+    voided: { type: "final" },
+  },
+});

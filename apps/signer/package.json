@@ -1,20 +1,27 @@
 {
-  "name": "signer",
+  "name": "@sunshine/signer",
   "private": true,
   "type": "module",
-  "engines": {
-    "node": ">=22.18"
-  },
   "scripts": {
-    "test": "node --test test/",
-    "typecheck": "tsc"
+    "start": "node src/main.ts",
+    "test": "vp test",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "node src/migrate.ts"
   },
   "dependencies": {
-    "ajv": "^8.20.0",
-    "canonicalize": "^5.1.0"
+    "ajv": "catalog:",
+    "canonicalize": "catalog:",
+    "drizzle-orm": "catalog:",
+    "pg": "catalog:",
+    "xstate": "^5.33.5"
   },
   "devDependencies": {
-    "@types/node": "^22.20.7",
-    "typescript": "5.9"
+    "@types/node": "catalog:",
+    "@types/pg": "catalog:",
+    "drizzle-kit": "catalog:",
+    "vite-plus": "^1.9.0"
+  },
+  "engines": {
+    "node": ">=26.14.0"
   }
 }
