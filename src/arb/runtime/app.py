@@ -55,7 +55,7 @@ from arb.runtime.poller import VenuePoller
 from arb.runtime.trend_advisor import TrendAdvisor
 from arb.store.memory import MemoryStore
 from arb.store.mirrored import MirroredStore
-from arb.store.postgres import PostgresStore, migrate
+from arb.store.postgres import PostgresStore, pending_migrations
 from arb.strategies import sma_strike
 
 log = logging.getLogger(__name__)
@@ -141,9 +141,13 @@ def _build_store(
             raise RuntimeError("DATABASE_URL is required when running on Fly")
         log.warning("no DATABASE_URL: state is kept in memory and lost on restart")
         return MemoryStore(), None
-    applied = migrate(runtime.database_url)
-    if applied:
-        log.info("applied migrations: %s", ", ".join(applied))
+    # Migrating on start let one deploy change the live schema unreviewed; a human runs them.
+    pending = pending_migrations(runtime.database_url)
+    if pending:
+        raise RuntimeError(
+            f"pending migrations: {', '.join(pending)}; "
+            "run `uv run python -m arb.cli migrate` first"
+        )
     mirrored = MirroredStore(
         PostgresStore(runtime.database_url),
         on_error=on_error,

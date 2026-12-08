@@ -13,20 +13,38 @@ from arb.core.types import Intent
 MIGRATIONS_PACKAGE = "arb.store.migrations"
 
 
-def migrate(dsn: str) -> list[str]:
-    """Apply pending .sql files in name order; each file runs in its own transaction."""
-    applied: list[str] = []
-    files = sorted(
+def _migration_files() -> list[Any]:
+    return sorted(
         (f for f in resources.files(MIGRATIONS_PACKAGE).iterdir() if f.name.endswith(".sql")),
         key=lambda f: f.name,
     )
+
+
+def unapplied(names: list[str], applied: set[str]) -> list[str]:
+    return [name for name in names if name not in applied]
+
+
+def pending_migrations(dsn: str) -> list[str]:
+    """Names of migrations not yet applied; reads only, never changes the schema."""
+    names = [f.name for f in _migration_files()]
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        exists = conn.execute("SELECT to_regclass('schema_migrations')").fetchone()
+        if exists is None or exists[0] is None:
+            return names
+        applied = {row[0] for row in conn.execute("SELECT name FROM schema_migrations")}
+    return unapplied(names, applied)
+
+
+def migrate(dsn: str) -> list[str]:
+    """Apply pending .sql files in name order; each file runs in its own transaction."""
+    applied: list[str] = []
     with psycopg.connect(dsn, autocommit=True) as conn:
         conn.execute(
             "CREATE TABLE IF NOT EXISTS schema_migrations "
             "(name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())"
         )
         done = {row[0] for row in conn.execute("SELECT name FROM schema_migrations")}
-        for file in files:
+        for file in _migration_files():
             if file.name in done:
                 continue
             with conn.transaction():

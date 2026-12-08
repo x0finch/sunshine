@@ -13,7 +13,7 @@ and it runs against the live OKX account. Every deploy needs human approval.
 
 ### Neon (PostgreSQL)
 Create a project in the Singapore region and copy the pooled connection string with
-`sslmode=require`. Migrations run automatically at startup.
+`sslmode=require`. Migrations are applied by a human, never at startup: see Deploying.
 
 ### Telegram and heartbeats
 - Create a bot with BotFather; note the token and the chat id it should post to.
@@ -52,6 +52,10 @@ refused from 08:55 to 09:20 UTC, while the daily decision is being executed; re-
 workflow afterwards, or start it by hand on `live` with `force` (Actions → Deploy live →
 Run workflow) for a fix that cannot wait. Either way the run waits for approval in the
 `live` environment.
+
+A release that adds a migration needs it applied before the deploy: with `DATABASE_URL`
+pointing at the app's database, run `uv run python -m arb.cli migrate`. An app that finds a
+pending migration refuses to start and names it.
 
 ## Switches
 
