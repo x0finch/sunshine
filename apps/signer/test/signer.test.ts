@@ -199,7 +199,7 @@ describe("signer", () => {
     approve(id);
     venue.nextPlace = "lost-after-create";
     await s.tick();
-    expect(s.statusOf(id)).toEqual({ atVenue: "working" });
+    expect(store.statuses(id)).toEqual(["accepted", "sent"]);
     expect(venue.placed()).toHaveLength(1);
 
     // Same again, but the process dies right after handing the order over.
@@ -215,13 +215,14 @@ describe("signer", () => {
     const s2 = new Signer({ ...(s as unknown as { deps: object }).deps, venue: crashing } as never);
     await s2.start();
     await expect(s2.tick()).rejects.toThrow("process killed");
-    // The about-to-place mark was committed before the venue was called.
-    expect(s2.statusOf(id2)).toEqual({ atVenue: "sending" });
+    // The venue has the order; no receipt says so yet.
+    expect(crashing.placed()).toHaveLength(1);
+    expect(store.statuses(id2)).toEqual(["accepted"]);
 
     const s3 = new Signer({ ...(s as unknown as { deps: object }).deps, venue: crashing } as never);
     await s3.start();
     expect(crashing.placed()).toHaveLength(1);
-    expect(s3.statusOf(id2)).toEqual({ atVenue: "working" });
+    expect(store.statuses(id2)).toEqual(["accepted", "sent"]);
   });
 
   it("halts when a receipt is changed or the tail is cut", async () => {

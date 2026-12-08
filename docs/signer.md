@@ -135,7 +135,8 @@ are in `v2-setup.md`.
 - Undo inside the hold: `voided` (detail "approval undone"), no venue call. Place now
   inside the hold: the rules are checked again at once and the item placed, or `rejected`.
   The first valid tap wins. A tap on an item not in its hold (still waiting, placed, ended,
-  unknown) is answered and changes nothing.
+  unknown) is answered and changes nothing. While the signer is halted every tap is
+  answered "签名机已停止（收据链不符），不做任何改动" and nothing else happens.
 - When the hold ends the rules are checked again, then the item is placed. An item that
   expires during the hold ends `expired`; an open or reprice meeting tighten-only is not
   placed; a strategy's cancel voids a held item like a waiting one; a halted signer places
@@ -148,7 +149,12 @@ are in `v2-setup.md`.
   reported as an alert at most once per sender an hour. Taps are acted on in the tick, one
   at a time with everything else.
 - Sending never delays an order: one queue, a 5-second timeout per call, no retry; a failure
-  is logged to standard error. Alerts still go to standard error every time, and to
+  is logged to standard error. The queue holds at most 200 calls; past that, plain lines
+  (digests, refusals) are dropped and logged, while confirmations, their edits and tap
+  answers are always queued. Refusal lines are capped at 5 a minute; the rest are counted
+  and summed up in one line ("前一分钟另有 N 条记录被拒绝，未逐条发送。"). Any detail taken from a
+  record or the venue is put on one line, control characters removed, at most 200
+  characters. Alerts still go to standard error every time, and to
   Telegram at most once a minute for the same text.
 
 ## Registrations and trade keys are held too (#39 B8)
@@ -156,10 +162,12 @@ are in `v2-setup.md`.
 - A registration (enable or disable) and a trade-key request arrive already passkey-signed,
   so there is no waiting for approval: once verified, the signer sends the confirmation
   (kind, strategy, subaccount, the request's short code, and for an enable the config
-  hash's short code; never key material) with the buttons **撤销** (undo) and **立即生效**
+  hash's short code and the limits it sets: instrument prefixes, maximum size, price band,
+  opens per UTC day, or that it sets none; never key material) with the buttons **撤销** (undo) and **立即生效**
   (apply now), and applies nothing for `approval_hold_seconds`.
-- During the hold an enabled strategy is still unregistered (its items are refused as
-  such), a strategy being disabled stays registered with its orders working, and a key
+- During the hold of an enable, that strategy's new items wait unchecked: no receipt, no
+  digest, no other strategy delayed. When the enable applies they are checked and their
+  digests sent; when it is undone they are refused as unregistered. A strategy being disabled stays registered with its orders working, and a key
   request is neither opened, nor checked with the venue, nor stored.
 - When the hold ends or apply now is tapped, it is applied exactly as before: the registry
   entry (a disable cancels the strategy's working orders), or the key opened, checked with
@@ -171,3 +179,12 @@ are in `v2-setup.md`.
   kept in memory only; the request stays where it was (the cursor before a registration, the
   key request in the item store), so a restart verifies it again and holds it in full.
 - A request that fails verification is an alert, as is a key the venue's check refuses.
+
+## When its database or the item store is unreachable
+
+- `src/runner.ts` keeps the signer process alive. If opening the signer or a tick fails
+  (its own database or the item store does not answer), it alerts once ("signer paused,
+  placing nothing until it can reach its data: …"), places nothing, and tries again with
+  a fresh signer after 2 s, doubling up to 60 s. When both answer again it alerts once
+  ("signer resumed: …") and starts as after a restart: the chain is checked, held items
+  are held in full again, and the venue is asked before anything is placed twice.

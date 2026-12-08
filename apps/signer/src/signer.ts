@@ -16,7 +16,15 @@ import { orderMachine } from "./order.ts";
 import type { NoticeKind, OrderEvent, ReceiptStatus } from "./order.ts";
 import { verifyApproval } from "./passkey.ts";
 import type { PasskeyConfig } from "./passkey.ts";
-import type { Alerts, ItemStore, OrderRef, QueryResult, StoredItem, Venue } from "./ports.ts";
+import type {
+  Alerts,
+  ItemStore,
+  OrderRef,
+  QueryResult,
+  StoredApproval,
+  StoredItem,
+  Venue,
+} from "./ports.ts";
 import { checkRegistration } from "./registration.ts";
 import type { RegistrationBody } from "./registration.ts";
 import { checkOrder, dailyCap } from "./rules.ts";
@@ -114,8 +122,8 @@ export class Signer {
     body: RegistrationBody;
     until: number;
   } | null = null;
-  /** Registrations this process has held before, so a second hold says it restarted. */
-  private readonly seenRegistrations = new Set<string>();
+  /** Approvals that arrived for an item not checked yet: applied once it waits for one. */
+  private readonly early = new Map<string, StoredApproval>();
   /** Set when the receipt chain does not match: the signer then acts on nothing. */
   halted: string | null = null;
 
@@ -174,6 +182,8 @@ export class Signer {
       return;
     }
     await this.save({ meta: this.metaOf() });
+    // Before any record is checked: an enable in its hold makes its strategy's records wait.
+    await this.registrations();
     if (rebuild !== null) {
       await this.rebuild(receipts, rebuild, lost);
     } else {
@@ -469,8 +479,6 @@ export class Signer {
         this.deps.alerts.alert(`registration ${r.id.slice(0, 12)}: refused: ${check.reason}`);
         continue;
       }
-      const restarted = this.seenRegistrations.has(r.id);
-      this.seenRegistrations.add(r.id);
       this.heldRegistration = {
         pos: r.pos,
         id: r.id,
@@ -484,7 +492,6 @@ export class Signer {
           check.body,
           shortCode(check.body.config_hash),
           this.holdMs / 1000,
-          restarted,
         ),
         zh.REQUEST_BUTTONS,
       );
@@ -551,21 +558,25 @@ export class Signer {
   }
 
   async tick(): Promise<void> {
-    if (this.halted !== null) return;
+    if (this.halted !== null) {
+      this.answerHalted();
+      return;
+    }
+    this.deps.telegram?.flush();
     await this.taps();
     await this.registrations();
+    // Records that waited for their strategy's enable to leave its hold.
+    for (const t of [...this.rows.values()].sort((a, b) => a.pos - b.pos)) {
+      if (t.state.matches("received") && !this.waitsForEnable(t)) await this.check(t);
+    }
     for (const s of await this.deps.store.itemsAfter(this.itemPos)) {
       await this.handleNew(s);
     }
     for (const a of await this.deps.store.approvalsAfter(this.approvalPos)) {
       this.approvalPos = Math.max(this.approvalPos, a.pos);
       const t = this.byId.get(a.item);
-      if (t === undefined || !t.state.matches("awaitingApproval")) continue;
-      if (!(await verifyApproval(a.item, a.assertion, this.deps.passkey))) {
-        this.deps.alerts.alert(`approval for ${a.item} failed verification`);
-        continue;
-      }
-      await this.approve(t);
+      if (t?.state.matches("received")) this.early.set(a.item, a);
+      else if (t !== undefined) await this.approval(t, a);
     }
     const now = this.deps.now().getTime();
     for (const t of [...this.byId.values()]) {
@@ -581,6 +592,36 @@ export class Signer {
     }
   }
 
+  private async approval(t: Tracked, a: StoredApproval): Promise<void> {
+    if (!t.state.matches("awaitingApproval")) return;
+    if (!(await verifyApproval(a.item, a.assertion, this.deps.passkey))) {
+      this.deps.alerts.alert(`approval for ${a.item} failed verification`);
+      return;
+    }
+    await this.approve(t);
+  }
+
+  /**
+   * While an enable for a strategy is in its hold, that strategy's records stay `received`:
+   * refusing them as unregistered would look like a real refusal to the strategy. They are
+   * checked when the hold ends. The strategy is read from the unverified record; a record
+   * that only claims it is delayed by one hold at most.
+   */
+  private waitsForEnable(t: Tracked): boolean {
+    const held = this.heldRegistration;
+    if (held === null || held.body.action !== "enable") return false;
+    const body = (t.record as { body?: { strategy?: unknown } } | null)?.body;
+    return body?.strategy === held.body.strategy;
+  }
+
+  /** Taps while halted change nothing, but the human is told why. */
+  private answerHalted(): void {
+    const bot = this.deps.telegram;
+    if (bot == null) return;
+    const theirs = this.deps.heldElsewhere ?? (() => false);
+    for (const tap of bot.takeTaps((id) => !theirs(id))) bot.answer(tap.callbackId, zh.TAP.halted);
+  }
+
   /** Store first, then move by the state machine. */
   private async handleNew(s: StoredItem): Promise<void> {
     const t = this.arrive(s);
@@ -589,6 +630,16 @@ export class Signer {
   }
 
   private async check(t: Tracked): Promise<void> {
+    if (this.waitsForEnable(t)) return;
+    await this.checkNow(t);
+    const early = t.id === null ? undefined : this.early.get(t.id);
+    if (early !== undefined && t.id !== null) {
+      this.early.delete(t.id);
+      await this.approval(t, early);
+    }
+  }
+
+  private async checkNow(t: Tracked): Promise<void> {
     if (t.id !== null && !t.canonical) {
       await this.dispatch(t, { type: "CHECK_FAILED", reason: "an earlier record has this id" });
       return;
@@ -767,7 +818,7 @@ export class Signer {
     const code = t.id === null ? null : shortCode(t.id);
     if (t.item === null || t.id === null || code === null) {
       // Refused before its checks passed: nothing of its body is trusted.
-      if (kind === "refused") bot.send(zh.refusedRecord(code, t.pos, detail ?? ""));
+      if (kind === "refused") bot.refused(zh.refusedRecord(code, t.pos, detail ?? ""));
       return;
     }
     const body = t.item.body;
@@ -782,6 +833,11 @@ export class Signer {
       }
       case "confirm":
         bot.confirm(t.id, zh.confirm(first, this.holdMs / 1000, restarted));
+        return;
+      case "refused":
+        // With no message with buttons it is a line of its own, and those are rate-limited.
+        if (bot.confirmed(t.id)) bot.settle(t.id, zh.outcome(first, "refused", detail));
+        else bot.refused(zh.outcome(first, "refused", detail));
         return;
       case "placed":
         // Only an approved item has a message to edit; a cancel or a found order has none.

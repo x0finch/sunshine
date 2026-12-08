@@ -3,7 +3,7 @@
 // path: one queue, a bounded timeout per call, no retry; a failure is logged and dropped.
 // Taps arrive by long polling, so the signer still listens on no port.
 import type { Alerts } from "./ports.ts";
-import { ALERT, BUTTONS, wrongSender } from "./zh.ts";
+import { ALERT, BUTTONS, moreRefused, wrongSender } from "./zh.ts";
 
 /** One Bot API call; resolves to its `result` or throws. */
 export type Transport = (
@@ -47,6 +47,10 @@ export interface BotOptions {
 
 const COLLAPSE_MS = 60_000;
 const STRANGER_MS = 60 * 60_000;
+/** Refusal lines sent per minute; past it they are counted and summed up in one line. */
+export const REFUSALS_PER_MINUTE = 5;
+/** Queued calls beyond which plain lines are dropped; buttons and their edits never are. */
+export const MAX_QUEUE = 200;
 
 // callback_data holds at most 64 bytes: the full id as base64url (43 characters) fits.
 const toData = (kind: "u" | "p", id: string) =>
@@ -68,6 +72,8 @@ export class Bot implements Alerts {
   private readonly lastStranger = new Map<string, number>();
   private offset = 0;
   private taps: Tap[] = [];
+  private pending = 0;
+  private refusals = { since: 0, sent: 0, held: 0 };
   private readonly opts: Required<Omit<BotOptions, "userId">> & { userId: string | null };
 
   constructor(opts: BotOptions) {
@@ -79,11 +85,37 @@ export class Bot implements Alerts {
     };
   }
 
-  /** A plain message. */
+  /** A plain message; dropped, and logged, if the queue is full. */
   send(text: string): void {
-    this.enqueue("sendMessage", async () => {
-      await this.call("sendMessage", { chat_id: this.opts.chatId, text });
-    });
+    this.enqueue(
+      "sendMessage",
+      async () => {
+        await this.call("sendMessage", { chat_id: this.opts.chatId, text });
+      },
+      true,
+    );
+  }
+
+  /**
+   * A line about a refused record. A flood of bad records must not flood the chat: past
+   * REFUSALS_PER_MINUTE in a minute they are only counted, and one line says how many.
+   */
+  refused(text: string): void {
+    this.flush();
+    if (this.refusals.sent < REFUSALS_PER_MINUTE) {
+      this.refusals.sent += 1;
+      this.send(text);
+    } else {
+      this.refusals.held += 1;
+    }
+  }
+
+  /** Ends a minute of refusal lines that is over: the count of the ones not sent, if any. */
+  flush(): void {
+    const now = this.opts.now().getTime();
+    if (now - this.refusals.since < COLLAPSE_MS) return;
+    if (this.refusals.held > 0) this.send(moreRefused(this.refusals.held));
+    this.refusals = { since: now, sent: 0, held: 0 };
   }
 
   /** A message with the two buttons for `id`, kept to be edited to its outcome. */
@@ -200,13 +232,22 @@ export class Bot implements Alerts {
     this.alert(wrongSender(who));
   }
 
-  private enqueue(what: string, job: () => Promise<void>): void {
+  private enqueue(what: string, job: () => Promise<void>, droppable = false): void {
+    if (droppable && this.pending >= MAX_QUEUE) {
+      this.opts.log(`telegram ${what} dropped: ${this.pending} calls already queued`);
+      return;
+    }
+    this.pending += 1;
     this.queue = this.queue.then(() =>
-      bounded(job(), this.opts.sendTimeoutMs).catch((error: unknown) => {
-        this.opts.log(
-          `telegram ${what} failed: ${error instanceof Error ? error.message : String(error)}`,
-        );
-      }),
+      bounded(job(), this.opts.sendTimeoutMs)
+        .catch((error: unknown) => {
+          this.opts.log(
+            `telegram ${what} failed: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        })
+        .finally(() => {
+          this.pending -= 1;
+        }),
     );
   }
 

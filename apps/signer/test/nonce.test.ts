@@ -37,7 +37,7 @@ describe("nonce recovery", () => {
     const next = w.open();
     await s.tick();
     expect(w.statuses(first)).toEqual(["rejected"]);
-    expect(s.statusOf(next)).toBe("awaitingApproval");
+    expect(await w.waiting(next)).toBe(true);
     w.approve(next);
     await s.tick();
     expect(w.statuses(next)).toEqual(["accepted", "sent"]);
@@ -55,7 +55,7 @@ describe("nonce recovery", () => {
     await s.tick();
     expect(w.statuses(forged)).toEqual(["rejected"]);
     expect(w.statuses(skipped)).toEqual(["rejected"]);
-    expect(s.statusOf(valid)).toBe("awaitingApproval");
+    expect(await w.waiting(valid)).toBe(true);
   });
 
   it("keeps a spent nonce spent, and an unspent one unspent, across a restart", async () => {
@@ -79,6 +79,6 @@ describe("nonce recovery", () => {
     const next = w.submit({ kind: "open", order: order({ price: "0.0158" }) }, { nonce: 1 });
     await again.tick();
     expect(w.statuses(replay)).toEqual(["rejected"]);
-    expect(again.statusOf(next)).toBe("awaitingApproval");
+    expect(await w.waiting(next)).toBe(true);
   });
 });

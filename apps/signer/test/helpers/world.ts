@@ -3,7 +3,8 @@
 // the signer's own database is PostgreSQL (PGlite).
 import { createPublicKey, generateKeyPairSync } from "node:crypto";
 import type { KeyObject } from "node:crypto";
-import { bodyHash, seal } from "../../src/codec.ts";
+import { bodyHash, clientOrderId, seal } from "../../src/codec.ts";
+import { shortCode } from "../../src/shortcode.ts";
 import { Signer } from "../../src/signer.ts";
 import type { SignerDeps } from "../../src/signer.ts";
 import type { StateDb } from "../../src/state/db.ts";
@@ -43,6 +44,15 @@ export interface World {
   register(action: "enable" | "disable", over?: Record<string, unknown>): string;
   /** Every receipt status for one item, in order. */
   statuses(id: string): string[];
+  /** Waiting for approval, as an outsider sees it: its digest was sent and it has no receipt. */
+  waiting(id: string): Promise<boolean>;
+  /**
+   * In its hold: only the `accepted` receipt, a confirmation with buttons not yet edited to an
+   * outcome, and no venue call for it.
+   */
+  held(id: string): Promise<boolean>;
+  /** Not looked at yet: no receipt, no message about it and no venue call. */
+  untouched(id: string): Promise<boolean>;
   /** Presses a button on the latest message with buttons for `id`, and the bot polls. */
   tap(kind: "undo" | "now", id: string, from?: { chat: number; user: number }): Promise<void>;
 }
@@ -142,6 +152,39 @@ export async function world(): Promise<World> {
       return id;
     },
     statuses: (id) => store.statuses(id),
+    waiting: async (id) => {
+      await w.bot.idle();
+      const digest = new RegExp(`^#\\d+ ${shortCode(id)}\\n待批准`);
+      return store.statuses(id).length === 0 && telegram.sent().some((t) => digest.test(t));
+    },
+    held: async (id) => {
+      await w.bot.idle();
+      const first = new RegExp(`^#\\d+ ${shortCode(id)}\\n`);
+      const sends = telegram.calls.filter((c) => c.method === "sendMessage");
+      const confirmations = sends
+        .map((c, i) => ({ c, messageId: i + 1 }))
+        .filter(
+          ({ c }) => c.params.reply_markup !== undefined && first.test(String(c.params.text)),
+        );
+      const last = confirmations.at(-1);
+      const edited = telegram.edits().some((e) => e.messageId === last?.messageId);
+      const venue = w.venue.calls.some((c) => c.includes(clientOrderId(id)));
+      return (
+        JSON.stringify(store.statuses(id)) === JSON.stringify(["accepted"]) &&
+        last !== undefined &&
+        !edited &&
+        !venue
+      );
+    },
+    untouched: async (id) => {
+      await w.bot.idle();
+      const code = shortCode(id);
+      return (
+        store.statuses(id).length === 0 &&
+        !telegram.calls.some((c) => String(c.params.text).includes(code)) &&
+        !w.venue.calls.some((c) => c.includes(clientOrderId(id)))
+      );
+    },
     tap: async (kind, id, from = HUMAN) => {
       // The button on the latest message for this id, as the bot made it; a hand-made one for
       // an id the bot gave no buttons (an item still waiting, for one).

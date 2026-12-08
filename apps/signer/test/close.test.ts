@@ -110,14 +110,14 @@ describe("a close", () => {
     const first = close("8");
     const second = close("8");
     await s.tick();
-    expect(s.statusOf(first)).toBe("awaitingApproval");
+    expect(await w.waiting(first)).toBe(true);
     expect(w.statuses(second)).toEqual(["rejected"]);
     expect(detail(second)).toBe(
       "close size 8 exceeds what is left to close: 4 (filled 12, other closes 8)",
     );
     const rest = close("4");
     await s.tick();
-    expect(s.statusOf(rest)).toBe("awaitingApproval");
+    expect(await w.waiting(rest)).toBe(true);
   });
 
   it("counts what closes at the venue may still fill and what filled ones filled", async () => {
@@ -178,7 +178,7 @@ describe("a close", () => {
     const rest = close("7");
     await s.tick();
     expect(w.statuses(over)).toEqual(["rejected"]);
-    expect(s.statusOf(rest)).toBe("awaitingApproval");
+    expect(await w.waiting(rest)).toBe(true);
   });
 
   it("is counted the same after a restart", async () => {
@@ -197,6 +197,6 @@ describe("a close", () => {
     await third.start();
     const full = close("12");
     await third.tick();
-    expect(third.statusOf(full)).toBe("awaitingApproval");
+    expect(await w.waiting(full)).toBe(true);
   });
 });

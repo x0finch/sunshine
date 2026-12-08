@@ -26,7 +26,7 @@ async function held(make = () => w.open()): Promise<string> {
   const id = make();
   w.approve(id);
   await s.tick();
-  expect(s.statusOf(id)).toBe("holding");
+  expect(await w.held(id)).toBe(true);
   return id;
 }
 
@@ -89,7 +89,7 @@ describe("the hold", () => {
     await w.bot.poll();
     await w.tap("undo", "ab".repeat(32));
     await s.tick();
-    expect(s.statusOf(id)).toBe("holding");
+    expect(await w.held(id)).toBe(true);
     expect(w.venue.calls).toEqual([]);
     later(HOLD);
     await s.tick();
@@ -119,7 +119,7 @@ describe("the hold", () => {
     await s.tick();
     await w.tap("now", id);
     await s.tick();
-    expect(s.statusOf(id)).toBe("awaitingApproval");
+    expect(await w.waiting(id)).toBe(true);
     expect(w.statuses(id)).toEqual([]);
     expect(w.venue.calls).toEqual([]);
     await w.bot.idle();
@@ -197,7 +197,7 @@ describe("the hold", () => {
     expect(w.venue.calls).toEqual([]);
   });
 
-  it("a signer that halts during it places nothing and says so", async () => {
+  it("a signer that halts during it places nothing, says so, and answers taps", async () => {
     const id = await held();
     const last = w.store.receiptRows.at(-1);
     if (last === undefined) throw new Error("no receipt");
@@ -205,12 +205,15 @@ describe("the hold", () => {
     const again = w.signer({ holdMs: HOLD });
     await again.start();
     expect(again.halted).not.toBeNull();
+    await w.tap("undo", id);
     later(HOLD);
     await again.tick();
     expect(w.venue.calls).toEqual([]);
-    await w.bot.idle();
     expect(w.statuses(id)).toEqual(["accepted"]);
+    await w.bot.idle();
     expect(w.telegram.sent().at(-1)).toMatch(/未下单：signer halted$/);
+    // The tap is answered, so the button does not spin, and changes nothing.
+    expect(w.telegram.answers()).toEqual(["签名机已停止（收据链不符），不做任何改动"]);
   });
 
   it("an open approved before the signer turned tighten-only is not placed when it ends", async () => {

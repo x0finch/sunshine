@@ -49,7 +49,8 @@ describe("a cancel of an item waiting for approval", () => {
     w.venue.nextPlace = "lost-before-create";
     w.venue.query = async () => ({ kind: "failed" });
     await s.tick();
-    expect(s.statusOf(parent)).toEqual({ atVenue: "stuck" });
+    expect(w.statuses(parent)).toEqual(["accepted"]);
+    expect(w.alerts.at(-1)).toMatch(/cannot tell whether the order exists/);
     const cancel = w.submit({ kind: "cancel", parent });
     const next = w.open({ price: "0.0156" });
     await s.tick();
@@ -58,6 +59,6 @@ describe("a cancel of an item waiting for approval", () => {
       /no live order/,
     );
     expect(w.venue.calls.filter((c) => c.startsWith("cancel"))).toEqual([]);
-    expect(s.statusOf(next)).toBe("awaitingApproval");
+    expect(await w.waiting(next)).toBe(true);
   });
 });

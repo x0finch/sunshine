@@ -62,7 +62,7 @@ describe("the signer's own database", () => {
     w.venue.mark = mark;
     const again = w.signer();
     await again.start();
-    expect(again.statusOf(id)).toBe("awaitingApproval");
+    expect(await w.waiting(id)).toBe(true);
     w.approve(id);
     await again.tick();
     expect(w.statuses(id)).toEqual(["accepted", "sent"]);
@@ -201,10 +201,9 @@ describe("restarts and lost state at the venue", () => {
   }
 
   it("with its database lost, asks the venue before placing an approved item", async () => {
-    const { id, lost } = await approvedThenLost({ kind: "open", order: order() }, true);
+    const { id } = await approvedThenLost({ kind: "open", order: order() }, true);
     expect(w.venue.calls.at(-1)).toBe(`query ${clientOrderId(id)}`);
     expect(w.venue.placed()).toHaveLength(1);
-    expect(lost.statusOf(id)).toEqual({ atVenue: "working" });
     expect(w.statuses(id)).toEqual(["accepted", "sent"]);
   });
 
@@ -298,14 +297,15 @@ describe("the one-time import of state.json and vault.json", () => {
     expect(s.tightenOnly).toBeNull();
     // The order being placed when the old signer died is asked after, not sent again.
     expect(w.venue.placed()).toHaveLength(placedBefore);
-    expect(s.statusOf(old.placing)).toEqual({ atVenue: "working" });
-    expect(s.statusOf(old.working)).toEqual({ atVenue: "working" });
+    expect(w.venue.calls).toContain(`query ${clientOrderId(old.placing)}`);
+    expect(w.statuses(old.placing).at(-1)).toBe("sent");
+    expect(w.venue.calls).toContain(`query ${clientOrderId(old.working)}`);
     // The waiting item still waits, and its nonce stays spent.
     w.approve(old.waiting);
     const next = w.open({ price: "0.0158" });
     await s.tick();
     expect(w.statuses(old.waiting)).toEqual(["accepted", "sent"]);
-    expect(s.statusOf(next)).toBe("awaitingApproval");
+    expect(await w.waiting(next)).toBe(true);
     // The key opens under the same master key; the request stays used.
     const vault = new DbVault(w.db, MASTER, () => w.clock.now);
     expect(await vault.get("sma")).toEqual(KEY);

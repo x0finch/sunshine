@@ -135,7 +135,7 @@ describe("the approval confirmation", () => {
     await w.bot.idle();
     expect(w.telegram.calls.filter((c) => c.params.reply_markup !== undefined)).toEqual([]);
     expect(w.alerts).toEqual([`approval for ${id} failed verification`]);
-    expect(s.statusOf(id)).toBe("awaitingApproval");
+    expect(await w.waiting(id)).toBe(true);
   });
 
   it("is edited to its outcome when placed, which takes its buttons away", async () => {
@@ -203,6 +203,54 @@ describe("sending is off the order path", () => {
     await bot.idle();
     expect(w.telegram.sent()).toEqual(["first", "second"]);
     expect(lines).toEqual(["telegram sendMessage failed: no answer in 20 ms"]);
+  });
+});
+
+describe("a flood of bad records", () => {
+  it("sends at most 5 refusal lines a minute, then one line with how many more", async () => {
+    for (let i = 0; i < 20; i++) w.store.addItem({ junk: i });
+    await s.tick();
+    expect(await sent()).toHaveLength(5);
+    w.clock.now = new Date(w.clock.now.getTime() + 60_000);
+    w.store.addItem({ junk: "late" });
+    await s.tick();
+    const lines = await sent();
+    expect(lines.slice(5)).toEqual(["前一分钟另有 15 条记录被拒绝，未逐条发送。", lines[6]]);
+    expect(lines[6]).toMatch(/^记录 21\n已拒绝：schema/);
+  });
+
+  it("fills the queue only so far: plain lines are dropped, buttons and their edits never", async () => {
+    let open = () => {};
+    const gate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const calls: string[] = [];
+    const lines: string[] = [];
+    let first = true;
+    const bot = new Bot({
+      transport: async (method, params) => {
+        if (first) {
+          first = false;
+          await gate;
+        }
+        calls.push(`${method} ${String(params.text)}`);
+        return method === "sendMessage" ? { message_id: calls.length } : true;
+      },
+      chatId: String(HUMAN.chat),
+      userId: String(HUMAN.user),
+      now: () => w.clock.now,
+      log: (l) => lines.push(l),
+      sendTimeoutMs: 60_000,
+    });
+    for (let i = 0; i < 250; i++) bot.send(`line ${i}`);
+    bot.confirm("ab".repeat(32), "with buttons");
+    bot.settle("ab".repeat(32), "outcome");
+    open();
+    await bot.idle();
+    expect(calls.filter((c) => c.startsWith("sendMessage line"))).toHaveLength(200);
+    expect(calls.slice(-2)).toEqual(["sendMessage with buttons", "editMessageText outcome"]);
+    expect(lines).toHaveLength(50);
+    expect(lines[0]).toBe("telegram sendMessage dropped: 200 calls already queued");
   });
 });
 

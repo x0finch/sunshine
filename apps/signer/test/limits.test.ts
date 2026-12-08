@@ -44,7 +44,7 @@ describe("a strategy's own limits", () => {
     expect(detail(w, big)).toBe("size 6 exceeds 5");
     expect(detail(w, elsewhere)).toMatch(/not in the strategy's limits/);
     expect(detail(w, cheap)).toMatch(/too far below the mark/);
-    expect(s.statusOf(ok)).toBe("awaitingApproval");
+    expect(await w.waiting(ok)).toBe(true);
     w.approve(ok);
     await s.tick();
     expect(w.statuses(ok)).toEqual(["accepted", "sent"]);
@@ -65,7 +65,7 @@ describe("a strategy's own limits", () => {
     const s = await enabled({ price_band: "0.05" });
     const id = w.open();
     await s.tick();
-    expect(s.statusOf(id)).toBe("awaitingApproval");
+    expect(await w.waiting(id)).toBe(true);
     // 0.0155 is within the deploy band of 0.0165 but not within the strategy's.
     w.venue.marks.set(INSTRUMENT, "0.0165");
     w.approve(id);
@@ -83,12 +83,12 @@ describe("a strategy's own limits", () => {
     await s.tick();
     const again = w.open({ size: "8" });
     await s.tick();
-    expect(s.statusOf(again)).toBe("awaitingApproval");
+    expect(await w.waiting(again)).toBe(true);
     w.register("enable");
     await s.tick();
     const fifteen = w.open({ size: "15" });
     await s.tick();
-    expect(s.statusOf(fifteen)).toBe("awaitingApproval");
+    expect(await w.waiting(fifteen)).toBe(true);
   });
 
   it("are dropped by a disable", async () => {
@@ -103,7 +103,7 @@ describe("a strategy's own limits", () => {
     // The refusal of an unregistered strategy did not spend its nonce.
     const eight = w.submit({ kind: "open", order: order({ size: "8" }) }, { nonce: 0 });
     await s.tick();
-    expect(s.statusOf(eight)).toBe("awaitingApproval");
+    expect(await w.waiting(eight)).toBe(true);
   });
 
   it("survive a restart", async () => {
@@ -114,7 +114,7 @@ describe("a strategy's own limits", () => {
     const five = w.open({ size: "5" });
     await again.tick();
     expect(detail(w, six)).toBe("size 6 exceeds 5");
-    expect(again.statusOf(five)).toBe("awaitingApproval");
+    expect(await w.waiting(five)).toBe(true);
   });
 });
 
@@ -257,6 +257,6 @@ describe("the registration contract with limits", () => {
     const five = w.submit({ kind: "open", order: order({ size: "5" }) }, sub, key);
     await s.tick();
     expect(detail(w, six)).toBe("size 6 exceeds 5");
-    expect(s.statusOf(five)).toBe("awaitingApproval");
+    expect(await w.waiting(five)).toBe(true);
   });
 });
