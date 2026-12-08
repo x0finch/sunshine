@@ -82,9 +82,11 @@ are in `v2-setup.md`.
 
 - A cap comes from the strategy's `max_orders_per_day`, from `rules.maxOrdersPerDay` in
   `signer.json`, or from both (the lower wins). Without either there is no cap.
-- What counts: each item of the strategy with an `accepted` receipt dated that UTC day,
-  except cancels. Closes count. An item that reaches the cap is rejected with
-  "<strategy> has reached N orders today (UTC)", on arrival or at approval.
+- What counts: each `open` of the strategy, or reprice of an open, with an `accepted`
+  receipt dated that UTC day. A close, or a reprice of a close, neither counts nor is
+  refused by the cap (maintainer's decision); a cancel never counts. The other limits still
+  apply to a close. An item that reaches the cap is rejected with "<strategy> has reached N
+  orders today (UTC)", on arrival, at approval or when its hold ends.
 - The count is rebuilt from the receipt chain on every start, so it holds across a
   restart, and starts again at 00:00 UTC.
 

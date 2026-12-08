@@ -572,7 +572,8 @@ export class Signer {
     const strategy = t.item.body.strategy;
     const limits = this.limitsOf(strategy);
     const cap = dailyCap(this.deps.rules, limits);
-    if (cap !== null && this.acceptedToday(strategy) - (held ? 1 : 0) >= cap) {
+    // A held item was counted when it was approved.
+    if (cap !== null && this.counts(t) && this.acceptedToday(strategy) - (held ? 1 : 0) >= cap) {
       return `${strategy} has reached ${cap} orders today (UTC)`;
     }
     const mark = await this.deps.venue.mark(t.order.instrument);
@@ -589,13 +590,21 @@ export class Signer {
     return this.accepted.get(`${strategy} ${dayOf(this.deps.now())}`) ?? 0;
   }
 
-  /** Counts each `accepted` receipt of an item other than a cancel, on its receipt's UTC day. */
+  /**
+   * Whether an item counts toward the orders-per-day cap: an open or a reprice of one. A close,
+   * or a reprice of one, only reduces risk and does not (maintainer, #39); a cancel never did.
+   */
+  private counts(t: Tracked): boolean {
+    return this.root(t)?.kind === "open";
+  }
+
+  /** Counts each `accepted` receipt of an item that counts, on its receipt's UTC day. */
   private count(receipts: Sealed<ReceiptBody>[]): void {
     for (const r of receipts) {
       if (r.body.status !== "accepted" || r.body.item === undefined) continue;
-      const record = this.byId.get(r.body.item)?.record;
-      if (!isItem(record) || record.body.action.kind === "cancel") continue;
-      const key = `${record.body.strategy} ${r.body.ts.slice(0, 10)}`;
+      const t = this.byId.get(r.body.item);
+      if (t === undefined || t.item === null || !this.counts(t)) continue;
+      const key = `${t.item.body.strategy} ${r.body.ts.slice(0, 10)}`;
       this.accepted.set(key, (this.accepted.get(key) ?? 0) + 1);
     }
   }

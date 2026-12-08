@@ -58,7 +58,7 @@
               "$ref": "defs.schema.json#/$defs/decimal"
             },
             "max_orders_per_day": {
-              "description": "Most accepted items other than cancels per UTC day.",
+              "description": "Most accepted opens (and reprices of opens) per UTC day; closes and cancels are not counted.",
               "$ref": "defs.schema.json#/$defs/counter"
             }
           }

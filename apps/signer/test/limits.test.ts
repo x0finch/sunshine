@@ -2,7 +2,7 @@
 // registration contract with limits. The deploy rules here: BTC-USD- only, size 20, band 0.2.
 import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
-import { privateKeyFromSeedHex } from "../src/codec.ts";
+import { clientOrderId, privateKeyFromSeedHex } from "../src/codec.ts";
 import { isRegistration } from "../src/schema.ts";
 import { INSTRUMENT, order, passkey, world } from "./helpers/world.ts";
 import type { World } from "./helpers/world.ts";
@@ -140,6 +140,54 @@ describe("orders per day", () => {
     const d = w.open({ price: "0.0158" });
     await s.tick();
     expect(w.statuses(d)).toEqual(["rejected"]);
+  });
+
+  it("never refuses a close: with the cap reached a close is placed while an open is refused", async () => {
+    const s = await enabled({ max_orders_per_day: 1 });
+    const a = w.open();
+    w.approve(a);
+    await s.tick();
+    w.venue.fill(clientOrderId(a), "12", true);
+    await s.tick();
+    const close = w.submit({
+      kind: "close",
+      parent: a,
+      order: order({ side: "buy", price: "0.017" }),
+    });
+    const more = w.open({ price: "0.0156" });
+    w.approve(close);
+    await s.tick();
+    expect(w.statuses(close)).toEqual(["accepted", "sent"]);
+    expect(detail(w, more)).toBe("SmaStrike-001 has reached 1 orders today (UTC)");
+  });
+
+  it("does not let closes use up the cap for opens, after a restart too", async () => {
+    const rules = { ...DEPLOY, maxOrdersPerDay: 2 };
+    const s = await enabled(undefined, rules);
+    const a = w.open();
+    w.approve(a);
+    await s.tick();
+    w.venue.fill(clientOrderId(a), "12", true);
+    await s.tick();
+    for (const size of ["4", "4"]) {
+      const close = w.submit({
+        kind: "close",
+        parent: a,
+        order: order({ side: "buy", price: "0.017", size }),
+      });
+      w.approve(close);
+      await s.tick();
+      expect(w.statuses(close)).toEqual(["accepted", "sent"]);
+    }
+    const again = w.signer({ rules });
+    await again.start();
+    const b = w.open({ price: "0.0156" });
+    w.approve(b);
+    await again.tick();
+    expect(w.statuses(b)).toEqual(["accepted", "sent"]);
+    const c = w.open({ price: "0.0157" });
+    await again.tick();
+    expect(detail(w, c)).toBe("SmaStrike-001 has reached 2 orders today (UTC)");
   });
 
   it("takes the deploy rules' cap as the ceiling", async () => {
