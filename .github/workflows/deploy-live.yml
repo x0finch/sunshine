@@ -46,7 +46,8 @@ jobs:
       - uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1 # 1.6
         with:
           version: 0.5.18
-      - run: >
+      - working-directory: apps/engine
+        run: >
           flyctl deploy --remote-only --ha=false --strategy rolling
           --config fly.live.toml
           --build-arg ARB_VERSION=${GITHUB_REF_NAME}-${GITHUB_SHA::7}

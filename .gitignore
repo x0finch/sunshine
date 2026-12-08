@@ -9,4 +9,4 @@ __pycache__/
 .mypy_cache/
 .ruff_cache/
 dist/
-research/.cache/
+apps/engine/research/.cache/

@@ -3,7 +3,9 @@
 A NautilusTrader service that runs arbitrage strategies behind an independent risk
 layer. First strategy: sell a roughly two-week OKX BTC option struck at the 30-day moving
 average (a put above it, a call below), check once a day at 09:00 UTC and buy back when
-spot crosses the strike. The three-year replication is in `research/`.
+spot crosses the strike. The three-year replication is in `apps/engine/research/`.
+
+The engine lives in `apps/engine/`; run every command below from there.
 
 - Rules for contributors and agents: [CLAUDE.md](CLAUDE.md)
 - Setup, switches, recovery: [docs/operations.md](docs/operations.md)
@@ -13,6 +15,7 @@ spot crosses the strike. The three-year replication is in `research/`.
 ## Run locally
 
 ```
+cd apps/engine
 uv sync
 uv run pytest -q
 

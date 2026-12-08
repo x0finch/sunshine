@@ -60,19 +60,21 @@ funds; `sunshine-sandbox` paper-trades candidate strategies on live market data.
 ## Layout
 
 ```
-src/arb/
-  core/        framework-free logic: signal, expiry, selection, sizing, decision,
-               chaser, daily cycle, ports
-  risk/        gate (pre-trade), router (the only way out), monitor (continuous)
-  strategies/  one file per strategy; orchestration only
-  runtime/     NautilusTrader wiring: live node (`app.py`), validation node
-               (`sandbox_app.py`), venue adapters, entry point
-  store/       PostgreSQL store, in-memory store, SQL migrations
-  obs/         metrics, Telegram and heartbeat outbox, event fan-out
-  control/     operator commands: tunable parameters, pause, close, halt (Telegram)
-config/        one YAML per strategy, one risk YAML per strategy family, and
-               env/live.yaml and env/sandbox.yaml listing what each environment runs
-tests/         unit tests on fakes; no framework or network needed
+apps/engine/       the NautilusTrader engine; every command below runs here
+  src/arb/
+    core/        framework-free logic: signal, expiry, selection, sizing, decision,
+                 chaser, daily cycle, ports
+    risk/        gate (pre-trade), router (the only way out), monitor (continuous)
+    strategies/  one file per strategy; orchestration only
+    runtime/     NautilusTrader wiring: live node (`app.py`), validation node
+                 (`sandbox_app.py`), venue adapters, entry point
+    store/       PostgreSQL store, in-memory store, SQL migrations
+    obs/         metrics, Telegram and heartbeat outbox, event fan-out
+    control/     operator commands: tunable parameters, pause, close, halt (Telegram)
+  config/        one YAML per strategy, one risk YAML per strategy family, and
+                 env/live.yaml and env/sandbox.yaml listing what each environment runs
+  tests/         unit tests on fakes; no framework or network needed
+docs/              findings, operations, strategy records
 ```
 
 Adding a strategy means one file in `strategies/` and one YAML in `config/`. Shared

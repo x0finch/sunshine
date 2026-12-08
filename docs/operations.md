@@ -63,7 +63,7 @@ pending migration refuses to start and names it.
 |---|---|---|
 | `DRY_RUN` | `true` | Decide and log, send nothing |
 | `TRADING_ENABLED` | `false` | Kill switch read on every order |
-| `ARB_ENV` | `demo` | `live` on the deployed app (set in `fly.live.toml`); `demo` locally |
+| `ARB_ENV` | `demo` | `live` on the deployed app (set in `apps/engine/fly.live.toml`); `demo` locally |
 
 Go-live order, all on the live account:
 1. Deploy with both defaults (nothing is sent). For a few days compare each decision with
@@ -75,7 +75,7 @@ Go-live order, all on the live account:
 
 ## Advisors on the live app
 
-`config/env/live.yaml` lists rules that only advise. `strategy.trend_options.yaml` checks
+`apps/engine/config/env/live.yaml` lists rules that only advise. `strategy.trend_options.yaml` checks
 once a day at 09:05 UTC and, about nine times a year, sends a Telegram message: either
 which option to buy and how many, or that the trend turned but options are too dear.
 It never orders anything; see `docs/strategies/trend-options.md`. Its daily verdict is in
@@ -92,7 +92,7 @@ place an order.
 It runs the Polymarket paper strategy only (maintainer decision, 2026-12-02). The live
 option-selling strategy can run here too on a simulated account, through the same gate,
 router and daily cycle as live, by adding back its `okx` venue and strategy entry in
-`config/env/sandbox.yaml`; the simulated venue then settles an option at expiry against
+`apps/engine/config/env/sandbox.yaml`; the simulated venue then settles an option at expiry against
 the last index price within a minute (`runtime/settlement_index.py`), with no exercise
 fee or margin modelled.
 It redeploys on every push to the `sandbox` branch (`deploy-sandbox.yml`). One-time setup by a human:
@@ -126,7 +126,7 @@ notice, show every paper strategy's page (is the reference price arriving, this 
 strike and position, results since start, the last five settled trades) in the
 notification chat and, for the ids in `TELEGRAM_ADMIN_IDS`, in a direct message. A paper
 strategy publishes its page through `shared.services().board`. If an option seller is
-listed too, its own page takes the bot instead, since one token allows one poller. What runs there is listed in `config/env/sandbox.yaml`.
+listed too, its own page takes the bot instead, since one token allows one poller. What runs there is listed in `apps/engine/config/env/sandbox.yaml`.
 Results: `arb_paper_*` metrics and the `pm_updown {...}` log lines (`order`, `fill`,
 `no_fill`, `settled`). After a restart the strategy needs about 12 minutes of prices
 before it trades, and results are counted from the restart.
@@ -153,7 +153,7 @@ Rules:
   Telegram users in `TELEGRAM_ADMIN_IDS` (comma-separated numeric ids) alone. Unset, it
   falls back to `TELEGRAM_CHAT_ID` when that is a private chat. Other members who press
   a write button get "admins only"; people outside the chat get no answer.
-- A parameter can never pass its cap in `config/risk.yaml`; raising a cap needs a deploy.
+- A parameter can never pass its cap in `apps/engine/config/risk.yaml`; raising a cap needs a deploy.
 - Telegram only tightens or undoes an operator's own pause. Leaving HALTED or REDUCING
   still needs the command line below.
 - One bot can be polled by one app only: give every deployed app its own bot.
