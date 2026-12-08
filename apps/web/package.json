@@ -14,6 +14,7 @@
   "dependencies": {
     "@fontsource-variable/geist": "^5.3.1",
     "@fontsource-variable/geist-mono": "^5.3.1",
+    "@scure/base": "^2.4.0",
     "@simplewebauthn/browser": "^14.0.0",
     "@sunshine/ui": "workspace:*",
     "@tailwindcss/vite": "^4.3.5",
