@@ -50,6 +50,62 @@ describe("a close", () => {
     expect(w.venue.placed()).toHaveLength(1);
   });
 
+  it("naming a close, or a reprice of one, is refused, also when tighten-only", async () => {
+    const first = close("12");
+    w.approve(first);
+    await s.tick();
+    w.venue.fill(clientOrderId(first), "2", false);
+    await s.tick();
+    const reprice = w.submit({ kind: "reprice", parent: first, price: "0.0175" });
+    w.approve(reprice);
+    await s.tick();
+    w.venue.fill(clientOrderId(reprice), "10", true);
+    await s.tick();
+    const sell = { side: "sell", price: "0.0155" } as const;
+    const ofClose = w.submit({
+      kind: "close",
+      parent: first,
+      order: order({ ...sell, size: "2" }),
+    });
+    const ofReprice = w.submit({
+      kind: "close",
+      parent: reprice,
+      order: order({ ...sell, size: "10" }),
+    });
+    await s.tick();
+    expect(detail(ofClose)).toBe("a close must name an item that opens");
+    expect(detail(ofReprice)).toBe("a close must name an item that opens");
+    w.db = await freshStateDb();
+    const again = w.signer();
+    await again.start();
+    expect(again.tightenOnly).toMatch(/lost/);
+    const lost = w.submit({ kind: "close", parent: first, order: order({ ...sell, size: "2" }) });
+    w.approve(lost);
+    await again.tick();
+    expect(w.statuses(lost)).toEqual(["rejected"]);
+    expect(detail(lost)).toBe("a close must name an item that opens");
+    expect(w.venue.placed()).toHaveLength(3);
+  });
+
+  it("naming a reprice of an open is accepted", async () => {
+    const working = w.open({ price: "0.0156" });
+    w.approve(working);
+    await s.tick();
+    const reprice = w.submit({ kind: "reprice", parent: working, price: "0.0157" });
+    w.approve(reprice);
+    await s.tick();
+    w.venue.fill(clientOrderId(reprice), "12", true);
+    await s.tick();
+    const closing = w.submit({
+      kind: "close",
+      parent: reprice,
+      order: order({ side: "buy", price: "0.017" }),
+    });
+    w.approve(closing);
+    await s.tick();
+    expect(w.statuses(closing)).toEqual(["accepted", "sent"]);
+  });
+
   it("that together with another close would exceed the parent's fill is refused", async () => {
     const first = close("8");
     const second = close("8");

@@ -347,18 +347,24 @@ export class Signer {
       filled: s.context.filled,
       side: t.order.side,
       instrument: t.order.instrument,
+      opens: this.root(t)?.kind === "open",
     };
+  }
+
+  /** The action at the start of a reprice chain: the item itself unless it is a reprice. */
+  private root(t: Tracked): ItemBody["action"] | null {
+    for (let c: Tracked | undefined = t; c?.item;) {
+      const a: ItemBody["action"] = c.item.body.action;
+      if (a.kind !== "reprice") return a;
+      c = this.byId.get(a.parent);
+    }
+    return null;
   }
 
   /** The parent a close, or a reprice of one, takes back from; null for anything else. */
   private closes(t: Tracked): string | null {
-    for (let c: Tracked | undefined = t; c?.item;) {
-      const a: ItemBody["action"] = c.item.body.action;
-      if (a.kind === "close") return a.parent;
-      if (a.kind !== "reprice") return null;
-      c = this.byId.get(a.parent);
-    }
-    return null;
+    const a = this.root(t);
+    return a?.kind === "close" ? a.parent : null;
   }
 
   /**

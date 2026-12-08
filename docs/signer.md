@@ -98,6 +98,9 @@ are in `v2-setup.md`.
 
 ## A close only reduces what its parent opened (#39 B10)
 
+- A close may only name an item that opens: an `open`, or a reprice whose chain leads
+  back to one. A close naming a close, or a reprice of a close, is refused (its nonce is
+  spent), tighten-only included.
 - A close must name its parent's instrument and trade against its side; otherwise it is
   refused, tighten-only included.
 - Closes of one parent add up. A close is refused, on arrival and at approval, when its

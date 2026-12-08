@@ -26,6 +26,8 @@ export interface Parent {
   filled: string;
   side: "buy" | "sell";
   instrument: string;
+  /** An `open`, or a reprice whose chain leads back to one: the only kind a close may name. */
+  opens: boolean;
 }
 
 export interface CheckContext {
@@ -72,6 +74,7 @@ export function checkItem(raw: unknown, ctx: CheckContext): CheckResult {
     return spend("parent has no live order");
   }
   if (action.kind === "close") {
+    if (!parent.opens) return spend("a close must name an item that opens");
     if (action.order.instrument !== parent.instrument) {
       return spend(`a close must name its parent's instrument ${parent.instrument}`);
     }
