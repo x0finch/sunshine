@@ -4,9 +4,10 @@
   "type": "module",
   "scripts": {
     "start": "node src/main.ts",
-    "test": "vp test",
+    "test": "vp test --project unit",
     "db:generate": "drizzle-kit generate",
-    "db:migrate": "node src/migrate.ts"
+    "db:migrate": "node src/migrate.ts",
+    "test:db": "vp test --project db"
   },
   "dependencies": {
     "ajv": "catalog:",

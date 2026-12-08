@@ -1,0 +1,68 @@
+import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+import { asRole, freshStore } from "./helpers/db.ts";
+
+let store: { url: string; drop: () => Promise<void> };
+beforeAll(async () => {
+  store = await freshStore();
+});
+afterAll(async () => {
+  await store.drop();
+});
+
+const item = (id: string) => [id, "SmaStrike-001", 7, JSON.stringify({ a: 1 }), "sig"];
+const insertItem =
+  "INSERT INTO items (id, strategy, nonce, body, signature) VALUES ($1, $2, $3, $4, $5)";
+const insertReceipt = "INSERT INTO receipts (seq, id, body, signature) VALUES ($1, $2, $3, $4)";
+
+describe("item store accounts", () => {
+  it("lets the engine add items and approvals and read receipts", async () => {
+    await asRole(store.url, "item_engine", insertItem, item("a".repeat(64)));
+    await asRole(
+      store.url,
+      "item_engine",
+      "INSERT INTO approvals (item, credential_id, authenticator_data, client_data_json, signature) VALUES ($1,'c','a','d','s')",
+      ["a".repeat(64)],
+    );
+    const r = await asRole(store.url, "item_engine", "SELECT count(*)::int AS n FROM receipts");
+    expect(r.rows[0].n).toBe(0);
+  });
+
+  it("refuses the engine a receipt, a change or a removal", async () => {
+    await expect(
+      asRole(store.url, "item_engine", insertReceipt, [0, "b".repeat(64), "{}", "s"]),
+    ).rejects.toThrow(/permission denied/);
+    await expect(asRole(store.url, "item_engine", "UPDATE items SET nonce = 8")).rejects.toThrow(
+      /permission denied/,
+    );
+    await expect(asRole(store.url, "item_engine", "DELETE FROM items")).rejects.toThrow(
+      /permission denied/,
+    );
+  });
+
+  it("lets the signer write receipts but not items or approvals", async () => {
+    await asRole(store.url, "item_signer", insertReceipt, [0, "b".repeat(64), "{}", "s"]);
+    await expect(
+      asRole(store.url, "item_signer", insertItem, item("c".repeat(64))),
+    ).rejects.toThrow(/permission denied/);
+    await expect(
+      asRole(store.url, "item_signer", "UPDATE receipts SET signature = 'x'"),
+    ).rejects.toThrow(/permission denied/);
+  });
+
+  it("refuses even the owner a rewrite of history", async () => {
+    await expect(
+      asRole(store.url, "postgres", "UPDATE receipts SET signature = 'x'"),
+    ).rejects.toThrow(/append-only/);
+    await expect(asRole(store.url, "postgres", "DELETE FROM items")).rejects.toThrow(/append-only/);
+    await expect(asRole(store.url, "postgres", "TRUNCATE approvals")).rejects.toThrow(
+      /append-only/,
+    );
+  });
+
+  it("refuses an account that was never granted anything", async () => {
+    await asRole(store.url, "postgres", "CREATE ROLE stranger NOLOGIN");
+    await expect(asRole(store.url, "stranger", "SELECT * FROM items")).rejects.toThrow(
+      /permission denied/,
+    );
+  });
+});
