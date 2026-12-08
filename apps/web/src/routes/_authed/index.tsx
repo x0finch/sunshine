@@ -1,5 +1,6 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { describe } from "@/lib/describe";
+import { shortCode, signerLine } from "@/lib/short-code";
 import { listPending } from "@/lib/server/engine";
 
 export const Route = createFileRoute("/_authed/")({
@@ -27,7 +28,9 @@ function Pending() {
             <li key={item.id}>
               <Link to="/approve/$id" params={{ id: item.id }} className="flex flex-col gap-1">
                 <span className="text-base font-medium">{describe(item.body)}</span>
-                <span className="font-mono text-xs text-muted-foreground">{item.id}</span>
+                <span className="font-mono text-sm text-muted-foreground">
+                  {signerLine(Number(item.body.nonce), shortCode(item.id))}
+                </span>
               </Link>
             </li>
           ))}
