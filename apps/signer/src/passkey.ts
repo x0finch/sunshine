@@ -1,12 +1,13 @@
 // A human's approval: a WebAuthn assertion whose challenge is the 32 bytes of an item id. The
 // public key is fixed in the signer's deploy config, never read from the item store.
 import { verifyAuthenticationResponse } from "@simplewebauthn/server";
-import { isoBase64URL } from "@simplewebauthn/server/helpers";
+import { createPublicKey } from "node:crypto";
+import { isoBase64URL, isoCBOR } from "@simplewebauthn/server/helpers";
 
 export interface PasskeyConfig {
   /** base64url credential id. */
   credentialId: string;
-  /** base64url COSE public key (P-256 on an iPhone). */
+  /** base64url COSE public key (P-256 on an iPhone); loadConfig converts the console's SPKI. */
   publicKey: string;
   rpId: string;
   origin: string;
@@ -59,4 +60,22 @@ export async function verifyApproval(
   } catch {
     return false;
   }
+}
+
+/** The browser hands out a P-256 key as SPKI; WebAuthn verification wants it as COSE. */
+export function spkiToCose(spki: string): string {
+  const jwk = createPublicKey({
+    key: Buffer.from(spki, "base64url"),
+    format: "der",
+    type: "spki",
+  }).export({ format: "jwk" });
+  if (jwk.crv !== "P-256" || !jwk.x || !jwk.y) throw new Error("approval passkey must be P-256");
+  const cose = new Map<number, number | Uint8Array>([
+    [1, 2],
+    [3, -7],
+    [-1, 1],
+    [-2, isoBase64URL.toBuffer(jwk.x)],
+    [-3, isoBase64URL.toBuffer(jwk.y)],
+  ]);
+  return isoBase64URL.fromBuffer(isoCBOR.encode(cose));
 }

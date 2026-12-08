@@ -1,8 +1,8 @@
 {
   "env": "preview",
   "passkey": {
-    "credentialId": "<base64url credential id, from the console's passkey registration>",
-    "publicKey": "<base64url COSE public key>",
+    "credentialId": "<credentialId from the console's passkey page>",
+    "publicKeySpki": "<publicKeySpki from the console's passkey page>",
     "rpId": "<console host name>",
     "origin": "https://<console host name>"
   },

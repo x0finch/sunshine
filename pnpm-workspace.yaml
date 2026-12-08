@@ -5,19 +5,27 @@ packages:
 
 # A dependency used by 2+ packages is written here once; packages say `catalog:`.
 catalog:
-  "@types/node": ^26.0.0
+  "@types/node": ^26.6.11
+  "@types/pg": ^8.23.1
+  "@types/react": ^19.3.3
+  "@types/react-dom": ^19.3.0
   ajv: ^8.20.0
+  better-auth: ^1.7.30
   canonicalize: ^5.1.0
+  drizzle-kit: ^0.31.11
   drizzle-orm: ^0.45.4
-  drizzle-kit: ^0.31.0
-  pg: ^8.23.0
-  "@types/pg": ^8.15.0
+  jsdom: ^28.1.0
+  motion: ^12.42.2
+  pg: ^8.23.1
+  react: ^19.3.1
+  react-dom: ^19.3.1
+  typescript: ^7.0.2
+
+onlyBuiltDependencies:
+  - esbuild
 
 # Vite+ manual install: every package resolves the Vite and Vitest that vite-plus bundles.
 # Bump together with vite-plus (`vp toolchain`).
 overrides:
-  vite@*: npm:@voidzero-dev/vite-plus-core@8.4.0
-  vitest@*: 5.1.2
-
-onlyBuiltDependencies:
-  - esbuild
+  vite: npm:@voidzero-dev/vite-plus-core@8.4.0
+  vitest: 5.1.2

@@ -15,7 +15,8 @@ export function softPasskey(rpId = "console.example", origin = "https://console.
     [-3, isoBase64URL.toBuffer(jwk.y!)],
   ]);
   const credentialId = isoBase64URL.fromBuffer(new Uint8Array([1, 2, 3, 4]));
-  const config: PasskeyConfig = {
+  const config: PasskeyConfig & { publicKeySpki: string } = {
+    publicKeySpki: publicKey.export({ format: "der", type: "spki" }).toString("base64url"),
     credentialId,
     publicKey: isoBase64URL.fromBuffer(isoCBOR.encode(cose)),
     rpId,

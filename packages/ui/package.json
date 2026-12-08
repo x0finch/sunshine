@@ -1,0 +1,46 @@
+{
+  "name": "@sunshine/ui",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": [
+    "**/*.css"
+  ],
+  "exports": {
+    ".": "./src/index.ts",
+    "./globals.css": "./src/styles/globals.css",
+    "./components/motion/button": "./src/components/motion/button/index.tsx",
+    "./components/motion/popover-position": "./src/components/motion/popover-position.ts",
+    "./components/motion/menu/use-menu-navigation": "./src/components/motion/menu/use-menu-navigation.ts",
+    "./components/*": "./src/components/*.tsx",
+    "./lib/i18n": "./src/lib/i18n.tsx",
+    "./lib/presence-gate": "./src/lib/presence-gate.tsx",
+    "./lib/sound": "./src/lib/sound.tsx",
+    "./lib/*": "./src/lib/*.ts",
+    "./icons": "./src/icons.tsx"
+  },
+  "scripts": {
+    "test": "vp test",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@floating-ui/dom": "^1.8.0",
+    "clsx": "^2.1.1",
+    "motion": "catalog:",
+    "reicon-react": "1.2.6",
+    "tailwind-merge": "^3.6.0",
+    "tw-animate-css": "^1.4.0"
+  },
+  "devDependencies": {
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "jsdom": "catalog:",
+    "react": "catalog:",
+    "react-dom": "catalog:",
+    "typescript": "catalog:",
+    "vite-plus": "^1.9.0"
+  },
+  "peerDependencies": {
+    "react": "^19.0.0"
+  }
+}

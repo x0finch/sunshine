@@ -45,6 +45,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec vp check
       - run: pnpm --filter @sunshine/signer typecheck
+      - run: pnpm --filter @sunshine/web typecheck
+      - run: pnpm --filter @sunshine/web build
       - run: pnpm --filter @sunshine/signer test
       - run: pnpm --filter @sunshine/signer test:db
         env:

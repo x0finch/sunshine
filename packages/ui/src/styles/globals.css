@@ -1,0 +1,325 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@custom-variant dark (&:is(.dark *));
+
+/* Register data-orientation / data-selected variants used by hand-rolled and beUI parts;
+   without them data-horizontal:/data-vertical:/data-active: utilities do nothing. */
+@custom-variant data-horizontal (&[data-orientation="horizontal"]);
+@custom-variant data-vertical (&[data-orientation="vertical"]);
+@custom-variant data-active (&[data-active]);
+
+/* Tailwind v4 skips node_modules, so scan this package's source explicitly. */
+@source "../**/*.{ts,tsx}";
+
+@theme inline {
+  --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, SFMono-Regular, monospace;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-pos: var(--pos);
+  --color-pos-bg: var(--pos-bg);
+  --color-neg: var(--neg);
+  --color-neg-bg: var(--neg-bg);
+  --color-warn: var(--warn);
+  --color-warn-bg: var(--warn-bg);
+  --color-card-2: var(--card-2);
+  --color-border-2: var(--border-2);
+  --color-logo-bg: var(--logo-bg);
+  /* DESIGN.md: 8px to 40px on the 4px grid; nothing smaller than 8px. */
+  --radius-xs: 0.5rem;
+  --radius-sm: 0.5rem;
+  --radius-md: 0.5rem;
+  --radius-lg: 0.75rem;
+  --radius-xl: 1rem;
+  --radius-2xl: 1.5rem;
+  --radius-3xl: 2rem;
+  --radius-4xl: 2.5rem;
+  /* DESIGN.md: no heavy shadows. Remapped here because beUI parts use these names internally. */
+  --shadow-lg: var(--shadow-soft);
+  --shadow-xl: var(--shadow-soft);
+  --shadow-2xl: var(--shadow-soft);
+  /* beUI parts hardcode emerald / amber for success / warning; route them to the functional tokens. */
+  --color-emerald-400: var(--pos);
+  --color-emerald-500: var(--pos);
+  --color-emerald-600: var(--pos);
+  --color-amber-400: var(--warn);
+  --color-amber-500: var(--warn);
+  --color-amber-600: var(--warn);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --color-border-strong: var(--border-strong);
+  --color-neon: var(--neon);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --animate-marquee: marquee 30s linear infinite;
+  --animate-marquee-vertical: marquee-vertical 30s linear infinite;
+  --animate-shimmer: shimmer 2.5s linear infinite;
+  --color-glass-thin-bg: var(--glass-thin-bg);
+  --color-glass-strong-bg: var(--glass-strong-bg);
+  --color-glass-border: var(--glass-border);
+  --color-glass-bg: var(--glass-bg);
+  @keyframes marquee {
+  from {
+    transform: translateX(0);
+    }
+  to {
+    transform: translateX(calc(-100% - var(--gap, 1rem)));
+    }
+  }
+  @keyframes marquee-vertical {
+  from {
+    transform: translateY(0);
+    }
+  to {
+    transform: translateY(calc(-100% - var(--gap, 1rem)));
+    }
+  }
+  @keyframes shimmer {
+  from {
+    background-position: 200% 0;
+    }
+  to {
+    background-position: -200% 0;
+    }
+  }
+}
+
+:root {
+  --radius: 0.75rem;
+  /* Easing curves mirror lib/ease.ts; spring physics live only in JS. */
+  --motion-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --motion-ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --motion-ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  /* Standard tokens use beUI's official values: its popovers have no border or shadow, so surfaces
+     separate by color step alone, unlike shadcn defaults, which assume Radix parts with border+shadow.
+     Deviations (accent, muted, ring, border, input, dark destructive, dark muted-foreground) are noted inline.
+     background/foreground are hardcoded in pwa-head.ts, manifest.json and offline.html; keep them in sync. */
+  --background: lab(98.84% 0 0);
+  --foreground: #181818;
+  --card: lab(96.52% 0 0);
+  --card-foreground: #181818;
+  --popover: lab(96.52% 0 0);
+  --popover-foreground: #181818;
+  --primary: #181818;
+  --primary-foreground: lab(98.84% 0 0);
+  --secondary: lab(96.52% 0 0);
+  --secondary-foreground: #181818;
+  /* Official muted equals card, so hover:bg-muted is a no-op on cards; step it away from card. */
+  --muted: lab(93% 0 0);
+  --muted-foreground: #6a6a6a;
+  /* Official accent is brand cyan, but it is used as a neutral hover surface; match --muted. */
+  --accent: lab(93% 0 0);
+  --accent-foreground: #181818;
+  /* Functional colours are low-saturation (DESIGN.md): text and small marks only. */
+  --destructive: oklch(0.52 0.15 27);
+  /* Official 6% black is nearly invisible on popover/card, which dividers and input outlines rely on. */
+  --border: lab(3.04863% 0 0 / 0.10);
+  --input: lab(3.04863% 0 0 / 0.10);
+  /* Official 12% black is ~1.3:1; ring is the only focus indicator and WCAG needs 3:1. */
+  --ring: oklch(0.708 0 0);
+  /* Data series use the palette of beUI's chart demos, the same in both themes. */
+  --chart-1: #2563eb;
+  --chart-2: #38bdf8;
+  --chart-3: #0d9488;
+  --chart-4: #fbbf24;
+  --chart-5: #a1a1aa;
+  /* Semantic colors: positive/negative/warning with soft backgrounds, secondary surface/border, shadows. */
+  --pos: oklch(0.5 0.09 152);
+  --pos-bg: oklch(0.95 0.03 152);
+  --neg: oklch(0.52 0.15 27);
+  --neg-bg: oklch(0.95 0.03 27);
+  --warn: oklch(0.55 0.09 70);
+  --warn-bg: oklch(0.96 0.04 80);
+  --card-2: oklch(0.97 0 0);
+  --border-2: oklch(0.87 0 0);
+  /* beUI parts read their stronger hairline by this name; it is the same step as --border-2. */
+  --color-border-strong: var(--border-2);
+  /* Stays light in dark mode: coin/chain logos are designed for light backgrounds. */
+  --logo-bg: oklch(1 0 0);
+  --shadow: 0 1px 2px 0 oklch(0 0 0 / 0.05);
+  --shadow-lg: 0 8px 24px -12px oklch(0 0 0 / 0.1);
+  --shadow-soft: 0 8px 24px -12px oklch(0 0 0 / 0.1);
+  --sidebar: oklch(0.985 0 0);
+  --sidebar-foreground: oklch(0.145 0 0);
+  --sidebar-primary: oklch(0.205 0 0);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-accent: oklch(0.97 0 0);
+  --sidebar-accent-foreground: oklch(0.205 0 0);
+  --sidebar-border: oklch(0.922 0 0);
+  --sidebar-ring: oklch(0.708 0 0);
+  --border-strong: oklch(15% 0 0 / 0.12);
+  --neon: oklch(80% 0.22 145);
+  --success: oklch(70% 0.18 155);
+  --warning: oklch(78% 0.18 75);
+  --glass-bg: oklch(99% 0 0 / 0.55);
+  --glass-border: oklch(15% 0 0 / 0.08);
+  --glass-strong-bg: rgb(255 255 255 / 0.7);
+  --glass-thin-bg: rgb(255 255 255 / 0.45);
+}
+
+.dark {
+  /* Official beUI dark values; deviations are noted inline (see the light block). */
+  --background: #151515;
+  --foreground: #f2f2f2;
+  --card: #1c1c1c;
+  --card-foreground: #f2f2f2;
+  --popover: #1c1c1c;
+  --popover-foreground: #f2f2f2;
+  --primary: #f2f2f2;
+  --primary-foreground: #151515;
+  --secondary: #1c1c1c;
+  --secondary-foreground: #f2f2f2;
+  /* Same as light: official muted equals card, which nulls hover states. */
+  --muted: oklch(0.269 0 0);
+  /* Official foreground is only 4.15:1 on the stepped-up --muted, below AA. */
+  --muted-foreground: #a0a0a0;
+  --accent: oklch(0.269 0 0);
+  --accent-foreground: oklch(0.985 0 0);
+  /* Official dark destructive fails AA as small error text. */
+  --destructive: oklch(0.72 0.12 25);
+  /* Same as light: 5% white is invisible on popover surfaces. */
+  --border: #ffffff1a;
+  --input: #ffffff1a;
+  /* Same as light: focus indicator needs 3:1. */
+  --ring: oklch(0.556 0 0);
+  --chart-1: #2563eb;
+  --chart-2: #38bdf8;
+  --chart-3: #0d9488;
+  --chart-4: #fbbf24;
+  --chart-5: #a1a1aa;
+  --pos: oklch(0.76 0.09 158);
+  --pos-bg: oklch(0.29 0.06 158);
+  --neg: oklch(0.72 0.12 25);
+  --neg-bg: oklch(0.29 0.07 25);
+  --warn: oklch(0.8 0.09 78);
+  --warn-bg: oklch(0.3 0.05 78);
+  --card-2: oklch(0.269 0 0);
+  --border-2: oklch(1 0 0 / 18%);
+  --color-border-strong: var(--border-2);
+  --logo-bg: oklch(1 0 0); /* stays light in dark mode: logos are designed for light backgrounds */
+  --shadow: 0 1px 2px 0 oklch(0 0 0 / 0.3);
+  --shadow-lg: 0 8px 24px -12px oklch(0 0 0 / 0.4);
+  --shadow-soft: 0 8px 24px -12px oklch(0 0 0 / 0.4);
+  --sidebar: oklch(0.205 0 0);
+  --sidebar-foreground: oklch(0.985 0 0);
+  --sidebar-primary: oklch(0.488 0.243 264.376);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-accent: oklch(0.269 0 0);
+  --sidebar-accent-foreground: oklch(0.985 0 0);
+  --sidebar-border: oklch(1 0 0 / 10%);
+  --sidebar-ring: oklch(0.556 0 0);
+  --border-strong: rgb(255 255 255 / 0.1);
+  --neon: oklch(80% 0.22 145);
+  --success: oklch(70% 0.18 155);
+  --warning: oklch(78% 0.18 75);
+  --glass-bg: rgb(28 28 28 / 0.55);
+  --glass-border: rgb(255 255 255 / 0.08);
+  --glass-strong-bg: rgb(28 28 28 / 0.6);
+  --glass-thin-bg: rgb(21 21 21 / 0.45);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground font-sans antialiased;
+  }
+}
+
+/* Put on a non-scrolling relative wrapper with the scroller inside: the pseudo-elements must stay
+   pinned to the wrapper edges. Fade color defaults to the card; override --list-fade on other backgrounds. */
+.list-gradient-blur {
+  position: relative;
+  --list-fade: var(--card);
+}
+.list-gradient-blur::before,
+.list-gradient-blur::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2rem;
+  pointer-events: none;
+  z-index: 10;
+}
+.list-gradient-blur::before {
+  top: 0;
+  background: linear-gradient(to bottom, var(--list-fade), transparent);
+}
+.list-gradient-blur::after {
+  bottom: 0;
+  background: linear-gradient(to top, var(--list-fade), transparent);
+}
+
+/* beUI utilities its vendored parts use by name. */
+@utility scrollbar-hide {
+  &::-webkit-scrollbar {
+    display: none;
+  }
+    scrollbar-width: none;
+}
+
+@utility press {
+    transition: transform 120ms var(--ease-out);
+  &:active {
+    transform: scale(0.97);
+  }
+}
+
+@utility mask-radial-fade {
+    mask-image: radial-gradient(ellipse at center, black 40%, transparent 75%);
+}
+
+@utility mask-b-fade {
+    mask-image: linear-gradient(to bottom, black 60%, transparent);
+}
+
+@utility glass {
+    background: var(--glass-bg);
+    backdrop-filter: blur(20px) saturate(160%);
+    border: 1px solid var(--glass-border);
+    box-shadow: 0 1px 0 0 rgb(255 255 255 / 0.06) inset, 0 24px 60px -24px rgb(0 0 0 / 0.45);
+}
+
+@utility glass-strong {
+    background: var(--glass-strong-bg);
+    backdrop-filter: blur(16px);
+}
+
+@utility glass-thin {
+    background: var(--glass-thin-bg);
+    backdrop-filter: blur(12px);
+    border: 1px solid var(--glass-border);
+}

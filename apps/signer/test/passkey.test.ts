@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
-import { challengeFor, verifyApproval } from "../src/passkey.ts";
+import { generateKeyPairSync } from "node:crypto";
+import { challengeFor, spkiToCose, verifyApproval } from "../src/passkey.ts";
 import { softPasskey } from "./helpers/passkey.ts";
 
 const ITEM = "60affbbde682b94c067ed75b0629d9b4fda1eb5e73e39171e608f8c67fdc9d64";
@@ -35,5 +36,14 @@ describe("passkey approvals", () => {
 
   it("encodes the challenge as the raw bytes of the id", () => {
     expect(Buffer.from(challengeFor(ITEM), "base64url").toString("hex")).toBe(ITEM);
+  });
+});
+
+describe("spkiToCose", () => {
+  it("turns the browser's key into the one the verifier reads, and refuses other curves", () => {
+    const { config } = softPasskey();
+    expect(spkiToCose(config.publicKeySpki)).toBe(config.publicKey);
+    const ed = generateKeyPairSync("ed25519").publicKey.export({ format: "der", type: "spki" });
+    expect(() => spkiToCose(ed.toString("base64url"))).toThrow("P-256");
   });
 });

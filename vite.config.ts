@@ -3,7 +3,7 @@ import { defineConfig } from "vite-plus";
 export default defineConfig({
   lint: {
     plugins: ["typescript"],
-    ignorePatterns: ["**/drizzle/**", "**/routeTree.gen.ts", "apps/engine/**"],
+    ignorePatterns: ["**/drizzle/**", "**/routeTree.gen.ts", "apps/engine/**", "packages/ui/**"],
     options: { typeAware: true, typeCheck: true },
     rules: {
       "no-unused-vars": ["warn", { argsIgnorePattern: "^_", varsIgnorePattern: "^_" }],
@@ -30,6 +30,7 @@ export default defineConfig({
       "**/*.md",
       "**/drizzle/**",
       "**/routeTree.gen.ts",
+      "packages/ui/**",
     ],
   },
 });
