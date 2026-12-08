@@ -10,7 +10,7 @@
 #   REHEARSAL_PG=postgresql://postgres@localhost:5432 bash ops/rehearsal/run.sh
 # REHEARSAL_VIDEO=<dir> also records the browser, with captions, and writes rehearsal.mp4
 # there (needs ffmpeg).
-# It drops and recreates the databases itemsim, mainsim and websim there. Every key it uses
+# It drops and recreates the databases itemsim, mainsim, websim and signersim there. Every key it uses
 # is a throwaway made for the run; it never touches a real exchange.
 set -u
 R=$(cd "$(dirname "$0")/../.." && pwd)
@@ -36,13 +36,15 @@ PY
 set -a; . "$S/keys.env"; set +a
 echo "work directory: $S"
 pkill -f "fake-okx.mjs"; docker rm -f sim-web sim-sup sim-signer >/dev/null 2>&1; sleep 1
-for d in itemsim mainsim websim; do psql -q $PG/postgres -c "DROP DATABASE IF EXISTS $d" -c "CREATE DATABASE $d" 2>/dev/null; done
+for d in itemsim mainsim websim signersim; do psql -q $PG/postgres -c "DROP DATABASE IF EXISTS $d" -c "CREATE DATABASE $d" 2>/dev/null; done
 (cd $R/apps/signer && ITEM_STORE_OWNER_URL=$PG/itemsim pnpm -s db:migrate)
 psql -q $PG/itemsim -c "ALTER ROLE item_engine LOGIN PASSWORD 'engine-sim'; ALTER ROLE item_signer LOGIN PASSWORD 'signer-sim'; ALTER ROLE item_supervisor LOGIN PASSWORD 'supervisor-sim';"
+(cd $R/apps/signer && SIGNER_DB_OWNER_URL=$PG/signersim pnpm -s db:migrate:signer)
+psql -q $PG/signersim -c "ALTER ROLE signer_state LOGIN PASSWORD 'state-sim';"
 (cd $R/apps/web && WEB_DATABASE_OWNER_URL=$PG/websim pnpm -s db:migrate)
 (cd $R/apps/engine && DATABASE_URL=$PG/mainsim uv run -q python -m arb.cli migrate 2>/dev/null)
 psql -q $PG/mainsim -c "ALTER ROLE arb_supervisor LOGIN PASSWORD 'arbsup-sim'; ALTER ROLE arb_control LOGIN PASSWORD 'control-sim';"
-rm -f $S/checks.txt $S/signer.json $S/passkey.json $S/signer-state.json $S/vault.json $S/*.png $S/*.log
+rm -f $S/checks.txt $S/signer.json $S/passkey.json $S/*.png $S/*.log
 
 node $S/fake-okx.mjs > $S/okx.log 2>&1 &
 docker run -d --name sim-web --network host -e PORT=3210 -e WEB_DATABASE_URL=$PG/websim \
@@ -88,14 +90,13 @@ cp $S/signer.json $S/signer-config.json; chmod 644 $S/signer-config.json
 docker run -d --name sim-signer --network host -v $S/signer-config.json:/config/signer.json:ro \
   -e SIGNER_CONFIG=/config/signer.json \
   -e ITEM_STORE_URL=postgresql://item_signer:signer-sim@$H/itemsim -e OKX_BASE_URL=http://localhost:4200 \
-  -e SIGNER_STATE_PATH=/data/state.json -e SIGNER_RECEIPT_KEY_SEED=$RECEIPT_SEED \
-  -e SIGNER_VAULT_PATH=/data/vault.json -e SIGNER_MASTER_KEY=$SIGNER_MASTER -e SIGNER_INTAKE_KEY=$SIGNER_INTAKE_KEY \
+  -e SIGNER_DB_URL=postgresql://signer_state:state-sim@$H/signersim -e SIGNER_RECEIPT_KEY_SEED=$RECEIPT_SEED \
+  -e SIGNER_MASTER_KEY=$SIGNER_MASTER -e SIGNER_INTAKE_KEY=$SIGNER_INTAKE_KEY \
   sunshine-signer >/dev/null
 
 for i in $(seq 240); do docker logs sim-sup 2>&1 | grep -q "stopped SmaStrike\|REJECTED\|timed out" && break; sleep 1; done
 sleep 1
 docker logs sim-sup > $S/supervisor.log 2>&1; docker logs sim-signer > $S/signer.log 2>&1
-docker exec sim-signer cat /data/vault.json > $S/vault.json 2>/dev/null
 {
   echo "receipts (seq | status | item | fill):"
   psql $PG/itemsim -tAc "SELECT seq, body->>'status', left(body->>'item',12), body->'fill' FROM receipts ORDER BY seq" | sed 's/^/  /'
@@ -106,7 +107,9 @@ docker exec sim-signer cat /data/vault.json > $S/vault.json 2>/dev/null
   echo "key requests left in the item store: $(psql $PG/itemsim -tAc 'SELECT count(*) FROM key_requests')"
   echo "strategy_secrets (strategy | kind | shown | sealed, first 16 chars):"
   psql $PG/mainsim -tAc "SELECT strategy, kind, left(public_info,16), left(sealed,16) FROM strategy_secrets ORDER BY kind" | sed 's/^/  /'
-  echo "files holding a plaintext secret: $(grep -l 'sim-trade-secret\|sim-read-secret' $S/vault.json $S/signer-state.json 2>/dev/null | wc -l)"
+  echo "signer rows holding a plaintext secret: $(psql $PG/signersim -tAc "SELECT count(*) FROM vault_keys v WHERE v::text LIKE '%sim-trade-secret%'")"
+  echo "trade keys in the signer's database (subaccount | fingerprint): $(psql $PG/signersim -tAc "SELECT string_agg(subaccount || ' ' || fingerprint, ', ') FROM vault_keys")"
+  echo "item store role reading the signer's database: $(psql postgresql://item_signer:signer-sim@$H/signersim -tAc 'SELECT count(*) FROM vault_keys' 2>&1 | head -1)"
   echo "rows holding a plaintext secret: $(psql $PG/mainsim -tAc "SELECT count(*) FROM strategy_secrets WHERE sealed LIKE '%sim-%'") (main), $(psql $PG/itemsim -tAc "SELECT count(*) FROM receipts WHERE body::text LIKE '%sim-%secret%'") (item store)"
   echo "engine role reading key requests: $(psql postgresql://item_engine:engine-sim@$H/itemsim -tAc 'SELECT count(*) FROM key_requests' 2>&1 | head -1)"
   echo "supervisor role reading fills: $(psql postgresql://arb_supervisor:arbsup-sim@$H/mainsim -tAc 'SELECT count(*) FROM fills' 2>&1 | head -1)"
