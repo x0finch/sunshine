@@ -75,6 +75,10 @@ apps/engine/       the NautilusTrader engine; every command below runs here
   config/        one YAML per strategy, one risk YAML per strategy family, and
                  env/live.yaml and env/sandbox.yaml listing what each environment runs
   tests/         unit tests on fakes; no framework or network needed
+apps/signer/       the signing machine (TypeScript): item checks, XState order machine,
+                   receipt chain, OKX client, Drizzle item-store schema and migrations
+apps/web/          the console (TanStack Start): Better Auth sign-in, passkey approvals
+packages/ui/       beUI components vendored from folio2; never edit them, compose them
 contracts/         item and receipt schemas and shared test vectors (engine, signer, web)
 docs/              findings, operations, strategy records
 ```
@@ -145,6 +149,22 @@ uv run python -m arb.main          run the live node (reads .env values from the
 ARB_ENV=sandbox TRADING_ENABLED=true uv run python -m arb.main   run the validation node
 uv run python -m arb.cli migrate   apply database migrations
 ```
+
+The TypeScript side runs from the repository root with Node 26 and pnpm, on the Vite+
+toolchain (`vp`: Vite 8, Rolldown, Vitest, Oxlint, Oxfmt). TypeScript 7 checks types;
+Node runs `.ts` files directly, so only erasable syntax is allowed.
+
+```
+pnpm install                                   install
+pnpm exec vp check                             format, lint, types (`--fix` to fix)
+pnpm --filter @sunshine/signer test            signer unit tests
+ITEM_STORE_TEST_URL=... pnpm --filter @sunshine/signer test:db   role and trigger tests
+pnpm --filter @sunshine/signer typecheck       tsc (catches what vp check does not)
+pnpm --filter @sunshine/web dev                console on :3000
+```
+
+Front end: use only beUI components and follow `apps/web/DESIGN.md`. Compare every page
+with https://beui.dev in a screenshot before calling it done.
 
 ## Git
 
