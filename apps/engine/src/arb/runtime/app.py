@@ -39,6 +39,7 @@ from arb.control.telegram import TelegramControl
 from arb.control.types import Section, Tool
 from arb.core.decision import StrategyParams
 from arb.core.ports import Store
+from arb.items.broker import SignerBroker
 from arb.obs.events import EventFanout
 from arb.obs.metrics import Metrics
 from arb.obs.outbox import Outbox
@@ -52,6 +53,7 @@ from arb.runtime.fear_greed import fear_greed
 from arb.runtime.host import OptionSellerHost
 from arb.runtime.okx_rest import CANDLE_PAGE, OkxRest
 from arb.runtime.poller import VenuePoller
+from arb.runtime.signer_route import control_api_from_env, signer_from_env
 from arb.runtime.trend_advisor import TrendAdvisor
 from arb.store.memory import MemoryStore
 from arb.store.mirrored import MirroredStore
@@ -165,6 +167,7 @@ def option_seller_wiring(
     outbox: Outbox,
     bots: list[TelegramControl],
     sections: Sequence[Section] = (),
+    signer: SignerBroker | None = None,
 ) -> Callable[[OptionSellerHost, StrategySettings, RiskSettings], None]:
     """How an option-selling strategy built by the framework gets its risk layer.
 
@@ -217,6 +220,7 @@ def option_seller_wiring(
             # Read on every tick, so it must not overwrite what the decision recorded.
             params=lambda: sma_strike.resolve(settings.params, control.params(sma_strike.NAME)),
             alive_url=runtime.heartbeat_alive_url,
+            signer=signer,
         )
         if runtime.telegram_token and (runtime.telegram_admin_ids or runtime.telegram_viewer_chats):
             bots.append(TelegramControl(runtime.telegram_token, control))
@@ -346,7 +350,13 @@ def run() -> None:
     bots: list[TelegramControl] = []
     advisors, sections = build_advisors(env.get("advisors", []), runtime, poller, outbox)
 
-    wire = option_seller_wiring(runtime, store, events, poller, metrics, outbox, bots, sections)
+    signer = signer_from_env(
+        entry["config"]["strategy_id"], runtime.environment, runtime.database_url
+    )
+    control_api_from_env()
+    wire = option_seller_wiring(
+        runtime, store, events, poller, metrics, outbox, bots, sections, signer
+    )
     shared.provide_wiring(wire)
     node = _build_node(runtime, settings, risk, with_exec=has_keys)
     node.add_strategy_from_config(

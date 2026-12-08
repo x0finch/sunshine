@@ -161,3 +161,19 @@ def test_broker_refuses_a_close_without_a_known_open() -> None:
     broker = SignerBroker(client(MemoryTables()))
     with pytest.raises(RuntimeError, match="no open item"):
         broker.submit_limit(intent(Intent.BUY_CLOSE))
+
+
+def test_broker_counts_unfilled_sell_contracts_still_working() -> None:
+    tables = MemoryTables()
+    broker = SignerBroker(client(tables))
+    opened = broker.submit_limit(intent(Intent.SELL_OPEN))
+    assert broker.working_sell_contracts() == Decimal(12)
+    tables.sign("accepted", opened)
+    tables.sign("working", opened, fill={"size": "5", "avg_price": "0.0155"})
+    broker.refresh()
+    assert broker.working_sell_contracts() == Decimal(7)
+    sent = broker.order(opened)
+    assert sent is not None and (sent.instrument, sent.side) == ("BTC-USD-261218-92000-P", "sell")
+    tables.sign("filled", opened, fill={"size": "12", "avg_price": "0.0155"})
+    broker.refresh()
+    assert broker.working_sell_contracts() == Decimal(0)

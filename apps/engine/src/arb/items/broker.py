@@ -6,9 +6,19 @@ own checks and the human's approval, places it.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+from decimal import Decimal
+
 from arb.core.ports import TradingState
 from arb.core.types import Intent, OrderIntent
-from arb.items.client import FINAL, ItemClient, decimal_text
+from arb.items.client import FINAL, ItemClient, ItemState, decimal_text
+
+
+@dataclass(frozen=True)
+class SentOrder:
+    instrument: str
+    side: str
+    size: Decimal
 
 
 class SignerBroker:
@@ -17,6 +27,8 @@ class SignerBroker:
         # The open item that built each instrument's position; a close must name it.
         self._opened: dict[str, str] = {}
         self._live: set[str] = set()
+        self._orders: dict[str, SentOrder] = {}
+        self._states: dict[str, ItemState] = {}
         self.state = TradingState.ACTIVE
 
     def submit_limit(self, intent: OrderIntent) -> str:
@@ -36,6 +48,7 @@ class SignerBroker:
                 raise RuntimeError(f"no open item on record for {instrument}; cannot close it")
             item = self._client.submit({"kind": "close", "parent": parent, "order": order})
         self._live.add(item)
+        self._orders[item] = SentOrder(instrument, order["side"], intent.contracts)
         return item
 
     def cancel(self, order_id: str) -> None:
@@ -50,12 +63,28 @@ class SignerBroker:
         # The signer enforces its own tighten-only mode; this records the engine's view.
         self.state = state
 
-    def refresh(self) -> None:
-        """Forget items the signer has finished with."""
+    def refresh(self) -> dict[str, ItemState]:
+        """Read the receipts and forget items the signer has finished with."""
         states = self._client.states()
+        self._states = states
         self._live = {
             i for i in self._live if states.get(i) is None or states[i].status not in FINAL
         }
+        return states
+
+    def order(self, item: str) -> SentOrder | None:
+        return self._orders.get(item)
+
+    def working_sell_contracts(self) -> Decimal:
+        """Sell contracts still able to fill, as of the last refresh."""
+        total = Decimal(0)
+        for item in self._live:
+            sent = self._orders.get(item)
+            if sent is None or sent.side != "sell":
+                continue
+            state = self._states.get(item)
+            total += sent.size - (Decimal(state.filled) if state else Decimal(0))
+        return total
 
     def remember_open(self, instrument: str, item: str) -> None:
         """After a restart: the open item behind a position, recovered from receipts."""

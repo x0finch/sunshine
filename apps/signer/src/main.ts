@@ -17,6 +17,9 @@ function required(name: string): string {
 }
 
 const config = loadConfig(required("SIGNER_CONFIG"));
+// Only for a local rehearsal against a fake venue; a release signer talks to OKX alone.
+const baseUrl = process.env.OKX_BASE_URL;
+if (baseUrl && config.env === "release") throw new Error("OKX_BASE_URL is refused in release");
 const heartbeat = process.env.SIGNER_HEARTBEAT_URL;
 // The direct (non-pooled) address: LISTEN does not pass through a transaction pooler.
 const pool = new pg.Pool({ connectionString: required("ITEM_STORE_URL"), max: 3 });
@@ -29,7 +32,7 @@ const signer = new Signer({
       secret: required("OKX_TRADE_SECRET"),
       passphrase: required("OKX_TRADE_PASSPHRASE"),
     },
-    { demo: config.env === "preview" },
+    { demo: config.env === "preview", ...(baseUrl ? { baseUrl } : {}) },
   ),
   local: new LocalFile(required("SIGNER_STATE_PATH")),
   alerts: {
