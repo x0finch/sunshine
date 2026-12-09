@@ -12,6 +12,7 @@ import { checkItem, compareDecimal, multiplyDecimal } from "./checks.ts";
 import type { Parent } from "./checks.ts";
 import { GENESIS, clientOrderId, publicKeyFromHex, seal } from "./codec.ts";
 import type { Sealed } from "./codec.ts";
+import { HOLD, HoldClock, tapped } from "./hold.ts";
 import { orderMachine } from "./order.ts";
 import type { NoticeKind, OrderEvent, ReceiptStatus } from "./order.ts";
 import { verifyApproval } from "./passkey.ts";
@@ -27,8 +28,8 @@ import type {
 } from "./ports.ts";
 import { manifestHash } from "./contracts.ts";
 import type { Manifest } from "./contracts.ts";
-import { checkRegistration, slotsOf } from "./registration.ts";
-import type { Decision } from "./registration.ts";
+import { checkRegistration, registrationMachine, slotsOf } from "./registration.ts";
+import type { Decision, RegistrationEvent } from "./registration.ts";
 import { checkOrder, dailyCap, tighter } from "./rules.ts";
 import type { Limits, Rules } from "./rules.ts";
 import { isItem } from "./schema.ts";
@@ -100,6 +101,14 @@ export interface SignerDeps {
 
 export const DEFAULT_HOLD_MS = 10_000;
 
+/** A verified registration as the signer holds it; `body` is null when it did not verify. */
+interface Registration {
+  pos: number;
+  id: string;
+  body: Decision | null;
+  state: SnapshotFrom<typeof registrationMachine>;
+}
+
 const FINAL: ReadonlySet<string> = new Set(["filled", "canceled", "rejected", "expired", "voided"]);
 /** States in which an item may still reach the venue or is there. */
 const ACTIVE = ["awaitingApproval", "holding", "atVenue"] as const;
@@ -128,18 +137,13 @@ export class Signer {
   private readonly requests = new Map<string, string>();
   /** Accepted items other than cancels, by strategy and UTC day; rebuilt from receipts. */
   private readonly accepted = new Map<string, number>();
-  /**
-   * When each held item's hold ends. Kept in memory only: after a restart the full hold starts
-   * again, so it never gets shorter by accident.
-   */
-  private readonly holdUntil = new Map<string, number>();
+  /** When each item's and registration's hold ends. */
+  private readonly holds = new HoldClock(
+    () => this.deps.now().getTime(),
+    () => this.holdMs,
+  );
   /** A verified registration in its hold; at most one, since they apply in order. */
-  private heldRegistration: {
-    pos: number;
-    id: string;
-    body: Decision;
-    until: number;
-  } | null = null;
+  private heldRegistration: Registration | null = null;
   /** Approvals that arrived for an item not checked yet: applied once it waits for one. */
   private readonly early = new Map<string, StoredApproval>();
   /** Set when the receipt chain does not match: the signer then acts on nothing. */
@@ -552,81 +556,100 @@ export class Signer {
   private async registrations(): Promise<void> {
     const held = this.heldRegistration;
     if (held !== null) {
-      if (this.deps.now().getTime() < held.until) return;
-      await this.applyRegistration();
+      if (!this.holds.ended(held.id)) return;
+      await this.releaseRegistration(held);
     }
     for (const r of await this.deps.store.registrationsAfter(this.state.registrationPos)) {
       const verified = await checkRegistration(r, this.deps.passkey, this.deps.now());
       const out = verified.ok ? this.sequenceRefusal(verified.decision) : null;
       const check = out === null ? verified : { ok: false as const, reason: out };
-      if (!check.ok) {
-        await this.save({ meta: { registrationPos: r.pos } });
-        this.deps.alerts.alert(`registration ${r.id.slice(0, 12)}: refused: ${check.reason}`);
-        continue;
-      }
-      this.heldRegistration = {
+      const reg: Registration = {
         pos: r.pos,
         id: r.id,
-        body: check.decision,
-        until: this.deps.now().getTime() + this.holdMs,
+        body: check.ok ? check.decision : null,
+        state: registrationMachine.resolveState({ value: "received" }),
       };
-      this.deps.telegram?.confirm(
-        r.id,
-        zh.registrationConfirm(shortCode(r.id), check.decision, this.holdMs / 1000),
-        zh.REQUEST_BUTTONS,
+      await this.stepRegistration(
+        reg,
+        check.ok ? { type: "VERIFIED" } : { type: "REFUSED", reason: check.reason },
       );
-      if (this.holdMs > 0) return;
-      await this.applyRegistration();
+      if (this.heldRegistration === null) continue;
+      if (!this.holds.ended(reg.id)) return;
+      await this.releaseRegistration(reg);
     }
   }
 
   /** Whether a registration of `strategy` is stored and not yet applied: held, or behind one. */
   async registering(strategy: string): Promise<boolean> {
-    if (this.heldRegistration?.body.strategy === strategy) return true;
+    if (this.heldRegistration?.body?.strategy === strategy) return true;
     const pending = await this.deps.store.registrationsAfter(this.state.registrationPos);
     return pending.some((r) => (r.body as { strategy?: unknown } | null)?.strategy === strategy);
   }
 
-  /** The hold ended or place now was tapped: applied exactly as before the hold. */
-  private async applyRegistration(): Promise<void> {
-    const held = this.heldRegistration;
-    if (held === null) return;
-    this.heldRegistration = null;
-    const d = held.body;
-    let outcome: string;
-    if (Date.parse(d.expiresAt) <= this.deps.now().getTime()) {
-      await this.save({ meta: { registrationPos: held.pos } });
-      outcome = "refused: expired";
-    } else {
-      // A new enable replaces the limits and manifest; a disable drops them with the key.
-      await this.save({
-        meta: { registrationPos: held.pos },
-        registry: {
-          [d.strategy]:
-            d.action === "enable"
-              ? {
-                  publicKey: d.publicKey,
-                  subaccount: d.subaccount,
-                  limits: d.limits,
-                  manifest: d.manifest,
-                }
-              : null,
-        },
-      });
-      if (d.action === "disable") await this.takeOff(d.strategy);
-      outcome =
-        d.action === "enable" ? `${d.strategy} is live on ${d.subaccount}` : `${d.strategy} is off`;
-    }
-    this.settleRequest(held.id, outcome.startsWith("refused") ? "refused" : "applied", outcome);
+  /** The hold ended or place now was tapped: applied exactly as before the hold, unless expired. */
+  private async releaseRegistration(reg: Registration): Promise<void> {
+    const expired = Date.parse(reg.body?.expiresAt ?? "") <= this.deps.now().getTime();
+    await this.stepRegistration(reg, { type: expired ? "EXPIRE" : "RELEASE" });
   }
 
-  /** Undo: the registration is passed over for good. */
-  private async undoRegistration(): Promise<void> {
-    const held = this.heldRegistration;
-    if (held === null) return;
-    this.heldRegistration = null;
-    await this.save({ meta: { registrationPos: held.pos } });
-    this.settleRequest(held.id, "undone", "undone in Telegram");
+  /** One transition of the registration machine, then its effects, in order. */
+  private async stepRegistration(reg: Registration, event: RegistrationEvent): Promise<void> {
+    const [next, actions] = transition(registrationMachine, reg.state, event);
+    reg.state = next;
+    const inHold = next.matches(HOLD);
+    this.heldRegistration = inHold ? reg : null;
+    this.holds.follow(reg.id, inHold);
+    // Settled, it is passed over for good; applying moves the position with the registry.
+    if (next.status === "done" && !actions.some((a) => a.type === "apply")) {
+      await this.save({ meta: { registrationPos: reg.pos } });
+    }
+    for (const action of actions) {
+      const params = action.params as { message?: string; kind?: string; detail?: string };
+      if (action.type === "apply" && reg.body !== null) {
+        await this.applyRegistration(reg.pos, reg.body);
+      } else if (action.type === "alert") {
+        this.deps.alerts.alert(`registration ${reg.id.slice(0, 12)}: ${params.message}`);
+      } else if (action.type === "notify" && params.kind === "confirm" && reg.body !== null) {
+        this.deps.telegram?.confirm(
+          reg.id,
+          zh.registrationConfirm(shortCode(reg.id), reg.body, this.holds.seconds),
+          zh.REQUEST_BUTTONS,
+        );
+      } else if (action.type === "notify" && reg.body !== null) {
+        const d = reg.body;
+        if (params.kind === "applied") {
+          const live = `${d.strategy} is live on ${"subaccount" in d ? d.subaccount : ""}`;
+          this.settleRequest(
+            reg.id,
+            "applied",
+            d.action === "enable" ? live : `${d.strategy} is off`,
+          );
+        } else if (params.kind === "undone") {
+          this.settleRequest(reg.id, "undone", "undone in Telegram");
+        } else {
+          this.settleRequest(reg.id, "refused", params.detail ?? "refused");
+        }
+      }
+    }
+  }
+
+  /** A new enable replaces the limits and manifest; a disable drops them with the key. */
+  private async applyRegistration(pos: number, d: Decision): Promise<void> {
+    await this.save({
+      meta: { registrationPos: pos },
+      registry: {
+        [d.strategy]:
+          d.action === "enable"
+            ? {
+                publicKey: d.publicKey,
+                subaccount: d.subaccount,
+                limits: d.limits,
+                manifest: d.manifest,
+              }
+            : null,
+      },
+    });
+    if (d.action === "disable") await this.takeOff(d.strategy);
   }
 
   private settleRequest(id: string, kind: "applied" | "undone" | "refused", outcome: string) {
@@ -660,9 +683,9 @@ export class Signer {
     this.deps.telegram?.flush();
     await this.taps();
     await this.registrations();
-    // Records that waited for their strategy's enable to leave its hold.
+    // Records that waited for their strategy's enable or their slot's trade key.
     for (const t of [...this.rows.values()].sort((a, b) => a.pos - b.pos)) {
-      if (t.state.matches("received") && !this.waitsForEnable(t)) await this.check(t);
+      if (t.state.matches("received")) await this.check(t);
     }
     for (const s of await this.deps.store.itemsAfter(this.itemPos)) {
       await this.handleNew(s);
@@ -677,9 +700,8 @@ export class Signer {
     for (const t of [...this.byId.values()]) {
       const waits = t.state.matches("awaitingApproval") || t.state.matches("holding");
       if (waits && t.item !== null && Date.parse(t.item.body.expires_at) <= now) {
-        this.holdUntil.delete(t.id ?? "");
         await this.dispatch(t, { type: "EXPIRE" });
-      } else if (t.state.matches("holding") && now >= (this.holdUntil.get(t.id ?? "") ?? 0)) {
+      } else if (t.state.matches(HOLD) && this.holds.ended(t.id ?? "")) {
         await this.release(t);
       } else if (t.state.matches({ atVenue: "working" }) || t.state.matches({ atVenue: "stuck" })) {
         await this.query(t);
@@ -697,17 +719,14 @@ export class Signer {
   }
 
   /**
-   * While an enable for a strategy is in its hold, that strategy's records stay `received`:
-   * refusing them as unregistered would look like a real refusal to the strategy. They are
-   * checked when the hold ends. The strategy is read from the unverified record; a record
-   * that only claims it is delayed by one hold at most.
+   * What an unchecked item waits for, or null. While an enable for its strategy is in its hold
+   * it stays unchecked: refusing it as unregistered would look like a real refusal to the
+   * strategy. While the trade key for its slot was entered but is not settled, it waits too: a
+   * strategy started the moment its read key arrived does not have its first order rejected
+   * for a key a moment away. The strategy is read from the unverified record; a record that
+   * only claims it is delayed by one hold at most.
    */
-  /**
-   * An item waits, unchecked, while its strategy's enable is in its hold, and while the trade
-   * key for its slot was entered but is not settled yet: a strategy started the moment its
-   * read key arrived does not have its first order rejected for a key a moment away.
-   */
-  private waitsForEnable(t: Tracked): boolean {
+  private waitingFor(t: Tracked): "WAIT_FOR_ENABLE" | "WAIT_FOR_KEY" | null {
     const body = (t.record as { body?: { strategy?: unknown; slot?: unknown } } | null)?.body;
     const { strategy, slot } = body ?? {};
     if (
@@ -715,11 +734,11 @@ export class Signer {
       typeof slot === "string" &&
       this.deps.tradeKeyPending?.(strategy, slot) === true
     ) {
-      return true;
+      return "WAIT_FOR_KEY";
     }
-    const held = this.heldRegistration;
-    if (held === null || held.body.action !== "enable") return false;
-    return strategy === held.body.strategy;
+    const held = this.heldRegistration?.body;
+    if (held == null || held.action !== "enable") return null;
+    return strategy === held.strategy ? "WAIT_FOR_ENABLE" : null;
   }
 
   /** Taps while halted change nothing, but the human is told why. */
@@ -738,7 +757,15 @@ export class Signer {
   }
 
   private async check(t: Tracked): Promise<void> {
-    if (this.waitsForEnable(t)) return;
+    // Waiting moves only in memory: the row stays `received`, and a restart works it out again.
+    const wait = this.waitingFor(t);
+    if (wait !== null) {
+      t.state = transition(orderMachine, t.state, { type: wait })[0];
+      return;
+    }
+    if (!t.state.matches({ received: "unchecked" })) {
+      t.state = transition(orderMachine, t.state, { type: "WAITED" })[0];
+    }
     await this.checkNow(t);
     const early = t.id === null ? undefined : this.early.get(t.id);
     if (early !== undefined && t.id !== null) {
@@ -963,7 +990,6 @@ export class Signer {
       await this.dispatch(t, { type: "DECLINE", reason: refusal });
       return;
     }
-    this.holdUntil.set(t.id ?? "", this.deps.now().getTime() + this.holdMs);
     await this.dispatch(t, { type: "APPROVE" });
   }
 
@@ -973,13 +999,12 @@ export class Signer {
 
   /** A held item after a restart: the full hold again, and a fresh message with the buttons. */
   private hold(t: Tracked, restarted: boolean): void {
-    this.holdUntil.set(t.id ?? "", this.deps.now().getTime() + this.holdMs);
+    this.holds.start(t.id ?? "");
     this.notice(t, "confirm", undefined, restarted);
   }
 
   /** The hold ended, or place now was tapped: the rules once more, then the venue. */
   private async release(t: Tracked): Promise<void> {
-    this.holdUntil.delete(t.id ?? "");
     if (t.item !== null && Date.parse(t.item.body.expires_at) <= this.deps.now().getTime()) {
       await this.dispatch(t, { type: "EXPIRE" });
       return;
@@ -1003,23 +1028,23 @@ export class Signer {
   }
 
   private async tap(bot: Bot, tap: Tap): Promise<void> {
-    if (this.heldRegistration?.id === tap.id) {
-      if (tap.kind === "undo") {
+    const reg = this.heldRegistration;
+    if (reg?.id === tap.id) {
+      if (tapped(tap) === "UNDO") {
         bot.answer(tap.callbackId, zh.TAP.undone);
-        await this.undoRegistration();
+        await this.stepRegistration(reg, { type: "UNDO" });
       } else {
         bot.answer(tap.callbackId, zh.TAP.applying);
-        await this.applyRegistration();
+        await this.releaseRegistration(reg);
       }
       return;
     }
     const t = this.byId.get(tap.id);
-    if (t === undefined || !t.state.matches("holding")) {
+    if (t === undefined || !t.state.matches(HOLD)) {
       bot.answer(tap.callbackId, zh.TAP.nothing);
       return;
     }
-    if (tap.kind === "undo") {
-      this.holdUntil.delete(tap.id);
+    if (tapped(tap) === "UNDO") {
       await this.dispatch(t, { type: "UNDO" });
       bot.answer(tap.callbackId, zh.TAP.undone);
     } else {
@@ -1108,6 +1133,7 @@ export class Signer {
       ...(receipts.length > 0 ? { meta: { ...also.meta, head } } : {}),
     });
     t.state = next;
+    if (t.id !== null) this.holds.follow(t.id, next.matches(HOLD));
     await this.deliver(receipts);
     this.count(receipts);
     for (const action of actions) {
@@ -1139,7 +1165,6 @@ export class Signer {
       const parent = this.byItem(action.parent);
       if (parent.state.matches("awaitingApproval") || parent.state.matches("holding")) {
         // Withdrawn before it was placed: it never reaches the venue.
-        this.holdUntil.delete(parent.id ?? "");
         await this.dispatch(parent, { type: "VOID", reason: `withdrawn by cancel ${t.id}` });
       } else if (parent.state.matches("atVenue")) {
         await this.deps.venue.cancel(this.ref(parent));
@@ -1267,7 +1292,8 @@ function rowOf(t: Pick<Tracked, "pos" | "id" | "record" | "state" | "order">): I
     pos: t.pos,
     id: t.id,
     record: t.record,
-    state: t.state.value,
+    // Why an unchecked item waits is not stored: a restart works it out again.
+    state: t.state.matches("received") ? "received" : t.state.value,
     context: t.state.context,
     order: t.order,
   };

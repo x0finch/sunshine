@@ -9,6 +9,8 @@ import {
   type Manifest,
   type RegistrationV2Body,
 } from "./contracts.ts";
+import { setup } from "xstate";
+import { holding, type HoldEvent } from "./hold.ts";
 import { verifyApproval } from "./passkey.ts";
 import type { PasskeyConfig } from "./passkey.ts";
 import type { StoredRegistration } from "./ports.ts";
@@ -99,3 +101,59 @@ export async function checkRegistration(
 /** Trade slots of a registered strategy's manifest; null for one registered by the retired version 1. */
 export const slotsOf = (manifest: Manifest | null | undefined): string[] | null =>
   manifest == null ? null : tradeSlots(manifest);
+
+export type RegistrationEvent =
+  | { type: "VERIFIED" }
+  | { type: "REFUSED"; reason: string }
+  /** RELEASE applies it; EXPIRE: it expired before its hold ended. */
+  | HoldEvent;
+
+/** What the human reads of a registration, in the message with the buttons and its edits. */
+export type RegistrationNotice = "confirm" | "applied" | "undone" | "refused";
+
+/**
+ * One registration at the signer, from the item store to applied, undone or refused. Pure, like
+ * the order machine: the runtime performs the named effects.
+ */
+export const registrationMachine = setup({
+  types: {
+    events: {} as RegistrationEvent,
+  },
+  actions: {
+    apply: () => {},
+    alert: (_, _params: { message: string }) => {},
+    notify: (_, _params: { kind: RegistrationNotice; detail?: string }) => {},
+  },
+}).createMachine({
+  id: "registration",
+  initial: "received",
+  states: {
+    received: {
+      on: {
+        VERIFIED: "holding",
+        // Never held: nothing was approved that verified.
+        REFUSED: {
+          target: "refused",
+          actions: {
+            type: "alert",
+            params: ({ event }) => ({ message: `refused: ${event.reason}` }),
+          },
+        },
+      },
+    },
+    holding: holding({
+      RELEASE: {
+        target: "applied",
+        actions: ["apply", { type: "notify", params: { kind: "applied" } }],
+      },
+      UNDO: { target: "undone", actions: { type: "notify", params: { kind: "undone" } } },
+      EXPIRE: {
+        target: "refused",
+        actions: { type: "notify", params: { kind: "refused", detail: "refused: expired" } },
+      },
+    }),
+    applied: { type: "final" },
+    undone: { type: "final" },
+    refused: { type: "final" },
+  },
+});

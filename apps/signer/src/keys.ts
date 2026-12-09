@@ -1,6 +1,8 @@
 // The signer's share of key intake: verify a human's passkey over the request, open the trade
 // key, check its permissions with OKX, store it under the master key and start using it.
 import type { KeyObject } from "node:crypto";
+import { setup, transition } from "xstate";
+import type { SnapshotFrom } from "xstate";
 import { manifestHash, type Manifest } from "./contracts.ts";
 import {
   checkRequestV2,
@@ -13,10 +15,11 @@ import type { OkxVenue, VenueBook } from "./okx.ts";
 import { tradeKeyRefusal } from "./okx.ts";
 import { verifyApproval, type PasskeyConfig } from "./passkey.ts";
 import { keyName, type Alerts, type KeyRequestStore, type StoredKeyRequest } from "./ports.ts";
+import { HOLD, HoldClock, holding, tapped, type HoldEvent } from "./hold.ts";
 import { errors, validator } from "./schema.ts";
 import { shortCode } from "./shortcode.ts";
 import { DEFAULT_HOLD_MS } from "./signer.ts";
-import type { Bot, Tap } from "./telegram.ts";
+import type { Bot } from "./telegram.ts";
 import type { Vault } from "./vault.ts";
 import * as zh from "./zh.ts";
 
@@ -44,21 +47,121 @@ export interface KeyIntakeDeps {
 
 const isKeyRequestV2 = validator("key_request.v2");
 
+export type KeyEvent =
+  /** Its strategy's registration is stored and not applied yet: it waits instead of failing. */
+  | { type: "WAIT_FOR_REGISTRATION" }
+  /** That registration was applied, undone or refused: the request is verified now. */
+  | { type: "REGISTRATION_SETTLED" }
+  | { type: "VERIFIED" }
+  | { type: "REFUSED"; reason: string }
+  | HoldEvent
+  /** Opened, checked with the venue and stored, or refused on the way. */
+  | { type: "APPLIED"; message: string }
+  | { type: "APPLY_FAILED"; message: string };
+
+/** What the human reads of a key request: the message with the buttons and its edits. */
+export type KeyNotice = "confirm" | "applied" | "undone" | "refused";
+
+/**
+ * One trade-key request at the signer. Pure, like the order machine: the runtime performs the
+ * named effects. Nothing is opened, checked with the venue or stored before `applying`.
+ */
+export const keyMachine = setup({
+  types: {
+    events: {} as KeyEvent,
+  },
+  actions: {
+    apply: () => {},
+    markUsed: () => {},
+    alert: (_, _params: { message: string }) => {},
+    notify: (_, _params: { kind: KeyNotice; detail?: string }) => {},
+  },
+}).createMachine({
+  id: "key",
+  initial: "received",
+  states: {
+    received: {
+      on: {
+        WAIT_FOR_REGISTRATION: "waitingForRegistration",
+        VERIFIED: "holding",
+        REFUSED: {
+          target: "refused",
+          actions: {
+            type: "notify",
+            params: ({ event }) => ({ kind: "refused", detail: `refused: ${event.reason}` }),
+          },
+        },
+      },
+    },
+    waitingForRegistration: {
+      on: { REGISTRATION_SETTLED: "received" },
+    },
+    holding: holding({
+      RELEASE: "applying",
+      // Undone for good: marked used, so the same request can never be applied later.
+      UNDO: {
+        target: "undone",
+        actions: ["markUsed", { type: "notify", params: { kind: "undone" } }],
+      },
+      EXPIRE: {
+        target: "refused",
+        actions: [
+          { type: "notify", params: { kind: "refused", detail: "refused: expired" } },
+          { type: "alert", params: { message: "refused: expired" } },
+        ],
+      },
+    }),
+    applying: {
+      entry: "apply",
+      on: {
+        APPLIED: {
+          target: "applied",
+          actions: {
+            type: "notify",
+            params: ({ event }) => ({ kind: "applied", detail: event.message }),
+          },
+        },
+        // A key the venue check refuses is an alert as well as the edit.
+        APPLY_FAILED: {
+          target: "refused",
+          actions: [
+            {
+              type: "notify",
+              params: ({ event }) => ({ kind: "refused", detail: event.message }),
+            },
+            { type: "alert", params: ({ event }) => ({ message: event.message }) },
+          ],
+        },
+      },
+    },
+    applied: { type: "final" },
+    undone: { type: "final" },
+    refused: { type: "final" },
+  },
+});
+
+type KeySnapshot = SnapshotFrom<typeof keyMachine>;
+
 /** A request names its version; version 1 is retired. */
 const isV2 = (r: StoredKeyRequest) => (r.body as { version?: unknown } | null)?.version === 2;
 
 export class KeyIntake {
   private readonly deps: KeyIntakeDeps;
   /**
-   * Requests verified and in their hold, by id. In memory only: the request stays in the item
-   * store until it is applied or undone, so a restart verifies it again and holds it in full.
+   * Where each request in the item store is. In memory only: the request stays in the item
+   * store until it is settled, so a restart verifies it again and holds it in full.
    */
-  private readonly held = new Map<string, number>();
+  private readonly machines = new Map<string, KeySnapshot>();
+  private readonly clock: HoldClock;
   // Unsettled version 2 requests: id -> strategy/slot.
   private readonly pending = new Map<string, string>();
 
   constructor(deps: KeyIntakeDeps) {
     this.deps = deps;
+    this.clock = new HoldClock(
+      () => deps.now().getTime(),
+      () => deps.holdMs ?? DEFAULT_HOLD_MS,
+    );
   }
 
   /**
@@ -67,6 +170,9 @@ export class KeyIntake {
    * checked too, but no item of the retired version can use it.
    */
   async start(): Promise<void> {
+    // Before the signer resumes: an item that waited for a key entered before the restart
+    // waits again, instead of being refused for want of it.
+    await this.readPending();
     const { vault, venues, alerts } = this.deps;
     for (const [name, fp] of Object.entries(await vault.fingerprints())) {
       const key = await vault.get(name);
@@ -90,35 +196,112 @@ export class KeyIntake {
   }
 
   async tick(): Promise<void> {
+    const requests = await this.readPending();
+    const taps = this.deps.telegram?.takeTaps((id) => this.clock.holds(id)) ?? [];
+    for (const tap of taps) {
+      const r = requests.find((x) => x.id === tap.id);
+      if (r === undefined || !this.clock.holds(r.id)) continue;
+      const bot = this.deps.telegram;
+      if (tapped(tap) === "NOW") {
+        bot?.answer(tap.callbackId, zh.TAP.applying);
+        await this.release(r);
+      } else {
+        bot?.answer(tap.callbackId, zh.TAP.undone);
+        await this.step(r, { type: "UNDO" });
+      }
+    }
+    for (const r of await this.deps.store.keyRequests()) {
+      const state = this.stateOf(r);
+      if (state.matches("received") || state.matches("waitingForRegistration")) {
+        if (await this.waitsForRegistration(r)) {
+          if (state.matches("received")) await this.step(r, { type: "WAIT_FOR_REGISTRATION" });
+          continue;
+        }
+        if (state.matches("waitingForRegistration")) {
+          await this.step(r, { type: "REGISTRATION_SETTLED" });
+        }
+        // Verified first; nothing is opened, checked with the venue or stored during the hold.
+        const refusal = await this.verify(r);
+        await this.step(
+          r,
+          refusal === null ? { type: "VERIFIED" } : { type: "REFUSED", reason: refusal },
+        );
+      }
+      if (this.stateOf(r).matches(HOLD) && this.clock.ended(r.id)) await this.release(r);
+    }
+  }
+
+  /** The hold ended or place now was tapped: applied, unless it expired meanwhile. */
+  private async release(r: StoredKeyRequest): Promise<void> {
+    const expires = Date.parse((r.body as KeyRequestV2Body).expires_at);
+    const expired = expires <= this.deps.now().getTime();
+    await this.step(r, { type: expired ? "EXPIRE" : "RELEASE" });
+  }
+
+  /** The requests in the item store, each unsettled one noted under its strategy and slot. */
+  private async readPending(): Promise<StoredKeyRequest[]> {
     const requests = await this.deps.store.keyRequests();
     this.pending.clear();
     for (const r of requests) {
       const strategy = (r.body as { strategy?: unknown } | null)?.strategy;
       if (isV2(r) && typeof strategy === "string") this.pending.set(r.id, `${strategy}/${r.role}`);
     }
-    const taps = this.deps.telegram?.takeTaps((id) => this.held.has(id)) ?? [];
-    for (const tap of taps) {
-      const r = requests.find((x) => x.id === tap.id);
-      if (r !== undefined && this.held.has(r.id)) await this.tap(r, tap);
+    return requests;
+  }
+
+  private stateOf(r: StoredKeyRequest): KeySnapshot {
+    return this.machines.get(r.id) ?? keyMachine.resolveState({ value: "received" });
+  }
+
+  /** One transition of the request's machine, then its effects, in order. */
+  private async step(r: StoredKeyRequest, event: KeyEvent): Promise<void> {
+    const [next, actions] = transition(keyMachine, this.stateOf(r), event);
+    this.machines.set(r.id, next);
+    this.clock.follow(r.id, next.matches(HOLD));
+    if (next.status === "done") {
+      this.machines.delete(r.id);
+      this.pending.delete(r.id);
+      // Handled either way: a refused request is not retried, the human submits a new one.
+      await this.deps.store.deleteKeyRequest(r.pos);
     }
-    const now = this.deps.now().getTime();
-    for (const r of await this.deps.store.keyRequests()) {
-      if (!this.held.has(r.id)) {
-        if (await this.waitsForRegistration(r)) continue;
-        // Verified first; nothing is opened, checked with the venue or stored during the hold.
-        const refusal = await this.verify(r);
-        if (refusal !== null) {
-          await this.done(r, `refused: ${refusal}`);
-          continue;
+    const code = shortCode(r.id);
+    const bot = this.deps.telegram;
+    for (const action of actions) {
+      const params = action.params as { message?: string; kind?: KeyNotice; detail?: string };
+      switch (action.type) {
+        case "notify":
+          if (params.kind === "confirm") {
+            bot?.confirm(
+              r.id,
+              zh.keyConfirm(code, r.body as KeyRequestV2Body, this.clock.seconds, r.role),
+              zh.REQUEST_BUTTONS,
+            );
+          } else if (params.kind === "undone") {
+            this.settle(r, "undone in Telegram", zh.requestOutcome(code, "undone"));
+          } else if (params.kind === "applied" || params.kind === "refused") {
+            const detail = params.detail ?? "";
+            // Refused before its hold, it has no message to edit: an alert says it.
+            const held = event.type !== "REFUSED";
+            this.settle(r, detail, held ? zh.requestOutcome(code, params.kind, detail) : undefined);
+          }
+          break;
+        case "markUsed":
+          await this.deps.vault.markUsed(r.id, (r.body as KeyRequestV2Body).expires_at);
+          break;
+        case "apply": {
+          const result = await this.handle(r);
+          await this.step(r, {
+            type: result.ok ? "APPLIED" : "APPLY_FAILED",
+            message: result.message,
+          });
+          break;
         }
-        this.held.set(r.id, now + (this.deps.holdMs ?? DEFAULT_HOLD_MS));
-        this.deps.telegram?.confirm(
-          r.id,
-          zh.keyConfirm(shortCode(r.id), r.body as KeyRequestV2Body, this.holdSeconds, r.role),
-          zh.REQUEST_BUTTONS,
-        );
+        case "alert":
+          // Without a bot, settling already alerted.
+          if (bot != null)
+            this.deps.alerts.alert(`key request ${r.id.slice(0, 12)}: ${params.message}`);
+          break;
       }
-      if (now >= (this.held.get(r.id) ?? Infinity)) await this.apply(r);
     }
   }
 
@@ -130,47 +313,11 @@ export class KeyIntake {
 
   /** Whether a request with this id is in its hold here; its taps belong to key intake. */
   holds(id: string): boolean {
-    return this.held.has(id);
+    return this.clock.holds(id);
   }
 
-  private get holdSeconds(): number {
-    return (this.deps.holdMs ?? DEFAULT_HOLD_MS) / 1000;
-  }
-
-  private async tap(r: StoredKeyRequest, tap: Tap): Promise<void> {
-    const bot = this.deps.telegram;
-    if (tap.kind === "now") {
-      bot?.answer(tap.callbackId, zh.TAP.applying);
-      await this.apply(r);
-      return;
-    }
-    // Undone for good: marked used, so the same request can never be applied later.
-    await this.deps.vault.markUsed(r.id, (r.body as KeyRequestV2Body).expires_at);
-    bot?.answer(tap.callbackId, zh.TAP.undone);
-    await this.done(r, "undone in Telegram", zh.requestOutcome(shortCode(r.id), "undone"));
-  }
-
-  private async apply(r: StoredKeyRequest): Promise<void> {
-    const result = await this.handle(r);
-    const code = shortCode(r.id);
-    await this.done(
-      r,
-      result.message,
-      result.ok
-        ? zh.requestOutcome(code, "applied", result.message)
-        : zh.requestOutcome(code, "refused", result.message),
-    );
-    // A key the venue check refuses is an alert as well as the edit.
-    if (!result.ok && this.deps.telegram != null) {
-      this.deps.alerts.alert(`key request ${r.id.slice(0, 12)}: ${result.message}`);
-    }
-  }
-
-  /** Handled either way: a refused request is not retried, the human submits a new one. */
-  private async done(r: StoredKeyRequest, outcome: string, settled?: string): Promise<void> {
-    this.held.delete(r.id);
-    this.pending.delete(r.id);
-    await this.deps.store.deleteKeyRequest(r.pos);
+  /** The edit of the message with the buttons, or an alert when there is none. */
+  private settle(r: StoredKeyRequest, outcome: string, settled?: string): void {
     const bot = this.deps.telegram;
     if (bot != null && settled !== undefined && bot.confirmed(r.id)) bot.settle(r.id, settled);
     else this.deps.alerts.alert(`key request ${r.id.slice(0, 12)}: ${outcome}`);
