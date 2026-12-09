@@ -112,6 +112,7 @@ class ItemClient:
         subaccount: str,
         ttl: timedelta = timedelta(minutes=15),
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
+        slot: str | None = None,
     ) -> None:
         self._tables = tables
         self._strategy = strategy
@@ -121,13 +122,15 @@ class ItemClient:
         self._subaccount = subaccount
         self._ttl = ttl
         self._now = now
+        # A strategy registered by a manifest signs version 2 items naming its trade slot.
+        self._slot = slot
         last = tables.max_nonce(strategy)
         self._next_nonce = 0 if last is None else last + 1
 
     def submit(self, action: Mapping[str, Any]) -> str:
         nonce = self._next_nonce
-        body = {
-            "version": 1,
+        body: dict[str, Any] = {
+            "version": 1 if self._slot is None else 2,
             "type": "item",
             "strategy": self._strategy,
             "nonce": nonce,
@@ -136,6 +139,8 @@ class ItemClient:
             "subaccount": self._subaccount,
             "action": dict(action),
         }
+        if self._slot is not None:
+            body["slot"] = self._slot
         sealed = seal(body, self._key)
         self._tables.insert_item(sealed, self._strategy, nonce)
         self._next_nonce = nonce + 1

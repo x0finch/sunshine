@@ -36,7 +36,9 @@ def _required(name: str) -> str:
     return value
 
 
-def signer_from_env(strategy: str, environment: str, main_dsn: str | None) -> SignerBroker | None:
+def signer_from_env(
+    strategy: str, environment: str, main_dsn: str | None, slot: str | None = None
+) -> SignerBroker | None:
     item_store = os.environ.get("ITEM_STORE_URL")
     if not item_store:
         return None
@@ -51,6 +53,7 @@ def signer_from_env(strategy: str, environment: str, main_dsn: str | None) -> Si
         receipt_key=receipt_key,
         env=ITEM_ENVS[environment],
         subaccount=_required("ARB_SUBACCOUNT"),
+        slot=slot,
     )
     broker = SignerBroker(client)
     recover_opens(broker, item_store, strategy)

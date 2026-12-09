@@ -54,6 +54,9 @@ class Child:
     name: str
     cmd: Sequence[str]
     env: Callable[[], Mapping[str, str] | None]
+    # The strategy a halt applies to; several children can serve one strategy.
+    strategy: str = ""
+    spawn: Spawn | None = None
     process: Process | None = None
     exits: list[datetime] = field(default_factory=list)
     next_start: datetime | None = None
@@ -79,10 +82,19 @@ class Supervisor:
         self.children: dict[str, Child] = {}
 
     def add(
-        self, name: str, cmd: Sequence[str], env: Callable[[], Mapping[str, str] | None]
+        self,
+        name: str,
+        cmd: Sequence[str],
+        env: Callable[[], Mapping[str, str] | None],
+        strategy: str | None = None,
+        spawn_: Spawn | None = None,
     ) -> None:
         """`env` is read at every start; None means the child cannot start yet (no key)."""
-        self.children[name] = Child(name, cmd, env)
+        self.children[name] = Child(name, cmd, env, strategy or name, spawn_)
+
+    def of(self, strategy: str) -> list[str]:
+        """Every child serving a strategy."""
+        return [c.name for c in self.children.values() if c.strategy == strategy]
 
     def remove(self, name: str) -> None:
         """Stop a child for good: its strategy was taken off or its configuration changed."""
@@ -120,7 +132,7 @@ class Supervisor:
                 if len(child.exits) >= CRASH_LIMIT:
                     child.halted = True
                     self._halts.halt(
-                        child.name, f"exited {len(child.exits)} times in {CRASH_WINDOW}"
+                        child.strategy, f"exited {len(child.exits)} times in {CRASH_WINDOW}"
                     )
                     log.error(f"{child.name} halted after repeated exits; not restarting")
                     continue
@@ -130,7 +142,7 @@ class Supervisor:
             if child.halted:
                 # A strategy halted for any other reason keeps running so it can still watch
                 # its positions; one halted for crashing waits for a human's resume.
-                if self._halts.halted(child.name):
+                if self._halts.halted(child.strategy):
                     continue
                 child.halted, child.exits = False, []
             if child.next_start is not None and now < child.next_start:
@@ -138,7 +150,7 @@ class Supervisor:
             env = child.env()
             if env is None:
                 continue
-            child.process = self._spawn(child.cmd, env)
+            child.process = (child.spawn or self._spawn)(child.cmd, env)
             child.next_start = None
             log.info(f"started {child.name}")
 

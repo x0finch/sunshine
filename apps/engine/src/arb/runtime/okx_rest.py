@@ -49,6 +49,20 @@ def _decimal(raw: Any) -> Decimal | None:
     return Decimal(raw) if raw not in (None, "") else None
 
 
+def _contract(row: dict[str, Any], family: str) -> OptionContract:
+    return OptionContract(
+        instrument_id=row["instId"],
+        family=family,
+        kind=OptionKind.PUT if row["optType"] == "P" else OptionKind.CALL,
+        strike=Decimal(row["stk"]),
+        expiry=datetime.fromtimestamp(int(row["expTime"]) / 1000, UTC),
+        multiplier=Decimal(row["ctVal"]) * Decimal(row["ctMult"]),
+        lot_size=Decimal(row["lotSz"]),
+        min_quantity=Decimal(row["minSz"]),
+        price_tick=Decimal(row["tickSz"]),
+    )
+
+
 class OkxRest:
     """The few OKX endpoints the framework adapter does not cover.
 
@@ -61,7 +75,10 @@ class OkxRest:
         self._demo = demo
         self._check_time_ms = check_time_ms
         self._client = httpx.Client(
-            base_url=BASE_URL, timeout=HTTP_TIMEOUT_SECS, headers={"User-Agent": USER_AGENT}
+            # Only a local rehearsal points this at a fake venue.
+            base_url=os.environ.get("OKX_REST_BASE_URL") or BASE_URL,
+            timeout=HTTP_TIMEOUT_SECS,
+            headers={"User-Agent": USER_AGENT},
         )
 
     def close(self) -> None:
@@ -185,17 +202,7 @@ class OkxRest:
             if row.get("state") != "live":
                 continue
             symbol = row["instId"]
-            contract = OptionContract(
-                instrument_id=symbol,
-                family=family,
-                kind=OptionKind.PUT if row["optType"] == "P" else OptionKind.CALL,
-                strike=Decimal(row["stk"]),
-                expiry=datetime.fromtimestamp(int(row["expTime"]) / 1000, UTC),
-                multiplier=Decimal(row["ctVal"]) * Decimal(row["ctMult"]),
-                lot_size=Decimal(row["lotSz"]),
-                min_quantity=Decimal(row["minSz"]),
-                price_tick=Decimal(row["tickSz"]),
-            )
+            contract = _contract(row, family)
             ticker = tickers.get(symbol, {})
             bid, ask = _decimal(ticker.get("bidPx")), _decimal(ticker.get("askPx"))
             quotes.append(
@@ -210,6 +217,38 @@ class OkxRest:
                 )
             )
         return quotes
+
+    def instrument(self, symbol: str, family: str) -> OptionContract | None:
+        """One option's terms from the venue's definition, or None if it is not listed."""
+        rows = self._get(
+            "/api/v5/public/instruments",
+            {"instType": "OPTION", "instFamily": family, "instId": symbol},
+            signed=False,
+        )
+        row = next((r for r in rows if r.get("instId") == symbol), None)
+        if row is None or row.get("state", "live") != "live":
+            return None
+        return _contract(row, family)
+
+    def option_quote(self, contract: OptionContract) -> OptionQuote:
+        """Book, mark and Black-Scholes delta of one option, as the venue has them now."""
+        snap = self.snapshot(contract.instrument_id)
+        greeks = self._get(
+            "/api/v5/public/opt-summary", {"instFamily": contract.family}, signed=False
+        )
+        row: dict[str, Any] = next(
+            (r for r in greeks if r.get("instId") == contract.instrument_id), {}
+        )
+        delta = _decimal(row.get("deltaBS"))
+        return OptionQuote(
+            contract=contract,
+            bid=snap.bid,
+            ask=snap.ask,
+            delta=delta,
+            mark=snap.mark,
+            ts=snap.ts,
+            greeks_ts=snap.ts if delta is not None else None,
+        )
 
     def snapshot(self, symbol: str) -> Snapshot:
         """Top of book and mark of one contract, as the venue has them right now.

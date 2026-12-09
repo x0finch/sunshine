@@ -141,7 +141,11 @@ the hash of its content in the main database (`manifests`, `code_bundles`,
 `strategy_settings`), and nobody can change or remove a stored row, not even the database
 owner. The control API records which agent submitted each and shows an agent only its own.
 An agent may also ask for its manifest to be enabled; that only puts it on the console's list
-(`GET /v1/enable-requests`) and changes nothing else.
+(`GET /v1/enable-requests`) and changes nothing else. No two strategies share a subaccount:
+the control API refuses a manifest in another strategy's subaccount, and the supervisor and
+the signer each refuse to put one live there, from what each holds. One agent may have at
+most `AGENT_MAX_STRATEGIES` strategies (20) and store at most `AGENT_MAX_STORED` versions
+(500); raise them on the engine if an agent needs more.
 
 Nothing an agent submits runs. The supervisor starts an agent strategy only after it has
 verified your passkey over a registration that carries the manifest, has found that exact
@@ -150,8 +154,39 @@ manifest names, and the risk file in the release with the hash it names. A new v
 manifest is a new hash; the approved one keeps running until you approve the new one, and
 the new one must name the approved one as `previous`. Keys follow the approval: a read key
 is accepted only for a `read` slot of the approved manifest, and the strategy waits until
-every read slot holds one. Until process isolation (batch 4) and the remote host (batch 5)
-exist, the supervisor logs `approved; waits for …` and starts nothing for it.
+every read slot holds one. Until the remote host (batch 5) exists, an approved remote
+strategy logs `approved; waits for a remote host` and starts nothing.
+
+### Hosted code and how it is confined
+
+The supervisor runs as root for one reason: to start children. Every child drops to an
+unprivileged uid with `no_new_privs`: built-in strategies and a hosted strategy's warden to
+10001 (`SUPERVISOR_CHILD_UID`), hosted code to a uid of its own (20001–20999). A hosted
+strategy is three processes:
+
+- **egress** (uid 10001): a CONNECT proxy on a Unix socket in the strategy's directory. It
+  lets out only the manifest's hosts, by name, on port 443, to public addresses.
+- **warden** (uid 10001): holds the risk gate, the `OrderRouter`, the item key and the read
+  key of the manifest's first read slot. It takes order requests from the code over a
+  second socket and checks each against the manifest and the gate.
+- **hosted code** (its own uid): no database connection and no key but its read key. New
+  network, mount, IPC and UTS namespaces, so the only way out is the two sockets; `/proc`
+  shows it only its own processes; `/tmp`, `/run`, `/home`, `/root`, the other strategies'
+  directories and every path in `HOSTED_HIDE` are empty to it; its code is read-only under
+  `/sandbox/code`. Limits on memory, CPU, processes, open files and file size
+  (`HOSTED_MEMORY_BYTES`, `HOSTED_CPU_SECONDS`, `HOSTED_PROCESSES`, `HOSTED_OPEN_FILES`,
+  `HOSTED_FILE_BYTES`).
+
+The namespaces need `CAP_SYS_ADMIN` in the supervisor (a Fly machine has it; Docker needs
+`--cap-add SYS_ADMIN`). At start the supervisor tries the whole confinement on a test child
+and logs `hosted mode: available` or `hosted mode refused: <why>`; when refused, hosted
+strategies do not start and built-in and remote ones are unaffected. To check a machine:
+
+    python -m arb.hosted.selftest
+
+It starts hostile strategies under the real confinement and prints `PASS` or `FAIL` for
+each thing they try (read a secret, see or signal another process, leave by any way but the
+proxy, write their code, exhaust memory, CPU or processes).
 
 ## 7. First demo order
 
@@ -175,7 +210,5 @@ has only met a fake venue so far; this is its first contact with OKX.
 - The signer keeps registrations in its own database. If that database is lost, it forgets
   them and refuses every strategy's items until you put each live again; it also turns
   tighten-only, as it does whenever it finds receipts but no state of its own.
-- Strategy processes run as the same system user as the supervisor; the design wants a
-  separate user per process, which needs the image to run the supervisor as root.
 - Receipts carry no fee; a fill recorded from a receipt has a fee of zero, and the venue
   poller's account figures are the source for fees.

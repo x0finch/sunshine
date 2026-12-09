@@ -65,7 +65,8 @@ node $S/browser.cjs > $S/human.log 2>&1 &
 HUMAN=$!
 for i in $(seq 60); do [ -f $S/passkey.json ] && break; sleep 1; done
 
-docker run -d --name sim-sup --network host -v $S:/sim:ro \
+# SYS_ADMIN lets the supervisor confine hosted code in namespaces; /sim holds the run's keys.
+docker run -d --name sim-sup --network host --cap-add SYS_ADMIN -e HOSTED_HIDE=/sim -v $S:/sim:ro \
   -e SUPERVISOR_DATABASE_URL=postgresql://arb_supervisor:arbsup-sim@$H/mainsim \
   -e ITEM_STORE_SUPERVISOR_URL=postgresql://item_supervisor:supervisor-sim@$H/itemsim \
   -e ITEM_STORE_ENGINE_URL=postgresql://item_engine:engine-sim@$H/itemsim \
@@ -115,6 +116,10 @@ docker logs sim-sup > $S/supervisor.log 2>&1; docker logs sim-signer > $S/signer
   echo "supervisor role reading fills: $(psql postgresql://arb_supervisor:arbsup-sim@$H/mainsim -tAc 'SELECT count(*) FROM fills' 2>&1 | head -1)"
   echo "agent (through the control API, as the console will over MCP):"
   (cd $R/apps/engine && uv run -q python $HERE/agent.py "$CONTROL_TOKEN" "$PG/mainsim" 2>&1 | grep -v UV_NATIVE) | sed 's/^/  /'
+  echo "hosted code confinement (in the engine image, hostile strategies):"
+  docker run --rm --cap-add SYS_ADMIN sunshine-engine-v2 python -m arb.hosted.selftest 2>&1 | grep "^PASS\|^FAIL\|passed," | sed 's/^/  /'
+  echo "  without CAP_SYS_ADMIN: $(docker run --rm sunshine-engine-v2 python -m arb.hosted.selftest --expect-refusal 2>&1 | grep "^PASS\|^FAIL")"
+  echo "  supervisor: $(docker logs sim-sup 2>&1 | grep -m1 "hosted mode")"
   sleep 3
   echo "  agent strategy in the list (id | enabled | approved): $(psql $PG/mainsim -tAc "SELECT id || ' | ' || enabled || ' | ' || (approved_hash IS NOT NULL) FROM strategies WHERE kind = 'agent'")"
 } > $S/checks.tmp && mv $S/checks.tmp $S/checks.txt

@@ -19,9 +19,10 @@ from datetime import UTC, datetime
 
 import psycopg
 
-from arb.supervisor import passkey
+from arb.supervisor import passkey, sandbox
 from arb.supervisor.agents import AgentRun, PgManifestStore, prepare
 from arb.supervisor.envelope import intake_key
+from arb.supervisor.hosted import HostedLauncher
 from arb.supervisor.intake import PgKeyRequestTables, ReadKeyIntake
 from arb.supervisor.procs import Supervisor, child_env
 from arb.supervisor.secrets import PgSecretTables, SecretStore
@@ -109,8 +110,12 @@ def run() -> None:
         book.approved_manifest,
     )
     engine_item_store = _required("ITEM_STORE_ENGINE_URL")
-    supervisor = Supervisor(PgHalts(main_dsn), now)
+    # Root only to start children: every child drops to an unprivileged uid first.
+    supervisor = Supervisor(PgHalts(main_dsn), now, sandbox.unprivileged_spawn)
     base = dict(os.environ)
+    refusal = sandbox.probe()
+    log.warning("hosted mode: available" if refusal is None else f"hosted mode refused: {refusal}")
+    launcher = HostedLauncher(supervisor, manifests, secrets, base, engine_item_store, refusal)
     python = [sys.executable, "-m"]
     # A local rehearsal may start a stand-in for the live node; a live supervisor never does.
     node_module = os.environ.get("SUPERVISOR_CHILD_MODULE", "arb.main")
@@ -142,13 +147,8 @@ def run() -> None:
             manifests,
             lambda slot: secrets.has_read_key(strategy.id, slot),
         )
-        if isinstance(run, AgentRun):
-            # Approved and complete, but nothing hosts it yet: hosted code needs the process
-            # isolation of batch 4, and a remote strategy the host of batch 5.
-            what = "process isolation" if run.manifest["mode"] == "hosted" else "a remote host"
-            reason = f"approved; waits for {what}"
-        else:
-            reason = run
+        # Approved and complete, but nothing hosts a remote strategy yet (batch 5).
+        reason = "approved; waits for a remote host" if isinstance(run, AgentRun) else run
         if waiting.get(strategy.id) != reason:
             waiting[strategy.id] = reason
             log.warning(f"{strategy.id} manifest {strategy.approved_hash[:12]}: {reason}")
@@ -190,17 +190,21 @@ def run() -> None:
         try:
             stops, starts = plan(book.tick(), running)
             for name in stops:
-                supervisor.remove(name)
+                # Every child of the strategy; for hosted code, also whatever it forked.
+                launcher.stop(name)
                 ports.pop(name, None)
                 waiting.pop(name, None)
                 del running[name]
             for strategy in starts:
+                running[strategy.id] = strategy.run_hash()
+                if strategy.kind == "agent" and launcher.is_hosted(strategy):
+                    launcher.start(strategy)
+                    continue
                 supervisor.add(
                     strategy.id, [*python, node_module], functools.partial(strategy_env, strategy)
                 )
-                running[strategy.id] = strategy.run_hash()
             for strategy_id in intake.tick():
-                supervisor.restart(strategy_id)
+                launcher.restart(strategy_id)
         except Exception:
             # The strategy list and key intake are off the order path: report it and keep
             # what runs running.
