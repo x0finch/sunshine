@@ -48,7 +48,10 @@
         "type": { "const": "strategy_registration" },
         "action": { "const": "disable" },
         "strategy": { "$ref": "defs.schema.json#/$defs/strategy" },
-        "manifest_hash": { "$ref": "defs.schema.json#/$defs/hash" },
+        "manifest_hash": {
+          "description": "The hash of the manifest taken off; a reader refuses a disable whose hash is not the one it holds as approved and live for the strategy.",
+          "$ref": "defs.schema.json#/$defs/hash"
+        },
         "nonce": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
         "expires_at": { "$ref": "defs.schema.json#/$defs/timestamp" }
       }

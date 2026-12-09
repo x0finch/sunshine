@@ -76,6 +76,16 @@ Rules a schema cannot express, run by every reader in code (`arb.items.contracts
 total at most 1 MiB in UTF-8; a registration's id is its body's hash and an enable's
 `strategy` is its manifest's `id`.
 
+Rules about what a reader already holds, run by the signer and the supervisor:
+
+- **`previous`**: an enable is accepted only when its manifest's `previous` is the hash of
+  the manifest last approved for that strategy (null when it never had one), or when it
+  carries that same manifest again (putting a version back live after a disable). Two
+  versions cannot both replace the same one, and an older approval cannot come back.
+- **disable**: its `manifest_hash` must be the hash of the manifest approved and live.
+- **subaccount**: an item version 2 and a key request version 2 repeat the manifest's
+  `subaccount` for the human and the digest; a reader refuses one that differs.
+
 Vectors: `vectors/manifest.json`, `code_bundle.json`, `registration.v2.json`, `item.v2.json`,
 `order_request.json` (from `uv run python scripts/make_manifest_vectors.py` in `apps/engine`)
 and `key_intake.v2.json` (then `node scripts/make-intake-vector-v2.ts` in `apps/signer`).

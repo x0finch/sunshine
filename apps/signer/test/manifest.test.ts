@@ -270,27 +270,54 @@ describe("keys and sequence", () => {
     expect(await w.waiting(later)).toBe(true);
   });
 
-  it("takes a new version only if it names the live one, and a disable only for it", async () => {
+  it("takes a new version only if it names the last approved one", async () => {
     const s = await live();
     const stray = { ...HOSTED, title: "another", previous: "cd".repeat(32) };
     enable(stray);
     await s.tick();
-    expect(w.alerts.join("\n")).toMatch(/refused: does not replace the live manifest/);
-    const next = limits({ max_size: "1" });
-    next.previous = manifestHash(HOSTED);
+    expect(w.alerts.join("\n")).toMatch(/refused: does not replace the manifest last approved/);
+    const next = { ...limits({ max_size: "1" }), previous: manifestHash(HOSTED) };
     enable(next);
     await s.tick();
     const two = open({ size: "2" });
     await s.tick();
     expect(detail(two)).toBe("size 2 exceeds 1");
-    register({ action: "disable", manifest_hash: manifestHash(HOSTED) });
+    // Another version naming the first: the first is no longer the last approved.
+    enable({ ...limits({ max_size: "4" }), previous: manifestHash(HOSTED) });
+    await s.tick();
+    expect(w.alerts.filter((a) => /does not replace/.test(a))).toHaveLength(2);
+  });
+
+  it("refuses a first enable that names a previous manifest", async () => {
+    const s = w.signer();
+    await s.start();
+    enable({ ...HOSTED, previous: "cd".repeat(32) });
+    await s.tick();
+    expect(w.alerts.join("\n")).toMatch(/names a previous manifest, but none was approved/);
+  });
+
+  it("takes a disable only for the live manifest, and remembers it after", async () => {
+    const s = await live();
+    register({ action: "disable", manifest_hash: "cd".repeat(32) });
     await s.tick();
     expect(w.alerts.join("\n")).toMatch(/refused: names a manifest that is not the live one/);
-    register({ action: "disable", manifest_hash: manifestHash(next) });
+    register({ action: "disable", manifest_hash: manifestHash(HOSTED) });
     await s.tick();
     const off = open({ size: "1" });
     await s.tick();
     expect(detail(off)).toMatch(`strategy ${STRATEGY} is not registered`);
+    // After a restart, a new version must still name the one taken off, or be it again.
+    const restarted = w.signer();
+    await restarted.start();
+    enable({ ...HOSTED, title: "fresh start" });
+    await restarted.tick();
+    expect(w.alerts.join("\n")).toMatch(/refused: does not replace the manifest last approved/);
+    enable(HOSTED);
+    await restarted.tick();
+    // Back live with the same manifest; the refused item spent no nonce.
+    const back = open({ size: "1", price: "0.0156" }, { nonce: 0 });
+    await restarted.tick();
+    expect(await w.waiting(back)).toBe(true);
   });
 
   it("leaves a strategy registered by version 1 on version 1 items", async () => {

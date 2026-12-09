@@ -80,7 +80,8 @@ def remote(previous: str | None = None) -> dict[str, Any]:
         "description": "",
         "mode": "remote",
         "subaccount": "sub-btc-02",
-        "risk": {"name": "risk.yaml", "hash": "ab" * 32},
+        # A risk file whose name has a dot after "risk", as config/risk.pm_updown.yaml.
+        "risk": {"name": "risk.pm_updown.yaml", "hash": "cd" * 32},
         "keys": copy.deepcopy(KEYS),
         "limits": copy.deepcopy(LIMITS) | {"max_size": "1", "max_open_contracts": "2"},
         "hosts": [],

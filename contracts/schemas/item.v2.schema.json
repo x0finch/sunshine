@@ -40,7 +40,12 @@
         },
         "expires_at": { "$ref": "defs.schema.json#/$defs/timestamp" },
         "env": { "enum": ["preview", "release"] },
-        "subaccount": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "subaccount": {
+          "description": "Repeats the approved manifest's subaccount for the human and the signer's digest; the signer refuses an item whose subaccount is not the manifest's.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
         "action": {
           "oneOf": [
             { "$ref": "item.schema.json#/$defs/open" },

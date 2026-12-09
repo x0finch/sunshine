@@ -60,6 +60,8 @@ export interface Loaded {
   meta: Meta;
   nonces: Record<string, number>;
   registry: Record<string, RegistryEntry>;
+  /** The manifest last approved for each strategy, kept after a disable. */
+  approved: Record<string, Manifest>;
   items: ItemRow[];
   outbox: Sealed<ReceiptBody>[];
 }
@@ -113,6 +115,9 @@ export class StateDb {
                 manifest: (x.manifest as Manifest | null) ?? null,
               },
         ]),
+      ),
+      approved: Object.fromEntries(
+        r.filter((x) => x.manifest !== null).map((x) => [x.strategy, x.manifest as Manifest]),
       ),
       items: i.map((x) => ({
         pos: x.pos,
@@ -232,12 +237,13 @@ async function write(tx: StateDatabase, change: Change): Promise<void> {
       publicKey: entry?.publicKey ?? null,
       subaccount: entry?.subaccount ?? null,
       limits: entry?.limits ?? null,
-      manifest: entry?.manifest ?? null,
     };
+    // A disable keeps the manifest: it stays the one a new version must name as `previous`.
+    const set = entry === null ? v : { ...v, manifest: entry.manifest ?? null };
     await tx
       .insert(registry)
-      .values({ strategy, ...v })
-      .onConflictDoUpdate({ target: registry.strategy, set: v });
+      .values({ strategy, ...v, manifest: entry?.manifest ?? null })
+      .onConflictDoUpdate({ target: registry.strategy, set });
   }
   for (const row of change.items ?? []) {
     await tx

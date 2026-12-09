@@ -56,8 +56,8 @@
         "mode": "remote",
         "subaccount": "sub-btc-02",
         "risk": {
-          "name": "risk.yaml",
-          "hash": "abababababababababababababababababababababababababababababababab"
+          "name": "risk.pm_updown.yaml",
+          "hash": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
         },
         "keys": [
           {
@@ -82,7 +82,7 @@
         "hosts": [],
         "previous": null
       },
-      "hash": "3f4c68ea3bc0c7435a42be4c6b2624285e07ca3302d7b0a0fcf8a71202f06cb0"
+      "hash": "51af5351ec71aa7a090cbf9c58742c2460d4d4fa314c90951b53456b2668e180"
     },
     {
       "name": "remote, replacing the one above",
@@ -95,8 +95,8 @@
         "mode": "remote",
         "subaccount": "sub-btc-02",
         "risk": {
-          "name": "risk.yaml",
-          "hash": "abababababababababababababababababababababababababababababababab"
+          "name": "risk.pm_updown.yaml",
+          "hash": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
         },
         "keys": [
           {
@@ -119,9 +119,9 @@
           "max_notional": "2"
         },
         "hosts": [],
-        "previous": "3f4c68ea3bc0c7435a42be4c6b2624285e07ca3302d7b0a0fcf8a71202f06cb0"
+        "previous": "51af5351ec71aa7a090cbf9c58742c2460d4d4fa314c90951b53456b2668e180"
       },
-      "hash": "84a2579b293898a15249439524c495674c3a07ca542e4baaf6898233d06a5056"
+      "hash": "65546e41f94ceb76a12fa3564905e296328349f2524abb1df7fe525883176872"
     }
   ],
   "invalid": [
@@ -698,8 +698,8 @@
         "mode": "remote",
         "subaccount": "sub-btc-02",
         "risk": {
-          "name": "risk.yaml",
-          "hash": "abababababababababababababababababababababababababababababababab"
+          "name": "risk.pm_updown.yaml",
+          "hash": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
         },
         "keys": [
           {
@@ -741,8 +741,8 @@
         "mode": "remote",
         "subaccount": "sub-btc-02",
         "risk": {
-          "name": "risk.yaml",
-          "hash": "abababababababababababababababababababababababababababababababab"
+          "name": "risk.pm_updown.yaml",
+          "hash": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
         },
         "keys": [
           {

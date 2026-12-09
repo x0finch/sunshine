@@ -25,7 +25,12 @@
         "version": { "const": 2 },
         "type": { "const": "key_request" },
         "strategy": { "$ref": "defs.schema.json#/$defs/strategy" },
-        "subaccount": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "subaccount": {
+          "description": "Repeats the approved manifest's subaccount; each recipient refuses a request whose subaccount is not the manifest's.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
         "manifest": {
           "description": "Hash of the approved manifest whose slots these are.",
           "$ref": "defs.schema.json#/$defs/hash"

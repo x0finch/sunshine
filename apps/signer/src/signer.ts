@@ -60,6 +60,8 @@ interface Memory {
   nonces: Record<string, number>;
   tightenOnly: string | null;
   registry: Record<string, RegistryEntry>;
+  /** The manifest last approved for each strategy, live or taken off. */
+  approved: Record<string, Manifest>;
   registrationPos: number;
 }
 
@@ -110,6 +112,7 @@ const emptyMemory = (): Memory => ({
   nonces: {},
   tightenOnly: null,
   registry: {},
+  approved: {},
   registrationPos: 0,
 });
 
@@ -171,6 +174,7 @@ export class Signer {
         nonces: loaded.nonces,
         tightenOnly: meta.tightenOnly,
         registry: loaded.registry,
+        approved: loaded.approved,
         registrationPos: meta.registrationPos,
       };
       rebuild = meta.rebuild;
@@ -483,17 +487,25 @@ export class Signer {
     return this.state.registry[name]?.manifest ?? null;
   }
 
-  /** Why a verified version 2 registration does not follow from what is live, or null. */
+  /**
+   * Why a verified version 2 registration does not follow from what is approved, or null. An
+   * enable must name the manifest last approved for the strategy as `previous` (null if none),
+   * or carry that same manifest again; a disable must name the live one.
+   */
   private sequenceRefusal(d: Decision): string | null {
-    const live = this.state.registry[d.strategy]?.manifest ?? null;
-    const liveHash = live === null ? null : manifestHash(live);
     if (d.action === "disable") {
       if (d.manifestHash === null) return null;
+      const live = this.state.registry[d.strategy]?.manifest ?? null;
+      const liveHash = live === null ? null : manifestHash(live);
       return liveHash === d.manifestHash ? null : "names a manifest that is not the live one";
     }
-    if (d.manifest === null || liveHash === null) return null;
-    // A new version must name the one it replaces, so an older approval cannot come back.
-    return d.manifest.previous === liveHash ? null : "does not replace the live manifest";
+    if (d.manifest === null) return null;
+    const last = this.state.approved[d.strategy];
+    const lastHash = last === undefined ? null : manifestHash(last);
+    if (d.manifestHash === lastHash || d.manifest.previous === lastHash) return null;
+    return lastHash === null
+      ? "names a previous manifest, but none was approved for this strategy"
+      : "does not replace the manifest last approved";
   }
 
   /**
@@ -990,6 +1002,10 @@ export class Signer {
     }
     Object.assign(this.state.nonces, change.nonces);
     Object.assign(this.state.registry, change.registry);
+    for (const [name, entry] of Object.entries(change.registry ?? {})) {
+      if (entry?.manifest != null) this.state.approved[name] = entry.manifest;
+      else if (entry !== null) delete this.state.approved[name];
+    }
   }
 
   /**

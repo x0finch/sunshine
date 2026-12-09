@@ -44,7 +44,7 @@
       "enum": ["hosted", "remote"]
     },
     "subaccount": {
-      "description": "The one venue subaccount this strategy trades in.",
+      "description": "The one venue subaccount this strategy trades in. Items and key requests of the strategy repeat it, and every reader refuses one whose subaccount is not the approved manifest's.",
       "type": "string",
       "minLength": 1,
       "maxLength": 64
@@ -72,14 +72,14 @@
       "$ref": "defs.schema.json#/$defs/hash"
     },
     "risk": {
-      "description": "The risk file in the release whose caps bound this strategy's gate, and the SHA-256 of its bytes. The engine refuses to start the strategy when the file in the release has another hash.",
+      "description": "The risk file in the release (one of config/risk*.yaml, a file name without a path) whose caps bound this strategy's gate, and the SHA-256 of its bytes. The engine refuses to start the strategy when the file in the release has another hash.",
       "type": "object",
       "additionalProperties": false,
       "required": ["name", "hash"],
       "properties": {
         "name": {
           "type": "string",
-          "pattern": "^risk[a-z0-9_-]{0,48}\\.yaml$"
+          "pattern": "^risk(\\.[a-z0-9_-]{1,48})?\\.yaml$"
         },
         "hash": {
           "$ref": "defs.schema.json#/$defs/hash"
@@ -132,7 +132,7 @@
       }
     },
     "previous": {
-      "description": "Hash of the manifest this one replaces, or null for a strategy's first.",
+      "description": "Hash of the manifest this one replaces, or null for a strategy's first. A reader accepts an enable only when previous is the hash of the manifest last approved for that strategy (null when it never had one), or when the enable carries that same manifest again; so two versions cannot both replace the same one, and an older approval cannot come back.",
       "oneOf": [
         {
           "$ref": "defs.schema.json#/$defs/hash"
