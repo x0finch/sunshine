@@ -21,7 +21,7 @@ export interface EnableRow {
   hash: string;
   agent: string;
   mode: "hosted" | "remote" | null;
-  /** The manifest's short code, the one the signer shows as 描述文件; null when unreadable. */
+  /** The manifest's short code, the one the signer shows as 策略描述; null when unreadable. */
   code: string | null;
   state: "待审核" | "已过期" | "无法读取";
 }

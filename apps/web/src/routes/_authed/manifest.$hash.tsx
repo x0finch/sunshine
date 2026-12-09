@@ -123,7 +123,7 @@ function ManifestReview() {
     }
   };
 
-  const codes: [string, string][] = [["描述文件", r.codes.manifest]];
+  const codes: [string, string][] = [["策略描述", r.codes.manifest]];
   if (r.codes.code !== null) codes.push(["代码", r.codes.code]);
   const risk = loaded.input.risk;
 

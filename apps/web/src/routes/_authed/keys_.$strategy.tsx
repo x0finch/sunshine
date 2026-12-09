@@ -115,7 +115,7 @@ function SlotKeys() {
         <Title as="h1">{`${id} 的密钥`}</Title>
         <Rows>
           <Row label="子账户">{manifest.subaccount}</Row>
-          <Row label="描述文件">
+          <Row label="策略描述">
             <Link
               to="/manifest/$hash"
               params={{ hash: approvedHash }}

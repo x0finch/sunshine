@@ -154,7 +154,7 @@ describe("a version 2 enable", () => {
     await w.bot.idle();
     const text = w.telegram.sent().find((t) => t.startsWith(`启用策略 ${shortCode(id)}`)) ?? "";
     expect(text).toContain("模式 托管");
-    expect(text).toContain(`描述文件 ${shortCode(manifestHash(HOSTED))}`);
+    expect(text).toContain(`策略描述 ${shortCode(manifestHash(HOSTED))}`);
     expect(text).toContain(`代码 ${shortCode(HOSTED.code!.hash)}`);
     expect(text).toContain("交易密钥槽 main-trade");
     expect(text).toContain("累计持仓 20 张 · 累计名义 2（币）");

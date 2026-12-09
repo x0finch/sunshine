@@ -283,7 +283,7 @@ function Strategies() {
           state="已发送"
           rows={
             sent.manifest !== undefined
-              ? [["描述文件", sent.manifest]]
+              ? [["策略描述", sent.manifest]]
               : sent.config === null
                 ? undefined
                 : [["配置", sent.config]]

@@ -91,7 +91,7 @@ export function registrationConfirm(code: string, d: Decision, holdSeconds: numb
   const lines = [`${d.action === "enable" ? "启用策略" : "停用策略"} ${code}`];
   if (d.action === "disable") {
     lines.push(`策略 ${d.strategy}${d.subaccount === null ? "" : ` · 子账户 ${d.subaccount}`}`);
-    if (d.manifestHash !== null) lines.push(`描述文件 ${shortCode(d.manifestHash)}`);
+    if (d.manifestHash !== null) lines.push(`策略描述 ${shortCode(d.manifestHash)}`);
   } else if (d.manifest === null) {
     lines.push(`策略 ${d.strategy} · 子账户 ${d.subaccount}`, `配置 ${shortCode(d.hash)}`);
     const l = d.limits;
@@ -109,7 +109,7 @@ export function registrationConfirm(code: string, d: Decision, holdSeconds: numb
     lines.push(
       `策略 ${d.strategy} · 子账户 ${d.subaccount}`,
       `模式 ${MODE[m.mode]}`,
-      `描述文件 ${shortCode(d.hash)}`,
+      `策略描述 ${shortCode(d.hash)}`,
     );
     if (m.code !== undefined) lines.push(`代码 ${shortCode(m.code.hash)}`);
     const trade = m.keys.filter((k) => k.permission === "trade").map((k) => k.slot);

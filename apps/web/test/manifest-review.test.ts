@@ -64,7 +64,7 @@ describe("a first hosted version", () => {
       text: '{\n  "family": "sma_strike",\n  "size": "1",\n  "target_days": 14\n}\n',
       diff: null,
     });
-    // The codes the signer's Telegram confirmation shows as 描述文件 and 代码.
+    // The codes the signer's Telegram confirmation shows as 策略描述 and 代码.
     expect(r!.codes).toEqual({
       manifest: shortCode(hashOf(m)),
       code: shortCode(hashOf(BUNDLE)),

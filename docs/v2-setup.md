@@ -214,7 +214,7 @@ does the strategy start.
    release the engine runs; the page cannot tell you whether the release is the right one.
 4. Press **用通行密钥批准并上线** (approve and put live with passkey). Every hash was recomputed in your browser;
    your passkey signs this manifest, and the signer and the supervisor check it again. The
-   signer's Telegram message then shows `启用策略 <code>`, `描述文件 <code>` and, for hosted,
+   signer's Telegram message then shows `启用策略 <code>`, `策略描述 <code>` and, for hosted,
    `代码 <code>`. Compare them with the codes at the top of the page (the large one is the
    registration's, shown as "已发送") during the 10-second hold; if one differs, press 撤销 in
    Telegram.
