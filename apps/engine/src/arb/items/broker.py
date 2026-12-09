@@ -51,6 +51,21 @@ class SignerBroker:
         self._orders[item] = SentOrder(instrument, order["side"], intent.contracts)
         return item
 
+    def reprice(self, order_id: str, intent: OrderIntent) -> str:
+        """A new price for a working order; the signer cancels and replaces it at the venue."""
+        sent = self._orders.get(order_id)
+        item = self._client.submit(
+            {"kind": "reprice", "parent": order_id, "price": decimal_text(intent.limit_price)}
+        )
+        instrument = intent.contract.instrument_id
+        # A close names the latest item of the open's chain.
+        if self._opened.get(instrument) == order_id:
+            self._opened[instrument] = item
+        self._live.add(item)
+        if sent is not None:
+            self._orders[item] = SentOrder(sent.instrument, sent.side, sent.size)
+        return item
+
     def cancel(self, order_id: str) -> None:
         self._client.submit({"kind": "cancel", "parent": order_id})
 

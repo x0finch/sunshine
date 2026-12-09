@@ -20,12 +20,23 @@ import pytest
 from arb.core.types import Intent, OptionKind
 from arb.hosted.desk import OrderDesk
 from arb.hosted.egress import Egress, check_request
+from arb.hosted.journal import Event
 from arb.hosted.runner import Context
 from arb.hosted.warden import serve
+from arb.items.client import ItemState
 from arb.risk.gate import RiskGate
+from arb.risk.limits import RiskLimits
 from arb.risk.router import OrderRouter
 from arb.store.memory import MemoryStore
-from tests.fakes import LIMITS, FakeWorld, RecordingEvents, contract, quote, utc
+from tests.fakes import (
+    LIMITS,
+    FakeWorld,
+    MemoryJournal,
+    RecordingEvents,
+    contract,
+    quote,
+    utc,
+)
 
 NOW = utc(2026, 11, 2)
 PUT = contract(utc(2026, 11, 13), 90000, OptionKind.PUT)
@@ -59,7 +70,8 @@ def hosted() -> Iterator[Hosted]:
         found = world.contract(f"{symbol}.OKX")
         return None if found is None else dataclasses.replace(found, instrument_id=symbol)
 
-    desk = OrderDesk(MANIFEST, router, venue_contract, "OKX", lambda: NOW)
+    journal = MemoryJournal()
+    desk = OrderDesk(MANIFEST, router, venue_contract, "OKX", lambda: NOW, journal, "hosted")
     with tempfile.TemporaryDirectory() as d:
         sock = Path(d)
         server = serve(desk, str(sock / "orders.sock"))
@@ -140,6 +152,162 @@ def test_a_request_for_another_strategy_is_refused(hosted: Hosted) -> None:
     other = Context("Agent-002", {}, Path(hosted.ctx._orders_path).parent)
     outcome = other.submit("open-0008", sell())
     assert outcome["status"] == "refused" and "Agent-001" in outcome["detail"]
+
+
+# The desk across restarts -------------------------------------------------------------------
+# A restarted warden or remote host is a new desk over the same journal (the main database)
+# and the same venue.
+
+
+def _venue_contract(world: FakeWorld):  # type: ignore[no-untyped-def]
+    def lookup(symbol: str):  # type: ignore[no-untyped-def]
+        found = world.contract(f"{symbol}.OKX")
+        return None if found is None else dataclasses.replace(found, instrument_id=symbol)
+
+    return lookup
+
+
+def _desk(
+    world: FakeWorld, journal: MemoryJournal, source: str = "hosted", limits: RiskLimits = LIMITS
+) -> OrderDesk:
+    store = MemoryStore()
+    gate = RiskGate(limits, world, store, lambda: True)
+    router = OrderRouter(gate, world, store, RecordingEvents(), False)
+    return OrderDesk(MANIFEST, router, _venue_contract(world), "OKX", lambda: NOW, journal, source)
+
+
+def _request(request_id: str, action: dict[str, object]) -> dict[str, object]:
+    return {
+        "version": 1,
+        "type": "order_request",
+        "strategy": "Agent-001",
+        "request_id": request_id,
+        "action": action,
+    }
+
+
+def _close(parent: str, price: str = "0.016") -> dict[str, object]:
+    order = {"instrument": SYMBOL, "side": "buy", "size": "1", "price": price}
+    return {"kind": "close", "parent": parent, "order": order}
+
+
+@pytest.fixture
+def world() -> FakeWorld:
+    w = FakeWorld(now=NOW)
+    w.add(quote(PUT, "-0.2", bid="0.0150", ask="0.0160"))
+    w.touch(NOW)
+    return w
+
+
+def test_after_a_restart_a_retried_request_is_answered_as_before_and_a_close_goes_through(
+    world: FakeWorld,
+) -> None:
+    journal = MemoryJournal()
+    first = _desk(world, journal).handle(_request("open-0001", sell()))
+    assert first.status == "submitted"
+    world.fill(PUT, Decimal(-1))
+    restarted = _desk(world, journal)
+    assert restarted.handle(_request("open-0001", sell())) == first
+    assert len(world.submitted) == 1
+    close = restarted.handle(_request("close-0001", _close("open-0001")))
+    assert close.status == "submitted"
+    assert world.submitted[-1][1].intent is Intent.BUY_CLOSE
+    cancel = _desk(world, journal).handle(
+        _request("cancel-001", {"kind": "cancel", "parent": "open-0001"})
+    )
+    assert cancel.status == "canceled" and world.canceled == [first.order_id]
+
+
+def test_without_its_journal_the_desk_places_nothing(world: FakeWorld) -> None:
+    journal = MemoryJournal()
+    journal.broken = True
+    outcome = _desk(world, journal).handle(_request("open-0002", sell()))
+    assert outcome.status == "refused" and "journal unavailable" in outcome.detail
+    assert world.submitted == []
+
+
+def test_a_request_taken_up_but_not_recorded_before_a_restart_is_not_placed_again(
+    world: FakeWorld,
+) -> None:
+    journal = MemoryJournal()
+    request = _request("open-0003", sell())
+    # The desk took it up, then the process died before recording what happened.
+    journal.add("Agent-001", request, "hosted")
+    journal.append("Agent-001", "open-0003", Event("placing"))
+    outcome = _desk(world, journal).handle(request)
+    assert outcome.status == "refused" and "not placed again" in outcome.detail
+    assert world.submitted == []
+    assert _desk(world, journal).handle(request) == outcome
+
+
+def test_a_request_id_used_again_for_another_request_is_refused(world: FakeWorld) -> None:
+    journal = MemoryJournal()
+    _desk(world, journal).handle(_request("open-0004", sell()))
+    other = _desk(world, journal).handle(_request("open-0004", sell(size="2")))
+    assert other.status == "refused" and "another request" in other.detail
+    assert len(world.submitted) == 1
+
+
+def test_a_reprice_passes_the_gate_and_later_requests_act_on_the_new_order(
+    world: FakeWorld,
+) -> None:
+    journal = MemoryJournal()
+    desk = _desk(world, journal)
+    opened = desk.handle(_request("open-0005", sell()))
+    low = desk.handle(
+        _request("repr-0001", {"kind": "reprice", "parent": "open-0005", "price": "0.005"})
+    )
+    assert low.status == "refused" and low.detail.startswith("risk gate: price")
+    moved = _desk(world, journal).handle(
+        _request("repr-0002", {"kind": "reprice", "parent": "open-0005", "price": "0.0158"})
+    )
+    assert moved.status == "submitted"
+    [(parent, new_id, intent)] = world.repriced
+    assert parent == opened.order_id and new_id == moved.order_id
+    assert intent.intent is Intent.SELL_OPEN and intent.limit_price == Decimal("0.0158")
+    cancel = _desk(world, journal).handle(
+        _request("cancel-002", {"kind": "cancel", "parent": "open-0005"})
+    )
+    assert cancel.order_id == moved.order_id and world.canceled == [moved.order_id]
+
+
+def test_what_the_signer_does_with_each_order_is_recorded_for_the_agent(
+    world: FakeWorld,
+) -> None:
+    journal = MemoryJournal()
+    desk = _desk(world, journal, limits=dataclasses.replace(LIMITS, max_open_cycles_per_day=2))
+    held = desk.handle(_request("open-0006", sell()))
+    undone = desk.handle(_request("open-0007", sell()))
+    assert held.order_id and undone.order_id
+    desk.follow({held.order_id: ItemState("accepted", statuses=["accepted"])})
+    states = {
+        held.order_id: ItemState("filled", "1", "0.0155", statuses=["accepted", "sent", "filled"]),
+        undone.order_id: ItemState(
+            "voided", detail="undone in Telegram", statuses=["accepted", "voided"]
+        ),
+    }
+    desk.follow(states)
+    desk.follow(states)
+    statuses = {
+        rid: [(e.status, e.detail) for e in journal.events[("Agent-001", rid)]]
+        for rid in ("open-0006", "open-0007")
+    }
+    assert statuses == {
+        "open-0006": [
+            ("placing", ""),
+            ("submitted", ""),
+            ("accepted", ""),
+            ("sent", ""),
+            ("filled", "1 at 0.0155"),
+        ],
+        "open-0007": [
+            ("placing", ""),
+            ("submitted", ""),
+            ("accepted", "undone in Telegram"),
+            ("voided", "undone in Telegram"),
+        ],
+    }
+    assert journal.unsettled("Agent-001") == []
 
 
 # The egress proxy ---------------------------------------------------------------------------

@@ -24,6 +24,7 @@ import psycopg
 
 from arb.config import CONFIG_DIR
 from arb.control.drafts import BadRequest, DraftService, Forbidden, NotFound, agent_id
+from arb.control.orders import OrderQueue
 from arb.items.codec import body_hash
 from arb.items.contracts import manifest_hash, registration_v2_problems
 from arb.supervisor.agents import previous_problem
@@ -160,10 +161,12 @@ class ApprovalService:
         tables: ApprovalTables,
         configs: ConfigTables | None = None,
         drafts: DraftService | None = None,
+        orders: OrderQueue | None = None,
     ) -> None:
         self._tables = tables
         self._configs = configs
         self.drafts = drafts
+        self.orders = orders
 
     def _drafts(self) -> DraftService:
         if self.drafts is None:
@@ -427,6 +430,14 @@ def _handler(service: ApprovalService, token: str) -> type[BaseHTTPRequestHandle
                 self._run(lambda: d.agent_manifest(agent, parts[1]))
             elif len(parts) == 2 and parts[0] in CONTENT_PATHS:
                 self._run(lambda: d.agent_content(agent, CONTENT_PATHS[parts[0]], parts[1]))
+            elif parts[0] == "order-requests" and service.orders is not None:
+                o = service.orders
+                if len(parts) == 2:
+                    self._run(lambda: o.agent_recent(agent, parts[1]))
+                elif len(parts) == 3:
+                    self._run(lambda: o.agent_outcome(agent, parts[1], parts[2]))
+                else:
+                    self._send(404, {"error": "no such path"})
             else:
                 self._send(404, {"error": "no such path"})
 
@@ -437,7 +448,12 @@ def _handler(service: ApprovalService, token: str) -> type[BaseHTTPRequestHandle
             if service.drafts is None:
                 return False
             d = service.drafts
-            if parts == ["enable-requests"]:
+            if parts[0] == "order-requests":
+                if service.orders is None:
+                    return False
+                o = service.orders
+                self._run(lambda: o.human_recent(parts[1]))
+            elif parts == ["enable-requests"]:
                 self._run(d.human_enable_requests)
             elif parts[0] == "strategies":
                 self._run(lambda: d.human_strategy(parts[1]))
@@ -509,6 +525,9 @@ def _handler(service: ApprovalService, token: str) -> type[BaseHTTPRequestHandle
                     "/v1/agent/manifests": lambda p: d.submit_manifest(a, p),
                     "/v1/agent/enable-requests": lambda p: d.request_enable(a, p),
                 }
+                if service.orders is not None:
+                    o = service.orders
+                    routes["/v1/agent/order-requests"] = lambda p: o.submit(a, p)
             handler = routes.get(self.path)
             if handler is None:
                 self._send(404, {"error": "no such path"})

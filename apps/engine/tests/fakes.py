@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import copy
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from typing import Any
 
 from arb.core.chaser import ChaserParams
 from arb.core.decision import StrategyParams
@@ -15,6 +18,7 @@ from arb.core.types import (
     OrderIntent,
     Position,
 )
+from arb.hosted.journal import SETTLED, Event, Recorded
 from arb.risk.limits import RiskLimits
 
 D = Decimal
@@ -114,6 +118,7 @@ class FakeWorld:
     floating: Decimal | None = None
     submitted: list[tuple[str, OrderIntent]] = field(default_factory=list)
     canceled: list[str] = field(default_factory=list)
+    repriced: list[tuple[str, str, OrderIntent]] = field(default_factory=list)
     cancel_all_calls: int = 0
     state: TradingState = TradingState.ACTIVE
 
@@ -168,6 +173,11 @@ class FakeWorld:
         self.submitted.append((order_id, intent))
         return order_id
 
+    def reprice(self, order_id: str, intent: OrderIntent) -> str:
+        new_id = f"R-{len(self.repriced) + 1}"
+        self.repriced.append((order_id, new_id, intent))
+        return new_id
+
     def cancel(self, order_id: str) -> None:
         self.canceled.append(order_id)
 
@@ -213,3 +223,80 @@ class RecordingEvents:
 
     def order_submitted(self, intent: OrderIntent, order_id: str, dry_run: bool) -> None:
         self.orders.append((order_id, dry_run))
+
+
+class MemoryJournal:
+    """The main database's order_requests and order_events, kept across desk restarts."""
+
+    def __init__(self) -> None:
+        self.requests: dict[tuple[str, str], tuple[dict[str, Any], str, str | None]] = {}
+        self.events: dict[tuple[str, str], list[Event]] = {}
+        self.broken = False
+
+    def _check(self) -> None:
+        if self.broken:
+            raise ConnectionError("main database is down")
+
+    def add(
+        self, strategy: str, request: Mapping[str, Any], source: str, agent: str | None = None
+    ) -> None:
+        self._check()
+        key = (strategy, request["request_id"])
+        self.requests.setdefault(key, (copy.deepcopy(dict(request)), source, agent))
+
+    def get(self, strategy: str, request_id: str) -> Recorded | None:
+        self._check()
+        found = self.requests.get((strategy, request_id))
+        if found is None:
+            return None
+        events = list(self.events.get((strategy, request_id), []))
+        return Recorded(request_id, copy.deepcopy(found[0]), found[1], events)
+
+    def append(self, strategy: str, request_id: str, event: Event) -> None:
+        self._check()
+        assert (strategy, request_id) in self.requests
+        self.events.setdefault((strategy, request_id), []).append(event)
+
+    def waiting(self, strategy: str, source: str) -> list[Recorded]:
+        self._check()
+        return [
+            Recorded(rid, copy.deepcopy(body), src)
+            for (sid, rid), (body, src, _) in self.requests.items()
+            if sid == strategy and src == source and not self.events.get((sid, rid))
+        ]
+
+    def unsettled(self, strategy: str) -> list[Recorded]:
+        out = []
+        for sid, rid in self.requests:
+            r = self.get(sid, rid)
+            if sid != strategy or r is None:
+                continue
+            decided = r.decision()
+            if (
+                decided is None
+                or decided.status != "submitted"
+                or decided.order_id
+                in (
+                    None,
+                    "DRY-RUN",
+                )
+            ):
+                continue
+            if any(e.status in SETTLED - {"refused"} for e in r.events):
+                continue
+            out.append(r)
+        return out
+
+    def recent(self, strategy: str, limit: int) -> list[Recorded]:
+        found = [self.get(sid, rid) for sid, rid in self.requests if sid == strategy]
+        return [r for r in reversed(found) if r is not None][:limit]
+
+    def reprices(self, strategy: str, parent: str) -> list[Recorded]:
+        out = []
+        for sid, rid in self.requests:
+            r = self.get(sid, rid)
+            if sid == strategy and r is not None:
+                action = r.body["action"]
+                if action["kind"] == "reprice" and action["parent"] == parent:
+                    out.append(r)
+        return out

@@ -19,7 +19,7 @@ import socket
 import threading
 import time
 from collections.abc import Mapping
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -29,6 +29,7 @@ from arb.config import CONFIG_DIR, env_flag, load_risk, trading_enabled
 from arb.core.ports import DecisionRecord, FillRecord, Store, TradingState
 from arb.core.types import OrderIntent, Position
 from arb.hosted.desk import OrderDesk
+from arb.hosted.journal import PgJournal
 from arb.hosted.restview import RestRiskView
 from arb.hosted.wire import Lines, WireError
 from arb.items.broker import SignerBroker
@@ -83,6 +84,12 @@ class VenueIds:
         bare = intent.contract.instrument_id.removesuffix(self._suffix)
         return self._broker.submit_limit(
             replace(intent, contract=replace(intent.contract, instrument_id=bare))
+        )
+
+    def reprice(self, order_id: str, intent: OrderIntent) -> str:
+        bare = intent.contract.instrument_id.removesuffix(self._suffix)
+        return self._broker.reprice(
+            order_id, replace(intent, contract=replace(intent.contract, instrument_id=bare))
         )
 
     def cancel(self, order_id: str) -> None:
@@ -141,20 +148,29 @@ def _store(strategy: str) -> Store:
     return PostgresStore(dsn, strategy) if dsn else MemoryStore()
 
 
-def main() -> None:
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
-    strategy = os.environ["ARB_STRATEGY_ID"]
-    own = Path(os.environ["HOSTED_DIR"])
-    manifest: Mapping[str, Any] = json.loads(os.environ["HOSTED_MANIFEST"])
+@dataclass(frozen=True)
+class Trusted:
+    """An agent strategy's trusted side: its desk, and the broker whose receipts it follows."""
+
+    desk: OrderDesk
+    broker: SignerBroker
+    dry_run: bool
+
+
+def trusted(strategy: str, manifest: Mapping[str, Any], source: str) -> Trusted:
+    """Gate, router, item key and journal of one agent strategy, from the environment."""
     environment = os.environ.get("ARB_ENV", "demo").lower()
     problem = risk_file_problem(manifest["risk"])
     if problem is not None:
         raise SystemExit(f"{strategy}: {problem}")
     risk = load_risk(CONFIG_DIR / manifest["risk"]["name"])
     family = risk.limits.allowed_families[0]
+    dsn = os.environ.get("DATABASE_URL")
+    if not dsn:
+        raise SystemExit(f"{strategy}: DATABASE_URL is required for the order journal")
     store = _store(strategy)
     trade_slot = next(k["slot"] for k in manifest["keys"] if k["permission"] == "trade")
-    broker = signer_from_env(strategy, environment, os.environ.get("DATABASE_URL"), trade_slot)
+    broker = signer_from_env(strategy, environment, dsn, trade_slot)
     if broker is None:
         raise SystemExit(f"{strategy}: ITEM_STORE_URL is required")
     venue = risk.limits.venue
@@ -165,14 +181,36 @@ def main() -> None:
     dry_run = env_flag("DRY_RUN", True)
     gate = RiskGate(risk.limits, view, store, trading_enabled)
     router = OrderRouter(gate, VenueIds(broker, venue), store, LogEvents(strategy), dry_run)
-    desk = OrderDesk(manifest, router, view.venue_contract, venue, lambda: datetime.now(UTC))
-    serve(desk, str(own / "sock" / "orders.sock"))
-    log.info(f"{strategy}: warden ready; trade slot {desk.slot}; dry run {dry_run}")
+    desk = OrderDesk(
+        manifest,
+        router,
+        view.venue_contract,
+        venue,
+        lambda: datetime.now(UTC),
+        PgJournal(dsn),
+        source,
+    )
+    return Trusted(desk, broker, dry_run)
+
+
+def follow(t: Trusted) -> None:
+    """Read the receipts and record what became of each order; never raises."""
+    try:
+        t.desk.follow(t.broker.refresh())
+    except Exception:
+        log.exception("receipts could not be read or recorded")
+
+
+def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    strategy = os.environ["ARB_STRATEGY_ID"]
+    own = Path(os.environ["HOSTED_DIR"])
+    manifest: Mapping[str, Any] = json.loads(os.environ["HOSTED_MANIFEST"])
+    t = trusted(strategy, manifest, "hosted")
+    serve(t.desk, str(own / "sock" / "orders.sock"))
+    log.info(f"{strategy}: warden ready; trade slot {t.desk.slot}; dry run {t.dry_run}")
     while True:
-        try:
-            broker.refresh()
-        except Exception:
-            log.exception("receipts could not be read")
+        follow(t)
         time.sleep(REFRESH_SECS)
 
 

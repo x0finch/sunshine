@@ -19,6 +19,7 @@ from datetime import UTC, datetime
 
 import psycopg
 
+from arb.items.contracts import read_slots
 from arb.supervisor import passkey, sandbox
 from arb.supervisor.agents import AgentRun, PgManifestStore, prepare
 from arb.supervisor.cgroups import Cgroups
@@ -147,7 +148,8 @@ def run() -> None:
 
     waiting: dict[str, str] = {}
 
-    def agent_env(strategy: Strategy) -> dict[str, str] | None:
+    def remote_env(strategy: Strategy) -> dict[str, str] | None:
+        """A remote strategy's host: its gate, router, item key and first read slot's key."""
         assert strategy.approved_hash is not None
         run = prepare(
             strategy.approved_hash,
@@ -155,16 +157,29 @@ def run() -> None:
             manifests,
             lambda slot: secrets.has_read_key(strategy.id, slot),
         )
-        # Approved and complete, but nothing hosts a remote strategy yet (batch 5).
-        reason = "approved; waits for a remote host" if isinstance(run, AgentRun) else run
-        if waiting.get(strategy.id) != reason:
-            waiting[strategy.id] = reason
-            log.warning(f"{strategy.id} manifest {strategy.approved_hash[:12]}: {reason}")
-        return None
+        if not isinstance(run, AgentRun):
+            if waiting.get(strategy.id) != run:
+                waiting[strategy.id] = run
+                log.warning(f"{strategy.id} manifest {strategy.approved_hash[:12]}: {run}")
+            return None
+        key = secrets.read_key(strategy.id, read_slots(run.manifest)[0])
+        if key is None:
+            return None
+        return child_env(
+            base,
+            {
+                "ARB_STRATEGY_ID": strategy.id,
+                "REMOTE_MANIFEST": json.dumps(run.manifest, sort_keys=True),
+                "ARB_SUBACCOUNT": strategy.subaccount,
+                "ITEM_STORE_URL": engine_item_store,
+                "ARB_ITEM_KEY_SEED": secrets.item_key_seed(strategy.id)[0],
+                "OKX_API_KEY": key.api_key,
+                "OKX_API_SECRET": key.secret,
+                "OKX_API_PASSPHRASE": key.passphrase,
+            },
+        )
 
     def strategy_env(strategy: Strategy) -> dict[str, str] | None:
-        if strategy.kind == "agent":
-            return agent_env(strategy)
         key = secrets.read_key(strategy.id)
         if key is None:
             log.warning(f"{strategy.id} waits for its read-only key")
@@ -207,6 +222,14 @@ def run() -> None:
                 running[strategy.id] = strategy.run_hash()
                 if strategy.kind == "agent" and launcher.is_hosted(strategy):
                     launcher.start(strategy)
+                    continue
+                if strategy.kind == "agent":
+                    supervisor.add(
+                        strategy.id,
+                        [*python, "arb.hosted.remote"],
+                        functools.partial(remote_env, strategy),
+                        strategy.id,
+                    )
                     continue
                 supervisor.add(
                     strategy.id, [*python, node_module], functools.partial(strategy_env, strategy)

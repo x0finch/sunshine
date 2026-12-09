@@ -255,7 +255,7 @@ class DraftService:
     def stored_manifest(self, hash_: str) -> StoredManifest | None:
         return self._tables.manifest(hash_)
 
-    def _owned(self, sid: str, agent: str) -> Strategy:
+    def owned(self, sid: str, agent: str) -> Strategy:
         s = self.strategy(sid)
         # Another agent's strategy reads as missing: an agent learns nothing of it.
         if s is None or s.kind != "agent" or s.agent != agent:
@@ -328,13 +328,13 @@ class DraftService:
         ]
 
     def agent_strategy(self, agent: str, sid: str) -> dict[str, Any]:
-        return self._detail(self._owned(sid, agent), agent)
+        return self._detail(self.owned(sid, agent), agent)
 
     def agent_manifest(self, agent: str, hash_: str) -> dict[str, Any]:
         stored = self._tables.manifest(_hash(hash_))
         if stored is None:
             raise NotFound(hash_)
-        self._owned(stored.strategy, agent)
+        self.owned(stored.strategy, agent)
         return stored.to_json()
 
     def agent_content(self, agent: str, kind: str, hash_: str) -> dict[str, Any]:
@@ -427,7 +427,7 @@ class DraftService:
         sid, h = payload.get("strategy"), payload.get("manifest")
         if not isinstance(sid, str) or not STRATEGY_ID.match(sid) or not isinstance(h, str):
             raise BadRequest("expected strategy and manifest")
-        s = self._owned(sid, agent)
+        s = self.owned(sid, agent)
         stored = self._tables.manifest(_hash(h))
         if stored is None or stored.strategy != s.id:
             raise NotFound(h)

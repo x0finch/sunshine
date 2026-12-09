@@ -12,6 +12,7 @@ import hashlib
 import json
 from collections.abc import Iterator, Mapping
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -20,13 +21,23 @@ import pytest
 from arb.config import CONFIG_DIR
 from arb.control.approvals import ApprovalService, serve
 from arb.control.drafts import DraftService, EnableRequest, StoredManifest
+from arb.control.orders import OrderQueue
+from arb.core.types import OptionKind
+from arb.hosted.desk import OrderDesk
+from arb.hosted.remote import take_queued
+from arb.items.client import ItemState
 from arb.items.codec import body_hash
 from arb.items.contracts import manifest_hash
+from arb.risk.gate import RiskGate
+from arb.risk.router import OrderRouter
+from arb.store.memory import MemoryStore
 from arb.supervisor.agents import AgentRun, prepare
 from arb.supervisor.envelope import intake_key
 from arb.supervisor.intake import KeyRequestRow, ReadKeyIntake
 from arb.supervisor.secrets import SecretStore
 from arb.supervisor.strategies import RegistrationRow, Strategy, StrategyBook, plan
+from tests.fakes import LIMITS as FAKE_LIMITS
+from tests.fakes import FakeWorld, MemoryJournal, RecordingEvents, contract, quote, utc
 from tests.test_control_approvals import TOKEN, FakeTables
 from tests.test_strategies import Registrations, Used
 from tests.test_supervisor import NOW, MemoryRequests, MemorySecrets, SoftPasskey
@@ -202,6 +213,7 @@ class World:
     book: StrategyBook
     passkey: SoftPasskey
     secrets: SecretStore
+    journal: MemoryJournal = dataclasses.field(default_factory=MemoryJournal)
 
     def call(
         self, path: str, body: Any = None, agent: str | None = None, token: str = TOKEN
@@ -294,8 +306,12 @@ def w() -> Iterator[World]:
     book = StrategyBook(
         db, regs, Used(), lambda sid: "aa" * 32, p.config, lambda: NOW, SupervisorReads(db)
     )
-    server = serve(ApprovalService(items, None, DraftService(db)), TOKEN, "127.0.0.1", 0)
-    yield World(f"http://127.0.0.1:{server.server_address[1]}", db, regs, items, book, p, secrets)
+    journal = MemoryJournal()
+    drafts = DraftService(db)
+    service = ApprovalService(items, None, drafts, OrderQueue(drafts, journal))
+    server = serve(service, TOKEN, "127.0.0.1", 0)
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    yield World(base, db, regs, items, book, p, secrets, journal)
     server.shutdown()
 
 
@@ -706,3 +722,106 @@ def test_the_supervisor_refuses_a_read_key_outside_the_approved_manifest(change:
     assert reader.tick() == []
     assert requests.items == []
     assert store.read_key("SmaStrike-002", "main-read") is None
+
+
+# Remote strategies: order requests ------------------------------------------------------------
+
+PUT = contract(utc(2026, 11, 13), 90000, OptionKind.PUT)
+SYMBOL = PUT.instrument_id.removesuffix(".OKX")
+
+
+def order_request(request_id: str, price: str = "0.0155", sid: str = "Agent-001") -> dict[str, Any]:
+    return {
+        "version": 1,
+        "type": "order_request",
+        "strategy": sid,
+        "request_id": request_id,
+        "action": {
+            "kind": "open",
+            "order": {"instrument": SYMBOL, "side": "sell", "size": "1", "price": price},
+        },
+    }
+
+
+# The fake risk file allows one open a day; two let the price rule show.
+OPEN_TWICE = dataclasses.replace(FAKE_LIMITS, max_open_cycles_per_day=2)
+
+
+def remote_host(w: World, m: dict[str, Any]) -> tuple[OrderDesk, FakeWorld]:
+    """What `arb.hosted.remote` builds: the strategy's gate and router over the venue."""
+    venue = FakeWorld(now=NOW)
+    venue.add(quote(PUT, "-0.2", bid="0.0150", ask="0.0160"))
+    venue.touch(NOW)
+    store = MemoryStore()
+    router = OrderRouter(
+        RiskGate(OPEN_TWICE, venue, store, lambda: True), venue, store, RecordingEvents(), False
+    )
+
+    def lookup(symbol: str):  # type: ignore[no-untyped-def]
+        found = venue.contract(f"{symbol}.OKX")
+        return None if found is None else dataclasses.replace(found, instrument_id=symbol)
+
+    return OrderDesk(m, router, lookup, "OKX", lambda: NOW, w.journal, "remote"), venue
+
+
+def test_an_agent_queues_orders_for_its_remote_strategy_and_reads_what_became_of_them(
+    w: World,
+) -> None:
+    m = manifest(mode="remote")
+    w.propose(m)
+    queue = "/v1/agent/order-requests"
+    status, out = w.call(queue, {"request": order_request("open-0001")}, "agent-a")
+    assert status == 403 and "not live" in out["error"]
+    assert w.sign(w.registration("enable", m))[0] == 204
+    w.book.tick()
+    status, out = w.call(queue, {"request": order_request("open-0001")}, "agent-a")
+    assert status == 200 and out["status"] == "queued"
+    # Sent again it is queued once; another agent learns nothing of the strategy.
+    assert w.call(queue, {"request": order_request("open-0001")}, "agent-a")[1] == out
+    assert w.call(queue, {"request": order_request("open-0001")}, "agent-b")[0] == 404
+    assert (
+        w.call(queue, {"request": order_request("open-0002", price="0.005")}, "agent-a")[0] == 200
+    )
+    desk, venue = remote_host(w, m)
+    assert take_queued(desk, "Agent-001") == 2
+    assert take_queued(desk, "Agent-001") == 0
+    [(order_id, intent)] = venue.submitted
+    assert intent.limit_price == Decimal("0.0155")
+    # The human undid the approval during the hold; the signer's receipts say so.
+    desk.follow({order_id: ItemState("voided", statuses=["accepted", "voided"])})
+    status, placed = w.call("/v1/agent/order-requests/Agent-001/open-0001", agent="agent-a")
+    assert status == 200 and placed["status"] == "voided"
+    assert [e["status"] for e in placed["events"]] == [
+        "placing",
+        "submitted",
+        "accepted",
+        "voided",
+    ]
+    status, refused = w.call("/v1/agent/order-requests/Agent-001/open-0002", agent="agent-a")
+    assert refused["status"] == "refused"
+    assert refused["events"][-1]["detail"].startswith("risk gate: price")
+    status, seen = w.call("/v1/order-requests/Agent-001")
+    assert status == 200 and [r["request_id"] for r in seen] == ["open-0002", "open-0001"]
+    assert w.call("/v1/agent/order-requests/Agent-001", agent="agent-b")[0] == 404
+
+
+def test_only_an_approved_remote_strategy_takes_order_requests(w: World) -> None:
+    hosted = manifest()
+    w.propose(hosted)
+    assert w.sign(w.registration("enable", hosted))[0] == 204
+    w.book.tick()
+    status, out = w.call(
+        "/v1/agent/order-requests", {"request": order_request("open-0003")}, "agent-a"
+    )
+    assert status == 403 and "hosted" in out["error"]
+    bad = {**order_request("open-0004"), "slot": "main-read"}
+    remote = manifest(mode="remote", id="Agent-002", subaccount="sub-2")
+    w.propose(remote)
+    assert w.sign(w.registration("enable", remote))[0] == 204
+    w.book.tick()
+    bad["strategy"] = "Agent-002"
+    status, out = w.call("/v1/agent/order-requests", {"request": bad}, "agent-a")
+    assert status == 400 and "not a trade slot" in out["error"]
+    status, out = w.call("/v1/agent/order-requests", {"request": {"request": 1}}, "agent-a")
+    assert status == 400
+    assert w.journal.requests == {}
