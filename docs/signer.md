@@ -180,6 +180,39 @@ are in `v2-setup.md`.
   key request in the item store), so a restart verifies it again and holds it in full.
 - A request that fails verification is an alert, as is a key the venue's check refuses.
 
+## Strategies registered by a manifest (MVP batch 2, epic #40 S1, S2)
+
+- A version 2 registration (`contracts/schemas/registration.v2.schema.json`) carries the
+  strategy's whole manifest. The signer checks the schema and the rules a schema cannot
+  express, computes the manifest's hash itself, verifies the passkey over the registration's
+  id, and only then holds it like any registration. It keeps the manifest with the
+  strategy's item key in its `registry` table (`manifest` column); the manifest's
+  `subaccount`, trade slots and `limits` are what it enforces.
+- A new enable for a strategy that is live by a manifest must name that manifest in
+  `previous`; a disable must name the live manifest's hash. Anything else is refused, so an
+  older approval cannot come back while it has not expired.
+- Items of such a strategy are version 2 (`item.v2`): `slot` must be one of the manifest's
+  trade slots, and a reprice, close or cancel uses its parent's slot. A strategy registered
+  by version 1 keeps version 1 items; the two never mix.
+- The tighter of the manifest's limits and the deploy rules applies, as for version 1. The
+  deploy config may also set `rules.maxOpenContracts` and `rules.maxNotional` as ceilings.
+- **Cumulative limits.** Before an open (or a reprice of one) is offered for approval, again
+  at approval and again at the end of the hold, the signer adds up from its own rows what the
+  strategy holds or may hold: for each open and its reprices, what they filled, less what
+  closes of it filled, plus what the working one may still fill (an unplaced reprice takes
+  over its parent's remainder). `max_open_contracts` caps the sum in contracts;
+  `max_notional` caps the sum of contracts times the contract size in the coin, read from
+  OKX's instrument definition (`ctVal` × `ctMult`, `GET /api/v5/public/instruments`) and
+  never a constant. When OKX does not give the contract terms, the item is refused. Rows are
+  in the signer's database, so the sums survive a restart.
+- **Trade keys by slot.** A version 2 key request is accepted only for a trade slot of the
+  manifest live here, naming that manifest's hash, in its subaccount; the key is stored
+  under `subaccount/slot` and used only for that slot's orders. Until a slot holds a key the
+  signer refuses that slot's items ("no trade key for slot …"), so the order a human follows
+  is: approve the manifest, enter its keys, then orders.
+- The Telegram confirmation of a version 2 enable shows the mode, the manifest's short
+  code, for a hosted strategy the code bundle's short code, the trade slots and every limit.
+
 ## When its database or the item store is unreachable
 
 - `src/runner.ts` keeps the signer process alive. If opening the signer or a tick fails

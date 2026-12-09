@@ -23,7 +23,19 @@ export function validator<T>(name: string): ValidateFunction<T> {
   return fn;
 }
 
-export const isItem = validator<Sealed<ItemBody>>("item");
+const isItemV1 = validator<Sealed<ItemBody>>("item");
+export const isItemV2 = validator<Sealed<ItemBody>>("item.v2");
+
+/** Either version of an item. */
+export function isItem(raw: unknown): raw is Sealed<ItemBody> {
+  return itemSchema(raw)(raw);
+}
+
+/** The schema an item is checked against, by the version it claims; for its errors. */
+export function itemSchema(raw: unknown): ValidateFunction<Sealed<ItemBody>> {
+  const v2 = (raw as { body?: { version?: unknown } } | null)?.body?.version === 2;
+  return v2 ? isItemV2 : isItemV1;
+}
 export const isReceipt = validator<Sealed<ReceiptBody>>("receipt");
 
 export function errors(fn: ValidateFunction): string {

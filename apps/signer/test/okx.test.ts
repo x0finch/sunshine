@@ -134,3 +134,23 @@ describe("OKX client", () => {
     expect(() => decimal("-1")).toThrow("not a decimal");
   });
 });
+
+describe("contract terms", () => {
+  it("are coin per contract from the instrument definition, read once", async () => {
+    const { v, calls } = venue(() =>
+      json({ code: "0", msg: "", data: [{ ctVal: "1", ctMult: "0.01", ctValCcy: "BTC" }] }),
+    );
+    expect(await v.contractSize(ref.instrument)).toBe("0.01");
+    expect(await v.contractSize(ref.instrument)).toBe("0.01");
+    expect(calls.map((c) => new URL(c.url).search)).toEqual([
+      "?instType=OPTION&instId=BTC-USD-261218-92000-P",
+    ]);
+  });
+
+  it("are unknown when the venue does not give them", async () => {
+    const { v } = venue(() =>
+      json({ code: "51001", msg: "Instrument ID does not exist", data: [] }),
+    );
+    expect(await v.contractSize("BTC-USD-SWAP")).toBeNull();
+  });
+});

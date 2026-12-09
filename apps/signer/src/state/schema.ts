@@ -47,6 +47,8 @@ export const registry = pgTable("registry", {
   subaccount: text("subaccount"),
   /** The registration's own limits, tightening the deploy rules; null for none. */
   limits: jsonb("limits"),
+  /** The approved manifest of a version 2 registration; null for version 1. */
+  manifest: jsonb("manifest"),
 });
 
 // The signer's own copy of every record read from the item store's items table, stored on

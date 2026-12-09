@@ -8,7 +8,7 @@ import { transition } from "xstate";
 import type { SnapshotFrom } from "xstate";
 import { ChainBroken, verifyChain } from "./chain.ts";
 import type { ChainHead } from "./chain.ts";
-import { checkItem, compareDecimal } from "./checks.ts";
+import { checkItem, compareDecimal, multiplyDecimal } from "./checks.ts";
 import type { Parent } from "./checks.ts";
 import { GENESIS, clientOrderId, publicKeyFromHex, seal } from "./codec.ts";
 import type { Sealed } from "./codec.ts";
@@ -25,9 +25,11 @@ import type {
   StoredItem,
   Venue,
 } from "./ports.ts";
-import { checkRegistration } from "./registration.ts";
-import type { RegistrationBody } from "./registration.ts";
-import { checkOrder, dailyCap } from "./rules.ts";
+import { manifestHash } from "./contracts.ts";
+import type { Manifest } from "./contracts.ts";
+import { checkRegistration, slotsOf } from "./registration.ts";
+import type { Decision } from "./registration.ts";
+import { checkOrder, dailyCap, tighter } from "./rules.ts";
 import type { Limits, Rules } from "./rules.ts";
 import { isItem } from "./schema.ts";
 import { shortCode } from "./shortcode.ts";
@@ -64,6 +66,8 @@ interface Memory {
 export interface StrategyConfig {
   publicKey: KeyObject;
   subaccount: string;
+  /** Trade slots of its approved manifest; absent or null for version 1. */
+  slots?: string[] | null;
 }
 
 export interface SignerDeps {
@@ -83,11 +87,18 @@ export interface SignerDeps {
   holdMs?: number;
   /** Ids held by someone else reading the same bot (key intake): their taps are not ours. */
   heldElsewhere?: (id: string) => boolean;
+  /**
+   * Whether the trade key of a manifest's slot is stored and enabled. Until it is, the signer
+   * refuses that slot's items (version 2 only). Absent: every slot counts as held.
+   */
+  tradeKeyHeld?: (subaccount: string, slot: string) => boolean;
 }
 
 export const DEFAULT_HOLD_MS = 10_000;
 
 const FINAL: ReadonlySet<string> = new Set(["filled", "canceled", "rejected", "expired", "voided"]);
+/** States in which an item may still reach the venue or is there. */
+const ACTIVE = ["awaitingApproval", "holding", "atVenue"] as const;
 
 /** Larger records are kept only as their size: a flood of them cannot fill the database. */
 export const MAX_RECORD_BYTES = 16 * 1024;
@@ -119,7 +130,7 @@ export class Signer {
   private heldRegistration: {
     pos: number;
     id: string;
-    body: RegistrationBody;
+    body: Decision;
     until: number;
   } | null = null;
   /** Approvals that arrived for an item not checked yet: applied once it waits for one. */
@@ -395,6 +406,7 @@ export class Signer {
       side: t.order.side,
       instrument: t.order.instrument,
       opens: this.root(t)?.kind === "open",
+      slot: t.item.body.slot ?? null,
     };
   }
 
@@ -437,9 +449,11 @@ export class Signer {
 
   private ref(t: Tracked): OrderRef {
     if (t.order === null || t.item === null) throw new Error("a cancel has no order of its own");
+    const slot = t.item.body.slot;
     return {
       clOrdId: clientOrderId(t.item.id),
       subaccount: t.item.body.subaccount,
+      ...(slot === undefined ? {} : { slot }),
       instrument: t.order.instrument,
     };
   }
@@ -457,7 +471,29 @@ export class Signer {
     const r = registry[name];
     return r == null
       ? undefined
-      : { publicKey: publicKeyFromHex(r.publicKey), subaccount: r.subaccount };
+      : {
+          publicKey: publicKeyFromHex(r.publicKey),
+          subaccount: r.subaccount,
+          slots: slotsOf(r.manifest),
+        };
+  }
+
+  /** The approved manifest of a strategy that is live by version 2, or null. */
+  manifest(name: string): Manifest | null {
+    return this.state.registry[name]?.manifest ?? null;
+  }
+
+  /** Why a verified version 2 registration does not follow from what is live, or null. */
+  private sequenceRefusal(d: Decision): string | null {
+    const live = this.state.registry[d.strategy]?.manifest ?? null;
+    const liveHash = live === null ? null : manifestHash(live);
+    if (d.action === "disable") {
+      if (d.manifestHash === null) return null;
+      return liveHash === d.manifestHash ? null : "names a manifest that is not the live one";
+    }
+    if (d.manifest === null || liveHash === null) return null;
+    // A new version must name the one it replaces, so an older approval cannot come back.
+    return d.manifest.previous === liveHash ? null : "does not replace the live manifest";
   }
 
   /**
@@ -473,7 +509,9 @@ export class Signer {
       await this.applyRegistration();
     }
     for (const r of await this.deps.store.registrationsAfter(this.state.registrationPos)) {
-      const check = await checkRegistration(r, this.deps.passkey, this.deps.now());
+      const verified = await checkRegistration(r, this.deps.passkey, this.deps.now());
+      const out = verified.ok ? this.sequenceRefusal(verified.decision) : null;
+      const check = out === null ? verified : { ok: false as const, reason: out };
       if (!check.ok) {
         await this.save({ meta: { registrationPos: r.pos } });
         this.deps.alerts.alert(`registration ${r.id.slice(0, 12)}: refused: ${check.reason}`);
@@ -482,17 +520,12 @@ export class Signer {
       this.heldRegistration = {
         pos: r.pos,
         id: r.id,
-        body: check.body,
+        body: check.decision,
         until: this.deps.now().getTime() + this.holdMs,
       };
       this.deps.telegram?.confirm(
         r.id,
-        zh.registrationConfirm(
-          shortCode(r.id),
-          check.body,
-          shortCode(check.body.config_hash),
-          this.holdMs / 1000,
-        ),
+        zh.registrationConfirm(shortCode(r.id), check.decision, this.holdMs / 1000),
         zh.REQUEST_BUTTONS,
       );
       if (this.holdMs > 0) return;
@@ -505,22 +538,30 @@ export class Signer {
     const held = this.heldRegistration;
     if (held === null) return;
     this.heldRegistration = null;
-    const { action, strategy, subaccount, item_public_key: publicKey, limits } = held.body;
+    const d = held.body;
     let outcome: string;
-    if (Date.parse(held.body.expires_at) <= this.deps.now().getTime()) {
+    if (Date.parse(d.expiresAt) <= this.deps.now().getTime()) {
       await this.save({ meta: { registrationPos: held.pos } });
       outcome = "refused: expired";
     } else {
-      // A new enable replaces the limits; a disable drops them with the registration.
+      // A new enable replaces the limits and manifest; a disable drops them with the key.
       await this.save({
         meta: { registrationPos: held.pos },
         registry: {
-          [strategy]:
-            action === "enable" ? { publicKey, subaccount, limits: limits ?? null } : null,
+          [d.strategy]:
+            d.action === "enable"
+              ? {
+                  publicKey: d.publicKey,
+                  subaccount: d.subaccount,
+                  limits: d.limits,
+                  manifest: d.manifest,
+                }
+              : null,
         },
       });
-      if (action === "disable") await this.takeOff(strategy);
-      outcome = action === "enable" ? `${strategy} is live on ${subaccount}` : `${strategy} is off`;
+      if (d.action === "disable") await this.takeOff(d.strategy);
+      outcome =
+        d.action === "enable" ? `${d.strategy} is live on ${d.subaccount}` : `${d.strategy} is off`;
     }
     this.settleRequest(held.id, outcome.startsWith("refused") ? "refused" : "applied", outcome);
   }
@@ -696,7 +737,10 @@ export class Signer {
     if (t.order === null || t.item === null) return "parent order is unknown";
     const over = this.overClose(t);
     if (over !== null) return over;
-    const strategy = t.item.body.strategy;
+    const { strategy, subaccount, slot } = t.item.body;
+    if (slot !== undefined && this.deps.tradeKeyHeld?.(subaccount, slot) === false) {
+      return `no trade key for slot ${slot} yet`;
+    }
     const limits = this.limitsOf(strategy);
     const cap = dailyCap(this.deps.rules, limits);
     // A held item was counted when it was approved.
@@ -704,7 +748,94 @@ export class Signer {
       return `${strategy} has reached ${cap} orders today (UTC)`;
     }
     const mark = await this.deps.venue.mark(t.order.instrument);
-    return checkOrder(t.order, mark, this.deps.rules, limits);
+    const refused = checkOrder(t.order, mark, this.deps.rules, limits);
+    if (refused !== null || !this.counts(t)) return refused;
+    return this.exposureRefusal(t, limits);
+  }
+
+  /**
+   * Whether this item, counted as working, would take its strategy past the cumulative limits:
+   * contracts open (filled opens less filled closes, plus what working opens may still fill)
+   * and their notional in the coin, from the venue's contract terms. Closes only reduce it.
+   */
+  private async exposureRefusal(t: Tracked, limits: Limits | null): Promise<string | null> {
+    const maxContracts = tighter(this.deps.rules.maxOpenContracts, limits?.max_open_contracts);
+    const maxNotional = tighter(this.deps.rules.maxNotional, limits?.max_notional);
+    if (maxContracts === null && maxNotional === null) return null;
+    const strategy = t.item?.body.strategy ?? "";
+    const byInstrument = this.openContracts(strategy, t);
+    const total = [...byInstrument.values()].reduce(add, "0");
+    if (maxContracts !== null && compareDecimal(total, maxContracts) > 0) {
+      return `${strategy} would hold ${total} contracts open, over its limit of ${maxContracts}`;
+    }
+    if (maxNotional === null) return null;
+    let notional = "0";
+    for (const [instrument, contracts] of byInstrument) {
+      const size = await this.deps.venue.contractSize(instrument);
+      if (size === null) return `no contract terms for ${instrument} from the venue`;
+      notional = add(notional, multiplyDecimal(contracts, size));
+    }
+    if (compareDecimal(notional, maxNotional) > 0) {
+      return `${strategy} would hold ${notional} notional open, over its limit of ${maxNotional}`;
+    }
+    return null;
+  }
+
+  /** Contracts a strategy holds or may hold open, by instrument, counting `extra` as working. */
+  private openContracts(strategy: string, extra: Tracked): Map<string, string> {
+    // Per open chain: what its items filled, less what closes of it filled; and its tip.
+    const chains = new Map<Tracked, { filled: string; closed: string; tip: Tracked | null }>();
+    const chainOf = (root: Tracked) => {
+      let c = chains.get(root);
+      if (c === undefined) chains.set(root, (c = { filled: "0", closed: "0", tip: null }));
+      return c;
+    };
+    for (const c of this.rows.values()) {
+      if (c.item?.body.strategy !== strategy || c.order === null) continue;
+      if (c !== extra && c.state.matches("received")) continue;
+      const root = this.chainRoot(c);
+      if (root?.item == null) continue;
+      const action = root.item.body.action;
+      if (action.kind === "close") {
+        const parent = this.byId.get(action.parent);
+        const opened = parent === undefined ? undefined : this.chainRoot(parent);
+        if (opened !== undefined) {
+          const chain = chainOf(opened);
+          chain.closed = add(chain.closed, c.state.context.filled);
+        }
+        continue;
+      }
+      const chain = chainOf(root);
+      chain.filled = add(chain.filled, c.state.context.filled);
+      const active = c === extra || ACTIVE.some((v) => c.state.matches(v));
+      if (active && (chain.tip === null || c.pos > chain.tip.pos)) chain.tip = c;
+    }
+    const out = new Map<string, string>();
+    for (const [root, chain] of chains) {
+      const held = subtract(chain.filled, minimum(chain.closed, chain.filled));
+      const pending = chain.tip === null ? "0" : this.unfilled(chain.tip);
+      const total = add(held, pending);
+      const instrument = root.order?.instrument;
+      if (instrument !== undefined) out.set(instrument, add(out.get(instrument) ?? "0", total));
+    }
+    return out;
+  }
+
+  /** What a working open may still fill; a reprice not yet placed takes over its parent's. */
+  private unfilled(t: Tracked): string {
+    const action = t.item?.body.action;
+    const source =
+      action?.kind === "reprice" && !t.state.matches("atVenue") ? this.byId.get(action.parent) : t;
+    if (source?.order == null) return "0";
+    const filled = source.state.context.filled;
+    return subtract(source.order.size, minimum(filled, source.order.size));
+  }
+
+  /** The first item of a reprice chain: the item itself unless it is a reprice. */
+  private chainRoot(t: Tracked): Tracked | undefined {
+    let c: Tracked | undefined = t;
+    while (c?.item?.body.action.kind === "reprice") c = this.byId.get(c.item.body.action.parent);
+    return c;
   }
 
   /** A registered strategy's own limits; a strategy from the deploy config has none. */

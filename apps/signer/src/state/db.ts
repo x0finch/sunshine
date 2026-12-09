@@ -5,6 +5,7 @@ import { asc, eq, lt } from "drizzle-orm";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import type { ChainHead } from "../chain.ts";
 import type { Limits } from "../rules.ts";
+import type { Manifest } from "../contracts.ts";
 import type { Sealed } from "../codec.ts";
 import type { ReceiptBody } from "../types.ts";
 import { items, meta, nonces, outbox, registry, vaultKeys, vaultUsed } from "./schema.ts";
@@ -30,6 +31,8 @@ export type RegistryEntry = {
   publicKey: string;
   subaccount: string;
   limits?: Limits | null;
+  /** The approved manifest, for a strategy registered by version 2; its limits are `limits`. */
+  manifest?: Manifest | null;
 } | null;
 
 export interface ItemRow {
@@ -107,6 +110,7 @@ export class StateDb {
                 publicKey: x.publicKey,
                 subaccount: x.subaccount,
                 limits: (x.limits as Limits | null) ?? null,
+                manifest: (x.manifest as Manifest | null) ?? null,
               },
         ]),
       ),
@@ -228,6 +232,7 @@ async function write(tx: StateDatabase, change: Change): Promise<void> {
       publicKey: entry?.publicKey ?? null,
       subaccount: entry?.subaccount ?? null,
       limits: entry?.limits ?? null,
+      manifest: entry?.manifest ?? null,
     };
     await tx
       .insert(registry)

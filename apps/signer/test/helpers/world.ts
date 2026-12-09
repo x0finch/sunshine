@@ -69,6 +69,7 @@ export async function world(): Promise<World> {
   const store = new MemoryStore();
   const venue = new FakeVenue();
   venue.marks.set(INSTRUMENT, "0.016");
+  venue.sizes.set(INSTRUMENT, "0.01");
   const alerts: string[] = [];
   const clock = { now: new Date("2026-12-08T09:00:00Z") };
   const telegram = new FakeTelegram();

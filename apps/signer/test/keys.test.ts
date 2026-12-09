@@ -9,13 +9,15 @@ import {
   sealEnvelope,
   type ApiKey,
   type KeyRequestBody,
+  type KeyRequestV2Body,
 } from "../src/intake.ts";
+import { manifestHash, type Manifest } from "../src/contracts.ts";
 import { KeyIntake } from "../src/keys.ts";
 import type { KeyIntakeDeps } from "../src/keys.ts";
 import { Bot } from "../src/telegram.ts";
 import { FakeTelegram } from "./helpers/fakes.ts";
 import { tradeKeyRefusal, VenueBook } from "../src/okx.ts";
-import type { KeyRequestStore, StoredKeyRequest } from "../src/ports.ts";
+import { keyName, type KeyRequestStore, type StoredKeyRequest } from "../src/ports.ts";
 import { DbVault } from "../src/vault.ts";
 import { freshStateDb } from "./helpers/state.ts";
 import { softPasskey } from "./helpers/passkey.ts";
@@ -320,5 +322,70 @@ describe("a trade-key request is held like an approved item (B8)", () => {
     expect(t.alerts.at(-1)).toMatch(/cannot trade/);
     await bot.idle();
     expect(telegram.edits().at(-1)?.text).toMatch(/已拒绝：.*cannot trade/);
+  });
+});
+
+describe("key intake, version 2: a trade key for a slot of the approved manifest", () => {
+  const manifest = JSON.parse(
+    readFileSync(new URL("../../../contracts/vectors/manifest.json", import.meta.url), "utf8"),
+  ).valid[0].manifest as Manifest;
+  const approved = manifestHash(manifest);
+
+  async function v2(live: Manifest | null = manifest) {
+    const s = await setup("read_only,trade", "203.0.113.7", { manifestOf: () => live });
+    let pos = 100;
+    const submit = (slot: string, over: Partial<KeyRequestV2Body> = {}, key: ApiKey = KEY) => {
+      const envelope = sealEnvelope(key, "signer", INTAKE_SPKI);
+      const body: KeyRequestV2Body = {
+        version: 2,
+        type: "key_request",
+        strategy: manifest.id,
+        subaccount: manifest.subaccount,
+        manifest: approved,
+        nonce: "cd".repeat(16),
+        expires_at: "2026-12-08T09:10:00Z",
+        envelopes: { [slot]: envelopeHash(envelope) },
+        ...over,
+      };
+      const id = requestId(body as unknown as KeyRequestBody);
+      const row = { pos: ++pos, id, role: slot, body, envelope, assertion: s.passkey.approve(id) };
+      s.store.rows.push(row);
+      return row;
+    };
+    return { ...s, submit };
+  }
+
+  it("is stored under its subaccount and slot and used for that slot's orders", async () => {
+    const { keys, submit, vault, venues, alerts } = await v2();
+    submit("main-trade");
+    await keys.tick();
+    const name = keyName(manifest.subaccount, "main-trade");
+    expect(alerts.join("\n")).toMatch(`stored and enabled for ${name}`);
+    expect(Object.keys(await vault.fingerprints())).toEqual([name]);
+    expect(venues.has(name)).toBe(true);
+    expect(venues.has(manifest.subaccount)).toBe(false);
+  });
+
+  it("is refused for a slot the manifest lacks, a read slot, or another manifest", async () => {
+    const { keys, submit, vault, alerts } = await v2();
+    submit("other-trade");
+    submit("main-read");
+    submit("main-trade", { manifest: "ef".repeat(32) });
+    submit("main-trade", { subaccount: "sma" });
+    await keys.tick();
+    const text = alerts.join("\n");
+    expect(text).toMatch("slot other-trade is not in the approved manifest");
+    expect(text).toMatch("slot main-read is not a trade slot");
+    expect(text).toMatch("names a manifest that is not the approved one");
+    expect(text).toMatch("sma is not the manifest's subaccount");
+    expect(await vault.fingerprints()).toEqual({});
+  });
+
+  it("is refused while no manifest of the strategy is approved here", async () => {
+    const { keys, submit, vault, alerts } = await v2(null);
+    submit("main-trade");
+    await keys.tick();
+    expect(alerts.join("\n")).toMatch(`${manifest.id} has no approved manifest here`);
+    expect(await vault.fingerprints()).toEqual({});
   });
 });

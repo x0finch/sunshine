@@ -1,18 +1,21 @@
 // The signer's share of key intake: verify a human's passkey over the request, open the trade
 // key, check its permissions with OKX, store it under the master key and start using it.
 import type { KeyObject } from "node:crypto";
+import { manifestHash, type Manifest } from "./contracts.ts";
 import {
   checkRequest,
+  checkRequestV2,
   fingerprint,
   openEnvelope,
   type Envelope,
   type KeyRequestBody,
+  type KeyRequestV2Body,
 } from "./intake.ts";
 import type { OkxVenue, VenueBook } from "./okx.ts";
 import { tradeKeyRefusal } from "./okx.ts";
 import { verifyApproval, type PasskeyConfig } from "./passkey.ts";
-import type { Alerts, KeyRequestStore, StoredKeyRequest } from "./ports.ts";
-import { errors, isKeyRequest } from "./schema.ts";
+import { keyName, type Alerts, type KeyRequestStore, type StoredKeyRequest } from "./ports.ts";
+import { errors, isKeyRequest, validator } from "./schema.ts";
 import { shortCode } from "./shortcode.ts";
 import { DEFAULT_HOLD_MS } from "./signer.ts";
 import type { Bot, Tap } from "./telegram.ts";
@@ -27,6 +30,8 @@ export interface KeyIntakeDeps {
   passkey: PasskeyConfig;
   /** A registered strategy's subaccount; a key for one not yet live is kept by subaccount. */
   subaccountOf: (strategy: string) => string | undefined;
+  /** The approved manifest of a strategy live by version 2: the only slots a v2 key may fill. */
+  manifestOf?: (strategy: string) => Manifest | null;
   alerts: Alerts;
   now: () => Date;
   /** The signer's bot: the confirmation with the two buttons, edited to the outcome. */
@@ -34,6 +39,11 @@ export interface KeyIntakeDeps {
   /** The same hold as an approved item's (`approval_hold_seconds`). */
   holdMs?: number;
 }
+
+const isKeyRequestV2 = validator("key_request.v2");
+
+/** A request names a version; anything else is read as version 1 and refused by its schema. */
+const isV2 = (r: StoredKeyRequest) => (r.body as { version?: unknown } | null)?.version === 2;
 
 export class KeyIntake {
   private readonly deps: KeyIntakeDeps;
@@ -47,19 +57,22 @@ export class KeyIntake {
     this.deps = deps;
   }
 
-  /** Re-check every stored key with OKX before trading with it again. */
+  /**
+   * Re-check every stored key with OKX before trading with it again. A key is stored under its
+   * key name: the subaccount (version 1) or subaccount and slot (version 2).
+   */
   async start(): Promise<void> {
     const { vault, venues, alerts } = this.deps;
-    for (const [subaccount, fp] of Object.entries(await vault.fingerprints())) {
-      const key = await vault.get(subaccount);
+    for (const [name, fp] of Object.entries(await vault.fingerprints())) {
+      const key = await vault.get(name);
       if (key === null) continue;
       const venue = venues.venueFor(key);
       const refusal = tradeKeyRefusal(await venue.accountConfig());
       if (refusal !== null) {
-        alerts.alert(`trade key ${fp} for ${subaccount} not enabled: ${refusal}`);
+        alerts.alert(`trade key ${fp} for ${name} not enabled: ${refusal}`);
         continue;
       }
-      venues.set(subaccount, venue);
+      venues.set(name, venue);
     }
   }
 
@@ -82,7 +95,12 @@ export class KeyIntake {
         this.held.set(r.id, now + (this.deps.holdMs ?? DEFAULT_HOLD_MS));
         this.deps.telegram?.confirm(
           r.id,
-          zh.keyConfirm(shortCode(r.id), r.body as KeyRequestBody, this.holdSeconds),
+          zh.keyConfirm(
+            shortCode(r.id),
+            r.body as KeyRequestBody,
+            this.holdSeconds,
+            isV2(r) ? r.role : undefined,
+          ),
           zh.REQUEST_BUTTONS,
         );
       }
@@ -140,6 +158,13 @@ export class KeyIntake {
   /** Every check that needs no decryption and no venue: why the request is refused, or null. */
   private async verify(r: StoredKeyRequest): Promise<string | null> {
     const { vault, passkey, subaccountOf, now } = this.deps;
+    if (isV2(r)) {
+      const refusal = this.verifyV2(r);
+      if (refusal !== null) return refusal;
+      if (await vault.used(r.id)) return "request already used";
+      if (!(await verifyApproval(r.id, r.assertion, passkey))) return "passkey did not verify";
+      return null;
+    }
     if (r.role !== "trade") return "not a trade key";
     const record = { id: r.id, body: r.body, envelopes: { trade: r.envelope } };
     if (!isKeyRequest(record)) return errors(isKeyRequest);
@@ -155,12 +180,36 @@ export class KeyIntake {
     return null;
   }
 
+  /**
+   * A version 2 request carries one slot per row (`role`): it must be a trade slot of the
+   * manifest that is live here, named by that manifest's hash, in its subaccount.
+   */
+  private verifyV2(r: StoredKeyRequest): string | null {
+    const record = { id: r.id, body: r.body, envelopes: { [r.role]: r.envelope } };
+    if (!isKeyRequestV2(record)) return errors(isKeyRequestV2);
+    const body = r.body as KeyRequestV2Body;
+    const manifest = this.deps.manifestOf?.(body.strategy) ?? null;
+    if (manifest === null) return `${body.strategy} has no approved manifest here`;
+    if (manifestHash(manifest) !== body.manifest) {
+      return "names a manifest that is not the approved one";
+    }
+    if (body.subaccount !== manifest.subaccount) {
+      return `${body.subaccount} is not the manifest's subaccount ${manifest.subaccount}`;
+    }
+    const slot = manifest.keys.find((k) => k.slot === r.role);
+    if (slot === undefined) return `slot ${r.role} is not in the approved manifest`;
+    if (slot.permission !== "trade") return `slot ${r.role} is not a trade slot`;
+    const check = checkRequestV2(r.id, body, slot, r.envelope as Envelope, this.deps.now());
+    return check.ok ? null : check.reason;
+  }
+
   /** Checks again, then opens the key, asks the venue and stores it, exactly as before the hold. */
   private async handle(r: StoredKeyRequest): Promise<{ ok: boolean; message: string }> {
     const refusal = await this.verify(r);
     if (refusal !== null) return { ok: false, message: `refused: ${refusal}` };
     const { vault, venues } = this.deps;
-    const body = r.body as KeyRequestBody;
+    const body = r.body as KeyRequestBody | KeyRequestV2Body;
+    const name = isV2(r) ? keyName(body.subaccount, r.role) : body.subaccount;
     let key;
     try {
       key = openEnvelope(r.envelope as Envelope, this.deps.intakeKey, "signer");
@@ -172,8 +221,8 @@ export class KeyIntake {
     const venueRefusal = tradeKeyRefusal(await venue.accountConfig());
     if (venueRefusal !== null)
       return { ok: false, message: `trade key ${fp} refused: ${venueRefusal}` };
-    await vault.put(body.subaccount, key, r.id, body.expires_at);
-    venues.set(body.subaccount, venue);
-    return { ok: true, message: `trade key ${fp} stored and enabled for ${body.subaccount}` };
+    await vault.put(name, key, r.id, body.expires_at);
+    venues.set(name, venue);
+    return { ok: true, message: `trade key ${fp} stored and enabled for ${name}` };
   }
 }

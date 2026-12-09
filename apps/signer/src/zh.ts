@@ -2,7 +2,8 @@
 // own in obs/zh.py. Built only from what the signer itself checked, never from item-store text.
 import type { NoticeKind } from "./order.ts";
 import type { KeyRequestBody } from "./intake.ts";
-import type { RegistrationBody } from "./registration.ts";
+import type { Decision } from "./registration.ts";
+import { shortCode } from "./shortcode.ts";
 import type { ItemBody, Order } from "./types.ts";
 
 const SIDE = { buy: "买入", sell: "卖出" } as const;
@@ -79,20 +80,22 @@ export const started = (env: string, holdSeconds: number) =>
 const holdLine = (holdSeconds: number) => `已验证。${holdSeconds} 秒后生效，可撤销或立即生效。`;
 
 /** A strategy registration: never any key material, only what identifies it and its limits. */
-export function registrationConfirm(
-  code: string,
-  body: RegistrationBody,
-  configCode: string,
-  holdSeconds: number,
-): string {
-  const lines = [
-    `${body.action === "enable" ? "启用策略" : "停用策略"} ${code}`,
-    `策略 ${body.strategy} · 子账户 ${body.subaccount}`,
-  ];
-  if (body.action === "enable") {
-    lines.push(`配置 ${configCode}`);
-    const l = body.limits;
-    if (l === undefined) lines.push("限额：无策略限额，仅适用部署规则");
+const MODE = { hosted: "托管（代码在服务上运行）", remote: "远程（订单经 MCP 提交）" } as const;
+
+/**
+ * A strategy registration: never any key material, only what identifies it and its limits. A
+ * version 2 enable shows the mode, the manifest's short code, the code's for hosted, and every
+ * limit, all from the manifest the signer hashed itself.
+ */
+export function registrationConfirm(code: string, d: Decision, holdSeconds: number): string {
+  const lines = [`${d.action === "enable" ? "启用策略" : "停用策略"} ${code}`];
+  if (d.action === "disable") {
+    lines.push(`策略 ${d.strategy}${d.subaccount === null ? "" : ` · 子账户 ${d.subaccount}`}`);
+    if (d.manifestHash !== null) lines.push(`描述文件 ${shortCode(d.manifestHash)}`);
+  } else if (d.manifest === null) {
+    lines.push(`策略 ${d.strategy} · 子账户 ${d.subaccount}`, `配置 ${shortCode(d.hash)}`);
+    const l = d.limits;
+    if (l === null) lines.push("限额：无策略限额，仅适用部署规则");
     else {
       if (l.instruments !== undefined) lines.push(`限额 品种前缀 ${l.instruments.join(", ")}`);
       if (l.max_size !== undefined) lines.push(`限额 最大数量 ${l.max_size} 张`);
@@ -101,15 +104,37 @@ export function registrationConfirm(
         lines.push(`限额 每日开仓 ${l.max_orders_per_day} 单（UTC）`);
       }
     }
+  } else {
+    const m = d.manifest;
+    lines.push(
+      `策略 ${d.strategy} · 子账户 ${d.subaccount}`,
+      `模式 ${MODE[m.mode]}`,
+      `描述文件 ${shortCode(d.hash)}`,
+    );
+    if (m.code !== undefined) lines.push(`代码 ${shortCode(m.code.hash)}`);
+    const trade = m.keys.filter((k) => k.permission === "trade").map((k) => k.slot);
+    lines.push(`交易密钥槽 ${trade.join(", ")}`);
+    const l = m.limits;
+    lines.push(
+      `限额 品种前缀 ${l.instruments.join(", ")}`,
+      `限额 单笔最大 ${l.max_size} 张 · 价格带 ${l.price_band}`,
+      `限额 每日开仓 ${l.max_orders_per_day} 单（UTC）`,
+      `限额 累计持仓 ${l.max_open_contracts} 张 · 累计名义 ${l.max_notional}（币）`,
+    );
   }
   lines.push(holdLine(holdSeconds));
   return lines.join("\n");
 }
 
-export const keyConfirm = (code: string, body: KeyRequestBody, holdSeconds: number) =>
+export const keyConfirm = (
+  code: string,
+  body: Pick<KeyRequestBody, "strategy" | "subaccount">,
+  holdSeconds: number,
+  slot?: string,
+) =>
   [
     `交易密钥 ${code}`,
-    `策略 ${body.strategy} · 子账户 ${body.subaccount}`,
+    `策略 ${body.strategy} · 子账户 ${body.subaccount}${slot === undefined ? "" : ` · 密钥槽 ${slot}`}`,
     holdLine(holdSeconds),
   ].join("\n");
 

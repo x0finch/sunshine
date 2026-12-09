@@ -2,6 +2,8 @@
 // here rather than taken from okx-api, which brings axios and ws into the one process that
 // holds a trade key.
 import { createHmac } from "node:crypto";
+import { multiplyDecimal } from "./checks.ts";
+import { keyName } from "./ports.ts";
 import type { OrderRef, PlaceResult, QueryResult, Venue, VenueOrder } from "./ports.ts";
 
 export interface OkxCredentials {
@@ -45,6 +47,7 @@ export class OkxVenue implements Venue {
 
   private readonly creds: OkxCredentials;
   private readonly opts: OkxOptions;
+  private readonly sizes = new Map<string, string>();
 
   constructor(creds: OkxCredentials, opts: OkxOptions) {
     this.creds = creds;
@@ -157,6 +160,28 @@ export class OkxVenue implements Venue {
     }
   }
 
+  async contractSize(instrument: string): Promise<string | null> {
+    const cached = this.sizes.get(instrument);
+    if (cached !== undefined) return cached;
+    const q = new URLSearchParams({ instType: instrumentType(instrument), instId: instrument });
+    try {
+      const response = await this.fetch(`${this.base}/api/v5/public/instruments?${q.toString()}`, {
+        signal: AbortSignal.timeout(this.timeoutMs),
+      });
+      const r = (await response.json()) as Envelope<{ ctVal: string; ctMult: string }>;
+      const row = r.code === "0" ? r.data[0] : undefined;
+      const ctVal = row ? decimal(row.ctVal) : null;
+      const ctMult = row ? decimal(row.ctMult) : null;
+      if (ctVal === null || ctMult === null) return null;
+      const size = multiplyDecimal(ctVal, ctMult);
+      // Contract terms do not change for an instrument's life.
+      this.sizes.set(instrument, size);
+      return size;
+    } catch {
+      return null;
+    }
+  }
+
   /** The key's own permissions and bound IPs (docs/findings.md), or null if unreadable. */
   async accountConfig(): Promise<{ perm: string; ip: string } | null> {
     try {
@@ -181,7 +206,16 @@ export function tradeKeyRefusal(config: { perm: string; ip: string } | null): st
   return null;
 }
 
-/** One trade key per subaccount; an order for a subaccount without a key is refused. */
+/** OKX's instType from an instrument id: options end in -C or -P, swaps in -SWAP. */
+export function instrumentType(instrument: string): "OPTION" | "SWAP" | "FUTURES" {
+  if (/-[CP]$/.test(instrument)) return "OPTION";
+  return instrument.endsWith("-SWAP") ? "SWAP" : "FUTURES";
+}
+
+/**
+ * One trade key per subaccount (version 1) or per subaccount and slot (version 2, `keyName`);
+ * an order whose key is not here is refused.
+ */
 export class VenueBook implements Venue {
   private readonly venues = new Map<string, OkxVenue>();
   private readonly publicVenue: OkxVenue;
@@ -196,29 +230,35 @@ export class VenueBook implements Venue {
     return new OkxVenue(creds, this.opts);
   }
 
-  set(subaccount: string, venue: OkxVenue): void {
-    this.venues.set(subaccount, venue);
+  /** `name` is a key name: a subaccount, or `keyName(subaccount, slot)`. */
+  set(name: string, venue: OkxVenue): void {
+    this.venues.set(name, venue);
   }
 
-  has(subaccount: string): boolean {
-    return this.venues.has(subaccount);
+  has(name: string): boolean {
+    return this.venues.has(name);
   }
 
   async place(o: VenueOrder): Promise<PlaceResult> {
-    const v = this.venues.get(o.subaccount);
-    return v ? v.place(o) : { kind: "refused", reason: `no trade key for ${o.subaccount}` };
+    const name = keyName(o.subaccount, o.slot);
+    const v = this.venues.get(name);
+    return v ? v.place(o) : { kind: "refused", reason: `no trade key for ${name}` };
   }
 
   async query(ref: OrderRef): Promise<QueryResult> {
-    const v = this.venues.get(ref.subaccount);
+    const v = this.venues.get(keyName(ref.subaccount, ref.slot));
     return v ? v.query(ref) : { kind: "failed" };
   }
 
   async cancel(ref: OrderRef): Promise<void> {
-    await this.venues.get(ref.subaccount)?.cancel(ref);
+    await this.venues.get(keyName(ref.subaccount, ref.slot))?.cancel(ref);
   }
 
   mark(instrument: string): Promise<string | null> {
     return this.publicVenue.mark(instrument);
+  }
+
+  contractSize(instrument: string): Promise<string | null> {
+    return this.publicVenue.contractSize(instrument);
   }
 }

@@ -3,7 +3,7 @@
 import type { KeyObject } from "node:crypto";
 import { verify } from "./codec.ts";
 import type { Sealed } from "./codec.ts";
-import { errors, isItem } from "./schema.ts";
+import { errors, isItem, itemSchema } from "./schema.ts";
 import type { Env, ItemBody } from "./types.ts";
 
 export interface Registration {
@@ -12,6 +12,8 @@ export interface Registration {
   subaccount: string;
   /** From the signer's own storage. */
   nextNonce: number;
+  /** The trade slots of its approved manifest; null for a strategy registered by version 1. */
+  slots?: string[] | null;
 }
 
 export interface Parent {
@@ -28,6 +30,8 @@ export interface Parent {
   instrument: string;
   /** An `open`, or a reprice whose chain leads back to one: the only kind a close may name. */
   opens: boolean;
+  /** The trade slot whose key placed it; null for a version 1 item. */
+  slot?: string | null;
 }
 
 export interface CheckContext {
@@ -49,7 +53,7 @@ const reject = (reason: string): CheckResult => ({ ok: false, reason, spent: fal
 const spend = (reason: string): CheckResult => ({ ok: false, reason, spent: true });
 
 export function checkItem(raw: unknown, ctx: CheckContext): CheckResult {
-  if (!isItem(raw)) return reject(`schema: ${errors(isItem)}`);
+  if (!isItem(raw)) return reject(`schema: ${errors(itemSchema(raw))}`);
   const item = raw;
   const body = item.body;
   const reg = ctx.registration(body.strategy);
@@ -58,6 +62,16 @@ export function checkItem(raw: unknown, ctx: CheckContext): CheckResult {
   if (body.nonce !== reg.nextNonce) return reject(`nonce ${body.nonce}, expected ${reg.nextNonce}`);
   // From here on the nonce is spent: the strategy signed it and has moved past it.
   if (body.env !== ctx.env) return spend(`item is for ${body.env}, this signer is ${ctx.env}`);
+  const slots = reg.slots ?? null;
+  if (slots === null && body.version !== 1) {
+    return spend(`${body.strategy} has no manifest: its items are version 1`);
+  }
+  if (slots !== null) {
+    if (body.version !== 2) return spend(`${body.strategy} has a manifest: its items name a slot`);
+    if (!slots.includes(body.slot ?? "")) {
+      return spend(`slot ${body.slot} is not a trade slot of ${body.strategy}'s manifest`);
+    }
+  }
   if (body.subaccount !== reg.subaccount) {
     return spend(`subaccount ${body.subaccount} is not ${body.strategy}'s`);
   }
@@ -67,6 +81,8 @@ export function checkItem(raw: unknown, ctx: CheckContext): CheckResult {
   const parent = ctx.parent(action.parent);
   if (parent === undefined) return spend(`parent ${action.parent} is unknown`);
   if (parent.strategy !== body.strategy) return spend("parent belongs to another strategy");
+  if ((parent.slot ?? null) !== (body.slot ?? null))
+    return spend("parent was placed with another slot");
   // A cancel withdraws an item that still waits for approval.
   if (action.kind === "cancel" && parent.waiting) return { ok: true, item };
   if (!parent.approved) return spend("parent was never approved");
@@ -95,4 +111,18 @@ export function compareDecimal(a: string, b: string): number {
   const x = ai + af.padEnd(width, "0");
   const y = bi + bf.padEnd(width, "0");
   return x === y ? 0 : x < y ? -1 : 1;
+}
+
+/** a * b for decimal strings, exactly. */
+export function multiplyDecimal(a: string, b: string): string {
+  const parse = (s: string) => {
+    const [i = "0", f = ""] = s.split(".");
+    return { n: BigInt(i + f), scale: f.length };
+  };
+  const x = parse(a);
+  const y = parse(b);
+  const scale = x.scale + y.scale;
+  const digits = (x.n * y.n).toString().padStart(scale + 1, "0");
+  const whole = scale === 0 ? digits : `${digits.slice(0, -scale)}.${digits.slice(-scale)}`;
+  return whole.includes(".") ? whole.replace(/\.?0+$/, "") : whole;
 }

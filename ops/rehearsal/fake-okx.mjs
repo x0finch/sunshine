@@ -17,6 +17,10 @@ http
     if (url.pathname === "/api/v5/public/mark-price") {
       return send({ code: "0", msg: "", data: [{ markPx: "0.0155" }] });
     }
+    if (url.pathname === "/api/v5/public/instruments") {
+      // A coin-margined BTC option: 0.01 BTC a contract.
+      return send({ code: "0", msg: "", data: [{ instId: url.searchParams.get("instId"), ctVal: "1", ctMult: "0.01", ctValCcy: "BTC" }] });
+    }
     for (const h of ["ok-access-key", "ok-access-sign", "ok-access-timestamp", "ok-access-passphrase"]) {
       if (!req.headers[h]) return send({ code: "50113", msg: `missing ${h}`, data: [] });
     }
