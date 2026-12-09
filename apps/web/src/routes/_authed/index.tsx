@@ -16,6 +16,7 @@ function Pending() {
         <nav className="flex gap-6 text-sm text-muted-foreground">
           <Link to="/strategies">Strategies</Link>
           <Link to="/keys">Keys</Link>
+          <Link to="/agents">Agents</Link>
           <Link to="/passkey">Passkey</Link>
         </nav>
       </div>

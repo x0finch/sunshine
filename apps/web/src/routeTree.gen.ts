@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as AuthedRouteImport } from './routes/_authed'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as AuthedIndexRouteImport } from './routes/_authed/index'
+import { Route as AuthedAgentsRouteImport } from './routes/_authed/agents'
 import { Route as AuthedKeysRouteImport } from './routes/_authed/keys'
 import { Route as AuthedPasskeyRouteImport } from './routes/_authed/passkey'
 import { Route as AuthedStrategiesRouteImport } from './routes/_authed/strategies'
@@ -31,6 +32,11 @@ const LoginRoute = LoginRouteImport.update({
 const AuthedIndexRoute = AuthedIndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => AuthedRoute,
+} as any)
+const AuthedAgentsRoute = AuthedAgentsRouteImport.update({
+  id: '/agents',
+  path: '/agents',
   getParentRoute: () => AuthedRoute,
 } as any)
 const AuthedKeysRoute = AuthedKeysRouteImport.update({
@@ -67,6 +73,7 @@ const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof AuthedIndexRoute
   '/login': typeof LoginRoute
+  '/agents': typeof AuthedAgentsRoute
   '/keys': typeof AuthedKeysRoute
   '/passkey': typeof AuthedPasskeyRoute
   '/strategies': typeof AuthedStrategiesRoute
@@ -76,6 +83,7 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/login': typeof LoginRoute
+  '/agents': typeof AuthedAgentsRoute
   '/keys': typeof AuthedKeysRoute
   '/passkey': typeof AuthedPasskeyRoute
   '/strategies': typeof AuthedStrategiesRoute
@@ -88,6 +96,7 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/_authed': typeof AuthedRouteWithChildren
   '/login': typeof LoginRoute
+  '/_authed/agents': typeof AuthedAgentsRoute
   '/_authed/keys': typeof AuthedKeysRoute
   '/_authed/passkey': typeof AuthedPasskeyRoute
   '/_authed/strategies': typeof AuthedStrategiesRoute
@@ -101,6 +110,7 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/login'
+    | '/agents'
     | '/keys'
     | '/passkey'
     | '/strategies'
@@ -110,6 +120,7 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/login'
+    | '/agents'
     | '/keys'
     | '/passkey'
     | '/strategies'
@@ -121,6 +132,7 @@ export interface FileRouteTypes {
     | '__root__'
     | '/_authed'
     | '/login'
+    | '/_authed/agents'
     | '/_authed/keys'
     | '/_authed/passkey'
     | '/_authed/strategies'
@@ -158,6 +170,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof AuthedIndexRouteImport
+      parentRoute: typeof AuthedRoute
+    }
+    '/_authed/agents': {
+      id: '/_authed/agents'
+      path: '/agents'
+      fullPath: '/agents'
+      preLoaderRoute: typeof AuthedAgentsRouteImport
       parentRoute: typeof AuthedRoute
     }
     '/_authed/keys': {
@@ -206,6 +225,7 @@ declare module '@tanstack/react-router' {
 }
 
 interface AuthedRouteChildren {
+  AuthedAgentsRoute: typeof AuthedAgentsRoute
   AuthedKeysRoute: typeof AuthedKeysRoute
   AuthedPasskeyRoute: typeof AuthedPasskeyRoute
   AuthedStrategiesRoute: typeof AuthedStrategiesRoute
@@ -214,6 +234,7 @@ interface AuthedRouteChildren {
 }
 
 const AuthedRouteChildren: AuthedRouteChildren = {
+  AuthedAgentsRoute: AuthedAgentsRoute,
   AuthedKeysRoute: AuthedKeysRoute,
   AuthedPasskeyRoute: AuthedPasskeyRoute,
   AuthedStrategiesRoute: AuthedStrategiesRoute,
