@@ -125,6 +125,9 @@ export const keyConfirm = (
     holdLine(holdSeconds),
   ].join("\n");
 
+export const resumeConfirm = (code: string, seen: string, holdSeconds: number) =>
+  [`恢复签名机 ${code}`, `解除只减仓状态：${seen}`, holdLine(holdSeconds)].join("\n");
+
 const REQUEST = { applied: "已生效", undone: "已撤销，未生效", refused: "已拒绝" } as const;
 
 export const requestOutcome = (code: string, kind: keyof typeof REQUEST, detail?: string) =>

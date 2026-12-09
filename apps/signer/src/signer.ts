@@ -157,6 +157,20 @@ export class Signer {
     this.deps = deps;
   }
 
+  /**
+   * The one way out of tighten-only: a resume the human approved, for the reason it was shown.
+   * A halted signer stays halted. Orders tighten-only withheld stay as they ended.
+   */
+  async leaveTightenOnly(seen: string): Promise<string | null> {
+    if (this.halted !== null) return `the signer is halted (${this.halted})`;
+    if (this.state.tightenOnly === null) return "the signer is not in tighten-only";
+    if (this.state.tightenOnly !== seen)
+      return `tighten-only is now for: ${this.state.tightenOnly}`;
+    await this.save({ meta: { tightenOnly: null } });
+    this.deps.alerts.alert(`signer resumed from tighten-only (${seen})`);
+    return null;
+  }
+
   get tightenOnly(): string | null {
     return this.state.tightenOnly;
   }

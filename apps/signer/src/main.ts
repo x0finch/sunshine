@@ -6,6 +6,7 @@ import pg from "pg";
 import { privateKeyFromSeedHex } from "./codec.ts";
 import { loadConfig } from "./config.ts";
 import { intakeKeyFromBase64 } from "./intake.ts";
+import { SignerResumes } from "./resume.ts";
 import { KeyIntake } from "./keys.ts";
 import { keyName } from "./ports.ts";
 import { VenueBook } from "./okx.ts";
@@ -100,9 +101,19 @@ async function open() {
     now: () => new Date(),
     telegram: bot,
     holdMs: config.holdMs,
-    heldElsewhere: (id) => k.holds(id),
+    heldElsewhere: (id) => k.holds(id) || r.holds(id),
     tradeKeyHeld: (subaccount, slot) => venues.has(keyName(subaccount, slot)),
     tradeKeyPending: (strategy, slot) => k.pendingFor(strategy, slot),
+  });
+  const r = new SignerResumes({
+    store,
+    signer: s,
+    vault: new DbVault(db, masterKey),
+    passkey: config.passkey,
+    alerts,
+    now: () => new Date(),
+    telegram: bot,
+    holdMs: config.holdMs,
   });
   await k.start();
   await s.start();
@@ -111,6 +122,7 @@ async function open() {
   return {
     tick: async () => {
       await k.tick();
+      await r.tick();
       await s.tick();
     },
   };

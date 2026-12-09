@@ -1,0 +1,156 @@
+// #48 A4: the signer leaves tighten-only only through a human's passkey-approved resume, held like
+// every other approval, once; a halted signer is never resumed this way, and an opening order
+// tighten-only stopped is not sent afterwards.
+import { beforeEach, describe, expect, it } from "vite-plus/test";
+import { bodyHash } from "../src/codec.ts";
+import { SignerResumes, type ResumeStore, type StoredResume } from "../src/resume.ts";
+import type { Signer } from "../src/signer.ts";
+import { DbVault } from "../src/vault.ts";
+import { freshStateDb } from "./helpers/state.ts";
+import { passkey, world, type World } from "./helpers/world.ts";
+
+const HOLD_MS = 10_000;
+
+class Resumes implements ResumeStore {
+  rows: StoredResume[] = [];
+  status: [string, string][] = [];
+  async resumes() {
+    return structuredClone(this.rows);
+  }
+  async publishStatus(state: string, reason: string) {
+    this.status.push([state, reason]);
+  }
+}
+
+let w: World;
+let s: Signer;
+let store: Resumes;
+let resumes: SignerResumes;
+
+const make = () =>
+  new SignerResumes({
+    store,
+    signer: s,
+    vault: new DbVault(w.db, "11".repeat(32), () => w.clock.now),
+    passkey: passkey.config,
+    alerts: { alert: (m) => w.alerts.push(m) },
+    now: () => w.clock.now,
+    telegram: w.bot,
+    holdMs: HOLD_MS,
+  });
+
+function request(over: Record<string, unknown> = {}, signedId?: string): string {
+  const body = {
+    version: 1,
+    type: "resume",
+    target: "signer",
+    from: "tighten_only",
+    seen: s.tightenOnly ?? "",
+    nonce: `${store.rows.length}`.padStart(32, "0"),
+    expires_at: new Date(w.clock.now.getTime() + 10 * 60_000).toISOString().replace(/\.\d+Z$/, "Z"),
+    ...over,
+  };
+  const id = bodyHash(body);
+  store.rows.push({
+    pos: store.rows.length + 1,
+    id,
+    body,
+    assertion: passkey.approve(signedId ?? id),
+  });
+  return id;
+}
+
+const later = (ms: number) => {
+  w.clock.now = new Date(w.clock.now.getTime() + ms);
+};
+
+beforeEach(async () => {
+  w = await world();
+  const first = w.signer();
+  await first.start();
+  const first_open = w.open();
+  w.approve(first_open);
+  await first.tick();
+  // A signer that finds receipts but no state of its own only tightens.
+  w.db = await freshStateDb();
+  s = w.signer();
+  await s.start();
+  if (s.tightenOnly === null) throw new Error("the restarted signer should be in tighten-only");
+  store = new Resumes();
+  resumes = make();
+});
+
+describe("a resume of the signer", () => {
+  it("is held, then leaves tighten-only once, and says so to the console", async () => {
+    const id = request();
+    await resumes.tick();
+    expect(s.tightenOnly).toMatch(/lost/);
+    expect(resumes.holds(id)).toBe(true);
+    expect(store.status.at(-1)).toEqual(["tighten_only", s.tightenOnly]);
+    later(HOLD_MS);
+    await resumes.tick();
+    expect(s.tightenOnly).toBeNull();
+    expect(store.status.at(-1)).toEqual(["normal", ""]);
+  });
+
+  it("acts once: undone, it is spent, also for a restarted signer reading it again", async () => {
+    const id = request();
+    await resumes.tick();
+    await w.tap("undo", id);
+    await resumes.tick();
+    expect(resumes.holds(id)).toBe(false);
+    // The same row read again, here and after a restart (same database): never held again.
+    await resumes.tick();
+    expect(resumes.holds(id)).toBe(false);
+    resumes = make();
+    await resumes.tick();
+    later(HOLD_MS);
+    await resumes.tick();
+    expect(resumes.holds(id)).toBe(false);
+    expect(s.tightenOnly).toMatch(/lost/);
+  });
+
+  it.each([
+    ["unsigned", () => request({}, "ab".repeat(32))],
+    ["for another reason", () => request({ seen: "receipts were rewritten" })],
+    ["expired", () => request({ expires_at: "2026-12-08T08:59:00Z" })],
+    ["too long", () => request({ expires_at: "2026-12-08T09:30:00Z" })],
+    [
+      "for the engine",
+      () => request({ target: "engine", strategy: "SmaStrike-001", from: "HALTED" }),
+    ],
+  ])("is refused when %s, and tighten-only stays", async (_, make) => {
+    make();
+    await resumes.tick();
+    later(HOLD_MS);
+    await resumes.tick();
+    expect(s.tightenOnly).toMatch(/lost/);
+    expect(w.alerts.at(-1)).toMatch(/resume .*: refused/);
+  });
+
+  it("never resumes a halted signer", async () => {
+    s.halted = "receipt 0: bad signature or id";
+    request();
+    await resumes.tick();
+    expect(w.alerts.at(-1)).toMatch(/halted/);
+    expect(store.status.at(-1)?.[0]).toBe("halted");
+  });
+
+  it("does not send an open that tighten-only stopped", async () => {
+    const open = w.open();
+    w.approve(open);
+    await s.tick();
+    const before = w.statuses(open);
+    const placedBefore = w.venue.placed();
+    expect(before.at(-1)).not.toBe("sent");
+    request();
+    await resumes.tick();
+    later(HOLD_MS);
+    await resumes.tick();
+    expect(s.tightenOnly).toBeNull();
+    later(HOLD_MS);
+    await s.tick();
+    expect(w.statuses(open)).toEqual(before);
+    expect(w.venue.placed()).toEqual(placedBefore);
+  });
+});
