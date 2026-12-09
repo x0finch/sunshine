@@ -534,7 +534,12 @@ is why that per-process limit is separate from the memory limit and larger.
 
 The namespaces and control groups need `CAP_SYS_ADMIN` in the supervisor, and bringing up
 the loopback inside a strategy's network namespace needs `CAP_NET_ADMIN` (a Fly machine has
-both; Docker needs `--cap-add SYS_ADMIN --cap-add NET_ADMIN`). At start the supervisor:
+both; Docker needs `--cap-add SYS_ADMIN --cap-add NET_ADMIN`). On a host that runs AppArmor
+(Ubuntu, GitHub's runners), Docker's `docker-default` profile denies those mounts even with
+`CAP_SYS_ADMIN`, and hosted mode refuses: run the supervisor with
+`--security-opt apparmor=unconfined`, or a profile that allows its mounts. The rehearsal does
+this only where AppArmor is on, and its self-test checks the confinement either way. At start
+the supervisor:
 
 1. mounts the control group hierarchies (version 1 or 2) where only it sees them and
    creates the strategies' groups below its own;
