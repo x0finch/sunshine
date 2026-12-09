@@ -525,6 +525,12 @@ it to its node with `ImportableStrategyConfig`, as the built-in strategies are l
   - write files (its directory is read-only and nothing else is writable), or read any
     key but its read-only one;
   - use a request id starting `warden-`: those are the warden's own orders.
+- **Settings the config class does not read.** Given settings its config class refuses,
+  the framework makes the config without arguments and sets each setting on it as an
+  attribute, without a word. A class that must refuse an unknown setting checks
+  `vars(config)` in the strategy's `__init__` too, as `arb.runtime.hosted_seller` does.
+  Cancel and modify take the order's `ClientOrderId` (`cancel_order(order.client_order_id)`),
+  not the order.
 - **After a restart** the node reconciles with its warden before the strategy starts: the
   orders still working, from the item store and the signer's receipts, under the client
   order ids they were sent with and with what they have filled; and the positions, from the
@@ -583,7 +589,10 @@ it to its node with `ImportableStrategyConfig`, as the built-in strategies are l
   through its egress proxy, so its manifest lists `www.okx.com`; its equity and positions
   are the ones its warden reports. Which day it has decided it keeps with `remember`
   (`decision`); when that memory cannot be read it does not decide. Its decisions and its
-  own alerts reach the chat through `notify`.
+  own alerts reach the chat through `notify`. After a restart it cancels every order still
+  working in its node (an open may still wait for its approval) and decides only once the
+  warden has confirmed each. It reads OKX's demo endpoints unless `ARB_ENV=live`; the live
+  app's supervisor must set `ARB_ENV=live`, which it passes on to the strategy.
 - **What the operator does to it** acts at the warden and needs nothing from the code: a
   pause refuses its opens (closes and cancels still go through), and a close request is the
   warden's own forced close, as above. Each fill the signer's receipts show is recorded and

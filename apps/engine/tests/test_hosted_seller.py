@@ -37,24 +37,61 @@ EQUITY = "0.05"
 
 @dataclass
 class Warden:
-    """Takes the code's requests and answers each as placed; places nothing."""
+    """Takes the code's requests and answers each as placed; nothing fills. An open stays
+    working, as one waiting for a human's approval does, until a cancel names it."""
 
     requests: list[dict[str, Any]] = field(default_factory=list)
     equity: str = EQUITY
+    working: dict[str, dict[str, Any]] = field(default_factory=dict)
+    canceled: set[str] = field(default_factory=set)
 
     def handle(self, request: Any) -> Outcome:
         self.requests.append(request)
         rid = request["request_id"]
+        action = request["action"]
+        if action["kind"] == "open":
+            self.working[rid] = action["order"]
+        elif action["kind"] == "cancel":
+            # As the warden's desk answers a cancel; the open's receipt then confirms it.
+            self.working.pop(action["parent"], None)
+            self.canceled.add(action["parent"])
+            return Outcome(rid, "canceled", order_id=f"item-{action['parent']}")
         return Outcome(rid, "submitted", order_id=f"item-{rid}")
 
+    def cancels(self) -> list[str]:
+        return [r["action"]["parent"] for r in self.requests if r["action"]["kind"] == "cancel"]
+
+    def opens(self) -> list[str]:
+        return [r["request_id"] for r in self.requests if r["action"]["kind"] == "open"]
+
     def status(self, request_id: object) -> dict[str, Any]:
-        return {"request_id": request_id, "events": []}
+        events = [{"status": "submitted"}]
+        if request_id in self.canceled:
+            events.append({"status": "canceled"})
+        return {"request_id": request_id, "events": events}
 
     def recent(self) -> dict[str, Any]:
         return {"orders": []}
 
     def book(self) -> dict[str, Any]:
-        return {"orders": []}
+        """What a restarted node learns of its working orders, as the warden reports them."""
+        return {
+            "orders": [
+                {
+                    "request_id": rid,
+                    "item": f"item-{rid}",
+                    "follow": f"item-{rid}",
+                    "instrument": order["instrument"],
+                    "side": order["side"],
+                    "size": order["size"],
+                    "price": order["price"],
+                    "filled": "0",
+                    "own_filled": "0",
+                    "seen": 0,
+                }
+                for rid, order in self.working.items()
+            ]
+        }
 
     def account(self) -> dict[str, Any]:
         return {"currency": "BTC", "equity": self.equity, "positions": [], "opens": []}
@@ -73,14 +110,14 @@ class Seller:
     put: str
     nodes: list[HostedNode] = field(default_factory=list)
 
-    def start(self) -> HostedNode:
+    def start(self, settings: dict[str, Any] | None = None) -> HostedNode:
         node = HostedNode(
             self.directory,
             BUNDLE,
             "strategy:SmaStrike",
             # Decided now: the check time is the start of this hour, on the hour like the
             # candles. The rehearsal's settings name it the same way.
-            {"check_time_utc": f"{self.started:%H}:00"},
+            settings or {"check_time_utc": f"{self.started:%H}:00"},
             self.okx,
             env={"ARB_CONFIG_DIR": str(self.config)},
         )
@@ -165,3 +202,26 @@ def test_without_its_memory_the_seller_does_not_decide(seller: Seller) -> None:
     time.sleep(20)
     assert seller.warden.requests == []
     assert not any("SKIP" in s or "OPEN" in s for s in seller.said)
+
+
+def test_a_restart_while_its_open_waits_for_approval_cancels_it_before_deciding_again(
+    seller: Seller,
+) -> None:
+    first = seller.start()
+    seller.wait(lambda: seller.warden.working)
+    [waiting] = seller.warden.working
+    first.close()
+    seller.start()
+    # The restarted node cancels what it finds working, and only then decides the day again.
+    seller.wait(lambda: len(seller.warden.opens()) == 2, secs=120)
+    kinds = [r["action"]["kind"] for r in seller.warden.requests]
+    assert kinds == ["open", "cancel", "open"]
+    assert seller.warden.cancels() == [waiting]
+    assert list(seller.warden.working) == [seller.warden.opens()[1]]
+
+
+def test_a_setting_the_seller_does_not_read_keeps_it_from_starting(seller: Seller) -> None:
+    node = seller.start({"check_time": f"{seller.started:%H}:00"})
+    seller.wait(lambda: "unknown settings for the option seller: check_time" in node.tail(200))
+    time.sleep(5)
+    assert seller.warden.requests == []

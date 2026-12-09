@@ -15,6 +15,8 @@ unverified until M0 runs on the demo account.
 | Which delta convention, and how to get Black-Scholes? | The stream carries both; each contract gets one message per convention, and we keep the one marked `BLACK_SCHOLES`. | Verified |
 | Contract multiplier, minimum size, tick | Multiplier 0.01 BTC, lot and minimum 1 contract, tick 0.0001 BTC, inverse, settles in BTC, expires 08:00 UTC. Always read from the instrument, never hard-coded. | Verified on demo |
 | Real OKX option fees vs the backtest's 0.03% | Not checked: the fee endpoint needs credentials. | Open |
+| What happens to settings a strategy's config class refuses? | `add_strategy_from_config` first calls the config class with the settings; if that raises, it makes the config with no arguments and sets each setting as an attribute, and the strategy runs. A misspelt setting is then ignored without a word. Checked by experiment (`tests/test_hosted_seller.py`); the docs are silent. | Verified on `2.0.0rc9` |
+| How does a strategy cancel an order? | `Strategy.cancel_order(client_order_id)` and `modify_order(client_order_id, ...)` take the `ClientOrderId`; passing the order raises `TypeError`. An order the node learned from reconciliation without a claim belongs to no strategy, and `orders_open(strategy_id=...)` does not find it. | Verified on `2.0.0rc9` stubs and by test |
 | What does expiry look like in the framework? | No event at all. The settled position lingers in the framework cache. We take positions from OKX's own positions endpoint and treat "the venue shows flat" as settlement done. | From source and docs; unverified live |
 
 ## Deviations from the spec, and why

@@ -61,14 +61,26 @@ CHAIN_MAX_AGE = timedelta(minutes=2)
 DECISION_KEY = "decision"
 
 
+SETTINGS = frozenset({"settings_file", "check_time_utc"})
+
+
+def _refuse_unknown(names: Any) -> None:
+    """An approved setting this class does not read would be ignored without a word: a
+    misspelt check time would trade at the file's."""
+    unknown = sorted(set(names) - SETTINGS)
+    if unknown:
+        raise ValueError(f"unknown settings for the option seller: {', '.join(unknown)}")
+
+
 class HostedSellerConfig(StrategyConfig):
     def __init__(
         self,
         *,
         settings_file: str = "strategy.sma_strike.yaml",
         check_time_utc: str | None = None,
-        **_other: Any,
+        **other: Any,
     ) -> None:
+        _refuse_unknown(other)
         super().__init__()
         self.settings_file = settings_file
         # The settings file's check time, unless the approved settings name another (HH:MM).
@@ -139,11 +151,17 @@ class Notices:
 
 class HostedSeller(Strategy):
     def __init__(self, config: HostedSellerConfig) -> None:
+        # The framework, refused by the config class, makes it without arguments and sets
+        # each setting on it as an attribute; refused here, the strategy is not added.
+        _refuse_unknown(vars(config))
         super().__init__(config)
         settings = load_strategy(CONFIG_DIR / config.settings_file)
         if config.check_time_utc is not None:
             settings = replace(settings, check_time=parse_time(config.check_time_utc))
         self._settings = settings
+        # Until the orders left working before a restart are cancelled, the cycle waits.
+        self._begun = False
+        self._cancel_asked: set[ClientOrderId] = set()
         self._venue = Venue(self._settings.venue)
         self._currency = Currency.from_str(self._settings.family.split("-")[0])
         check = self._settings.check_time
@@ -191,7 +209,7 @@ class HostedSeller(Strategy):
             timedelta(seconds=self._settings.clock_interval_secs),
             callback=self._on_clock,
         )
-        self._tick(self._cycle.on_start)
+        self._tick(self._begin)
 
     def on_stop(self) -> None:
         self._cycle.on_stop()
@@ -199,7 +217,28 @@ class HostedSeller(Strategy):
         self._rest.close()
 
     def _on_clock(self, _event: TimeEvent) -> None:
-        self._tick(self._cycle.on_clock)
+        self._tick(self._cycle.on_clock if self._begun else self._begin)
+
+    def _begin(self, now: datetime) -> None:
+        """The cycle starts once nothing is left working, as the built-in host starts.
+
+        An open sent before a restart may still wait for a human's approval. The node learns
+        it again from its warden, but as an order of no strategy's (it cannot be claimed in
+        advance: which contract the day sells is not known at start), and the cycle would
+        decide the day again beside it. So every order still working in this node, which
+        hosts this strategy alone, is cancelled first; the cycle starts on a later tick, once
+        the warden has confirmed each.
+        """
+        left = self.cache.orders_open(venue=self._venue)
+        if left:
+            for order in left:
+                if order.client_order_id not in self._cancel_asked:
+                    self._cancel_asked.add(order.client_order_id)
+                    log.warning(f"cancelling {order.client_order_id}, working before a restart")
+                    self.cancel_order(order.client_order_id)
+            return
+        self._cycle.on_start(now)
+        self._begun = True
 
     def _tick(self, step: Any) -> None:
         # A failed read (its memory, the venue) skips this tick; the next one tries again.
@@ -332,11 +371,12 @@ class HostedSeller(Strategy):
     def cancel(self, order_id: str, request_id: str | None = None) -> None:
         order = self.cache.order(ClientOrderId(order_id))
         if order is not None and order.is_open:
-            self.cancel_order(order)
+            self.cancel_order(order.client_order_id)
 
     def cancel_all(self) -> None:
-        for order in self.cache.orders_open(venue=self._venue, strategy_id=self.strategy_id):
-            self.cancel_order(order)
+        # Every order working in this node is this strategy's, claimed or learned again.
+        for order in self.cache.orders_open(venue=self._venue):
+            self.cancel_order(order.client_order_id)
 
     # -- order events ------------------------------------------------------------------
 
