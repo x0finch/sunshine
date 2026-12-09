@@ -38,7 +38,7 @@ async function shown<T>(work: () => Promise<T>): Promise<T> {
 }
 
 /** What the human's pages read, from the databases. */
-export function humanReads(): Reads {
+function humanReads(): Reads {
   const s = consoleService();
   return {
     strategies: () => s.listStrategies() as ReturnType<Reads["strategies"]>,

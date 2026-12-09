@@ -3,8 +3,8 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { describe, expect, test } from "vite-plus/test";
-import { formProblem, fromTemplate, type TemplateForm } from "@/lib/template";
-import { humanSubmitter } from "@/lib/server/template-fns";
+import { formProblem, fromTemplate, humanSubmitter, type TemplateForm } from "@/lib/template";
+
 import { hashOf, riskText, sha256 } from "./helpers/agent-reads.ts";
 
 const CONTRACTS = new URL("../../../contracts/", import.meta.url);

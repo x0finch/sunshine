@@ -4,16 +4,10 @@
 // approves or starts anything.
 import { createServerFn } from "@tanstack/react-start";
 import { getRequestHeaders } from "@tanstack/react-start/server";
-import { fromTemplate, type TemplateForm } from "../template.ts";
+import { fromTemplate, humanSubmitter, type TemplateForm } from "../template.ts";
 import { auth } from "./auth.ts";
 import { consoleService } from "./console.ts";
 import { Refusal } from "./service.ts";
-
-/** The submitter recorded for a human: never an agent's `agt_` id. */
-export const humanSubmitter = (userId: string) => {
-  if (!/^[A-Za-z0-9_-]{1,57}$/.test(userId)) throw new Error("无法识别当前用户");
-  return `human:${userId}`;
-};
 
 export const startFromTemplate = createServerFn({ method: "POST" })
   .validator((input: TemplateForm) => input)

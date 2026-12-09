@@ -96,3 +96,9 @@ export async function fromTemplate(form: TemplateForm, riskHash: string): Promis
   };
   return { bundle, settings, manifest };
 }
+
+/** The submitter recorded for a human: never an agent's `agt_` id. */
+export const humanSubmitter = (userId: string) => {
+  if (!/^[A-Za-z0-9_-]{1,57}$/.test(userId)) throw new Error("无法识别当前用户");
+  return `human:${userId}`;
+};
