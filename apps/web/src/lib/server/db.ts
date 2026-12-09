@@ -35,9 +35,26 @@ export function itemStore() {
 
 export type ItemStore = ReturnType<typeof itemStore>;
 
-/** Closes both pools; for tests and shutdown. */
+/**
+ * Ends every connection of a pool. `Pool.end()` resolves once it has asked each connection to
+ * end, before the connections have closed: a database dropped or restarted in that window ends
+ * them itself, and the pool then raises an error nobody listens for.
+ */
+async function endPool(pool: pg.Pool): Promise<void> {
+  let open = pool.totalCount;
+  const closed = new Promise<void>((resolve) => {
+    if (open === 0) resolve();
+    pool.on("remove", () => {
+      if (--open === 0) resolve();
+    });
+  });
+  await pool.end();
+  await closed;
+}
+
+/** Closes both pools, once every connection has closed; for tests and shutdown. */
 export async function closeDatabases(): Promise<void> {
-  await Promise.all([main?.end(), itemPool?.end()]);
+  await Promise.all([main && endPool(main), itemPool && endPool(itemPool)]);
   main = itemPool = undefined;
   itemDb = undefined;
 }

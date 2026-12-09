@@ -4,6 +4,7 @@
 // host and the supervisor are the outside world and are played by writing their rows.
 import { readdirSync, readFileSync } from "node:fs";
 import canonicalize from "canonicalize";
+import pg from "pg";
 import { afterAll, beforeAll, describe, expect, test } from "vite-plus/test";
 import { manifestHash, type Manifest } from "@sunshine/signer/contracts";
 import { closeDatabases, itemStore, mainPool } from "@/lib/server/db";
@@ -722,5 +723,30 @@ describe("a strategy's state, as the human and its agent read it", () => {
     await supervisor(third.id, true, h3);
     await host.decision("undone", about);
     expect(await stateOf(s, third.id)).toEqual({ state: "taken_off", slots: [] });
+  });
+});
+
+describe("the console shutting down", () => {
+  test("holds no connection to either database once it has closed them", async () => {
+    // Every connection both pools can hold, so closing has some to end.
+    await Promise.all(
+      Array.from({ length: 5 }, () => mainPool().query("SELECT pg_sleep(0.05)")).concat(
+        Array.from({ length: 5 }, () => itemStore().execute("SELECT pg_sleep(0.05)")),
+      ),
+    );
+    const watcher = new pg.Client({ connectionString: store.mainAdmin });
+    await watcher.connect();
+    try {
+      await closeDatabases();
+      const { rows } = await watcher.query(
+        "SELECT count(*)::int AS n FROM pg_stat_activity " +
+          "WHERE datname = ANY($1) AND pid <> pg_backend_pid()",
+        [[new URL(store.mainAdmin).pathname.slice(1), new URL(store.itemsAdmin).pathname.slice(1)]],
+      );
+      // Dropping a database ends whatever is still connected to it, with an error to its client.
+      expect(rows[0].n).toBe(0);
+    } finally {
+      await watcher.end();
+    }
   });
 });
