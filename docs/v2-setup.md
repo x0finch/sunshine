@@ -26,11 +26,15 @@ a stand-in. The supervisor logs the ones in use at start (`rehearsal stand-ins: 
 |---|---|---|---|
 | `sunshine-engine` | `apps/engine/Dockerfile.v2` | supervisor: master key, intake key, read-only keys (memory only) | databases; OKX through its children |
 | `sunshine-signer` | `apps/signer/Dockerfile` | trade keys (encrypted, in its own database), master key, intake key, receipt key | item store, its own database, OKX |
-| `sunshine-console` | `apps/web/Dockerfile` | login sessions; only ciphertext of keys | the engine's control API (private network) |
+| `sunshine-console` | `apps/web/Dockerfile` | login sessions; only ciphertext of keys | main database (as `arb_console`), item store (as `item_console`) |
 
-The supervisor starts two kinds of children: the control API (`arb.runtime.signer_route`)
-and one live node per strategy a human put live on the console's **策略** (strategies) page, each
-with only its own read-only key and item signing key. Adding, changing, putting live and
+The console and the engine share no port and call each other in neither direction: they
+hand over through the main database and the item store only (decision D12). The engine
+listens on no port for the console; it needs no private network to it, and the console
+needs none to the engine.
+
+The supervisor starts one live node per strategy a human put live on the console's **策略**
+(strategies) page, each with only its own read-only key and item signing key. Adding, changing, putting live and
 taking off a strategy needs no deploy (section 6).
 
 ## 1. Generate the machine secrets
@@ -43,7 +47,6 @@ On your own computer, not on a shared machine:
 - Two master keys: `openssl rand -hex 32`, one each for the signer and the supervisor.
 - The receipt key seed: `openssl rand -hex 32`. Its public key is needed by the engine:
   `node -e 'const c=require("crypto");const k=c.createPrivateKey({key:Buffer.concat([Buffer.from("302e020100300506032b657004220420","hex"),Buffer.from(process.argv[1],"hex")]),format:"der",type:"pkcs8"});console.log(c.createPublicKey(k).export({format:"der",type:"spki"}).subarray(12).toString("hex"))' <seed>`
-- The control API token: `openssl rand -hex 32`.
 - The console's session secret: `openssl rand -hex 32`.
 
 ## 2. Databases
@@ -52,16 +55,30 @@ On your own computer, not on a shared machine:
    project); it must not be the main database.
 2. Item store schema, as its owner:
    `ITEM_STORE_OWNER_URL=... pnpm --filter @sunshine/signer db:migrate`.
-   It creates the roles `item_engine`, `item_signer` and `item_supervisor` without a login.
+   It creates the roles `item_engine`, `item_signer`, `item_supervisor` and `item_console`
+   without a login. `item_console` reads items, receipts, approvals, registrations and order
+   requests, and may only append approvals, registrations, key requests and order requests;
+   it cannot write an item or a receipt, or change or remove any row.
 3. Give each a password: `ALTER ROLE item_engine LOGIN PASSWORD '...';` and the same for
-   `item_signer` and `item_supervisor`.
+   `item_signer`, `item_supervisor` and `item_console`.
 4. Main database: `uv run python -m arb.cli migrate` (in `apps/engine`) applies every
-   migration. They create the roles `arb_supervisor`, `arb_control` and `arb_strategy`
-   (`0012_strategy_role.sql`: the strategy processes' role, for `DATABASE_URL`); give each a
-   password the same way. `arb_strategy` reaches the risk state and the rows beside the
-   order path only: not the strategies, their sealed keys, manifests and code, nor the
-   control API's or the console's tables.
-5. Console schema: `WEB_DATABASE_OWNER_URL=... pnpm --filter @sunshine/web db:migrate`.
+   migration. They create the roles `arb_supervisor`, `arb_console` and `arb_strategy`
+   (`0012_strategy_role.sql`: the strategy processes' role, for `DATABASE_URL`) and drop
+   `arb_control`, the retired control API's; give each a password the same way.
+   `arb_strategy` reaches the risk state and the rows beside the order path only: not the
+   strategies, their sealed keys, manifests and code, nor the console's schema.
+   `arb_console` reads the strategies, manifests, code, settings, enable requests, the
+   public columns of `strategy_secrets` (never `sealed`), the accounts and the risk files the
+   supervisor publishes from the release (`risk_files`), and may only append what agents
+   submit; it can change or remove none of the engine's rows.
+5. Console schema: the console's tables are the schema `web` of the main database, owned by
+   a role of its own that is no engine role and not `arb_console`:
+   `CREATE ROLE console_owner LOGIN PASSWORD '...'; GRANT CREATE ON DATABASE <main> TO console_owner;`,
+   then, after the engine's migrations,
+   `CONSOLE_SCHEMA_OWNER_URL=postgresql://console_owner:...@<main> pnpm --filter @sunshine/web db:migrate`.
+   It grants `arb_console` its tables and no engine role anything there. The separate console
+   database of earlier versions is no longer used; there are three databases in all (main,
+   item store, the signer's own).
 6. The signer's own database: a third PostgreSQL database, separate from the item store and
    the main database. Put it on another server than the item store where the platform allows
    it: restored from a backup together with the item store, it would no longer notice a
@@ -75,9 +92,15 @@ The signer uses LISTEN, so its item store URL must be the direct (non-pooled) ad
 
 ## 3. Console (`sunshine-console`)
 
-Secrets: `WEB_DATABASE_URL`, `BETTER_AUTH_URL` (its public URL), `BETTER_AUTH_SECRET`,
-`ALLOWED_EMAILS` (comma separated), `ENGINE_CONTROL_TOKEN`, `SIGNER_INTAKE_PUBLIC_KEY`,
+Secrets: `MAIN_DATABASE_URL` (main database as `arb_console`), `ITEM_STORE_URL` (item store
+as `item_console`), `BETTER_AUTH_URL` (its public URL), `BETTER_AUTH_SECRET`,
+`ALLOWED_EMAILS` (comma separated), `SIGNER_INTAKE_PUBLIC_KEY`,
 `SUPERVISOR_INTAKE_PUBLIC_KEY`. Deploy with the command in `apps/web/fly.toml`.
+
+Removed in this version: `ENGINE_URL`, `ENGINE_CONTROL_TOKEN`, `WEB_DATABASE_URL` and
+`WEB_DATABASE_OWNER_URL` on the console; `CONTROL_DATABASE_URL`, `ENGINE_CONTROL_TOKEN`,
+`ENGINE_CONTROL_HOST`, `ENGINE_CONTROL_PORT` and `REMOTE_SOCK_DIR` on the engine. Unset them
+(`flyctl secrets unset ...`); they are read by nothing.
 
 Sign up with an allowed email (a password of 12 characters or more), open **通行密钥** (passkey) and
 create the approval passkey (**创建通行密钥**). Copy the credential id and public key it shows.
@@ -88,12 +111,12 @@ the most one agent may send over MCP; see "Connecting an agent" below.
 ## 4. Engine (`sunshine-engine`)
 
 1. Secrets: `SUPERVISOR_DATABASE_URL` (main database as `arb_supervisor`),
-   `CONTROL_DATABASE_URL` (main database as `arb_control`, for the control API), `DATABASE_URL`
+   `DATABASE_URL`
    (main database as `arb_strategy`, for the strategy processes: wardens, remote hosts'
    relays, the built-in strategy's live node; never the owner), `ITEM_STORE_SUPERVISOR_URL` (as
    `item_supervisor`), `ITEM_STORE_ENGINE_URL` (as `item_engine`), `SUPERVISOR_MASTER_KEY`,
    `SUPERVISOR_INTAKE_KEY`, `APPROVAL_PASSKEY` (JSON: `credentialId`, `publicKeySpki`,
-   `rpId` = the console's host name, `origin` = its URL), `ENGINE_CONTROL_TOKEN`,
+   `rpId` = the console's host name, `origin` = its URL),
    `SIGNER_RECEIPT_PUBLIC_KEY`, plus the existing Telegram and heartbeat values.
 2. Deploy with the command in `apps/engine/fly.v2.toml`. It starts with no strategy running.
 
@@ -133,7 +156,7 @@ The option seller is started from its template; any other strategy is proposed b
 On the console's **策略** (strategies) page, **从模板新建** (new from template) takes the
 strategy's id, its OKX subaccount, its settings file and check time (empty keeps the file's
 time), the risk file and the manifest's limits. **提交审核** stores the template's code, the
-settings and the manifest through the control API, as submitted by you, and opens the
+settings and the manifest in the main database, as submitted by you, and opens the
 manifest's review page. The form cannot raise a cap: the signer and the gate still apply
 `config/risk*.yaml` and their own rules. Within a few seconds the supervisor makes the
 strategy's item key and the page offers **用通行密钥批准并上线** (approve and put live with
@@ -199,17 +222,17 @@ navigation is at the top of every page: **审批** (approvals), **策略** (stra
 ### Strategies an agent proposes (MVP, being built)
 
 An agent proposes a strategy through the console as a manifest (`contracts/schemas/manifest.schema.json`),
-with a code bundle and settings when it is hosted. The engine's control API stores each by
+with a code bundle and settings when it is hosted. The console stores each by
 the hash of its content in the main database (`manifests`, `code_bundles`,
 `strategy_settings`), and nobody can change or remove a stored row, not even the database
-owner. The control API records which agent submitted each and shows an agent only its own.
+owner. The console records which agent submitted each and shows an agent only its own.
 An agent may also ask for its manifest to be enabled; that only puts it on the console's list
-(`GET /v1/enable-requests`) and changes nothing else. No two strategies share a subaccount:
-the control API refuses a manifest in another strategy's subaccount, and the supervisor and
+(`enable_requests`) and changes nothing else. No two strategies share a subaccount:
+the console refuses a manifest in another strategy's subaccount, and the supervisor and
 the signer each refuse to put one live there, from what each holds. A row left by the
 retired version 1 console holds none. One agent may have at
 most `AGENT_MAX_STRATEGIES` strategies (20) and store at most `AGENT_MAX_STORED` versions
-(500); raise them on the engine if an agent needs more.
+(500); raise them on the console if an agent needs more.
 
 Nothing an agent submits runs. The supervisor starts an agent strategy only after it has
 verified your passkey over a registration that carries the manifest, has found that exact
@@ -382,21 +405,23 @@ or an operator still reaches a running warden or remote host within a couple of 
 resume (`python -m arb.cli resume`) takes effect when the process next starts. The item
 store is the one database on the path.
 
-**Remote strategies.** There is no queue. The control API checks that the agent owns the
-strategy and that you approved it, hands the request to that strategy's host process over
-a Unix socket, and answers the agent with the outcome: the order it became, the gate's
-refusal, or "try again" (HTTP 503) when the host is not running or the item store did not
-answer. The sockets are in `REMOTE_SOCK_DIR` (`/run/sunshine/remote`), a directory the
-supervisor makes for the uid its unprivileged children share; hosted code runs under
-another uid and cannot enter it. One agent may have `AGENT_MAX_IN_FLIGHT_ORDERS` (4) order
-requests in a host's hands at once; `AGENT_MAX_QUEUED_ORDERS` is gone with the queue. An
-agent reads an order through the same host, by `request_id`: the first event is the host's
-answer, every later one a receipt. While a strategy is taken off, its host does not run and
-its orders cannot be read over MCP; the items and receipts stay in the item store.
+**Remote strategies.** The console checks that the agent owns the strategy, that you
+approved and enabled it as a remote strategy, and that the slot is one of its trade slots,
+then writes the request to the item store (`order_requests`) as the order's first state,
+"requested", dated by the database's clock. The strategy's host is woken by a notification
+(and polls every second besides), puts the request through its risk gate and either signs
+it as an item or marks it refused with the gate's reason. A request no host took up within
+15 seconds (`order_request_ttl()`) is never placed: the database refuses an item for it, and
+the host marks it expired. The console waits up to five seconds for the outcome and
+otherwise answers "requested"; the agent reads the rest by `request_id`. The same request id
+with the same body returns the same order or the same refusal; with another body it is
+refused. One agent may have `AGENT_MAX_IN_FLIGHT_ORDERS` (4) requests waiting for a host at
+once.
 
-A hosted strategy's agent reads its orders the same way: the warden also listens in
-`REMOTE_SOCK_DIR`, on a socket that answers what became of a request and the latest orders
-and refuses every order request. Orders of a hosted strategy come only from its code.
+An agent reads its orders, hosted or remote, from the item store: the item and the signing
+machine's receipts after it, or the request with its outcome. The console shows receipts
+as stored and does not verify their chain; the signing machine and the engine do. Orders of
+a hosted strategy come only from its code.
 
 **A remote strategy's host has no network of its own.** It runs in a network namespace with
 only a loopback, like hosted code, and reaches what it needs through Unix sockets the
@@ -688,16 +713,14 @@ has only met a fake venue so far; this is its first contact with OKX.
 
 - A request id that became an order stays that order for good. After the signing machine
   rejects an item, or you undo its approval, the agent or the hosted code needs a new
-  request id for a new attempt; only a refusal by the risk gate, which writes no item,
-  lets the same id be sent again.
-- An agent reads its orders through its strategy's host process. While the strategy is
-  taken off (or its host is restarting) the MCP tools answer "try again"; nothing is lost,
-  the items and receipts are in the item store.
-- The control API and every remote strategy's host run under the same unprivileged uid on
-  the engine machine, and that uid is what may use a host's socket. A built-in strategy's
-  process or a hosted strategy's warden, which share the uid, could therefore hand a remote
-  host an order request; it would still pass that strategy's gate, the signing machine and
-  your approval. Hosted code cannot: it has a uid of its own.
+  request id for a new attempt.
+- An order request is decided once. A request the gate refused, or one no host took up in
+  time (its host taken off or restarting), keeps that answer; a new attempt needs a new
+  request id.
+- Every remote strategy's host runs under the same unprivileged uid on the engine machine
+  and reads requests from the item store as `item_engine`, each for its own strategy only;
+  a host refuses a request for another strategy or slot. Whatever reaches a host still
+  passes that strategy's gate, the signing machine and your approval.
 - A warden or remote host loads the risk state (trading state, today's order counts) from
   the main database when it starts and then keeps its own copy, as a built-in strategy
   does. If the main database is down at start, the process does not start.

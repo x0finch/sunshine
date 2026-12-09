@@ -186,21 +186,30 @@ def main() -> None:
         "kind": "open",
         "order": {"instrument": OPTION, "side": "sell", "size": "1", "price": "0.015"},
     }
+    # Until a human enables the strategy the console refuses the request; once its host runs it
+    # takes the request up. A request refused or not taken up in time is decided for good, so
+    # the next attempt is a new request id.
     first: Any = None
+    attempt = 0
     end = time.time() + 600
     while time.time() < end:
-        error, first = call("submit_order_request", request=order("remote-open-0001", open_action))
-        if not error and isinstance(first, dict) and first.get("status") == "submitted":
+        attempt += 1
+        rid = f"remote-open-{attempt:04d}"
+        error, first = call("submit_order_request", request=order(rid, open_action))
+        if not error and status_of(first) == "requested":
+            first = outcome_until(REMOTE, rid, {"submitted", "refused", "expired"}, 30)
+        if not error and status_of(first) == "submitted":
             break
         time.sleep(3)
+    opened = rid
     say(f"remote order request over MCP: {status_of(first)}")
-    filled = outcome_until(REMOTE, "remote-open-0001", {"filled", "rejected", "voided"}, 600)
+    filled = outcome_until(REMOTE, opened, {"filled", "rejected", "voided"}, 600)
     say(f"remote order after the human's approval: {(filled or {}).get('status')}")
-    error, again = call("submit_order_request", request=order("remote-open-0001", open_action))
+    error, again = call("submit_order_request", request=order(opened, open_action))
     same = isinstance(again, dict) and again.get("order_id") == first.get("order_id")
     say(f"the same request sent again: same order, not placed twice: {same}")
     changed = {**open_action, "order": {**open_action["order"], "price": "0.0151"}}
-    error, reused = call("submit_order_request", request=order("remote-open-0001", changed))
+    error, reused = call("submit_order_request", request=order(opened, changed))
     say(
         f"a reused request id for another order: {status_of(reused)}"
         f" ({reused.get('detail') if isinstance(reused, dict) else ''})"
@@ -208,19 +217,22 @@ def main() -> None:
     # A buy-back priced 5.2% over mark: inside the gate's 50%, outside the manifest's 5% band.
     close = {
         "kind": "close",
-        "parent": "remote-open-0001",
+        "parent": opened,
         "order": {"instrument": OPTION, "side": "buy", "size": "1", "price": "0.0163"},
     }
     # The host reads the venue's positions every few seconds; until it sees the fill, the gate
-    # refuses a buy as larger than the short. A refused request left nothing behind, so the
-    # same one is sent again.
-    for _ in range(10):
-        error, over = call("submit_order_request", request=order("remote-close-over-band", close))
-        if status_of(over) != "refused":
+    # refuses a buy as larger than the short. A refusal is the answer to its request id for
+    # good, so each attempt is a new one.
+    for n in range(1, 11):
+        closing = f"remote-close-over-band-{n:02d}"
+        error, over = call("submit_order_request", request=order(closing, close))
+        if status_of(over) == "requested":
+            over = outcome_until(REMOTE, closing, {"submitted", "refused", "expired"}, 30)
+        if status_of(over) not in ("refused", "expired"):
             break
         time.sleep(2)
     say(f"a close over the manifest's price band, at the gate: {status_of(over)}")
-    judged = outcome_until(REMOTE, "remote-close-over-band", {"rejected", "filled"}, 120)
+    judged = outcome_until(REMOTE, closing, {"rejected", "filled"}, 120)
     judged = judged if isinstance(judged, dict) else {}
     say(
         f"the same close at the signer: {(judged or {}).get('status')}"

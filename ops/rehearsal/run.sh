@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Local rehearsal of the whole v2 path, every component as its own process and DB role:
-# fake OKX, console, a human with a virtual passkey, supervisor (with the control API, and each
-# strategy's warden and confined node as its children), signer.
+# fake OKX, console, a human with a virtual passkey, supervisor (with each strategy's warden and
+# confined node as its children), signer. The console and the engine share no port: they hand
+# over through the main database and the item store only (decision D12).
 #
 # Needs: Docker, Node 26 with Playwright's Chromium, and a scratch PostgreSQL superuser URL:
 #   docker build -t sunshine-signer -f apps/signer/Dockerfile .
@@ -10,7 +11,7 @@
 #   REHEARSAL_PG=postgresql://postgres@localhost:5432 bash ops/rehearsal/run.sh
 # REHEARSAL_VIDEO=<dir> also records the browser, with captions, and writes rehearsal.mp4
 # there (needs ffmpeg).
-# It drops and recreates the databases itemsim, mainsim, websim and signersim there. Every key it uses
+# It drops and recreates the databases itemsim, mainsim and signersim there. Every key it uses
 # is a throwaway made for the run; it never touches a real exchange.
 set -u
 R=$(cd "$(dirname "$0")/../.." && pwd)
@@ -36,20 +37,26 @@ PY
 set -a; . "$S/keys.env"; set +a
 echo "work directory: $S"
 pkill -f "fake-okx.mjs"; docker rm -f sim-web sim-sup sim-signer >/dev/null 2>&1; sleep 1
-for d in itemsim mainsim websim signersim; do psql -q $PG/postgres -c "DROP DATABASE IF EXISTS $d" -c "CREATE DATABASE $d" 2>/dev/null; done
+for d in itemsim mainsim signersim; do psql -q $PG/postgres -c "DROP DATABASE IF EXISTS $d" -c "CREATE DATABASE $d" 2>/dev/null; done
 (cd $R/apps/signer && ITEM_STORE_OWNER_URL=$PG/itemsim pnpm -s db:migrate)
-psql -q $PG/itemsim -c "ALTER ROLE item_engine LOGIN PASSWORD 'engine-sim'; ALTER ROLE item_signer LOGIN PASSWORD 'signer-sim'; ALTER ROLE item_supervisor LOGIN PASSWORD 'supervisor-sim';"
+psql -q $PG/itemsim -c "ALTER ROLE item_engine LOGIN PASSWORD 'engine-sim'; ALTER ROLE item_signer LOGIN PASSWORD 'signer-sim'; ALTER ROLE item_supervisor LOGIN PASSWORD 'supervisor-sim'; ALTER ROLE item_console LOGIN PASSWORD 'console-items-sim';"
 (cd $R/apps/signer && SIGNER_DB_OWNER_URL=$PG/signersim pnpm -s db:migrate:signer)
 psql -q $PG/signersim -c "ALTER ROLE signer_state LOGIN PASSWORD 'state-sim';"
-(cd $R/apps/web && WEB_DATABASE_OWNER_URL=$PG/websim pnpm -s db:migrate)
 (cd $R/apps/engine && DATABASE_URL=$PG/mainsim uv run -q python -m arb.cli migrate 2>/dev/null)
-psql -q $PG/mainsim -c "ALTER ROLE arb_supervisor LOGIN PASSWORD 'arbsup-sim'; ALTER ROLE arb_control LOGIN PASSWORD 'control-sim'; ALTER ROLE arb_strategy LOGIN PASSWORD 'strategy-sim';"
+# The console's schema of the main database belongs to a role of its own, which runs its
+# migrations after the engine's and holds nothing in the engine's schema.
+psql -q $PG/mainsim -c "DO \$\$ BEGIN CREATE ROLE console_owner; EXCEPTION WHEN duplicate_object THEN NULL; END \$\$;" \
+  -c "ALTER ROLE console_owner LOGIN PASSWORD 'console-owner-sim'; GRANT CREATE ON DATABASE mainsim TO console_owner;"
+(cd $R/apps/web && CONSOLE_SCHEMA_OWNER_URL=postgresql://console_owner:console-owner-sim@$H/mainsim pnpm -s db:migrate)
+psql -q $PG/mainsim -c "ALTER ROLE arb_supervisor LOGIN PASSWORD 'arbsup-sim'; ALTER ROLE arb_console LOGIN PASSWORD 'console-sim'; ALTER ROLE arb_strategy LOGIN PASSWORD 'strategy-sim';"
 rm -f $S/agent-token.txt $S/agent-proposed.json $S/agent-orders-done $S/token-revoked $S/agent-finished $S/human-done $S/checks.txt $S/signer.json $S/passkey.json $S/*.png $S/*.log
 
 node $S/fake-okx.mjs > $S/okx.log 2>&1 &
-docker run -d --name sim-web --network host -e PORT=3210 -e WEB_DATABASE_URL=$PG/websim \
+docker run -d --name sim-web --network host -e PORT=3210 \
+  -e MAIN_DATABASE_URL=postgresql://arb_console:console-sim@$H/mainsim \
+  -e ITEM_STORE_URL=postgresql://item_console:console-items-sim@$H/itemsim \
   -e BETTER_AUTH_URL=http://localhost:3210 -e BETTER_AUTH_SECRET=sim-only-secret-sim-only-secret-0123456789 \
-  -e ALLOWED_EMAILS=me@example.com -e ENGINE_URL=http://localhost:8081 -e ENGINE_CONTROL_TOKEN=$CONTROL_TOKEN \
+  -e ALLOWED_EMAILS=me@example.com \
   -e SIGNER_INTAKE_PUBLIC_KEY=$SIGNER_INTAKE_PUB -e SUPERVISOR_INTAKE_PUBLIC_KEY=$SUPERVISOR_INTAKE_PUB \
   sunshine-web >/dev/null
 for i in $(seq 60); do curl -s --noproxy '*' -o /dev/null http://localhost:3210/login && break; sleep 1; done
@@ -73,14 +80,13 @@ docker run -d --name sim-sup --network host --cap-add SYS_ADMIN --cap-add NET_AD
   -e ITEM_STORE_ENGINE_URL=postgresql://item_engine:engine-sim@$H/itemsim \
   -e SUPERVISOR_MASTER_KEY=$SUPERVISOR_MASTER -e SUPERVISOR_INTAKE_KEY=$SUPERVISOR_INTAKE_KEY \
   -e APPROVAL_PASSKEY="$(cat $S/passkey.json)" \
-  -e CONTROL_DATABASE_URL=postgresql://arb_control:control-sim@$H/mainsim \
-  -e ENGINE_CONTROL_TOKEN=$CONTROL_TOKEN -e ENGINE_CONTROL_HOST=127.0.0.1 \
   -e SIGNER_RECEIPT_PUBLIC_KEY=$RECEIPT_PUB \
   -e DATABASE_URL=postgresql://arb_strategy:strategy-sim@$H/mainsim \
   -e OKX_REST_BASE_URL=http://localhost:4200 -e HOSTED_STAND_IN_VENUE=1 \
   -e ARB_ENV=rehearsal -e DRY_RUN=false -e TRADING_ENABLED=true sunshine-engine-v2 >/dev/null
 
-for i in $(seq 60); do curl -s --noproxy '*' -o /dev/null http://localhost:8081/v1/strategies && break; sleep 1; done
+# The supervisor is up once it has published the release's risk files for the console.
+for i in $(seq 60); do [ "$(psql $PG/mainsim -tAc 'SELECT count(*) FROM risk_files')" != 0 ] && break; sleep 1; done
 # The signer starts knowing no strategy: each is registered later by a human's passkey.
 node -e '
 const [, passkeyPath, out] = process.argv;
@@ -139,8 +145,8 @@ docker logs sim-sup > $S/supervisor.log 2>&1; docker logs sim-signer > $S/signer
   echo "  accounts published by the wardens: $(psql $PG/mainsim -tAc "SELECT string_agg(strategy || ' ' || equity || ' ' || positions::text, '; ') FROM strategy_accounts")"
   echo "  strategies held back by an unexplained subaccount: $(docker logs sim-sup 2>&1 | grep -c "does not start: its subaccount") lines"
   echo "  remote host: $(docker logs sim-sup 2>&1 | grep -m1 -o "remote hosts[^\"]*")"
-  echo "agent (through the control API directly):"
-  (cd $R/apps/engine && uv run -q python $HERE/agent.py "$CONTROL_TOKEN" "$PG/mainsim" 2>&1 | grep -v UV_NATIVE) | sed 's/^/  /'
+  echo "the console and the engine hand over through the databases only:"
+  (cd $R/apps/engine && uv run -q python $HERE/handover.py "$PG" "$H" sim-sup 2>&1 | grep -v UV_NATIVE) | sed 's/^/  /'
   echo "hosted code confinement (in the engine image, hostile strategies):"
   docker run --rm --cap-add SYS_ADMIN --cap-add NET_ADMIN sunshine-engine-v2 python -m arb.hosted.selftest 2>&1 | grep "^PASS\|^FAIL\|passed," | sed 's/^/  /'
   echo "  without CAP_SYS_ADMIN: $(docker run --rm sunshine-engine-v2 python -m arb.hosted.selftest --expect-refusal 2>&1 | grep "^PASS\|^FAIL")"
