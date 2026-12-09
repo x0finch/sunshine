@@ -129,8 +129,8 @@ def serve(
     """Order requests over `path`, one at a time: one live order path per strategy.
 
     The peer may also ask what became of a request (`status`), for the strategy's latest
-    orders (`recent`), for its orders still working (`book`) and what this process reads
-    of the account (`account`); none of these changes anything. With `orders` false the
+    orders (`recent`), for its orders still working (`book`, on the code's own socket) and
+    what this process reads of the account (`account`); none of these changes anything. With `orders` false the
     socket answers only those: a hosted strategy's warden serves the control API so, for
     its agent to read outcomes by.
     """
@@ -166,7 +166,8 @@ def serve(
                     with lock:
                         lines.write(_answer(account))
                     continue
-                if op == "book":
+                if op == "book" and orders:
+                    # For the strategy's own node only; nothing new for the control API.
                     with lock:
                         lines.write(_answer(desk.book))
                     continue

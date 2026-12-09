@@ -1208,5 +1208,10 @@ def test_the_control_api_reads_a_hosted_strategys_orders_but_cannot_place_one(
         assert [o["request_id"] for o in ask(control_side, {"op": "recent"}, 5)["orders"]] == [
             "open-0001"
         ]
+        # What a restarting node reads of its working orders is for the code's socket only.
+        assert ask(control_side, {"op": "book"}, 5)["status"] == "refused"
+        assert [o["request_id"] for o in ask(code_side, {"op": "book"}, 5)["orders"]] == [
+            "open-0001"
+        ]
         for server in servers:
             server.close()
