@@ -444,7 +444,7 @@ class WardenExecutionClient(ExecutionClient):
                 )
                 return
             if status == "filled":
-                self._filled(order, followed, detail)
+                self._filled(order, followed, event)
             elif status == "canceled":
                 self.generate_order_canceled(order, venue_order_id, now)
             elif status == "expired":
@@ -467,15 +467,19 @@ class WardenExecutionClient(ExecutionClient):
         its quantity: the parent's fill and the reprice's own add up to it.
         """
         events = await self._link.status(parent.request_id)
-        filled = [str(e.get("detail") or "") for e in events if e.get("status") == "filled"]
-        if filled and " at " in filled[-1]:
+        filled = [e for e in events if e.get("status") == "filled"]
+        if filled:
             # Its own trade id: the parent's receipts are not followed one by one any more.
             parent.seen = len(events)
             self._filled(order, parent, filled[-1])
 
-    def _filled(self, order: Any, followed: _Followed, detail: str) -> None:
-        """`detail` is the receipt's cumulative fill as the warden tells it: `<size> at <price>`."""
-        size, _, price = detail.partition(" at ")
+    def _filled(self, order: Any, followed: _Followed, event: dict[str, Any]) -> None:
+        """`event` carries the receipt's cumulative fill as fields (`fill`: size, avg_price)."""
+        fill = event.get("fill")
+        if not isinstance(fill, dict):
+            log.warning(f"{followed.request_id}: a filled receipt without its fill; not reported")
+            return
+        size, price = str(fill["size"]), str(fill["avg_price"])
         new = Decimal(size) - followed.filled
         instrument = self.cache.instrument(order.instrument_id)
         if new <= 0 or instrument is None:

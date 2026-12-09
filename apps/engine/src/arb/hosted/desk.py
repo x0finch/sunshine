@@ -271,9 +271,11 @@ class OrderDesk:
         first["orderId"] = written.action["parent"] if cancel else written.id
         events: list[dict[str, Any]] = [first]
         for step in [] if state is None else state.steps:
-            event = {"status": step.status, "at": step.at, "orderId": written.id}
+            event: dict[str, Any] = {"status": step.status, "at": step.at, "orderId": written.id}
             if step.detail:
                 event["detail"] = step.detail
+            if step.fill is not None:
+                event["fill"] = step.fill
             events.append(event)
         return {
             "request_id": written.request_id,

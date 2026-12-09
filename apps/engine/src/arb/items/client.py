@@ -48,6 +48,8 @@ class Step:
     status: str
     at: str
     detail: str = ""
+    # The receipt's cumulative fill, as its fields carry it: size and average price.
+    fill: dict[str, str] | None = None
 
 
 @dataclass(slots=True)
@@ -329,7 +331,8 @@ class ItemClient:
             fill = body.get("fill")
             if fill is not None:
                 state.filled, state.avg_price = fill["size"], fill["avg_price"]
-                # The cumulative fill, in the form the hosted node's client reads back.
+                # For people reading an order's events; programs read `fill`.
                 detail = detail or f"{fill['size']} at {fill['avg_price']}"
-            state.steps.append(Step(body["status"], body["ts"], detail))
+                fill = {"size": str(fill["size"]), "avg_price": str(fill["avg_price"])}
+            state.steps.append(Step(body["status"], body["ts"], detail, fill))
         return states

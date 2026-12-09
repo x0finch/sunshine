@@ -485,6 +485,18 @@ def test_an_order_that_fills_while_its_reprice_waits_is_one_filled_order(hosted:
     assert len(hosted.tables.items) == 2
 
 
+def test_a_fill_reaches_the_node_from_the_receipts_fields_whatever_its_detail_says(
+    hosted: Hosted,
+) -> None:
+    node = hosted.run(SELL, {"wait": "OrderFilled"}, {"do": "report", "name": "a"})
+    [order_id] = hosted.items(1)
+    hosted.receipts(order_id, "accepted", "sent")
+    # The signer's wording of a receipt is for people; the fill is read from its fields.
+    hosted.receipts(order_id, "filled", fill="1", detail="filled at the venue")
+    assert node.expect("OrderFilled", order="a")["qty"] == "1"
+    assert node.expect("report")["filled"] == "1"
+
+
 def test_an_order_whose_answer_was_lost_is_asked_about_again_and_placed_once(
     hosted: Hosted,
 ) -> None:
