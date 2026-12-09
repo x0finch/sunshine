@@ -143,6 +143,20 @@ describe("a resume of the signer", () => {
     expect(s.tightenOnly).toMatch(/lost/);
   });
 
+  it("alerts a request without an expiry once, also after used marks are pruned", async () => {
+    request({ expires_at: undefined });
+    await resumes.tick();
+    expect(w.alerts.filter((m) => /does not match the contract/.test(m))).toHaveLength(1);
+    later(2 * 60 * 60_000);
+    const vault = new DbVault(w.db, "11".repeat(32), () => w.clock.now);
+    const key = { apiKey: "fake", secret: "fake", passphrase: "fake" };
+    const until = new Date(w.clock.now.getTime() + 60_000).toISOString();
+    await w.db.vaultPut(vault.sealed("sub-prune", key, "cd".repeat(32), until));
+    resumes = make();
+    await resumes.tick();
+    expect(w.alerts.filter((m) => /does not match the contract/.test(m))).toHaveLength(1);
+  });
+
   it("never resumes a halted signer", async () => {
     s.halted = "receipt 0: bad signature or id";
     request();

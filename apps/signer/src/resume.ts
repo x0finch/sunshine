@@ -47,6 +47,9 @@ export interface ResumeDeps {
 }
 
 const MAX_LIFETIME_MS = 15 * 60 * 1000;
+// A row with no expiry of its own keeps its used mark for good: a mark that was pruned would let
+// the same row be refused and alerted again.
+const NEVER_PRUNED = "9999-12-31T23:59:59Z";
 
 type Signed = { id: string; body: Extract<ResumeBody, { target: "signer" }> };
 
@@ -156,9 +159,7 @@ export class SignerResumes {
 
   private expiry(row: StoredResume): string {
     const at = (row.body as { expires_at?: unknown } | null)?.expires_at;
-    return typeof at === "string" && !Number.isNaN(Date.parse(at))
-      ? at
-      : new Date(this.deps.now().getTime() + MAX_LIFETIME_MS).toISOString();
+    return typeof at === "string" && !Number.isNaN(Date.parse(at)) ? at : NEVER_PRUNED;
   }
 
   /** The signer's state for the console, written when it changes; never read back here. */
