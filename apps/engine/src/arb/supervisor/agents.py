@@ -108,6 +108,21 @@ def risk_file_problem(risk: Mapping[str, str]) -> str | None:
     return None
 
 
+def risk_file_text(name: str) -> tuple[str, str] | None:
+    """A risk file of this release as its hash and text, for a human to read; None when no
+    risk file has that name. Read-only: nothing here writes a limit."""
+    if not RISK_FILE.match(name):
+        return None
+    path = CONFIG_DIR / name
+    if not path.is_file():
+        return None
+    data = path.read_bytes()
+    try:
+        return hashlib.sha256(data).hexdigest(), data.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
 def content_problem(manifest: Mapping[str, Any], store: ManifestStore) -> str | None:
     """Why what the manifest names cannot be found as approved, or None."""
     risk = risk_file_problem(manifest["risk"])

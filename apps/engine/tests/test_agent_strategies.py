@@ -671,6 +671,20 @@ def test_the_console_shows_which_read_slots_still_wait_for_a_key(w: World) -> No
     }
 
 
+def test_a_human_reads_the_risk_file_a_manifest_names_and_nothing_else(w: World) -> None:
+    status, out = w.call("/v1/risk-files/risk.yaml")
+    assert status == 200
+    data = (CONFIG_DIR / "risk.yaml").read_bytes()
+    # The text is the file's own bytes, so the console can hash it against the manifest.
+    assert out == {"name": "risk.yaml", "hash": RISK["hash"], "text": data.decode()}
+    assert hashlib.sha256(out["text"].encode()).hexdigest() == manifest()["risk"]["hash"]
+    for name in ("risk.none.yaml", "strategy.collar.yaml", "..%2Frisk.yaml", "risk.yaml%2F.."):
+        assert w.call(f"/v1/risk-files/{name}")[0] == 404
+    assert w.call("/v1/risk-files/risk.yaml", agent="agent-a")[0] == 403
+    assert w.call("/v1/agent/risk-files/risk.yaml", agent="agent-a")[0] == 404
+    assert (CONFIG_DIR / "risk.yaml").read_bytes() == data
+
+
 # The supervisor's key intake for version 2 requests --------------------------------------
 
 V2 = json.loads((CONTRACTS / "key_intake.v2.json").read_text())["request"]

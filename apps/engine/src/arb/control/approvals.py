@@ -459,6 +459,8 @@ def _handler(service: ApprovalService, token: str) -> type[BaseHTTPRequestHandle
                 self._run(lambda: d.human_strategy(parts[1]))
             elif parts[0] == "manifests":
                 self._run(lambda: d.human_manifest(parts[1]))
+            elif parts[0] == "risk-files":
+                self._run(lambda: d.human_risk_file(parts[1]))
             elif parts[0] in CONTENT_PATHS:
                 self._run(lambda: d.human_content(CONTENT_PATHS[parts[0]], parts[1]))
             else:

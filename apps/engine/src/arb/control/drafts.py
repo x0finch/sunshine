@@ -26,7 +26,12 @@ from arb.items.contracts import (
     manifest_problems,
     read_slots,
 )
-from arb.supervisor.agents import previous_problem, risk_file_problem, settings_problems
+from arb.supervisor.agents import (
+    previous_problem,
+    risk_file_problem,
+    risk_file_text,
+    settings_problems,
+)
 from arb.supervisor.secrets import read_kind
 from arb.supervisor.strategies import Strategy, strategy_rows
 
@@ -305,6 +310,14 @@ class DraftService:
         if body is None:
             raise NotFound(hash_)
         return body
+
+    def human_risk_file(self, name: str) -> dict[str, Any]:
+        """The risk file a manifest names, so the human approving it reads the caps themselves.
+        The text is sent whole: the console hashes it and compares with the manifest's."""
+        found = risk_file_text(name)
+        if found is None:
+            raise NotFound(name)
+        return {"name": name, "hash": found[0], "text": found[1]}
 
     def human_enable_requests(self) -> list[dict[str, Any]]:
         approved = {s.id: s.approved_hash for s in self._tables.strategies() if s.enabled}
