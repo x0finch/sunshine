@@ -160,9 +160,11 @@ class Cgroups:
         missing = [c for c in CONTROLLERS if c not in available]
         if missing:
             return f"the supervisor's group lacks the {', '.join(missing)} controller"
-        if own[1] != "/":
+        if (root / "cgroup.type").exists():
             # A group with processes may not hand controllers to its children: the
-            # supervisor and everything already running move to a leaf of their own.
+            # supervisor and everything already running move to a leaf of their own. Only the
+            # host's root group has no cgroup.type; in a container's cgroup namespace its own
+            # group reads as "/" and is still bound by that rule.
             leaf = root / f"{PREFIX}supervisor"
             leaf.mkdir(exist_ok=True)
             for pid in _read(root / "cgroup.procs").split():
