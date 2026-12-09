@@ -52,8 +52,10 @@ HOSTED_BASE = Path(os.environ.get("HOSTED_BASE", "/var/lib/sunshine/hosted"))
 # Where a hosted strategy finds its directory inside its mount namespace.
 SANDBOX = Path("/sandbox")
 # Places that may hold another process's files; each is an empty tmpfs inside a hosted
-# child. HOSTED_HIDE adds more (the local rehearsal mounts its work directory).
-HIDDEN = ("/tmp", "/var/tmp", "/run", "/dev/shm", "/root", "/home")
+# child. HOSTED_HIDE adds more (the local rehearsal mounts its work directory). A Fly machine
+# also mounts its root filesystem's writable layer at /.fly-upper-layer, where every file
+# written at run time is reachable again, those in the places above included.
+HIDDEN = ("/tmp", "/var/tmp", "/run", "/dev/shm", "/root", "/home", "/.fly-upper-layer")
 
 _CLONE_NEWNS = 0x00020000
 _CLONE_NEWUTS = 0x04000000
