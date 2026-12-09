@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 import logging
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Protocol
@@ -245,6 +245,20 @@ def check_registration(
     return None
 
 
+def subaccount_owner(strategy: Strategy, others: Iterable[Strategy]) -> str | None:
+    """Another strategy holding this one's subaccount: a built-in one, or one ever approved.
+
+    Two strategies in one subaccount would share positions, so neither's limits would hold.
+    One taken off may still hold positions there; one never approved holds nothing.
+    """
+    for other in others:
+        if other.id == strategy.id or other.subaccount != strategy.subaccount:
+            continue
+        if other.kind == "rule" or other.enabled or other.approved_hash is not None:
+            return other.id
+    return None
+
+
 class StrategyBook:
     """Keeps the strategy list in step: item keys made, registrations applied."""
 
@@ -292,6 +306,7 @@ class StrategyBook:
                         strategy.subaccount,
                         strategy.item_public_key,
                         strategy.approved_hash,
+                        subaccount_owner(strategy, current.values()),
                     )
                 reason = check_registration_v2(
                     row.id,

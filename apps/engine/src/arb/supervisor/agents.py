@@ -140,6 +140,8 @@ class Candidate:
     subaccount: str
     item_public_key: str | None
     last_approved: str | None
+    # Another strategy that holds this subaccount, by what the supervisor itself holds.
+    subaccount_owner: str | None = None
 
 
 def check_registration_v2(
@@ -174,6 +176,8 @@ def check_registration_v2(
             return f"manifest {mh[:12]} is not the one stored"
         if manifest["subaccount"] != strategy.subaccount:
             return "subaccount does not match the strategy's"
+        if strategy.subaccount_owner is not None:
+            return f"subaccount {strategy.subaccount} belongs to {strategy.subaccount_owner}"
         reason = previous_problem(manifest, strategy.last_approved)
         if reason is not None:
             return reason

@@ -10,6 +10,7 @@ its identity on; every row records who submitted it, and an agent sees only its 
 from __future__ import annotations
 
 import json
+import os
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -34,6 +35,10 @@ HASH = re.compile(r"^[0-9a-f]{64}$")
 STRATEGY_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,63}$")
 # An agent strategy's row in the strategy list: its content is its manifest, not a class.
 AGENT_PATH = "agent"
+# Every stored row is kept for good, so one agent token must not be able to fill the database
+# or take every strategy name.
+MAX_STRATEGIES_PER_AGENT = int(os.environ.get("AGENT_MAX_STRATEGIES", "20"))
+MAX_STORED_PER_AGENT = int(os.environ.get("AGENT_MAX_STORED", "500"))
 
 
 class BadRequest(Exception):
@@ -91,6 +96,7 @@ class DraftTables(Protocol):
     def insert_enable_request(self, strategy: str, manifest: str, agent: str) -> None: ...
     def enable_requests(self) -> list[EnableRequest]: ...
     def read_keys(self, strategy: str) -> dict[str, str]: ...
+    def stored_by(self, agent: str) -> int: ...
 
 
 _CONTENT_TABLE = {"code_bundle": "code_bundles", "settings": "strategy_settings"}
@@ -192,6 +198,15 @@ class PgDraftTables:
             ).fetchall()
         return {r[0]: r[1] for r in rows}
 
+    def stored_by(self, agent: str) -> int:
+        with psycopg.connect(self._dsn) as conn:
+            r = conn.execute(
+                "SELECT (SELECT count(*) FROM manifests WHERE submitted_by=%s)"
+                " + (SELECT count(*) FROM submissions WHERE agent=%s)",
+                (agent, agent),
+            ).fetchone()
+        return int(r[0]) if r else 0
+
 
 def agent_id(value: str | None) -> str:
     if value is None or not AGENT_ID.match(value):
@@ -206,8 +221,22 @@ def _hash(value: str) -> str:
 
 
 class DraftService:
-    def __init__(self, tables: DraftTables) -> None:
+    def __init__(
+        self,
+        tables: DraftTables,
+        max_strategies: int = MAX_STRATEGIES_PER_AGENT,
+        max_stored: int = MAX_STORED_PER_AGENT,
+    ) -> None:
         self._tables = tables
+        self._max_strategies = max_strategies
+        self._max_stored = max_stored
+
+    def _room(self, agent: str) -> None:
+        if self._tables.stored_by(agent) >= self._max_stored:
+            raise Forbidden(
+                f"this agent has stored {self._max_stored} versions, the most it may; "
+                "ask a human to raise AGENT_MAX_STORED"
+            )
 
     # What any reader of a strategy needs ------------------------------------------------
 
@@ -323,6 +352,8 @@ class DraftService:
             raise BadRequest(f"not a code bundle: {problems[0]}")
         assert isinstance(bundle, dict)
         h = bundle_hash(bundle)
+        if not self._tables.submitted("code_bundle", h, agent):
+            self._room(agent)
         self._tables.insert_content("code_bundle", h, bundle, agent)
         return {"hash": h}
 
@@ -343,6 +374,22 @@ class DraftService:
             raise BadRequest(
                 f"{sid} trades in {existing.subaccount}; a new subaccount is a new strategy"
             )
+        if any(
+            s.id != sid and s.subaccount == manifest["subaccount"]
+            for s in self._tables.strategies()
+        ):
+            # Not named: it may be another agent's.
+            raise BadRequest(f"subaccount {manifest['subaccount']} is another strategy's")
+        if existing is None:
+            owned = sum(s.agent == agent for s in self._tables.strategies())
+            if owned >= self._max_strategies:
+                raise Forbidden(
+                    f"this agent has {self._max_strategies} strategies, the most it may; "
+                    "ask a human to raise AGENT_MAX_STRATEGIES"
+                )
+        h = manifest_hash(manifest)
+        if self._tables.manifest(h) is None:
+            self._room(agent)
         last = existing.approved_hash if existing is not None else None
         reason = previous_problem(manifest, last)
         if reason is not None:
@@ -370,7 +417,6 @@ class DraftService:
             created = self.strategy(sid)
             if created is None or created.agent != agent:
                 raise Forbidden(f"strategy id {sid} is taken")
-        h = manifest_hash(manifest)
         self._tables.insert_manifest(h, sid, manifest, agent)
         return {"hash": h}
 

@@ -499,6 +499,8 @@ export class Signer {
       const liveHash = live === null ? null : manifestHash(live);
       return liveHash === d.manifestHash ? null : "names a manifest that is not the live one";
     }
+    const owner = d.manifest === null ? null : this.subaccountOwner(d.subaccount, d.strategy);
+    if (owner !== null) return `subaccount ${d.subaccount} belongs to ${owner}`;
     const last = this.state.approved[d.strategy];
     if (d.manifest === null) {
       // A version 1 enable has no slots and optional limits: it would undo the manifest's.
@@ -511,6 +513,25 @@ export class Signer {
     return lastHash === null
       ? "names a previous manifest, but none was approved for this strategy"
       : "does not replace the manifest last approved";
+  }
+
+  /**
+   * Another strategy that is live in this subaccount, or has a manifest approved for it, or
+   * null. Two strategies in one subaccount would share positions, so neither's limits would
+   * hold; one that is off may still hold positions there.
+   */
+  private subaccountOwner(subaccount: string, except: string): string | null {
+    const names = new Set([
+      ...this.deps.strategies.keys(),
+      ...Object.keys(this.state.registry),
+      ...Object.keys(this.state.approved),
+    ]);
+    for (const name of names) {
+      if (name === except) continue;
+      if (this.registration(name)?.subaccount === subaccount) return name;
+      if (this.state.approved[name]?.subaccount === subaccount) return name;
+    }
+    return null;
   }
 
   /**

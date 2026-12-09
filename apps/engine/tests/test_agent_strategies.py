@@ -21,6 +21,7 @@ from arb.config import CONFIG_DIR
 from arb.control.approvals import ApprovalService, serve
 from arb.control.drafts import DraftService, EnableRequest, StoredManifest
 from arb.items.codec import body_hash
+from arb.items.contracts import manifest_hash
 from arb.supervisor.agents import AgentRun, prepare
 from arb.supervisor.envelope import intake_key
 from arb.supervisor.intake import KeyRequestRow, ReadKeyIntake
@@ -128,6 +129,10 @@ class MainDb:
 
     def read_keys(self, strategy: str) -> dict[str, str]:
         return {k: r.public_info for (s, k), r in self.secrets.rows.items() if s == strategy}
+
+    def stored_by(self, agent: str) -> int:
+        mine = [m for m in self.manifests.values() if m.submitted_by == agent]
+        return len(mine) + sum(a == agent for _, _, a in self.submissions)
 
     # The supervisor's view (StrategyTables)
     def rows(self) -> list[Strategy]:
@@ -456,7 +461,7 @@ def test_an_agent_sees_and_names_only_its_own_strategies_and_code(w: World) -> N
     assert status == 403
     status, out = w.call(
         "/v1/agent/manifests",
-        {"manifest": manifest(id="Agent-002"), "settings": SETTINGS},
+        {"manifest": manifest(id="Agent-002", subaccount="sub-b"), "settings": SETTINGS},
         "agent-b",
     )
     assert status == 400 and "code" in out["error"]
@@ -493,6 +498,64 @@ def test_a_built_in_strategy_name_cannot_be_taken_by_an_agent(w: World) -> None:
         "/v1/agent/manifests", {"manifest": manifest(mode="remote", id="SmaStrike-001")}, "agent-a"
     )
     assert status == 403
+
+
+def test_two_strategies_never_share_a_subaccount(
+    w: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    w.db.by_id["SmaStrike-001"] = Strategy(
+        "SmaStrike-001", "sma", "arb.runtime.host:OptionSellerHost", "x", {}, None, False, None
+    )
+    aimed = manifest(mode="remote", id="Agent-009", subaccount="sma")
+    status, out = w.call("/v1/agent/manifests", {"manifest": aimed}, "agent-a")
+    assert status == 400 and "another strategy's" in out["error"]
+    m = manifest(mode="remote")
+    w.propose(m)
+    assert w.sign(w.registration("enable", m))[0] == 204
+    w.book.tick()
+    other = manifest(mode="remote", id="Agent-002")
+    status, out = w.call("/v1/agent/manifests", {"manifest": other}, "agent-b")
+    # Refused without naming the strategy: it is another agent's.
+    assert status == 400 and "Agent-001" not in out["error"]
+    assert "Agent-002" not in w.db.by_id
+    # Rows written past the control API: the supervisor refuses from what it holds itself.
+    w.db.create_agent_strategy("Agent-002", "sub-agent", "agent-b")
+    w.db.insert_manifest(manifest_hash(other), "Agent-002", other, "agent-b")
+    w.book.tick()
+    w.sneak(w.registration("enable", other))
+    live = w.book.tick()
+    assert "Agent-002" not in live and w.db.by_id["Agent-002"].approved_hash is None
+    assert "subaccount sub-agent belongs to Agent-001" in caplog.text
+
+
+def test_one_agent_cannot_take_every_name_or_fill_the_database() -> None:
+    db = MainDb()
+    drafts = DraftService(db, max_strategies=2, max_stored=4)
+    server = serve(ApprovalService(FakeTables(), None, drafts), TOKEN, "127.0.0.1", 0)
+    w = World(f"http://127.0.0.1:{server.server_address[1]}", db, *[None] * 5)  # type: ignore[arg-type]
+    try:
+        for n in (1, 2):
+            m = manifest(mode="remote", id=f"Agent-00{n}", subaccount=f"sub-{n}")
+            assert w.call("/v1/agent/manifests", {"manifest": m}, "agent-a")[0] == 200
+        third = manifest(mode="remote", id="Agent-003", subaccount="sub-3")
+        status, out = w.call("/v1/agent/manifests", {"manifest": third}, "agent-a")
+        assert status == 403 and "AGENT_MAX_STRATEGIES" in out["error"]
+        # Another agent is not held back by this one.
+        assert w.call("/v1/agent/manifests", {"manifest": third}, "agent-b")[0] == 200
+        for title in ("two", "three"):
+            again = manifest(mode="remote", id="Agent-001", subaccount="sub-1", title=title)
+            assert w.call("/v1/agent/manifests", {"manifest": again}, "agent-a")[0] == 200
+        full = manifest(mode="remote", id="Agent-001", subaccount="sub-1", title="four")
+        status, out = w.call("/v1/agent/manifests", {"manifest": full}, "agent-a")
+        assert status == 403 and "AGENT_MAX_STORED" in out["error"]
+        status, out = w.call("/v1/agent/code-bundles", {"bundle": BUNDLE}, "agent-a")
+        assert status == 403 and "AGENT_MAX_STORED" in out["error"]
+        # Sending what is already stored again costs nothing.
+        first = manifest(mode="remote", id="Agent-001", subaccount="sub-1")
+        assert w.call("/v1/agent/manifests", {"manifest": first}, "agent-a")[0] == 200
+        assert len(db.manifests) == 5
+    finally:
+        server.shutdown()
 
 
 @pytest.mark.parametrize(

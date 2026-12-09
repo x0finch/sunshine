@@ -309,6 +309,26 @@ describe("keys and sequence", () => {
     expect(w.alerts.filter((a) => /does not replace/.test(a))).toHaveLength(2);
   });
 
+  it("refuses a manifest in a subaccount another strategy holds, live or taken off", async () => {
+    const s = await live();
+    // The built-in strategy's subaccount, from the deploy config.
+    enable({ ...HOSTED, id: "Other-001", subaccount: "sma" });
+    await s.tick();
+    expect(w.alerts.join("\n")).toMatch(/refused: subaccount sma belongs to SmaStrike-001/);
+    enable({ ...HOSTED, id: "Other-002" });
+    await s.tick();
+    expect(w.alerts.join("\n")).toMatch(`refused: subaccount ${SUB} belongs to ${STRATEGY}`);
+    register({ action: "disable", manifest_hash: manifestHash(HOSTED) });
+    await s.tick();
+    // Taken off, it may still hold positions there.
+    enable({ ...HOSTED, id: "Other-003" });
+    await s.tick();
+    expect(w.alerts.join("\n")).toMatch(`refused: subaccount ${SUB} belongs to ${STRATEGY}`);
+    const stranger = open({ size: "1" }, { strategy: "Other-003" });
+    await s.tick();
+    expect(detail(stranger)).toMatch("strategy Other-003 is not registered");
+  });
+
   it("refuses a first enable that names a previous manifest", async () => {
     const s = w.signer();
     await s.start();

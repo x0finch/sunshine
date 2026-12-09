@@ -193,6 +193,9 @@ are in `v2-setup.md`.
   older approval cannot come back while it has not expired. Once a strategy has had a
   manifest, a version 1 enable for it is refused (it would bring back optional limits and no
   slots); a version 1 disable is still taken, since it only tightens.
+- A version 2 enable is refused when its subaccount belongs to another strategy: one live
+  there, from the config or a registration, or one with a manifest approved there, even if
+  taken off since (it may still hold positions).
 - Items of such a strategy are version 2 (`item.v2`): `slot` must be one of the manifest's
   trade slots, and a reprice, close or cancel uses its parent's slot. A strategy registered
   by version 1 keeps version 1 items; the two never mix.
