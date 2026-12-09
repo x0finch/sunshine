@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
 from typing import Literal, Protocol
@@ -80,6 +80,9 @@ class Status:
     notes: Mapping[str, tuple[str, ...]]
     trading_state: str
     dry_run: bool
+    # When each strategy has an account of its own: one formatted line per strategy, shown
+    # under its name instead of a shared equity and margin.
+    accounts: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,3 +91,15 @@ class Action:
 
     kind: Literal["close", "halt"]
     strategy: str = ""
+
+
+class ControlStore(Protocol):
+    """What the operator's commands read and write; the main `Store` is one."""
+
+    def param_overrides(self) -> dict[str, dict[str, str]]: ...
+    def set_param_override(self, strategy: str, key: str, value: str | None) -> None: ...
+    def open_params(self) -> dict[str, dict[str, str]]: ...
+    def set_open_params(self, strategy: str, values: dict[str, str]) -> None: ...
+    def paused(self) -> set[str]: ...
+    def set_paused(self, strategy: str, paused: bool) -> None: ...
+    def record_control(self, ts: datetime, user: str, command: str, outcome: str) -> None: ...

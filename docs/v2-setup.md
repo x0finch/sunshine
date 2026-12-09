@@ -516,8 +516,8 @@ it to its node with `ImportableStrategyConfig`, as the built-in strategies are l
   - place anything but sell-to-open and buy-to-close limit orders: market orders, order
     lists, a buy with no earlier sell, and a change of quantity are rejected; a buy cannot
     be repriced or cancelled once placed;
-  - write files (its directory is read-only and nothing else is writable), keep state
-    across restarts, or read any key but its read-only one;
+  - write files (its directory is read-only and nothing else is writable), or read any
+    key but its read-only one;
   - use a request id starting `warden-`: those are the warden's own orders.
 - **After a restart** the node reconciles with its warden before the strategy starts: the
   orders still working, from the item store and the signer's receipts, under the client
@@ -536,7 +536,24 @@ it to its node with `ImportableStrategyConfig`, as the built-in strategies are l
   back itself, through the same gate and `OrderRouter`: one order at a time, naming the
   open it closes, at the ask but never above mark plus `max_buy_premium_to_mark`, repriced
   at most every 30 seconds. While it runs, the warden refuses every order of the code's
-  but a cancel.
+  but a cancel. A halt written to the main database (by the operator's bot, the supervisor
+  or a human) pulls the strategy's working orders too.
+- **Beside its orders**, the warden offers the code two things, through
+  `arb.hosted.facilities`:
+  - `recall(key)` and `remember(key, value)`: a small memory across restarts, this
+    strategy's rows only, in the main database (`strategy_state`). Keys are 1 to 64 of
+    `A-Z a-z 0-9 . _ -`, values text of at most 4096 characters, at most 64 keys;
+    `remember(key, None)` forgets one. The main database is off the order path: when it
+    does not answer, both raise `MemoryUnavailable`, and a strategy that relies on its
+    memory must then not open.
+  - `notify(text)`: a message to the operators' chat, at most 1000 characters and 20 an
+    hour, shown under `📝 策略代码的消息 · <strategy>` so it never looks like one of the
+    platform's alerts. False when refused.
+- **What the operator does to it** acts at the warden and needs nothing from the code: a
+  pause refuses its opens (closes and cancels still go through), and a close request is the
+  warden's own forced close, as above. Each fill the signer's receipts show is recorded and
+  announced by the warden, under the strategy's name, as are its alerts. The warden
+  publishes the account it reads (`strategy_accounts`) for the operator's bot.
 
 A minimal bundle, `strategy.py`, with `code.entry` `strategy:Seller` and settings
 `{"instrument": "BTC-USD-270326-60000-P.OKX", "contracts": "1"}`:

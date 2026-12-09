@@ -48,8 +48,11 @@ class HostedLauncher:
         base: Path = sandbox.HOSTED_BASE,
         python: str = sys.executable,
         limits: sandbox.Limits | None = None,
+        metrics_port: Callable[[str], int] | None = None,
     ) -> None:
         self._supervisor = supervisor
+        # The warden's metrics port, one per strategy; None serves no metrics.
+        self._metrics_port = metrics_port
         self._manifests = manifests
         self._secrets = secrets
         self._base_env = base_env
@@ -113,6 +116,9 @@ class HostedLauncher:
                     "ARB_SUBACCOUNT": strategy.subaccount,
                     "ITEM_STORE_URL": self._item_store,
                     "ARB_ITEM_KEY_SEED": self._secrets.item_key_seed(strategy.id)[0],
+                    "METRICS_PORT": (
+                        "" if self._metrics_port is None else str(self._metrics_port(strategy.id))
+                    ),
                     **self._read_key(strategy.id, run),
                 },
             )

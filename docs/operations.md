@@ -157,6 +157,14 @@ Rules:
 - Telegram only tightens or undoes an operator's own pause. Leaving HALTED or REDUCING
   still needs the command line below.
 - One bot can be polled by one app only: give every deployed app its own bot.
+- On the v2 engine, `TELEGRAM_CONTROL=supervisor` moves the bot into the supervisor, once
+  for every live strategy, and the built-in strategy's node stops polling. There each
+  strategy's page shows the account its warden last published; pause, close and halt are
+  rows in the main database (`strategy_pause`, `strategy_close_requests`, the `*` trading
+  state) that each warden reads within its next round, so they act at the warden whatever
+  the strategy's code does. Parameters are not offered there yet. The supervisor also
+  reports every exit of a strategy's process, and a halt after repeated exits, in the
+  notification chat.
 - Every applied command is written to the `control_log` table.
 
 A strategy page shows two sets of values: what the open position was opened with

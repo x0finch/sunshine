@@ -222,8 +222,8 @@ def test_restarts_with_backoff_then_halts_until_a_human_resumes() -> None:
         procs.append(FakeProcess())
         return procs[-1]
 
-    halts = Halts()
-    sup = Supervisor(halts, lambda: now[0], spawn)
+    halts, said = Halts(), []
+    sup = Supervisor(halts, lambda: now[0], spawn, said.append)
     sup.add("S", ["run"], lambda: {"K": "v"})
     sup.tick()
     assert len(started) == 1
@@ -240,6 +240,10 @@ def test_restarts_with_backoff_then_halts_until_a_human_resumes() -> None:
         now[0] += timedelta(minutes=5)
         sup.tick()
     assert halts.halted("S")
+    # The operator hears of every exit, and of the halt.
+    assert said[0] == "⚠️ <b>S</b> 进程退出（代码 1），5 秒后重启"
+    assert said[-1] == f"🛑 <b>S</b> 进程 {CRASH_LIMIT} 次退出，已停机（S），需在服务器上人工恢复"
+    assert len(said) == CRASH_LIMIT
     count = len(started)
     now[0] += timedelta(hours=1)
     sup.tick()

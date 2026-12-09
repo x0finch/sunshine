@@ -1,11 +1,13 @@
 """The rehearsal's hosted strategy, as an agent submits it: an ordinary NautilusTrader strategy.
 
 On its first quote it offers one contract at the bid, through the only execution client its
-node has (the warden's), and prints every order event it is given.
+node has (the warden's), and prints every order event it is given. It counts its starts in
+the memory its warden keeps for it, and tells the human through its warden once.
 """
 
 from decimal import Decimal
 
+from arb.hosted.facilities import MemoryUnavailable, notify, recall, remember
 from nautilus_trader.config import StrategyConfig
 from nautilus_trader.model import InstrumentId, OrderSide, TimeInForce
 from nautilus_trader.trading import Strategy
@@ -25,6 +27,14 @@ class Seller(Strategy):
 
     def on_start(self) -> None:
         print(f"rehearsal seller started on {self._instrument_id}", flush=True)
+        try:
+            starts = int(recall("starts") or "0") + 1
+            remember("starts", str(starts))
+            print(f"rehearsal seller remembers start {starts}", flush=True)
+        except MemoryUnavailable as e:
+            print(f"rehearsal seller memory unavailable: {e}", flush=True)
+        if notify("rehearsal seller started"):
+            print("rehearsal seller notified", flush=True)
         self.subscribe_quotes(self._instrument_id)
 
     def on_quote(self, quote: object) -> None:

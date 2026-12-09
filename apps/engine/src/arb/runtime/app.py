@@ -194,8 +194,9 @@ def option_seller_wiring(
         def params() -> StrategyParams:
             return sma_strike.resolve(settings.params, control.snapshot(sma_strike.NAME))
 
-        if runtime.telegram_admin_ids or runtime.telegram_viewer_chats:
-            # Buttons only where a bot is listening for them.
+        polling_here = os.environ.get("TELEGRAM_CONTROL") != "supervisor"
+        if polling_here and (runtime.telegram_admin_ids or runtime.telegram_viewer_chats):
+            # Buttons only where this process's bot is listening for them.
             events.set_keyboard(control.keyboard)
         events.set_used_params(lambda: control.describe_used(sma_strike.NAME))
         cycle = sma_strike.build(
@@ -223,7 +224,12 @@ def option_seller_wiring(
             alive_url=runtime.heartbeat_alive_url,
             signer=signer,
         )
-        if runtime.telegram_token and (runtime.telegram_admin_ids or runtime.telegram_viewer_chats):
+        if not polling_here:
+            # The supervisor polls the token for every strategy; one poller per token.
+            log.info("telegram control is in the supervisor")
+        elif runtime.telegram_token and (
+            runtime.telegram_admin_ids or runtime.telegram_viewer_chats
+        ):
             bots.append(TelegramControl(runtime.telegram_token, control))
         else:
             log.warning("telegram control is off: it needs a bot token and a chat or operator id")

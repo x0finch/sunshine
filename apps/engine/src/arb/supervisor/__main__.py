@@ -15,14 +15,18 @@ import os
 import signal
 import sys
 import threading
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 
 import psycopg
 
+from arb.config import Runtime
+from arb.control.operator_bot import OperatorBot, PgOperatorTables
+from arb.control.telegram import TelegramControl
 from arb.hosted.wire import remote_socket
 from arb.items.contracts import read_slots
+from arb.obs.outbox import Outbox
 from arb.rehearsal import refuse_outside_rehearsal
 from arb.supervisor import passkey, sandbox
 from arb.supervisor.agents import AgentRun, PgManifestStore, prepare
@@ -92,6 +96,31 @@ class PgHalts:
             )
 
 
+def operator_bot(main_dsn: str, now: Callable[[], datetime]) -> OperatorBot | None:
+    """The operator's bot, when the supervisor is the one process that polls the bot token.
+
+    `TELEGRAM_CONTROL=supervisor` moves it here from the built-in strategy's node, which then
+    stops polling (`arb.runtime.app`): Telegram serves one poller per token.
+    """
+    if os.environ.get("TELEGRAM_CONTROL") != "supervisor":
+        return None
+    runtime = Runtime.from_env()
+    if not runtime.telegram_token or not (
+        runtime.telegram_admin_ids or runtime.telegram_viewer_chats
+    ):
+        log.warning("telegram control is off: it needs a bot token and a chat or operator id")
+        return None
+    bot = OperatorBot(
+        PgOperatorTables(main_dsn),
+        runtime.telegram_admin_ids,
+        runtime.telegram_viewer_chats,
+        runtime.dry_run,
+        now,
+    )
+    TelegramControl(runtime.telegram_token, bot).start()
+    return bot
+
+
 def item_keys() -> None:
     tables = PgSecretTables(_required("SUPERVISOR_DATABASE_URL"))
     for strategy, public in tables.public_infos("item_key").items():
@@ -136,7 +165,19 @@ def run() -> None:
     )
     engine_item_store = _required("ITEM_STORE_ENGINE_URL")
     # Root only to start children: every child drops to an unprivileged uid first.
-    supervisor = Supervisor(PgHalts(main_dsn), now, sandbox.unprivileged_spawn)
+    outbox = Outbox(os.environ.get("TELEGRAM_BOT_TOKEN"), os.environ.get("TELEGRAM_CHAT_ID"))
+    outbox.start()
+    supervisor = Supervisor(PgHalts(main_dsn), now, sandbox.unprivileged_spawn, outbox.message)
+    metrics_port = int(os.environ.get("METRICS_PORT", "9091"))
+    ports: dict[str, int] = {}
+
+    def port_of(strategy_id: str) -> int:
+        """One metrics port per strategy, kept while it runs; the first is the one Fly scrapes."""
+        if strategy_id not in ports:
+            taken = set(ports.values())
+            ports[strategy_id] = next(p for p in itertools.count(metrics_port) if p not in taken)
+        return ports[strategy_id]
+
     base = dict(os.environ)
     cgroups = Cgroups()
     refusal = (
@@ -146,7 +187,14 @@ def run() -> None:
     )
     log.warning("hosted mode: available" if refusal is None else f"hosted mode refused: {refusal}")
     launcher = HostedLauncher(
-        supervisor, manifests, secrets, base, engine_item_store, refusal, cgroups
+        supervisor,
+        manifests,
+        secrets,
+        base,
+        engine_item_store,
+        refusal,
+        cgroups,
+        metrics_port=port_of,
     )
     python = [sys.executable, "-m"]
     node_module = os.environ.get("SUPERVISOR_CHILD_MODULE", "arb.main")
@@ -179,8 +227,6 @@ def run() -> None:
             },
         ),
     )
-    metrics_port = int(os.environ.get("METRICS_PORT", "9091"))
-    ports: dict[str, int] = {}
 
     waiting: dict[str, str] = {}
 
@@ -212,6 +258,8 @@ def run() -> None:
                 "OKX_API_KEY": key.api_key,
                 "OKX_API_SECRET": key.secret,
                 "OKX_API_PASSPHRASE": key.passphrase,
+                # Its network reaches only its databases and the venue: nothing to scrape.
+                "METRICS_PORT": "",
             },
         )
 
@@ -220,11 +268,7 @@ def run() -> None:
         if key is None:
             log.warning(f"{strategy.id} waits for its read-only key")
             return None
-        # One metrics port per process, kept while it runs; the first is the one Fly scrapes.
-        if strategy.id not in ports:
-            taken = set(ports.values())
-            ports[strategy.id] = next(p for p in itertools.count(metrics_port) if p not in taken)
-        port = ports[strategy.id]
+        port = port_of(strategy.id)
         return child_env(
             base,
             {
@@ -240,6 +284,7 @@ def run() -> None:
             },
         )
 
+    bot = operator_bot(main_dsn, now)
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
     signal.signal(signal.SIGINT, lambda *_: stop.set())
@@ -268,6 +313,8 @@ def run() -> None:
                 )
             for strategy_id in intake.tick():
                 launcher.restart(strategy_id)
+            if bot is not None:
+                bot.live(sorted(running))
         except Exception:
             # The strategy list and key intake are off the order path: report it and keep
             # what runs running.

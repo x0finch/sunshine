@@ -24,9 +24,12 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from psycopg import conninfo
 
+from arb.control.operator_bot import OperatorBot, PgOperatorTables
+from arb.control.types import Reply
+from arb.core.ports import TradingState
 from arb.items.client import DuplicateRequest, ItemClient, PgItemTables
 from arb.items.contracts import validator
-from arb.store.postgres import migrate, pending_migrations
+from arb.store.postgres import PostgresStore, migrate, pending_migrations
 from arb.store.warden_tables import PgWardenTables
 from tests.fakes import RECEIPT_KEY
 
@@ -226,3 +229,29 @@ def test_a_wardens_rows_are_its_strategys_own_and_the_operator_bot_reaches_only_
     assert other.take_close_requests() == []
     assert mine.take_close_requests() == ["operator:alice"]
     assert mine.take_close_requests() == []
+
+
+def test_the_operator_bot_reaches_each_warden_only_through_rows_it_may_write(main_db: str) -> None:
+    migrate(main_db)
+    warden = PgWardenTables(main_db, "Agent-001")
+    warden.publish_account(NOW, Decimal("0.5"), Decimal("12"), [])
+    bot = OperatorBot(
+        PgOperatorTables(_as(main_db, "arb_supervisor")),
+        frozenset({7}),
+        frozenset(),
+        False,
+        lambda: NOW,
+    )
+    bot.live(["Agent-001"])
+    page = bot.handle_command(7, "alice", "/status")
+    assert page is not None and "权益：<code>0.50000</code>" in page.text
+
+    def press(reply: Reply, label: str) -> Reply:
+        data = next(b.data for row in reply.buttons for b in row if label in b.text)
+        return bot.handle_button(7, "alice", data)
+
+    press(press(page, "立刻平仓"), "确认")
+    assert (warden.paused(), warden.take_close_requests()) == (True, ["telegram"])
+    press(press(page, "全部停机"), "确认")
+    state, reason = PostgresStore(main_db, "Agent-001").get_trading_state()
+    assert (state, reason) == (TradingState.HALTED, "all strategies: operator: halt from Telegram")

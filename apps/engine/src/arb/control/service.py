@@ -10,8 +10,7 @@ from decimal import Decimal
 from html import escape
 
 from arb.control.tunables import InvalidValue, Tunable, effective
-from arb.control.types import Action, Button, Keyboard, Reply, Section, Status
-from arb.core.ports import Store
+from arb.control.types import Action, Button, ControlStore, Keyboard, Reply, Section, Status
 
 CONFIRM_TTL = timedelta(seconds=60)
 STATE_NAMES = {"ACTIVE": "正常", "REDUCING": "只许平仓", "HALTED": "停机"}
@@ -74,7 +73,7 @@ class ControlService:
     def __init__(
         self,
         strategies: list[StrategyControl],
-        store: Store,
+        store: ControlStore,
         admins: frozenset[int],
         status: Callable[[], Status | None],
         enqueue: Callable[[Action], None],
@@ -373,6 +372,9 @@ class ControlService:
         if status.dry_run:
             title += "（演练，不下单）"
         state = STATE_NAMES.get(status.trading_state, status.trading_state)
+        if status.accounts:
+            # Each strategy's own account is on its line; this is the state for them all.
+            return [title, f"<blockquote>全部策略：<b>{state}</b></blockquote>"]
         equity = "—" if status.equity is None else f"{status.equity:.5f}"
         margin = "—" if status.margin_ratio is None else f"{status.margin_ratio:.2f}"
         box = (
@@ -389,6 +391,8 @@ class ControlService:
             running = "⏸ 已暂停" if control.name in paused else "运行中"
             held = (status.positions.get(control.name) if status else None) or "无持仓"
             lines.append(f"⚙️ <b>{escape(control.title)}</b> · {running} · {held}")
+            if status is not None and control.name in status.accounts:
+                lines.append(f"<blockquote>{status.accounts[control.name]}</blockquote>")
         if self._sections:
             lines.append("")
             lines += [section.summary() for section in self._sections.values()]
@@ -421,6 +425,8 @@ class ControlService:
             f"⚙️ <b>{escape(control.title)}</b> · {'⏸ 已暂停开仓' if paused else '运行中'}",
             "",
         ]
+        if status is not None and control.name in status.accounts:
+            lines += [f"<blockquote>{status.accounts[control.name]}</blockquote>", ""]
         if held:
             box = [held, *(status.notes.get(control.name, ()) if status else ())]
             if used:
@@ -437,7 +443,6 @@ class ControlService:
             ]
         else:
             lines.append("📦 <b>当前持仓</b>：无")
-        lines += ["", "🎛 <b>下次开仓</b>"]
         settings: list[str] = []
         values = self.params(control.name)
         for tunable in control.tunables:
@@ -448,7 +453,12 @@ class ControlService:
             # recorded shows no marker rather than a guess.
             pending = " ← 与当前持仓不同" if used.get(tunable.key, shown) != shown else ""
             settings.append(f"{tunable.label}：<code>{shown}</code>{suffix}{pending}")
-        lines.append("<blockquote>" + "\n".join(settings) + "</blockquote>")
+        if settings:
+            lines += [
+                "",
+                "🎛 <b>下次开仓</b>",
+                "<blockquote>" + "\n".join(settings) + "</blockquote>",
+            ]
 
         rows: list[tuple[Button, ...]] = [
             tuple(

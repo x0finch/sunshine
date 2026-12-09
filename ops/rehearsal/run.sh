@@ -75,7 +75,7 @@ docker run -d --name sim-sup --network host --cap-add SYS_ADMIN --cap-add NET_AD
   -e APPROVAL_PASSKEY="$(cat $S/passkey.json)" \
   -e CONTROL_DATABASE_URL=postgresql://arb_control:control-sim@$H/mainsim \
   -e ENGINE_CONTROL_TOKEN=$CONTROL_TOKEN -e ENGINE_CONTROL_HOST=127.0.0.1 \
-  -e SIGNER_RECEIPT_PUBLIC_KEY=$RECEIPT_PUB -e SIM_MAIN_DSN=$PG/mainsim \
+  -e SIGNER_RECEIPT_PUBLIC_KEY=$RECEIPT_PUB -e SIM_MAIN_DSN=$PG/mainsim -e DATABASE_URL=$PG/mainsim \
   -e SUPERVISOR_CHILD_MODULE=engine_sim -e PYTHONPATH=/sim \
   -e OKX_REST_BASE_URL=http://localhost:4200 -e HOSTED_STAND_IN_VENUE=1 \
   -e ARB_ENV=rehearsal -e DRY_RUN=false -e TRADING_ENABLED=true sunshine-engine-v2 >/dev/null
@@ -125,6 +125,8 @@ docker logs sim-sup > $S/supervisor.log 2>&1; docker logs sim-signer > $S/signer
   echo "  hosted code that ran: $(docker logs sim-sup 2>&1 | grep -o "Agent-Hosted-001: code [0-9a-f]* laid out" | sort -u | tr '\n' ' ')"
   echo "  unapproved code version $(head -c 12 $S/agent-unapproved-code.txt 2>/dev/null) laid out: $(docker logs sim-sup 2>&1 | grep -c "code $(head -c 12 $S/agent-unapproved-code.txt 2>/dev/null) laid out") times"
   echo "  hosted seller in its confinement: $(docker logs sim-sup 2>&1 | grep -o "rehearsal seller [a-z ]*[A-Za-z]*" | sort -u | tr '\n' ';')"
+  echo "  hosted seller's memory (main database): $(psql $PG/mainsim -tAc "SELECT string_agg(strategy || ' ' || key || '=' || value, ', ') FROM strategy_state")"
+  echo "  accounts published by the wardens: $(psql $PG/mainsim -tAc "SELECT string_agg(strategy || ' ' || equity || ' ' || positions::text, '; ') FROM strategy_accounts")"
   echo "  remote host: $(docker logs sim-sup 2>&1 | grep -m1 -o "remote hosts[^\"]*")"
   echo "agent (through the control API directly):"
   (cd $R/apps/engine && uv run -q python $HERE/agent.py "$CONTROL_TOKEN" "$PG/mainsim" 2>&1 | grep -v UV_NATIVE) | sed 's/^/  /'
