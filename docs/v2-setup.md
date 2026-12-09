@@ -559,6 +559,15 @@ it to its node with `ImportableStrategyConfig`, as the built-in strategies are l
   - `notify(text)`: a message to the operators' chat, at most 1000 characters and 20 an
     hour, shown under `📝 策略代码的消息 · <strategy>` so it never looks like one of the
     platform's alerts. False when refused.
+- **A strategy starts only on a subaccount its own orders explain.** Before its warden (or
+  a remote strategy's host) opens the order socket, it reads the subaccount's positions and
+  working orders from the venue. A position whose size differs from what the strategy's
+  items filled, or a working order that is not one of its items (placed by hand, by another
+  app on the same subaccount, or left by an earlier path that wrote no items), holds the
+  strategy back. The warden says why once, then every 15 minutes, while its risk layer runs
+  on. It starts the strategy as soon as the subaccount is explained. So a strategy is put
+  live on an empty subaccount, or one only its own earlier orders filled: for the
+  built-in seller, between cycles, after expiry, with the old app taken off first.
 - **The built-in option seller is a hosted template.** A bundle of one file runs it:
 
   ```text

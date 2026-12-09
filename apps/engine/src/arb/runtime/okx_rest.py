@@ -42,6 +42,17 @@ UNKNOWN_INSTRUMENT = "51001"
 
 
 @dataclass(frozen=True, slots=True)
+class WorkingOrder:
+    """An order working at the venue, as its order list shows it."""
+
+    instrument: str
+    # Empty for an order placed without one (by hand on the venue's site, for instance).
+    client_order_id: str
+    side: str
+    size: Decimal
+
+
+@dataclass(frozen=True, slots=True)
 class AccountSnapshot:
     ts: datetime
     equity: Decimal | None
@@ -284,6 +295,23 @@ class OkxRest:
             mark=_decimal(marks[0].get("markPx")) if marks else None,
             ts=datetime.now(UTC),
         )
+
+    def working_orders(self, family: str) -> list[WorkingOrder]:
+        """The account's orders still working at the venue, of any placer."""
+        rows = self._get(
+            "/api/v5/trade/orders-pending",
+            {"instType": "OPTION", "instFamily": family},
+            signed=True,
+        )
+        return [
+            WorkingOrder(
+                instrument=str(row["instId"]),
+                client_order_id=str(row.get("clOrdId") or ""),
+                side=str(row.get("side", "")),
+                size=_decimal(row.get("sz")) or Decimal(0),
+            )
+            for row in rows
+        ]
 
     def account(self, currency: str, family: str) -> AccountSnapshot:
         balance = self._get("/api/v5/account/balance", {"ccy": currency}, signed=True)

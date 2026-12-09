@@ -132,6 +132,7 @@ docker logs sim-sup > $S/supervisor.log 2>&1; docker logs sim-signer > $S/signer
   echo "  hosted seller's decision, kept by its warden (main database): $(psql $PG/mainsim -tAc "SELECT string_agg(strategy || ' ' || key || '=' || value, ', ') FROM strategy_state")"
   echo "  hosted seller's orders (item store: kind | instrument | side | size | price): $(psql $PG/itemsim -tAc "SELECT string_agg((body->'action'->>'kind') || ' ' || (body->'action'->'order'->>'instrument') || ' ' || (body->'action'->'order'->>'side') || ' ' || (body->'action'->'order'->>'size') || ' ' || (body->'action'->'order'->>'price'), '; ' ORDER BY pos) FROM items WHERE strategy = 'Agent-Hosted-001'")"
   echo "  accounts published by the wardens: $(psql $PG/mainsim -tAc "SELECT string_agg(strategy || ' ' || equity || ' ' || positions::text, '; ') FROM strategy_accounts")"
+  echo "  strategies held back by an unexplained subaccount: $(docker logs sim-sup 2>&1 | grep -c "does not start: its subaccount") lines"
   echo "  remote host: $(docker logs sim-sup 2>&1 | grep -m1 -o "remote hosts[^\"]*")"
   echo "agent (through the control API directly):"
   (cd $R/apps/engine && uv run -q python $HERE/agent.py "$CONTROL_TOKEN" "$PG/mainsim" 2>&1 | grep -v UV_NATIVE) | sed 's/^/  /'

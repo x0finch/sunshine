@@ -38,16 +38,18 @@ from arb.hosted.facilities import (
 from arb.hosted.fake_okx import FakeOkx
 from arb.hosted.guard import Guard, Unclosed, unclosed_opens
 from arb.hosted.relay import Relay
+from arb.hosted.startcheck import StartCheck
 from arb.hosted.warden import Trusted, VenueIds, follow, serve
 from arb.hosted.wire import Lines, ask
 from arb.items.broker import SignerBroker
 from arb.items.client import ItemClient
-from arb.items.codec import seal
+from arb.items.codec import client_order_id, seal
 from arb.items.contracts import validator
 from arb.obs.metrics import Metrics
 from arb.risk.gate import RiskGate
 from arb.risk.limits import RiskLimits
 from arb.risk.router import OrderRouter
+from arb.runtime.okx_rest import WorkingOrder
 from arb.store.memory import MemoryStore
 from arb.store.mirrored import MirroredStore
 from arb.store.warden_tables import MemoryWardenTables
@@ -1547,3 +1549,52 @@ def test_the_stand_in_venue_refuses_an_instrument_id_it_does_not_list() -> None:
         okx.close()
     assert (listed["code"], listed["data"][0]["instId"]) == ("0", SYMBOL)
     assert [(r["code"], r["data"]) for r in refused] == [("51001", [])] * 3
+
+
+def _start_check(
+    world: FakeWorld, p: Process, working: list[WorkingOrder], said: list[str]
+) -> StartCheck:
+    return StartCheck(
+        "Agent-001",
+        world.positions,
+        lambda: working,
+        p.broker,
+        lambda symbol: world.contract(f"{symbol}.OKX"),
+        said.append,
+    )
+
+
+def test_a_strategy_does_not_start_on_a_subaccount_holding_what_its_orders_do_not_explain(
+    world: FakeWorld,
+) -> None:
+    tables = MemoryItemTables()
+    p = _process(world, tables)
+    working: list[WorkingOrder] = []
+    said: list[str] = []
+    check = _start_check(world, p, working, said)
+    assert check.ready(NOW) and said == []
+    # A short sold by hand, or by the app that held the subaccount before.
+    world.fill(PUT, Decimal(-1))
+    working.append(WorkingOrder(SYMBOL, "", "sell", Decimal(2)))
+    assert not check.ready(NOW)
+    assert not check.ready(NOW + timedelta(minutes=5))
+    assert not check.ready(NOW + timedelta(minutes=15))
+    assert len(said) == 2 and said[1].startswith("still: ")
+    assert f"a position of -1 {SYMBOL}; its orders filled 0" in said[0]
+    assert f"a working sell of 2 {SYMBOL} (no client order id)" in said[0]
+    # Bought back and cancelled by the human: it starts, and says so.
+    world.fill(PUT, Decimal(1))
+    working.clear()
+    assert check.ready(NOW + timedelta(minutes=20))
+    assert said[-1] == "Agent-001 starts: its subaccount is now explained"
+
+
+def test_a_strategy_restarts_on_a_subaccount_its_own_orders_explain(world: FakeWorld) -> None:
+    tables = MemoryItemTables()
+    p = _process(world, tables)
+    _filled_open(world, tables, p, "open-0001")
+    working_id = p.desk.handle(_request("open-0002", sell())).order_id
+    assert working_id is not None
+    said: list[str] = []
+    working = [WorkingOrder(SYMBOL, client_order_id(working_id), "sell", Decimal(1))]
+    assert _start_check(world, p, working, said).ready(NOW) and said == []

@@ -99,6 +99,10 @@ http
       const held = positions.get(reader) ?? new Map();
       return ok([...held].filter(([, pos]) => pos !== 0).map(([instId, pos]) => ({ instId, pos: String(pos), upl: "0" })));
     }
+    if (url.pathname === "/api/v5/trade/orders-pending") {
+      const live = [...orders.values()].filter((o) => o.account === reader && o.state === "live");
+      return ok(live.map((o) => ({ instId: o.instId, clOrdId: o.clOrdId, side: o.side, sz: o.sz, ordId: o.ordId })));
+    }
     if (url.pathname === "/api/v5/trade/order" && req.method === "POST") {
       const o = JSON.parse(body);
       const ordId = String(++seq);

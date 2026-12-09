@@ -34,6 +34,7 @@ from arb.hosted.desk import OrderDesk, Outcome
 from arb.hosted.facilities import Facilities
 from arb.hosted.guard import Guard
 from arb.hosted.restview import RestRiskView
+from arb.hosted.startcheck import StartCheck
 from arb.hosted.wire import Lines, WireError, remote_socket
 from arb.items.broker import SignerBroker
 from arb.obs.events import EventFanout
@@ -247,6 +248,9 @@ class Trusted:
     # What it does for the operator beside the order path; its socket's state and notify.
     beside: Beside | None = None
     facilities: Facilities | None = None
+    # Whether the subaccount holds only what the strategy's items explain; None in tests
+    # that build a process without a venue.
+    start_check: StartCheck | None = None
 
 
 def trusted(strategy: str, manifest: Mapping[str, Any]) -> Trusted:
@@ -314,7 +318,15 @@ def trusted(strategy: str, manifest: Mapping[str, Any]) -> Trusted:
         timedelta(seconds=risk.sample_interval_secs),
     )
     facilities = Facilities(strategy, tables, outbox.message)
-    return Trusted(desk, broker, dry_run, account, guard, mirrored, beside, facilities)
+    start_check = StartCheck(
+        strategy,
+        view.positions,
+        lambda: okx.working_orders(family),
+        broker,
+        lambda symbol: view.contract(f"{symbol}.{venue}"),
+        events.alert,
+    )
+    return Trusted(desk, broker, dry_run, account, guard, mirrored, beside, facilities, start_check)
 
 
 def follow(t: Trusted) -> None:
@@ -340,6 +352,15 @@ def follow(t: Trusted) -> None:
     t.guard.round(now)
 
 
+def wait_until_explained(t: Trusted, pause_secs: float) -> None:
+    """Follow the receipts and run the risk layer until the strategy may start."""
+    while True:
+        follow(t)
+        if t.start_check is None or t.start_check.ready(datetime.now(UTC)):
+            return
+        time.sleep(pause_secs)
+
+
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     strategy = os.environ["ARB_STRATEGY_ID"]
@@ -347,9 +368,11 @@ def main() -> None:
     manifest: Mapping[str, Any] = json.loads(os.environ["HOSTED_MANIFEST"])
     t = trusted(strategy, manifest)
     lock = threading.Lock()
-    serve(t.desk, str(own / "sock" / "orders.sock"), t.account, lock=lock, facilities=t.facilities)
     # Where the control API reads the strategy's orders for its agent; no order comes in here.
     serve(t.desk, remote_socket(strategy), t.account, orders=False, lock=lock)
+    # The code starts once this socket is there (`supervisor/hosted.py`).
+    wait_until_explained(t, REFRESH_SECS)
+    serve(t.desk, str(own / "sock" / "orders.sock"), t.account, lock=lock, facilities=t.facilities)
     log.info(f"{strategy}: warden ready; trade slot {t.desk.slot}; dry run {t.dry_run}")
     while True:
         follow(t)
