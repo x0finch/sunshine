@@ -203,6 +203,22 @@ describe("signer", () => {
     );
   });
 
+  it("states what an order filled before its reprice in its last receipt's fill", async () => {
+    const s = signer();
+    await s.start();
+    const id = open();
+    approve(id);
+    await s.tick();
+    venue.fill(clientOrderId(id), "5", false);
+    const reprice = submit({ kind: "reprice", parent: id, price: "0.015" });
+    approve(reprice);
+    await s.tick();
+    // The engine reports the parent's fill to its node from these fields, never from the wording.
+    const last = store.receiptRows.filter((r) => r.body.item === id).at(-1)!;
+    expect(last.body.status).toBe("filled");
+    expect(last.body.fill).toEqual({ size: "5", avg_price: "0.0155" });
+  });
+
   it("after a crash mid-send, asks the venue instead of sending again", async () => {
     const s = signer();
     await s.start();
