@@ -29,6 +29,7 @@ from arb.supervisor.envelope import intake_key
 from arb.supervisor.hosted import HostedLauncher
 from arb.supervisor.intake import PgKeyRequestTables, ReadKeyIntake
 from arb.supervisor.procs import Supervisor, child_env
+from arb.supervisor.remote import RemoteLauncher
 from arb.supervisor.secrets import PgSecretTables, SecretStore
 from arb.supervisor.strategies import (
     PgRegistrationTables,
@@ -135,6 +136,16 @@ def run() -> None:
 
     # Where the control API hands a remote strategy's order requests to its host.
     sandbox.child_only_dir(Path(remote_socket("x")).parent)
+    # Each remote strategy's host reaches its databases and the venue through sockets here.
+    net_base = Path(os.environ.get("REMOTE_NET_BASE", "/run/sunshine/remote-net"))
+    sandbox.child_only_dir(net_base)
+    net_refusal = sandbox.net_probe()
+    log.warning(
+        "remote hosts: network confined"
+        if net_refusal is None
+        else f"remote hosts refused: {net_refusal}"
+    )
+    remotes = RemoteLauncher(supervisor, base, engine_item_store, python, net_base, net_refusal)
     supervisor.add(
         "control-api",
         [*python, "arb.runtime.signer_route"],
@@ -219,6 +230,7 @@ def run() -> None:
             for name in stops:
                 # Every child of the strategy; for hosted code, also whatever it forked.
                 launcher.stop(name)
+                remotes.stop(name)
                 ports.pop(name, None)
                 waiting.pop(name, None)
                 del running[name]
@@ -228,12 +240,7 @@ def run() -> None:
                     launcher.start(strategy)
                     continue
                 if strategy.kind == "agent":
-                    supervisor.add(
-                        strategy.id,
-                        [*python, "arb.hosted.remote"],
-                        functools.partial(remote_env, strategy),
-                        strategy.id,
-                    )
+                    remotes.start(strategy.id, functools.partial(remote_env, strategy))
                     continue
                 supervisor.add(
                     strategy.id, [*python, node_module], functools.partial(strategy_env, strategy)

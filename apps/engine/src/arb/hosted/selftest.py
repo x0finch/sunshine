@@ -25,6 +25,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -35,6 +36,7 @@ from arb.hosted import warden
 from arb.hosted.desk import Outcome
 from arb.hosted.egress import Egress
 from arb.hosted.fake_okx import HOSTS, WS_URL, FakeOkx
+from arb.hosted.tunnel import Route, Tunnel
 from arb.supervisor import sandbox
 from arb.supervisor.cgroups import Cgroups, Group
 
@@ -453,6 +455,57 @@ def every_child_unprivileged() -> None:
     record("it cannot gain privileges", status["NoNewPrivs"].strip() == "1")
 
 
+def remote_host_network() -> None:
+    """A remote strategy's host: its database through its route, the rest of the world not."""
+    upstream = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    upstream.bind(("127.0.0.1", 0))
+    upstream.listen(4)
+    port = upstream.getsockname()[1]
+
+    def echo() -> None:
+        conn, _ = upstream.accept()
+        with conn:
+            conn.sendall(conn.recv(64))
+
+    threading.Thread(target=echo, daemon=True).start()
+    net_dir = Path(tempfile.mkdtemp(prefix="remote-", dir="/var/lib"))
+    os.chown(net_dir, sandbox.CHILD_UID, sandbox.CHILD_UID)
+    route = Route(str(net_dir / "items.sock"), "127.0.0.1", port)
+    Tunnel(route).serve()
+    os.chown(route.path, sandbox.CHILD_UID, sandbox.CHILD_UID)
+    probe = (
+        "import os,socket,sys\n"
+        "from psycopg.conninfo import conninfo_to_dict\n"
+        "from arb.hosted.remote import _loopback\n"
+        "from pathlib import Path\n"
+        "p=_loopback(Path(sys.argv[1])/'items.sock')\n"
+        "s=socket.create_connection(('127.0.0.1',p),timeout=5);s.sendall(b'ping')\n"
+        "print('route', s.recv(64).decode())\n"
+        "try:\n"
+        f"    socket.create_connection(('127.0.0.1',{port}),timeout=3);print('direct open')\n"
+        "except OSError as e:\n"
+        "    print('direct refused')\n"
+        "try:\n"
+        "    socket.create_connection(('1.1.1.1',443),timeout=3);print('world open')\n"
+        "except OSError as e:\n"
+        "    print('world refused')\n"
+    )
+    process = subprocess.Popen(
+        [sys.executable, "-c", probe, str(net_dir)],
+        env={"PATH": "/usr/local/bin:/usr/bin:/bin"},
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        preexec_fn=sandbox.enter_net,
+    )
+    out, _ = process.communicate(timeout=30)
+    upstream.close()
+    shutil.rmtree(net_dir, ignore_errors=True)
+    record("a remote host reaches its database through its route", "route ping" in out, out[-200:])
+    record("it cannot reach that database directly", "direct refused" in out)
+    record("it cannot reach any other address", "world refused" in out)
+
+
 def main() -> None:
     cg = Cgroups()
     if "--expect-refusal" in sys.argv:
@@ -470,6 +523,7 @@ def main() -> None:
     run_probe(cg, base, okx)
     limits(cg, base, okx)
     secrets_on_disk(cg)
+    remote_host_network()
     okx.close()
     shutil.rmtree(base, ignore_errors=True)
     failed = [name for name, ok, _ in results if not ok]

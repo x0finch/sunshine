@@ -332,6 +332,39 @@ def unprivileged_spawn(cmd: Sequence[str], env: Mapping[str, str]) -> subprocess
     return subprocess.Popen(list(cmd), env=dict(env), preexec_fn=lambda: drop_to(CHILD_UID, gid))
 
 
+def net_spawn(cmd: Sequence[str], env: Mapping[str, str]) -> subprocess.Popen[bytes]:
+    """A remote strategy's host: the image's user, in a network namespace of its own.
+
+    Only its network is confined: what it may reach leaves through Unix sockets the
+    supervisor set up (`arb.hosted.egress`, `arb.hosted.tunnel`).
+    """
+
+    return subprocess.Popen(list(cmd), env=dict(env), preexec_fn=enter_net)
+
+
+def enter_net() -> None:
+    """In the forked child, as root: a network namespace with only loopback, then drop."""
+    os.unshare(_CLONE_NEWNET)
+    loopback_up()
+    drop_to(CHILD_UID, CHILD_UID)
+
+
+def net_probe() -> str | None:
+    """Why this machine cannot give a process a network namespace of its own; None if it can."""
+    pid = os.fork()
+    if pid == 0:
+        try:
+            os.unshare(_CLONE_NEWNET)
+            loopback_up()
+        except BaseException:
+            os._exit(1)
+        os._exit(0)
+    _, status = os.waitpid(pid, 0)
+    if os.waitstatus_to_exitcode(status) == 0:
+        return None
+    return "a network namespace could not be made (needs CAP_SYS_ADMIN and CAP_NET_ADMIN)"
+
+
 def hosted_spawn(own: Path, uid: int, limits: Limits, group: Group) -> Spawner:
     def spawn(cmd: Sequence[str], env: Mapping[str, str]) -> subprocess.Popen[bytes]:
         return subprocess.Popen(
