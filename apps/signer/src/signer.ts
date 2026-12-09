@@ -68,8 +68,8 @@ interface Memory {
 export interface StrategyConfig {
   publicKey: KeyObject;
   subaccount: string;
-  /** Trade slots of its approved manifest; absent or null for version 1. */
-  slots?: string[] | null;
+  /** Trade slots of its approved manifest; null for one registered by the retired version 1. */
+  slots: string[] | null;
 }
 
 export interface SignerDeps {
@@ -508,20 +508,13 @@ export class Signer {
    */
   private sequenceRefusal(d: Decision): string | null {
     if (d.action === "disable") {
-      if (d.manifestHash === null) return null;
       const live = this.state.registry[d.strategy]?.manifest ?? null;
       const liveHash = live === null ? null : manifestHash(live);
       return liveHash === d.manifestHash ? null : "names a manifest that is not the live one";
     }
-    const owner = d.manifest === null ? null : this.subaccountOwner(d.subaccount, d.strategy);
+    const owner = this.subaccountOwner(d.subaccount, d.strategy);
     if (owner !== null) return `subaccount ${d.subaccount} belongs to ${owner}`;
     const last = this.state.approved[d.strategy];
-    if (d.manifest === null) {
-      // A version 1 enable has no slots and optional limits: it would undo the manifest's.
-      return last === undefined
-        ? null
-        : "has had a manifest: only a version 2 registration can enable it";
-    }
     const lastHash = last === undefined ? null : manifestHash(last);
     if (d.manifestHash === lastHash || d.manifest.previous === lastHash) return null;
     return lastHash === null
@@ -532,7 +525,8 @@ export class Signer {
   /**
    * Another strategy that is live in this subaccount, or has a manifest approved for it, or
    * null. Two strategies in one subaccount would share positions, so neither's limits would
-   * hold; one that is off may still hold positions there.
+   * hold; one that is off may still hold positions there. One registered by the retired
+   * version 1 can never trade again, so it holds none.
    */
   private subaccountOwner(subaccount: string, except: string): string | null {
     const names = new Set([
@@ -542,7 +536,8 @@ export class Signer {
     ]);
     for (const name of names) {
       if (name === except) continue;
-      if (this.registration(name)?.subaccount === subaccount) return name;
+      const r = this.registration(name);
+      if (r !== undefined && r.slots !== null && r.subaccount === subaccount) return name;
       if (this.state.approved[name]?.subaccount === subaccount) return name;
     }
     return null;
@@ -908,7 +903,9 @@ export class Signer {
       const pending = chain.tip === null ? "0" : this.unfilled(chain.tip);
       const total = add(held, pending);
       const instrument = root.order?.instrument;
-      if (instrument !== undefined) out.set(instrument, add(out.get(instrument) ?? "0", total));
+      // A refused item holds nothing: its instrument needs no contract terms.
+      if (instrument === undefined || compareDecimal(total, "0") === 0) continue;
+      out.set(instrument, add(out.get(instrument) ?? "0", total));
     }
     return out;
   }
@@ -1259,7 +1256,7 @@ const dayOf = (d: Date) => d.toISOString().slice(0, 10);
 const requestKey = (r: Pick<UsedRequest, "strategy" | "requestId">) =>
   `${r.strategy} ${r.requestId}`;
 
-/** The request id an item uses; null for a version 1 item, which has none. */
+/** The request id an item uses. */
 function usedRequest(item: Sealed<ItemBody>): UsedRequest | null {
   const { strategy, request_id: requestId } = item.body;
   return requestId === undefined ? null : { strategy, requestId, item: item.id };

@@ -116,12 +116,11 @@ def test_an_invalid_version_2_item_is_refused(case: dict[str, Any]) -> None:
     assert not validator("item.v2").is_valid(case["record"])
 
 
-def test_version_1_items_stay_valid_and_are_not_version_2() -> None:
+def test_a_version_1_item_is_refused() -> None:
     for case in load("vectors.json")["cases"]:
-        if case["schema"] == "item":
-            sealed = {"id": case["id"], "body": case["body"], "signature": case["signature"]}
-            validator("item").validate(sealed)
-            assert not validator("item.v2").is_valid(sealed)
+        if case["schema"] == "item.v2":
+            body = {k: v for k, v in case["body"].items() if k not in ("slot", "request_id")}
+            assert not validator("item.v2").is_valid(seal({**body, "version": 1}, KEY))
 
 
 @named(ORDERS["valid"])
@@ -150,21 +149,26 @@ def private_key(pkcs8: str) -> ec.EllipticCurvePrivateKey:
 
 
 def test_each_version_2_envelope_opens_only_for_its_slots_recipient() -> None:
-    v1 = load("key_intake.json")
-    keys = {r: private_key(k) for r, k in v1["private_keys_pkcs8"].items()}
+    keys = {r: private_key(k) for r, k in INTAKE["private_keys_pkcs8"].items()}
     recipient = {"trade": "signer", "read": "supervisor"}
     for slot in MANIFESTS["valid"][0]["manifest"]["keys"]:
         envelope = INTAKE["request"]["envelopes"][slot["slot"]]
         assert envelope["recipient"] == recipient[slot["permission"]]
         assert body_hash(envelope) == INTAKE["request"]["body"]["envelopes"][slot["slot"]]
         opened = open_envelope(envelope, keys[envelope["recipient"]], envelope["recipient"])
-        assert opened.secret == v1["plaintext"]["secret"]
+        assert opened.secret == INTAKE["plaintext"]["secret"]
         other = "supervisor" if envelope["recipient"] == "signer" else "signer"
         with pytest.raises(ValueError):
             open_envelope(envelope, keys[other], other)
 
 
-def test_version_1_key_requests_and_registrations_stay_valid() -> None:
-    validator("key_request").validate(load("key_intake.json")["request"])
-    validator("registration").validate(load("registration.json")["registration"])
-    assert not validator("registration.v2").is_valid(load("registration.json")["registration"])
+def test_a_version_1_key_request_or_registration_is_refused() -> None:
+    request = {k: v for k, v in INTAKE["request"]["body"].items() if k != "manifest"}
+    request = {**request, "version": 1, "envelopes": {"trade": "ab" * 32}}
+    assert not validator("key_request.v2").is_valid(
+        {"id": body_hash(request), "body": request, "envelopes": {}}
+    )
+    enable = REGISTRATIONS["valid"][0]["registration"]["body"]
+    v1 = {k: v for k, v in enable.items() if k != "manifest"}
+    v1 = {**v1, "version": 1, "subaccount": "sub-btc-01", "config_hash": "cd" * 32}
+    assert not validator("registration.v2").is_valid({"id": body_hash(v1), "body": v1})

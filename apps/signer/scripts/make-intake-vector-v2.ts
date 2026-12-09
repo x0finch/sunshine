@@ -1,24 +1,39 @@
 // Writes contracts/vectors/key_intake.v2.json: a version 2 key request, envelopes keyed by the
-// slots of the hosted manifest in manifest.json and sealed to the test keys of key_intake.json.
-// Run after scripts/make_manifest_vectors.py in apps/engine; review the diff.
-import { createPublicKey } from "node:crypto";
+// slots of the hosted manifest in manifest.json and sealed to the test keys the file already
+// holds (fresh ones when it holds none). Run after scripts/make_manifest_vectors.py in
+// apps/engine; review the diff.
+import { createPublicKey, generateKeyPairSync } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { bodyHash } from "../src/codec.ts";
 import { envelopeHash, intakeKeyFromBase64, sealEnvelope, type Recipient } from "../src/intake.ts";
 
 const dir = new URL("../../../contracts/vectors/", import.meta.url);
 const read = (name: string) => JSON.parse(readFileSync(new URL(name, dir), "utf8"));
-const v1 = read("key_intake.json");
+const keys = (() => {
+  try {
+    const held = read("key_intake.v2.json");
+    return { private_keys_pkcs8: held.private_keys_pkcs8, plaintext: held.plaintext };
+  } catch {
+    const pkcs8 = () =>
+      generateKeyPairSync("ec", { namedCurve: "P-256" })
+        .privateKey.export({ format: "der", type: "pkcs8" })
+        .toString("base64");
+    return {
+      private_keys_pkcs8: { signer: pkcs8(), supervisor: pkcs8() },
+      plaintext: { apiKey: "test-key", secret: "test-secret", passphrase: "test-pass" },
+    };
+  }
+})();
 const hosted = read("manifest.json").valid[0];
 const spki = (r: Recipient) =>
-  createPublicKey(intakeKeyFromBase64(v1.private_keys_pkcs8[r]))
+  createPublicKey(intakeKeyFromBase64(keys.private_keys_pkcs8[r]))
     .export({ format: "der", type: "spki" })
     .toString("base64");
 const recipientOf = { trade: "signer", read: "supervisor" } as const;
 const envelopes = Object.fromEntries(
   (hosted.manifest.keys as { slot: string; permission: "trade" | "read" }[]).map((k) => [
     k.slot,
-    sealEnvelope(v1.plaintext, recipientOf[k.permission], spki(recipientOf[k.permission])),
+    sealEnvelope(keys.plaintext, recipientOf[k.permission], spki(recipientOf[k.permission])),
   ]),
 );
 const body = {
@@ -32,7 +47,8 @@ const body = {
   envelopes: Object.fromEntries(Object.entries(envelopes).map(([s, e]) => [s, envelopeHash(e)])),
 };
 const vector = {
-  note: "Test keys only: the private keys and plaintext of key_intake.json open these envelopes. Slots and manifest hash are the hosted manifest's in manifest.json.",
+  note: "Test keys only: these private keys and this plaintext open the envelopes. Slots and manifest hash are the hosted manifest's in manifest.json.",
+  ...keys,
   request: { id: bodyHash(body), body, envelopes },
 };
 writeFileSync(new URL("key_intake.v2.json", dir), `${JSON.stringify(vector, null, 2)}\n`);

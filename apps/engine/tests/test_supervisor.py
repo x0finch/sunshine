@@ -5,7 +5,6 @@ import hashlib
 import json
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -18,9 +17,6 @@ from arb.supervisor.intake import KeyRequestRow
 from arb.supervisor.procs import CRASH_LIMIT, PRIVATE_ENV, Supervisor, child_env
 from arb.supervisor.secrets import Row, SecretStore
 
-VECTOR = json.loads(
-    (Path(__file__).resolve().parents[3] / "contracts" / "vectors" / "key_intake.json").read_text()
-)
 NOW = datetime(2026, 12, 8, 9, 0, tzinfo=UTC)
 RP, ORIGIN = "console.example", "https://console.example"
 

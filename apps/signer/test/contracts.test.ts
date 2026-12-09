@@ -94,10 +94,19 @@ describe("registration, version 2", () => {
     expect(registrationV2Problems(c.record)).not.toEqual([]);
     expect(schemaAccepts["registration.v2"](c.record)).toBe(c.by === "code");
   });
-  it("is not a version 1 registration, which stays valid", () => {
-    const v1 = read("registration.json").registration;
-    expect(validator("registration")(v1)).toBe(true);
-    expect(registrationV2Problems(v1)).not.toEqual([]);
+  it("refuses a version 1 registration: version 1 is retired", () => {
+    const body = {
+      version: 1,
+      type: "strategy_registration",
+      action: "enable",
+      strategy: "SmaStrike-001",
+      subaccount: "sma-strike",
+      item_public_key: "ab".repeat(32),
+      config_hash: "cd".repeat(32),
+      nonce: "0123456789abcdef0123456789abcdef",
+      expires_at: "2026-12-08T09:10:00Z",
+    };
+    expect(registrationV2Problems({ id: bodyHash(body), body })).not.toEqual([]);
   });
 });
 
@@ -130,14 +139,13 @@ describe("key request, version 2", () => {
     expect(bodyHash(body)).toBe(id);
     const hosted = manifests.valid[0];
     expect(body.manifest).toBe(hosted.hash);
-    const v1 = read("key_intake.json");
     for (const k of (hosted.manifest as Manifest).keys) {
       const e = envelopes[k.slot] as Envelope;
       expect(envelopeHash(e)).toBe(body.envelopes[k.slot]);
       const recipient = k.permission === "trade" ? "signer" : "supervisor";
       expect(e.recipient).toBe(recipient);
-      const own = intakeKeyFromBase64(v1.private_keys_pkcs8[recipient]);
-      expect(openEnvelope(e, own, recipient)).toEqual(v1.plaintext);
+      const own = intakeKeyFromBase64(intake.private_keys_pkcs8[recipient]);
+      expect(openEnvelope(e, own, recipient)).toEqual(intake.plaintext);
     }
   });
 });

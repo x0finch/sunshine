@@ -714,7 +714,7 @@ def test_a_human_reads_the_risk_file_a_manifest_names_and_nothing_else(w: World)
 # The supervisor's key intake for version 2 requests --------------------------------------
 
 V2 = json.loads((CONTRACTS / "key_intake.v2.json").read_text())["request"]
-V1_KEYS = json.loads((CONTRACTS / "key_intake.json").read_text())["private_keys_pkcs8"]
+INTAKE_KEYS = json.loads((CONTRACTS / "key_intake.v2.json").read_text())["private_keys_pkcs8"]
 VECTOR_MANIFEST = json.loads((CONTRACTS / "manifest.json").read_text())["valid"][0]["manifest"]
 INTAKE_NOW = datetime(2026, 12, 9, 9, 0, tzinfo=UTC)
 
@@ -728,7 +728,7 @@ def intake(
         requests,
         store,
         tables,
-        intake_key(V1_KEYS["supervisor"]),
+        intake_key(INTAKE_KEYS["supervisor"]),
         p.config,
         manifest_of,
         lambda: now,

@@ -49,7 +49,10 @@ function build(pool: pg.Pool, venue: FakeVenue, state: StateDb, alerts: string[]
     receiptKey,
     env: "preview",
     strategies: new Map([
-      ["SmaStrike-001", { publicKey: createPublicKey(strategyKey), subaccount: "sma" }],
+      [
+        "SmaStrike-001",
+        { publicKey: createPublicKey(strategyKey), subaccount: "sma", slots: ["main-trade"] },
+      ],
     ]),
     passkey: passkey.config,
     rules: { instruments: ["BTC-USD-"], maxSize: "20", priceBand: 0.2 },
@@ -61,9 +64,11 @@ function build(pool: pg.Pool, venue: FakeVenue, state: StateDb, alerts: string[]
 describe("signer on PostgreSQL", () => {
   it("takes an engine item and approval, places it and writes a chain the next start accepts", async () => {
     const body: ItemBody = {
-      version: 1,
+      version: 2,
       type: "item",
       strategy: "SmaStrike-001",
+      slot: "main-trade",
+      request_id: "item-0000",
       nonce: 0,
       expires_at: "2026-12-08T09:30:00Z",
       env: "preview",

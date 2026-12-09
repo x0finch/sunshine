@@ -3,12 +3,15 @@ import type { KeyObject } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 import { verifyChain } from "../src/chain.ts";
 import { bodyHash, clientOrderId, seal } from "../src/codec.ts";
+import { RETIRED } from "../src/checks.ts";
+import { manifestHash } from "../src/contracts.ts";
 import { Signer } from "../src/signer.ts";
 import type { ItemBody, Order } from "../src/types.ts";
 import { FakeVenue, MemoryStore } from "./helpers/fakes.ts";
 import { freshStateDb } from "./helpers/state.ts";
 import type { StateDb } from "../src/state/db.ts";
 import { softPasskey } from "./helpers/passkey.ts";
+import { MANIFEST } from "./helpers/world.ts";
 
 const INSTRUMENT = "BTC-USD-261218-92000-P";
 const strategyKey = generateKeyPairSync("ed25519").privateKey;
@@ -31,7 +34,10 @@ function signer(): Signer {
     receiptKey,
     env: "preview",
     strategies: new Map([
-      ["SmaStrike-001", { publicKey: createPublicKey(strategyKey), subaccount: "sma" }],
+      [
+        "SmaStrike-001",
+        { publicKey: createPublicKey(strategyKey), subaccount: "sma", slots: ["main-trade"] },
+      ],
     ]),
     passkey: passkey.config,
     rules: { instruments: ["BTC-USD-"], maxSize: "20", priceBand: 0.2 },
@@ -46,11 +52,14 @@ function submit(
   key: KeyObject = strategyKey,
   over: Partial<ItemBody> = {},
 ) {
+  const n = nonce++;
   const body: ItemBody = {
-    version: 1,
+    version: 2,
     type: "item",
     strategy: "SmaStrike-001",
-    nonce: nonce++,
+    slot: "main-trade",
+    request_id: `item-${String(n).padStart(4, "0")}`,
+    nonce: n,
     expires_at: "2026-12-08T09:30:00Z",
     env: "preview",
     subaccount: "sma",
@@ -76,6 +85,8 @@ beforeEach(async () => {
   store = new MemoryStore();
   venue = new FakeVenue();
   venue.marks.set(INSTRUMENT, "0.016");
+  // A manifest's limits are counted in coin: the venue's instrument definition says how much.
+  venue.sizes.set(INSTRUMENT, "0.01");
   db = await freshStateDb();
   alerts = [];
   now = new Date("2026-12-08T09:00:00Z");
@@ -287,19 +298,21 @@ describe("strategy registration", () => {
   const rawHex = (k: KeyObject) =>
     createPublicKey(k).export({ format: "der", type: "spki" }).subarray(-32).toString("hex");
 
+  const manifestOf = (strategy: string) => ({ ...MANIFEST, id: strategy, subaccount: "new" });
   function register(
     action: "enable" | "disable",
     over: Record<string, unknown> = {},
     by = passkey,
   ): string {
+    const strategy = (over["strategy"] as string | undefined) ?? "New-001";
     const body = {
-      version: 1,
+      version: 2,
       type: "strategy_registration",
       action,
-      strategy: "New-001",
-      subaccount: "new",
-      item_public_key: rawHex(newKey),
-      config_hash: "ab".repeat(32),
+      strategy,
+      ...(action === "enable"
+        ? { item_public_key: rawHex(newKey), manifest: manifestOf(strategy) }
+        : { manifest_hash: manifestHash(manifestOf(strategy)) }),
       nonce: "0f".repeat(16),
       expires_at: "2026-12-08T09:10:00Z",
       ...over,
@@ -374,5 +387,47 @@ describe("strategy registration", () => {
     const again = signer();
     await again.start();
     expect(again.registration("New-001")).toBeUndefined();
+  });
+
+  it("refuses version 1; a strategy version 1 put live before trades no more and holds no subaccount", async () => {
+    // What a release before version 1 was retired left in the signer's own storage.
+    await signer().start();
+    await db.commit({
+      registry: { "Old-001": { publicKey: rawHex(newKey), subaccount: "new", manifest: null } },
+    });
+    const s = signer();
+    await s.start();
+    const v1 = {
+      version: 1,
+      type: "strategy_registration",
+      action: "enable",
+      strategy: "Old-001",
+      subaccount: "new",
+      item_public_key: rawHex(newKey),
+      config_hash: "ab".repeat(32),
+      nonce: "0e".repeat(16),
+      expires_at: "2026-12-08T09:10:00Z",
+    };
+    const v1Id = bodyHash(v1);
+    store.addRegistration(v1Id, v1, passkey.approve(v1Id));
+    const old = submit({ kind: "open", order: order() }, newKey, {
+      strategy: "Old-001",
+      subaccount: "new",
+      nonce: 0,
+    });
+    await s.tick();
+    expect(alerts.join("\n")).toMatch(
+      "version 1 is retired: a strategy is registered by its manifest",
+    );
+    expect(store.statuses(old)).toEqual(["rejected"]);
+    expect(store.receiptRows.filter((r) => r.body.item === old).at(-1)?.body.detail).toBe(RETIRED);
+
+    register("enable");
+    await s.tick();
+    expect(s.registration("New-001")?.subaccount).toBe("new");
+    register("enable", { strategy: "Next-001", nonce: "0d".repeat(16) });
+    await s.tick();
+    expect(s.registration("Next-001")).toBeUndefined();
+    expect(alerts.join("\n")).toMatch("subaccount new belongs to New-001");
   });
 });

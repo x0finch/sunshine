@@ -40,7 +40,7 @@
       "required": ["kind", "order"],
       "properties": {
         "kind": { "const": "open" },
-        "order": { "$ref": "item.schema.json#/$defs/order" }
+        "order": { "$ref": "item.v2.schema.json#/$defs/order" }
       }
     },
     "reprice": {
@@ -61,7 +61,7 @@
       "properties": {
         "kind": { "const": "close" },
         "parent": { "$ref": "#/$defs/parent" },
-        "order": { "$ref": "item.schema.json#/$defs/order" }
+        "order": { "$ref": "item.v2.schema.json#/$defs/order" }
       }
     },
     "cancel": {

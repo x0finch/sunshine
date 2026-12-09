@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vite-plus/test";
-import { checkItem, compareDecimal } from "../src/checks.ts";
+import { RETIRED, checkItem, compareDecimal } from "../src/checks.ts";
 import type { CheckContext, Parent, Registration } from "../src/checks.ts";
 import { bodyHash, privateKeyFromSeedHex, publicKeyFromHex, seal } from "../src/codec.ts";
 import type { ItemBody } from "../src/types.ts";
@@ -10,6 +10,9 @@ const vectors = JSON.parse(
 ) as { test_private_key_seed: string; test_public_key: string; cases: { body: ItemBody }[] };
 const KEY = privateKeyFromSeedHex(vectors.test_private_key_seed);
 const OPEN = vectors.cases[0]!.body;
+// What version 1 sent: no slot and no request id.
+const { slot: _slot, request_id: _request, ...V1_REST } = OPEN;
+const V1_OPEN = { ...V1_REST, version: 1 } as ItemBody;
 const NOW = new Date("2026-12-08T09:00:00Z");
 
 function context(
@@ -20,6 +23,7 @@ function context(
     publicKey: publicKeyFromHex(vectors.test_public_key),
     subaccount: "sma-strike",
     nextNonce: 7,
+    slots: ["main-trade"],
     ...over,
   };
   return {
@@ -55,6 +59,18 @@ describe("checkItem", () => {
     expect(reason(seal(OPEN, KEY), other)).toMatch(/signature/);
   });
 
+  it("refuses a version 1 item, and every item of a strategy registered by version 1", () => {
+    expect(reason(seal(V1_OPEN, KEY))).toBe(RETIRED);
+    expect(reason(seal(OPEN, KEY), context({ slots: null }))).toBe(RETIRED);
+  });
+
+  it("takes only a trade slot of the strategy's manifest", () => {
+    expect(reason(seal({ ...OPEN, slot: "spare-trade" }, KEY))).toMatch(/not a trade slot/);
+    expect(reason(seal(OPEN, KEY), context({ slots: ["spare-trade"] }))).toMatch(
+      /not a trade slot/,
+    );
+  });
+
   it("rejects replays, gaps, other environments, other subaccounts and expired items", () => {
     expect(reason(seal(OPEN, KEY), context({ nextNonce: 8 }))).toMatch(/nonce 7, expected 8/);
     expect(reason(seal(OPEN, KEY), context({ nextNonce: 6 }))).toMatch(/nonce/);
@@ -73,14 +89,17 @@ describe("checkItem", () => {
     side: "sell",
     instrument: "BTC-USD-261218-92000-P",
     opens: true,
+    slot: "main-trade",
   };
   const withParent = (p: Partial<Parent> = {}) => context({}, { [parentId]: { ...parent, ...p } });
   const reprice: ItemBody = {
     ...OPEN,
+    request_id: "req-0008",
     action: { kind: "reprice", parent: parentId, price: "0.015" },
   };
   const close = (size: string, side: "buy" | "sell" = "buy"): ItemBody => ({
     ...OPEN,
+    request_id: "req-0009",
     action: {
       kind: "close",
       parent: parentId,

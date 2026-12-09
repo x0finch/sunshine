@@ -215,9 +215,10 @@ class ItemClient:
         receipt_key: Ed25519PublicKey,
         env: str,
         subaccount: str,
+        *,
+        slot: str,
         ttl: timedelta = timedelta(minutes=15),
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
-        slot: str | None = None,
     ) -> None:
         self._tables = tables
         self._strategy = strategy
@@ -227,7 +228,7 @@ class ItemClient:
         self._subaccount = subaccount
         self._ttl = ttl
         self._now = now
-        # A strategy registered by a manifest signs version 2 items naming its trade slot.
+        # The trade slot of the strategy's approved manifest that each item names.
         self._slot = slot
         # Read again from the store before the next item whenever a write's fate is unknown.
         self._next_nonce: int | None = None
@@ -276,32 +277,28 @@ class ItemClient:
 
     def history(self, limit: int, kind: str | None = None) -> list[Written]:
         """This strategy's latest items, newest first, with those signed before request ids
-        (version 1, as the built-in strategy's present path writes them)."""
+        (version 1, retired: the store may still hold some from before)."""
         return [self._own(r) for r in self._tables.history(self._strategy, limit, kind)]
 
     def replacing(self, parent: str) -> list[Written]:
         """This strategy's reprices of the order `parent`, oldest first."""
         return [self._own(r) for r in self._tables.replacing(self._strategy, parent)]
 
-    def submit(self, action: Mapping[str, Any], request_id: str | None = None) -> str:
+    def submit(self, action: Mapping[str, Any], request_id: str) -> str:
         """Sign and write one item; raises DuplicateRequest when `request_id` has one already."""
-        if self._slot is not None and request_id is None:
-            raise ValueError("a version 2 item needs the request id it answers")
         nonce = self._read_nonce() if self._next_nonce is None else self._next_nonce
         body: dict[str, Any] = {
-            "version": 1 if self._slot is None else 2,
+            "version": 2,
             "type": "item",
             "strategy": self._strategy,
+            "slot": self._slot,
+            "request_id": request_id,
             "nonce": nonce,
             "expires_at": timestamp(self._now() + self._ttl),
             "env": self._env,
             "subaccount": self._subaccount,
             "action": dict(action),
         }
-        if self._slot is not None:
-            # Version 1 has no such field: a strategy registered that way keeps none.
-            body["slot"] = self._slot
-            body["request_id"] = request_id
         sealed = seal(body, self._key)
         try:
             self._tables.insert_item(sealed, self._strategy, nonce)

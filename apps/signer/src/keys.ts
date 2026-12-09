@@ -3,19 +3,17 @@
 import type { KeyObject } from "node:crypto";
 import { manifestHash, type Manifest } from "./contracts.ts";
 import {
-  checkRequest,
   checkRequestV2,
   fingerprint,
   openEnvelope,
   type Envelope,
-  type KeyRequestBody,
   type KeyRequestV2Body,
 } from "./intake.ts";
 import type { OkxVenue, VenueBook } from "./okx.ts";
 import { tradeKeyRefusal } from "./okx.ts";
 import { verifyApproval, type PasskeyConfig } from "./passkey.ts";
 import { keyName, type Alerts, type KeyRequestStore, type StoredKeyRequest } from "./ports.ts";
-import { errors, isKeyRequest, validator } from "./schema.ts";
+import { errors, validator } from "./schema.ts";
 import { shortCode } from "./shortcode.ts";
 import { DEFAULT_HOLD_MS } from "./signer.ts";
 import type { Bot, Tap } from "./telegram.ts";
@@ -28,8 +26,6 @@ export interface KeyIntakeDeps {
   venues: VenueBook;
   intakeKey: KeyObject;
   passkey: PasskeyConfig;
-  /** A registered strategy's subaccount; a key for one not yet live is kept by subaccount. */
-  subaccountOf: (strategy: string) => string | undefined;
   /** The approved manifest of a strategy live by version 2: the only slots a v2 key may fill. */
   manifestOf?: (strategy: string) => Manifest | null;
   /**
@@ -48,7 +44,7 @@ export interface KeyIntakeDeps {
 
 const isKeyRequestV2 = validator("key_request.v2");
 
-/** A request names a version; anything else is read as version 1 and refused by its schema. */
+/** A request names its version; version 1 is retired. */
 const isV2 = (r: StoredKeyRequest) => (r.body as { version?: unknown } | null)?.version === 2;
 
 export class KeyIntake {
@@ -67,7 +63,8 @@ export class KeyIntake {
 
   /**
    * Re-check every stored key with OKX before trading with it again. A key is stored under its
-   * key name: the subaccount (version 1) or subaccount and slot (version 2).
+   * key name: subaccount and slot. One stored by version 1 under the subaccount alone is
+   * checked too, but no item of the retired version can use it.
    */
   async start(): Promise<void> {
     const { vault, venues, alerts } = this.deps;
@@ -117,12 +114,7 @@ export class KeyIntake {
         this.held.set(r.id, now + (this.deps.holdMs ?? DEFAULT_HOLD_MS));
         this.deps.telegram?.confirm(
           r.id,
-          zh.keyConfirm(
-            shortCode(r.id),
-            r.body as KeyRequestBody,
-            this.holdSeconds,
-            isV2(r) ? r.role : undefined,
-          ),
+          zh.keyConfirm(shortCode(r.id), r.body as KeyRequestV2Body, this.holdSeconds, r.role),
           zh.REQUEST_BUTTONS,
         );
       }
@@ -153,7 +145,7 @@ export class KeyIntake {
       return;
     }
     // Undone for good: marked used, so the same request can never be applied later.
-    await this.deps.vault.markUsed(r.id, (r.body as KeyRequestBody).expires_at);
+    await this.deps.vault.markUsed(r.id, (r.body as KeyRequestV2Body).expires_at);
     bot?.answer(tap.callbackId, zh.TAP.undone);
     await this.done(r, "undone in Telegram", zh.requestOutcome(shortCode(r.id), "undone"));
   }
@@ -186,24 +178,10 @@ export class KeyIntake {
 
   /** Every check that needs no decryption and no venue: why the request is refused, or null. */
   private async verify(r: StoredKeyRequest): Promise<string | null> {
-    const { vault, passkey, subaccountOf, now } = this.deps;
-    if (isV2(r)) {
-      const refusal = this.verifyV2(r);
-      if (refusal !== null) return refusal;
-      if (await vault.used(r.id)) return "request already used";
-      if (!(await verifyApproval(r.id, r.assertion, passkey))) return "passkey did not verify";
-      return null;
-    }
-    if (r.role !== "trade") return "not a trade key";
-    const record = { id: r.id, body: r.body, envelopes: { trade: r.envelope } };
-    if (!isKeyRequest(record)) return errors(isKeyRequest);
-    const body = r.body as KeyRequestBody;
-    const registered = subaccountOf(body.strategy);
-    if (registered !== undefined && registered !== body.subaccount) {
-      return `${body.subaccount} is not ${body.strategy}'s registered subaccount`;
-    }
-    const check = checkRequest(r.id, body, "trade", r.envelope as Envelope, now());
-    if (!check.ok) return check.reason;
+    const { vault, passkey } = this.deps;
+    if (!isV2(r)) return "version 1 is retired: a key fills a trade slot of a manifest";
+    const refusal = this.verifyV2(r);
+    if (refusal !== null) return refusal;
     if (await vault.used(r.id)) return "request already used";
     if (!(await verifyApproval(r.id, r.assertion, passkey))) return "passkey did not verify";
     return null;
@@ -237,8 +215,8 @@ export class KeyIntake {
     const refusal = await this.verify(r);
     if (refusal !== null) return { ok: false, message: `refused: ${refusal}` };
     const { vault, venues } = this.deps;
-    const body = r.body as KeyRequestBody | KeyRequestV2Body;
-    const name = isV2(r) ? keyName(body.subaccount, r.role) : body.subaccount;
+    const body = r.body as KeyRequestV2Body;
+    const name = keyName(body.subaccount, r.role);
     let key;
     try {
       key = openEnvelope(r.envelope as Envelope, this.deps.intakeKey, "signer");

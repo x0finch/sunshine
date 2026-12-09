@@ -26,6 +26,7 @@ def client(tables: MemoryTables) -> ItemClient:
         RECEIPT_KEY.public_key(),
         "preview",
         "sma",
+        slot="main-trade",
         now=lambda: NOW,
     )
 
@@ -48,14 +49,14 @@ def intent(kind: Intent, contracts: str = "12", price: str = "0.01550") -> Order
 def test_items_are_signed_numbered_and_valid() -> None:
     tables = MemoryTables()
     c = client(tables)
-    first = c.submit({"kind": "cancel", "parent": "a" * 64})
-    second = c.submit({"kind": "cancel", "parent": "b" * 64})
+    first = c.submit({"kind": "cancel", "parent": "a" * 64}, "cancel-0001")
+    second = c.submit({"kind": "cancel", "parent": "b" * 64}, "cancel-0002")
     (a, _, n0), (b, _, n1) = tables.items
     assert (n0, n1) == (0, 1)
     assert a["id"] == first and b["id"] == second
     assert verify(a, STRATEGY_KEY.public_key())
     assert a["body"]["expires_at"] == "2026-12-08T09:15:00Z"
-    assert client(tables).submit({"kind": "cancel", "parent": "c" * 64})
+    assert client(tables).submit({"kind": "cancel", "parent": "c" * 64}, "cancel-0003")
     assert tables.items[-1][2] == 2
 
 
@@ -71,7 +72,7 @@ def test_decimals_and_times_take_the_contract_form() -> None:
 def test_states_follow_verified_receipts_and_move_the_head() -> None:
     tables = MemoryTables()
     c = client(tables)
-    item = c.submit({"kind": "cancel", "parent": "a" * 64})
+    item = c.submit({"kind": "cancel", "parent": "a" * 64}, "cancel-0001")
     tables.sign("accepted", item)
     tables.sign("filled", item, fill={"size": "12", "avg_price": "0.0155"})
     state = c.states()[item]
@@ -84,7 +85,7 @@ def test_states_follow_verified_receipts_and_move_the_head() -> None:
 def test_a_cut_or_rewritten_chain_is_refused() -> None:
     tables = MemoryTables()
     c = client(tables)
-    item = c.submit({"kind": "cancel", "parent": "a" * 64})
+    item = c.submit({"kind": "cancel", "parent": "a" * 64}, "cancel-0001")
     tables.sign("accepted", item)
     tables.sign("sent", item)
     c.states()
@@ -159,8 +160,6 @@ def client_v2(tables: MemoryTables) -> ItemClient:
 def test_a_version_2_item_carries_its_request_id_and_is_found_by_it() -> None:
     tables = MemoryTables()
     c = client_v2(tables)
-    with pytest.raises(ValueError, match="request id"):
-        c.submit({"kind": "cancel", "parent": "a" * 64})
     item = c.submit({"kind": "cancel", "parent": "a" * 64}, "cancel-0001")
     [(stored, _, _)] = tables.items
     assert not list(validator("item.v2").iter_errors(stored))
@@ -183,15 +182,6 @@ def test_the_item_store_takes_one_item_per_request_id_and_the_nonce_is_not_spent
         ("cancel-0001", 0),
         ("cancel-0002", 1),
     ]
-
-
-def test_a_version_1_item_has_no_request_id_whatever_the_intent_carries() -> None:
-    tables = MemoryTables()
-    broker = SignerBroker(client(tables))
-    broker.submit_limit(intent(Intent.SELL_OPEN))
-    broker.submit_limit(intent(Intent.SELL_OPEN))
-    assert ["request_id" in i["body"] for i, _, _ in tables.items] == [False, False]
-    assert not list(validator("item").iter_errors(tables.items[0][0]))
 
 
 def test_each_cancel_of_a_built_in_strategy_is_an_item_under_a_request_id_of_its_own() -> None:

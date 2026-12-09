@@ -3,7 +3,7 @@
 import type { KeyObject } from "node:crypto";
 import { verify } from "./codec.ts";
 import type { Sealed } from "./codec.ts";
-import { errors, isItem, itemSchema } from "./schema.ts";
+import { errors, isItem } from "./schema.ts";
 import type { Env, ItemBody } from "./types.ts";
 
 export interface Registration {
@@ -12,8 +12,8 @@ export interface Registration {
   subaccount: string;
   /** From the signer's own storage. */
   nextNonce: number;
-  /** The trade slots of its approved manifest; null for a strategy registered by version 1. */
-  slots?: string[] | null;
+  /** The trade slots of its approved manifest; null for one registered by the retired version 1. */
+  slots: string[] | null;
 }
 
 export interface Parent {
@@ -54,8 +54,12 @@ export type CheckResult =
 const reject = (reason: string): CheckResult => ({ ok: false, reason, spent: false });
 const spend = (reason: string): CheckResult => ({ ok: false, reason, spent: true });
 
+export const RETIRED =
+  "version 1 is retired: an item names a trade slot of its strategy's manifest";
+
 export function checkItem(raw: unknown, ctx: CheckContext): CheckResult {
-  if (!isItem(raw)) return reject(`schema: ${errors(itemSchema(raw))}`);
+  if ((raw as { body?: { version?: unknown } } | null)?.body?.version === 1) return reject(RETIRED);
+  if (!isItem(raw)) return reject(`schema: ${errors(isItem)}`);
   const item = raw;
   const body = item.body;
   const reg = ctx.registration(body.strategy);
@@ -70,15 +74,10 @@ export function checkItem(raw: unknown, ctx: CheckContext): CheckResult {
     }
   }
   if (body.env !== ctx.env) return spend(`item is for ${body.env}, this signer is ${ctx.env}`);
-  const slots = reg.slots ?? null;
-  if (slots === null && body.version !== 1) {
-    return spend(`${body.strategy} has no manifest: its items are version 1`);
-  }
-  if (slots !== null) {
-    if (body.version !== 2) return spend(`${body.strategy} has a manifest: its items name a slot`);
-    if (!slots.includes(body.slot ?? "")) {
-      return spend(`slot ${body.slot} is not a trade slot of ${body.strategy}'s manifest`);
-    }
+  // Registered by the retired version 1, before it had a manifest: it trades no more.
+  if (reg.slots === null) return spend(RETIRED);
+  if (!reg.slots.includes(body.slot ?? "")) {
+    return spend(`slot ${body.slot} is not a trade slot of ${body.strategy}'s manifest`);
   }
   if (body.subaccount !== reg.subaccount) {
     return spend(`subaccount ${body.subaccount} is not ${body.strategy}'s`);

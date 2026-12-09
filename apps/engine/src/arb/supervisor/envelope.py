@@ -1,4 +1,4 @@
-"""Opens the browser's key envelopes (contracts/schemas/key_request.schema.json)."""
+"""Opens the browser's key envelopes (contracts/schemas/key_request.v2.schema.json)."""
 
 from __future__ import annotations
 

@@ -1,5 +1,5 @@
 // Seals exchange keys in the browser, one envelope per recipient, so the web server only ever
-// handles ciphertext. Format: contracts/schemas/key_request.schema.json.
+// handles ciphertext. Format: contracts/schemas/key_request.v2.schema.json.
 import canonicalize from "canonicalize";
 import { itemHash } from "./item-hash";
 import type { Manifest } from "./manifest";

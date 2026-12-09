@@ -78,7 +78,6 @@ async function open() {
     venues,
     intakeKey,
     passkey: config.passkey,
-    subaccountOf: (name) => s.registration(name)?.subaccount,
     manifestOf: (name) => s.manifest(name),
     registering: (name) => s.registering(name),
     alerts,

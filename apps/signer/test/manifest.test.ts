@@ -5,6 +5,7 @@
 import { generateKeyPairSync } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
+import { RETIRED } from "../src/checks.ts";
 import { bodyHash, clientOrderId, seal } from "../src/codec.ts";
 import { manifestHash, type Manifest } from "../src/contracts.ts";
 import { shortCode } from "../src/shortcode.ts";
@@ -379,43 +380,55 @@ describe("keys and sequence", () => {
     expect(await w.waiting(back)).toBe(true);
   });
 
-  it("refuses a version 1 enable once a strategy has had a manifest, but takes a disable", async () => {
+  it("refuses a version 1 enable and a version 1 disable: the manifest stays live", async () => {
     const s = await live();
-    const v1 = { strategy: STRATEGY, subaccount: SUB, item_public_key: rawHex(itemKey) };
-    w.register("enable", v1);
+    const v1 = (action: "enable" | "disable", nonce: string) => {
+      const body = {
+        version: 1,
+        type: "strategy_registration",
+        action,
+        strategy: STRATEGY,
+        subaccount: SUB,
+        item_public_key: rawHex(itemKey),
+        config_hash: "ab".repeat(32),
+        nonce,
+        expires_at: expiry(),
+      };
+      const id = bodyHash(body);
+      w.store.addRegistration(id, body, passkey.approve(id));
+    };
+    v1("enable", "e1".repeat(16));
+    v1("disable", "d1".repeat(16));
     await s.tick();
-    expect(w.alerts.join("\n")).toMatch(
-      /refused: has had a manifest: only a version 2 registration can enable it/,
-    );
+    const retired = "refused: version 1 is retired: a strategy is registered by its manifest";
+    expect(w.alerts.filter((a) => a.includes(retired))).toHaveLength(2);
     const big = open({ size: "6" });
+    const ok = open({ size: "1" });
     await s.tick();
     expect(detail(big)).toBe("size 6 exceeds 5");
-    w.register("disable", v1);
-    await s.tick();
-    const off = open({ size: "1" });
-    await s.tick();
-    expect(detail(off)).toMatch(`strategy ${STRATEGY} is not registered`);
-    // Taken off by version 1, the manifest is still the last approved: version 1 stays refused.
-    const restarted = w.signer();
-    await restarted.start();
-    w.register("enable", v1);
-    await restarted.tick();
-    expect(w.alerts.filter((a) => /has had a manifest/.test(a))).toHaveLength(2);
+    expect(await w.waiting(ok)).toBe(true);
   });
 
-  it("leaves a strategy registered by version 1 on version 1 items", async () => {
-    const s = w.signer();
-    await s.start();
-    w.register("enable");
+  it("refuses a version 1 item as retired, with a receipt saying so", async () => {
+    const s = await live();
+    const body = {
+      version: 1,
+      type: "item",
+      strategy: STRATEGY,
+      nonce: 0,
+      expires_at: "2026-12-08T09:30:00Z",
+      env: "preview",
+      subaccount: SUB,
+      action: { kind: "open", order: order({ size: "1" }) },
+    } as ItemBody;
+    const sealed = seal(body, itemKey);
+    w.store.addItem(sealed);
     await s.tick();
-    const v1 = w.open({ size: "1" });
-    const v2 = w.submit({ kind: "open", order: order({ size: "1" }) }, {
-      version: 2,
-      slot: "main-trade",
-      request_id: "req-0001",
-    } as Partial<ItemBody>);
+    expect(w.statuses(sealed.id)).toEqual(["rejected"]);
+    expect(detail(sealed.id)).toBe(RETIRED);
+    // Refused before its nonce is checked: the strategy's next version 2 item still takes 0.
+    const next = open({ size: "1" }, { nonce: 0 });
     await s.tick();
-    expect(await w.waiting(v1)).toBe(true);
-    expect(detail(v2)).toBe("SmaStrike-001 has no manifest: its items are version 1");
+    expect(await w.waiting(next)).toBe(true);
   });
 });

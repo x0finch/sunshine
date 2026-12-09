@@ -4,7 +4,6 @@ import json
 import urllib.error
 import urllib.request
 from collections.abc import Iterator, Mapping
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -121,8 +120,3 @@ def test_refuses_malformed_approvals(api: tuple[str, FakeTables], body: Any) -> 
 def test_refuses_a_short_token() -> None:
     with pytest.raises(ValueError):
         serve(ApprovalService(FakeTables()), "short", "127.0.0.1", 0)
-
-
-VECTOR = json.loads(
-    (Path(__file__).resolve().parents[3] / "contracts" / "vectors" / "key_intake.json").read_text()
-)

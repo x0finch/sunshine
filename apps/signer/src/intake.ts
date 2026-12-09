@@ -1,5 +1,5 @@
 // Key intake: a human's exchange keys arrive encrypted in the browser to one recipient each,
-// with a passkey signature over the request id. Format: contracts/schemas/key_request.schema.json.
+// with a passkey signature over the request id. Format: contracts/schemas/key_request.v2.schema.json.
 import {
   createCipheriv,
   createDecipheriv,

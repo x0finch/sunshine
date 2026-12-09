@@ -3,15 +3,19 @@
 import { createPublicKey, generateKeyPairSync } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 import { clientOrderId } from "../src/codec.ts";
+import { manifestHash } from "../src/contracts.ts";
 import { shortCode } from "../src/shortcode.ts";
-import type { Signer } from "../src/signer.ts";
-import { order, rawHex, strategyKey, world } from "./helpers/world.ts";
+import type { Signer, StrategyConfig } from "../src/signer.ts";
+import { MANIFEST, order, rawHex, strategyKey, world } from "./helpers/world.ts";
 import type { World } from "./helpers/world.ts";
 
 const HOLD = 10_000;
 // A second strategy, from the deploy config: its items must not wait for SmaStrike-001's enable.
 const otherKey = generateKeyPairSync("ed25519").privateKey;
-const OTHER = ["Other-1", { publicKey: createPublicKey(otherKey), subaccount: "oth" }] as const;
+const OTHER: [string, StrategyConfig] = [
+  "Other-1",
+  { publicKey: createPublicKey(otherKey), subaccount: "oth", slots: ["main-trade"] },
+];
 
 let w: World;
 let s: Signer;
@@ -50,6 +54,18 @@ describe("an enable", () => {
       },
     });
     await s.tick();
+    // What the second enable carries: the manifest with those limits, replacing the first.
+    const narrowed = {
+      ...MANIFEST,
+      limits: {
+        ...MANIFEST.limits,
+        instruments: ["BTC-USD-261218-"],
+        max_size: "5",
+        price_band: "0.05",
+        max_orders_per_day: 3,
+      },
+      previous: manifestHash(MANIFEST),
+    };
     await w.bot.idle();
     const confirmations = w.telegram.calls
       .filter((c) => c.params.reply_markup !== undefined)
@@ -58,18 +74,25 @@ describe("an enable", () => {
       [
         `启用策略 ${shortCode(plain)}`,
         "策略 SmaStrike-001 · 子账户 sma",
-        `配置 ${shortCode("ab".repeat(32))}`,
-        "限额：无策略限额，仅适用部署规则",
+        "模式 远程（订单经 MCP 提交）",
+        `策略描述 ${shortCode(manifestHash(MANIFEST))}`,
+        "交易密钥槽 main-trade",
+        "限额 品种前缀 BTC-USD-",
+        "限额 单笔最大 20 张 · 价格带 0.2",
+        "限额 每日开仓 1000 单（UTC）",
+        "限额 累计持仓 100000 张 · 累计名义 100000（币）",
         "已验证。10 秒后生效，可撤销或立即生效。",
       ].join("\n"),
       [
         `启用策略 ${shortCode(limited)}`,
         "策略 SmaStrike-001 · 子账户 sma",
-        `配置 ${shortCode("ab".repeat(32))}`,
+        "模式 远程（订单经 MCP 提交）",
+        `策略描述 ${shortCode(manifestHash(narrowed))}`,
+        "交易密钥槽 main-trade",
         "限额 品种前缀 BTC-USD-261218-",
-        "限额 最大数量 5 张",
-        "限额 价格带 0.05",
+        "限额 单笔最大 5 张 · 价格带 0.05",
         "限额 每日开仓 3 单（UTC）",
+        "限额 累计持仓 100000 张 · 累计名义 100000（币）",
         "已验证。10 秒后生效，可撤销或立即生效。",
       ].join("\n"),
     ]);

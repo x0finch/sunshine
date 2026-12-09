@@ -92,11 +92,10 @@ are in `v2-setup.md`.
 
 ## The registration contract (#39 B5)
 
-- `contracts/schemas/registration.schema.json` gained the optional `limits` object; a
-  registration without it is valid as before, so the engine and console need no change.
-- `contracts/vectors/registration.json` is a shared registration with limits. The signer's
-  tests validate it, reproduce its id and enforce its limits; the engine's validator
-  accepts it.
+- Version 1 registrations carried optional `limits`; version 1 is retired (see "Version 1
+  is retired" below). A version 2 registration carries the whole manifest, whose limits are
+  required. `contracts/vectors/registration.v2.json` is the shared case: the signer's tests
+  validate it, reproduce its id and enforce its manifest's limits.
 
 ## A close only reduces what its parent opened (#39 B10)
 
@@ -180,6 +179,20 @@ are in `v2-setup.md`.
   key request in the item store), so a restart verifies it again and holds it in full.
 - A request that fails verification is an alert, as is a key the venue's check refuses.
 
+## Version 1 is retired (#40 D10)
+
+- A version 1 registration (enable or disable), key request or item is refused: an alert
+  for a registration or key request, a `rejected` receipt for an item, each saying
+  `version 1 is retired: …`. A version 1 item is refused before its nonce is checked, so it
+  spends nothing.
+- A strategy a human put live by version 1 before stays in the signer's `registry` without
+  a manifest. Every item it sends, of either version, is refused with a receipt saying so,
+  and it holds no subaccount: a version 2 registration of another strategy may take its
+  subaccount. Its keys are not inherited: the new strategy's keys are entered for its own
+  manifest's slots.
+- Each strategy in the deploy config must name its trade `slots`; a config without them
+  does not start.
+
 ## Strategies registered by a manifest (MVP batch 2, epic #40 S1, S2)
 
 - A version 2 registration (`contracts/schemas/registration.v2.schema.json`) carries the
@@ -190,15 +203,14 @@ are in `v2-setup.md`.
   `subaccount`, trade slots and `limits` are what it enforces.
 - A new enable for a strategy that is live by a manifest must name that manifest in
   `previous`; a disable must name the live manifest's hash. Anything else is refused, so an
-  older approval cannot come back while it has not expired. Once a strategy has had a
-  manifest, a version 1 enable for it is refused (it would bring back optional limits and no
-  slots); a version 1 disable is still taken, since it only tightens.
+  older approval cannot come back while it has not expired.
 - A version 2 enable is refused when its subaccount belongs to another strategy: one live
   there, from the config or a registration, or one with a manifest approved there, even if
-  taken off since (it may still hold positions).
+  taken off since (it may still hold positions). A strategy put live by version 1 holds no
+  subaccount: it can never trade again (below), and the engine's start check refuses a new
+  strategy whose venue state its own items do not explain.
 - Items of such a strategy are version 2 (`item.v2`): `slot` must be one of the manifest's
-  trade slots, and a reprice, close or cancel uses its parent's slot. A strategy registered
-  by version 1 keeps version 1 items; the two never mix.
+  trade slots, and a reprice, close or cancel uses its parent's slot.
 - **One item per request (#40 D11).** A version 2 item carries its strategy's `request_id`.
   The signer keeps, in its own database (`request_ids`), every request id each strategy has
   used and the item that used it, and refuses another item of that strategy with the same
@@ -216,9 +228,8 @@ are in `v2-setup.md`.
   - A reprice, close or cancel has a request id of its own; one reusing its parent's is
     refused. Two strategies may use the same request id.
   - The same item id seen again is the replay case as before ("an earlier record has this
-    id"). A version 1 item has no request id and is checked as before. The Telegram digest
-    does not show the request id.
-- The tighter of the manifest's limits and the deploy rules applies, as for version 1. The
+    id"). The Telegram digest does not show the request id.
+- The tighter of the manifest's limits and the deploy rules applies. The
   deploy config may also set `rules.maxOpenContracts` and `rules.maxNotional` as ceilings.
 - **Cumulative limits.** Before an open (or a reprice of one) is offered for approval, again
   at approval and again at the end of the hold, the signer adds up from its own rows what the

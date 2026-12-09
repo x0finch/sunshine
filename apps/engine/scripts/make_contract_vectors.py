@@ -21,9 +21,11 @@ OUT = pathlib.Path(__file__).resolve().parents[3] / "contracts" / "vectors" / "v
 
 def bodies() -> list[tuple[str, str, dict]]:
     open_item = {
-        "version": 1,
+        "version": 2,
         "type": "item",
         "strategy": "SmaStrike-001",
+        "slot": "main-trade",
+        "request_id": "req-0007",
         "nonce": 7,
         "expires_at": "2026-12-08T09:15:00Z",
         "env": "preview",
@@ -43,7 +45,9 @@ def bodies() -> list[tuple[str, str, dict]]:
         # Keys out of order on purpose: the encoding sorts them.
         "action": {"price": "0.015", "parent": parent, "kind": "reprice"},
         "type": "item",
-        "version": 1,
+        "request_id": "req-0008",
+        "version": 2,
+        "slot": "main-trade",
         "subaccount": "sma-strike",
         "strategy": "SmaStrike-001",
         "nonce": 8,
@@ -72,8 +76,8 @@ def bodies() -> list[tuple[str, str, dict]]:
         "fill": {"size": "12", "avg_price": "0.0155"},
     }
     return [
-        ("item", "open a short put", open_item),
-        ("item", "reprice the order above", reprice),
+        ("item.v2", "open a short put", open_item),
+        ("item.v2", "reprice the order above", reprice),
         ("receipt", "first receipt of the chain", receipt0),
         ("receipt", "second receipt, chained to the first", receipt1),
     ]
@@ -93,7 +97,7 @@ def main() -> None:
             "id": sealed["id"],
             "signature": sealed["signature"],
         }
-        if schema == "item":
+        if schema == "item.v2":
             case["client_order_id"] = client_order_id(sealed["id"])
         cases.append(case)
     doc = {"test_private_key_seed": TEST_SEED, "test_public_key": public, "cases": cases}

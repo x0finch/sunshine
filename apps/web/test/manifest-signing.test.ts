@@ -126,7 +126,7 @@ describe("the version 2 registration", () => {
 });
 
 describe("the version 2 key request", () => {
-  const INTAKE = vector("key_intake.json") as {
+  const INTAKE = vector("key_intake.v2.json") as {
     private_keys_pkcs8: Record<"signer" | "supervisor", string>;
   };
   const V2 = vector("key_intake.v2.json").request as {

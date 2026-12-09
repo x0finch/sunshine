@@ -1,5 +1,14 @@
 {
-  "note": "Test keys only: the private keys and plaintext of key_intake.json open these envelopes. Slots and manifest hash are the hosted manifest's in manifest.json.",
+  "note": "Test keys only: these private keys and this plaintext open the envelopes. Slots and manifest hash are the hosted manifest's in manifest.json.",
+  "private_keys_pkcs8": {
+    "signer": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgRzcNWB1NmSRFzUmwlSF9QR8Azi3yt7nft/vJsNYKvbKhRANCAASDR6BEp3EoV1tCiW+Okjr42Gl8QSlS2OVu/CinGjJ/YjTn2reBf+aQL+xEZ73DHLsVBqVxO6SEB6URzNlwylzr",
+    "supervisor": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgRfyx5WhlhWOC0ekSMoJcAh2WfYON5YBt7JOrBrxE0SehRANCAASxX5m9MVwkJ3n8eM5cuahiB3ms5Ny9oa5OS4Z+ZnoLtSXZ/Dw2EFBWJEEW7Vkwqj5nPQMwl4s3SdkyowVuwUr2"
+  },
+  "plaintext": {
+    "apiKey": "test-key",
+    "secret": "test-secret",
+    "passphrase": "test-pass"
+  },
   "request": {
     "id": "76aff4c7472d5dbca3ea356f13d6fc3faed1a3a0447f4cb36faa51189658d972",
     "body": {

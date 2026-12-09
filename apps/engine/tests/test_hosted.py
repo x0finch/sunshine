@@ -1148,12 +1148,22 @@ def test_a_short_opened_on_the_earlier_path_is_reconciled_and_left_to_a_human_sa
     world: FakeWorld,
 ) -> None:
     tables = MemoryItemTables()
-    # The built-in strategy's present path signs version 1 items, naming the venue too.
-    earlier = ItemClient(
-        tables, "Agent-001", ITEM_KEY, RECEIPT_KEY.public_key(), "preview", "agent", now=lambda: NOW
-    )
+    # The built-in strategy's earlier path signed version 1 items, naming the venue too; the
+    # item store still holds them.
     order = {"instrument": f"{SYMBOL}.OKX", "side": "sell", "size": "1", "price": "0.0155"}
-    opened = earlier.submit({"kind": "open", "order": order})
+    earlier = {
+        "version": 1,
+        "type": "item",
+        "strategy": "Agent-001",
+        "nonce": 0,
+        "expires_at": "2026-12-08T09:15:00Z",
+        "env": "preview",
+        "subaccount": "agent",
+        "action": {"kind": "open", "order": order},
+    }
+    sealed = seal(earlier, ITEM_KEY)
+    tables.insert_item(sealed, "Agent-001", 0)
+    opened = str(sealed["id"])
     tables.sign("filled", opened, fill={"size": "1", "avg_price": "0.0155"})
     world.fill(PUT, Decimal(-1))
     p = _process(world, tables)

@@ -90,20 +90,7 @@ const MODE = { hosted: "托管（代码在服务上运行）", remote: "远程�
 export function registrationConfirm(code: string, d: Decision, holdSeconds: number): string {
   const lines = [`${d.action === "enable" ? "启用策略" : "停用策略"} ${code}`];
   if (d.action === "disable") {
-    lines.push(`策略 ${d.strategy}${d.subaccount === null ? "" : ` · 子账户 ${d.subaccount}`}`);
-    if (d.manifestHash !== null) lines.push(`策略描述 ${shortCode(d.manifestHash)}`);
-  } else if (d.manifest === null) {
-    lines.push(`策略 ${d.strategy} · 子账户 ${d.subaccount}`, `配置 ${shortCode(d.hash)}`);
-    const l = d.limits;
-    if (l === null) lines.push("限额：无策略限额，仅适用部署规则");
-    else {
-      if (l.instruments !== undefined) lines.push(`限额 品种前缀 ${l.instruments.join(", ")}`);
-      if (l.max_size !== undefined) lines.push(`限额 最大数量 ${l.max_size} 张`);
-      if (l.price_band !== undefined) lines.push(`限额 价格带 ${l.price_band}`);
-      if (l.max_orders_per_day !== undefined) {
-        lines.push(`限额 每日开仓 ${l.max_orders_per_day} 单（UTC）`);
-      }
-    }
+    lines.push(`策略 ${d.strategy}`, `策略描述 ${shortCode(d.manifestHash)}`);
   } else {
     const m = d.manifest;
     lines.push(

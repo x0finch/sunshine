@@ -9,12 +9,10 @@ store. All three must agree byte for byte.
   `rfc8785`, TypeScript uses `canonicalize`.
 - Signatures: Ed25519 over the 32 raw bytes of the id, base64url without padding.
   `clOrdId` is the first 32 hex digits of an item's id.
-- `vectors/vectors.json`: shared test cases, signed with the RFC 8032 test key. Rebuild
-  with `uv run python scripts/make_contract_vectors.py` in `apps/engine` after a schema
-  change and review the diff. Every implementation's tests reproduce each case.
-- `vectors/registration.json`: a strategy registration with the optional `limits`, its
-  `item_public_key` the RFC 8032 test key. Every implementation that reads registrations
-  validates it and reproduces its id.
+- `vectors/vectors.json`: shared test cases (version 2 items and receipts), signed with
+  the RFC 8032 test key. Rebuild with `uv run python scripts/make_contract_vectors.py` in
+  `apps/engine` after a schema change and review the diff. Every implementation's tests
+  reproduce each case.
 - `vectors/short_code.json`: item id to short code (Base58, Bitcoin alphabet, first 8
   characters), shown by the signer's Telegram digest and the console's approval page. Both
   reproduce every case.
@@ -24,9 +22,11 @@ defined here.
 
 ## Version 2: manifests, hosted and remote strategies
 
-Added side by side with version 1. **Every version 1 schema and vector stays valid and
-unchanged** until each module (signer, engine, console) has switched to version 2 in its own
-work; a module that has switched still reads version 1 records it already holds.
+Version 1 (registrations with a subaccount and a config hash, key requests keyed by `trade`
+and `read`, items without a slot) is retired: its schemas and vectors are gone, and the
+signer, the process manager and the control API refuse a version 1 record. The engine still
+reads version 1 items the item store already holds, to explain the positions they opened.
+Receipts, envelopes and manifests have one version.
 
 - `schemas/manifest.schema.json`: one strategy's description, and what a human approves with
   a passkey: its hash (RFC 8785, then SHA-256). It names the strategy (`id`), its one
@@ -52,12 +52,11 @@ work; a module that has switched still reads version 1 records it already holds.
   Its hash is the manifest's `code.hash`.
 - `schemas/registration.v2.schema.json`: an enable carries the **whole manifest**, so the
   signer and the supervisor each compute its hash instead of trusting clear fields; a
-  disable names the manifest hash it takes off. Replaces version 1's `subaccount`,
-  `config_hash` and `limits`.
-- `schemas/item.v2.schema.json`: version 1 plus `slot`, the trade slot whose key places the
+  disable names the manifest hash it takes off.
+- `schemas/item.v2.schema.json`: an order with `slot`, the trade slot whose key places the
   order, and `request_id` (see "One order, one request id" below).
 - `schemas/key_request.v2.schema.json`: envelopes keyed by slot name, and the hash of the
-  approved manifest those slots belong to. The envelope format is version 1's.
+  approved manifest those slots belong to.
 - `schemas/order_request.schema.json`: what a remote strategy sends over MCP. Not signed and
   without a nonce: the engine's host for the strategy turns it into an `OrderIntent` for its
   `OrderRouter`, and the item is made and signed on the service. It is only the wire format
@@ -67,8 +66,7 @@ work; a module that has switched still reads version 1 records it already holds.
 ### One order, one request id
 
 There is one record of an order, the item, and its states are the signer's receipts (epic
-#40, decision D11). Version 2 has not been deployed, so `request_id` was added to it in
-place; version 1 items have none and verify as before.
+#40, decision D11).
 
 - `request_id` is the id of the request an item answers: 8 to 64 of `A-Za-z0-9_-`, chosen by
   whoever asks for the order (a remote strategy's agent in its order request, a hosted or
@@ -110,7 +108,8 @@ Rules about what a reader already holds, run by the signer and the supervisor:
 Vectors: `vectors/manifest.json`, `code_bundle.json`, `registration.v2.json`, `item.v2.json`,
 `order_request.json` (from `uv run python scripts/make_manifest_vectors.py` in `apps/engine`,
 then `pnpm exec vp fmt contracts` from the root so the diff shows only what changed)
-and `key_intake.v2.json` (then `node scripts/make-intake-vector-v2.ts` in `apps/signer`).
+and `key_intake.v2.json` (then `node scripts/make-intake-vector-v2.ts` in `apps/signer`,
+which keeps the test keys and plaintext the file already holds).
 Each file lists valid cases with their hashes and invalid cases, each marked with what
 refuses it: the schema, or the rules above (`"by": "code"`).
 

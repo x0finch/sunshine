@@ -23,6 +23,16 @@ import { freshStateDb } from "./helpers/state.ts";
 import { softPasskey } from "./helpers/passkey.ts";
 
 const NOW = new Date("2026-12-08T09:00:00Z");
+// The shared manifest vector, moved to this file's strategy and subaccount.
+const MANIFEST: Manifest = {
+  ...(JSON.parse(
+    readFileSync(new URL("../../../contracts/vectors/manifest.json", import.meta.url), "utf8"),
+  ).valid[0].manifest as Manifest),
+  id: "SmaStrike-001",
+  subaccount: "sma",
+};
+// What the vault and the venues know the trade key of SmaStrike-001's main-trade slot by.
+const NAME = keyName("sma", "main-trade");
 const KEY: ApiKey = { apiKey: "ak-1", secret: "sk-1", passphrase: "pp-1" };
 const intake = generateKeyPairSync("ec", { namedCurve: "P-256" });
 const INTAKE_SPKI = intake.publicKey.export({ format: "der", type: "spki" }).toString("base64");
@@ -65,7 +75,7 @@ async function setup(
     venues,
     intakeKey: intake.privateKey,
     passkey: passkey.config,
-    subaccountOf: (name) => (name === "SmaStrike-001" ? "sma" : undefined),
+    manifestOf: (strategy) => (strategy === "SmaStrike-001" ? MANIFEST : null),
     alerts: { alert: (m) => alerts.push(m) },
     now: () => clock.now,
     // The hold has its own tests below; elsewhere a request is applied at once.
@@ -73,20 +83,28 @@ async function setup(
     ...over,
   });
   let pos = 0;
-  const submit = (over: Partial<KeyRequestBody> = {}, envelopeKey: ApiKey = KEY) => {
+  const submit = (over: Partial<KeyRequestV2Body> = {}, envelopeKey: ApiKey = KEY) => {
     const envelope = sealEnvelope(envelopeKey, "signer", INTAKE_SPKI);
-    const body: KeyRequestBody = {
-      version: 1,
+    const body: KeyRequestV2Body = {
+      version: 2,
       type: "key_request",
       strategy: "SmaStrike-001",
       subaccount: "sma",
+      manifest: manifestHash(MANIFEST),
       nonce: "ab".repeat(16),
       expires_at: "2026-12-08T09:10:00Z",
-      envelopes: { trade: envelopeHash(envelope) },
+      envelopes: { "main-trade": envelopeHash(envelope) },
       ...over,
     };
-    const id = requestId(body);
-    const row = { pos: ++pos, id, role: "trade", body, envelope, assertion: passkey.approve(id) };
+    const id = requestId(body as unknown as KeyRequestBody);
+    const row = {
+      pos: ++pos,
+      id,
+      role: "main-trade",
+      body,
+      envelope,
+      assertion: passkey.approve(id),
+    };
     store.rows.push(row);
     return row;
   };
@@ -116,11 +134,11 @@ describe("key intake", () => {
     t.submit();
     await t.keys.tick();
     expect(t.store.rows).toEqual([]);
-    expect(t.alerts[0]).toMatch(/stored and enabled for sma/);
-    expect(await t.vault.get("sma")).toEqual(KEY);
+    expect(t.alerts[0]).toMatch(`stored and enabled for ${NAME}`);
+    expect(await t.vault.get(NAME)).toEqual(KEY);
     const rows = await t.db.db.execute(sql`SELECT * FROM vault_keys`);
     expect(JSON.stringify(rows)).not.toContain("sk-1");
-    expect(t.venues.has("sma")).toBe(true);
+    expect(t.venues.has(NAME)).toBe(true);
     // A fresh signer re-checks and re-enables it from the vault.
     const again = new VenueBook({
       demo: true,
@@ -139,12 +157,11 @@ describe("key intake", () => {
       venues: again,
       intakeKey: intake.privateKey,
       passkey: t.passkey.config,
-      subaccountOf: () => undefined,
       alerts: { alert: () => {} },
       now: () => NOW,
     });
     await restarted.start();
-    expect(again.has("sma")).toBe(true);
+    expect(again.has(NAME)).toBe(true);
   });
 
   it.each([
@@ -156,12 +173,16 @@ describe("key intake", () => {
     t.submit();
     await t.keys.tick();
     expect(t.alerts[0]).toMatch(why);
-    expect(await t.vault.get("sma")).toBeNull();
-    expect(t.venues.has("sma")).toBe(false);
+    expect(await t.vault.get(NAME)).toBeNull();
+    expect(t.venues.has(NAME)).toBe(false);
   });
 
-  it("refuses expired, replayed, unregistered, unsigned and swapped requests", async () => {
+  it("refuses version 1, expired, replayed, misdirected, unsigned and swapped requests", async () => {
     const t = await setup();
+    const v1 = t.submit();
+    v1.body = { ...(v1.body as object), version: 1 } as unknown as KeyRequestV2Body;
+    v1.id = requestId(v1.body as unknown as KeyRequestBody);
+    v1.assertion = t.passkey.approve(v1.id);
     t.submit({ expires_at: "2026-12-08T08:59:59Z" });
     t.submit({ subaccount: "other" });
     const forged = t.submit();
@@ -170,8 +191,9 @@ describe("key intake", () => {
     swapped.envelope = sealEnvelope({ ...KEY, apiKey: "attacker" }, "signer", INTAKE_SPKI);
     await t.keys.tick();
     expect(t.alerts).toEqual([
+      expect.stringMatching(/version 1 is retired: a key fills a trade slot of a manifest/),
       expect.stringMatching(/expired/),
-      expect.stringMatching(/not SmaStrike-001's registered subaccount/),
+      expect.stringMatching(/other is not the manifest's subaccount/),
       expect.stringMatching(/passkey did not verify/),
       expect.stringMatching(/envelope does not match/),
     ]);
@@ -194,27 +216,6 @@ describe("key intake", () => {
     });
     expect(r).toEqual({ kind: "refused", reason: "no trade key for sma" });
     expect(tradeKeyRefusal(null)).toMatch(/did not answer/);
-  });
-});
-
-describe("shared key intake vector", () => {
-  const v = JSON.parse(
-    readFileSync(new URL("../../../contracts/vectors/key_intake.json", import.meta.url), "utf8"),
-  );
-  it("hashes and opens every envelope as the other implementations do", async () => {
-    const { intakeKeyFromBase64, checkRequest } = await import("../src/intake.ts");
-    const { isKeyRequest } = await import("../src/schema.ts");
-    expect(isKeyRequest(v.request)).toBe(true);
-    expect(requestId(v.request.body)).toBe(v.request.id);
-    for (const [role, recipient] of [
-      ["trade", "signer"],
-      ["read", "supervisor"],
-    ] as const) {
-      const e = v.request.envelopes[role];
-      expect(checkRequest(v.request.id, v.request.body, role, e, NOW)).toEqual({ ok: true });
-      const own = intakeKeyFromBase64(v.private_keys_pkcs8[recipient]);
-      expect(openEnvelope(e, own, recipient)).toEqual(v.plaintext);
-    }
   });
 });
 
@@ -252,15 +253,15 @@ describe("a trade-key request is held like an approved item (B8)", () => {
     expect(t.store.rows).toHaveLength(1);
     await t.bot.idle();
     const text = t.telegram.sent()[0] ?? "";
-    expect(text).toMatch(/^交易密钥 \S{8}\n策略 SmaStrike-001 · 子账户 sma\n/);
+    expect(text).toMatch(/^交易密钥 \S{8}\n策略 SmaStrike-001 · 子账户 sma · 密钥槽 main-trade\n/);
     for (const secret of ["ak-1", "sk-1", "pp-1"]) expect(text).not.toContain(secret);
     t.clock.now = new Date(NOW.getTime() + 10_000);
     await t.keys.tick();
-    expect(await t.vault.get("sma")).toEqual(KEY);
+    expect(await t.vault.get(NAME)).toEqual(KEY);
     expect(t.store.rows).toEqual([]);
     await t.bot.idle();
     expect(t.telegram.edits().at(-1)?.text).toMatch(
-      /已生效：trade key .* stored and enabled for sma$/,
+      /已生效：trade key .* stored and enabled for sma\/main-trade$/,
     );
     expect(row.id).toBeTruthy();
   });
@@ -300,7 +301,7 @@ describe("a trade-key request is held like an approved item (B8)", () => {
     await t.keys.tick();
     await t.press("p", row.id);
     await t.keys.tick();
-    expect(await t.vault.get("sma")).toEqual(KEY);
+    expect(await t.vault.get(NAME)).toEqual(KEY);
   });
 
   it("a key the venue refuses when the hold ends is an alert as well as the edit", async () => {

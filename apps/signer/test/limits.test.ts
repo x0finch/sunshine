@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 import { clientOrderId, privateKeyFromSeedHex } from "../src/codec.ts";
-import { isRegistration } from "../src/schema.ts";
+import { registrationV2Problems } from "../src/contracts.ts";
 import { INSTRUMENT, order, passkey, world } from "./helpers/world.ts";
 import type { World } from "./helpers/world.ts";
 import type { Rules } from "../src/rules.ts";
@@ -241,20 +241,30 @@ describe("the registration contract with limits", () => {
     readFileSync(new URL("../../../contracts/vectors/vectors.json", import.meta.url), "utf8"),
   ) as { test_private_key_seed: string };
   const v = JSON.parse(
-    readFileSync(new URL("../../../contracts/vectors/registration.json", import.meta.url), "utf8"),
-  ) as { registration: { id: string; body: Record<string, unknown> } };
+    readFileSync(
+      new URL("../../../contracts/vectors/registration.v2.json", import.meta.url),
+      "utf8",
+    ),
+  ) as { valid: { name: string; registration: { id: string; body: Record<string, unknown> } }[] };
 
-  it("registers the shared vector's strategy and enforces its limits", async () => {
-    expect(isRegistration(v.registration)).toBe(true);
+  it("registers the shared vector's strategy and enforces its manifest's limits", async () => {
+    const enable = v.valid.find((c) => c.name === "enable")!.registration;
+    expect(registrationV2Problems(enable)).toEqual([]);
+    // The vector's registration expires at 09:10 on the 9th.
+    w.clock.now = new Date("2026-12-09T09:00:00Z");
     const s = w.signer();
     await s.start();
-    const { id, body } = v.registration;
-    w.store.addRegistration(id, body, passkey.approve(id));
+    w.store.addRegistration(enable.id, enable.body, passkey.approve(enable.id));
     await s.tick();
     const key = privateKeyFromSeedHex(vectors.test_private_key_seed);
-    const sub = { subaccount: "sma-strike" };
-    const six = w.submit({ kind: "open", order: order({ size: "6" }) }, sub, key);
-    const five = w.submit({ kind: "open", order: order({ size: "5" }) }, sub, key);
+    const as = (nonce: number) => ({
+      strategy: "SmaStrike-002",
+      subaccount: "sub-btc-01",
+      nonce,
+      expires_at: "2026-12-09T09:30:00Z",
+    });
+    const six = w.submit({ kind: "open", order: order({ size: "6" }) }, as(0), key);
+    const five = w.submit({ kind: "open", order: order({ size: "5" }) }, as(1), key);
     await s.tick();
     expect(detail(w, six)).toBe("size 6 exceeds 5");
     expect(await w.waiting(five)).toBe(true);

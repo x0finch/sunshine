@@ -38,7 +38,7 @@ def _required(name: str) -> str:
 
 
 def signer_from_env(
-    strategy: str, environment: str, main_dsn: str | None, slot: str | None = None
+    strategy: str, environment: str, main_dsn: str | None, slot: str
 ) -> SignerBroker | None:
     item_store = os.environ.get("ITEM_STORE_URL")
     if not item_store:

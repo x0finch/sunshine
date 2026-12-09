@@ -144,23 +144,6 @@ def test_a_strategys_orders_are_read_back_newest_first_with_the_reprices_of_each
     assert later.replacing(moved) == []
 
 
-def test_a_version_1_item_has_no_request_id_and_any_number_may_be_written(item_store: str) -> None:
-    client = ItemClient(
-        PgItemTables(_as(item_store, "item_engine"), None),
-        "SmaStrike-001",
-        KEY,
-        RECEIPT_KEY.public_key(),
-        "preview",
-        "sma",
-        now=lambda: NOW,
-    )
-    client.submit(OPEN)
-    client.submit(OPEN, "ignored-by-version-1")
-    with psycopg.connect(item_store) as conn:
-        rows = conn.execute("SELECT nonce, request_id FROM items ORDER BY pos").fetchall()
-    assert rows == [(0, None), (1, None)]
-
-
 @pytest.fixture
 def main_db() -> Iterator[str]:
     yield from _fresh("main_engine_test")
