@@ -94,6 +94,8 @@ export interface SignerDeps {
    * refuses that slot's items (version 2 only). Absent: every slot counts as held.
    */
   tradeKeyHeld?: (subaccount: string, slot: string) => boolean;
+  /** Whether a trade key for the strategy's slot was entered and is still being settled. */
+  tradeKeyPending?: (strategy: string, slot: string) => boolean;
 }
 
 export const DEFAULT_HOLD_MS = 10_000;
@@ -705,11 +707,24 @@ export class Signer {
    * checked when the hold ends. The strategy is read from the unverified record; a record
    * that only claims it is delayed by one hold at most.
    */
+  /**
+   * An item waits, unchecked, while its strategy's enable is in its hold, and while the trade
+   * key for its slot was entered but is not settled yet: a strategy started the moment its
+   * read key arrived does not have its first order rejected for a key a moment away.
+   */
   private waitsForEnable(t: Tracked): boolean {
+    const body = (t.record as { body?: { strategy?: unknown; slot?: unknown } } | null)?.body;
+    const { strategy, slot } = body ?? {};
+    if (
+      typeof strategy === "string" &&
+      typeof slot === "string" &&
+      this.deps.tradeKeyPending?.(strategy, slot) === true
+    ) {
+      return true;
+    }
     const held = this.heldRegistration;
     if (held === null || held.body.action !== "enable") return false;
-    const body = (t.record as { body?: { strategy?: unknown } } | null)?.body;
-    return body?.strategy === held.body.strategy;
+    return strategy === held.body.strategy;
   }
 
   /** Taps while halted change nothing, but the human is told why. */

@@ -58,6 +58,8 @@ export class KeyIntake {
    * store until it is applied or undone, so a restart verifies it again and holds it in full.
    */
   private readonly held = new Map<string, number>();
+  // Unsettled version 2 requests: id -> strategy/slot.
+  private readonly pending = new Map<string, string>();
 
   constructor(deps: KeyIntakeDeps) {
     this.deps = deps;
@@ -82,8 +84,21 @@ export class KeyIntake {
     }
   }
 
+  /**
+   * Whether a version 2 trade key for this strategy and slot was entered and is not settled
+   * yet: waiting for its manifest's registration, or in its hold. Orders for the slot wait.
+   */
+  pendingFor(strategy: string, slot: string): boolean {
+    return [...this.pending.values()].includes(`${strategy}/${slot}`);
+  }
+
   async tick(): Promise<void> {
     const requests = await this.deps.store.keyRequests();
+    this.pending.clear();
+    for (const r of requests) {
+      const strategy = (r.body as { strategy?: unknown } | null)?.strategy;
+      if (isV2(r) && typeof strategy === "string") this.pending.set(r.id, `${strategy}/${r.role}`);
+    }
     const taps = this.deps.telegram?.takeTaps((id) => this.held.has(id)) ?? [];
     for (const tap of taps) {
       const r = requests.find((x) => x.id === tap.id);
@@ -162,6 +177,7 @@ export class KeyIntake {
   /** Handled either way: a refused request is not retried, the human submits a new one. */
   private async done(r: StoredKeyRequest, outcome: string, settled?: string): Promise<void> {
     this.held.delete(r.id);
+    this.pending.delete(r.id);
     await this.deps.store.deleteKeyRequest(r.pos);
     const bot = this.deps.telegram;
     if (bot != null && settled !== undefined && bot.confirmed(r.id)) bot.settle(r.id, settled);

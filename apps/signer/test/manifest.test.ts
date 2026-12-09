@@ -292,6 +292,23 @@ describe("keys and sequence", () => {
     expect(await w.waiting(later)).toBe(true);
   });
 
+  it("lets a slot's item wait while its trade key is being settled, then takes it", async () => {
+    // The strategy started the moment its read key arrived; its trade key is in its hold.
+    let held = false;
+    let pending = true;
+    const s = await live(HOSTED, {
+      tradeKeyHeld: () => held,
+      tradeKeyPending: () => pending,
+    });
+    const first = open();
+    await s.tick();
+    expect(w.statuses(first)).toEqual([]);
+    held = true;
+    pending = false;
+    await s.tick();
+    expect(await w.waiting(first)).toBe(true);
+  });
+
   it("takes a new version only if it names the last approved one", async () => {
     const s = await live();
     const stray = { ...HOSTED, title: "another", previous: "cd".repeat(32) };

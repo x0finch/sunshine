@@ -101,6 +101,7 @@ async function open() {
     holdMs: config.holdMs,
     heldElsewhere: (id) => k.holds(id),
     tradeKeyHeld: (subaccount, slot) => venues.has(keyName(subaccount, slot)),
+    tradeKeyPending: (strategy, slot) => k.pendingFor(strategy, slot),
   });
   await k.start();
   await s.start();
