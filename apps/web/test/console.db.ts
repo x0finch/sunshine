@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, test } from "vite-plus/test";
 import { manifestHash, type Manifest } from "@sunshine/signer/contracts";
 import { closeDatabases, itemStore, mainPool } from "@/lib/server/db";
 import { buildEnableV2 } from "@/lib/registration-v2";
+import { buildEngineResume, buildSignerResume } from "@/lib/resume";
 import { ConsoleService, Refusal, type Limits } from "@/lib/server/service";
 import { PgConsoleTables } from "@/lib/server/tables";
 import {
@@ -750,6 +751,66 @@ describe("a strategy's state, as the human and its agent read it", () => {
     await supervisor(third.id, true, h3);
     await host.decision("undone", about);
     expect(await stateOf(s, third.id)).toEqual({ state: "taken_off", slots: [] });
+  });
+});
+
+describe("a human's resume, from the strategies page", () => {
+  test("shows what the engine and the signer tightened, and writes a resume only for what it shows", async () => {
+    const strategy = id("Halted");
+    await main("INSERT INTO trading_state (strategy, state, reason) VALUES ($1, 'HALTED', $2)", [
+      strategy,
+      "daily reconciliation: venue short 2",
+    ]);
+    await items(
+      "INSERT INTO signer_status (state, reason) VALUES ('tighten_only', 'local storage was lost')",
+    );
+    const shown = await console_.resumable();
+    expect(shown.engine).toContainEqual({
+      strategy,
+      state: "HALTED",
+      reason: "daily reconciliation: venue short 2",
+    });
+    expect(shown.signer).toEqual({ state: "tighten_only", reason: "local storage was lost" });
+
+    // Signed for a state or reason other than the current one: nothing is written.
+    const stale = await buildEngineResume(strategy, "HALTED", "an older reason");
+    expect(await refusal(console_.resume({ resume: stale, assertion: ASSERTION }))).toEqual([
+      400,
+      "the state has changed since",
+    ]);
+    const reducing = await buildEngineResume(
+      strategy,
+      "REDUCING",
+      "daily reconciliation: venue short 2",
+    );
+    expect((await refusal(console_.resume({ resume: reducing, assertion: ASSERTION })))[0]).toBe(
+      400,
+    );
+    const forged = { ...(await buildSignerResume("local storage was lost")), id: "ab".repeat(32) };
+    expect((await refusal(console_.resume({ resume: forged, assertion: ASSERTION })))[1]).toMatch(
+      /not a resume/,
+    );
+
+    const engine = await buildEngineResume(
+      strategy,
+      "HALTED",
+      "daily reconciliation: venue short 2",
+    );
+    const signer = await buildSignerResume("local storage was lost");
+    await console_.resume({ resume: engine, assertion: ASSERTION });
+    await console_.resume({ resume: signer, assertion: ASSERTION });
+    expect(
+      await items("SELECT id, target, credential_id FROM resumes WHERE id = ANY($1) ORDER BY pos", [
+        [engine.id, signer.id],
+      ]),
+    ).toEqual([
+      { id: engine.id, target: "engine", credential_id: "cred" },
+      { id: signer.id, target: "signer", credential_id: "cred" },
+    ]);
+    // The console reads the trading state and never writes it.
+    await expect(
+      asRole(store.main, "arb_console", "UPDATE trading_state SET state = 'ACTIVE'"),
+    ).rejects.toThrow(/permission denied/);
   });
 });
 

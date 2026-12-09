@@ -138,3 +138,16 @@ export const getAgentStrategy = createServerFn({ method: "GET" })
     await signedIn();
     return shown(async () => gatherAgentStrategy(humanReads(), await identityNames(), data));
   });
+
+/** The engine's halted or reducing strategies and the signer's state, for a resume. */
+export const listResumable = createServerFn({ method: "GET" }).handler(async () => {
+  await signedIn();
+  return shown(() => consoleService().resumable());
+});
+
+export const submitResume = createServerFn({ method: "POST" })
+  .validator((input: { resume: { [key: string]: Json }; assertion: Assertion }) => input)
+  .handler(async ({ data }) => {
+    await signedIn();
+    await shown(() => consoleService().resume(data));
+  });

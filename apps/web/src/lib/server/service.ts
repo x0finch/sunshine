@@ -14,10 +14,12 @@ import {
   orderRequestProblems,
   readSlots,
   registrationV2Problems,
+  resumeProblems,
   tradeSlots,
   type CodeBundle,
   type Manifest,
   type RegistrationV2Body,
+  type ResumeBody,
 } from "@sunshine/signer/contracts";
 import { errors, validator } from "@sunshine/signer/schema";
 import type { Json } from "../json.ts";
@@ -454,6 +456,35 @@ export class ConsoleService {
       throw bad("names a manifest that is not the live one");
     }
     await this.t.insertRegistration(r.id, s.id, r.body as unknown as Json, clean);
+  }
+
+  /** What a human may resume: the engine's tightened strategies and the signer's own state. */
+  async resumable() {
+    const [engine, signer] = await Promise.all([this.t.tightened(), this.t.signerStatus()]);
+    return { engine, signer };
+  }
+
+  /**
+   * A human's passkey-signed resume. Written only while the state it names is still the one
+   * shown; the supervisor or the signer verifies the passkey and checks the state again.
+   */
+  async resume(payload: unknown): Promise<void> {
+    if (!object(payload)) throw bad("expected an object");
+    const clean = assertion(payload.assertion);
+    const problems = resumeProblems(payload.resume);
+    if (problems.length > 0) throw bad(`not a resume: ${problems[0]}`);
+    const r = payload.resume as { id: string; body: ResumeBody };
+    if (r.body.target === "engine") {
+      const { strategy, from, seen } = r.body;
+      const now = (await this.t.tightened()).find((s) => s.strategy === strategy);
+      if (now === undefined) throw bad(`${strategy} is not halted or reducing`);
+      if (now.state !== from || now.reason !== seen) throw bad("the state has changed since");
+    } else {
+      const now = await this.t.signerStatus();
+      if (now?.state !== "tighten_only") throw bad("the signer is not in tighten-only");
+      if (now.reason !== r.body.seen) throw bad("the state has changed since");
+    }
+    await this.t.insertResume(r.id, r.body.target, r.body as unknown as Json, clean);
   }
 
   /** One row per slot, addressed to the recipient the slot's permission names. */

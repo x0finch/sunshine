@@ -11,6 +11,8 @@ import {
   orderRequests,
   receipts,
   registrations,
+  resumes,
+  signerStatus,
 } from "@sunshine/signer/store/schema";
 import type { Json } from "../json.ts";
 import type { ItemStore } from "./db.ts";
@@ -91,6 +93,18 @@ export interface RegistrationRow {
   decision: { status: string; detail?: string; hold_ends?: string } | null;
 }
 
+/** A strategy the engine has tightened (`*` is every strategy), as the main database has it. */
+export interface TradingStateRow {
+  strategy: string;
+  state: "HALTED" | "REDUCING";
+  reason: string;
+}
+
+export interface SignerStatusRow {
+  state: string;
+  reason: string;
+}
+
 export type ContentKind = "code_bundle" | "settings";
 
 export interface ConsoleTables {
@@ -121,6 +135,11 @@ export interface ConsoleTables {
     a: Assertion,
   ): Promise<void>;
   insertRegistration(id: string, strategy: string, body: Json, a: Assertion): Promise<void>;
+  /** The engine's trading states other than ACTIVE. */
+  tightened(): Promise<TradingStateRow[]>;
+  /** What the signer last published about itself; null before it ever has. */
+  signerStatus(): Promise<SignerStatusRow | null>;
+  insertResume(id: string, target: string, body: Json, a: Assertion): Promise<void>;
   /** The strategy's latest registration, with the signer's latest receipt about it. */
   latestRegistration(strategy: string): Promise<RegistrationRow | null>;
   /** The trade slots with an `applied` key receipt naming the strategy. */
@@ -425,6 +444,23 @@ export class PgConsoleTables implements ConsoleTables {
     await this.store
       .insert(keyRequests)
       .values({ id, role: slot, recipient, body, envelope, ...a });
+  }
+
+  async tightened(): Promise<TradingStateRow[]> {
+    return this.rows<TradingStateRow>(
+      "SELECT strategy, state, reason FROM trading_state WHERE state IN ('HALTED', 'REDUCING') ORDER BY strategy",
+    );
+  }
+
+  async signerStatus(): Promise<SignerStatusRow | null> {
+    const [row] = await this.store
+      .select({ state: signerStatus.state, reason: signerStatus.reason })
+      .from(signerStatus);
+    return row ?? null;
+  }
+
+  async insertResume(id: string, target: string, body: Json, a: Assertion): Promise<void> {
+    await this.store.insert(resumes).values({ id, target, body, ...a });
   }
 
   async insertRegistration(id: string, strategy: string, body: Json, a: Assertion) {

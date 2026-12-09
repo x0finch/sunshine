@@ -187,12 +187,16 @@ The service moves itself only towards safety: `ACTIVE → REDUCING → HALTED`.
 | 09:30 UTC reconciliation mismatch | HALTED |
 | Unexpected error in a callback | HALTED |
 
-Recovery is manual, after the cause is understood:
-```
-fly ssh console --app sunshine-live -C "python -m arb.cli state"
-fly ssh console --app sunshine-live -C "python -m arb.cli resume --strategy SmaStrike-001 --reason '<why>'"
-fly apps restart sunshine-live
-```
+Recovery is manual, after the cause is understood, and needs a human's passkey (#48 A4):
+open the console's strategies page, where "交易状态" lists each halted or reducing strategy
+with its reason, and press "用通行密钥恢复交易". The console writes the signed request to the
+item store; the process manager verifies the passkey, checks the state and reason are still
+the ones signed for, writes ACTIVE and restarts that strategy's processes, so the start check
+runs again before any order. `python -m arb.cli state` still shows the state;
+`python -m arb.cli resume` no longer writes and says where to resume.
+
+The signing machine's own tighten-only is resumed the same way ("恢复签名机"), through its
+hold; see `docs/signer.md`.
 
 ## Drills (before adding real funds)
 - Restart while holding a position: no duplicate order, the day stays decided.

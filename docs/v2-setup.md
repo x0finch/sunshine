@@ -439,7 +439,8 @@ The main database is beside the order path for every strategy, agent strategies 
 the gate reads a copy of its risk state kept in memory, writes go to it in the background,
 and a failure there is reported and stops no order. A halt written there by the supervisor
 or an operator still reaches a running warden or remote host within a couple of seconds; a
-resume (`python -m arb.cli resume`) takes effect when the process next starts. The item
+resume (signed with a passkey on the strategies page, `docs/operations.md`) restarts the
+strategy's processes, so it takes effect when they next start. The item
 store is the one database on the path.
 
 **Remote strategies.** The console checks that the agent owns the strategy, that you
