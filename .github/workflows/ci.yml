@@ -34,8 +34,6 @@ jobs:
         with:
           version: "0.11.32"
       - run: uv sync --frozen
-      - if: matrix.shard == 0
-        run: uv run ruff check . && uv run ruff format --check . && uv run mypy
       - name: pytest (shard ${{ matrix.shard }} of 6)
         run: |
           uv run pytest --collect-only -q | grep '::' | awk -v k=${{ matrix.shard }} '(NR - 1) % 6 == k' > shard.txt
@@ -44,9 +42,37 @@ jobs:
         env:
           ITEM_STORE_TEST_URL: postgresql://postgres@localhost:5432/postgres
 
+  lint:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/engine
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          version: "0.11.32"
+      - run: uv sync --frozen
+      - run: uv run ruff check . && uv run ruff format --check . && uv run mypy
+
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec vp check
+      - run: pnpm --filter @sunshine/signer typecheck
+      - run: pnpm --filter @sunshine/web typecheck
+      - run: pnpm --filter @sunshine/web build
+
   ts:
     runs-on: ubuntu-latest
-    # The signer's unit tests run in two shards; the checks and the rest run in the first.
+    # The signer's unit tests run in two shards; its database tests in the second.
     strategy:
       matrix:
         shard: [1, 2]
@@ -65,12 +91,6 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - if: matrix.shard == 1
-        run: |
-          pnpm exec vp check
-          pnpm --filter @sunshine/signer typecheck
-          pnpm --filter @sunshine/web typecheck
-          pnpm --filter @sunshine/web build
       - run: pnpm --filter @sunshine/signer test --shard=${{ matrix.shard }}/2
       - if: matrix.shard == 2
         run: pnpm --filter @sunshine/signer test:db
@@ -80,8 +100,9 @@ jobs:
   images:
     # The deploy images must build; nothing is pushed.
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        dockerfile: [apps/signer/Dockerfile, apps/web/Dockerfile, apps/engine/Dockerfile.v2]
     steps:
       - uses: actions/checkout@v7
-      - run: docker build -f apps/signer/Dockerfile .
-      - run: docker build -f apps/web/Dockerfile .
-      - run: docker build -f apps/engine/Dockerfile.v2 .
+      - run: docker build -f ${{ matrix.dockerfile }} .
