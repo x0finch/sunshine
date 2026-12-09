@@ -35,7 +35,7 @@ from typing import Any, Protocol
 
 from arb.core.types import Intent, OptionContract, OrderIntent
 from arb.hosted.wire import RETRY
-from arb.items.client import DuplicateRequest, ItemNotVerified, ItemState, Written
+from arb.items.client import FINAL, DuplicateRequest, ItemNotVerified, ItemState, Written
 from arb.items.contracts import order_request_problems, trade_slots
 from arb.risk.gate import Rejection
 from arb.risk.router import Routed
@@ -43,6 +43,8 @@ from arb.risk.router import Routed
 log = logging.getLogger(__name__)
 
 RECENT = 100
+# Request ids of the warden's own orders (a forced close); never the strategy's.
+OWN_PREFIX = "warden-"
 
 
 class Router(Protocol):
@@ -100,6 +102,7 @@ class OrderDesk:
         venue: str,
         now: Callable[[], datetime],
         orders: Orders,
+        blocked: Callable[[], str | None] = lambda: None,
     ) -> None:
         self._manifest = manifest
         self._strategy: str = manifest["id"]
@@ -111,6 +114,8 @@ class OrderDesk:
         # One trade slot per desk: its items name it, and the signer holds its key.
         self.slot = trade_slots(manifest)[0]
         self._orders = orders
+        # Why the strategy's own orders are refused for now (the warden's forced close).
+        self._blocked = blocked
         # One request at a time: the look-up and the write that follows it belong together.
         self._lock = threading.RLock()
 
@@ -123,6 +128,8 @@ class OrderDesk:
         assert isinstance(request, dict)
         if request["strategy"] != self._strategy:
             return Outcome(rid, "refused", f"this desk is {self._strategy}'s")
+        if rid.startswith(OWN_PREFIX):
+            return Outcome(rid, "refused", f"request ids starting {OWN_PREFIX} are the warden's")
         with self._lock:
             try:
                 found = self._orders.find(rid)
@@ -163,6 +170,9 @@ class OrderDesk:
             return Outcome(rid, "refused", f"this strategy trades through slot {self.slot} only")
         action = request["action"]
         kind = action["kind"]
+        blocked = None if kind == "cancel" else self._blocked()
+        if blocked is not None:
+            return Outcome(rid, "refused", blocked)
         if kind == "open":
             return self._order(rid, action["order"], None)
         parent = self._open(action["parent"])
@@ -188,16 +198,21 @@ class OrderDesk:
     def _live(self, order_id: str) -> str:
         """The order now standing for `order_id`: a reprice replaces it at the venue, unless
         the signing machine finished with that reprice without sending it."""
+        return self._chain(order_id)[-1].id
+
+    def _chain(self, order_id: str, first: Written | None = None) -> list[Written]:
+        """`order_id` and the reprices placed in its place, oldest first."""
         states = self._orders.states()
+        chain = [first or Written(order_id, None, {})]
         while True:
             placed = [
-                r.id
-                for r in self._orders.replacing(order_id)
+                r
+                for r in self._orders.replacing(chain[-1].id)
                 if r.id not in states or not states[r.id].never_placed()
             ]
             if not placed:
-                return order_id
-            order_id = placed[-1]
+                return chain
+            chain.append(placed[-1])
 
     def _intent(
         self,
@@ -299,6 +314,49 @@ class OrderDesk:
                 }
             )
         return found
+
+    def book(self, limit: int = RECENT) -> dict[str, Any]:
+        """The strategy's orders still working, as the item store and the receipts tell them.
+
+        What a node restarting needs to know its orders again: each under the request id it
+        was sent with (its client order id), at the price and with the fill it has now, and
+        where its next receipts will arrive (`follow`, the request of the item standing for
+        it, and `seen`, how many of that item's receipts are already counted).
+        """
+        with self._lock:
+            states = self._orders.states()
+            out = []
+            for kind in ("open", "close"):
+                for written in self._orders.recent(limit, kind):
+                    rid = written.request_id
+                    if rid is None or rid.startswith(OWN_PREFIX):
+                        continue
+                    chain = self._chain(written.id, written)
+                    live = chain[-1]
+                    state = states.get(live.id)
+                    if state is not None and state.status in FINAL:
+                        continue
+                    order = written.action["order"]
+                    price = live.action.get("price") if live is not written else order["price"]
+                    filled = sum(
+                        (Decimal(states[w.id].filled) for w in chain if w.id in states),
+                        Decimal(0),
+                    )
+                    out.append(
+                        {
+                            "request_id": rid,
+                            "item": live.id,
+                            "follow": live.request_id,
+                            "seen": 0 if state is None else len(state.steps),
+                            "instrument": order["instrument"],
+                            "side": order["side"],
+                            "size": order["size"],
+                            "price": price,
+                            "filled": format(filled.normalize(), "f"),
+                            "own_filled": "0" if state is None else state.filled,
+                        }
+                    )
+            return {"orders": out}
 
 
 _AGAIN = (

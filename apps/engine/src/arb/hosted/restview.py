@@ -100,6 +100,10 @@ class RestRiskView:
                 out.append(Position(self._with_suffix(contract), contracts))
         return out
 
+    def avg_open_price(self, instrument_id: str) -> Decimal | None:
+        """The venue's average open price of a position; None where it reports none."""
+        return self._account().avg_prices.get(self._symbol(instrument_id))
+
     def working_sell_contracts(self) -> Decimal:
         return self._working_sells()
 

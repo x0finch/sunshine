@@ -5,7 +5,7 @@ import hashlib
 import hmac
 import os
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
@@ -43,6 +43,8 @@ class AccountSnapshot:
     positions: dict[str, Decimal]
     # Venue-reported floating profit on the option positions, in coin.
     unrealized: Decimal = Decimal(0)
+    # The venue's average open price of each position, where it reports one.
+    avg_prices: dict[str, Decimal] = field(default_factory=dict)
 
 
 def _decimal(raw: Any) -> Decimal | None:
@@ -285,10 +287,20 @@ class OkxRest:
             "/api/v5/account/positions", {"instType": "OPTION", "instFamily": family}, signed=True
         )
         positions: dict[str, Decimal] = {}
+        cost: dict[str, Decimal] = {}
         unrealized = Decimal(0)
         for row in rows:
             size = _decimal(row.get("pos"))
             if size:
                 positions[row["instId"]] = positions.get(row["instId"], Decimal(0)) + size
                 unrealized += _decimal(row.get("upl")) or Decimal(0)
-        return AccountSnapshot(datetime.now(UTC), equity, margin_ratio, positions, unrealized)
+                avg = _decimal(row.get("avgPx"))
+                if avg is not None:
+                    cost[row["instId"]] = cost.get(row["instId"], Decimal(0)) + abs(size) * avg
+        # Weighted by size where the venue reports more than one row for an instrument.
+        avg_prices = {
+            i: cost[i] / abs(positions[i]) for i in cost if positions.get(i, Decimal(0)) != 0
+        }
+        return AccountSnapshot(
+            datetime.now(UTC), equity, margin_ratio, positions, unrealized, avg_prices
+        )

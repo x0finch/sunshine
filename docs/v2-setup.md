@@ -518,8 +518,25 @@ it to its node with `ImportableStrategyConfig`, as the built-in strategies are l
     be repriced or cancelled once placed;
   - write files (its directory is read-only and nothing else is writable), keep state
     across restarts, or read any key but its read-only one;
-  - see orders placed before its last restart: the node starts with an empty order cache.
-    The item store keeps them, and the warden still finds a close's open there.
+  - use a request id starting `warden-`: those are the warden's own orders.
+- **After a restart** the node reconciles with its warden before the strategy starts: the
+  orders still working, from the item store and the signer's receipts, under the client
+  order ids they were sent with and with what they have filled; and the positions, from the
+  venue, with the venue's average open price (a position the venue gives no open price
+  for is left out, and logged). A strategy receives the events of those orders only once
+  it claims them, with the framework's `external_order_instrument_ids`. That field is set
+  when the config object is made, so a config class sets it in `__new__`, as the example
+  below does.
+- **The risk layer is the warden's**, the same for every strategy and run from the warden's
+  own reads of the venue and the receipts, never from what the code says: the continuous
+  monitor (every `sample_interval_secs` of the risk file), the daily reconciliation at
+  `reconcile_time_utc` (the venue's positions against what the strategy's orders filled;
+  a difference halts), and the trading state, which only tightens. When the monitor calls
+  for a forced close, the warden cancels the strategy's working orders and buys each short
+  back itself, through the same gate and `OrderRouter`: one order at a time, naming the
+  open it closes, at the ask but never above mark plus `max_buy_premium_to_mark`, repriced
+  at most every 30 seconds. While it runs, the warden refuses every order of the code's
+  but a cancel.
 
 A minimal bundle, `strategy.py`, with `code.entry` `strategy:Seller` and settings
 `{"instrument": "BTC-USD-270326-60000-P.OKX", "contracts": "1"}`:
@@ -533,6 +550,11 @@ from nautilus_trader.trading import Strategy
 
 
 class SellerConfig(StrategyConfig):
+    # Claims the orders on its instrument that the node finds after a restart.
+    def __new__(cls, *, instrument, **_other):
+        ids = [InstrumentId.from_str(instrument)]
+        return super().__new__(cls, external_order_instrument_ids=ids)
+
     def __init__(self, *, instrument, contracts, **_other):
         super().__init__()
         self.instrument = instrument

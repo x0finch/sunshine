@@ -39,11 +39,18 @@ from nautilus_trader.model import (
     AccountType,
     ClientOrderId,
     Currency,
+    ExecutionMassStatus,
+    InstrumentId,
     LiquiditySide,
     Money,
     OmsType,
     OrderSide,
+    OrderStatus,
+    OrderStatusReport,
     OrderType,
+    PositionSide,
+    PositionStatusReport,
+    TimeInForce,
     TradeId,
     Venue,
     VenueOrderId,
@@ -113,6 +120,7 @@ class WardenExecutionClient(ExecutionClient):
             oms_type=OmsType.NETTING,
         )
         self._suffix = f".{config.venue}"
+        self._venue = config.venue
         self._link = WardenLink(config.socket, config.strategy)
         self._following: dict[str, _Followed] = {}
         self._unanswered: list[_Unanswered] = []
@@ -127,10 +135,73 @@ class WardenExecutionClient(ExecutionClient):
     async def _disconnect(self) -> None:
         await self._link.close()
 
-    async def _generate_mass_status(self, lookback_mins: int | None) -> None:
-        # The node starts with no orders of its own; the item store keeps what was placed
-        # before, and the warden finds a close's open there.
-        return None
+    async def _generate_mass_status(self, lookback_mins: int | None) -> ExecutionMassStatus:
+        """What the node had before it started, from the warden: its orders still working,
+        from the item store and the signer's receipts, and its positions, from the venue.
+
+        The framework reconciles its cache with these at start, so a strategy that restarts
+        finds its working orders, under the client order ids it gave them, and its positions.
+        """
+        orders = await self._link.book()
+        book = await self._link.account()
+        now = self.clock.timestamp_ns()
+        mass = ExecutionMassStatus(self.client_id, self.account_id, Venue(self._venue), now)
+        reports = []
+        for o in orders:
+            instrument_id = InstrumentId.from_str(o["instrument"] + self._suffix)
+            instrument = self.cache.instrument(instrument_id)
+            if instrument is None:
+                log.warning(f"{o['request_id']}: {instrument_id} is not loaded; not reconciled")
+                continue
+            filled = Decimal(o["filled"])
+            reports.append(
+                OrderStatusReport(
+                    self.account_id,
+                    instrument_id,
+                    VenueOrderId(o["item"]),
+                    OrderSide.SELL if o["side"] == "sell" else OrderSide.BUY,
+                    OrderType.LIMIT,
+                    TimeInForce.GTC,
+                    OrderStatus.PARTIALLY_FILLED if filled > 0 else OrderStatus.ACCEPTED,
+                    instrument.make_qty(Decimal(o["size"])),
+                    instrument.make_qty(filled),
+                    now,
+                    now,
+                    now,
+                    client_order_id=ClientOrderId(o["request_id"]),
+                    price=instrument.make_price(Decimal(o["price"])),
+                )
+            )
+            self._following[o["request_id"]] = _Followed(
+                o["follow"], o["item"], seen=int(o["seen"]), filled=Decimal(o["own_filled"])
+            )
+        mass.add_order_reports(reports)
+        positions = []
+        for held in book.get("positions", []):
+            # The warden names a position with the engine's id, which carries the venue.
+            symbol = str(held["instrument"]).removesuffix(self._suffix)
+            instrument_id = InstrumentId.from_str(symbol + self._suffix)
+            instrument = self.cache.instrument(instrument_id)
+            contracts = Decimal(held["contracts"])
+            if instrument is None or contracts == 0:
+                continue
+            if "avg_price" not in held:
+                # The framework recovers a position only with its open price.
+                log.warning(f"{instrument_id}: the venue gave no open price; not reconciled")
+                continue
+            positions.append(
+                PositionStatusReport(
+                    self.account_id,
+                    instrument_id,
+                    PositionSide.SHORT if contracts < 0 else PositionSide.LONG,
+                    instrument.make_qty(abs(contracts)),
+                    now,
+                    now,
+                    avg_px_open=Decimal(held["avg_price"]),
+                )
+            )
+        mass.add_position_reports(positions)
+        return mass
 
     async def _report_account(self) -> None:
         book = await self._link.account()
@@ -264,13 +335,10 @@ class WardenExecutionClient(ExecutionClient):
                 self._reject(order, DRY_RUN if status == "submitted" else detail)
         elif kind == "reprice":
             if placed:
-                # The signer replaces the order: its receipts now arrive under this request.
-                before = self._following.get(asked.order_id)
-                self._following[asked.order_id] = _Followed(
-                    asked.request_id,
-                    str(item),
-                    filled=before.filled if before else Decimal(0),
-                )
+                # The signer replaces the order: its receipts now arrive under this request,
+                # and count the new item's own fill, from zero (a reprice is cut to what its
+                # parent left unfilled).
+                self._following[asked.order_id] = _Followed(asked.request_id, str(item))
                 self.generate_order_updated(
                     order,
                     VenueOrderId(str(item)),

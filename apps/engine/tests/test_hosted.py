@@ -13,6 +13,7 @@ import socket
 import tempfile
 import threading
 from collections.abc import Callable, Iterator
+from datetime import time, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -25,6 +26,7 @@ from arb.core.types import OptionKind, Position
 from arb.hosted.desk import OrderDesk
 from arb.hosted.egress import Egress, check_request
 from arb.hosted.fake_okx import FakeOkx
+from arb.hosted.guard import Guard
 from arb.hosted.relay import Relay
 from arb.hosted.warden import Trusted, VenueIds, follow, serve
 from arb.hosted.wire import Lines, ask
@@ -51,6 +53,8 @@ from tests.fakes import (
 from tests.hosted_node import SCRIPTED, HostedNode, temporary_directory
 
 NOW = utc(2026, 11, 2)
+# After NOW, so the first round of a warden built in a test does not reconcile.
+RECONCILE_AT = time(23, 0)
 PUT = contract(utc(2026, 11, 13), 90000, OptionKind.PUT)
 SYMBOL = PUT.instrument_id.removesuffix(".OKX")
 MANIFEST = {
@@ -72,6 +76,7 @@ class Process:
     broker: SignerBroker
     store: MemoryStore
     events: RecordingEvents
+    guard: Guard
 
 
 def _process(
@@ -93,10 +98,25 @@ def _process(
     )
     broker = SignerBroker(client)
     store, events = MemoryStore(), RecordingEvents()
-    gate = RiskGate(limits, world, risk_state or store, lambda: True)
-    router = OrderRouter(gate, VenueIds(broker, "OKX"), risk_state or store, events, dry_run)
-    desk = OrderDesk(MANIFEST, router, _venue_contract(world), "OKX", lambda: NOW, broker)
-    return Process(desk, broker, store, events)
+    state = risk_state or store
+    gate = RiskGate(limits, world, state, lambda: True)
+    router = OrderRouter(gate, VenueIds(broker, "OKX"), state, events, dry_run)
+    guard = Guard(
+        limits,
+        world,
+        router,
+        broker,
+        state,
+        events,
+        lambda symbol: world.contract(f"{symbol}.OKX"),
+        timedelta(seconds=60),
+        RECONCILE_AT,
+    )
+    guard.start()
+    desk = OrderDesk(
+        MANIFEST, router, _venue_contract(world), "OKX", lambda: NOW, broker, guard.blocked
+    )
+    return Process(desk, broker, store, events, guard)
 
 
 def _venue_contract(world: FakeWorld):  # type: ignore[no-untyped-def]
@@ -115,7 +135,12 @@ def _account(world: FakeWorld, desk: OrderDesk) -> Callable[[], dict[str, Any]]:
             "currency": "BTC",
             "equity": None if world.equity_value is None else str(world.equity_value),
             "positions": [
-                {"instrument": p.contract.instrument_id, "contracts": str(p.contracts)}
+                # The fake venue opened every position at the same price.
+                {
+                    "instrument": p.contract.instrument_id,
+                    "contracts": str(p.contracts),
+                    "avg_price": "0.015",
+                }
                 for p in world.held
             ],
             "opens": desk.opens(),
@@ -375,7 +400,12 @@ def test_an_order_whose_answer_was_lost_is_asked_about_again_and_placed_once(
                         flaky.close()
                         serve(hosted.desk, path, _account(hosted.world, hosted.desk))
                         return
-                    lines.write(_account(hosted.world, hosted.desk)())
+                    # The node's other questions, as the real warden answers them.
+                    answers = {
+                        "account": _account(hosted.world, hosted.desk),
+                        "book": hosted.desk.book,
+                    }
+                    lines.write(answers[message["op"]]())
 
     threading.Thread(target=serve_until_an_order, daemon=True).start()
     node = hosted.run(SELL)
@@ -422,6 +452,56 @@ class Broken(Strategy):
     def on_start(self):
         raise RuntimeError("no")
 """
+
+
+def test_a_restarted_node_knows_its_working_order_and_its_position_and_can_cancel_it(
+    hosted: Hosted,
+) -> None:
+    first = hosted.run(SELL)
+    first.expect("OrderSubmitted", order="a")
+    [order_id] = hosted.items(1)
+    hosted.receipts(order_id, "working")
+    accepted = first.expect("OrderAccepted", order="a")
+    first.close()
+    # Meanwhile the venue holds a short the strategy's node never heard of.
+    hosted.world.held.append(Position(PUT, Decimal(-2)))
+    again = hosted.run({"do": "known"}, {"do": "cancel", "name": accepted["id"]})
+    known = again.expect("known")
+    assert known["orders"] == [
+        {
+            "id": accepted["id"],
+            "status": "ACCEPTED",
+            "side": "SELL",
+            "price": "0.0155",
+            "filled": "0",
+            "item": order_id,
+        }
+    ]
+    assert Decimal(known["position"]) == Decimal(-2)
+    # Cancelled under the id the first node gave it; the cancel names the open's item.
+    hosted.items(2)
+    assert _actions(hosted.tables)[1] == {"kind": "cancel", "parent": order_id}
+    hosted.receipts(order_id, "canceled")
+    assert again.expect("OrderCanceled", id=accepted["id"])
+    assert len(hosted.tables.items) == 2
+
+
+def test_a_restarted_node_follows_a_partly_filled_order_and_is_told_only_the_new_fill(
+    hosted: Hosted,
+) -> None:
+    first = hosted.run({**SELL, "size": "2"})
+    first.expect("OrderSubmitted", order="a")
+    [order_id] = hosted.items(1)
+    hosted.receipts(order_id, "working")
+    accepted = first.expect("OrderAccepted", order="a")
+    first.close()
+    hosted.receipts(order_id, "partially_filled", fill="1")
+    again = hosted.run({"do": "known"})
+    [known] = again.expect("known")["orders"]
+    assert (known["status"], known["filled"]) == ("PARTIALLY_FILLED", "1")
+    hosted.receipts(order_id, "filled", fill="2")
+    # One contract filled before the restart, so the node is told of the second only.
+    assert again.expect("OrderFilled", id=accepted["id"])["qty"] == "1"
 
 
 def test_a_strategy_that_fails_to_start_ends_its_process(hosted: Hosted) -> None:
@@ -556,7 +636,7 @@ def test_the_code_can_ask_what_became_of_a_request_and_what_its_warden_reads(
     assert hosted.ask({"op": "account"}) == {
         "currency": "BTC",
         "equity": "1",
-        "positions": [{"instrument": PUT.instrument_id, "contracts": "-1"}],
+        "positions": [{"instrument": PUT.instrument_id, "contracts": "-1", "avg_price": "0.015"}],
         "opens": [{"request_id": "open-0009", "instrument": SYMBOL, "size": "1"}],
     }
     # Asking changes nothing, and anything else on the socket is refused.
@@ -853,7 +933,7 @@ def _warden(world: FakeWorld, main: MainDatabase, said: list[str]) -> Trusted:
     mirrored = MirroredStore(main, on_error=said.append)
     mirrored.start(NOW.date())
     process = _process(world, MemoryItemTables(), risk_state=mirrored)
-    return Trusted(process.desk, process.broker, False, lambda: {}, mirrored)
+    return Trusted(process.desk, process.broker, False, lambda: {}, process.guard, mirrored)
 
 
 def test_a_halt_written_to_the_main_database_reaches_a_running_warden_and_a_resume_does_not(
@@ -887,6 +967,120 @@ def test_with_the_main_database_down_an_order_is_still_placed_and_the_failure_is
     assert warden.mirrored is not None
     warden.mirrored.close()
     assert said == ["database write failed: ConnectionError"]
+
+
+# The risk layer in the warden ------------------------------------------------------------------
+# The same for every strategy, from the warden's own reads; the strategy's code is not asked.
+
+
+def _filled_open(world: FakeWorld, tables: MemoryItemTables, p: Process, rid: str) -> str:
+    """An open the signer filled, and the short it left at the venue."""
+    order_id = p.desk.handle(_request(rid, sell())).order_id
+    assert order_id is not None
+    tables.sign("filled", order_id, fill={"size": "1", "avg_price": "0.0155"})
+    p.broker.refresh()
+    world.fill(PUT, Decimal(-1))
+    return order_id
+
+
+def test_a_floating_loss_over_the_limit_makes_the_warden_close_the_short_itself(
+    world: FakeWorld,
+) -> None:
+    tables = MemoryItemTables()
+    p = _process(world, tables)
+    opened = _filled_open(world, tables, p, "open-0001")
+    # The code's own buy, still working, when the loss passes the line.
+    working = p.desk.handle(_request("close-0001", _close("open-0001"))).order_id
+    world.equity_value, world.floating = Decimal("0.8"), Decimal("-0.2")
+    p.guard.round(NOW)
+    assert p.store.get_trading_state()[0] is TradingState.REDUCING
+    # The code's buy is canceled; until the signer confirms it, it may still fill.
+    assert len(tables.items) == 3
+    tables.sign("canceled", working)
+    p.broker.refresh()
+    p.guard.round(NOW + timedelta(seconds=1))
+    # Then the warden's own buy, naming the open, at the ask.
+    actions = _actions(tables)
+    assert actions[2:] == [
+        {"kind": "cancel", "parent": working},
+        {
+            "kind": "close",
+            "parent": opened,
+            "order": {"instrument": SYMBOL, "side": "buy", "size": "1", "price": "0.016"},
+        },
+    ]
+    [own] = [item for item, _, _ in tables.items][3:]
+    assert own["body"]["request_id"].startswith("warden-close-")
+    # Meanwhile the code may cancel but not place.
+    refused = p.desk.handle(_request("close-0002", _close("open-0001")))
+    assert refused.status == "refused" and "the warden is closing" in refused.detail
+    # Bought back: the venue is flat and the strategy's orders are taken again (the gate
+    # still refuses an open while REDUCING).
+    tables.sign("filled", own["id"], fill={"size": "1", "avg_price": "0.016"})
+    p.broker.refresh()
+    world.fill(PUT, Decimal(1))
+    world.floating = None
+    p.guard.round(NOW + timedelta(seconds=30))
+    # It waits for the venue's positions to show the fill before it calls the close done.
+    assert not p.events.alerts[-1].startswith("forced close done")
+    p.guard.round(NOW + timedelta(seconds=45))
+    assert p.events.alerts[-1].startswith("forced close done")
+    reopen = p.desk.handle(_request("open-0002", sell()))
+    assert reopen.status == "refused" and "REDUCING" in reopen.detail
+    assert len(tables.items) == 4
+
+
+def test_a_forced_close_left_unfilled_follows_the_ask_and_never_buys_above_the_ceiling(
+    world: FakeWorld,
+) -> None:
+    tables = MemoryItemTables()
+    p = _process(world, tables)
+    _filled_open(world, tables, p, "open-0001")
+    world.equity_value, world.floating = Decimal("0.8"), Decimal("-0.2")
+    p.guard.round(NOW)
+    own = _ids(tables)[-1]
+    tables.sign("working", own)
+    p.broker.refresh()
+    # The ask runs away, far above mark: the reprice stops at the gate's ceiling.
+    world.add(quote(PUT, "-0.2", bid="0.0150", ask="0.0400", mark="0.0155"))
+    world.touch(NOW)
+    p.guard.round(NOW + timedelta(seconds=31))
+    assert _actions(tables)[-1] == {"kind": "reprice", "parent": own, "price": "0.0232"}
+
+
+def test_a_daily_loss_over_the_limit_halts_and_pulls_the_strategys_working_orders(
+    world: FakeWorld,
+) -> None:
+    tables = MemoryItemTables()
+    p = _process(world, tables)
+    p.guard.round(NOW)
+    working = p.desk.handle(_request("open-0001", sell())).order_id
+    world.equity_value = Decimal("0.9")
+    p.guard.round(NOW + timedelta(seconds=61))
+    assert p.store.get_trading_state()[0] is TradingState.HALTED
+    assert _actions(tables)[-1] == {"kind": "cancel", "parent": working}
+    assert p.desk.handle(_request("open-0002", sell())).status == "refused"
+
+
+def test_at_the_reconcile_time_a_venue_position_the_orders_do_not_explain_halts(
+    world: FakeWorld,
+) -> None:
+    tables = MemoryItemTables()
+    p = _process(world, tables)
+    _filled_open(world, tables, p, "open-0001")
+    p.guard.round(NOW.replace(hour=23, minute=1))
+    assert p.store.get_trading_state()[0] is TradingState.ACTIVE
+    # Someone sold another contract outside the platform.
+    world.fill(PUT, Decimal(-1))
+    p.guard.round(NOW.replace(hour=23, minute=2) + timedelta(days=1))
+    state, reason = p.store.get_trading_state()
+    assert state is TradingState.HALTED and "reconciliation mismatch" in reason
+
+
+def test_the_strategy_cannot_send_a_request_under_the_wardens_own_ids(world: FakeWorld) -> None:
+    p = _process(world, MemoryItemTables())
+    outcome = p.desk.handle(_request("warden-close-1", sell()))
+    assert outcome.status == "refused" and "warden" in outcome.detail
 
 
 # The egress proxy ---------------------------------------------------------------------------

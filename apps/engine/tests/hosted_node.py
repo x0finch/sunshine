@@ -42,6 +42,12 @@ def say(**event):
 
 
 class ScriptedConfig(StrategyConfig):
+    # The base's own fields are set when the object is made, not in __init__. This claims
+    # the orders on its instrument that the node finds at start, after a restart.
+    def __new__(cls, *, instrument, steps, **_kwargs):
+        ids = [InstrumentId.from_str(instrument)]
+        return super().__new__(cls, external_order_instrument_ids=ids)
+
     def __init__(self, *, instrument, steps, **_kwargs):
         super().__init__()
         self.instrument = instrument
@@ -117,6 +123,26 @@ class Scripted(Strategy):
             self.modify_order(self._orders[name].client_order_id, quantity=quantity)
         elif do == "cancel":
             self.cancel_order(self._orders[name].client_order_id)
+        elif do == "known":
+            # What the node knows at start of orders and positions it did not place itself.
+            orders = self.cache.orders_open(instrument_id=self._instrument_id)
+            for order in orders:
+                self._orders.setdefault(str(order.client_order_id), order)
+            say(
+                event="known",
+                orders=[
+                    {
+                        "id": str(o.client_order_id),
+                        "status": o.status.name,
+                        "side": o.side.name,
+                        "price": str(o.price),
+                        "filled": str(o.filled_qty),
+                        "item": str(o.venue_order_id),
+                    }
+                    for o in orders
+                ],
+                position=str(self.portfolio.net_position(self._instrument_id)),
+            )
         elif do == "report":
             order = self.cache.order(self._orders[name].client_order_id)
             position = self.portfolio.net_position(self._instrument_id)
@@ -140,6 +166,7 @@ class Scripted(Strategy):
             id=str(event.client_order_id),
             reason=str(getattr(event, "reason", "") or ""),
             venue_order_id=str(getattr(event, "venue_order_id", "") or ""),
+            qty=str(getattr(event, "last_qty", "") or ""),
         )
         self._seen.append(kind)
 """
@@ -156,7 +183,8 @@ class HostedNode:
         strategy: str = "Agent-001",
     ) -> None:
         """`directory` holds `sock/orders.sock`, served by the test's warden."""
-        (directory / "code").mkdir()
+        # A node started again in the same directory finds its code there as before.
+        (directory / "code").mkdir(exist_ok=True)
         for name, text in code.items():
             (directory / "code" / name).write_text(text)
         (directory / "settings.json").write_text(json.dumps(settings))

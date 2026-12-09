@@ -20,7 +20,7 @@ import threading
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from functools import partial
 from pathlib import Path
@@ -30,6 +30,7 @@ from arb.config import CONFIG_DIR, env_flag, load_risk, trading_enabled
 from arb.core.ports import DecisionRecord, FillRecord, Store, TradingState
 from arb.core.types import OrderIntent, Position
 from arb.hosted.desk import OrderDesk, Outcome
+from arb.hosted.guard import Guard
 from arb.hosted.restview import RestRiskView
 from arb.hosted.wire import Lines, WireError, remote_socket
 from arb.items.broker import SignerBroker
@@ -115,6 +116,8 @@ class Desk(Protocol):
 
     def recent(self) -> dict[str, Any]: ...
 
+    def book(self) -> dict[str, Any]: ...
+
 
 def serve(
     desk: Desk,
@@ -126,9 +129,10 @@ def serve(
     """Order requests over `path`, one at a time: one live order path per strategy.
 
     The peer may also ask what became of a request (`status`), for the strategy's latest
-    orders (`recent`) and what this process reads of the account (`account`); none of
-    these changes anything. With `orders` false the socket answers only those: a hosted
-    strategy's warden serves the control API so, for its agent to read outcomes by.
+    orders (`recent`), for its orders still working (`book`) and what this process reads
+    of the account (`account`); none of these changes anything. With `orders` false the
+    socket answers only those: a hosted strategy's warden serves the control API so, for
+    its agent to read outcomes by.
     """
     if os.path.exists(path):
         os.unlink(path)
@@ -161,6 +165,10 @@ def serve(
                 if op == "account":
                     with lock:
                         lines.write(_answer(account))
+                    continue
+                if op == "book":
+                    with lock:
+                        lines.write(_answer(desk.book))
                     continue
                 if op != "order" or not orders:
                     lines.write({"status": "refused", "detail": "expected an order"})
@@ -207,8 +215,7 @@ def account_reader(view: RestRiskView, desk: OrderDesk, currency: str) -> Accoun
         try:
             equity = view.equity()
             out["positions"] = [
-                {"instrument": p.contract.instrument_id, "contracts": str(p.contracts)}
-                for p in view.positions()
+                _held(p, view.avg_open_price(p.contract.instrument_id)) for p in view.positions()
             ]
             out["equity"] = None if equity is None else str(equity)
         except Exception as e:
@@ -217,6 +224,13 @@ def account_reader(view: RestRiskView, desk: OrderDesk, currency: str) -> Accoun
         return out
 
     return read
+
+
+def _held(position: Position, avg_price: Decimal | None) -> dict[str, str]:
+    held = {"instrument": position.contract.instrument_id, "contracts": str(position.contracts)}
+    if avg_price is not None:
+        held["avg_price"] = str(avg_price)
+    return held
 
 
 def _store(strategy: str) -> tuple[Store, MirroredStore | None]:
@@ -240,6 +254,8 @@ class Trusted:
     broker: SignerBroker
     dry_run: bool
     account: Account
+    # The risk layer: monitor, trading state and forced close, from this process's reads.
+    guard: Guard
     # The copy of the main database's risk state the gate reads; None without a database.
     mirrored: MirroredStore | None = None
 
@@ -263,20 +279,41 @@ def trusted(strategy: str, manifest: Mapping[str, Any]) -> Trusted:
         okx, family, venue, broker.working_sell_contracts, lambda: datetime.now(UTC)
     )
     dry_run = env_flag("DRY_RUN", True)
+    events = LogEvents(strategy)
     gate = RiskGate(risk.limits, view, store, trading_enabled)
-    router = OrderRouter(gate, VenueIds(broker, venue), store, LogEvents(strategy), dry_run)
+    router = OrderRouter(gate, VenueIds(broker, venue), store, events, dry_run)
+    guard = Guard(
+        risk.limits,
+        view,
+        router,
+        broker,
+        store,
+        events,
+        lambda symbol: view.contract(f"{symbol}.{venue}"),
+        timedelta(seconds=risk.sample_interval_secs),
+        risk.reconcile_time,
+    )
+    # A restart never resumes trading: the persisted state applies before any order.
+    guard.start()
     desk = OrderDesk(
-        manifest, router, view.venue_contract, venue, lambda: datetime.now(UTC), broker
+        manifest,
+        router,
+        view.venue_contract,
+        venue,
+        lambda: datetime.now(UTC),
+        broker,
+        guard.blocked,
     )
     account = account_reader(view, desk, family.split("-")[0])
-    return Trusted(desk, broker, dry_run, account, mirrored)
+    return Trusted(desk, broker, dry_run, account, guard, mirrored)
 
 
 def follow(t: Trusted) -> None:
     """What the process reads beside the order path, every round; never raises.
 
     The signer's receipts, which every order's state comes from, and a halt written to the
-    main database by the supervisor or a human. Neither failing stops an order.
+    main database by the supervisor or a human. Neither failing stops an order. Then the
+    risk layer's round: its samples, the daily reconciliation and a forced close.
     """
     try:
         t.broker.refresh()
@@ -287,6 +324,7 @@ def follow(t: Trusted) -> None:
             t.mirrored.pull_trading_state()
         except Exception:
             log.exception("the trading state could not be read from the main database")
+    t.guard.round(datetime.now(UTC))
 
 
 def main() -> None:

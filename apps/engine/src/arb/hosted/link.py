@@ -8,6 +8,8 @@ is a question the warden answers after its own checks. One question at a time, i
                                                      then the signer's receipts
     {"op": "account"}                            ->  equity, positions and placed opens, as the
                                                      warden reads them with the read-only key
+    {"op": "book"}                               ->  the strategy's orders still working, for
+                                                     the node to know them again after a restart
 """
 
 from __future__ import annotations
@@ -111,6 +113,12 @@ class WardenLink:
 
     async def account(self) -> dict[str, Any]:
         return await self._ask({"op": "account"})
+
+    async def book(self) -> list[dict[str, Any]]:
+        orders = (await self._ask({"op": "book"})).get("orders")
+        if not isinstance(orders, list):
+            raise LinkDown("the warden could not read the strategy's orders")
+        return orders
 
     async def close(self) -> None:
         writer, self._reader, self._writer = self._writer, None, None
