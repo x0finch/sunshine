@@ -1,0 +1,467 @@
+{
+  "description": "Version 2 registrations (contracts/schemas/registration.v2.schema.json). An enable carries the whole manifest (the hosted one in manifest.json); its item_public_key is the RFC 8032 test key of vectors.json.",
+  "valid": [
+    {
+      "name": "enable",
+      "registration": {
+        "id": "0007a99df3bdc519c05c0f7eaf8d20ba8552aab43b229be1975172bf7f70d540",
+        "body": {
+          "version": 2,
+          "type": "strategy_registration",
+          "action": "enable",
+          "strategy": "SmaStrike-002",
+          "manifest": {
+            "version": 1,
+            "type": "strategy_manifest",
+            "id": "SmaStrike-002",
+            "title": "Sell two-week BTC puts at the 30-day average",
+            "description": "Sells one put about 14 days out, struck at the 30-day moving average.",
+            "mode": "hosted",
+            "subaccount": "sub-btc-01",
+            "code": {
+              "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
+              "entry": "strategy:Strategy"
+            },
+            "settings_hash": "0dd0b1aef4095ac1453b14e69950db3e5c42b6b646642fa6b332bdeb140b6062",
+            "risk": {
+              "name": "risk.yaml",
+              "hash": "abababababababababababababababababababababababababababababababab"
+            },
+            "keys": [
+              {
+                "slot": "main-trade",
+                "venue": "okx",
+                "permission": "trade"
+              },
+              {
+                "slot": "main-read",
+                "venue": "okx",
+                "permission": "read"
+              }
+            ],
+            "limits": {
+              "instruments": ["BTC-USD-"],
+              "max_size": "5",
+              "price_band": "0.05",
+              "max_orders_per_day": 5,
+              "max_open_contracts": "20",
+              "max_notional": "2"
+            },
+            "hosts": ["www.okx.com"],
+            "previous": null
+          },
+          "item_public_key": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+          "nonce": "0123456789abcdef0123456789abcdef",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      },
+      "manifest_hash": "ef0e11ade1b6cb9c5377a11d04ec73d7246945d4378ddef8bb788300e3880a74"
+    },
+    {
+      "name": "disable",
+      "registration": {
+        "id": "85248fb840eabf0c6efb3fbc1ddb9feaadec209efde615a19c8dff80944556ae",
+        "body": {
+          "version": 2,
+          "type": "strategy_registration",
+          "action": "disable",
+          "strategy": "SmaStrike-002",
+          "manifest_hash": "ef0e11ade1b6cb9c5377a11d04ec73d7246945d4378ddef8bb788300e3880a74",
+          "nonce": "fedcba9876543210fedcba9876543210",
+          "expires_at": "2026-12-09T09:20:00Z"
+        }
+      },
+      "manifest_hash": "ef0e11ade1b6cb9c5377a11d04ec73d7246945d4378ddef8bb788300e3880a74"
+    }
+  ],
+  "invalid": [
+    {
+      "name": "a strategy other than the manifest's id",
+      "by": "code",
+      "record": {
+        "id": "1c64c96cfb43f4142fc0df02703b2e96ef3474c7d1389650eebb4fbbaed27f48",
+        "body": {
+          "version": 2,
+          "type": "strategy_registration",
+          "action": "enable",
+          "strategy": "SmaStrike-003",
+          "manifest": {
+            "version": 1,
+            "type": "strategy_manifest",
+            "id": "SmaStrike-002",
+            "title": "Sell two-week BTC puts at the 30-day average",
+            "description": "Sells one put about 14 days out, struck at the 30-day moving average.",
+            "mode": "hosted",
+            "subaccount": "sub-btc-01",
+            "code": {
+              "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
+              "entry": "strategy:Strategy"
+            },
+            "settings_hash": "0dd0b1aef4095ac1453b14e69950db3e5c42b6b646642fa6b332bdeb140b6062",
+            "risk": {
+              "name": "risk.yaml",
+              "hash": "abababababababababababababababababababababababababababababababab"
+            },
+            "keys": [
+              {
+                "slot": "main-trade",
+                "venue": "okx",
+                "permission": "trade"
+              },
+              {
+                "slot": "main-read",
+                "venue": "okx",
+                "permission": "read"
+              }
+            ],
+            "limits": {
+              "instruments": ["BTC-USD-"],
+              "max_size": "5",
+              "price_band": "0.05",
+              "max_orders_per_day": 5,
+              "max_open_contracts": "20",
+              "max_notional": "2"
+            },
+            "hosts": ["www.okx.com"],
+            "previous": null
+          },
+          "item_public_key": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+          "nonce": "0123456789abcdef0123456789abcdef",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    },
+    {
+      "name": "an id that is not the body's hash",
+      "by": "code",
+      "record": {
+        "id": "0000000000000000000000000000000000000000000000000000000000000000",
+        "body": {
+          "version": 2,
+          "type": "strategy_registration",
+          "action": "enable",
+          "strategy": "SmaStrike-002",
+          "manifest": {
+            "version": 1,
+            "type": "strategy_manifest",
+            "id": "SmaStrike-002",
+            "title": "Sell two-week BTC puts at the 30-day average",
+            "description": "Sells one put about 14 days out, struck at the 30-day moving average.",
+            "mode": "hosted",
+            "subaccount": "sub-btc-01",
+            "code": {
+              "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
+              "entry": "strategy:Strategy"
+            },
+            "settings_hash": "0dd0b1aef4095ac1453b14e69950db3e5c42b6b646642fa6b332bdeb140b6062",
+            "risk": {
+              "name": "risk.yaml",
+              "hash": "abababababababababababababababababababababababababababababababab"
+            },
+            "keys": [
+              {
+                "slot": "main-trade",
+                "venue": "okx",
+                "permission": "trade"
+              },
+              {
+                "slot": "main-read",
+                "venue": "okx",
+                "permission": "read"
+              }
+            ],
+            "limits": {
+              "instruments": ["BTC-USD-"],
+              "max_size": "5",
+              "price_band": "0.05",
+              "max_orders_per_day": 5,
+              "max_open_contracts": "20",
+              "max_notional": "2"
+            },
+            "hosts": ["www.okx.com"],
+            "previous": null
+          },
+          "item_public_key": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+          "nonce": "0123456789abcdef0123456789abcdef",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    },
+    {
+      "name": "an enable whose manifest is invalid",
+      "by": "schema",
+      "record": {
+        "id": "cedf7adfd8500e1d48d307630c2113fe03b99442df84bab394f3393cc1cac61e",
+        "body": {
+          "version": 2,
+          "type": "strategy_registration",
+          "action": "enable",
+          "strategy": "SmaStrike-002",
+          "manifest": {
+            "version": 1,
+            "type": "strategy_manifest",
+            "id": "SmaStrike-002",
+            "title": "Sell two-week BTC puts at the 30-day average",
+            "description": "Sells one put about 14 days out, struck at the 30-day moving average.",
+            "mode": "hosted",
+            "subaccount": "sub-btc-01",
+            "code": {
+              "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
+              "entry": "strategy:Strategy"
+            },
+            "settings_hash": "0dd0b1aef4095ac1453b14e69950db3e5c42b6b646642fa6b332bdeb140b6062",
+            "risk": {
+              "name": "risk.yaml",
+              "hash": "abababababababababababababababababababababababababababababababab"
+            },
+            "keys": [
+              {
+                "slot": "main-trade",
+                "venue": "okx",
+                "permission": "trade"
+              }
+            ],
+            "limits": {
+              "instruments": ["BTC-USD-"],
+              "max_size": "5",
+              "price_band": "0.05",
+              "max_orders_per_day": 5,
+              "max_open_contracts": "20",
+              "max_notional": "2"
+            },
+            "hosts": ["www.okx.com"],
+            "previous": null
+          },
+          "item_public_key": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+          "nonce": "0123456789abcdef0123456789abcdef",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    },
+    {
+      "name": "an enable with a manifest hash beside it",
+      "by": "schema",
+      "record": {
+        "id": "0329807e4443eea2ed42a983180088cec2b3bf535d008f9b3a7f9860158fc6bd",
+        "body": {
+          "version": 2,
+          "type": "strategy_registration",
+          "action": "enable",
+          "strategy": "SmaStrike-002",
+          "manifest": {
+            "version": 1,
+            "type": "strategy_manifest",
+            "id": "SmaStrike-002",
+            "title": "Sell two-week BTC puts at the 30-day average",
+            "description": "Sells one put about 14 days out, struck at the 30-day moving average.",
+            "mode": "hosted",
+            "subaccount": "sub-btc-01",
+            "code": {
+              "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
+              "entry": "strategy:Strategy"
+            },
+            "settings_hash": "0dd0b1aef4095ac1453b14e69950db3e5c42b6b646642fa6b332bdeb140b6062",
+            "risk": {
+              "name": "risk.yaml",
+              "hash": "abababababababababababababababababababababababababababababababab"
+            },
+            "keys": [
+              {
+                "slot": "main-trade",
+                "venue": "okx",
+                "permission": "trade"
+              },
+              {
+                "slot": "main-read",
+                "venue": "okx",
+                "permission": "read"
+              }
+            ],
+            "limits": {
+              "instruments": ["BTC-USD-"],
+              "max_size": "5",
+              "price_band": "0.05",
+              "max_orders_per_day": 5,
+              "max_open_contracts": "20",
+              "max_notional": "2"
+            },
+            "hosts": ["www.okx.com"],
+            "previous": null
+          },
+          "item_public_key": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+          "nonce": "0123456789abcdef0123456789abcdef",
+          "expires_at": "2026-12-09T09:10:00Z",
+          "manifest_hash": "ef0e11ade1b6cb9c5377a11d04ec73d7246945d4378ddef8bb788300e3880a74"
+        }
+      }
+    },
+    {
+      "name": "an enable without an item key",
+      "by": "schema",
+      "record": {
+        "id": "a1639e63c161808c3ef48dbae8c278dc134a650cbafd268f8ae6ceba1afc17b2",
+        "body": {
+          "version": 2,
+          "type": "strategy_registration",
+          "action": "enable",
+          "strategy": "SmaStrike-002",
+          "manifest": {
+            "version": 1,
+            "type": "strategy_manifest",
+            "id": "SmaStrike-002",
+            "title": "Sell two-week BTC puts at the 30-day average",
+            "description": "Sells one put about 14 days out, struck at the 30-day moving average.",
+            "mode": "hosted",
+            "subaccount": "sub-btc-01",
+            "code": {
+              "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
+              "entry": "strategy:Strategy"
+            },
+            "settings_hash": "0dd0b1aef4095ac1453b14e69950db3e5c42b6b646642fa6b332bdeb140b6062",
+            "risk": {
+              "name": "risk.yaml",
+              "hash": "abababababababababababababababababababababababababababababababab"
+            },
+            "keys": [
+              {
+                "slot": "main-trade",
+                "venue": "okx",
+                "permission": "trade"
+              },
+              {
+                "slot": "main-read",
+                "venue": "okx",
+                "permission": "read"
+              }
+            ],
+            "limits": {
+              "instruments": ["BTC-USD-"],
+              "max_size": "5",
+              "price_band": "0.05",
+              "max_orders_per_day": 5,
+              "max_open_contracts": "20",
+              "max_notional": "2"
+            },
+            "hosts": ["www.okx.com"],
+            "previous": null
+          },
+          "nonce": "0123456789abcdef0123456789abcdef",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    },
+    {
+      "name": "a disable carrying a manifest",
+      "by": "schema",
+      "record": {
+        "id": "18c610165f5b75ae6c55598ce1689cd4716bdfc90dc672a3fc154e71ab59c394",
+        "body": {
+          "version": 2,
+          "type": "strategy_registration",
+          "action": "disable",
+          "strategy": "SmaStrike-002",
+          "manifest_hash": "ef0e11ade1b6cb9c5377a11d04ec73d7246945d4378ddef8bb788300e3880a74",
+          "nonce": "fedcba9876543210fedcba9876543210",
+          "expires_at": "2026-12-09T09:20:00Z",
+          "manifest": {
+            "version": 1,
+            "type": "strategy_manifest",
+            "id": "SmaStrike-002",
+            "title": "Sell two-week BTC puts at the 30-day average",
+            "description": "Sells one put about 14 days out, struck at the 30-day moving average.",
+            "mode": "hosted",
+            "subaccount": "sub-btc-01",
+            "code": {
+              "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
+              "entry": "strategy:Strategy"
+            },
+            "settings_hash": "0dd0b1aef4095ac1453b14e69950db3e5c42b6b646642fa6b332bdeb140b6062",
+            "risk": {
+              "name": "risk.yaml",
+              "hash": "abababababababababababababababababababababababababababababababab"
+            },
+            "keys": [
+              {
+                "slot": "main-trade",
+                "venue": "okx",
+                "permission": "trade"
+              },
+              {
+                "slot": "main-read",
+                "venue": "okx",
+                "permission": "read"
+              }
+            ],
+            "limits": {
+              "instruments": ["BTC-USD-"],
+              "max_size": "5",
+              "price_band": "0.05",
+              "max_orders_per_day": 5,
+              "max_open_contracts": "20",
+              "max_notional": "2"
+            },
+            "hosts": ["www.okx.com"],
+            "previous": null
+          }
+        }
+      }
+    },
+    {
+      "name": "version 1's clear fields",
+      "by": "schema",
+      "record": {
+        "id": "39ccc470fac3d698487031def05d73e0196ba913abac94b5e2dbd56367777426",
+        "body": {
+          "version": 2,
+          "type": "strategy_registration",
+          "action": "enable",
+          "strategy": "SmaStrike-002",
+          "manifest": {
+            "version": 1,
+            "type": "strategy_manifest",
+            "id": "SmaStrike-002",
+            "title": "Sell two-week BTC puts at the 30-day average",
+            "description": "Sells one put about 14 days out, struck at the 30-day moving average.",
+            "mode": "hosted",
+            "subaccount": "sub-btc-01",
+            "code": {
+              "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
+              "entry": "strategy:Strategy"
+            },
+            "settings_hash": "0dd0b1aef4095ac1453b14e69950db3e5c42b6b646642fa6b332bdeb140b6062",
+            "risk": {
+              "name": "risk.yaml",
+              "hash": "abababababababababababababababababababababababababababababababab"
+            },
+            "keys": [
+              {
+                "slot": "main-trade",
+                "venue": "okx",
+                "permission": "trade"
+              },
+              {
+                "slot": "main-read",
+                "venue": "okx",
+                "permission": "read"
+              }
+            ],
+            "limits": {
+              "instruments": ["BTC-USD-"],
+              "max_size": "5",
+              "price_band": "0.05",
+              "max_orders_per_day": 5,
+              "max_open_contracts": "20",
+              "max_notional": "2"
+            },
+            "hosts": ["www.okx.com"],
+            "previous": null
+          },
+          "item_public_key": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+          "nonce": "0123456789abcdef0123456789abcdef",
+          "expires_at": "2026-12-09T09:10:00Z",
+          "config_hash": "abababababababababababababababababababababababababababababababab"
+        }
+      }
+    }
+  ]
+}

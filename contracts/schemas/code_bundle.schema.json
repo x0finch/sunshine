@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sunshine.local/contracts/code_bundle.schema.json",
+  "title": "Code bundle of a hosted strategy",
+  "description": "Every file of a hosted strategy, by relative path. Its hash (SHA-256 of its RFC 8785 encoding) is the manifest's code.hash. One bound a schema cannot express is checked in code by every reader: the files' text, counted in UTF-8 bytes, totals at most 1048576.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "type", "files"],
+  "properties": {
+    "version": { "const": 1 },
+    "type": { "const": "code_bundle" },
+    "files": {
+      "description": "Relative path to UTF-8 file text. Path segments start with a letter, digit or underscore, so no segment is '.' or '..', and no path starts with '/'.",
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 64,
+      "propertyNames": {
+        "maxLength": 200,
+        "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}(/[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}){0,7}$"
+      },
+      "additionalProperties": { "type": "string", "maxLength": 262144 }
+    }
+  }
+}

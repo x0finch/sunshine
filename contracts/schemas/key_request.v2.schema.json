@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sunshine.local/contracts/key_request.v2.schema.json",
+  "title": "A human's request to store a strategy's exchange keys, version 2",
+  "description": "Envelopes are keyed by the slot names of an approved manifest, named by its hash. The body's id (SHA-256 of its RFC 8785 encoding) is the passkey challenge. Each envelope is stored separately for its recipient, who checks its hash against the body, that the slot is in the approved manifest with that hash, and that the envelope's recipient is the one the slot's permission names (trade: signer, read: supervisor). The envelope format is version 1's.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "body", "envelopes"],
+  "properties": {
+    "id": { "$ref": "defs.schema.json#/$defs/hash" },
+    "body": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "type",
+        "strategy",
+        "subaccount",
+        "manifest",
+        "nonce",
+        "expires_at",
+        "envelopes"
+      ],
+      "properties": {
+        "version": { "const": 2 },
+        "type": { "const": "key_request" },
+        "strategy": { "$ref": "defs.schema.json#/$defs/strategy" },
+        "subaccount": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "manifest": {
+          "description": "Hash of the approved manifest whose slots these are.",
+          "$ref": "defs.schema.json#/$defs/hash"
+        },
+        "nonce": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+        "expires_at": { "$ref": "defs.schema.json#/$defs/timestamp" },
+        "envelopes": {
+          "description": "Slot name to the hash of its envelope.",
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 8,
+          "propertyNames": { "$ref": "defs.schema.json#/$defs/slot" },
+          "additionalProperties": { "$ref": "defs.schema.json#/$defs/hash" }
+        }
+      }
+    },
+    "envelopes": {
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 8,
+      "propertyNames": { "$ref": "defs.schema.json#/$defs/slot" },
+      "additionalProperties": { "$ref": "key_request.schema.json#/$defs/envelope" }
+    }
+  }
+}

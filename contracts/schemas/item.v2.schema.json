@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sunshine.local/contracts/item.v2.schema.json",
+  "title": "Item, version 2",
+  "description": "Version 1 plus the trade slot whose key places the order. Its id is the hash of body; the submitter signs that hash. The actions are version 1's.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "body", "signature"],
+  "properties": {
+    "id": { "$ref": "defs.schema.json#/$defs/hash" },
+    "signature": { "$ref": "defs.schema.json#/$defs/signature" },
+    "body": { "$ref": "#/$defs/body" }
+  },
+  "$defs": {
+    "body": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "type",
+        "strategy",
+        "slot",
+        "nonce",
+        "expires_at",
+        "env",
+        "subaccount",
+        "action"
+      ],
+      "properties": {
+        "version": { "const": 2 },
+        "type": { "const": "item" },
+        "strategy": { "$ref": "defs.schema.json#/$defs/strategy" },
+        "slot": {
+          "description": "A trade slot of the strategy's approved manifest; the signer refuses any other.",
+          "$ref": "defs.schema.json#/$defs/slot"
+        },
+        "nonce": {
+          "description": "The strategy's own counter; the signing machine accepts only the next one.",
+          "$ref": "defs.schema.json#/$defs/counter"
+        },
+        "expires_at": { "$ref": "defs.schema.json#/$defs/timestamp" },
+        "env": { "enum": ["preview", "release"] },
+        "subaccount": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "action": {
+          "oneOf": [
+            { "$ref": "item.schema.json#/$defs/open" },
+            { "$ref": "item.schema.json#/$defs/reprice" },
+            { "$ref": "item.schema.json#/$defs/close" },
+            { "$ref": "item.schema.json#/$defs/cancel" }
+          ]
+        }
+      }
+    }
+  }
+}

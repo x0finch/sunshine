@@ -1,0 +1,235 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sunshine.local/contracts/manifest.schema.json",
+  "title": "Strategy manifest",
+  "description": "One strategy's description: what it is, how it runs, the keys it needs, its limits and the hosts it may reach. Its hash (SHA-256 of its RFC 8785 encoding) is what a human approves with a passkey. Two rules a schema cannot express are checked in code by every reader: slot names are unique, and the hash a registration names is the hash of the manifest it carries.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "type",
+    "id",
+    "title",
+    "description",
+    "mode",
+    "subaccount",
+    "risk",
+    "keys",
+    "limits",
+    "hosts",
+    "previous"
+  ],
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "type": {
+      "const": "strategy_manifest"
+    },
+    "id": {
+      "description": "The strategy's name, unique on the service.",
+      "$ref": "defs.schema.json#/$defs/strategy"
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "description": {
+      "type": "string",
+      "maxLength": 4000
+    },
+    "mode": {
+      "description": "hosted: the code below runs on the service, loaded by its hash. remote: there is no code; the strategy's orders arrive as order requests over MCP.",
+      "enum": ["hosted", "remote"]
+    },
+    "subaccount": {
+      "description": "The one venue subaccount this strategy trades in.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "code": {
+      "description": "Hosted only: the code bundle to run and where to start it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["hash", "entry"],
+      "properties": {
+        "hash": {
+          "description": "Hash of the code bundle (code_bundle.schema.json).",
+          "$ref": "defs.schema.json#/$defs/hash"
+        },
+        "entry": {
+          "description": "module:Class of the strategy inside the bundle, e.g. strategy:Strategy.",
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*:[A-Za-z_][A-Za-z0-9_]*$"
+        }
+      }
+    },
+    "settings_hash": {
+      "description": "Hosted only: hash of the settings object the strategy receives as its configuration (a JSON object, hashed like every record here).",
+      "$ref": "defs.schema.json#/$defs/hash"
+    },
+    "risk": {
+      "description": "The risk file in the release whose caps bound this strategy's gate, and the SHA-256 of its bytes. The engine refuses to start the strategy when the file in the release has another hash.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "hash"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^risk[a-z0-9_-]{0,48}\\.yaml$"
+        },
+        "hash": {
+          "$ref": "defs.schema.json#/$defs/hash"
+        }
+      }
+    },
+    "keys": {
+      "description": "The exchange key slots this strategy needs, in its subaccount. A trade key is sealed to the signer, which alone can trade; a read key is sealed to the supervisor, which hands it to the strategy process. At least one of each.",
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 8,
+      "items": {
+        "$ref": "#/$defs/slot"
+      },
+      "allOf": [
+        {
+          "contains": {
+            "type": "object",
+            "properties": {
+              "permission": {
+                "const": "trade"
+              }
+            }
+          }
+        },
+        {
+          "contains": {
+            "type": "object",
+            "properties": {
+              "permission": {
+                "const": "read"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "limits": {
+      "$ref": "#/$defs/limits"
+    },
+    "hosts": {
+      "description": "Outbound hosts the strategy process may reach; the engine refuses every other connection.",
+      "type": "array",
+      "maxItems": 16,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "maxLength": 253,
+        "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$"
+      }
+    },
+    "previous": {
+      "description": "Hash of the manifest this one replaces, or null for a strategy's first.",
+      "oneOf": [
+        {
+          "$ref": "defs.schema.json#/$defs/hash"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "if": {
+    "properties": {
+      "mode": {
+        "const": "hosted"
+      }
+    }
+  },
+  "then": {
+    "required": ["code", "settings_hash"]
+  },
+  "else": {
+    "not": {
+      "anyOf": [
+        {
+          "required": ["code"]
+        },
+        {
+          "required": ["settings_hash"]
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "slot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["slot", "venue", "permission"],
+      "properties": {
+        "slot": {
+          "description": "A short name for the key, unique in the manifest.",
+          "$ref": "defs.schema.json#/$defs/slot"
+        },
+        "venue": {
+          "description": "Only okx for now.",
+          "const": "okx"
+        },
+        "permission": {
+          "description": "trade: the key can place orders and goes to the signer. read: the key can only read and goes to the supervisor.",
+          "enum": ["trade", "read"]
+        }
+      }
+    },
+    "limits": {
+      "description": "Every limit is required: a strategy without a stated limit is not approvable. The signer enforces the tighter of these and its deploy rules.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "instruments",
+        "max_size",
+        "price_band",
+        "max_orders_per_day",
+        "max_open_contracts",
+        "max_notional"
+      ],
+      "properties": {
+        "instruments": {
+          "description": "Instrument id prefixes the strategy may trade, e.g. \"BTC-USD-\".",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        },
+        "max_size": {
+          "description": "Largest size of one order, in contracts.",
+          "$ref": "defs.schema.json#/$defs/decimal"
+        },
+        "price_band": {
+          "description": "How far a limit price may sit on the unfavourable side of the mark, as a fraction (0.05 is 5%).",
+          "$ref": "defs.schema.json#/$defs/decimal"
+        },
+        "max_orders_per_day": {
+          "description": "Most accepted opens (and reprices of opens) per UTC day; closes and cancels are not counted.",
+          "$ref": "defs.schema.json#/$defs/counter"
+        },
+        "max_open_contracts": {
+          "description": "Most contracts the strategy may hold open at once, summed over every instrument, counting orders still working as if filled.",
+          "$ref": "defs.schema.json#/$defs/decimal"
+        },
+        "max_notional": {
+          "description": "Most notional the strategy may hold open at once, in the coin: contracts times the contract multiplier from the venue's instrument definition (never a constant), counting orders still working as if filled.",
+          "$ref": "defs.schema.json#/$defs/decimal"
+        }
+      }
+    }
+  }
+}

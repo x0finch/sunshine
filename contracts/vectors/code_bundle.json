@@ -1,0 +1,121 @@
+{
+  "description": "Code bundles of hosted strategies (contracts/schemas/code_bundle.schema.json). A case with `generate` is built by the reader: `count` files named f0.py, f1.py, ... each holding `char` repeated `size` times.",
+  "valid": [
+    {
+      "name": "two files",
+      "bundle": {
+        "version": 1,
+        "type": "code_bundle",
+        "files": {
+          "strategy.py": "from arb.hosted import HostedStrategy\n\n\nclass Strategy(HostedStrategy):\n    def on_tick(self, now):\n        return None\n",
+          "lib/notes.md": "卖出看跌期权, strike at the 30-day average.\n"
+        }
+      },
+      "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed"
+    }
+  ],
+  "invalid": [
+    {
+      "name": "a path with ..",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "code_bundle",
+        "files": {
+          "../strategy.py": ""
+        }
+      }
+    },
+    {
+      "name": "a path segment ..",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "code_bundle",
+        "files": {
+          "lib/../strategy.py": ""
+        }
+      }
+    },
+    {
+      "name": "an absolute path",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "code_bundle",
+        "files": {
+          "/strategy.py": ""
+        }
+      }
+    },
+    {
+      "name": "an empty segment",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "code_bundle",
+        "files": {
+          "lib//strategy.py": ""
+        }
+      }
+    },
+    {
+      "name": "a path with a backslash",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "code_bundle",
+        "files": {
+          "lib\\strategy.py": ""
+        }
+      }
+    },
+    {
+      "name": "no files",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "code_bundle",
+        "files": {}
+      }
+    },
+    {
+      "name": "a file that is not text",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "code_bundle",
+        "files": {
+          "strategy.py": 1
+        }
+      }
+    },
+    {
+      "name": "65 files",
+      "by": "schema",
+      "generate": {
+        "count": 65,
+        "size": 1,
+        "char": "x"
+      }
+    },
+    {
+      "name": "one file over 262144 characters",
+      "by": "schema",
+      "generate": {
+        "count": 1,
+        "size": 262145,
+        "char": "x"
+      }
+    },
+    {
+      "name": "1.2 MB in UTF-8 though under the per-file character bound",
+      "by": "code",
+      "generate": {
+        "count": 5,
+        "size": 120000,
+        "char": "é"
+      }
+    }
+  ]
+}

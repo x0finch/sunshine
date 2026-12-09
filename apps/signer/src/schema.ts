@@ -17,7 +17,7 @@ function load(): Ajv2020 {
 
 const ajv = load();
 
-function validator<T>(name: string): ValidateFunction<T> {
+export function validator<T>(name: string): ValidateFunction<T> {
   const fn = ajv.getSchema<T>(`https://sunshine.local/contracts/${name}.schema.json`);
   if (fn === undefined) throw new Error(`schema ${name} not found`);
   return fn;

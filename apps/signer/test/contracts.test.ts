@@ -1,0 +1,143 @@
+// The version 2 contract vectors, read by the signer: every valid case is accepted and its hash
+// reproduced, every invalid case refused.
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vite-plus/test";
+import { bodyHash, clientOrderId, privateKeyFromSeedHex, seal } from "../src/codec.ts";
+import {
+  bundleHash,
+  bundleProblems,
+  manifestHash,
+  manifestProblems,
+  orderRequestProblems,
+  registrationV2Problems,
+  schemaAccepts,
+  type CodeBundle,
+  type Manifest,
+} from "../src/contracts.ts";
+import { envelopeHash, intakeKeyFromBase64, openEnvelope, type Envelope } from "../src/intake.ts";
+import { validator } from "../src/schema.ts";
+
+const read = (name: string) =>
+  JSON.parse(
+    readFileSync(new URL(`../../../contracts/vectors/${name}`, import.meta.url), "utf8"),
+  ) as Record<string, any>;
+
+interface Invalid {
+  name: string;
+  by: "schema" | "code";
+  record?: unknown;
+  generate?: { count: number; size: number; char: string };
+}
+
+const manifests = read("manifest.json");
+const bundles = read("code_bundle.json");
+const registrations = read("registration.v2.json");
+const items = read("item.v2.json");
+const orders = read("order_request.json");
+const intake = read("key_intake.v2.json");
+const KEY = privateKeyFromSeedHex(read("vectors.json").test_private_key_seed);
+
+describe("manifest", () => {
+  it.each(manifests.valid as { name: string; manifest: Manifest; hash: string }[])(
+    "accepts $name and reproduces its hash",
+    (c) => {
+      expect(manifestProblems(c.manifest)).toEqual([]);
+      expect(manifestHash(c.manifest)).toBe(c.hash);
+    },
+  );
+  it.each(manifests.invalid as Invalid[])("refuses $name", (c) => {
+    expect(manifestProblems(c.record)).not.toEqual([]);
+    expect(schemaAccepts.manifest(c.record)).toBe(c.by === "code");
+  });
+  it("names the bundle and settings of the vectors", () => {
+    const hosted = manifests.valid[0].manifest as Manifest;
+    expect(hosted.code?.hash).toBe(bundles.valid[0].hash);
+    expect(hosted.settings_hash).toBe(bodyHash(manifests.settings));
+  });
+});
+
+describe("code bundle", () => {
+  it.each(bundles.valid as { name: string; bundle: CodeBundle; hash: string }[])(
+    "accepts $name and reproduces its hash",
+    (c) => {
+      expect(bundleProblems(c.bundle)).toEqual([]);
+      expect(bundleHash(c.bundle)).toBe(c.hash);
+    },
+  );
+  it.each(bundles.invalid as Invalid[])("refuses $name", (c) => {
+    const g = c.generate;
+    const bundle = g
+      ? {
+          version: 1,
+          type: "code_bundle",
+          files: Object.fromEntries(
+            Array.from({ length: g.count }, (_, i) => [`f${i}.py`, g.char.repeat(g.size)]),
+          ),
+        }
+      : c.record;
+    expect(bundleProblems(bundle)).not.toEqual([]);
+    expect(schemaAccepts.code_bundle(bundle)).toBe(c.by === "code");
+  });
+});
+
+describe("registration, version 2", () => {
+  it.each(registrations.valid as { name: string; registration: any; manifest_hash: string }[])(
+    "accepts $name",
+    (c) => {
+      expect(registrationV2Problems(c.registration)).toEqual([]);
+      const body = c.registration.body;
+      const named = body.action === "enable" ? manifestHash(body.manifest) : body.manifest_hash;
+      expect(named).toBe(c.manifest_hash);
+    },
+  );
+  it.each(registrations.invalid as Invalid[])("refuses $name", (c) => {
+    expect(registrationV2Problems(c.record)).not.toEqual([]);
+    expect(schemaAccepts["registration.v2"](c.record)).toBe(c.by === "code");
+  });
+  it("is not a version 1 registration, which stays valid", () => {
+    const v1 = read("registration.json").registration;
+    expect(validator("registration")(v1)).toBe(true);
+    expect(registrationV2Problems(v1)).not.toEqual([]);
+  });
+});
+
+describe("item, version 2", () => {
+  const isItemV2 = validator("item.v2");
+  it.each(items.valid as any[])("reproduces $name", (c) => {
+    const sealed = seal(c.body, KEY);
+    expect([sealed.id, sealed.signature]).toEqual([c.id, c.signature]);
+    expect(clientOrderId(c.id)).toBe(c.client_order_id);
+    expect(isItemV2(sealed)).toBe(true);
+  });
+  it.each(items.invalid as Invalid[])("refuses $name", (c) => {
+    expect(isItemV2(c.record)).toBe(false);
+  });
+});
+
+describe("order request", () => {
+  it.each(orders.valid as { name: string; request: unknown }[])("accepts $name", (c) => {
+    expect(orderRequestProblems(c.request)).toEqual([]);
+  });
+  it.each(orders.invalid as Invalid[])("refuses $name", (c) => {
+    expect(orderRequestProblems(c.record)).not.toEqual([]);
+  });
+});
+
+describe("key request, version 2", () => {
+  it("names the manifest, keys envelopes by its slots, and each opens for its recipient", () => {
+    const { id, body, envelopes } = intake.request;
+    expect(validator("key_request.v2")(intake.request)).toBe(true);
+    expect(bodyHash(body)).toBe(id);
+    const hosted = manifests.valid[0];
+    expect(body.manifest).toBe(hosted.hash);
+    const v1 = read("key_intake.json");
+    for (const k of (hosted.manifest as Manifest).keys) {
+      const e = envelopes[k.slot] as Envelope;
+      expect(envelopeHash(e)).toBe(body.envelopes[k.slot]);
+      const recipient = k.permission === "trade" ? "signer" : "supervisor";
+      expect(e.recipient).toBe(recipient);
+      const own = intakeKeyFromBase64(v1.private_keys_pkcs8[recipient]);
+      expect(openEnvelope(e, own, recipient)).toEqual(v1.plaintext);
+    }
+  });
+});

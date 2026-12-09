@@ -1,0 +1,132 @@
+{
+  "description": "Version 2 items (contracts/schemas/item.v2.schema.json), signed with the RFC 8032 test key of vectors.json. Every implementation reproduces id and signature.",
+  "valid": [
+    {
+      "id": "0aca9ecdd07649ee5d813dbbf6aee7cc349c2f2527e7bffa35b39db713842399",
+      "body": {
+        "version": 2,
+        "type": "item",
+        "strategy": "SmaStrike-002",
+        "slot": "main-trade",
+        "nonce": 1,
+        "expires_at": "2026-12-09T09:15:00Z",
+        "env": "preview",
+        "subaccount": "sub-btc-01",
+        "action": {
+          "kind": "open",
+          "order": {
+            "instrument": "BTC-USD-261225-90000-P",
+            "side": "sell",
+            "size": "2",
+            "price": "0.0155"
+          }
+        }
+      },
+      "signature": "Q0AmNphSNwwNZMxkP-OT9GzNj2vn-3JZIsR1TAA9yzExUq_56RQhn-VSJiuST1gVpnKKtkf1YDRQqaB-hNDiDA",
+      "name": "open with a slot",
+      "client_order_id": "0aca9ecdd07649ee5d813dbbf6aee7cc"
+    },
+    {
+      "id": "50de29f6c45d7493366cf997b2f2d3e9bb201cf33cf59fd85654969ea541515b",
+      "body": {
+        "version": 2,
+        "type": "item",
+        "strategy": "SmaStrike-002",
+        "slot": "main-trade",
+        "nonce": 2,
+        "expires_at": "2026-12-09T09:15:00Z",
+        "env": "preview",
+        "subaccount": "sub-btc-01",
+        "action": {
+          "kind": "cancel",
+          "parent": "0aca9ecdd07649ee5d813dbbf6aee7cc349c2f2527e7bffa35b39db713842399"
+        }
+      },
+      "signature": "0ntZeLDgZT_E6xGJvqAFidTQ9qXfSQDHSezwWveM5sn6UvauXwU_kK4wgIsY4eRstJT-q-zDSPqiQAub3yFiBA",
+      "name": "cancel it",
+      "client_order_id": "50de29f6c45d7493366cf997b2f2d3e9"
+    }
+  ],
+  "invalid": [
+    {
+      "name": "no slot",
+      "by": "schema",
+      "record": {
+        "id": "8969a942d4fad8b0b2161bc9f12b87bd8714460d6ff092f47a70762f4f26265e",
+        "body": {
+          "version": 2,
+          "type": "item",
+          "strategy": "SmaStrike-002",
+          "nonce": 1,
+          "expires_at": "2026-12-09T09:15:00Z",
+          "env": "preview",
+          "subaccount": "sub-btc-01",
+          "action": {
+            "kind": "open",
+            "order": {
+              "instrument": "BTC-USD-261225-90000-P",
+              "side": "sell",
+              "size": "2",
+              "price": "0.0155"
+            }
+          }
+        },
+        "signature": "fAxREF952V5dQAfvpQUqMreeWo1TtbdVNWBCxJybKyxYivyeO_J5IHFxUK57k1Y9WXSm4Ug_tCjTEBbL3saFBw"
+      }
+    },
+    {
+      "name": "a slot name in capitals",
+      "by": "schema",
+      "record": {
+        "id": "c13f0fcad168801b6b60d166202a725b86af5e1d708e7f34c8e836eba930d413",
+        "body": {
+          "version": 2,
+          "type": "item",
+          "strategy": "SmaStrike-002",
+          "slot": "Main",
+          "nonce": 1,
+          "expires_at": "2026-12-09T09:15:00Z",
+          "env": "preview",
+          "subaccount": "sub-btc-01",
+          "action": {
+            "kind": "open",
+            "order": {
+              "instrument": "BTC-USD-261225-90000-P",
+              "side": "sell",
+              "size": "2",
+              "price": "0.0155"
+            }
+          }
+        },
+        "signature": "5fdonhaq0yyYgVNZTL2PN-qpU9eaUniMee1rBeCamNCHuLT-EE6LgnP8gStv6MlBGQGNNnN7aI5mReDLXdtVDQ"
+      }
+    },
+    {
+      "name": "version 1 with a slot",
+      "by": "schema",
+      "record": {
+        "id": "5e92c6bc2911171619c3d16a3c94337901e04324d5d7abd8a4146b1774ad3ad9",
+        "body": {
+          "version": 1,
+          "type": "item",
+          "strategy": "SmaStrike-002",
+          "slot": "main-trade",
+          "nonce": 1,
+          "expires_at": "2026-12-09T09:15:00Z",
+          "env": "preview",
+          "subaccount": "sub-btc-01",
+          "action": {
+            "kind": "open",
+            "order": {
+              "instrument": "BTC-USD-261225-90000-P",
+              "side": "sell",
+              "size": "2",
+              "price": "0.0155"
+            }
+          }
+        },
+        "signature": "REp2E7C8WZ9FdECvzJLQjMDAsGslnl5Z8D3wnvrV1o-lt91UnmgueGfJvovUNnEiWpSa2DbZ2dug2ZiMpXOTCA"
+      }
+    }
+  ]
+}
