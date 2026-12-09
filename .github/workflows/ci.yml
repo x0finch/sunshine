@@ -14,9 +14,11 @@ jobs:
     runs-on: ubuntu-latest
     # The node tests each start a real NautilusTrader process: the suite runs in eight shards,
     # each test going to shard (its position in the collection) mod 8, so the slow ones spread.
+    # The one test that takes over a minute by itself (a restarted seller node cancelling and
+    # deciding again) runs alone in shard `slow`.
     strategy:
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, slow]
     # For tests/test_databases_pg.py, which is skipped without ITEM_STORE_TEST_URL.
     services:
       postgres:
@@ -34,9 +36,15 @@ jobs:
         with:
           version: "0.11.32"
       - run: uv sync --frozen
-      - name: pytest (shard ${{ matrix.shard }} of 8)
+      - name: pytest (shard ${{ matrix.shard }})
         run: |
-          uv run pytest --collect-only -q | grep '::' | awk -v k=${{ matrix.shard }} '(NR - 1) % 8 == k' > shard.txt
+          slow='test_a_restart_while_its_open_waits_for_approval_cancels_it_before_deciding_again'
+          if [ "${{ matrix.shard }}" = slow ]; then
+            uv run pytest --collect-only -q | grep "::$slow\$" > shard.txt
+          else
+            uv run pytest --collect-only -q | grep '::' | grep -v "::$slow\$" \
+              | awk -v k=${{ matrix.shard }} '(NR - 1) % 8 == k' > shard.txt
+          fi
           test -s shard.txt
           tr '\n' '\0' < shard.txt | xargs -0 uv run pytest -q
         env:
