@@ -10,6 +10,8 @@ import { manifestHash, type Manifest } from "@sunshine/signer/contracts";
 import { closeDatabases, itemStore, mainPool } from "@/lib/server/db";
 import { buildEnableV2 } from "@/lib/registration-v2";
 import { buildEngineResume, buildSignerResume } from "@/lib/resume";
+import { startFromTemplateAs } from "@/lib/server/template-start";
+import { humanSubmitter, type TemplateForm } from "@/lib/template";
 import { ConsoleService, Refusal, type Limits } from "@/lib/server/service";
 import { PgConsoleTables } from "@/lib/server/tables";
 import {
@@ -757,6 +759,72 @@ describe("a strategy's state, as the human and its agent read it", () => {
     await supervisor(third.id, true, h3, undone.id);
     await host.decision("undone", about);
     expect(await stateOf(s, third.id)).toEqual({ state: "taken_off", slots: [] });
+  });
+});
+
+describe("starting a strategy from a template (#48 B5)", () => {
+  const form = (over: Partial<TemplateForm> = {}): TemplateForm => ({
+    template: "sma_strike",
+    id: id("SmaStrike"),
+    subaccount: sub(),
+    subaccountUid: "448831",
+    settingsFile: "strategy.sma_strike.yaml",
+    checkTime: "09:00",
+    riskFile: "risk.yaml",
+    instruments: "BTC-USD-",
+    maxSize: "1",
+    priceBand: "0.05",
+    maxOrdersPerDay: "4",
+    maxOpenContracts: "1",
+    maxNotional: "1",
+    ...over,
+  });
+
+  test("stores the bundle, settings, manifest and enable request as the signed-in human", async () => {
+    const by = humanSubmitter("user_b5");
+    const f = form();
+    const { hash } = await startFromTemplateAs(console_, by, f);
+
+    const [strategy] = await main(
+      "SELECT kind, agent, subaccount, enabled FROM strategies WHERE id = $1",
+      [f.id],
+    );
+    expect(strategy).toEqual({
+      kind: "agent",
+      agent: by,
+      subaccount: f.subaccount,
+      enabled: false,
+    });
+    const [manifest] = await main("SELECT body, submitted_by FROM manifests WHERE hash = $1", [
+      hash,
+    ]);
+    expect(manifest?.submitted_by).toBe(by);
+    const body = manifest?.body as Manifest & { code: { hash: string }; settings_hash: string };
+    expect(manifestHash(body)).toBe(hash);
+    expect(body).toMatchObject({ id: f.id, subaccount: f.subaccount, subaccount_uid: "448831" });
+    expect(
+      await main("SELECT count(*)::int AS n FROM code_bundles WHERE hash = $1", [body.code.hash]),
+    ).toEqual([{ n: 1 }]);
+    expect(
+      await main("SELECT count(*)::int AS n FROM strategy_settings WHERE hash = $1", [
+        body.settings_hash,
+      ]),
+    ).toEqual([{ n: 1 }]);
+    expect(
+      await main("SELECT manifest, requested_by FROM enable_requests WHERE strategy = $1", [f.id]),
+    ).toEqual([{ manifest: hash, requested_by: by }]);
+    // What the review page lists for a passkey; nothing is approved or live.
+    expect(await console_.enableRequests()).toContainEqual(
+      expect.objectContaining({ strategy: f.id, manifest: hash, live: false }),
+    );
+  });
+
+  test("writes nothing for a risk file the release does not have", async () => {
+    const f = form({ riskFile: "risk.missing.yaml" });
+    await expect(startFromTemplateAs(console_, humanSubmitter("user_b5"), f)).rejects.toThrow(
+      "风控文件 risk.missing.yaml 不在当前版本中",
+    );
+    expect(await main("SELECT id FROM strategies WHERE id = $1", [f.id])).toEqual([]);
   });
 });
 
