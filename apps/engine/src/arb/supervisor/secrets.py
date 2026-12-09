@@ -75,6 +75,10 @@ class PgSecretTables:
         return {r[0]: r[1] for r in rows}
 
 
+def read_kind(slot: str | None) -> str:
+    return "okx_read" if slot is None else f"okx_read:{slot}"
+
+
 class SecretStore:
     def __init__(self, tables: SecretTables, master_hex: str) -> None:
         master = bytes.fromhex(master_hex)
@@ -92,19 +96,27 @@ class SecretStore:
         # Strategy and kind are bound in, so rows cannot be swapped between strategies.
         return self._aead.decrypt(raw[:12], raw[12:], aad.encode())
 
-    def read_key(self, strategy: str) -> ApiKey | None:
-        row = self._tables.get(strategy, "okx_read")
+    def read_key(self, strategy: str, slot: str | None = None) -> ApiKey | None:
+        """A version 1 strategy's read key, or the key in a manifest's read slot."""
+        kind = read_kind(slot)
+        row = self._tables.get(strategy, kind)
         if row is None:
             return None
-        d = json.loads(self._open(row.sealed, f"{strategy}/okx_read"))
+        d = json.loads(self._open(row.sealed, f"{strategy}/{kind}"))
         return ApiKey(d["apiKey"], d["secret"], d["passphrase"])
 
-    def put_read_key(self, strategy: str, key: ApiKey, request_id: str) -> None:
+    def has_read_key(self, strategy: str, slot: str | None = None) -> bool:
+        return self._tables.get(strategy, read_kind(slot)) is not None
+
+    def put_read_key(
+        self, strategy: str, key: ApiKey, request_id: str, slot: str | None = None
+    ) -> None:
+        kind = read_kind(slot)
         plain = json.dumps(
             {"apiKey": key.api_key, "secret": key.secret, "passphrase": key.passphrase}
         ).encode()
-        row = Row(self._seal(plain, f"{strategy}/okx_read"), key.fingerprint())
-        self._tables.put(strategy, "okx_read", row, request_id)
+        row = Row(self._seal(plain, f"{strategy}/{kind}"), key.fingerprint())
+        self._tables.put(strategy, kind, row, request_id)
 
     def item_key_seed(self, strategy: str) -> tuple[str, bool]:
         """The strategy's item signing seed, made on first use; True when just made."""

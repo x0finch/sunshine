@@ -113,6 +113,10 @@ docker logs sim-sup > $S/supervisor.log 2>&1; docker logs sim-signer > $S/signer
   echo "rows holding a plaintext secret: $(psql $PG/mainsim -tAc "SELECT count(*) FROM strategy_secrets WHERE sealed LIKE '%sim-%'") (main), $(psql $PG/itemsim -tAc "SELECT count(*) FROM receipts WHERE body::text LIKE '%sim-%secret%'") (item store)"
   echo "engine role reading key requests: $(psql postgresql://item_engine:engine-sim@$H/itemsim -tAc 'SELECT count(*) FROM key_requests' 2>&1 | head -1)"
   echo "supervisor role reading fills: $(psql postgresql://arb_supervisor:arbsup-sim@$H/mainsim -tAc 'SELECT count(*) FROM fills' 2>&1 | head -1)"
+  echo "agent (through the control API, as the console will over MCP):"
+  (cd $R/apps/engine && uv run -q python $HERE/agent.py "$CONTROL_TOKEN" "$PG/mainsim" 2>&1 | grep -v UV_NATIVE) | sed 's/^/  /'
+  sleep 3
+  echo "  agent strategy in the list (id | enabled | approved): $(psql $PG/mainsim -tAc "SELECT id || ' | ' || enabled || ' | ' || (approved_hash IS NOT NULL) FROM strategies WHERE kind = 'agent'")"
 } > $S/checks.tmp && mv $S/checks.tmp $S/checks.txt
 wait $HUMAN
 kill $LOGS 2>/dev/null

@@ -20,7 +20,9 @@ from typing import Any, Protocol
 import psycopg
 
 from arb.items.codec import body_hash
+from arb.items.contracts import manifest_hash
 from arb.supervisor import passkey
+from arb.supervisor.agents import Candidate, ManifestStore, check_registration_v2, stored_manifest
 from arb.supervisor.intake import contract_validator
 
 log = logging.getLogger(__name__)
@@ -42,7 +44,11 @@ class Strategy:
     config: dict[str, Any]
     item_public_key: str | None
     enabled: bool
+    # For a rule strategy, the configuration hash a human approved. For an agent strategy,
+    # the manifest hash last approved, kept after a disable so the next version must name it.
     approved_hash: str | None
+    kind: str = "rule"
+    agent: str | None = None
 
     def entry(self) -> dict[str, Any]:
         """What the live node is started with, and what the human's approval covers."""
@@ -56,12 +62,32 @@ class Strategy:
     def config_hash(self) -> str:
         return body_hash(self.entry())
 
+    def run_hash(self) -> str:
+        """What a running child was started with: a change restarts it."""
+        if self.kind == "agent":
+            return self.approved_hash or ""
+        return self.config_hash()
+
     def runnable(self) -> bool:
+        if self.kind == "agent":
+            return self.enabled and self.approved_hash is not None
         return self.enabled and self.approved_hash == self.config_hash()
 
     def to_json(self) -> dict[str, Any]:
+        if self.kind == "agent":
+            return {
+                "id": self.id,
+                "kind": self.kind,
+                "agent": self.agent,
+                "subaccount": self.subaccount,
+                "approvedManifest": self.approved_hash,
+                "itemPublicKey": self.item_public_key,
+                "enabled": self.enabled,
+                "running": self.runnable(),
+            }
         return {
             "id": self.id,
+            "kind": self.kind,
             **self.entry(),
             "configHash": self.config_hash(),
             "itemPublicKey": self.item_public_key,
@@ -71,11 +97,12 @@ class Strategy:
 
 
 _COLUMNS = (
-    "id, subaccount, strategy_path, config_path, config, item_public_key, enabled, approved_hash"
+    "id, subaccount, strategy_path, config_path, config, item_public_key, enabled, approved_hash, "
+    "kind, agent"
 )
 
 
-def _rows(dsn: str) -> list[Strategy]:
+def strategy_rows(dsn: str) -> list[Strategy]:
     with psycopg.connect(dsn) as conn:
         rows = conn.execute(f"SELECT {_COLUMNS} FROM strategies ORDER BY id").fetchall()
     return [Strategy(*r) for r in rows]
@@ -88,15 +115,17 @@ class PgControlTables:
         self._dsn = dsn
 
     def rows(self) -> list[Strategy]:
-        return _rows(self._dsn)
+        return strategy_rows(self._dsn)
 
     def save(self, strategy: Strategy) -> None:
         with psycopg.connect(self._dsn) as conn:
+            # An agent strategy's row is never edited here: its content is its manifest.
             conn.execute(
                 "INSERT INTO strategies (id, subaccount, strategy_path, config_path, config) "
                 "VALUES (%s,%s,%s,%s,%s) ON CONFLICT (id) DO UPDATE SET "
                 "subaccount=EXCLUDED.subaccount, strategy_path=EXCLUDED.strategy_path, "
-                "config_path=EXCLUDED.config_path, config=EXCLUDED.config, updated_at=now()",
+                "config_path=EXCLUDED.config_path, config=EXCLUDED.config, updated_at=now() "
+                "WHERE strategies.kind = 'rule'",
                 (
                     strategy.id,
                     strategy.subaccount,
@@ -120,7 +149,7 @@ class PgStrategyTables:
         self._dsn = dsn
 
     def rows(self) -> list[Strategy]:
-        return _rows(self._dsn)
+        return strategy_rows(self._dsn)
 
     def set_public_key(self, strategy: str, public_key: str) -> None:
         with psycopg.connect(self._dsn) as conn:
@@ -203,6 +232,8 @@ def check_registration(
         return "expires too late"
     if strategy is None:
         return f"{body['strategy']} is not in the strategy list"
+    if strategy.kind != "rule":
+        return f"{strategy.id} is registered by its manifest (version 2)"
     if body["subaccount"] != strategy.subaccount:
         return "subaccount does not match the strategy"
     if body["item_public_key"] != strategy.item_public_key:
@@ -225,8 +256,10 @@ class StrategyBook:
         make_item_key: Callable[[str], str],
         passkey_config: passkey.PasskeyConfig,
         now: Callable[[], datetime],
+        manifests: ManifestStore | None = None,
     ) -> None:
         self._strategies = strategies
+        self._manifests = manifests
         self._registrations = registrations
         self._used = used
         self._make_item_key = make_item_key
@@ -246,7 +279,30 @@ class StrategyBook:
                 continue
             current = {s.id: s for s in self._strategies.rows()}
             strategy = current.get(str(row.body.get("strategy")))
-            reason = check_registration(row, strategy, self._passkey, self._now())
+            version_2 = isinstance(row.body, dict) and row.body.get("version") == 2
+            if not version_2:
+                reason = check_registration(row, strategy, self._passkey, self._now())
+            elif self._manifests is None:
+                reason = "no manifest store"
+            else:
+                candidate = None
+                if strategy is not None:
+                    candidate = Candidate(
+                        strategy.kind,
+                        strategy.subaccount,
+                        strategy.item_public_key,
+                        strategy.approved_hash,
+                    )
+                reason = check_registration_v2(
+                    row.id,
+                    row.body,
+                    row.assertion,
+                    candidate,
+                    self._manifests,
+                    self._passkey,
+                    self._now(),
+                    MAX_LIFETIME,
+                )
             if reason is not None:
                 log.warning(f"registration {row.id[:12]}: refused: {reason}")
                 continue
@@ -254,16 +310,30 @@ class StrategyBook:
             expires = datetime.fromisoformat(row.body["expires_at"].replace("Z", "+00:00"))
             self._used.mark_used(row.id, expires)
             enable = row.body["action"] == "enable"
-            self._strategies.set_enabled(
-                strategy.id, enable, strategy.config_hash() if enable else None
-            )
+            if version_2:
+                # The manifest last approved stays named after a disable: the next version
+                # must replace it, and an older approval cannot come back.
+                approved = manifest_hash(row.body["manifest"]) if enable else strategy.approved_hash
+            else:
+                approved = strategy.config_hash() if enable else None
+            self._strategies.set_enabled(strategy.id, enable, approved)
             log.warning(f"registration {row.id[:12]}: {strategy.id} {'live' if enable else 'off'}")
         return {s.id: s for s in self._strategies.rows() if s.runnable()}
 
     def subaccount_of(self, strategy: str) -> str | None:
+        """A version 1 strategy's subaccount; an agent strategy's keys name a manifest."""
         for s in self._strategies.rows():
-            if s.id == strategy:
+            if s.id == strategy and s.kind == "rule":
                 return s.subaccount
+        return None
+
+    def approved_manifest(self, strategy: str) -> dict[str, Any] | None:
+        """The manifest last approved for an agent strategy, as stored under its hash."""
+        if self._manifests is None:
+            return None
+        for s in self._strategies.rows():
+            if s.id == strategy and s.kind == "agent" and s.approved_hash is not None:
+                return stored_manifest(self._manifests, s.approved_hash)
         return None
 
 
@@ -274,7 +344,7 @@ def plan(
     stops = [
         name
         for name, approved in running.items()
-        if name not in wanted or wanted[name].config_hash() != approved
+        if name not in wanted or wanted[name].run_hash() != approved
     ]
     starts = [s for name, s in wanted.items() if name not in running or name in stops]
     return stops, starts

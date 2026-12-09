@@ -39,11 +39,12 @@ class FakeTables:
         self,
         request_id: str,
         role: str,
+        recipient: str,
         body: Mapping[str, Any],
         envelope: Mapping[str, Any],
         assertion: Mapping[str, str],
     ) -> None:
-        self.keys.append((role, envelope["recipient"]))
+        self.keys.append((role, recipient))
 
     def insert_registration(
         self, registration_id: str, body: Mapping[str, Any], assertion: Mapping[str, str]

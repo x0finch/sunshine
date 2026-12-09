@@ -96,6 +96,28 @@ describe("key requests", () => {
       asRole(store.url, "item_engine", insertKey, ["f".repeat(64), "supervisor", "trade"]),
     ).rejects.toThrow(/key_requests_route/);
   });
+
+  it("routes a version 2 slot to either recipient, and nowhere else", async () => {
+    const insertV2 =
+      "INSERT INTO key_requests (id, recipient, role, body, envelope, credential_id, " +
+      "authenticator_data, client_data_json, signature) " +
+      "VALUES ($1,$2,$3,'{\"version\":2}','{}','c','a','d','s')";
+    await asRole(store.url, "item_engine", insertV2, ["1".repeat(64), "signer", "main-trade"]);
+    await asRole(store.url, "item_engine", insertV2, ["1".repeat(64), "supervisor", "main-read"]);
+    const supervisor = await asRole(
+      store.url,
+      "item_supervisor",
+      "SELECT role FROM key_requests WHERE id = $1",
+      ["1".repeat(64)],
+    );
+    expect(supervisor.rows).toEqual([{ role: "main-read" }]);
+    await expect(
+      asRole(store.url, "item_engine", insertV2, ["2".repeat(64), "engine", "main-read"]),
+    ).rejects.toThrow(/key_requests_route/);
+    await expect(
+      asRole(store.url, "item_engine", insertV2, ["2".repeat(64), "signer", "Main Trade"]),
+    ).rejects.toThrow(/key_requests_route/);
+  });
 });
 
 describe("registrations", () => {

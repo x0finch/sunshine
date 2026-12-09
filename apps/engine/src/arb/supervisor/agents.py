@@ -1,0 +1,223 @@
+"""Strategies an agent proposes: their manifests, code and settings, and what must hold first.
+
+The supervisor trusts no row here. A registration names a manifest by its hash and carries
+the manifest itself; the human's passkey covers that hash. The stored manifest, code bundle
+and settings are read only to find the content of a hash, and each is hashed again before it
+is used, so a changed row is the same as a missing one.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Any, Protocol
+
+import psycopg
+import rfc8785
+
+from arb.config import CONFIG_DIR
+from arb.items.codec import body_hash
+from arb.items.contracts import (
+    bundle_hash,
+    bundle_problems,
+    manifest_hash,
+    manifest_problems,
+    read_slots,
+    registration_v2_problems,
+)
+from arb.supervisor import passkey
+
+# The settings a hosted strategy receives; far larger is not configuration.
+MAX_SETTINGS_BYTES = 64 * 1024
+RISK_FILE = re.compile(r"^risk(\.[a-z0-9_-]{1,48})?\.yaml$")
+
+
+class ManifestStore(Protocol):
+    """Rows by hash, as stored; None when there is no row."""
+
+    def manifest(self, hash_: str) -> Any: ...
+    def bundle(self, hash_: str) -> Any: ...
+    def settings(self, hash_: str) -> Any: ...
+
+
+class PgManifestStore:
+    """The main database through an account that may read these tables and nothing else."""
+
+    def __init__(self, dsn: str) -> None:
+        self._dsn = dsn
+
+    def _one(self, table: str, hash_: str) -> Any:
+        with psycopg.connect(self._dsn) as conn:
+            r = conn.execute(f"SELECT body FROM {table} WHERE hash=%s", (hash_,)).fetchone()
+        return None if r is None else r[0]
+
+    def manifest(self, hash_: str) -> Any:
+        return self._one("manifests", hash_)
+
+    def bundle(self, hash_: str) -> Any:
+        return self._one("code_bundles", hash_)
+
+    def settings(self, hash_: str) -> Any:
+        return self._one("strategy_settings", hash_)
+
+
+def stored_manifest(store: ManifestStore, hash_: str) -> dict[str, Any] | None:
+    body = store.manifest(hash_)
+    if not isinstance(body, dict) or manifest_problems(body) or manifest_hash(body) != hash_:
+        return None
+    return body
+
+
+def stored_bundle(store: ManifestStore, hash_: str) -> dict[str, Any] | None:
+    body = store.bundle(hash_)
+    if not isinstance(body, dict) or bundle_problems(body) or bundle_hash(body) != hash_:
+        return None
+    return body
+
+
+def settings_problems(settings: Any) -> list[str]:
+    if not isinstance(settings, dict):
+        return ["settings: not an object"]
+    size = len(rfc8785.dumps(settings))
+    if size > MAX_SETTINGS_BYTES:
+        return [f"settings: {size} bytes, more than {MAX_SETTINGS_BYTES}"]
+    return []
+
+
+def stored_settings(store: ManifestStore, hash_: str) -> dict[str, Any] | None:
+    body = store.settings(hash_)
+    if settings_problems(body) or body_hash(body) != hash_:
+        return None
+    assert isinstance(body, dict)
+    return body
+
+
+def risk_file_problem(risk: Mapping[str, str]) -> str | None:
+    """Why the manifest's risk file is not the one in this release, or None."""
+    name = risk["name"]
+    if not RISK_FILE.match(name):
+        return f"risk file {name} is not a risk file name"
+    path = CONFIG_DIR / name
+    if not path.is_file():
+        return f"risk file {name} is not in the release"
+    if hashlib.sha256(path.read_bytes()).hexdigest() != risk["hash"]:
+        return f"risk file {name} in the release has another hash"
+    return None
+
+
+def content_problem(manifest: Mapping[str, Any], store: ManifestStore) -> str | None:
+    """Why what the manifest names cannot be found as approved, or None."""
+    risk = risk_file_problem(manifest["risk"])
+    if risk is not None:
+        return risk
+    if manifest["mode"] == "hosted":
+        if stored_bundle(store, manifest["code"]["hash"]) is None:
+            return f"code {manifest['code']['hash'][:12]} is not stored"
+        if stored_settings(store, manifest["settings_hash"]) is None:
+            return f"settings {manifest['settings_hash'][:12]} are not stored"
+    return None
+
+
+def previous_problem(manifest: Mapping[str, Any], last_approved: str | None) -> str | None:
+    """The contract's rule for `previous`: no two versions replace the same one."""
+    if manifest_hash(manifest) == last_approved:
+        return None
+    if manifest["previous"] != last_approved:
+        if last_approved is None:
+            return "names a previous manifest, but none was approved for this strategy"
+        return "does not replace the manifest last approved"
+    return None
+
+
+@dataclass(frozen=True)
+class Candidate:
+    """What the registration's checks need to know of the strategy it names."""
+
+    kind: str
+    subaccount: str
+    item_public_key: str | None
+    last_approved: str | None
+
+
+def check_registration_v2(
+    rid: str,
+    body: Mapping[str, Any],
+    assertion: Mapping[str, str],
+    strategy: Candidate | None,
+    store: ManifestStore,
+    passkey_config: passkey.PasskeyConfig,
+    now: datetime,
+    max_lifetime: timedelta,
+) -> str | None:
+    """Why this version 2 registration may not be acted on, or None."""
+    problems = registration_v2_problems({"id": rid, "body": dict(body)})
+    if problems:
+        return f"does not match the contract ({problems[0]})"
+    expires = datetime.fromisoformat(body["expires_at"].replace("Z", "+00:00"))
+    if expires <= now:
+        return "expired"
+    if expires - now > max_lifetime:
+        return "expires too late"
+    if strategy is None:
+        return f"{body['strategy']} is not in the strategy list"
+    if strategy.kind != "agent":
+        return f"{body['strategy']} is registered without a manifest (version 1)"
+    if body["action"] == "enable":
+        if body["item_public_key"] != strategy.item_public_key:
+            return "item key does not match the strategy's"
+        manifest = body["manifest"]
+        mh = manifest_hash(manifest)
+        if stored_manifest(store, mh) != manifest:
+            return f"manifest {mh[:12]} is not the one stored"
+        if manifest["subaccount"] != strategy.subaccount:
+            return "subaccount does not match the strategy's"
+        reason = previous_problem(manifest, strategy.last_approved)
+        if reason is not None:
+            return reason
+        reason = content_problem(manifest, store)
+        if reason is not None:
+            return reason
+    elif body["manifest_hash"] != strategy.last_approved:
+        return "names a manifest that is not the live one"
+    if not passkey.verify(rid, assertion, passkey_config):
+        return "passkey did not verify"
+    return None
+
+
+@dataclass(frozen=True)
+class AgentRun:
+    """Everything an approved agent strategy starts with, each read by its approved hash."""
+
+    manifest: dict[str, Any]
+    bundle: dict[str, Any] | None
+    settings: dict[str, Any] | None
+
+
+def prepare(
+    approved_hash: str,
+    subaccount: str,
+    store: ManifestStore,
+    read_key_held: Callable[[str], bool],
+) -> AgentRun | str:
+    """The run of an approved manifest, or why it cannot start yet."""
+    manifest = stored_manifest(store, approved_hash)
+    if manifest is None:
+        return f"approved manifest {approved_hash[:12]} is not stored"
+    if manifest["subaccount"] != subaccount:
+        return "subaccount does not match the approved manifest's"
+    waiting = [slot for slot in read_slots(manifest) if not read_key_held(slot)]
+    if waiting:
+        return f"waits for read keys: {', '.join(waiting)}"
+    reason = content_problem(manifest, store)
+    if reason is not None:
+        return reason
+    if manifest["mode"] != "hosted":
+        return AgentRun(manifest, None, None)
+    return AgentRun(
+        manifest,
+        stored_bundle(store, manifest["code"]["hash"]),
+        stored_settings(store, manifest["settings_hash"]),
+    )

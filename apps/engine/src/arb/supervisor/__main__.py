@@ -20,6 +20,7 @@ from datetime import UTC, datetime
 import psycopg
 
 from arb.supervisor import passkey
+from arb.supervisor.agents import AgentRun, PgManifestStore, prepare
 from arb.supervisor.envelope import intake_key
 from arb.supervisor.intake import PgKeyRequestTables, ReadKeyIntake
 from arb.supervisor.procs import Supervisor, child_env
@@ -87,6 +88,7 @@ def run() -> None:
         secrets.item_key_seed(strategy)
         return tables.public_infos("item_key")[strategy]
 
+    manifests = PgManifestStore(main_dsn)
     book = StrategyBook(
         PgStrategyTables(main_dsn),
         PgRegistrationTables(item_store),
@@ -94,6 +96,7 @@ def run() -> None:
         make_item_key,
         approval_passkey,
         now,
+        manifests,
     )
     intake = ReadKeyIntake(
         PgKeyRequestTables(item_store),
@@ -103,6 +106,7 @@ def run() -> None:
         approval_passkey,
         book.subaccount_of,
         now,
+        book.approved_manifest,
     )
     engine_item_store = _required("ITEM_STORE_ENGINE_URL")
     supervisor = Supervisor(PgHalts(main_dsn), now)
@@ -128,7 +132,31 @@ def run() -> None:
     metrics_port = int(os.environ.get("METRICS_PORT", "9091"))
     ports: dict[str, int] = {}
 
+    waiting: dict[str, str] = {}
+
+    def agent_env(strategy: Strategy) -> dict[str, str] | None:
+        assert strategy.approved_hash is not None
+        run = prepare(
+            strategy.approved_hash,
+            strategy.subaccount,
+            manifests,
+            lambda slot: secrets.has_read_key(strategy.id, slot),
+        )
+        if isinstance(run, AgentRun):
+            # Approved and complete, but nothing hosts it yet: hosted code needs the process
+            # isolation of batch 4, and a remote strategy the host of batch 5.
+            what = "process isolation" if run.manifest["mode"] == "hosted" else "a remote host"
+            reason = f"approved; waits for {what}"
+        else:
+            reason = run
+        if waiting.get(strategy.id) != reason:
+            waiting[strategy.id] = reason
+            log.warning(f"{strategy.id} manifest {strategy.approved_hash[:12]}: {reason}")
+        return None
+
     def strategy_env(strategy: Strategy) -> dict[str, str] | None:
+        if strategy.kind == "agent":
+            return agent_env(strategy)
         key = secrets.read_key(strategy.id)
         if key is None:
             log.warning(f"{strategy.id} waits for its read-only key")
@@ -164,12 +192,13 @@ def run() -> None:
             for name in stops:
                 supervisor.remove(name)
                 ports.pop(name, None)
+                waiting.pop(name, None)
                 del running[name]
             for strategy in starts:
                 supervisor.add(
                     strategy.id, [*python, node_module], functools.partial(strategy_env, strategy)
                 )
-                running[strategy.id] = strategy.config_hash()
+                running[strategy.id] = strategy.run_hash()
             for strategy_id in intake.tick():
                 supervisor.restart(strategy_id)
         except Exception:

@@ -133,6 +133,26 @@ at the signer, which cancels the strategy's working orders, and stops the proces
 positions stay as they are. Changing a live strategy's configuration stops it until you
 approve the new one.
 
+### Strategies an agent proposes (MVP, being built)
+
+An agent proposes a strategy through the console as a manifest (`contracts/schemas/manifest.schema.json`),
+with a code bundle and settings when it is hosted. The engine's control API stores each by
+the hash of its content in the main database (`manifests`, `code_bundles`,
+`strategy_settings`), and nobody can change or remove a stored row, not even the database
+owner. The control API records which agent submitted each and shows an agent only its own.
+An agent may also ask for its manifest to be enabled; that only puts it on the console's list
+(`GET /v1/enable-requests`) and changes nothing else.
+
+Nothing an agent submits runs. The supervisor starts an agent strategy only after it has
+verified your passkey over a registration that carries the manifest, has found that exact
+manifest stored, and, for hosted code, the code bundle and settings at the hashes the
+manifest names, and the risk file in the release with the hash it names. A new version of a
+manifest is a new hash; the approved one keeps running until you approve the new one, and
+the new one must name the approved one as `previous`. Keys follow the approval: a read key
+is accepted only for a `read` slot of the approved manifest, and the strategy waits until
+every read slot holds one. Until process isolation (batch 4) and the remote host (batch 5)
+exist, the supervisor logs `approved; waits for …` and starts nothing for it.
+
 ## 7. First demo order
 
 Enable trading on the engine as before (`TRADING_ENABLED`, `DRY_RUN=false`). The first
