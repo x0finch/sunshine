@@ -264,7 +264,7 @@ def main() -> None:
         wrong = f"refused: {wrong}"
     say(
         f"an open for a venue-suffixed id: {status_of(wrong)}"
-        f" ({wrong.get('detail', '') if isinstance(wrong, dict) else str(wrong)[:120]})"
+        f" ({((wrong.get('events') or [{}])[-1].get('detail', '')) if isinstance(wrong, dict) else str(wrong)[:120]})"
     )
 
     # The hosted strategy places its own order; the agent only watches.
