@@ -1,6 +1,6 @@
 import { Button } from "@sunshine/ui/components/motion/button";
 import { Field } from "@/components/field";
-import { Link, createFileRoute, useRouter } from "@tanstack/react-router";
+import { Link, createFileRoute, useNavigate, useRouter } from "@tanstack/react-router";
 import { useState } from "react";
 import { Entry, Row, Rows, Title } from "@/components/rows";
 import { SignerLine } from "@/components/signer-line";
@@ -13,12 +13,13 @@ import { buildDisableV2 } from "@/lib/registration-v2";
 import {
   listAgentStrategies,
   listStrategies,
-  saveStrategy,
   submitRegistration,
   type Json,
 } from "@/lib/server/engine";
 import type { AgentStrategy } from "@/lib/server/manifests";
 import { shortCode } from "@/lib/short-code";
+import { TEMPLATES, formProblem, type TemplateForm } from "@/lib/template";
+import { startFromTemplate } from "@/lib/server/template-fns";
 import { agentState, slotStatus } from "@/lib/slots";
 
 export const Route = createFileRoute("/_authed/strategies")({
@@ -32,8 +33,6 @@ export const Route = createFileRoute("/_authed/strategies")({
   component: Strategies,
 });
 
-const HOST = "arb.runtime.host:OptionSellerHost";
-
 function stateOf(s: StrategyRow): string {
   if (s.itemPublicKey === null) return "正在生成订单签名密钥";
   if (s.running) return "已上线";
@@ -41,52 +40,72 @@ function stateOf(s: StrategyRow): string {
   return "未上线";
 }
 
-function Editor(props: { onSaved: () => void }) {
-  const [id, setId] = useState("");
-  const [subaccount, setSubaccount] = useState("");
-  const [settings, setSettings] = useState("strategy.sma_strike.yaml");
-  const [risk, setRisk] = useState("risk.yaml");
-  const [strikes, setStrikes] = useState("3");
+function FromTemplate() {
+  const navigate = useNavigate();
+  const [form, setForm] = useState<TemplateForm>({
+    template: "sma_strike",
+    id: "",
+    subaccount: "",
+    settingsFile: "strategy.sma_strike.yaml",
+    checkTime: "",
+    riskFile: "risk.yaml",
+    instruments: "BTC-USD-",
+    maxSize: "1",
+    priceBand: "0.05",
+    maxOrdersPerDay: "4",
+    maxOpenContracts: "1",
+    maxNotional: "1",
+  });
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const save = async () => {
-    setError(null);
+  const set = (key: keyof TemplateForm) => (value: string) => setForm({ ...form, [key]: value });
+  const submit = async () => {
+    setError(formProblem(form));
+    if (formProblem(form) !== null) return;
+    setBusy(true);
     try {
-      await saveStrategy({
-        data: {
-          id,
-          subaccount,
-          strategy_path: HOST,
-          config: {
-            strategy_id: id,
-            use_hyphens_in_client_order_ids: false,
-            settings_file: settings,
-            risk_file: risk,
-            watch_strikes_per_side: Number(strikes),
-          },
-        },
-      });
-      props.onSaved();
+      const { hash } = await startFromTemplate({ data: form });
+      await navigate({ to: "/manifest/$hash", params: { hash } });
     } catch (e) {
       setError(errorText(e));
+    } finally {
+      setBusy(false);
     }
   };
   return (
     <form
-      className="flex flex-col gap-4"
+      className="flex flex-col gap-4 border-t border-border pt-12"
       onSubmit={(e) => {
         e.preventDefault();
-        void save();
+        void submit();
       }}
     >
-      <Title>添加或修改内置策略</Title>
-      <Field label="策略 ID" value={id} onChange={setId} placeholder="SmaStrike-002" />
-      <Field label="子账户" value={subaccount} onChange={setSubaccount} />
-      <Field label="参数文件" value={settings} onChange={setSettings} />
-      <Field label="风控文件" value={risk} onChange={setRisk} />
-      <Field label="每侧关注的行权价数量" value={strikes} onChange={setStrikes} />
-      <Button type="submit" disabled={id === "" || subaccount === ""}>
-        保存
-      </Button>
+      <Title>从模板新建 · {TEMPLATES[form.template].title}</Title>
+      <Field label="策略 ID" value={form.id} onChange={set("id")} placeholder="SmaStrike-002" />
+      <Field label="子账户" value={form.subaccount} onChange={set("subaccount")} />
+      <Field label="参数文件" value={form.settingsFile} onChange={set("settingsFile")} />
+      <Field
+        label="检查时间（UTC）"
+        value={form.checkTime}
+        onChange={set("checkTime")}
+        placeholder="参数文件中的时间"
+      />
+      <Field label="风控文件" value={form.riskFile} onChange={set("riskFile")} />
+      <Field label="合约前缀" value={form.instruments} onChange={set("instruments")} />
+      <Field label="单笔张数上限" value={form.maxSize} onChange={set("maxSize")} />
+      <Field label="价格偏离上限" value={form.priceBand} onChange={set("priceBand")} />
+      <Field label="每日订单数" value={form.maxOrdersPerDay} onChange={set("maxOrdersPerDay")} />
+      <Field
+        label="持仓张数上限"
+        value={form.maxOpenContracts}
+        onChange={set("maxOpenContracts")}
+      />
+      <Field label="名义价值上限（BTC）" value={form.maxNotional} onChange={set("maxNotional")} />
+      <div className="flex">
+        <Button type="submit" disabled={busy || form.id === "" || form.subaccount === ""}>
+          提交审核
+        </Button>
+      </div>
       {error && <p className="text-sm text-destructive">{error}</p>}
     </form>
   );
@@ -295,7 +314,7 @@ function Strategies() {
           {status.text}
         </p>
       )}
-      <Editor onSaved={() => void router.invalidate()} />
+      <FromTemplate />
     </>
   );
 }

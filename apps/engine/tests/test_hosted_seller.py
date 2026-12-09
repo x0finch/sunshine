@@ -7,6 +7,7 @@ and keeps the strategy's memory and notices as a warden does (`Facilities`).
 
 from __future__ import annotations
 
+import json
 import shutil
 import time
 from collections.abc import Iterator
@@ -21,16 +22,15 @@ from arb.hosted.desk import Outcome
 from arb.hosted.facilities import Facilities
 from arb.hosted.fake_okx import FakeOkx, rehearsal_index, rehearsal_options
 from arb.hosted.warden import serve
+from arb.runtime.hosted_seller import SETTINGS
 from arb.store.warden_tables import MemoryWardenTables
 from tests.hosted_node import HostedNode, temporary_directory
 
 REPO_CONFIG = Path(__file__).resolve().parents[1] / "config"
-BUNDLE = {
-    "strategy.py": (
-        "from arb.runtime.hosted_seller import HostedSeller as SmaStrike\n"
-        "from arb.runtime.hosted_seller import HostedSellerConfig as SmaStrikeConfig\n"
-    )
-}
+# The release's template, as the console offers it to a human.
+TEMPLATE_FILE = Path(__file__).resolve().parents[3] / "contracts/templates/sma_strike.json"
+TEMPLATE = json.loads(TEMPLATE_FILE.read_text())
+BUNDLE: dict[str, str] = TEMPLATE["files"]
 # A coin-margined BTC option is 0.01 BTC: 0.05 BTC at leverage 1 sells 5.
 EQUITY = "0.05"
 
@@ -114,7 +114,7 @@ class Seller:
         node = HostedNode(
             self.directory,
             BUNDLE,
-            "strategy:SmaStrike",
+            TEMPLATE["entry"],
             # Decided now: the check time is the start of this hour, on the hour like the
             # candles. The rehearsal's settings name it the same way.
             settings or {"check_time_utc": f"{self.started:%H}:00"},
@@ -225,3 +225,7 @@ def test_a_setting_the_seller_does_not_read_keeps_it_from_starting(seller: Selle
     seller.wait(lambda: "unknown settings for the option seller: check_time" in node.tail(200))
     time.sleep(5)
     assert seller.warden.requests == []
+
+
+def test_the_template_names_the_settings_the_seller_reads() -> None:
+    assert frozenset(TEMPLATE["settings"]) == SETTINGS

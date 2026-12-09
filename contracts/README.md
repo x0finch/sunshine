@@ -113,3 +113,10 @@ then `pnpm exec vp fmt contracts` from the root so the diff shows only what chan
 and `key_intake.v2.json` (then `node scripts/make-intake-vector-v2.ts` in `apps/signer`).
 Each file lists valid cases with their hashes and invalid cases, each marked with what
 refuses it: the schema, or the rules above (`"by": "code"`).
+
+## Templates
+
+`templates/` holds the strategy templates the release ships: a hosted code bundle that names a
+strategy class in the engine's image, its entry, the settings that class reads and the hosts
+it reaches. The console offers them to a human ("从模板新建"); the engine's tests run each.
+Nothing writes them at runtime: a new template is a reviewed change to this directory.

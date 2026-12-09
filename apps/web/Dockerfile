@@ -9,6 +9,7 @@ COPY packages/ui/package.json packages/ui/
 RUN pnpm install --frozen-lockfile --filter @sunshine/web...
 COPY tsconfig.base.json vite.config.ts ./
 COPY packages/ui packages/ui
+COPY contracts/templates contracts/templates
 COPY apps/web apps/web
 RUN pnpm --filter @sunshine/web build
 

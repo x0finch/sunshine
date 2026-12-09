@@ -4,7 +4,7 @@
 import { randomBytes } from "node:crypto";
 import { desc, eq, max, sql } from "drizzle-orm";
 import { MAX_TOKEN_DAYS, TOKEN_PREFIX, auth, db } from "./auth.ts";
-import { agent, apikey, mcpAudit } from "./schema.ts";
+import { agent, apikey, mcpAudit, user } from "./schema.ts";
 
 export const SCOPES = ["read", "propose", "trade"] as const;
 export type Scope = (typeof SCOPES)[number];
@@ -171,8 +171,17 @@ export async function verifyToken(token: string): Promise<Verified | null> {
   };
 }
 
-/** Every identity's name by its id, revoked ones included: a strategy outlives its agent. */
+/**
+ * Every submitter's name by its id: agent identities, revoked ones included (a strategy
+ * outlives its agent), and the humans who started a strategy from a template.
+ */
 export async function identityNames(): Promise<Record<string, string>> {
-  const rows = await db().select({ id: agent.id, name: agent.name }).from(agent);
-  return Object.fromEntries(rows.map((r) => [r.id, r.name]));
+  const [agents, humans] = await Promise.all([
+    db().select({ id: agent.id, name: agent.name }).from(agent),
+    db().select({ id: user.id, email: user.email }).from(user),
+  ]);
+  return Object.fromEntries([
+    ...agents.map((r) => [r.id, r.name]),
+    ...humans.map((r) => [`human:${r.id}`, `人工 · ${r.email}`]),
+  ]);
 }
