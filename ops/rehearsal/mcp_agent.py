@@ -205,9 +205,17 @@ def main() -> None:
         "parent": "remote-open-0001",
         "order": {"instrument": OPTION, "side": "buy", "size": "1", "price": "0.0163"},
     }
-    error, over = call("submit_order_request", request=order("remote-close-over-band", close))
+    # The host reads the venue's positions every few seconds; until it sees the fill, the gate
+    # refuses a buy as larger than the short. A refused request left nothing behind, so the
+    # same one is sent again.
+    for _ in range(10):
+        error, over = call("submit_order_request", request=order("remote-close-over-band", close))
+        if status_of(over) != "refused":
+            break
+        time.sleep(2)
     say(f"a close over the manifest's price band, at the gate: {status_of(over)}")
     judged = outcome_until(REMOTE, "remote-close-over-band", {"rejected", "filled"}, 120)
+    judged = judged if isinstance(judged, dict) else {}
     say(
         f"the same close at the signer: {(judged or {}).get('status')}"
         f" ({((judged or {}).get('events') or [{}])[-1].get('detail', '')})"
