@@ -21,6 +21,7 @@ import psycopg
 
 from arb.supervisor import passkey, sandbox
 from arb.supervisor.agents import AgentRun, PgManifestStore, prepare
+from arb.supervisor.cgroups import Cgroups
 from arb.supervisor.envelope import intake_key
 from arb.supervisor.hosted import HostedLauncher
 from arb.supervisor.intake import PgKeyRequestTables, ReadKeyIntake
@@ -113,9 +114,16 @@ def run() -> None:
     # Root only to start children: every child drops to an unprivileged uid first.
     supervisor = Supervisor(PgHalts(main_dsn), now, sandbox.unprivileged_spawn)
     base = dict(os.environ)
-    refusal = sandbox.probe()
+    cgroups = Cgroups()
+    refusal = (
+        cgroups.setup()
+        or sandbox.probe(cgroups)
+        or sandbox.readable_secret(sandbox.secret_values(os.environ), cgroups)
+    )
     log.warning("hosted mode: available" if refusal is None else f"hosted mode refused: {refusal}")
-    launcher = HostedLauncher(supervisor, manifests, secrets, base, engine_item_store, refusal)
+    launcher = HostedLauncher(
+        supervisor, manifests, secrets, base, engine_item_store, refusal, cgroups
+    )
     python = [sys.executable, "-m"]
     # A local rehearsal may start a stand-in for the live node; a live supervisor never does.
     node_module = os.environ.get("SUPERVISOR_CHILD_MODULE", "arb.main")

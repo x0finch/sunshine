@@ -12,7 +12,8 @@ A hosted strategy's own process gets, on top of that:
 - a mount namespace in which `/proc` shows only its own processes and the places that can
   hold another process's files (`/tmp`, `/run`, `/dev/shm`, home directories, every other
   hosted strategy's directory) are empty, and its code is mounted read-only;
-- resource limits on memory, CPU time, processes, open files and file size.
+- a control group of its own (`cgroups.py`) bounding the memory and processes of the
+  strategy as a whole and its CPU rate, and per-process limits on open files and file size.
 
 Nothing here falls back to a weaker confinement: when the kernel refuses any of it, hosted
 mode refuses to start and says why, and other strategies are unaffected.
@@ -25,13 +26,19 @@ import ctypes.util
 import errno
 import json
 import os
+import re
 import resource
 import shutil
 import subprocess
+import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
+
+if TYPE_CHECKING:
+    from arb.supervisor.cgroups import Cgroups, Group
 
 # What the supervisor drops every child to when it runs as root (the image's `arb` user).
 CHILD_UID = int(os.environ.get("SUPERVISOR_CHILD_UID", "10001"))
@@ -68,7 +75,7 @@ def _check(result: int, what: str) -> None:
         raise OSError(err, f"{what}: {os.strerror(err)}")
 
 
-def _mount(source: str | None, target: str, fstype: str | None, flags: int, data: str) -> None:
+def mount(source: str | None, target: str, fstype: str | None, flags: int, data: str) -> None:
     _check(
         _libc.mount(
             None if source is None else source.encode(),
@@ -96,10 +103,14 @@ def drop_to(uid: int, gid: int) -> None:
 
 @dataclass(frozen=True)
 class Limits:
-    """Per hosted child. Defaults suit one Python strategy; the environment may lower them."""
+    """Per hosted strategy. Defaults suit one Python strategy; the environment may lower them.
+
+    Memory, processes and CPU are the strategy's as a whole (its control group); a strategy
+    over its memory is killed by the kernel, one over its CPU share is slowed, not killed.
+    """
 
     memory_bytes: int = int(os.environ.get("HOSTED_MEMORY_BYTES", str(1 << 30)))
-    cpu_seconds: int = int(os.environ.get("HOSTED_CPU_SECONDS", "21600"))
+    cpu_share: float = float(os.environ.get("HOSTED_CPU_SHARE", "0.5"))
     processes: int = int(os.environ.get("HOSTED_PROCESSES", "32"))
     open_files: int = int(os.environ.get("HOSTED_OPEN_FILES", "256"))
     file_bytes: int = int(os.environ.get("HOSTED_FILE_BYTES", str(16 << 20)))
@@ -113,15 +124,17 @@ def _hidden() -> list[str]:
     return sorted(paths, key=lambda p: -p.count("/"))
 
 
-def confine(own: Path, uid: int, limits: Limits) -> None:
+def confine(own: Path, uid: int, limits: Limits, group: Group) -> None:
     """Runs in the forked child, as root, before it executes the hosted runner."""
+    # First, so everything the child does later, forks included, counts in its group.
+    group.join()
     os.unshare(_CLONE_NEWNET | _CLONE_NEWNS | _CLONE_NEWIPC | _CLONE_NEWUTS)
     # Nothing mounted here propagates back to the supervisor's view.
-    _mount(None, "/", None, _MS_REC | _MS_PRIVATE, "")
-    _mount(str(own), str(SANDBOX), None, _MS_BIND | _MS_REC, "")
+    mount(None, "/", None, _MS_REC | _MS_PRIVATE, "")
+    mount(str(own), str(SANDBOX), None, _MS_BIND | _MS_REC, "")
     # The code directory becomes a mount point of its own so it can be made read-only.
-    _mount(str(SANDBOX / "code"), str(SANDBOX / "code"), None, _MS_BIND, "")
-    _mount(
+    mount(str(SANDBOX / "code"), str(SANDBOX / "code"), None, _MS_BIND, "")
+    mount(
         None,
         str(SANDBOX / "code"),
         None,
@@ -131,18 +144,17 @@ def confine(own: Path, uid: int, limits: Limits) -> None:
     for path in _hidden():
         if not os.path.isdir(path):
             continue
-        _mount(
+        mount(
             "tmpfs",
             path,
             "tmpfs",
             _MS_NOSUID | _MS_NODEV | _MS_NOEXEC,
             f"size={limits.tmp_bytes},mode=1777",
         )
-    _mount("proc", "/proc", "proc", _MS_NOSUID | _MS_NODEV | _MS_NOEXEC, "hidepid=invisible")
+    mount("proc", "/proc", "proc", _MS_NOSUID | _MS_NODEV | _MS_NOEXEC, "hidepid=invisible")
     for which, value in (
+        # The group bounds the strategy; these only stop one process from taking all of it.
         (resource.RLIMIT_AS, limits.memory_bytes),
-        (resource.RLIMIT_CPU, limits.cpu_seconds),
-        # Counted per uid: the hosted uid is this strategy's alone.
         (resource.RLIMIT_NPROC, limits.processes),
         (resource.RLIMIT_NOFILE, limits.open_files),
         (resource.RLIMIT_FSIZE, limits.file_bytes),
@@ -153,7 +165,7 @@ def confine(own: Path, uid: int, limits: Limits) -> None:
     drop_to(uid, uid)
 
 
-def probe() -> str | None:
+def probe(cgroups: Cgroups) -> str | None:
     """Why hosted code cannot be confined on this machine, or None when it can.
 
     Tries the whole confinement in a throwaway child, so a kernel or container that refuses
@@ -164,12 +176,16 @@ def probe() -> str | None:
     if not hasattr(os, "unshare"):
         return "this Python has no os.unshare"
     test = HOSTED_BASE / ".probe"
+    try:
+        group = cgroups.group("probe", Limits().memory_bytes, Limits().processes, 0.1)
+    except OSError as e:
+        return f"cannot create a control group: {e}"
     # The child reports what refused it through this pipe: subprocess keeps only the type.
     why_r, why_w = os.pipe()
 
     def confine_or_say(own: Path, uid: int, limits: Limits) -> None:
         try:
-            confine(own, uid, limits)
+            confine(own, uid, limits, group)
         except OSError as e:
             os.write(why_w, str(e).encode()[:300])
             raise
@@ -177,7 +193,11 @@ def probe() -> str | None:
     try:
         lay_out(test, {"files": {"probe.py": ""}}, {}, CHILD_UID, HOSTED_UID_FIRST)
         result = subprocess.run(
-            ["/bin/sh", "-c", "cat /proc/self/status; echo ==; ls /proc"],
+            [
+                "/bin/sh",
+                "-c",
+                "cat /proc/self/status; echo ==; ls /proc; echo ==; cat /proc/self/cgroup",
+            ],
             preexec_fn=lambda: confine_or_say(test, HOSTED_UID_FIRST, Limits()),
             capture_output=True,
             text=True,
@@ -196,9 +216,11 @@ def probe() -> str | None:
             if fd >= 0:
                 os.close(fd)
         shutil.rmtree(test, ignore_errors=True)
+        group.remove()
     if result.returncode != 0:
         return f"a confined test child failed: {result.stderr.strip()[-300:]}"
-    head, _, listing = result.stdout.partition("\n==\n")
+    head, _, rest = result.stdout.partition("\n==\n")
+    listing, _, own_groups = rest.partition("\n==\n")
     status = dict(line.split(":", 1) for line in head.splitlines() if ":" in line)
     if status.get("Uid", "").split()[:1] != [str(HOSTED_UID_FIRST)]:
         return "the confined test child kept another uid"
@@ -208,6 +230,8 @@ def probe() -> str | None:
         return "the confined test child kept capabilities"
     if str(os.getpid()) in listing.split():
         return "the confined test child could see other processes"
+    if "sunshine-probe" not in own_groups:
+        return "the confined test child is not in its control group"
     return None
 
 
@@ -273,10 +297,10 @@ def unprivileged_spawn(cmd: Sequence[str], env: Mapping[str, str]) -> subprocess
     return subprocess.Popen(list(cmd), env=dict(env), preexec_fn=lambda: drop_to(CHILD_UID, gid))
 
 
-def hosted_spawn(own: Path, uid: int, limits: Limits) -> Spawner:
+def hosted_spawn(own: Path, uid: int, limits: Limits, group: Group) -> Spawner:
     def spawn(cmd: Sequence[str], env: Mapping[str, str]) -> subprocess.Popen[bytes]:
         return subprocess.Popen(
-            list(cmd), env=dict(env), preexec_fn=lambda: confine(own, uid, limits)
+            list(cmd), env=dict(env), preexec_fn=lambda: confine(own, uid, limits, group)
         )
 
     return spawn
@@ -297,3 +321,112 @@ def kill_uid(uid: int) -> None:
             os._exit(0 if e.errno == errno.ESRCH else 1)
         os._exit(1)
     os.waitpid(pid, 0)
+
+
+# Names of the supervisor's variables that hold a secret; a value shorter than this is too
+# common to mean anything when found.
+SECRET_NAME = re.compile(r"(KEY|SECRET|TOKEN|PASSWORD|PASSPHRASE|SEED|_URL)$")
+PUBLIC_NAME = re.compile(r"PUBLIC_KEY$")
+MIN_SECRET = 12
+SCAN_MAX_FILES = 200_000
+SCAN_MAX_BYTES = 1 << 20
+SCAN_SECS = 120
+
+
+def secret_values(env: Mapping[str, str]) -> dict[str, str]:
+    """The secrets the supervisor was started with, by name; a URL's password on its own too."""
+    found: dict[str, str] = {}
+    for name, value in env.items():
+        if not SECRET_NAME.search(name) or PUBLIC_NAME.search(name):
+            continue
+        if len(value) >= MIN_SECRET:
+            found[name] = value
+        if name.endswith("_URL"):
+            try:
+                password = urlsplit(value).password
+            except ValueError:
+                password = None
+            if password and len(password) >= MIN_SECRET:
+                found[f"{name} (password)"] = password
+    return found
+
+
+def readable_secret(secrets: Mapping[str, str], cgroups: Cgroups) -> str | None:
+    """A file hosted code could read that holds one of `secrets`: where, and whose. Or None.
+
+    The platform a machine runs on may add files of its own. A confined child, under the
+    probe's hosted uid (never given to a strategy) and in the mount namespace hosted code
+    gets, lists every file it can read; a helper forked from the supervisor under that same
+    uid reads each through the child's root (`/proc/<pid>/root`) and looks for the values.
+    Names the variable and the path, never the value.
+    """
+    if not secrets:
+        return None
+    uid = HOSTED_UID_FIRST
+    test = HOSTED_BASE / ".scan"
+    lay_out(test, {"files": {"scan.py": ""}}, {}, CHILD_UID, uid)
+    group = cgroups.group("scan", Limits().memory_bytes, Limits().processes, 1.0)
+    walk = (
+        "find / \\( -path /proc -o -path /sys -o -path /dev \\) -prune -o "
+        f"-type f -size -{SCAN_MAX_BYTES // 1024 + 1}k -readable -print; echo; read x"
+    )
+    proc = subprocess.Popen(
+        ["/bin/sh", "-c", walk],
+        preexec_fn=lambda: confine(test, uid, Limits(), group),
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        env={"PATH": "/usr/bin:/bin"},
+    )
+    values = {name: value.encode() for name, value in secrets.items()}
+    answer_r, answer_w = os.pipe()
+    try:
+        helper = os.fork()
+        if helper == 0:
+            # Reading another uid's /proc/<pid>/root needs CAP_SYS_PTRACE, which a container
+            # may not grant; under the child's own uid it needs nothing.
+            message = "the scan failed"
+            try:
+                os.close(answer_r)
+                os.setgroups([])
+                os.setresgid(uid, uid, uid)
+                os.setresuid(uid, uid, uid)
+                assert proc.stdout is not None
+                message = _scan(proc.stdout, proc.pid, values) or ""
+            except BaseException as e:
+                message = f"the scan failed: {type(e).__name__}: {e}"
+            finally:
+                os.write(answer_w, message.encode()[:1000])
+                os._exit(0)
+        os.close(answer_w)
+        answer = b""
+        while chunk := os.read(answer_r, 1000):
+            answer += chunk
+        os.waitpid(helper, 0)
+        return answer.decode(errors="replace") or None
+    finally:
+        os.close(answer_r)
+        proc.kill()
+        proc.wait()
+        group.remove()
+        shutil.rmtree(test, ignore_errors=True)
+
+
+def _scan(listing: Any, pid: int, values: Mapping[str, bytes]) -> str | None:
+    deadline = time.monotonic() + SCAN_SECS
+    for count, raw in enumerate(listing, 1):
+        path = raw.decode(errors="replace").rstrip("\n")
+        if not path:
+            return None
+        if count > SCAN_MAX_FILES or time.monotonic() > deadline:
+            return f"more than {SCAN_MAX_FILES} readable files or {SCAN_SECS}s: not scanned"
+        try:
+            fd = os.open(f"/proc/{pid}/root{path}", os.O_RDONLY | os.O_NOFOLLOW)
+        except OSError:
+            continue
+        with os.fdopen(fd, "rb") as f:
+            content = f.read(SCAN_MAX_BYTES)
+        for name, value in values.items():
+            if value in content:
+                return f"{path}, readable by hosted code, holds the value of {name}"
+    return "the scan ended early"

@@ -173,20 +173,38 @@ strategy is three processes:
   network, mount, IPC and UTS namespaces, so the only way out is the two sockets; `/proc`
   shows it only its own processes; `/tmp`, `/run`, `/home`, `/root`, the other strategies'
   directories and every path in `HOSTED_HIDE` are empty to it; its code is read-only under
-  `/sandbox/code`. Limits on memory, CPU, processes, open files and file size
-  (`HOSTED_MEMORY_BYTES`, `HOSTED_CPU_SECONDS`, `HOSTED_PROCESSES`, `HOSTED_OPEN_FILES`,
-  `HOSTED_FILE_BYTES`).
+  `/sandbox/code`. A control group of its own bounds the strategy as a whole, every
+  process it starts counted together: memory (`HOSTED_MEMORY_BYTES`, 1 GiB; over it the
+  kernel kills a process of the strategy), processes (`HOSTED_PROCESSES`, 32) and a CPU rate
+  (`HOSTED_CPU_SHARE`, half a CPU; over it the strategy is slowed, never killed). Per
+  process: open files (`HOSTED_OPEN_FILES`) and file size (`HOSTED_FILE_BYTES`).
 
-The namespaces need `CAP_SYS_ADMIN` in the supervisor (a Fly machine has it; Docker needs
-`--cap-add SYS_ADMIN`). At start the supervisor tries the whole confinement on a test child
-and logs `hosted mode: available` or `hosted mode refused: <why>`; when refused, hosted
-strategies do not start and built-in and remote ones are unaffected. To check a machine:
+The namespaces and control groups need `CAP_SYS_ADMIN` in the supervisor (a Fly machine
+has it; Docker needs `--cap-add SYS_ADMIN`). At start the supervisor:
+
+1. mounts the control group hierarchies (version 1 or 2) where only it sees them and
+   creates the strategies' groups below its own;
+2. tries the whole confinement on a test child;
+3. has a confined child list every file hosted code could read, and looks in each for the
+   value of every secret it was started with (variables named `…KEY`, `…SECRET`, `…TOKEN`,
+   `…PASSWORD`, `…SEED`, `…_URL` and the password in a URL), so a file the platform adds
+   cannot hand hosted code a secret.
+
+It logs `hosted mode: available` or `hosted mode refused: <why>` (for a secret found, the
+path and the variable's name, never its value); when refused, hosted strategies do not start
+and built-in and remote ones are unaffected. To check a machine by hand:
 
     python -m arb.hosted.selftest
 
 It starts hostile strategies under the real confinement and prints `PASS` or `FAIL` for
 each thing they try (read a secret, see or signal another process, leave by any way but the
-proxy, write their code, exhaust memory, CPU or processes).
+proxy, write their code, exhaust memory, CPU or processes, find a secret in a file).
+
+**What is not confined, for you to accept:** no system call filter (seccomp) is applied, so
+hosted code may make any system call its uid and namespaces allow; the kernel is the
+boundary, and a kernel flaw reachable from an unprivileged process would reach past it.
+Hosted code can also read the image's world-readable files (the Python runtime, the engine's
+source, the release's config); the start-up scan checks that none holds a secret.
 
 ## 7. First demo order
 

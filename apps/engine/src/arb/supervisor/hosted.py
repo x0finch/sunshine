@@ -24,6 +24,7 @@ from pathlib import Path
 from arb.items.contracts import read_slots
 from arb.supervisor import sandbox
 from arb.supervisor.agents import AgentRun, ManifestStore, prepare, stored_manifest
+from arb.supervisor.cgroups import Cgroups, Group
 from arb.supervisor.procs import Supervisor, child_env
 from arb.supervisor.secrets import SecretStore
 from arb.supervisor.strategies import Strategy
@@ -40,6 +41,7 @@ class HostedLauncher:
         base_env: Mapping[str, str],
         item_store_url: str,
         refusal: str | None,
+        cgroups: Cgroups,
         base: Path = sandbox.HOSTED_BASE,
         python: str = sys.executable,
         limits: sandbox.Limits | None = None,
@@ -51,6 +53,8 @@ class HostedLauncher:
         self._item_store = item_store_url
         # Why this machine cannot confine hosted code; None when it can.
         self._refusal = refusal
+        self._cgroups = cgroups
+        self._groups: dict[str, Group] = {}
         self._base = base
         self._python = python
         self._limits = limits or sandbox.Limits()
@@ -130,12 +134,17 @@ class HostedLauncher:
             f"{strategy.id}/warden", [*py, "arb.hosted.warden"], warden_env, strategy.id
         )
         uid = self._uids.take(strategy.id)
+        limits = self._limits
+        group = self._cgroups.group(
+            strategy.id, limits.memory_bytes, limits.processes, limits.cpu_share
+        )
+        self._groups[strategy.id] = group
         self._supervisor.add(
             strategy.id,
             [*py, "arb.hosted.runner"],
             code_env,
             strategy.id,
-            sandbox.hosted_spawn(own, uid, self._limits),
+            sandbox.hosted_spawn(own, uid, limits, group),
         )
         return True
 
@@ -176,6 +185,9 @@ class HostedLauncher:
     def stop(self, strategy: str) -> None:
         for name in self._supervisor.of(strategy):
             self._supervisor.remove(name)
+        group = self._groups.pop(strategy, None)
+        if group is not None:
+            group.remove()
         uid = self._uids.taken(strategy)
         if uid is not None:
             # Whatever the code forked dies with it.
