@@ -36,7 +36,6 @@ jobs:
         run: |
           flyctl machine run . --app "$APP" --dockerfile apps/engine/Dockerfile.v2 \
             --region sin --vm-memory 1024 --restart no --detach \
-            --metadata purpose=selftest \
             python -m arb.hosted.selftest 2>&1 | tee run.txt
           id=$(grep -oE 'Machine ID: [0-9a-z]+' run.txt | head -1 | awk '{print $3}')
           test -n "$id"
