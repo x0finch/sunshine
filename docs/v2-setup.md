@@ -296,9 +296,10 @@ An outside agent works through the console's MCP endpoint, `https://<console>/ap
 
 What an agent can do with it: list and read its own strategies, manifest versions, code and
 settings; submit a code bundle; submit a manifest; ask you to enable a version; send an order
-request for an approved remote strategy; read an order request's outcome. There is no tool
-that approves, enables, disables, enters a key or changes a limit, and a token is not a
-console sign-in. Everything an agent sends still waits for your passkey.
+request for an approved remote strategy and get its outcome in the answer; read an order by
+its request id. There is no tool that approves, enables, disables, enters a key or changes
+a limit, and a token is not a console sign-in. Everything an agent sends still waits for
+your passkey.
 
 The console refuses an agent beyond `MCP_REQUESTS_PER_MINUTE` requests a minute, and beyond
 `MCP_ORDER_REQUESTS_PER_MINUTE` order requests a minute, and says so in the refusal. Both
@@ -313,26 +314,54 @@ SQL for now, for example
 Requests without a valid token are refused and not logged, and of the refusals for
 exceeding the request limit only the first in a minute is.
 
-### The order journal: the main database is on an agent strategy's order path
+### One order, one record: the main database is off every strategy's order path
 
-For built-in strategies the main database stays off the order path: when it is down they
-keep trading and the failure is only reported. For agent strategies (hosted and remote) it
-is on the path, on purpose. Every order request is recorded in the main database
-(`order_requests`, `order_events`) before the desk acts on it and again when the outcome is
-known, so that a request_id is placed at most once whatever restarts in between. The desk
-fails closed: when the journal cannot be read or written, the request is refused and
-nothing is placed. No journal, no order. A remote strategy's requests are also queued
-there by the control API, so with the main database down they do not arrive at all.
-Built-in strategies do not use the journal and are unaffected.
+An order is one thing: the item in the item store, and its states are the signing
+machine's receipts (epic #40, decision D11). An agent strategy's order request is not
+stored anywhere. It is the order's first state: the item made for it carries the request's
+`request_id`, the item store refuses a second item with the same strategy and
+`request_id`, and the signing machine refuses one from its own records as well
+(`docs/signer.md`).
 
-The journal also ties a request to its item. The item's id (the hash of its signed body) is
-recorded after the item is signed and before it is written to the item store. A request
-interrupted while being placed (a restart, a lost connection) is never placed again; the
-strategy's host looks that id up in the item store instead. If the item is there, the
-request is recorded as `submitted` with that order id and its receipts are followed as
-usual; if it is not, or no id was recorded, the request is recorded as `refused`. While the
-item store cannot be read nothing final is recorded: the request stays `placing`, which is
-what the agent reads, and the host settles it by itself once the store answers.
+So a request is never placed twice, whatever restarts in between, and nothing in the
+engine has to remember it:
+
+- Before it acts, the strategy's trusted process (a hosted strategy's warden, a remote
+  strategy's host) looks the item up by strategy and `request_id`. If there is one, signed
+  by the strategy's own item key, the answer is that order. If there is none, the risk gate
+  judges the request now and the item is written.
+- If the item store cannot be read or written, nothing is placed and the caller is told to
+  send the same request again. A write whose reply was lost is found by that retry.
+- What the gate refuses is answered to the caller and recorded as a risk event; it is not
+  an order and leaves nothing else behind. The same `request_id` sent again is judged
+  again.
+- A reprice, a close and a cancel are requests of their own, each with its own
+  `request_id`. Their `parent` names the `request_id` of the open; the process finds that
+  order the same way.
+- Once a `request_id` is an order it stays that order, also when the signing machine
+  rejects it or you undo its approval. A new order needs a new `request_id`.
+
+The main database is beside the order path for every strategy, agent strategies included:
+the gate reads a copy of its risk state kept in memory, writes go to it in the background,
+and a failure there is reported and stops no order. A halt written there by the supervisor
+or an operator still reaches a running warden or remote host within a couple of seconds; a
+resume (`python -m arb.cli resume`) takes effect when the process next starts. The item
+store is the one database on the path.
+
+**Remote strategies.** There is no queue. The control API checks that the agent owns the
+strategy and that you approved it, hands the request to that strategy's host process over
+a Unix socket, and answers the agent with the outcome: the order it became, the gate's
+refusal, or "try again" (HTTP 503) when the host is not running or the item store did not
+answer. The sockets are in `REMOTE_SOCK_DIR` (`/run/sunshine/remote`), a directory the
+supervisor makes for the uid its unprivileged children share; hosted code runs under
+another uid and cannot enter it. One agent may have `AGENT_MAX_IN_FLIGHT_ORDERS` (4) order
+requests in a host's hands at once; `AGENT_MAX_QUEUED_ORDERS` is gone with the queue. An
+agent reads an order through the same host, by `request_id`: the first event is the host's
+answer, every later one a receipt. While a strategy is taken off, its host does not run and
+its orders cannot be read over MCP; the items and receipts stay in the item store.
+
+Migration `0010_drop_order_requests.sql` removes `order_requests` and `order_events`; run
+`uv run python -m arb.cli migrate` before starting this release.
 
 ### Hosted code and how it is confined
 
@@ -436,9 +465,11 @@ it to its node with `ImportableStrategyConfig`, as the built-in strategies are l
   then turns down ends as `OrderCanceled`. A buy closes the sell named by
   `submit_order(order, params={"parent": "<the sell's client order id>"})`, or else the
   latest sell placed on the same instrument. The request id is the order's client order
-  id (for a modify or cancel, the command's id); a request the warden has seen is answered
-  with its first outcome and never placed twice. Under `DRY_RUN` an order that passes the
-  gate is reported as rejected with `dry run: ...`.
+  id (for a modify or cancel, the command's id). It goes into the signed item, and a
+  request id that already has an item is answered with that order and never placed twice.
+  An order the gate refused left nothing behind, so the same order submitted again is
+  judged again. Under `DRY_RUN` an order that passes the gate is reported as rejected with
+  `dry run: ...` and no item is written.
 - **What it cannot do:**
   - import anything but the Python standard library, the image's libraries (NautilusTrader
     and the engine's other pinned dependencies) and its own bundle; nothing is installed
@@ -450,7 +481,7 @@ it to its node with `ImportableStrategyConfig`, as the built-in strategies are l
   - write files (its directory is read-only and nothing else is writable), keep state
     across restarts, or read any key but its read-only one;
   - see orders placed before its last restart: the node starts with an empty order cache.
-    The warden's journal keeps them, and a close still finds its open there.
+    The item store keeps them, and the warden still finds a close's open there.
 
 A minimal bundle, `strategy.py`, with `code.entry` `strategy:Seller` and settings
 `{"instrument": "BTC-USD-270326-60000-P.OKX", "contracts": "1"}`:
@@ -515,6 +546,24 @@ has only met a fake venue so far; this is its first contact with OKX.
 
 ## Assumptions to confirm
 
+- A request id that became an order stays that order for good. After the signing machine
+  rejects an item, or you undo its approval, the agent or the hosted code needs a new
+  request id for a new attempt; only a refusal by the risk gate, which writes no item,
+  lets the same id be sent again.
+- An agent reads its orders through its strategy's host process. While the strategy is
+  taken off (or its host is restarting) the MCP tools answer "try again"; nothing is lost,
+  the items and receipts are in the item store.
+- The control API and every remote strategy's host run under the same unprivileged uid on
+  the engine machine, and that uid is what may use a host's socket. A built-in strategy's
+  process or a hosted strategy's warden, which share the uid, could therefore hand a remote
+  host an order request; it would still pass that strategy's gate, the signing machine and
+  your approval. Hosted code cannot: it has a uid of its own.
+- A warden or remote host loads the risk state (trading state, today's order counts) from
+  the main database when it starts and then keeps its own copy, as a built-in strategy
+  does. If the main database is down at start, the process does not start.
+- `ops/rehearsal/run.sh` does not yet send an agent's order request end to end (batch 8);
+  the path is covered by the engine's tests, with a real PostgreSQL behind the look-up by
+  request id (`tests/test_databases_pg.py`).
 - A hosted node has met OKX's public API only: its instruments and quote streams, through
   the real egress proxy, with no key. With a read key the framework's data client sends the
   same public requests (it did not log in when given one against the stand-in venue); the
