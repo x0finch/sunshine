@@ -63,7 +63,7 @@ pending migration refuses to start and names it.
 |---|---|---|
 | `DRY_RUN` | `true` | Decide and log, send nothing |
 | `TRADING_ENABLED` | `false` | Kill switch read on every order |
-| `ARB_ENV` | `demo` | `live` on the deployed app (set in `apps/engine/fly.live.toml`); `demo` locally |
+| `ARB_ENV` | `demo` | `live` on the deployed app (set in `apps/engine/fly.live.toml`); `demo` locally; `rehearsal` only in `ops/rehearsal`, the one value that allows its stand-ins |
 
 Go-live order, all on the live account:
 1. Deploy with both defaults (nothing is sent). For a few days compare each decision with

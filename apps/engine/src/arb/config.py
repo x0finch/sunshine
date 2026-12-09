@@ -119,8 +119,11 @@ class Runtime:
     @staticmethod
     def from_env() -> Runtime:
         environment = os.environ.get("ARB_ENV", "demo").lower()
-        if environment not in ("demo", "live", "sandbox"):
-            raise ValueError(f"ARB_ENV must be demo, live or sandbox, got {environment!r}")
+        # `rehearsal` is a local run against a stand-in venue (`arb.rehearsal`); like demo.
+        if environment not in ("demo", "live", "sandbox", "rehearsal"):
+            raise ValueError(
+                f"ARB_ENV must be demo, live, sandbox or rehearsal, got {environment!r}"
+            )
         return Runtime(
             environment=environment,
             # Unset means dry run: sending orders is always an explicit choice.

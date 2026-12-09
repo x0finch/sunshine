@@ -27,7 +27,7 @@ from arb.supervisor.strategies import PgControlTables
 log = logging.getLogger(__name__)
 
 # Items name the platform environment, not the venue's: preview runs on OKX demo.
-ITEM_ENVS = {"demo": "preview", "sandbox": "preview", "live": "release"}
+ITEM_ENVS = {"demo": "preview", "sandbox": "preview", "rehearsal": "preview", "live": "release"}
 
 
 def _required(name: str) -> str:

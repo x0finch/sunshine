@@ -78,7 +78,7 @@ docker run -d --name sim-sup --network host --cap-add SYS_ADMIN --cap-add NET_AD
   -e SIGNER_RECEIPT_PUBLIC_KEY=$RECEIPT_PUB -e SIM_MAIN_DSN=$PG/mainsim \
   -e SUPERVISOR_CHILD_MODULE=engine_sim -e PYTHONPATH=/sim \
   -e OKX_REST_BASE_URL=http://localhost:4200 -e HOSTED_STAND_IN_VENUE=1 \
-  -e DRY_RUN=false -e TRADING_ENABLED=true sunshine-engine-v2 >/dev/null
+  -e ARB_ENV=rehearsal -e DRY_RUN=false -e TRADING_ENABLED=true sunshine-engine-v2 >/dev/null
 
 for i in $(seq 60); do curl -s --noproxy '*' -o /dev/null http://localhost:8081/v1/strategies && break; sleep 1; done
 # The signer starts knowing no strategy: each is registered later by a human's passkey.

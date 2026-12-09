@@ -12,8 +12,11 @@ the remote one's; the human approves both and they fill. Then come the refusals:
 id reused for another order, a close outside the manifest's price band (passed by the gate,
 rejected by the signer), a code version never approved (it never runs), and the revoked
 token. The hosted node meets a stand-in venue behind its egress proxy
-(`HOSTED_STAND_IN_VENUE=1`, refused when `ARB_ENV` is live), and the gates read the fake OKX
-(`OKX_REST_BASE_URL`, likewise refused for a live remote host).
+(`HOSTED_STAND_IN_VENUE=1`), the gates read the fake OKX (`OKX_REST_BASE_URL`) and the
+built-in strategy is a stand-in process (`SUPERVISOR_CHILD_MODULE`). Each of these is
+allowed only with `ARB_ENV=rehearsal`, a value nothing but the rehearsal uses: with any
+other value, or none, the supervisor refuses to start and the egress proxy refuses to serve
+a stand-in. The supervisor logs the ones in use at start (`rehearsal stand-ins: …`).
 
 ## What runs where
 

@@ -26,6 +26,8 @@ import threading
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
+from arb.rehearsal import refuse_outside_rehearsal
+
 log = logging.getLogger("arb.hosted.egress")
 
 PORT = 443
@@ -215,8 +217,9 @@ def stand_in(allowed: Iterable[str], ca_path: Path) -> Egress:
     The proxy's own checks still run (allowed names, port 443, public addresses); only what
     answers behind the venue's names differs. A live supervisor never starts this.
     """
-    if os.environ.get("ARB_ENV", "demo").lower() == "live":
-        raise SystemExit("a stand-in venue is refused when ARB_ENV is live")
+    refusal = refuse_outside_rehearsal(os.environ, "a stand-in venue")
+    if refusal is not None:
+        raise SystemExit(refusal)
     from datetime import UTC, datetime
 
     from arb.hosted.fake_okx import FakeOkx, rehearsal_option

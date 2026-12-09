@@ -87,13 +87,15 @@ def test_a_database_url_naming_several_hosts_is_refused() -> None:
     assert isinstance(refusal, str) and "one TCP host" in refusal
 
 
-def test_a_live_supervisor_refuses_to_point_the_venue_elsewhere() -> None:
+def test_only_a_rehearsal_points_a_remote_hosts_venue_elsewhere() -> None:
     env = {
         "ITEM_STORE_URL": "postgresql://e@items.internal/items",
         "OKX_REST_BASE_URL": "http://localhost:4200",
     }
-    assert isinstance(plan_routes(Path("/run/x"), {**env, "ARB_ENV": "live"}), str)
-    planned = plan_routes(Path("/run/x"), {**env, "ARB_ENV": "demo"})
+    for arb_env in ({}, {"ARB_ENV": "live"}, {"ARB_ENV": "demo"}, {"ARB_ENV": "sandbox"}):
+        refusal = plan_routes(Path("/run/x"), {**env, **arb_env})
+        assert isinstance(refusal, str) and "OKX_REST_BASE_URL is refused" in refusal
+    planned = plan_routes(Path("/run/x"), {**env, "ARB_ENV": "rehearsal"})
     assert not isinstance(planned, str)
     routes, hosts = planned
     assert hosts == []

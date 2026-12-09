@@ -15,6 +15,7 @@ import os
 import signal
 import sys
 import threading
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -22,6 +23,7 @@ import psycopg
 
 from arb.hosted.wire import remote_socket
 from arb.items.contracts import read_slots
+from arb.rehearsal import refuse_outside_rehearsal
 from arb.supervisor import passkey, sandbox
 from arb.supervisor.agents import AgentRun, PgManifestStore, prepare
 from arb.supervisor.cgroups import Cgroups
@@ -41,6 +43,24 @@ from arb.supervisor.strategies import (
 )
 
 log = logging.getLogger("arb.supervisor")
+
+
+def rehearsal_stand_ins(env: Mapping[str, str]) -> list[str]:
+    """The rehearsal-only overrides set here; raises when one is set outside a rehearsal."""
+    named = []
+    if env.get("SUPERVISOR_CHILD_MODULE", "arb.main") != "arb.main":
+        named.append("SUPERVISOR_CHILD_MODULE")
+    if env.get("HOSTED_STAND_IN_VENUE") is not None:
+        named.append("HOSTED_STAND_IN_VENUE")
+    if env.get("OKX_REST_BASE_URL"):
+        named.append("OKX_REST_BASE_URL")
+    for name in named:
+        refusal = refuse_outside_rehearsal(env, name)
+        if refusal is not None:
+            raise RuntimeError(refusal)
+    return named
+
+
 TICK_SECS = 2.0
 
 
@@ -129,10 +149,11 @@ def run() -> None:
         supervisor, manifests, secrets, base, engine_item_store, refusal, cgroups
     )
     python = [sys.executable, "-m"]
-    # A local rehearsal may start a stand-in for the live node; a live supervisor never does.
     node_module = os.environ.get("SUPERVISOR_CHILD_MODULE", "arb.main")
-    if node_module != "arb.main" and os.environ.get("ARB_ENV") == "live":
-        raise RuntimeError("SUPERVISOR_CHILD_MODULE is refused when ARB_ENV is live")
+    stand_ins = rehearsal_stand_ins(os.environ)
+    log.warning(
+        f"rehearsal stand-ins: {', '.join(stand_ins)}" if stand_ins else "rehearsal stand-ins: none"
+    )
 
     # Where the control API hands a remote strategy's order requests to its host.
     sandbox.child_only_dir(Path(remote_socket("x")).parent)

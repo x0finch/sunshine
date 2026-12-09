@@ -22,6 +22,7 @@ from urllib.parse import urlsplit
 from psycopg.conninfo import conninfo_to_dict
 
 from arb.hosted.tunnel import Route
+from arb.rehearsal import refuse_outside_rehearsal
 from arb.runtime.okx_rest import BASE_URL
 from arb.supervisor import sandbox
 from arb.supervisor.procs import Supervisor
@@ -61,9 +62,10 @@ def plan_routes(net_dir: Path, env: Mapping[str, str]) -> tuple[list[Route], lis
         name = urlsplit(BASE_URL).hostname
         assert name is not None
         return routes, [name]
-    # Only a local rehearsal points the venue elsewhere; a live supervisor never does.
-    if env.get("ARB_ENV", "demo").lower() == "live":
-        return "OKX_REST_BASE_URL is refused when ARB_ENV is live"
+    # Only a local rehearsal points the venue elsewhere.
+    refusal = refuse_outside_rehearsal(env, "OKX_REST_BASE_URL")
+    if refusal is not None:
+        return refusal
     parts = urlsplit(venue)
     if parts.hostname is None:
         return "OKX_REST_BASE_URL names no host"

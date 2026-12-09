@@ -24,6 +24,7 @@ from pathlib import Path
 from arb.config import CONFIG_DIR
 from arb.hosted.fake_okx import WS_URL
 from arb.items.contracts import read_slots
+from arb.rehearsal import REHEARSAL, refuse_outside_rehearsal
 from arb.supervisor import sandbox
 from arb.supervisor.agents import AgentRun, ManifestStore, prepare, stored_manifest
 from arb.supervisor.cgroups import Cgroups, Group
@@ -94,7 +95,10 @@ class HostedLauncher:
         ready: Callable[[], AgentRun | None] = lambda: self._ready(strategy)  # noqa: E731
 
         def egress_env() -> dict[str, str] | None:
-            return None if ready() is None else _plain_env()
+            if ready() is None:
+                return None
+            # The stand-in checks this itself (`arb.hosted.egress.stand_in`).
+            return {**_plain_env(), **({"ARB_ENV": REHEARSAL} if stand_in else {})}
 
         def warden_env() -> dict[str, str] | None:
             run = ready()
@@ -233,8 +237,9 @@ def stand_in_venue(env: Mapping[str, str]) -> bool:
     """Whether hosted code meets a stand-in venue (local rehearsal only)."""
     if env.get("HOSTED_STAND_IN_VENUE") != "1":
         return False
-    if env.get("ARB_ENV", "demo").lower() == "live":
-        raise RuntimeError("HOSTED_STAND_IN_VENUE is refused when ARB_ENV is live")
+    refusal = refuse_outside_rehearsal(env, "HOSTED_STAND_IN_VENUE")
+    if refusal is not None:
+        raise RuntimeError(refusal)
     return True
 
 
