@@ -1,5 +1,6 @@
-// An outside agent at the MCP endpoint, over HTTP with the official client, against the real
-// web schema. The engine's control API is the outside world here and is faked.
+// An outside agent at the MCP endpoint, over HTTP with the official client, against a real main
+// database and item store reached through the console's own roles. A remote strategy's host is
+// the outside world here: it is played by writing what it would write to the item store.
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import pg from "pg";
 import {
@@ -19,15 +20,25 @@ import {
   revokeIdentity,
   verifyToken,
 } from "@/lib/server/agents";
-import { auth, db } from "@/lib/server/auth";
-import { agentEngine } from "@/lib/server/engine-http";
+import { manifestHash, type Manifest } from "@sunshine/signer/contracts";
+import { auth } from "@/lib/server/auth";
+import { closeDatabases, itemStore, mainPool } from "@/lib/server/db";
 import { record } from "@/lib/server/mcp/audit";
 import { createMcpEndpoint } from "@/lib/server/mcp/handler";
 import { createLimits } from "@/lib/server/mcp/limits";
-import { FakeEngine, freshWebDb, listen } from "./helpers/console.ts";
+import { ConsoleService } from "@/lib/server/service";
+import { PgConsoleTables } from "@/lib/server/tables";
+import { remote } from "./helpers/agent-reads.ts";
+import {
+  agentStrategy,
+  freshDatabases,
+  listen,
+  useDatabases,
+  type Databases,
+} from "./helpers/console.ts";
+import { Host } from "./helpers/host.ts";
 
 const HUMAN = "human-1";
-const CONTROL_TOKEN = "control-token-of-the-test-console-0123456789";
 const HASH = "ab".repeat(32);
 const EXPECTED_TOOLS = [
   "get_code_bundle",
@@ -43,9 +54,49 @@ const EXPECTED_TOOLS = [
   "submit_order_request",
 ];
 
-const engine = new FakeEngine(CONTROL_TOKEN);
-let store: Awaited<ReturnType<typeof freshWebDb>>;
+interface Call {
+  method: string;
+  agent: unknown;
+  args: unknown[];
+}
+
+/** Every call the endpoint made on the console's service, with the identity it acted as. */
+const calls: Call[] = [];
+let store: Databases;
 let sql: pg.Client;
+let host: Host;
+/** What the strategy's host does while the console waits for its answer. */
+let hostRound: () => Promise<void> = async () => {};
+let subaccounts = 0;
+
+function recorded(service: ConsoleService): ConsoleService {
+  return new Proxy(service, {
+    get(target, name, receiver) {
+      const value = Reflect.get(target, name, receiver);
+      if (typeof value !== "function") return value;
+      return (...args: unknown[]) => {
+        calls.push({ method: String(name), agent: args[0], args: args.slice(1) });
+        return value.apply(target, args);
+      };
+    },
+  });
+}
+
+const service = () =>
+  recorded(
+    new ConsoleService(new PgConsoleTables(mainPool(), itemStore()), undefined, () => hostRound()),
+  );
+
+/** A remote strategy of `agent` that a human approved and enabled. */
+async function liveRemote(id: string, agent: string): Promise<void> {
+  const body = remote({ id, subaccount: `sub-mcp-${subaccounts++}` });
+  await agentStrategy(store.mainAdmin, {
+    id,
+    agent,
+    subaccount: body.subaccount,
+    manifest: { hash: manifestHash(body as Manifest), body },
+  });
+}
 let served: { url: string; close: () => Promise<void> }[] = [];
 let names = 0;
 
@@ -53,9 +104,16 @@ let names = 0;
 async function endpoint(
   limits = { requestsPerMinute: 1000, ordersPerMinute: 1000 },
 ): Promise<string> {
+  return serveWith(service(), limits);
+}
+
+async function serveWith(
+  console: ConsoleService,
+  limits = { requestsPerMinute: 1000, ordersPerMinute: 1000 },
+): Promise<string> {
   const handler = createMcpEndpoint({
     verify: verifyToken,
-    engine: agentEngine,
+    service: console,
     audit: record,
     limits: createLimits(limits),
     host: "console.test",
@@ -128,14 +186,12 @@ async function audit(agent: string) {
 }
 
 beforeAll(async () => {
-  store = await freshWebDb();
-  await engine.start();
-  process.env.WEB_DATABASE_URL = store.url;
+  store = await freshDatabases();
+  useDatabases(store);
+  host = new Host(store.itemsAdmin);
   process.env.BETTER_AUTH_URL = "http://console.test";
   process.env.BETTER_AUTH_SECRET = "test-only-secret-test-only-secret-0123456789";
-  process.env.ENGINE_URL = engine.url;
-  process.env.ENGINE_CONTROL_TOKEN = CONTROL_TOKEN;
-  sql = new pg.Client({ connectionString: store.url });
+  sql = new pg.Client({ connectionString: store.mainAdmin });
   await sql.connect();
   await sql.query("INSERT INTO web.user (id, name, email) VALUES ($1, 'Human', 'me@example.com')", [
     HUMAN,
@@ -143,8 +199,8 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
-  engine.received.length = 0;
-  engine.routes = {};
+  calls.length = 0;
+  hostRound = async () => {};
 });
 
 afterEach(async () => {
@@ -154,21 +210,17 @@ afterEach(async () => {
 });
 
 afterAll(async () => {
-  await db().$client.end();
+  await closeDatabases();
   await sql.end();
-  await engine.stop();
   await store.drop();
 });
 
 describe("an agent with a token a human issued", () => {
-  test("lists what the engine holds for its identity, and for no other", async () => {
+  test("lists the strategies of its own identity, and no other's", async () => {
     const url = await endpoint();
     const a = await identity();
     const b = await identity();
-    engine.routes["GET /v1/agent/strategies"] = (r) => ({
-      status: 200,
-      body: r.agent === a.id ? [{ id: "Alpha-1", kind: "agent", agent: a.id, enabled: false }] : [],
-    });
+    await agentStrategy(store.mainAdmin, { id: "Alpha-1", agent: a.id, subaccount: "sub-alpha-1" });
 
     const seenByA = await (
       await connect(url, a.token)
@@ -178,11 +230,19 @@ describe("an agent with a token a human issued", () => {
     ).callTool({ name: "list_strategies", arguments: {} });
 
     expect(JSON.parse(textOf(seenByA))).toEqual([
-      { id: "Alpha-1", kind: "agent", agent: a.id, enabled: false },
+      {
+        id: "Alpha-1",
+        kind: "agent",
+        agent: a.id,
+        subaccount: "sub-alpha-1",
+        approvedManifest: null,
+        itemPublicKey: null,
+        enabled: false,
+        running: false,
+      },
     ]);
     expect(JSON.parse(textOf(seenByB))).toEqual([]);
-    expect(engine.received.map((r) => r.agent)).toEqual([a.id, b.id]);
-    expect(engine.received.every((r) => r.authorization === `Bearer ${CONTROL_TOKEN}`)).toBe(true);
+    expect(calls.map((c) => c.agent)).toEqual([a.id, b.id]);
     const methods = (await audit(a.id)).map((r) => r.method);
     expect(methods).toEqual(["server/discover", "tools/call"]);
   });
@@ -191,7 +251,6 @@ describe("an agent with a token a human issued", () => {
     const url = await endpoint();
     const a = await identity();
     const other = await identity();
-    engine.routes["GET /v1/agent/strategies"] = { status: 200, body: [] };
 
     const response = await post(
       url,
@@ -202,30 +261,43 @@ describe("an agent with a token a human issued", () => {
     );
 
     expect(response.status).toBe(200);
-    expect(engine.received.map((r) => r.agent)).toEqual([a.id]);
-    expect(engine.received[0].path).toBe("/v1/agent/strategies");
+    expect(calls).toEqual([{ method: "agentStrategies", agent: a.id, args: [] }]);
+  });
+
+  test("reads another agent's strategy as missing", async () => {
+    const url = await endpoint();
+    const a = await identity();
+    const b = await identity();
+    await agentStrategy(store.mainAdmin, { id: "Beta-1", agent: b.id, subaccount: "sub-beta-1" });
+    const client = await connect(url, a.token);
+
+    const read = await client.callTool({ name: "get_strategy", arguments: { strategy: "Beta-1" } });
+    const orders = await client.callTool({
+      name: "list_order_requests",
+      arguments: { strategy: "Beta-1" },
+    });
+
+    expect(textOf(read)).toBe("Refused (404): not found: Beta-1");
+    expect(textOf(orders)).toBe("Refused (404): not found: Beta-1");
   });
 
   test("is served on the 2025 revisions of the protocol too", async () => {
     const url = await endpoint();
     const a = await identity();
-    engine.routes["GET /v1/agent/strategies/Alpha-1"] = {
-      status: 200,
-      body: { id: "Alpha-1", readKeys: { md: false } },
-    };
+    await agentStrategy(store.mainAdmin, { id: "Gamma-1", agent: a.id, subaccount: "sub-gamma-1" });
 
     const client = await connect(url, a.token, "legacy");
     const result = await client.callTool({
       name: "get_strategy",
-      arguments: { strategy: "Alpha-1" },
+      arguments: { strategy: "Gamma-1" },
     });
 
-    expect(JSON.parse(textOf(result))).toEqual({ id: "Alpha-1", readKeys: { md: false } });
-    expect(engine.received.map((r) => r.agent)).toEqual([a.id]);
+    expect(JSON.parse(textOf(result))).toMatchObject({ id: "Gamma-1", agent: a.id });
+    expect(calls.map((c) => c.agent)).toEqual([a.id]);
     expect((await audit(a.id)).map((r) => r.method)).toContain("initialize");
   });
 
-  test("reaches every agent path of the engine, and only agent paths", async () => {
+  test("reaches every agent call of the service, each as its own identity", async () => {
     const url = await endpoint();
     const a = await identity();
     const client = await connect(url, a.token);
@@ -255,20 +327,20 @@ describe("an agent with a token a human issued", () => {
     });
     await client.callTool({ name: "submit_order_request", arguments: { request } });
 
-    expect(engine.received.map((r) => [r.method, r.path, r.body])).toEqual([
-      ["GET", "/v1/agent/strategies", undefined],
-      ["GET", "/v1/agent/strategies/Alpha-1", undefined],
-      ["GET", `/v1/agent/manifests/${HASH}`, undefined],
-      ["GET", `/v1/agent/code-bundles/${HASH}`, undefined],
-      ["GET", `/v1/agent/settings/${HASH}`, undefined],
-      ["GET", "/v1/agent/order-requests/Alpha-1", undefined],
-      ["GET", "/v1/agent/order-requests/Alpha-1/req-00000001", undefined],
-      ["POST", "/v1/agent/code-bundles", { bundle: { version: 1 } }],
-      ["POST", "/v1/agent/manifests", { manifest, settings: { k: 1 } }],
-      ["POST", "/v1/agent/enable-requests", { strategy: "Alpha-1", manifest: HASH }],
-      ["POST", "/v1/agent/order-requests", { request }],
+    expect(calls.map((c) => [c.method, c.args])).toEqual([
+      ["agentStrategies", []],
+      ["agentStrategy", ["Alpha-1"]],
+      ["agentManifest", [HASH]],
+      ["agentContent", ["code_bundle", HASH]],
+      ["agentContent", ["settings", HASH]],
+      ["agentOrders", ["Alpha-1"]],
+      ["agentOrder", ["Alpha-1", "req-00000001"]],
+      ["submitBundle", [{ bundle: { version: 1 } }]],
+      ["submitManifest", [{ manifest, settings: { k: 1 } }]],
+      ["requestEnable", [{ strategy: "Alpha-1", manifest: HASH }]],
+      ["submitOrderRequest", [{ request }]],
     ]);
-    expect(engine.received.every((r) => r.agent === a.id)).toBe(true);
+    expect(calls.every((c) => c.agent === a.id)).toBe(true);
   });
 
   test("cannot name a path of its own in an argument", async () => {
@@ -282,7 +354,7 @@ describe("an agent with a token a human issued", () => {
     });
 
     expect(result.isError).toBe(true);
-    expect(engine.received).toEqual([]);
+    expect(calls).toEqual([]);
   });
 });
 
@@ -319,7 +391,6 @@ describe("an identity that is no longer good", () => {
   test("is refused from the next request after a human revokes it", async () => {
     const url = await endpoint();
     const a = await identity();
-    engine.routes["GET /v1/agent/strategies"] = { status: 200, body: [] };
     expect((await post(url, a.token, "list_strategies", {})).status).toBe(200);
 
     await revokeIdentity(HUMAN, a.id);
@@ -327,14 +398,13 @@ describe("an identity that is no longer good", () => {
 
     expect(refused.status).toBe(401);
     expect(refused.headers.get("www-authenticate")).toContain('error="invalid_token"');
-    expect(engine.received).toHaveLength(1);
+    expect(calls).toHaveLength(1);
     await expect(connect(url, a.token)).rejects.toThrow();
   });
 
   test("is refused once its token has expired", async () => {
     const url = await endpoint();
     const a = await identity(["read"], 1);
-    engine.routes["GET /v1/agent/strategies"] = { status: 200, body: [] };
     expect((await post(url, a.token, "list_strategies", {})).status).toBe(200);
 
     vi.useFakeTimers({ toFake: ["Date"] });
@@ -342,25 +412,23 @@ describe("an identity that is no longer good", () => {
     const refused = await post(url, a.token, "list_strategies", {});
 
     expect(refused.status).toBe(401);
-    expect(engine.received).toHaveLength(1);
+    expect(calls).toHaveLength(1);
   });
 
   test("keeps its identity under a new token, and the old token stops working", async () => {
     const url = await endpoint();
     const a = await identity(["read"]);
-    engine.routes["GET /v1/agent/strategies"] = { status: 200, body: [] };
 
     const renewed = await renewToken(HUMAN, a.id);
 
     expect((await post(url, a.token, "list_strategies", {})).status).toBe(401);
     expect((await post(url, renewed.token, "list_strategies", {})).status).toBe(200);
-    expect(engine.received.map((r) => r.agent)).toEqual([a.id]);
+    expect(calls.map((c) => c.agent)).toEqual([a.id]);
   });
 
   test("can be given a new token after the old one has expired", async () => {
     const url = await endpoint();
     const a = await identity(["read"], 1);
-    engine.routes["GET /v1/agent/strategies"] = { status: 200, body: [] };
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(Date.now() + 25 * 60 * 60 * 1000);
     expect((await post(url, a.token, "list_strategies", {})).status).toBe(401);
@@ -368,7 +436,7 @@ describe("an identity that is no longer good", () => {
     const renewed = await renewToken(HUMAN, a.id);
 
     expect((await post(url, renewed.token, "list_strategies", {})).status).toBe(200);
-    expect(engine.received.map((r) => r.agent)).toEqual([a.id]);
+    expect(calls.map((c) => c.agent)).toEqual([a.id]);
   });
 
   test("cannot be renewed after it is revoked", async () => {
@@ -397,7 +465,7 @@ describe("an identity that is no longer good", () => {
 
     expect([none.status, invented.status, inQuery.status]).toEqual([401, 401, 401]);
     expect(none.headers.get("www-authenticate")).toMatch(/^Bearer/);
-    expect(engine.received).toEqual([]);
+    expect(calls).toEqual([]);
   });
 });
 
@@ -420,7 +488,7 @@ describe("scopes", () => {
     expect(refused.status).toBe(403);
     expect(refused.headers.get("www-authenticate")).toContain('error="insufficient_scope"');
     expect(refused.headers.get("www-authenticate")).toContain('scope="trade"');
-    expect(engine.received).toEqual([]);
+    expect(calls).toEqual([]);
     const client = await connect(url, a.token);
     await expect(
       client.callTool({ name: "submit_order_request", arguments: { request } }),
@@ -429,82 +497,125 @@ describe("scopes", () => {
     await expect(
       legacy.callTool({ name: "submit_order_request", arguments: { request } }),
     ).rejects.toThrow();
-    expect(engine.received).toEqual([]);
+    expect(calls).toEqual([]);
   });
 
-  test("a token with trade is answered with the order and reads it by its request id", async () => {
+  const order = (strategy: string, requestId: string) => ({
+    version: 1,
+    type: "order_request",
+    strategy,
+    request_id: requestId,
+    slot: "main-trade",
+    action: {
+      kind: "open",
+      order: { instrument: "BTC-USD-261218-92000-P", side: "sell", size: "1", price: "0.0155" },
+    },
+  });
+
+  test("a token with trade is answered with the order its host placed, and reads it by its request id", async () => {
     const url = await endpoint();
     const a = await identity(["read", "trade"]);
-    const sell = { instrument: "BTC-USD-261218-92000-P", side: "sell", size: "1", price: "0.0155" };
-    const request = { ...cancel, action: { kind: "open", order: sell } };
-    const order = { request_id: "req-00000001", status: "submitted", order_id: "ab".repeat(32) };
-    engine.routes["POST /v1/agent/order-requests"] = {
-      status: 200,
-      body: { ...order, events: [{ status: "submitted" }] },
-    };
-    engine.routes["GET /v1/agent/order-requests/Remote-1/req-00000001"] = {
-      status: 200,
-      body: {
-        ...order,
-        status: "accepted",
-        events: [
-          { status: "submitted", at: "2026-12-09T00:00:00Z" },
-          { status: "accepted", at: "2026-12-09T00:01:00Z" },
-        ],
-      },
+    await liveRemote("Remote-1", a.id);
+    const request = order("Remote-1", "req-00000001");
+    let placed = "";
+    hostRound = async () => {
+      for (const w of await host.waiting())
+        placed = await host.place(w.strategy, w.request_id, w.body.action);
     };
     const client = await connect(url, a.token);
 
-    const placed = await client.callTool({ name: "submit_order_request", arguments: { request } });
+    const answer = await client.callTool({ name: "submit_order_request", arguments: { request } });
+    await host.receipt(placed, "accepted");
     const outcome = await client.callTool({
       name: "get_order_request",
       arguments: { strategy: "Remote-1", request_id: "req-00000001" },
     });
 
-    expect(JSON.parse(textOf(placed))).toMatchObject(order);
-    expect(JSON.parse(textOf(outcome)).status).toBe("accepted");
-    expect(engine.received[0].body).toEqual({ request });
+    expect(JSON.parse(textOf(answer))).toMatchObject({
+      request_id: "req-00000001",
+      status: "submitted",
+      order_id: placed,
+    });
+    const read = JSON.parse(textOf(outcome));
+    expect(read.status).toBe("accepted");
+    expect(read.events.map((e: { status: string }) => e.status)).toEqual(["submitted", "accepted"]);
+    expect((await audit(a.id)).at(-2)).toMatchObject({ status: "ok", detail: "status submitted" });
   });
 
-  test("a refused request comes back with the reason and leaves no order to read", async () => {
+  test("a refused request comes back with the host's reason, and the same request id reads the same refusal", async () => {
     const url = await endpoint();
     const a = await identity(["read", "trade"]);
-    const refused = {
-      request_id: "req-00000001",
-      status: "refused",
-      detail: "risk gate: price: 0.005 is below the mark",
-    };
-    engine.routes["POST /v1/agent/order-requests"] = { status: 200, body: refused };
-    engine.routes["GET /v1/agent/order-requests/Remote-1/req-00000001"] = {
-      status: 404,
-      body: { error: "not found: req-00000001" },
+    await liveRemote("Remote-2", a.id);
+    const request = order("Remote-2", "req-00000001");
+    const reason = "risk gate: price: 0.005 is below the mark";
+    hostRound = async () => {
+      for (const w of await host.waiting()) await host.refuse(w.strategy, w.request_id, reason);
     };
     const client = await connect(url, a.token);
 
     const answer = await client.callTool({ name: "submit_order_request", arguments: { request } });
+    hostRound = async () => {
+      throw new Error("a decided request is not sent to its host again");
+    };
+    const again = await client.callTool({ name: "submit_order_request", arguments: { request } });
     const read = await client.callTool({
       name: "get_order_request",
-      arguments: { strategy: "Remote-1", request_id: "req-00000001" },
+      arguments: { strategy: "Remote-2", request_id: "req-00000001" },
     });
 
     expect(answer.isError).not.toBe(true);
-    expect(JSON.parse(textOf(answer))).toEqual(refused);
-    expect(textOf(read)).toBe("Refused (404): not found: req-00000001");
+    const refused = JSON.parse(textOf(answer));
+    expect(refused).toMatchObject({
+      request_id: "req-00000001",
+      status: "refused",
+      order_id: null,
+    });
+    expect(refused.events.at(-1).detail).toBe(reason);
+    expect(JSON.parse(textOf(again))).toEqual(refused);
+    expect(JSON.parse(textOf(read))).toEqual(refused);
   });
 
-  test("an agent is told to try again when the strategy's host decided nothing", async () => {
+  test("a request its host does not take up in time is answered as waiting, then reads as expired and is never placed", async () => {
     const url = await endpoint();
     const a = await identity(["read", "trade"]);
-    const reason =
-      "Remote-1's host is not running or did not answer (ConnectionRefusedError); try again: a request_id is never placed twice";
-    engine.routes["POST /v1/agent/order-requests"] = { status: 503, body: { error: reason } };
+    await liveRemote("Remote-3", a.id);
+    const request = order("Remote-3", "req-00000001");
     const client = await connect(url, a.token);
 
     const answer = await client.callTool({ name: "submit_order_request", arguments: { request } });
+    await host.age("Remote-3", "req-00000001");
+    const read = await client.callTool({
+      name: "get_order_request",
+      arguments: { strategy: "Remote-3", request_id: "req-00000001" },
+    });
 
-    expect(answer.isError).toBe(true);
-    expect(textOf(answer)).toBe(`Try again (503): ${reason}`);
-    expect((await audit(a.id)).at(-1)).toMatchObject({ status: "engine_503", detail: reason });
+    expect(JSON.parse(textOf(answer))).toMatchObject({ status: "requested", order_id: null });
+    const expired = JSON.parse(textOf(read));
+    expect(expired.status).toBe("expired");
+    expect(expired.events.at(-1).detail).toBe("not taken up in time; never placed");
+    await expect(host.place("Remote-3", "req-00000001", request.action)).rejects.toThrow();
+  });
+
+  test("a request id used for another request is refused, and the first request stands", async () => {
+    const url = await endpoint();
+    const a = await identity(["read", "trade"]);
+    await liveRemote("Remote-4", a.id);
+    const first = order("Remote-4", "req-00000001");
+    const other = { ...first, action: { kind: "cancel", parent: "req-00000000" } };
+    const client = await connect(url, a.token);
+
+    await client.callTool({ name: "submit_order_request", arguments: { request: first } });
+    const refused = await client.callTool({
+      name: "submit_order_request",
+      arguments: { request: other },
+    });
+
+    expect(textOf(refused)).toBe(
+      "Refused (400): request_id req-00000001 was used for another request",
+    );
+    expect((await host.waiting()).filter((w) => w.strategy === "Remote-4")).toEqual([
+      { strategy: "Remote-4", request_id: "req-00000001", body: first },
+    ]);
   });
 
   test("a read-only token cannot submit code, a manifest or an enable request", async () => {
@@ -518,7 +629,7 @@ describe("scopes", () => {
     ];
 
     expect(statuses).toEqual([403, 403, 403]);
-    expect(engine.received).toEqual([]);
+    expect(calls).toEqual([]);
   });
 
   test("a token without read cannot read", async () => {
@@ -526,26 +637,15 @@ describe("scopes", () => {
     const a = await identity(["propose"]);
 
     expect((await post(url, a.token, "list_strategies", {})).status).toBe(403);
-    expect(engine.received).toEqual([]);
+    expect(calls).toEqual([]);
   });
 });
 
-describe("what the engine refuses", () => {
-  test("reaches the agent as the engine's own reason", async () => {
+describe("what the console refuses", () => {
+  test("reaches the agent with the reason", async () => {
     const url = await endpoint();
     const a = await identity();
-    engine.routes["GET /v1/agent/strategies/Other-1"] = {
-      status: 404,
-      body: { error: "not found: Other-1" },
-    };
-    engine.routes["POST /v1/agent/order-requests"] = {
-      status: 403,
-      body: { error: "Remote-1 is not live: a human has not approved it" },
-    };
-    engine.routes["POST /v1/agent/manifests"] = {
-      status: 400,
-      body: { error: "not a manifest: 'id' is a required property" },
-    };
+    await agentStrategy(store.mainAdmin, { id: "Idle-1", agent: a.id, subaccount: "sub-idle-1" });
     const client = await connect(url, a.token);
 
     const missing = await client.callTool({
@@ -554,40 +654,44 @@ describe("what the engine refuses", () => {
     });
     const notLive = await client.callTool({
       name: "submit_order_request",
-      arguments: { request: {} },
+      arguments: {
+        request: {
+          version: 1,
+          type: "order_request",
+          strategy: "Idle-1",
+          request_id: "req-00000001",
+          action: { kind: "cancel", parent: "req-00000000" },
+        },
+      },
     });
     const invalid = await client.callTool({ name: "submit_manifest", arguments: { manifest: {} } });
 
     expect([missing.isError, notLive.isError, invalid.isError]).toEqual([true, true, true]);
     expect(textOf(missing)).toBe("Refused (404): not found: Other-1");
-    expect(textOf(notLive)).toBe(
-      "Refused (403): Remote-1 is not live: a human has not approved it",
-    );
-    expect(textOf(invalid)).toBe("Refused (400): not a manifest: 'id' is a required property");
+    expect(textOf(notLive)).toBe("Refused (403): Idle-1 is not live: a human has not approved it");
+    expect(textOf(invalid)).toMatch(/^Refused \(400\): not a manifest: /);
   });
 
-  test("tells the agent nothing when the engine fails or refuses the console itself", async () => {
-    const url = await endpoint();
+  test("tells the agent nothing of a database that fails, and that sending again is safe", async () => {
+    const away = new pg.Pool({ connectionString: "postgresql://nobody@127.0.0.1:1/none" });
+    const url = await serveWith(new ConsoleService(new PgConsoleTables(away, itemStore())));
     const a = await identity();
-    engine.routes["GET /v1/agent/strategies"] = {
-      status: 500,
-      body: { error: "internal", trace: "psycopg.OperationalError at 10.0.0.7" },
-    };
-    engine.routes["GET /v1/agent/manifests/" + HASH] = {
-      status: 401,
-      body: { error: "unauthorized" },
-    };
     const client = await connect(url, a.token);
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
 
     const broken = await client.callTool({ name: "list_strategies", arguments: {} });
     const locked = await client.callTool({ name: "get_manifest", arguments: { hash: HASH } });
 
+    errors.mockRestore();
+    await away.end();
     for (const result of [broken, locked]) {
       expect(result.isError).toBe(true);
       expect(textOf(result)).toBe(
-        "The service could not complete this. Try again later; if it keeps failing, tell the human.",
+        "The service did not answer, so whether this was stored is unknown. Sending the same thing again is safe: records are stored by hash and an order request_id is decided once.",
       );
+      expect(textOf(result)).not.toContain("127.0.0.1");
     }
+    expect((await audit(a.id)).at(-1)).toMatchObject({ status: "unavailable", detail: null });
   });
 });
 
@@ -596,7 +700,6 @@ describe("rate limits", () => {
     const url = await endpoint({ requestsPerMinute: 3, ordersPerMinute: 1000 });
     const a = await identity();
     const b = await identity();
-    engine.routes["GET /v1/agent/strategies"] = { status: 200, body: [] };
     vi.useFakeTimers({ toFake: ["Date"] });
 
     const first = [];
@@ -615,14 +718,12 @@ describe("rate limits", () => {
     );
     expect(other.status).toBe(200);
     expect(later.status).toBe(200);
-    expect(engine.received.filter((r) => r.agent === a.id)).toHaveLength(4);
+    expect(calls.filter((c) => c.agent === a.id)).toHaveLength(4);
   });
 
   test("hold order requests to a tighter limit of their own", async () => {
     const url = await endpoint({ requestsPerMinute: 1000, ordersPerMinute: 2 });
     const a = await identity();
-    engine.routes["POST /v1/agent/order-requests"] = { status: 200, body: { status: "refused" } };
-    engine.routes["GET /v1/agent/strategies"] = { status: 200, body: [] };
     const client = await connect(url, a.token);
     vi.useFakeTimers({ toFake: ["Date"] });
 
@@ -639,17 +740,15 @@ describe("rate limits", () => {
       arguments: { request: { n: 3 } },
     });
 
-    expect(results.map((r) => r.isError === true)).toEqual([false, false, true]);
+    const limited = (r: { content?: unknown }) => textOf(r).startsWith("rate limit");
+    expect(results.map(limited)).toEqual([false, false, true]);
     expect(textOf(results[2])).toMatch(
       /^rate limit: at most 2 order requests per minute for one agent/,
     );
     expect(reading.isError).not.toBe(true);
-    expect(later.isError).not.toBe(true);
-    expect(engine.received.filter((r) => r.method === "POST").map((r) => r.body)).toEqual([
-      { request: { n: 0 } },
-      { request: { n: 1 } },
-      { request: { n: 3 } },
-    ]);
+    expect(limited(later)).toBe(false);
+    const sent = calls.filter((c) => c.method === "submitOrderRequest").map((c) => c.args[0]);
+    expect(sent).toEqual([{ request: { n: 0 } }, { request: { n: 1 } }, { request: { n: 3 } }]);
   });
 });
 
@@ -673,15 +772,6 @@ describe("the audit log", () => {
       mode: "hosted",
       description: "FREE TEXT",
     };
-    engine.routes["POST /v1/agent/code-bundles"] = { status: 200, body: { hash: HASH } };
-    engine.routes["POST /v1/agent/manifests"] = {
-      status: 400,
-      body: { error: "code: submit the code bundle first" },
-    };
-    engine.routes["GET /v1/agent/strategies/Other-1"] = {
-      status: 404,
-      body: { error: "not found: Other-1" },
-    };
     const client = await connect(url, a.token);
 
     await client.listTools();
@@ -696,29 +786,29 @@ describe("the audit log", () => {
     for (let i = 0; i < 4; i++) await post(tight, a.token, "list_strategies", {});
 
     const rows = await audit(a.id);
-    const calls = rows.filter((r) => r.method !== "server/discover");
-    expect(calls.map((r) => [r.method, r.tool, r.status])).toEqual([
+    const logged = rows.filter((r) => r.method !== "server/discover");
+    expect(logged.map((r) => [r.method, r.tool, r.status])).toEqual([
       ["tools/list", null, "ok"],
       ["tools/call", "submit_code_bundle", "ok"],
-      ["tools/call", "submit_manifest", "engine_400"],
-      ["tools/call", "get_strategy", "engine_404"],
+      ["tools/call", "submit_manifest", "refused_400"],
+      ["tools/call", "get_strategy", "refused_404"],
       ["tools/call", "submit_order_request", "insufficient_scope"],
       ["tools/call", "approve_manifest", "rejected"],
-      ["tools/call", "list_strategies", "engine_404"],
+      ["tools/call", "list_strategies", "ok"],
       // The minute's first refusal is kept; the two after it are not, so a flood cannot fill the log.
       ["-", null, "rate_limited"],
     ]);
-    const stored = calls[1].summary as {
+    const stored = logged[1].summary as {
       bundle: { sha256: string; bytes: number; files: number; type: string };
     };
     expect(stored.bundle.sha256).toMatch(/^[0-9a-f]{64}$/);
     expect(stored.bundle.bytes).toBeGreaterThan(1000);
     expect(stored.bundle.files).toBe(2);
     expect(stored.bundle.type).toBe("code_bundle");
-    expect(calls[1].detail).toBe(`hash ${HASH}`);
-    expect(calls[2].summary).toMatchObject({ manifest: { id: "Alpha-1", mode: "hosted" } });
-    expect(calls[2].detail).toBe("code: submit the code bundle first");
-    expect(calls[3].summary).toEqual({ strategy: "Other-1" });
+    expect(logged[1].detail).toBe(`hash ${stored.bundle.sha256}`);
+    expect(logged[2].summary).toMatchObject({ manifest: { id: "Alpha-1", mode: "hosted" } });
+    expect(logged[2].detail).toMatch(/^not a manifest: /);
+    expect(logged[3].summary).toEqual({ strategy: "Other-1" });
     const everything = JSON.stringify(rows);
     for (const leaked of ["SECRET_SAUCE", "never in the log", "FREE TEXT", "HIDDEN", a.token]) {
       expect(everything).not.toContain(leaked);
@@ -729,7 +819,6 @@ describe("the audit log", () => {
   test("cannot be changed or emptied", async () => {
     const url = await endpoint();
     const a = await identity();
-    engine.routes["GET /v1/agent/strategies"] = { status: 200, body: [] };
     await post(url, a.token, "list_strategies", {});
 
     await expect(sql.query("UPDATE web.mcp_audit SET status = 'ok'")).rejects.toThrow(
@@ -745,7 +834,6 @@ describe("the console around the endpoint", () => {
   test("refuses a browser page of another origin", async () => {
     const url = await endpoint();
     const a = await identity();
-    engine.routes["GET /v1/agent/strategies"] = { status: 200, body: [] };
 
     const foreign = await post(
       url,
@@ -780,7 +868,6 @@ describe("the console around the endpoint", () => {
     const url = await endpoint();
     const used = await identity(["read", "trade"], 7);
     const idle = await identity(["propose"]);
-    engine.routes["GET /v1/agent/strategies"] = { status: 200, body: [] };
     const before = Date.now();
     await post(url, used.token, "list_strategies", {});
     await revokeIdentity(HUMAN, idle.id);

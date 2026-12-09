@@ -1,13 +1,11 @@
-// An engine holding what agents submitted, as the console's human paths see it: manifests,
-// code bundles and settings by hash, the strategy list, enable requests and the release's
-// real risk files. Records are stored as given, so a test can also store a tampered one.
+// The databases as the console's human pages read them: manifests, code bundles and settings
+// by hash, the strategy list, enable requests and the release's real risk files. Records are
+// stored as given, so a test can also store a tampered one. Each is kept under the path it
+// is named by, so a test can replace one record without knowing how it is stored.
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import canonicalize from "canonicalize";
-import { engine } from "@/lib/server/engine-http";
-import { FakeEngine } from "./console.ts";
-
-export const CONTROL_TOKEN = "control-token-of-the-test-console-0123456789";
+import type { Reads } from "@/lib/server/manifests";
 
 const vector = (name: string) =>
   JSON.parse(
@@ -50,23 +48,37 @@ export function remote(over: AnyManifest = {}): AnyManifest {
   };
 }
 
-export class AgentEngine extends FakeEngine {
-  private strategies: AnyManifest[] = [];
+export class MemoryReads {
+  private records = new Map<string, unknown>();
+  private rows: AnyManifest[] = [];
   private requests: AnyManifest[] = [];
 
-  constructor() {
-    super(CONTROL_TOKEN);
+  constructor({ riskFiles = true } = {}) {
+    if (!riskFiles) return;
     for (const name of ["risk.yaml", "risk.pm_updown.yaml"]) {
       const text = riskText(name);
       this.put(`/v1/risk-files/${name}`, { name, hash: sha256(text), text });
     }
-    this.routes["GET /v1/strategies"] = () => ({ status: 200, body: this.strategies });
-    this.routes["GET /v1/enable-requests"] = () => ({ status: 200, body: this.requests });
   }
 
   put(path: string, body: unknown): void {
-    this.routes[`GET ${path}`] = { status: 200, body };
+    this.records.set(path, body);
   }
+
+  private got<T>(path: string): Promise<T> {
+    return Promise.resolve((this.records.get(path) ?? null) as T);
+  }
+
+  /** What the console's pages are given to read. */
+  readonly reads: Reads = {
+    strategies: () => Promise.resolve(this.rows as any),
+    strategy: (id) => this.got<any>(`/v1/strategies/${id}`),
+    manifest: (hash) => this.got<any>(`/v1/manifests/${hash}`),
+    content: (kind, hash) =>
+      this.got<any>(kind === "code_bundle" ? `/v1/code-bundles/${hash}` : `/v1/settings/${hash}`),
+    riskFile: (name) => this.got<any>(`/v1/risk-files/${name}`),
+    enableRequests: () => Promise.resolve(this.requests as any),
+  };
 
   /** Stores a manifest and returns its hash. */
   manifest(m: AnyManifest): string {
@@ -106,7 +118,7 @@ export class AgentEngine extends FakeEngine {
       running: false,
       ...over,
     };
-    this.strategies = [...this.strategies.filter((s) => s.id !== m.id), row];
+    this.rows = [...this.rows.filter((s) => s.id !== m.id), row];
     this.put(`/v1/strategies/${m.id}`, { ...row, versions: [], readKeys: {}, ...over });
   }
 
@@ -129,15 +141,4 @@ export class AgentEngine extends FakeEngine {
     this.asked(m);
     return this.manifest(m);
   }
-}
-
-/** The console's own call to the engine on the human's behalf. */
-export const call = (path: string) => engine(path);
-
-export async function startEngine(): Promise<AgentEngine> {
-  const e = new AgentEngine();
-  await e.start();
-  process.env.ENGINE_URL = e.url;
-  process.env.ENGINE_CONTROL_TOKEN = CONTROL_TOKEN;
-  return e;
 }

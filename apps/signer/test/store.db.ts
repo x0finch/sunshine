@@ -13,18 +13,21 @@ const item = (id: string) => [id, "SmaStrike-001", 7, JSON.stringify({ a: 1 }), 
 const insertItem =
   "INSERT INTO items (id, strategy, nonce, body, signature) VALUES ($1, $2, $3, $4, $5)";
 const insertReceipt = "INSERT INTO receipts (seq, id, body, signature) VALUES ($1, $2, $3, $4)";
+const insertApproval =
+  "INSERT INTO approvals (item, credential_id, authenticator_data, client_data_json, signature) VALUES ($1,'c','a','d','s')";
 
 describe("item store accounts", () => {
-  it("lets the engine add items and approvals and read receipts", async () => {
+  it("lets the engine add items and read receipts, and the console add approvals", async () => {
     await asRole(store.url, "item_engine", insertItem, item("a".repeat(64)));
-    await asRole(
-      store.url,
-      "item_engine",
-      "INSERT INTO approvals (item, credential_id, authenticator_data, client_data_json, signature) VALUES ($1,'c','a','d','s')",
-      ["a".repeat(64)],
-    );
+    await asRole(store.url, "item_console", insertApproval, ["a".repeat(64)]);
     const r = await asRole(store.url, "item_engine", "SELECT count(*)::int AS n FROM receipts");
     expect(r.rows[0].n).toBe(0);
+  });
+
+  it("no longer lets the engine write what the console writes", async () => {
+    await expect(
+      asRole(store.url, "item_engine", insertApproval, ["a".repeat(64)]),
+    ).rejects.toThrow(/permission denied/);
   });
 
   it("refuses the engine a receipt, a change or a removal", async () => {
@@ -136,12 +139,17 @@ describe("key requests", () => {
     "INSERT INTO key_requests (id, recipient, role, body, envelope, credential_id, " +
     "authenticator_data, client_data_json, signature) VALUES ($1,$2,$3,'{}','{}','c','a','d','s')";
 
-  it("lets the engine only insert, and each recipient see and remove only its own", async () => {
-    await asRole(store.url, "item_engine", insertKey, ["e".repeat(64), "signer", "trade"]);
-    await asRole(store.url, "item_engine", insertKey, ["e".repeat(64), "supervisor", "read"]);
-    await expect(asRole(store.url, "item_engine", "SELECT * FROM key_requests")).rejects.toThrow(
-      /permission denied/,
-    );
+  it("lets the console only insert, and each recipient see and remove only its own", async () => {
+    await asRole(store.url, "item_console", insertKey, ["e".repeat(64), "signer", "trade"]);
+    await asRole(store.url, "item_console", insertKey, ["e".repeat(64), "supervisor", "read"]);
+    for (const role of ["item_console", "item_engine"]) {
+      await expect(asRole(store.url, role, "SELECT * FROM key_requests")).rejects.toThrow(
+        /permission denied/,
+      );
+    }
+    await expect(
+      asRole(store.url, "item_engine", insertKey, ["e".repeat(64), "signer", "trade"]),
+    ).rejects.toThrow(/permission denied/);
     const signer = await asRole(store.url, "item_signer", "SELECT role FROM key_requests");
     expect(signer.rows).toEqual([{ role: "trade" }]);
     const supervisor = await asRole(store.url, "item_supervisor", "SELECT role FROM key_requests");
@@ -153,7 +161,7 @@ describe("key requests", () => {
 
   it("refuses a key routed to the wrong recipient", async () => {
     await expect(
-      asRole(store.url, "item_engine", insertKey, ["f".repeat(64), "supervisor", "trade"]),
+      asRole(store.url, "item_console", insertKey, ["f".repeat(64), "supervisor", "trade"]),
     ).rejects.toThrow(/key_requests_route/);
   });
 
@@ -162,8 +170,8 @@ describe("key requests", () => {
       "INSERT INTO key_requests (id, recipient, role, body, envelope, credential_id, " +
       "authenticator_data, client_data_json, signature) " +
       "VALUES ($1,$2,$3,'{\"version\":2}','{}','c','a','d','s')";
-    await asRole(store.url, "item_engine", insertV2, ["1".repeat(64), "signer", "main-trade"]);
-    await asRole(store.url, "item_engine", insertV2, ["1".repeat(64), "supervisor", "main-read"]);
+    await asRole(store.url, "item_console", insertV2, ["1".repeat(64), "signer", "main-trade"]);
+    await asRole(store.url, "item_console", insertV2, ["1".repeat(64), "supervisor", "main-read"]);
     const supervisor = await asRole(
       store.url,
       "item_supervisor",
@@ -172,10 +180,10 @@ describe("key requests", () => {
     );
     expect(supervisor.rows).toEqual([{ role: "main-read" }]);
     await expect(
-      asRole(store.url, "item_engine", insertV2, ["2".repeat(64), "engine", "main-read"]),
+      asRole(store.url, "item_console", insertV2, ["2".repeat(64), "engine", "main-read"]),
     ).rejects.toThrow(/key_requests_route/);
     await expect(
-      asRole(store.url, "item_engine", insertV2, ["2".repeat(64), "signer", "Main Trade"]),
+      asRole(store.url, "item_console", insertV2, ["2".repeat(64), "signer", "Main Trade"]),
     ).rejects.toThrow(/key_requests_route/);
   });
 });
@@ -185,9 +193,9 @@ describe("registrations", () => {
     "INSERT INTO registrations (id, strategy, body, credential_id, authenticator_data, " +
     "client_data_json, signature) VALUES ($1,'S','{}','c','a','d','s')";
 
-  it("lets the engine append, the signer and supervisor read, and nobody change one", async () => {
-    await asRole(store.url, "item_engine", insert, ["a".repeat(64)]);
-    for (const role of ["item_signer", "item_supervisor"]) {
+  it("lets the console append, the signer and supervisor read, and nobody change one", async () => {
+    await asRole(store.url, "item_console", insert, ["a".repeat(64)]);
+    for (const role of ["item_signer", "item_supervisor", "item_engine"]) {
       const r = await asRole(store.url, role, "SELECT strategy FROM registrations");
       expect(r.rows).toEqual([{ strategy: "S" }]);
       await expect(asRole(store.url, role, insert, ["b".repeat(64)])).rejects.toThrow(
@@ -197,5 +205,148 @@ describe("registrations", () => {
     await expect(
       asRole(store.url, "postgres", "UPDATE registrations SET strategy = 'T'"),
     ).rejects.toThrow(/append-only/);
+    await expect(
+      asRole(store.url, "item_console", "UPDATE registrations SET strategy = 'T'"),
+    ).rejects.toThrow(/permission denied/);
+  });
+});
+
+describe("order requests", () => {
+  const ask =
+    "INSERT INTO order_requests (strategy, request_id, agent, body) VALUES ($1, $2, 'agt_1', '{}')";
+  const v2 = (id: string, strategy: string, requestId: string) => [
+    id,
+    strategy,
+    1,
+    JSON.stringify({ version: 2, strategy, request_id: requestId }),
+    "sig",
+  ];
+  const outcome = (strategy: string, requestId: string) =>
+    asRole(
+      store.url,
+      "item_console",
+      "SELECT outcome, detail, decided_at IS NOT NULL AS decided FROM order_requests WHERE strategy = $1 AND request_id = $2",
+      [strategy, requestId],
+    );
+
+  it("lets the console ask once per strategy and request id, dated by the database", async () => {
+    await asRole(store.url, "item_console", ask, ["Remote-101", "ask-0001"]);
+    await expect(
+      asRole(store.url, "item_console", ask, ["Remote-101", "ask-0001"]),
+    ).rejects.toThrow(/order_requests_strategy_request_id/);
+    await expect(
+      asRole(
+        store.url,
+        "item_console",
+        "INSERT INTO order_requests (strategy, request_id, agent, body, requested_at) VALUES ('Remote-101', 'ask-0002', 'agt_1', '{}', now() + interval '1 hour')",
+      ),
+    ).rejects.toThrow(/permission denied/);
+    await expect(
+      asRole(
+        store.url,
+        "item_console",
+        "INSERT INTO order_requests (strategy, request_id, agent, body, outcome) VALUES ('Remote-101', 'ask-0003', 'agt_1', '{}', 'refused')",
+      ),
+    ).rejects.toThrow(/permission denied/);
+  });
+
+  it("gives the console no way to write an item or a receipt, or change or remove a row", async () => {
+    await expect(
+      asRole(store.url, "item_console", insertItem, v2("8".repeat(64), "Remote-101", "ask-0001")),
+    ).rejects.toThrow(/permission denied/);
+    await expect(
+      asRole(store.url, "item_console", insertReceipt, [9, "9".repeat(64), "{}", "s"]),
+    ).rejects.toThrow(/permission denied/);
+    for (const table of ["items", "approvals", "receipts", "registrations", "order_requests"]) {
+      await expect(asRole(store.url, "item_console", `DELETE FROM ${table}`)).rejects.toThrow(
+        /permission denied/,
+      );
+    }
+    await expect(
+      asRole(store.url, "item_console", "UPDATE order_requests SET outcome = 'refused'"),
+    ).rejects.toThrow(/permission denied/);
+    await expect(
+      asRole(store.url, "item_console", "UPDATE approvals SET signature = 'x'"),
+    ).rejects.toThrow(/permission denied/);
+  });
+
+  it("lets the host refuse a request once, and then no item is taken for it", async () => {
+    await asRole(store.url, "item_console", ask, ["Remote-102", "ask-0001"]);
+    await asRole(
+      store.url,
+      "item_engine",
+      "UPDATE order_requests SET outcome = 'refused', detail = 'over the cap' WHERE strategy = 'Remote-102' AND request_id = 'ask-0001'",
+    );
+    expect((await outcome("Remote-102", "ask-0001")).rows).toEqual([
+      { outcome: "refused", detail: "over the cap", decided: true },
+    ]);
+    await expect(
+      asRole(store.url, "item_engine", insertItem, v2("a1".repeat(32), "Remote-102", "ask-0001")),
+    ).rejects.toThrow(/was refused/);
+    await expect(
+      asRole(
+        store.url,
+        "item_engine",
+        "UPDATE order_requests SET outcome = 'expired' WHERE strategy = 'Remote-102'",
+      ),
+    ).rejects.toThrow(/decided already/);
+    await expect(
+      asRole(store.url, "item_engine", "UPDATE order_requests SET body = '{}'"),
+    ).rejects.toThrow(/permission denied/);
+  });
+
+  it("never takes an item for a request older than the time it may wait", async () => {
+    await asRole(
+      store.url,
+      "postgres",
+      "INSERT INTO order_requests (strategy, request_id, agent, body, requested_at) VALUES ('Remote-103', 'ask-0001', 'agt_1', '{}', now() - order_request_ttl())",
+    );
+    await expect(
+      asRole(store.url, "item_engine", insertItem, v2("a2".repeat(32), "Remote-103", "ask-0001")),
+    ).rejects.toThrow(/expired before it was taken up/);
+    await asRole(
+      store.url,
+      "item_engine",
+      "UPDATE order_requests SET outcome = 'expired' WHERE strategy = 'Remote-103'",
+    );
+    expect((await outcome("Remote-103", "ask-0001")).rows[0].outcome).toBe("expired");
+  });
+
+  it("takes a request's item in time, and then it can no longer be refused or expire", async () => {
+    await asRole(store.url, "item_console", ask, ["Remote-104", "ask-0001"]);
+    await expect(
+      asRole(
+        store.url,
+        "item_engine",
+        "UPDATE order_requests SET outcome = 'expired' WHERE strategy = 'Remote-104'",
+      ),
+    ).rejects.toThrow(/has not expired/);
+    await asRole(
+      store.url,
+      "item_engine",
+      insertItem,
+      v2("a3".repeat(32), "Remote-104", "ask-0001"),
+    );
+    await expect(
+      asRole(
+        store.url,
+        "item_engine",
+        "UPDATE order_requests SET outcome = 'refused' WHERE strategy = 'Remote-104'",
+      ),
+    ).rejects.toThrow(/became an item/);
+  });
+
+  it("wakes whoever listens when the console asks", async () => {
+    const pg = (await import("pg")).default;
+    const listener = new pg.Client({ connectionString: store.url });
+    await listener.connect();
+    await listener.query("SET ROLE item_engine");
+    const heard = new Promise<string | undefined>((done) =>
+      listener.on("notification", (n) => done(n.payload)),
+    );
+    await listener.query("LISTEN order_requests");
+    await asRole(store.url, "item_console", ask, ["Remote-105", "ask-0001"]);
+    expect(await heard).toBe("Remote-105");
+    await listener.end();
   });
 });

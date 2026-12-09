@@ -40,7 +40,7 @@ from arb.hosted.guard import Guard, Unclosed, unclosed_opens
 from arb.hosted.relay import Relay
 from arb.hosted.startcheck import StartCheck
 from arb.hosted.warden import Trusted, VenueIds, follow, serve
-from arb.hosted.wire import Lines, ask
+from arb.hosted.wire import Lines
 from arb.items.broker import SignerBroker
 from arb.items.client import ItemClient
 from arb.items.codec import client_order_id, seal
@@ -1537,39 +1537,6 @@ def test_the_codes_loopback_port_is_its_egress_proxy_and_decides_nothing() -> No
         assert plain.startswith(b"HTTP/1.1 403") and b"only CONNECT is served" in plain
         relay.close()
         server.close()
-
-
-def test_the_control_api_reads_a_hosted_strategys_orders_but_cannot_place_one(
-    world: FakeWorld,
-) -> None:
-    """Its agent reads outcomes through the control API; the orders come from the code only."""
-    tables = MemoryItemTables()
-    process = _process(world, tables)
-    account = _account(world, process.desk)
-    with temporary_directory() as d:
-        code_side, control_side = str(Path(d) / "orders.sock"), str(Path(d) / "read.sock")
-        lock = threading.Lock()
-        servers = [
-            serve(process.desk, code_side, account, lock=lock),
-            serve(process.desk, control_side, account, orders=False, lock=lock),
-        ]
-        refused = ask(control_side, {"op": "order", "request": _request("open-0001", sell())}, 5)
-        assert refused["status"] == "refused"
-        assert ask(control_side, {"op": "status", "request_id": "open-0001"}, 5)["events"] == []
-        placed = ask(code_side, {"op": "order", "request": _request("open-0001", sell())}, 5)
-        assert placed["status"] == "submitted"
-        seen = ask(control_side, {"op": "status", "request_id": "open-0001"}, 5)
-        assert seen["order_id"] == placed["order_id"]
-        assert [o["request_id"] for o in ask(control_side, {"op": "recent"}, 5)["orders"]] == [
-            "open-0001"
-        ]
-        # What a restarting node reads of its working orders is for the code's socket only.
-        assert ask(control_side, {"op": "book"}, 5)["status"] == "refused"
-        assert [o["request_id"] for o in ask(code_side, {"op": "book"}, 5)["orders"]] == [
-            "open-0001"
-        ]
-        for server in servers:
-            server.close()
 
 
 def _venue_get(okx: FakeOkx, path: str) -> dict[str, Any]:

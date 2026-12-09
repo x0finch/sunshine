@@ -1,26 +1,17 @@
 // The list of versions agents asked a human to enable, and the state of each agent strategy's
 // key slots, as the console shows them.
-import { afterAll, beforeAll, expect, test } from "vite-plus/test";
+import { beforeAll, expect, test } from "vite-plus/test";
 import { enableRow } from "@/lib/enable-row";
 import { readManifest } from "@/lib/manifest";
 import { gatherAgentStrategy, gatherEnableRequests } from "@/lib/server/manifests";
 import { shortCode } from "@/lib/short-code";
 import { agentState, slotStatus, waitingReadSlots } from "@/lib/slots";
-import {
-  AGENT,
-  AgentEngine,
-  call,
-  hashOf,
-  hosted,
-  remote,
-  startEngine,
-} from "./helpers/agent-engine.ts";
+import { AGENT, MemoryReads, hashOf, hosted, remote } from "./helpers/agent-reads.ts";
 
-let e: AgentEngine;
-beforeAll(async () => {
-  e = await startEngine();
+let e: MemoryReads;
+beforeAll(() => {
+  e = new MemoryReads();
 });
-afterAll(() => e.stop());
 
 const NAMES = { [AGENT]: "research-agent" };
 
@@ -37,7 +28,7 @@ test("each request shows its agent, strategy, mode and the manifest's short code
   e.asked(h);
   e.asked(next, { requestedBy: "agt_ffffffffffffffffffffffff" });
   e.asked(orphan);
-  const rows = await Promise.all((await gatherEnableRequests(call, NAMES)).map(enableRow));
+  const rows = await Promise.all((await gatherEnableRequests(e.reads, NAMES)).map(enableRow));
   // Newest first; the live version and the repeated request are left out.
   expect(rows).toEqual([
     {
@@ -89,7 +80,7 @@ test("the key page knows which read slots wait, and says it cannot know trade sl
     enabled: true,
     readKeys: { "main-read": null },
   });
-  const waiting = await gatherAgentStrategy(call, NAMES, m.id);
+  const waiting = await gatherAgentStrategy(e.reads, NAMES, m.id);
   expect(waiting?.agentName).toBe("research-agent");
   const slots = slotStatus(readManifest(waiting!.approved!.body)!, waiting!.strategy.readKeys);
   expect(slots.map((s) => [s.slot, s.holder, s.held, s.state])).toEqual([
@@ -106,7 +97,7 @@ test("the key page knows which read slots wait, and says it cannot know trade sl
     enabled: true,
     readKeys: { "main-read": "0a1b2c3d4e5f" },
   });
-  const stored = await gatherAgentStrategy(call, NAMES, m.id);
+  const stored = await gatherAgentStrategy(e.reads, NAMES, m.id);
   const after = slotStatus(readManifest(stored!.approved!.body)!, stored!.strategy.readKeys);
   expect(after[1]).toMatchObject({ held: true, state: "已录入", print: "0a1b2c3d4e5f" });
   expect(waitingReadSlots(after)).toEqual([]);
@@ -116,6 +107,6 @@ test("the key page knows which read slots wait, and says it cannot know trade sl
 
 test("a built-in strategy has no manifest key page", async () => {
   e.put("/v1/strategies/SmaStrike-001", { id: "SmaStrike-001", kind: "rule" });
-  expect(await gatherAgentStrategy(call, NAMES, "SmaStrike-001")).toBeNull();
-  expect(await gatherAgentStrategy(call, NAMES, "../items/pending")).toBeNull();
+  expect(await gatherAgentStrategy(e.reads, NAMES, "SmaStrike-001")).toBeNull();
+  expect(await gatherAgentStrategy(e.reads, NAMES, "../items/pending")).toBeNull();
 });

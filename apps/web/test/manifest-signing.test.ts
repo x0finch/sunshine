@@ -1,26 +1,17 @@
-// What the human's passkey signs for an agent strategy, and what the console hands to the
-// engine: version 2 registrations and key requests, checked against the shared contract and
-// its vectors.
+// What the human's passkey signs for an agent strategy: version 2 registrations and key
+// requests, checked against the shared contract and its vectors.
 import { createPrivateKey, createPublicKey, webcrypto } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import canonicalize from "canonicalize";
-import { afterAll, beforeAll, describe, expect, test } from "vite-plus/test";
+import { beforeAll, describe, expect, test } from "vite-plus/test";
 import { itemHash } from "@/lib/item-hash";
 import { buildRequestV2, type Envelope } from "@/lib/key-intake";
 import { readManifest } from "@/lib/manifest";
 import { buildDisableV2, buildEnableV2 } from "@/lib/registration-v2";
 import { review } from "@/lib/review";
-import { engine } from "@/lib/server/engine-http";
 import { gatherReview } from "@/lib/server/manifests";
-import {
-  AgentEngine,
-  ITEM_KEY,
-  call,
-  hashOf,
-  hosted,
-  startEngine,
-} from "./helpers/agent-engine.ts";
+import { MemoryReads, ITEM_KEY, hashOf, hosted } from "./helpers/agent-reads.ts";
 
 const CONTRACTS = new URL("../../../contracts/", import.meta.url);
 const vector = (name: string) =>
@@ -42,11 +33,10 @@ const ENABLE = REGISTRATIONS.find((r) => r.name === "enable")!.registration;
 const DISABLE = REGISTRATIONS.find((r) => r.name === "disable")!.registration;
 const at = (expires: string) => new Date(Date.parse(expires) - 10 * 60_000);
 
-let e: AgentEngine;
-beforeAll(async () => {
-  e = await startEngine();
+let e: MemoryReads;
+beforeAll(() => {
+  e = new MemoryReads();
 });
-afterAll(() => e.stop());
 
 describe("the version 2 registration", () => {
   test("for an enable is the shared vector, byte for byte, given its clock and nonce", async () => {
@@ -88,11 +78,11 @@ describe("the version 2 registration", () => {
     expect(valid("registration.v2", a)).toBe(true);
   });
 
-  test("what a human reviewed is what is signed and what the engine receives", async () => {
+  test("what a human reviewed is what is signed", async () => {
     const m = hosted();
     e.strategy(m);
     const hash = e.propose(m);
-    const r = await review(hash, (await gatherReview(call, hash))!);
+    const r = await review(hash, (await gatherReview(e.reads, hash))!);
     expect(r?.blocked).toEqual([]);
     const registration = await buildEnableV2(r!.manifest, ITEM_KEY);
     // The passkey's challenge is the registration id; the signer and the supervisor hash
@@ -101,27 +91,6 @@ describe("the version 2 registration", () => {
     expect(hashOf(registration.body.manifest)).toBe(r!.hash);
     expect(registration.body.manifest).toEqual(m);
     expect(registration.body.strategy).toBe(m.id);
-
-    e.routes["POST /v1/registrations"] = { status: 204 };
-    const assertion = {
-      credentialId: "fake-credential",
-      authenticatorData: "fake-data",
-      clientDataJson: "fake-client-data",
-      signature: "fake-signature",
-    };
-    const answer = await engine("/v1/registrations", {
-      method: "POST",
-      headers: { "content-type": "application/json", "x-agent-id": "agt_smuggled" },
-      body: JSON.stringify({ registration, assertion }),
-    });
-    expect(answer.status).toBe(204);
-    const got = e.received.at(-1)!;
-    expect(got.body).toEqual({ registration, assertion });
-    expect(valid("registration.v2", (got.body as { registration: unknown }).registration)).toBe(
-      true,
-    );
-    // A human's call never carries an agent identity.
-    expect(got.agent).toBeUndefined();
   });
 });
 

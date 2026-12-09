@@ -1,8 +1,9 @@
 """Run the supervisor: `python -m arb.supervisor`, or `python -m arb.supervisor item-keys`.
 
-The supervisor opens no port and reaches only the databases. It starts the console's control
-API and one live node per strategy a human put live from the console, each with its own
-read-only key and item signing key, and nothing else of its own secrets.
+The supervisor opens no port and reaches only the databases. It starts one live node per
+strategy a human put live from the console, each with its own read-only key and item signing
+key, and nothing else of its own secrets. At start it writes the release's risk files to the
+main database for the console.
 """
 
 from __future__ import annotations
@@ -24,12 +25,11 @@ import psycopg
 from arb.config import Runtime
 from arb.control.operator_bot import OperatorBot, PgOperatorTables
 from arb.control.telegram import TelegramControl
-from arb.hosted.wire import remote_socket
 from arb.items.contracts import read_slots
 from arb.obs.outbox import Outbox
 from arb.rehearsal import refuse_outside_rehearsal
 from arb.supervisor import passkey, sandbox
-from arb.supervisor.agents import AgentRun, PgManifestStore, prepare
+from arb.supervisor.agents import AgentRun, PgManifestStore, prepare, publish_risk_files
 from arb.supervisor.cgroups import Cgroups
 from arb.supervisor.envelope import intake_key
 from arb.supervisor.hosted import HostedLauncher
@@ -135,6 +135,11 @@ def run() -> None:
     )
     now = lambda: datetime.now(UTC)  # noqa: E731
     item_store = _required("ITEM_STORE_SUPERVISOR_URL")
+    try:
+        log.info(f"risk files for the console: {', '.join(publish_risk_files(main_dsn))}")
+    except Exception:
+        # Off the order path: until they are there, the console approves no manifest.
+        log.exception("the risk files could not be written to the main database")
 
     def make_item_key(strategy: str) -> str:
         secrets.item_key_seed(strategy)
@@ -198,8 +203,6 @@ def run() -> None:
         f"rehearsal stand-ins: {', '.join(stand_ins)}" if stand_ins else "rehearsal stand-ins: none"
     )
 
-    # Where the control API hands a remote strategy's order requests to its host.
-    sandbox.child_only_dir(Path(remote_socket("x")).parent)
     # Each remote strategy's host reaches its databases and the venue through sockets here.
     net_base = Path(os.environ.get("REMOTE_NET_BASE", "/run/sunshine/remote-net"))
     sandbox.child_only_dir(net_base)
@@ -210,19 +213,6 @@ def run() -> None:
         else f"remote hosts refused: {net_refusal}"
     )
     remotes = RemoteLauncher(supervisor, base, engine_item_store, python, net_base, net_refusal)
-    supervisor.add(
-        "control-api",
-        [*python, "arb.runtime.signer_route"],
-        lambda: child_env(
-            base,
-            {
-                "ITEM_STORE_URL": engine_item_store,
-                "CONTROL_DATABASE_URL": _required("CONTROL_DATABASE_URL"),
-                "ENGINE_CONTROL_TOKEN": _required("ENGINE_CONTROL_TOKEN"),
-            },
-        ),
-    )
-
     waiting: dict[str, str] = {}
 
     def remote_env(strategy: Strategy) -> dict[str, str] | None:

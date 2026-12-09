@@ -48,27 +48,6 @@ class Strategy:
         # A `rule` row belongs to the retired version 1 path: nothing runs it.
         return self.kind == "agent" and self.enabled and self.approved_hash is not None
 
-    def to_json(self) -> dict[str, Any]:
-        if self.kind == "agent":
-            return {
-                "id": self.id,
-                "kind": self.kind,
-                "agent": self.agent,
-                "subaccount": self.subaccount,
-                "approvedManifest": self.approved_hash,
-                "itemPublicKey": self.item_public_key,
-                "enabled": self.enabled,
-                "running": self.runnable(),
-            }
-        return {
-            "id": self.id,
-            "kind": self.kind,
-            "subaccount": self.subaccount,
-            "config": self.config,
-            "enabled": False,
-            "running": False,
-        }
-
 
 _COLUMNS = (
     "id, subaccount, strategy_path, config_path, config, item_public_key, enabled, approved_hash, "
@@ -80,16 +59,6 @@ def strategy_rows(dsn: str) -> list[Strategy]:
     with psycopg.connect(dsn) as conn:
         rows = conn.execute(f"SELECT {_COLUMNS} FROM strategies ORDER BY id").fetchall()
     return [Strategy(*r) for r in rows]
-
-
-class PgControlTables:
-    """The main database through the control API's account: it lists strategies."""
-
-    def __init__(self, dsn: str) -> None:
-        self._dsn = dsn
-
-    def rows(self) -> list[Strategy]:
-        return strategy_rows(self._dsn)
 
 
 class StrategyTables(Protocol):

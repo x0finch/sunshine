@@ -8,10 +8,8 @@ from typing import Any
 
 import pytest
 
-from arb.control.approvals import ApprovalService, BadRequest
 from arb.items.codec import body_hash
 from arb.supervisor.strategies import RegistrationRow, Strategy, StrategyBook, plan
-from tests.test_control_approvals import FakeTables
 from tests.test_supervisor import NOW, SoftPasskey
 
 CONFIG = {
@@ -101,29 +99,6 @@ def test_a_retired_row_never_runs_and_a_version_1_registration_puts_nothing_live
     assert book.tick() == {}
     assert not tables.by_id["SmaStrike-001"].enabled
     assert "version 1 is retired" in caplog.text
-
-
-def test_the_control_api_lists_a_retired_row_and_refuses_version_1() -> None:
-    items = FakeTables()
-    api = ApprovalService(items, Tables(retired()))
-    [listed] = api.list_strategies()
-    assert listed == {
-        "id": "SmaStrike-001",
-        "kind": "rule",
-        "subaccount": "sma",
-        "config": CONFIG,
-        "enabled": False,
-        "running": False,
-    }
-    p = SoftPasskey()
-    body = registration_v1(retired(), "enable")
-    rid = body_hash(body)
-    with pytest.raises(BadRequest, match="version 1 is retired"):
-        api.register({"registration": {"id": rid, "body": body}, "assertion": p.approve(rid)})
-    request = {"id": "ab" * 32, "body": {"version": 1, "type": "key_request"}, "envelopes": {}}
-    with pytest.raises(BadRequest, match="version 1 is retired"):
-        api.submit_keys({"request": request, "assertion": p.approve("ab" * 32)})
-    assert items.registrations == []
 
 
 def test_plan_restarts_a_child_whose_approved_manifest_changed() -> None:

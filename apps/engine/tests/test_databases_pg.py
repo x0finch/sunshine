@@ -11,28 +11,36 @@ database from the engine's, and each is reached as the role the engine's process
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import threading
+import time
 import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
 import psycopg
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from psycopg import conninfo
 
+from arb.config import CONFIG_DIR
 from arb.control.operator_bot import OperatorBot, PgOperatorTables
 from arb.control.types import Reply
 from arb.core.ports import DecisionRecord, EquitySnapshot, FillRecord, TradingState
 from arb.core.types import Intent
+from arb.hosted.desk import Outcome
+from arb.hosted.requests import PgRequests, take_up
 from arb.items.client import DuplicateRequest, ItemClient, PgItemTables
 from arb.items.codec import ChainHead
 from arb.items.contracts import validator
 from arb.store.postgres import PostgresStore, migrate, pending_migrations
 from arb.store.warden_tables import PgWardenTables
+from arb.supervisor.agents import publish_risk_files
 from tests.fakes import RECEIPT_KEY
 
 ADMIN = os.environ.get("ITEM_STORE_TEST_URL")
@@ -167,11 +175,60 @@ def test_the_main_database_has_no_order_request_tables_after_its_migrations(main
             "WHERE table_name IN ('order_requests', 'order_events')"
         ).fetchone()
     assert (tables, leftovers, grants) == ((0,), (0,), (0,))
-    # The control API's role still reads what it needs, and has nothing left of the queue.
-    with psycopg.connect(_as(main_db, "arb_control")) as conn:
-        conn.execute("SELECT count(*) FROM manifests")
-        with pytest.raises(psycopg.errors.UndefinedTable):
-            conn.execute("SELECT count(*) FROM order_requests")
+
+
+def test_the_console_role_reads_and_appends_what_it_shows_and_the_control_api_role_is_gone(
+    main_db: str,
+) -> None:
+    migrate(main_db)
+    with psycopg.connect(main_db) as conn:
+        roles = conn.execute(
+            "SELECT count(*) FROM information_schema.role_table_grants "
+            "WHERE grantee = 'arb_control'"
+        ).fetchone()
+        conn.execute(
+            "INSERT INTO strategy_secrets (strategy, kind, sealed, public_info) "
+            "VALUES ('Agent-001', 'okx_read:main-read', 'sealed-bytes', 'fp')"
+        )
+    assert roles == (0,)
+    # The supervisor writes the release's risk files; the console reads them.
+    assert publish_risk_files(_as(main_db, "arb_supervisor")) == sorted(
+        p.name for p in CONFIG_DIR.glob("risk*.yaml")
+    )
+    with psycopg.connect(_as(main_db, "arb_console"), autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO strategies (id, subaccount, strategy_path, config_path, config, kind, "
+            "agent) VALUES ('Agent-001', 'sub-1', 'agent', 'agent', '{}', 'agent', 'agt_1')"
+        )
+        conn.execute(
+            "INSERT INTO manifests (hash, strategy, body, submitted_by) "
+            "VALUES (%s, 'Agent-001', '{}', 'agt_1')",
+            ("ab" * 32,),
+        )
+        risk = conn.execute("SELECT name, hash FROM risk_files WHERE name = 'risk.yaml'").fetchone()
+        fingerprint = conn.execute(
+            "SELECT public_info FROM strategy_secrets WHERE strategy = 'Agent-001'"
+        ).fetchone()
+        conn.execute("SELECT count(*) FROM strategy_accounts")
+        refused = []
+        for statement in (
+            "SELECT sealed FROM strategy_secrets",
+            "UPDATE strategies SET enabled = true",
+            "UPDATE strategies SET approved_hash = 'x'",
+            "DELETE FROM manifests",
+            "UPDATE manifests SET body = '{}'",
+            "INSERT INTO risk_files (name, text, hash) VALUES ('risk.x.yaml', '', 'ab')",
+            "SELECT count(*) FROM fills",
+            "SELECT count(*) FROM trading_state",
+            "SELECT count(*) FROM strategy_state",
+        ):
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                conn.execute(statement)
+            refused.append(statement)
+    data = (CONFIG_DIR / "risk.yaml").read_bytes()
+    assert risk == ("risk.yaml", hashlib.sha256(data).hexdigest())
+    assert fingerprint == ("fp",)
+    assert len(refused) == 9
 
 
 def test_a_wardens_rows_are_its_strategys_own_and_the_operator_bot_reaches_only_its_part(
@@ -303,3 +360,89 @@ def test_a_strategy_process_role_keeps_its_risk_state_and_reaches_nothing_else(
             conn.execute(f"SELECT count(*) FROM {table}")
     with psycopg.connect(url) as conn, pytest.raises(psycopg.errors.InsufficientPrivilege):
         conn.execute("CREATE TABLE mine (x int)")
+
+
+def _ask(item_store: str, request_id: str, strategy: str = "Agent-001", age: str = "") -> None:
+    """The console's row for an agent's request; `age` dates it back, as only the owner can."""
+    body = json.dumps({"strategy": strategy, "request_id": request_id, "action": OPEN})
+    if age:
+        with psycopg.connect(item_store) as conn:
+            conn.execute(
+                "INSERT INTO order_requests (strategy, request_id, agent, body, requested_at) "
+                f"VALUES (%s, %s, 'agt_1', %s, now() - interval '{age}')",
+                (strategy, request_id, body),
+            )
+        return
+    with psycopg.connect(_as(item_store, "item_console")) as conn:
+        conn.execute(
+            "INSERT INTO order_requests (strategy, request_id, agent, body) "
+            "VALUES (%s, %s, 'agt_1', %s)",
+            (strategy, request_id, body),
+        )
+
+
+def test_a_remote_host_takes_up_its_own_requests_and_none_is_placed_late(item_store: str) -> None:
+    requests = PgRequests(_as(item_store, "item_engine"), "Agent-001")
+    client = _client(item_store)
+    _ask(item_store, "open-0001")
+    _ask(item_store, "open-0002")
+    _ask(item_store, "open-0009", strategy="Agent-002")
+    _ask(item_store, "open-0003", age="1 hour")
+    _ask(item_store, "open-0004", age="14 seconds")
+    seen = []
+
+    def handle(body: Any) -> Outcome:
+        rid = body["request_id"]
+        seen.append(rid)
+        if rid == "open-0002":
+            return Outcome(rid, "refused", "risk gate: price")
+        if rid == "open-0004":
+            time.sleep(1.5)
+        return Outcome(rid, "submitted", order_id=client.submit(OPEN, rid))
+
+    outcomes = take_up(requests, handle)
+    assert [(o.request_id, o.status) for o in outcomes] == [
+        ("open-0001", "submitted"),
+        ("open-0002", "refused"),
+        ("open-0003", "expired"),
+    ]
+    # The fourth waited too long by the time its item was written: the store refused it, and
+    # the next round finds it expired.
+    assert seen == ["open-0001", "open-0002", "open-0004"]
+    assert [(o.request_id, o.status) for o in take_up(requests, handle)] == [
+        ("open-0004", "expired")
+    ]
+    assert [w.request_id for w in requests.waiting()] == []
+    with psycopg.connect(item_store) as conn:
+        rows = conn.execute(
+            "SELECT request_id, outcome, detail FROM order_requests ORDER BY pos"
+        ).fetchall()
+        items = conn.execute("SELECT request_id FROM items ORDER BY pos").fetchall()
+    assert rows == [
+        ("open-0001", None, None),
+        ("open-0002", "refused", "risk gate: price"),
+        ("open-0009", None, None),
+        ("open-0003", "expired", "not taken up in time; never placed"),
+        ("open-0004", "expired", "not taken up in time; never placed"),
+    ]
+    assert items == [("open-0001",)]
+
+
+def test_a_remote_host_is_woken_by_the_consoles_request(item_store: str) -> None:
+    requests = PgRequests(_as(item_store, "item_engine"), "Agent-001")
+    woken, stop = threading.Event(), threading.Event()
+    calls: list[int] = []
+
+    def wake() -> None:
+        calls.append(1)
+        woken.set()
+
+    listener = threading.Thread(target=requests.listen, args=(wake, stop), daemon=True)
+    listener.start()
+    # It wakes once when it starts listening, to look at what came before.
+    assert woken.wait(10)
+    woken.clear()
+    _ask(item_store, "open-0009", strategy="Agent-002")
+    _ask(item_store, "open-0001")
+    assert woken.wait(10) and len(calls) == 2
+    stop.set()

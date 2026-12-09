@@ -1,6 +1,6 @@
 // The MCP endpoint: Streamable HTTP, one POST per JSON-RPC message, no sessions. A request is
 // served only for a bearer token a human issued; the agent it stands for comes from the
-// console's database and is the only identity the engine is ever told.
+// console's database and is the only identity any call acts for.
 import {
   McpServer,
   OAuthError,
@@ -12,21 +12,22 @@ import {
   type CallToolResult,
 } from "@modelcontextprotocol/server";
 import { verifyToken, type Scope, type Verified } from "../agents.ts";
-import { agentEngine } from "../engine-http.ts";
+import { consoleService } from "../console.ts";
+import { Refusal, type ConsoleService } from "../service.ts";
 import { record, summarize, type Audit } from "./audit.ts";
 import { limitsFromEnv, type Limits } from "./limits.ts";
 import { INSTRUCTIONS, TOOLS, type ToolSpec } from "./tools.ts";
 
 export interface McpDeps {
   verify: (token: string) => Promise<Verified | null>;
-  engine: typeof agentEngine;
+  service: ConsoleService;
   audit: Audit;
   limits: Limits;
   /** The console's own host name: a browser page of any other origin is refused. */
   host: string;
 }
 
-// The engine takes a code bundle of up to 8 MiB; the JSON-RPC envelope adds a little.
+// A code bundle is up to 1 MiB of text, escaped in JSON; the JSON-RPC envelope adds a little.
 const MAX_BODY = 8 * 1024 * 1024 + 64 * 1024;
 const NAME = /^[A-Za-z0-9_./-]{1,64}$/;
 
@@ -82,43 +83,27 @@ async function run(
       return failed(refusal.reason);
     }
   }
-  const call = spec.call(args as never);
-  let response: Response;
+  let result: unknown;
   try {
-    response = await deps.engine(who.agent, call.method, call.segments, call.body);
+    result = await spec.call(args as never)(deps.service, who.agent);
   } catch (e) {
-    console.error(`mcp: engine unreachable for ${spec.name}:`, e instanceof Error ? e.message : e);
-    outcome.status = "engine_unreachable";
+    if (e instanceof Refusal) {
+      outcome.status = `refused_${e.status}`;
+      outcome.detail = e.message;
+      return failed(`Refused (${e.status}): ${e.message.slice(0, 500)}`);
+    }
+    // A database that did not answer; what it was is for the console's log only.
+    console.error(`mcp: ${spec.name} failed:`, e instanceof Error ? e.message : e);
+    outcome.status = "unavailable";
     return failed(
-      "The service did not answer, so whether this was stored is unknown. Sending the same thing again is safe: records are stored by hash and an order request_id is never placed twice.",
+      "The service did not answer, so whether this was stored is unknown. Sending the same thing again is safe: records are stored by hash and an order request_id is decided once.",
     );
   }
-  const body: unknown = await response.json().catch(() => null);
-  if (response.ok) {
-    outcome.status = "ok";
-    const made = body as { hash?: unknown; status?: unknown } | null;
-    if (typeof made?.hash === "string") outcome.detail = `hash ${made.hash}`;
-    else if (typeof made?.status === "string") outcome.detail = `status ${made.status}`;
-    return { content: [{ type: "text", text: JSON.stringify(body) }] };
-  }
-  outcome.status = `engine_${response.status}`;
-  // Only what the engine wrote for an agent to read goes back; any other failure (the
-  // console's own token refused, an internal error) stays in the console's log.
-  const reason = (body as { error?: unknown } | null)?.error;
-  if ([400, 403, 404].includes(response.status) && typeof reason === "string") {
-    outcome.detail = reason;
-    return failed(`Refused (${response.status}): ${reason.slice(0, 500)}`);
-  }
-  // The engine decided nothing (a strategy's host is not running, its item store is away)
-  // and says the same request may be sent again.
-  if (response.status === 503 && typeof reason === "string") {
-    outcome.detail = reason;
-    return failed(`Try again (503): ${reason.slice(0, 500)}`);
-  }
-  console.error(`mcp: engine answered ${response.status} for ${spec.name}`);
-  return failed(
-    "The service could not complete this. Try again later; if it keeps failing, tell the human.",
-  );
+  outcome.status = "ok";
+  const made = result as { hash?: unknown; status?: unknown } | null;
+  if (typeof made?.hash === "string") outcome.detail = `hash ${made.hash}`;
+  else if (typeof made?.status === "string") outcome.detail = `status ${made.status}`;
+  return { content: [{ type: "text", text: JSON.stringify(result) }] };
 }
 
 function server(who: Caller, deps: McpDeps): McpServer {
@@ -282,7 +267,7 @@ export function mcpEndpoint(request: Request): Promise<Response> {
   if (!url) throw new Error("BETTER_AUTH_URL is not set");
   endpoint ??= createMcpEndpoint({
     verify: verifyToken,
-    engine: agentEngine,
+    service: consoleService(),
     audit: record,
     limits: limitsFromEnv(),
     host: new URL(url).hostname,

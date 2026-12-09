@@ -1,33 +1,30 @@
 // A human reviewing a manifest version an agent asked to enable: what the page shows from
 // what the engine holds, and what stops the passkey from being offered. The engine is the
 // outside world and is faked; hashing, wording and diffs are the console's own.
-import { afterAll, beforeAll, describe, expect, test } from "vite-plus/test";
+import { beforeAll, describe, expect, test } from "vite-plus/test";
 import { review, type Review } from "@/lib/review";
 import { limitLines, slotLines } from "@/lib/manifest";
 import { riskLines } from "@/lib/risk-file";
 import { gatherReview } from "@/lib/server/manifests";
 import { shortCode } from "@/lib/short-code";
 import {
-  AgentEngine,
+  MemoryReads,
   BUNDLE,
   SETTINGS,
-  call,
   hashOf,
   hosted,
   remote,
   riskText,
-  startEngine,
-} from "./helpers/agent-engine.ts";
+} from "./helpers/agent-reads.ts";
 
-let e: AgentEngine;
-beforeAll(async () => {
-  e = await startEngine();
+let e: MemoryReads;
+beforeAll(() => {
+  e = new MemoryReads();
 });
-afterAll(() => e.stop());
 
 /** Opens the review page's content for a hash, as the browser does. */
 async function open(hash: string): Promise<Review | null> {
-  const input = await gatherReview(call, hash);
+  const input = await gatherReview(e.reads, hash);
   return input === null ? null : review(hash, input);
 }
 
@@ -251,16 +248,11 @@ describe("content that is not what its hash names blocks signing", () => {
   });
 
   test("missing code or settings", async () => {
-    const bare = new AgentEngine();
-    await bare.start();
+    const bare = new MemoryReads();
     bare.strategy(m);
     bare.manifest(m);
-    const input = await gatherReview(
-      (path) => fetch(bare.url + path, { headers: { authorization: `Bearer ${bare.token}` } }),
-      hash,
-    );
+    const input = await gatherReview(bare.reads, hash);
     const r = await review(hash, input!);
-    await bare.stop();
     expect(r?.blocked).toEqual([
       "策略代码与策略描述指定的哈希不符。",
       "参数与策略描述指定的哈希不符。",

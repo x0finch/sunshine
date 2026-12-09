@@ -6,7 +6,7 @@ import {
   useNavigate,
   useRouterState,
 } from "@tanstack/react-router";
-import { currentUser } from "@/lib/server/engine";
+import { currentUser } from "@/lib/server/console-fns";
 
 const NAV = [
   ["/", "审批"],

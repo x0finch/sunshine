@@ -123,6 +123,27 @@ def risk_file_text(name: str) -> tuple[str, str] | None:
         return None
 
 
+def publish_risk_files(dsn: str) -> list[str]:
+    """Write this release's risk files to the main database, for the console: it checks a
+    manifest's risk file against them and shows them to the human approving. Files no longer
+    in the release are removed. Returns the names written."""
+    found = {}
+    for path in sorted(CONFIG_DIR.glob("risk*.yaml")):
+        read = risk_file_text(path.name)
+        if read is not None:
+            found[path.name] = read
+    with psycopg.connect(dsn) as conn:
+        conn.execute("DELETE FROM risk_files WHERE NOT (name = ANY(%s))", (list(found),))
+        for name, (hash_, text) in found.items():
+            conn.execute(
+                "INSERT INTO risk_files (name, text, hash) VALUES (%s, %s, %s) "
+                "ON CONFLICT (name) DO UPDATE SET text = EXCLUDED.text, hash = EXCLUDED.hash, "
+                "written_at = now()",
+                (name, text, hash_),
+            )
+    return list(found)
+
+
 def content_problem(manifest: Mapping[str, Any], store: ManifestStore) -> str | None:
     """Why what the manifest names cannot be found as approved, or None."""
     risk = risk_file_problem(manifest["risk"])

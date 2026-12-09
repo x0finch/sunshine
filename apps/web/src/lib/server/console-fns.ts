@@ -1,43 +1,58 @@
-// The web never reaches the item store: pending items and approvals pass through the engine's
-// control interface, and the signing machine verifies the approval itself.
+// The human's pages' server functions. Each needs the signed-in session; what a page writes
+// (an approval, a registration, a key request) is a passkey's assertion the signing machine or
+// the supervisor verifies itself, so the session alone moves nothing.
 import { createServerFn } from "@tanstack/react-start";
 import { getRequestHeaders } from "@tanstack/react-start/server";
 import { identityNames } from "./agents.ts";
 import type { Json } from "../json.ts";
+import type { RiskFile, StoredManifest, StrategyDetail } from "../review.ts";
 import { auth } from "./auth.ts";
-import { engine } from "./engine-http.ts";
+import { consoleService } from "./console.ts";
 import {
   gatherAgentStrategies,
   gatherAgentStrategy,
   gatherEnableRequests,
   gatherReview,
+  type Reads,
 } from "./manifests.ts";
+import { Refusal } from "./service.ts";
+import type { Assertion, PendingItem } from "./tables.ts";
 
 export type { Json } from "../json.ts";
-
-export interface PendingItem {
-  id: string;
-  body: { [key: string]: Json };
-  submittedAt: string;
-}
-
-export interface Assertion {
-  credentialId: string;
-  authenticatorData: string;
-  clientDataJson: string;
-  signature: string;
-}
+export type { Assertion, PendingItem } from "./tables.ts";
 
 async function signedIn(): Promise<void> {
   const session = await auth().api.getSession({ headers: getRequestHeaders() });
   if (!session) throw new Error("登录已失效，请重新登录");
 }
 
+/** A refusal's reason goes to the page; anything else stays in the server's log. */
+async function shown<T>(work: () => Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } catch (e) {
+    if (e instanceof Refusal) throw new Error(e.message);
+    console.error("console:", e instanceof Error ? e.message : e);
+    throw new Error("数据库暂时无法访问，请稍后再试");
+  }
+}
+
+/** What the human's pages read, from the databases. */
+export function humanReads(): Reads {
+  const s = consoleService();
+  return {
+    strategies: () => s.listStrategies() as ReturnType<Reads["strategies"]>,
+    strategy: async (id) => (await s.humanStrategy(id)) as StrategyDetail | null,
+    manifest: (hash) => s.humanManifest(hash) as Promise<StoredManifest | null>,
+    content: (kind, hash) => s.humanContent(kind, hash),
+    riskFile: (name) => s.riskFile(name) as Promise<RiskFile | null>,
+    enableRequests: () => s.enableRequests(),
+  };
+}
+
 export const listPending = createServerFn({ method: "GET" }).handler(async () => {
   await signedIn();
-  const r = await engine("/v1/items/pending");
-  if (!r.ok) throw new Error(`引擎返回 ${r.status}`);
-  return (await r.json()) as PendingItem[];
+  return shown<PendingItem[]>(() => consoleService().pending());
 });
 
 export const getPending = createServerFn({ method: "GET" })
@@ -47,22 +62,14 @@ export const getPending = createServerFn({ method: "GET" })
   })
   .handler(async ({ data }) => {
     await signedIn();
-    const r = await engine(`/v1/items/pending/${data}`);
-    if (r.status === 404) return null;
-    if (!r.ok) throw new Error(`引擎返回 ${r.status}`);
-    return (await r.json()) as PendingItem;
+    return shown(() => consoleService().getPending(data));
   });
 
 export const submitApproval = createServerFn({ method: "POST" })
   .validator((input: { item: string; assertion: Assertion }) => input)
   .handler(async ({ data }) => {
     await signedIn();
-    const r = await engine("/v1/approvals", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(data),
-    });
-    if (!r.ok) throw new Error(`引擎返回 ${r.status}`);
+    await shown(() => consoleService().approve(data));
   });
 
 export const currentUser = createServerFn({ method: "GET" }).handler(async () => {
@@ -83,46 +90,25 @@ export const submitKeys = createServerFn({ method: "POST" })
   .validator((input: { request: { [key: string]: Json }; assertion: Assertion }) => input)
   .handler(async ({ data }) => {
     await signedIn();
-    const r = await engine("/v1/keys", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(data),
-    });
-    if (!r.ok) throw new Error(`引擎返回 ${r.status}`);
+    await shown(() => consoleService().submitKeys(data));
   });
 
 export const listStrategies = createServerFn({ method: "GET" }).handler(async () => {
   await signedIn();
-  const r = await engine("/v1/strategies");
-  if (!r.ok) throw new Error(`引擎返回 ${r.status}`);
-  return (await r.json()) as { [key: string]: Json }[];
+  return shown(() => consoleService().listStrategies());
 });
-
-async function post(path: string, data: unknown): Promise<void> {
-  const r = await engine(path, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(data),
-  });
-  if (!r.ok) {
-    const detail = ((await r.json().catch(() => null)) as { error?: string } | null)?.error;
-    throw new Error(detail ?? `引擎返回 ${r.status}`);
-  }
-}
 
 export const submitRegistration = createServerFn({ method: "POST" })
   .validator((input: { registration: { [key: string]: Json }; assertion: Assertion }) => input)
   .handler(async ({ data }) => {
     await signedIn();
-    await post("/v1/registrations", data);
+    await shown(() => consoleService().register(data));
   });
-
-const read = (path: string) => engine(path);
 
 /** Versions agents asked to have enabled. The list alone does nothing; a passkey does. */
 export const listEnableRequests = createServerFn({ method: "GET" }).handler(async () => {
   await signedIn();
-  return gatherEnableRequests(read, await identityNames());
+  return shown(async () => gatherEnableRequests(humanReads(), await identityNames()));
 });
 
 /** One manifest version with all it names, for the browser to check and show. */
@@ -133,20 +119,22 @@ export const getReview = createServerFn({ method: "GET" })
   })
   .handler(async ({ data }) => {
     await signedIn();
-    const input = await gatherReview(read, data);
-    if (input === null) return null;
-    const by = input.manifest.submittedBy;
-    return { input, agentName: (await identityNames())[by] ?? null };
+    return shown(async () => {
+      const input = await gatherReview(humanReads(), data);
+      if (input === null) return null;
+      const by = input.manifest.submittedBy;
+      return { input, agentName: (await identityNames())[by] ?? null };
+    });
   });
 
 export const listAgentStrategies = createServerFn({ method: "GET" }).handler(async () => {
   await signedIn();
-  return gatherAgentStrategies(read, await identityNames());
+  return shown(async () => gatherAgentStrategies(humanReads(), await identityNames()));
 });
 
 export const getAgentStrategy = createServerFn({ method: "GET" })
   .validator((id: string) => id)
   .handler(async ({ data }) => {
     await signedIn();
-    return gatherAgentStrategy(read, await identityNames(), data);
+    return shown(async () => gatherAgentStrategy(humanReads(), await identityNames(), data));
   });

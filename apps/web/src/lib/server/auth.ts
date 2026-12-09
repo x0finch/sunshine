@@ -4,7 +4,7 @@ import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { APIError } from "better-auth/api";
 import { tanstackStartCookies } from "better-auth/tanstack-start";
 import { drizzle } from "drizzle-orm/node-postgres";
-import pg from "pg";
+import { mainPool } from "./db.ts";
 import * as schema from "./schema.ts";
 
 function required(name: string): string {
@@ -26,12 +26,10 @@ export function allowedEmails(): Set<string> {
 let database: ReturnType<typeof connect> | undefined;
 
 function connect() {
-  return drizzle(new pg.Pool({ connectionString: required("WEB_DATABASE_URL"), max: 5 }), {
-    schema,
-  });
+  return drizzle(mainPool(), { schema });
 }
 
-/** The web schema, through the console's own account. */
+/** The console's schema of the main database, through the console's own account. */
 export function db() {
   database ??= connect();
   return database;

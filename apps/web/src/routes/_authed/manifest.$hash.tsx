@@ -11,7 +11,7 @@ import { MODE, limitLines, slotLines, type Change } from "@/lib/manifest";
 import { assertOver } from "@/lib/passkey-assert";
 import { buildEnableV2 } from "@/lib/registration-v2";
 import { review, type Review } from "@/lib/review";
-import { getReview, submitRegistration, type Json } from "@/lib/server/engine";
+import { getReview, submitRegistration, type Json } from "@/lib/server/console-fns";
 import { shortCode } from "@/lib/short-code";
 
 export const Route = createFileRoute("/_authed/manifest/$hash")({

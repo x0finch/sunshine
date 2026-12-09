@@ -15,6 +15,13 @@
       "when": 1796787955454,
       "tag": "0001_agents",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796828323236,
+      "tag": "0002_console_role",
+      "breakpoints": true
     }
   ]
 }

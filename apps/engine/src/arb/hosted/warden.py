@@ -35,7 +35,7 @@ from arb.hosted.facilities import Facilities
 from arb.hosted.guard import Guard
 from arb.hosted.restview import RestRiskView
 from arb.hosted.startcheck import StartCheck
-from arb.hosted.wire import Lines, WireError, remote_socket
+from arb.hosted.wire import Lines, WireError
 from arb.items.broker import SignerBroker
 from arb.obs.events import EventFanout
 from arb.obs.metrics import Metrics
@@ -102,18 +102,15 @@ def serve(
     desk: Desk,
     path: str,
     account: Account,
-    orders: bool = True,
     lock: threading.Lock | None = None,
     facilities: Facilities | None = None,
 ) -> socket.socket:
     """Order requests over `path`, one at a time: one live order path per strategy.
 
     The peer may also ask what became of a request (`status`), for the strategy's latest
-    orders (`recent`), for its orders still working (`book`, on the code's own socket) and
-    what this process reads of the account (`account`); none of these changes anything.
-    With `orders` false the socket answers only those: a hosted strategy's warden serves
-    the control API so, for its agent to read outcomes by. With `facilities`, the code's
-    socket also answers `state` and `notify` (`arb.hosted.facilities`).
+    orders (`recent`), for its orders still working (`book`) and what this process reads of
+    the account (`account`); none of these changes anything. With `facilities`, the socket
+    also answers `state` and `notify` (`arb.hosted.facilities`).
     """
     if os.path.exists(path):
         os.unlink(path)
@@ -147,17 +144,16 @@ def serve(
                     with lock:
                         lines.write(_answer(account))
                     continue
-                if op in ("state", "notify") and orders and facilities is not None:
+                if op in ("state", "notify") and facilities is not None:
                     # Beside the order path: no lock, an order never waits for these.
                     answer = facilities.state if op == "state" else facilities.notify
                     lines.write(_answer(partial(answer, message)))
                     continue
-                if op == "book" and orders:
-                    # For the strategy's own node only; nothing new for the control API.
+                if op == "book":
                     with lock:
                         lines.write(_answer(desk.book))
                     continue
-                if op != "order" or not orders:
+                if op != "order":
                     lines.write({"status": "refused", "detail": "expected an order"})
                     continue
                 with lock:
@@ -368,10 +364,8 @@ def main() -> None:
     manifest: Mapping[str, Any] = json.loads(os.environ["HOSTED_MANIFEST"])
     t = trusted(strategy, manifest)
     lock = threading.Lock()
-    # Where the control API reads the strategy's orders for its agent; no order comes in here.
-    serve(t.desk, remote_socket(strategy), t.account, orders=False, lock=lock)
-    # The code starts once this socket is there (`supervisor/hosted.py`).
     wait_until_explained(t, REFRESH_SECS)
+    # The code starts once this socket is there (`supervisor/hosted.py`).
     serve(t.desk, str(own / "sock" / "orders.sock"), t.account, lock=lock, facilities=t.facilities)
     log.info(f"{strategy}: warden ready; trade slot {t.desk.slot}; dry run {t.dry_run}")
     while True:

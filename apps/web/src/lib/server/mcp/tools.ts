@@ -1,16 +1,14 @@
-// What an agent can do over MCP. Every tool is one of the engine's agent paths: it reads the
-// agent's own things, stores a proposal, or hands an order request to the strategy's host.
-// Nothing here approves,
+// What an agent can do over MCP. Every tool is one of the console service's agent calls: it
+// reads the agent's own things, stores a proposal, or writes an order request for the
+// strategy's host to take up. Nothing here approves,
 // enables, disables, enters a key or changes a limit, and no such tool may be added: those
 // need a human's passkey, which the supervisor and the signing machine verify themselves.
 import * as z from "zod";
 import type { Scope } from "../agents.ts";
+import type { ConsoleService } from "../service.ts";
 
-export interface EngineCall {
-  method: "GET" | "POST";
-  segments: string[];
-  body?: unknown;
-}
+/** One tool's work for the agent the console authenticated; refusals are `Refusal`s. */
+export type AgentCall = (service: ConsoleService, agent: string) => Promise<unknown>;
 
 export interface ToolSpec {
   name: string;
@@ -18,7 +16,7 @@ export interface ToolSpec {
   title: string;
   description: string;
   input: z.ZodObject;
-  call: (args: never) => EngineCall;
+  call: (args: never) => AgentCall;
 }
 
 const strategy = z
@@ -33,12 +31,12 @@ const requestId = z
   .string()
   .regex(/^[A-Za-z0-9_-]{8,64}$/)
   .describe("The request_id you chose for the order request.");
-// The engine checks these records against the shared contract and says what is wrong; the
+// The console checks these records against the shared contract and says what is wrong; the
 // console only passes them on.
 const record = (what: string) => z.record(z.string(), z.unknown()).describe(what);
 
 function tool<S extends z.ZodObject>(
-  spec: Omit<ToolSpec, "input" | "call"> & { input: S; call: (args: z.infer<S>) => EngineCall },
+  spec: Omit<ToolSpec, "input" | "call"> & { input: S; call: (args: z.infer<S>) => AgentCall },
 ): ToolSpec {
   return spec as unknown as ToolSpec;
 }
@@ -54,7 +52,7 @@ export const TOOLS: ToolSpec[] = [
     description:
       "The strategies this agent identity owns: id, subaccount, the hash of the manifest a human approved (approvedManifest, null until one is), and whether it is enabled and running. Other agents' strategies are never listed.",
     input: z.object({}),
-    call: () => ({ method: "GET", segments: ["strategies"] }),
+    call: () => (s, agent) => s.agentStrategies(agent),
   }),
   tool({
     name: "get_strategy",
@@ -63,7 +61,7 @@ export const TOOLS: ToolSpec[] = [
     description:
       "One of your strategies with every manifest version you submitted (hash, mode, previous, when, and which one is approved) and its read key slots: readKeys maps each read slot of the approved manifest to true once a human has entered its key, false while it still waits. A strategy starts only after a human approved its manifest and entered every key; you never see a key.",
     input: z.object({ strategy }),
-    call: (a) => ({ method: "GET", segments: ["strategies", a.strategy] }),
+    call: (a) => (s, agent) => s.agentStrategy(agent, a.strategy),
   }),
   tool({
     name: "get_manifest",
@@ -71,7 +69,7 @@ export const TOOLS: ToolSpec[] = [
     title: "Read a manifest version",
     description: "A manifest you submitted, by its hash, with when it was submitted.",
     input: z.object({ hash }),
-    call: (a) => ({ method: "GET", segments: ["manifests", a.hash] }),
+    call: (a) => (s, agent) => s.agentManifest(agent, a.hash),
   }),
   tool({
     name: "get_code_bundle",
@@ -79,7 +77,7 @@ export const TOOLS: ToolSpec[] = [
     title: "Read a code bundle",
     description: "A code bundle you submitted, by its hash.",
     input: z.object({ hash }),
-    call: (a) => ({ method: "GET", segments: ["code-bundles", a.hash] }),
+    call: (a) => (s, agent) => s.agentContent(agent, "code_bundle", a.hash),
   }),
   tool({
     name: "get_settings",
@@ -87,25 +85,25 @@ export const TOOLS: ToolSpec[] = [
     title: "Read a settings object",
     description: "The settings object of a hosted strategy you submitted, by its hash.",
     input: z.object({ hash }),
-    call: (a) => ({ method: "GET", segments: ["settings", a.hash] }),
+    call: (a) => (s, agent) => s.agentContent(agent, "settings", a.hash),
   }),
   tool({
     name: "list_order_requests",
     scope: "read",
     title: "List recent order requests",
     description:
-      "The most recent orders of one of your strategies (up to 100, newest first), each with the request_id it answers, its status and its events. Only requests that became an order are listed: a refused request is stored nowhere.",
+      "The most recent order requests of one of your strategies (up to 100, newest first), each with its request_id, its status and its events: those that became an order, and those refused, expired or still waiting for the strategy's host.",
     input: z.object({ strategy }),
-    call: (a) => ({ method: "GET", segments: ["order-requests", a.strategy] }),
+    call: (a) => (s, agent) => s.agentOrders(agent, a.strategy),
   }),
   tool({
     name: "get_order_request",
     scope: "read",
     title: "Read an order request's outcome",
     description:
-      "The order a request became, read by its request_id: order_id, the action, status (the latest event's) and the events so far. The first event is submitted (canceled for a cancel request): it is an order waiting for the human's passkey approval and then a 10-second hold. Every later event is one of the signing machine's receipts: accepted, sent, working, filled, canceled, expired, rejected, or voided when the human undid the approval. Not found means no order exists under that request_id: it was never sent, or it was refused, which stores nothing. Poll this; nothing is pushed to you.",
+      "What became of an order request, read by its request_id: order_id (null until it is an order), the action, status (the latest event's) and the events so far. requested: it waits for the strategy's host. refused (with the gate's reason in detail) or expired (the host did not take it up within 15 seconds): it never becomes an order. submitted (canceled for a cancel request): it is an order waiting for the human's passkey approval and then a 10-second hold. Every later event is one of the signing machine's receipts: accepted, sent, working, filled, canceled, expired, rejected, or voided when the human undid the approval. Not found means you never sent that request_id. Poll this; nothing is pushed to you.",
     input: z.object({ strategy, request_id: requestId }),
-    call: (a) => ({ method: "GET", segments: ["order-requests", a.strategy, a.request_id] }),
+    call: (a) => (s, agent) => s.agentOrder(agent, a.strategy, a.request_id),
   }),
   tool({
     name: "submit_code_bundle",
@@ -117,7 +115,7 @@ export const TOOLS: ToolSpec[] = [
         'A code bundle: {"version": 1, "type": "code_bundle", "files": {"<relative path>": "<UTF-8 text>", ...}}. At most 64 files and 1 MiB of text in all.',
       ),
     }),
-    call: (a) => ({ method: "POST", segments: ["code-bundles"], body: { bundle: a.bundle } }),
+    call: (a) => (s, agent) => s.submitBundle(agent, { bundle: a.bundle }),
   }),
   tool({
     name: "submit_manifest",
@@ -132,14 +130,13 @@ export const TOOLS: ToolSpec[] = [
         "Hosted only: the settings object that hashes to the manifest's settings_hash. Leave it out for a remote strategy, or when you already submitted these settings.",
       ).optional(),
     }),
-    call: (a) => ({
-      method: "POST",
-      segments: ["manifests"],
-      body:
+    call: (a) => (s, agent) =>
+      s.submitManifest(
+        agent,
         a.settings === undefined
           ? { manifest: a.manifest }
           : { manifest: a.manifest, settings: a.settings },
-    }),
+      ),
   }),
   tool({
     name: "request_enable",
@@ -151,20 +148,20 @@ export const TOOLS: ToolSpec[] = [
       strategy,
       manifest: hash.describe("The hash of the stored manifest version."),
     }),
-    call: (a) => ({ method: "POST", segments: ["enable-requests"], body: a }),
+    call: (a) => (s, agent) => s.requestEnable(agent, a),
   }),
   tool({
     name: "submit_order_request",
     scope: "trade",
     title: "Submit an order request",
     description:
-      "Send an order request for one of your remote strategies whose manifest a human has approved and enabled, and get the outcome in the answer. submitted, with an order_id: it passed the strategy's risk gate and is now an order (canceled, for a cancel request the service took). The order still waits for the human's passkey approval and a 10-second hold in which the human can undo it, and the signing machine checks it against the approved manifest's limits before it reaches the venue, so it can take minutes or never happen; follow it with get_order_request. refused, with the reason in detail: nothing was stored, and you may send the same request again later, when it is judged again. \"Try again\": the strategy's host is not running or could not reach its store, and nothing is known to be placed; send the same request with the same request_id. A request_id that became an order always answers with that order and is never placed twice, so use a new request_id for a new order, also after the signing machine rejected one. Order requests have their own, tighter rate limit.",
+      "Send an order request for one of your remote strategies whose manifest a human has approved and enabled. It is stored, and the strategy's host takes it up and has its risk gate judge it; the answer waits a few seconds for that. submitted, with an order_id: it passed the gate and is now an order (canceled, for a cancel request the service took). The order still waits for the human's passkey approval and a 10-second hold in which the human can undo it, and the signing machine checks it against the approved manifest's limits before it reaches the venue, so it can take minutes or never happen; follow it with get_order_request. refused, with the reason in detail: it never becomes an order. requested: the host has not decided yet; read the outcome with get_order_request. A request the host does not take up within 15 seconds expires and is never placed. A request_id is decided once: sending it again returns the same outcome, and with another body it is refused, so use a new request_id for a new order, also after a refusal or a rejection. A few of your requests may wait for their host at once. Order requests have their own, tighter rate limit.",
     input: z.object({
       request: record(
         'An order request: {"version": 1, "type": "order_request", "strategy": "<id>", "request_id": "<8 to 64 of A-Z a-z 0-9 _ ->", "slot": "<trade slot, optional when the manifest has one>", "action": {"kind": "open", "order": {"instrument", "side": "buy" | "sell", "size", "price"}} | {"kind": "reprice", "parent": "<request_id of the open>", "price"} | {"kind": "close", "parent", "order"} | {"kind": "cancel", "parent"}}. Sizes and prices are decimal strings.',
       ),
     }),
-    call: (a) => ({ method: "POST", segments: ["order-requests"], body: { request: a.request } }),
+    call: (a) => (s, agent) => s.submitOrderRequest(agent, { request: a.request }),
   }),
 ];
 

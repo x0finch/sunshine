@@ -2,6 +2,12 @@
   "name": "@sunshine/signer",
   "private": true,
   "type": "module",
+  "exports": {
+    "./contracts": "./src/contracts.ts",
+    "./codec": "./src/codec.ts",
+    "./store/schema": "./src/store/schema.ts",
+    "./schema": "./src/schema.ts"
+  },
   "scripts": {
     "start": "node src/main.ts",
     "test": "vp test --project unit",

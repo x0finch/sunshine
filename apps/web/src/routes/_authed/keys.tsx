@@ -1,6 +1,6 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { Title } from "@/components/rows";
-import { listAgentStrategies } from "@/lib/server/engine";
+import { listAgentStrategies } from "@/lib/server/console-fns";
 
 export const Route = createFileRoute("/_authed/keys")({
   loader: async () => ({ strategies: (await listAgentStrategies()).map((a) => a.strategy) }),

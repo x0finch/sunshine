@@ -14,7 +14,7 @@ import {
   listStrategies,
   submitRegistration,
   type Json,
-} from "@/lib/server/engine";
+} from "@/lib/server/console-fns";
 import type { AgentStrategy } from "@/lib/server/manifests";
 import { shortCode } from "@/lib/short-code";
 import { TEMPLATES, formProblem, type TemplateForm } from "@/lib/template";

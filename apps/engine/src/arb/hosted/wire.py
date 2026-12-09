@@ -1,8 +1,7 @@
 """One JSON object per line over a Unix socket, bounded so a peer cannot exhaust memory.
 
-Spoken on a strategy's `orders.sock`, whose server is the process that holds the strategy's
-gate, router and item key: the warden of a hosted strategy (its code is the client) or the
-host of a remote one (the control API is the client).
+Spoken on a hosted strategy's `orders.sock`, whose server is its warden, the process that
+holds the strategy's gate, router and item key; its code is the client.
 
     {"op": "order", "request": <order request>}  ->  the desk's outcome
     {"op": "status", "request_id": ...}          ->  that order and its events, from receipts
@@ -13,7 +12,6 @@ host of a remote one (the control API is the client).
 from __future__ import annotations
 
 import json
-import os
 import socket
 from typing import Any
 
@@ -23,16 +21,6 @@ DECISIONS = frozenset({"submitted", "refused", "canceled"})
 # Not an outcome: the item store did not answer, so nothing is known to be placed. The same
 # request sent again is safe, because an item is found by its request id before one is written.
 RETRY = "retry"
-
-
-def remote_socket(strategy: str) -> str:
-    """Where a remote strategy's host listens for the control API.
-
-    The directory belongs to the uid both run under and nobody else may enter it; hosted
-    code, under a uid of its own, also has `/run` hidden from it.
-    """
-    base = os.environ.get("REMOTE_SOCK_DIR", "/run/sunshine/remote")
-    return os.path.join(base, f"{strategy}.sock")
 
 
 def ask(path: str, message: Any, timeout: float) -> Any:

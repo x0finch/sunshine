@@ -4,10 +4,11 @@
 import { apiKey } from "@better-auth/api-key";
 import pg from "pg";
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";
-import { API_KEY_PATHS, auth, db } from "@/lib/server/auth";
-import { freshWebDb, listen } from "./helpers/console.ts";
+import { API_KEY_PATHS, auth } from "@/lib/server/auth";
+import { closeDatabases } from "@/lib/server/db";
+import { freshDatabases, listen, useDatabases } from "./helpers/console.ts";
 
-let store: Awaited<ReturnType<typeof freshWebDb>>;
+let store: Awaited<ReturnType<typeof freshDatabases>>;
 let sql: pg.Client;
 let served: { url: string; close: () => Promise<void> };
 let cookie = "";
@@ -15,12 +16,12 @@ let cookie = "";
 const ORIGIN = "http://console.test";
 
 beforeAll(async () => {
-  store = await freshWebDb();
-  process.env.WEB_DATABASE_URL = store.url;
+  store = await freshDatabases();
+  useDatabases(store);
   process.env.BETTER_AUTH_URL = ORIGIN;
   process.env.BETTER_AUTH_SECRET = "test-only-secret-test-only-secret-0123456789";
   process.env.ALLOWED_EMAILS = "me@example.com";
-  sql = new pg.Client({ connectionString: store.url });
+  sql = new pg.Client({ connectionString: store.mainAdmin });
   await sql.connect();
   served = await listen((request) => auth().handler(request));
   const signUp = await fetch(`${served.url}/api/auth/sign-up/email`, {
@@ -41,7 +42,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await served.close();
-  await db().$client.end();
+  await closeDatabases();
   await sql.end();
   await store.drop();
 });

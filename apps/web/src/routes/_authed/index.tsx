@@ -4,7 +4,7 @@ import { Title } from "@/components/rows";
 import { enableRow, type EnableRow } from "@/lib/enable-row";
 import { MODE } from "@/lib/manifest";
 import { pendingRow } from "@/lib/pending-row";
-import { listEnableRequests, listPending } from "@/lib/server/engine";
+import { listEnableRequests, listPending } from "@/lib/server/console-fns";
 
 export const Route = createFileRoute("/_authed/")({
   loader: async () => {

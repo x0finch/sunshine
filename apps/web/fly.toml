@@ -5,8 +5,8 @@ primary_region = "sin"
 
 [env]
 PORT = "3000"
-# The engine's control API over Fly's private network only.
-ENGINE_URL = "http://sunshine-engine.internal:8081"
+# MAIN_DATABASE_URL (as arb_console) and ITEM_STORE_URL (as item_console) are secrets, set by a
+# human (docs/v2-setup.md). The console reaches no engine port: the two hand over through them.
 
 [http_service]
 internal_port = 3000

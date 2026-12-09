@@ -8,7 +8,7 @@ import { compare, type Comparison } from "@/lib/compare";
 import { describe } from "@/lib/describe";
 import { errorText } from "@/lib/error-text";
 import { hexToBase64Url } from "@/lib/item-hash";
-import { getPending, submitApproval } from "@/lib/server/engine";
+import { getPending, submitApproval } from "@/lib/server/console-fns";
 
 export const Route = createFileRoute("/_authed/approve/$id")({
   loader: ({ params }) => getPending({ data: params.id }),

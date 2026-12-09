@@ -9,7 +9,7 @@ import { itemHash } from "@/lib/item-hash";
 import { buildRequestV2, keyFingerprint, type ApiKey } from "@/lib/key-intake";
 import { ACCESS, readManifest, type Manifest } from "@/lib/manifest";
 import { assertOver } from "@/lib/passkey-assert";
-import { getAgentStrategy, intakeKeys, submitKeys, type Json } from "@/lib/server/engine";
+import { getAgentStrategy, intakeKeys, submitKeys, type Json } from "@/lib/server/console-fns";
 import { shortCode } from "@/lib/short-code";
 import { slotStatus } from "@/lib/slots";
 

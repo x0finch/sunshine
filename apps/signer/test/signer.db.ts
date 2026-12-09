@@ -62,7 +62,7 @@ function build(pool: pg.Pool, venue: FakeVenue, state: StateDb, alerts: string[]
 }
 
 describe("signer on PostgreSQL", () => {
-  it("takes an engine item and approval, places it and writes a chain the next start accepts", async () => {
+  it("takes an engine item and a console approval, places it and writes a chain the next start accepts", async () => {
     const body: ItemBody = {
       version: 2,
       type: "item",
@@ -88,7 +88,7 @@ describe("signer on PostgreSQL", () => {
     const a = passkey.approve(item.id);
     await asRole(
       db.url,
-      "item_engine",
+      "item_console",
       "INSERT INTO approvals (item, credential_id, authenticator_data, client_data_json, signature) VALUES ($1,$2,$3,$4,$5)",
       [item.id, a.credentialId, a.authenticatorData, a.clientDataJson, a.signature],
     );
@@ -113,7 +113,7 @@ describe("signer on PostgreSQL", () => {
 
     await asRole(
       db.url,
-      "item_engine",
+      "item_console",
       "INSERT INTO approvals (item, credential_id, authenticator_data, client_data_json, signature) VALUES ($1,'x','x','x','x')",
       [item.id],
     );
