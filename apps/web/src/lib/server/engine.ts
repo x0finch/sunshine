@@ -2,10 +2,18 @@
 // control interface, and the signing machine verifies the approval itself.
 import { createServerFn } from "@tanstack/react-start";
 import { getRequestHeaders } from "@tanstack/react-start/server";
+import { identityNames } from "./agents.ts";
+import type { Json } from "../json.ts";
 import { auth } from "./auth.ts";
 import { engine } from "./engine-http.ts";
+import {
+  gatherAgentStrategies,
+  gatherAgentStrategy,
+  gatherEnableRequests,
+  gatherReview,
+} from "./manifests.ts";
 
-export type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
+export type { Json } from "../json.ts";
 
 export interface PendingItem {
   id: string;
@@ -114,4 +122,38 @@ export const submitRegistration = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     await signedIn();
     await post("/v1/registrations", data);
+  });
+
+const read = (path: string) => engine(path);
+
+/** Versions agents asked to have enabled. The list alone does nothing; a passkey does. */
+export const listEnableRequests = createServerFn({ method: "GET" }).handler(async () => {
+  await signedIn();
+  return gatherEnableRequests(read, await identityNames());
+});
+
+/** One manifest version with all it names, for the browser to check and show. */
+export const getReview = createServerFn({ method: "GET" })
+  .validator((hash: string) => {
+    if (!/^[0-9a-f]{64}$/.test(hash)) throw new Error("bad manifest hash");
+    return hash;
+  })
+  .handler(async ({ data }) => {
+    await signedIn();
+    const input = await gatherReview(read, data);
+    if (input === null) return null;
+    const by = input.manifest.submittedBy;
+    return { input, agentName: (await identityNames())[by] ?? null };
+  });
+
+export const listAgentStrategies = createServerFn({ method: "GET" }).handler(async () => {
+  await signedIn();
+  return gatherAgentStrategies(read, await identityNames());
+});
+
+export const getAgentStrategy = createServerFn({ method: "GET" })
+  .validator((id: string) => id)
+  .handler(async ({ data }) => {
+    await signedIn();
+    return gatherAgentStrategy(read, await identityNames(), data);
   });

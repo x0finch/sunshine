@@ -170,3 +170,9 @@ export async function verifyToken(token: string): Promise<Verified | null> {
     expiresAt: new Date(expiresAt),
   };
 }
+
+/** Every identity's name by its id, revoked ones included: a strategy outlives its agent. */
+export async function identityNames(): Promise<Record<string, string>> {
+  const rows = await db().select({ id: agent.id, name: agent.name }).from(agent);
+  return Object.fromEntries(rows.map((r) => [r.id, r.name]));
+}
