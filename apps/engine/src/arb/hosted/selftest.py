@@ -475,10 +475,8 @@ def remote_host_network() -> None:
     os.chown(route.path, sandbox.CHILD_UID, sandbox.CHILD_UID)
     probe = (
         "import os,socket,sys\n"
-        "from psycopg.conninfo import conninfo_to_dict\n"
-        "from arb.hosted.remote import _loopback\n"
-        "from pathlib import Path\n"
-        "p=_loopback(Path(sys.argv[1])/'items.sock')\n"
+        "from arb.hosted.relay import Relay\n"
+        "p=Relay(sys.argv[1]+'/items.sock').start()\n"
         "s=socket.create_connection(('127.0.0.1',p),timeout=5);s.sendall(b'ping')\n"
         "print('route', s.recv(64).decode())\n"
         "try:\n"
