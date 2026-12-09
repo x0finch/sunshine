@@ -21,6 +21,7 @@ import sys
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
+from arb.config import CONFIG_DIR
 from arb.items.contracts import read_slots
 from arb.supervisor import sandbox
 from arb.supervisor.agents import AgentRun, ManifestStore, prepare, stored_manifest
@@ -121,6 +122,11 @@ class HostedLauncher:
                 **_plain_env(),
                 "ARB_STRATEGY_ID": strategy.id,
                 "HOSTED_ENTRY": run.manifest["code"]["entry"],
+                # Which families the node loads, and whether its venue is the demo one.
+                "HOSTED_RISK_FILE": run.manifest["risk"]["name"],
+                # The code starts in its own directory, not the image's.
+                "ARB_CONFIG_DIR": str(CONFIG_DIR.resolve()),
+                "ARB_ENV": self._base_env.get("ARB_ENV", "demo"),
                 **self._read_key(strategy.id, run),
             }
 

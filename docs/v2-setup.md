@@ -346,15 +346,32 @@ strategy is three processes:
 - **warden** (uid 10001): holds the risk gate, the `OrderRouter`, the item key and the read
   key of the manifest's first read slot. It takes order requests from the code over a
   second socket and checks each against the manifest and the gate.
-- **hosted code** (its own uid): no database connection and no key but its read key. New
-  network, mount, IPC and UTS namespaces, so the only way out is the two sockets; `/proc`
-  shows it only its own processes; `/tmp`, `/run`, `/home`, `/root`, the other strategies'
-  directories and every path in `HOSTED_HIDE` are empty to it; its code is read-only under
-  `/sandbox/code`. A control group of its own bounds the strategy as a whole, every
-  process it starts counted together: memory (`HOSTED_MEMORY_BYTES`, 1 GiB; over it the
-  kernel kills a process of the strategy), processes (`HOSTED_PROCESSES`, 32) and a CPU rate
-  (`HOSTED_CPU_SHARE`, half a CPU; over it the strategy is slowed, never killed). Per
-  process: open files (`HOSTED_OPEN_FILES`) and file size (`HOSTED_FILE_BYTES`).
+- **hosted code** (its own uid): a NautilusTrader node (`arb.hosted.runner`) that loads the
+  approved strategy class by import path. No database connection and no key but its read
+  key. New network, mount, IPC and UTS namespaces, so the only way out is the two sockets;
+  `/proc` shows it only its own processes; `/tmp`, `/run`, `/home`, `/root`, the other
+  strategies' directories and every path in `HOSTED_HIDE` are empty to it; its code is
+  read-only under `/sandbox/code`. A control group of its own bounds the strategy as a
+  whole, every process it starts counted together: memory (`HOSTED_MEMORY_BYTES`, 1 GiB;
+  over it the kernel kills a process of the strategy), processes and threads
+  (`HOSTED_PROCESSES`, 32) and a CPU rate (`HOSTED_CPU_SHARE`, half a CPU; over it the
+  strategy is slowed, never killed). Per process: open files (`HOSTED_OPEN_FILES`), file
+  size (`HOSTED_FILE_BYTES`) and reserved addresses (`HOSTED_ADDRESS_SPACE_BYTES`, 4 GiB).
+
+The node's only execution client (`arb.hosted.exec_client`) turns the strategy's order
+commands into order requests on the warden's socket; the process holds no trading client
+and no trade key. Its market data comes from the framework's OKX data client through the
+egress proxy. That client takes a proxy only as a TCP address, so the network namespace
+has its own loopback, up, and the runner relays `127.0.0.1` to `egress.sock`
+(`arb.hosted.relay`). The loopback reaches nothing but the strategy's own processes, and
+the relay decides nothing: the proxy outside still refuses every host the manifest does
+not name. A manifest whose strategy reads OKX market data must therefore list
+`www.okx.com` and `ws.okx.com` (and `wspap.okx.com` for the demo environment) in `hosts`.
+
+Measured on 2026-12-09 (4 CPUs, 841 instruments loaded from OKX's public API, two streams
+open): a node uses about 150 MB of memory (65 to 75 MB charged to its control group), 7 or
+8 threads, and needs no writable directory. It reserves about 1.8 GiB of addresses, which
+is why that per-process limit is separate from the memory limit and larger.
 
 The namespaces and control groups need `CAP_SYS_ADMIN` in the supervisor (a Fly machine
 has it; Docker needs `--cap-add SYS_ADMIN`). At start the supervisor:
@@ -373,15 +390,121 @@ and built-in and remote ones are unaffected. To check a machine by hand:
 
     python -m arb.hosted.selftest
 
-It starts hostile strategies under the real confinement and prints `PASS` or `FAIL` for
-each thing they try (read a secret, see or signal another process, leave by any way but the
-proxy, write their code, exhaust memory, CPU or processes, find a secret in a file).
+It starts hostile strategies, each a NautilusTrader strategy in the runner's node, under
+the real confinement and prints `PASS` or `FAIL` for each thing they try (read a secret, see
+or signal another process, leave by any way but the proxy, write their code, exhaust
+memory, CPU or processes, find a secret in a file) and for the one thing they may do: hand
+an order to their warden. The venue's public API and the warden are stood in for
+(`arb.hosted.fake_okx`; a warden that records the request and places nothing), so the test
+needs no network and no key.
 
 **What is not confined, for you to accept:** no system call filter (seccomp) is applied, so
 hosted code may make any system call its uid and namespaces allow; the kernel is the
 boundary, and a kernel flaw reachable from an unprivileged process would reach past it.
 Hosted code can also read the image's world-readable files (the Python runtime, the engine's
 source, the release's config); the start-up scan checks that none holds a secret.
+
+### Writing a hosted strategy
+
+Hosted code is an ordinary NautilusTrader strategy for the pinned version (`2.0.0rc9`): a
+`Strategy` subclass and its `StrategyConfig`, in a bundle of Python files. The runner adds
+it to its node with `ImportableStrategyConfig`, as the built-in strategies are loaded.
+
+- **`code.entry`** names the strategy class as `module:Class`. Its config class is found by
+  convention: the same name with `Config` appended, in the same module (`strategy:Seller`
+  is configured by `strategy:SellerConfig`).
+- **Settings** are the manifest's settings object, handed to the config class as keyword
+  arguments. JSON values only.
+- **What it may use:** everything a strategy has in a live node. Instruments of the risk
+  file's families are in the cache at start, with the venue's own multiplier, minimum size
+  and tick; `subscribe_quotes` and the other data subscriptions; the clock and timers; the
+  cache; the portfolio. The account it sees is the one its warden reads (equity in the
+  settlement currency), refreshed every half minute. For other HTTPS the process has
+  `HTTPS_PROXY` set, which `urllib`, `httpx` and `websockets` follow.
+- **Orders** are the framework's own calls. Each becomes an order request to the warden,
+  where the manifest's limits, the risk gate and the `OrderRouter` decide:
+
+  | Call | Becomes | Comes back as |
+  |---|---|---|
+  | `submit_order` of a limit SELL | sell to open | `OrderSubmitted`, then `OrderRejected` (with the reason) or `OrderAccepted`; later `OrderFilled`, `OrderCanceled` or `OrderExpired` |
+  | `submit_order` of a limit BUY | buy to close an earlier sell | the same |
+  | `modify_order(price=...)` | a new price for a working sell | `OrderUpdated` or `OrderModifyRejected` |
+  | `cancel_order` | cancel of a working sell | `OrderCanceled` once the venue confirms, or `OrderCancelRejected` |
+
+  `OrderAccepted` means the warden took the order and handed it to the signing machine,
+  which may still wait for a human's approval; an order the signing machine or the venue
+  then turns down ends as `OrderCanceled`. A buy closes the sell named by
+  `submit_order(order, params={"parent": "<the sell's client order id>"})`, or else the
+  latest sell placed on the same instrument. The request id is the order's client order
+  id (for a modify or cancel, the command's id); a request the warden has seen is answered
+  with its first outcome and never placed twice. Under `DRY_RUN` an order that passes the
+  gate is reported as rejected with `dry run: ...`.
+- **What it cannot do:**
+  - import anything but the Python standard library, the image's libraries (NautilusTrader
+    and the engine's other pinned dependencies) and its own bundle; nothing is installed
+    for it;
+  - reach any host but those in its manifest's `hosts`, on port 443;
+  - place anything but sell-to-open and buy-to-close limit orders: market orders, order
+    lists, a buy with no earlier sell, and a change of quantity are rejected; a buy cannot
+    be repriced or cancelled once placed;
+  - write files (its directory is read-only and nothing else is writable), keep state
+    across restarts, or read any key but its read-only one;
+  - see orders placed before its last restart: the node starts with an empty order cache.
+    The warden's journal keeps them, and a close still finds its open there.
+
+A minimal bundle, `strategy.py`, with `code.entry` `strategy:Seller` and settings
+`{"instrument": "BTC-USD-270326-60000-P.OKX", "contracts": "1"}`:
+
+```python
+from decimal import Decimal
+
+from nautilus_trader.config import StrategyConfig
+from nautilus_trader.model import InstrumentId, OrderSide, TimeInForce
+from nautilus_trader.trading import Strategy
+
+
+class SellerConfig(StrategyConfig):
+    def __init__(self, *, instrument, contracts, **_other):
+        super().__init__()
+        self.instrument = instrument
+        self.contracts = contracts
+
+
+class Seller(Strategy):
+    """Sells the configured contracts once, at the first ask it sees."""
+
+    def __init__(self, config):
+        super().__init__(config)
+        self._instrument_id = InstrumentId.from_str(config.instrument)
+        self._contracts = Decimal(config.contracts)
+        self._sent = False
+
+    def on_start(self):
+        self.subscribe_quotes(self._instrument_id)
+
+    def on_quote(self, quote):
+        if self._sent:
+            return
+        self._sent = True
+        instrument = self.cache.instrument(self._instrument_id)
+        order = self.order_factory.limit(
+            self._instrument_id,
+            OrderSide.SELL,
+            instrument.make_qty(self._contracts),
+            quote.ask_price,
+            time_in_force=TimeInForce.GTC,
+        )
+        self.submit_order(order)
+
+    def on_order_rejected(self, event):
+        self.log.warning(f"not placed: {event.reason}")
+
+    def on_order_filled(self, event):
+        self.log.info(f"sold {event.last_qty} at {event.last_px}")
+```
+
+Test a strategy outside the service first, on a machine that holds no key (a NautilusTrader
+backtest or sandbox node); what runs here is only the version a human approved.
 
 ## 7. First demo order
 
@@ -391,6 +514,14 @@ then check that the console, the signer's receipts and OKX agree. The signer's O
 has only met a fake venue so far; this is its first contact with OKX.
 
 ## Assumptions to confirm
+
+- A hosted node has met OKX's public API only: its instruments and quote streams, through
+  the real egress proxy, with no key. With a read key the framework's data client sends the
+  same public requests (it did not log in when given one against the stand-in venue); the
+  first approved hosted strategy is its first run with a real read key, and the demo
+  environment's hosts (`wspap.okx.com`) were not exercised at all.
+- A hosted node's thread count follows the machine's CPU count (7 or 8 on 4 CPUs). On a
+  much larger machine, raise `HOSTED_PROCESSES` if a node fails to start its threads.
 
 - A signed-in human makes and revokes agent identities without a passkey: an identity only
   lets an agent propose and ask, and each effect still needs one.

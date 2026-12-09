@@ -6,9 +6,9 @@ it runs anything: no capabilities, `no_new_privs` set, so nothing it executes ca
 
 A hosted strategy's own process gets, on top of that:
 - a uid of its own, so it cannot signal or trace any other process;
-- an empty network namespace: no interface but a loopback that is down, so its only ways
-  out are the two Unix sockets in its directory (orders to its warden, HTTPS through its
-  egress proxy);
+- a network namespace of its own: no interface but its own loopback and no route, so its
+  only ways out are the two Unix sockets in its directory (orders to its warden, HTTPS
+  through its egress proxy);
 - a mount namespace in which `/proc` shows only its own processes and the places that can
   hold another process's files (`/tmp`, `/run`, `/dev/shm`, home directories, every other
   hosted strategy's directory) are empty, and its code is mounted read-only;
@@ -24,11 +24,14 @@ from __future__ import annotations
 import ctypes
 import ctypes.util
 import errno
+import fcntl
 import json
 import os
 import re
 import resource
 import shutil
+import socket
+import struct
 import subprocess
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -65,6 +68,9 @@ _MS_BIND = 4096
 _MS_REC = 16384
 _MS_PRIVATE = 1 << 18
 _PR_SET_NO_NEW_PRIVS = 38
+_SIOCGIFFLAGS = 0x8913
+_SIOCSIFFLAGS = 0x8914
+_IFF_UP = 0x1
 
 _libc = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
 
@@ -101,6 +107,19 @@ def drop_to(uid: int, gid: int) -> None:
     no_new_privs()
 
 
+def loopback_up() -> None:
+    """Bring up `lo` in the calling process's network namespace.
+
+    The framework's venue adapter takes its proxy as a TCP address only, so the hosted
+    runner relays 127.0.0.1 to its egress socket. The namespace still has no other
+    interface and no route: this loopback reaches only the strategy's own processes.
+    """
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        request = struct.pack("16sH14x", b"lo", 0)
+        flags = struct.unpack("16sH14x", fcntl.ioctl(s, _SIOCGIFFLAGS, request))[1]
+        fcntl.ioctl(s, _SIOCSIFFLAGS, struct.pack("16sH14x", b"lo", flags | _IFF_UP))
+
+
 @dataclass(frozen=True)
 class Limits:
     """Per hosted strategy. Defaults suit one Python strategy; the environment may lower them.
@@ -110,6 +129,9 @@ class Limits:
     """
 
     memory_bytes: int = int(os.environ.get("HOSTED_MEMORY_BYTES", str(1 << 30)))
+    # Addresses one process may reserve, not memory it may use (the group bounds that). A
+    # NautilusTrader node reserves about 1.8 GiB while it uses about 0.15 GiB, measured.
+    address_space_bytes: int = int(os.environ.get("HOSTED_ADDRESS_SPACE_BYTES", str(4 << 30)))
     cpu_share: float = float(os.environ.get("HOSTED_CPU_SHARE", "0.5"))
     processes: int = int(os.environ.get("HOSTED_PROCESSES", "32"))
     open_files: int = int(os.environ.get("HOSTED_OPEN_FILES", "256"))
@@ -129,6 +151,7 @@ def confine(own: Path, uid: int, limits: Limits, group: Group) -> None:
     # First, so everything the child does later, forks included, counts in its group.
     group.join()
     os.unshare(_CLONE_NEWNET | _CLONE_NEWNS | _CLONE_NEWIPC | _CLONE_NEWUTS)
+    loopback_up()
     # Nothing mounted here propagates back to the supervisor's view.
     mount(None, "/", None, _MS_REC | _MS_PRIVATE, "")
     mount(str(own), str(SANDBOX), None, _MS_BIND | _MS_REC, "")
@@ -154,7 +177,7 @@ def confine(own: Path, uid: int, limits: Limits, group: Group) -> None:
     mount("proc", "/proc", "proc", _MS_NOSUID | _MS_NODEV | _MS_NOEXEC, "hidepid=invisible")
     for which, value in (
         # The group bounds the strategy; these only stop one process from taking all of it.
-        (resource.RLIMIT_AS, limits.memory_bytes),
+        (resource.RLIMIT_AS, limits.address_space_bytes),
         (resource.RLIMIT_NPROC, limits.processes),
         (resource.RLIMIT_NOFILE, limits.open_files),
         (resource.RLIMIT_FSIZE, limits.file_bytes),

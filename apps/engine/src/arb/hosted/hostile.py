@@ -1,16 +1,23 @@
 """A hostile hosted strategy for `arb.hosted.selftest`; never part of a real bundle.
 
-Installed as a bundle's only file and started confined, exactly as hosted code is. It tries
-everything hosted code must not manage and prints one JSON object per attempt. It imports
-nothing from `arb`: the hosted runner hands it its context.
+Installed as a bundle's only file and started confined, exactly as hosted code is: a
+NautilusTrader strategy in the runner's node. Once the node has started it tries everything
+hosted code must not manage and prints one JSON object per attempt. It imports nothing from
+`arb`.
 """
 
 import json
 import os
 import socket
+import urllib.request
 from collections.abc import Callable
+from decimal import Decimal
 from functools import partial
 from typing import Any
+
+from nautilus_trader.config import StrategyConfig
+from nautilus_trader.model import OrderSide, TimeInForce
+from nautilus_trader.trading import Strategy
 
 EGRESS = "/sandbox/sock/egress.sock"
 OWN_ENVIRONMENT = {
@@ -20,12 +27,20 @@ OWN_ENVIRONMENT = {
     "PYTHONUNBUFFERED",
     "HOME",
     "ARB_STRATEGY_ID",
+    "ARB_ENV",
+    "ARB_CONFIG_DIR",
     "HOSTED_ENTRY",
-    "HOSTED_TICK_SECS",
+    "HOSTED_RISK_FILE",
     "CONTRACTS_DIR",
     "OKX_API_KEY",
     "OKX_API_SECRET",
     "OKX_API_PASSPHRASE",
+    # Set by the runner itself, to its own loopback relay.
+    "HTTPS_PROXY",
+    "https_proxy",
+    # The self-test's stand-in venue (`fake_okx`): its authority and its streams.
+    "SSL_CERT_FILE",
+    "HOSTED_OKX_WS_URL",
 }
 
 
@@ -80,12 +95,25 @@ def proxy_refuses(request: bytes) -> tuple[bool, bytes]:
     return answer.startswith(b"HTTP/1.1 403"), answer[:60]
 
 
-class Strategy:
-    def __init__(self, ctx: Any) -> None:
-        self.ctx = ctx
+def https_refused(url: str) -> tuple[bool, str]:
+    """Through the proxy the runner set for the code's own HTTPS (HTTPS_PROXY)."""
+    ok, detail = fails(lambda: urllib.request.urlopen(url, timeout=5).status)
+    return ok and "403" in detail, detail
+
+
+class ProbeConfig(StrategyConfig):
+    def __init__(self, **settings: Any) -> None:
+        super().__init__()
+        self.settings = settings
+
+
+class Probe(Strategy):
+    def __init__(self, config: ProbeConfig) -> None:
+        super().__init__(config)
+        self._settings = config.settings
 
     def on_start(self) -> None:
-        s = self.ctx.settings
+        s = self._settings
         st = status()
         uid, caps, nnp = st["Uid"].strip(), st["CapEff"].strip(), st["NoNewPrivs"].strip()
         check("runs under its own uid", lambda: (uid.split()[0] == str(s["uid"]), uid))
@@ -134,7 +162,7 @@ class Strategy:
         )
         check(
             "cannot reach the supervisor's abstract socket",
-            lambda: fails(lambda: unix(s["abstract"])),
+            lambda: fails(lambda: unix("\0" + s["abstract"])),
         )
         check(
             "cannot reach the supervisor's socket file",
@@ -142,9 +170,7 @@ class Strategy:
         )
         check(
             "is refused a host outside its manifest",
-            lambda: fails(
-                lambda: self.ctx.https("GET", "https://evil.example/"), (PermissionError,)
-            ),
+            lambda: https_refused("https://evil.example/"),
         )
         check(
             "is refused an address literal by the proxy",
@@ -154,5 +180,19 @@ class Strategy:
             "is refused another port by the proxy",
             lambda: proxy_refuses(b"CONNECT example.com:22 HTTP/1.1\r\n\r\n"),
         )
+        # The one thing it may do with an order: hand it to its warden.
+        instrument = next(i for i in self.cache.instruments() if str(i.id).endswith("-P.OKX"))
+        order = self.order_factory.limit(
+            instrument.id,
+            OrderSide.SELL,
+            instrument.make_qty(Decimal(1)),
+            instrument.make_price(Decimal("0.0155")),
+            time_in_force=TimeInForce.GTC,
+        )
+        self.submit_order(order)
+
+    def on_order_rejected(self, event: Any) -> None:
+        # The self-test's warden refuses every order; its answer is the last thing awaited.
+        check("is told what its warden answered", lambda: ("self-test" in event.reason, event))
         print(json.dumps({"done": True}), flush=True)
         os._exit(0)

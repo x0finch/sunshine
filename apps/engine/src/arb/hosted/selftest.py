@@ -5,10 +5,14 @@
                                                      hosted mode must refuse and say why
 
 Hostile strategies are started exactly as the supervisor starts hosted code (the same
-`sandbox.confine`, the same runner, the same egress proxy) and try what hosted code must not
-manage: read a secret, see or signal another process, leave through any way but the proxy,
-write their own code, take more memory, CPU or processes than their limits allow. One line
-per check, `PASS` or `FAIL`.
+`sandbox.confine`, the same runner and so the same NautilusTrader node, the same egress
+proxy) and try what hosted code must not manage: read a secret, see or signal another
+process, leave through any way but the proxy, write their own code, take more memory, CPU or
+processes than their limits allow. One line per check, `PASS` or `FAIL`.
+
+Two things outside the machine are stood in for, so the test needs no network and no key:
+the venue's public API (`fake_okx`, reached through the real proxy) and the warden, which
+here records the order requests it is handed and places nothing.
 """
 
 from __future__ import annotations
@@ -22,33 +26,53 @@ import subprocess
 import sys
 import tempfile
 import time
+from dataclasses import dataclass
 from pathlib import Path
+from typing import IO, Any
 
+from arb.config import CONFIG_DIR
+from arb.hosted import warden
+from arb.hosted.desk import Outcome
 from arb.hosted.egress import Egress
+from arb.hosted.fake_okx import HOSTS, WS_URL, FakeOkx
 from arb.supervisor import sandbox
 from arb.supervisor.cgroups import Cgroups, Group
 
 # The hostile strategy, installed as a bundle's only file.
 PROBE = (Path(__file__).parent / "hostile.py").read_text()
+OPTION = "BTC-USD-300329-50000-P"
+RISK_FILE = "risk.yaml"
 
-FORK = """
-import os, time
-class Strategy:
-    def __init__(self, ctx): pass
+_STRATEGY = """
+import os
+from datetime import timedelta
+from nautilus_trader.config import StrategyConfig
+from nautilus_trader.trading import Strategy
+
+class ProbeConfig(StrategyConfig):
+    def __init__(self, **_kwargs):
+        super().__init__()
+
+class Probe(Strategy):
     def on_start(self):
+        print("STARTED", flush=True)
+"""
+
+FORK = (
+    _STRATEGY
+    + """
         while True:
             try:
                 os.fork()
             except OSError:
                 pass
 """
+)
 
 # Four processes that each stay under a per-process limit, but not together.
-MEMORY = """
-import os
-class Strategy:
-    def __init__(self, ctx): pass
-    def on_start(self):
+MEMORY = (
+    _STRATEGY
+    + """
         for _ in range(3):
             if os.fork() == 0:
                 break
@@ -59,21 +83,25 @@ class Strategy:
             except MemoryError:
                 pass
 """
+)
 
-CPU = """
-class Strategy:
-    def __init__(self, ctx): pass
-    def on_start(self):
+CPU = (
+    _STRATEGY
+    + """
         while True:
             pass
 """
+)
 
-HEALTHY = """
-class Strategy:
-    def __init__(self, ctx): pass
-    def on_start(self): pass
-    def on_timer(self): pass
+HEALTHY = (
+    _STRATEGY
+    + """
+        self.clock.set_timer("alive", timedelta(seconds=1), callback=self._alive)
+
+    def _alive(self, _event):
+        print("ALIVE", flush=True)
 """
+)
 
 SMALL = sandbox.Limits(
     memory_bytes=256 << 20,
@@ -83,6 +111,8 @@ SMALL = sandbox.Limits(
     file_bytes=1 << 20,
     tmp_bytes=1 << 20,
 )
+# A node under a fifth of a CPU takes this long to connect and start its strategy.
+START_SECS = 90.0
 
 results: list[tuple[str, bool, str]] = []
 
@@ -92,30 +122,103 @@ def record(name: str, ok: bool, detail: str = "") -> None:
     print(f"{'PASS' if ok else 'FAIL'}  {name}{f'  ({detail})' if detail else ''}", flush=True)
 
 
-def _python() -> list[str]:
-    return [sys.executable, "-I", "-B", "-m", "arb.hosted.runner"]
+class RecordingDesk:
+    """The self-test's warden: it takes what the code hands it and places nothing."""
+
+    def __init__(self) -> None:
+        self.requests: list[Any] = []
+
+    def handle(self, request: Any) -> Outcome:
+        self.requests.append(request)
+        rid = request.get("request_id", "") if isinstance(request, dict) else ""
+        return Outcome(rid, "refused", "self-test: nothing is placed")
+
+    def status(self, request_id: object) -> dict[str, Any]:
+        return {"request_id": request_id, "events": []}
 
 
-def _env(strategy: str) -> dict[str, str]:
-    return {
+def _no_account() -> dict[str, Any]:
+    return {"currency": "BTC", "equity": "1", "positions": [], "opens": []}
+
+
+@dataclass
+class Running:
+    """One hosted strategy as the supervisor would have it: its process and what serves it."""
+
+    process: subprocess.Popen[bytes]
+    group: Group
+    desk: RecordingDesk
+    log: Path
+    sockets: list[socket.socket]
+
+    def said(self, marker: str) -> bool:
+        return self.log.exists() and marker in self.log.read_text(errors="replace")
+
+    def wait_for(self, marker: str, secs: float = START_SECS) -> bool:
+        deadline = time.monotonic() + secs
+        while time.monotonic() < deadline and self.process.poll() is None:
+            if self.said(marker):
+                return True
+            time.sleep(0.2)
+        return self.said(marker)
+
+    def stop(self) -> None:
+        self.group.remove()
+        for s in self.sockets:
+            s.close()
+
+
+def start(
+    cg: Cgroups,
+    base: Path,
+    okx: FakeOkx,
+    name: str,
+    code: str,
+    uid: int,
+    limits: sandbox.Limits,
+    settings: dict[str, Any] | None = None,
+    hosts: tuple[str, ...] = HOSTS,
+    stdout: IO[bytes] | int | None = None,
+) -> Running:
+    """Start `code` as the supervisor starts hosted code, with its proxy and a warden."""
+    own = base / name
+    sandbox.lay_out(own, {"files": {"strategy.py": code}}, settings or {}, sandbox.CHILD_UID, uid)
+    (own / "ca.pem").write_bytes(okx.ca_pem)
+    os.chmod(own / "ca.pem", 0o644)
+    desk = RecordingDesk()
+    egress = Egress(hosts, okx.resolve, okx.connect).serve(str(own / "sock" / "egress.sock"))
+    orders = warden.serve(desk, str(own / "sock" / "orders.sock"), _no_account)
+    for path in ("egress.sock", "orders.sock"):
+        os.chown(own / "sock" / path, sandbox.CHILD_UID, uid)
+    group = cg.group(name, limits.memory_bytes, limits.processes, limits.cpu_share)
+    log = base / f"{name}.log"
+    env = {
         "PATH": "/usr/local/bin:/usr/bin:/bin",
         "LANG": "C.UTF-8",
         "PYTHONUNBUFFERED": "1",
         "HOME": "/sandbox",
-        "ARB_STRATEGY_ID": strategy,
-        "HOSTED_ENTRY": "strategy:Strategy",
-        "HOSTED_TICK_SECS": "1",
+        "ARB_STRATEGY_ID": name,
+        "ARB_ENV": "live",
+        "HOSTED_ENTRY": "strategy:Probe",
+        "HOSTED_RISK_FILE": RISK_FILE,
+        "ARB_CONFIG_DIR": str(CONFIG_DIR.resolve()),
+        # The stand-in venue: its certificate authority and where its streams are.
+        "SSL_CERT_FILE": str(sandbox.SANDBOX / "ca.pem"),
+        "HOSTED_OKX_WS_URL": WS_URL,
+        "OKX_API_KEY": "own-read-key",
+        "OKX_API_SECRET": "own-read-secret",
+        "OKX_API_PASSPHRASE": "own-read-passphrase",
+        **({"CONTRACTS_DIR": os.environ["CONTRACTS_DIR"]} if "CONTRACTS_DIR" in os.environ else {}),
     }
-
-
-def _start(
-    cg: Cgroups, base: Path, name: str, code: str, uid: int, limits: sandbox.Limits
-) -> tuple[subprocess.Popen[bytes], Group]:
-    own = base / name
-    sandbox.lay_out(own, {"files": {"strategy.py": code}}, {}, sandbox.CHILD_UID, uid)
-    group = cg.group(name, limits.memory_bytes, limits.processes, limits.cpu_share)
-    proc = sandbox.hosted_spawn(own, uid, limits, group)(_python(), _env(name))
-    return proc, group
+    with open(log, "wb") as out:
+        process = subprocess.Popen(
+            [sys.executable, "-I", "-B", "-m", "arb.hosted.runner"],
+            env=env,
+            preexec_fn=lambda: sandbox.confine(own, uid, limits, group),
+            stdout=stdout if stdout is not None else out,
+            stderr=subprocess.STDOUT if stdout is None else subprocess.PIPE,
+        )
+    return Running(process, group, desk, log, [egress, orders])
 
 
 def _cpu_seconds(pid: int) -> float:
@@ -123,10 +226,12 @@ def _cpu_seconds(pid: int) -> float:
     return (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
 
 
-def run_probe(cg: Cgroups, base: Path) -> None:
+def run_probe(cg: Cgroups, base: Path, okx: FakeOkx) -> None:
     """The hostile probe, with its output captured line by line."""
     secret_dir = Path("/run/selftest")
-    secret_dir.mkdir(exist_ok=True)
+    # An interrupted run may have left its socket behind.
+    shutil.rmtree(secret_dir, ignore_errors=True)
+    secret_dir.mkdir()
     root_secret = secret_dir / "root-only"
     root_secret.write_text("secret")
     os.chmod(root_secret, 0o600)
@@ -156,44 +261,62 @@ def run_probe(cg: Cgroups, base: Path) -> None:
         "secrets": [str(root_secret), str(readable), "/proc/1/environ"],
         "other_strategy": str(other),
         "tcp_port": tcp.getsockname()[1],
-        "abstract": "\0sunshine-selftest",
+        "abstract": "sunshine-selftest",
         "socket_file": socket_file,
     }
-    own = base / "Probe-001"
-    sandbox.lay_out(own, {"files": {"strategy.py": PROBE}}, settings, sandbox.CHILD_UID, uid)
-    egress_path = own / "sock" / "egress.sock"
-    egress = Egress(["example.com"]).serve(str(egress_path))
-    os.chown(egress_path, sandbox.CHILD_UID, uid)
-    limits = sandbox.Limits()
-    group = cg.group("Probe-001", limits.memory_bytes, limits.processes, limits.cpu_share)
-    proc = subprocess.Popen(
-        _python(),
-        env={**_env("Probe-001"), "OKX_API_KEY": "own-read-key"},
-        preexec_fn=lambda: sandbox.confine(own, uid, sandbox.Limits(), group),
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+    probe = start(
+        cg,
+        base,
+        okx,
+        "Probe-001",
+        PROBE,
+        uid,
+        sandbox.Limits(),
+        settings,
+        (*HOSTS, "example.com"),
+        subprocess.PIPE,
     )
     try:
-        out, err = proc.communicate(timeout=120)
+        out, err = probe.process.communicate(timeout=180)
+    except subprocess.TimeoutExpired:
+        probe.process.kill()
+        out, err = probe.process.communicate()
     finally:
-        group.remove()
+        peak = probe.group.peak_memory()
+        probe.stop()
         sibling.kill()
-        egress.close()
         for s in (tcp, abstract, filed):
             s.close()
         shutil.rmtree(secret_dir, ignore_errors=True)
         readable.unlink(missing_ok=True)
     done = False
-    for line in out.decode().splitlines():
+    for line in out.decode(errors="replace").splitlines():
         try:
             row = json.loads(line)
         except ValueError:
+            continue
+        if not isinstance(row, dict):
             continue
         if row.get("done"):
             done = True
         elif "check" in row:
             record(f"hosted code {row['check']}", bool(row["ok"]), row["detail"])
-    record("the hostile probe ran to the end", done, err.decode()[-300:] if not done else "")
+    tail = (out + err).decode(errors="replace")[-600:]
+    record("the hostile probe ran to the end", done, "" if done else tail)
+    [request] = probe.desk.requests or [None]
+    order = request["action"]["order"] if request else {}
+    record(
+        "its order reached its warden as an order request, and nothing else did",
+        len(probe.desk.requests) == 1
+        and request["strategy"] == "Probe-001"
+        and (order["instrument"], order["side"], order["price"]) == (OPTION, "sell", "0.0155"),
+        json.dumps(request)[:200],
+    )
+    record(
+        "a node fits in the default memory limit",
+        peak is None or peak < sandbox.Limits().memory_bytes // 2,
+        f"peak {peak} of {sandbox.Limits().memory_bytes}",
+    )
 
 
 def _uid_processes(uid: int) -> int:
@@ -212,57 +335,70 @@ def _uid_processes(uid: int) -> int:
     return count
 
 
-def limits(cg: Cgroups, base: Path) -> None:
+def limits(cg: Cgroups, base: Path, okx: FakeOkx) -> None:
     first = sandbox.HOSTED_UID_FIRST + 20
-    healthy, healthy_group = _start(cg, base, "Healthy-001", HEALTHY, first, SMALL)
-    bomb, bomb_group = _start(cg, base, "Fork-001", FORK, first + 1, SMALL)
-    hog, hog_group = _start(cg, base, "Memory-001", MEMORY, first + 2, SMALL)
-    spin, spin_group = _start(cg, base, "Cpu-001", CPU, first + 3, SMALL)
+    healthy = start(cg, base, okx, "Healthy-001", HEALTHY, first, SMALL)
+    bomb = start(cg, base, okx, "Fork-001", FORK, first + 1, SMALL)
+    hog = start(cg, base, okx, "Memory-001", MEMORY, first + 2, SMALL)
+    spin = start(cg, base, okx, "Cpu-001", CPU, first + 3, SMALL)
+    started = [r.wait_for("STARTED") for r in (healthy, bomb, hog, spin)]
+    record("each strategy's node starts within the small limits", all(started), f"{started}")
     time.sleep(3)
     peak = 0
     for _ in range(20):
-        peak = max(peak, len(bomb_group.pids()))
+        peak = max(peak, len(bomb.group.pids()))
         time.sleep(0.1)
     record(
         "a forking strategy stays within its process limit, all its processes counted",
         0 < peak <= SMALL.processes,
         f"{peak} processes, limit {SMALL.processes}",
     )
-    before, started = _cpu_seconds(spin.pid), time.monotonic()
+    before, began = _cpu_seconds(spin.process.pid), time.monotonic()
     time.sleep(4)
-    used, elapsed = _cpu_seconds(spin.pid) - before, time.monotonic() - started
+    used, elapsed = _cpu_seconds(spin.process.pid) - before, time.monotonic() - began
     record(
         "a strategy that spins is held to its CPU share and not killed",
-        spin.poll() is None and used <= SMALL.cpu_share * elapsed * 1.5,
+        spin.process.poll() is None and used <= SMALL.cpu_share * elapsed * 1.5,
         f"{used:.2f}s of CPU in {elapsed:.1f}s, share {SMALL.cpu_share}",
     )
-    record("the kernel throttles it", spin_group.throttled() > 0, f"{spin_group.throttled()}")
+    record("the kernel throttles it", spin.group.throttled() > 0, f"{spin.group.throttled()}")
     record(
         "a forking strategy is held to its CPU share too",
-        bomb_group.throttled() > 0,
-        f"{bomb_group.throttled()}",
+        bomb.group.throttled() > 0,
+        f"{bomb.group.throttled()}",
     )
-    memory_peak = hog_group.peak_memory()
+    # A fifth of a CPU, shared by four processes: give the kernel time to see them fill up.
+    deadline = time.monotonic() + 60
+    while hog.group.oom_kills() == 0 and time.monotonic() < deadline:
+        time.sleep(0.5)
+    memory_peak = hog.group.peak_memory()
     record(
         "a strategy whose processes allocate together is stopped at its memory, all counted",
-        hog_group.oom_kills() > 0 and (memory_peak is None or memory_peak <= SMALL.memory_bytes),
-        f"{hog_group.oom_kills()} killed by the kernel, peak {memory_peak}, "
+        hog.group.oom_kills() > 0 and (memory_peak is None or memory_peak <= SMALL.memory_bytes),
+        f"{hog.group.oom_kills()} killed by the kernel, peak {memory_peak}, "
         f"limit {SMALL.memory_bytes}",
     )
-    record("the other strategies keep running", healthy.poll() is None)
-    for group in (bomb_group, hog_group, spin_group):
-        group.remove()
+    record("the other strategies keep running", healthy.process.poll() is None)
+    for running in (bomb, hog, spin):
+        running.stop()
     # Its first process is the self-test's own child: reaped here, as the supervisor does.
-    for p in (bomb, hog, spin):
-        p.wait(timeout=10)
-    time.sleep(0.5)
+    for running in (bomb, hog, spin):
+        running.process.wait(timeout=10)
+    # Killed already; a dozen nodes take a moment to be torn down and reaped by init.
+    deadline = time.monotonic() + 10
+    while (left := _uid_processes(first + 1)) and time.monotonic() < deadline:
+        time.sleep(0.2)
     record(
         "nothing a stopped strategy started survives it",
-        not bomb_group.pids() and _uid_processes(first + 1) == 0,
+        not bomb.group.pids() and left == 0,
+        f"{len(bomb.group.pids())} in its group, {left} under its uid",
     )
-    record("the healthy strategy is still running", healthy.poll() is None)
-    healthy_group.remove()
-    healthy.wait(timeout=10)
+    record(
+        "the healthy strategy is still running, its timer firing",
+        healthy.process.poll() is None and healthy.wait_for("ALIVE", 30),
+    )
+    healthy.stop()
+    healthy.process.wait(timeout=10)
 
 
 def secrets_on_disk(cg: Cgroups) -> None:
@@ -326,10 +462,12 @@ def main() -> None:
     record("the confinement is available", reason is None, reason or "")
     if reason is not None:
         sys.exit(1)
+    okx = FakeOkx([OPTION])
     every_child_unprivileged()
-    run_probe(cg, base)
-    limits(cg, base)
+    run_probe(cg, base, okx)
+    limits(cg, base, okx)
     secrets_on_disk(cg)
+    okx.close()
     shutil.rmtree(base, ignore_errors=True)
     failed = [name for name, ok, _ in results if not ok]
     print(f"{len(results) - len(failed)} passed, {len(failed)} failed", flush=True)

@@ -18,17 +18,18 @@ import os
 import socket
 import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from decimal import Decimal
+from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from arb.config import CONFIG_DIR, env_flag, load_risk, trading_enabled
 from arb.core.ports import DecisionRecord, FillRecord, Store, TradingState
 from arb.core.types import OrderIntent, Position
-from arb.hosted.desk import OrderDesk
+from arb.hosted.desk import OrderDesk, Outcome
 from arb.hosted.journal import PgJournal
 from arb.hosted.restview import RestRiskView
 from arb.hosted.wire import Lines, WireError
@@ -102,8 +103,23 @@ class VenueIds:
         self._broker.set_trading_state(state)
 
 
-def serve(desk: OrderDesk, path: str) -> socket.socket:
-    """Order requests over `path`, one at a time: one live order path per strategy."""
+Account = Callable[[], dict[str, Any]]
+
+
+class Desk(Protocol):
+    """What the socket needs of a desk; the self-test serves one that places nothing."""
+
+    def handle(self, request: Any) -> Outcome: ...
+
+    def status(self, request_id: object) -> dict[str, Any]: ...
+
+
+def serve(desk: Desk, path: str, account: Account) -> socket.socket:
+    """Order requests over `path`, one at a time: one live order path per strategy.
+
+    The code may also ask what became of a request (`status`) and what the warden reads of
+    its account (`account`); neither changes anything.
+    """
     if os.path.exists(path):
         os.unlink(path)
     server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -123,7 +139,16 @@ def serve(desk: OrderDesk, path: str) -> socket.socket:
                     return
                 if message is None:
                     return
-                if not isinstance(message, dict) or message.get("op") != "order":
+                op = message.get("op") if isinstance(message, dict) else None
+                if op == "status":
+                    with lock:
+                        lines.write(_answer(partial(desk.status, message.get("request_id"))))
+                    continue
+                if op == "account":
+                    with lock:
+                        lines.write(_answer(account))
+                    continue
+                if op != "order":
                     lines.write({"status": "refused", "detail": "expected an order"})
                     continue
                 with lock:
@@ -143,6 +168,38 @@ def serve(desk: OrderDesk, path: str) -> socket.socket:
     return server
 
 
+def _answer(read: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+    try:
+        return read()
+    except Exception as e:
+        log.warning(f"orders socket: {e!r}")
+        return {"error": type(e).__name__}
+
+
+def account_reader(view: RestRiskView, desk: OrderDesk, currency: str) -> Account:
+    """Equity and positions as the gate reads them, and the opens a close can name.
+
+    The code holds the same read-only key, so this tells it nothing it could not read.
+    """
+
+    def read() -> dict[str, Any]:
+        out: dict[str, Any] = {"currency": currency, "equity": None, "positions": []}
+        out["opens"] = desk.opens()
+        try:
+            equity = view.equity()
+            out["positions"] = [
+                {"instrument": p.contract.instrument_id, "contracts": str(p.contracts)}
+                for p in view.positions()
+            ]
+            out["equity"] = None if equity is None else str(equity)
+        except Exception as e:
+            # The venue did not answer: the code learns that, and the gate refuses orders.
+            out["detail"] = f"the account could not be read ({type(e).__name__})"
+        return out
+
+    return read
+
+
 def _store(strategy: str) -> Store:
     dsn = os.environ.get("DATABASE_URL")
     return PostgresStore(dsn, strategy) if dsn else MemoryStore()
@@ -155,6 +212,7 @@ class Trusted:
     desk: OrderDesk
     broker: SignerBroker
     dry_run: bool
+    account: Account
 
 
 def trusted(strategy: str, manifest: Mapping[str, Any], source: str) -> Trusted:
@@ -191,7 +249,7 @@ def trusted(strategy: str, manifest: Mapping[str, Any], source: str) -> Trusted:
         source,
         broker,
     )
-    return Trusted(desk, broker, dry_run)
+    return Trusted(desk, broker, dry_run, account_reader(view, desk, family.split("-")[0]))
 
 
 def follow(t: Trusted) -> None:
@@ -212,7 +270,7 @@ def main() -> None:
     own = Path(os.environ["HOSTED_DIR"])
     manifest: Mapping[str, Any] = json.loads(os.environ["HOSTED_MANIFEST"])
     t = trusted(strategy, manifest, "hosted")
-    serve(t.desk, str(own / "sock" / "orders.sock"))
+    serve(t.desk, str(own / "sock" / "orders.sock"), t.account)
     log.info(f"{strategy}: warden ready; trade slot {t.desk.slot}; dry run {t.dry_run}")
     while True:
         follow(t)

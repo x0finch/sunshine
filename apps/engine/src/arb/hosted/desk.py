@@ -280,6 +280,33 @@ class OrderDesk:
         )
         return _outcome(rid, self._router.reprice(parent.live_order, intent, self._now()))
 
+    def status(self, request_id: object) -> dict[str, Any]:
+        """A request's events so far, receipts included; none for one never received."""
+        rid = request_id if isinstance(request_id, str) else ""
+        recorded = self.journal.get(self._strategy, rid) if rid else None
+        events = [] if recorded is None else [e.to_json() for e in recorded.events]
+        return {"request_id": rid, "events": events}
+
+    def opens(self, limit: int = 100) -> list[dict[str, str]]:
+        """The open requests that became an order, newest first: what a close can name."""
+        found = []
+        for recorded in self.journal.recent(self._strategy, limit):
+            action = recorded.body["action"]
+            decided = recorded.decision()
+            if action["kind"] != "open" or decided is None or decided.status != "submitted":
+                continue
+            if decided.order_id in (None, DRY_RUN_ORDER_ID):
+                continue
+            order = action["order"]
+            found.append(
+                {
+                    "request_id": recorded.request_id,
+                    "instrument": order["instrument"],
+                    "size": order["size"],
+                }
+            )
+        return found
+
     def follow(self, states: Mapping[str, ItemState]) -> None:
         """Record what the signer's receipts say of each order not yet finished."""
         for recorded in self.journal.unsettled(self._strategy):
