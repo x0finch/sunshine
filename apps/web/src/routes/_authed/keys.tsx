@@ -1,62 +1,25 @@
 import { Button } from "@sunshine/ui/components/motion/button";
 import { Input } from "@sunshine/ui/components/motion/input";
 import { startAuthentication } from "@simplewebauthn/browser";
-import { createFileRoute } from "@tanstack/react-router";
+import { Link, createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
+import { EMPTY, KeyFields, complete } from "@/components/key-fields";
 import { SignerLine } from "@/components/signer-line";
 import { hexToBase64Url } from "@/lib/item-hash";
 import { buildRequest, keyFingerprint, type ApiKey, type Role } from "@/lib/key-intake";
-import { intakeKeys, submitKeys, type Json } from "@/lib/server/engine";
+import { intakeKeys, listAgentStrategies, submitKeys, type Json } from "@/lib/server/engine";
 import { shortCode } from "@/lib/short-code";
 
 export const Route = createFileRoute("/_authed/keys")({
-  loader: () => intakeKeys(),
+  loader: async () => {
+    const [recipients, agents] = await Promise.all([intakeKeys(), listAgentStrategies()]);
+    return { recipients, agents: agents.map((a) => a.strategy) };
+  },
   component: Keys,
 });
 
-const EMPTY: ApiKey = { apiKey: "", secret: "", passphrase: "" };
-
-function KeyFields(props: {
-  title: string;
-  hint: string;
-  value: ApiKey;
-  onChange: (v: ApiKey) => void;
-}) {
-  const { title, hint, value, onChange } = props;
-  return (
-    <fieldset className="flex flex-col gap-4">
-      <legend className="mb-1 text-sm font-medium">{title}</legend>
-      <p className="text-sm text-muted-foreground">{hint}</p>
-      <Input
-        label={`${title} API key`}
-        value={value.apiKey}
-        onChange={(apiKey) => onChange({ ...value, apiKey })}
-        autoComplete="off"
-      />
-      <Input
-        label={`${title} secret`}
-        type="password"
-        value={value.secret}
-        onChange={(secret) => onChange({ ...value, secret })}
-        autoComplete="off"
-      />
-      <Input
-        label={`${title} passphrase`}
-        type="password"
-        value={value.passphrase}
-        onChange={(passphrase) => onChange({ ...value, passphrase })}
-        autoComplete="off"
-      />
-    </fieldset>
-  );
-}
-
-function complete(k: ApiKey): boolean {
-  return k.apiKey !== "" && k.secret !== "" && k.passphrase !== "";
-}
-
 function Keys() {
-  const recipients = Route.useLoaderData();
+  const { recipients, agents } = Route.useLoaderData();
   const [strategy, setStrategy] = useState("");
   const [subaccount, setSubaccount] = useState("");
   const [trade, setTrade] = useState(EMPTY);
@@ -125,6 +88,29 @@ function Keys() {
         Keys are encrypted in this browser before they leave it: the trade key to the signer, the
         read-only key to the supervisor. Neither is ever shown again.
       </p>
+      {agents.length > 0 && (
+        <section className="flex flex-col gap-4">
+          <h2 className="text-base font-medium">Strategies from agents</h2>
+          <ul className="flex flex-col gap-3 text-sm">
+            {agents.map((s) => (
+              <li key={s.id} className="flex items-baseline justify-between gap-4">
+                {s.approvedManifest === null ? (
+                  <span>{s.id}</span>
+                ) : (
+                  <Link to="/keys/$strategy" params={{ strategy: s.id }} className="underline">
+                    {s.id}
+                  </Link>
+                )}
+                <span className="text-muted-foreground">
+                  {s.approvedManifest === null
+                    ? "Approve its manifest first"
+                    : "Keys by the slots of its manifest"}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       <form
         className="flex flex-col gap-8"
         onSubmit={(e) => {
@@ -133,6 +119,7 @@ function Keys() {
         }}
       >
         <div className="flex flex-col gap-4">
+          {agents.length > 0 && <h2 className="text-base font-medium">Built-in strategy</h2>}
           <Input
             label="Strategy"
             value={strategy}

@@ -1,17 +1,55 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
+import { useEffect, useState } from "react";
+import { enableRow, type EnableRow } from "@/lib/enable-row";
 import { pendingRow } from "@/lib/pending-row";
-import { listPending } from "@/lib/server/engine";
+import { listEnableRequests, listPending } from "@/lib/server/engine";
 
 export const Route = createFileRoute("/_authed/")({
-  loader: () => listPending(),
+  loader: async () => {
+    const [items, requests] = await Promise.all([listPending(), listEnableRequests()]);
+    return { items, requests };
+  },
   component: Pending,
 });
 
+function EnableRequests() {
+  const { requests } = Route.useLoaderData();
+  // Hashed in the browser; until then no code is shown.
+  const [rows, setRows] = useState<EnableRow[] | null>(null);
+  useEffect(() => {
+    void Promise.all(requests.map(enableRow)).then(setRows);
+  }, [requests]);
+  if (requests.length === 0) return null;
+  return (
+    <section className="flex flex-col gap-6 border-t border-border pt-12">
+      <h2 className="text-base font-medium">Strategies agents ask to enable</h2>
+      <ul className="flex flex-col gap-6">
+        {(rows ?? []).map((row) => (
+          <li key={row.hash}>
+            <Link to="/manifest/$hash" params={{ hash: row.hash }} className="flex flex-col gap-1">
+              <span className="flex items-baseline justify-between gap-4">
+                <span className="text-base font-medium">{row.strategy}</span>
+                <span className="text-sm text-muted-foreground">{row.state}</span>
+              </span>
+              <span className="text-sm text-muted-foreground">
+                {row.mode === null ? row.agent : `${row.agent} · ${row.mode}`}
+              </span>
+              {row.code !== null && (
+                <span className="font-mono text-sm text-muted-foreground">{row.code}</span>
+              )}
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 function Pending() {
-  const items = Route.useLoaderData();
+  const { items } = Route.useLoaderData();
   return (
     <>
-      <div className="flex items-baseline justify-between">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-4">
         <h1 className="text-[18px] font-semibold">Approvals</h1>
         <nav className="flex gap-6 text-sm text-muted-foreground">
           <Link to="/strategies">Strategies</Link>
@@ -39,6 +77,7 @@ function Pending() {
           })}
         </ul>
       )}
+      <EnableRequests />
     </>
   );
 }
