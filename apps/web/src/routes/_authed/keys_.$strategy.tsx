@@ -59,7 +59,7 @@ function SlotKeys() {
     return (
       <>
         <Heading1 state="Not approved">{`Keys for ${id}`}</Heading1>
-        <Link to="/" className={buttonVariants({ variant: "secondary" })}>
+        <Link to="/" className={buttonVariants({ variant: "secondary", className: "self-start" })}>
           Approvals
         </Link>
       </>

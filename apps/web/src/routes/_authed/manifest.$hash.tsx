@@ -163,7 +163,7 @@ function ManifestReview() {
           <Link
             to="/keys/$strategy"
             params={{ strategy: m.id }}
-            className={buttonVariants({ variant: "secondary" })}
+            className={buttonVariants({ variant: "secondary", className: "self-start" })}
           >
             Enter keys
           </Link>
