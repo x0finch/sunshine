@@ -21,9 +21,11 @@ OUT = pathlib.Path(__file__).resolve().parents[3] / "contracts" / "vectors" / "v
 
 def bodies() -> list[tuple[str, str, dict]]:
     open_item = {
-        "version": 1,
+        "version": 2,
         "type": "item",
         "strategy": "SmaStrike-001",
+        "slot": "main-trade",
+        "request_id": "req-0007",
         "nonce": 7,
         "expires_at": "2026-12-08T09:15:00Z",
         "env": "preview",
@@ -43,7 +45,9 @@ def bodies() -> list[tuple[str, str, dict]]:
         # Keys out of order on purpose: the encoding sorts them.
         "action": {"price": "0.015", "parent": parent, "kind": "reprice"},
         "type": "item",
-        "version": 1,
+        "request_id": "req-0008",
+        "version": 2,
+        "slot": "main-trade",
         "subaccount": "sma-strike",
         "strategy": "SmaStrike-001",
         "nonce": 8,
@@ -71,11 +75,65 @@ def bodies() -> list[tuple[str, str, dict]]:
         "item": parent,
         "fill": {"size": "12", "avg_price": "0.0155"},
     }
+    # Decisions about a strategy registration and a trade key request: chained like any other,
+    # naming the request and its strategy (and slot), never anything of a key.
+    registration = "5e" * 32
+    key_request = "7c" * 32
+    held = {
+        "version": 1,
+        "type": "receipt",
+        "seq": 2,
+        "prev": body_hash(receipt1),
+        "ts": "2026-12-08T09:04:00Z",
+        "status": "held",
+        "registration": registration,
+        "strategy": "SmaStrike-001",
+        "hold_ends": "2026-12-08T09:04:10Z",
+    }
+    applied = {
+        "version": 1,
+        "type": "receipt",
+        "seq": 3,
+        "prev": body_hash(held),
+        "ts": "2026-12-08T09:04:10Z",
+        "status": "applied",
+        "registration": registration,
+        "strategy": "SmaStrike-001",
+        "detail": "SmaStrike-001 is live on sma-strike",
+    }
+    key_held = {
+        "version": 1,
+        "type": "receipt",
+        "seq": 4,
+        "prev": body_hash(applied),
+        "ts": "2026-12-08T09:05:00Z",
+        "status": "held",
+        "key_request": key_request,
+        "strategy": "SmaStrike-001",
+        "slot": "main-trade",
+        "hold_ends": "2026-12-08T09:05:10Z",
+    }
+    key_refused = {
+        "version": 1,
+        "type": "receipt",
+        "seq": 5,
+        "prev": body_hash(key_held),
+        "ts": "2026-12-08T09:05:10Z",
+        "status": "refused",
+        "key_request": key_request,
+        "strategy": "SmaStrike-001",
+        "slot": "main-trade",
+        "detail": "trade key 1a2b3c4d refused: withdrawal permission",
+    }
     return [
-        ("item", "open a short put", open_item),
-        ("item", "reprice the order above", reprice),
+        ("item.v2", "open a short put", open_item),
+        ("item.v2", "reprice the order above", reprice),
         ("receipt", "first receipt of the chain", receipt0),
         ("receipt", "second receipt, chained to the first", receipt1),
+        ("receipt", "a registration held, with the end of its hold", held),
+        ("receipt", "the registration applied", applied),
+        ("receipt", "a trade key request held, naming its slot", key_held),
+        ("receipt", "the trade key refused, with the reason", key_refused),
     ]
 
 
@@ -93,7 +151,7 @@ def main() -> None:
             "id": sealed["id"],
             "signature": sealed["signature"],
         }
-        if schema == "item":
+        if schema == "item.v2":
             case["client_order_id"] = client_order_id(sealed["id"])
         cases.append(case)
     doc = {"test_private_key_seed": TEST_SEED, "test_public_key": public, "cases": cases}

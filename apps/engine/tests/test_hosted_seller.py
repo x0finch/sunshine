@@ -1,0 +1,315 @@
+"""The built-in option seller as a hosted strategy, in the real runner's node.
+
+Only the outside world is stood in for: the venue's public API (`FakeOkx`, through the real
+egress proxy) and the strategy's warden on `orders.sock`, which records what it is handed
+and keeps the strategy's memory and notices as a warden does (`Facilities`).
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import time
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from arb.hosted.desk import Outcome
+from arb.hosted.facilities import Facilities
+from arb.hosted.fake_okx import FakeOkx, rehearsal_index, rehearsal_options
+from arb.hosted.warden import serve
+from arb.runtime.hosted_seller import SETTINGS
+from arb.store.warden_tables import MemoryWardenTables
+from tests.hosted_node import HostedNode, temporary_directory
+
+REPO_CONFIG = Path(__file__).resolve().parents[1] / "config"
+# The release's template, as the console offers it to a human.
+TEMPLATE_FILE = Path(__file__).resolve().parents[3] / "contracts/templates/sma_strike.json"
+TEMPLATE = json.loads(TEMPLATE_FILE.read_text())
+BUNDLE: dict[str, str] = TEMPLATE["files"]
+# A coin-margined BTC option is 0.01 BTC: 0.05 BTC at leverage 1 sells 5.
+EQUITY = "0.05"
+
+
+@dataclass
+class Warden:
+    """Takes the code's requests and answers each as the warden does when it hands an item to
+    the signer; nothing fills. An item waits for a human's approval until `approve` (the
+    signer sends it to the venue) or `undo`; an open stays working until a cancel names it."""
+
+    requests: list[dict[str, Any]] = field(default_factory=list)
+    equity: str = EQUITY
+    working: dict[str, dict[str, Any]] = field(default_factory=dict)
+    canceled: set[str] = field(default_factory=set)
+    # The signer's receipts by request id, after the warden's answer.
+    receipts: dict[str, list[dict[str, str]]] = field(default_factory=dict)
+
+    def approve(self, request_id: str) -> None:
+        self.receipts.setdefault(request_id, []).extend(
+            [{"status": "accepted"}, {"status": "sent"}, {"status": "working"}]
+        )
+
+    def undo(self, request_id: str) -> None:
+        self.receipts.setdefault(request_id, []).extend(
+            [{"status": "accepted"}, {"status": "voided", "detail": "undone in Telegram"}]
+        )
+        self.working.pop(request_id, None)
+
+    def kinds(self) -> list[str]:
+        return [r["action"]["kind"] for r in self.requests]
+
+    def handle(self, request: Any) -> Outcome:
+        self.requests.append(request)
+        rid = request["request_id"]
+        action = request["action"]
+        if action["kind"] == "open":
+            self.working[rid] = action["order"]
+        elif action["kind"] == "cancel":
+            # As the warden's desk answers a cancel; the open's receipt then confirms it.
+            self.working.pop(action["parent"], None)
+            self.canceled.add(action["parent"])
+            return Outcome(rid, "canceled", order_id=f"item-{action['parent']}")
+        return Outcome(rid, "submitted", order_id=f"item-{rid}")
+
+    def cancels(self) -> list[str]:
+        return [r["action"]["parent"] for r in self.requests if r["action"]["kind"] == "cancel"]
+
+    def opens(self) -> list[str]:
+        return [r["request_id"] for r in self.requests if r["action"]["kind"] == "open"]
+
+    def _events(self, request_id: str) -> list[dict[str, str]]:
+        events = [{"status": "submitted"}, *self.receipts.get(request_id, [])]
+        if request_id in self.canceled:
+            events.append({"status": "canceled"})
+        return events
+
+    def status(self, request_id: object) -> dict[str, Any]:
+        return {"request_id": request_id, "events": self._events(str(request_id))}
+
+    def recent(self) -> dict[str, Any]:
+        orders = [
+            {
+                "request_id": r["request_id"],
+                "order_id": f"item-{r['request_id']}",
+                "events": self._events(r["request_id"]),
+            }
+            for r in reversed(self.requests)
+            if r["action"]["kind"] != "cancel"
+        ]
+        return {"orders": orders}
+
+    def book(self) -> dict[str, Any]:
+        """What a restarted node learns of its working orders, as the warden reports them."""
+        return {
+            "orders": [
+                {
+                    "request_id": rid,
+                    "item": f"item-{rid}",
+                    "follow": f"item-{rid}",
+                    "instrument": order["instrument"],
+                    "side": order["side"],
+                    "size": order["size"],
+                    "price": order["price"],
+                    "filled": "0",
+                    "own_filled": "0",
+                    "seen": 0,
+                }
+                for rid, order in self.working.items()
+            ]
+        }
+
+    def account(self) -> dict[str, Any]:
+        return {"currency": "BTC", "equity": self.equity, "positions": [], "opens": []}
+
+
+@dataclass
+class Seller:
+    directory: Path
+    okx: FakeOkx
+    warden: Warden
+    tables: MemoryWardenTables
+    said: list[str]
+    config: Path
+    today: date
+    started: datetime
+    put: str
+    nodes: list[HostedNode] = field(default_factory=list)
+
+    def start(self, settings: dict[str, Any] | None = None) -> HostedNode:
+        node = HostedNode(
+            self.directory,
+            BUNDLE,
+            TEMPLATE["entry"],
+            # Decided now: the check time is the start of this hour, on the hour like the
+            # candles. The rehearsal's settings name it the same way.
+            settings or {"check_time_utc": f"{self.started:%H}:00"},
+            self.okx,
+            env={"ARB_CONFIG_DIR": str(self.config)},
+        )
+        self.nodes.append(node)
+        return node
+
+    def wait(self, done: Any, secs: float = 90.0) -> None:
+        deadline = time.monotonic() + secs
+        while time.monotonic() < deadline:
+            if done():
+                return
+            time.sleep(0.2)
+        tail = self.nodes[-1].tail(60) if self.nodes else ""
+        raise AssertionError(f"timed out; said={self.said}\n{tail}")
+
+
+@pytest.fixture
+def seller(tmp_path: Path) -> Iterator[Seller]:
+    now = datetime.now(UTC)
+    today = now.date()
+    # The rehearsal's venue: thirty days at 90,000 and today at 100,000, so spot is above its
+    # average and the put struck nearest the average, out of the money, is sold.
+    put, at_the_money = rehearsal_options(now)
+    okx = FakeOkx(
+        [put, at_the_money],
+        index=rehearsal_index(today),
+        deltas={put: "-0.2", at_the_money: "-0.5"},
+    )
+    config = tmp_path / "config"
+    config.mkdir()
+    for name in ("risk.yaml", "strategy.sma_strike.yaml"):
+        shutil.copy(REPO_CONFIG / name, config / name)
+    warden, tables, said = Warden(), MemoryWardenTables(), []
+    with temporary_directory() as d:
+        directory = Path(d)
+        (directory / "sock").mkdir()
+        server = serve(
+            warden,
+            str(directory / "sock" / "orders.sock"),
+            warden.account,
+            facilities=Facilities("Agent-001", tables, said.append),
+        )
+        s = Seller(directory, okx, warden, tables, said, config, today, now, put)
+        yield s
+        for node in s.nodes:
+            node.close()
+        server.close()
+    okx.close()
+
+
+def test_the_built_in_seller_decides_its_day_in_a_hosted_node_and_sends_its_open_to_the_warden(
+    seller: Seller,
+) -> None:
+    seller.start()
+    seller.wait(lambda: seller.warden.requests)
+    [request] = seller.warden.requests
+    action = request["action"]
+    assert action["kind"] == "open"
+    order = action["order"]
+    assert (order["instrument"], order["side"], order["size"]) == (seller.put, "sell", "5")
+    # The day is not done until the open is: it is kept as begun, not decided.
+    kept = seller.tables.state["decision"]
+    assert f'"day": "{seller.today}"' in kept and '"done": false' in kept
+
+
+def test_a_day_decided_is_not_decided_again_after_a_restart(seller: Seller) -> None:
+    # Too little equity for one contract: the day is decided as a skip.
+    seller.warden.equity = "0.001"
+    first = seller.start()
+    seller.wait(lambda: any("SKIP" in s for s in seller.said))
+    assert '"done": true' in seller.tables.state["decision"]
+    first.close()
+    seller.start()
+    time.sleep(15)
+    assert len([s for s in seller.said if "SKIP" in s]) == 1
+    assert seller.warden.requests == []
+
+
+def test_without_its_memory_the_seller_does_not_decide(seller: Seller) -> None:
+    seller.tables.down = True
+    seller.start()
+    time.sleep(20)
+    assert seller.warden.requests == []
+    assert not any("SKIP" in s or "OPEN" in s for s in seller.said)
+
+
+def test_a_restart_while_its_open_waits_for_approval_cancels_it_before_deciding_again(
+    seller: Seller,
+) -> None:
+    first = seller.start()
+    seller.wait(lambda: seller.warden.working)
+    [waiting] = seller.warden.working
+    first.close()
+    seller.start()
+    # The restarted node cancels what it finds working, and only then decides the day again.
+    seller.wait(lambda: len(seller.warden.opens()) == 2, secs=120)
+    kinds = [r["action"]["kind"] for r in seller.warden.requests]
+    assert kinds == ["open", "cancel", "open"]
+    assert seller.warden.cancels() == [waiting]
+    assert list(seller.warden.working) == [seller.warden.opens()[1]]
+
+
+def test_a_setting_the_seller_does_not_read_keeps_it_from_starting(seller: Seller) -> None:
+    node = seller.start({"check_time": f"{seller.started:%H}:00"})
+    seller.wait(lambda: "unknown settings for the option seller: check_time" in node.tail(200))
+    time.sleep(5)
+    assert seller.warden.requests == []
+
+
+def test_the_template_names_the_settings_the_seller_reads() -> None:
+    assert frozenset(TEMPLATE["settings"]) == SETTINGS
+
+
+STEP_SECS = 3
+
+
+def _quick(seller: Seller) -> None:
+    """The chaser steps every few seconds and the clock ticks each second, to keep it short."""
+    path = seller.config / "strategy.sma_strike.yaml"
+    text = path.read_text().replace("step_secs: 20", f"step_secs: {STEP_SECS}")
+    path.write_text(text.replace("clock_interval_secs: 5", "clock_interval_secs: 1"))
+
+
+def test_an_open_approved_after_several_steps_is_repriced_as_the_same_open_only_once_placed(
+    seller: Seller,
+) -> None:
+    _quick(seller)
+    seller.start()
+    seller.wait(lambda: seller.warden.requests)
+    [opened] = seller.warden.opens()
+    # The human takes longer than several steps: the strategy leaves its open alone meanwhile.
+    time.sleep(4 * STEP_SECS)
+    assert seller.warden.kinds() == ["open"]
+    seller.warden.approve(opened)
+    seller.wait(lambda: len(seller.warden.requests) == 2, secs=60)
+    reprice = seller.warden.requests[1]
+    # A new price for the same open, not a cancel and a second open the gate would refuse.
+    assert reprice["action"]["kind"] == "reprice"
+    assert reprice["action"]["parent"] == opened
+    first_price = seller.warden.requests[0]["action"]["order"]["price"]
+    assert reprice["action"]["price"] < first_price
+    # The new price waits for the human too, and nothing moves until it is at the venue.
+    time.sleep(4 * STEP_SECS)
+    assert seller.warden.kinds() == ["open", "reprice"]
+    seller.warden.approve(reprice["request_id"])
+    seller.wait(lambda: len(seller.warden.requests) == 3, secs=60)
+    assert seller.warden.kinds() == ["open", "reprice", "reprice"]
+    assert seller.warden.requests[2]["action"]["parent"] == opened
+    assert seller.warden.cancels() == []
+
+
+def test_an_open_the_human_undoes_ends_the_day_with_one_notice_and_no_other_open(
+    seller: Seller,
+) -> None:
+    _quick(seller)
+    seller.start()
+    seller.wait(lambda: seller.warden.requests)
+    [opened] = seller.warden.opens()
+    seller.warden.undo(opened)
+    seller.wait(lambda: any("not approved" in s for s in seller.said), secs=60)
+    time.sleep(4 * STEP_SECS)
+    assert seller.warden.kinds() == ["open"]
+    [said] = [s for s in seller.said if "not approved" in s]
+    assert "voided" in said and "no other open today" in said
+    kept = seller.tables.state["decision"]
+    assert f'"day": "{seller.today}"' in kept and '"done": true' in kept

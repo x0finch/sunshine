@@ -159,3 +159,16 @@ def test_poller_reads_the_book_of_contracts_in_focus_only() -> None:
     assert poller.snapshots()["A"].bid == Decimal("0.01") and asked == ["A", "A"]
     poller.set_focus(frozenset())
     assert poller.snapshots() == {}, "a contract out of focus is forgotten at once"
+
+
+def test_an_instrument_id_the_venue_does_not_list_is_unknown_not_an_outage() -> None:
+    # OKX answers 51001, not an empty list, for an id it does not list (such as one with
+    # the framework's venue suffix); any other error still raises.
+    def handler(request: httpx.Request) -> httpx.Response:
+        code = "51001" if request.url.params["instId"].endswith(".OKX") else "50001"
+        return httpx.Response(200, json={"code": code, "msg": "no", "data": []})
+
+    rest = rest_with(handler)
+    assert rest.instrument("BTC-USD-261223-90000-P.OKX", "BTC-USD") is None
+    with pytest.raises(OkxError):
+        rest.instrument("BTC-USD-261223-90000-P", "BTC-USD")

@@ -1,5 +1,15 @@
-// Better Auth's tables, in the web's own schema of the main database.
-import { boolean, pgSchema, text, timestamp } from "drizzle-orm/pg-core";
+// Better Auth's tables, agent identities and the MCP audit log, in the web's own schema of
+// the main database.
+import {
+  bigserial,
+  boolean,
+  index,
+  integer,
+  jsonb,
+  pgSchema,
+  text,
+  timestamp,
+} from "drizzle-orm/pg-core";
 
 export const web = pgSchema("web");
 
@@ -52,3 +62,78 @@ export const verification = web.table("verification", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+/**
+ * An outside agent as the engine knows it: `id` is what the console sends as `x-agent-id`,
+ * so it outlives any one token. A token expires or is replaced; the identity keeps its
+ * strategies until a human revokes it, and its name is never given to another.
+ */
+export const agent = web.table("agent", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull().unique(),
+  // What its tokens carry; kept here so a new token can follow one that has expired.
+  scopes: jsonb("scopes").$type<string[]>().notNull(),
+  tokenDays: integer("token_days").notNull(),
+  createdBy: text("created_by")
+    .notNull()
+    .references(() => user.id),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  revokedBy: text("revoked_by").references(() => user.id),
+  revokedAt: timestamp("revoked_at", { withTimezone: true }),
+});
+
+// The API key plugin's table: an agent's bearer tokens, stored only as hashes. `metadata`
+// names the agent a token belongs to and `permissions` holds its scopes.
+export const apikey = web.table(
+  "apikey",
+  {
+    id: text("id").primaryKey(),
+    configId: text("config_id").notNull().default("default"),
+    name: text("name"),
+    start: text("start"),
+    referenceId: text("reference_id").notNull(),
+    prefix: text("prefix"),
+    key: text("key").notNull(),
+    refillInterval: integer("refill_interval"),
+    refillAmount: integer("refill_amount"),
+    lastRefillAt: timestamp("last_refill_at", { withTimezone: true }),
+    enabled: boolean("enabled").default(true),
+    rateLimitEnabled: boolean("rate_limit_enabled").default(true),
+    rateLimitTimeWindow: integer("rate_limit_time_window"),
+    rateLimitMax: integer("rate_limit_max"),
+    requestCount: integer("request_count").default(0),
+    remaining: integer("remaining"),
+    lastRequest: timestamp("last_request", { withTimezone: true }),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
+    permissions: text("permissions"),
+    metadata: text("metadata"),
+  },
+  (t) => [
+    index("apikey_key_idx").on(t.key),
+    index("apikey_reference_id_idx").on(t.referenceId),
+    index("apikey_config_id_idx").on(t.configId),
+  ],
+);
+
+/**
+ * One row per MCP request of an authenticated agent. Append-only: a trigger added by hand
+ * to the migration refuses UPDATE, DELETE and TRUNCATE. `agent` and `token` are plain text,
+ * not references, so a row outlives the token it names.
+ */
+export const mcpAudit = web.table(
+  "mcp_audit",
+  {
+    pos: bigserial("pos", { mode: "number" }).primaryKey(),
+    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+    agent: text("agent").notNull(),
+    token: text("token").notNull(),
+    method: text("method").notNull(),
+    tool: text("tool"),
+    summary: jsonb("summary").notNull(),
+    status: text("status").notNull(),
+    detail: text("detail"),
+  },
+  (t) => [index("mcp_audit_agent_idx").on(t.agent, t.pos)],
+);

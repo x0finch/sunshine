@@ -2,7 +2,23 @@
 
 Everything here handles a key, a password or an approval, so an agent does not do it.
 Work through it in order. The whole path can be rehearsed locally first, with throwaway
-keys and a fake OKX: see `ops/rehearsal/run.sh`.
+keys and a fake OKX: see `ops/rehearsal/run.sh`. It plays every part from the deploy
+images: the human in a browser with a virtual passkey starts the option seller from its
+template, approves its manifest, enters its keys, and approves its order through the hold
+to the fill; the seller, confined, decides its day from the stand-in venue's index and
+option chain and places its open through its warden. Then an outside agent, working only
+through the console's MCP endpoint with a token the human issues, proposes a hosted
+strategy (the example below) and a remote one; the human approves both and enters their
+keys; each sends one open, the human approves both and they fill. Last the human takes the
+seller off. Then come the
+refusals: a request id reused for another order, a close outside the manifest's price band
+(passed by the gate, rejected by the signer), an order on an instrument id with the
+framework's venue suffix (the stand-in venues, like OKX, refuse any id they do not list), a
+code version never approved (it never runs), and the revoked token. The hosted node meets a stand-in venue behind its egress proxy
+(`HOSTED_STAND_IN_VENUE=1`) and the gates read the fake OKX (`OKX_REST_BASE_URL`). Each of these is
+allowed only with `ARB_ENV=rehearsal`, a value nothing but the rehearsal uses: with any
+other value, or none, the supervisor refuses to start and the egress proxy refuses to serve
+a stand-in. The supervisor logs the ones in use at start (`rehearsal stand-ins: …`).
 
 ## What runs where
 
@@ -10,11 +26,15 @@ keys and a fake OKX: see `ops/rehearsal/run.sh`.
 |---|---|---|---|
 | `sunshine-engine` | `apps/engine/Dockerfile.v2` | supervisor: master key, intake key, read-only keys (memory only) | databases; OKX through its children |
 | `sunshine-signer` | `apps/signer/Dockerfile` | trade keys (encrypted, in its own database), master key, intake key, receipt key | item store, its own database, OKX |
-| `sunshine-console` | `apps/web/Dockerfile` | login sessions; only ciphertext of keys | the engine's control API (private network) |
+| `sunshine-console` | `apps/web/Dockerfile` | login sessions; only ciphertext of keys | main database (as `arb_console`), item store (as `item_console`) |
 
-The supervisor starts two kinds of children: the control API (`arb.runtime.signer_route`)
-and one live node per strategy a human put live on the console's **Strategies** page, each
-with only its own read-only key and item signing key. Adding, changing, putting live and
+The console and the engine share no port and call each other in neither direction: they
+hand over through the main database and the item store only (decision D12). The engine
+listens on no port for the console; it needs no private network to it, and the console
+needs none to the engine.
+
+The supervisor starts one live node per strategy a human put live on the console's **策略**
+(strategies) page, each with only its own read-only key and item signing key. Adding, changing, putting live and
 taking off a strategy needs no deploy (section 6).
 
 ## 1. Generate the machine secrets
@@ -27,7 +47,6 @@ On your own computer, not on a shared machine:
 - Two master keys: `openssl rand -hex 32`, one each for the signer and the supervisor.
 - The receipt key seed: `openssl rand -hex 32`. Its public key is needed by the engine:
   `node -e 'const c=require("crypto");const k=c.createPrivateKey({key:Buffer.concat([Buffer.from("302e020100300506032b657004220420","hex"),Buffer.from(process.argv[1],"hex")]),format:"der",type:"pkcs8"});console.log(c.createPublicKey(k).export({format:"der",type:"spki"}).subarray(12).toString("hex"))' <seed>`
-- The control API token: `openssl rand -hex 32`.
 - The console's session secret: `openssl rand -hex 32`.
 
 ## 2. Databases
@@ -36,13 +55,30 @@ On your own computer, not on a shared machine:
    project); it must not be the main database.
 2. Item store schema, as its owner:
    `ITEM_STORE_OWNER_URL=... pnpm --filter @sunshine/signer db:migrate`.
-   It creates the roles `item_engine`, `item_signer` and `item_supervisor` without a login.
+   It creates the roles `item_engine`, `item_signer`, `item_supervisor` and `item_console`
+   without a login. `item_console` reads items, receipts, approvals, registrations and order
+   requests, and may only append approvals, registrations, key requests and order requests;
+   it cannot write an item or a receipt, or change or remove any row.
 3. Give each a password: `ALTER ROLE item_engine LOGIN PASSWORD '...';` and the same for
-   `item_signer` and `item_supervisor`.
-4. Main database: `uv run python -m arb.cli migrate` (in `apps/engine`) applies up to
-   `0007_strategies.sql`, which creates the roles `arb_supervisor` and `arb_control`; give
-   each a password the same way.
-5. Console schema: `WEB_DATABASE_OWNER_URL=... pnpm --filter @sunshine/web db:migrate`.
+   `item_signer`, `item_supervisor` and `item_console`.
+4. Main database: `uv run python -m arb.cli migrate` (in `apps/engine`) applies every
+   migration. They create the roles `arb_supervisor`, `arb_console` and `arb_strategy`
+   (`0012_strategy_role.sql`: the strategy processes' role, for `DATABASE_URL`) and drop
+   `arb_control`, the retired control API's; give each a password the same way.
+   `arb_strategy` reaches the risk state and the rows beside the order path only: not the
+   strategies, their sealed keys, manifests and code, nor the console's schema.
+   `arb_console` reads the strategies, manifests, code, settings, enable requests, the
+   public columns of `strategy_secrets` (never `sealed`), the accounts and the risk files the
+   supervisor publishes from the release (`risk_files`), and may only append what agents
+   submit; it can change or remove none of the engine's rows.
+5. Console schema: the console's tables are the schema `web` of the main database, owned by
+   a role of its own that is no engine role and not `arb_console`:
+   `CREATE ROLE console_owner LOGIN PASSWORD '...'; GRANT CREATE ON DATABASE <main> TO console_owner;`,
+   then, after the engine's migrations,
+   `CONSOLE_SCHEMA_OWNER_URL=postgresql://console_owner:...@<main> pnpm --filter @sunshine/web db:migrate`.
+   It grants `arb_console` its tables and no engine role anything there. The separate console
+   database of earlier versions is no longer used; there are three databases in all (main,
+   item store, the signer's own).
 6. The signer's own database: a third PostgreSQL database, separate from the item store and
    the main database. Put it on another server than the item store where the platform allows
    it: restored from a backup together with the item store, it would no longer notice a
@@ -56,21 +92,31 @@ The signer uses LISTEN, so its item store URL must be the direct (non-pooled) ad
 
 ## 3. Console (`sunshine-console`)
 
-Secrets: `WEB_DATABASE_URL`, `BETTER_AUTH_URL` (its public URL), `BETTER_AUTH_SECRET`,
-`ALLOWED_EMAILS` (comma separated), `ENGINE_CONTROL_TOKEN`, `SIGNER_INTAKE_PUBLIC_KEY`,
+Secrets: `MAIN_DATABASE_URL` (main database as `arb_console`), `ITEM_STORE_URL` (item store
+as `item_console`), `BETTER_AUTH_URL` (its public URL), `BETTER_AUTH_SECRET`,
+`ALLOWED_EMAILS` (comma separated), `SIGNER_INTAKE_PUBLIC_KEY`,
 `SUPERVISOR_INTAKE_PUBLIC_KEY`. Deploy with the command in `apps/web/fly.toml`.
 
-Sign up with an allowed email (a password of 12 characters or more), open **Passkey** and
-create the approval passkey. Copy the credential id and public key it shows.
+Removed in this version: `ENGINE_URL`, `ENGINE_CONTROL_TOKEN`, `WEB_DATABASE_URL` and
+`WEB_DATABASE_OWNER_URL` on the console; `CONTROL_DATABASE_URL`, `ENGINE_CONTROL_TOKEN`,
+`ENGINE_CONTROL_HOST`, `ENGINE_CONTROL_PORT` and `REMOTE_SOCK_DIR` on the engine. Unset them
+(`flyctl secrets unset ...`); they are read by nothing.
+
+Sign up with an allowed email (a password of 12 characters or more), open **通行密钥** (passkey) and
+create the approval passkey (**创建通行密钥**). Copy the credential id and public key it shows.
+
+Optional settings: `MCP_REQUESTS_PER_MINUTE` (60) and `MCP_ORDER_REQUESTS_PER_MINUTE` (6),
+the most one agent may send over MCP; see "Connecting an agent" below.
 
 ## 4. Engine (`sunshine-engine`)
 
 1. Secrets: `SUPERVISOR_DATABASE_URL` (main database as `arb_supervisor`),
-   `CONTROL_DATABASE_URL` (main database as `arb_control`, for the control API), `DATABASE_URL`
-   (main database for the strategy processes), `ITEM_STORE_SUPERVISOR_URL` (as
+   `DATABASE_URL`
+   (main database as `arb_strategy`, for the strategy processes: wardens, remote hosts'
+   relays, the built-in strategy's live node; never the owner), `ITEM_STORE_SUPERVISOR_URL` (as
    `item_supervisor`), `ITEM_STORE_ENGINE_URL` (as `item_engine`), `SUPERVISOR_MASTER_KEY`,
    `SUPERVISOR_INTAKE_KEY`, `APPROVAL_PASSKEY` (JSON: `credentialId`, `publicKeySpki`,
-   `rpId` = the console's host name, `origin` = its URL), `ENGINE_CONTROL_TOKEN`,
+   `rpId` = the console's host name, `origin` = its URL),
    `SIGNER_RECEIPT_PUBLIC_KEY`, plus the existing Telegram and heartbeat values.
 2. Deploy with the command in `apps/engine/fly.v2.toml`. It starts with no strategy running.
 
@@ -99,39 +145,597 @@ create the approval passkey. Copy the credential id and public key it shows.
    (only that user's taps on the buttons count), and allow `api.telegram.org` outbound from
    the signing machine. Without the token or chat id the signer runs and logs to standard
    error only; it says so once at start. Expect `签名机已启动` in the chat after a deploy.
-5. `approval_hold_seconds` in `signer.json` (default 10) is how long every approved item
-   waits before it is placed, so you can undo the approval. Only a deploy changes it.
+5. `approval_hold_seconds` in `signer.json` (default 10) is how long every approved item,
+   registration and trade key waits before it takes effect, so you can undo the approval.
+   Only a deploy changes it. The console needs no copy of it: the signer writes a `held`
+   receipt that says when the hold ends, and the console shows 已批准 · 持有期内 with that
+   time until the next receipt (`applied`, `undone` or `refused`).
 
 ## 6. Strategies and exchange keys
 
-On the console's **Strategies** page, add the strategy: its id, its OKX subaccount, and which
-reviewed settings and risk files it uses. Within a few seconds the supervisor makes its item
-key and the page shows it.
+The option seller is started from its template; any other strategy is proposed by an agent
+(below). Both are manifests, approved the same way.
+
+On the console's **策略** (strategies) page, **从模板新建** (new from template) takes the
+strategy's id, its OKX subaccount, its settings file and check time (empty keeps the file's
+time), the risk file and the manifest's limits. **提交审核** stores the template's code, the
+settings and the manifest in the main database, as submitted by you, and opens the
+manifest's review page. The form cannot raise a cap: the signer and the gate still apply
+`config/risk*.yaml` and their own rules. Within a few seconds the supervisor makes the
+strategy's item key and the page offers **用通行密钥批准并上线** (approve and put live with
+passkey). Read the page (below), then approve. The signer verifies your passkey itself,
+holds the registration like any approval and only then trusts that item key.
 
 In OKX, for each strategy's subaccount, create two API keys: a trade key with Read and
-Trade only, bound to the signer's egress IP; a read-only key with Read only, bound to the
-engine's egress IP. Start with demo-trading keys (`ARB_ENV=demo`, signer `env: preview`).
+Trade only (no Withdraw), bound to the signer's egress IP; a read-only key with Read only,
+bound to the engine's egress IP. The console's key pages do not repeat this; the signer and
+the strategy process check it and refuse a key that is anything else. Start with demo-trading keys (`ARB_ENV=demo`, signer `env: preview`).
 
-On the console's **Keys** page, check that both fingerprints match step 1, fill in the
-strategy, subaccount and both keys, and approve with your passkey. Then:
+On the console's **密钥** (keys) page, open the strategy, check that both fingerprints
+(签名机公钥指纹, 进程管理器公钥指纹) match step 1, fill in one key per slot of its
+manifest, and approve with your passkey. The keys are encrypted in your browser before they
+leave it, each trade slot's key to the signer and each read slot's key to the supervisor,
+and neither is ever shown again. A strategy's keys are its own: a new strategy on a
+subaccount gets new keys, never those entered for an earlier one. Then:
 
 - the signer's bot shows the request with two buttons and applies it after the hold
   (`approval_hold_seconds`; **撤销** drops it, **立即生效** applies it at once), then edits the
   message to `trade key <fingerprint> stored and enabled`, or why it refused (it asks OKX
   first and refuses a key that can withdraw, cannot trade or has no bound IP). Without
   Telegram it logs the same line after the hold;
-- the supervisor logs `read key <fingerprint> stored`.
+- the supervisor logs `read key <fingerprint> stored`, and starts the strategy once every
+  read slot has its key.
 
-Back on **Strategies**, press **Put live with passkey**. The browser recomputes the
-configuration's hash, and your passkey signs it together with the item key. The signer
-verifies your passkey itself, holds the registration like any approval (the bot's buttons
-undo it or apply it at once) and only then trusts that item key (`… is live`). Until then
-the strategy's items are refused as unregistered, though the supervisor has already started
-it; the supervisor verifies it too and starts the strategy process, which refuses to
-start if its key is anything but read-only. **Take off with passkey** revokes the item key
-at the signer, which cancels the strategy's working orders, and stops the process. Open
-positions stay as they are. Changing a live strategy's configuration stops it until you
-approve the new one.
+**用通行密钥下线** (take off with passkey), on the strategy's row, revokes the item key at the
+signer, which cancels the strategy's working orders, and stops it. Open positions stay as
+they are. Nothing is redeployed.
+
+**Switching the option seller to the template.** Strategies the console of version 1 added
+are listed under **已停用（旧版）**: they can no longer run, by any path, and they hold no
+subaccount, so the seller started from its template may use the same subaccount (`sma`),
+with keys of its own.
+
+A strategy registered by version 1 that still holds a position cannot close it through the
+signer: the signer refuses every version 1 item, and a close by the template instance must
+name one of its own opens. Close that position yourself at the venue (OKX, the subaccount's
+positions) before the template instance can start on that subaccount. Until then the start
+check below holds the instance back and its warden says why in the chat.
+
+To move the money strategy onto the template:
+
+1. Wait until between cycles: after the day's expiry (08:00 UTC) and before the next check
+   time, so no open or close of the old strategy is under way.
+2. Take the old app off: stop `sunshine-live` (`flyctl scale count 0 -a sunshine-live`), so
+   it places nothing more.
+3. Make the subaccount flat: in OKX, `sma` holds no position and no working order. Close or
+   cancel by hand whatever is left (above).
+4. Set `ARB_ENV=live` on the engine (`apps/engine/fly.v2.toml`, `[env]`, then a deploy you
+   approve), so the supervisor and the strategy read OKX's live endpoints, not the demo ones.
+5. On the console's **策略** page, **从模板新建** with id, subaccount `sma`, the settings and
+   limits; **提交审核**, read the review page and **用通行密钥批准并上线**. The signer holds
+   the registration, then applies it.
+6. On the **密钥** page enter the subaccount's new trade and read keys (made as above, live
+   keys this time) and approve them with your passkey. The strategy starts once its read
+   key is stored and the start check finds `sma` explained; its first open goes out at its
+   next check time.
+
+### Reading the console
+
+The pages carry data and state only, no instructions; this section is where the instructions
+are. The console's text is Chinese; labels are quoted here as the pages show them. The same
+navigation is at the top of every page: **审批** (approvals), **策略** (strategies), **密钥**
+(keys), **Agents** and **通行密钥** (passkey).
+
+- **The short code.** Whenever you sign something (an order approval, a registration, a key
+  request), the page shows its short code in large type, with "已发送" beside it once it has
+  gone. The signer's Telegram message shows the same code. Compare the two during the hold
+  (`approval_hold_seconds`, 10 seconds by default); if they differ, press **撤销** in Telegram
+  before the hold ends. On an order's approval page the code is there before you sign:
+  compare the line (`#<nonce> <code>`, and `原单 <code>` for a close, reprice or cancel)
+  with the signer's message and approve only if they are the same. A request that carries
+  only read-only keys goes to the supervisor, which checks it and logs the result; there is
+  no hold to watch.
+- **A red line** is a reason the page offers no passkey button, one line per reason. "不可签署"
+  beside a manifest's code means such reasons are listed at the end of that page. Do not
+  work around one.
+- **Buttons that appear when you point.** Second-rank actions (**用通行密钥下线**,
+  **换发令牌**, **吊销**) stay out of view until the pointer is over their row or the
+  keyboard focus is inside it (Tab reaches them). On a touch screen they are always shown.
+- **Light and dark** follow your system setting.
+
+### Strategies an agent proposes (MVP, being built)
+
+An agent proposes a strategy through the console as a manifest (`contracts/schemas/manifest.schema.json`),
+with a code bundle and settings when it is hosted. The console stores each by
+the hash of its content in the main database (`manifests`, `code_bundles`,
+`strategy_settings`), and nobody can change or remove a stored row, not even the database
+owner. The console records which agent submitted each and shows an agent only its own.
+An agent may also ask for its manifest to be enabled; that only puts it on the console's list
+(`enable_requests`) and changes nothing else. No two strategies share a subaccount:
+the console refuses a manifest in another strategy's subaccount, and the supervisor and
+the signer each refuse to put one live there, from what each holds. A row left by the
+retired version 1 console holds none. One agent may have at
+most `AGENT_MAX_STRATEGIES` strategies (20) and store at most `AGENT_MAX_STORED` versions
+(500); raise them on the console if an agent needs more.
+
+Nothing an agent submits runs. The supervisor starts an agent strategy only after it has
+verified your passkey over a registration that carries the manifest, has found that exact
+manifest stored, and, for hosted code, the code bundle and settings at the hashes the
+manifest names, and the risk file in the release with the hash it names. A new version of a
+manifest is a new hash; the approved one keeps running until you approve the new one, and
+the new one must name the approved one as `previous`. Keys follow the approval: a read key
+is accepted only for a `read` slot of the approved manifest, and the strategy waits until
+every read slot holds one.
+
+### Approving an agent's strategy
+
+The order is always: approve the manifest, enter the keys its slots name, and only then
+does the strategy start. You can enter the keys as soon as the approval is sent: the signer
+keeps a key request until the approval has left its hold, and a strategy's first order
+until its trade key has left its own (`docs/signer.md`).
+
+1. **审批** lists, under "Agent 申请上线的策略", each version an agent asked
+   you to look at: the agent's name, the strategy, hosted (托管) or remote (远程), and the manifest's short
+   code. "已过期" means the version does not replace the one approved now; it cannot be signed
+   and the agent must submit it again.
+2. Open one. The page shows who submitted it, the mode (hosted: its code runs on this
+   service; remote: it runs on the agent's machine and sends order requests), the subaccount,
+   every key slot with its venue, access and the machine that will hold it, every limit, the
+   caps of the risk file the manifest names (parsed from the file itself; the whole file is
+   shown under them), the hosts it may reach ("无" when it reaches no outside
+   host), and under **与已批准版本的差异** what differs from the approved version: the old value struck
+   through, then the new one, coloured when a limit became looser. "首个版本" means
+   nothing was approved for this strategy before. For a hosted strategy it
+   also shows every file of the code, a line-by-line difference from the approved code, and
+   the settings with their difference. Read all of it: this is the review of that exact
+   version.
+3. Your browser recomputes the manifest's hash, the code bundle's, the settings' and the
+   risk file's from what it shows. If one does not match, or the version is stale, the page
+   says which and offers no passkey button. The risk file is checked against the copy in the
+   release the engine runs; the page cannot tell you whether the release is the right one.
+4. Press **用通行密钥批准并上线** (approve and put live with passkey). Every hash was recomputed in your browser;
+   your passkey signs this manifest, and the signer and the supervisor check it again. The
+   signer's Telegram message then shows `启用策略 <code>`, `策略描述 <code>` and, for hosted,
+   `代码 <code>`. Compare them with the codes at the top of the page (the large one is the
+   registration's, shown as "已发送") during the 10-second hold; if one differs, press 撤销 in
+   Telegram.
+5. Press **录入密钥** (or **密钥**, then the strategy). The page lists the slots of the
+   approved manifest. Enter a key for each: a trade slot's key is sealed to the signer, a
+   read slot's to the supervisor, both in your browser, and neither is shown again. A read
+   slot shows "待录入" or "已录入" with the stored key's fingerprint. A trade slot shows
+   "此处不可见", because only the signer knows its vault; its Telegram message says when the
+   key is stored. Slots can be entered one at a time. The strategy starts when every read
+   slot holds a key; the signer refuses its orders until the trade slot does.
+6. **策略** shows each agent strategy as 待审批, 待录入密钥
+   (and which read slot), 已上线 or 未上线. **用通行密钥下线** there signs a disable that
+   names the live manifest's hash.
+
+Built-in strategies keep their own form on **策略** and the typed form on **密钥**.
+
+What the rows under **限额** mean. The signing machine enforces each, or its own rule where
+that is tighter, and an agent strategy can only sell to open and buy back to close.
+
+| Row | Meaning |
+|---|---|
+| 可交易品种 | Only instruments whose name starts with one of these prefixes (`BTC-USD-*`). |
+| 单笔最大张数 | Most contracts in one order. |
+| 限价偏离标记价上限 | How far a limit price may sit on the unfavourable side of the mark price. |
+| 每日新开单数 | New orders in one UTC day. Closes and cancels are not counted. |
+| 最大持仓张数 | Most contracts open at once, over all instruments, working orders counted as filled. |
+| 最大持仓币量 | Most of the coin open at once: contracts times the venue's contract size, working orders counted as filled. |
+
+The rows under **风控上限** are the values of the risk file, one per key; "未启用" is a cap
+left empty in the file. A key the page has no label for is shown as written, in monospace.
+The block under the rows is the file itself, comments included.
+
+| Row | Key | Meaning |
+|---|---|---|
+| 交易所 | `venue` | Trades on this venue only. |
+| 可交易的品种类别 | `allowed_families` | Only these instrument families. |
+| 卖出名义价值上限 | `max_leverage` | Short notional at most this many times the account's equity. |
+| 每日新开仓次数 | `max_open_cycles_per_day` | Most new positions in a day. |
+| 每日下单数 | `max_orders_per_day` | Most orders in a day. |
+| 行情最长延迟 | `max_data_age_secs` | No order on market data older than this. |
+| 卖价低于标记价上限 | `max_sell_discount_to_mark` | A sell is priced at most this far below the mark price. |
+| 买价高于标记价上限 | `max_buy_premium_to_mark` | A buy is priced at most this far above the mark price. |
+| 保证金率预警线 | `margin_ratio_alert` | Alert when the margin ratio reaches this. |
+| 保证金率停机线 | `margin_ratio_halt` | Halt when the margin ratio reaches this. |
+| 单日亏损停机线 | `max_daily_loss_ratio` | Halt after losing this share of equity in a day. |
+| 浮亏强平线 | `emergency_close_loss_ratio` | Buy the position back at once when its floating loss passes this share of equity. |
+| 每日对账时间 | `reconcile_time_utc` | When positions are reconciled with the venue each day. |
+| 风控检查间隔 | `sample_interval_secs` | How often risk is sampled. |
+| 框架下单频率上限 | `engine.max_order_submit_rate` | NautilusTrader's own gate on order submissions, as count/hh:mm:ss. |
+| 框架改单频率上限 | `engine.max_order_modify_rate` | NautilusTrader's own gate on order changes, as count/hh:mm:ss. |
+| 单笔最大下注额 | `max_stake` | Most staked on one order. |
+| 每个市场窗口下单数 | `max_orders_per_window` | Most orders in one market window. |
+| 每个市场窗口成交数 | `max_trades_per_window` | Most trades in one market window. |
+| 每日成交数 | `max_trades_per_day` | Most trades in a day. |
+| 单日亏损停止线 | `max_daily_loss` | No new order after losing this much in a day. |
+| 最低余额 | `min_balance` | No order that would leave the balance under this. |
+
+### Connecting an agent (MCP)
+
+An outside agent works through the console's MCP endpoint, `https://<console>/api/mcp`
+(Streamable HTTP; MCP revision 2026-07-28, and the 2025 revisions for older clients).
+
+1. Open **Agents** in the console. Give the agent a name, a token lifetime in days (1 to
+   365) and its scopes: **读取** (read: its own strategies, versions and order outcomes),
+   **提交** (propose: submit code and manifests, ask for enabling), **下单** (trade: send order
+   requests for an approved remote strategy). Tick only what it needs; 下单 is off until you
+   tick it.
+2. The page shows the token once ("仅显示一次"), and under it the address the agent sends
+   it to as a bearer token. Hand it to the agent's operator over a channel you trust;
+   the console keeps only its hash and cannot show it again.
+3. The agent's MCP client connects to the address above and sends the token on every request
+   as `Authorization: Bearer <token>`. There is no OAuth sign-in to go through.
+4. **换发令牌** (new token) replaces an identity's token with a fresh one of the same scopes and
+   lifetime; the old one stops working at once and the agent keeps its strategies, because
+   the engine knows it by the identity (`agt_...`), not by the token. It works after the
+   token has expired too. **吊销** (revoke) ends the identity for good: its tokens are refused from the next
+   request, its name is not given out again, and its strategies stay as they are (take a
+   live one off on the **策略** page).
+
+What an agent can do with it: list and read its own strategies, manifest versions, code and
+settings; submit a code bundle; submit a manifest; ask you to enable a version; send an order
+request for an approved remote strategy and get its outcome in the answer; read an order by
+its request id. There is no tool that approves, enables, disables, enters a key or changes
+a limit, and a token is not a console sign-in. Everything an agent sends still waits for
+your passkey.
+
+The console refuses an agent beyond `MCP_REQUESTS_PER_MINUTE` requests a minute, and beyond
+`MCP_ORDER_REQUESTS_PER_MINUTE` order requests a minute, and says so in the refusal. Both
+are counted in the console's memory, so a restart empties the current minute.
+
+Every request of an authenticated agent is one row of `web.mcp_audit`: when, which identity
+and token, the method and tool, how it ended, and a summary of the arguments (ids and hashes
+as they are; code, settings and any other content only as a SHA-256 and a size). The table
+is append-only: a trigger refuses UPDATE, DELETE and TRUNCATE for every role. Read it with
+SQL for now, for example
+`SELECT at, agent, tool, status, detail FROM web.mcp_audit ORDER BY pos DESC LIMIT 50;`.
+Requests without a valid token are refused and not logged, and of the refusals for
+exceeding the request limit only the first in a minute is.
+
+### One order, one record: the main database is off every strategy's order path
+
+An order is one thing: the item in the item store, and its states are the signing
+machine's receipts (epic #40, decision D11). An agent strategy's order request is not
+stored anywhere. It is the order's first state: the item made for it carries the request's
+`request_id`, the item store refuses a second item with the same strategy and
+`request_id`, and the signing machine refuses one from its own records as well
+(`docs/signer.md`).
+
+So a request is never placed twice, whatever restarts in between, and nothing in the
+engine has to remember it:
+
+- Before it acts, the strategy's trusted process (a hosted strategy's warden, a remote
+  strategy's host) looks the item up by strategy and `request_id`. If there is one, signed
+  by the strategy's own item key, the answer is that order. If there is none, the risk gate
+  judges the request now and the item is written.
+- If the item store cannot be read or written, nothing is placed and the caller is told to
+  send the same request again. A write whose reply was lost is found by that retry.
+- What the gate refuses is answered to the caller and recorded as a risk event; it is not
+  an order and leaves nothing else behind. The same `request_id` sent again is judged
+  again.
+- A reprice, a close and a cancel are requests of their own, each with its own
+  `request_id`. Their `parent` names the `request_id` of the open; the process finds that
+  order the same way.
+- Once a `request_id` is an order it stays that order, also when the signing machine
+  rejects it or you undo its approval. A new order needs a new `request_id`.
+
+The main database is beside the order path for every strategy, agent strategies included:
+the gate reads a copy of its risk state kept in memory, writes go to it in the background,
+and a failure there is reported and stops no order. A halt written there by the supervisor
+or an operator still reaches a running warden or remote host within a couple of seconds; a
+resume (`python -m arb.cli resume`) takes effect when the process next starts. The item
+store is the one database on the path.
+
+**Remote strategies.** The console checks that the agent owns the strategy, that you
+approved and enabled it as a remote strategy, and that the slot is one of its trade slots,
+then writes the request to the item store (`order_requests`) as the order's first state,
+"requested", dated by the database's clock. The strategy's host is woken by a notification
+(and polls every second besides), puts the request through its risk gate and either signs
+it as an item or marks it refused with the gate's reason. A request no host took up within
+15 seconds (`order_request_ttl()`) is never placed: the database refuses an item for it, and
+the host marks it expired. The console waits up to five seconds for the outcome and
+otherwise answers "requested"; the agent reads the rest by `request_id`. The same request id
+with the same body returns the same order or the same refusal; with another body it is
+refused. One agent may have `AGENT_MAX_IN_FLIGHT_ORDERS` (4) requests waiting for a host at
+once.
+
+An agent reads its orders, hosted or remote, from the item store: the item and the signing
+machine's receipts after it, or the request with its outcome. The console shows receipts
+as stored and does not verify their chain; the signing machine and the engine do. Orders of
+a hosted strategy come only from its code.
+
+**A remote strategy's host has no network of its own.** It runs in a network namespace with
+only a loopback, like hosted code, and reaches what it needs through Unix sockets the
+supervisor lays out in `REMOTE_NET_BASE` (`/run/sunshine/remote-net/<strategy>`), a
+directory only the unprivileged uid may enter:
+
+- the venue's REST host (`www.okx.com`) through the same default-deny egress proxy as hosted
+  code (`<strategy>/egress`), for the gate's own reads with the read key;
+- the item store, and the main database when `DATABASE_URL` is set, through fixed routes
+  (`<strategy>/tunnel`, `arb.hosted.tunnel`). Each route leads to the one host and port of the
+  supervisor's own URL, never to anything a manifest or the host chooses. The host keeps the
+  database's name for TLS and only dials it at the route's loopback port.
+
+At start the supervisor logs `remote hosts: network confined`, or `remote hosts refused:
+<why>` where it cannot make a network namespace (it needs `CAP_SYS_ADMIN` and
+`CAP_NET_ADMIN`); then no remote strategy's host starts. `python -m arb.hosted.selftest`
+checks that such a host reaches its database through its route and cannot reach that
+database, or any other address, directly.
+
+Migration `0010_drop_order_requests.sql` removes `order_requests` and `order_events`; run
+`uv run python -m arb.cli migrate` before starting this release.
+
+### Hosted code and how it is confined
+
+The supervisor runs as root for one reason: to start children. Every child drops to an
+unprivileged uid with `no_new_privs`: built-in strategies and a hosted strategy's warden to
+10001 (`SUPERVISOR_CHILD_UID`), hosted code to a uid of its own (20001–20999). A hosted
+strategy is three processes:
+
+- **egress** (uid 10001): a CONNECT proxy on a Unix socket in the strategy's directory. It
+  lets out only the manifest's hosts, by name, on port 443, to public addresses.
+- **warden** (uid 10001): holds the risk gate, the `OrderRouter`, the item key and the read
+  key of the manifest's first read slot. It takes order requests from the code over a
+  second socket and checks each against the manifest and the gate.
+- **hosted code** (its own uid): a NautilusTrader node (`arb.hosted.runner`) that loads the
+  approved strategy class by import path. No database connection and no key but its read
+  key. New network, mount, IPC and UTS namespaces, so the only way out is the two sockets;
+  `/proc` shows it only its own processes; `/tmp`, `/run`, `/home`, `/root`, the other
+  strategies' directories and every path in `HOSTED_HIDE` are empty to it; its code is
+  read-only under `/sandbox/code`. A control group of its own bounds the strategy as a
+  whole, every process it starts counted together: memory (`HOSTED_MEMORY_BYTES`, 1 GiB;
+  over it the kernel kills a process of the strategy), processes and threads
+  (`HOSTED_PROCESSES`, 32) and a CPU rate (`HOSTED_CPU_SHARE`, half a CPU; over it the
+  strategy is slowed, never killed). Per process: open files (`HOSTED_OPEN_FILES`), file
+  size (`HOSTED_FILE_BYTES`) and reserved addresses (`HOSTED_ADDRESS_SPACE_BYTES`, 4 GiB).
+
+Each warden serves Prometheus metrics on a port of its own: the supervisor gives the
+strategies `METRICS_PORT` (9091) and the ports after it, one each while it runs, and the first
+is the one Fly scrapes. The server listens on every address of the engine machine, so it is
+reachable from your organisation's private network, not from the internet (no service in
+`apps/engine/fly.v2.toml` exposes it), and not from the hosted code, whose network namespace has only its own
+loopback. What it publishes is the strategy's equity, open contracts and delta, the venue's
+margin ratio, the index price and its 30-day average, the signal side, when the last decision
+ran, the age of the oldest feed, the trading state, and counts of orders sent and of orders
+the gate refused by rule. No key material, and no order's contents: no price, size, id or
+request id.
+
+The node's only execution client (`arb.hosted.exec_client`) turns the strategy's order
+commands into order requests on the warden's socket; the process holds no trading client
+and no trade key. Its market data comes from the framework's OKX data client through the
+egress proxy. That client takes a proxy only as a TCP address, so the network namespace
+has its own loopback, up, and the runner relays `127.0.0.1` to `egress.sock`
+(`arb.hosted.relay`). The loopback reaches nothing but the strategy's own processes, and
+the relay decides nothing: the proxy outside still refuses every host the manifest does
+not name. A manifest whose strategy reads OKX market data must therefore list
+`www.okx.com` and `ws.okx.com` (and `wspap.okx.com` for the demo environment) in `hosts`.
+
+Measured on 2026-12-09 (4 CPUs, 841 instruments loaded from OKX's public API, two streams
+open): a node uses about 150 MB of memory (65 to 75 MB charged to its control group), 7 or
+8 threads, and needs no writable directory. It reserves about 1.8 GiB of addresses, which
+is why that per-process limit is separate from the memory limit and larger.
+
+The namespaces and control groups need `CAP_SYS_ADMIN` in the supervisor, and bringing up
+the loopback inside a strategy's network namespace needs `CAP_NET_ADMIN` (a Fly machine has
+both; Docker needs `--cap-add SYS_ADMIN --cap-add NET_ADMIN`). At start the supervisor:
+
+1. mounts the control group hierarchies (version 1 or 2) where only it sees them and
+   creates the strategies' groups below its own;
+2. tries the whole confinement on a test child;
+3. has a confined child list every file hosted code could read, and looks in each for the
+   value of every secret it was started with (variables named `…KEY`, `…SECRET`, `…TOKEN`,
+   `…PASSWORD`, `…SEED`, `…_URL` and the password in a URL), so a file the platform adds
+   cannot hand hosted code a secret.
+
+It logs `hosted mode: available` or `hosted mode refused: <why>` (for a secret found, the
+path and the variable's name, never its value); when refused, hosted strategies do not start
+and built-in and remote ones are unaffected. To check a machine by hand:
+
+    python -m arb.hosted.selftest
+
+It starts hostile strategies, each a NautilusTrader strategy in the runner's node, under
+the real confinement and prints `PASS` or `FAIL` for each thing they try (read a secret, see
+or signal another process, leave by any way but the proxy, write their code, exhaust
+memory, CPU or processes, find a secret in a file) and for the one thing they may do: hand
+an order to their warden. The venue's public API and the warden are stood in for
+(`arb.hosted.fake_okx`; a warden that records the request and places nothing), so the test
+needs no network and no key.
+
+**What is not confined, for you to accept:** no system call filter (seccomp) is applied, so
+hosted code may make any system call its uid and namespaces allow; the kernel is the
+boundary, and a kernel flaw reachable from an unprivileged process would reach past it.
+Hosted code can also read the image's world-readable files (the Python runtime, the engine's
+source, the release's config); the start-up scan checks that none holds a secret.
+
+### Writing a hosted strategy
+
+Hosted code is an ordinary NautilusTrader strategy for the pinned version (`2.0.0rc9`): a
+`Strategy` subclass and its `StrategyConfig`, in a bundle of Python files. The runner adds
+it to its node with `ImportableStrategyConfig`, as the built-in strategies are loaded.
+
+- **`code.entry`** names the strategy class as `module:Class`. Its config class is found by
+  convention: the same name with `Config` appended, in the same module (`strategy:Seller`
+  is configured by `strategy:SellerConfig`).
+- **Settings** are the manifest's settings object, handed to the config class as keyword
+  arguments. JSON values only.
+- **What it may use:** everything a strategy has in a live node. Instruments of the risk
+  file's families are in the cache at start, with the venue's own multiplier, minimum size
+  and tick; `subscribe_quotes` and the other data subscriptions; the clock and timers; the
+  cache; the portfolio. The account it sees is the one its warden reads (equity in the
+  settlement currency), refreshed every half minute. For other HTTPS the process has
+  `HTTPS_PROXY` set, which `urllib`, `httpx` and `websockets` follow.
+- **Orders** are the framework's own calls. Each becomes an order request to the warden,
+  where the manifest's limits, the risk gate and the `OrderRouter` decide:
+
+  | Call | Becomes | Comes back as |
+  |---|---|---|
+  | `submit_order` of a limit SELL | sell to open | `OrderSubmitted`, then `OrderRejected` (with the reason) or `OrderAccepted`; later `OrderFilled`, `OrderCanceled` or `OrderExpired` |
+  | `submit_order` of a limit BUY | buy to close an earlier sell | the same |
+  | `modify_order(price=...)` | a new price for a working sell | `OrderUpdated` or `OrderModifyRejected` |
+  | `cancel_order` | cancel of a working sell | `OrderCanceled` once the venue confirms, or `OrderCancelRejected` |
+
+  `OrderAccepted` means the warden took the order and handed it to the signing machine,
+  which may still wait for a human's approval; an order the signing machine or the venue
+  then turns down ends as `OrderCanceled`. A buy closes the sell named by
+  `submit_order(order, params={"parent": "<the sell's client order id>"})`, or else the
+  latest sell placed on the same instrument. The request id is the order's client order
+  id (for a modify or cancel, the command's id). It goes into the signed item, and a
+  request id that already has an item is answered with that order and never placed twice.
+  An order the gate refused left nothing behind, so the same order submitted again is
+  judged again. Under `DRY_RUN` an order that passes the gate is reported as rejected with
+  `dry run: ...` and no item is written.
+- **What it cannot do:**
+  - import anything but the Python standard library, the image's libraries (NautilusTrader
+    and the engine's other pinned dependencies) and its own bundle; nothing is installed
+    for it;
+  - reach any host but those in its manifest's `hosts`, on port 443;
+  - place anything but sell-to-open and buy-to-close limit orders: market orders, order
+    lists, a buy with no earlier sell, and a change of quantity are rejected; a buy cannot
+    be repriced or cancelled once placed;
+  - write files (its directory is read-only and nothing else is writable), or read any
+    key but its read-only one;
+  - use a request id starting `warden-`: those are the warden's own orders.
+- **Settings the config class does not read.** Given settings its config class refuses,
+  the framework makes the config without arguments and sets each setting on it as an
+  attribute, without a word. A class that must refuse an unknown setting checks
+  `vars(config)` in the strategy's `__init__` too, as `arb.runtime.hosted_seller` does.
+  Cancel and modify take the order's `ClientOrderId` (`cancel_order(order.client_order_id)`),
+  not the order.
+- **After a restart** the node reconciles with its warden before the strategy starts: the
+  orders still working, from the item store and the signer's receipts, under the client
+  order ids they were sent with and with what they have filled; and the positions, from the
+  venue, with the venue's average open price (a position the venue gives no open price
+  for is left out, and logged). A strategy receives the events of those orders only once
+  it claims them, with the framework's `external_order_instrument_ids`. That field is set
+  when the config object is made, so a config class sets it in `__new__`, as the example
+  below does.
+- **The risk layer is the warden's**, the same for every strategy and run from the warden's
+  own reads of the venue and the receipts, never from what the code says: the continuous
+  monitor (every `sample_interval_secs` of the risk file), the daily reconciliation at
+  `reconcile_time_utc` (the venue's positions against what the strategy's orders filled;
+  a difference halts), and the trading state, which only tightens. When the monitor calls
+  for a forced close, the warden cancels the strategy's working orders and buys each short
+  back itself, through the same gate and `OrderRouter`: one order at a time, naming the
+  open it closes, at the ask but never above mark plus `max_buy_premium_to_mark`. A close
+  waiting for its approval is never repriced, so a human approving it never has it voided
+  under them; once the signing machine has sent it, it follows the ask at most every 30
+  seconds, each reprice asking only for what is left of it. While it runs, the warden
+  refuses every order of the code's but a cancel. What it cannot fix alone (a refusal, a
+  short no open of the strategy's explains) it says once and then every 15 minutes while
+  it lasts. A halt written to the main database (by the operator's bot, the supervisor
+  or a human) pulls the strategy's working orders too.
+- **Beside its orders**, the warden offers the code two things, through
+  `arb.hosted.facilities`:
+  - `recall(key)` and `remember(key, value)`: a small memory across restarts, this
+    strategy's rows only, in the main database (`strategy_state`). Keys are 1 to 64 of
+    `A-Z a-z 0-9 . _ -`, values text of at most 4096 characters, at most 64 keys;
+    `remember(key, None)` forgets one. The main database is off the order path: when it
+    does not answer, both raise `MemoryUnavailable`, and a strategy that relies on its
+    memory must then not open.
+  - `notify(text)`: a message to the operators' chat, at most 1000 characters and 20 an
+    hour, shown under `📝 策略代码的消息 · <strategy>` so it never looks like one of the
+    platform's alerts. False when refused.
+- **A strategy starts only on a subaccount its own orders explain.** Before its warden (or
+  a remote strategy's host) opens the order socket, it reads the subaccount's positions and
+  working orders from the venue. A position whose size differs from what the strategy's
+  items filled, or a working order that is not one of its items (placed by hand, by another
+  app on the same subaccount, or left by an earlier path that wrote no items), holds the
+  strategy back. The warden says why once, then every 15 minutes, while its risk layer runs
+  on. It starts the strategy as soon as the subaccount is explained. So a strategy is put
+  live on an empty subaccount, or one only its own earlier orders filled: for the
+  built-in seller, between cycles, after expiry, with the old app taken off first.
+- **The built-in option seller is a hosted template** (`contracts/templates/sma_strike.json`),
+  started from the console's **从模板新建**. A bundle of one file runs it:
+
+  ```text
+  from arb.runtime.hosted_seller import HostedSeller as SmaStrike
+  from arb.runtime.hosted_seller import HostedSellerConfig as SmaStrikeConfig
+  ```
+
+  with `code.entry` `strategy:SmaStrike`. It decides as the built-in strategy does (signal,
+  expiry and strike choice, sizing, the daily cycle, the chaser's prices; `arb.core`), from
+  the settings file `strategy.sma_strike.yaml` in the release; the manifest's settings may
+  name another file (`settings_file`) or another check time (`check_time_utc`, `HH:MM`). It
+  reads the index's daily closes and the option chain from OKX's public REST endpoints
+  through its egress proxy, so its manifest lists `www.okx.com`; its equity and positions
+  are the ones its warden reports. Which day it has decided it keeps with `remember`
+  (`decision`); when that memory cannot be read it does not decide. Its decisions and its
+  own alerts reach the chat through `notify`. After a restart it cancels every order still
+  working in its node (an open may still wait for its approval) and decides only once the
+  warden has confirmed each. It reads OKX's demo endpoints unless `ARB_ENV=live`; the live
+  app's supervisor must set `ARB_ENV=live`, which it passes on to the strategy.
+  Its chaser steps, and spends its patience (`open_timeout_secs`), only while its order is
+  at the venue, as the signer's receipts tell it; a new price is a reprice of the same open
+  (`modify_order`), which waits for your approval like any item, so while every order needs
+  approval the seller chases at the pace you approve. An open you undo, or leave to expire
+  unapproved, ends its day: it says so once and sends no other open that day.
+- **What the operator does to it** acts at the warden and needs nothing from the code: a
+  pause refuses its opens (closes and cancels still go through), and a close request is the
+  warden's own forced close, as above. Each fill the signer's receipts show is recorded and
+  announced by the warden, under the strategy's name, as are its alerts. The warden
+  publishes the account it reads (`strategy_accounts`) for the operator's bot.
+
+A minimal bundle, `strategy.py`, with `code.entry` `strategy:Seller` and settings
+`{"instrument": "BTC-USD-270326-60000-P.OKX", "contracts": "1"}`:
+
+```python
+from decimal import Decimal
+
+from nautilus_trader.config import StrategyConfig
+from nautilus_trader.model import InstrumentId, OrderSide, TimeInForce
+from nautilus_trader.trading import Strategy
+
+
+class SellerConfig(StrategyConfig):
+    # Claims the orders on its instrument that the node finds after a restart.
+    def __new__(cls, *, instrument, **_other):
+        ids = [InstrumentId.from_str(instrument)]
+        return super().__new__(cls, external_order_instrument_ids=ids)
+
+    def __init__(self, *, instrument, contracts, **_other):
+        super().__init__()
+        self.instrument = instrument
+        self.contracts = contracts
+
+
+class Seller(Strategy):
+    """Sells the configured contracts once, at the first ask it sees."""
+
+    def __init__(self, config):
+        super().__init__(config)
+        self._instrument_id = InstrumentId.from_str(config.instrument)
+        self._contracts = Decimal(config.contracts)
+        self._sent = False
+
+    def on_start(self):
+        self.subscribe_quotes(self._instrument_id)
+
+    def on_quote(self, quote):
+        if self._sent:
+            return
+        self._sent = True
+        instrument = self.cache.instrument(self._instrument_id)
+        order = self.order_factory.limit(
+            self._instrument_id,
+            OrderSide.SELL,
+            instrument.make_qty(self._contracts),
+            quote.ask_price,
+            time_in_force=TimeInForce.GTC,
+        )
+        self.submit_order(order)
+
+    def on_order_rejected(self, event):
+        self.log.warning(f"not placed: {event.reason}")
+
+    def on_order_filled(self, event):
+        self.log.info(f"sold {event.last_qty} at {event.last_px}")
+```
+
+Test a strategy outside the service first, on a machine that holds no key (a NautilusTrader
+backtest or sandbox node); what runs here is only the version a human approved.
 
 ## 7. First demo order
 
@@ -142,6 +746,31 @@ has only met a fake venue so far; this is its first contact with OKX.
 
 ## Assumptions to confirm
 
+- A request id that became an order stays that order for good. After the signing machine
+  rejects an item, or you undo its approval, the agent or the hosted code needs a new
+  request id for a new attempt.
+- An order request is decided once. A request the gate refused, or one no host took up in
+  time (its host taken off or restarting), keeps that answer; a new attempt needs a new
+  request id.
+- Every remote strategy's host runs under the same unprivileged uid on the engine machine
+  and reads requests from the item store as `item_engine`, each for its own strategy only;
+  a host refuses a request for another strategy or slot. Whatever reaches a host still
+  passes that strategy's gate, the signing machine and your approval.
+- A warden or remote host loads the risk state (trading state, today's order counts) from
+  the main database when it starts and then keeps its own copy, as a built-in strategy
+  does. If the main database is down at start, the process does not start.
+- A hosted node has met OKX's public API only: its instruments and quote streams, through
+  the real egress proxy, with no key. With a read key the framework's data client sends the
+  same public requests (it did not log in when given one against the stand-in venue); the
+  first approved hosted strategy is its first run with a real read key, and the demo
+  environment's hosts (`wspap.okx.com`) were not exercised at all.
+- A hosted node's thread count follows the machine's CPU count (7 or 8 on 4 CPUs). On a
+  much larger machine, raise `HOSTED_PROCESSES` if a node fails to start its threads.
+
+- A signed-in human makes and revokes agent identities without a passkey: an identity only
+  lets an agent propose and ask, and each effect still needs one.
+- An agent's token is a long-lived bearer token (up to 365 days) rather than an OAuth
+  grant. Whoever holds it is the agent until it expires or you revoke it.
 - OKX's `GET /api/v5/account/config` returns `perm` and `ip` for the requesting key
   (docs/findings.md); the signer and the strategy processes rely on it.
 - A subaccount's key can trade options (the design lists this as unverified).
@@ -155,7 +784,6 @@ has only met a fake venue so far; this is its first contact with OKX.
 - The signer keeps registrations in its own database. If that database is lost, it forgets
   them and refuses every strategy's items until you put each live again; it also turns
   tighten-only, as it does whenever it finds receipts but no state of its own.
-- Strategy processes run as the same system user as the supervisor; the design wants a
-  separate user per process, which needs the image to run the supervisor as root.
-- Receipts carry no fee; a fill recorded from a receipt has a fee of zero, and the venue
-  poller's account figures are the source for fees.
+- Receipts carry no fee; a fill recorded from a receipt is stored without one (empty, not
+  zero) and announced as "回执不含，见账户". The account's equity, read from the venue,
+  includes fees.

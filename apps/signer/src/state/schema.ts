@@ -6,6 +6,7 @@ import {
   check,
   jsonb,
   pgTable,
+  primaryKey,
   smallint,
   text,
   timestamp,
@@ -40,6 +41,20 @@ export const nonces = pgTable("nonces", {
   next: bigint("next", { mode: "number" }).notNull(),
 });
 
+/**
+ * Every request id a strategy's items have used, and the item that used it. The item store has
+ * a unique index for the same; the signer does not rely on it.
+ */
+export const requestIds = pgTable(
+  "request_ids",
+  {
+    strategy: text("strategy").notNull(),
+    requestId: text("request_id").notNull(),
+    item: char("item", { length: 64 }).notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.strategy, t.requestId] })],
+);
+
 /** Strategies a human put live (key as hex) or took off (null key); over the deploy config. */
 export const registry = pgTable("registry", {
   strategy: text("strategy").primaryKey(),
@@ -47,6 +62,8 @@ export const registry = pgTable("registry", {
   subaccount: text("subaccount"),
   /** The registration's own limits, tightening the deploy rules; null for none. */
   limits: jsonb("limits"),
+  /** The approved manifest of a version 2 registration; null for version 1. */
+  manifest: jsonb("manifest"),
 });
 
 // The signer's own copy of every record read from the item store's items table, stored on

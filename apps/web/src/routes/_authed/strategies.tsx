@@ -1,110 +1,215 @@
 import { Button } from "@sunshine/ui/components/motion/button";
-import { Input } from "@sunshine/ui/components/motion/input";
-import { createFileRoute, useRouter } from "@tanstack/react-router";
+import { Field } from "@/components/field";
+import { Link, createFileRoute, useNavigate, useRouter } from "@tanstack/react-router";
 import { useState } from "react";
+import { Entry, Row, Rows, Title } from "@/components/rows";
 import { SignerLine } from "@/components/signer-line";
+import { agentLabel } from "@/lib/enable-row";
+import { errorText } from "@/lib/error-text";
+import { MODE, readManifest } from "@/lib/manifest";
 import { assertOver } from "@/lib/passkey-assert";
-import { buildRegistration, type StrategyRow } from "@/lib/registration";
-import { listStrategies, saveStrategy, submitRegistration, type Json } from "@/lib/server/engine";
+import { buildDisableV2 } from "@/lib/registration-v2";
+import {
+  listAgentStrategies,
+  listStrategies,
+  submitRegistration,
+  type Json,
+} from "@/lib/server/console-fns";
+import type { AgentStrategy } from "@/lib/server/manifests";
 import { shortCode } from "@/lib/short-code";
+import { TEMPLATES, formProblem, type TemplateForm } from "@/lib/template";
+import { startFromTemplate } from "@/lib/server/template-fns";
+import { stateText } from "@/lib/strategy-state";
 
 export const Route = createFileRoute("/_authed/strategies")({
-  loader: async () => (await listStrategies()) as unknown as StrategyRow[],
+  loader: async () => {
+    const [all, agents] = await Promise.all([listStrategies(), listAgentStrategies()]);
+    // Rows of the retired version 1 path: they can no longer run and are only listed.
+    const retired = all.filter((s) => s.kind === "rule") as unknown as RetiredRow[];
+    return { retired, agents };
+  },
+  head: () => ({ meta: [{ title: "策略 · Sunshine" }] }),
   component: Strategies,
 });
 
-const HOST = "arb.runtime.host:OptionSellerHost";
-
-function stateOf(s: StrategyRow): string {
-  if (s.itemPublicKey === null) return "Preparing item key";
-  if (s.running) return "Live";
-  if (s.enabled) return "Changed since approval: stopped until approved again";
-  return "Off";
+interface RetiredRow {
+  id: string;
+  subaccount: string;
+  config: Record<string, unknown>;
 }
 
-function Editor(props: { onSaved: () => void }) {
-  const [id, setId] = useState("");
-  const [subaccount, setSubaccount] = useState("");
-  const [settings, setSettings] = useState("strategy.sma_strike.yaml");
-  const [risk, setRisk] = useState("risk.yaml");
-  const [strikes, setStrikes] = useState("3");
+function FromTemplate() {
+  const navigate = useNavigate();
+  const [form, setForm] = useState<TemplateForm>({
+    template: "sma_strike",
+    id: "",
+    subaccount: "",
+    settingsFile: "strategy.sma_strike.yaml",
+    checkTime: "",
+    riskFile: "risk.yaml",
+    instruments: "BTC-USD-",
+    maxSize: "1",
+    priceBand: "0.05",
+    maxOrdersPerDay: "4",
+    maxOpenContracts: "1",
+    maxNotional: "1",
+  });
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const save = async () => {
-    setError(null);
+  const set = (key: keyof TemplateForm) => (value: string) => setForm({ ...form, [key]: value });
+  const submit = async () => {
+    setError(formProblem(form));
+    if (formProblem(form) !== null) return;
+    setBusy(true);
     try {
-      await saveStrategy({
-        data: {
-          id,
-          subaccount,
-          strategy_path: HOST,
-          config: {
-            strategy_id: id,
-            use_hyphens_in_client_order_ids: false,
-            settings_file: settings,
-            risk_file: risk,
-            watch_strikes_per_side: Number(strikes),
-          },
-        },
-      });
-      props.onSaved();
+      const { hash } = await startFromTemplate({ data: form });
+      await navigate({ to: "/manifest/$hash", params: { hash } });
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed");
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
     }
   };
   return (
     <form
-      className="flex flex-col gap-4"
+      className="flex flex-col gap-4 border-t border-border pt-12"
       onSubmit={(e) => {
         e.preventDefault();
-        void save();
+        void submit();
       }}
     >
-      <h2 className="text-base font-medium">Add or change a strategy</h2>
-      <p className="text-sm text-muted-foreground">
-        Settings and risk caps are reviewed files in the release; here you pick which ones. A change
-        to a live strategy stops it until you approve the new configuration.
-      </p>
-      <Input label="Strategy id" value={id} onChange={setId} placeholder="SmaStrike-002" />
-      <Input label="Subaccount" value={subaccount} onChange={setSubaccount} />
-      <Input label="Settings file" value={settings} onChange={setSettings} />
-      <Input label="Risk file" value={risk} onChange={setRisk} />
-      <Input label="Strikes watched per side" value={strikes} onChange={setStrikes} />
-      <Button type="submit" disabled={id === "" || subaccount === ""}>
-        Save
-      </Button>
+      <Title>从模板新建 · {TEMPLATES[form.template].title}</Title>
+      <Field label="策略 ID" value={form.id} onChange={set("id")} placeholder="SmaStrike-002" />
+      <Field label="子账户" value={form.subaccount} onChange={set("subaccount")} />
+      <Field label="参数文件" value={form.settingsFile} onChange={set("settingsFile")} />
+      <Field
+        label="检查时间（UTC）"
+        value={form.checkTime}
+        onChange={set("checkTime")}
+        placeholder="参数文件中的时间"
+      />
+      <Field label="风控文件" value={form.riskFile} onChange={set("riskFile")} />
+      <Field label="合约前缀" value={form.instruments} onChange={set("instruments")} />
+      <Field label="单笔张数上限" value={form.maxSize} onChange={set("maxSize")} />
+      <Field label="价格偏离上限" value={form.priceBand} onChange={set("priceBand")} />
+      <Field label="每日订单数" value={form.maxOrdersPerDay} onChange={set("maxOrdersPerDay")} />
+      <Field
+        label="持仓张数上限"
+        value={form.maxOpenContracts}
+        onChange={set("maxOpenContracts")}
+      />
+      <Field label="名义价值上限（BTC）" value={form.maxNotional} onChange={set("maxNotional")} />
+      <div className="flex">
+        <Button type="submit" disabled={busy || form.id === "" || form.subaccount === ""}>
+          提交审核
+        </Button>
+      </div>
       {error && <p className="text-sm text-destructive">{error}</p>}
     </form>
   );
 }
 
+function AgentStrategies(props: {
+  agents: AgentStrategy[];
+  busy: boolean;
+  onTakeOff: (a: AgentStrategy) => void;
+}) {
+  return (
+    <section className="flex flex-col gap-6">
+      <Title as="h1">策略</Title>
+      <ul className="flex flex-col gap-12">
+        {props.agents.map((a) => {
+          const s = a.strategy;
+          const manifest = a.approved === null ? null : readManifest(a.approved.body);
+          const latest = s.versions.at(-1)?.hash ?? null;
+          return (
+            <Entry
+              key={s.id}
+              name={s.id}
+              state={stateText(s.state)}
+              actions={
+                s.enabled && s.approvedManifest !== null ? (
+                  <Button
+                    variant="secondary"
+                    disabled={props.busy}
+                    onClick={() => props.onTakeOff(a)}
+                  >
+                    用通行密钥下线
+                  </Button>
+                ) : undefined
+              }
+            >
+              <Rows>
+                <Row label="提交者">{agentLabel(a.agentName)}</Row>
+                <Row label="子账户">{s.subaccount}</Row>
+                {manifest !== null && <Row label="模式">{MODE[manifest.mode]}</Row>}
+                <Row label="已批准版本">
+                  {s.approvedManifest === null ? (
+                    "无"
+                  ) : (
+                    <Link
+                      to="/manifest/$hash"
+                      params={{ hash: s.approvedManifest }}
+                      className="font-mono underline"
+                    >
+                      {shortCode(s.approvedManifest)}
+                    </Link>
+                  )}
+                </Row>
+                {latest !== null && latest !== s.approvedManifest && (
+                  <Row label="最新版本">
+                    <Link
+                      to="/manifest/$hash"
+                      params={{ hash: latest }}
+                      className="font-mono underline"
+                    >
+                      {shortCode(latest)}
+                    </Link>
+                  </Row>
+                )}
+                {s.approvedManifest !== null && (
+                  <Row label="密钥">
+                    <Link to="/keys/$strategy" params={{ strategy: s.id }} className="underline">
+                      录入或更换
+                    </Link>
+                  </Row>
+                )}
+              </Rows>
+            </Entry>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
 function Strategies() {
-  const rows = Route.useLoaderData();
+  const { retired, agents } = Route.useLoaderData();
   const router = useRouter();
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   // The registration the signer holds: its codes are in the signer's message during the hold.
-  const [sent, setSent] = useState<{ code: string; config: string | null } | null>(null);
+  const [sent, setSent] = useState<{ code: string; manifest: string } | null>(null);
 
-  const decide = async (s: StrategyRow, action: "enable" | "disable") => {
+  const takeOff = async (a: AgentStrategy) => {
     setBusy(true);
     setStatus(null);
     setSent(null);
     try {
-      const registration = await buildRegistration(s, action);
+      const manifest = a.approved === null ? null : readManifest(a.approved.body);
+      if (manifest === null) throw new Error("无法读取已上线的策略描述");
+      const registration = await buildDisableV2(manifest, a.strategy.approvedManifest);
       const assertion = await assertOver(registration.id);
       await submitRegistration({
-        data: {
-          registration: registration as unknown as { [key: string]: Json },
-          assertion,
-        },
+        data: { registration: registration as unknown as { [key: string]: Json }, assertion },
       });
       setSent({
         code: shortCode(registration.id),
-        config: action === "enable" ? shortCode(registration.body.config_hash) : null,
+        manifest: shortCode(registration.body.manifest_hash),
       });
       await router.invalidate();
     } catch (e) {
-      setStatus({ ok: false, text: e instanceof Error ? e.message : "Failed" });
+      setStatus({ ok: false, text: errorText(e) });
     } finally {
       setBusy(false);
     }
@@ -112,67 +217,36 @@ function Strategies() {
 
   return (
     <>
-      <h1 className="text-[18px] font-semibold">Strategies</h1>
-      <p className="text-sm text-muted-foreground">
-        Putting a strategy live registers its item key with the signer and starts its process;
-        taking it off cancels its open orders and stops it. Open positions stay as they are. Each
-        needs your passkey. Nothing is redeployed.
-      </p>
-      {rows.length === 0 ? (
-        <p className="text-muted-foreground">No strategies yet.</p>
+      {agents.length === 0 ? (
+        <>
+          <Title as="h1">策略</Title>
+          <p className="text-muted-foreground">暂无策略</p>
+        </>
       ) : (
-        <ul className="flex flex-col gap-6">
-          {rows.map((s) => (
-            <li key={s.id} className="flex flex-col gap-2">
-              <div className="flex items-baseline justify-between gap-4">
-                <span className="text-base font-medium">{s.id}</span>
-                <span className="text-sm text-muted-foreground">{stateOf(s)}</span>
-              </div>
-              <dl className="grid grid-cols-[max-content_1fr] gap-x-8 gap-y-1 text-sm">
-                <dt className="text-muted-foreground">Subaccount</dt>
-                <dd>{s.subaccount}</dd>
-                <dt className="text-muted-foreground">Settings</dt>
-                <dd>{String(s.config.settings_file)}</dd>
-                <dt className="text-muted-foreground">Risk caps</dt>
-                <dd>{String(s.config.risk_file)}</dd>
-                <dt className="text-muted-foreground">Item key</dt>
-                <dd className="font-mono text-xs">{s.itemPublicKey ?? "—"}</dd>
-                <dt className="text-muted-foreground">Configuration</dt>
-                <dd className="font-mono text-xs">{s.configHash}</dd>
-              </dl>
-              <div className="flex gap-3">
-                <Button
-                  disabled={busy || s.running || s.itemPublicKey === null}
-                  onClick={() => void decide(s, "enable")}
-                >
-                  Put live with passkey
-                </Button>
-                <Button
-                  variant="secondary"
-                  disabled={busy || !s.enabled || s.itemPublicKey === null}
-                  onClick={() => void decide(s, "disable")}
-                >
-                  Take off with passkey
-                </Button>
-              </div>
-            </li>
-          ))}
-        </ul>
+        <AgentStrategies agents={agents} busy={busy} onTakeOff={(a) => void takeOff(a)} />
       )}
-      {sent && (
-        <SignerLine
-          line={sent.code}
-          detail={sent.config === null ? undefined : `Configuration ${sent.config}`}
-        >
-          {`Sent as ${sent.code}. Compare it with the signer's Telegram message; if it differs, press 撤销 there before the hold ends.`}
-        </SignerLine>
-      )}
+      {sent && <SignerLine line={sent.code} state="已发送" rows={[["策略描述", sent.manifest]]} />}
       {status && (
         <p className={status.ok ? "text-sm text-muted-foreground" : "text-sm text-destructive"}>
           {status.text}
         </p>
       )}
-      <Editor onSaved={() => void router.invalidate()} />
+      <FromTemplate />
+      {retired.length > 0 && (
+        <section className="flex flex-col gap-6 border-t border-border pt-12">
+          <Title>已停用（旧版）</Title>
+          <ul className="flex flex-col gap-12">
+            {retired.map((s) => (
+              <Entry key={s.id} name={s.id} state="已停用（旧版）">
+                <Rows>
+                  <Row label="子账户">{s.subaccount}</Row>
+                  <Row label="参数文件">{String(s.config.settings_file)}</Row>
+                </Rows>
+              </Entry>
+            ))}
+          </ul>
+        </section>
+      )}
     </>
   );
 }

@@ -28,8 +28,6 @@ from arb.core.decision import StrategyParams
 from arb.core.ports import Events, FillRecord, Store, TradingState
 from arb.core.quote_board import QuoteBoard
 from arb.core.watchlist import watchlist
-from arb.items.broker import SignerBroker
-from arb.items.pump import Fill, ReceiptPump
 from arb.obs import zh
 from arb.obs.metrics import Metrics
 from arb.obs.outbox import Outbox
@@ -42,8 +40,6 @@ CLOCK_TIMER = "arb-clock"
 SAMPLE_TIMER = "arb-sample"
 ALIVE_TIMER = "arb-alive"
 ALIVE_INTERVAL = timedelta(minutes=5)
-RECEIPT_TIMER = "arb-receipts"
-RECEIPT_INTERVAL = timedelta(seconds=2)
 # A newly subscribed contract needs a moment before its book, mark and delta have all
 # arrived; deciding on a half-filled picture would pick the wrong strike.
 WATCH_WARMUP = timedelta(seconds=20)
@@ -137,9 +133,6 @@ class OptionSellerHost(Strategy):
         self._store: Store | None = None
         self._events: Events | None = None
         self._outbox: Outbox | None = None
-        # With a signing machine, orders leave as signed items and come back as receipts.
-        self._signer: SignerBroker | None = None
-        self._pump = ReceiptPump()
         # The framework builds this object from configuration, so it asks for its
         # collaborators instead of being handed them.
         shared.wire(self, settings, risk)
@@ -157,9 +150,7 @@ class OptionSellerHost(Strategy):
         control_name: str,
         params: Callable[[], StrategyParams],
         alive_url: str | None,
-        signer: SignerBroker | None = None,
     ) -> None:
-        self._signer = signer
         self._alive_url = alive_url
         self._params = params
         self._poller = poller
@@ -190,8 +181,6 @@ class OptionSellerHost(Strategy):
         self.clock.set_timer(
             ALIVE_TIMER, ALIVE_INTERVAL, callback=self._on_alive, fire_immediately=True
         )
-        if self._signer is not None:
-            self.clock.set_timer(RECEIPT_TIMER, RECEIPT_INTERVAL, callback=self._on_receipts)
 
     def on_stop(self) -> None:
         watchdog.arm(watchdog.SHUTDOWN_SECS)
@@ -571,8 +560,6 @@ class OptionSellerHost(Strategy):
         return list(merged.values())
 
     def working_sell_contracts(self) -> Decimal:
-        if self._signer is not None:
-            return self._signer.working_sell_contracts()
         total = Decimal(0)
         for order in self.cache.orders_open(venue=OKX_VENUE, strategy_id=self.strategy_id):
             if order.side == OrderSide.SELL:
@@ -582,10 +569,6 @@ class OptionSellerHost(Strategy):
     # -- Broker ----------------------------------------------------------------------
 
     def submit_limit(self, intent: t.OrderIntent) -> str:
-        if self._signer is not None:
-            item = self._signer.submit_limit(intent)
-            self._pump.watch(item)
-            return item
         instrument = self.cache.instrument(InstrumentId.from_str(intent.contract.instrument_id))
         if instrument is None:
             raise RuntimeError(f"{intent.contract.instrument_id} is not loaded")
@@ -599,16 +582,10 @@ class OptionSellerHost(Strategy):
         self.submit_order(order)
         return str(order.client_order_id)
 
-    def cancel(self, order_id: str) -> None:
-        if self._signer is not None:
-            self._signer.cancel(order_id)
-            return
+    def cancel(self, order_id: str, request_id: str | None = None) -> None:
         self.cancel_order(ClientOrderId(order_id))
 
     def cancel_all(self) -> None:
-        if self._signer is not None:
-            self._signer.cancel_all()
-            return
         for order in self.cache.orders_open(venue=OKX_VENUE, strategy_id=self.strategy_id):
             self.cancel_order(order.client_order_id)
 
@@ -625,9 +602,6 @@ class OptionSellerHost(Strategy):
 
     @guarded
     def on_order_filled(self, event: Any) -> None:
-        if self._signer is not None:
-            # Orders the signer placed reach the cycle through receipts alone.
-            return
         fee = Decimal(str(event.commission.as_decimal())) if event.commission else Decimal(0)
         self._record_fill(
             FillRecord(
@@ -648,44 +622,8 @@ class OptionSellerHost(Strategy):
         self._cycle.on_order_filled(fill.order_id, fill.contracts, self._now())
 
     @guarded
-    def _on_receipts(self, _event: TimeEvent) -> None:
-        assert self._signer is not None
-        # A chain that does not verify raises here, and `guarded` halts trading.
-        self._pump.poll(self._signer.refresh(), _ReceiptEvents(self))
-
-    # -- receipt events (signer orders) -----------------------------------------------
-
-    def receipt_filled(self, fill: Fill) -> None:
-        assert self._signer is not None
-        sent = self._signer.order(fill.order_id)
-        if sent is None:
-            raise RuntimeError(f"a fill for {fill.order_id}, which this process did not send")
-        # Receipts carry no fee; the venue poller's account figures include it.
-        self._record_fill(
-            FillRecord(
-                order_id=fill.order_id,
-                instrument_id=sent.instrument,
-                side=sent.side.upper(),
-                contracts=fill.contracts,
-                price=fill.price,
-                fee=Decimal(0),
-                ts=self._now(),
-            )
-        )
-
-    def receipt_canceled(self, order_id: str) -> None:
-        assert self._cycle is not None
-        self._cycle.on_order_canceled(order_id, self._now())
-
-    def receipt_rejected(self, order_id: str, reason: str) -> None:
-        assert self._cycle is not None
-        self._cycle.on_order_rejected(order_id, reason, self._now())
-
-    @guarded
     def on_order_canceled(self, event: Any) -> None:
         assert self._cycle is not None
-        if self._signer is not None:
-            return
         self._cycle.on_order_canceled(str(event.client_order_id), self._now())
 
     def on_order_expired(self, event: Any) -> None:
@@ -694,8 +632,6 @@ class OptionSellerHost(Strategy):
     @guarded
     def on_order_rejected(self, event: Any) -> None:
         assert self._cycle is not None
-        if self._signer is not None:
-            return
         self._cycle.on_order_rejected(str(event.client_order_id), str(event.reason), self._now())
 
     def on_order_denied(self, event: Any) -> None:
@@ -704,20 +640,4 @@ class OptionSellerHost(Strategy):
     @guarded
     def on_order_cancel_rejected(self, event: Any) -> None:
         assert self._cycle is not None
-        if self._signer is not None:
-            return
         self._cycle.on_cancel_rejected(str(event.client_order_id))
-
-
-class _ReceiptEvents:
-    def __init__(self, host: OptionSellerHost) -> None:
-        self._host = host
-
-    def filled(self, fill: Fill) -> None:
-        self._host.receipt_filled(fill)
-
-    def canceled(self, order_id: str) -> None:
-        self._host.receipt_canceled(order_id)
-
-    def rejected(self, order_id: str, reason: str) -> None:
-        self._host.receipt_rejected(order_id, reason)

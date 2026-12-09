@@ -3,6 +3,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from typing import Any
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from arb.core.chaser import ChaserParams
 from arb.core.decision import StrategyParams
@@ -15,6 +18,8 @@ from arb.core.types import (
     OrderIntent,
     Position,
 )
+from arb.items.client import DuplicateRequest
+from arb.items.codec import GENESIS, ChainHead, seal
 from arb.risk.limits import RiskLimits
 
 D = Decimal
@@ -114,6 +119,7 @@ class FakeWorld:
     floating: Decimal | None = None
     submitted: list[tuple[str, OrderIntent]] = field(default_factory=list)
     canceled: list[str] = field(default_factory=list)
+    repriced: list[tuple[str, str, OrderIntent]] = field(default_factory=list)
     cancel_all_calls: int = 0
     state: TradingState = TradingState.ACTIVE
 
@@ -168,7 +174,12 @@ class FakeWorld:
         self.submitted.append((order_id, intent))
         return order_id
 
-    def cancel(self, order_id: str) -> None:
+    def reprice(self, order_id: str, intent: OrderIntent) -> str:
+        new_id = f"R-{len(self.repriced) + 1}"
+        self.repriced.append((order_id, new_id, intent))
+        return new_id
+
+    def cancel(self, order_id: str, request_id: str | None = None) -> None:
         self.canceled.append(order_id)
 
     def cancel_all(self) -> None:
@@ -192,6 +203,8 @@ class RecordingEvents:
     rejects: list[tuple[str, str]] = field(default_factory=list)
     states: list[tuple[TradingState, TradingState, str]] = field(default_factory=list)
     orders: list[tuple[str, bool]] = field(default_factory=list)
+    # Each order as the operator's message about it describes it.
+    intents: list[OrderIntent] = field(default_factory=list)
     fills: list[FillRecord] = field(default_factory=list)
 
     def decision(
@@ -213,3 +226,130 @@ class RecordingEvents:
 
     def order_submitted(self, intent: OrderIntent, order_id: str, dry_run: bool) -> None:
         self.orders.append((order_id, dry_run))
+        self.intents.append(intent)
+
+
+RECEIPT_KEY = Ed25519PrivateKey.generate()
+
+
+class Crash(BaseException):
+    """The process dies here: nothing after this line of the code under test runs."""
+
+
+class MemoryItemTables:
+    """The item store as the engine's account sees it, kept across process restarts."""
+
+    def __init__(self) -> None:
+        self.items: list[tuple[dict[str, Any], str, int]] = []
+        self.receipt_rows: list[dict[str, Any]] = []
+        self.head: ChainHead | None = None
+        # "before_write" or "after_write": the process dies at that point of the next insert.
+        self.crash: str | None = None
+        # The next insert is stored, but the connection drops before the engine hears so.
+        self.lose_reply = False
+        # The next look-up by request id reads a replica that has not caught up: no row.
+        self.stale_read = False
+        self.down = False
+
+    def _check(self) -> None:
+        if self.down:
+            raise ConnectionError("item store is down")
+
+    def max_nonce(self, strategy: str) -> int | None:
+        self._check()
+        nonces = [n for _, s, n in self.items if s == strategy]
+        return max(nonces) if nonces else None
+
+    def insert_item(self, sealed: Any, strategy: str, nonce: int) -> None:
+        self._check()
+        if self.crash == "before_write":
+            raise Crash
+        request_id = sealed["body"].get("request_id")
+        # The unique index over (strategy, request_id); version 1 items have none.
+        if request_id is not None and self._by_request(strategy, request_id) is not None:
+            raise DuplicateRequest(request_id)
+        self.items.append((dict(sealed), strategy, nonce))
+        if self.crash == "after_write":
+            raise Crash
+        if self.lose_reply:
+            self.lose_reply = False
+            raise ConnectionError("connection lost")
+
+    @staticmethod
+    def _row(item: dict[str, Any]) -> dict[str, Any]:
+        return {**item, "submitted_at": "2026-12-08T08:59:00Z"}
+
+    def item(self, item_id: str) -> dict[str, Any] | None:
+        self._check()
+        return next((self._row(i) for i, _, _ in self.items if i["id"] == item_id), None)
+
+    def _by_request(self, strategy: str, request_id: str) -> dict[str, Any] | None:
+        return next(
+            (
+                self._row(i)
+                for i, s, _ in self.items
+                if s == strategy and i["body"].get("request_id") == request_id
+            ),
+            None,
+        )
+
+    def by_request(self, strategy: str, request_id: str) -> dict[str, Any] | None:
+        self._check()
+        if self.stale_read:
+            self.stale_read = False
+            return None
+        return self._by_request(strategy, request_id)
+
+    def recent(self, strategy: str, limit: int, kind: str | None) -> list[dict[str, Any]]:
+        self._check()
+        found = [
+            self._row(i)
+            for i, s, _ in reversed(self.items)
+            if s == strategy
+            and i["body"].get("request_id") is not None
+            and kind in (None, i["body"]["action"]["kind"])
+        ]
+        return found[:limit]
+
+    def history(self, strategy: str, limit: int, kind: str | None) -> list[dict[str, Any]]:
+        self._check()
+        found = [
+            self._row(i)
+            for i, s, _ in reversed(self.items)
+            if s == strategy and kind in (None, i["body"]["action"]["kind"])
+        ]
+        return found[:limit]
+
+    def replacing(self, strategy: str, parent: str) -> list[dict[str, Any]]:
+        self._check()
+        return [
+            self._row(i)
+            for i, s, _ in self.items
+            if s == strategy
+            and i["body"]["action"]["kind"] == "reprice"
+            and i["body"]["action"]["parent"] == parent
+        ]
+
+    def receipts(self) -> list[dict[str, Any]]:
+        return list(self.receipt_rows)
+
+    def known_head(self) -> ChainHead | None:
+        return self.head
+
+    def remember_head(self, head: ChainHead) -> None:
+        if self.head is None or self.head.seq < head.seq:
+            self.head = head
+
+    def sign(self, status: str, item: str, **extra: Any) -> None:
+        prev = self.receipt_rows[-1]["id"] if self.receipt_rows else GENESIS
+        body = {
+            "version": 1,
+            "type": "receipt",
+            "seq": len(self.receipt_rows),
+            "prev": prev,
+            "ts": "2026-12-08T09:00:00Z",
+            "status": status,
+            "item": item,
+            **extra,
+        }
+        self.receipt_rows.append(seal(body, RECEIPT_KEY))

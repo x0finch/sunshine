@@ -2,8 +2,13 @@ import { Button } from "@sunshine/ui/components/motion/button";
 import { startRegistration } from "@simplewebauthn/browser";
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
+import { Row, Rows, Title } from "@/components/rows";
+import { errorText } from "@/lib/error-text";
 
-export const Route = createFileRoute("/_authed/passkey")({ component: Passkey });
+export const Route = createFileRoute("/_authed/passkey")({
+  head: () => ({ meta: [{ title: "通行密钥 · Sunshine" }] }),
+  component: Passkey,
+});
 
 const random = () => {
   const b = crypto.getRandomValues(new Uint8Array(32));
@@ -31,23 +36,25 @@ function Passkey() {
           attestation: "none",
         },
       });
-      if (!r.response.publicKey) throw new Error("This browser did not return the public key.");
+      if (!r.response.publicKey) throw new Error("此浏览器未返回公钥");
       setResult({ credentialId: r.id, publicKey: r.response.publicKey });
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed");
+      setError(errorText(e));
     }
   };
   return (
     <>
-      <h1 className="text-[18px] font-semibold">Approval passkey</h1>
-      <Button onClick={() => void create()}>Create passkey</Button>
+      <Title as="h1">审批用的通行密钥 (Passkey)</Title>
+      <Button onClick={() => void create()}>创建通行密钥</Button>
       {result && (
-        <dl className="grid grid-cols-[max-content_1fr] gap-x-8 gap-y-3 text-sm">
-          <dt className="text-muted-foreground">credentialId</dt>
-          <dd className="font-mono text-xs break-all">{result.credentialId}</dd>
-          <dt className="text-muted-foreground">publicKeySpki</dt>
-          <dd className="font-mono text-xs break-all">{result.publicKey}</dd>
-        </dl>
+        <Rows>
+          <Row label="credentialId" mono>
+            {result.credentialId}
+          </Row>
+          <Row label="publicKeySpki" mono>
+            {result.publicKey}
+          </Row>
+        </Rows>
       )}
       {error && <p className="text-sm text-destructive">{error}</p>}
     </>

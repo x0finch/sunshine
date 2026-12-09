@@ -7,7 +7,14 @@ from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
-from arb.core.ports import DecisionRecord, EquitySnapshot, FillRecord, Store, TradingState
+from arb.core.ports import (
+    DecisionRecord,
+    EquitySnapshot,
+    FillRecord,
+    Store,
+    TradingState,
+    is_tighter,
+)
 from arb.core.types import Intent
 from arb.store.memory import MemoryStore
 
@@ -107,6 +114,18 @@ class MirroredStore:
     def set_trading_state(self, state: TradingState, reason: str) -> None:
         self._memory.set_trading_state(state, reason)
         self._queue.put(lambda: self._durable.set_trading_state(state, reason))
+
+    def pull_trading_state(self) -> None:
+        """Take over a tighter state that something else wrote to the database.
+
+        For a process that has no monitor of its own: a halt by the supervisor or a human
+        reaches it without a restart. Called beside the order path, never on it; raises when
+        the database does not answer. A looser state is not taken: only a restart after a
+        human's resume moves it back.
+        """
+        state, reason = self._durable.get_trading_state()
+        if is_tighter(state, self._memory.get_trading_state()[0]):
+            self._memory.set_trading_state(state, reason)
 
     def param_overrides(self) -> dict[str, dict[str, str]]:
         return self._memory.param_overrides()

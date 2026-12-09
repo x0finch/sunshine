@@ -57,6 +57,9 @@ interface FakeOrder extends VenueOrder {
 export class FakeVenue implements Venue {
   orders = new Map<string, FakeOrder>();
   marks = new Map<string, string>();
+  /** Coin per contract by instrument, as the venue's instrument definition gives it. */
+  sizes = new Map<string, string>();
+  expiries = new Map<string, Date>();
   calls: string[] = [];
   /** How the next place call behaves. */
   nextPlace: "ok" | "refuse" | "lost-after-create" | "lost-before-create" = "ok";
@@ -89,6 +92,10 @@ export class FakeVenue implements Venue {
   }
   async mark(instrument: string) {
     return this.marks.get(instrument) ?? null;
+  }
+  async contractTerms(instrument: string) {
+    const size = this.sizes.get(instrument);
+    return size === undefined ? null : { size, expiresAt: this.expiries.get(instrument) ?? null };
   }
   fill(clOrdId: string, filled: string, done: boolean): void {
     const o = this.orders.get(clOrdId);

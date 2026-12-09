@@ -1,6 +1,7 @@
 // The life of one item at the signing machine. Pure: every effect is a named action the
 // runtime performs. Paste the machine into stately.ai/viz to see it drawn.
 import { assign, setup } from "xstate";
+import { holding, type HoldEvent } from "./hold.ts";
 
 export interface OrderContext {
   item: string;
@@ -15,13 +16,18 @@ export type OrderEvent =
   /** Every check of the record passed; a cancel goes on without anyone's approval. */
   | { type: "CHECKED"; cancel: boolean }
   | { type: "CHECK_FAILED"; reason: string }
+  /**
+   * Not checked yet, because what it needs is a moment away: its strategy's enable is in its
+   * hold, or the trade key for its slot was entered and is not settled.
+   */
+  | { type: "WAIT_FOR_ENABLE" }
+  | { type: "WAIT_FOR_KEY" }
+  /** What it waited for settled, either way: it is checked now. */
+  | { type: "WAITED" }
   | { type: "APPROVE" }
-  /** The hold ended, or a human tapped place now: the rules passed once more. */
-  | { type: "RELEASE" }
-  /** A human tapped undo inside the hold: the approval is taken back. */
-  | { type: "UNDO" }
+  /** The hold ended, or a human tapped place now: the rules passed once more. Undo takes it back. */
+  | HoldEvent
   | { type: "DECLINE"; reason: string }
-  | { type: "EXPIRE" }
   | { type: "VOID"; reason: string }
   | { type: "SENT"; venueOrderId: string }
   | { type: "SEND_REFUSED"; reason: string }
@@ -59,6 +65,24 @@ export type ReceiptStatus =
 // A placement the venue never saw is sent at most this many times before a human looks.
 const MAX_ATTEMPTS = 2;
 
+const held = holding({
+  RELEASE: "atVenue",
+  UNDO: {
+    target: "voided",
+    actions: [
+      { type: "receipt", params: { status: "voided", detail: "approval undone" } },
+      { type: "notify", params: { kind: "voided" } },
+    ],
+  },
+  EXPIRE: {
+    target: "expired",
+    actions: [
+      { type: "receipt", params: { status: "expired" } },
+      { type: "notify", params: { kind: "expired" } },
+    ],
+  },
+});
+
 export const orderMachine = setup({
   types: {
     context: {} as OrderContext,
@@ -92,7 +116,17 @@ export const orderMachine = setup({
   initial: "received",
   states: {
     received: {
+      // Waiting is not stored: after a restart the item is checked, and waits again if it must.
+      initial: "unchecked",
+      states: {
+        unchecked: {},
+        waitingForEnable: {},
+        waitingForKey: {},
+      },
       on: {
+        WAIT_FOR_ENABLE: ".waitingForEnable",
+        WAIT_FOR_KEY: ".waitingForKey",
+        WAITED: ".unchecked",
         CHECKED: [
           // Cancelling only reduces risk, so it needs no one's approval.
           {
@@ -122,10 +156,7 @@ export const orderMachine = setup({
         // Nothing reaches the venue until the chance to undo the approval has passed.
         APPROVE: {
           target: "holding",
-          actions: [
-            { type: "receipt", params: { status: "accepted" } },
-            { type: "notify", params: { kind: "confirm" } },
-          ],
+          actions: { type: "receipt", params: { status: "accepted" } },
         },
         DECLINE: {
           target: "rejected",
@@ -159,15 +190,9 @@ export const orderMachine = setup({
     },
     // Approved, and nothing sent yet: the human may still take the approval back.
     holding: {
+      ...held,
       on: {
-        RELEASE: "atVenue",
-        UNDO: {
-          target: "voided",
-          actions: [
-            { type: "receipt", params: { status: "voided", detail: "approval undone" } },
-            { type: "notify", params: { kind: "voided" } },
-          ],
-        },
+        ...held.on,
         // The rules, checked again when the hold ends, failed.
         DECLINE: {
           target: "rejected",
@@ -177,13 +202,6 @@ export const orderMachine = setup({
               params: ({ event }) => ({ status: "rejected", detail: event.reason }),
             },
             { type: "notify", params: ({ event }) => ({ kind: "refused", detail: event.reason }) },
-          ],
-        },
-        EXPIRE: {
-          target: "expired",
-          actions: [
-            { type: "receipt", params: { status: "expired" } },
-            { type: "notify", params: { kind: "expired" } },
           ],
         },
         // A strategy's cancel withdraws an item in its hold like one still waiting.

@@ -1,0 +1,107 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sunshine.local/contracts/key_request.v2.schema.json",
+  "title": "A human's request to store a strategy's exchange keys, version 2",
+  "description": "Envelopes are keyed by the slot names of an approved manifest, named by its hash. The body's id (SHA-256 of its RFC 8785 encoding) is the passkey challenge. Each envelope is stored separately for its recipient, who checks its hash against the body, that the slot is in the approved manifest with that hash, and that the envelope's recipient is the one the slot's permission names (trade: signer, read: supervisor). The envelope format is unchanged from before slots (its key derivation still says key-intake/v1).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "body", "envelopes"],
+  "properties": {
+    "id": {
+      "$ref": "defs.schema.json#/$defs/hash"
+    },
+    "body": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "type",
+        "strategy",
+        "subaccount",
+        "manifest",
+        "nonce",
+        "expires_at",
+        "envelopes"
+      ],
+      "properties": {
+        "version": {
+          "const": 2
+        },
+        "type": {
+          "const": "key_request"
+        },
+        "strategy": {
+          "$ref": "defs.schema.json#/$defs/strategy"
+        },
+        "subaccount": {
+          "description": "Repeats the approved manifest's subaccount; each recipient refuses a request whose subaccount is not the manifest's.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "manifest": {
+          "description": "Hash of the approved manifest whose slots these are.",
+          "$ref": "defs.schema.json#/$defs/hash"
+        },
+        "nonce": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$"
+        },
+        "expires_at": {
+          "$ref": "defs.schema.json#/$defs/timestamp"
+        },
+        "envelopes": {
+          "description": "Slot name to the hash of its envelope.",
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 8,
+          "propertyNames": {
+            "$ref": "defs.schema.json#/$defs/slot"
+          },
+          "additionalProperties": {
+            "$ref": "defs.schema.json#/$defs/hash"
+          }
+        }
+      }
+    },
+    "envelopes": {
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 8,
+      "propertyNames": {
+        "$ref": "defs.schema.json#/$defs/slot"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/envelope"
+      }
+    }
+  },
+  "$defs": {
+    "envelope": {
+      "description": "ECDH P-256 with a fresh key, HKDF-SHA256 (salt: the ephemeral SPKI bytes, info: 'sunshine/key-intake/v1/' + recipient), AES-256-GCM with the recipient as associated data. The plaintext is the RFC 8785 encoding of {apiKey, secret, passphrase}.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["recipient", "epk", "iv", "ct"],
+      "properties": {
+        "recipient": {
+          "enum": ["signer", "supervisor"]
+        },
+        "epk": {
+          "description": "Ephemeral public key, SPKI DER, base64.",
+          "type": "string",
+          "maxLength": 200
+        },
+        "iv": {
+          "description": "12 bytes, base64.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9+/]{16}$"
+        },
+        "ct": {
+          "description": "Ciphertext with the GCM tag appended, base64.",
+          "type": "string",
+          "maxLength": 2048
+        }
+      }
+    }
+  }
+}

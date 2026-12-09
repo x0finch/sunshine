@@ -1,0 +1,752 @@
+// The console's service against a real main database and item store, through the console's
+// own roles: the checks the engine's control API made before decision D12, now made by the
+// console, and what the console's roles can and cannot do in either database. A strategy's
+// host and the supervisor are the outside world and are played by writing their rows.
+import { readdirSync, readFileSync } from "node:fs";
+import canonicalize from "canonicalize";
+import pg from "pg";
+import { afterAll, beforeAll, describe, expect, test } from "vite-plus/test";
+import { manifestHash, type Manifest } from "@sunshine/signer/contracts";
+import { closeDatabases, itemStore, mainPool } from "@/lib/server/db";
+import { buildEnableV2 } from "@/lib/registration-v2";
+import { ConsoleService, Refusal, type Limits } from "@/lib/server/service";
+import { PgConsoleTables } from "@/lib/server/tables";
+import {
+  BUNDLE,
+  ITEM_KEY,
+  SETTINGS,
+  hashOf,
+  hosted,
+  remote,
+  riskText,
+  sha256,
+} from "./helpers/agent-reads.ts";
+import {
+  SCHEMA_OWNER,
+  agentStrategy,
+  as,
+  asAdmin,
+  freshDatabases,
+  useDatabases,
+  type Databases,
+} from "./helpers/console.ts";
+import { Host } from "./helpers/host.ts";
+
+let store: Databases;
+let host: Host;
+let console_: ConsoleService;
+let n = 0;
+
+const LIMITS: Limits = { maxStrategies: 20, maxStored: 500, maxWaiting: 4 };
+const ASSERTION = {
+  credentialId: "cred",
+  authenticatorData: "data",
+  clientDataJson: "client",
+  signature: "sig",
+};
+const vector = (name: string) =>
+  JSON.parse(readFileSync(new URL(`../../../contracts/vectors/${name}`, import.meta.url), "utf8"));
+
+function service(limits: Limits = LIMITS): ConsoleService {
+  // No wait for a host: a test plays the host before or after it asks.
+  return new ConsoleService(new PgConsoleTables(mainPool(), itemStore()), limits, async () => {});
+}
+
+/** What the service refused with, as status and message. */
+async function refusal(p: Promise<unknown>): Promise<[number, string]> {
+  try {
+    await p;
+  } catch (e) {
+    if (e instanceof Refusal) return [e.status, e.message];
+    throw e;
+  }
+  throw new Error("not refused");
+}
+
+const id = (prefix: string) => `${prefix}-${++n}`;
+const sub = () => `sub-console-${++n}`;
+const main = (text: string, values: unknown[] = []) => asAdmin(store.mainAdmin, text, values);
+const items = (text: string, values: unknown[] = []) => asAdmin(store.itemsAdmin, text, values);
+/** A statement as one role, refused or not. */
+const asRole = (url: string, role: string, text: string) => asAdmin(as(url, role), text);
+
+beforeAll(async () => {
+  store = await freshDatabases();
+  useDatabases(store);
+  host = new Host(store.itemsAdmin);
+  console_ = service();
+  // The supervisor publishes the release's risk files at start.
+  for (const name of ["risk.yaml", "risk.pm_updown.yaml"]) {
+    const text = riskText(name);
+    await main("INSERT INTO risk_files (name, text, hash) VALUES ($1, $2, $3)", [
+      name,
+      text,
+      sha256(text),
+    ]);
+  }
+});
+
+afterAll(async () => {
+  await closeDatabases();
+  await store.drop();
+});
+
+describe("an agent", () => {
+  async function propose(agent: string, over: Record<string, unknown> = {}) {
+    const m = hosted({ id: id("Agent"), subaccount: sub(), ...over });
+    await console_.submitBundle(agent, { bundle: BUNDLE });
+    const { hash } = await console_.submitManifest(agent, { manifest: m, settings: SETTINGS });
+    return { m, hash };
+  }
+
+  test("sees and names only its own strategies and code", async () => {
+    const { m, hash } = await propose("agent-a");
+
+    expect(await console_.agentStrategies("agent-b")).toEqual([]);
+    for (const read of [
+      (who: string) => console_.agentStrategy(who, m.id),
+      (who: string) => console_.agentManifest(who, hash),
+      (who: string) => console_.agentContent(who, "code_bundle", m.code.hash),
+      (who: string) => console_.agentContent(who, "settings", m.settings_hash),
+    ]) {
+      expect((await refusal(read("agent-b")))[0]).toBe(404);
+      await expect(read("agent-a")).resolves.toBeTruthy();
+    }
+    // Taking over the strategy's name, or naming code another agent submitted, is refused.
+    const taken = { ...m, title: "Mine now" };
+    expect(
+      (
+        await refusal(console_.submitManifest("agent-b", { manifest: taken, settings: SETTINGS }))
+      )[0],
+    ).toBe(403);
+    const borrowed = { ...m, id: id("Agent"), subaccount: sub() };
+    expect(
+      await refusal(console_.submitManifest("agent-b", { manifest: borrowed, settings: SETTINGS })),
+    ).toEqual([400, "code: submit the code bundle first"]);
+    expect(
+      (await refusal(console_.requestEnable("agent-b", { strategy: m.id, manifest: hash })))[0],
+    ).toBe(404);
+    const [mine] = await console_.agentStrategies("agent-a");
+    expect(mine).toMatchObject({ id: m.id, agent: "agent-a" });
+  });
+
+  test("asks a human to enable a version, which enables nothing", async () => {
+    const { m, hash } = await propose("agent-a");
+
+    await console_.requestEnable("agent-a", { strategy: m.id, manifest: hash });
+
+    const asked = (await console_.enableRequests()).filter((r) => r.strategy === m.id);
+    expect(asked).toMatchObject([{ manifest: hash, requestedBy: "agent-a", live: false }]);
+    expect(await console_.humanStrategy(m.id)).toMatchObject({ enabled: false });
+  });
+
+  test("cannot take a built-in strategy's name", async () => {
+    await main(
+      "INSERT INTO strategies (id, subaccount, strategy_path, config_path, config) VALUES ('SmaStrike-001', 'sma', 'x', 'x', '{}')",
+    );
+    const m = remote({ id: "SmaStrike-001", subaccount: sub() });
+
+    expect((await refusal(console_.submitManifest("agent-a", { manifest: m })))[0]).toBe(403);
+  });
+
+  test("cannot put a strategy on another strategy's subaccount, and is not told whose", async () => {
+    const theirs = id("Agent");
+    const shared = sub();
+    await agentStrategy(store.mainAdmin, { id: theirs, agent: "agent-b", subaccount: shared });
+    const m = remote({ id: id("Agent"), subaccount: shared });
+
+    const [status, message] = await refusal(console_.submitManifest("agent-a", { manifest: m }));
+
+    expect(status).toBe(400);
+    expect(message).toContain("another strategy's");
+    expect(message).not.toContain(theirs);
+    expect(await console_.humanStrategy(m.id)).toBeNull();
+  });
+
+  test("cannot take every name or fill the database", async () => {
+    const tight = service({ maxStrategies: 2, maxStored: 4, maxWaiting: 4 });
+    const subs = [sub(), sub(), sub()];
+    const ids = [id("Agent"), id("Agent"), id("Agent")];
+    for (const i of [0, 1]) {
+      await tight.submitManifest("agent-c", {
+        manifest: remote({ id: ids[i], subaccount: subs[i] }),
+      });
+    }
+    const third = remote({ id: ids[2], subaccount: subs[2] });
+    const [status, message] = await refusal(tight.submitManifest("agent-c", { manifest: third }));
+    expect(status).toBe(403);
+    expect(message).toContain("AGENT_MAX_STRATEGIES");
+    // Another agent is not held back by this one.
+    await tight.submitManifest("agent-d", { manifest: third });
+    for (const title of ["two", "three"]) {
+      const again = remote({ id: ids[0], subaccount: subs[0], title });
+      await tight.submitManifest("agent-c", { manifest: again });
+    }
+    const full = remote({ id: ids[0], subaccount: subs[0], title: "four" });
+    expect((await refusal(tight.submitManifest("agent-c", { manifest: full })))[1]).toContain(
+      "AGENT_MAX_STORED",
+    );
+    expect((await refusal(tight.submitBundle("agent-c", { bundle: BUNDLE })))[1]).toContain(
+      "AGENT_MAX_STORED",
+    );
+    // Sending what is already stored again costs nothing.
+    const first = remote({ id: ids[0], subaccount: subs[0] });
+    await tight.submitManifest("agent-c", { manifest: first });
+  });
+
+  test.each([
+    ["a risk file outside the release", "not in the release"],
+    ["a risk file with another hash", "another hash"],
+    ["settings that do not hash", "settings_hash"],
+    ["settings for a remote strategy", "remote"],
+    ["hosted without its code", "code"],
+    ["not a manifest", "not a manifest"],
+  ])("cannot store a manifest the supervisor would refuse: %s", async (change, fragment) => {
+    await console_.submitBundle("agent-e", { bundle: BUNDLE });
+    let m: Record<string, any> = hosted({ id: id("Agent"), subaccount: sub() });
+    let settings: unknown = SETTINGS;
+    if (change === "a risk file outside the release")
+      m.risk = { name: "risk.missing.yaml", hash: "00".repeat(32) };
+    if (change === "a risk file with another hash")
+      m.risk = { name: "risk.pm_updown.yaml", hash: sha256(riskText("risk.yaml")) };
+    if (change === "settings that do not hash") settings = { other: 1 };
+    if (change === "settings for a remote strategy")
+      m = remote({ id: m.id, subaccount: m.subaccount });
+    if (change === "hosted without its code")
+      m.code = { hash: "ef".repeat(32), entry: "strategy:Strategy" };
+    if (change === "not a manifest") m.limits = {};
+
+    const [status, message] = await refusal(
+      console_.submitManifest("agent-e", { manifest: m, settings }),
+    );
+
+    expect(status).toBe(400);
+    expect(message).toContain(fragment);
+    expect(await main("SELECT 1 FROM manifests WHERE strategy = $1", [m.id])).toEqual([]);
+  });
+});
+
+describe("a human", () => {
+  /** A hosted strategy whose version a human has reviewed, with the supervisor's item key. */
+  async function reviewed() {
+    const m = hosted({ id: id("Agent"), subaccount: sub() });
+    await console_.submitBundle("agent-a", { bundle: BUNDLE });
+    await console_.submitManifest("agent-a", { manifest: m, settings: SETTINGS });
+    await main("UPDATE strategies SET item_public_key = $2 WHERE id = $1", [m.id, ITEM_KEY]);
+    return m as unknown as Manifest;
+  }
+
+  test("registers exactly the version reviewed, under no agent's identity", async () => {
+    const m = await reviewed();
+    const registration = await buildEnableV2(m, ITEM_KEY);
+
+    await console_.register({ registration, assertion: ASSERTION });
+
+    const rows = await items("SELECT * FROM registrations WHERE strategy = $1", [m.id]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].id).toBe(registration.id);
+    expect(canonicalize(rows[0].body)).toBe(canonicalize(registration.body));
+    expect(JSON.stringify(rows[0])).not.toContain("agent-a");
+  });
+
+  test("cannot register a version that is not the one stored, or with another item key", async () => {
+    const m = await reviewed();
+    const changed = await buildEnableV2({ ...m, title: "not what was stored" }, ITEM_KEY);
+    const otherKey = await buildEnableV2(m, "A".repeat(43));
+    const v1 = { registration: { id: "x", body: { version: 1 } }, assertion: ASSERTION };
+
+    expect(
+      await refusal(console_.register({ registration: changed, assertion: ASSERTION })),
+    ).toEqual([400, "manifest is not the one stored"]);
+    expect(
+      (await refusal(console_.register({ registration: otherKey, assertion: ASSERTION })))[0],
+    ).toBe(400);
+    expect((await refusal(console_.register(v1)))[1]).toMatch(/^version 1 is retired/);
+    expect((await refusal(console_.register({ registration: changed })))[1]).toBe(
+      "missing assertion",
+    );
+    expect(await items("SELECT 1 FROM registrations WHERE strategy = $1", [m.id])).toEqual([]);
+  });
+
+  test("approves only an item that waits for approval", async () => {
+    const strategy = id("Remote");
+    const expires_at = new Date(Date.now() + 60_000).toISOString();
+    const item = await host.place(strategy, "req-00000001", { kind: "open" }, { expires_at });
+    const done = await host.place(strategy, "req-00000002", { kind: "open" }, { expires_at });
+    await host.receipt(done, "accepted");
+
+    expect((await console_.pending()).map((p) => p.id)).toContain(item);
+    await console_.approve({ item, assertion: ASSERTION });
+
+    expect(await items("SELECT item FROM approvals WHERE item = $1", [item])).toEqual([{ item }]);
+    const tried = [
+      { item: done, assertion: ASSERTION },
+      { item: "cd".repeat(32), assertion: ASSERTION },
+      { item: "../x", assertion: ASSERTION },
+      { item, assertion: { signature: "" } },
+    ];
+    const statuses = [];
+    for (const t of tried) statuses.push((await refusal(console_.approve(t)))[0]);
+    expect(statuses).toEqual([404, 404, 400, 400]);
+    expect(await items("SELECT item FROM approvals WHERE item = $1", [done])).toEqual([]);
+  });
+
+  test("enters keys only into the slots of the approved manifest, each for its own recipient", async () => {
+    const request = vector("key_intake.v2.json").request;
+    const approved = vector("manifest.json").valid[0];
+    await agentStrategy(store.mainAdmin, {
+      id: "SmaStrike-002",
+      agent: "agent-a",
+      subaccount: "sub-btc-01",
+    });
+    // The request names the vector's manifest; this strategy has none approved yet.
+    expect((await refusal(console_.submitKeys({ request, assertion: ASSERTION })))[1]).toBe(
+      "keys are entered only for the manifest approved",
+    );
+    await main(
+      "INSERT INTO manifests (hash, strategy, body, submitted_by) VALUES ($1, $2, $3, 'agent-a')",
+      [approved.hash, "SmaStrike-002", JSON.stringify(approved.manifest)],
+    );
+    await main("UPDATE strategies SET approved_hash = $1 WHERE id = 'SmaStrike-002'", [
+      approved.hash,
+    ]);
+
+    await console_.submitKeys({ request, assertion: ASSERTION });
+
+    const rows = await items(
+      "SELECT role, recipient FROM key_requests WHERE id = $1 ORDER BY role",
+      [request.id],
+    );
+    expect(rows).toEqual([
+      { role: "main-read", recipient: "supervisor" },
+      { role: "main-trade", recipient: "signer" },
+    ]);
+    const swapped = structuredClone(request);
+    swapped.envelopes["main-read"] = request.envelopes["main-trade"];
+    swapped.envelopes["main-trade"] = request.envelopes["main-read"];
+    swapped.body.envelopes = {
+      "main-read": request.body.envelopes["main-trade"],
+      "main-trade": request.body.envelopes["main-read"],
+    };
+    swapped.id = hashOf(swapped.body);
+    expect(
+      (await refusal(console_.submitKeys({ request: swapped, assertion: ASSERTION })))[1],
+    ).toContain("wrong recipient");
+    const elsewhere = structuredClone(request);
+    elsewhere.body.subaccount = "other";
+    elsewhere.id = hashOf(elsewhere.body);
+    expect(
+      (await refusal(console_.submitKeys({ request: elsewhere, assertion: ASSERTION })))[1],
+    ).toContain("subaccount");
+  });
+
+  test("sees a read key's fingerprint, where its agent only learns that the slot is filled", async () => {
+    const approved = vector("manifest.json").valid[0];
+    const strategy = id("Agent");
+    const body = { ...approved.manifest, id: strategy, subaccount: sub() };
+    await agentStrategy(store.mainAdmin, {
+      id: strategy,
+      agent: "agent-a",
+      subaccount: body.subaccount,
+      manifest: { hash: manifestHash(body), body },
+    });
+    expect((await console_.humanStrategy(strategy))?.readKeys).toEqual({ "main-read": null });
+    expect((await console_.agentStrategy("agent-a", strategy)).readKeys).toEqual({
+      "main-read": false,
+    });
+
+    await main(
+      "INSERT INTO strategy_secrets (strategy, kind, sealed, public_info) VALUES ($1, 'okx_read:main-read', 'SEALED-CIPHERTEXT', 'fp0123456789')",
+      [strategy],
+    );
+
+    expect((await console_.humanStrategy(strategy))?.readKeys).toEqual({
+      "main-read": "fp0123456789",
+    });
+    expect((await console_.agentStrategy("agent-a", strategy)).readKeys).toEqual({
+      "main-read": true,
+    });
+  });
+
+  test("reads the risk file a manifest names, as the release has it, and nothing else", async () => {
+    const text = riskText("risk.yaml");
+
+    expect(await console_.riskFile("risk.yaml")).toEqual({
+      name: "risk.yaml",
+      hash: sha256(text),
+      text,
+    });
+    for (const name of ["risk.none.yaml", "strategy.collar.yaml", "../risk.yaml", "risk.yaml/.."]) {
+      expect(await console_.riskFile(name)).toBeNull();
+    }
+  });
+});
+
+describe("an order request", () => {
+  async function live(agent: string, over: Record<string, unknown> = {}) {
+    const body = remote({ id: id("Remote"), subaccount: sub(), ...over });
+    await agentStrategy(store.mainAdmin, {
+      id: body.id,
+      agent,
+      subaccount: body.subaccount,
+      manifest: { hash: manifestHash(body as Manifest), body },
+    });
+    return body.id as string;
+  }
+  const order = (strategy: string, requestId: string, slot = "main-trade") => ({
+    version: 1,
+    type: "order_request",
+    strategy,
+    request_id: requestId,
+    slot,
+    action: { kind: "cancel", parent: "req-00000000" },
+  });
+
+  test("is taken only for a remote strategy a human approved and enabled, on a trade slot", async () => {
+    const idle = id("Remote");
+    await agentStrategy(store.mainAdmin, { id: idle, agent: "agent-o", subaccount: sub() });
+    const off = await live("agent-o");
+    await main("UPDATE strategies SET enabled = false WHERE id = $1", [off]);
+    const hostedOne = hosted({ id: id("Agent"), subaccount: sub() });
+    await agentStrategy(store.mainAdmin, {
+      id: hostedOne.id,
+      agent: "agent-o",
+      subaccount: hostedOne.subaccount,
+      manifest: { hash: manifestHash(hostedOne as Manifest), body: hostedOne },
+    });
+    const on = await live("agent-o");
+
+    const ask = (s: string, slot?: string) =>
+      refusal(console_.submitOrderRequest("agent-o", { request: order(s, "req-00000001", slot) }));
+    expect((await ask(idle))[1]).toContain("is not live");
+    expect((await ask(off))[1]).toContain("is not live");
+    expect((await ask(hostedOne.id))[1]).toContain("is hosted");
+    expect((await ask(on, "main-read"))[1]).toContain("is not a trade slot");
+    expect(
+      (
+        await refusal(
+          console_.submitOrderRequest("agent-p", { request: order(on, "req-00000001") }),
+        )
+      )[0],
+    ).toBe(404);
+    expect(await items("SELECT 1 FROM order_requests WHERE agent = 'agent-o'")).toEqual([]);
+  });
+
+  test("is one of a bounded number an agent may have waiting for hosts at once", async () => {
+    const tight = service({ ...LIMITS, maxWaiting: 2 });
+    const s = await live("agent-w");
+    await tight.submitOrderRequest("agent-w", { request: order(s, "req-00000001") });
+    await tight.submitOrderRequest("agent-w", { request: order(s, "req-00000002") });
+
+    expect(
+      (
+        await refusal(tight.submitOrderRequest("agent-w", { request: order(s, "req-00000003") }))
+      )[1],
+    ).toContain("wait for their answers");
+    // The same request again is no new request.
+    await tight.submitOrderRequest("agent-w", { request: order(s, "req-00000002") });
+    await host.place(s, "req-00000001", order(s, "req-00000001").action);
+    await expect(
+      tight.submitOrderRequest("agent-w", { request: order(s, "req-00000003") }),
+    ).resolves.toMatchObject({
+      status: "requested",
+    });
+  });
+
+  test("lists with what became of each: placed, refused, expired or still waiting", async () => {
+    const s = await live("agent-l");
+    for (const r of ["req-00000001", "req-00000002", "req-00000003", "req-00000004"]) {
+      await console_.submitOrderRequest("agent-l", { request: order(s, r) });
+    }
+    const item = await host.place(s, "req-00000001", order(s, "req-00000001").action);
+    await host.receipt(item, "canceled", { detail: "done" });
+    await host.refuse(s, "req-00000002", "over the cap");
+    await host.age(s, "req-00000003");
+
+    const listed = await console_.agentOrders("agent-l", s);
+
+    expect(Object.fromEntries(listed.map((o) => [o.request_id, o.status]))).toEqual({
+      "req-00000001": "canceled",
+      "req-00000002": "refused",
+      "req-00000003": "expired",
+      "req-00000004": "requested",
+    });
+    expect(await console_.humanOrders(s)).toEqual(listed);
+  });
+});
+
+describe("the console's roles", () => {
+  test("cannot write an item or a receipt, or change or remove any row of the item store", async () => {
+    const url = store.itemsAdmin;
+    const refused = /permission denied/;
+    await expect(
+      asRole(
+        url,
+        "item_console",
+        "INSERT INTO items (id, strategy, nonce, body, signature) VALUES (repeat('a', 64), 'S', 1, '{}', 's')",
+      ),
+    ).rejects.toThrow(refused);
+    await expect(
+      asRole(
+        url,
+        "item_console",
+        "INSERT INTO receipts (seq, id, body, signature) VALUES (999, repeat('b', 64), '{}', 's')",
+      ),
+    ).rejects.toThrow(refused);
+    const column = {
+      items: "body",
+      receipts: "body",
+      approvals: "signature",
+      registrations: "body",
+      order_requests: "body",
+      key_requests: "envelope",
+    };
+    for (const [table, c] of Object.entries(column)) {
+      await expect(asRole(url, "item_console", `DELETE FROM ${table}`)).rejects.toThrow(refused);
+      await expect(asRole(url, "item_console", `UPDATE ${table} SET ${c} = ${c}`)).rejects.toThrow(
+        refused,
+      );
+    }
+  });
+
+  test("in the main database, append what agents submit and change nothing the engine keeps", async () => {
+    const url = store.mainAdmin;
+    const refused = /permission denied/;
+    for (const table of [
+      "strategies",
+      "manifests",
+      "code_bundles",
+      "strategy_settings",
+      "submissions",
+      "enable_requests",
+      "strategy_secrets",
+      "risk_files",
+    ]) {
+      await expect(asRole(url, "arb_console", `DELETE FROM ${table}`)).rejects.toThrow(refused);
+    }
+    await expect(
+      asRole(url, "arb_console", "UPDATE strategies SET enabled = true"),
+    ).rejects.toThrow(refused);
+    await expect(
+      asRole(url, "arb_console", "UPDATE strategies SET approved_hash = NULL"),
+    ).rejects.toThrow(refused);
+    await expect(
+      asRole(
+        url,
+        "arb_console",
+        "INSERT INTO risk_files (name, text, hash) VALUES ('risk.x.yaml', '', repeat('0', 64))",
+      ),
+    ).rejects.toThrow(refused);
+    await expect(asRole(url, "arb_console", "SELECT sealed FROM strategy_secrets")).rejects.toThrow(
+      refused,
+    );
+    await expect(
+      asRole(url, "arb_console", "SELECT public_info FROM strategy_secrets"),
+    ).resolves.toBeTruthy();
+    for (const table of ["orders", "trading_state", "strategy_accounts"]) {
+      await expect(
+        asRole(url, "arb_console", `UPDATE ${table} SET strategy = strategy`),
+      ).rejects.toThrow();
+    }
+  });
+
+  test("no engine role reaches the console's schema, and the console's own does not own it", async () => {
+    for (const role of ["arb_supervisor", "arb_strategy"]) {
+      for (const table of ["web.user", "web.apikey", "web.agent", "web.mcp_audit", "web.session"]) {
+        await expect(asRole(store.mainAdmin, role, `SELECT 1 FROM ${table}`)).rejects.toThrow(
+          /permission denied/,
+        );
+      }
+    }
+    const [{ owner }] = await main(
+      "SELECT pg_get_userbyid(nspowner) AS owner FROM pg_namespace WHERE nspname = 'web'",
+    );
+    expect(owner).toBe(SCHEMA_OWNER);
+    await expect(
+      asRole(store.mainAdmin, "arb_console", "CREATE TABLE web.x (a int)"),
+    ).rejects.toThrow(/permission denied/);
+  });
+
+  test("each side's migrations touch only their own schema", async () => {
+    // The console's owner holds only what is in its schemas, and may change no engine table.
+    const owned = await main(
+      "SELECT DISTINCT n.nspname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace " +
+        "WHERE pg_get_userbyid(c.relowner) = $1 AND n.nspname <> 'pg_toast' ORDER BY 1",
+      [SCHEMA_OWNER],
+    );
+    expect(owned.map((r) => r.nspname)).toEqual(["web", "web_migrations"]);
+    const foreign = await main(
+      "SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace " +
+        "WHERE n.nspname IN ('web', 'web_migrations') AND pg_get_userbyid(c.relowner) <> $1",
+      [SCHEMA_OWNER],
+    );
+    expect(foreign).toEqual([]);
+    const [{ can }] = await main(
+      "SELECT bool_or(has_table_privilege($1, c.oid, 'INSERT, UPDATE, DELETE, TRUNCATE')) AS can " +
+        "FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind = 'r'",
+      [SCHEMA_OWNER],
+    );
+    expect(can).toBe(false);
+    // The engine's SQL files never name the console's schema.
+    const dir = new URL("../../engine/src/arb/store/migrations/", import.meta.url);
+    for (const file of readdirSync(dir).filter((f) => f.endsWith(".sql"))) {
+      expect(readFileSync(new URL(file, dir), "utf8")).not.toMatch(/\bweb\./);
+    }
+    // And the console's never name a table outside it.
+    const web = new URL("../drizzle/", import.meta.url);
+    for (const file of readdirSync(web).filter((f) => f.endsWith(".sql"))) {
+      const text = readFileSync(new URL(file, web), "utf8");
+      for (const table of text.matchAll(
+        /(?:TABLE|ON|INTO|REFERENCES)\s+("?[a-z_]+"?\.)?"?([a-z_]+)"?/g,
+      )) {
+        if (["SCHEMA", "SEQUENCE"].includes(table[2].toUpperCase())) continue;
+        expect([`"web".`, "web.", undefined], `${file}: ${table[0]}`).toContain(table[1]);
+      }
+    }
+  });
+});
+
+describe("a strategy's state, as the human and its agent read it", () => {
+  /** Read the same from the human's console, the agent's strategy and the agent's list. */
+  async function stateOf(s: ConsoleService, strategy: string) {
+    const human = (await s.humanStrategy(strategy))?.state;
+    expect((await s.agentStrategy("agent-a", strategy)).state).toEqual(human);
+    const listed = (await s.agentStrategies("agent-a")).find((x) => x.id === strategy);
+    expect(listed?.state).toEqual(human);
+    return human;
+  }
+  // The supervisor applies a registration it verified: played by writing its row.
+  const supervisor = (strategy: string, enabled: boolean, approved: string) =>
+    main("UPDATE strategies SET enabled = $2, approved_hash = $3 WHERE id = $1", [
+      strategy,
+      enabled,
+      approved,
+    ]);
+  async function submitted() {
+    const m = hosted({ id: id("Agent"), subaccount: sub() });
+    await console_.submitBundle("agent-a", { bundle: BUNDLE });
+    await console_.submitManifest("agent-a", { manifest: m, settings: SETTINGS });
+    await main("UPDATE strategies SET item_public_key = $2 WHERE id = $1", [m.id, ITEM_KEY]);
+    return m as unknown as Manifest;
+  }
+
+  test("follows a request, approval, its hold, keys, a next version and taking it off", async () => {
+    const s = service();
+    const m = await submitted();
+    const h = manifestHash(m);
+    expect(await stateOf(s, m.id)).toEqual({ state: "draft", slots: [] });
+
+    await console_.requestEnable("agent-a", { strategy: m.id, manifest: h });
+    expect(await stateOf(s, m.id)).toEqual({ state: "enable_requested", slots: [] });
+
+    // Signed, and not decided by the signer yet: still waiting for approval as far as anything shows.
+    const signed = await buildEnableV2(m, ITEM_KEY);
+    await console_.register({ registration: signed, assertion: ASSERTION });
+    expect(await stateOf(s, m.id)).toEqual({ state: "enable_requested", slots: [] });
+
+    // The signer holds it; the supervisor may apply it meanwhile.
+    const about = { strategy: m.id, registration: signed.id };
+    await host.decision("held", about, { hold_ends: "2026-12-09T00:10:00Z" });
+    await supervisor(m.id, true, h);
+    expect(await stateOf(s, m.id)).toEqual({
+      state: "held",
+      slots: [],
+      hold_ends: "2026-12-09T00:10:00Z",
+    });
+    expect(await s.humanStrategy(m.id)).toMatchObject({ running: true });
+
+    // Applied: both slots of the manifest wait, the read slot first.
+    await host.decision("applied", about, { detail: `${m.id} is live on ${m.subaccount}` });
+    expect(await stateOf(s, m.id)).toEqual({
+      state: "waiting_for_keys",
+      slots: ["main-read", "main-trade"],
+    });
+
+    await main(
+      "INSERT INTO strategy_secrets (strategy, kind, sealed, public_info) VALUES ($1, 'okx_read:main-read', 'SEALED', 'fp0123456789')",
+      [m.id],
+    );
+    expect(await stateOf(s, m.id)).toEqual({ state: "waiting_for_keys", slots: ["main-trade"] });
+
+    // A trade key the signer held and then refused is no key; one it applied is.
+    const trade = (request: string) => ({
+      strategy: m.id,
+      key_request: request,
+      slot: "main-trade",
+    });
+    await host.decision("held", trade("7a".repeat(32)), { hold_ends: "2026-12-09T00:20:00Z" });
+    await host.decision("refused", trade("7a".repeat(32)), { detail: "expired" });
+    expect(await stateOf(s, m.id)).toEqual({ state: "waiting_for_keys", slots: ["main-trade"] });
+    await host.decision("held", trade("7b".repeat(32)), { hold_ends: "2026-12-09T00:30:00Z" });
+    await host.decision("applied", trade("7b".repeat(32)), { detail: "stored" });
+    expect(await stateOf(s, m.id)).toEqual({ state: "running", slots: [] });
+
+    const next = { ...m, title: "the next version", previous: h };
+    await console_.submitManifest("agent-a", { manifest: next, settings: SETTINGS });
+    await console_.requestEnable("agent-a", { strategy: m.id, manifest: manifestHash(next) });
+    expect(await stateOf(s, m.id)).toEqual({ state: "new_version", slots: [] });
+
+    await supervisor(m.id, false, h);
+    // Taken off with the next version asked for: that request waits for approval.
+    expect(await stateOf(s, m.id)).toEqual({ state: "enable_requested", slots: [] });
+    expect(await s.humanStrategy(m.id)).toMatchObject({ running: false });
+  });
+
+  test("taken off with nothing asked, refused with the signer's reason, undone in its hold", async () => {
+    const s = service();
+    const m = await submitted();
+    const h = manifestHash(m);
+    await supervisor(m.id, false, h);
+    expect(await stateOf(s, m.id)).toEqual({ state: "taken_off", slots: [] });
+
+    const other = await submitted();
+    await console_.requestEnable("agent-a", { strategy: other.id, manifest: manifestHash(other) });
+    const signed = await buildEnableV2(other, ITEM_KEY);
+    await console_.register({ registration: signed, assertion: ASSERTION });
+    await host.decision(
+      "refused",
+      { strategy: other.id, registration: signed.id },
+      {
+        detail: "expired",
+      },
+    );
+    expect(await stateOf(s, other.id)).toEqual({ state: "refused", slots: [], reason: "expired" });
+
+    // Undone in its hold after the supervisor applied it: taken off, though the row says enabled.
+    const third = await submitted();
+    const h3 = manifestHash(third);
+    await console_.requestEnable("agent-a", { strategy: third.id, manifest: h3 });
+    const undone = await buildEnableV2(third, ITEM_KEY);
+    await console_.register({ registration: undone, assertion: ASSERTION });
+    const about = { strategy: third.id, registration: undone.id };
+    await host.decision("held", about, { hold_ends: "2026-12-09T00:40:00Z" });
+    await supervisor(third.id, true, h3);
+    await host.decision("undone", about);
+    expect(await stateOf(s, third.id)).toEqual({ state: "taken_off", slots: [] });
+  });
+});
+
+describe("the console shutting down", () => {
+  test("holds no connection to either database once it has closed them", async () => {
+    // Every connection both pools can hold, so closing has some to end.
+    await Promise.all(
+      Array.from({ length: 5 }, () => mainPool().query("SELECT pg_sleep(0.05)")).concat(
+        Array.from({ length: 5 }, () => itemStore().execute("SELECT pg_sleep(0.05)")),
+      ),
+    );
+    const watcher = new pg.Client({ connectionString: store.mainAdmin });
+    await watcher.connect();
+    try {
+      await closeDatabases();
+      const { rows } = await watcher.query(
+        "SELECT count(*)::int AS n FROM pg_stat_activity " +
+          "WHERE datname = ANY($1) AND pid <> pg_backend_pid()",
+        [[new URL(store.mainAdmin).pathname.slice(1), new URL(store.itemsAdmin).pathname.slice(1)]],
+      );
+      // Dropping a database ends whatever is still connected to it, with an error to its client.
+      expect(rows[0].n).toBe(0);
+    } finally {
+      await watcher.end();
+    }
+  });
+});

@@ -12,6 +12,20 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    # The node tests each start a real NautilusTrader process: the suite runs in eight shards,
+    # each test going to shard (its position in the collection) mod 8, so the slow ones spread.
+    # The one test that takes over a minute by itself runs in its own job (`slow`).
+    strategy:
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+    # For tests/test_databases_pg.py, which is skipped without ITEM_STORE_TEST_URL.
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 10
     defaults:
       run:
         working-directory: apps/engine
@@ -21,13 +35,66 @@ jobs:
         with:
           version: "0.11.32"
       - run: uv sync --frozen
-      - run: uv run ruff check .
-      - run: uv run ruff format --check .
-      - run: uv run mypy
-      - run: uv run pytest -q
+      - name: pytest (shard ${{ matrix.shard }})
+        run: |
+          slow='test_a_restart_while_its_open_waits_for_approval_cancels_it_before_deciding_again'
+          uv run pytest --collect-only -q | grep '::' | grep -v "::$slow\$" \
+            | awk -v k=${{ matrix.shard }} '(NR - 1) % 8 == k' > shard.txt
+          test -s shard.txt
+          tr '\n' '\0' < shard.txt | xargs -0 uv run pytest -q
+        env:
+          ITEM_STORE_TEST_URL: postgresql://postgres@localhost:5432/postgres
+
+  slow:
+    # A restarted seller node cancelling its waiting open and deciding again: over a minute by
+    # itself, and it needs no database. Its name here must match the one excluded above.
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/engine
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          version: "0.11.32"
+      - run: uv sync --frozen
+      - run: uv run pytest -q "tests/test_hosted_seller.py::test_a_restart_while_its_open_waits_for_approval_cancels_it_before_deciding_again"
+
+  lint:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/engine
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          version: "0.11.32"
+      - run: uv sync --frozen
+      - run: uv run ruff check . && uv run ruff format --check . && uv run mypy
+
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec vp check
+      - run: pnpm --filter @sunshine/signer typecheck
+      - run: pnpm --filter @sunshine/web typecheck
+      - run: pnpm --filter @sunshine/web build
+      - run: pnpm --filter @sunshine/web test
 
   ts:
     runs-on: ubuntu-latest
+    # The signer's unit tests run in two shards; the database tests in the second.
+    strategy:
+      matrix:
+        shard: [1, 2]
     services:
       postgres:
         image: postgres:17
@@ -43,20 +110,22 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm exec vp check
-      - run: pnpm --filter @sunshine/signer typecheck
-      - run: pnpm --filter @sunshine/web typecheck
-      - run: pnpm --filter @sunshine/web build
-      - run: pnpm --filter @sunshine/signer test
-      - run: pnpm --filter @sunshine/signer test:db
+      - run: pnpm --filter @sunshine/signer test --shard=${{ matrix.shard }}/2
+      - if: matrix.shard == 2
+        run: pnpm --filter @sunshine/signer test:db
         env:
           ITEM_STORE_TEST_URL: postgresql://postgres@localhost:5432/postgres
+      - if: matrix.shard == 2
+        run: pnpm --filter @sunshine/web test:db
+        env:
+          WEB_TEST_URL: postgresql://postgres@localhost:5432/postgres
 
   images:
     # The deploy images must build; nothing is pushed.
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        dockerfile: [apps/signer/Dockerfile, apps/web/Dockerfile, apps/engine/Dockerfile.v2]
     steps:
       - uses: actions/checkout@v7
-      - run: docker build -f apps/signer/Dockerfile .
-      - run: docker build -f apps/web/Dockerfile .
-      - run: docker build -f apps/engine/Dockerfile.v2 .
+      - run: docker build -f ${{ matrix.dockerfile }} .

@@ -1,0 +1,101 @@
+"""Checks for the version 2 contract records: manifest, code bundle, registration, order request.
+
+Each check is the schema plus the rules a schema cannot express. The signer and the console
+run the same rules in TypeScript; /contracts/vectors keeps the three in step.
+"""
+
+from __future__ import annotations
+
+import functools
+import json
+import os
+import pathlib
+from collections.abc import Mapping
+from typing import Any
+
+import jsonschema
+from referencing import Registry, Resource
+
+from arb.items.codec import body_hash
+
+# In the repository the contracts sit beside apps/; the image copies them to CONTRACTS_DIR.
+CONTRACTS = pathlib.Path(
+    os.environ.get("CONTRACTS_DIR") or pathlib.Path(__file__).resolve().parents[5] / "contracts"
+)
+MAX_BUNDLE_BYTES = 1_048_576
+
+
+@functools.cache
+def validator(name: str) -> jsonschema.Draft202012Validator:
+    schemas = {
+        s["$id"]: s
+        for s in (json.loads(p.read_text()) for p in (CONTRACTS / "schemas").glob("*.json"))
+    }
+    registry: Registry[Any] = Registry().with_resources(
+        (i, Resource.from_contents(s)) for i, s in schemas.items()
+    )
+    root = schemas[f"https://sunshine.local/contracts/{name}.schema.json"]
+    return jsonschema.Draft202012Validator(root, registry=registry)
+
+
+def _schema_problems(name: str, record: Any) -> list[str]:
+    return [
+        f"{'/'.join(str(p) for p in e.absolute_path) or '.'}: {e.message}"
+        for e in validator(name).iter_errors(record)
+    ]
+
+
+def manifest_hash(manifest: Mapping[str, Any]) -> str:
+    return body_hash(manifest)
+
+
+def manifest_problems(manifest: Any) -> list[str]:
+    """Empty when the manifest is approvable as far as its own text goes."""
+    problems = _schema_problems("manifest", manifest)
+    if problems:
+        return problems
+    slots = [k["slot"] for k in manifest["keys"]]
+    if len(set(slots)) != len(slots):
+        problems.append("keys: slot names repeat")
+    return problems
+
+
+def trade_slots(manifest: Mapping[str, Any]) -> list[str]:
+    return [k["slot"] for k in manifest["keys"] if k["permission"] == "trade"]
+
+
+def read_slots(manifest: Mapping[str, Any]) -> list[str]:
+    return [k["slot"] for k in manifest["keys"] if k["permission"] == "read"]
+
+
+def bundle_hash(bundle: Mapping[str, Any]) -> str:
+    return body_hash(bundle)
+
+
+def bundle_problems(bundle: Any) -> list[str]:
+    problems = _schema_problems("code_bundle", bundle)
+    if problems:
+        return problems
+    size = sum(len(text.encode()) for text in bundle["files"].values())
+    if size > MAX_BUNDLE_BYTES:
+        problems.append(f"files: {size} bytes, more than {MAX_BUNDLE_BYTES}")
+    return problems
+
+
+def registration_v2_problems(registration: Any) -> list[str]:
+    """Empty when the registration is well formed and its id is its body's hash."""
+    problems = _schema_problems("registration.v2", registration)
+    if problems:
+        return problems
+    body = registration["body"]
+    if body_hash(body) != registration["id"]:
+        problems.append("id: not the hash of the body")
+    if body["action"] == "enable":
+        problems += [f"manifest/{p}" for p in manifest_problems(body["manifest"])]
+        if body["manifest"]["id"] != body["strategy"]:
+            problems.append("strategy: differs from the manifest's id")
+    return problems
+
+
+def order_request_problems(request: Any) -> list[str]:
+    return _schema_problems("order_request", request)

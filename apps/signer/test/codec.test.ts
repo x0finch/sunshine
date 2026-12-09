@@ -15,7 +15,7 @@ import type { ReceiptBody } from "../src/types.ts";
 
 interface Vector {
   name: string;
-  schema: "item" | "receipt";
+  schema: "item.v2" | "receipt";
   body: Record<string, unknown>;
   canonical: string;
   id: string;
@@ -36,8 +36,8 @@ describe("shared vectors", () => {
     expect(sealed.id).toBe(c.id);
     expect(sealed.signature).toBe(c.signature);
     expect(verify(sealed, PUBLIC)).toBe(true);
-    expect(c.schema === "item" ? clientOrderId(c.id) : undefined).toBe(c.client_order_id);
-    const valid = c.schema === "item" ? isItem(sealed) : isReceipt(sealed);
+    expect(c.schema === "item.v2" ? clientOrderId(c.id) : undefined).toBe(c.client_order_id);
+    const valid = c.schema === "item.v2" ? isItem(sealed) : isReceipt(sealed);
     expect(valid).toBe(true);
   });
 });

@@ -5,7 +5,7 @@ import hashlib
 import hmac
 import os
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
@@ -31,7 +31,25 @@ LONG_HISTORY_PAUSE_SECS = 0.25
 
 
 class OkxError(Exception):
-    pass
+    def __init__(self, message: str, code: str | None = None) -> None:
+        super().__init__(message)
+        # The venue's own error code, when it answered with one.
+        self.code = code
+
+
+# OKX's code for an instrument id it does not list.
+UNKNOWN_INSTRUMENT = "51001"
+
+
+@dataclass(frozen=True, slots=True)
+class WorkingOrder:
+    """An order working at the venue, as its order list shows it."""
+
+    instrument: str
+    # Empty for an order placed without one (by hand on the venue's site, for instance).
+    client_order_id: str
+    side: str
+    size: Decimal
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,10 +61,26 @@ class AccountSnapshot:
     positions: dict[str, Decimal]
     # Venue-reported floating profit on the option positions, in coin.
     unrealized: Decimal = Decimal(0)
+    # The venue's average open price of each position, where it reports one.
+    avg_prices: dict[str, Decimal] = field(default_factory=dict)
 
 
 def _decimal(raw: Any) -> Decimal | None:
     return Decimal(raw) if raw not in (None, "") else None
+
+
+def _contract(row: dict[str, Any], family: str) -> OptionContract:
+    return OptionContract(
+        instrument_id=row["instId"],
+        family=family,
+        kind=OptionKind.PUT if row["optType"] == "P" else OptionKind.CALL,
+        strike=Decimal(row["stk"]),
+        expiry=datetime.fromtimestamp(int(row["expTime"]) / 1000, UTC),
+        multiplier=Decimal(row["ctVal"]) * Decimal(row["ctMult"]),
+        lot_size=Decimal(row["lotSz"]),
+        min_quantity=Decimal(row["minSz"]),
+        price_tick=Decimal(row["tickSz"]),
+    )
 
 
 class OkxRest:
@@ -61,7 +95,10 @@ class OkxRest:
         self._demo = demo
         self._check_time_ms = check_time_ms
         self._client = httpx.Client(
-            base_url=BASE_URL, timeout=HTTP_TIMEOUT_SECS, headers={"User-Agent": USER_AGENT}
+            # Only a local rehearsal points this at a fake venue.
+            base_url=os.environ.get("OKX_REST_BASE_URL") or BASE_URL,
+            timeout=HTTP_TIMEOUT_SECS,
+            headers={"User-Agent": USER_AGENT},
         )
 
     def close(self) -> None:
@@ -83,7 +120,8 @@ class OkxRest:
         response.raise_for_status()
         body = response.json()
         if body.get("code") != "0":
-            raise OkxError(f"{path}: code {body.get('code')} {body.get('msg')}")
+            code = str(body.get("code"))
+            raise OkxError(f"{path}: code {code} {body.get('msg')}", code)
         data: list[Any] = body["data"]
         return data
 
@@ -185,17 +223,7 @@ class OkxRest:
             if row.get("state") != "live":
                 continue
             symbol = row["instId"]
-            contract = OptionContract(
-                instrument_id=symbol,
-                family=family,
-                kind=OptionKind.PUT if row["optType"] == "P" else OptionKind.CALL,
-                strike=Decimal(row["stk"]),
-                expiry=datetime.fromtimestamp(int(row["expTime"]) / 1000, UTC),
-                multiplier=Decimal(row["ctVal"]) * Decimal(row["ctMult"]),
-                lot_size=Decimal(row["lotSz"]),
-                min_quantity=Decimal(row["minSz"]),
-                price_tick=Decimal(row["tickSz"]),
-            )
+            contract = _contract(row, family)
             ticker = tickers.get(symbol, {})
             bid, ask = _decimal(ticker.get("bidPx")), _decimal(ticker.get("askPx"))
             quotes.append(
@@ -210,6 +238,44 @@ class OkxRest:
                 )
             )
         return quotes
+
+    def instrument(self, symbol: str, family: str) -> OptionContract | None:
+        """One option's terms from the venue's definition, or None if it is not listed."""
+        try:
+            rows = self._get(
+                "/api/v5/public/instruments",
+                {"instType": "OPTION", "instFamily": family, "instId": symbol},
+                signed=False,
+            )
+        except OkxError as error:
+            # Asked for one id, OKX answers an error, not an empty list, when it lists none.
+            if error.code == UNKNOWN_INSTRUMENT:
+                return None
+            raise
+        row = next((r for r in rows if r.get("instId") == symbol), None)
+        if row is None or row.get("state", "live") != "live":
+            return None
+        return _contract(row, family)
+
+    def option_quote(self, contract: OptionContract) -> OptionQuote:
+        """Book, mark and Black-Scholes delta of one option, as the venue has them now."""
+        snap = self.snapshot(contract.instrument_id)
+        greeks = self._get(
+            "/api/v5/public/opt-summary", {"instFamily": contract.family}, signed=False
+        )
+        row: dict[str, Any] = next(
+            (r for r in greeks if r.get("instId") == contract.instrument_id), {}
+        )
+        delta = _decimal(row.get("deltaBS"))
+        return OptionQuote(
+            contract=contract,
+            bid=snap.bid,
+            ask=snap.ask,
+            delta=delta,
+            mark=snap.mark,
+            ts=snap.ts,
+            greeks_ts=snap.ts if delta is not None else None,
+        )
 
     def snapshot(self, symbol: str) -> Snapshot:
         """Top of book and mark of one contract, as the venue has them right now.
@@ -230,6 +296,23 @@ class OkxRest:
             ts=datetime.now(UTC),
         )
 
+    def working_orders(self, family: str) -> list[WorkingOrder]:
+        """The account's orders still working at the venue, of any placer."""
+        rows = self._get(
+            "/api/v5/trade/orders-pending",
+            {"instType": "OPTION", "instFamily": family},
+            signed=True,
+        )
+        return [
+            WorkingOrder(
+                instrument=str(row["instId"]),
+                client_order_id=str(row.get("clOrdId") or ""),
+                side=str(row.get("side", "")),
+                size=_decimal(row.get("sz")) or Decimal(0),
+            )
+            for row in rows
+        ]
+
     def account(self, currency: str, family: str) -> AccountSnapshot:
         balance = self._get("/api/v5/account/balance", {"ccy": currency}, signed=True)
         equity: Decimal | None = None
@@ -246,10 +329,20 @@ class OkxRest:
             "/api/v5/account/positions", {"instType": "OPTION", "instFamily": family}, signed=True
         )
         positions: dict[str, Decimal] = {}
+        cost: dict[str, Decimal] = {}
         unrealized = Decimal(0)
         for row in rows:
             size = _decimal(row.get("pos"))
             if size:
                 positions[row["instId"]] = positions.get(row["instId"], Decimal(0)) + size
                 unrealized += _decimal(row.get("upl")) or Decimal(0)
-        return AccountSnapshot(datetime.now(UTC), equity, margin_ratio, positions, unrealized)
+                avg = _decimal(row.get("avgPx"))
+                if avg is not None:
+                    cost[row["instId"]] = cost.get(row["instId"], Decimal(0)) + abs(size) * avg
+        # Weighted by size where the venue reports more than one row for an instrument.
+        avg_prices = {
+            i: cost[i] / abs(positions[i]) for i in cost if positions.get(i, Decimal(0)) != 0
+        }
+        return AccountSnapshot(
+            datetime.now(UTC), equity, margin_ratio, positions, unrealized, avg_prices
+        )

@@ -1,5 +1,5 @@
 // Key intake: a human's exchange keys arrive encrypted in the browser to one recipient each,
-// with a passkey signature over the request id. Format: contracts/schemas/key_request.schema.json.
+// with a passkey signature over the request id. Format: contracts/schemas/key_request.v2.schema.json.
 import {
   createCipheriv,
   createDecipheriv,
@@ -131,5 +131,39 @@ export function checkRequest(
     return { ok: false, reason: "envelope does not match the signed hash" };
   }
   if (envelope.recipient !== RECIPIENT[role]) return { ok: false, reason: "wrong recipient" };
+  return { ok: true };
+}
+
+export interface KeyRequestV2Body {
+  version: 2;
+  type: "key_request";
+  strategy: string;
+  subaccount: string;
+  /** Hash of the approved manifest whose slots these are. */
+  manifest: string;
+  nonce: string;
+  expires_at: string;
+  envelopes: Record<string, string>;
+}
+
+/**
+ * A version 2 request's share for one slot, but the passkey: the id, expiry, the envelope's
+ * hash and its recipient, which must be the one the slot's permission names.
+ */
+export function checkRequestV2(
+  id: string,
+  body: KeyRequestV2Body,
+  slot: { slot: string; permission: KeyRole },
+  envelope: Envelope,
+  now: Date,
+): RequestCheck {
+  if (bodyHash({ ...body }) !== id) return { ok: false, reason: "id does not match the body" };
+  if (Date.parse(body.expires_at) <= now.getTime()) return { ok: false, reason: "expired" };
+  if (body.envelopes[slot.slot] !== envelopeHash(envelope)) {
+    return { ok: false, reason: "envelope does not match the signed hash" };
+  }
+  if (envelope.recipient !== RECIPIENT[slot.permission]) {
+    return { ok: false, reason: "wrong recipient" };
+  }
   return { ok: true };
 }

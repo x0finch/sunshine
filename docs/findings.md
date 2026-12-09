@@ -15,6 +15,8 @@ unverified until M0 runs on the demo account.
 | Which delta convention, and how to get Black-Scholes? | The stream carries both; each contract gets one message per convention, and we keep the one marked `BLACK_SCHOLES`. | Verified |
 | Contract multiplier, minimum size, tick | Multiplier 0.01 BTC, lot and minimum 1 contract, tick 0.0001 BTC, inverse, settles in BTC, expires 08:00 UTC. Always read from the instrument, never hard-coded. | Verified on demo |
 | Real OKX option fees vs the backtest's 0.03% | Not checked: the fee endpoint needs credentials. | Open |
+| What happens to settings a strategy's config class refuses? | `add_strategy_from_config` first calls the config class with the settings; if that raises, it makes the config with no arguments and sets each setting as an attribute, and the strategy runs. A misspelt setting is then ignored without a word. Checked by experiment (`tests/test_hosted_seller.py`); the docs are silent. | Verified on `2.0.0rc9` |
+| How does a strategy cancel an order? | `Strategy.cancel_order(client_order_id)` and `modify_order(client_order_id, ...)` take the `ClientOrderId`; passing the order raises `TypeError`. An order the node learned from reconciliation without a claim belongs to no strategy, and `orders_open(strategy_id=...)` does not find it. | Verified on `2.0.0rc9` stubs and by test |
 | What does expiry look like in the framework? | No event at all. The settled position lingers in the framework cache. We take positions from OKX's own positions endpoint and treat "the venue shows flat" as settlement done. | From source and docs; unverified live |
 
 ## Deviations from the spec, and why
@@ -260,6 +262,19 @@ Read from the vendors' current docs; nothing here was run against a real account
 Sources: OKX V5 API reference (www.okx.com/docs-v5/en); Fly.io docs on static egress IPs and
 volume snapshots; Neon docs on connection pooling; WebKit blog posts "Web Push for Web Apps
 on iOS and iPadOS" and "WebKit Features in Safari 16.0".
+
+## Hosted code as a NautilusTrader node (2026-12-09)
+
+Checked against the installed `2.0.0rc9` package and its docs, each by experiment.
+
+| Question | Finding |
+|---|---|
+| Can a Python execution client be registered on a live node? | Yes. `nautilus_trader.live.clients` ships `ExecutionClient` and `ExecutionClientFactory` (docs: "Python Adapter Interface"), and `LiveNodeBuilder.add_exec_client` takes them. Experiment: a client that only overrides `_connect`, `_submit_order`, `_modify_order` and `_cancel_order` receives the strategy's commands, and its `generate_order_*` calls reach the strategy as order events. This is separate from the execution-algorithm gap below. |
+| What must such a client report before orders flow? | An account state. Without one the framework's risk engine denies every order ("No account available for risk checks"). |
+| How long may an order stay unconfirmed? | With reconciliation off, an order left `SUBMITTED` was rejected by the engine after about 30 seconds with reason `INFLIGHT_TIMEOUT` (the docs describe retention under `RetainUnresolved`; it was not what happened). The hosted client therefore reports `OrderAccepted` as soon as the warden has taken the order. |
+| Does the OKX adapter's `proxy_url` cover HTTP and WebSocket? | Yes, both, with an `http://host:port` proxy (HTTP CONNECT). Seen at a recording proxy: `CONNECT www.okx.com:443` for the instrument requests and `CONNECT ws.okx.com:443` for both streams. `http+unix://` is refused as malformed; `unix://` and `socks5://` fail to connect. A Unix-socket proxy therefore needs a loopback relay. |
+| Does a node run inside the hosted confinement? | Yes: own uid, new namespaces, read-only directory, no writable home, default limits. Through the real egress proxy it loaded 841 instruments from OKX's public API and received quotes and index prices; timers fired. About 150 MB resident, 65 to 75 MB charged to the control group, 7 or 8 threads on 4 CPUs. Under a 1 GiB address-space limit it ran with a peak of 950 MB of reservations; unlimited it reserves about 1.8 GiB. |
+| Whose certificates does the adapter trust? | Its HTTP client accepts an authority given in `SSL_CERT_FILE`; its WebSocket client (both transport backends) does not, and fails after the handshake with any privately issued certificate while it works with a publicly trusted one. The docs are silent. The stand-in venue for tests therefore serves its streams without TLS behind the proxy. |
 
 ## Framework gaps, with evidence
 

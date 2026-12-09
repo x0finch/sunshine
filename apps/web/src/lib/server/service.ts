@@ -1,0 +1,729 @@
+// What the console does with the databases, for a signed-in human and for an agent it has
+// authenticated: the checks the engine's control API made before (decision D12 of epic #40),
+// over the rows of `tables.ts`. Nothing here approves, puts live or enters a key: the
+// supervisor and the signing machine verify every passkey over every row themselves, and a
+// remote strategy's host judges every order request with its own gate.
+import { createHash } from "node:crypto";
+import canonicalize from "canonicalize";
+import { bodyHash } from "@sunshine/signer/codec";
+import {
+  bundleHash,
+  bundleProblems,
+  manifestHash,
+  manifestProblems,
+  orderRequestProblems,
+  readSlots,
+  registrationV2Problems,
+  tradeSlots,
+  type CodeBundle,
+  type Manifest,
+  type RegistrationV2Body,
+} from "@sunshine/signer/contracts";
+import { errors, validator } from "@sunshine/signer/schema";
+import type { Json } from "../json.ts";
+import {
+  deriveState,
+  type Decision,
+  type StateFacts,
+  type StrategyState,
+} from "../strategy-state.ts";
+import type {
+  Assertion,
+  ConsoleTables,
+  OrderRequestRow,
+  PendingItem,
+  ReceiptRow,
+  RegistrationRow,
+  StoredManifest,
+  StrategyRow,
+  WrittenItem,
+} from "./tables.ts";
+
+export type Status = 400 | 403 | 404;
+
+/** A request refused, with what the caller may be told. */
+export class Refusal extends Error {
+  readonly status: Status;
+
+  constructor(status: Status, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+const bad = (m: string) => new Refusal(400, m);
+const forbidden = (m: string) => new Refusal(403, m);
+const notFound = (m: string) => new Refusal(404, `not found: ${m}`);
+
+const HASH = /^[0-9a-f]{64}$/;
+const STRATEGY_ID = /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/;
+const AGENT_ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/;
+const RISK_FILE = /^risk(\.[a-z0-9_-]{1,48})?\.yaml$/;
+const ASSERTION_FIELDS = [
+  "credentialId",
+  "authenticatorData",
+  "clientDataJson",
+  "signature",
+] as const;
+const MAX_FIELD = 4096;
+const MAX_SETTINGS_BYTES = 64 * 1024;
+const RECIPIENT = { trade: "signer", read: "supervisor" } as const;
+const RECENT = 100;
+// An order request's answer waits this long for its host; then the agent reads it later.
+const ANSWER_WAIT_MS = 5000;
+const ANSWER_POLL_MS = 200;
+
+export interface Limits {
+  maxStrategies: number;
+  maxStored: number;
+  maxWaiting: number;
+}
+
+export function limitsFromEnv(): Limits {
+  const n = (name: string, fallback: number) => Number(process.env[name] ?? fallback);
+  return {
+    maxStrategies: n("AGENT_MAX_STRATEGIES", 20),
+    maxStored: n("AGENT_MAX_STORED", 500),
+    maxWaiting: n("AGENT_MAX_IN_FLIGHT_ORDERS", 4),
+  };
+}
+
+const sha256 = (text: string) => createHash("sha256").update(text, "utf8").digest("hex");
+const jcsHash = (value: unknown) => sha256(canonicalize(value) ?? "");
+const object = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
+function hash(value: unknown): string {
+  if (typeof value !== "string" || !HASH.test(value)) throw bad("bad hash");
+  return value;
+}
+
+export function agentId(value: unknown): string {
+  if (typeof value !== "string" || !AGENT_ID.test(value)) throw bad("bad agent identity");
+  return value;
+}
+
+export function assertion(value: unknown): Assertion {
+  if (!object(value)) throw bad("missing assertion");
+  const clean = {} as Assertion;
+  for (const f of ASSERTION_FIELDS) {
+    const v = value[f];
+    if (typeof v !== "string" || v === "" || v.length > MAX_FIELD) {
+      throw bad(`bad assertion field ${f}`);
+    }
+    clean[f] = v;
+  }
+  return clean;
+}
+
+/** The contract's rule for `previous`: no two versions replace the same one. */
+export function previousProblem(m: Manifest, lastApproved: string | null): string | null {
+  if (manifestHash(m) === lastApproved) return null;
+  if (m.previous === lastApproved) return null;
+  return lastApproved === null
+    ? "names a previous manifest, but none was approved for this strategy"
+    : "does not replace the manifest last approved";
+}
+
+export function settingsProblems(settings: unknown): string[] {
+  if (!object(settings)) return ["settings: not an object"];
+  const size = Buffer.byteLength(canonicalize(settings) ?? "", "utf8");
+  return size > MAX_SETTINGS_BYTES
+    ? [`settings: ${size} bytes, more than ${MAX_SETTINGS_BYTES}`]
+    : [];
+}
+
+/** A strategy as the console lists it; a retired version 1 row is never shown as running. */
+export function strategyJson(s: StrategyRow, state: StrategyState): { [key: string]: Json } {
+  if (s.kind === "agent") {
+    return {
+      id: s.id,
+      kind: s.kind,
+      agent: s.agent,
+      subaccount: s.subaccount,
+      approvedManifest: s.approvedHash,
+      itemPublicKey: s.itemPublicKey,
+      enabled: s.enabled,
+      // The supervisor runs it exactly when it is enabled with an approved manifest.
+      running: s.enabled && s.approvedHash !== null,
+      state: { ...state },
+    };
+  }
+  return {
+    id: s.id,
+    kind: s.kind,
+    subaccount: s.subaccount,
+    config: s.config,
+    enabled: false,
+    running: false,
+  };
+}
+
+const DECIDED = new Set(["held", "applied", "undone", "refused"]);
+
+/**
+ * A registration as a fact of a strategy's state: an enable names the hash of the manifest it
+ * carries, a disable the hash it takes off, each with what the signer decided about it. One the
+ * console cannot read is no fact.
+ */
+function registrationFact(r: RegistrationRow | null): StateFacts["registration"] {
+  const body = r?.body;
+  if (r == null || !object(body)) return null;
+  const decision =
+    r.decision !== null && DECIDED.has(r.decision.status) ? (r.decision as Decision) : null;
+  if (body.action === "enable" && object(body.manifest)) {
+    return {
+      action: "enable",
+      manifest: manifestHash(body.manifest as unknown as Manifest),
+      submittedAt: r.submittedAt,
+      decision,
+    };
+  }
+  if (body.action === "disable" && typeof body.manifest_hash === "string") {
+    return {
+      action: "disable",
+      manifest: body.manifest_hash,
+      submittedAt: r.submittedAt,
+      decision,
+    };
+  }
+  return null;
+}
+
+export interface OrderEvent {
+  status: string;
+  at: string;
+  orderId?: string;
+  detail?: string;
+}
+
+export interface OrderView {
+  request_id: string;
+  status: string;
+  order_id: string | null;
+  action: Json;
+  events: OrderEvent[];
+}
+
+function itemView(written: WrittenItem, receipts: ReceiptRow[]): OrderView {
+  const action = written.body.action as { kind: string; parent?: string };
+  const cancel = action.kind === "cancel";
+  const first: OrderEvent = {
+    status: cancel ? "canceled" : "submitted",
+    at: written.submittedAt,
+    orderId: cancel ? (action.parent ?? written.id) : written.id,
+  };
+  const events = [first];
+  for (const r of receipts.filter((r) => r.item === written.id)) {
+    const event: OrderEvent = { status: r.status, at: r.ts, orderId: written.id };
+    const detail = r.detail ?? (r.fill === null ? null : `${r.fill.size} at ${r.fill.avg_price}`);
+    if (detail) event.detail = detail;
+    events.push(event);
+  }
+  return {
+    request_id: written.requestId ?? "",
+    status: events[events.length - 1].status,
+    order_id: written.id,
+    action: action as Json,
+    events,
+  };
+}
+
+/** A request no item answers for: waiting for its host, refused by it, or expired. */
+function requestView(r: OrderRequestRow): OrderView {
+  const action = (r.body as { action?: Json } | null)?.action ?? null;
+  const events: OrderEvent[] = [{ status: "requested", at: r.requestedAt }];
+  const outcome = r.outcome ?? (r.late ? "expired" : null);
+  if (outcome !== null) {
+    const event: OrderEvent = { status: outcome, at: r.decidedAt ?? r.requestedAt };
+    const detail = r.detail ?? (r.outcome === null ? "not taken up in time; never placed" : null);
+    if (detail) event.detail = detail;
+    events.push(event);
+  }
+  return {
+    request_id: r.requestId,
+    status: events[events.length - 1].status,
+    order_id: null,
+    action,
+    events,
+  };
+}
+
+export class ConsoleService {
+  private readonly t: ConsoleTables;
+  private readonly limits: Limits;
+  private readonly sleep: (ms: number) => Promise<void>;
+
+  constructor(
+    tables: ConsoleTables,
+    limits: Limits = limitsFromEnv(),
+    sleep: (ms: number) => Promise<void> = (ms) => new Promise((done) => setTimeout(done, ms)),
+  ) {
+    this.t = tables;
+    this.limits = limits;
+    this.sleep = sleep;
+  }
+
+  // What any reader of a strategy needs ----------------------------------------------------
+
+  private async strategy(id: string): Promise<StrategyRow | null> {
+    return (await this.t.strategies()).find((s) => s.id === id) ?? null;
+  }
+
+  private async approvedManifest(s: StrategyRow): Promise<Manifest | null> {
+    if (s.kind !== "agent" || s.approvedHash === null) return null;
+    const stored = await this.t.manifest(s.approvedHash);
+    return stored === null ? null : (stored.body as unknown as Manifest);
+  }
+
+  /** Another agent's strategy reads as missing: an agent learns nothing of it. */
+  private async owned(id: unknown, agent: string): Promise<StrategyRow> {
+    const s = typeof id === "string" ? await this.strategy(id) : null;
+    if (s === null || s.kind !== "agent" || s.agent !== agent) throw notFound(String(id));
+    return s;
+  }
+
+  private async detail(s: StrategyRow, agent: string | null) {
+    const manifest = await this.approvedManifest(s);
+    const keys = await this.t.readKeys(s.id);
+    const slots: Record<string, string | boolean | null> = {};
+    for (const slot of manifest === null ? [] : readSlots(manifest)) {
+      const held = keys[`okx_read:${slot}`] ?? null;
+      // A fingerprint is for the human; an agent only learns whether a slot waits.
+      slots[slot] = agent === null ? held : held !== null;
+    }
+    const versions = (await this.t.manifestsOf(s.id)).map((m) => {
+      const body = m.body as unknown as Manifest;
+      return {
+        hash: m.hash,
+        mode: body.mode,
+        previous: body.previous,
+        submittedBy: m.submittedBy,
+        submittedAt: m.submittedAt,
+        approved: m.hash === s.approvedHash,
+      };
+    });
+    const state = await this.stateOf(s);
+    const trade = manifest === null ? [] : tradeSlots(manifest);
+    const tradeKeys = trade.length === 0 ? [] : await this.t.tradeKeys(s.id);
+    return {
+      ...strategyJson(s, state),
+      state,
+      versions,
+      readKeys: slots,
+      tradeKeys: trade.filter((slot) => tradeKeys.includes(slot)),
+    };
+  }
+
+  private async listed(rows: StrategyRow[]) {
+    return Promise.all(rows.map(async (s) => strategyJson(s, await this.stateOf(s))));
+  }
+
+  /** The strategy's state, from the strategy list, its requests, registration and keys. */
+  private async stateOf(s: StrategyRow): Promise<StrategyState> {
+    // A retired version 1 row is listed apart and never runs.
+    if (s.kind !== "agent") return { state: "taken_off", slots: [] };
+    const manifest = await this.approvedManifest(s);
+    const slots = manifest === null ? [] : readSlots(manifest);
+    const trade = manifest === null ? [] : tradeSlots(manifest);
+    const keys = await this.t.readKeys(s.id);
+    const previous = new Map(
+      (await this.t.manifestsOf(s.id)).map((m) => [
+        m.hash,
+        (m.body as { previous?: Json }).previous,
+      ]),
+    );
+    const requests = (await this.t.enableRequests())
+      .filter((r) => r.strategy === s.id && previous.has(r.manifest))
+      .map((r) => ({
+        manifest: r.manifest,
+        previous: (previous.get(r.manifest) ?? null) as string | null,
+        requestedAt: r.requestedAt,
+      }));
+    return deriveState({
+      enabled: s.enabled,
+      approved: s.approvedHash,
+      requests,
+      registration: registrationFact(await this.t.latestRegistration(s.id)),
+      readSlots: slots,
+      readKeys: slots.filter((slot) => keys[`okx_read:${slot}`] !== undefined),
+      tradeSlots: trade,
+      tradeKeys: trade.length === 0 ? [] : await this.t.tradeKeys(s.id),
+    });
+  }
+
+  // The human's console --------------------------------------------------------------------
+
+  async listStrategies() {
+    return this.listed(await this.t.strategies());
+  }
+
+  async humanStrategy(id: string) {
+    const s = STRATEGY_ID.test(id) ? await this.strategy(id) : null;
+    return s === null ? null : this.detail(s, null);
+  }
+
+  async humanManifest(h: string): Promise<StoredManifest | null> {
+    return HASH.test(h) ? this.t.manifest(h) : null;
+  }
+
+  async humanContent(kind: "code_bundle" | "settings", h: string): Promise<Json | null> {
+    return HASH.test(h) ? this.t.content(kind, h) : null;
+  }
+
+  /** The risk file a manifest names, as the supervisor wrote it from the release. */
+  async riskFile(name: string) {
+    return RISK_FILE.test(name) ? this.t.riskFile(name) : null;
+  }
+
+  async enableRequests() {
+    const approved = new Map(
+      (await this.t.strategies()).filter((s) => s.enabled).map((s) => [s.id, s.approvedHash]),
+    );
+    return (await this.t.enableRequests()).map((r) => ({
+      ...r,
+      live: approved.get(r.strategy) === r.manifest,
+    }));
+  }
+
+  async pending(): Promise<PendingItem[]> {
+    return this.t.pending();
+  }
+
+  async getPending(item: string): Promise<PendingItem | null> {
+    if (!HASH.test(item)) throw bad("bad item id");
+    return (await this.t.pending()).find((p) => p.id === item) ?? null;
+  }
+
+  async approve(payload: unknown): Promise<void> {
+    if (!object(payload)) throw bad("expected an object");
+    const item = payload.item;
+    if (typeof item !== "string" || !HASH.test(item)) throw bad("bad item id");
+    const clean = assertion(payload.assertion);
+    if ((await this.getPending(item)) === null) throw notFound(item);
+    await this.t.insertApproval(item, clean);
+  }
+
+  /** A human's decision to put a strategy live or take it off; both machines check it again. */
+  async register(payload: unknown): Promise<void> {
+    if (!object(payload)) throw bad("expected an object");
+    const registration = payload.registration;
+    const clean = assertion(payload.assertion);
+    const body = object(registration) ? registration.body : undefined;
+    if (!object(body) || body.version !== 2) {
+      throw bad("version 1 is retired: a strategy is put live by its manifest");
+    }
+    const problems = registrationV2Problems(registration);
+    if (problems.length > 0) throw bad(`not a registration: ${problems[0]}`);
+    const r = registration as { id: string; body: RegistrationV2Body };
+    const s = await this.strategy(r.body.strategy);
+    if (s === null || s.kind !== "agent") throw notFound(r.body.strategy);
+    if (r.body.action === "enable") {
+      if (r.body.item_public_key !== s.itemPublicKey) {
+        throw bad("item key does not match the strategy's");
+      }
+      const stored = await this.t.manifest(manifestHash(r.body.manifest));
+      if (
+        stored === null ||
+        stored.strategy !== s.id ||
+        canonicalize(stored.body) !== canonicalize(r.body.manifest)
+      ) {
+        throw bad("manifest is not the one stored");
+      }
+      const reason = previousProblem(r.body.manifest, s.approvedHash);
+      if (reason !== null) throw bad(`previous: ${reason}`);
+    } else if (r.body.manifest_hash !== s.approvedHash) {
+      throw bad("names a manifest that is not the live one");
+    }
+    await this.t.insertRegistration(r.id, s.id, r.body as unknown as Json, clean);
+  }
+
+  /** One row per slot, addressed to the recipient the slot's permission names. */
+  async submitKeys(payload: unknown): Promise<void> {
+    if (!object(payload)) throw bad("expected an object");
+    const request = payload.request;
+    const clean = assertion(payload.assertion);
+    const body = object(request) ? request.body : undefined;
+    if (!object(body) || body.version !== 2) {
+      throw bad("version 1 is retired: a key fills a slot of a manifest");
+    }
+    const problems = keyRequestProblems(request);
+    if (problems.length > 0) throw bad(problems[0]);
+    const r = request as KeyRequest;
+    const s = await this.strategy(r.body.strategy);
+    if (s === null || s.kind !== "agent") throw notFound(r.body.strategy);
+    const manifest = await this.approvedManifest(s);
+    if (manifest === null || manifestHash(manifest) !== r.body.manifest) {
+      throw bad("keys are entered only for the manifest approved");
+    }
+    if (r.body.subaccount !== manifest.subaccount) throw bad("subaccount is not the manifest's");
+    const permission = Object.fromEntries(manifest.keys.map((k) => [k.slot, k.permission]));
+    for (const [slot, envelope] of Object.entries(r.envelopes)) {
+      if (!(slot in permission)) throw bad(`slot ${slot} is not in the manifest`);
+      if (jcsHash(envelope) !== r.body.envelopes[slot]) {
+        throw bad(`${slot} envelope does not match its hash`);
+      }
+      if (envelope.recipient !== RECIPIENT[permission[slot]]) {
+        throw bad(`${slot} envelope is addressed to the wrong recipient`);
+      }
+    }
+    for (const [slot, envelope] of Object.entries(r.envelopes)) {
+      await this.t.insertKeyRequest(
+        r.id,
+        slot,
+        envelope.recipient as string,
+        r.body as unknown as Json,
+        envelope as Json,
+        clean,
+      );
+    }
+  }
+
+  async humanOrders(id: string): Promise<OrderView[]> {
+    const s = STRATEGY_ID.test(id) ? await this.strategy(id) : null;
+    if (s === null) throw notFound(id);
+    return this.recent(s.id);
+  }
+
+  // An agent, through the console's MCP endpoint ---------------------------------------------
+
+  async agentStrategies(agent: string) {
+    return this.listed(
+      (await this.t.strategies()).filter((s) => s.kind === "agent" && s.agent === agent),
+    );
+  }
+
+  async agentStrategy(agent: string, id: unknown) {
+    return this.detail(await this.owned(id, agent), agent);
+  }
+
+  async agentManifest(agent: string, h: unknown): Promise<StoredManifest> {
+    const stored = await this.t.manifest(hash(h));
+    if (stored === null) throw notFound(String(h));
+    await this.owned(stored.strategy, agent);
+    return stored;
+  }
+
+  async agentContent(agent: string, kind: "code_bundle" | "settings", h: unknown) {
+    const found = (await this.t.submitted(kind, hash(h), agent))
+      ? await this.t.content(kind, h as string)
+      : null;
+    if (found === null) throw notFound(String(h));
+    return found;
+  }
+
+  private async room(agent: string): Promise<void> {
+    if ((await this.t.storedBy(agent)) >= this.limits.maxStored) {
+      throw forbidden(
+        `this agent has stored ${this.limits.maxStored} versions, the most it may; ask a human to raise AGENT_MAX_STORED`,
+      );
+    }
+  }
+
+  async submitBundle(agent: string, payload: unknown) {
+    const bundle = object(payload) ? payload.bundle : undefined;
+    const problems = bundleProblems(bundle);
+    if (problems.length > 0) throw bad(`not a code bundle: ${problems[0]}`);
+    const h = bundleHash(bundle as CodeBundle);
+    if (!(await this.t.submitted("code_bundle", h, agent))) await this.room(agent);
+    await this.t.insertContent("code_bundle", h, bundle as Json, agent);
+    return { hash: h };
+  }
+
+  /** Store a manifest version; with hosted settings, store those too. */
+  async submitManifest(agent: string, payload: unknown) {
+    if (!object(payload)) throw bad("expected an object");
+    const problems = manifestProblems(payload.manifest);
+    if (problems.length > 0) throw bad(`not a manifest: ${problems[0]}`);
+    const m = payload.manifest as Manifest;
+    const all = await this.t.strategies();
+    const existing = all.find((s) => s.id === m.id) ?? null;
+    if (existing !== null && (existing.kind !== "agent" || existing.agent !== agent)) {
+      throw forbidden(`strategy id ${m.id} is taken`);
+    }
+    if (existing !== null && m.subaccount !== existing.subaccount) {
+      throw bad(`${m.id} trades in ${existing.subaccount}; a new subaccount is a new strategy`);
+    }
+    // A retired `rule` row can never run again, so it holds no subaccount. Not named: it may
+    // be another agent's.
+    if (all.some((s) => s.id !== m.id && s.kind !== "rule" && s.subaccount === m.subaccount)) {
+      throw bad(`subaccount ${m.subaccount} is another strategy's`);
+    }
+    if (
+      existing === null &&
+      all.filter((s) => s.agent === agent).length >= this.limits.maxStrategies
+    ) {
+      throw forbidden(
+        `this agent has ${this.limits.maxStrategies} strategies, the most it may; ask a human to raise AGENT_MAX_STRATEGIES`,
+      );
+    }
+    const h = manifestHash(m);
+    if ((await this.t.manifest(h)) === null) await this.room(agent);
+    const reason = previousProblem(m, existing?.approvedHash ?? null);
+    if (reason !== null) throw bad(`previous: ${reason}`);
+    const risk = await this.riskProblem(m.risk);
+    if (risk !== null) throw bad(risk);
+    const settings = payload.settings;
+    if (m.mode === "hosted") {
+      if (!(await this.t.submitted("code_bundle", m.code?.hash ?? "", agent))) {
+        throw bad("code: submit the code bundle first");
+      }
+      const settingsHash = m.settings_hash ?? "";
+      if (settings !== undefined && settings !== null) {
+        const wrong = settingsProblems(settings);
+        if (wrong.length > 0) throw bad(wrong[0]);
+        if (bodyHash(settings as never) !== settingsHash) {
+          throw bad("settings: do not hash to settings_hash");
+        }
+        await this.t.insertContent("settings", settingsHash, settings as Json, agent);
+      } else if (!(await this.t.submitted("settings", settingsHash, agent))) {
+        throw bad("settings: send the settings with the manifest");
+      }
+    } else if (settings !== undefined && settings !== null) {
+      throw bad("settings: a remote strategy has none");
+    }
+    if (existing === null) {
+      await this.t.createAgentStrategy(m.id, m.subaccount, agent);
+      const created = await this.strategy(m.id);
+      if (created === null || created.agent !== agent)
+        throw forbidden(`strategy id ${m.id} is taken`);
+    }
+    await this.t.insertManifest(h, m.id, m as unknown as Json, agent);
+    return { hash: h };
+  }
+
+  /** Why the manifest's risk file is not the one in the release, or null. */
+  private async riskProblem(risk: { name: string; hash: string }): Promise<string | null> {
+    if (!RISK_FILE.test(risk.name)) return `risk file ${risk.name} is not a risk file name`;
+    const found = await this.t.riskFile(risk.name);
+    if (found === null) return `risk file ${risk.name} is not in the release`;
+    if (found.hash !== risk.hash || sha256(found.text) !== risk.hash) {
+      return `risk file ${risk.name} in the release has another hash`;
+    }
+    return null;
+  }
+
+  /** Ask a human to look at a manifest; this enables nothing. */
+  async requestEnable(agent: string, payload: unknown) {
+    if (!object(payload)) throw bad("expected an object");
+    const { strategy, manifest } = payload;
+    if (
+      typeof strategy !== "string" ||
+      !STRATEGY_ID.test(strategy) ||
+      typeof manifest !== "string"
+    ) {
+      throw bad("expected strategy and manifest");
+    }
+    const s = await this.owned(strategy, agent);
+    const stored = await this.t.manifest(hash(manifest));
+    if (stored === null || stored.strategy !== s.id) throw notFound(manifest);
+    const reason = previousProblem(stored.body as unknown as Manifest, s.approvedHash);
+    if (reason !== null) throw bad(`previous: ${reason}`);
+    await this.t.insertEnableRequest(s.id, manifest, agent);
+    return { strategy: s.id, manifest };
+  }
+
+  /**
+   * An order request of a remote strategy: written to the item store as the order's first
+   * state, for the strategy's host to take up. Answers with the outcome when the host decides
+   * within a few seconds, else with "requested"; the agent reads the rest by request id.
+   */
+  async submitOrderRequest(agent: string, payload: unknown): Promise<OrderView> {
+    const request = object(payload) ? payload.request : undefined;
+    const problems = orderRequestProblems(request);
+    if (problems.length > 0) throw bad(`not an order request: ${problems[0]}`);
+    const r = request as { strategy: string; request_id: string; slot?: string };
+    const s = await this.owned(r.strategy, agent);
+    const manifest = await this.approvedManifest(s);
+    if (!s.enabled || manifest === null) {
+      throw forbidden(`${s.id} is not live: a human has not approved it`);
+    }
+    if (manifest.mode !== "remote") {
+      throw forbidden(`${s.id} is hosted: its code sends its own orders`);
+    }
+    if (r.slot !== undefined && !tradeSlots(manifest).includes(r.slot)) {
+      throw bad(`slot ${r.slot} is not a trade slot of the approved manifest`);
+    }
+    const earlier = await this.t.orderRequest(s.id, r.request_id);
+    if (earlier === null) {
+      if ((await this.t.waitingOf(agent)) >= this.limits.maxWaiting) {
+        throw forbidden(
+          `${this.limits.maxWaiting} of your order requests wait for their host; wait for their answers`,
+        );
+      }
+      await this.t.insertOrderRequest(s.id, r.request_id, agent, request as Json);
+    }
+    const stored = earlier ?? (await this.t.orderRequest(s.id, r.request_id));
+    if (stored === null || canonicalize(stored.body) !== canonicalize(request)) {
+      throw bad(`request_id ${r.request_id} was used for another request`);
+    }
+    for (let waited = 0; ; waited += ANSWER_POLL_MS) {
+      const view = await this.view(s.id, r.request_id);
+      if (view !== null && view.status !== "requested") return view;
+      if (waited >= ANSWER_WAIT_MS) return view ?? requestView(stored);
+      await this.sleep(ANSWER_POLL_MS);
+    }
+  }
+
+  async agentOrder(agent: string, strategy: unknown, requestId: unknown): Promise<OrderView> {
+    const s = await this.owned(strategy, agent);
+    const view = typeof requestId === "string" ? await this.view(s.id, requestId) : null;
+    if (view === null) throw notFound(String(requestId));
+    return view;
+  }
+
+  async agentOrders(agent: string, strategy: unknown): Promise<OrderView[]> {
+    return this.recent((await this.owned(strategy, agent)).id);
+  }
+
+  /** An order by its request id: its item and the signer's receipts, or the request alone. */
+  private async view(strategy: string, requestId: string): Promise<OrderView | null> {
+    const written = await this.t.itemByRequest(strategy, requestId);
+    if (written !== null) return itemView(written, await this.t.receiptsOf([written.id]));
+    const asked = await this.t.orderRequest(strategy, requestId);
+    return asked === null ? null : requestView(asked);
+  }
+
+  /** The strategy's latest orders and the requests no item answers for, newest first. */
+  private async recent(strategy: string): Promise<OrderView[]> {
+    const written = await this.t.itemsOf(strategy, RECENT);
+    const receipts = await this.t.receiptsOf(written.map((w) => w.id));
+    const answered = new Set(written.map((w) => w.requestId));
+    const views = [
+      ...written.map((w) => ({ at: w.submittedAt, view: itemView(w, receipts) })),
+      ...(await this.t.orderRequestsOf(strategy, RECENT))
+        .filter((r) => !answered.has(r.requestId))
+        .map((r) => ({ at: r.requestedAt, view: requestView(r) })),
+    ];
+    return views
+      .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0))
+      .slice(0, RECENT)
+      .map((v) => v.view);
+  }
+}
+
+interface KeyRequest {
+  id: string;
+  body: {
+    version: 2;
+    strategy: string;
+    manifest: string;
+    subaccount: string;
+    envelopes: Record<string, string>;
+  };
+  envelopes: Record<string, { recipient?: unknown; [key: string]: unknown }>;
+}
+
+const isKeyRequest = validator<KeyRequest>("key_request.v2");
+
+/** Empty when the key request is well formed, its id hashes its body, and the envelopes are
+ * the ones the body names. Opening an envelope is for its recipient only. */
+function keyRequestProblems(request: unknown): string[] {
+  if (!isKeyRequest(request)) return [`not a key request: ${errors(isKeyRequest)}`];
+  if (jcsHash(request.body) !== request.id) return ["id does not match the body"];
+  const named = Object.keys(request.body.envelopes).sort().join(",");
+  if (Object.keys(request.envelopes).sort().join(",") !== named) {
+    return ["envelopes do not match the body"];
+  }
+  return [];
+}

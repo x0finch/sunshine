@@ -1,10 +1,15 @@
 import { readFileSync, readdirSync } from "node:fs";
+import { pathToFileURL } from "node:url";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import type { ValidateFunction } from "ajv/dist/2020.js";
 import type { Sealed } from "./codec.ts";
 import type { ItemBody, ReceiptBody } from "./types.ts";
 
-const SCHEMAS = new URL("../../../contracts/schemas/", import.meta.url);
+// In the repository the contracts sit beside apps/; an image that bundles this module (the
+// console's) copies them and names their directory in CONTRACTS_DIR.
+const SCHEMAS = process.env.CONTRACTS_DIR
+  ? pathToFileURL(`${process.env.CONTRACTS_DIR.replace(/\/$/, "")}/schemas/`)
+  : new URL(["..", "..", "..", "contracts", "schemas", ""].join("/"), import.meta.url);
 
 function load(): Ajv2020 {
   // strictRequired would reject the "no item on a chain head" rule, a `required` under `not`.
@@ -17,17 +22,16 @@ function load(): Ajv2020 {
 
 const ajv = load();
 
-function validator<T>(name: string): ValidateFunction<T> {
+export function validator<T>(name: string): ValidateFunction<T> {
   const fn = ajv.getSchema<T>(`https://sunshine.local/contracts/${name}.schema.json`);
   if (fn === undefined) throw new Error(`schema ${name} not found`);
   return fn;
 }
 
-export const isItem = validator<Sealed<ItemBody>>("item");
+/** An item; version 1 is retired. */
+export const isItem = validator<Sealed<ItemBody>>("item.v2");
 export const isReceipt = validator<Sealed<ReceiptBody>>("receipt");
 
 export function errors(fn: ValidateFunction): string {
   return ajv.errorsText(fn.errors);
 }
-export const isKeyRequest = validator("key_request");
-export const isRegistration = validator("registration");

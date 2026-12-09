@@ -13,14 +13,23 @@ export interface Rules {
   priceBand: number;
   /** Most accepted items other than cancels per strategy and UTC day; none if absent. */
   maxOrdersPerDay?: number;
+  /** Most contracts a strategy may hold open at once, working orders counted; none if absent. */
+  maxOpenContracts?: string;
+  /** Most notional a strategy may hold open at once, in the coin; none if absent. */
+  maxNotional?: string;
 }
 
-/** A strategy's own limits from its registration (contracts/schemas/registration.schema.json). */
+/**
+ * A strategy's own limits: from a version 1 registration (all optional), or from the manifest
+ * of a version 2 one (all present).
+ */
 export interface Limits {
   instruments?: string[];
   max_size?: string;
   price_band?: string;
   max_orders_per_day?: number;
+  max_open_contracts?: string;
+  max_notional?: string;
 }
 
 export function checkOrder(
@@ -69,4 +78,11 @@ export function dailyCap(rules: Rules, limits: Limits | null): number | null {
     (c): c is number => c !== undefined,
   );
   return caps.length === 0 ? null : Math.min(...caps);
+}
+
+/** The tighter of a deploy rule and a strategy limit given as decimals, or null for neither. */
+export function tighter(rule: string | undefined, limit: string | undefined): string | null {
+  if (rule === undefined) return limit ?? null;
+  if (limit === undefined) return rule;
+  return compareDecimal(limit, rule) < 0 ? limit : rule;
 }

@@ -1,0 +1,42 @@
+{
+  "note": "Test keys only: these private keys and this plaintext open the envelopes. Slots and manifest hash are the hosted manifest's in manifest.json.",
+  "private_keys_pkcs8": {
+    "signer": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgRzcNWB1NmSRFzUmwlSF9QR8Azi3yt7nft/vJsNYKvbKhRANCAASDR6BEp3EoV1tCiW+Okjr42Gl8QSlS2OVu/CinGjJ/YjTn2reBf+aQL+xEZ73DHLsVBqVxO6SEB6URzNlwylzr",
+    "supervisor": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgRfyx5WhlhWOC0ekSMoJcAh2WfYON5YBt7JOrBrxE0SehRANCAASxX5m9MVwkJ3n8eM5cuahiB3ms5Ny9oa5OS4Z+ZnoLtSXZ/Dw2EFBWJEEW7Vkwqj5nPQMwl4s3SdkyowVuwUr2"
+  },
+  "plaintext": {
+    "apiKey": "test-key",
+    "secret": "test-secret",
+    "passphrase": "test-pass"
+  },
+  "request": {
+    "id": "76aff4c7472d5dbca3ea356f13d6fc3faed1a3a0447f4cb36faa51189658d972",
+    "body": {
+      "version": 2,
+      "type": "key_request",
+      "strategy": "SmaStrike-002",
+      "subaccount": "sub-btc-01",
+      "manifest": "ef0e11ade1b6cb9c5377a11d04ec73d7246945d4378ddef8bb788300e3880a74",
+      "nonce": "0123456789abcdef0123456789abcdef",
+      "expires_at": "2026-12-09T09:10:00Z",
+      "envelopes": {
+        "main-trade": "ae514048806ca71fa962fcb5e6d9005b7f875760bec0c5a3c9e800cd070c7c09",
+        "main-read": "dc7f9dcd0c26353b5c168d37680a61cee78ebffaa95dddc211a45e1b36d1fa91"
+      }
+    },
+    "envelopes": {
+      "main-trade": {
+        "recipient": "signer",
+        "epk": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEzKgNyuKYm0bON7oZY1wIYNyMTsvdJi7s2Fj2bhsgDmUrenDwWGgrrphXbPFN0KCduXSg+G2kuwX5TPpzvkyHAg==",
+        "iv": "pB+4GNVV/vjEpEMT",
+        "ct": "s2EdlgEp3AiTmp/0ZBIDmG79D+/VL0UuEAhtLjzy6+AHJ1iyfYHGIKdGftC/2yrJwE3w3w9S1Glgjnohd3+yVAk0kimej4aOvOi5dZxsOOKAwPmblQ=="
+      },
+      "main-read": {
+        "recipient": "supervisor",
+        "epk": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEdYPvD/ewhySjdDan8zIkot2B3xrK6FMRZP4flhlwGDcbYDBHGj9fC3UAJwUKcpX1JLoNRIvKC5T+yaaZuCljmg==",
+        "iv": "2UruxdGEO0Vk+wG5",
+        "ct": "Jpxq/GVPGSw6KRbkDY/IWco5b2+15iLO7MnTadSAfAycXum+tlIHlAdwiJXKou+TnDN17sYuY9yYfk78HeLrwKl/IdXlzRpwBGgeVdUyBNxu+yxbpg=="
+      }
+    }
+  }
+}

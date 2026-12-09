@@ -1,0 +1,568 @@
+// Every row the console reads or writes, in one place. The main database holds the strategy
+// list, what agents submitted and the release's risk files; the item store holds items, the
+// signing machine's receipts and what the console appends there (approvals, registrations,
+// key requests, order requests). Nothing here decides anything: `service.ts` does.
+import { and, asc, desc, eq, inArray, isNull, notExists, sql } from "drizzle-orm";
+import type pg from "pg";
+import {
+  approvals,
+  items,
+  keyRequests,
+  orderRequests,
+  receipts,
+  registrations,
+} from "@sunshine/signer/store/schema";
+import type { Json } from "../json.ts";
+import type { ItemStore } from "./db.ts";
+
+export interface StrategyRow {
+  id: string;
+  subaccount: string;
+  kind: string;
+  agent: string | null;
+  config: Json;
+  itemPublicKey: string | null;
+  enabled: boolean;
+  approvedHash: string | null;
+}
+
+export interface StoredManifest {
+  hash: string;
+  strategy: string;
+  body: Json;
+  submittedBy: string;
+  submittedAt: string;
+}
+
+export interface EnableRequestRow {
+  pos: number;
+  strategy: string;
+  manifest: string;
+  requestedBy: string;
+  requestedAt: string;
+}
+
+export interface PendingItem {
+  id: string;
+  body: { [key: string]: Json };
+  submittedAt: string;
+}
+
+export interface Assertion {
+  credentialId: string;
+  authenticatorData: string;
+  clientDataJson: string;
+  signature: string;
+}
+
+export interface WrittenItem {
+  id: string;
+  requestId: string | null;
+  body: { [key: string]: Json };
+  submittedAt: string;
+}
+
+export interface OrderRequestRow {
+  strategy: string;
+  requestId: string;
+  agent: string;
+  body: Json;
+  requestedAt: string;
+  outcome: "refused" | "expired" | null;
+  detail: string | null;
+  decidedAt: string | null;
+  /** Waited longer than the item store lets a request wait: it is never placed now. */
+  late: boolean;
+}
+
+export interface ReceiptRow {
+  item: string;
+  status: string;
+  ts: string;
+  detail: string | null;
+  fill: { size: string; avg_price: string } | null;
+}
+
+/** A strategy's latest registration as stored; the console checks nothing in it. */
+export interface RegistrationRow {
+  body: Json;
+  submittedAt: string;
+  /** The latest receipt the signer wrote about it; null until it decided anything. */
+  decision: { status: string; detail?: string; hold_ends?: string } | null;
+}
+
+export type ContentKind = "code_bundle" | "settings";
+
+export interface ConsoleTables {
+  strategies(): Promise<StrategyRow[]>;
+  createAgentStrategy(id: string, subaccount: string, agent: string): Promise<void>;
+  insertManifest(hash: string, strategy: string, body: Json, agent: string): Promise<void>;
+  manifest(hash: string): Promise<StoredManifest | null>;
+  manifestsOf(strategy: string): Promise<StoredManifest[]>;
+  insertContent(kind: ContentKind, hash: string, body: Json, agent: string): Promise<void>;
+  content(kind: ContentKind, hash: string): Promise<Json | null>;
+  submitted(kind: ContentKind, hash: string, agent: string): Promise<boolean>;
+  insertEnableRequest(strategy: string, manifest: string, agent: string): Promise<void>;
+  enableRequests(): Promise<EnableRequestRow[]>;
+  /** Read slot kinds (`okx_read:<slot>`) to the key's fingerprint; never the sealed key. */
+  readKeys(strategy: string): Promise<Record<string, string>>;
+  storedBy(agent: string): Promise<number>;
+  riskFile(name: string): Promise<{ name: string; hash: string; text: string } | null>;
+
+  pending(): Promise<PendingItem[]>;
+  insertApproval(item: string, a: Assertion): Promise<void>;
+  insertKeyRequest(
+    id: string,
+    slot: string,
+    recipient: string,
+    body: Json,
+    envelope: Json,
+    a: Assertion,
+  ): Promise<void>;
+  insertRegistration(id: string, strategy: string, body: Json, a: Assertion): Promise<void>;
+  /** The strategy's latest registration, with the signer's latest receipt about it. */
+  latestRegistration(strategy: string): Promise<RegistrationRow | null>;
+  /** The trade slots with an `applied` key receipt naming the strategy. */
+  tradeKeys(strategy: string): Promise<string[]>;
+  /** Writes the request unless one is there under the same strategy and request id. */
+  insertOrderRequest(strategy: string, requestId: string, agent: string, body: Json): Promise<void>;
+  orderRequest(strategy: string, requestId: string): Promise<OrderRequestRow | null>;
+  orderRequestsOf(strategy: string, limit: number): Promise<OrderRequestRow[]>;
+  /** An agent's requests no host has decided yet, and that may still be placed. */
+  waitingOf(agent: string): Promise<number>;
+  itemByRequest(strategy: string, requestId: string): Promise<WrittenItem | null>;
+  itemsOf(strategy: string, limit: number): Promise<WrittenItem[]>;
+  receiptsOf(itemIds: string[]): Promise<ReceiptRow[]>;
+}
+
+const iso = (t: Date | string | null): string =>
+  t === null ? "" : (t instanceof Date ? t : new Date(t)).toISOString();
+
+const CONTENT_TABLE: Record<ContentKind, string> = {
+  code_bundle: "code_bundles",
+  settings: "strategy_settings",
+};
+
+const late = sql<boolean>`${orderRequests.requestedAt} <= now() - order_request_ttl()`;
+
+export class PgConsoleTables implements ConsoleTables {
+  private readonly main: pg.Pool;
+  private readonly store: ItemStore;
+
+  constructor(main: pg.Pool, store: ItemStore) {
+    this.main = main;
+    this.store = store;
+  }
+
+  private async rows<T>(text: string, values: unknown[] = []): Promise<T[]> {
+    return (await this.main.query(text, values)).rows as T[];
+  }
+
+  async strategies(): Promise<StrategyRow[]> {
+    const rows = await this.rows<{
+      id: string;
+      subaccount: string;
+      kind: string;
+      agent: string | null;
+      config: Json;
+      item_public_key: string | null;
+      enabled: boolean;
+      approved_hash: string | null;
+    }>(
+      "SELECT id, subaccount, kind, agent, config, item_public_key, enabled, approved_hash " +
+        "FROM strategies ORDER BY id",
+    );
+    return rows.map((r) => ({
+      id: r.id,
+      subaccount: r.subaccount,
+      kind: r.kind,
+      agent: r.agent,
+      config: r.config,
+      itemPublicKey: r.item_public_key,
+      enabled: r.enabled,
+      approvedHash: r.approved_hash,
+    }));
+  }
+
+  async createAgentStrategy(id: string, subaccount: string, agent: string): Promise<void> {
+    await this.main.query(
+      "INSERT INTO strategies (id, subaccount, strategy_path, config_path, config, kind, agent) " +
+        "VALUES ($1, $2, 'agent', 'agent', '{}', 'agent', $3) ON CONFLICT (id) DO NOTHING",
+      [id, subaccount, agent],
+    );
+  }
+
+  async insertManifest(hash: string, strategy: string, body: Json, agent: string): Promise<void> {
+    await this.main.query(
+      "INSERT INTO manifests (hash, strategy, body, submitted_by) VALUES ($1, $2, $3, $4) " +
+        "ON CONFLICT (hash) DO NOTHING",
+      [hash, strategy, JSON.stringify(body), agent],
+    );
+  }
+
+  private static stored(r: {
+    hash: string;
+    strategy: string;
+    body: Json;
+    submitted_by: string;
+    submitted_at: Date;
+  }): StoredManifest {
+    return {
+      hash: r.hash,
+      strategy: r.strategy,
+      body: r.body,
+      submittedBy: r.submitted_by,
+      submittedAt: iso(r.submitted_at),
+    };
+  }
+
+  async manifest(hash: string): Promise<StoredManifest | null> {
+    const [r] = await this.rows<Parameters<typeof PgConsoleTables.stored>[0]>(
+      "SELECT hash, strategy, body, submitted_by, submitted_at FROM manifests WHERE hash = $1",
+      [hash],
+    );
+    return r === undefined ? null : PgConsoleTables.stored(r);
+  }
+
+  async manifestsOf(strategy: string): Promise<StoredManifest[]> {
+    const rows = await this.rows<Parameters<typeof PgConsoleTables.stored>[0]>(
+      "SELECT hash, strategy, body, submitted_by, submitted_at FROM manifests " +
+        "WHERE strategy = $1 ORDER BY submitted_at, hash",
+      [strategy],
+    );
+    return rows.map((r) => PgConsoleTables.stored(r));
+  }
+
+  async insertContent(kind: ContentKind, hash: string, body: Json, agent: string): Promise<void> {
+    const client = await this.main.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query(
+        `INSERT INTO ${CONTENT_TABLE[kind]} (hash, body) VALUES ($1, $2) ON CONFLICT (hash) DO NOTHING`,
+        [hash, JSON.stringify(body)],
+      );
+      await client.query(
+        "INSERT INTO submissions (kind, hash, agent) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
+        [kind, hash, agent],
+      );
+      await client.query("COMMIT");
+    } catch (e) {
+      await client.query("ROLLBACK");
+      throw e;
+    } finally {
+      client.release();
+    }
+  }
+
+  async content(kind: ContentKind, hash: string): Promise<Json | null> {
+    const [r] = await this.rows<{ body: Json }>(
+      `SELECT body FROM ${CONTENT_TABLE[kind]} WHERE hash = $1`,
+      [hash],
+    );
+    return r === undefined ? null : r.body;
+  }
+
+  async submitted(kind: ContentKind, hash: string, agent: string): Promise<boolean> {
+    const rows = await this.rows(
+      "SELECT 1 FROM submissions WHERE kind = $1 AND hash = $2 AND agent = $3",
+      [kind, hash, agent],
+    );
+    return rows.length > 0;
+  }
+
+  async insertEnableRequest(strategy: string, manifest: string, agent: string): Promise<void> {
+    await this.main.query(
+      "INSERT INTO enable_requests (strategy, manifest, requested_by) VALUES ($1, $2, $3)",
+      [strategy, manifest, agent],
+    );
+  }
+
+  async enableRequests(): Promise<EnableRequestRow[]> {
+    const rows = await this.rows<{
+      pos: string;
+      strategy: string;
+      manifest: string;
+      requested_by: string;
+      requested_at: Date;
+    }>(
+      "SELECT pos, strategy, manifest, requested_by, requested_at FROM enable_requests " +
+        "ORDER BY pos DESC LIMIT 200",
+    );
+    return rows.map((r) => ({
+      pos: Number(r.pos),
+      strategy: r.strategy,
+      manifest: r.manifest,
+      requestedBy: r.requested_by,
+      requestedAt: iso(r.requested_at),
+    }));
+  }
+
+  async readKeys(strategy: string): Promise<Record<string, string>> {
+    const rows = await this.rows<{ kind: string; public_info: string }>(
+      "SELECT kind, public_info FROM strategy_secrets WHERE strategy = $1 AND kind LIKE 'okx_read%'",
+      [strategy],
+    );
+    return Object.fromEntries(rows.map((r) => [r.kind, r.public_info]));
+  }
+
+  async latestRegistration(strategy: string): Promise<RegistrationRow | null> {
+    const [r] = await this.store
+      .select({
+        id: registrations.id,
+        body: registrations.body,
+        submittedAt: registrations.submittedAt,
+      })
+      .from(registrations)
+      .where(eq(registrations.strategy, strategy))
+      .orderBy(desc(registrations.pos))
+      .limit(1);
+    if (r === undefined) return null;
+    const [d] = await this.store
+      .select({ body: receipts.body })
+      .from(receipts)
+      .where(eq(sql`${receipts.body} ->> 'registration'`, r.id))
+      .orderBy(desc(receipts.seq))
+      .limit(1);
+    const b = d?.body as { status: string; detail?: string; hold_ends?: string } | undefined;
+    return {
+      body: r.body as Json,
+      submittedAt: iso(r.submittedAt),
+      decision:
+        b === undefined
+          ? null
+          : {
+              status: b.status,
+              ...(b.detail === undefined ? {} : { detail: b.detail }),
+              ...(b.hold_ends === undefined ? {} : { hold_ends: b.hold_ends }),
+            },
+    };
+  }
+
+  async tradeKeys(strategy: string): Promise<string[]> {
+    const rows = await this.store
+      .selectDistinct({ slot: sql<string>`${receipts.body} ->> 'slot'` })
+      .from(receipts)
+      .where(
+        and(
+          eq(sql`${receipts.body} ->> 'strategy'`, strategy),
+          eq(sql`${receipts.body} ->> 'status'`, "applied"),
+          sql`${receipts.body} ? 'key_request'`,
+        ),
+      );
+    return rows.map((r) => r.slot);
+  }
+
+  async storedBy(agent: string): Promise<number> {
+    const [r] = await this.rows<{ n: string }>(
+      "SELECT (SELECT count(*) FROM manifests WHERE submitted_by = $1) + " +
+        "(SELECT count(*) FROM submissions WHERE agent = $1) AS n",
+      [agent],
+    );
+    return Number(r?.n ?? 0);
+  }
+
+  async riskFile(name: string) {
+    const [r] = await this.rows<{ name: string; hash: string; text: string }>(
+      "SELECT name, hash, text FROM risk_files WHERE name = $1",
+      [name],
+    );
+    return r ?? null;
+  }
+
+  // The item store ------------------------------------------------------------------------
+
+  async pending(): Promise<PendingItem[]> {
+    // Awaiting approval writes no receipt: an item is pending until its first one.
+    const rows = await this.store
+      .select({ id: items.id, body: items.body, submittedAt: items.submittedAt })
+      .from(items)
+      .where(
+        and(
+          sql`${items.body} -> 'action' ->> 'kind' <> 'cancel'`,
+          sql`(${items.body} ->> 'expires_at')::timestamptz > now()`,
+          notExists(
+            this.store
+              .select({ one: sql`1` })
+              .from(receipts)
+              .where(sql`${receipts.body} ->> 'item' = ${items.id}`),
+          ),
+        ),
+      )
+      .orderBy(asc(items.pos));
+    return rows.map((r) => ({
+      id: r.id,
+      body: r.body as { [key: string]: Json },
+      submittedAt: iso(r.submittedAt),
+    }));
+  }
+
+  async insertApproval(item: string, a: Assertion): Promise<void> {
+    await this.store.insert(approvals).values({ item, ...a });
+  }
+
+  async insertKeyRequest(
+    id: string,
+    slot: string,
+    recipient: string,
+    body: Json,
+    envelope: Json,
+    a: Assertion,
+  ): Promise<void> {
+    await this.store
+      .insert(keyRequests)
+      .values({ id, role: slot, recipient, body, envelope, ...a });
+  }
+
+  async insertRegistration(id: string, strategy: string, body: Json, a: Assertion) {
+    await this.store.insert(registrations).values({ id, strategy, body, ...a });
+  }
+
+  async insertOrderRequest(strategy: string, requestId: string, agent: string, body: Json) {
+    // Only these four columns: the role may insert no other, and Drizzle would name every
+    // column, the database-set ones as DEFAULT, which the grant refuses too.
+    await this.store.execute(
+      sql`INSERT INTO order_requests (strategy, request_id, agent, body)
+          VALUES (${strategy}, ${requestId}, ${agent}, ${JSON.stringify(body)}::jsonb)
+          ON CONFLICT (strategy, request_id) DO NOTHING`,
+    );
+  }
+
+  private static request(r: {
+    strategy: string;
+    requestId: string;
+    agent: string;
+    body: unknown;
+    requestedAt: Date;
+    outcome: string | null;
+    detail: string | null;
+    decidedAt: Date | null;
+    late: boolean;
+  }): OrderRequestRow {
+    return {
+      ...r,
+      body: r.body as Json,
+      requestedAt: iso(r.requestedAt),
+      outcome: r.outcome as OrderRequestRow["outcome"],
+      decidedAt: r.decidedAt === null ? null : iso(r.decidedAt),
+    };
+  }
+
+  private requestColumns() {
+    return {
+      strategy: orderRequests.strategy,
+      requestId: orderRequests.requestId,
+      agent: orderRequests.agent,
+      body: orderRequests.body,
+      requestedAt: orderRequests.requestedAt,
+      outcome: orderRequests.outcome,
+      detail: orderRequests.detail,
+      decidedAt: orderRequests.decidedAt,
+      late,
+    };
+  }
+
+  async orderRequest(strategy: string, requestId: string): Promise<OrderRequestRow | null> {
+    const [r] = await this.store
+      .select(this.requestColumns())
+      .from(orderRequests)
+      .where(and(eq(orderRequests.strategy, strategy), eq(orderRequests.requestId, requestId)));
+    return r === undefined ? null : PgConsoleTables.request(r);
+  }
+
+  async orderRequestsOf(strategy: string, limit: number): Promise<OrderRequestRow[]> {
+    const rows = await this.store
+      .select(this.requestColumns())
+      .from(orderRequests)
+      .where(eq(orderRequests.strategy, strategy))
+      .orderBy(desc(orderRequests.pos))
+      .limit(limit);
+    return rows.map((r) => PgConsoleTables.request(r));
+  }
+
+  async waitingOf(agent: string): Promise<number> {
+    const [r] = await this.store
+      .select({ n: sql<number>`count(*)::int` })
+      .from(orderRequests)
+      .where(
+        and(
+          eq(orderRequests.agent, agent),
+          isNull(orderRequests.outcome),
+          sql`${orderRequests.requestedAt} > now() - order_request_ttl()`,
+          notExists(
+            this.store
+              .select({ one: sql`1` })
+              .from(items)
+              .where(
+                and(
+                  eq(items.strategy, orderRequests.strategy),
+                  eq(items.requestId, orderRequests.requestId),
+                ),
+              ),
+          ),
+        ),
+      );
+    return r?.n ?? 0;
+  }
+
+  private static written(r: {
+    id: string;
+    requestId: string | null;
+    body: unknown;
+    submittedAt: Date;
+  }): WrittenItem {
+    return { ...r, body: r.body as WrittenItem["body"], submittedAt: iso(r.submittedAt) };
+  }
+
+  async itemByRequest(strategy: string, requestId: string): Promise<WrittenItem | null> {
+    const [r] = await this.store
+      .select({
+        id: items.id,
+        requestId: items.requestId,
+        body: items.body,
+        submittedAt: items.submittedAt,
+      })
+      .from(items)
+      .where(and(eq(items.strategy, strategy), eq(items.requestId, requestId)));
+    return r === undefined ? null : PgConsoleTables.written(r);
+  }
+
+  async itemsOf(strategy: string, limit: number): Promise<WrittenItem[]> {
+    const rows = await this.store
+      .select({
+        id: items.id,
+        requestId: items.requestId,
+        body: items.body,
+        submittedAt: items.submittedAt,
+      })
+      .from(items)
+      .where(eq(items.strategy, strategy))
+      .orderBy(desc(items.pos))
+      .limit(limit);
+    return rows.map((r) => PgConsoleTables.written(r));
+  }
+
+  async receiptsOf(itemIds: string[]): Promise<ReceiptRow[]> {
+    if (itemIds.length === 0) return [];
+    const rows = await this.store
+      .select({ body: receipts.body })
+      .from(receipts)
+      .where(inArray(sql`${receipts.body} ->> 'item'`, itemIds))
+      .orderBy(asc(receipts.seq));
+    return rows.map(({ body }) => {
+      const b = body as {
+        item: string;
+        status: string;
+        ts: string;
+        detail?: string;
+        fill?: { size: string; avg_price: string };
+      };
+      return {
+        item: b.item,
+        status: b.status,
+        ts: b.ts,
+        detail: b.detail ?? null,
+        fill: b.fill ?? null,
+      };
+    });
+  }
+}

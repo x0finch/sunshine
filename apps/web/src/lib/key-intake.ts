@@ -1,7 +1,9 @@
 // Seals exchange keys in the browser, one envelope per recipient, so the web server only ever
-// handles ciphertext. Format: contracts/schemas/key_request.schema.json.
+// handles ciphertext. Format: contracts/schemas/key_request.v2.schema.json.
 import canonicalize from "canonicalize";
 import { itemHash } from "./item-hash";
+import type { Manifest } from "./manifest";
+import { freshNonce, tenMinutesFrom, type Fresh } from "./registration-v2";
 
 export type Recipient = "signer" | "supervisor";
 export type Role = "trade" | "read";
@@ -77,47 +79,55 @@ export async function keyFingerprint(spki: string): Promise<string> {
     .join("");
 }
 
-export interface KeyRequest {
+export interface KeyRequestV2 {
   id: string;
   body: {
-    version: 1;
+    version: 2;
     type: "key_request";
     strategy: string;
     subaccount: string;
+    manifest: string;
     nonce: string;
     expires_at: string;
-    envelopes: Partial<Record<Role, string>>;
+    envelopes: Record<string, string>;
   };
-  envelopes: Partial<Record<Role, Envelope>>;
+  envelopes: Record<string, Envelope>;
 }
 
-export async function buildRequest(
-  strategy: string,
-  subaccount: string,
-  keys: Partial<Record<Role, ApiKey>>,
+/**
+ * Keys for slots of the approved manifest, each sealed to the recipient its slot's permission
+ * names. The request names the manifest by the hash computed here from the manifest shown,
+ * and is not built when that is not the one the engine says is approved.
+ * Format: contracts/schemas/key_request.v2.schema.json.
+ */
+export async function buildRequestV2(
+  manifest: Manifest,
+  approvedHash: string | null,
+  keys: Record<string, ApiKey>,
   recipients: Record<Recipient, string>,
-  now = new Date(),
-): Promise<KeyRequest> {
-  const envelopes: Partial<Record<Role, Envelope>> = {};
-  const hashes: Partial<Record<Role, string>> = {};
-  for (const role of ["trade", "read"] as const) {
-    const key = keys[role];
-    if (key === undefined) continue;
-    const e = await sealEnvelope(key, RECIPIENT[role], recipients[RECIPIENT[role]]);
-    envelopes[role] = e;
-    hashes[role] = await itemHash({ ...e });
+  fresh: Fresh = {},
+): Promise<KeyRequestV2> {
+  const hash = await itemHash(manifest);
+  if (hash !== approvedHash) throw new Error("所示策略描述不是已批准的版本");
+  if (Object.keys(keys).length === 0) throw new Error("没有要发送的密钥");
+  const envelopes: Record<string, Envelope> = {};
+  const hashes: Record<string, string> = {};
+  for (const [slot, key] of Object.entries(keys)) {
+    const declared = manifest.keys.find((k) => k.slot === slot);
+    if (declared === undefined) throw new Error(`策略描述中没有密钥 ${slot}`);
+    const to = RECIPIENT[declared.permission];
+    const e = await sealEnvelope(key, to, recipients[to]);
+    envelopes[slot] = e;
+    hashes[slot] = await itemHash({ ...e });
   }
-  const nonce = [...crypto.getRandomValues(new Uint8Array(16))]
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
-  const expires = new Date(now.getTime() + 10 * 60_000).toISOString().replace(/\.\d{3}Z$/, "Z");
-  const body: KeyRequest["body"] = {
-    version: 1,
+  const body: KeyRequestV2["body"] = {
+    version: 2,
     type: "key_request",
-    strategy,
-    subaccount,
-    nonce,
-    expires_at: expires,
+    strategy: manifest.id,
+    subaccount: manifest.subaccount,
+    manifest: hash,
+    nonce: fresh.nonce ?? freshNonce(),
+    expires_at: tenMinutesFrom(fresh.now ?? new Date()),
     envelopes: hashes,
   };
   return { id: await itemHash(body), body, envelopes };

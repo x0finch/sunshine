@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sunshine.local/contracts/order_request.schema.json",
+  "title": "Order request of a remote strategy",
+  "description": "What a remote strategy's agent sends over MCP. It is not signed and carries no nonce: the engine's host for that strategy turns it into an OrderIntent for the strategy's OrderRouter, so it passes the same gate, and the item is made and signed on the service as for any strategy. Only a wire format: the request is not stored. Its request_id goes into the item, and a second item of the same strategy with the same request_id is refused by the item store and by the signer, so a request is never placed twice.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "type", "strategy", "request_id", "action"],
+  "properties": {
+    "version": { "const": 1 },
+    "type": { "const": "order_request" },
+    "strategy": { "$ref": "defs.schema.json#/$defs/strategy" },
+    "request_id": {
+      "description": "Chosen by the agent, unique per strategy; carried in the item made for this request.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{8,64}$"
+    },
+    "slot": {
+      "description": "The trade slot to use for an open; may be left out when the manifest has one trade slot. A close, reprice or cancel uses its parent's.",
+      "$ref": "defs.schema.json#/$defs/slot"
+    },
+    "action": {
+      "oneOf": [
+        { "$ref": "#/$defs/open" },
+        { "$ref": "#/$defs/reprice" },
+        { "$ref": "#/$defs/close" },
+        { "$ref": "#/$defs/cancel" }
+      ]
+    }
+  },
+  "$defs": {
+    "parent": {
+      "description": "The request_id of an earlier open request of the same strategy.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{8,64}$"
+    },
+    "open": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "order"],
+      "properties": {
+        "kind": { "const": "open" },
+        "order": { "$ref": "item.v2.schema.json#/$defs/order" }
+      }
+    },
+    "reprice": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "parent", "price"],
+      "properties": {
+        "kind": { "const": "reprice" },
+        "parent": { "$ref": "#/$defs/parent" },
+        "price": { "$ref": "defs.schema.json#/$defs/decimal" }
+      }
+    },
+    "close": {
+      "description": "Reduce the position the parent opened; never adds to it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "parent", "order"],
+      "properties": {
+        "kind": { "const": "close" },
+        "parent": { "$ref": "#/$defs/parent" },
+        "order": { "$ref": "item.v2.schema.json#/$defs/order" }
+      }
+    },
+    "cancel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "parent"],
+      "properties": {
+        "kind": { "const": "cancel" },
+        "parent": { "$ref": "#/$defs/parent" }
+      }
+    }
+  }
+}

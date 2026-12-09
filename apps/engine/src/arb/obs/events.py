@@ -57,8 +57,11 @@ class EventFanout:
         dry_run: bool,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
         simulated: bool = False,
+        label: str = "",
     ) -> None:
         self._metrics = metrics
+        # Which strategy a message is about, where one chat hears several.
+        self._label = f" · {escape(label)}" if label else ""
         self._outbox = outbox
         self._decision_url = decision_heartbeat_url
         self._now = now
@@ -76,7 +79,8 @@ class EventFanout:
 
     def _send(self, title: str, lines: list[str], actionable: bool = False) -> None:
         buttons = self._keyboard() if actionable else ()
-        self._outbox.message("\n".join([f"<b>{title}{self._tag}</b>", *lines]), buttons)
+        heading = f"<b>{title}{self._label}{self._tag}</b>"
+        self._outbox.message("\n".join([heading, *lines]), buttons)
 
     def decision(
         self, record: DecisionRecord, position: Position | None, equity: Decimal | None
@@ -141,7 +145,11 @@ class EventFanout:
                 f"<b>{zh.SIDES.get(fill.side, escape(fill.side))}</b> "
                 f"{_contracts(fill.contracts)} 张 {_code(_symbol(fill.instrument_id))}",
                 f"价格：{_code(fill.price)} BTC",
-                f"手续费：{_code(f'{abs(fill.fee):f}')} BTC",
+                (
+                    "手续费：回执不含，见账户"
+                    if fill.fee is None
+                    else f"手续费：{_code(f'{abs(fill.fee):f}')} BTC"
+                ),
             ],
             actionable=True,
         )

@@ -17,7 +17,7 @@ interface ConfigFile {
   /** How long an approved item waits before it is placed; default 10. Only a deploy changes it. */
   approval_hold_seconds?: number;
   /** Optional: strategies are normally registered by a human's passkey from the console. */
-  strategies?: Record<string, { publicKey: string; subaccount: string }>;
+  strategies?: Record<string, { publicKey: string; subaccount: string; slots?: string[] }>;
 }
 
 export interface SignerConfig {
@@ -37,7 +37,15 @@ export function loadConfig(path: string): SignerConfig {
   }
   const strategies = new Map<string, StrategyConfig>();
   for (const [name, s] of Object.entries(file.strategies ?? {})) {
-    strategies.set(name, { publicKey: publicKeyFromHex(s.publicKey), subaccount: s.subaccount });
+    // Version 1 registered a strategy without trade slots; it is retired.
+    if (!Array.isArray(s.slots) || s.slots.length === 0) {
+      throw new Error(`strategies.${name}.slots is missing: version 1 is retired`);
+    }
+    strategies.set(name, {
+      publicKey: publicKeyFromHex(s.publicKey),
+      subaccount: s.subaccount,
+      slots: s.slots,
+    });
   }
   const hold = file.approval_hold_seconds ?? 10;
   if (typeof hold !== "number" || !Number.isFinite(hold) || hold < 0) {

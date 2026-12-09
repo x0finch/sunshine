@@ -1,8 +1,9 @@
 """Run the supervisor: `python -m arb.supervisor`, or `python -m arb.supervisor item-keys`.
 
-The supervisor opens no port and reaches only the databases. It starts the console's control
-API and one live node per strategy a human put live from the console, each with its own
-read-only key and item signing key, and nothing else of its own secrets.
+The supervisor opens no port and reaches only the databases. It starts one live node per
+strategy a human put live from the console, each with its own read-only key and item signing
+key, and nothing else of its own secrets. At start it writes the release's risk files to the
+main database for the console.
 """
 
 from __future__ import annotations
@@ -15,25 +16,52 @@ import os
 import signal
 import sys
 import threading
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
+from pathlib import Path
 
 import psycopg
 
-from arb.supervisor import passkey
+from arb.config import Runtime
+from arb.control.operator_bot import OperatorBot, PgOperatorTables
+from arb.control.telegram import TelegramControl
+from arb.items.contracts import read_slots
+from arb.obs.outbox import Outbox
+from arb.rehearsal import refuse_outside_rehearsal
+from arb.supervisor import passkey, sandbox
+from arb.supervisor.agents import AgentRun, PgManifestStore, prepare, publish_risk_files
+from arb.supervisor.cgroups import Cgroups
 from arb.supervisor.envelope import intake_key
+from arb.supervisor.hosted import HostedLauncher
 from arb.supervisor.intake import PgKeyRequestTables, ReadKeyIntake
 from arb.supervisor.procs import Supervisor, child_env
+from arb.supervisor.remote import RemoteLauncher
 from arb.supervisor.secrets import PgSecretTables, SecretStore
 from arb.supervisor.strategies import (
     PgRegistrationTables,
     PgStrategyTables,
     Strategy,
     StrategyBook,
-    child_entry,
     plan,
 )
 
 log = logging.getLogger("arb.supervisor")
+
+
+def rehearsal_stand_ins(env: Mapping[str, str]) -> list[str]:
+    """The rehearsal-only overrides set here; raises when one is set outside a rehearsal."""
+    named = []
+    if env.get("HOSTED_STAND_IN_VENUE") is not None:
+        named.append("HOSTED_STAND_IN_VENUE")
+    if env.get("OKX_REST_BASE_URL"):
+        named.append("OKX_REST_BASE_URL")
+    for name in named:
+        refusal = refuse_outside_rehearsal(env, name)
+        if refusal is not None:
+            raise RuntimeError(refusal)
+    return named
+
+
 TICK_SECS = 2.0
 
 
@@ -65,6 +93,31 @@ class PgHalts:
             )
 
 
+def operator_bot(main_dsn: str, now: Callable[[], datetime]) -> OperatorBot | None:
+    """The operator's bot, when the supervisor is the one process that polls the bot token.
+
+    `TELEGRAM_CONTROL=supervisor` moves it here from the built-in strategy's node, which then
+    stops polling (`arb.runtime.app`): Telegram serves one poller per token.
+    """
+    if os.environ.get("TELEGRAM_CONTROL") != "supervisor":
+        return None
+    runtime = Runtime.from_env()
+    if not runtime.telegram_token or not (
+        runtime.telegram_admin_ids or runtime.telegram_viewer_chats
+    ):
+        log.warning("telegram control is off: it needs a bot token and a chat or operator id")
+        return None
+    bot = OperatorBot(
+        PgOperatorTables(main_dsn),
+        runtime.telegram_admin_ids,
+        runtime.telegram_viewer_chats,
+        runtime.dry_run,
+        now,
+    )
+    TelegramControl(runtime.telegram_token, bot).start()
+    return bot
+
+
 def item_keys() -> None:
     tables = PgSecretTables(_required("SUPERVISOR_DATABASE_URL"))
     for strategy, public in tables.public_infos("item_key").items():
@@ -82,11 +135,17 @@ def run() -> None:
     )
     now = lambda: datetime.now(UTC)  # noqa: E731
     item_store = _required("ITEM_STORE_SUPERVISOR_URL")
+    try:
+        log.info(f"risk files for the console: {', '.join(publish_risk_files(main_dsn))}")
+    except Exception:
+        # Off the order path: until they are there, the console approves no manifest.
+        log.exception("the risk files could not be written to the main database")
 
     def make_item_key(strategy: str) -> str:
         secrets.item_key_seed(strategy)
         return tables.public_infos("item_key")[strategy]
 
+    manifests = PgManifestStore(main_dsn)
     book = StrategyBook(
         PgStrategyTables(main_dsn),
         PgRegistrationTables(item_store),
@@ -94,6 +153,7 @@ def run() -> None:
         make_item_key,
         approval_passkey,
         now,
+        manifests,
     )
     intake = ReadKeyIntake(
         PgKeyRequestTables(item_store),
@@ -101,58 +161,94 @@ def run() -> None:
         tables,
         intake_key(_required("SUPERVISOR_INTAKE_KEY")),
         approval_passkey,
-        book.subaccount_of,
+        book.approved_manifest,
         now,
     )
     engine_item_store = _required("ITEM_STORE_ENGINE_URL")
-    supervisor = Supervisor(PgHalts(main_dsn), now)
-    base = dict(os.environ)
-    python = [sys.executable, "-m"]
-    # A local rehearsal may start a stand-in for the live node; a live supervisor never does.
-    node_module = os.environ.get("SUPERVISOR_CHILD_MODULE", "arb.main")
-    if node_module != "arb.main" and os.environ.get("ARB_ENV") == "live":
-        raise RuntimeError("SUPERVISOR_CHILD_MODULE is refused when ARB_ENV is live")
-
-    supervisor.add(
-        "control-api",
-        [*python, "arb.runtime.signer_route"],
-        lambda: child_env(
-            base,
-            {
-                "ITEM_STORE_URL": engine_item_store,
-                "CONTROL_DATABASE_URL": _required("CONTROL_DATABASE_URL"),
-                "ENGINE_CONTROL_TOKEN": _required("ENGINE_CONTROL_TOKEN"),
-            },
-        ),
-    )
+    # Root only to start children: every child drops to an unprivileged uid first.
+    outbox = Outbox(os.environ.get("TELEGRAM_BOT_TOKEN"), os.environ.get("TELEGRAM_CHAT_ID"))
+    outbox.start()
+    supervisor = Supervisor(PgHalts(main_dsn), now, sandbox.unprivileged_spawn, outbox.message)
     metrics_port = int(os.environ.get("METRICS_PORT", "9091"))
     ports: dict[str, int] = {}
 
-    def strategy_env(strategy: Strategy) -> dict[str, str] | None:
-        key = secrets.read_key(strategy.id)
-        if key is None:
-            log.warning(f"{strategy.id} waits for its read-only key")
-            return None
-        # One metrics port per process, kept while it runs; the first is the one Fly scrapes.
-        if strategy.id not in ports:
+    def port_of(strategy_id: str) -> int:
+        """One metrics port per strategy, kept while it runs; the first is the one Fly scrapes."""
+        if strategy_id not in ports:
             taken = set(ports.values())
-            ports[strategy.id] = next(p for p in itertools.count(metrics_port) if p not in taken)
-        port = ports[strategy.id]
+            ports[strategy_id] = next(p for p in itertools.count(metrics_port) if p not in taken)
+        return ports[strategy_id]
+
+    base = dict(os.environ)
+    cgroups = Cgroups()
+    refusal = (
+        cgroups.setup()
+        or sandbox.probe(cgroups)
+        or sandbox.readable_secret(sandbox.secret_values(os.environ), cgroups)
+    )
+    log.warning("hosted mode: available" if refusal is None else f"hosted mode refused: {refusal}")
+    launcher = HostedLauncher(
+        supervisor,
+        manifests,
+        secrets,
+        base,
+        engine_item_store,
+        refusal,
+        cgroups,
+        metrics_port=port_of,
+    )
+    python = [sys.executable, "-m"]
+    stand_ins = rehearsal_stand_ins(os.environ)
+    log.warning(
+        f"rehearsal stand-ins: {', '.join(stand_ins)}" if stand_ins else "rehearsal stand-ins: none"
+    )
+
+    # Each remote strategy's host reaches its databases and the venue through sockets here.
+    net_base = Path(os.environ.get("REMOTE_NET_BASE", "/run/sunshine/remote-net"))
+    sandbox.child_only_dir(net_base)
+    net_refusal = sandbox.net_probe()
+    log.warning(
+        "remote hosts: network confined"
+        if net_refusal is None
+        else f"remote hosts refused: {net_refusal}"
+    )
+    remotes = RemoteLauncher(supervisor, base, engine_item_store, python, net_base, net_refusal)
+    waiting: dict[str, str] = {}
+
+    def remote_env(strategy: Strategy) -> dict[str, str] | None:
+        """A remote strategy's host: its gate, router, item key and first read slot's key."""
+        assert strategy.approved_hash is not None
+        run = prepare(
+            strategy.approved_hash,
+            strategy.subaccount,
+            manifests,
+            lambda slot: secrets.has_read_key(strategy.id, slot),
+        )
+        if not isinstance(run, AgentRun):
+            if waiting.get(strategy.id) != run:
+                waiting[strategy.id] = run
+                log.warning(f"{strategy.id} manifest {strategy.approved_hash[:12]}: {run}")
+            return None
+        key = secrets.read_key(strategy.id, read_slots(run.manifest)[0])
+        if key is None:
+            return None
         return child_env(
             base,
             {
                 "ARB_STRATEGY_ID": strategy.id,
-                **child_entry(strategy),
-                "METRICS_PORT": str(port),
+                "REMOTE_MANIFEST": json.dumps(run.manifest, sort_keys=True),
                 "ARB_SUBACCOUNT": strategy.subaccount,
                 "ITEM_STORE_URL": engine_item_store,
                 "ARB_ITEM_KEY_SEED": secrets.item_key_seed(strategy.id)[0],
                 "OKX_API_KEY": key.api_key,
                 "OKX_API_SECRET": key.secret,
                 "OKX_API_PASSPHRASE": key.passphrase,
+                # Its network reaches only its databases and the venue: nothing to scrape.
+                "METRICS_PORT": "",
             },
         )
 
+    bot = operator_bot(main_dsn, now)
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
     signal.signal(signal.SIGINT, lambda *_: stop.set())
@@ -162,16 +258,22 @@ def run() -> None:
         try:
             stops, starts = plan(book.tick(), running)
             for name in stops:
-                supervisor.remove(name)
+                # Every child of the strategy; for hosted code, also whatever it forked.
+                launcher.stop(name)
+                remotes.stop(name)
                 ports.pop(name, None)
+                waiting.pop(name, None)
                 del running[name]
             for strategy in starts:
-                supervisor.add(
-                    strategy.id, [*python, node_module], functools.partial(strategy_env, strategy)
-                )
-                running[strategy.id] = strategy.config_hash()
+                running[strategy.id] = strategy.run_hash()
+                if launcher.is_hosted(strategy):
+                    launcher.start(strategy)
+                else:
+                    remotes.start(strategy.id, functools.partial(remote_env, strategy))
             for strategy_id in intake.tick():
-                supervisor.restart(strategy_id)
+                launcher.restart(strategy_id)
+            if bot is not None:
+                bot.live(sorted(running))
         except Exception:
             # The strategy list and key intake are off the order path: report it and keep
             # what runs running.

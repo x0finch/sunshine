@@ -1,4 +1,4 @@
-# The v2 engine machine: the supervisor, the control API and one live node per strategy.
+# The v2 engine machine: the supervisor and one live node per strategy.
 # One machine only: two would both trade. Deploy from the repository root (a human):
 #   flyctl deploy . --config apps/engine/fly.v2.toml --dockerfile apps/engine/Dockerfile.v2 --ha=false
 app = "sunshine-engine"
@@ -9,9 +9,8 @@ kill_timeout = 90
 [env]
   ARB_ENV = "demo"
   METRICS_PORT = "9091"
-  ENGINE_CONTROL_PORT = "8081"
 
-# No public service: the console reaches the control API on sunshine-engine.internal:8081.
+# No service at all: the console hands over to the engine through the databases only.
 [metrics]
   port = 9091
   path = "/metrics"

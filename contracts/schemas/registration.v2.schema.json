@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sunshine.local/contracts/registration.v2.schema.json",
+  "title": "A human's decision to put a strategy's manifest live or take it off, version 2",
+  "description": "The body's id (SHA-256 of its RFC 8785 encoding) is the passkey challenge. An enable carries the whole manifest, so each reader computes its hash itself instead of trusting a hash beside clear fields; its strategy must equal the manifest's id. The signer registers the item public key and keeps the manifest's subaccount, trade slots and limits; the supervisor starts the strategy only with the manifest whose hash it computed. A disable names the manifest hash it takes off.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "body"],
+  "properties": {
+    "id": { "$ref": "defs.schema.json#/$defs/hash" },
+    "body": { "oneOf": [{ "$ref": "#/$defs/enable" }, { "$ref": "#/$defs/disable" }] }
+  },
+  "$defs": {
+    "enable": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "type",
+        "action",
+        "strategy",
+        "manifest",
+        "item_public_key",
+        "nonce",
+        "expires_at"
+      ],
+      "properties": {
+        "version": { "const": 2 },
+        "type": { "const": "strategy_registration" },
+        "action": { "const": "enable" },
+        "strategy": { "$ref": "defs.schema.json#/$defs/strategy" },
+        "manifest": { "$ref": "manifest.schema.json" },
+        "item_public_key": {
+          "description": "The strategy's Ed25519 item key, raw 32 bytes as hex, made by the supervisor.",
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "nonce": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+        "expires_at": { "$ref": "defs.schema.json#/$defs/timestamp" }
+      }
+    },
+    "disable": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "type", "action", "strategy", "manifest_hash", "nonce", "expires_at"],
+      "properties": {
+        "version": { "const": 2 },
+        "type": { "const": "strategy_registration" },
+        "action": { "const": "disable" },
+        "strategy": { "$ref": "defs.schema.json#/$defs/strategy" },
+        "manifest_hash": {
+          "description": "The hash of the manifest taken off; a reader refuses a disable whose hash is not the one it holds as approved and live for the strategy.",
+          "$ref": "defs.schema.json#/$defs/hash"
+        },
+        "nonce": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+        "expires_at": { "$ref": "defs.schema.json#/$defs/timestamp" }
+      }
+    }
+  }
+}

@@ -1,9 +1,15 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+import uuid
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
 from enum import StrEnum
+
+
+def new_request_id() -> str:
+    """A request id nothing else will choose: 32 of the characters the contracts allow."""
+    return uuid.uuid4().hex
 
 
 class OptionKind(StrEnum):
@@ -79,6 +85,12 @@ class OrderIntent:
     # A risk-triggered buy-back. It may pass even when trading is halted, because the
     # gate still verifies that it can only shrink an existing short.
     emergency: bool = False
+    # The request this order answers. An item carries it and the item store takes one item
+    # per strategy and request id, so the same intent sent again cannot become a second
+    # order. An agent strategy's request names its own; a built-in strategy's is made here.
+    request_id: str = field(default_factory=new_request_id)
+    # The order a close buys back. None: the broker names the open it has for the instrument.
+    parent: str | None = None
 
     @property
     def side(self) -> Side:

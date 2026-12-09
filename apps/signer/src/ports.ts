@@ -5,6 +5,8 @@ import type { ReceiptBody, Side } from "./types.ts";
 export interface VenueOrder {
   clOrdId: string;
   subaccount: string;
+  /** The trade slot whose key places it (version 2 items); absent for version 1. */
+  slot?: string;
   instrument: string;
   side: Side;
   size: string;
@@ -14,6 +16,7 @@ export interface VenueOrder {
 export interface OrderRef {
   clOrdId: string;
   subaccount: string;
+  slot?: string;
   instrument: string;
 }
 
@@ -34,7 +37,23 @@ export interface Venue {
   query(ref: OrderRef): Promise<QueryResult>;
   cancel(ref: OrderRef): Promise<void>;
   mark(instrument: string): Promise<string | null>;
+  /**
+   * The venue's instrument definition, or null if it cannot be read: cumulative limits then
+   * refuse rather than guess.
+   */
+  contractTerms(instrument: string): Promise<ContractTerms | null>;
 }
+
+export interface ContractTerms {
+  /** Coin per contract: contract value times multiplier. */
+  size: string;
+  /** When the instrument expires; null for one that never does (a swap). */
+  expiresAt: Date | null;
+}
+
+/** Where a trade key is kept: by subaccount for version 1, by subaccount and slot for 2. */
+export const keyName = (subaccount: string, slot?: string | null): string =>
+  slot == null ? subaccount : `${subaccount}/${slot}`;
 
 export interface StoredItem {
   pos: number;

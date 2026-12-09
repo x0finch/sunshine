@@ -5,7 +5,6 @@ import hashlib
 import json
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -14,20 +13,10 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
 from arb.supervisor import passkey
-from arb.supervisor.envelope import (
-    check_request,
-    envelope_hash,
-    intake_key,
-    open_envelope,
-    request_id,
-)
-from arb.supervisor.intake import KeyRequestRow, ReadKeyIntake
+from arb.supervisor.intake import KeyRequestRow
 from arb.supervisor.procs import CRASH_LIMIT, PRIVATE_ENV, Supervisor, child_env
 from arb.supervisor.secrets import Row, SecretStore
 
-VECTOR = json.loads(
-    (Path(__file__).resolve().parents[3] / "contracts" / "vectors" / "key_intake.json").read_text()
-)
 NOW = datetime(2026, 12, 8, 9, 0, tzinfo=UTC)
 RP, ORIGIN = "console.example", "https://console.example"
 
@@ -58,27 +47,6 @@ class SoftPasskey:
             "clientDataJson": b64url(client),
             "signature": b64url(sig),
         }
-
-
-def test_shared_vector_hashes_and_opens_like_the_signer() -> None:
-    req = VECTOR["request"]
-    assert request_id(req["body"]) == req["id"]
-    for role, recipient in (("trade", "signer"), ("read", "supervisor")):
-        env = req["envelopes"][role]
-        assert envelope_hash(env) == req["body"]["envelopes"][role]
-        assert check_request(req["id"], req["body"], role, env, NOW) is None
-        key = open_envelope(env, intake_key(VECTOR["private_keys_pkcs8"][recipient]), recipient)
-        assert (key.api_key, key.secret, key.passphrase) == (
-            "test-key",
-            "test-secret",
-            "test-pass",
-        )
-    with pytest.raises(ValueError):
-        open_envelope(
-            req["envelopes"]["trade"],
-            intake_key(VECTOR["private_keys_pkcs8"]["supervisor"]),
-            "supervisor",
-        )
 
 
 def test_passkey_verifies_only_the_right_id_with_user_verification() -> None:
@@ -121,59 +89,6 @@ class MemoryRequests:
 
     def delete(self, pos: int) -> None:
         self.items = [r for r in self.items if r.pos != pos]
-
-
-def intake_setup(
-    subaccount: str = "sma",
-) -> tuple[ReadKeyIntake, MemoryRequests, SecretStore, SoftPasskey]:
-    p = SoftPasskey()
-    tables = MemorySecrets()
-    store = SecretStore(tables, "22" * 32)
-    requests = MemoryRequests()
-    intake = ReadKeyIntake(
-        requests,
-        store,
-        tables,
-        intake_key(VECTOR["private_keys_pkcs8"]["supervisor"]),
-        p.config,
-        {"SmaStrike-001": subaccount}.get,
-        lambda: NOW,
-    )
-    return intake, requests, store, p
-
-
-def vector_row(p: SoftPasskey, pos: int = 1) -> KeyRequestRow:
-    req = VECTOR["request"]
-    return KeyRequestRow(
-        pos, req["id"], "read", req["body"], req["envelopes"]["read"], p.approve(req["id"])
-    )
-
-
-def test_stores_an_approved_read_key_sealed_and_refuses_a_replay() -> None:
-    intake, requests, store, p = intake_setup()
-    requests.items.append(vector_row(p))
-    assert intake.tick() == ["SmaStrike-001"]
-    assert requests.items == []
-    key = store.read_key("SmaStrike-001")
-    assert key is not None and key.secret == "test-secret"
-    requests.items.append(vector_row(p, 2))
-    assert intake.tick() == []
-
-
-@pytest.mark.parametrize("change", ["unsigned", "subaccount", "expired", "role"])
-def test_refuses_a_bad_read_key_request(change: str) -> None:
-    intake, requests, store, p = intake_setup("other" if change == "subaccount" else "sma")
-    row = vector_row(p)
-    if change == "unsigned":
-        row = KeyRequestRow(1, row.id, "read", row.body, row.envelope, p.approve("cd" * 32))
-    if change == "role":
-        row = KeyRequestRow(1, row.id, "trade", row.body, row.envelope, row.assertion)
-    if change == "expired":
-        intake._now = lambda: NOW + timedelta(days=1)  # type: ignore[method-assign]
-    requests.items.append(row)
-    assert intake.tick() == []
-    assert requests.items == []
-    assert store.read_key("SmaStrike-001") is None
 
 
 def test_item_keys_are_made_once_and_sealed_per_strategy() -> None:
@@ -222,8 +137,8 @@ def test_restarts_with_backoff_then_halts_until_a_human_resumes() -> None:
         procs.append(FakeProcess())
         return procs[-1]
 
-    halts = Halts()
-    sup = Supervisor(halts, lambda: now[0], spawn)
+    halts, said = Halts(), []
+    sup = Supervisor(halts, lambda: now[0], spawn, said.append)
     sup.add("S", ["run"], lambda: {"K": "v"})
     sup.tick()
     assert len(started) == 1
@@ -240,6 +155,10 @@ def test_restarts_with_backoff_then_halts_until_a_human_resumes() -> None:
         now[0] += timedelta(minutes=5)
         sup.tick()
     assert halts.halted("S")
+    # The operator hears of every exit, and of the halt.
+    assert said[0] == "⚠️ <b>S</b> 进程退出（代码 1），5 秒后重启"
+    assert said[-1] == f"🛑 <b>S</b> 进程 {CRASH_LIMIT} 次退出，已停机（S），需在服务器上人工恢复"
+    assert len(said) == CRASH_LIMIT
     count = len(started)
     now[0] += timedelta(hours=1)
     sup.tick()

@@ -1,0 +1,9 @@
+{
+  "id": "sma_strike",
+  "entry": "strategy:SmaStrike",
+  "files": {
+    "strategy.py": "from arb.runtime.hosted_seller import HostedSeller as SmaStrike\nfrom arb.runtime.hosted_seller import HostedSellerConfig as SmaStrikeConfig\n\n__all__ = [\"SmaStrike\", \"SmaStrikeConfig\"]\n"
+  },
+  "settings": ["settings_file", "check_time_utc"],
+  "hosts": ["www.okx.com", "ws.okx.com"]
+}

@@ -1,12 +1,26 @@
 import { Button } from "@sunshine/ui/components/motion/button";
-import { Input } from "@sunshine/ui/components/motion/input";
+import { Field } from "@/components/field";
 import { Envelope, Eye, EyeSlash, Lock } from "reicon-react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import type { FormEvent } from "react";
 import { authClient } from "@/lib/auth-client";
 
-export const Route = createFileRoute("/login")({ component: Login });
+export const Route = createFileRoute("/login")({
+  head: () => ({ meta: [{ title: "登录 · Sunshine" }] }),
+  component: Login,
+});
+
+// Better Auth answers in English; its codes for what a person can get wrong here, in Chinese.
+const AUTH_ERROR: Record<string, string> = {
+  INVALID_EMAIL_OR_PASSWORD: "邮箱或密码不正确",
+  INVALID_EMAIL: "邮箱格式不正确",
+  INVALID_PASSWORD: "密码不正确",
+  PASSWORD_TOO_SHORT: "密码太短，至少 12 位",
+  PASSWORD_TOO_LONG: "密码太长",
+  USER_ALREADY_EXISTS: "该邮箱已注册",
+  USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL: "该邮箱已注册",
+};
 
 function Login() {
   const navigate = useNavigate();
@@ -26,16 +40,22 @@ function Login() {
         ? await authClient.signIn.email({ email, password })
         : await authClient.signUp.email({ email, password, name: email });
     setBusy(false);
-    if (result.error) setError(result.error.message ?? "Failed");
-    else await navigate({ to: "/" });
+    if (result.error) {
+      const { code, status, message } = result.error;
+      // The allow-list's refusal is this server's own text, already Chinese.
+      setError(
+        AUTH_ERROR[code ?? ""] ??
+          (status === 403 && message ? message : mode === "in" ? "登录失败" : "创建账号失败"),
+      );
+    } else await navigate({ to: "/" });
   };
 
   return (
     <main className="mx-auto flex min-h-dvh max-w-sm flex-col justify-center gap-12 px-6">
-      <h1 className="text-[18px] font-semibold">Sunshine</h1>
+      <h1 className="text-lg font-semibold">Sunshine</h1>
       <form onSubmit={submit} className="flex flex-col gap-6">
-        <Input
-          label="Email"
+        <Field
+          label="邮箱"
           type="email"
           placeholder="you@example.com"
           value={email}
@@ -43,15 +63,15 @@ function Login() {
           autoComplete="email"
           leftIcon={<Envelope size={18} strokeWidth={2} />}
         />
-        <Input
-          label="Password"
+        <Field
+          label="密码"
           type={shown ? "text" : "password"}
           value={password}
           leftIcon={<Lock size={18} strokeWidth={2} />}
           rightIcon={
             <button
               type="button"
-              aria-label={shown ? "Hide password" : "Show password"}
+              aria-label={shown ? "隐藏密码" : "显示密码"}
               onClick={() => setShown(!shown)}
               className="text-muted-foreground"
             >
@@ -64,10 +84,10 @@ function Login() {
           reserveErrorLine
         />
         <Button type="submit" disabled={busy}>
-          {mode === "in" ? "Sign in" : "Create account"}
+          {mode === "in" ? "登录" : "创建账号"}
         </Button>
         <Button type="button" variant="ghost" onClick={() => setMode(mode === "in" ? "up" : "in")}>
-          {mode === "in" ? "Create account" : "Sign in"}
+          {mode === "in" ? "创建账号" : "登录"}
         </Button>
       </form>
     </main>

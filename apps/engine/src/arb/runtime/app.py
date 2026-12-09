@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import logging
 import math
 import os
@@ -40,7 +39,6 @@ from arb.control.telegram import TelegramControl
 from arb.control.types import Section, Tool
 from arb.core.decision import StrategyParams
 from arb.core.ports import Store
-from arb.items.broker import SignerBroker
 from arb.obs.events import EventFanout
 from arb.obs.metrics import Metrics
 from arb.obs.outbox import Outbox
@@ -54,7 +52,6 @@ from arb.runtime.fear_greed import fear_greed
 from arb.runtime.host import OptionSellerHost
 from arb.runtime.okx_rest import CANDLE_PAGE, OkxRest
 from arb.runtime.poller import VenuePoller
-from arb.runtime.signer_route import signer_from_env
 from arb.runtime.trend_advisor import TrendAdvisor
 from arb.store.memory import MemoryStore
 from arb.store.mirrored import MirroredStore
@@ -168,7 +165,6 @@ def option_seller_wiring(
     outbox: Outbox,
     bots: list[TelegramControl],
     sections: Sequence[Section] = (),
-    signer: SignerBroker | None = None,
 ) -> Callable[[OptionSellerHost, StrategySettings, RiskSettings], None]:
     """How an option-selling strategy built by the framework gets its risk layer.
 
@@ -194,8 +190,9 @@ def option_seller_wiring(
         def params() -> StrategyParams:
             return sma_strike.resolve(settings.params, control.snapshot(sma_strike.NAME))
 
-        if runtime.telegram_admin_ids or runtime.telegram_viewer_chats:
-            # Buttons only where a bot is listening for them.
+        polling_here = os.environ.get("TELEGRAM_CONTROL") != "supervisor"
+        if polling_here and (runtime.telegram_admin_ids or runtime.telegram_viewer_chats):
+            # Buttons only where this process's bot is listening for them.
             events.set_keyboard(control.keyboard)
         events.set_used_params(lambda: control.describe_used(sma_strike.NAME))
         cycle = sma_strike.build(
@@ -221,9 +218,13 @@ def option_seller_wiring(
             # Read on every tick, so it must not overwrite what the decision recorded.
             params=lambda: sma_strike.resolve(settings.params, control.params(sma_strike.NAME)),
             alive_url=runtime.heartbeat_alive_url,
-            signer=signer,
         )
-        if runtime.telegram_token and (runtime.telegram_admin_ids or runtime.telegram_viewer_chats):
+        if not polling_here:
+            # The supervisor polls the token for every strategy; one poller per token.
+            log.info("telegram control is in the supervisor")
+        elif runtime.telegram_token and (
+            runtime.telegram_admin_ids or runtime.telegram_viewer_chats
+        ):
             bots.append(TelegramControl(runtime.telegram_token, control))
         else:
             log.warning("telegram control is off: it needs a bot token and a chat or operator id")
@@ -310,14 +311,11 @@ def run() -> None:
     runtime = Runtime.from_env()
     env = yaml.safe_load((CONFIG_DIR / ENV_FILE).read_text())
     listed = env["strategies"]
+    if os.environ.get("ITEM_STORE_URL"):
+        # Behind the signing machine the option seller runs hosted, from its template.
+        raise RuntimeError("the live node does not trade through the signing machine")
     chosen = os.environ.get("ARB_STRATEGY_ID")
-    given = os.environ.get("ARB_STRATEGY_ENTRY")
-    if given:
-        # Started by the supervisor from the strategy list a human approved in the console.
-        entry = json.loads(given)
-        if entry["config"]["strategy_id"] != chosen:
-            raise RuntimeError("ARB_STRATEGY_ENTRY does not belong to ARB_STRATEGY_ID")
-    elif chosen:
+    if chosen:
         # Started by the supervisor: one process per strategy, each on its own subaccount.
         matches = [e for e in listed if e["config"]["strategy_id"] == chosen]
         if len(matches) != 1:
@@ -365,17 +363,7 @@ def run() -> None:
     bots: list[TelegramControl] = []
     advisors, sections = build_advisors(env.get("advisors", []), runtime, poller, outbox)
 
-    signer = signer_from_env(
-        entry["config"]["strategy_id"], runtime.environment, runtime.database_url
-    )
-    if signer is not None and has_keys:
-        # Behind the signing machine this process must not be able to trade on its own.
-        perm = rest.key_permissions()
-        if perm != "read_only":
-            raise RuntimeError(f"the OKX key here must be read-only, it has: {perm or 'unknown'}")
-    wire = option_seller_wiring(
-        runtime, store, events, poller, metrics, outbox, bots, sections, signer
-    )
+    wire = option_seller_wiring(runtime, store, events, poller, metrics, outbox, bots, sections)
     shared.provide_wiring(wire)
     node = _build_node(runtime, settings, risk, with_exec=has_keys)
     node.add_strategy_from_config(

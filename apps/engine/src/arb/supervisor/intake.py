@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -16,6 +16,7 @@ import psycopg
 from cryptography.hazmat.primitives.asymmetric import ec
 from referencing import Registry, Resource
 
+from arb.items.contracts import manifest_hash, read_slots
 from arb.supervisor import passkey
 from arb.supervisor.envelope import check_request, open_envelope
 from arb.supervisor.secrets import SecretStore, SecretTables
@@ -97,7 +98,7 @@ class ReadKeyIntake:
         tables: SecretTables,
         intake_key: ec.EllipticCurvePrivateKey,
         passkey_config: passkey.PasskeyConfig,
-        subaccount_of: Callable[[str], str | None],
+        manifest_of: Callable[[str], Mapping[str, Any] | None],
         now: Callable[[], datetime],
     ) -> None:
         self._requests = requests
@@ -105,10 +106,10 @@ class ReadKeyIntake:
         self._tables = tables
         self._key = intake_key
         self._passkey = passkey_config
-        # A strategy's subaccount, from the strategy list; None for one that does not exist.
-        self._subaccount_of = subaccount_of
         self._now = now
-        self._schema = contract_validator("key_request")
+        # A strategy's manifest last approved; None when it has none.
+        self._manifest_of = manifest_of
+        self._schema_v2 = contract_validator("key_request.v2")
 
     def tick(self) -> list[str]:
         """Handle every waiting request; returns the strategies whose read key changed."""
@@ -123,18 +124,33 @@ class ReadKeyIntake:
         return changed
 
     def _handle(self, row: KeyRequestRow) -> tuple[str, str | None]:
-        if row.role != "read":
-            return "refused: not a read-only key", None
-        record = {"id": row.id, "body": row.body, "envelopes": {"read": row.envelope}}
-        if not self._schema.is_valid(record):
+        if not isinstance(row.body, dict) or row.body.get("version") != 2:
+            return "refused: version 1 is retired: a key fills a slot of a manifest", None
+        return self._handle_v2(row)
+
+    def _handle_v2(self, row: KeyRequestRow) -> tuple[str, str | None]:
+        """A key for one slot of an approved manifest; only a read slot comes here."""
+        slot = row.role
+        record = {"id": row.id, "body": row.body, "envelopes": {slot: row.envelope}}
+        if not self._schema_v2.is_valid(record):
             return "refused: does not match the contract", None
         body = row.body
         strategy = body["strategy"]
-        if self._subaccount_of(strategy) != body["subaccount"]:
-            return f"refused: {body['subaccount']} is not {strategy}'s subaccount", None
-        reason = check_request(row.id, body, "read", row.envelope, self._now())
+        manifest = self._manifest_of(strategy)
+        if manifest is None:
+            return f"refused: {strategy} has no approved manifest", None
+        if manifest_hash(manifest) != body["manifest"]:
+            return "refused: names a manifest that is not the one approved", None
+        if body["subaccount"] != manifest["subaccount"]:
+            return f"refused: {body['subaccount']} is not the manifest's subaccount", None
+        if slot not in read_slots(manifest):
+            return f"refused: slot {slot} is not a read slot of the approved manifest", None
+        reason = check_request(row.id, body, slot, row.envelope, self._now(), "supervisor")
         if reason is not None:
             return f"refused: {reason}", None
+        return self._store(row, strategy, slot)
+
+    def _store(self, row: KeyRequestRow, strategy: str, slot: str) -> tuple[str, str | None]:
         if self._tables.used(row.id):
             return "refused: request already used", None
         if not passkey.verify(row.id, row.assertion, self._passkey):
@@ -143,7 +159,7 @@ class ReadKeyIntake:
             key = open_envelope(row.envelope, self._key, "supervisor")
         except Exception:
             return "refused: envelope did not open", None
-        expires = datetime.fromisoformat(body["expires_at"].replace("Z", "+00:00"))
+        expires = datetime.fromisoformat(row.body["expires_at"].replace("Z", "+00:00"))
         self._tables.mark_used(row.id, expires)
-        self._secrets.put_read_key(strategy, key, row.id)
-        return f"read key {key.fingerprint()} stored for {strategy}", strategy
+        self._secrets.put_read_key(strategy, key, row.id, slot)
+        return f"read key {key.fingerprint()} stored for {strategy} slot {slot}", strategy

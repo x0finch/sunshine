@@ -1,16 +1,20 @@
-// The item store: its own database, written only by appending. The engine adds items and
-// approvals; the signing machine adds receipts. Grants and the append-only triggers are in
-// the custom migration drizzle/0001_roles.sql.
+// The item store: its own database, written only by appending. The engine adds items, the
+// console adds approvals, registrations, key requests and order requests, and the signing
+// machine adds receipts. Grants and the append-only triggers are in the custom migrations
+// (drizzle/0001_roles.sql and those after it).
 import {
   bigint,
   bigserial,
   char,
+  check,
   index,
   jsonb,
   pgTable,
   text,
   timestamp,
+  uniqueIndex,
 } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 
 export const items = pgTable(
   "items",
@@ -23,8 +27,17 @@ export const items = pgTable(
     body: jsonb("body").notNull(),
     signature: text("signature").notNull(),
     submittedAt: timestamp("submitted_at", { withTimezone: true }).notNull().defaultNow(),
+    // Read from the body by the database, so no writer can state one the body does not carry.
+    // Null for a version 1 item, which has none.
+    requestId: text("request_id").generatedAlwaysAs(sql`(body ->> 'request_id')`),
   },
-  (t) => [index("items_strategy_nonce").on(t.strategy, t.nonce)],
+  (t) => [
+    index("items_strategy_nonce").on(t.strategy, t.nonce),
+    // A request becomes one item at most; the signer checks the same from its own state.
+    uniqueIndex("items_strategy_request_id")
+      .on(t.strategy, t.requestId)
+      .where(sql`${t.requestId} IS NOT NULL`),
+  ],
 );
 
 // A human's passkey assertion over an item's id. The signer verifies it itself.
@@ -79,3 +92,36 @@ export const registrations = pgTable("registrations", {
   signature: text("signature").notNull(),
   submittedAt: timestamp("submitted_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+/**
+ * A remote strategy's order in its first state: the console writes the agent's request, and
+ * the strategy's host takes it up. The host either writes the signed item (same strategy and
+ * request id) or sets `outcome` once: `refused` with the gate's reason, or `expired` when it
+ * was not taken up within `order_request_ttl()`. The database refuses an item for a request
+ * that has an outcome or is older than that, so a request is never placed late
+ * (drizzle/0009_order_requests_roles.sql).
+ */
+export const orderRequests = pgTable(
+  "order_requests",
+  {
+    pos: bigserial("pos", { mode: "number" }).primaryKey(),
+    strategy: text("strategy").notNull(),
+    requestId: text("request_id").notNull(),
+    // The console's identity of the agent that sent it; never a value the agent wrote.
+    agent: text("agent").notNull(),
+    body: jsonb("body").notNull(),
+    // The database's clock, never the writer's: the console may not insert this column.
+    requestedAt: timestamp("requested_at", { withTimezone: true }).notNull().defaultNow(),
+    outcome: text("outcome"),
+    detail: text("detail"),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("order_requests_strategy_request_id").on(t.strategy, t.requestId),
+    index("order_requests_waiting")
+      .on(t.strategy, t.pos)
+      .where(sql`${t.outcome} IS NULL`),
+    check("order_requests_outcome", sql`${t.outcome} IN ('refused', 'expired')`),
+    check("order_requests_request_id", sql`${t.requestId} ~ '^[A-Za-z0-9_-]{8,64}$'`),
+  ],
+);

@@ -1,0 +1,300 @@
+import { Button, buttonVariants } from "@sunshine/ui/components/motion/button";
+import { Link, createFileRoute, useRouter } from "@tanstack/react-router";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
+import { Code, Diff } from "@/components/code";
+import { Row, Rows, Title } from "@/components/rows";
+import { SignerLine } from "@/components/signer-line";
+import type { FileDiff } from "@/lib/code-diff";
+import { agentLabel } from "@/lib/enable-row";
+import { errorText } from "@/lib/error-text";
+import { MODE, limitLines, slotLines, type Change } from "@/lib/manifest";
+import { assertOver } from "@/lib/passkey-assert";
+import { buildEnableV2 } from "@/lib/registration-v2";
+import { review, type Review } from "@/lib/review";
+import { getReview, submitRegistration, type Json } from "@/lib/server/console-fns";
+import { shortCode } from "@/lib/short-code";
+import { stateText } from "@/lib/strategy-state";
+
+export const Route = createFileRoute("/_authed/manifest/$hash")({
+  loader: ({ params }) => getReview({ data: params.hash }),
+  head: () => ({ meta: [{ title: "审核策略 · Sunshine" }] }),
+  component: ManifestReview,
+});
+
+function Section(props: { title: string; children: ReactNode }) {
+  return (
+    <section className="flex flex-col gap-4 border-t border-border pt-12">
+      <Title>{props.title}</Title>
+      {props.children}
+    </section>
+  );
+}
+
+const FILE_STATE: Record<FileDiff["state"], string> = {
+  added: "新增",
+  removed: "已删除",
+  changed: "已修改",
+  same: "未改动",
+};
+
+/**
+ * Every file of the bundle in full, and before a changed one what changed in it. `first` is a
+ * version with nothing to compare against, so no file carries a state word.
+ */
+function Files(props: { files: FileDiff[]; first: boolean }) {
+  return (
+    <div className="flex flex-col gap-4">
+      {props.files.map((f) => (
+        <Fragment key={f.path}>
+          {f.state === "changed" && <Diff name={f.path} path={f.path} lines={f.lines} />}
+          <Code
+            name={props.first ? f.path : `${f.path} · ${FILE_STATE[f.state]}`}
+            path={f.path}
+            text={f.text}
+          />
+        </Fragment>
+      ))}
+    </div>
+  );
+}
+
+/** One changed field: the old value struck through, then the new one. */
+function ChangeRow(props: { change: Change }) {
+  const c = props.change;
+  return (
+    <Row label={c.label}>
+      <span className="text-muted-foreground line-through">{c.before}</span>
+      <span aria-hidden className="text-muted-foreground">
+        {" → "}
+      </span>
+      {/* The one functional mark: a limit that lets the strategy do more. */}
+      <span className={c.note === "looser" ? "font-medium text-warn" : "font-medium"}>
+        {c.after}
+      </span>
+      {c.note !== undefined && (
+        <span className="sr-only">{c.note === "looser" ? "（放宽）" : "（收紧）"}</span>
+      )}
+    </Row>
+  );
+}
+
+function ManifestReview() {
+  const loaded = Route.useLoaderData();
+  const { hash } = Route.useParams();
+  const router = useRouter();
+  // Kept with the hash it was computed for, so another version's result is never shown.
+  const [checked, setChecked] = useState<{ hash: string; r: Review | null } | null>(null);
+  const [status, setStatus] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  // The registration the signer holds: its code is in the signer's message during the hold.
+  const [sent, setSent] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (loaded)
+      void review(hash, loaded.input)
+        .then((r) => setChecked({ hash, r }))
+        .catch(() => setChecked({ hash, r: null }));
+  }, [loaded, hash]);
+
+  if (!loaded) return <p className="text-muted-foreground">没有这个哈希的策略描述</p>;
+  if (checked?.hash !== hash) return <p className="text-muted-foreground">正在核对哈希…</p>;
+  const r = checked.r;
+  if (r === null)
+    return <p className="text-sm text-destructive">本页无法完整显示这份策略描述，不可签署。</p>;
+
+  const m = r.manifest;
+  const strategy = loaded.input.strategy;
+  const first = strategy.approvedManifest === null;
+
+  const sign = async () => {
+    setBusy(true);
+    setStatus(null);
+    try {
+      const registration = await buildEnableV2(m, strategy.itemPublicKey);
+      const assertion = await assertOver(registration.id);
+      await submitRegistration({
+        data: { registration: registration as unknown as { [key: string]: Json }, assertion },
+      });
+      setSent(shortCode(registration.id));
+      await router.invalidate();
+    } catch (e) {
+      setStatus(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const codes: [string, string][] = [["策略描述", r.codes.manifest]];
+  if (r.codes.code !== null) codes.push(["代码", r.codes.code]);
+  const risk = loaded.input.risk;
+
+  return (
+    <>
+      {sent === null ? (
+        <SignerLine
+          line={r.codes.manifest}
+          state={r.blocked.length > 0 ? "不可签署" : undefined}
+          blocked={r.blocked.length > 0}
+          rows={codes}
+        />
+      ) : (
+        <>
+          <SignerLine line={sent} state="已发送" rows={codes} />
+          <Link
+            to="/keys/$strategy"
+            params={{ strategy: m.id }}
+            className={buttonVariants({ variant: "secondary", className: "self-start" })}
+          >
+            录入密钥
+          </Link>
+        </>
+      )}
+      <div className="flex flex-col gap-4">
+        <Title as="h1">{m.title}</Title>
+        {m.description !== "" && <p className="text-sm whitespace-pre-wrap">{m.description}</p>}
+        <Rows>
+          <Row label="策略">{m.id}</Row>
+          <Row label="策略状态">{stateText(strategy.state)}</Row>
+          <Row label="Agent">{agentLabel(loaded.agentName)}</Row>
+          <Row label="Agent ID" mono>
+            {loaded.input.manifest.submittedBy}
+          </Row>
+          <Row label="模式">{MODE[m.mode]}</Row>
+          <Row label="子账户">{m.subaccount}</Row>
+          <Row label="策略描述哈希" mono>
+            {r.hash}
+          </Row>
+        </Rows>
+      </div>
+
+      <Section title="密钥">
+        <Rows>
+          {slotLines(m).map((s) => (
+            <Row key={s.slot} label={<span className="font-mono">{s.slot}</span>}>
+              {`${s.venue} · ${s.access} · ${s.holder}`}
+            </Row>
+          ))}
+        </Rows>
+      </Section>
+
+      <Section title="限额">
+        <Rows>
+          {limitLines(m.limits).map((l) => (
+            <Row key={l.field} label={l.label} mono={l.field === "instruments"}>
+              {l.value}
+            </Row>
+          ))}
+        </Rows>
+      </Section>
+
+      <Section title="风控上限">
+        <Rows>
+          <Row label="文件" mono>
+            {m.risk.name}
+          </Row>
+          <Row label="哈希" mono>
+            {m.risk.hash}
+          </Row>
+          {r.risk?.map((l) => (
+            <Row
+              key={l.key}
+              label={l.known ? l.label : <span className="font-mono">{l.label}</span>}
+            >
+              {l.value}
+            </Row>
+          ))}
+        </Rows>
+        {r.risk === null ? (
+          <p className="text-sm text-destructive">无法显示风控文件</p>
+        ) : (
+          <Code name={m.risk.name} path={m.risk.name} text={risk?.text ?? ""} />
+        )}
+      </Section>
+
+      <Section title="可访问的网站">
+        {m.hosts.length === 0 ? (
+          <p className="text-sm text-muted-foreground">无</p>
+        ) : (
+          <ul className="flex flex-col gap-3 font-mono text-sm">
+            {m.hosts.map((h) => (
+              <li key={h} className="break-all">
+                {h}
+              </li>
+            ))}
+          </ul>
+        )}
+      </Section>
+
+      <Section title="与已批准版本的差异">
+        {first ? (
+          <p className="text-sm text-muted-foreground">首个版本</p>
+        ) : r.isApproved ? (
+          <p className="text-sm text-muted-foreground">本版本即已批准版本</p>
+        ) : r.changes === null ? (
+          <p className="text-sm text-destructive">无法显示差异</p>
+        ) : r.changes.length === 0 ? (
+          <p className="text-sm text-muted-foreground">无差异</p>
+        ) : (
+          <Rows>
+            {r.changes.map((c) => (
+              <ChangeRow key={c.label} change={c} />
+            ))}
+          </Rows>
+        )}
+      </Section>
+
+      {m.code !== undefined && (
+        <Section title="策略代码">
+          <Rows>
+            <Row label="入口" mono>
+              {m.code.entry}
+            </Row>
+            <Row label="策略代码哈希" mono>
+              {m.code.hash}
+            </Row>
+          </Rows>
+          {r.files === null ? (
+            <p className="text-sm text-destructive">无法显示策略代码</p>
+          ) : (
+            <Files files={r.files} first={strategy.approvedManifest === null || r.isApproved} />
+          )}
+        </Section>
+      )}
+
+      {m.settings_hash !== undefined && (
+        <Section title="参数">
+          <Rows>
+            <Row label="哈希" mono>
+              {m.settings_hash}
+            </Row>
+          </Rows>
+          {r.settings === null ? (
+            <p className="text-sm text-destructive">无法显示参数</p>
+          ) : (
+            <>
+              {r.settings.diff !== null && r.settings.diff.length > 0 && (
+                <Diff name="参数" path="settings.json" lines={r.settings.diff} />
+              )}
+              <Code name="参数" path="settings.json" text={r.settings.text} />
+            </>
+          )}
+        </Section>
+      )}
+
+      <section className="flex flex-col gap-4 border-t border-border pt-12">
+        {r.blocked.length > 0 ? (
+          <ul className="flex flex-col gap-3 text-sm text-destructive">
+            {r.blocked.map((reason) => (
+              <li key={reason}>{reason}</li>
+            ))}
+          </ul>
+        ) : (
+          <Button onClick={() => void sign()} disabled={busy || sent !== null}>
+            用通行密钥批准并上线
+          </Button>
+        )}
+        {status && <p className="text-sm text-destructive">{status}</p>}
+      </section>
+    </>
+  );
+}

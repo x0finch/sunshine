@@ -2,57 +2,20 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Any
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from arb.core.types import Intent, OptionContract, OptionKind, OrderIntent
 from arb.items.broker import SignerBroker
-from arb.items.client import ItemClient, decimal_text, timestamp
-from arb.items.codec import GENESIS, ChainBroken, ChainHead, seal, verify
+from arb.items.client import DuplicateRequest, ItemClient, decimal_text, timestamp
+from arb.items.codec import ChainBroken, seal, verify
+from arb.items.contracts import validator
+from tests.fakes import RECEIPT_KEY
+from tests.fakes import MemoryItemTables as MemoryTables
 
 STRATEGY_KEY = Ed25519PrivateKey.generate()
-RECEIPT_KEY = Ed25519PrivateKey.generate()
 NOW = datetime(2026, 12, 8, 9, 0, 0, 123456, tzinfo=UTC)
-
-
-class MemoryTables:
-    def __init__(self) -> None:
-        self.items: list[tuple[dict[str, Any], str, int]] = []
-        self.receipt_rows: list[dict[str, Any]] = []
-        self.head: ChainHead | None = None
-
-    def max_nonce(self, strategy: str) -> int | None:
-        nonces = [n for _, s, n in self.items if s == strategy]
-        return max(nonces) if nonces else None
-
-    def insert_item(self, sealed: Any, strategy: str, nonce: int) -> None:
-        self.items.append((dict(sealed), strategy, nonce))
-
-    def receipts(self) -> list[dict[str, Any]]:
-        return list(self.receipt_rows)
-
-    def known_head(self) -> ChainHead | None:
-        return self.head
-
-    def remember_head(self, head: ChainHead) -> None:
-        if self.head is None or self.head.seq < head.seq:
-            self.head = head
-
-    def sign(self, status: str, item: str, **extra: Any) -> None:
-        prev = self.receipt_rows[-1]["id"] if self.receipt_rows else GENESIS
-        body = {
-            "version": 1,
-            "type": "receipt",
-            "seq": len(self.receipt_rows),
-            "prev": prev,
-            "ts": "2026-12-08T09:00:00Z",
-            "status": status,
-            "item": item,
-            **extra,
-        }
-        self.receipt_rows.append(seal(body, RECEIPT_KEY))
 
 
 def client(tables: MemoryTables) -> ItemClient:
@@ -63,6 +26,7 @@ def client(tables: MemoryTables) -> ItemClient:
         RECEIPT_KEY.public_key(),
         "preview",
         "sma",
+        slot="main-trade",
         now=lambda: NOW,
     )
 
@@ -85,14 +49,14 @@ def intent(kind: Intent, contracts: str = "12", price: str = "0.01550") -> Order
 def test_items_are_signed_numbered_and_valid() -> None:
     tables = MemoryTables()
     c = client(tables)
-    first = c.submit({"kind": "cancel", "parent": "a" * 64})
-    second = c.submit({"kind": "cancel", "parent": "b" * 64})
+    first = c.submit({"kind": "cancel", "parent": "a" * 64}, "cancel-0001")
+    second = c.submit({"kind": "cancel", "parent": "b" * 64}, "cancel-0002")
     (a, _, n0), (b, _, n1) = tables.items
     assert (n0, n1) == (0, 1)
     assert a["id"] == first and b["id"] == second
     assert verify(a, STRATEGY_KEY.public_key())
     assert a["body"]["expires_at"] == "2026-12-08T09:15:00Z"
-    assert client(tables).submit({"kind": "cancel", "parent": "c" * 64})
+    assert client(tables).submit({"kind": "cancel", "parent": "c" * 64}, "cancel-0003")
     assert tables.items[-1][2] == 2
 
 
@@ -108,7 +72,7 @@ def test_decimals_and_times_take_the_contract_form() -> None:
 def test_states_follow_verified_receipts_and_move_the_head() -> None:
     tables = MemoryTables()
     c = client(tables)
-    item = c.submit({"kind": "cancel", "parent": "a" * 64})
+    item = c.submit({"kind": "cancel", "parent": "a" * 64}, "cancel-0001")
     tables.sign("accepted", item)
     tables.sign("filled", item, fill={"size": "12", "avg_price": "0.0155"})
     state = c.states()[item]
@@ -121,7 +85,7 @@ def test_states_follow_verified_receipts_and_move_the_head() -> None:
 def test_a_cut_or_rewritten_chain_is_refused() -> None:
     tables = MemoryTables()
     c = client(tables)
-    item = c.submit({"kind": "cancel", "parent": "a" * 64})
+    item = c.submit({"kind": "cancel", "parent": "a" * 64}, "cancel-0001")
     tables.sign("accepted", item)
     tables.sign("sent", item)
     c.states()
@@ -177,3 +141,101 @@ def test_broker_counts_unfilled_sell_contracts_still_working() -> None:
     tables.sign("filled", opened, fill={"size": "12", "avg_price": "0.0155"})
     broker.refresh()
     assert broker.working_sell_contracts() == Decimal(0)
+
+
+def client_v2(tables: MemoryTables) -> ItemClient:
+    """A strategy registered by a manifest: its items are version 2 and name a trade slot."""
+    return ItemClient(
+        tables,
+        "Agent-001",
+        STRATEGY_KEY,
+        RECEIPT_KEY.public_key(),
+        "preview",
+        "agent",
+        now=lambda: NOW,
+        slot="main-trade",
+    )
+
+
+def test_a_version_2_item_carries_its_request_id_and_is_found_by_it() -> None:
+    tables = MemoryTables()
+    c = client_v2(tables)
+    item = c.submit({"kind": "cancel", "parent": "a" * 64}, "cancel-0001")
+    [(stored, _, _)] = tables.items
+    assert not list(validator("item.v2").iter_errors(stored))
+    assert (stored["body"]["request_id"], stored["body"]["slot"]) == ("cancel-0001", "main-trade")
+    # Any later process of the strategy finds it; another strategy's client does not.
+    found = client_v2(tables).find("cancel-0001")
+    assert found is not None and (found.id, found.action["kind"]) == (item, "cancel")
+    assert client_v2(tables).find("cancel-0002") is None
+    assert client(tables).find("cancel-0001") is None
+
+
+def test_the_item_store_takes_one_item_per_request_id_and_the_nonce_is_not_spent() -> None:
+    tables = MemoryTables()
+    c = client_v2(tables)
+    c.submit({"kind": "cancel", "parent": "a" * 64}, "cancel-0001")
+    with pytest.raises(DuplicateRequest):
+        c.submit({"kind": "cancel", "parent": "b" * 64}, "cancel-0001")
+    c.submit({"kind": "cancel", "parent": "b" * 64}, "cancel-0002")
+    assert [(i["body"]["request_id"], n) for i, _, n in tables.items] == [
+        ("cancel-0001", 0),
+        ("cancel-0002", 1),
+    ]
+
+
+def test_each_cancel_of_a_built_in_strategy_is_an_item_under_a_request_id_of_its_own() -> None:
+    tables = MemoryTables()
+    broker = SignerBroker(client_v2(tables))
+    first = intent(Intent.SELL_OPEN)
+    opened = broker.submit_limit(first)
+    # The same intent sent again is the same request: the item store has it already.
+    with pytest.raises(DuplicateRequest):
+        broker.submit_limit(first)
+    broker.cancel(opened)
+    broker.cancel(opened)
+    ids = [i["body"]["request_id"] for i, _, _ in tables.items]
+    assert ids[0] == first.request_id and len(set(ids)) == 3
+    assert all(not list(validator("item.v2").iter_errors(i)) for i, _, _ in tables.items)
+
+
+def decision(tables: MemoryTables, status: str, **about: str) -> None:
+    """A receipt the signer writes about a registration or a trade key request."""
+    prev = tables.receipt_rows[-1]["id"]
+    body = {
+        "version": 1,
+        "type": "receipt",
+        "seq": len(tables.receipt_rows),
+        "prev": prev,
+        "ts": "2026-12-08T09:00:00Z",
+        "status": status,
+        "strategy": "SmaStrike-001",
+        **about,
+    }
+    tables.receipt_rows.append(seal(body, RECEIPT_KEY))
+
+
+def test_decisions_about_registrations_and_keys_verify_in_the_chain_and_move_no_item() -> None:
+    tables = MemoryTables()
+    c = client(tables)
+    item = c.submit({"kind": "cancel", "parent": "a" * 64}, "cancel-0001")
+    tables.sign("accepted", item)
+    decision(tables, "held", registration="5e" * 32, hold_ends="2026-12-08T09:00:10Z")
+    decision(tables, "applied", registration="5e" * 32, detail="SmaStrike-001 is live on sma")
+    decision(
+        tables, "held", key_request="7c" * 32, slot="main-trade", hold_ends="2026-12-08T09:00:10Z"
+    )
+    decision(tables, "refused", key_request="7c" * 32, slot="main-trade", detail="expired")
+    tables.sign("filled", item, fill={"size": "12", "avg_price": "0.0155"})
+    for receipt in tables.receipt_rows:
+        validator("receipt").validate(receipt)
+    states = c.states()
+    assert list(states) == [item]
+    assert states[item].statuses == ["accepted", "filled"]
+    assert tables.head is not None and tables.head.seq == 5
+    # A decision rewritten after the fact breaks the chain like any other receipt.
+    tables.receipt_rows[3] = seal(
+        {**tables.receipt_rows[3]["body"], "status": "undone"}, RECEIPT_KEY
+    )
+    with pytest.raises(ChainBroken):
+        c.states()

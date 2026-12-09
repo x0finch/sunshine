@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Local rehearsal of the whole v2 path, every component as its own process and DB role:
-# fake OKX, console, a human with a virtual passkey, supervisor (with control API and a
-# stand-in strategy process as children), signer.
+# fake OKX, console, a human with a virtual passkey, supervisor (with each strategy's warden and
+# confined node as its children), signer. The console and the engine share no port: they hand
+# over through the main database and the item store only (decision D12).
 #
 # Needs: Docker, Node 26 with Playwright's Chromium, and a scratch PostgreSQL superuser URL:
 #   docker build -t sunshine-signer -f apps/signer/Dockerfile .
@@ -10,14 +11,14 @@
 #   REHEARSAL_PG=postgresql://postgres@localhost:5432 bash ops/rehearsal/run.sh
 # REHEARSAL_VIDEO=<dir> also records the browser, with captions, and writes rehearsal.mp4
 # there (needs ffmpeg).
-# It drops and recreates the databases itemsim, mainsim, websim and signersim there. Every key it uses
+# It drops and recreates the databases itemsim, mainsim and signersim there. Every key it uses
 # is a throwaway made for the run; it never touches a real exchange.
 set -u
 R=$(cd "$(dirname "$0")/../.." && pwd)
 HERE=$R/ops/rehearsal
 S=${REHEARSAL_DIR:-$(mktemp -d)}
 chmod 755 "$S"
-cp $HERE/fake-okx.mjs $HERE/browser.cjs $HERE/engine_sim.py "$S"/
+cp $HERE/fake-okx.mjs $HERE/browser.cjs "$S"/
 export NO_PROXY=localhost,127.0.0.1,::1 no_proxy=localhost,127.0.0.1,::1
 PG=${REHEARSAL_PG:?set REHEARSAL_PG to a scratch PostgreSQL superuser URL}
 H=${PG#postgresql://*@}
@@ -36,20 +37,26 @@ PY
 set -a; . "$S/keys.env"; set +a
 echo "work directory: $S"
 pkill -f "fake-okx.mjs"; docker rm -f sim-web sim-sup sim-signer >/dev/null 2>&1; sleep 1
-for d in itemsim mainsim websim signersim; do psql -q $PG/postgres -c "DROP DATABASE IF EXISTS $d" -c "CREATE DATABASE $d" 2>/dev/null; done
+for d in itemsim mainsim signersim; do psql -q $PG/postgres -c "DROP DATABASE IF EXISTS $d" -c "CREATE DATABASE $d" 2>/dev/null; done
 (cd $R/apps/signer && ITEM_STORE_OWNER_URL=$PG/itemsim pnpm -s db:migrate)
-psql -q $PG/itemsim -c "ALTER ROLE item_engine LOGIN PASSWORD 'engine-sim'; ALTER ROLE item_signer LOGIN PASSWORD 'signer-sim'; ALTER ROLE item_supervisor LOGIN PASSWORD 'supervisor-sim';"
+psql -q $PG/itemsim -c "ALTER ROLE item_engine LOGIN PASSWORD 'engine-sim'; ALTER ROLE item_signer LOGIN PASSWORD 'signer-sim'; ALTER ROLE item_supervisor LOGIN PASSWORD 'supervisor-sim'; ALTER ROLE item_console LOGIN PASSWORD 'console-items-sim';"
 (cd $R/apps/signer && SIGNER_DB_OWNER_URL=$PG/signersim pnpm -s db:migrate:signer)
 psql -q $PG/signersim -c "ALTER ROLE signer_state LOGIN PASSWORD 'state-sim';"
-(cd $R/apps/web && WEB_DATABASE_OWNER_URL=$PG/websim pnpm -s db:migrate)
 (cd $R/apps/engine && DATABASE_URL=$PG/mainsim uv run -q python -m arb.cli migrate 2>/dev/null)
-psql -q $PG/mainsim -c "ALTER ROLE arb_supervisor LOGIN PASSWORD 'arbsup-sim'; ALTER ROLE arb_control LOGIN PASSWORD 'control-sim';"
-rm -f $S/checks.txt $S/signer.json $S/passkey.json $S/*.png $S/*.log
+# The console's schema of the main database belongs to a role of its own, which runs its
+# migrations after the engine's and holds nothing in the engine's schema.
+psql -q $PG/mainsim -c "DO \$\$ BEGIN CREATE ROLE console_owner; EXCEPTION WHEN duplicate_object THEN NULL; END \$\$;" \
+  -c "ALTER ROLE console_owner LOGIN PASSWORD 'console-owner-sim'; GRANT CREATE ON DATABASE mainsim TO console_owner;"
+(cd $R/apps/web && CONSOLE_SCHEMA_OWNER_URL=postgresql://console_owner:console-owner-sim@$H/mainsim pnpm -s db:migrate)
+psql -q $PG/mainsim -c "ALTER ROLE arb_supervisor LOGIN PASSWORD 'arbsup-sim'; ALTER ROLE arb_console LOGIN PASSWORD 'console-sim'; ALTER ROLE arb_strategy LOGIN PASSWORD 'strategy-sim';"
+rm -f $S/agent-token.txt $S/agent-proposed.json $S/agent-orders-done $S/token-revoked $S/agent-finished $S/human-done $S/checks.txt $S/signer.json $S/passkey.json $S/*.png $S/*.log
 
 node $S/fake-okx.mjs > $S/okx.log 2>&1 &
-docker run -d --name sim-web --network host -e PORT=3210 -e WEB_DATABASE_URL=$PG/websim \
+docker run -d --name sim-web --network host -e PORT=3210 \
+  -e MAIN_DATABASE_URL=postgresql://arb_console:console-sim@$H/mainsim \
+  -e ITEM_STORE_URL=postgresql://item_console:console-items-sim@$H/itemsim \
   -e BETTER_AUTH_URL=http://localhost:3210 -e BETTER_AUTH_SECRET=sim-only-secret-sim-only-secret-0123456789 \
-  -e ALLOWED_EMAILS=me@example.com -e ENGINE_URL=http://localhost:8081 -e ENGINE_CONTROL_TOKEN=$CONTROL_TOKEN \
+  -e ALLOWED_EMAILS=me@example.com \
   -e SIGNER_INTAKE_PUBLIC_KEY=$SIGNER_INTAKE_PUB -e SUPERVISOR_INTAKE_PUBLIC_KEY=$SUPERVISOR_INTAKE_PUB \
   sunshine-web >/dev/null
 for i in $(seq 60); do curl -s --noproxy '*' -o /dev/null http://localhost:3210/login && break; sleep 1; done
@@ -65,18 +72,21 @@ node $S/browser.cjs > $S/human.log 2>&1 &
 HUMAN=$!
 for i in $(seq 60); do [ -f $S/passkey.json ] && break; sleep 1; done
 
-docker run -d --name sim-sup --network host -v $S:/sim:ro \
+# SYS_ADMIN lets the supervisor confine hosted code in namespaces and NET_ADMIN lets it bring
+# up the loopback inside one; /sim holds the run's keys.
+docker run -d --name sim-sup --network host --cap-add SYS_ADMIN --cap-add NET_ADMIN -e HOSTED_HIDE=/sim -v $S:/sim:ro \
   -e SUPERVISOR_DATABASE_URL=postgresql://arb_supervisor:arbsup-sim@$H/mainsim \
   -e ITEM_STORE_SUPERVISOR_URL=postgresql://item_supervisor:supervisor-sim@$H/itemsim \
   -e ITEM_STORE_ENGINE_URL=postgresql://item_engine:engine-sim@$H/itemsim \
   -e SUPERVISOR_MASTER_KEY=$SUPERVISOR_MASTER -e SUPERVISOR_INTAKE_KEY=$SUPERVISOR_INTAKE_KEY \
   -e APPROVAL_PASSKEY="$(cat $S/passkey.json)" \
-  -e CONTROL_DATABASE_URL=postgresql://arb_control:control-sim@$H/mainsim \
-  -e ENGINE_CONTROL_TOKEN=$CONTROL_TOKEN -e ENGINE_CONTROL_HOST=127.0.0.1 \
-  -e SIGNER_RECEIPT_PUBLIC_KEY=$RECEIPT_PUB -e SIM_MAIN_DSN=$PG/mainsim \
-  -e SUPERVISOR_CHILD_MODULE=engine_sim -e PYTHONPATH=/sim sunshine-engine-v2 >/dev/null
+  -e SIGNER_RECEIPT_PUBLIC_KEY=$RECEIPT_PUB \
+  -e DATABASE_URL=postgresql://arb_strategy:strategy-sim@$H/mainsim \
+  -e OKX_REST_BASE_URL=http://localhost:4200 -e HOSTED_STAND_IN_VENUE=1 \
+  -e ARB_ENV=rehearsal -e DRY_RUN=false -e TRADING_ENABLED=true sunshine-engine-v2 >/dev/null
 
-for i in $(seq 60); do curl -s --noproxy '*' -o /dev/null http://localhost:8081/v1/strategies && break; sleep 1; done
+# The supervisor is up once it has published the release's risk files for the console.
+for i in $(seq 60); do [ "$(psql $PG/mainsim -tAc 'SELECT count(*) FROM risk_files')" != 0 ] && break; sleep 1; done
 # The signer starts knowing no strategy: each is registered later by a human's passkey.
 node -e '
 const [, passkeyPath, out] = process.argv;
@@ -94,7 +104,10 @@ docker run -d --name sim-signer --network host -v $S/signer-config.json:/config/
   -e SIGNER_MASTER_KEY=$SIGNER_MASTER -e SIGNER_INTAKE_KEY=$SIGNER_INTAKE_KEY \
   sunshine-signer >/dev/null
 
-for i in $(seq 240); do docker logs sim-sup 2>&1 | grep -q "stopped SmaStrike\|REJECTED\|timed out" && break; sleep 1; done
+# The outside agent works only through the console's MCP endpoint, with the token the human
+# issues on the Agents page.
+(cd $R/apps/engine && uv run -q python $HERE/mcp_agent.py $S http://localhost:3210 2>&1 | grep --line-buffered -v UV_NATIVE > $S/agent.log) &
+for i in $(seq 1500); do [ -f $S/human-done ] && break; kill -0 $HUMAN 2>/dev/null || break; sleep 1; done
 sleep 1
 docker logs sim-sup > $S/supervisor.log 2>&1; docker logs sim-signer > $S/signer.log 2>&1
 {
@@ -103,7 +116,8 @@ docker logs sim-sup > $S/supervisor.log 2>&1; docker logs sim-signer > $S/signer
   echo "strategies (id | enabled | item key | approved):"
   psql $PG/mainsim -tAc "SELECT id, enabled, left(item_public_key,16), approved_hash IS NOT NULL FROM strategies" | sed 's/^/  /'
   echo "registrations (action | strategy): $(psql $PG/itemsim -tAc "SELECT string_agg(body->>'action' || ' ' || strategy, ', ' ORDER BY pos) FROM registrations")"
-  echo "strategy processes still running: $(docker exec sim-sup python -c "import os; print(sum(b'-m\\x00engine_sim' in open(f'/proc/{p}/cmdline','rb').read() for p in os.listdir('/proc') if p.isdigit()))")"
+  echo "the seller's open filled at the venue: $(grep -cE 'filled .* on sma\b' $S/okx.log) times; its own cancels: $(psql $PG/itemsim -tAc "SELECT count(*) FROM items WHERE strategy = 'SmaStrike-001' AND body->'action'->>'kind' = 'cancel'")"
+  echo "the seller stopped once taken off: $(docker logs sim-sup 2>&1 | grep -c "stopped SmaStrike-001") times"
   echo "key requests left in the item store: $(psql $PG/itemsim -tAc 'SELECT count(*) FROM key_requests')"
   echo "strategy_secrets (strategy | kind | shown | sealed, first 16 chars):"
   psql $PG/mainsim -tAc "SELECT strategy, kind, left(public_info,16), left(sealed,16) FROM strategy_secrets ORDER BY kind" | sed 's/^/  /'
@@ -113,10 +127,37 @@ docker logs sim-sup > $S/supervisor.log 2>&1; docker logs sim-signer > $S/signer
   echo "rows holding a plaintext secret: $(psql $PG/mainsim -tAc "SELECT count(*) FROM strategy_secrets WHERE sealed LIKE '%sim-%'") (main), $(psql $PG/itemsim -tAc "SELECT count(*) FROM receipts WHERE body::text LIKE '%sim-%secret%'") (item store)"
   echo "engine role reading key requests: $(psql postgresql://item_engine:engine-sim@$H/itemsim -tAc 'SELECT count(*) FROM key_requests' 2>&1 | head -1)"
   echo "supervisor role reading fills: $(psql postgresql://arb_supervisor:arbsup-sim@$H/mainsim -tAc 'SELECT count(*) FROM fills' 2>&1 | head -1)"
+  echo "strategy processes' role (wardens, remote hosts) reading sealed keys: $(psql postgresql://arb_strategy:strategy-sim@$H/mainsim -tAc 'SELECT count(*) FROM strategy_secrets' 2>&1 | head -1)"
+  echo "fills recorded (strategy | side | contracts | fee): $(psql $PG/mainsim -tAc "SELECT string_agg(strategy || ' ' || side || ' ' || contracts || ' ' || coalesce(fee::text, 'none'), '; ') FROM fills")"
+  suffixed=$(psql $PG/itemsim -tAc "SELECT body->'action'->'order'->>'instrument' FROM items WHERE strategy = 'Agent-Remote-001' ORDER BY pos LIMIT 1").OKX
+  echo "the venue, for an order on $suffixed: $(curl -s --noproxy '*' -X POST http://localhost:4200/api/v5/trade/order -H 'ok-access-key: sim-trade-agentremote' -H 'ok-access-sign: x' -H 'ok-access-timestamp: x' -H 'ok-access-passphrase: x' -H 'x-simulated-trading: 1' -d "{\"instId\":\"$suffixed\",\"clOrdId\":\"suffixcheck\",\"side\":\"sell\",\"sz\":\"1\",\"px\":\"0.015\",\"ordType\":\"limit\",\"tdMode\":\"isolated\"}")"
+  echo "outside agent, over MCP:"
+  sed 's/^/  /' $S/agent.log
+  echo "  hosted code that ran: $(docker logs sim-sup 2>&1 | grep -o "Agent-Hosted-001: code [0-9a-f]* laid out" | sort -u | tr '\n' ' ')"
+  echo "  unapproved code version $(head -c 12 $S/agent-unapproved-code.txt 2>/dev/null) laid out: $(docker logs sim-sup 2>&1 | grep -c "code $(head -c 12 $S/agent-unapproved-code.txt 2>/dev/null) laid out") times"
+  echo "  the seller's decision, kept by its warden (main database): $(psql $PG/mainsim -tAc "SELECT string_agg(strategy || ' ' || key || '=' || value, ', ') FROM strategy_state")"
+  echo "  hosted orders (item store: strategy | kind | instrument | side | size | price): $(psql $PG/itemsim -tAc "SELECT string_agg(strategy || ' ' || (body->'action'->>'kind') || ' ' || (body->'action'->'order'->>'instrument') || ' ' || (body->'action'->'order'->>'side') || ' ' || (body->'action'->'order'->>'size') || ' ' || (body->'action'->'order'->>'price'), '; ' ORDER BY pos) FROM items WHERE strategy IN ('SmaStrike-001', 'Agent-Hosted-001')")"
+  # A warden publishes its account every sample_interval_secs (60): wait for the one after
+  # every fill rather than read an older one.
+  for i in $(seq 90); do
+    [ "$(psql $PG/mainsim -tAc "SELECT count(*) FROM strategy_accounts WHERE positions <> '[]'")" = 3 ] && break; sleep 1
+  done
+  echo "  accounts published by the wardens: $(psql $PG/mainsim -tAc "SELECT string_agg(strategy || ' ' || equity || ' ' || positions::text, '; ') FROM strategy_accounts")"
+  echo "  strategies held back by an unexplained subaccount: $(docker logs sim-sup 2>&1 | grep -c "does not start: its subaccount") lines"
+  echo "  remote host: $(docker logs sim-sup 2>&1 | grep -m1 -o "remote hosts[^\"]*")"
+  echo "the console and the engine hand over through the databases only:"
+  (cd $R/apps/engine && uv run -q python $HERE/handover.py "$PG" "$H" sim-sup 2>&1 | grep -v UV_NATIVE) | sed 's/^/  /'
+  echo "hosted code confinement (in the engine image, hostile strategies):"
+  docker run --rm --cap-add SYS_ADMIN --cap-add NET_ADMIN sunshine-engine-v2 python -m arb.hosted.selftest 2>&1 | grep "^PASS\|^FAIL\|passed," | sed 's/^/  /'
+  echo "  without CAP_SYS_ADMIN: $(docker run --rm sunshine-engine-v2 python -m arb.hosted.selftest --expect-refusal 2>&1 | grep "^PASS\|^FAIL")"
+  echo "  supervisor: $(docker logs sim-sup 2>&1 | grep -m1 "hosted mode")"
+  sleep 3
+  echo "  strategies in the list (id | kind | enabled | approved): $(psql $PG/mainsim -tAc "SELECT string_agg(id || ' | ' || kind || ' | ' || enabled || ' | ' || (approved_hash IS NOT NULL), '; ' ORDER BY id) FROM strategies")"
+  echo "  version 1 registrations and items: $(psql $PG/itemsim -tAc "SELECT (SELECT count(*) FROM registrations WHERE (body->>'version')::int = 1) || ' registrations, ' || (SELECT count(*) FROM items WHERE (body->>'version')::int = 1) || ' items'")"
 } > $S/checks.tmp && mv $S/checks.tmp $S/checks.txt
 wait $HUMAN
 kill $LOGS 2>/dev/null
-for f in okx human signer supervisor; do echo "== $f"; grep -v "UV_NATIVE\|GET /\|POST /" $S/$f.log | cut -c1-220; done
+for f in okx human agent signer supervisor; do echo "== $f"; grep -v "UV_NATIVE\|GET /\|POST /" $S/$f.log | cut -c1-220; done
 echo "== checks"; cat $S/checks.txt
 if [ -n "${REHEARSAL_VIDEO:-}" ]; then
   webm=$(ls -t $REHEARSAL_VIDEO/*.webm | head -1)

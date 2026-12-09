@@ -19,7 +19,16 @@ afterAll(async () => {
   await items.drop();
 });
 
-const TABLES = ["meta", "nonces", "registry", "items", "outbox", "vault_keys", "vault_used"];
+const TABLES = [
+  "meta",
+  "nonces",
+  "request_ids",
+  "registry",
+  "items",
+  "outbox",
+  "vault_keys",
+  "vault_used",
+];
 
 describe("the signer's own database", () => {
   it("lets the signer's role read and write every table", async () => {

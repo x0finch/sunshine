@@ -1,31 +1,26 @@
-"""Builds the signing-machine route and the console's control API from the environment.
+"""Builds the signing-machine route from the environment.
 
-Set ITEM_STORE_URL and orders leave as signed items for the signing machine; leave it unset
-and the node trades through its own execution client as before. The strategy's signing key
-arrives as a seed from the process manager; this module never logs it.
+A warden or a remote host sends its strategy's orders as signed items for the signing
+machine. The strategy's signing key arrives as a seed from the process manager; this module
+never logs it.
 """
 
 from __future__ import annotations
 
 import logging
 import os
-import signal
-import threading
 from decimal import Decimal
-from http.server import ThreadingHTTPServer
 
 import psycopg
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
-from arb.control.approvals import ApprovalService, PgApprovalTables, serve
 from arb.items.broker import SignerBroker
 from arb.items.client import ItemClient, PgItemTables
-from arb.supervisor.strategies import PgControlTables
 
 log = logging.getLogger(__name__)
 
 # Items name the platform environment, not the venue's: preview runs on OKX demo.
-ITEM_ENVS = {"demo": "preview", "sandbox": "preview", "live": "release"}
+ITEM_ENVS = {"demo": "preview", "sandbox": "preview", "rehearsal": "preview", "live": "release"}
 
 
 def _required(name: str) -> str:
@@ -35,7 +30,9 @@ def _required(name: str) -> str:
     return value
 
 
-def signer_from_env(strategy: str, environment: str, main_dsn: str | None) -> SignerBroker | None:
+def signer_from_env(
+    strategy: str, environment: str, main_dsn: str | None, slot: str
+) -> SignerBroker | None:
     item_store = os.environ.get("ITEM_STORE_URL")
     if not item_store:
         return None
@@ -50,6 +47,7 @@ def signer_from_env(strategy: str, environment: str, main_dsn: str | None) -> Si
         receipt_key=receipt_key,
         env=ITEM_ENVS[environment],
         subaccount=_required("ARB_SUBACCOUNT"),
+        slot=slot,
     )
     broker = SignerBroker(client)
     recover_opens(broker, item_store, strategy)
@@ -70,34 +68,3 @@ def recover_opens(broker: SignerBroker, item_store: str, strategy: str) -> None:
         state = states.get(item)
         if state is not None and Decimal(state.filled) > 0:
             broker.remember_open(instrument, item)
-
-
-def control_api_main() -> None:
-    """The console's control API as its own process; it holds no exchange or item key."""
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
-    server = control_api_from_env()
-    if server is None:
-        raise RuntimeError("ITEM_STORE_URL and ENGINE_CONTROL_TOKEN are required")
-    stop = threading.Event()
-    signal.signal(signal.SIGTERM, lambda *_: stop.set())
-    stop.wait()
-    server.shutdown()
-
-
-def control_api_from_env() -> ThreadingHTTPServer | None:
-    item_store = os.environ.get("ITEM_STORE_URL")
-    token = os.environ.get("ENGINE_CONTROL_TOKEN")
-    if not item_store or not token:
-        return None
-    port = int(os.environ.get("ENGINE_CONTROL_PORT", "8081"))
-    # Reached by the console over the private network only.
-    host = os.environ.get("ENGINE_CONTROL_HOST", "::")
-    control_db = os.environ.get("CONTROL_DATABASE_URL")
-    configs = PgControlTables(control_db) if control_db else None
-    server = serve(ApprovalService(PgApprovalTables(item_store), configs), token, host, port)
-    log.info(f"control API on port {port}")
-    return server
-
-
-if __name__ == "__main__":
-    control_api_main()

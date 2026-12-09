@@ -7,6 +7,7 @@ import { privateKeyFromSeedHex } from "./codec.ts";
 import { loadConfig } from "./config.ts";
 import { intakeKeyFromBase64 } from "./intake.ts";
 import { KeyIntake } from "./keys.ts";
+import { keyName } from "./ports.ts";
 import { VenueBook } from "./okx.ts";
 import { Runner } from "./runner.ts";
 import { Signer } from "./signer.ts";
@@ -77,11 +78,14 @@ async function open() {
     venues,
     intakeKey,
     passkey: config.passkey,
-    subaccountOf: (name) => s.registration(name)?.subaccount,
+    manifestOf: (name) => s.manifest(name),
+    registering: (name) => s.registering(name),
     alerts,
     now: () => new Date(),
     telegram: bot,
     holdMs: config.holdMs,
+    record: (fields, also) => s.record(fields, also),
+    halted: () => s.halted,
   });
   const s: Signer = new Signer({
     store,
@@ -97,6 +101,8 @@ async function open() {
     telegram: bot,
     holdMs: config.holdMs,
     heldElsewhere: (id) => k.holds(id),
+    tradeKeyHeld: (subaccount, slot) => venues.has(keyName(subaccount, slot)),
+    tradeKeyPending: (strategy, slot) => k.pendingFor(strategy, slot),
   });
   await k.start();
   await s.start();

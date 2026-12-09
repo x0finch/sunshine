@@ -11,6 +11,7 @@ import subprocess
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from html import escape
 from typing import Protocol
 
 log = logging.getLogger(__name__)
@@ -27,7 +28,6 @@ PRIVATE_ENV = (
     "SUPERVISOR_DATABASE_URL",
     "ITEM_STORE_SUPERVISOR_URL",
     "APPROVAL_PASSKEY",
-    "ENGINE_CONTROL_TOKEN",
 )
 
 
@@ -54,6 +54,9 @@ class Child:
     name: str
     cmd: Sequence[str]
     env: Callable[[], Mapping[str, str] | None]
+    # The strategy a halt applies to; several children can serve one strategy.
+    strategy: str = ""
+    spawn: Spawn | None = None
     process: Process | None = None
     exits: list[datetime] = field(default_factory=list)
     next_start: datetime | None = None
@@ -72,17 +75,29 @@ class Supervisor:
         halts: Halts,
         now: Callable[[], datetime],
         spawn_: Spawn = spawn,
+        alert: Callable[[str], None] = lambda _: None,
     ) -> None:
         self._halts = halts
         self._now = now
         self._spawn = spawn_
+        # A message for the operator's chat; off the order path, never raises here.
+        self._alert = alert
         self.children: dict[str, Child] = {}
 
     def add(
-        self, name: str, cmd: Sequence[str], env: Callable[[], Mapping[str, str] | None]
+        self,
+        name: str,
+        cmd: Sequence[str],
+        env: Callable[[], Mapping[str, str] | None],
+        strategy: str | None = None,
+        spawn_: Spawn | None = None,
     ) -> None:
         """`env` is read at every start; None means the child cannot start yet (no key)."""
-        self.children[name] = Child(name, cmd, env)
+        self.children[name] = Child(name, cmd, env, strategy or name, spawn_)
+
+    def of(self, strategy: str) -> list[str]:
+        """Every child serving a strategy."""
+        return [c.name for c in self.children.values() if c.strategy == strategy]
 
     def remove(self, name: str) -> None:
         """Stop a child for good: its strategy was taken off or its configuration changed."""
@@ -120,17 +135,25 @@ class Supervisor:
                 if len(child.exits) >= CRASH_LIMIT:
                     child.halted = True
                     self._halts.halt(
-                        child.name, f"exited {len(child.exits)} times in {CRASH_WINDOW}"
+                        child.strategy, f"exited {len(child.exits)} times in {CRASH_WINDOW}"
                     )
                     log.error(f"{child.name} halted after repeated exits; not restarting")
+                    self._tell(
+                        f"🛑 <b>{escape(child.name)}</b> 进程 {len(child.exits)} 次退出，"
+                        f"已停机（{escape(child.strategy)}），需在服务器上人工恢复"
+                    )
                     continue
                 backoff = min(FIRST_BACKOFF * 2 ** (len(child.exits) - 1), MAX_BACKOFF)
                 child.next_start = now + backoff
                 log.error(f"{child.name} exited with {code}; restarting in {backoff}")
+                self._tell(
+                    f"⚠️ <b>{escape(child.name)}</b> 进程退出（代码 {code}），"
+                    f"{int(backoff.total_seconds())} 秒后重启"
+                )
             if child.halted:
                 # A strategy halted for any other reason keeps running so it can still watch
                 # its positions; one halted for crashing waits for a human's resume.
-                if self._halts.halted(child.name):
+                if self._halts.halted(child.strategy):
                     continue
                 child.halted, child.exits = False, []
             if child.next_start is not None and now < child.next_start:
@@ -138,9 +161,15 @@ class Supervisor:
             env = child.env()
             if env is None:
                 continue
-            child.process = self._spawn(child.cmd, env)
+            child.process = (child.spawn or self._spawn)(child.cmd, env)
             child.next_start = None
             log.info(f"started {child.name}")
+
+    def _tell(self, text: str) -> None:
+        try:
+            self._alert(text)
+        except Exception:
+            log.exception("alert could not be queued")
 
     def stop_all(self) -> None:
         for child in self.children.values():

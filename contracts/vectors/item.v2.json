@@ -1,0 +1,275 @@
+{
+  "description": "Version 2 items (contracts/schemas/item.v2.schema.json), signed with the RFC 8032 test key of vectors.json. Every implementation reproduces id and signature.",
+  "valid": [
+    {
+      "id": "d86fae3a32147a70579f2451671040c320151d3d97c7cfd656d37d17216898c7",
+      "body": {
+        "version": 2,
+        "type": "item",
+        "strategy": "SmaStrike-002",
+        "slot": "main-trade",
+        "request_id": "req-0001",
+        "nonce": 1,
+        "expires_at": "2026-12-09T09:15:00Z",
+        "env": "preview",
+        "subaccount": "sub-btc-01",
+        "action": {
+          "kind": "open",
+          "order": {
+            "instrument": "BTC-USD-261225-90000-P",
+            "side": "sell",
+            "size": "2",
+            "price": "0.0155"
+          }
+        }
+      },
+      "signature": "QkRdAvads8rVUgxQ9qDnB-eooZgWJxPIkjkcqrvVCxl2cm51kgpnhFTXJHOgKw9SGH4mf3pfoaZ8JVDSOVQqAA",
+      "name": "open with a slot",
+      "client_order_id": "d86fae3a32147a70579f2451671040c3"
+    },
+    {
+      "id": "e75ebc206eb656bab5c0947e8e11782224690ac25db8ae9b4a347fedd542733b",
+      "body": {
+        "version": 2,
+        "type": "item",
+        "strategy": "SmaStrike-002",
+        "slot": "main-trade",
+        "request_id": "req-0002",
+        "nonce": 2,
+        "expires_at": "2026-12-09T09:15:00Z",
+        "env": "preview",
+        "subaccount": "sub-btc-01",
+        "action": {
+          "kind": "cancel",
+          "parent": "d86fae3a32147a70579f2451671040c320151d3d97c7cfd656d37d17216898c7"
+        }
+      },
+      "signature": "AHqJLBTbQSYdRWC4fD2tA4iJw28IcuWuNu2gfwKx-syT4Kd70ME3JRlYANVqf4eeh3c4yzqhAn8w-85aWqhfDw",
+      "name": "cancel it",
+      "client_order_id": "e75ebc206eb656bab5c0947e8e117822"
+    }
+  ],
+  "invalid": [
+    {
+      "name": "no slot",
+      "by": "schema",
+      "record": {
+        "id": "b287a429c88770a633ca4fc19439c0cf8711426cf9983f87628a91af9c844435",
+        "body": {
+          "version": 2,
+          "type": "item",
+          "strategy": "SmaStrike-002",
+          "request_id": "req-0001",
+          "nonce": 1,
+          "expires_at": "2026-12-09T09:15:00Z",
+          "env": "preview",
+          "subaccount": "sub-btc-01",
+          "action": {
+            "kind": "open",
+            "order": {
+              "instrument": "BTC-USD-261225-90000-P",
+              "side": "sell",
+              "size": "2",
+              "price": "0.0155"
+            }
+          }
+        },
+        "signature": "jxtQxDP8WupVaU7FNs3c1lxQIhV27ahrpNScTV0kwuAnqc_jPi0cOjvI0mcdtebXFmZj1fTLaxQbS36BpMTsBg"
+      }
+    },
+    {
+      "name": "no request id",
+      "by": "schema",
+      "record": {
+        "id": "0aca9ecdd07649ee5d813dbbf6aee7cc349c2f2527e7bffa35b39db713842399",
+        "body": {
+          "version": 2,
+          "type": "item",
+          "strategy": "SmaStrike-002",
+          "slot": "main-trade",
+          "nonce": 1,
+          "expires_at": "2026-12-09T09:15:00Z",
+          "env": "preview",
+          "subaccount": "sub-btc-01",
+          "action": {
+            "kind": "open",
+            "order": {
+              "instrument": "BTC-USD-261225-90000-P",
+              "side": "sell",
+              "size": "2",
+              "price": "0.0155"
+            }
+          }
+        },
+        "signature": "Q0AmNphSNwwNZMxkP-OT9GzNj2vn-3JZIsR1TAA9yzExUq_56RQhn-VSJiuST1gVpnKKtkf1YDRQqaB-hNDiDA"
+      }
+    },
+    {
+      "name": "a request id too short to be unique",
+      "by": "schema",
+      "record": {
+        "id": "1d7913e584b6d4609b3b432aeed7787e26c4bf1613c925b43f5b29773abb3759",
+        "body": {
+          "version": 2,
+          "type": "item",
+          "strategy": "SmaStrike-002",
+          "slot": "main-trade",
+          "request_id": "r1",
+          "nonce": 1,
+          "expires_at": "2026-12-09T09:15:00Z",
+          "env": "preview",
+          "subaccount": "sub-btc-01",
+          "action": {
+            "kind": "open",
+            "order": {
+              "instrument": "BTC-USD-261225-90000-P",
+              "side": "sell",
+              "size": "2",
+              "price": "0.0155"
+            }
+          }
+        },
+        "signature": "QnGHOObflVNuEDp4H3GWz9i4ylZ9aNdp6EqFSKWC4b26wU7LYrCd5IH-43b9_ju94qIbEEtQfwt02msccwn_DA"
+      }
+    },
+    {
+      "name": "a request id with a space",
+      "by": "schema",
+      "record": {
+        "id": "3fb941cd5c4a4fd7674e10f6f63d0078febefe17264a2fd7d6977f51e5e1566f",
+        "body": {
+          "version": 2,
+          "type": "item",
+          "strategy": "SmaStrike-002",
+          "slot": "main-trade",
+          "request_id": "req 0001",
+          "nonce": 1,
+          "expires_at": "2026-12-09T09:15:00Z",
+          "env": "preview",
+          "subaccount": "sub-btc-01",
+          "action": {
+            "kind": "open",
+            "order": {
+              "instrument": "BTC-USD-261225-90000-P",
+              "side": "sell",
+              "size": "2",
+              "price": "0.0155"
+            }
+          }
+        },
+        "signature": "gNGTh9NVu1OpF4FMkGAQcyYgkSr-Fs1hehyO0zxdy7wjc0V2pJMtj2n8pqrhSv2zUZWCu_LAW5mqbfKmfcQICg"
+      }
+    },
+    {
+      "name": "a request id over 64 characters",
+      "by": "schema",
+      "record": {
+        "id": "1b64cfce6ef65925c8acf3c6acdb6513dea81dc5f15441f8e97fae16d402426a",
+        "body": {
+          "version": 2,
+          "type": "item",
+          "strategy": "SmaStrike-002",
+          "slot": "main-trade",
+          "request_id": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr",
+          "nonce": 1,
+          "expires_at": "2026-12-09T09:15:00Z",
+          "env": "preview",
+          "subaccount": "sub-btc-01",
+          "action": {
+            "kind": "open",
+            "order": {
+              "instrument": "BTC-USD-261225-90000-P",
+              "side": "sell",
+              "size": "2",
+              "price": "0.0155"
+            }
+          }
+        },
+        "signature": "Pwh9MBDjGzt-ay0ackjnwUFWFpf-DwUlUgLbKh42Wdrnm4_eaH0MqLcWAtlI8DaDwGd2JD1-p96MUirLJPQsBQ"
+      }
+    },
+    {
+      "name": "version 1 with a request id",
+      "by": "schema",
+      "record": {
+        "id": "be4a21a7e9c2df78d6eb4ee19aa91456f631ce4e8a259fac476f5f0efd1ea978",
+        "body": {
+          "version": 1,
+          "type": "item",
+          "strategy": "SmaStrike-002",
+          "request_id": "req-0001",
+          "nonce": 1,
+          "expires_at": "2026-12-09T09:15:00Z",
+          "env": "preview",
+          "subaccount": "sub-btc-01",
+          "action": {
+            "kind": "open",
+            "order": {
+              "instrument": "BTC-USD-261225-90000-P",
+              "side": "sell",
+              "size": "2",
+              "price": "0.0155"
+            }
+          }
+        },
+        "signature": "Lrw7gVJoyYi-9nq7LpVJxMKnYbTGRsz7A9l8N_RCf4D8Qjy5Ukqi1acQh4KA3RrrVtZnePxaM-HaFcuS56cSAQ"
+      }
+    },
+    {
+      "name": "a slot name in capitals",
+      "by": "schema",
+      "record": {
+        "id": "2e123a428e479cc8a2f0e036afd3fbc48328673f9651a50df432fdbe1c3819ab",
+        "body": {
+          "version": 2,
+          "type": "item",
+          "strategy": "SmaStrike-002",
+          "slot": "Main",
+          "request_id": "req-0001",
+          "nonce": 1,
+          "expires_at": "2026-12-09T09:15:00Z",
+          "env": "preview",
+          "subaccount": "sub-btc-01",
+          "action": {
+            "kind": "open",
+            "order": {
+              "instrument": "BTC-USD-261225-90000-P",
+              "side": "sell",
+              "size": "2",
+              "price": "0.0155"
+            }
+          }
+        },
+        "signature": "VRyVIPVLLYo1ZeDgfaX7b3wHZOwh_h_zkMNdlnnCczzFV331C4hr4CwCCeNH8zFaHOr4cd6DUIzLQB7KYodxBA"
+      }
+    },
+    {
+      "name": "version 1 with a slot",
+      "by": "schema",
+      "record": {
+        "id": "0b04ab4c0413f10aa0207044cd5fd16d6385b9297427144d5d6caead84688d33",
+        "body": {
+          "version": 1,
+          "type": "item",
+          "strategy": "SmaStrike-002",
+          "slot": "main-trade",
+          "request_id": "req-0001",
+          "nonce": 1,
+          "expires_at": "2026-12-09T09:15:00Z",
+          "env": "preview",
+          "subaccount": "sub-btc-01",
+          "action": {
+            "kind": "open",
+            "order": {
+              "instrument": "BTC-USD-261225-90000-P",
+              "side": "sell",
+              "size": "2",
+              "price": "0.0155"
+            }
+          }
+        },
+        "signature": "NjBB5DkgF2ifp1RV6ooAeLSlmMZQYR1U0YRuKgMdVx4VuW8AUG-23GNDf0WgNbF9ww9fQHENYOKIyKBTOVWFBQ"
+      }
+    }
+  ]
+}

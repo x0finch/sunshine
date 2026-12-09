@@ -1,23 +1,54 @@
+import { LocaleProvider, type LocaleMessages } from "@sunshine/ui/lib/i18n";
 import { HeadContent, Outlet, Scripts, createRootRoute } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import css from "../styles.css?url";
+
+// The tokens in @sunshine/ui switch on a `dark` class. The console has no theme setting of its
+// own: it follows the system, before the first paint and whenever the system changes.
+const FOLLOW_SYSTEM_THEME = `(() => {
+  const dark = matchMedia("(prefers-color-scheme: dark)");
+  const apply = () => document.documentElement.classList.toggle("dark", dark.matches);
+  apply();
+  dark.addEventListener("change", apply);
+})();`;
+
+// beUI's own strings (status words, button names for screen readers), by component.
+const BEUI_ZH: LocaleMessages = {
+  codeBlock: { writing: "写入中", ready: "完整", copy: "复制代码", copied: "已复制" },
+  fileDiff: {
+    applying: "正在比较",
+    applied: "差异完整",
+    changes: "文件差异",
+    copy: "复制差异",
+    copied: "已复制",
+  },
+  CopyButton: { copy: "复制", copied: "已复制" },
+  tabs: { scrollLeft: "向左滚动", scrollRight: "向右滚动" },
+  checkbox: { checked: "已选", indeterminate: "部分选中" },
+};
 
 export const Route = createRootRoute({
   head: () => ({
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
+      { name: "color-scheme", content: "light dark" },
       { title: "Sunshine" },
     ],
+    scripts: [{ children: FOLLOW_SYSTEM_THEME }],
     links: [{ rel: "stylesheet", href: css }],
   }),
-  component: () => <Outlet />,
+  component: () => (
+    <LocaleProvider locale="zh-CN" messages={BEUI_ZH}>
+      <Outlet />
+    </LocaleProvider>
+  ),
   shellComponent: Document,
 });
 
 function Document({ children }: { children: ReactNode }) {
   return (
-    <html lang="en">
+    <html lang="zh-CN" suppressHydrationWarning>
       <head>
         <HeadContent />
       </head>

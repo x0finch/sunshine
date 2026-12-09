@@ -42,7 +42,7 @@ def test_vectors_reproduce(case: dict[str, Any]) -> None:
     sealed = seal(case["body"], KEY)
     assert sealed["id"] == case["id"]
     assert sealed["signature"] == case["signature"]
-    if case["schema"] == "item":
+    if case["schema"] == "item.v2":
         assert client_order_id(case["id"]) == case["client_order_id"]
     validator(case["schema"]).validate(sealed)
 
@@ -78,7 +78,7 @@ def test_schema_rejects_ambiguous_or_foreign_values(path: tuple[str, ...], value
         target = target[key]
     target[path[-1]] = value
     unsealed = {"id": GENESIS, "body": body, "signature": "A" * 86}
-    assert not validator("item").is_valid(unsealed)
+    assert not validator("item.v2").is_valid(unsealed)
 
 
 def test_encoding_refuses_integers_javascript_cannot_hold() -> None:
@@ -87,10 +87,10 @@ def test_encoding_refuses_integers_javascript_cannot_hold() -> None:
 
 
 def test_schema_rejects_unknown_fields_and_a_reprice_without_parent() -> None:
-    assert not validator("item").is_valid(seal(item(extra="x"), KEY))
+    assert not validator("item.v2").is_valid(seal(item(extra="x"), KEY))
     body = item()
     body["action"] = {"kind": "reprice", "price": "0.015"}
-    assert not validator("item").is_valid(seal(body, KEY))
+    assert not validator("item.v2").is_valid(seal(body, KEY))
 
 
 def test_any_change_breaks_the_signature() -> None:

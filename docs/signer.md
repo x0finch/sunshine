@@ -92,11 +92,10 @@ are in `v2-setup.md`.
 
 ## The registration contract (#39 B5)
 
-- `contracts/schemas/registration.schema.json` gained the optional `limits` object; a
-  registration without it is valid as before, so the engine and console need no change.
-- `contracts/vectors/registration.json` is a shared registration with limits. The signer's
-  tests validate it, reproduce its id and enforce its limits; the engine's validator
-  accepts it.
+- Version 1 registrations carried optional `limits`; version 1 is retired (see "Version 1
+  is retired" below). A version 2 registration carries the whole manifest, whose limits are
+  required. `contracts/vectors/registration.v2.json` is the shared case: the signer's tests
+  validate it, reproduce its id and enforce its manifest's limits.
 
 ## A close only reduces what its parent opened (#39 B10)
 
@@ -179,6 +178,88 @@ are in `v2-setup.md`.
   kept in memory only; the request stays where it was (the cursor before a registration, the
   key request in the item store), so a restart verifies it again and holds it in full.
 - A request that fails verification is an alert, as is a key the venue's check refuses.
+
+## Version 1 is retired (#40 D10)
+
+- A version 1 registration (enable or disable), key request or item is refused: an alert
+  for a registration or key request, a `rejected` receipt for an item, each saying
+  `version 1 is retired: …`. A version 1 item is refused before its nonce is checked, so it
+  spends nothing.
+- A strategy a human put live by version 1 before stays in the signer's `registry` without
+  a manifest. Every item it sends, of either version, is refused with a receipt saying so,
+  and it holds no subaccount: a version 2 registration of another strategy may take its
+  subaccount. Its keys are not inherited: the new strategy's keys are entered for its own
+  manifest's slots.
+- Each strategy in the deploy config must name its trade `slots`; a config without them
+  does not start.
+
+## Strategies registered by a manifest (MVP batch 2, epic #40 S1, S2)
+
+- A version 2 registration (`contracts/schemas/registration.v2.schema.json`) carries the
+  strategy's whole manifest. The signer checks the schema and the rules a schema cannot
+  express, computes the manifest's hash itself, verifies the passkey over the registration's
+  id, and only then holds it like any registration. It keeps the manifest with the
+  strategy's item key in its `registry` table (`manifest` column); the manifest's
+  `subaccount`, trade slots and `limits` are what it enforces.
+- A new enable for a strategy that is live by a manifest must name that manifest in
+  `previous`; a disable must name the live manifest's hash. Anything else is refused, so an
+  older approval cannot come back while it has not expired.
+- A version 2 enable is refused when its subaccount belongs to another strategy: one live
+  there, from the config or a registration, or one with a manifest approved there, even if
+  taken off since (it may still hold positions). A strategy put live by version 1 holds no
+  subaccount: it can never trade again (below), and the engine's start check refuses a new
+  strategy whose venue state its own items do not explain.
+- Items of such a strategy are version 2 (`item.v2`): `slot` must be one of the manifest's
+  trade slots, and a reprice, close or cancel uses its parent's slot.
+- **One item per request (#40 D11).** A version 2 item carries its strategy's `request_id`.
+  The signer keeps, in its own database (`request_ids`), every request id each strategy has
+  used and the item that used it, and refuses another item of that strategy with the same
+  one: a `rejected` receipt whose detail reads `request id … was used before, by item …`.
+  The item store has a unique index for the same (`items_strategy_request_id`); the signer
+  does not rely on it.
+  - The check comes right after the signature and the nonce, so only an item the strategy
+    signed, with the expected nonce, can use a request id up or be refused for one. It uses
+    it up whatever later check refuses it, as with the nonce, and the item store would
+    refuse the second item anyway. The refused item uses its nonce up too, so the
+    strategy's next item is accepted.
+  - The request id is committed in the same transaction as the receipt and the spent nonce,
+    so the refusal holds across a restart. With its database lost, the signer takes the
+    request ids back from the items it had already handled, as it does the nonces.
+  - A reprice, close or cancel has a request id of its own; one reusing its parent's is
+    refused. Two strategies may use the same request id.
+  - The same item id seen again is the replay case as before ("an earlier record has this
+    id"). The Telegram digest does not show the request id.
+- The tighter of the manifest's limits and the deploy rules applies. The
+  deploy config may also set `rules.maxOpenContracts` and `rules.maxNotional` as ceilings.
+- **Cumulative limits.** Before an open (or a reprice of one) is offered for approval, again
+  at approval and again at the end of the hold, the signer adds up from its own rows what the
+  strategy holds or may hold: for each open and its reprices, what they filled, less what
+  closes of it filled, plus what the working one may still fill (an unplaced reprice takes
+  over its parent's remainder). `max_open_contracts` caps the sum in contracts;
+  `max_notional` caps the sum of contracts times the contract size in the coin, read from
+  OKX's instrument definition (`ctVal` × `ctMult`, `GET /api/v5/public/instruments`) and
+  never a constant. An instrument past the expiry in that same definition (`expTime`) no
+  longer counts, so a short option that runs to expiry gives its room back without a close.
+  When OKX does not give the contract terms, the item is refused. Rows are in the signer's
+  database, so the sums survive a restart. The sums see only what went through the signer:
+  a position changed outside it (a manual trade on OKX, a liquidation, an exercise settled
+  early) is not in them, and they still count the contracts the signer saw filled.
+- **Trade keys by slot.** A version 2 key request is accepted only for a trade slot of the
+  manifest live here, naming that manifest's hash, in its subaccount; the key is stored
+  under `subaccount/slot` and used only for that slot's orders. Until a slot holds a key the
+  signer refuses that slot's items ("no trade key for slot …"), so the order a human follows
+  is: approve the manifest, enter its keys, then orders. The human need not wait between the
+  steps:
+  - a key request for a strategy whose enable is stored but not yet applied (in its hold, or
+    behind another registration's) waits for it, instead of being refused as "no approved
+    manifest here";
+  - an item for a slot whose trade key was entered but is not settled yet (waiting, or in its
+    hold) waits unchecked, like an item during its strategy's enable. The supervisor starts
+    a strategy as soon as its read key is stored, so its first order can arrive while the
+    trade key from the same request is still held; it is checked when the key is stored, and
+    refused as above if the key is refused or undone.
+- The Telegram confirmation of a version 2 enable shows the mode, the manifest's short
+  code, for a hosted strategy the code bundle's short code, the trade slots and every limit.
 
 ## When its database or the item store is unreachable
 

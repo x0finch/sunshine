@@ -1,0 +1,373 @@
+"""Write the version 2 contract vectors to /contracts/vectors.
+
+manifest.json, code_bundle.json, registration.v2.json, item.v2.json and order_request.json.
+Run after a change to one of their schemas, then `node scripts/make-intake-vector.ts` in
+apps/signer (the version 2 key request names a manifest hash from here); review the diff.
+Every implementation validates each valid case, reproduces its hash and refuses each invalid
+case. A case marked "by": "code" passes the schema and is refused by the rules each reader
+adds to it (arb.items.contracts and its TypeScript twins).
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import pathlib
+from typing import Any
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from arb.items.codec import body_hash, client_order_id, seal
+
+# RFC 8032 section 7.1, test 1: a published key, never used for anything real.
+TEST_SEED = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"
+OUT = pathlib.Path(__file__).resolve().parents[3] / "contracts" / "vectors"
+
+BUNDLE = {
+    "version": 1,
+    "type": "code_bundle",
+    "files": {
+        "strategy.py": (
+            "from arb.hosted import HostedStrategy\n\n\n"
+            "class Strategy(HostedStrategy):\n"
+            "    def on_tick(self, now):\n"
+            "        return None\n"
+        ),
+        # Non-ASCII on purpose: sizes are counted in UTF-8 bytes and the encoding keeps it.
+        "lib/notes.md": "卖出看跌期权, strike at the 30-day average.\n",
+    },
+}
+SETTINGS = {"family": "sma_strike", "target_days": 14, "size": "1"}
+LIMITS = {
+    "instruments": ["BTC-USD-"],
+    "max_size": "5",
+    "price_band": "0.05",
+    "max_orders_per_day": 5,
+    "max_open_contracts": "20",
+    "max_notional": "2",
+}
+KEYS = [
+    {"slot": "main-trade", "venue": "okx", "permission": "trade"},
+    {"slot": "main-read", "venue": "okx", "permission": "read"},
+]
+
+
+def hosted() -> dict[str, Any]:
+    return {
+        "version": 1,
+        "type": "strategy_manifest",
+        "id": "SmaStrike-002",
+        "title": "Sell two-week BTC puts at the 30-day average",
+        "description": ("Sells one put about 14 days out, struck at the 30-day moving average."),
+        "mode": "hosted",
+        "subaccount": "sub-btc-01",
+        "code": {"hash": body_hash(BUNDLE), "entry": "strategy:Strategy"},
+        "settings_hash": body_hash(SETTINGS),
+        "risk": {"name": "risk.yaml", "hash": "ab" * 32},
+        "keys": copy.deepcopy(KEYS),
+        "limits": copy.deepcopy(LIMITS),
+        "hosts": ["www.okx.com"],
+        "previous": None,
+    }
+
+
+def remote(previous: str | None = None) -> dict[str, Any]:
+    return {
+        "version": 1,
+        "type": "strategy_manifest",
+        "id": "Remote-001",
+        "title": "An agent's own strategy, run on its own machine",
+        "description": "",
+        "mode": "remote",
+        "subaccount": "sub-btc-02",
+        # A risk file whose name has a dot after "risk", as config/risk.pm_updown.yaml.
+        "risk": {"name": "risk.pm_updown.yaml", "hash": "cd" * 32},
+        "keys": copy.deepcopy(KEYS),
+        "limits": copy.deepcopy(LIMITS) | {"max_size": "1", "max_open_contracts": "2"},
+        "hosts": [],
+        "previous": previous,
+    }
+
+
+def changed(base: dict[str, Any], path: str, value: Any) -> dict[str, Any]:
+    """A copy of base with path (a/b/0) set to value, or removed when value is ...."""
+    out = copy.deepcopy(base)
+    *parents, last = path.split("/")
+    target: Any = out
+    for p in parents:
+        target = target[int(p)] if isinstance(target, list) else target[p]
+    key: Any = int(last) if isinstance(target, list) else last
+    if value is ...:
+        del target[key]
+    else:
+        target[key] = value
+    return out
+
+
+def invalid(name: str, record: Any, by: str = "schema") -> dict[str, Any]:
+    return {"name": name, "by": by, "record": record}
+
+
+def manifests() -> dict[str, Any]:
+    h, r = hosted(), remote()
+    r2 = remote(previous=body_hash(r)) | {"title": "An agent's own strategy, second version"}
+    valid = [
+        {"name": "hosted", "manifest": h, "hash": body_hash(h)},
+        {"name": "remote", "manifest": r, "hash": body_hash(r)},
+        {"name": "remote, replacing the one above", "manifest": r2, "hash": body_hash(r2)},
+    ]
+    bad = [
+        invalid("a venue other than okx", changed(h, "keys/0/venue", "binance")),
+        invalid(
+            "a permission other than trade or read", changed(h, "keys/1/permission", "withdraw")
+        ),
+        invalid("no read slot", changed(h, "keys", [KEYS[0]])),
+        invalid("no trade slot", changed(h, "keys", [KEYS[1]])),
+        invalid("a slot name in capitals", changed(h, "keys/0/slot", "Main")),
+        invalid("a slot name twice", changed(h, "keys", [*KEYS, KEYS[0]]), by="code"),
+        invalid(
+            "a limit left out: max_open_contracts", changed(h, "limits/max_open_contracts", ...)
+        ),
+        invalid("a limit left out: max_notional", changed(h, "limits/max_notional", ...)),
+        invalid("a limit as a float", changed(h, "limits/max_notional", 2.0)),
+        invalid("a negative size", changed(h, "limits/max_size", "-1")),
+        invalid("an unknown limit", changed(h, "limits/max_leverage", "3")),
+        invalid("hosted without code", changed(h, "code", ...)),
+        invalid("hosted without settings", changed(h, "settings_hash", ...)),
+        invalid("remote with code", changed(r, "code", h["code"])),
+        invalid("remote with settings", changed(r, "settings_hash", h["settings_hash"])),
+        invalid("an unknown mode", changed(h, "mode", "local")),
+        invalid("an entry that leaves the bundle", changed(h, "code/entry", "../x:Strategy")),
+        invalid("a host with a scheme", changed(h, "hosts", ["https://www.okx.com"])),
+        invalid("a host with a wildcard", changed(h, "hosts", ["*.okx.com"])),
+        invalid(
+            "a risk file outside the release's risk files", changed(h, "risk/name", "../risk.yaml")
+        ),
+        invalid("no previous field", changed(h, "previous", ...)),
+        invalid("an unknown field", changed(h, "owner", "agent")),
+        invalid("a strategy id that is a path", changed(h, "id", "../SmaStrike")),
+    ]
+    return {
+        "description": (
+            "Strategy manifests (contracts/schemas/manifest.schema.json). Each valid "
+            "manifest's hash is the SHA-256 of its RFC 8785 encoding; each invalid one is "
+            "refused."
+        ),
+        "valid": valid,
+        "invalid": bad,
+    }
+
+
+def bundles() -> dict[str, Any]:
+    def files(f: dict[str, str]) -> dict[str, Any]:
+        return {"version": 1, "type": "code_bundle", "files": f}
+
+    return {
+        "description": (
+            "Code bundles of hosted strategies (contracts/schemas/code_bundle.schema.json). A"
+            " case with `generate` is built by the reader: `count` files named f0.py, f1.py, "
+            "... each holding `char` repeated `size` times."
+        ),
+        "valid": [{"name": "two files", "bundle": BUNDLE, "hash": body_hash(BUNDLE)}],
+        "invalid": [
+            invalid("a path with ..", files({"../strategy.py": ""})),
+            invalid("a path segment ..", files({"lib/../strategy.py": ""})),
+            invalid("an absolute path", files({"/strategy.py": ""})),
+            invalid("an empty segment", files({"lib//strategy.py": ""})),
+            invalid("a path with a backslash", files({"lib\\strategy.py": ""})),
+            invalid("no files", files({})),
+            invalid("a file that is not text", files({"strategy.py": 1})),
+            {"name": "65 files", "by": "schema", "generate": {"count": 65, "size": 1, "char": "x"}},
+            {
+                "name": "one file over 262144 characters",
+                "by": "schema",
+                "generate": {"count": 1, "size": 262145, "char": "x"},
+            },
+            {
+                "name": "1.2 MB in UTF-8 though under the per-file character bound",
+                "by": "code",
+                "generate": {"count": 5, "size": 120000, "char": "é"},
+            },
+        ],
+    }
+
+
+def registrations(key: Ed25519PrivateKey) -> dict[str, Any]:
+    public = key.public_key().public_bytes_raw().hex()
+    h = hosted()
+    enable = {
+        "version": 2,
+        "type": "strategy_registration",
+        "action": "enable",
+        "strategy": h["id"],
+        "manifest": h,
+        "item_public_key": public,
+        "nonce": "0123456789abcdef0123456789abcdef",
+        "expires_at": "2026-12-09T09:10:00Z",
+    }
+    disable = {
+        "version": 2,
+        "type": "strategy_registration",
+        "action": "disable",
+        "strategy": h["id"],
+        "manifest_hash": body_hash(h),
+        "nonce": "fedcba9876543210fedcba9876543210",
+        "expires_at": "2026-12-09T09:20:00Z",
+    }
+
+    def reg(body: dict[str, Any]) -> dict[str, Any]:
+        return {"id": body_hash(body), "body": body}
+
+    other = changed(enable, "strategy", "SmaStrike-003")
+    return {
+        "description": (
+            "Version 2 registrations (contracts/schemas/registration.v2.schema.json). An "
+            "enable carries the whole manifest (the hosted one in manifest.json); its "
+            "item_public_key is the RFC 8032 test key of vectors.json."
+        ),
+        "valid": [
+            {"name": "enable", "registration": reg(enable), "manifest_hash": body_hash(h)},
+            {"name": "disable", "registration": reg(disable), "manifest_hash": body_hash(h)},
+        ],
+        "invalid": [
+            invalid("a strategy other than the manifest's id", reg(other), by="code"),
+            invalid(
+                "an id that is not the body's hash", {"id": "00" * 32, "body": enable}, by="code"
+            ),
+            invalid(
+                "an enable whose manifest is invalid",
+                reg(changed(enable, "manifest/keys", [KEYS[0]])),
+            ),
+            invalid(
+                "an enable with a manifest hash beside it",
+                reg(enable | {"manifest_hash": body_hash(h)}),
+            ),
+            invalid("an enable without an item key", reg(changed(enable, "item_public_key", ...))),
+            invalid("a disable carrying a manifest", reg(disable | {"manifest": h})),
+            invalid("version 1's clear fields", reg(enable | {"config_hash": "ab" * 32})),
+        ],
+    }
+
+
+def items(key: Ed25519PrivateKey) -> dict[str, Any]:
+    open_item = {
+        "version": 2,
+        "type": "item",
+        "strategy": "SmaStrike-002",
+        "slot": "main-trade",
+        "request_id": "req-0001",
+        "nonce": 1,
+        "expires_at": "2026-12-09T09:15:00Z",
+        "env": "preview",
+        "subaccount": "sub-btc-01",
+        "action": {
+            "kind": "open",
+            "order": {
+                "instrument": "BTC-USD-261225-90000-P",
+                "side": "sell",
+                "size": "2",
+                "price": "0.0155",
+            },
+        },
+    }
+    cancel = changed(open_item, "action", {"kind": "cancel", "parent": body_hash(open_item)})
+    # A request of its own: the request_id names the cancel, not the open it withdraws.
+    cancel |= {"nonce": 2, "request_id": "req-0002"}
+    cases = []
+    for name, body in (("open with a slot", open_item), ("cancel it", cancel)):
+        sealed = seal(body, key)
+        cases.append(sealed | {"name": name, "client_order_id": client_order_id(sealed["id"])})
+    return {
+        "description": (
+            "Version 2 items (contracts/schemas/item.v2.schema.json), signed with the RFC "
+            "8032 test key of vectors.json. Every implementation reproduces id and signature."
+        ),
+        "valid": cases,
+        "invalid": [
+            invalid("no slot", seal(changed(open_item, "slot", ...), key)),
+            invalid("no request id", seal(changed(open_item, "request_id", ...), key)),
+            invalid(
+                "a request id too short to be unique",
+                seal(changed(open_item, "request_id", "r1"), key),
+            ),
+            invalid(
+                "a request id with a space",
+                seal(changed(open_item, "request_id", "req 0001"), key),
+            ),
+            invalid(
+                "a request id over 64 characters",
+                seal(changed(open_item, "request_id", "r" * 65), key),
+            ),
+            invalid(
+                "version 1 with a request id",
+                seal(changed(changed(open_item, "version", 1), "slot", ...), key),
+            ),
+            invalid("a slot name in capitals", seal(changed(open_item, "slot", "Main"), key)),
+            invalid("version 1 with a slot", seal(changed(open_item, "version", 1), key)),
+        ],
+    }
+
+
+def order_requests() -> dict[str, Any]:
+    order = {"instrument": "BTC-USD-261225-90000-P", "side": "sell", "size": "1", "price": "0.0155"}
+    base = {"version": 1, "type": "order_request", "strategy": "Remote-001"}
+    open_ = base | {
+        "request_id": "req-0001",
+        "slot": "main-trade",
+        "action": {"kind": "open", "order": order},
+    }
+    reprice = base | {
+        "request_id": "req-0002",
+        "action": {"kind": "reprice", "parent": "req-0001", "price": "0.015"},
+    }
+    close = base | {
+        "request_id": "req-0003",
+        "action": {"kind": "close", "parent": "req-0001", "order": order | {"side": "buy"}},
+    }
+    cancel = base | {"request_id": "req-0004", "action": {"kind": "cancel", "parent": "req-0001"}}
+    return {
+        "description": (
+            "Order requests of a remote strategy "
+            "(contracts/schemas/order_request.schema.json). Not signed; a parent is the "
+            "request_id of an earlier open."
+        ),
+        "valid": [
+            {"name": n, "request": r}
+            for n, r in (
+                ("open", open_),
+                ("reprice", reprice),
+                ("close", close),
+                ("cancel", cancel),
+            )
+        ],
+        "invalid": [
+            invalid("a nonce", open_ | {"nonce": 3}),
+            invalid("a signature", open_ | {"signature": "A" * 86}),
+            invalid("a request id too short to be unique", open_ | {"request_id": "r1"}),
+            invalid("an open with a parent", changed(open_, "action/parent", "req-0000")),
+            invalid("a price as a float", changed(open_, "action/order/price", 0.0155)),
+            invalid("a side other than buy or sell", changed(open_, "action/order/side", "long")),
+            invalid("a reprice without a parent", changed(reprice, "action/parent", ...)),
+            invalid("an unknown action", changed(open_, "action/kind", "withdraw")),
+        ],
+    }
+
+
+def write(name: str, doc: dict[str, Any]) -> None:
+    (OUT / name).write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n")
+
+
+def main() -> None:
+    key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex(TEST_SEED))
+    write(
+        "manifest.json", manifests() | {"settings": SETTINGS, "settings_hash": body_hash(SETTINGS)}
+    )
+    write("code_bundle.json", bundles())
+    write("registration.v2.json", registrations(key))
+    write("item.v2.json", items(key))
+    write("order_request.json", order_requests())
+    print(f"wrote version 2 vectors to {OUT}")
+
+
+if __name__ == "__main__":
+    main()

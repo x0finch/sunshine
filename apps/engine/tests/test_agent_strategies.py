@@ -1,0 +1,652 @@
+"""An agent proposes a strategy through the console; only a human's passkey makes it real.
+
+The console checks what an agent submits and writes it to the databases itself (its checks
+are tested in `apps/web`). These drive the supervisor's strategy book and key intake as its
+loop does, over the rows the console writes, and a remote strategy's host as it takes the
+console's order requests up from the item store.
+"""
+
+from __future__ import annotations
+
+import copy
+import dataclasses
+import hashlib
+import json
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from arb.config import CONFIG_DIR
+from arb.core.types import OptionKind
+from arb.hosted.desk import OrderDesk
+from arb.hosted.requests import Waiting, take_up
+from arb.hosted.warden import VenueIds
+from arb.items.broker import SignerBroker
+from arb.items.client import ItemClient
+from arb.items.codec import body_hash
+from arb.risk.gate import RiskGate
+from arb.risk.router import OrderRouter
+from arb.store.memory import MemoryStore
+from arb.supervisor.agents import AgentRun, prepare
+from arb.supervisor.envelope import intake_key
+from arb.supervisor.intake import KeyRequestRow, ReadKeyIntake
+from arb.supervisor.secrets import SecretStore
+from arb.supervisor.strategies import RegistrationRow, Strategy, StrategyBook, plan
+from tests.fakes import LIMITS as FAKE_LIMITS
+from tests.fakes import (
+    RECEIPT_KEY,
+    FakeWorld,
+    MemoryItemTables,
+    RecordingEvents,
+    contract,
+    quote,
+    utc,
+)
+from tests.test_strategies import Registrations, Used
+from tests.test_supervisor import NOW, MemoryRequests, MemorySecrets, SoftPasskey
+
+CONTRACTS = Path(__file__).resolve().parents[3] / "contracts" / "vectors"
+RISK = {
+    "name": "risk.yaml",
+    "hash": hashlib.sha256((CONFIG_DIR / "risk.yaml").read_bytes()).hexdigest(),
+}
+BUNDLE = {
+    "version": 1,
+    "type": "code_bundle",
+    "files": {"strategy.py": "class Strategy:\n    pass\n"},
+}
+SETTINGS = {"watch_strikes_per_side": 3}
+LIMITS = {
+    "instruments": ["BTC-USD-"],
+    "max_size": "1",
+    "price_band": "0.05",
+    "max_orders_per_day": 4,
+    "max_open_contracts": "2",
+    "max_notional": "0.02",
+}
+
+
+def manifest(mode: str = "hosted", **over: Any) -> dict[str, Any]:
+    m: dict[str, Any] = {
+        "version": 1,
+        "type": "strategy_manifest",
+        "id": "Agent-001",
+        "title": "Sell a two-week call",
+        "description": "Sells one call near the 30-day average.",
+        "mode": mode,
+        "subaccount": "sub-agent",
+        "risk": RISK,
+        "keys": [
+            {"slot": "main-trade", "venue": "okx", "permission": "trade"},
+            {"slot": "main-read", "venue": "okx", "permission": "read"},
+        ],
+        "limits": LIMITS,
+        "hosts": [],
+        "previous": None,
+    }
+    if mode == "hosted":
+        m["code"] = {"hash": body_hash(BUNDLE), "entry": "strategy:Strategy"}
+        m["settings_hash"] = body_hash(SETTINGS)
+    m.update(over)
+    return m
+
+
+@dataclass
+class StoredManifest:
+    strategy: str
+    body: dict[str, Any]
+    submitted_by: str
+
+
+class MainDb:
+    """The main database: the strategy list and the append-only agent tables."""
+
+    def __init__(self) -> None:
+        self.by_id: dict[str, Strategy] = {}
+        self.manifests: dict[str, StoredManifest] = {}
+        self.contents: dict[tuple[str, str], dict[str, Any]] = {}
+        self.secrets = MemorySecrets()
+
+    # What the console writes, after its own checks
+    def create_agent_strategy(self, strategy: str, subaccount: str, agent: str) -> None:
+        self.by_id.setdefault(
+            strategy,
+            Strategy(strategy, subaccount, "agent", "agent", {}, None, False, None, "agent", agent),
+        )
+
+    def insert_manifest(
+        self, hash_: str, strategy: str, body: Mapping[str, Any], agent: str
+    ) -> None:
+        self.manifests.setdefault(hash_, StoredManifest(strategy, copy.deepcopy(dict(body)), agent))
+
+    def insert_content(self, kind: str, hash_: str, body: Mapping[str, Any]) -> None:
+        self.contents.setdefault((kind, hash_), copy.deepcopy(dict(body)))
+
+    # The supervisor's view (StrategyTables)
+    def rows(self) -> list[Strategy]:
+        return list(self.by_id.values())
+
+    def set_public_key(self, sid: str, public_key: str) -> None:
+        self.by_id[sid] = dataclasses.replace(self.by_id[sid], item_public_key=public_key)
+
+    def set_enabled(self, sid: str, enabled: bool, approved_hash: str | None) -> None:
+        self.by_id[sid] = dataclasses.replace(
+            self.by_id[sid], enabled=enabled, approved_hash=approved_hash
+        )
+
+
+class SupervisorReads:
+    """What the supervisor's account may read of the agent tables (ManifestStore)."""
+
+    def __init__(self, db: MainDb) -> None:
+        self._db = db
+
+    def manifest(self, hash_: str) -> Any:
+        m = self._db.manifests.get(hash_)
+        return None if m is None else m.body
+
+    def bundle(self, hash_: str) -> Any:
+        return self._db.contents.get(("code_bundle", hash_))
+
+    def settings(self, hash_: str) -> Any:
+        return self._db.contents.get(("settings", hash_))
+
+
+@dataclasses.dataclass
+class World:
+    db: MainDb
+    regs: Registrations
+    book: StrategyBook
+    passkey: SoftPasskey
+    secrets: SecretStore
+
+    def propose(self, m: dict[str, Any], agent: str = "agent-a") -> str:
+        """The rows the console writes for an agent's code, settings and manifest."""
+        if m["mode"] == "hosted":
+            self.db.insert_content("code_bundle", body_hash(BUNDLE), BUNDLE)
+            self.db.insert_content("settings", body_hash(SETTINGS), SETTINGS)
+        h = body_hash(m)
+        self.db.create_agent_strategy(m["id"], m["subaccount"], agent)
+        self.db.insert_manifest(h, m["id"], m, agent)
+        # The supervisor's loop makes the strategy's item key the human's approval names.
+        self.book.tick()
+        return h
+
+    def registration(self, action: str, m: dict[str, Any], **over: Any) -> dict[str, Any]:
+        s = self.db.by_id[m["id"]]
+        body: dict[str, Any] = {
+            "version": 2,
+            "type": "strategy_registration",
+            "action": action,
+            "strategy": m["id"],
+            "nonce": hashlib.sha256(json.dumps([action, m, over]).encode()).hexdigest()[:32],
+            "expires_at": (NOW + timedelta(minutes=10)).isoformat().replace("+00:00", "Z"),
+        }
+        if action == "enable":
+            body["manifest"] = m
+            body["item_public_key"] = s.item_public_key
+        else:
+            body["manifest_hash"] = s.approved_hash
+        body.update(over)
+        return body
+
+    def sign(self, body: dict[str, Any], signer: SoftPasskey | None = None) -> None:
+        """A human's decision, as the console writes it to the item store. The console's
+        own checks are not here: the supervisor verifies every row by itself."""
+        rid = body_hash(body)
+        self.regs.rows.append(
+            RegistrationRow(
+                len(self.regs.rows) + 1, rid, body, (signer or self.passkey).approve(rid)
+            )
+        )
+
+    def run(self, sid: str) -> AgentRun | str:
+        s = self.db.by_id[sid]
+        assert s.approved_hash is not None
+        return prepare(
+            s.approved_hash,
+            s.subaccount,
+            SupervisorReads(self.db),
+            lambda slot: self.secrets.has_read_key(sid, slot),
+        )
+
+
+@pytest.fixture
+def w() -> World:
+    db, regs, p = MainDb(), Registrations(), SoftPasskey()
+    secrets = SecretStore(db.secrets, "22" * 32)
+    book = StrategyBook(
+        db, regs, Used(), lambda sid: "aa" * 32, p.config, lambda: NOW, SupervisorReads(db)
+    )
+    return World(db, regs, book, p, secrets)
+
+
+def put_read_key(w: World, sid: str, slot: str) -> None:
+    from arb.supervisor.envelope import ApiKey
+
+    w.secrets.put_read_key(sid, ApiKey("k", "s", "p"), "rid", slot)
+
+
+def test_hosted_code_runs_only_at_the_hash_a_human_approved(w: World) -> None:
+    m = manifest()
+    h = w.propose(m)
+    # Submitted and asked for: nothing runs, and nothing at all happens without a passkey.
+    assert w.book.tick() == {}
+    w.sign(w.registration("enable", m))
+    live = w.book.tick()
+    assert list(live) == ["Agent-001"] and live["Agent-001"].approved_hash == h
+    # Approved, but its read slot has no key yet: it does not start.
+    assert w.run("Agent-001") == "waits for read keys: main-read"
+    put_read_key(w, "Agent-001", "main-read")
+    run = w.run("Agent-001")
+    assert isinstance(run, AgentRun)
+    assert run.bundle is not None and body_hash(run.bundle) == m["code"]["hash"]
+    assert run.settings == SETTINGS
+
+
+def test_a_changed_row_in_the_database_stops_the_code_from_loading(w: World) -> None:
+    m = manifest()
+    w.propose(m)
+    w.sign(w.registration("enable", m))
+    w.book.tick()
+    put_read_key(w, "Agent-001", "main-read")
+    w.db.contents[("code_bundle", m["code"]["hash"])]["files"]["strategy.py"] += "import os\n"
+    assert w.run("Agent-001") == f"code {m['code']['hash'][:12]} is not stored"
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "other passkey",
+        "manifest never stored",
+        "stored row changed",
+        "previous names nothing approved",
+        "risk file changed since",
+        "version 1 for an agent strategy",
+        "expired",
+    ],
+)
+def test_the_supervisor_refuses_a_registration_it_cannot_verify(w: World, change: str) -> None:
+    m = manifest()
+    w.propose(m)
+    signer = SoftPasskey() if change == "other passkey" else None
+    body = w.registration("enable", m)
+    if change == "manifest never stored":
+        body = w.registration("enable", manifest(title="Never submitted"))
+    if change == "stored row changed":
+        w.db.manifests[body_hash(m)].body["limits"]["max_size"] = "100"
+    if change == "previous names nothing approved":
+        other = manifest(previous="ab" * 32)
+        w.db.insert_manifest(body_hash(other), "Agent-001", other, "agent-a")
+        body = w.registration("enable", other)
+    if change == "risk file changed since":
+        other = manifest(risk={"name": "risk.yaml", "hash": "00" * 32})
+        w.db.insert_manifest(body_hash(other), "Agent-001", other, "agent-a")
+        body = w.registration("enable", other)
+    if change == "version 1 for an agent strategy":
+        body = {
+            "version": 1,
+            "type": "strategy_registration",
+            "action": "enable",
+            "strategy": "Agent-001",
+            "subaccount": "sub-agent",
+            "item_public_key": "aa" * 32,
+            "config_hash": "ab" * 32,
+            "nonce": "0f" * 16,
+            "expires_at": "2026-12-08T09:10:00Z",
+        }
+    if change == "expired":
+        body["expires_at"] = "2026-12-08T08:59:00Z"
+    w.sign(body, signer)
+    assert w.book.tick() == {}
+    assert not w.db.by_id["Agent-001"].enabled
+
+
+def test_a_new_version_waits_for_approval_while_the_approved_one_keeps_running(w: World) -> None:
+    v1 = manifest()
+    h1 = w.propose(v1)
+    w.sign(w.registration("enable", v1))
+    running = {"Agent-001": w.book.tick()["Agent-001"].run_hash()}
+    assert running == {"Agent-001": h1}
+    # The agent edits its limits: a new version with a new hash, naming the approved one.
+    v2 = manifest(limits={**LIMITS, "max_size": "2"}, previous=h1)
+    h2 = w.propose(v2)
+    assert h2 != h1
+    assert plan(w.book.tick(), running) == ([], [])
+    assert w.db.by_id["Agent-001"].approved_hash == h1
+    # A third version that does not replace the approved one is never put live.
+    stray = manifest(title="Another branch", previous="cd" * 32)
+    w.propose(stray)
+    w.sign(w.registration("enable", stray))
+    assert plan(w.book.tick(), running) == ([], [])
+    # Once the human approves the new version, the child restarts with it.
+    w.sign(w.registration("enable", v2))
+    stops, starts = plan(w.book.tick(), running)
+    assert stops == ["Agent-001"] and [s.approved_hash for s in starts] == [h2]
+
+
+def test_after_a_disable_only_a_version_replacing_the_last_approved_comes_back(
+    w: World,
+) -> None:
+    v1 = manifest(mode="remote")
+    h1 = w.propose(v1)
+    w.sign(w.registration("enable", v1))
+    w.book.tick()
+    # A disable must name the live manifest.
+    w.sign(w.registration("disable", v1, manifest_hash="ab" * 32))
+    assert list(w.book.tick()) == ["Agent-001"]
+    w.sign(w.registration("disable", v1))
+    assert w.book.tick() == {}
+    assert w.db.by_id["Agent-001"].approved_hash == h1
+    # Bringing back the same manifest is fine; a fresh first version is not.
+    fresh = manifest(mode="remote", title="Start over")
+    w.propose(fresh)
+    w.sign(w.registration("enable", fresh))
+    assert w.book.tick() == {}
+    w.sign(w.registration("enable", v1, nonce="12" * 16))
+    assert list(w.book.tick()) == ["Agent-001"]
+
+
+def test_two_strategies_never_share_a_subaccount(
+    w: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    # A retired version 1 row can never run again, so it holds no subaccount.
+    w.db.by_id["SmaStrike-001"] = Strategy(
+        "SmaStrike-001", "sma", "arb.runtime.host:OptionSellerHost", "x", {}, None, False, None
+    )
+    seller = manifest(id="SmaStrike-002", subaccount="sma")
+    w.propose(seller, "human:u1")
+    w.sign(w.registration("enable", seller))
+    assert "SmaStrike-002" in w.book.tick()
+    m = manifest(mode="remote")
+    w.propose(m)
+    w.sign(w.registration("enable", m))
+    w.book.tick()
+    # Rows the console would have refused: the supervisor refuses from what it holds itself.
+    other = manifest(mode="remote", id="Agent-002")
+    w.propose(other, "agent-b")
+    w.sign(w.registration("enable", other))
+    live = w.book.tick()
+    assert "Agent-002" not in live and w.db.by_id["Agent-002"].approved_hash is None
+    assert "subaccount sub-agent belongs to Agent-001" in caplog.text
+
+
+# The supervisor's key intake for version 2 requests --------------------------------------
+
+V2 = json.loads((CONTRACTS / "key_intake.v2.json").read_text())["request"]
+INTAKE_KEYS = json.loads((CONTRACTS / "key_intake.v2.json").read_text())["private_keys_pkcs8"]
+VECTOR_MANIFEST = json.loads((CONTRACTS / "manifest.json").read_text())["valid"][0]["manifest"]
+INTAKE_NOW = datetime(2026, 12, 9, 9, 0, tzinfo=UTC)
+
+
+def intake(
+    manifest_of: Any, now: datetime = INTAKE_NOW
+) -> tuple[ReadKeyIntake, MemoryRequests, SecretStore, SoftPasskey]:
+    p, tables, requests = SoftPasskey(), MemorySecrets(), MemoryRequests()
+    store = SecretStore(tables, "22" * 32)
+    reader = ReadKeyIntake(
+        requests,
+        store,
+        tables,
+        intake_key(INTAKE_KEYS["supervisor"]),
+        p.config,
+        manifest_of,
+        lambda: now,
+    )
+    return reader, requests, store, p
+
+
+def v2_row(p: SoftPasskey, slot: str = "main-read", pos: int = 1) -> KeyRequestRow:
+    return KeyRequestRow(
+        pos, V2["id"], slot, V2["body"], V2["envelopes"][slot], p.approve(V2["id"])
+    )
+
+
+def test_the_supervisor_stores_a_read_key_for_a_read_slot_of_the_approved_manifest() -> None:
+    reader, requests, store, p = intake({"SmaStrike-002": VECTOR_MANIFEST}.get)
+    requests.items.append(v2_row(p))
+    assert reader.tick() == ["SmaStrike-002"]
+    key = store.read_key("SmaStrike-002", "main-read")
+    assert key is not None and key.secret == "test-secret"
+    requests.items.append(v2_row(p, pos=2))
+    assert reader.tick() == []
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "no approved manifest",
+        "another manifest",
+        "trade slot",
+        "unsigned",
+        "expired",
+        "another subaccount",
+        "version 1",
+    ],
+)
+def test_the_supervisor_refuses_a_read_key_outside_the_approved_manifest(change: str) -> None:
+    approved: dict[str, Any] = {"SmaStrike-002": VECTOR_MANIFEST}
+    if change == "no approved manifest":
+        approved = {}
+    if change == "another manifest":
+        approved = {"SmaStrike-002": {**VECTOR_MANIFEST, "title": "Changed"}}
+    later = INTAKE_NOW + timedelta(days=1) if change == "expired" else INTAKE_NOW
+    reader, requests, store, p = intake(approved.get, later)
+    row = v2_row(p, "main-trade" if change == "trade slot" else "main-read")
+    if change == "unsigned":
+        row = dataclasses.replace(row, assertion=p.approve("cd" * 32))
+    if change in ("another subaccount", "version 1"):
+        # Signed by the passkey as it stands: only what it says is wrong.
+        body = {**row.body, "subaccount": "other"}
+        if change == "version 1":
+            body = {**row.body, "version": 1}
+        rid = body_hash(body)
+        row = dataclasses.replace(row, id=rid, body=body, assertion=p.approve(rid))
+    requests.items.append(row)
+    assert reader.tick() == []
+    assert requests.items == []
+    assert store.read_key("SmaStrike-002", "main-read") is None
+
+
+# Remote strategies: order requests ------------------------------------------------------------
+# What `arb.hosted.remote` runs as it takes the console's requests up from the item store: its
+# gate, router and item key over a fake venue and item store.
+
+PUT = contract(utc(2026, 11, 13), 90000, OptionKind.PUT)
+SYMBOL = PUT.instrument_id.removesuffix(".OKX")
+
+
+def order_request(request_id: str, price: str = "0.0155", sid: str = "Agent-001") -> dict[str, Any]:
+    return {
+        "version": 1,
+        "type": "order_request",
+        "strategy": sid,
+        "request_id": request_id,
+        "action": {
+            "kind": "open",
+            "order": {"instrument": SYMBOL, "side": "sell", "size": "1", "price": price},
+        },
+    }
+
+
+# The fake risk file allows one open a day; two let the price rule show.
+OPEN_TWICE = dataclasses.replace(FAKE_LIMITS, max_open_cycles_per_day=2)
+HOST_ITEM_KEY = Ed25519PrivateKey.generate()
+
+
+@dataclass
+class Asked:
+    body: dict[str, Any]
+    age_secs: float = 0.0
+    outcome: str | None = None
+    detail: str | None = None
+
+
+class RequestRows:
+    """`order_requests` as the strategy's host sees it, beside the item store's items. The
+    time a request may wait is the item store's `order_request_ttl()`."""
+
+    TTL_SECS = 15.0
+
+    def __init__(self, items: MemoryItemTables, strategy: str = "Agent-001") -> None:
+        self.rows: dict[str, Asked] = {}
+        self._items = items
+        self._strategy = strategy
+        self.down = False
+
+    def ask(self, body: dict[str, Any], age_secs: float = 0.0) -> None:
+        self.rows.setdefault(body["request_id"], Asked(body, age_secs))
+
+    def waiting(self) -> list[Waiting]:
+        if self.down:
+            raise ConnectionError("item store is down")
+        written = {i["body"].get("request_id") for i, s, _ in self._items.items}
+        return [
+            Waiting(rid, a.body, a.age_secs >= self.TTL_SECS)
+            for rid, a in self.rows.items()
+            if a.outcome is None and rid not in written
+        ]
+
+    def decide(self, request_id: str, outcome: str, detail: str | None) -> None:
+        row = self.rows[request_id]
+        assert row.outcome is None, "decided once"
+        row.outcome, row.detail = outcome, detail
+
+
+class RemoteHost:
+    """One run of a remote strategy's host process; a restart is another over the same store."""
+
+    def __init__(self, m: dict[str, Any], tables: MemoryItemTables, venue: FakeWorld) -> None:
+        client = ItemClient(
+            tables,
+            m["id"],
+            HOST_ITEM_KEY,
+            RECEIPT_KEY.public_key(),
+            "preview",
+            m["subaccount"],
+            now=lambda: NOW,
+            slot="main-trade",
+        )
+        self.broker = SignerBroker(client)
+        self.store = MemoryStore()
+        self.judged = 0
+        gate = RiskGate(OPEN_TWICE, venue, self.store, lambda: True)
+        router = OrderRouter(
+            gate, VenueIds(self.broker, "OKX"), self.store, RecordingEvents(), False
+        )
+
+        def lookup(symbol: str):  # type: ignore[no-untyped-def]
+            found = venue.contract(f"{symbol}.OKX")
+            return None if found is None else dataclasses.replace(found, instrument_id=symbol)
+
+        self.desk = OrderDesk(m, router, lookup, "OKX", lambda: NOW, self.broker)
+
+    def round(self, rows: RequestRows) -> list[tuple[str, str]]:
+        def handle(body: Any):  # type: ignore[no-untyped-def]
+            self.judged += 1
+            return self.desk.handle(body)
+
+        return [(o.request_id, o.status) for o in take_up(rows, handle)]
+
+
+@pytest.fixture
+def venue() -> FakeWorld:
+    v = FakeWorld(now=NOW)
+    v.add(quote(PUT, "-0.2", bid="0.0150", ask="0.0160"))
+    v.touch(NOW)
+    return v
+
+
+REMOTE = manifest(mode="remote")
+
+
+def test_a_request_the_console_wrote_becomes_the_item_its_host_signs_and_only_once(
+    venue: FakeWorld,
+) -> None:
+    tables = MemoryItemTables()
+    rows = RequestRows(tables)
+    host = RemoteHost(REMOTE, tables, venue)
+    rows.ask(order_request("open-0001"))
+    assert host.round(rows) == [("open-0001", "submitted")]
+    [(item, _, _)] = tables.items
+    assert (item["body"]["request_id"], item["body"]["action"]["order"]["price"]) == (
+        "open-0001",
+        "0.0155",
+    )
+    # The item answers for the request from now on: the host does not take it up again.
+    assert host.round(rows) == []
+    assert rows.rows["open-0001"].outcome is None and len(tables.items) == 1
+
+
+def test_a_refused_request_carries_the_gates_reason_and_becomes_no_item(
+    venue: FakeWorld,
+) -> None:
+    tables = MemoryItemTables()
+    rows = RequestRows(tables)
+    host = RemoteHost(REMOTE, tables, venue)
+    rows.ask(order_request("open-0002", price="0.005"))
+    assert host.round(rows) == [("open-0002", "refused")]
+    refused = rows.rows["open-0002"]
+    assert refused.outcome == "refused" and (refused.detail or "").startswith("risk gate: price")
+    assert tables.items == []
+    assert [(rule, outcome) for _, rule, _, outcome in host.store.risk_events] == [
+        ("price", "rejected")
+    ]
+    # Decided once: even when the market would allow the price now, it is not judged again.
+    venue.add(quote(PUT, "-0.2", bid="0.0045", ask="0.0055"))
+    venue.touch(NOW)
+    assert host.round(rows) == [] and host.judged == 1
+
+
+def test_a_request_its_host_did_not_take_up_in_time_expires_and_is_never_judged(
+    venue: FakeWorld,
+) -> None:
+    tables = MemoryItemTables()
+    rows = RequestRows(tables)
+    # The host was not running while the request waited.
+    rows.ask(order_request("open-0001"), age_secs=RequestRows.TTL_SECS)
+    rows.ask(order_request("open-0002"), age_secs=RequestRows.TTL_SECS - 1)
+    host = RemoteHost(REMOTE, tables, venue)
+    assert host.round(rows) == [("open-0001", "expired"), ("open-0002", "submitted")]
+    assert rows.rows["open-0001"].outcome == "expired" and host.judged == 1
+    assert [i["body"]["request_id"] for i, _, _ in tables.items] == ["open-0002"]
+
+
+def test_while_the_item_store_is_away_nothing_is_decided_and_a_later_round_places_once(
+    venue: FakeWorld,
+) -> None:
+    tables = MemoryItemTables()
+    rows = RequestRows(tables)
+    host = RemoteHost(REMOTE, tables, venue)
+    rows.ask(order_request("open-0001"))
+    rows.down = True
+    assert host.round(rows) == []
+    rows.down = False
+    tables.down = True
+    assert host.round(rows) == [("open-0001", "retry")]
+    assert rows.rows["open-0001"].outcome is None and tables.items == []
+    tables.down = False
+    # The write goes through but its reply is lost: the next round finds it, places nothing.
+    tables.lose_reply = True
+    assert host.round(rows) == [("open-0001", "retry")]
+    restarted = RemoteHost(REMOTE, tables, venue)
+    assert restarted.round(rows) == []
+    assert [i["body"]["request_id"] for i, _, _ in tables.items] == ["open-0001"]
+    assert rows.rows["open-0001"].outcome is None
+
+
+def test_a_host_refuses_a_request_for_another_strategy_or_slot(venue: FakeWorld) -> None:
+    tables = MemoryItemTables()
+    rows = RequestRows(tables)
+    host = RemoteHost(REMOTE, tables, venue)
+    rows.ask(order_request("open-0003", sid="Agent-002"))
+    rows.ask({**order_request("open-0004"), "slot": "main-read"})
+    assert host.round(rows) == [("open-0003", "refused"), ("open-0004", "refused")]
+    assert "Agent-001" in (rows.rows["open-0003"].detail or "")
+    assert "slot main-trade" in (rows.rows["open-0004"].detail or "")
+    assert tables.items == []

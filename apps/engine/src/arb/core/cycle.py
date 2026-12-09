@@ -5,13 +5,36 @@ from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from enum import StrEnum
+from typing import Protocol
 
 from arb.core.chaser import Alert, Cancel, Chaser, ChaserAction, ChaserParams, Finished, Submit
 from arb.core.decision import Action, Decision, StrategyParams, decide
-from arb.core.ports import DecisionRecord, Events, MarketView, Store
-from arb.core.types import Intent
+from arb.core.ports import DecisionRecord, MarketView
+from arb.core.types import Intent, OrderIntent, Position
 from arb.risk.gate import Rejection
-from arb.risk.router import OrderRouter
+from arb.risk.router import Routed
+
+
+class Orders(Protocol):
+    """Where the cycle's orders go: the `OrderRouter`, or a hosted node's own orders."""
+
+    def submit(self, intent: OrderIntent, now: datetime) -> Routed | Rejection: ...
+    def cancel(self, order_id: str, request_id: str | None = None) -> None: ...
+    def cancel_all(self) -> None: ...
+
+
+class Decisions(Protocol):
+    """Where each day's decision is kept, so a day is decided once."""
+
+    def get_decision(self, day: date) -> DecisionRecord | None: ...
+    def save_decision(self, record: DecisionRecord) -> None: ...
+
+
+class Notices(Protocol):
+    def alert(self, message: str) -> None: ...
+    def decision(
+        self, record: DecisionRecord, position: Position | None, equity: Decimal | None
+    ) -> None: ...
 
 
 class Phase(StrEnum):
@@ -35,20 +58,23 @@ class DailyCycle:
         params: StrategyParams,
         chaser_params: ChaserParams,
         market: MarketView,
-        router: OrderRouter,
-        store: Store,
-        events: Events,
+        router: Orders,
+        store: Decisions,
+        events: Notices,
         check_time: time,
         catchup: timedelta,
         not_ready_alert_after: timedelta = timedelta(minutes=5),
         params_source: Callable[[], StrategyParams] | None = None,
         paused: Callable[[], bool] = lambda: False,
         on_opened: Callable[[], None] = lambda: None,
+        placement_reported: bool = False,
     ) -> None:
         self._params = params
         self._params_source = params_source
         self._paused = paused
         self._on_opened = on_opened
+        # The host reports when an order reaches the venue (`on_order_placed`): see Chaser.
+        self._placement_reported = placement_reported
         self._chaser_params = chaser_params
         self._market = market
         self._router = router
@@ -168,6 +194,7 @@ class DailyCycle:
             contracts=decision.contracts,
             params=self._chaser_params,
             started_at=now,
+            placement_reported=self._placement_reported,
         )
         self.phase = Phase.CLOSING if closing else Phase.OPENING
         self._tick_chaser(now)
@@ -273,11 +300,15 @@ class DailyCycle:
 
     def on_order_filled(self, order_id: str, contracts: Decimal, now: datetime) -> None:
         if self._chaser is not None:
-            self._perform(self._chaser.on_fill(order_id, contracts), now)
+            self._perform(self._chaser.on_fill(order_id, contracts, now), now)
+
+    def on_order_placed(self, order_id: str, now: datetime) -> None:
+        if self._chaser is not None:
+            self._chaser.on_placed(order_id, now)
 
     def on_order_canceled(self, order_id: str, now: datetime) -> None:
         if self._chaser is not None:
-            self._perform(self._chaser.on_canceled(order_id), now)
+            self._perform(self._chaser.on_canceled(order_id, now), now)
             if self._chaser is not None:
                 self._tick_chaser(now)
 
