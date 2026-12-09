@@ -79,6 +79,9 @@ async function card(page, title, sections, ms = 5000) {
   await page.waitForTimeout(ms);
 }
 
+// What a page shows after sending: the signer's short code marked sent, or the error.
+const answer = (page) => page.locator('span:text-is("已发送"), p.text-destructive').first();
+
 async function type(locator, text) {
   if (video) await locator.pressSequentially(text, { delay: 35 });
   else await locator.fill(text);
@@ -124,16 +127,16 @@ async function type(locator, text) {
   }
 
   await go(page, `${base}/login`, "1. Sign up on the console (the email is on the allow list)");
-  await page.getByRole("button", { name: "Create account" }).click();
-  await type(page.getByLabel("Email"), "me@example.com");
-  await type(page.getByLabel("Password", { exact: true }), "a-long-sim-password");
-  await page.locator("form").getByRole("button", { name: "Create account" }).click();
+  await page.getByRole("button", { name: "创建账号" }).click();
+  await type(page.getByLabel("邮箱"), "me@example.com");
+  await type(page.getByLabel("密码", { exact: true }), "a-long-sim-password");
+  await page.locator("form").getByRole("button", { name: "创建账号" }).click();
   await page.waitForURL(`${base}/`);
   await say(page, "Signed in: no approvals waiting yet");
   log("signed up");
 
   await go(page, `${base}/passkey`, "2. Create the approval passkey (Face ID on the phone)");
-  await page.getByRole("button", { name: "Create passkey" }).click();
+  await page.getByRole("button", { name: "创建通行密钥" }).click();
   const dd = page.locator("dd");
   await dd.nth(1).waitFor();
   const credentialId = (await dd.nth(0).innerText()).trim();
@@ -155,10 +158,10 @@ async function type(locator, text) {
   ]);
 
   await go(page, `${base}/strategies`, "3. Add a strategy from the console: no deploy, no config file");
-  await type(page.getByLabel("Strategy id", { exact: true }), "SmaStrike-001");
-  await type(page.getByLabel("Subaccount", { exact: true }), "sma");
-  await page.getByRole("button", { name: "Save" }).click();
-  const putLive = page.getByRole("button", { name: "Put live with passkey" });
+  await type(page.getByLabel("策略 ID", { exact: true }), "SmaStrike-001");
+  await type(page.getByLabel("子账户", { exact: true }), "sma");
+  await page.getByRole("button", { name: "保存" }).click();
+  const putLive = page.getByRole("button", { name: "用通行密钥上线" });
   for (let i = 0; i < 30; i++) {
     await page.waitForTimeout(1000);
     await page.reload({ waitUntil: "networkidle" });
@@ -169,21 +172,21 @@ async function type(locator, text) {
   log("strategy added");
 
   await go(page, `${base}/keys`, "4. Enter the strategy's two OKX keys; check the recipients' fingerprints");
-  await type(page.getByLabel("Strategy", { exact: true }), "SmaStrike-001");
-  await type(page.getByLabel("Subaccount", { exact: true }), "sma");
-  await type(page.getByLabel("Trade API key", { exact: true }), "sim-trade-key");
-  await type(page.getByLabel("Trade secret", { exact: true }), "sim-trade-secret");
-  await type(page.getByLabel("Trade passphrase", { exact: true }), "sim-trade-pass");
-  await type(page.getByLabel("Read-only API key", { exact: true }), "sim-read-key");
-  await type(page.getByLabel("Read-only secret", { exact: true }), "sim-read-secret");
-  await type(page.getByLabel("Read-only passphrase", { exact: true }), "sim-read-pass");
+  await type(page.getByLabel("策略", { exact: true }), "SmaStrike-001");
+  await type(page.getByLabel("子账户", { exact: true }), "sma");
+  await type(page.getByLabel("交易密钥 · API Key", { exact: true }), "sim-trade-key");
+  await type(page.getByLabel("交易密钥 · Secret Key", { exact: true }), "sim-trade-secret");
+  await type(page.getByLabel("交易密钥 · Passphrase（口令）", { exact: true }), "sim-trade-pass");
+  await type(page.getByLabel("只读密钥 · API Key", { exact: true }), "sim-read-key");
+  await type(page.getByLabel("只读密钥 · Secret Key", { exact: true }), "sim-read-secret");
+  await type(page.getByLabel("只读密钥 · Passphrase（口令）", { exact: true }), "sim-read-pass");
   await page.screenshot({ path: `${dir}/2-keys-filled.png` });
   await say(page, "Encrypted in this browser: trade key to the signer, read-only key to the supervisor");
-  await page.getByRole("button", { name: "Encrypt and approve with passkey" }).click();
-  await page.getByText(/^Sent as |engine answered|failed|error/i).waitFor({ timeout: 15000 });
+  await page.getByRole("button", { name: "加密并用通行密钥批准" }).click();
+  await answer(page).waitFor({ timeout: 15000 });
   await page.screenshot({ path: `${dir}/3-keys-sent.png` });
   await say(page, "Only ciphertext left the browser, signed with the passkey");
-  log("keys page says:", await page.locator("p").last().innerText());
+  log("keys page says:", await answer(page).innerText());
 
   await page.waitForTimeout(video ? 4000 : 2000);
   await card(page, "Each recipient checked its own key", [
@@ -193,9 +196,9 @@ async function type(locator, text) {
   ], 6000);
 
   await go(page, `${base}/strategies`, "5. Put the strategy live: one passkey approval, no redeploy");
-  await page.getByRole("button", { name: "Put live with passkey" }).click();
-  await page.getByText(/^Sent as |engine answered|failed|error/i).waitFor({ timeout: 15000 });
-  log("strategies page says:", await page.getByText(/^Sent as |engine answered|failed|error/i).innerText());
+  await page.getByRole("button", { name: "用通行密钥上线" }).click();
+  await answer(page).waitFor({ timeout: 15000 });
+  log("strategies page says:", await answer(page).innerText());
   await say(page, "The signer verifies the passkey itself, then trusts the item key in it");
   await page.waitForTimeout(video ? 5000 : 4000);
   await page.reload({ waitUntil: "networkidle" });
@@ -219,7 +222,7 @@ async function type(locator, text) {
   log("pending item", link);
 
   await go(page, `${base}${link}`, "7. Check what is being signed");
-  const approve = page.getByRole("button", { name: "Approve with passkey" });
+  const approve = page.getByRole("button", { name: "用通行密钥批准" });
   await approve.waitFor();
   for (let i = 0; i < 20 && !(await approve.isEnabled()); i++) await page.waitForTimeout(250);
   await say(page, "The browser recomputed the order's hash; it matches, so the button is enabled");
@@ -243,8 +246,8 @@ async function type(locator, text) {
   ], 6000);
 
   await go(page, `${base}/strategies`, "8. Take the strategy off: one passkey approval");
-  await page.getByRole("button", { name: "Take off with passkey" }).click();
-  await page.getByText(/^Sent as |engine answered|failed|error/i).waitFor({ timeout: 15000 });
+  await page.getByRole("button", { name: "用通行密钥下线" }).click();
+  await answer(page).waitFor({ timeout: 15000 });
   await say(page, "The signer revokes its key and cancels its orders; the supervisor stops it");
   for (let i = 0; i < 30 && !fs.existsSync(`${dir}/checks.txt`); i++) await page.waitForTimeout(1000);
   await page.reload({ waitUntil: "networkidle" });

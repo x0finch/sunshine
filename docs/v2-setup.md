@@ -402,8 +402,9 @@ open): a node uses about 150 MB of memory (65 to 75 MB charged to its control gr
 8 threads, and needs no writable directory. It reserves about 1.8 GiB of addresses, which
 is why that per-process limit is separate from the memory limit and larger.
 
-The namespaces and control groups need `CAP_SYS_ADMIN` in the supervisor (a Fly machine
-has it; Docker needs `--cap-add SYS_ADMIN`). At start the supervisor:
+The namespaces and control groups need `CAP_SYS_ADMIN` in the supervisor, and bringing up
+the loopback inside a strategy's network namespace needs `CAP_NET_ADMIN` (a Fly machine has
+both; Docker needs `--cap-add SYS_ADMIN --cap-add NET_ADMIN`). At start the supervisor:
 
 1. mounts the control group hierarchies (version 1 or 2) where only it sees them and
    creates the strategies' groups below its own;
