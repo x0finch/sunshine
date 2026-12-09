@@ -28,7 +28,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: 26cc396116926a4c4563a0cd8c03c643492df79e
+          ref: fe8c908f257072086dd1bfdc9469a288640ab33e
       - uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1 # 1.6
         with:
           version: 0.5.18
