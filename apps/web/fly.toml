@@ -7,6 +7,8 @@ primary_region = "sin"
 PORT = "3000"
 # MAIN_DATABASE_URL (as arb_console) and ITEM_STORE_URL (as item_console) are secrets, set by a
 # human (docs/v2-setup.md). The console reaches no engine port: the two hand over through them.
+# The signer's approval_hold_seconds, so a strategy just approved reads as in its hold.
+APPROVAL_HOLD_SECONDS = "10"
 
 [http_service]
 internal_port = 3000

@@ -13,6 +13,7 @@ import { buildEnableV2 } from "@/lib/registration-v2";
 import { review, type Review } from "@/lib/review";
 import { getReview, submitRegistration, type Json } from "@/lib/server/console-fns";
 import { shortCode } from "@/lib/short-code";
+import { stateText } from "@/lib/strategy-state";
 
 export const Route = createFileRoute("/_authed/manifest/$hash")({
   loader: ({ params }) => getReview({ data: params.hash }),
@@ -153,6 +154,7 @@ function ManifestReview() {
         {m.description !== "" && <p className="text-sm whitespace-pre-wrap">{m.description}</p>}
         <Rows>
           <Row label="策略">{m.id}</Row>
+          <Row label="策略状态">{stateText(strategy.state)}</Row>
           <Row label="Agent">{agentLabel(loaded.agentName)}</Row>
           <Row label="Agent ID" mono>
             {loaded.input.manifest.submittedBy}

@@ -1,0 +1,61 @@
+{
+  "description": "A strategy's state, defined once. It is derived from facts already in the databases; nothing stores it. The console (TypeScript) and the supervisor (Python) each implement `derive` once and reproduce every case of vectors/strategy_state.json. A state has one Chinese label, used everywhere the console shows it; the waiting slots follow the label of waiting_for_keys after a full-width colon, joined by \", \".",
+  "states": [
+    {
+      "id": "draft",
+      "label": "草稿",
+      "meaning": "Nothing approved and no open request to enable a version."
+    },
+    {
+      "id": "enable_requested",
+      "label": "待审批",
+      "meaning": "An agent asked a human to enable a version; nothing of the strategy runs."
+    },
+    {
+      "id": "held",
+      "label": "已批准 · 持有期内",
+      "meaning": "A human approved the version just now: the signer holds the registration, and the human may still undo it in Telegram."
+    },
+    {
+      "id": "waiting_for_keys",
+      "label": "已批准 · 待录入密钥",
+      "meaning": "Approved and live, but read slots of the approved manifest have no key yet; the slots are named."
+    },
+    { "id": "running", "label": "已上线", "meaning": "Approved, live, every read key entered." },
+    {
+      "id": "new_version",
+      "label": "已上线 · 新版本待审批",
+      "meaning": "A newer version waits for approval; the approved one keeps running."
+    },
+    {
+      "id": "taken_off",
+      "label": "未上线",
+      "meaning": "A version was approved once and the strategy was taken off."
+    },
+    {
+      "id": "refused",
+      "label": "已拒绝",
+      "meaning": "The latest enable a human signed expired without being applied: the supervisor or the signer refused it. Neither stores why."
+    }
+  ],
+  "facts": {
+    "now": "The time of the derivation, UTC.",
+    "hold_seconds": "The signer's approval_hold_seconds. The supervisor passes 0: it only asks whether a strategy runs.",
+    "enabled": "strategies.enabled (main database).",
+    "approved": "strategies.approved_hash (main database): the manifest last approved, kept after a disable; null until one is.",
+    "requests": "The strategy's enable requests (main database enable_requests), each with its manifest's `previous`, read from the stored manifest. One whose manifest cannot be read is left out. The supervisor has no grant on this table and passes [].",
+    "registration": "The strategy's latest registration (item store registrations): action, manifest hash (an enable's carried manifest, hashed), submitted_at and expires_at; null when there is none.",
+    "read_slots": "The read slots of the approved manifest; [] when nothing is approved.",
+    "read_keys": "The read slots that have a stored key (main database strategy_secrets)."
+  },
+  "derive": [
+    "A request is open when its manifest is not the approved one and its `previous` is the approved hash (both null for a first version).",
+    "Enabled with an approved manifest: held, if the registration is an enable of the approved manifest submitted less than hold_seconds before now; else waiting_for_keys, if any read slot has no key; else new_version, if a request is open; else running.",
+    "Otherwise: refused, if the registration is an enable whose expires_at is not after now and no open request was made after it was submitted; else enable_requested, if a request is open; else taken_off, if a manifest was ever approved; else draft."
+  ],
+  "runs": ["held", "waiting_for_keys", "running", "new_version"],
+  "assumptions": [
+    "No shared database says when the signer's hold ends: it is measured from the registration's submission with the configured hold. A signer restart inside the hold starts it again, so for up to one more hold the state may read running while the signer still holds; the strategy's items wait meanwhile.",
+    "Trade keys sit in the signer's vault, which no shared database shows: waiting_for_keys names read slots only."
+  ]
+}

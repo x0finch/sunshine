@@ -17,6 +17,12 @@ store. All three must agree byte for byte.
   characters), shown by the signer's Telegram digest and the console's approval page. Both
   reproduce every case.
 
+- `strategy_states.json`: a strategy's states, each with its one Chinese label, the facts
+  they are derived from (all already in the main database and the item store; nothing
+  stores a state) and the rules. The console derives them in TypeScript
+  (`apps/web/src/lib/strategy-state.ts`), the supervisor in Python
+  (`arb/supervisor/state.py`); `vectors/strategy_state.json` holds the cases both reproduce.
+
 The approval a human signs with a passkey (P-256, WebAuthn) is a separate record, not yet
 defined here.
 

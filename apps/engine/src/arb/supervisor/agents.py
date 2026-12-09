@@ -12,7 +12,7 @@ import hashlib
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
 import psycopg
@@ -29,6 +29,7 @@ from arb.items.contracts import (
     registration_v2_problems,
 )
 from arb.supervisor import passkey
+from arb.supervisor.state import Facts, derive
 
 # The settings a hosted strategy receives; far larger is not configuration.
 MAX_SETTINGS_BYTES = 64 * 1024
@@ -248,9 +249,18 @@ def prepare(
         return f"approved manifest {approved_hash[:12]} is not stored"
     if manifest["subaccount"] != subaccount:
         return "subaccount does not match the approved manifest's"
-    waiting = [slot for slot in read_slots(manifest) if not read_key_held(slot)]
-    if waiting:
-        return f"waits for read keys: {', '.join(waiting)}"
+    slots = read_slots(manifest)
+    state = derive(
+        Facts(
+            now=datetime.now(UTC),
+            enabled=True,
+            approved=approved_hash,
+            read_slots=slots,
+            read_keys=frozenset(slot for slot in slots if read_key_held(slot)),
+        )
+    )
+    if state.state == "waiting_for_keys":
+        return f"waits for read keys: {', '.join(state.slots)}"
     reason = content_problem(manifest, store)
     if reason is not None:
         return reason

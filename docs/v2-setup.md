@@ -146,7 +146,10 @@ the most one agent may send over MCP; see "Connecting an agent" below.
    the signing machine. Without the token or chat id the signer runs and logs to standard
    error only; it says so once at start. Expect `签名机已启动` in the chat after a deploy.
 5. `approval_hold_seconds` in `signer.json` (default 10) is how long every approved item
-   waits before it is placed, so you can undo the approval. Only a deploy changes it.
+   waits before it is placed, so you can undo the approval. Only a deploy changes it. Set the
+   console's `APPROVAL_HOLD_SECONDS` (`apps/web/fly.toml`) to the same value: the console
+   cannot see the signer's hold, so it shows a strategy approved less than that long ago as
+   已批准 · 持有期内.
 
 ## 6. Strategies and exchange keys
 

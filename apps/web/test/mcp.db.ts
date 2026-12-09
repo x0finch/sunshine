@@ -239,6 +239,7 @@ describe("an agent with a token a human issued", () => {
         itemPublicKey: null,
         enabled: false,
         running: false,
+        state: { state: "draft", slots: [] },
       },
     ]);
     expect(JSON.parse(textOf(seenByB))).toEqual([]);

@@ -1,0 +1,426 @@
+{
+  "description": "Facts to a strategy's state, per contracts/strategy_states.json. Each implementation reproduces every case: `state`, and `slots`, the read slots it waits for (empty for any other state).",
+  "cases": [
+    {
+      "name": "a new strategy with nothing asked is a draft",
+      "facts": {
+        "now": "2026-12-08T09:00:00Z",
+        "hold_seconds": 10,
+        "enabled": false,
+        "approved": null,
+        "requests": [],
+        "registration": null,
+        "read_slots": [],
+        "read_keys": []
+      },
+      "state": "draft",
+      "slots": []
+    },
+    {
+      "name": "a request naming a version that does not follow the approved one leaves it a draft",
+      "facts": {
+        "now": "2026-12-08T09:00:00Z",
+        "hold_seconds": 10,
+        "enabled": false,
+        "approved": null,
+        "requests": [
+          {
+            "manifest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "previous": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "requested_at": "2026-12-08T08:50:00Z"
+          }
+        ],
+        "registration": null,
+        "read_slots": [],
+        "read_keys": []
+      },
+      "state": "draft",
+      "slots": []
+    },
+    {
+      "name": "a first version an agent asked to enable waits for approval",
+      "facts": {
+        "now": "2026-12-08T09:00:00Z",
+        "hold_seconds": 10,
+        "enabled": false,
+        "approved": null,
+        "requests": [
+          {
+            "manifest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "previous": null,
+            "requested_at": "2026-12-08T08:50:00Z"
+          }
+        ],
+        "registration": null,
+        "read_slots": [],
+        "read_keys": []
+      },
+      "state": "enable_requested",
+      "slots": []
+    },
+    {
+      "name": "a signed enable the supervisor has not applied yet still waits for approval",
+      "facts": {
+        "now": "2026-12-08T09:00:00Z",
+        "hold_seconds": 10,
+        "enabled": false,
+        "approved": null,
+        "requests": [
+          {
+            "manifest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "previous": null,
+            "requested_at": "2026-12-08T08:50:00Z"
+          }
+        ],
+        "registration": {
+          "action": "enable",
+          "manifest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "submitted_at": "2026-12-08T08:59:58Z",
+          "expires_at": "2026-12-08T09:14:00Z"
+        },
+        "read_slots": [],
+        "read_keys": []
+      },
+      "state": "enable_requested",
+      "slots": []
+    },
+    {
+      "name": "applied within the hold, it is in its hold even with keys missing",
+      "facts": {
+        "now": "2026-12-08T09:00:00Z",
+        "hold_seconds": 10,
+        "enabled": true,
+        "approved": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "requests": [],
+        "registration": {
+          "action": "enable",
+          "manifest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "submitted_at": "2026-12-08T08:59:55Z",
+          "expires_at": "2026-12-08T09:10:00Z"
+        },
+        "read_slots": ["main-read"],
+        "read_keys": []
+      },
+      "state": "held",
+      "slots": []
+    },
+    {
+      "name": "the hold is over once its full time has passed",
+      "facts": {
+        "now": "2026-12-08T09:00:00Z",
+        "hold_seconds": 10,
+        "enabled": true,
+        "approved": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "requests": [],
+        "registration": {
+          "action": "enable",
+          "manifest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "submitted_at": "2026-12-08T08:59:50Z",
+          "expires_at": "2026-12-08T09:10:00Z"
+        },
+        "read_slots": ["main-read"],
+        "read_keys": ["main-read"]
+      },
+      "state": "running",
+      "slots": []
+    },
+    {
+      "name": "with no hold, as the supervisor asks, an applied enable is past it",
+      "facts": {
+        "now": "2026-12-08T09:00:00Z",
+        "hold_seconds": 0,
+        "enabled": true,
+        "approved": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "requests": [],
+        "registration": {
+          "action": "enable",
+          "manifest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "submitted_at": "2026-12-08T08:59:55Z",
+          "expires_at": "2026-12-08T09:10:00Z"
+        },
+        "read_slots": ["main-read"],
+        "read_keys": []
+      },
+      "state": "waiting_for_keys",
+      "slots": ["main-read"]
+    },
+    {
+      "name": "approved and live with a read slot unfilled waits for that slot's key",
+      "facts": {
+        "now": "2026-12-08T09:00:00Z",
+        "hold_seconds": 10,
+        "enabled": true,
+        "approved": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "requests": [],
+        "registration": {
+          "action": "enable",
+          "manifest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "submitted_at": "2026-12-08T08:00:00Z",
+          "expires_at": "2026-12-08T08:10:00Z"
+        },
+        "read_slots": ["main-read", "alt-read"],
+        "read_keys": ["main-read"]
+      },
+      "state": "waiting_for_keys",
+      "slots": ["alt-read"]
+    },
+    {
+      "name": "approved, live and every read key entered, it runs",
+      "facts": {
+        "now": "2026-12-08T09:00:00Z",
+        "hold_seconds": 10,
+        "enabled": true,
+        "approved": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "requests": [],
+        "registration": {
+          "action": "enable",
+          "manifest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "submitted_at": "2026-12-08T08:00:00Z",
+          "expires_at": "2026-12-08T08:10:00Z"
+        },
+        "read_slots": ["main-read"],
+        "read_keys": ["main-read"]
+      },
+      "state": "running",
+      "slots": []
+    },
+    {
+      "name": "a newer version asked for while it runs",
+      "facts": {
+        "now": "2026-12-08T09:00:00Z",
+        "hold_seconds": 10,
+        "enabled": true,
+        "approved": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "requests": [
+          {
+            "manifest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "previous": null,
+            "requested_at": "2026-12-08T07:50:00Z"
+          },
+          {
+            "manifest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "previous": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "requested_at": "2026-12-08T08:30:00Z"
+          }
+        ],
+        "registration": {
+          "action": "enable",
+          "manifest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "submitted_at": "2026-12-08T08:00:00Z",
+          "expires_at": "2026-12-08T08:10:00Z"
+        },
+        "read_slots": ["main-read"],
+        "read_keys": ["main-read"]
+      },
+      "state": "new_version",
+      "slots": []
+    },
+    {
+      "name": "a newer version asked for while keys are missing: the keys come first",
+      "facts": {
+        "now": "2026-12-08T09:00:00Z",
+        "hold_seconds": 10,
+        "enabled": true,
+        "approved": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "requests": [
+          {
+            "manifest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "previous": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "requested_at": "2026-12-08T08:30:00Z"
+          }
+        ],
+        "registration": {
+          "action": "enable",
+          "manifest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "submitted_at": "2026-12-08T08:00:00Z",
+          "expires_at": "2026-12-08T08:10:00Z"
+        },
+        "read_slots": ["main-read"],
+        "read_keys": []
+      },
+      "state": "waiting_for_keys",
+      "slots": ["main-read"]
+    },
+    {
+      "name": "approved once and disabled, it is taken off",
+      "facts": {
+        "now": "2026-12-08T09:00:00Z",
+        "hold_seconds": 10,
+        "enabled": false,
+        "approved": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "requests": [],
+        "registration": {
+          "action": "disable",
+          "manifest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "submitted_at": "2026-12-08T08:30:00Z",
+          "expires_at": "2026-12-08T09:10:00Z"
+        },
+        "read_slots": [],
+        "read_keys": []
+      },
+      "state": "taken_off",
+      "slots": []
+    },
+    {
+      "name": "taken off, a next version asked for waits for approval",
+      "facts": {
+        "now": "2026-12-08T09:00:00Z",
+        "hold_seconds": 10,
+        "enabled": false,
+        "approved": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "requests": [
+          {
+            "manifest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "previous": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "requested_at": "2026-12-08T08:40:00Z"
+          }
+        ],
+        "registration": {
+          "action": "disable",
+          "manifest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "submitted_at": "2026-12-08T08:30:00Z",
+          "expires_at": "2026-12-08T09:10:00Z"
+        },
+        "read_slots": [],
+        "read_keys": []
+      },
+      "state": "enable_requested",
+      "slots": []
+    },
+    {
+      "name": "a signed enable that expired unapplied is refused",
+      "facts": {
+        "now": "2026-12-08T09:00:00Z",
+        "hold_seconds": 10,
+        "enabled": false,
+        "approved": null,
+        "requests": [
+          {
+            "manifest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "previous": null,
+            "requested_at": "2026-12-08T08:40:00Z"
+          }
+        ],
+        "registration": {
+          "action": "enable",
+          "manifest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "submitted_at": "2026-12-08T08:41:00Z",
+          "expires_at": "2026-12-08T08:56:00Z"
+        },
+        "read_slots": [],
+        "read_keys": []
+      },
+      "state": "refused",
+      "slots": []
+    },
+    {
+      "name": "one that expires exactly now is refused",
+      "facts": {
+        "now": "2026-12-08T09:00:00Z",
+        "hold_seconds": 10,
+        "enabled": false,
+        "approved": null,
+        "requests": [
+          {
+            "manifest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "previous": null,
+            "requested_at": "2026-12-08T08:40:00Z"
+          }
+        ],
+        "registration": {
+          "action": "enable",
+          "manifest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "submitted_at": "2026-12-08T08:45:00Z",
+          "expires_at": "2026-12-08T09:00:00Z"
+        },
+        "read_slots": [],
+        "read_keys": []
+      },
+      "state": "refused",
+      "slots": []
+    },
+    {
+      "name": "refused, then asked again, it waits for approval",
+      "facts": {
+        "now": "2026-12-08T09:00:00Z",
+        "hold_seconds": 10,
+        "enabled": false,
+        "approved": null,
+        "requests": [
+          {
+            "manifest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "previous": null,
+            "requested_at": "2026-12-08T08:40:00Z"
+          },
+          {
+            "manifest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "previous": null,
+            "requested_at": "2026-12-08T08:58:00Z"
+          }
+        ],
+        "registration": {
+          "action": "enable",
+          "manifest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "submitted_at": "2026-12-08T08:41:00Z",
+          "expires_at": "2026-12-08T08:56:00Z"
+        },
+        "read_slots": [],
+        "read_keys": []
+      },
+      "state": "enable_requested",
+      "slots": []
+    },
+    {
+      "name": "a refused enable of a next version, taken off before, is refused",
+      "facts": {
+        "now": "2026-12-08T09:00:00Z",
+        "hold_seconds": 10,
+        "enabled": false,
+        "approved": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "requests": [
+          {
+            "manifest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "previous": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "requested_at": "2026-12-08T08:30:00Z"
+          }
+        ],
+        "registration": {
+          "action": "enable",
+          "manifest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "submitted_at": "2026-12-08T08:31:00Z",
+          "expires_at": "2026-12-08T08:46:00Z"
+        },
+        "read_slots": [],
+        "read_keys": []
+      },
+      "state": "refused",
+      "slots": []
+    },
+    {
+      "name": "a refused next version while the approved one runs: it keeps running, the request still open",
+      "facts": {
+        "now": "2026-12-08T09:00:00Z",
+        "hold_seconds": 10,
+        "enabled": true,
+        "approved": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "requests": [
+          {
+            "manifest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "previous": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "requested_at": "2026-12-08T08:30:00Z"
+          }
+        ],
+        "registration": {
+          "action": "enable",
+          "manifest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "submitted_at": "2026-12-08T08:31:00Z",
+          "expires_at": "2026-12-08T08:46:00Z"
+        },
+        "read_slots": ["main-read"],
+        "read_keys": ["main-read"]
+      },
+      "state": "new_version",
+      "slots": []
+    }
+  ]
+}

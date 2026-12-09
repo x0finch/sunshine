@@ -83,6 +83,12 @@ export interface ReceiptRow {
   fill: { size: string; avg_price: string } | null;
 }
 
+/** A strategy's latest registration as stored; the console checks nothing in it. */
+export interface RegistrationRow {
+  body: Json;
+  submittedAt: string;
+}
+
 export type ContentKind = "code_bundle" | "settings";
 
 export interface ConsoleTables {
@@ -112,6 +118,7 @@ export interface ConsoleTables {
     a: Assertion,
   ): Promise<void>;
   insertRegistration(id: string, strategy: string, body: Json, a: Assertion): Promise<void>;
+  latestRegistration(strategy: string): Promise<RegistrationRow | null>;
   /** Writes the request unless one is there under the same strategy and request id. */
   insertOrderRequest(strategy: string, requestId: string, agent: string, body: Json): Promise<void>;
   orderRequest(strategy: string, requestId: string): Promise<OrderRequestRow | null>;
@@ -291,6 +298,16 @@ export class PgConsoleTables implements ConsoleTables {
       [strategy],
     );
     return Object.fromEntries(rows.map((r) => [r.kind, r.public_info]));
+  }
+
+  async latestRegistration(strategy: string): Promise<RegistrationRow | null> {
+    const [r] = await this.store
+      .select({ body: registrations.body, submittedAt: registrations.submittedAt })
+      .from(registrations)
+      .where(eq(registrations.strategy, strategy))
+      .orderBy(desc(registrations.pos))
+      .limit(1);
+    return r === undefined ? null : { body: r.body as Json, submittedAt: iso(r.submittedAt) };
   }
 
   async storedBy(agent: string): Promise<number> {

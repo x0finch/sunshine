@@ -27,19 +27,3 @@ export function slotStatus(
       : { ...base, held: true, state: "已录入" as const, print };
   });
 }
-
-/** The read slots that still wait, by name; the strategy does not start before none does. */
-export const waitingReadSlots = (slots: SlotStatus[]) =>
-  slots.filter((s) => s.held === false).map((s) => s.slot);
-
-/** One agent strategy's place in the order: approval, then keys, then it runs. */
-export function agentState(
-  strategy: { approvedManifest: string | null; enabled: boolean },
-  slots: SlotStatus[] | null,
-): string {
-  if (strategy.approvedManifest === null) return "待审批";
-  if (!strategy.enabled) return "未上线";
-  if (slots === null) return "已批准，但策略描述无法读取";
-  const waiting = waitingReadSlots(slots);
-  return waiting.length > 0 ? `已批准 · 待录入密钥：${waiting.join(", ")}` : "已上线";
-}

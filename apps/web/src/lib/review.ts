@@ -4,6 +4,7 @@
 // page must not offer the passkey.
 import { bundleDiff, settingsText, textDiff, type DiffLine, type FileDiff } from "./code-diff";
 import { itemHash } from "./item-hash";
+import type { StrategyState } from "./strategy-state";
 import type { Json } from "./json";
 import { manifestChanges, readManifest, type Change, type Manifest } from "./manifest";
 import { riskLines, textHash, type RiskLine } from "./risk-file";
@@ -26,6 +27,8 @@ export interface StrategyDetail {
   itemPublicKey: string | null;
   enabled: boolean;
   running: boolean;
+  /** Derived by the server from the databases (strategy-state.ts). */
+  state: StrategyState;
   versions: { hash: string; approved: boolean; submittedAt: string }[];
   /** Read slot to its key's fingerprint, null while the slot waits for a key. */
   readKeys: Record<string, string | null>;

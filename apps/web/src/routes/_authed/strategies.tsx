@@ -19,7 +19,7 @@ import type { AgentStrategy } from "@/lib/server/manifests";
 import { shortCode } from "@/lib/short-code";
 import { TEMPLATES, formProblem, type TemplateForm } from "@/lib/template";
 import { startFromTemplate } from "@/lib/server/template-fns";
-import { agentState, slotStatus } from "@/lib/slots";
+import { stateText } from "@/lib/strategy-state";
 
 export const Route = createFileRoute("/_authed/strategies")({
   loader: async () => {
@@ -121,13 +121,12 @@ function AgentStrategies(props: {
         {props.agents.map((a) => {
           const s = a.strategy;
           const manifest = a.approved === null ? null : readManifest(a.approved.body);
-          const slots = manifest === null ? null : slotStatus(manifest, s.readKeys);
           const latest = s.versions.at(-1)?.hash ?? null;
           return (
             <Entry
               key={s.id}
               name={s.id}
-              state={agentState(s, slots)}
+              state={stateText(s.state)}
               actions={
                 s.enabled && s.approvedManifest !== null ? (
                   <Button

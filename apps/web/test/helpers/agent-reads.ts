@@ -116,6 +116,7 @@ export class MemoryReads {
       itemPublicKey: ITEM_KEY,
       enabled: false,
       running: false,
+      state: { state: "draft", slots: [] },
       ...over,
     };
     this.rows = [...this.rows.filter((s) => s.id !== m.id), row];

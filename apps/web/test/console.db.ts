@@ -604,3 +604,89 @@ describe("the console's roles", () => {
     }
   });
 });
+
+describe("a strategy's state, as the human and its agent read it", () => {
+  /** Read the same from the human's console, the agent's strategy and the agent's list. */
+  async function stateOf(s: ConsoleService, strategy: string) {
+    const human = (await s.humanStrategy(strategy))?.state;
+    expect((await s.agentStrategy("agent-a", strategy)).state).toEqual(human);
+    const listed = (await s.agentStrategies("agent-a")).find((x) => x.id === strategy);
+    expect(listed?.state).toEqual(human);
+    return human;
+  }
+  // The supervisor applies a registration it verified: played by writing its row.
+  const supervisor = (strategy: string, enabled: boolean, approved: string) =>
+    main("UPDATE strategies SET enabled = $2, approved_hash = $3 WHERE id = $1", [
+      strategy,
+      enabled,
+      approved,
+    ]);
+  // The console's view of the signer's hold, as long or as short as a test needs.
+  const inHold = () => service({ ...LIMITS, holdSeconds: 3600 });
+  const pastHold = () => service({ ...LIMITS, holdSeconds: 0 });
+
+  async function submitted() {
+    const m = hosted({ id: id("Agent"), subaccount: sub() });
+    await console_.submitBundle("agent-a", { bundle: BUNDLE });
+    await console_.submitManifest("agent-a", { manifest: m, settings: SETTINGS });
+    await main("UPDATE strategies SET item_public_key = $2 WHERE id = $1", [m.id, ITEM_KEY]);
+    return m as unknown as Manifest;
+  }
+
+  test("follows a request, approval, its hold, keys, a next version and taking it off", async () => {
+    const m = await submitted();
+    const h = manifestHash(m);
+    expect(await stateOf(pastHold(), m.id)).toEqual({ state: "draft", slots: [] });
+
+    await console_.requestEnable("agent-a", { strategy: m.id, manifest: h });
+    expect(await stateOf(pastHold(), m.id)).toEqual({ state: "enable_requested", slots: [] });
+
+    // Signed, and not applied yet: still waiting for approval as far as anything shows.
+    await console_.register({
+      registration: await buildEnableV2(m, ITEM_KEY),
+      assertion: ASSERTION,
+    });
+    expect(await stateOf(inHold(), m.id)).toEqual({ state: "enable_requested", slots: [] });
+
+    await supervisor(m.id, true, h);
+    expect(await stateOf(inHold(), m.id)).toEqual({ state: "held", slots: [] });
+    expect(await stateOf(pastHold(), m.id)).toEqual({
+      state: "waiting_for_keys",
+      slots: ["main-read"],
+    });
+    expect(await inHold().humanStrategy(m.id)).toMatchObject({ running: true });
+
+    await main(
+      "INSERT INTO strategy_secrets (strategy, kind, sealed, public_info) VALUES ($1, 'okx_read:main-read', 'SEALED', 'fp0123456789')",
+      [m.id],
+    );
+    expect(await stateOf(pastHold(), m.id)).toEqual({ state: "running", slots: [] });
+
+    const next = { ...m, title: "the next version", previous: h };
+    await console_.submitManifest("agent-a", { manifest: next, settings: SETTINGS });
+    await console_.requestEnable("agent-a", { strategy: m.id, manifest: manifestHash(next) });
+    expect(await stateOf(pastHold(), m.id)).toEqual({ state: "new_version", slots: [] });
+
+    await supervisor(m.id, false, h);
+    // Taken off with the next version asked for: that request waits for approval.
+    expect(await stateOf(pastHold(), m.id)).toEqual({ state: "enable_requested", slots: [] });
+    expect(await pastHold().humanStrategy(m.id)).toMatchObject({ running: false });
+  });
+
+  test("taken off with nothing asked, and refused when a signed enable expires unapplied", async () => {
+    const m = await submitted();
+    const h = manifestHash(m);
+    await supervisor(m.id, false, h);
+    expect(await stateOf(pastHold(), m.id)).toEqual({ state: "taken_off", slots: [] });
+
+    const other = await submitted();
+    await console_.requestEnable("agent-a", { strategy: other.id, manifest: manifestHash(other) });
+    const signed = await buildEnableV2(other, ITEM_KEY);
+    // What a human signed, read back after its expiry: the supervisor never applied it.
+    await items(
+      "INSERT INTO registrations (id, strategy, body, credential_id, authenticator_data, client_data_json, signature) VALUES ($1, $2, $3, 'c', 'a', 'j', 's')",
+      [signed.id, other.id, JSON.stringify({ ...signed.body, expires_at: "2026-01-01T00:00:00Z" })],
+    );
+    expect(await stateOf(pastHold(), other.id)).toEqual({ state: "refused", slots: [] });
+  });
+});

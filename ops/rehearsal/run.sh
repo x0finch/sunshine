@@ -56,7 +56,7 @@ docker run -d --name sim-web --network host -e PORT=3210 \
   -e MAIN_DATABASE_URL=postgresql://arb_console:console-sim@$H/mainsim \
   -e ITEM_STORE_URL=postgresql://item_console:console-items-sim@$H/itemsim \
   -e BETTER_AUTH_URL=http://localhost:3210 -e BETTER_AUTH_SECRET=sim-only-secret-sim-only-secret-0123456789 \
-  -e ALLOWED_EMAILS=me@example.com \
+  -e ALLOWED_EMAILS=me@example.com -e APPROVAL_HOLD_SECONDS=10 \
   -e SIGNER_INTAKE_PUBLIC_KEY=$SIGNER_INTAKE_PUB -e SUPERVISOR_INTAKE_PUBLIC_KEY=$SUPERVISOR_INTAKE_PUB \
   sunshine-web >/dev/null
 for i in $(seq 60); do curl -s --noproxy '*' -o /dev/null http://localhost:3210/login && break; sleep 1; done

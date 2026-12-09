@@ -1,6 +1,7 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { Title } from "@/components/rows";
 import { listAgentStrategies } from "@/lib/server/console-fns";
+import { stateText } from "@/lib/strategy-state";
 
 export const Route = createFileRoute("/_authed/keys")({
   loader: async () => ({ strategies: (await listAgentStrategies()).map((a) => a.strategy) }),
@@ -26,9 +27,7 @@ function Keys() {
                   {s.id}
                 </Link>
               )}
-              <span className="text-muted-foreground">
-                {s.approvedManifest === null ? "未批准" : "已批准"}
-              </span>
+              <span className="text-muted-foreground">{stateText(s.state)}</span>
             </li>
           ))}
         </ul>

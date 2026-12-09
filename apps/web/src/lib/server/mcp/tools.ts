@@ -50,7 +50,7 @@ export const TOOLS: ToolSpec[] = [
     scope: "read",
     title: "List my strategies",
     description:
-      "The strategies this agent identity owns: id, subaccount, the hash of the manifest a human approved (approvedManifest, null until one is), and whether it is enabled and running. Other agents' strategies are never listed.",
+      "The strategies this agent identity owns: id, subaccount, the hash of the manifest a human approved (approvedManifest, null until one is), whether it is enabled and running, and its state. state.state is one of draft (nothing approved or asked), enable_requested (you asked; a human has not approved), held (just approved: in the hold in which the human may still undo it), waiting_for_keys (approved; state.slots names the read slots still without a key), running, new_version (a newer version waits for approval; the approved one keeps running), taken_off, or refused (a signed enable expired without being applied). Other agents' strategies are never listed.",
     input: z.object({}),
     call: () => (s, agent) => s.agentStrategies(agent),
   }),
@@ -59,7 +59,7 @@ export const TOOLS: ToolSpec[] = [
     scope: "read",
     title: "Read one strategy",
     description:
-      "One of your strategies with every manifest version you submitted (hash, mode, previous, when, and which one is approved) and its read key slots: readKeys maps each read slot of the approved manifest to true once a human has entered its key, false while it still waits. A strategy starts only after a human approved its manifest and entered every key; you never see a key.",
+      "One of your strategies with every manifest version you submitted (hash, mode, previous, when, and which one is approved) and its read key slots: readKeys maps each read slot of the approved manifest to true once a human has entered its key, false while it still waits. A strategy starts only after a human approved its manifest and entered every key; you never see a key. state is as list_strategies gives it.",
     input: z.object({ strategy }),
     call: (a) => (s, agent) => s.agentStrategy(agent, a.strategy),
   }),

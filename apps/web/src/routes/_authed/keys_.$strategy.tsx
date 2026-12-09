@@ -12,6 +12,7 @@ import { assertOver } from "@/lib/passkey-assert";
 import { getAgentStrategy, intakeKeys, submitKeys, type Json } from "@/lib/server/console-fns";
 import { shortCode } from "@/lib/short-code";
 import { slotStatus } from "@/lib/slots";
+import { stateText } from "@/lib/strategy-state";
 
 export const Route = createFileRoute("/_authed/keys_/$strategy")({
   loader: async ({ params }) => {
@@ -114,6 +115,7 @@ function SlotKeys() {
       <div className="flex flex-col gap-4">
         <Title as="h1">{`${id} 的密钥`}</Title>
         <Rows>
+          <Row label="状态">{stateText(found.strategy.state)}</Row>
           <Row label="子账户">{manifest.subaccount}</Row>
           <Row label="策略描述">
             <Link

@@ -21,12 +21,14 @@ import {
 } from "@sunshine/signer/contracts";
 import { errors, validator } from "@sunshine/signer/schema";
 import type { Json } from "../json.ts";
+import { RUNS, deriveState, type StateFacts, type StrategyState } from "../strategy-state.ts";
 import type {
   Assertion,
   ConsoleTables,
   OrderRequestRow,
   PendingItem,
   ReceiptRow,
+  RegistrationRow,
   StoredManifest,
   StrategyRow,
   WrittenItem,
@@ -70,6 +72,8 @@ export interface Limits {
   maxStrategies: number;
   maxStored: number;
   maxWaiting: number;
+  /** The signer's approval_hold_seconds: how long an enable just approved is in its hold. */
+  holdSeconds?: number;
 }
 
 export function limitsFromEnv(): Limits {
@@ -78,6 +82,7 @@ export function limitsFromEnv(): Limits {
     maxStrategies: n("AGENT_MAX_STRATEGIES", 20),
     maxStored: n("AGENT_MAX_STORED", 500),
     maxWaiting: n("AGENT_MAX_IN_FLIGHT_ORDERS", 4),
+    holdSeconds: n("APPROVAL_HOLD_SECONDS", 10),
   };
 }
 
@@ -126,10 +131,8 @@ export function settingsProblems(settings: unknown): string[] {
     : [];
 }
 
-const runnable = (s: StrategyRow) => s.kind === "agent" && s.enabled && s.approvedHash !== null;
-
 /** A strategy as the console lists it; a retired version 1 row is never shown as running. */
-export function strategyJson(s: StrategyRow): { [key: string]: Json } {
+export function strategyJson(s: StrategyRow, state: StrategyState): { [key: string]: Json } {
   if (s.kind === "agent") {
     return {
       id: s.id,
@@ -139,7 +142,8 @@ export function strategyJson(s: StrategyRow): { [key: string]: Json } {
       approvedManifest: s.approvedHash,
       itemPublicKey: s.itemPublicKey,
       enabled: s.enabled,
-      running: runnable(s),
+      running: RUNS.has(state.state),
+      state: { ...state },
     };
   }
   return {
@@ -150,6 +154,32 @@ export function strategyJson(s: StrategyRow): { [key: string]: Json } {
     enabled: false,
     running: false,
   };
+}
+
+/**
+ * A registration as a fact of a strategy's state: an enable names the hash of the manifest it
+ * carries, a disable the hash it takes off. One the console cannot read is no fact.
+ */
+function registrationFact(r: RegistrationRow | null): StateFacts["registration"] {
+  const body = r?.body;
+  if (r == null || !object(body) || typeof body.expires_at !== "string") return null;
+  if (body.action === "enable" && object(body.manifest)) {
+    return {
+      action: "enable",
+      manifest: manifestHash(body.manifest as unknown as Manifest),
+      submittedAt: r.submittedAt,
+      expiresAt: body.expires_at,
+    };
+  }
+  if (body.action === "disable" && typeof body.manifest_hash === "string") {
+    return {
+      action: "disable",
+      manifest: body.manifest_hash,
+      submittedAt: r.submittedAt,
+      expiresAt: body.expires_at,
+    };
+  }
+  return null;
 }
 
 export interface OrderEvent {
@@ -265,13 +295,50 @@ export class ConsoleService {
         approved: m.hash === s.approvedHash,
       };
     });
-    return { ...strategyJson(s), versions, readKeys: slots };
+    const state = await this.stateOf(s);
+    return { ...strategyJson(s, state), state, versions, readKeys: slots };
+  }
+
+  private async listed(rows: StrategyRow[]) {
+    return Promise.all(rows.map(async (s) => strategyJson(s, await this.stateOf(s))));
+  }
+
+  /** The strategy's state, from the strategy list, its requests, registration and keys. */
+  private async stateOf(s: StrategyRow): Promise<StrategyState> {
+    // A retired version 1 row is listed apart and never runs.
+    if (s.kind !== "agent") return { state: "taken_off", slots: [] };
+    const manifest = await this.approvedManifest(s);
+    const slots = manifest === null ? [] : readSlots(manifest);
+    const keys = await this.t.readKeys(s.id);
+    const previous = new Map(
+      (await this.t.manifestsOf(s.id)).map((m) => [
+        m.hash,
+        (m.body as { previous?: Json }).previous,
+      ]),
+    );
+    const requests = (await this.t.enableRequests())
+      .filter((r) => r.strategy === s.id && previous.has(r.manifest))
+      .map((r) => ({
+        manifest: r.manifest,
+        previous: (previous.get(r.manifest) ?? null) as string | null,
+        requestedAt: r.requestedAt,
+      }));
+    return deriveState({
+      now: new Date(),
+      holdSeconds: this.limits.holdSeconds ?? 10,
+      enabled: s.enabled,
+      approved: s.approvedHash,
+      requests,
+      registration: registrationFact(await this.t.latestRegistration(s.id)),
+      readSlots: slots,
+      readKeys: slots.filter((slot) => keys[`okx_read:${slot}`] !== undefined),
+    });
   }
 
   // The human's console --------------------------------------------------------------------
 
   async listStrategies() {
-    return (await this.t.strategies()).map(strategyJson);
+    return this.listed(await this.t.strategies());
   }
 
   async humanStrategy(id: string) {
@@ -404,9 +471,9 @@ export class ConsoleService {
   // An agent, through the console's MCP endpoint ---------------------------------------------
 
   async agentStrategies(agent: string) {
-    return (await this.t.strategies())
-      .filter((s) => s.kind === "agent" && s.agent === agent)
-      .map(strategyJson);
+    return this.listed(
+      (await this.t.strategies()).filter((s) => s.kind === "agent" && s.agent === agent),
+    );
   }
 
   async agentStrategy(agent: string, id: unknown) {
