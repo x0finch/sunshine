@@ -57,8 +57,11 @@ class EventFanout:
         dry_run: bool,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
         simulated: bool = False,
+        label: str = "",
     ) -> None:
         self._metrics = metrics
+        # Which strategy a message is about, where one chat hears several.
+        self._label = f" · {escape(label)}" if label else ""
         self._outbox = outbox
         self._decision_url = decision_heartbeat_url
         self._now = now
@@ -76,7 +79,8 @@ class EventFanout:
 
     def _send(self, title: str, lines: list[str], actionable: bool = False) -> None:
         buttons = self._keyboard() if actionable else ()
-        self._outbox.message("\n".join([f"<b>{title}{self._tag}</b>", *lines]), buttons)
+        heading = f"<b>{title}{self._label}{self._tag}</b>"
+        self._outbox.message("\n".join([heading, *lines]), buttons)
 
     def decision(
         self, record: DecisionRecord, position: Position | None, equity: Decimal | None

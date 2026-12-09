@@ -102,7 +102,7 @@ class OrderDesk:
         venue: str,
         now: Callable[[], datetime],
         orders: Orders,
-        blocked: Callable[[], str | None] = lambda: None,
+        blocked: Callable[[str], str | None] = lambda kind: None,
     ) -> None:
         self._manifest = manifest
         self._strategy: str = manifest["id"]
@@ -114,7 +114,7 @@ class OrderDesk:
         # One trade slot per desk: its items name it, and the signer holds its key.
         self.slot = trade_slots(manifest)[0]
         self._orders = orders
-        # Why the strategy's own orders are refused for now (the warden's forced close).
+        # Why the strategy's own order of a kind is refused for now (a forced close, a pause).
         self._blocked = blocked
         # One request at a time: the look-up and the write that follows it belong together.
         self._lock = threading.RLock()
@@ -170,7 +170,7 @@ class OrderDesk:
             return Outcome(rid, "refused", f"this strategy trades through slot {self.slot} only")
         action = request["action"]
         kind = action["kind"]
-        blocked = None if kind == "cancel" else self._blocked()
+        blocked = self._blocked(kind)
         if blocked is not None:
             return Outcome(rid, "refused", blocked)
         if kind == "open":

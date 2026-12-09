@@ -23,8 +23,16 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from arb.core.ports import Store, TradingState
 from arb.core.types import OptionKind, Position
+from arb.hosted.beside import Beside
 from arb.hosted.desk import OrderDesk
 from arb.hosted.egress import Egress, check_request
+from arb.hosted.facilities import (
+    Facilities,
+    MemoryUnavailable,
+    notify,
+    recall,
+    remember,
+)
 from arb.hosted.fake_okx import FakeOkx
 from arb.hosted.guard import Guard
 from arb.hosted.relay import Relay
@@ -34,11 +42,13 @@ from arb.items.broker import SignerBroker
 from arb.items.client import ItemClient
 from arb.items.codec import seal
 from arb.items.contracts import validator
+from arb.obs.metrics import Metrics
 from arb.risk.gate import RiskGate
 from arb.risk.limits import RiskLimits
 from arb.risk.router import OrderRouter
 from arb.store.memory import MemoryStore
 from arb.store.mirrored import MirroredStore
+from arb.store.warden_tables import MemoryWardenTables
 from tests.fakes import (
     LIMITS,
     RECEIPT_KEY,
@@ -1081,6 +1091,209 @@ def test_the_strategy_cannot_send_a_request_under_the_wardens_own_ids(world: Fak
     p = _process(world, MemoryItemTables())
     outcome = p.desk.handle(_request("warden-close-1", sell()))
     assert outcome.status == "refused" and "warden" in outcome.detail
+
+
+# Beside the order path: what every warden does for the operator and for the code ------------
+# Rows in the main database (here `MemoryWardenTables`), a Telegram message, metrics. None of
+# it is the strategy's code's to change, and when it fails no order is held up.
+
+ALIVE_URL = "https://alive.example/ping"
+
+
+class Pings:
+    def __init__(self) -> None:
+        self.urls: list[str | None] = []
+
+    def ping(self, url: str | None) -> None:
+        self.urls.append(url)
+
+
+def _beside(
+    world: FakeWorld, p: Process, tables: MemoryWardenTables, pings: Pings | None = None
+) -> Beside:
+    return Beside(
+        tables,
+        p.guard,
+        world,
+        p.store,
+        Metrics(),
+        pings or Pings(),
+        ALIVE_URL,
+        timedelta(seconds=60),
+    )
+
+
+def test_an_operators_pause_refuses_the_codes_opens_but_never_its_closes(
+    world: FakeWorld,
+) -> None:
+    tables, items = MemoryWardenTables(), MemoryItemTables()
+    p = _process(world, items)
+    beside = _beside(world, p, tables)
+    _filled_open(world, items, p, "open-0001")
+    tables.pause = True
+    beside.round(NOW)
+    refused = p.desk.handle(_request("open-0002", sell()))
+    assert refused.status == "refused" and "paused" in refused.detail
+    assert p.desk.handle(_request("close-0001", _close("open-0001"))).status == "submitted"
+    tables.pause = False
+    beside.round(NOW + timedelta(seconds=1))
+    assert p.desk.handle(_request("open-0002", sell())).status == "submitted"
+
+
+def test_an_operators_close_request_becomes_the_wardens_own_close_and_is_taken_once(
+    world: FakeWorld,
+) -> None:
+    tables, items = MemoryWardenTables(), MemoryItemTables()
+    p = _process(world, items)
+    beside = _beside(world, p, tables)
+    opened = _filled_open(world, items, p, "open-0001")
+    tables.close_requests.append("operator:alice")
+    beside.round(NOW)
+    assert tables.close_requests == []
+    assert p.events.alerts[-1] == "forced close: operator request by operator:alice"
+    assert _actions(items)[-1] == {
+        "kind": "close",
+        "parent": opened,
+        "order": {"instrument": SYMBOL, "side": "buy", "size": "1", "price": "0.016"},
+    }
+    refused = p.desk.handle(_request("open-0002", sell()))
+    assert refused.status == "refused" and "the warden is closing" in refused.detail
+    # The request was taken: later rounds do not close a second time.
+    beside.round(NOW + timedelta(seconds=1))
+    p.guard.round(NOW + timedelta(seconds=1))
+    assert len(items.items) == 2
+
+
+def test_a_halt_from_the_main_database_pulls_the_strategys_working_orders(
+    world: FakeWorld,
+) -> None:
+    items = MemoryItemTables()
+    p = _process(world, items)
+    p.guard.round(NOW)
+    working = p.desk.handle(_request("open-0001", sell())).order_id
+    p.store.set_trading_state(TradingState.HALTED, "operator: halt")
+    p.guard.round(NOW + timedelta(seconds=1))
+    assert _actions(items)[-1] == {"kind": "cancel", "parent": working}
+    p.guard.round(NOW + timedelta(seconds=2))
+    assert len(items.items) == 2
+
+
+def test_each_fill_the_receipts_show_is_recorded_and_announced_once_even_across_a_restart(
+    world: FakeWorld,
+) -> None:
+    items = MemoryItemTables()
+    p = _process(world, items)
+    p.guard.round(NOW)
+    order_id = p.desk.handle(_request("open-0001", sell("2"))).order_id
+    assert order_id is not None
+    items.sign("partially_filled", order_id, fill={"size": "1", "avg_price": "0.0155"})
+    p.broker.refresh()
+    p.guard.round(NOW + timedelta(seconds=1))
+    items.sign("filled", order_id, fill={"size": "2", "avg_price": "0.016"})
+    p.broker.refresh()
+    p.guard.round(NOW + timedelta(seconds=2))
+    p.guard.round(NOW + timedelta(seconds=3))
+    told = [(f.instrument_id, f.side, f.contracts, f.price) for f in p.events.fills]
+    assert told == [
+        (SYMBOL, "SELL", Decimal(1), Decimal("0.0155")),
+        # The receipt averages both fills; the second one's own price is what it added.
+        (SYMBOL, "SELL", Decimal(1), Decimal("0.0165")),
+    ]
+    assert p.store.fills == p.events.fills
+    restarted = _process(world, items)
+    restarted.guard.round(NOW + timedelta(seconds=4))
+    assert restarted.events.fills == []
+
+
+def test_the_account_the_warden_reads_is_published_for_the_operator_beside_a_heartbeat(
+    world: FakeWorld,
+) -> None:
+    tables, items, pings = MemoryWardenTables(), MemoryItemTables(), Pings()
+    p = _process(world, items)
+    beside = _beside(world, p, tables, pings)
+    _filled_open(world, items, p, "open-0001")
+    beside.round(NOW)
+    assert tables.account == (
+        NOW,
+        world.equity(),
+        world.margin_ratio(),
+        [(PUT.instrument_id, Decimal(-1))],
+    )
+    assert pings.urls == [ALIVE_URL]
+    beside.round(NOW + timedelta(seconds=30))
+    assert tables.account[0] == NOW and pings.urls == [ALIVE_URL]
+    beside.round(NOW + timedelta(minutes=5))
+    assert tables.account[0] == NOW + timedelta(minutes=5)
+    assert pings.urls == [ALIVE_URL, ALIVE_URL]
+
+
+def test_with_the_main_database_down_the_code_cannot_read_its_memory_and_orders_still_go(
+    world: FakeWorld,
+) -> None:
+    tables, items = MemoryWardenTables(down=True), MemoryItemTables()
+    p = _process(world, items)
+    beside = _beside(world, p, tables)
+    beside.round(NOW)
+    facilities = Facilities("Agent-001", tables, lambda _: None)
+    assert facilities.state({"key": "cycle"})["error"] == "unavailable"
+    assert facilities.state({"key": "cycle", "value": "3"})["error"] == "unavailable"
+    assert p.desk.handle(_request("open-0001", sell())).status == "submitted"
+
+
+def test_the_code_keeps_a_memory_across_a_restart_and_notifies_through_its_own_socket(
+    world: FakeWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tables, sent = MemoryWardenTables(), []
+    p = _process(world, MemoryItemTables())
+    with temporary_directory() as d:
+        (Path(d) / "sock").mkdir()
+        monkeypatch.setenv("HOSTED_SANDBOX", d)
+        path = str(Path(d) / "sock" / "orders.sock")
+
+        def warden() -> socket.socket:
+            facilities = Facilities("Agent-001", tables, sent.append)
+            return serve(p.desk, path, lambda: {}, facilities=facilities)
+
+        server = warden()
+        try:
+            assert recall("cycle") is None
+            remember("cycle", "3")
+            assert notify("<b>rolled</b>")
+        finally:
+            server.close()
+        server = warden()
+        try:
+            assert recall("cycle") == "3"
+            remember("cycle", None)
+            assert recall("cycle") is None
+            tables.down = True
+            with pytest.raises(MemoryUnavailable):
+                recall("cycle")
+            with pytest.raises(MemoryUnavailable):
+                remember("cycle", "4")
+        finally:
+            server.close()
+    # Marked as the code's own words, its markup shown as text.
+    assert sent == ["<b>📝 策略代码的消息 · Agent-001</b>\n&lt;b&gt;rolled&lt;/b&gt;"]
+
+
+def test_the_codes_memory_and_its_notices_are_bounded() -> None:
+    tables, sent, clock = MemoryWardenTables(), [], [0.0]
+    f = Facilities("Agent-001", tables, sent.append, clock=lambda: clock[0])
+    for key in ("../x", "", "k" * 65, "a b"):
+        assert f.state({"key": key})["status"] == "refused"
+    assert f.state({"key": "k", "value": "v" * 4097})["status"] == "refused"
+    for i in range(64):
+        assert f.state({"key": f"k{i}", "value": "v"})["stored"]
+    assert f.state({"key": "k64", "value": "v"})["status"] == "refused"
+    assert f.state({"key": "k0", "value": "w" * 4096})["stored"]
+    assert f.notify({"text": "x" * 1001})["status"] == "refused"
+    for _ in range(20):
+        assert f.notify({"text": "hello"})["sent"]
+    assert f.notify({"text": "hello"})["status"] == "refused"
+    clock[0] = 3600.0
+    assert f.notify({"text": "hello"})["sent"]
+    assert len(sent) == 21
 
 
 # The egress proxy ---------------------------------------------------------------------------

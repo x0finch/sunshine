@@ -20,7 +20,7 @@ from datetime import UTC, datetime, time, timedelta
 from decimal import ROUND_FLOOR, Decimal
 from typing import Protocol
 
-from arb.core.ports import Events, Store, TradingState
+from arb.core.ports import Events, FillRecord, Store, TradingState
 from arb.core.types import (
     Intent,
     OptionContract,
@@ -298,20 +298,99 @@ class Guard:
         self._contract = contract
         self._sample_every = sample_every
         self._reconcile_at = reconcile_at
+        self._store = store
+        self._events = events
         self._sampled_at: datetime | None = None
         self._reconciled_on: object = None
+        self._state = TradingState.ACTIVE
+        # Set from the main database by an operator; refuses the strategy's opens.
+        self.paused = False
+        # Cumulative fill and notional of each item, as the receipts last said.
+        self._fills: dict[str, tuple[Decimal, Decimal]] | None = None
+        self._described: dict[str, tuple[str, str]] = {}
 
     def start(self) -> TradingState:
         """The persisted state, applied before anything can trade."""
-        return self.monitor.restore()
+        self._state = self.monitor.restore()
+        return self._state
 
     def round(self, now: datetime) -> None:
         """One pass; each part is isolated, so a failing read never stops the others."""
-        for part in (self._sample, self._reconcile, self.forced.tick):
+        for part in (
+            self._follow_state,
+            self._announce_fills,
+            self._sample,
+            self._reconcile,
+            self.forced.tick,
+        ):
             try:
                 part(now)
             except Exception:
                 log.exception(f"risk layer: {part.__name__} failed")
+
+    def _follow_state(self, now: datetime) -> None:
+        """A halt written by an operator or the supervisor pulls the working orders too."""
+        state = self._store.get_trading_state()[0]
+        if state is TradingState.HALTED and self._state is not TradingState.HALTED:
+            self._orders.cancel_all()
+            self._orders.set_trading_state(state)
+        self._state = state
+
+    def _announce_fills(self, now: datetime) -> None:
+        """Each new fill the receipts show, recorded and reported once.
+
+        What was filled before this process started is taken as known, not announced again.
+        """
+        states = self._orders.states()
+        seen = self._fills
+        self._fills = {}
+        for item, state in states.items():
+            filled = Decimal(state.filled)
+            notional = filled * Decimal(state.avg_price) if state.avg_price else Decimal(0)
+            self._fills[item] = (filled, notional)
+            before = (
+                (Decimal(0), Decimal(0))
+                if seen is None
+                else seen.get(item, (Decimal(0), Decimal(0)))
+            )
+            if seen is None or filled <= before[0]:
+                continue
+            described = self._describe(item)
+            if described is None:
+                continue
+            instrument, side = described
+            contracts = filled - before[0]
+            fill = FillRecord(
+                order_id=item,
+                instrument_id=instrument,
+                side=side.upper(),
+                contracts=contracts,
+                # The receipt holds the average over every fill; this fill's own price is
+                # what its contracts added to the total.
+                price=(notional - before[1]) / contracts,
+                fee=Decimal(0),
+                ts=now,
+            )
+            self._store.record_fill(fill)
+            self._events.fill(fill)
+
+    def _describe(self, item: str) -> tuple[str, str] | None:
+        """The instrument and side of one of the strategy's items, from the item store."""
+        if item not in self._described:
+            parents: dict[str, str] = {}
+            for written in self._orders.recent(BOOK_ITEMS):
+                order = written.action.get("order")
+                if order is not None:
+                    self._described[written.id] = (order["instrument"], order["side"])
+                elif written.action["kind"] == "reprice":
+                    parents[written.id] = written.action["parent"]
+            for child, parent in parents.items():
+                root = parent
+                while root in parents:
+                    root = parents[root]
+                if root in self._described:
+                    self._described[child] = self._described[root]
+        return self._described.get(item)
 
     def _sample(self, now: datetime) -> None:
         if self._sampled_at is not None and now - self._sampled_at < self._sample_every:
@@ -327,8 +406,16 @@ class Guard:
         venue = [p for p in self._view.positions() if p.contract.expiry > now]
         self.monitor.reconcile(venue, local_book(self._orders, self._contract, now), now)
 
-    def blocked(self) -> str | None:
-        """Why the strategy's own orders are refused now: a forced close is running."""
-        if self.forced.reason is None:
+    def blocked(self, kind: str) -> str | None:
+        """Why the strategy's own order of this kind is refused now, if it is.
+
+        While the warden's forced close runs, everything but a cancel; while an operator has
+        paused the strategy, opens.
+        """
+        if kind == "cancel":
             return None
-        return f"the warden is closing the position ({self.forced.reason})"
+        if self.forced.reason is not None:
+            return f"the warden is closing the position ({self.forced.reason})"
+        if kind == "open" and self.paused:
+            return "an operator paused this strategy's opens"
+        return None

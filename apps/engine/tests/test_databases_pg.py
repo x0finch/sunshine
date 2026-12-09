@@ -16,6 +16,7 @@ import os
 import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 
 import psycopg
@@ -26,6 +27,7 @@ from psycopg import conninfo
 from arb.items.client import DuplicateRequest, ItemClient, PgItemTables
 from arb.items.contracts import validator
 from arb.store.postgres import migrate, pending_migrations
+from arb.store.warden_tables import PgWardenTables
 from tests.fakes import RECEIPT_KEY
 
 ADMIN = os.environ.get("ITEM_STORE_TEST_URL")
@@ -162,7 +164,7 @@ def main_db() -> Iterator[str]:
 def test_the_main_database_has_no_order_request_tables_after_its_migrations(main_db: str) -> None:
     applied = migrate(main_db)
     assert "0009_order_requests.sql" in applied
-    assert applied[-1] == "0010_drop_order_requests.sql"
+    assert "0010_drop_order_requests.sql" in applied
     assert pending_migrations(main_db) == []
     with psycopg.connect(main_db) as conn:
         tables = conn.execute(
@@ -182,3 +184,45 @@ def test_the_main_database_has_no_order_request_tables_after_its_migrations(main
         conn.execute("SELECT count(*) FROM manifests")
         with pytest.raises(psycopg.errors.UndefinedTable):
             conn.execute("SELECT count(*) FROM order_requests")
+
+
+def test_a_wardens_rows_are_its_strategys_own_and_the_operator_bot_reaches_only_its_part(
+    main_db: str,
+) -> None:
+    migrate(main_db)
+    mine, other = PgWardenTables(main_db, "Agent-001"), PgWardenTables(main_db, "Agent-002")
+    mine.remember("cycle", "3")
+    other.remember("cycle", "9")
+    mine.remember("cycle", "4")
+    mine.remember("gone", "x")
+    mine.remember("gone", None)
+    assert (mine.recall("cycle"), mine.keys(), other.recall("cycle")) == ("4", 1, "9")
+    mine.publish_account(NOW, Decimal("1.2"), None, [("BTC-USD-261113-90000-P", Decimal(-1))])
+    # The operator bot, as the supervisor's role: pause, a close request, the account.
+    with psycopg.connect(_as(main_db, "arb_supervisor"), autocommit=True) as conn:
+        conn.execute("INSERT INTO strategy_pause (strategy) VALUES ('Agent-001')")
+        conn.execute(
+            "INSERT INTO strategy_close_requests (strategy, requested_by) "
+            "VALUES ('Agent-001', 'operator:alice')"
+        )
+        conn.execute(
+            "INSERT INTO control_log (ts, user_id, command, outcome) "
+            "VALUES (now(), 'alice', 'close Agent-001', 'requested')"
+        )
+        account = conn.execute(
+            "SELECT equity, margin_ratio, positions FROM strategy_accounts "
+            "WHERE strategy = 'Agent-001'"
+        ).fetchone()
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute("SELECT value FROM strategy_state")
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute("UPDATE strategy_accounts SET equity = 0")
+    assert account == (
+        Decimal("1.2"),
+        None,
+        [{"instrument": "BTC-USD-261113-90000-P", "contracts": "-1"}],
+    )
+    assert (mine.paused(), other.paused()) == (True, False)
+    assert other.take_close_requests() == []
+    assert mine.take_close_requests() == ["operator:alice"]
+    assert mine.take_close_requests() == []
