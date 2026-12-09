@@ -199,6 +199,25 @@ are in `v2-setup.md`.
 - Items of such a strategy are version 2 (`item.v2`): `slot` must be one of the manifest's
   trade slots, and a reprice, close or cancel uses its parent's slot. A strategy registered
   by version 1 keeps version 1 items; the two never mix.
+- **One item per request (#40 D11).** A version 2 item carries its strategy's `request_id`.
+  The signer keeps, in its own database (`request_ids`), every request id each strategy has
+  used and the item that used it, and refuses another item of that strategy with the same
+  one: a `rejected` receipt whose detail reads `request id … was used before, by item …`.
+  The item store has a unique index for the same (`items_strategy_request_id`); the signer
+  does not rely on it.
+  - The check comes right after the signature and the nonce, so only an item the strategy
+    signed, with the expected nonce, can use a request id up or be refused for one. It uses
+    it up whatever later check refuses it, as with the nonce, and the item store would
+    refuse the second item anyway. The refused item uses its nonce up too, so the
+    strategy's next item is accepted.
+  - The request id is committed in the same transaction as the receipt and the spent nonce,
+    so the refusal holds across a restart. With its database lost, the signer takes the
+    request ids back from the items it had already handled, as it does the nonces.
+  - A reprice, close or cancel has a request id of its own; one reusing its parent's is
+    refused. Two strategies may use the same request id.
+  - The same item id seen again is the replay case as before ("an earlier record has this
+    id"). A version 1 item has no request id and is checked as before. The Telegram digest
+    does not show the request id.
 - The tighter of the manifest's limits and the deploy rules applies, as for version 1. The
   deploy config may also set `rules.maxOpenContracts` and `rules.maxNotional` as ceilings.
 - **Cumulative limits.** Before an open (or a reprice of one) is offered for approval, again
