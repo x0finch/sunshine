@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import sys
 import time
 import urllib.error
@@ -89,6 +90,17 @@ def call(tool: str, **args: Any) -> tuple[bool, Any]:
     except ValueError:
         value = text
     return bool(result.get("isError")), value
+
+
+def submit(request: dict[str, Any]) -> tuple[bool, Any]:
+    """An order request, sent again after the wait the console's rate limit names."""
+    for _ in range(10):
+        error, out = call("submit_order_request", request=request)
+        wait = re.search(r"rate limit: .* try again in (\d+) s", str(out)) if error else None
+        if wait is None:
+            return error, out
+        time.sleep(int(wait.group(1)) + 1)
+    return error, out
 
 
 def manifest(
@@ -195,7 +207,7 @@ def main() -> None:
     while time.time() < end:
         attempt += 1
         rid = f"remote-open-{attempt:04d}"
-        error, first = call("submit_order_request", request=order(rid, open_action))
+        error, first = submit(order(rid, open_action))
         if not error and status_of(first) == "requested":
             first = outcome_until(REMOTE, rid, {"submitted", "refused", "expired"}, 30)
         if not error and status_of(first) == "submitted":
@@ -205,11 +217,11 @@ def main() -> None:
     say(f"remote order request over MCP: {status_of(first)}")
     filled = outcome_until(REMOTE, opened, {"filled", "rejected", "voided"}, 600)
     say(f"remote order after the human's approval: {(filled or {}).get('status')}")
-    error, again = call("submit_order_request", request=order(opened, open_action))
+    error, again = submit(order(opened, open_action))
     same = isinstance(again, dict) and again.get("order_id") == first.get("order_id")
     say(f"the same request sent again: same order, not placed twice: {same}")
     changed = {**open_action, "order": {**open_action["order"], "price": "0.0151"}}
-    error, reused = call("submit_order_request", request=order(opened, changed))
+    error, reused = submit(order(opened, changed))
     say(
         f"a reused request id for another order: {status_of(reused)}"
         f" ({reused.get('detail') if isinstance(reused, dict) else ''})"
@@ -225,7 +237,7 @@ def main() -> None:
     # good, so each attempt is a new one.
     for n in range(1, 11):
         closing = f"remote-close-over-band-{n:02d}"
-        error, over = call("submit_order_request", request=order(closing, close))
+        error, over = submit(order(closing, close))
         if status_of(over) == "requested":
             over = outcome_until(REMOTE, closing, {"submitted", "refused", "expired"}, 30)
         if status_of(over) not in ("refused", "expired"):
@@ -245,7 +257,7 @@ def main() -> None:
         "kind": "open",
         "order": {"instrument": f"{OPTION}.OKX", "side": "sell", "size": "1", "price": "0.015"},
     }
-    error, wrong = call("submit_order_request", request=order("remote-open-suffixed", suffixed))
+    error, wrong = submit(order("remote-open-suffixed", suffixed))
     if not error and status_of(wrong) == "submitted":
         wrong = outcome_until(REMOTE, "remote-open-suffixed", {"rejected", "voided", "filled"}, 120)
     elif error:
