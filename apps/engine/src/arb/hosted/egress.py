@@ -24,6 +24,7 @@ import socket
 import sys
 import threading
 from collections.abc import Callable, Iterable
+from pathlib import Path
 
 log = logging.getLogger("arb.hosted.egress")
 
@@ -199,8 +200,31 @@ def _relay(a: socket.socket, b: socket.socket) -> None:
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     path, hosts = sys.argv[1], sys.argv[2]
-    Egress([h for h in hosts.split(",") if h]).serve(path)
+    allowed = [h for h in hosts.split(",") if h]
+    if sys.argv[3:4] == ["--stand-in"]:
+        egress = stand_in(allowed, Path(sys.argv[4]))
+    else:
+        egress = Egress(allowed)
+    egress.serve(path)
     threading.Event().wait()
+
+
+def stand_in(allowed: Iterable[str], ca_path: Path) -> Egress:
+    """A local rehearsal's proxy: the venue's hosts lead to a stand-in, never to OKX.
+
+    The proxy's own checks still run (allowed names, port 443, public addresses); only what
+    answers behind the venue's names differs. A live supervisor never starts this.
+    """
+    if os.environ.get("ARB_ENV", "demo").lower() == "live":
+        raise SystemExit("a stand-in venue is refused when ARB_ENV is live")
+    from datetime import UTC, datetime
+
+    from arb.hosted.fake_okx import FakeOkx, rehearsal_option
+
+    okx = FakeOkx([rehearsal_option(datetime.now(UTC))])
+    ca_path.write_bytes(okx.ca_pem)
+    os.chmod(ca_path, 0o644)
+    return Egress(allowed, okx.resolve, okx.connect)
 
 
 if __name__ == "__main__":

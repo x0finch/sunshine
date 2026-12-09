@@ -22,6 +22,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from arb.config import CONFIG_DIR
+from arb.hosted.fake_okx import WS_URL
 from arb.items.contracts import read_slots
 from arb.supervisor import sandbox
 from arb.supervisor.agents import AgentRun, ManifestStore, prepare, stored_manifest
@@ -88,6 +89,8 @@ class HostedLauncher:
         sock = own / "sock"
         hosts = ",".join(manifest["hosts"])
         py = [self._python, "-I", "-B", "-m"]
+        # A local rehearsal's venue stand-in (`arb.hosted.egress.stand_in`); never live.
+        stand_in = stand_in_venue(self._base_env)
         ready: Callable[[], AgentRun | None] = lambda: self._ready(strategy)  # noqa: E731
 
         def egress_env() -> dict[str, str] | None:
@@ -128,11 +131,25 @@ class HostedLauncher:
                 "ARB_CONFIG_DIR": str(CONFIG_DIR.resolve()),
                 "ARB_ENV": self._base_env.get("ARB_ENV", "demo"),
                 **self._read_key(strategy.id, run),
+                **(
+                    {
+                        "SSL_CERT_FILE": str(sandbox.SANDBOX / "sock" / CA),
+                        "HOSTED_OKX_WS_URL": WS_URL,
+                    }
+                    if stand_in
+                    else {}
+                ),
             }
 
         self._supervisor.add(
             f"{strategy.id}/egress",
-            [*py, "arb.hosted.egress", str(sock / "egress.sock"), hosts],
+            [
+                *py,
+                "arb.hosted.egress",
+                str(sock / "egress.sock"),
+                hosts,
+                *(["--stand-in", str(sock / CA)] if stand_in else []),
+            ],
             egress_env,
             strategy.id,
         )
@@ -207,6 +224,18 @@ class HostedLauncher:
         """After a key change: the code and the warden start again with the new key."""
         for name in self._supervisor.of(strategy):
             self._supervisor.restart(name)
+
+
+CA = "venue-ca.pem"
+
+
+def stand_in_venue(env: Mapping[str, str]) -> bool:
+    """Whether hosted code meets a stand-in venue (local rehearsal only)."""
+    if env.get("HOSTED_STAND_IN_VENUE") != "1":
+        return False
+    if env.get("ARB_ENV", "demo").lower() == "live":
+        raise RuntimeError("HOSTED_STAND_IN_VENUE is refused when ARB_ENV is live")
+    return True
 
 
 def _plain_env() -> dict[str, str]:

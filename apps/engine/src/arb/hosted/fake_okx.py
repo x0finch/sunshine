@@ -48,6 +48,15 @@ FAMILY = "BTC-USD"
 INDEX_PRICE = "100000"
 
 
+def rehearsal_option(today: datetime) -> str:
+    """The option every agent strategy trades in the local rehearsal.
+
+    `ops/rehearsal/fake-okx.mjs` lists the same one: a put struck at 100000 that expires 14
+    days from `today`.
+    """
+    return f"{FAMILY}-{(today + timedelta(days=14)):%y%m%d}-100000-P"
+
+
 def _named(name: str) -> x509.Name:
     return x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, name)])
 

@@ -31,7 +31,7 @@ from arb.core.ports import DecisionRecord, FillRecord, Store, TradingState
 from arb.core.types import OrderIntent, Position
 from arb.hosted.desk import OrderDesk, Outcome
 from arb.hosted.restview import RestRiskView
-from arb.hosted.wire import Lines, WireError
+from arb.hosted.wire import Lines, WireError, remote_socket
 from arb.items.broker import SignerBroker
 from arb.risk.gate import RiskGate
 from arb.risk.router import OrderRouter
@@ -116,12 +116,19 @@ class Desk(Protocol):
     def recent(self) -> dict[str, Any]: ...
 
 
-def serve(desk: Desk, path: str, account: Account) -> socket.socket:
+def serve(
+    desk: Desk,
+    path: str,
+    account: Account,
+    orders: bool = True,
+    lock: threading.Lock | None = None,
+) -> socket.socket:
     """Order requests over `path`, one at a time: one live order path per strategy.
 
     The peer may also ask what became of a request (`status`), for the strategy's latest
     orders (`recent`) and what this process reads of the account (`account`); none of
-    these changes anything.
+    these changes anything. With `orders` false the socket answers only those: a hosted
+    strategy's warden serves the control API so, for its agent to read outcomes by.
     """
     if os.path.exists(path):
         os.unlink(path)
@@ -129,7 +136,7 @@ def serve(desk: Desk, path: str, account: Account) -> socket.socket:
     server.bind(path)
     os.chmod(path, 0o660)
     server.listen(4)
-    lock = threading.Lock()
+    lock = lock or threading.Lock()
 
     def session(conn: socket.socket) -> None:
         lines = Lines(conn)
@@ -155,7 +162,7 @@ def serve(desk: Desk, path: str, account: Account) -> socket.socket:
                     with lock:
                         lines.write(_answer(account))
                     continue
-                if op != "order":
+                if op != "order" or not orders:
                     lines.write({"status": "refused", "detail": "expected an order"})
                     continue
                 with lock:
@@ -288,7 +295,10 @@ def main() -> None:
     own = Path(os.environ["HOSTED_DIR"])
     manifest: Mapping[str, Any] = json.loads(os.environ["HOSTED_MANIFEST"])
     t = trusted(strategy, manifest)
-    serve(t.desk, str(own / "sock" / "orders.sock"), t.account)
+    lock = threading.Lock()
+    serve(t.desk, str(own / "sock" / "orders.sock"), t.account, lock=lock)
+    # Where the control API reads the strategy's orders for its agent; no order comes in here.
+    serve(t.desk, remote_socket(strategy), t.account, orders=False, lock=lock)
     log.info(f"{strategy}: warden ready; trade slot {t.desk.slot}; dry run {t.dry_run}")
     while True:
         follow(t)
