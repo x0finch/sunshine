@@ -8,7 +8,16 @@ import type { Limits } from "../rules.ts";
 import type { Manifest } from "../contracts.ts";
 import type { Sealed } from "../codec.ts";
 import type { ReceiptBody } from "../types.ts";
-import { items, meta, nonces, outbox, registry, vaultKeys, vaultUsed } from "./schema.ts";
+import {
+  items,
+  meta,
+  nonces,
+  outbox,
+  registry,
+  requestIds,
+  vaultKeys,
+  vaultUsed,
+} from "./schema.ts";
 
 /** Node-postgres in production, PGlite in the unit tests: the same SQL either way. */
 export type StateDatabase = PgDatabase<PgQueryResultHKT>;
@@ -46,10 +55,19 @@ export interface ItemRow {
   order: unknown;
 }
 
+/** A request id a strategy used, and the item that used it. */
+export interface UsedRequest {
+  strategy: string;
+  requestId: string;
+  item: string;
+}
+
 /** Everything one state change writes, committed together or not at all. */
 export interface Change {
   meta?: Partial<Meta>;
   nonces?: Record<string, number>;
+  /** Each at most once: a second use of one is refused by the primary key, never overwritten. */
+  requests?: UsedRequest[];
   registry?: Record<string, RegistryEntry>;
   items?: ItemRow[];
   /** Sealed receipts; the head in `meta` must already include them. */
@@ -59,6 +77,7 @@ export interface Change {
 export interface Loaded {
   meta: Meta;
   nonces: Record<string, number>;
+  requests: UsedRequest[];
   registry: Record<string, RegistryEntry>;
   /** The manifest last approved for each strategy, kept after a disable. */
   approved: Record<string, Manifest>;
@@ -92,6 +111,7 @@ export class StateDb {
     const [m] = await this.db.select().from(meta).limit(1);
     if (m === undefined) return null;
     const n = await this.db.select().from(nonces);
+    const q = await this.db.select().from(requestIds);
     const r = await this.db.select().from(registry);
     const i = await this.db.select().from(items).orderBy(asc(items.pos));
     const o = await this.db.select().from(outbox).orderBy(asc(outbox.seq));
@@ -103,6 +123,7 @@ export class StateDb {
         rebuild: (m.rebuild as Rebuild | null) ?? null,
       },
       nonces: Object.fromEntries(n.map((x) => [x.strategy, x.next])),
+      requests: q.map((x) => ({ strategy: x.strategy, requestId: x.requestId, item: x.item })),
       registry: Object.fromEntries(
         r.map((x) => [
           x.strategy,
@@ -232,6 +253,7 @@ async function write(tx: StateDatabase, change: Change): Promise<void> {
       .values({ strategy, next })
       .onConflictDoUpdate({ target: nonces.strategy, set: { next } });
   }
+  for (const used of change.requests ?? []) await tx.insert(requestIds).values(used);
   for (const [strategy, entry] of Object.entries(change.registry ?? {})) {
     const v = {
       publicKey: entry?.publicKey ?? null,

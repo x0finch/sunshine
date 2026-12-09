@@ -39,6 +39,8 @@ export interface CheckContext {
   now: Date;
   registration(strategy: string): Registration | undefined;
   parent(id: string): Parent | undefined;
+  /** The item that used this request id of the strategy, from the signer's own storage. */
+  requestUsedBy(strategy: string, requestId: string): string | undefined;
 }
 
 /**
@@ -61,6 +63,12 @@ export function checkItem(raw: unknown, ctx: CheckContext): CheckResult {
   if (!verify(item, reg.publicKey)) return reject("signature or id does not match");
   if (body.nonce !== reg.nextNonce) return reject(`nonce ${body.nonce}, expected ${reg.nextNonce}`);
   // From here on the nonce is spent: the strategy signed it and has moved past it.
+  if (body.request_id !== undefined) {
+    const first = ctx.requestUsedBy(body.strategy, body.request_id);
+    if (first !== undefined && first !== item.id) {
+      return spend(`request id ${body.request_id} was used before, by item ${first}`);
+    }
+  }
   if (body.env !== ctx.env) return spend(`item is for ${body.env}, this signer is ${ctx.env}`);
   const slots = reg.slots ?? null;
   if (slots === null && body.version !== 1) {

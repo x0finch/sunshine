@@ -27,6 +27,7 @@ function context(
     now: NOW,
     registration: (s) => (s === "SmaStrike-001" ? reg : undefined),
     parent: (id) => parents[id],
+    requestUsedBy: () => undefined,
   };
 }
 

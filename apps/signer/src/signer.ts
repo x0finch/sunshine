@@ -33,7 +33,7 @@ import { checkOrder, dailyCap, tighter } from "./rules.ts";
 import type { Limits, Rules } from "./rules.ts";
 import { isItem } from "./schema.ts";
 import { shortCode } from "./shortcode.ts";
-import type { Change, ItemRow, Rebuild, RegistryEntry, StateDb } from "./state/db.ts";
+import type { Change, ItemRow, Rebuild, RegistryEntry, StateDb, UsedRequest } from "./state/db.ts";
 import type { Bot, Tap } from "./telegram.ts";
 import type { Env, ItemBody, Order, ReceiptBody } from "./types.ts";
 import * as zh from "./zh.ts";
@@ -122,6 +122,8 @@ export class Signer {
   private readonly byId = new Map<string, Tracked>();
   private itemPos = 0;
   private approvalPos = 0;
+  /** The item that used each request id, by strategy and request id; as committed. */
+  private readonly requests = new Map<string, string>();
   /** Accepted items other than cancels, by strategy and UTC day; rebuilt from receipts. */
   private readonly accepted = new Map<string, number>();
   /**
@@ -178,6 +180,7 @@ export class Signer {
         registrationPos: meta.registrationPos,
       };
       rebuild = meta.rebuild;
+      for (const r of loaded.requests) this.requests.set(requestKey(r), r.item);
       if (rebuild === null) for (const row of loaded.items) this.load(row);
     }
     let receipts: Sealed<ReceiptBody>[];
@@ -282,6 +285,7 @@ export class Signer {
     const last = new Map<string, ReceiptBody>();
     for (const r of receipts) if (r.body.item !== undefined) last.set(r.body.item, r.body);
     const nonces: Record<string, number> = {};
+    const requests = new Map<string, UsedRequest>();
     const unchecked: Tracked[] = [];
     const resume: { t: Tracked; place: boolean }[] = [];
     for (const s of await this.deps.store.itemsAfter(0)) {
@@ -297,6 +301,13 @@ export class Signer {
       if (lost) {
         const n = nonces[strategy] ?? this.state.nonces[strategy] ?? 0;
         nonces[strategy] = Math.max(n, item.body.nonce + 1);
+      }
+      // An item handled before is not checked again: its request id stays used. As with the
+      // nonces, a record whose signature is not verified here can only tighten.
+      const used = usedRequest(item);
+      const handled = receipt !== undefined || rb.waiting.includes(item.id);
+      if (handled && used !== null && this.unused(used) && !requests.has(requestKey(used))) {
+        requests.set(requestKey(used), used);
       }
       t.item = item;
       t.order = this.effectiveOrder(item);
@@ -333,6 +344,7 @@ export class Signer {
     await this.save({
       items: [...this.rows.values()].map(rowOf),
       nonces,
+      requests: [...requests.values()],
       meta: { rebuild: null },
     });
     for (const t of unchecked) await this.check(t);
@@ -737,13 +749,14 @@ export class Signer {
         return c && { ...c, nextNonce: this.state.nonces[name] ?? 0 };
       },
       parent: (pid) => this.parent(pid),
+      requestUsedBy: (strategy, requestId) =>
+        this.requests.get(requestKey({ strategy, requestId })),
     });
     if (!result.ok) {
       let spent: Change = {};
       if (result.spent) {
         // Only a record whose signature verified can have spent a nonce: its body is an item's.
-        const { strategy, nonce } = (t.record as Sealed<ItemBody>).body;
-        spent = { nonces: { [strategy]: nonce + 1 } };
+        spent = this.spent(t.record as Sealed<ItemBody>);
       }
       await this.dispatch(t, { type: "CHECK_FAILED", reason: result.reason }, spent);
       return;
@@ -751,7 +764,7 @@ export class Signer {
     const item = result.item;
     t.item = item;
     t.order = this.effectiveOrder(item);
-    const spent: Change = { nonces: { [item.body.strategy]: item.body.nonce + 1 } };
+    const spent = this.spent(item);
     const refusal = await this.refusal(t);
     await this.dispatch(
       t,
@@ -760,6 +773,22 @@ export class Signer {
         : { type: "CHECK_FAILED", reason: refusal },
       spent,
     );
+  }
+
+  /**
+   * What an item whose signature verified and whose nonce was the expected one uses up, placed
+   * or refused: its nonce, and its request id unless an earlier item already holds that.
+   */
+  private spent(item: Sealed<ItemBody>): Change {
+    const used = usedRequest(item);
+    return {
+      nonces: { [item.body.strategy]: item.body.nonce + 1 },
+      ...(used !== null && this.unused(used) ? { requests: [used] } : {}),
+    };
+  }
+
+  private unused(r: UsedRequest): boolean {
+    return !this.requests.has(requestKey(r));
   }
 
   /**
@@ -1030,6 +1059,7 @@ export class Signer {
       if (m.registrationPos !== undefined) this.state.registrationPos = m.registrationPos;
     }
     Object.assign(this.state.nonces, change.nonces);
+    for (const r of change.requests ?? []) this.requests.set(requestKey(r), r.item);
     Object.assign(this.state.registry, change.registry);
     for (const [name, entry] of Object.entries(change.registry ?? {})) {
       if (entry?.manifest != null) this.state.approved[name] = entry.manifest;
@@ -1202,6 +1232,16 @@ export class Signer {
 }
 
 const dayOf = (d: Date) => d.toISOString().slice(0, 10);
+
+/** Neither part can hold a space (contracts/schemas), so the pair reads back unambiguously. */
+const requestKey = (r: Pick<UsedRequest, "strategy" | "requestId">) =>
+  `${r.strategy} ${r.requestId}`;
+
+/** The request id an item uses; null for a version 1 item, which has none. */
+function usedRequest(item: Sealed<ItemBody>): UsedRequest | null {
+  const { strategy, request_id: requestId } = item.body;
+  return requestId === undefined ? null : { strategy, requestId, item: item.id };
+}
 
 function rowOf(t: Pick<Tracked, "pos" | "id" | "record" | "state" | "order">): ItemRow {
   return {
