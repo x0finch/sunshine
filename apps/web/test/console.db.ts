@@ -368,6 +368,33 @@ describe("a human", () => {
     });
   });
 
+  test("sees why the process manager refused a read key, until a key is stored after it", async () => {
+    const approved = vector("manifest.json").valid[0];
+    const strategy = id("Agent");
+    const body = { ...approved.manifest, id: strategy, subaccount: sub() };
+    await agentStrategy(store.mainAdmin, {
+      id: strategy,
+      agent: "agent-a",
+      subaccount: body.subaccount,
+      manifest: { hash: manifestHash(body), body },
+    });
+    await main(
+      "INSERT INTO read_key_refusals (request_id, strategy, slot, reason) VALUES ($1, $2, 'main-read', 'the key can trade')",
+      [`req-${strategy}`, strategy],
+    );
+
+    expect((await console_.humanStrategy(strategy))?.readKeyRefusals).toEqual({
+      "main-read": "the key can trade",
+    });
+    expect(await console_.agentStrategy("agent-a", strategy)).not.toHaveProperty("readKeyRefusals");
+
+    await main(
+      "INSERT INTO strategy_secrets (strategy, kind, sealed, public_info) VALUES ($1, 'okx_read:main-read', 'SEALED', 'fp0123456789')",
+      [strategy],
+    );
+    expect((await console_.humanStrategy(strategy))?.readKeyRefusals).toEqual({});
+  });
+
   test("reads the risk file a manifest names, as the release has it, and nothing else", async () => {
     const text = riskText("risk.yaml");
 

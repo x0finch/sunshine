@@ -28,12 +28,13 @@ from arb.control.telegram import TelegramControl
 from arb.items.contracts import read_slots
 from arb.obs.outbox import Outbox
 from arb.rehearsal import refuse_outside_rehearsal
+from arb.runtime.okx_rest import key_config
 from arb.supervisor import passkey, sandbox
 from arb.supervisor.agents import AgentRun, PgManifestStore, prepare, publish_risk_files
 from arb.supervisor.cgroups import Cgroups
 from arb.supervisor.envelope import intake_key
 from arb.supervisor.hosted import HostedLauncher
-from arb.supervisor.intake import PgKeyRequestTables, ReadKeyIntake
+from arb.supervisor.intake import PgKeyRequestTables, PgRefusals, ReadKeyIntake
 from arb.supervisor.procs import Supervisor, child_env
 from arb.supervisor.remote import RemoteLauncher
 from arb.supervisor.secrets import PgSecretTables, SecretStore
@@ -155,6 +156,7 @@ def run() -> None:
         now,
         manifests,
     )
+    demo = os.environ.get("ARB_ENV", "demo").lower() != "live"
     intake = ReadKeyIntake(
         PgKeyRequestTables(item_store),
         secrets,
@@ -163,6 +165,9 @@ def run() -> None:
         approval_passkey,
         book.approved_manifest,
         now,
+        lambda key: key_config(key.api_key, key.secret, key.passphrase, demo),
+        PgRefusals(main_dsn),
+        lambda text: outbox.message(text),
     )
     engine_item_store = _required("ITEM_STORE_ENGINE_URL")
     # Root only to start children: every child drops to an unprivileged uid first.

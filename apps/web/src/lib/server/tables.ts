@@ -106,6 +106,7 @@ export interface ConsoleTables {
   enableRequests(): Promise<EnableRequestRow[]>;
   /** Read slot kinds (`okx_read:<slot>`) to the key's fingerprint; never the sealed key. */
   readKeys(strategy: string): Promise<Record<string, string>>;
+  readKeyRefusals(strategy: string): Promise<Record<string, string>>;
   storedBy(agent: string): Promise<number>;
   riskFile(name: string): Promise<{ name: string; hash: string; text: string } | null>;
 
@@ -303,6 +304,19 @@ export class PgConsoleTables implements ConsoleTables {
       [strategy],
     );
     return Object.fromEntries(rows.map((r) => [r.kind, r.public_info]));
+  }
+
+  /** The latest refusal of each read slot, unless a key was stored there since. */
+  async readKeyRefusals(strategy: string): Promise<Record<string, string>> {
+    const rows = await this.rows<{ slot: string; reason: string }>(
+      `SELECT DISTINCT ON (r.slot) r.slot, r.reason FROM read_key_refusals r
+         LEFT JOIN strategy_secrets k
+           ON k.strategy = r.strategy AND k.kind = 'okx_read:' || r.slot
+        WHERE r.strategy = $1 AND (k.updated_at IS NULL OR r.at > k.updated_at)
+        ORDER BY r.slot, r.at DESC`,
+      [strategy],
+    );
+    return Object.fromEntries(rows.map((r) => [r.slot, r.reason]));
   }
 
   async latestRegistration(strategy: string): Promise<RegistrationRow | null> {

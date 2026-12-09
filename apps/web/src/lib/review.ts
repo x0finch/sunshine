@@ -34,6 +34,8 @@ export interface StrategyDetail {
   readKeys: Record<string, string | null>;
   /** Trade slots the signer applied a key for, as its receipts say. */
   tradeKeys: string[];
+  /** Read slot to why its last key was refused, when it was refused after the stored one. */
+  readKeyRefusals?: Record<string, string>;
 }
 
 export interface RiskFile {

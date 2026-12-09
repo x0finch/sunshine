@@ -76,7 +76,12 @@ function SlotKeys() {
       </p>
     );
 
-  const slots = slotStatus(manifest, found.strategy.readKeys, found.strategy.tradeKeys);
+  const slots = slotStatus(
+    manifest,
+    found.strategy.readKeys,
+    found.strategy.tradeKeys,
+    found.strategy.readKeyRefusals,
+  );
   const entered = Object.entries(keys).filter(([, k]) => Object.values(k).some(Boolean));
   const ready = entered.length > 0 && entered.every(([, k]) => complete(k));
 
@@ -143,6 +148,7 @@ function SlotKeys() {
             <Rows>
               <Row label="权限">{ACCESS[s.permission]}</Row>
               <Row label="保管方">{s.holder}</Row>
+              {s.refusal !== null && <Row label="拒绝原因">{s.refusal}</Row>}
               {s.print !== null && (
                 <Row label="已录入密钥指纹" mono>
                   {s.print}

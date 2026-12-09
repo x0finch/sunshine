@@ -312,6 +312,8 @@ export class ConsoleService {
       versions,
       readKeys: slots,
       tradeKeys: trade.filter((slot) => tradeKeys.includes(slot)),
+      // For the human's key page only; an agent learns whether a slot waits.
+      ...(agent === null ? { readKeyRefusals: await this.t.readKeyRefusals(s.id) } : {}),
     };
   }
 

@@ -83,6 +83,43 @@ def _contract(row: dict[str, Any], family: str) -> OptionContract:
     )
 
 
+def auth_headers(api_key: str, secret: str, passphrase: str, request_path: str) -> dict[str, str]:
+    timestamp = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+    digest = hmac.new(
+        secret.encode(), f"{timestamp}GET{request_path}".encode(), hashlib.sha256
+    ).digest()
+    return {
+        "OK-ACCESS-KEY": api_key,
+        "OK-ACCESS-SIGN": base64.b64encode(digest).decode(),
+        "OK-ACCESS-TIMESTAMP": timestamp,
+        "OK-ACCESS-PASSPHRASE": passphrase,
+    }
+
+
+def key_config(api_key: str, secret: str, passphrase: str, demo: bool) -> dict[str, Any] | None:
+    """What the venue says of a key it is given (`/api/v5/account/config`); None without an answer.
+
+    Used before a key is stored, so the key is passed in and kept nowhere.
+    """
+    path = "/api/v5/account/config"
+    headers = {"User-Agent": USER_AGENT, **auth_headers(api_key, secret, passphrase, path)}
+    if demo:
+        headers["x-simulated-trading"] = "1"
+    try:
+        response = httpx.get(
+            (os.environ.get("OKX_REST_BASE_URL") or BASE_URL) + path,
+            headers=headers,
+            timeout=HTTP_TIMEOUT_SECS,
+        )
+        body = response.json()
+    except (httpx.HTTPError, ValueError):
+        return None
+    if response.status_code != 200 or body.get("code") != "0" or not body.get("data"):
+        return None
+    row: dict[str, Any] = body["data"][0]
+    return row
+
+
 class OkxRest:
     """The few OKX endpoints the framework adapter does not cover.
 
@@ -127,18 +164,12 @@ class OkxRest:
 
     def _auth_headers(self, request_path: str) -> dict[str, str]:
         # Read at call time and kept out of attributes so the secret is never retained.
-        timestamp = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
-        digest = hmac.new(
-            os.environ["OKX_API_SECRET"].encode(),
-            f"{timestamp}GET{request_path}".encode(),
-            hashlib.sha256,
-        ).digest()
-        return {
-            "OK-ACCESS-KEY": os.environ["OKX_API_KEY"],
-            "OK-ACCESS-SIGN": base64.b64encode(digest).decode(),
-            "OK-ACCESS-TIMESTAMP": timestamp,
-            "OK-ACCESS-PASSPHRASE": os.environ["OKX_API_PASSPHRASE"],
-        }
+        return auth_headers(
+            os.environ["OKX_API_KEY"],
+            os.environ["OKX_API_SECRET"],
+            os.environ["OKX_API_PASSPHRASE"],
+            request_path,
+        )
 
     def key_permissions(self) -> str:
         """The requesting key's permissions, for example "read_only" (docs/findings.md)."""

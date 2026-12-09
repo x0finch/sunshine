@@ -384,11 +384,36 @@ VECTOR_MANIFEST = json.loads((CONTRACTS / "manifest.json").read_text())["valid"]
 INTAKE_NOW = datetime(2026, 12, 9, 9, 0, tzinfo=UTC)
 
 
+class Venue:
+    """What OKX says of a key (`/api/v5/account/config`); None when it does not answer."""
+
+    def __init__(self, perm: str | None = "read_only") -> None:
+        self.perm = perm
+        self.asked: list[str] = []
+
+    def config(self, key: Any) -> dict[str, str] | None:
+        self.asked.append(key.fingerprint())
+        return None if self.perm is None else {"perm": self.perm, "ip": ""}
+
+
+class Refused:
+    def __init__(self) -> None:
+        self.rows: list[tuple[str, str, str, str]] = []
+        self.alerts: list[str] = []
+
+    def add(self, strategy: str, slot: str, request_id: str, reason: str) -> None:
+        self.rows.append((strategy, slot, request_id, reason))
+
+
 def intake(
-    manifest_of: Any, now: datetime = INTAKE_NOW
+    manifest_of: Any,
+    now: datetime = INTAKE_NOW,
+    venue: Venue | None = None,
+    refused: Refused | None = None,
 ) -> tuple[ReadKeyIntake, MemoryRequests, SecretStore, SoftPasskey]:
     p, tables, requests = SoftPasskey(), MemorySecrets(), MemoryRequests()
     store = SecretStore(tables, "22" * 32)
+    refused = refused or Refused()
     reader = ReadKeyIntake(
         requests,
         store,
@@ -397,6 +422,9 @@ def intake(
         p.config,
         manifest_of,
         lambda: now,
+        (venue or Venue()).config,
+        refused,
+        refused.alerts.append,
     )
     return reader, requests, store, p
 
@@ -451,6 +479,42 @@ def test_the_supervisor_refuses_a_read_key_outside_the_approved_manifest(change:
     assert reader.tick() == []
     assert requests.items == []
     assert store.read_key("SmaStrike-002", "main-read") is None
+
+
+@pytest.mark.parametrize(
+    ("perm", "reason"),
+    [
+        ("read_only,trade", "the key can trade"),
+        ("read_only,withdraw", "the key can withdraw"),
+        ("", "the key is not read-only"),
+        (None, "OKX did not answer the key check"),
+    ],
+)
+def test_a_read_key_the_venue_does_not_call_read_only_is_refused_and_the_human_told_why(
+    perm: str | None, reason: str
+) -> None:
+    venue, refused = Venue(perm), Refused()
+    reader, requests, store, p = intake(
+        {"SmaStrike-002": VECTOR_MANIFEST}.get, venue=venue, refused=refused
+    )
+    requests.items.append(v2_row(p))
+    assert reader.tick() == []
+    assert store.read_key("SmaStrike-002", "main-read") is None
+    assert venue.asked, "the venue was asked about the key"
+    assert refused.rows == [("SmaStrike-002", "main-read", V2["id"], reason)]
+    assert len(refused.alerts) == 1 and reason in refused.alerts[0]
+    assert "test-secret" not in refused.alerts[0] and "test-secret" not in reason
+
+
+def test_a_read_key_refused_while_the_venue_was_silent_is_stored_on_a_later_attempt() -> None:
+    venue = Venue(None)
+    reader, requests, store, p = intake({"SmaStrike-002": VECTOR_MANIFEST}.get, venue=venue)
+    requests.items.append(v2_row(p))
+    assert reader.tick() == []
+    venue.perm = "read_only"
+    requests.items.append(v2_row(p, pos=2))
+    assert reader.tick() == ["SmaStrike-002"]
+    assert store.read_key("SmaStrike-002", "main-read") is not None
 
 
 # Remote strategies: order requests ------------------------------------------------------------
