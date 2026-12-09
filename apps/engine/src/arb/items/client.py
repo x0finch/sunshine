@@ -96,6 +96,9 @@ class ItemTables(Protocol):
     def recent(self, strategy: str, limit: int, kind: str | None) -> list[dict[str, Any]]:
         """The strategy's latest items that carry a request id, newest first."""
 
+    def history(self, strategy: str, limit: int, kind: str | None) -> list[dict[str, Any]]:
+        """The strategy's latest items, version 1 ones too, newest first."""
+
     def replacing(self, strategy: str, parent: str) -> list[dict[str, Any]]:
         """The strategy's reprice items naming `parent`, oldest first."""
 
@@ -159,6 +162,13 @@ class PgItemTables:
         return self._rows(
             "strategy = %s AND request_id IS NOT NULL "
             "AND (%s::text IS NULL OR body->'action'->>'kind' = %s) ORDER BY pos DESC LIMIT %s",
+            (strategy, kind, kind, limit),
+        )
+
+    def history(self, strategy: str, limit: int, kind: str | None) -> list[dict[str, Any]]:
+        return self._rows(
+            "strategy = %s AND (%s::text IS NULL OR body->'action'->>'kind' = %s) "
+            "ORDER BY pos DESC LIMIT %s",
             (strategy, kind, kind, limit),
         )
 
@@ -263,6 +273,11 @@ class ItemClient:
     def recent(self, limit: int, kind: str | None = None) -> list[Written]:
         """This strategy's latest items that answer a request, newest first."""
         return [self._own(r) for r in self._tables.recent(self._strategy, limit, kind)]
+
+    def history(self, limit: int, kind: str | None = None) -> list[Written]:
+        """This strategy's latest items, newest first, with those signed before request ids
+        (version 1, as the built-in strategy's present path writes them)."""
+        return [self._own(r) for r in self._tables.history(self._strategy, limit, kind)]
 
     def replacing(self, parent: str) -> list[Written]:
         """This strategy's reprices of the order `parent`, oldest first."""

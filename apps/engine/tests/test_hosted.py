@@ -13,7 +13,7 @@ import socket
 import tempfile
 import threading
 from collections.abc import Callable, Iterator
-from datetime import time, timedelta
+from datetime import datetime, time, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -34,7 +34,7 @@ from arb.hosted.facilities import (
     remember,
 )
 from arb.hosted.fake_okx import FakeOkx
-from arb.hosted.guard import Guard
+from arb.hosted.guard import Guard, Unclosed, unclosed_opens
 from arb.hosted.relay import Relay
 from arb.hosted.warden import Trusted, VenueIds, follow, serve
 from arb.hosted.wire import Lines, ask
@@ -505,7 +505,7 @@ def test_a_restarted_node_follows_a_partly_filled_order_and_is_told_only_the_new
     hosted.receipts(order_id, "working")
     accepted = first.expect("OrderAccepted", order="a")
     first.close()
-    hosted.receipts(order_id, "partially_filled", fill="1")
+    hosted.receipts(order_id, "working", fill="1")
     again = hosted.run({"do": "known"})
     [known] = again.expect("known")["orders"]
     assert (known["status"], known["filled"]) == ("PARTIALLY_FILLED", "1")
@@ -1087,6 +1087,90 @@ def test_at_the_reconcile_time_a_venue_position_the_orders_do_not_explain_halts(
     assert state is TradingState.HALTED and "reconciliation mismatch" in reason
 
 
+def _losing(world: FakeWorld, ask: str = "0.0160", at: datetime = NOW) -> None:
+    """A floating loss over the limit, with the ask at `ask` as of `at`."""
+    world.equity_value, world.floating = Decimal("0.8"), Decimal("-0.2")
+    world.add(quote(PUT, "-0.2", bid="0.0150", ask=ask, mark="0.0155"))
+    world.touch(at)
+
+
+def test_a_forced_close_waiting_for_its_approval_is_never_repriced_and_follows_once_sent(
+    world: FakeWorld,
+) -> None:
+    tables = MemoryItemTables()
+    p = _process(world, tables)
+    _filled_open(world, tables, p, "open-0001")
+    _losing(world)
+    p.guard.round(NOW)
+    own = _ids(tables)[-1]
+    # The ask moves on every sample while a human takes minutes to approve.
+    for minute, price in enumerate(("0.0161", "0.0162", "0.0163", "0.0164"), start=1):
+        _losing(world, price, NOW + timedelta(minutes=minute))
+        if minute == 2:
+            tables.sign("accepted", own)
+            p.broker.refresh()
+        p.guard.round(NOW + timedelta(minutes=minute))
+    assert _ids(tables)[-1] == own and _actions(tables)[-1]["kind"] == "close"
+    # Sent to the venue: from now on it follows the ask.
+    tables.sign("sent", own)
+    p.broker.refresh()
+    _losing(world, "0.0165", NOW + timedelta(minutes=5))
+    p.guard.round(NOW + timedelta(minutes=5))
+    assert _actions(tables)[-1] == {"kind": "reprice", "parent": own, "price": "0.0165"}
+
+
+def test_a_forced_close_reprice_asks_only_for_what_the_close_it_replaces_has_left(
+    world: FakeWorld,
+) -> None:
+    tables = MemoryItemTables()
+    p = _process(world, tables)
+    _filled_open(world, tables, p, "open-0001")
+    second = _filled_open(world, tables, p, "open-0002")
+    _losing(world)
+    p.guard.round(NOW)
+    # Two contracts short, one from each open: the close names the newest and takes its one.
+    close = _actions(tables)[-1]
+    assert close["parent"] == second and close["order"]["size"] == "1"
+    own = _ids(tables)[-1]
+    tables.sign("sent", own)
+    p.broker.refresh()
+    _losing(world, "0.0162", NOW + timedelta(seconds=31))
+    p.guard.round(NOW + timedelta(seconds=31))
+    assert _actions(tables)[-1] == {"kind": "reprice", "parent": own, "price": "0.0162"}
+    assert [i.contracts for i in p.events.intents[-2:]] == [Decimal(1), Decimal(1)]
+
+
+def test_a_short_opened_on_the_earlier_path_is_reconciled_and_left_to_a_human_said_once(
+    world: FakeWorld,
+) -> None:
+    tables = MemoryItemTables()
+    # The built-in strategy's present path signs version 1 items, naming the venue too.
+    earlier = ItemClient(
+        tables, "Agent-001", ITEM_KEY, RECEIPT_KEY.public_key(), "preview", "agent", now=lambda: NOW
+    )
+    order = {"instrument": f"{SYMBOL}.OKX", "side": "sell", "size": "1", "price": "0.0155"}
+    opened = earlier.submit({"kind": "open", "order": order})
+    tables.sign("filled", opened, fill={"size": "1", "avg_price": "0.0155"})
+    world.fill(PUT, Decimal(-1))
+    p = _process(world, tables)
+    p.broker.refresh()
+    # The daily reconciliation finds the short explained.
+    p.guard.round(NOW.replace(hour=23, minute=1))
+    assert p.store.get_trading_state()[0] is TradingState.ACTIVE
+    assert unclosed_opens(p.broker, SYMBOL)[0] == [Unclosed(opened, Decimal(1), True)]
+    # A forced close cannot name it (the signer holds a close to its open's slot): it says
+    # so once, then reminds, and places nothing.
+    _losing(world)
+    later = NOW.replace(hour=23, minute=2)
+    for seconds in range(0, 600, 60):
+        p.guard.round(later + timedelta(seconds=seconds))
+    said = [a for a in p.events.alerts if "earlier path" in a]
+    assert len(said) == 1 and said[0].endswith("a human must")
+    p.guard.round(later + timedelta(minutes=16))
+    assert [a for a in p.events.alerts if "earlier path" in a][-1].startswith("still: ")
+    assert [a["kind"] for a in _actions(tables)] == ["open"]
+
+
 def test_the_strategy_cannot_send_a_request_under_the_wardens_own_ids(world: FakeWorld) -> None:
     p = _process(world, MemoryItemTables())
     outcome = p.desk.handle(_request("warden-close-1", sell()))
@@ -1186,7 +1270,7 @@ def test_each_fill_the_receipts_show_is_recorded_and_announced_once_even_across_
     p.guard.round(NOW)
     order_id = p.desk.handle(_request("open-0001", sell("2"))).order_id
     assert order_id is not None
-    items.sign("partially_filled", order_id, fill={"size": "1", "avg_price": "0.0155"})
+    items.sign("working", order_id, fill={"size": "1", "avg_price": "0.0155"})
     p.broker.refresh()
     p.guard.round(NOW + timedelta(seconds=1))
     items.sign("filled", order_id, fill={"size": "2", "avg_price": "0.016"})

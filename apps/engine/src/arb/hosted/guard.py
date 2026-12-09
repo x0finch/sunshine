@@ -41,9 +41,13 @@ log = logging.getLogger(__name__)
 # A new close waits this long after the last one ended, so the venue's positions, read
 # again after a few seconds (`restview.FRESH_SECS`), include what it filled.
 SETTLE = timedelta(seconds=10)
-# A working close is repriced to the ask at most this often: each reprice is an item the
-# signing machine may hold for a human.
+# A close at the venue is repriced to the ask at most this often: each reprice is an item
+# the signing machine may hold for a human. One not sent yet is never repriced, so a human
+# approving it never has it voided under them.
 REPRICE_EVERY = timedelta(seconds=30)
+AT_VENUE = frozenset({"sent", "working"})
+# A problem the warden cannot fix alone is said once, then again at this pace while it lasts.
+REMIND_EVERY = timedelta(minutes=15)
 # How many of the strategy's latest items the daily reconciliation reads; an option lives
 # weeks, so its orders are among them.
 BOOK_ITEMS = 1000
@@ -67,7 +71,7 @@ class Orders(Protocol):
     """The strategy's items and the signer's receipts, as the broker that signs reads them."""
 
     def states(self) -> Mapping[str, ItemState]: ...
-    def recent(self, limit: int, kind: str | None = None) -> list[Written]: ...
+    def history(self, limit: int, kind: str | None = None) -> list[Written]: ...
     def replacing(self, parent: str) -> list[Written]: ...
     def cancel_all(self) -> None: ...
     def set_trading_state(self, state: TradingState) -> None: ...
@@ -80,7 +84,21 @@ class _Working:
     item: str
     contract: OptionContract
     price: Decimal
+    # What this item asks for; a reprice asks for what is left of it.
+    contracts: Decimal
     sent_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class Unclosed:
+    """An open with fill not yet bought back."""
+
+    # The item now standing for the open (its latest reprice), which a close names.
+    item: str
+    left: Decimal
+    # Signed before request ids, on the built-in strategy's present path: the signing
+    # machine takes no close of this path's that names it (another slot).
+    earlier_path: bool
 
 
 class ForcedClose:
@@ -102,6 +120,8 @@ class ForcedClose:
         self.reason: str | None = None
         self._working: _Working | None = None
         self._ended_at: datetime | None = None
+        self._gave_up_at: datetime | None = None
+        self._said: dict[str, datetime] = {}
 
     @property
     def active(self) -> bool:
@@ -111,8 +131,12 @@ class ForcedClose:
         """Called on every sample while the condition holds; one close runs at a time."""
         if self.active:
             return
+        if self._gave_up_at is not None and now - self._gave_up_at < REMIND_EVERY:
+            # It could not close last time and said so; it tries, and says, again later.
+            return
+        self._gave_up_at = None
         self.reason = reason
-        self._events.alert(f"forced close: {reason}")
+        self._say("start", f"forced close: {reason}", now)
         # What the strategy has working must not add to what is being closed.
         self._orders.cancel_all()
         self.tick(now)
@@ -123,7 +147,8 @@ class ForcedClose:
         if self._working is not None:
             state = self._orders.states().get(self._working.item)
             if state is None or state.status not in FINAL:
-                self._reprice_if_moved(now)
+                if state is not None and state.status in AT_VENUE:
+                    self._reprice_if_moved(now)
                 return
             self._working, self._ended_at = None, now
         if self._ended_at is not None and now - self._ended_at < SETTLE:
@@ -131,7 +156,7 @@ class ForcedClose:
         shorts = [p for p in self._view.positions() if p.contracts < 0]
         if not shorts:
             self._events.alert(f"forced close done: {self.reason}")
-            self.reason, self._ended_at = None, None
+            self.reason, self._ended_at, self._said = None, None, {}
             return
         position = shorts[0]
         price = self._price(position.contract)
@@ -142,22 +167,36 @@ class ForcedClose:
         if not opened and pending:
             # A buy still working (one just canceled, until the signer confirms) may fill.
             return
-        if not opened:
-            self._events.alert(
-                f"forced close: no open of the strategy's left to close {symbol}; "
-                "a human must close it"
+        if not opened or opened[0].earlier_path:
+            why = (
+                "it was opened on the built-in strategy's earlier path, which this path cannot "
+                "name in a close"
+                if opened
+                else "no open of the strategy's is left to name"
             )
-            self.reason = None
+            self._say("give-up", f"forced close cannot close {symbol}: {why}; a human must", now)
+            self.reason, self._gave_up_at = None, now
             return
-        parent, left = opened[0]
-        contracts = min(-position.contracts, left)
-        intent = self._intent(position.contract, contracts, price, parent)
+        contracts = min(-position.contracts, opened[0].left)
+        intent = self._intent(position.contract, contracts, price, opened[0].item)
         routed = self._router.submit(intent, now)
         if isinstance(routed, Rejection):
-            self._events.alert(f"forced close refused, will retry: {routed.rule}: {routed.detail}")
+            self._say(
+                f"refused {routed.rule}",
+                f"forced close refused, will retry: {routed.rule}: {routed.detail}",
+                now,
+            )
             self._ended_at = now
             return
-        self._working = _Working(routed.order_id, position.contract, price, now)
+        self._working = _Working(routed.order_id, position.contract, price, contracts, now)
+
+    def _say(self, key: str, text: str, now: datetime) -> None:
+        """Once, then again only every `REMIND_EVERY` while the same thing goes on."""
+        said = self._said.get(key)
+        if said is not None and now - said < REMIND_EVERY:
+            return
+        self._said[key] = now
+        self._events.alert(text if said is None else f"still: {text}")
 
     def _reprice_if_moved(self, now: datetime) -> None:
         working = self._working
@@ -170,13 +209,22 @@ class ForcedClose:
         held = next((p for p in self._view.positions() if p.contract == working.contract), None)
         if held is None or held.contracts >= 0:
             return
-        intent = self._intent(working.contract, -held.contracts, price, None)
+        state = self._orders.states().get(working.item)
+        left = working.contracts - (Decimal(state.filled) if state is not None else Decimal(0))
+        contracts = min(left, -held.contracts)
+        if contracts <= 0:
+            return
+        intent = self._intent(working.contract, contracts, price, None)
         routed = self._router.reprice(working.item, intent, now)
         if isinstance(routed, Rejection):
-            self._events.alert(f"forced close reprice refused: {routed.rule}: {routed.detail}")
+            self._say(
+                f"reprice refused {routed.rule}",
+                f"forced close reprice refused: {routed.rule}: {routed.detail}",
+                now,
+            )
             working.sent_at = now
             return
-        self._working = _Working(routed.order_id, working.contract, price, now)
+        self._working = _Working(routed.order_id, working.contract, price, contracts, now)
 
     def _price(self, contract: OptionContract) -> Decimal | None:
         """The ask, never above the gate's ceiling over mark; None without a mark."""
@@ -211,20 +259,25 @@ def _filled(states: Mapping[str, ItemState], chain: list[str]) -> Decimal:
     return sum((Decimal(states[i].filled) for i in chain if i in states), Decimal(0))
 
 
-def unclosed_opens(orders: Orders, symbol: str) -> tuple[list[tuple[str, Decimal]], bool]:
+def _symbol(written: Written) -> str:
+    """The venue's symbol an item names; the earlier path's items add the venue to it."""
+    return str(written.action["order"]["instrument"]).split(".", 1)[0]
+
+
+def unclosed_opens(orders: Orders, symbol: str) -> tuple[list[Unclosed], bool]:
     """The strategy's opens on `symbol` with fill not yet bought back, newest first.
 
-    Each with the item now standing for it, which a close names, and what is left: what its
-    chain filled, less what the closes naming that chain filled or may still fill. The
-    signing machine holds each close to what its open left; so does this. Second, whether
-    a close on `symbol` is still working.
+    What is left of each is what its chain filled, less what the closes naming that chain
+    filled or may still fill. The signing machine holds each close to what its open left;
+    so does this. Opens of the built-in strategy's earlier path (version 1 items) count
+    too. Second, whether a close on `symbol` is still working.
     """
     states = orders.states()
     out = []
     pending = False
-    closes = orders.recent(BOOK_ITEMS, "close")
-    for written in orders.recent(BOOK_ITEMS, "open"):
-        if written.action["order"]["instrument"] != symbol:
+    closes = orders.history(BOOK_ITEMS, "close")
+    for written in orders.history(BOOK_ITEMS, "open"):
+        if _symbol(written) != symbol:
             continue
         chain = _chain(orders, written.id)
         left = _filled(states, chain)
@@ -239,7 +292,7 @@ def unclosed_opens(orders: Orders, symbol: str) -> tuple[list[tuple[str, Decimal
             else:
                 left -= _filled(states, close_chain)
         if left > 0:
-            out.append((chain[-1], left))
+            out.append(Unclosed(chain[-1], left, written.request_id is None))
     return out, pending
 
 
@@ -256,8 +309,8 @@ def local_book(
     book: dict[str, Decimal] = {}
     terms: dict[str, OptionContract] = {}
     for kind, sign in (("open", Decimal(-1)), ("close", Decimal(1))):
-        for written in orders.recent(BOOK_ITEMS, kind):
-            instrument = written.action["order"]["instrument"]
+        for written in orders.history(BOOK_ITEMS, kind):
+            instrument = _symbol(written)
             filled = Decimal(0)
             item: str | None = written.id
             while item is not None:
@@ -378,7 +431,7 @@ class Guard:
         """The instrument and side of one of the strategy's items, from the item store."""
         if item not in self._described:
             parents: dict[str, str] = {}
-            for written in self._orders.recent(BOOK_ITEMS):
+            for written in self._orders.history(BOOK_ITEMS):
                 order = written.action.get("order")
                 if order is not None:
                     self._described[written.id] = (order["instrument"], order["side"])

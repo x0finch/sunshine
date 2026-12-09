@@ -203,6 +203,8 @@ class RecordingEvents:
     rejects: list[tuple[str, str]] = field(default_factory=list)
     states: list[tuple[TradingState, TradingState, str]] = field(default_factory=list)
     orders: list[tuple[str, bool]] = field(default_factory=list)
+    # Each order as the operator's message about it describes it.
+    intents: list[OrderIntent] = field(default_factory=list)
     fills: list[FillRecord] = field(default_factory=list)
 
     def decision(
@@ -224,6 +226,7 @@ class RecordingEvents:
 
     def order_submitted(self, intent: OrderIntent, order_id: str, dry_run: bool) -> None:
         self.orders.append((order_id, dry_run))
+        self.intents.append(intent)
 
 
 RECEIPT_KEY = Ed25519PrivateKey.generate()
@@ -305,6 +308,15 @@ class MemoryItemTables:
             if s == strategy
             and i["body"].get("request_id") is not None
             and kind in (None, i["body"]["action"]["kind"])
+        ]
+        return found[:limit]
+
+    def history(self, strategy: str, limit: int, kind: str | None) -> list[dict[str, Any]]:
+        self._check()
+        found = [
+            self._row(i)
+            for i, s, _ in reversed(self.items)
+            if s == strategy and kind in (None, i["body"]["action"]["kind"])
         ]
         return found[:limit]
 

@@ -534,9 +534,13 @@ it to its node with `ImportableStrategyConfig`, as the built-in strategies are l
   a difference halts), and the trading state, which only tightens. When the monitor calls
   for a forced close, the warden cancels the strategy's working orders and buys each short
   back itself, through the same gate and `OrderRouter`: one order at a time, naming the
-  open it closes, at the ask but never above mark plus `max_buy_premium_to_mark`, repriced
-  at most every 30 seconds. While it runs, the warden refuses every order of the code's
-  but a cancel. A halt written to the main database (by the operator's bot, the supervisor
+  open it closes, at the ask but never above mark plus `max_buy_premium_to_mark`. A close
+  waiting for its approval is never repriced, so a human approving it never has it voided
+  under them; once the signing machine has sent it, it follows the ask at most every 30
+  seconds, each reprice asking only for what is left of it. While it runs, the warden
+  refuses every order of the code's but a cancel. What it cannot fix alone (a refusal, a
+  short no open of the strategy's explains) it says once and then every 15 minutes while
+  it lasts. A halt written to the main database (by the operator's bot, the supervisor
   or a human) pulls the strategy's working orders too.
 - **Beside its orders**, the warden offers the code two things, through
   `arb.hosted.facilities`:

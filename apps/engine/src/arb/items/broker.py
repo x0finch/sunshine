@@ -90,6 +90,9 @@ class SignerBroker:
     def recent(self, limit: int, kind: str | None = None) -> list[Written]:
         return self._client.recent(limit, kind)
 
+    def history(self, limit: int, kind: str | None = None) -> list[Written]:
+        return self._client.history(limit, kind)
+
     def replacing(self, parent: str) -> list[Written]:
         return self._client.replacing(parent)
 
