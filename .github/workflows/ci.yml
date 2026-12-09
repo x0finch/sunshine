@@ -12,6 +12,14 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    # For tests/test_databases_pg.py, which is skipped without ITEM_STORE_TEST_URL.
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 10
     defaults:
       run:
         working-directory: apps/engine
@@ -25,6 +33,8 @@ jobs:
       - run: uv run ruff format --check .
       - run: uv run mypy
       - run: uv run pytest -q
+        env:
+          ITEM_STORE_TEST_URL: postgresql://postgres@localhost:5432/postgres
 
   ts:
     runs-on: ubuntu-latest
