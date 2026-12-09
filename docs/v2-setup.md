@@ -256,7 +256,7 @@ navigation is at the top of every page: **审批** (approvals), **策略** (stra
   keyboard focus is inside it (Tab reaches them). On a touch screen they are always shown.
 - **Light and dark** follow your system setting.
 
-### Strategies an agent proposes (MVP, being built)
+### Strategies an agent proposes
 
 An agent proposes a strategy through the console as a manifest (`contracts/schemas/manifest.schema.json`),
 with a code bundle and settings when it is hosted. The console stores each by
