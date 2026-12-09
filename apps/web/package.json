@@ -6,14 +6,17 @@
     "dev": "vp dev --port 3000",
     "build": "vp build",
     "start": "srvx serve --prod --entry dist/server/server.js --static ../client",
-    "test": "vp test",
+    "test": "vp test --project unit",
+    "test:db": "vp test --project db",
     "typecheck": "tsc --noEmit",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "node src/lib/server/migrate.ts"
   },
   "dependencies": {
+    "@better-auth/api-key": "^1.7.30",
     "@fontsource-variable/geist": "^5.3.1",
     "@fontsource-variable/geist-mono": "^5.3.1",
+    "@modelcontextprotocol/server": "^2.5.0",
     "@scure/base": "^2.4.0",
     "@simplewebauthn/browser": "^14.0.0",
     "@sunshine/ui": "workspace:*",
@@ -24,13 +27,16 @@
     "canonicalize": "catalog:",
     "drizzle-orm": "catalog:",
     "pg": "catalog:",
+    "rate-limiter-flexible": "^11.7.1",
     "react": "catalog:",
     "react-dom": "catalog:",
     "reicon-react": "1.2.6",
     "srvx": "^1.0.8",
-    "tailwindcss": "^4.3.5"
+    "tailwindcss": "^4.3.5",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@modelcontextprotocol/client": "^2.5.0",
     "@types/node": "catalog:",
     "@types/pg": "catalog:",
     "@types/react": "catalog:",

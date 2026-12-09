@@ -1,3 +1,4 @@
+import { apiKey } from "@better-auth/api-key";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { APIError } from "better-auth/api";
@@ -22,16 +23,30 @@ export function allowedEmails(): Set<string> {
   );
 }
 
+let database: ReturnType<typeof connect> | undefined;
+
+function connect() {
+  return drizzle(new pg.Pool({ connectionString: required("WEB_DATABASE_URL"), max: 5 }), {
+    schema,
+  });
+}
+
+/** The web schema, through the console's own account. */
+export function db() {
+  database ??= connect();
+  return database;
+}
+
+export const TOKEN_PREFIX = "sun_";
+export const MAX_TOKEN_DAYS = 365;
+
 let instance: ReturnType<typeof create> | undefined;
 
 function create() {
-  const db = drizzle(new pg.Pool({ connectionString: required("WEB_DATABASE_URL"), max: 5 }), {
-    schema,
-  });
   return betterAuth({
     baseURL: required("BETTER_AUTH_URL"),
     secret: required("BETTER_AUTH_SECRET"),
-    database: drizzleAdapter(db, { provider: "pg", schema }),
+    database: drizzleAdapter(db(), { provider: "pg", schema }),
     emailAndPassword: { enabled: true, autoSignIn: true, minPasswordLength: 12 },
     databaseHooks: {
       user: {
@@ -45,7 +60,29 @@ function create() {
         },
       },
     },
-    plugins: [tanstackStartCookies()],
+    // Agent tokens are issued, replaced and revoked only by the console's own server
+    // functions (`agents.ts`), which record who did it; the plugin's HTTP routes stay shut.
+    disabledPaths: [
+      "/api-key/create",
+      "/api-key/update",
+      "/api-key/delete",
+      "/api-key/list",
+      "/api-key/get",
+    ],
+    plugins: [
+      // A token is never a console session (`enableSessionForAPIKeys` stays off): it opens
+      // the MCP endpoint and nothing else.
+      apiKey({
+        defaultPrefix: TOKEN_PREFIX,
+        requireName: true,
+        enableMetadata: true,
+        keyExpiration: { minExpiresIn: 1, maxExpiresIn: MAX_TOKEN_DAYS },
+        // The plugin's window restarts only after a pause as long as the window, so a steady
+        // caller under the limit is refused in the end. `mcp/limits.ts` counts per minute.
+        rateLimit: { enabled: false },
+      }),
+      tanstackStartCookies(),
+    ],
   });
 }
 

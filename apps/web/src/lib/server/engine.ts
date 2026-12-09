@@ -3,6 +3,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { getRequestHeaders } from "@tanstack/react-start/server";
 import { auth } from "./auth.ts";
+import { engine } from "./engine-http.ts";
 
 export type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
 
@@ -22,19 +23,6 @@ export interface Assertion {
 async function signedIn(): Promise<void> {
   const session = await auth().api.getSession({ headers: getRequestHeaders() });
   if (!session) throw new Error("signed out");
-}
-
-async function engine(path: string, init: RequestInit = {}): Promise<Response> {
-  const base = process.env.ENGINE_URL;
-  const token = process.env.ENGINE_CONTROL_TOKEN;
-  if (!base || !token) throw new Error("ENGINE_URL and ENGINE_CONTROL_TOKEN must be set");
-  const headers = new Headers(init.headers);
-  headers.set("authorization", `Bearer ${token}`);
-  return fetch(new URL(path, base), {
-    ...init,
-    headers,
-    signal: AbortSignal.timeout(5000),
-  });
 }
 
 export const listPending = createServerFn({ method: "GET" }).handler(async () => {
