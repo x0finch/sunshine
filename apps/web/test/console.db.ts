@@ -728,6 +728,53 @@ describe("a strategy's state, as the human and its agent read it", () => {
     expect(await s.humanStrategy(m.id)).toMatchObject({ running: false });
   });
 
+  test("a second version goes from new_version to held through the console, the first still running (#48 B7)", async () => {
+    const s = service();
+    const m = await submitted();
+    const h = manifestHash(m);
+    await console_.requestEnable("agent-a", { strategy: m.id, manifest: h });
+    const first = await buildEnableV2(m, ITEM_KEY);
+    await console_.register({ registration: first, assertion: ASSERTION });
+    await host.decision("applied", { strategy: m.id, registration: first.id });
+    await supervisor(m.id, true, h, first.id);
+    await main(
+      "INSERT INTO strategy_secrets (strategy, kind, sealed, public_info) VALUES ($1, 'okx_read:main-read', 'SEALED', 'fp0123456789')",
+      [m.id],
+    );
+    const trade = { strategy: m.id, key_request: "7c".repeat(32), slot: "main-trade" };
+    await host.decision("applied", trade, { detail: "stored" });
+    expect(await stateOf(s, m.id)).toEqual({ state: "running", slots: [] });
+
+    const next = { ...m, title: "the second version", previous: h } as Manifest;
+    const hNext = manifestHash(next);
+    await console_.submitManifest("agent-a", { manifest: next, settings: SETTINGS });
+    await console_.requestEnable("agent-a", { strategy: m.id, manifest: hNext });
+    expect(await stateOf(s, m.id)).toEqual({ state: "new_version", slots: [] });
+
+    // The human signs the second version on the console; the signer holds it.
+    const second = await buildEnableV2(next, ITEM_KEY);
+    await console_.register({ registration: second, assertion: ASSERTION });
+    await host.decision(
+      "held",
+      { strategy: m.id, registration: second.id },
+      {
+        hold_ends: "2026-12-09T01:00:00Z",
+      },
+    );
+    expect(await stateOf(s, m.id)).toEqual({
+      state: "held",
+      slots: [],
+      hold_ends: "2026-12-09T01:00:00Z",
+    });
+    // The first version keeps running through the hold, until the supervisor applies the second.
+    expect(await s.humanStrategy(m.id)).toMatchObject({ running: true });
+    await supervisor(m.id, true, hNext, second.id);
+    expect(await s.humanStrategy(m.id)).toMatchObject({ running: true });
+    await host.decision("undone", { strategy: m.id, registration: second.id });
+    expect(await stateOf(s, m.id)).toEqual({ state: "taken_off", slots: [] });
+    expect(await s.humanStrategy(m.id)).toMatchObject({ running: false });
+  });
+
   test("taken off with nothing asked, refused with the signer's reason, undone in its hold", async () => {
     const s = service();
     const m = await submitted();
