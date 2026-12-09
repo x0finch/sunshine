@@ -40,6 +40,22 @@ export function db() {
 export const TOKEN_PREFIX = "sun_";
 export const MAX_TOKEN_DAYS = 365;
 
+/**
+ * Agent tokens are issued, replaced and revoked only by the console's own server functions
+ * (`agents.ts`), which record who did it; every HTTP route of the API key plugin stays shut.
+ * The last two have no HTTP path in the pinned version (they are server-only calls) and are
+ * listed so that they stay shut if a later version gives them one.
+ */
+export const API_KEY_PATHS = [
+  "/api-key/create",
+  "/api-key/update",
+  "/api-key/delete",
+  "/api-key/list",
+  "/api-key/get",
+  "/api-key/verify",
+  "/api-key/delete-all-expired-api-keys",
+] as const;
+
 let instance: ReturnType<typeof create> | undefined;
 
 function create() {
@@ -60,15 +76,7 @@ function create() {
         },
       },
     },
-    // Agent tokens are issued, replaced and revoked only by the console's own server
-    // functions (`agents.ts`), which record who did it; the plugin's HTTP routes stay shut.
-    disabledPaths: [
-      "/api-key/create",
-      "/api-key/update",
-      "/api-key/delete",
-      "/api-key/list",
-      "/api-key/get",
-    ],
+    disabledPaths: [...API_KEY_PATHS],
     plugins: [
       // A token is never a console session (`enableSessionForAPIKeys` stays off): it opens
       // the MCP endpoint and nothing else.
