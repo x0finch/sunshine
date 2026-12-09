@@ -11,6 +11,7 @@
         "description": "Sells one put about 14 days out, struck at the 30-day moving average.",
         "mode": "hosted",
         "subaccount": "sub-btc-01",
+        "subaccount_uid": "448811",
         "code": {
           "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
           "entry": "strategy:Strategy"
@@ -43,7 +44,7 @@
         "hosts": ["www.okx.com"],
         "previous": null
       },
-      "hash": "ef0e11ade1b6cb9c5377a11d04ec73d7246945d4378ddef8bb788300e3880a74"
+      "hash": "1bd85243d319b63bbb9c2635c868fc82e32c005d830a1006077b9ddee1e7ca56"
     },
     {
       "name": "remote",
@@ -55,6 +56,7 @@
         "description": "",
         "mode": "remote",
         "subaccount": "sub-btc-02",
+        "subaccount_uid": "448812",
         "risk": {
           "name": "risk.pm_updown.yaml",
           "hash": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
@@ -82,7 +84,7 @@
         "hosts": [],
         "previous": null
       },
-      "hash": "51af5351ec71aa7a090cbf9c58742c2460d4d4fa314c90951b53456b2668e180"
+      "hash": "577fbaf46784a7968e93a2da6bd33df8cda1df3137d28ba05790385e412a3ec2"
     },
     {
       "name": "remote, replacing the one above",
@@ -94,6 +96,7 @@
         "description": "",
         "mode": "remote",
         "subaccount": "sub-btc-02",
+        "subaccount_uid": "448812",
         "risk": {
           "name": "risk.pm_updown.yaml",
           "hash": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
@@ -119,9 +122,9 @@
           "max_notional": "2"
         },
         "hosts": [],
-        "previous": "51af5351ec71aa7a090cbf9c58742c2460d4d4fa314c90951b53456b2668e180"
+        "previous": "577fbaf46784a7968e93a2da6bd33df8cda1df3137d28ba05790385e412a3ec2"
       },
-      "hash": "65546e41f94ceb76a12fa3564905e296328349f2524abb1df7fe525883176872"
+      "hash": "adb645492a4147738c1848278c78072998c5626ffc824a5a8dcaa7d4b9e4edd2"
     }
   ],
   "invalid": [
@@ -136,6 +139,7 @@
         "description": "Sells one put about 14 days out, struck at the 30-day moving average.",
         "mode": "hosted",
         "subaccount": "sub-btc-01",
+        "subaccount_uid": "448811",
         "code": {
           "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
           "entry": "strategy:Strategy"
@@ -180,6 +184,7 @@
         "description": "Sells one put about 14 days out, struck at the 30-day moving average.",
         "mode": "hosted",
         "subaccount": "sub-btc-01",
+        "subaccount_uid": "448811",
         "code": {
           "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
           "entry": "strategy:Strategy"
@@ -224,6 +229,7 @@
         "description": "Sells one put about 14 days out, struck at the 30-day moving average.",
         "mode": "hosted",
         "subaccount": "sub-btc-01",
+        "subaccount_uid": "448811",
         "code": {
           "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
           "entry": "strategy:Strategy"
@@ -263,6 +269,7 @@
         "description": "Sells one put about 14 days out, struck at the 30-day moving average.",
         "mode": "hosted",
         "subaccount": "sub-btc-01",
+        "subaccount_uid": "448811",
         "code": {
           "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
           "entry": "strategy:Strategy"
@@ -302,6 +309,7 @@
         "description": "Sells one put about 14 days out, struck at the 30-day moving average.",
         "mode": "hosted",
         "subaccount": "sub-btc-01",
+        "subaccount_uid": "448811",
         "code": {
           "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
           "entry": "strategy:Strategy"
@@ -346,6 +354,7 @@
         "description": "Sells one put about 14 days out, struck at the 30-day moving average.",
         "mode": "hosted",
         "subaccount": "sub-btc-01",
+        "subaccount_uid": "448811",
         "code": {
           "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
           "entry": "strategy:Strategy"
@@ -395,6 +404,7 @@
         "description": "Sells one put about 14 days out, struck at the 30-day moving average.",
         "mode": "hosted",
         "subaccount": "sub-btc-01",
+        "subaccount_uid": "448811",
         "code": {
           "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
           "entry": "strategy:Strategy"
@@ -438,6 +448,7 @@
         "description": "Sells one put about 14 days out, struck at the 30-day moving average.",
         "mode": "hosted",
         "subaccount": "sub-btc-01",
+        "subaccount_uid": "448811",
         "code": {
           "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
           "entry": "strategy:Strategy"
@@ -481,6 +492,7 @@
         "description": "Sells one put about 14 days out, struck at the 30-day moving average.",
         "mode": "hosted",
         "subaccount": "sub-btc-01",
+        "subaccount_uid": "448811",
         "code": {
           "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
           "entry": "strategy:Strategy"
@@ -525,6 +537,7 @@
         "description": "Sells one put about 14 days out, struck at the 30-day moving average.",
         "mode": "hosted",
         "subaccount": "sub-btc-01",
+        "subaccount_uid": "448811",
         "code": {
           "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
           "entry": "strategy:Strategy"
@@ -569,6 +582,7 @@
         "description": "Sells one put about 14 days out, struck at the 30-day moving average.",
         "mode": "hosted",
         "subaccount": "sub-btc-01",
+        "subaccount_uid": "448811",
         "code": {
           "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
           "entry": "strategy:Strategy"
@@ -614,6 +628,7 @@
         "description": "Sells one put about 14 days out, struck at the 30-day moving average.",
         "mode": "hosted",
         "subaccount": "sub-btc-01",
+        "subaccount_uid": "448811",
         "settings_hash": "0dd0b1aef4095ac1453b14e69950db3e5c42b6b646642fa6b332bdeb140b6062",
         "risk": {
           "name": "risk.yaml",
@@ -654,6 +669,7 @@
         "description": "Sells one put about 14 days out, struck at the 30-day moving average.",
         "mode": "hosted",
         "subaccount": "sub-btc-01",
+        "subaccount_uid": "448811",
         "code": {
           "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
           "entry": "strategy:Strategy"
@@ -697,6 +713,7 @@
         "description": "",
         "mode": "remote",
         "subaccount": "sub-btc-02",
+        "subaccount_uid": "448812",
         "risk": {
           "name": "risk.pm_updown.yaml",
           "hash": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
@@ -740,6 +757,7 @@
         "description": "",
         "mode": "remote",
         "subaccount": "sub-btc-02",
+        "subaccount_uid": "448812",
         "risk": {
           "name": "risk.pm_updown.yaml",
           "hash": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
@@ -780,6 +798,7 @@
         "description": "Sells one put about 14 days out, struck at the 30-day moving average.",
         "mode": "local",
         "subaccount": "sub-btc-01",
+        "subaccount_uid": "448811",
         "code": {
           "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
           "entry": "strategy:Strategy"
@@ -824,6 +843,7 @@
         "description": "Sells one put about 14 days out, struck at the 30-day moving average.",
         "mode": "hosted",
         "subaccount": "sub-btc-01",
+        "subaccount_uid": "448811",
         "code": {
           "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
           "entry": "../x:Strategy"
@@ -868,6 +888,7 @@
         "description": "Sells one put about 14 days out, struck at the 30-day moving average.",
         "mode": "hosted",
         "subaccount": "sub-btc-01",
+        "subaccount_uid": "448811",
         "code": {
           "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
           "entry": "strategy:Strategy"
@@ -912,6 +933,7 @@
         "description": "Sells one put about 14 days out, struck at the 30-day moving average.",
         "mode": "hosted",
         "subaccount": "sub-btc-01",
+        "subaccount_uid": "448811",
         "code": {
           "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
           "entry": "strategy:Strategy"
@@ -956,6 +978,7 @@
         "description": "Sells one put about 14 days out, struck at the 30-day moving average.",
         "mode": "hosted",
         "subaccount": "sub-btc-01",
+        "subaccount_uid": "448811",
         "code": {
           "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
           "entry": "strategy:Strategy"
@@ -1000,6 +1023,7 @@
         "description": "Sells one put about 14 days out, struck at the 30-day moving average.",
         "mode": "hosted",
         "subaccount": "sub-btc-01",
+        "subaccount_uid": "448811",
         "code": {
           "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
           "entry": "strategy:Strategy"
@@ -1033,6 +1057,140 @@
       }
     },
     {
+      "name": "no subaccount uid",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "strategy_manifest",
+        "id": "SmaStrike-002",
+        "title": "Sell two-week BTC puts at the 30-day average",
+        "description": "Sells one put about 14 days out, struck at the 30-day moving average.",
+        "mode": "hosted",
+        "subaccount": "sub-btc-01",
+        "code": {
+          "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
+          "entry": "strategy:Strategy"
+        },
+        "settings_hash": "0dd0b1aef4095ac1453b14e69950db3e5c42b6b646642fa6b332bdeb140b6062",
+        "risk": {
+          "name": "risk.yaml",
+          "hash": "abababababababababababababababababababababababababababababababab"
+        },
+        "keys": [
+          {
+            "slot": "main-trade",
+            "venue": "okx",
+            "permission": "trade"
+          },
+          {
+            "slot": "main-read",
+            "venue": "okx",
+            "permission": "read"
+          }
+        ],
+        "limits": {
+          "instruments": ["BTC-USD-"],
+          "max_size": "5",
+          "price_band": "0.05",
+          "max_orders_per_day": 5,
+          "max_open_contracts": "20",
+          "max_notional": "2"
+        },
+        "hosts": ["www.okx.com"],
+        "previous": null
+      }
+    },
+    {
+      "name": "a subaccount uid that is not digits",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "strategy_manifest",
+        "id": "SmaStrike-002",
+        "title": "Sell two-week BTC puts at the 30-day average",
+        "description": "Sells one put about 14 days out, struck at the 30-day moving average.",
+        "mode": "hosted",
+        "subaccount": "sub-btc-01",
+        "subaccount_uid": "sub-01",
+        "code": {
+          "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
+          "entry": "strategy:Strategy"
+        },
+        "settings_hash": "0dd0b1aef4095ac1453b14e69950db3e5c42b6b646642fa6b332bdeb140b6062",
+        "risk": {
+          "name": "risk.yaml",
+          "hash": "abababababababababababababababababababababababababababababababab"
+        },
+        "keys": [
+          {
+            "slot": "main-trade",
+            "venue": "okx",
+            "permission": "trade"
+          },
+          {
+            "slot": "main-read",
+            "venue": "okx",
+            "permission": "read"
+          }
+        ],
+        "limits": {
+          "instruments": ["BTC-USD-"],
+          "max_size": "5",
+          "price_band": "0.05",
+          "max_orders_per_day": 5,
+          "max_open_contracts": "20",
+          "max_notional": "2"
+        },
+        "hosts": ["www.okx.com"],
+        "previous": null
+      }
+    },
+    {
+      "name": "a subaccount uid as a number",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "strategy_manifest",
+        "id": "SmaStrike-002",
+        "title": "Sell two-week BTC puts at the 30-day average",
+        "description": "Sells one put about 14 days out, struck at the 30-day moving average.",
+        "mode": "hosted",
+        "subaccount": "sub-btc-01",
+        "subaccount_uid": 448811,
+        "code": {
+          "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
+          "entry": "strategy:Strategy"
+        },
+        "settings_hash": "0dd0b1aef4095ac1453b14e69950db3e5c42b6b646642fa6b332bdeb140b6062",
+        "risk": {
+          "name": "risk.yaml",
+          "hash": "abababababababababababababababababababababababababababababababab"
+        },
+        "keys": [
+          {
+            "slot": "main-trade",
+            "venue": "okx",
+            "permission": "trade"
+          },
+          {
+            "slot": "main-read",
+            "venue": "okx",
+            "permission": "read"
+          }
+        ],
+        "limits": {
+          "instruments": ["BTC-USD-"],
+          "max_size": "5",
+          "price_band": "0.05",
+          "max_orders_per_day": 5,
+          "max_open_contracts": "20",
+          "max_notional": "2"
+        },
+        "hosts": ["www.okx.com"],
+        "previous": null
+      }
+    },
+    {
       "name": "an unknown field",
       "by": "schema",
       "record": {
@@ -1043,6 +1201,7 @@
         "description": "Sells one put about 14 days out, struck at the 30-day moving average.",
         "mode": "hosted",
         "subaccount": "sub-btc-01",
+        "subaccount_uid": "448811",
         "code": {
           "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
           "entry": "strategy:Strategy"
@@ -1088,6 +1247,7 @@
         "description": "Sells one put about 14 days out, struck at the 30-day moving average.",
         "mode": "hosted",
         "subaccount": "sub-btc-01",
+        "subaccount_uid": "448811",
         "code": {
           "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
           "entry": "strategy:Strategy"

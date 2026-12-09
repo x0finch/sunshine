@@ -24,6 +24,7 @@ const manifest = z.strictObject({
   description: z.string(),
   mode: z.enum(["hosted", "remote"]),
   subaccount: z.string().min(1),
+  subaccount_uid: z.string().regex(/^[0-9]{1,32}$/),
   code: z.strictObject({ hash, entry: z.string() }).optional(),
   settings_hash: hash.optional(),
   risk: z.strictObject({ name: z.string(), hash }),
@@ -151,6 +152,7 @@ export function manifestChanges(next: Manifest, approved: Manifest): Change[] {
   add("说明", approved.description, next.description);
   add("模式", MODE[approved.mode], MODE[next.mode]);
   add("子账户", approved.subaccount, next.subaccount);
+  add("子账户 UID", approved.subaccount_uid, next.subaccount_uid);
   add(
     "策略代码",
     approved.code ? shortCode(approved.code.hash) : NONE,

@@ -94,7 +94,7 @@ export function registrationConfirm(code: string, d: Decision, holdSeconds: numb
   } else {
     const m = d.manifest;
     lines.push(
-      `策略 ${d.strategy} · 子账户 ${d.subaccount}`,
+      `策略 ${d.strategy} · 子账户 ${d.subaccount}（UID ${m.subaccount_uid}）`,
       `模式 ${MODE[m.mode]}`,
       `策略描述 ${shortCode(d.hash)}`,
     );

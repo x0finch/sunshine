@@ -1,3 +1,4 @@
+import type { DecisionFields } from "../src/types.ts";
 import { generateKeyPairSync } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { sql } from "drizzle-orm";
@@ -57,12 +58,14 @@ async function setup(
   const store = new Store();
   const alerts: string[] = [];
   const calls: string[] = [];
+  // The account OKX says the key belongs to: by default the manifest's subaccount.
+  const account = { uid: MANIFEST.subaccount_uid, mainUid: "448800" };
   const venues = new VenueBook({
     demo: true,
     fetch: (async (url: string) => {
       calls.push(new URL(url).pathname);
       const data = url.includes("account/config")
-        ? [{ perm, ip }]
+        ? [{ perm, ip, ...account }]
         : [{ ordId: "1", sCode: "0", sMsg: "" }];
       return new Response(JSON.stringify({ code: "0", msg: "", data }));
     }) as typeof fetch,
@@ -108,7 +111,7 @@ async function setup(
     store.rows.push(row);
     return row;
   };
-  return { keys, store, vault, db, venues, alerts, calls, submit, passkey };
+  return { keys, store, vault, db, venues, alerts, calls, submit, passkey, account };
 }
 
 describe("key intake", () => {
@@ -176,6 +179,29 @@ describe("key intake", () => {
     expect(await t.vault.get(NAME)).toBeNull();
     expect(t.venues.has(NAME)).toBe(false);
   });
+
+  it.each([
+    ["another subaccount's", { uid: "999999" }, /not of the manifest's subaccount/],
+    ["the main account's", { uid: "448800" }, /main account's key/],
+  ])(
+    "refuses %s key with a refused receipt, naming why and nothing of the key",
+    async (_, uid, why) => {
+      const decisions: DecisionFields[] = [];
+      const t = await setup(undefined, undefined, {
+        record: async (fields) => {
+          decisions.push(fields);
+        },
+      });
+      Object.assign(t.account, uid);
+      t.submit();
+      await t.keys.tick();
+      expect(await t.vault.get(NAME)).toBeNull();
+      expect(t.venues.has(NAME)).toBe(false);
+      const refused = decisions.find((d) => d.status === "refused");
+      expect(refused?.detail).toMatch(why);
+      expect(JSON.stringify(decisions)).not.toMatch(/ak-1|sk-1|999999/);
+    },
+  );
 
   it("refuses version 1, expired, replayed, misdirected, unsigned and swapped requests", async () => {
     const t = await setup();

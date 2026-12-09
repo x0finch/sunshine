@@ -33,6 +33,7 @@ export const MANIFEST: Manifest = Object.freeze({
   description: "Sells one put about 14 days out, struck at the 30-day moving average.",
   mode: "remote",
   subaccount: "sma",
+  subaccount_uid: "448801",
   risk: { name: "risk.yaml", hash: "ab".repeat(32) },
   keys: [
     { slot: "main-trade", venue: "okx", permission: "trade" },

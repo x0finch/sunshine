@@ -61,6 +61,7 @@ def hosted() -> dict[str, Any]:
         "description": ("Sells one put about 14 days out, struck at the 30-day moving average."),
         "mode": "hosted",
         "subaccount": "sub-btc-01",
+        "subaccount_uid": "448811",
         "code": {"hash": body_hash(BUNDLE), "entry": "strategy:Strategy"},
         "settings_hash": body_hash(SETTINGS),
         "risk": {"name": "risk.yaml", "hash": "ab" * 32},
@@ -80,6 +81,7 @@ def remote(previous: str | None = None) -> dict[str, Any]:
         "description": "",
         "mode": "remote",
         "subaccount": "sub-btc-02",
+        "subaccount_uid": "448812",
         # A risk file whose name has a dot after "risk", as config/risk.pm_updown.yaml.
         "risk": {"name": "risk.pm_updown.yaml", "hash": "cd" * 32},
         "keys": copy.deepcopy(KEYS),
@@ -144,6 +146,9 @@ def manifests() -> dict[str, Any]:
             "a risk file outside the release's risk files", changed(h, "risk/name", "../risk.yaml")
         ),
         invalid("no previous field", changed(h, "previous", ...)),
+        invalid("no subaccount uid", changed(h, "subaccount_uid", ...)),
+        invalid("a subaccount uid that is not digits", changed(h, "subaccount_uid", "sub-01")),
+        invalid("a subaccount uid as a number", changed(h, "subaccount_uid", 448811)),
         invalid("an unknown field", changed(h, "owner", "agent")),
         invalid("a strategy id that is a path", changed(h, "id", "../SmaStrike")),
     ]

@@ -101,8 +101,12 @@ class PgRefusals:
 KeyCheck = Callable[[ApiKey], Mapping[str, Any] | None]
 
 
-def read_key_refusal(config: Mapping[str, Any] | None) -> str | None:
-    """Why the venue's answer about a key rules it out of a read slot (docs/findings.md)."""
+def read_key_refusal(config: Mapping[str, Any] | None, subaccount_uid: str) -> str | None:
+    """Why the venue's answer about a key rules it out of a read slot (docs/findings.md).
+
+    `uid` is the account the key belongs to and `mainUid` its main account; the reason names
+    which check failed and nothing the venue reported.
+    """
     if config is None:
         return "OKX did not answer the key check"
     perms = {p.strip() for p in str(config.get("perm", "")).split(",")}
@@ -112,6 +116,11 @@ def read_key_refusal(config: Mapping[str, Any] | None) -> str | None:
         return "the key can trade"
     if "read_only" not in perms:
         return "the key is not read-only"
+    uid = str(config.get("uid", ""))
+    if uid == "" or uid == str(config.get("mainUid", "")):
+        return "the key is a main account's key"
+    if uid != subaccount_uid:
+        return "the key is not of the manifest's subaccount (uid)"
     return None
 
 
@@ -203,9 +212,11 @@ class ReadKeyIntake:
         reason = check_request(row.id, body, slot, row.envelope, self._now(), "supervisor")
         if reason is not None:
             return f"refused: {reason}", None
-        return self._store(row, strategy, slot)
+        return self._store(row, strategy, slot, str(manifest["subaccount_uid"]))
 
-    def _store(self, row: KeyRequestRow, strategy: str, slot: str) -> tuple[str, str | None]:
+    def _store(
+        self, row: KeyRequestRow, strategy: str, slot: str, subaccount_uid: str
+    ) -> tuple[str, str | None]:
         if self._tables.used(row.id):
             return "refused: request already used", None
         if not passkey.verify(row.id, row.assertion, self._passkey):
@@ -214,7 +225,7 @@ class ReadKeyIntake:
             key = open_envelope(row.envelope, self._key, "supervisor")
         except Exception:
             return "refused: envelope did not open", None
-        refusal = read_key_refusal(self._check_key(key))
+        refusal = read_key_refusal(self._check_key(key), subaccount_uid)
         if refusal is not None:
             # Not marked used: the venue not answering may pass on a later attempt.
             return f"refused: {refusal}", None

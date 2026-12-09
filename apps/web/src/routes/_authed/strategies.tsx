@@ -44,6 +44,7 @@ function FromTemplate() {
     template: "sma_strike",
     id: "",
     subaccount: "",
+    subaccountUid: "",
     settingsFile: "strategy.sma_strike.yaml",
     checkTime: "",
     riskFile: "risk.yaml",
@@ -81,6 +82,7 @@ function FromTemplate() {
       <Title>从模板新建 · {TEMPLATES[form.template].title}</Title>
       <Field label="策略 ID" value={form.id} onChange={set("id")} placeholder="SmaStrike-002" />
       <Field label="子账户" value={form.subaccount} onChange={set("subaccount")} />
+      <Field label="子账户 UID" value={form.subaccountUid} onChange={set("subaccountUid")} />
       <Field label="参数文件" value={form.settingsFile} onChange={set("settingsFile")} />
       <Field
         label="检查时间（UTC）"

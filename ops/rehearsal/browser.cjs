@@ -163,6 +163,8 @@ async function type(locator, text) {
   await go(page, `${base}/strategies`, "3. Start the option seller from its template: no deploy, no agent");
   await type(page.getByLabel("策略 ID", { exact: true }), "SmaStrike-001");
   await type(page.getByLabel("子账户", { exact: true }), "sma");
+  // As OKX shows it for the subaccount (fake-okx.mjs).
+  await type(page.getByLabel("子账户 UID", { exact: true }), "448801");
   await type(page.getByLabel("检查时间（UTC）", { exact: true }), hour);
   await page.screenshot({ path: `${dir}/2-template.png`, fullPage: true });
   await page.getByRole("button", { name: "提交审核" }).click();

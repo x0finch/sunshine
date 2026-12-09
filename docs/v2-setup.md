@@ -157,8 +157,18 @@ The option seller is started from its template; any other strategy is proposed b
 (below). Both are manifests, approved the same way.
 
 On the console's **策略** (strategies) page, **从模板新建** (new from template) takes the
-strategy's id, its OKX subaccount, its settings file and check time (empty keeps the file's
-time), the risk file and the manifest's limits. **提交审核** stores the template's code, the
+strategy's id, its OKX subaccount, the subaccount's **UID** (子账户 UID), its settings file
+and check time (empty keeps the file's time), the risk file and the manifest's limits.
+
+The UID is OKX's account id of the subaccount, digits only. It is the `uid` OKX's
+`GET /api/v5/account/config` reports for any key of that subaccount (docs/findings.md); in
+OKX's web app it is the UID shown for the subaccount in the main account's sub-account list
+and on the subaccount's own profile (the exact screen was not checked; the API's value is
+the one that counts). It goes into the manifest, so your passkey approves it with
+everything else; the review page and the signer's Telegram confirmation show it next to the
+subaccount's name. Every key entered later is checked against it: the signer and the
+supervisor each ask OKX which account a key belongs to, and refuse a key of another account
+or of the main account. **提交审核** stores the template's code, the
 settings and the manifest in the main database, as submitted by you, and opens the
 manifest's review page. The form cannot raise a cap: the signer and the gate still apply
 `config/risk*.yaml` and their own rules. Within a few seconds the supervisor makes the
@@ -169,7 +179,10 @@ holds the registration like any approval and only then trusts that item key.
 In OKX, for each strategy's subaccount, create two API keys: a trade key with Read and
 Trade only (no Withdraw), bound to the signer's egress IP; a read-only key with Read only,
 bound to the engine's egress IP. The console's key pages do not repeat this; the signer and
-the strategy process check it and refuse a key that is anything else. Start with demo-trading keys (`ARB_ENV=demo`, signer `env: preview`).
+the supervisor check it and refuse a key that is anything else, or that belongs to an
+account other than the manifest's subaccount UID. A refused read key is shown on the
+**密钥** page with the reason (拒绝原因) and sent as an alert; a refused trade key is the
+signer's receipt and Telegram message. Start with demo-trading keys (`ARB_ENV=demo`, signer `env: preview`).
 
 On the console's **密钥** (keys) page, open the strategy, check that both fingerprints
 (签名机公钥指纹, 进程管理器公钥指纹) match step 1, fill in one key per slot of its

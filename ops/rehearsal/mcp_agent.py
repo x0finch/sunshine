@@ -103,6 +103,10 @@ def submit(request: dict[str, Any]) -> tuple[bool, Any]:
     return error, out
 
 
+# The subaccounts' uids, as the stand-in venue reports them (fake-okx.mjs).
+UIDS = {"sub-agent-hosted": "448802", "sub-agent-remote": "448803"}
+
+
 def manifest(
     strategy: str, mode: str, subaccount: str, code: dict[str, Any] | None, settings: Any
 ) -> dict[str, Any]:
@@ -114,6 +118,7 @@ def manifest(
         "description": "Proposed by the rehearsal's agent over MCP.",
         "mode": mode,
         "subaccount": subaccount,
+        "subaccount_uid": UIDS[subaccount],
         "risk": {
             "name": "risk.yaml",
             "hash": hashlib.sha256((CONFIG / "risk.yaml").read_bytes()).hexdigest(),

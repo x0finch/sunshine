@@ -80,6 +80,7 @@ def manifest(mode: str = "hosted", **over: Any) -> dict[str, Any]:
         "description": "Sells one call near the 30-day average.",
         "mode": mode,
         "subaccount": "sub-agent",
+        "subaccount_uid": "448821",
         "risk": RISK,
         "keys": [
             {"slot": "main-trade", "venue": "okx", "permission": "trade"},
@@ -476,13 +477,17 @@ INTAKE_NOW = datetime(2026, 12, 9, 9, 0, tzinfo=UTC)
 class Venue:
     """What OKX says of a key (`/api/v5/account/config`); None when it does not answer."""
 
-    def __init__(self, perm: str | None = "read_only") -> None:
+    def __init__(self, perm: str | None = "read_only", uid: str | None = None) -> None:
         self.perm = perm
+        # The account the key belongs to: by default the vector manifest's subaccount.
+        self.uid = VECTOR_MANIFEST["subaccount_uid"] if uid is None else uid
         self.asked: list[str] = []
 
     def config(self, key: Any) -> dict[str, str] | None:
         self.asked.append(key.fingerprint())
-        return None if self.perm is None else {"perm": self.perm, "ip": ""}
+        if self.perm is None:
+            return None
+        return {"perm": self.perm, "ip": "", "uid": self.uid, "mainUid": "448800"}
 
 
 class Refused:
@@ -577,12 +582,16 @@ def test_the_supervisor_refuses_a_read_key_outside_the_approved_manifest(change:
         ("read_only,withdraw", "the key can withdraw"),
         ("", "the key is not read-only"),
         (None, "OKX did not answer the key check"),
+        ("uid:999999", "the key is not of the manifest's subaccount (uid)"),
+        ("uid:448800", "the key is a main account's key"),
     ],
 )
 def test_a_read_key_the_venue_does_not_call_read_only_is_refused_and_the_human_told_why(
     perm: str | None, reason: str
 ) -> None:
-    venue, refused = Venue(perm), Refused()
+    # "uid:<n>": a read-only key of the account the venue reports as <n>.
+    venue = Venue("read_only", perm[4:]) if perm and perm.startswith("uid:") else Venue(perm)
+    refused = Refused()
     reader, requests, store, p = intake(
         {"SmaStrike-002": VECTOR_MANIFEST}.get, venue=venue, refused=refused
     )

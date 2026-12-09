@@ -458,7 +458,9 @@ export class KeyIntake {
     }
     const fp = fingerprint(key.apiKey);
     const venue: OkxVenue = venues.venueFor(key);
-    const venueRefusal = tradeKeyRefusal(await venue.accountConfig());
+    // The manifest was found by verify() just above; its uid binds the key to the subaccount.
+    const uid = this.deps.manifestOf?.(body.strategy)?.subaccount_uid ?? "";
+    const venueRefusal = tradeKeyRefusal(await venue.accountConfig(), uid);
     if (venueRefusal !== null)
       return { ok: false, message: `trade key ${fp} refused: ${venueRefusal}` };
     this.ready.set(r.id, { put: vault.sealed(name, key, r.id, body.expires_at), name, venue });

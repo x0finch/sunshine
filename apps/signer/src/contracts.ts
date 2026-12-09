@@ -29,6 +29,8 @@ export interface Manifest {
   description: string;
   mode: "hosted" | "remote";
   subaccount: string;
+  /** The venue's uid of that subaccount; a key whose uid differs is refused. */
+  subaccount_uid: string;
   code?: { hash: string; entry: string };
   settings_hash?: string;
   risk: { name: string; hash: string };

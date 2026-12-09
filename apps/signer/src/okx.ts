@@ -199,13 +199,16 @@ export class OkxVenue implements Venue {
     }
   }
 
-  /** The key's own permissions and bound IPs (docs/findings.md), or null if unreadable. */
-  async accountConfig(): Promise<{ perm: string; ip: string } | null> {
+  /**
+   * The key's own permissions, bound IPs and account (docs/findings.md): `uid` is the account
+   * the key belongs to, `mainUid` its main account. Null if unreadable.
+   */
+  async accountConfig(): Promise<KeyConfig | null> {
     try {
-      const r = await this.call<{ perm: string; ip: string }>("GET", "/api/v5/account/config");
+      const r = await this.call<Partial<KeyConfig>>("GET", "/api/v5/account/config");
       const row = r.data[0];
       return r.code === "0" && row !== undefined
-        ? { perm: row.perm ?? "", ip: row.ip ?? "" }
+        ? { perm: row.perm ?? "", ip: row.ip ?? "", uid: row.uid ?? "", mainUid: row.mainUid ?? "" }
         : null;
     } catch {
       return null;
@@ -214,12 +217,30 @@ export class OkxVenue implements Venue {
 }
 
 /** Why a trade key must not be used, or null: it may trade, never withdraw, only from bound IPs. */
-export function tradeKeyRefusal(config: { perm: string; ip: string } | null): string | null {
+export interface KeyConfig {
+  perm: string;
+  ip: string;
+  uid: string;
+  mainUid: string;
+}
+
+/**
+ * Why a key is not one of the manifest's subaccount, or null. Nothing of the key, nor the uid
+ * the venue reported, is in the reason.
+ */
+export function accountRefusal(config: KeyConfig, subaccountUid: string): string | null {
+  if (config.uid === "" || config.uid === config.mainUid) return "the key is a main account's key";
+  if (config.uid !== subaccountUid) return "the key is not of the manifest's subaccount (uid)";
+  return null;
+}
+
+export function tradeKeyRefusal(config: KeyConfig | null, subaccountUid?: string): string | null {
   if (config === null) return "OKX did not answer the key check";
   const perms = config.perm.split(",").map((p) => p.trim());
   if (perms.includes("withdraw")) return "the key can withdraw";
   if (!perms.includes("trade")) return "the key cannot trade";
   if (config.ip.trim() === "") return "the key is not bound to an IP";
+  if (subaccountUid !== undefined) return accountRefusal(config, subaccountUid);
   return null;
 }
 
