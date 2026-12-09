@@ -314,6 +314,18 @@ class UidPool:
 Spawner = Callable[[Sequence[str], Mapping[str, str]], subprocess.Popen[bytes]]
 
 
+def child_only_dir(path: Path) -> None:
+    """A directory only the unprivileged children's uid may enter.
+
+    Remote strategies' hosts listen there for the control API; hosted code runs under a uid
+    of its own and cannot.
+    """
+    path.mkdir(parents=True, exist_ok=True)
+    if os.getuid() == 0:
+        os.chown(path, CHILD_UID, CHILD_UID)
+    os.chmod(path, 0o700)
+
+
 def unprivileged_spawn(cmd: Sequence[str], env: Mapping[str, str]) -> subprocess.Popen[bytes]:
     """Every child that is not hosted code: the image's user, no way to gain privileges."""
     gid = CHILD_UID

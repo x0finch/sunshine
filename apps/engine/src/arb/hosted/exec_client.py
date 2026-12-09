@@ -13,8 +13,8 @@ machine's receipts later say, come back to the strategy as the framework's order
     cancel_order(...)              cancel of that open      canceled, or cancel rejected
 
 The request id of a submit is the order's client order id; of a modify or cancel, the
-command's id. The warden answers a request id it has seen with its first outcome, so a
-request sent again after a lost answer is never placed twice.
+command's id. The item the warden writes carries it, and a request id that has an item is
+answered with that order, so a request sent again after a lost answer is never placed twice.
 
 The risk layer takes sell-to-open and buy-to-close only (`arb.hosted.desk`): anything else is
 rejected, here when it cannot be said as an order request, otherwise by the warden.
@@ -49,7 +49,6 @@ from nautilus_trader.model import (
     VenueOrderId,
 )
 
-from arb.hosted.journal import DECISIONS
 from arb.hosted.link import (
     LinkDown,
     WardenLink,
@@ -58,6 +57,7 @@ from arb.hosted.link import (
     open_action,
     reprice_action,
 )
+from arb.hosted.wire import DECISIONS, RETRY
 from arb.risk.router import DRY_RUN_ORDER_ID
 
 log = logging.getLogger(__name__)
@@ -128,8 +128,8 @@ class WardenExecutionClient(ExecutionClient):
         await self._link.close()
 
     async def _generate_mass_status(self, lookback_mins: int | None) -> None:
-        # The node starts with no orders of its own; the warden's journal keeps what was
-        # placed before, and a close finds its open there.
+        # The node starts with no orders of its own; the item store keeps what was placed
+        # before, and the warden finds a close's open there.
         return None
 
     async def _report_account(self) -> None:
@@ -234,7 +234,7 @@ class WardenExecutionClient(ExecutionClient):
             if asked not in self._unanswered:
                 self._unanswered.append(asked)
             return
-        if outcome.get("status") == "placing":
+        if outcome.get("status") == RETRY:
             if asked not in self._unanswered:
                 self._unanswered.append(asked)
             return
@@ -356,7 +356,7 @@ class WardenExecutionClient(ExecutionClient):
             return
 
     def _filled(self, order: Any, followed: _Followed, detail: str) -> None:
-        """`detail` is the receipt's cumulative fill as the desk records it: `<size> at <price>`."""
+        """`detail` is the receipt's cumulative fill as the warden tells it: `<size> at <price>`."""
         size, _, price = detail.partition(" at ")
         new = Decimal(size) - followed.filled
         instrument = self.cache.instrument(order.instrument_id)

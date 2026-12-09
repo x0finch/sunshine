@@ -599,9 +599,9 @@ class OptionSellerHost(Strategy):
         self.submit_order(order)
         return str(order.client_order_id)
 
-    def cancel(self, order_id: str) -> None:
+    def cancel(self, order_id: str, request_id: str | None = None) -> None:
         if self._signer is not None:
-            self._signer.cancel(order_id)
+            self._signer.cancel(order_id, request_id)
             return
         self.cancel_order(ClientOrderId(order_id))
 

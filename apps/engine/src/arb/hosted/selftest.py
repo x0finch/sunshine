@@ -136,6 +136,9 @@ class RecordingDesk:
     def status(self, request_id: object) -> dict[str, Any]:
         return {"request_id": request_id, "events": []}
 
+    def recent(self) -> dict[str, Any]:
+        return {"orders": []}
+
 
 def _no_account() -> dict[str, Any]:
     return {"currency": "BTC", "equity": "1", "positions": [], "opens": []}

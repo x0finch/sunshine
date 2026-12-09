@@ -1,9 +1,9 @@
 """Hosted code reaches the world only through its warden and its egress proxy.
 
 The code is a NautilusTrader strategy run by the real runner in a process of its own
-(`tests.hosted_node`); the warden's side is its socket server with a real `OrderRouter` and
-`RiskGate` over a fake venue. Confinement itself (uids, namespaces, limits) needs root and
-runs in the image: `arb.hosted.selftest`.
+(`tests.hosted_node`); the warden's side is its socket server with a real `OrderRouter`,
+`RiskGate` and item key over a fake venue and a fake item store. Confinement itself (uids,
+namespaces, limits) needs root and runs in the image: `arb.hosted.selftest`.
 """
 
 from __future__ import annotations
@@ -20,29 +20,29 @@ from typing import Any
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from arb.core.types import Intent, OptionKind, Position
+from arb.core.ports import Store, TradingState
+from arb.core.types import OptionKind, Position
 from arb.hosted.desk import OrderDesk
 from arb.hosted.egress import Egress, check_request
 from arb.hosted.fake_okx import FakeOkx
-from arb.hosted.journal import Event
 from arb.hosted.relay import Relay
-from arb.hosted.remote import take_queued
-from arb.hosted.warden import VenueIds, serve
+from arb.hosted.warden import Trusted, VenueIds, follow, serve
 from arb.hosted.wire import Lines
 from arb.items.broker import SignerBroker
-from arb.items.client import ItemClient, ItemState
+from arb.items.client import ItemClient
+from arb.items.codec import seal
+from arb.items.contracts import validator
 from arb.risk.gate import RiskGate
 from arb.risk.limits import RiskLimits
 from arb.risk.router import OrderRouter
 from arb.store.memory import MemoryStore
+from arb.store.mirrored import MirroredStore
 from tests.fakes import (
     LIMITS,
     RECEIPT_KEY,
     Crash,
     FakeWorld,
     MemoryItemTables,
-    MemoryJournal,
-    NoItems,
     RecordingEvents,
     contract,
     quote,
@@ -60,6 +60,51 @@ MANIFEST = {
         {"slot": "main-read", "venue": "okx", "permission": "read"},
     ],
 }
+ITEM_KEY = Ed25519PrivateKey.generate()
+OPEN_THRICE = dataclasses.replace(LIMITS, max_open_cycles_per_day=3)
+
+
+@dataclasses.dataclass
+class Process:
+    """What a warden or a remote host builds at start: orders leave as signed items."""
+
+    desk: OrderDesk
+    broker: SignerBroker
+    store: MemoryStore
+    events: RecordingEvents
+
+
+def _process(
+    world: FakeWorld,
+    tables: MemoryItemTables,
+    limits: RiskLimits = OPEN_THRICE,
+    dry_run: bool = False,
+    risk_state: Store | None = None,
+) -> Process:
+    client = ItemClient(
+        tables,
+        "Agent-001",
+        ITEM_KEY,
+        RECEIPT_KEY.public_key(),
+        "preview",
+        "agent",
+        now=lambda: NOW,
+        slot="main-trade",
+    )
+    broker = SignerBroker(client)
+    store, events = MemoryStore(), RecordingEvents()
+    gate = RiskGate(limits, world, risk_state or store, lambda: True)
+    router = OrderRouter(gate, VenueIds(broker, "OKX"), risk_state or store, events, dry_run)
+    desk = OrderDesk(MANIFEST, router, _venue_contract(world), "OKX", lambda: NOW, broker)
+    return Process(desk, broker, store, events)
+
+
+def _venue_contract(world: FakeWorld):  # type: ignore[no-untyped-def]
+    def lookup(symbol: str):  # type: ignore[no-untyped-def]
+        found = world.contract(f"{symbol}.OKX")
+        return None if found is None else dataclasses.replace(found, instrument_id=symbol)
+
+    return lookup
 
 
 def _account(world: FakeWorld, desk: OrderDesk) -> Callable[[], dict[str, Any]]:
@@ -79,16 +124,29 @@ def _account(world: FakeWorld, desk: OrderDesk) -> Callable[[], dict[str, Any]]:
     return read
 
 
+def _actions(tables: MemoryItemTables) -> list[dict[str, Any]]:
+    """Every item written so far, as the signing machine would read its action."""
+    return [item["body"]["action"] for item, _, _ in tables.items]
+
+
+def _ids(tables: MemoryItemTables) -> list[str]:
+    return [item["id"] for item, _, _ in tables.items]
+
+
 @dataclasses.dataclass
 class Hosted:
     """A hosted strategy's warden over a fake venue, and where its code finds it."""
 
     world: FakeWorld
-    events: RecordingEvents
-    desk: OrderDesk
+    tables: MemoryItemTables
+    process: Process
     directory: Path
     okx: FakeOkx
     nodes: list[HostedNode] = dataclasses.field(default_factory=list)
+
+    @property
+    def desk(self) -> OrderDesk:
+        return self.process.desk
 
     def ask(self, message: dict[str, Any]) -> dict[str, Any]:
         """One message on `orders.sock`, as the code's process sends it."""
@@ -121,39 +179,36 @@ class Hosted:
         self.nodes.append(node)
         return node
 
+    def items(self, count: int) -> list[str]:
+        """The ids of the items written, once there are `count` of them."""
+        _wait(lambda: len(self.tables.items) >= count)
+        assert len(self.tables.items) == count
+        return _ids(self.tables)
+
     def receipts(self, order_id: str, *statuses: str, fill: str = "0", detail: str = "") -> None:
-        """What the warden's loop records when the signer's receipts say this of an order."""
-        price = "0.0155" if fill != "0" else None
-        state = ItemState(statuses[-1], fill, price, detail or None, list(statuses))
-        self.desk.follow({order_id: state})
+        """The signing machine writes these receipts for an order; the warden's loop reads them."""
+        for status in statuses:
+            extra: dict[str, Any] = {"detail": detail} if detail else {}
+            if fill != "0" and status == statuses[-1]:
+                extra["fill"] = {"size": fill, "avg_price": "0.0155"}
+            self.tables.sign(status, order_id, **extra)
+        self.process.broker.refresh()
 
 
 def _hosted(dry_run: bool = False) -> Iterator[Hosted]:
     world = FakeWorld(now=NOW)
     world.add(quote(PUT, "-0.2", bid="0.0150", ask="0.0160"))
     world.touch(NOW)
-    events = RecordingEvents()
-    store = MemoryStore()
-    limits = dataclasses.replace(LIMITS, max_open_cycles_per_day=3)
-    router = OrderRouter(
-        RiskGate(limits, world, store, lambda: True), world, store, events, dry_run
-    )
-    desk = OrderDesk(
-        MANIFEST,
-        router,
-        _venue_contract(world),
-        "OKX",
-        lambda: NOW,
-        MemoryJournal(),
-        "hosted",
-        NoItems(),
-    )
+    tables = MemoryItemTables()
+    process = _process(world, tables, dry_run=dry_run)
     okx = FakeOkx([SYMBOL])
     with temporary_directory() as d:
         directory = Path(d)
         (directory / "sock").mkdir()
-        server = serve(desk, str(directory / "sock" / "orders.sock"), _account(world, desk))
-        h = Hosted(world, events, desk, directory, okx)
+        server = serve(
+            process.desk, str(directory / "sock" / "orders.sock"), _account(world, process.desk)
+        )
+        h = Hosted(world, tables, process, directory, okx)
         yield h
         for node in h.nodes:
             node.close()
@@ -177,6 +232,7 @@ def sell(size: str = "1", price: str = "0.0155") -> dict[str, object]:
 
 
 SELL = {"do": "sell", "name": "a", "size": "1", "price": "0.0155"}
+SOLD = {"instrument": SYMBOL, "side": "sell", "size": "1", "price": "0.0155"}
 
 # The strategy in its node ----------------------------------------------------------------------
 
@@ -193,24 +249,25 @@ def test_a_hosted_strategy_runs_in_a_node_with_the_venue_behind_its_proxy(hosted
     assert ("bbo-tbt", SYMBOL) in hosted.okx.subscribed
 
 
-def test_an_order_the_strategy_submits_passes_the_gate_and_router_of_its_warden(
+def test_an_order_the_strategy_submits_becomes_one_signed_item_carrying_its_request_id(
     hosted: Hosted,
 ) -> None:
     node = hosted.run(SELL, {"wait": "OrderFilled"}, {"do": "report", "name": "a"})
     submitted = node.expect("OrderSubmitted", order="a")
-    _wait(lambda: len(hosted.world.submitted) == 1)
-    [(_, intent)] = hosted.world.submitted
-    assert intent.intent is Intent.SELL_OPEN
-    assert intent.contract.instrument_id == PUT.instrument_id
-    assert (intent.contracts, intent.limit_price) == (Decimal(1), Decimal("0.0155"))
-    # The request is the order's own id: sent again, it is answered as before, not placed.
+    [order_id] = hosted.items(1)
+    [(item, _, _)] = hosted.tables.items
+    assert item["body"]["action"] == {"kind": "open", "order": SOLD}
+    # A version 2 item as the signing machine checks it; the request is the order's own id.
+    assert not list(validator("item.v2").iter_errors(item))
+    assert item["body"]["request_id"] == submitted["id"]
+    # Sent again, the request is answered with that order and nothing more is written.
     again = hosted.submit(submitted["id"], sell())
-    assert again == {"request_id": submitted["id"], "status": "submitted", "order_id": "O-1"}
-    assert len(hosted.world.submitted) == 1
+    assert again == {"request_id": submitted["id"], "status": "submitted", "order_id": order_id}
+    assert len(hosted.tables.items) == 1
     # What the signer's receipts say comes back as the framework's order events.
-    hosted.receipts("O-1", "accepted", "sent", "working")
-    assert node.expect("OrderAccepted", order="a")["venue_order_id"] == "O-1"
-    hosted.receipts("O-1", "accepted", "sent", "working", "filled", fill="1")
+    hosted.receipts(order_id, "accepted", "sent", "working")
+    assert node.expect("OrderAccepted", order="a")["venue_order_id"] == order_id
+    hosted.receipts(order_id, "filled", fill="1")
     node.expect("OrderFilled", order="a")
     report = node.expect("report")
     assert (report["status"], report["filled"]) == ("FILLED", "1")
@@ -229,8 +286,8 @@ def test_the_strategy_is_told_what_the_gate_and_the_warden_refuse(hosted: Hosted
     assert "only limit orders" in node.expect("OrderRejected", order="m")["reason"]
     # A buy closes what was sold; with nothing sold there is nothing to close.
     assert "none was placed" in node.expect("OrderRejected", order="b")["reason"]
-    assert hosted.world.submitted == []
-    assert [rule for rule, _ in hosted.events.rejects] == ["price"]
+    assert hosted.tables.items == []
+    assert [rule for rule, _ in hosted.process.events.rejects] == ["price"]
 
 
 def test_a_buy_closes_what_a_sell_opened_and_a_cancel_withdraws_an_order(hosted: Hosted) -> None:
@@ -244,22 +301,27 @@ def test_a_buy_closes_what_a_sell_opened_and_a_cancel_withdraws_an_order(hosted:
         {"do": "cancel", "name": "c"},
     )
     node.expect("OrderSubmitted", order="a")
-    _wait(lambda: len(hosted.world.submitted) == 1)
+    [sold] = hosted.items(1)
     hosted.world.fill(PUT, Decimal(-1))
-    hosted.receipts("O-1", "working", "filled", fill="1")
+    hosted.receipts(sold, "working", "filled", fill="1")
     node.expect("OrderSubmitted", order="b")
-    _wait(lambda: len(hosted.world.submitted) == 2)
-    close = hosted.world.submitted[-1][1]
-    assert close.intent is Intent.BUY_CLOSE and close.limit_price == Decimal("0.016")
+    [_, bought] = hosted.items(2)
+    close = _actions(hosted.tables)[1]
+    assert (close["kind"], close["parent"]) == ("close", sold)
+    assert (close["order"]["side"], close["order"]["price"]) == ("buy", "0.016")
     node.expect("OrderSubmitted", order="c")
-    _wait(lambda: len(hosted.world.submitted) == 3)
-    hosted.receipts("O-3", "working")
+    [_, _, second] = hosted.items(3)
+    hosted.receipts(second, "working")
     node.expect("OrderAccepted", order="c")
     node.expect("OrderPendingCancel", order="c")
     # The warden took the cancel; the order ends when its receipt says so.
-    _wait(lambda: hosted.world.canceled == ["O-3"])
-    hosted.receipts("O-3", "working", "canceled")
+    hosted.items(4)
+    assert _actions(hosted.tables)[3] == {"kind": "cancel", "parent": second}
+    hosted.receipts(second, "canceled")
     node.expect("OrderCanceled", order="c")
+    # Four requests, four items, each under a request id of its own.
+    assert len({item["body"]["request_id"] for item, _, _ in hosted.tables.items}) == 4
+    assert bought != sold
 
 
 def test_a_new_price_passes_the_gate_and_the_order_lives_on_under_it(hosted: Hosted) -> None:
@@ -275,18 +337,18 @@ def test_a_new_price_passes_the_gate_and_the_order_lives_on_under_it(hosted: Hos
         {"do": "report", "name": "a"},
     )
     node.expect("OrderSubmitted", order="a")
-    _wait(lambda: len(hosted.world.submitted) == 1)
-    hosted.receipts("O-1", "working")
+    [first] = hosted.items(1)
+    hosted.receipts(first, "working")
     assert "only the price" in node.expect("OrderModifyRejected", order="a")["reason"]
     low = node.expect("OrderModifyRejected", order="a")
     assert low["reason"].startswith("risk gate: price")
     updated = node.expect("OrderUpdated", order="a")
-    [(replaced, new_id, intent)] = hosted.world.repriced
-    assert (replaced, updated["venue_order_id"]) == ("O-1", new_id)
-    assert intent.intent is Intent.SELL_OPEN and intent.limit_price == Decimal("0.0158")
+    [_, replacement] = hosted.items(2)
+    assert _actions(hosted.tables)[1] == {"kind": "reprice", "parent": first, "price": "0.0158"}
+    assert updated["venue_order_id"] == replacement
     # The order it replaced is canceled at the venue; the strategy's order is not.
-    hosted.receipts("O-1", "working", "canceled")
-    hosted.receipts(new_id, "working", "filled", fill="1")
+    hosted.receipts(first, "canceled")
+    hosted.receipts(replacement, "working", "filled", fill="1")
     node.expect("OrderFilled", order="a")
     report = node.expect("report")
     assert (report["status"], report["price"]) == ("FILLED", "0.0158")
@@ -318,13 +380,24 @@ def test_an_order_whose_answer_was_lost_is_asked_about_again_and_placed_once(
     threading.Thread(target=serve_until_an_order, daemon=True).start()
     node = hosted.run(SELL)
     submitted = node.expect("OrderSubmitted", order="a")
-    _wait(lambda: len(hosted.world.submitted) == 1)
-    hosted.receipts("O-1", "working")
-    # Accepted only because the client asked again under the same id and was told "O-1".
-    assert node.expect("OrderAccepted", order="a")["venue_order_id"] == "O-1"
+    [order_id] = hosted.items(1)
+    hosted.receipts(order_id, "working")
+    # Accepted only because the client asked again under the same id and was told the order.
+    assert node.expect("OrderAccepted", order="a")["venue_order_id"] == order_id
     events = hosted.ask({"op": "status", "request_id": submitted["id"]})["events"]
-    assert [e["status"] for e in events] == ["placing", "submitted", "working"]
-    assert len(hosted.world.submitted) == 1
+    assert [e["status"] for e in events] == ["submitted", "working"]
+    assert len(hosted.tables.items) == 1
+
+
+def test_an_order_placed_while_the_item_store_dropped_the_reply_is_found_by_the_next_ask(
+    hosted: Hosted,
+) -> None:
+    hosted.tables.lose_reply = True
+    node = hosted.run(SELL)
+    node.expect("OrderSubmitted", order="a")
+    # The client was told to ask again; its next round finds the item and the order goes on.
+    accepted = node.expect("OrderAccepted", order="a")
+    assert [accepted["venue_order_id"]] == hosted.items(1)
 
 
 def test_in_a_dry_run_the_strategy_is_told_its_order_was_not_sent(
@@ -332,7 +405,7 @@ def test_in_a_dry_run_the_strategy_is_told_its_order_was_not_sent(
 ) -> None:
     node = hosted_dry_run.run(SELL)
     assert node.expect("OrderRejected", order="a")["reason"].startswith("dry run")
-    assert hosted_dry_run.world.submitted == []
+    assert hosted_dry_run.tables.items == []
 
 
 BROKEN = """
@@ -368,10 +441,8 @@ def test_the_example_in_the_setup_guide_sells_at_the_ask_through_its_warden(
         hosted.directory, {"strategy.py": example}, "strategy:Seller", settings, hosted.okx
     )
     hosted.nodes.append(node)
-    _wait(lambda: len(hosted.world.submitted) == 1)
-    order = hosted.world.submitted[0][1]
-    assert order.intent is Intent.SELL_OPEN
-    assert (order.contracts, order.limit_price) == (Decimal(1), Decimal("0.016"))
+    hosted.items(1)
+    assert _actions(hosted.tables) == [{"kind": "open", "order": {**SOLD, "price": "0.016"}}]
 
 
 def _wait(done: Callable[[], bool], secs: float = 20.0) -> None:
@@ -386,30 +457,39 @@ def _wait(done: Callable[[], bool], secs: float = 20.0) -> None:
 # The warden's socket ----------------------------------------------------------------------------
 
 
-def test_the_warden_answers_the_same_request_as_before_and_never_places_it_twice(
+def test_a_request_sent_again_is_answered_with_its_order_and_never_placed_twice(
     hosted: Hosted,
 ) -> None:
     outcome = hosted.submit("open-0001", sell())
-    assert outcome == {"request_id": "open-0001", "status": "submitted", "order_id": "O-1"}
-    [(_, intent)] = hosted.world.submitted
-    assert intent.intent is Intent.SELL_OPEN
-    assert intent.contract.instrument_id == PUT.instrument_id
-    assert (intent.contracts, intent.limit_price) == (Decimal(1), Decimal("0.0155"))
+    [order_id] = _ids(hosted.tables)
+    assert outcome == {"request_id": "open-0001", "status": "submitted", "order_id": order_id}
+    assert _actions(hosted.tables) == [{"kind": "open", "order": SOLD}]
     assert hosted.submit("open-0001", sell()) == outcome
-    assert len(hosted.world.submitted) == 1
+    assert len(hosted.tables.items) == 1
 
 
-def test_the_gate_refuses_what_the_risk_file_does_not_allow(hosted: Hosted) -> None:
+def test_what_the_gate_refuses_leaves_nothing_behind_and_the_same_request_is_judged_again(
+    hosted: Hosted,
+) -> None:
     cheap = hosted.submit("open-0002", sell(price="0.005"))
     assert cheap["status"] == "refused" and cheap["detail"].startswith("risk gate: price")
     buy = hosted.submit("open-0003", {**sell(), "order": {**sell()["order"], "side": "buy"}})  # type: ignore[dict-item]
     assert buy["status"] == "refused"
-    assert hosted.world.submitted == []
-    assert [rule for rule, _ in hosted.events.rejects] == ["price"]
+    assert hosted.tables.items == []
+    # The refusal is a risk event and an answer, nothing else: no order to ask about.
+    assert [rule for rule, _ in hosted.process.events.rejects] == ["price"]
+    assert [(rule, outcome) for _, rule, _, outcome in hosted.process.store.risk_events] == [
+        ("price", "rejected")
+    ]
+    assert hosted.ask({"op": "status", "request_id": "open-0002"})["events"] == []
+    # The quote moved: the same request id passes the gate now and becomes the one order.
+    hosted.world.add(quote(PUT, "-0.2", bid="0.0045", ask="0.0055"))
+    placed = hosted.submit("open-0002", sell(price="0.005"))
+    assert placed["status"] == "submitted" and [placed["order_id"]] == _ids(hosted.tables)
 
 
 def test_a_close_buys_back_what_its_open_sold_and_a_cancel_names_it(hosted: Hosted) -> None:
-    hosted.submit("open-0004", sell())
+    opened = hosted.submit("open-0004", sell())["order_id"]
     hosted.world.fill(PUT, Decimal(-1))
     close = {
         "kind": "close",
@@ -417,10 +497,17 @@ def test_a_close_buys_back_what_its_open_sold_and_a_cancel_names_it(hosted: Host
         "order": {"instrument": SYMBOL, "side": "buy", "size": "1", "price": "0.016"},
     }
     assert hosted.submit("close-0001", close)["status"] == "submitted"
-    assert hosted.world.submitted[-1][1].intent is Intent.BUY_CLOSE
+    # The request names its parent by request id; the item names the order it became.
+    assert _actions(hosted.tables)[1] == {**close, "parent": opened}
     cancel = hosted.submit("cancel-001", {"kind": "cancel", "parent": "open-0004"})
-    assert cancel == {"request_id": "cancel-001", "status": "canceled", "order_id": "O-1"}
-    assert hosted.world.canceled == ["O-1"]
+    assert cancel == {"request_id": "cancel-001", "status": "canceled", "order_id": opened}
+    assert _actions(hosted.tables)[2] == {"kind": "cancel", "parent": opened}
+    # Each request is an item of its own, under its own request id.
+    assert [item["body"]["request_id"] for item, _, _ in hosted.tables.items] == [
+        "open-0004",
+        "close-0001",
+        "cancel-001",
+    ]
 
 
 @pytest.mark.parametrize(
@@ -448,7 +535,7 @@ def test_the_warden_refuses_requests_it_cannot_turn_into_an_order(
 ) -> None:
     outcome = hosted.submit(request_id, action, slot)
     assert outcome["status"] == "refused" and fragment in outcome["detail"]
-    assert hosted.world.submitted == []
+    assert hosted.tables.items == []
 
 
 def test_a_request_for_another_strategy_is_refused(hosted: Hosted) -> None:
@@ -459,10 +546,11 @@ def test_a_request_for_another_strategy_is_refused(hosted: Hosted) -> None:
 def test_the_code_can_ask_what_became_of_a_request_and_what_its_warden_reads(
     hosted: Hosted,
 ) -> None:
-    hosted.submit("open-0009", sell())
-    hosted.receipts("O-1", "accepted", "working")
-    events = hosted.ask({"op": "status", "request_id": "open-0009"})["events"]
-    assert [e["status"] for e in events] == ["placing", "submitted", "accepted", "working"]
+    order_id = hosted.submit("open-0009", sell())["order_id"]
+    hosted.receipts(order_id, "accepted", "working")
+    answer = hosted.ask({"op": "status", "request_id": "open-0009"})
+    assert (answer["status"], answer["order_id"]) == ("working", order_id)
+    assert [e["status"] for e in answer["events"]] == ["submitted", "accepted", "working"]
     assert hosted.ask({"op": "status", "request_id": "never-sent"})["events"] == []
     hosted.world.held.append(Position(PUT, Decimal(-1)))
     assert hosted.ask({"op": "account"}) == {
@@ -473,31 +561,12 @@ def test_the_code_can_ask_what_became_of_a_request_and_what_its_warden_reads(
     }
     # Asking changes nothing, and anything else on the socket is refused.
     assert hosted.ask({"op": "resume"})["status"] == "refused"
-    assert len(hosted.world.submitted) == 1
+    assert len(hosted.tables.items) == 1
 
 
-# The desk across restarts -------------------------------------------------------------------
-# A restarted warden or remote host is a new desk over the same journal (the main database)
-# and the same venue.
-
-
-def _venue_contract(world: FakeWorld):  # type: ignore[no-untyped-def]
-    def lookup(symbol: str):  # type: ignore[no-untyped-def]
-        found = world.contract(f"{symbol}.OKX")
-        return None if found is None else dataclasses.replace(found, instrument_id=symbol)
-
-    return lookup
-
-
-def _desk(
-    world: FakeWorld, journal: MemoryJournal, source: str = "hosted", limits: RiskLimits = LIMITS
-) -> OrderDesk:
-    store = MemoryStore()
-    gate = RiskGate(limits, world, store, lambda: True)
-    router = OrderRouter(gate, world, store, RecordingEvents(), False)
-    return OrderDesk(
-        MANIFEST, router, _venue_contract(world), "OKX", lambda: NOW, journal, source, NoItems()
-    )
+# Across restarts and a failing item store -----------------------------------------------------
+# A restarted warden or remote host is a new process over the same item store and venue. It
+# keeps no record of its own: what it knows of a request is the item under its request id.
 
 
 def _request(request_id: str, action: dict[str, object]) -> dict[str, object]:
@@ -526,262 +595,298 @@ def world() -> FakeWorld:
 def test_after_a_restart_a_retried_request_is_answered_as_before_and_a_close_goes_through(
     world: FakeWorld,
 ) -> None:
-    journal = MemoryJournal()
-    first = _desk(world, journal).handle(_request("open-0001", sell()))
+    tables = MemoryItemTables()
+    first = _process(world, tables).desk.handle(_request("open-0001", sell()))
     assert first.status == "submitted"
     world.fill(PUT, Decimal(-1))
-    restarted = _desk(world, journal)
+    restarted = _process(world, tables).desk
     assert restarted.handle(_request("open-0001", sell())) == first
-    assert len(world.submitted) == 1
+    assert len(tables.items) == 1
     close = restarted.handle(_request("close-0001", _close("open-0001")))
     assert close.status == "submitted"
-    assert world.submitted[-1][1].intent is Intent.BUY_CLOSE
-    cancel = _desk(world, journal).handle(
+    assert _actions(tables)[1]["parent"] == first.order_id
+    cancel = _process(world, tables).desk.handle(
         _request("cancel-001", {"kind": "cancel", "parent": "open-0001"})
     )
-    assert cancel.status == "canceled" and world.canceled == [first.order_id]
+    assert cancel.status == "canceled" and cancel.order_id == first.order_id
+    assert _actions(tables)[2] == {"kind": "cancel", "parent": first.order_id}
+    # Each process continued the strategy's nonces where the item store says they are.
+    assert [nonce for _, _, nonce in tables.items] == [0, 1, 2]
 
 
-def test_without_its_journal_the_desk_places_nothing(world: FakeWorld) -> None:
-    journal = MemoryJournal()
-    journal.broken = True
-    outcome = _desk(world, journal).handle(_request("open-0002", sell()))
-    assert outcome.status == "refused" and "journal unavailable" in outcome.detail
-    assert world.submitted == []
-
-
-def test_a_request_taken_up_but_not_recorded_before_a_restart_is_not_placed_again(
+def test_while_the_item_store_does_not_answer_nothing_is_placed_and_the_caller_tries_again(
     world: FakeWorld,
 ) -> None:
-    journal = MemoryJournal()
+    tables = MemoryItemTables()
+    desk = _process(world, tables).desk
+    request = _request("open-0002", sell())
+    tables.down = True
+    outcome = desk.handle(request)
+    assert outcome.status == "retry" and "send the same request again" in outcome.detail
+    assert outcome.order_id is None and tables.items == []
+    tables.down = False
+    placed = desk.handle(request)
+    assert (placed.status, [placed.order_id]) == ("submitted", _ids(tables))
+
+
+def test_a_request_interrupted_before_its_item_was_written_is_placed_once_when_sent_again(
+    world: FakeWorld,
+) -> None:
+    tables = MemoryItemTables()
     request = _request("open-0003", sell())
-    # The desk took it up, then the process died before recording what happened.
-    journal.add("Agent-001", request, "hosted")
-    journal.append("Agent-001", "open-0003", Event("placing"))
-    outcome = _desk(world, journal).handle(request)
-    assert outcome.status == "refused" and "not placed again" in outcome.detail
-    assert world.submitted == []
-    assert _desk(world, journal).handle(request) == outcome
+    tables.crash = "before_write"
+    with pytest.raises(Crash):
+        _process(world, tables).desk.handle(request)
+    tables.crash = None
+    assert tables.items == []
+    # Nothing remembers the first attempt, and nothing needs to: there is no item.
+    outcome = _process(world, tables).desk.handle(request)
+    assert (outcome.status, [outcome.order_id]) == ("submitted", _ids(tables))
+    assert _process(world, tables).desk.handle(request) == outcome
+    assert len(tables.items) == 1
 
 
-def test_a_request_id_used_again_for_another_request_is_refused(world: FakeWorld) -> None:
-    journal = MemoryJournal()
-    _desk(world, journal).handle(_request("open-0004", sell()))
-    other = _desk(world, journal).handle(_request("open-0004", sell(size="2")))
-    assert other.status == "refused" and "another request" in other.detail
-    assert len(world.submitted) == 1
-
-
-def test_a_reprice_passes_the_gate_and_later_requests_act_on_the_new_order(
+def test_a_request_interrupted_after_its_item_was_written_is_answered_with_that_order(
     world: FakeWorld,
 ) -> None:
-    journal = MemoryJournal()
-    desk = _desk(world, journal)
-    opened = desk.handle(_request("open-0005", sell()))
-    low = desk.handle(
-        _request("repr-0001", {"kind": "reprice", "parent": "open-0005", "price": "0.005"})
-    )
-    assert low.status == "refused" and low.detail.startswith("risk gate: price")
-    moved = _desk(world, journal).handle(
-        _request("repr-0002", {"kind": "reprice", "parent": "open-0005", "price": "0.0158"})
-    )
-    assert moved.status == "submitted"
-    [(parent, new_id, intent)] = world.repriced
-    assert parent == opened.order_id and new_id == moved.order_id
-    assert intent.intent is Intent.SELL_OPEN and intent.limit_price == Decimal("0.0158")
-    cancel = _desk(world, journal).handle(
-        _request("cancel-002", {"kind": "cancel", "parent": "open-0005"})
-    )
-    assert cancel.order_id == moved.order_id and world.canceled == [moved.order_id]
-
-
-def test_what_the_signer_does_with_each_order_is_recorded_for_the_agent(
-    world: FakeWorld,
-) -> None:
-    journal = MemoryJournal()
-    desk = _desk(world, journal, limits=dataclasses.replace(LIMITS, max_open_cycles_per_day=2))
-    held = desk.handle(_request("open-0006", sell()))
-    undone = desk.handle(_request("open-0007", sell()))
-    assert held.order_id and undone.order_id
-    desk.follow({held.order_id: ItemState("accepted", statuses=["accepted"])})
-    states = {
-        held.order_id: ItemState("filled", "1", "0.0155", statuses=["accepted", "sent", "filled"]),
-        undone.order_id: ItemState(
-            "voided", detail="undone in Telegram", statuses=["accepted", "voided"]
-        ),
-    }
-    desk.follow(states)
-    desk.follow(states)
-    statuses = {
-        rid: [(e.status, e.detail) for e in journal.events[("Agent-001", rid)]]
-        for rid in ("open-0006", "open-0007")
-    }
-    assert statuses == {
-        "open-0006": [
-            ("placing", ""),
-            ("submitted", ""),
-            ("accepted", ""),
-            ("sent", ""),
-            ("filled", "1 at 0.0155"),
-        ],
-        "open-0007": [
-            ("placing", ""),
-            ("submitted", ""),
-            ("accepted", "undone in Telegram"),
-            ("voided", "undone in Telegram"),
-        ],
-    }
-    assert journal.unsettled("Agent-001") == []
-
-
-# A request interrupted while being placed -----------------------------------------------------
-
-ITEM_KEY = Ed25519PrivateKey.generate()
-
-
-def _process(
-    world: FakeWorld, journal: MemoryJournal, tables: MemoryItemTables, source: str = "hosted"
-) -> tuple[OrderDesk, SignerBroker]:
-    """What a warden or a remote host builds at start: orders leave as signed items."""
-    client = ItemClient(
-        tables,
-        "Agent-001",
-        ITEM_KEY,
-        RECEIPT_KEY.public_key(),
-        "preview",
-        "agent",
-        now=lambda: NOW,
-        slot="main-trade",
-    )
-    broker = SignerBroker(client)
-    store = MemoryStore()
-    gate = RiskGate(LIMITS, world, store, lambda: True)
-    router = OrderRouter(gate, VenueIds(broker, "OKX"), store, RecordingEvents(), False)
-    desk = OrderDesk(
-        MANIFEST, router, _venue_contract(world), "OKX", lambda: NOW, journal, source, broker
-    )
-    return desk, broker
-
-
-def _decisions(journal: MemoryJournal, request_id: str) -> list[str]:
-    events = journal.events.get(("Agent-001", request_id), [])
-    return [e.status for e in events if e.status != "placing"]
-
-
-def test_a_request_interrupted_after_its_item_was_written_is_reported_submitted_and_followed(
-    world: FakeWorld,
-) -> None:
-    journal, tables = MemoryJournal(), MemoryItemTables()
+    tables = MemoryItemTables()
     request = _request("open-0010", sell())
     tables.crash = "after_write"
     with pytest.raises(Crash):
-        _process(world, journal, tables)[0].handle(request)
+        _process(world, tables).desk.handle(request)
     tables.crash = None
-    [(item, _, _)] = tables.items
-    desk, broker = _process(world, journal, tables)
-    outcome = desk.handle(request)
-    assert (outcome.status, outcome.order_id) == ("submitted", item["id"])
-    assert desk.handle(request) == outcome
+    [order_id] = _ids(tables)
+    restarted = _process(world, tables)
+    outcome = restarted.desk.handle(request)
+    assert (outcome.status, outcome.order_id) == ("submitted", order_id)
+    assert restarted.desk.handle(request) == outcome
     assert len(tables.items) == 1
-    tables.sign("accepted", item["id"])
-    tables.sign("filled", item["id"], fill={"size": "1", "avg_price": "0.0155"})
-    desk.follow(broker.refresh())
-    assert _decisions(journal, "open-0010") == ["submitted", "accepted", "filled"]
-    assert journal.events[("Agent-001", "open-0010")][-1].detail == "1 at 0.0155"
+    # Its receipts are read like any order's, by the request id.
+    tables.sign("accepted", order_id)
+    tables.sign("filled", order_id, fill={"size": "1", "avg_price": "0.0155"})
+    restarted.broker.refresh()
+    answer = restarted.desk.status("open-0010")
+    assert [(e["status"], e.get("detail")) for e in answer["events"]] == [
+        ("submitted", None),
+        ("accepted", None),
+        ("filled", "1 at 0.0155"),
+    ]
 
 
-def test_a_request_interrupted_before_its_item_was_written_is_refused_and_never_placed(
+def test_while_the_item_store_cannot_be_read_a_retried_request_has_no_outcome_yet(
     world: FakeWorld,
 ) -> None:
-    journal, tables = MemoryJournal(), MemoryItemTables()
-    request = _request("open-0011", sell())
-    tables.crash = "before_write"
-    with pytest.raises(Crash):
-        _process(world, journal, tables)[0].handle(request)
-    tables.crash = None
-    desk, _ = _process(world, journal, tables)
-    outcome = desk.handle(request)
-    assert outcome.status == "refused" and "not placed again" in outcome.detail
-    assert outcome.order_id is None
-    assert _process(world, journal, tables)[0].handle(request) == outcome
-    assert tables.items == []
-
-
-def test_while_the_item_store_cannot_be_read_an_interrupted_request_has_no_outcome_yet(
-    world: FakeWorld,
-) -> None:
-    journal, tables = MemoryJournal(), MemoryItemTables()
+    tables = MemoryItemTables()
     request = _request("open-0012", sell())
     tables.crash = "after_write"
     with pytest.raises(Crash):
-        _process(world, journal, tables)[0].handle(request)
+        _process(world, tables).desk.handle(request)
     tables.crash = None
-    desk, _ = _process(world, journal, tables)
+    desk = _process(world, tables).desk
     tables.down = True
     unknown = desk.handle(request)
-    assert unknown.status == "placing" and "not yet known" in unknown.detail
-    assert unknown.order_id is None
-    assert _decisions(journal, "open-0012") == []
+    assert unknown.status == "retry" and unknown.order_id is None
     tables.down = False
     outcome = desk.handle(request)
-    assert (outcome.status, outcome.order_id) == ("submitted", tables.items[0][0]["id"])
-    assert len(tables.items) == 1
+    assert (outcome.status, [outcome.order_id]) == ("submitted", _ids(tables))
 
 
 def test_an_item_written_while_the_reply_was_lost_is_found_and_not_written_twice(
     world: FakeWorld,
 ) -> None:
-    journal, tables = MemoryJournal(), MemoryItemTables()
+    tables = MemoryItemTables()
     request = _request("open-0013", sell())
-    desk, _ = _process(world, journal, tables)
+    process = _process(world, tables, limits=dataclasses.replace(LIMITS, max_open_cycles_per_day=2))
     tables.lose_reply = True
-    unknown = desk.handle(request)
-    assert unknown.status == "placing" and "not yet known" in unknown.detail
-    outcome = desk.handle(request)
-    assert (outcome.status, outcome.order_id) == ("submitted", tables.items[0][0]["id"])
+    unknown = process.desk.handle(request)
+    assert unknown.status == "retry" and "may or may not be placed" in unknown.detail
+    outcome = process.desk.handle(request)
+    assert (outcome.status, [outcome.order_id]) == ("submitted", _ids(tables))
+    # The gate counts the order it found as working, and the next item takes the next nonce.
+    assert process.broker.working_sell_contracts() == Decimal(1)
+    process.desk.handle(_request("open-0014", sell()))
+    assert [nonce for _, _, nonce in tables.items] == [0, 1]
+
+
+def test_an_item_the_look_up_missed_is_stopped_by_the_item_store_and_answered_as_that_order(
+    world: FakeWorld,
+) -> None:
+    tables = MemoryItemTables()
+    request = _request("open-0015", sell())
+    first = _process(world, tables).desk.handle(request)
+    again = _process(world, tables).desk
+    tables.stale_read = True
+    assert again.handle(request) == first
     assert len(tables.items) == 1
 
 
-def test_a_remote_request_interrupted_is_settled_by_its_host_without_being_queued_again(
+def test_an_item_under_the_request_id_that_the_strategy_did_not_sign_is_never_its_order(
     world: FakeWorld,
 ) -> None:
-    journal, tables = MemoryJournal(), MemoryItemTables()
-    placed, lost = _request("open-0014", sell()), _request("open-0015", sell())
-    journal.add("Agent-001", placed, "remote", "agent-a")
-    tables.crash = "after_write"
-    with pytest.raises(Crash):
-        take_queued(_process(world, journal, tables, "remote")[0], "Agent-001")
-    journal.add("Agent-001", lost, "remote", "agent-a")
-    tables.crash = "before_write"
-    with pytest.raises(Crash):
-        take_queued(_process(world, journal, tables, "remote")[0], "Agent-001")
-    tables.crash = None
-    desk, _ = _process(world, journal, tables, "remote")
-    # The queue holds only requests never taken up: neither is handed to the desk again.
-    assert take_queued(desk, "Agent-001") == 0
-    desk.recover()
-    assert _decisions(journal, "open-0014") == ["submitted"]
-    assert _decisions(journal, "open-0015") == ["refused"]
-    [(item, _, _)] = tables.items
-    assert journal.events[("Agent-001", "open-0014")][-1].order_id == item["id"]
-    # Its receipts are followed from here on like any order's.
-    assert [r.request_id for r in journal.unsettled("Agent-001")] == ["open-0014"]
+    tables = MemoryItemTables()
+    body = {"strategy": "Agent-001", "request_id": "open-0017", "action": sell()}
+    tables.items.append((seal(body, Ed25519PrivateKey.generate()), "Agent-001", 0))
+    outcome = _process(world, tables).desk.handle(_request("open-0017", sell()))
+    assert outcome.status == "refused" and "does not verify" in outcome.detail
+    assert outcome.order_id is None and len(tables.items) == 1
+
+
+def test_a_request_id_used_again_for_another_request_is_refused(world: FakeWorld) -> None:
+    tables = MemoryItemTables()
+    _process(world, tables).desk.handle(_request("open-0004", sell()))
+    other = _process(world, tables).desk.handle(_request("open-0004", sell(size="2")))
+    assert other.status == "refused" and "another request" in other.detail
+    assert len(tables.items) == 1
+
+
+def test_a_reprice_passes_the_gate_and_later_requests_act_on_the_new_order(
+    world: FakeWorld,
+) -> None:
+    tables = MemoryItemTables()
+    desk = _process(world, tables).desk
+    opened = desk.handle(_request("open-0005", sell()))
+    low = desk.handle(
+        _request("repr-0001", {"kind": "reprice", "parent": "open-0005", "price": "0.005"})
+    )
+    assert low.status == "refused" and low.detail.startswith("risk gate: price")
+    moved = _process(world, tables).desk.handle(
+        _request("repr-0002", {"kind": "reprice", "parent": "open-0005", "price": "0.0158"})
+    )
+    assert moved.status == "submitted"
+    assert _actions(tables)[1] == {"kind": "reprice", "parent": opened.order_id, "price": "0.0158"}
+    assert tables.items[1][0]["body"]["request_id"] == "repr-0002"
+    cancel = _process(world, tables).desk.handle(
+        _request("cancel-002", {"kind": "cancel", "parent": "open-0005"})
+    )
+    assert cancel.order_id == moved.order_id
+    assert _actions(tables)[2] == {"kind": "cancel", "parent": moved.order_id}
+
+
+def test_a_reprice_the_signer_never_placed_leaves_the_order_it_named_the_live_one(
+    world: FakeWorld,
+) -> None:
+    tables = MemoryItemTables()
+    process = _process(world, tables)
+    opened = process.desk.handle(_request("open-0018", sell()))
+    moved = process.desk.handle(
+        _request("repr-0018", {"kind": "reprice", "parent": "open-0018", "price": "0.0158"})
+    )
+    assert opened.order_id and moved.order_id
+    tables.sign("working", opened.order_id)
+    tables.sign("rejected", moved.order_id, detail="price outside the band")
+    process.broker.refresh()
+    cancel = process.desk.handle(_request("cancel-018", {"kind": "cancel", "parent": "open-0018"}))
+    assert cancel.order_id == opened.order_id
+    assert _actions(tables)[2] == {"kind": "cancel", "parent": opened.order_id}
+
+
+def test_what_the_signer_does_with_each_order_is_read_from_its_receipts(
+    world: FakeWorld,
+) -> None:
+    tables = MemoryItemTables()
+    process = _process(world, tables)
+    held = process.desk.handle(_request("open-0006", sell()))
+    undone = process.desk.handle(_request("open-0007", sell()))
+    assert held.order_id and undone.order_id
+    tables.sign("accepted", held.order_id)
+    tables.sign("sent", held.order_id)
+    tables.sign("filled", held.order_id, fill={"size": "1", "avg_price": "0.0155"})
+    tables.sign("accepted", undone.order_id)
+    tables.sign("voided", undone.order_id, detail="undone in Telegram")
+    # A process started later reads the same from the item store: it kept nothing itself.
+    later = _process(world, tables)
+    later.broker.refresh()
+    seen = {
+        rid: [(e["status"], e.get("detail", "")) for e in later.desk.status(rid)["events"]]
+        for rid in ("open-0006", "open-0007")
+    }
+    assert seen == {
+        "open-0006": [("submitted", ""), ("accepted", ""), ("sent", ""), ("filled", "1 at 0.0155")],
+        "open-0007": [("submitted", ""), ("accepted", ""), ("voided", "undone in Telegram")],
+    }
+    recent = later.desk.recent()["orders"]
+    assert [(o["request_id"], o["status"]) for o in recent] == [
+        ("open-0007", "voided"),
+        ("open-0006", "filled"),
+    ]
+    # An order the signer never placed is not one a close can name.
+    assert [o["request_id"] for o in later.desk.opens()] == ["open-0006"]
 
 
 def test_a_cancel_interrupted_after_its_item_was_written_is_reported_canceled(
     world: FakeWorld,
 ) -> None:
-    journal, tables = MemoryJournal(), MemoryItemTables()
-    desk, _ = _process(world, journal, tables)
+    tables = MemoryItemTables()
+    desk = _process(world, tables).desk
     opened = desk.handle(_request("open-0016", sell()))
     cancel = _request("cancel-016", {"kind": "cancel", "parent": "open-0016"})
     tables.crash = "after_write"
     with pytest.raises(Crash):
         desk.handle(cancel)
     tables.crash = None
-    outcome = _process(world, journal, tables)[0].handle(cancel)
+    outcome = _process(world, tables).desk.handle(cancel)
     assert (outcome.status, outcome.order_id) == ("canceled", opened.order_id)
-    assert [i["body"]["action"]["kind"] for i, _, _ in tables.items] == ["open", "cancel"]
+    assert [a["kind"] for a in _actions(tables)] == ["open", "cancel"]
+
+
+# The main database is beside the order path -------------------------------------------------
+
+
+class MainDatabase(MemoryStore):
+    """The main database as a warden's own store reaches it; `down` makes every call fail."""
+
+    down = False
+
+    def get_trading_state(self) -> tuple[TradingState, str]:
+        if self.down:
+            raise ConnectionError("main database is down")
+        return super().get_trading_state()
+
+    def record_order(self, *args: Any) -> None:
+        if self.down:
+            raise ConnectionError("main database is down")
+        super().record_order(*args)
+
+
+def _warden(world: FakeWorld, main: MainDatabase, said: list[str]) -> Trusted:
+    """A warden as `trusted` builds it, its gate reading a copy of the main database."""
+    mirrored = MirroredStore(main, on_error=said.append)
+    mirrored.start(NOW.date())
+    process = _process(world, MemoryItemTables(), risk_state=mirrored)
+    return Trusted(process.desk, process.broker, False, lambda: {}, mirrored)
+
+
+def test_a_halt_written_to_the_main_database_reaches_a_running_warden_and_a_resume_does_not(
+    world: FakeWorld,
+) -> None:
+    main = MainDatabase()
+    warden = _warden(world, main, [])
+    assert warden.desk.handle(_request("open-0001", sell())).status == "submitted"
+    # The supervisor, or a human, halts the strategy while its warden runs.
+    main.set_trading_state(TradingState.HALTED, "supervisor: crashed three times")
+    follow(warden)
+    halted = warden.desk.handle(_request("open-0002", sell()))
+    assert halted.status == "refused" and "HALTED: supervisor" in halted.detail
+    # Only a restart after a human's resume moves it back.
+    main.set_trading_state(TradingState.ACTIVE, "resumed by operator")
+    follow(warden)
+    assert warden.desk.handle(_request("open-0002", sell())).status == "refused"
+    restarted = _warden(world, main, [])
+    assert restarted.desk.handle(_request("open-0002", sell())).status == "submitted"
+
+
+def test_with_the_main_database_down_an_order_is_still_placed_and_the_failure_is_reported(
+    world: FakeWorld,
+) -> None:
+    main, said = MainDatabase(), []
+    warden = _warden(world, main, said)
+    main.down = True
+    follow(warden)
+    placed = warden.desk.handle(_request("open-0001", sell()))
+    assert placed.status == "submitted" and placed.order_id is not None
+    assert warden.mirrored is not None
+    warden.mirrored.close()
+    assert said == ["database write failed: ConnectionError"]
 
 
 # The egress proxy ---------------------------------------------------------------------------

@@ -4,7 +4,8 @@ Runs inside the confinement, on the node's event loop. It holds no authority: ev
 is a question the warden answers after its own checks. One question at a time, in order.
 
     {"op": "order", "request": <order request>}  ->  the desk's outcome
-    {"op": "status", "request_id": ...}          ->  that request's events, receipts included
+    {"op": "status", "request_id": ...}          ->  that order's events: the desk's answer,
+                                                     then the signer's receipts
     {"op": "account"}                            ->  equity, positions and placed opens, as the
                                                      warden reads them with the read-only key
 """

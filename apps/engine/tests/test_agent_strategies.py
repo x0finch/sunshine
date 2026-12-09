@@ -10,22 +10,27 @@ import copy
 import dataclasses
 import hashlib
 import json
+import socket
+import threading
 from collections.abc import Iterator, Mapping
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
 import pytest
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from arb.config import CONFIG_DIR
 from arb.control.approvals import ApprovalService, serve
 from arb.control.drafts import DraftService, EnableRequest, StoredManifest
-from arb.control.orders import OrderQueue
+from arb.control.orders import Hosts, OrderRequests, SocketHosts
 from arb.core.types import OptionKind
 from arb.hosted.desk import OrderDesk
-from arb.hosted.remote import take_queued
-from arb.items.client import ItemState
+from arb.hosted.warden import VenueIds
+from arb.hosted.warden import serve as serve_orders
+from arb.hosted.wire import remote_socket
+from arb.items.broker import SignerBroker
+from arb.items.client import ItemClient
 from arb.items.codec import body_hash
 from arb.items.contracts import manifest_hash
 from arb.risk.gate import RiskGate
@@ -38,14 +43,15 @@ from arb.supervisor.secrets import SecretStore
 from arb.supervisor.strategies import RegistrationRow, Strategy, StrategyBook, plan
 from tests.fakes import LIMITS as FAKE_LIMITS
 from tests.fakes import (
+    RECEIPT_KEY,
     FakeWorld,
-    MemoryJournal,
-    NoItems,
+    MemoryItemTables,
     RecordingEvents,
     contract,
     quote,
     utc,
 )
+from tests.hosted_node import temporary_directory
 from tests.test_control_approvals import TOKEN, FakeTables
 from tests.test_strategies import Registrations, Used
 from tests.test_supervisor import NOW, MemoryRequests, MemorySecrets, SoftPasskey
@@ -221,7 +227,6 @@ class World:
     book: StrategyBook
     passkey: SoftPasskey
     secrets: SecretStore
-    journal: MemoryJournal = dataclasses.field(default_factory=MemoryJournal)
 
     def call(
         self, path: str, body: Any = None, agent: str | None = None, token: str = TOKEN
@@ -306,21 +311,30 @@ class World:
         )
 
 
-@pytest.fixture
-def w() -> Iterator[World]:
+def _world(
+    monkeypatch: pytest.MonkeyPatch, hosts: Hosts | None = None, max_in_flight: int = 4
+) -> Iterator[World]:
     db, regs, p = MainDb(), Registrations(), SoftPasskey()
     items = ItemStore(regs)
     secrets = SecretStore(db.secrets, "22" * 32)
     book = StrategyBook(
         db, regs, Used(), lambda sid: "aa" * 32, p.config, lambda: NOW, SupervisorReads(db)
     )
-    journal = MemoryJournal()
     drafts = DraftService(db)
-    service = ApprovalService(items, None, drafts, OrderQueue(drafts, journal))
+    orders = OrderRequests(drafts, hosts or SocketHosts(), max_in_flight)
+    service = ApprovalService(items, None, drafts, orders)
     server = serve(service, TOKEN, "127.0.0.1", 0)
     base = f"http://127.0.0.1:{server.server_address[1]}"
-    yield World(base, db, regs, items, book, p, secrets, journal)
+    # Where remote strategies' hosts listen; the supervisor makes this directory.
+    with temporary_directory() as sockets:
+        monkeypatch.setenv("REMOTE_SOCK_DIR", sockets)
+        yield World(base, db, regs, items, book, p, secrets)
     server.shutdown()
+
+
+@pytest.fixture
+def w(monkeypatch: pytest.MonkeyPatch) -> Iterator[World]:
+    yield from _world(monkeypatch)
 
 
 def put_read_key(w: World, sid: str, slot: str) -> None:
@@ -747,9 +761,12 @@ def test_the_supervisor_refuses_a_read_key_outside_the_approved_manifest(change:
 
 
 # Remote strategies: order requests ------------------------------------------------------------
+# The control API over HTTP as the console calls it, and behind the strategy's socket what
+# `arb.hosted.remote` runs: its gate, router and item key over a fake venue and item store.
 
 PUT = contract(utc(2026, 11, 13), 90000, OptionKind.PUT)
 SYMBOL = PUT.instrument_id.removesuffix(".OKX")
+ORDERS = "/v1/agent/order-requests"
 
 
 def order_request(request_id: str, price: str = "0.0155", sid: str = "Agent-001") -> dict[str, Any]:
@@ -767,84 +784,250 @@ def order_request(request_id: str, price: str = "0.0155", sid: str = "Agent-001"
 
 # The fake risk file allows one open a day; two let the price rule show.
 OPEN_TWICE = dataclasses.replace(FAKE_LIMITS, max_open_cycles_per_day=2)
+HOST_ITEM_KEY = Ed25519PrivateKey.generate()
 
 
-def remote_host(w: World, m: dict[str, Any]) -> tuple[OrderDesk, FakeWorld]:
-    """What `arb.hosted.remote` builds: the strategy's gate and router over the venue."""
-    venue = FakeWorld(now=NOW)
-    venue.add(quote(PUT, "-0.2", bid="0.0150", ask="0.0160"))
-    venue.touch(NOW)
-    store = MemoryStore()
-    router = OrderRouter(
-        RiskGate(OPEN_TWICE, venue, store, lambda: True), venue, store, RecordingEvents(), False
-    )
+class RemoteHost:
+    """One run of a remote strategy's host process; a restart is another over the same store."""
 
-    def lookup(symbol: str):  # type: ignore[no-untyped-def]
-        found = venue.contract(f"{symbol}.OKX")
-        return None if found is None else dataclasses.replace(found, instrument_id=symbol)
+    def __init__(self, m: dict[str, Any], tables: MemoryItemTables, venue: FakeWorld) -> None:
+        client = ItemClient(
+            tables,
+            m["id"],
+            HOST_ITEM_KEY,
+            RECEIPT_KEY.public_key(),
+            "preview",
+            m["subaccount"],
+            now=lambda: NOW,
+            slot="main-trade",
+        )
+        self.broker = SignerBroker(client)
+        self.store = MemoryStore()
+        gate = RiskGate(OPEN_TWICE, venue, self.store, lambda: True)
+        router = OrderRouter(
+            gate, VenueIds(self.broker, "OKX"), self.store, RecordingEvents(), False
+        )
 
-    desk = OrderDesk(m, router, lookup, "OKX", lambda: NOW, w.journal, "remote", NoItems())
-    return desk, venue
+        def lookup(symbol: str):  # type: ignore[no-untyped-def]
+            found = venue.contract(f"{symbol}.OKX")
+            return None if found is None else dataclasses.replace(found, instrument_id=symbol)
+
+        desk = OrderDesk(m, router, lookup, "OKX", lambda: NOW, self.broker)
+        self._path = remote_socket(m["id"])
+        self._server = serve_orders(desk, self._path, lambda: {})
+
+    def stop(self) -> None:
+        """The process is gone: nothing listens on the strategy's socket any more."""
+        self._server.shutdown(socket.SHUT_RDWR)
+        self._server.close()
+        Path(self._path).unlink()
 
 
-def test_an_agent_queues_orders_for_its_remote_strategy_and_reads_what_became_of_them(
-    w: World,
+@pytest.fixture
+def venue() -> FakeWorld:
+    v = FakeWorld(now=NOW)
+    v.add(quote(PUT, "-0.2", bid="0.0150", ask="0.0160"))
+    v.touch(NOW)
+    return v
+
+
+def live_remote(w: World, agent: str = "agent-a", **over: Any) -> dict[str, Any]:
+    """A remote strategy an agent proposed and a human approved."""
+    m = manifest(mode="remote", **over)
+    w.propose(m, agent)
+    assert w.sign(w.registration("enable", m))[0] == 204
+    w.book.tick()
+    return m
+
+
+def test_an_order_request_goes_straight_to_the_strategys_host_and_is_answered_with_its_outcome(
+    w: World, venue: FakeWorld
 ) -> None:
     m = manifest(mode="remote")
     w.propose(m)
-    queue = "/v1/agent/order-requests"
-    status, out = w.call(queue, {"request": order_request("open-0001")}, "agent-a")
+    status, out = w.call(ORDERS, {"request": order_request("open-0001")}, "agent-a")
     assert status == 403 and "not live" in out["error"]
     assert w.sign(w.registration("enable", m))[0] == 204
     w.book.tick()
-    status, out = w.call(queue, {"request": order_request("open-0001")}, "agent-a")
-    assert status == 200 and out["status"] == "queued"
-    # Sent again it is queued once; another agent learns nothing of the strategy.
-    assert w.call(queue, {"request": order_request("open-0001")}, "agent-a")[1] == out
-    assert w.call(queue, {"request": order_request("open-0001")}, "agent-b")[0] == 404
-    assert (
-        w.call(queue, {"request": order_request("open-0002", price="0.005")}, "agent-a")[0] == 200
+    tables = MemoryItemTables()
+    RemoteHost(m, tables, venue)
+    status, out = w.call(ORDERS, {"request": order_request("open-0001")}, "agent-a")
+    [(item, _, _)] = tables.items
+    assert status == 200
+    assert (out["status"], out["order_id"]) == ("submitted", item["id"])
+    assert (item["body"]["request_id"], item["body"]["action"]["order"]["price"]) == (
+        "open-0001",
+        "0.0155",
     )
-    desk, venue = remote_host(w, m)
-    assert take_queued(desk, "Agent-001") == 2
-    assert take_queued(desk, "Agent-001") == 0
-    [(order_id, intent)] = venue.submitted
-    assert intent.limit_price == Decimal("0.0155")
-    # The human undid the approval during the hold; the signer's receipts say so.
-    desk.follow({order_id: ItemState("voided", statuses=["accepted", "voided"])})
-    status, placed = w.call("/v1/agent/order-requests/Agent-001/open-0001", agent="agent-a")
-    assert status == 200 and placed["status"] == "voided"
-    assert [e["status"] for e in placed["events"]] == [
-        "placing",
-        "submitted",
-        "accepted",
-        "voided",
+    # Sent again it is answered with the same order; another agent learns nothing of it.
+    assert w.call(ORDERS, {"request": order_request("open-0001")}, "agent-a")[1] == out
+    assert w.call(ORDERS, {"request": order_request("open-0001")}, "agent-b")[0] == 404
+    assert len(tables.items) == 1
+
+
+def test_a_refused_request_is_stored_nowhere_and_may_be_sent_again(
+    w: World, venue: FakeWorld
+) -> None:
+    m = live_remote(w)
+    tables = MemoryItemTables()
+    host = RemoteHost(m, tables, venue)
+    cheap = {"request": order_request("open-0002", price="0.005")}
+    status, refused = w.call(ORDERS, cheap, "agent-a")
+    assert status == 200 and refused["status"] == "refused"
+    assert refused["detail"].startswith("risk gate: price")
+    assert refused["events"] == [{"status": "refused", "detail": refused["detail"]}]
+    assert tables.items == []
+    # The refusal is a risk event; there is no order to read under that request id.
+    assert [(rule, outcome) for _, rule, _, outcome in host.store.risk_events] == [
+        ("price", "rejected")
     ]
-    status, refused = w.call("/v1/agent/order-requests/Agent-001/open-0002", agent="agent-a")
-    assert refused["status"] == "refused"
-    assert refused["events"][-1]["detail"].startswith("risk gate: price")
-    status, seen = w.call("/v1/order-requests/Agent-001")
-    assert status == 200 and [r["request_id"] for r in seen] == ["open-0002", "open-0001"]
-    assert w.call("/v1/agent/order-requests/Agent-001", agent="agent-b")[0] == 404
+    assert w.call(f"{ORDERS}/Agent-001/open-0002", agent="agent-a")[0] == 404
+    assert w.call(f"{ORDERS}/Agent-001", agent="agent-a") == (200, [])
+    # The same request id is judged again; once the market allows the price, it is placed.
+    venue.add(quote(PUT, "-0.2", bid="0.0045", ask="0.0055"))
+    venue.touch(NOW)
+    status, placed = w.call(ORDERS, cheap, "agent-a")
+    assert (status, placed["status"], [placed["order_id"]]) == (
+        200,
+        "submitted",
+        [i["id"] for i, _, _ in tables.items],
+    )
 
 
-def test_only_an_approved_remote_strategy_takes_order_requests(w: World) -> None:
+def test_an_agent_reads_what_became_of_its_orders_from_the_items_and_the_signers_receipts(
+    w: World, venue: FakeWorld
+) -> None:
+    m = live_remote(w)
+    tables = MemoryItemTables()
+    host = RemoteHost(m, tables, venue)
+    first = w.call(ORDERS, {"request": order_request("open-0001")}, "agent-a")[1]["order_id"]
+    second = w.call(ORDERS, {"request": order_request("open-0003")}, "agent-a")[1]["order_id"]
+    # The human undid the first approval during the hold; the second was filled.
+    tables.sign("accepted", first)
+    tables.sign("voided", first, detail="approval undone")
+    tables.sign("accepted", second)
+    tables.sign("filled", second, fill={"size": "1", "avg_price": "0.0155"})
+    host.broker.refresh()
+    status, undone = w.call(f"{ORDERS}/Agent-001/open-0001", agent="agent-a")
+    assert status == 200
+    assert (undone["status"], undone["order_id"]) == ("voided", first)
+    assert [(e["status"], e.get("detail")) for e in undone["events"]] == [
+        ("submitted", None),
+        ("accepted", None),
+        ("voided", "approval undone"),
+    ]
+    status, listed = w.call(f"{ORDERS}/Agent-001", agent="agent-a")
+    assert status == 200
+    assert [(o["request_id"], o["status"]) for o in listed] == [
+        ("open-0003", "filled"),
+        ("open-0001", "voided"),
+    ]
+    assert listed[0]["events"][-1]["detail"] == "1 at 0.0155"
+    # The human's console reads the same list; another agent reads nothing.
+    assert w.call("/v1/order-requests/Agent-001") == (200, listed)
+    assert w.call(f"{ORDERS}/Agent-001", agent="agent-b")[0] == 404
+    assert w.call(f"{ORDERS}/Agent-001/never-sent", agent="agent-a")[0] == 404
+
+
+def test_while_the_host_is_not_running_the_agent_is_told_to_try_again_and_a_retry_places_once(
+    w: World, venue: FakeWorld
+) -> None:
+    m = live_remote(w)
+    tables = MemoryItemTables()
+    request = {"request": order_request("open-0001")}
+    status, out = w.call(ORDERS, request, "agent-a")
+    assert status == 503 and "try again" in out["error"]
+    assert w.call(f"{ORDERS}/Agent-001/open-0001", agent="agent-a")[0] == 503
+    first = RemoteHost(m, tables, venue)
+    status, placed = w.call(ORDERS, request, "agent-a")
+    assert (status, placed["status"]) == (200, "submitted")
+    # The host stops, the agent is told to try again, and the next host finds the order.
+    first.stop()
+    assert w.call(ORDERS, request, "agent-a")[0] == 503
+    RemoteHost(m, tables, venue)
+    assert w.call(ORDERS, request, "agent-a") == (200, placed)
+    assert [i["id"] for i, _, _ in tables.items] == [placed["order_id"]]
+
+
+def test_while_the_item_store_is_down_nothing_is_placed_and_the_agent_is_told_to_try_again(
+    w: World, venue: FakeWorld
+) -> None:
+    m = live_remote(w)
+    tables = MemoryItemTables()
+    RemoteHost(m, tables, venue)
+    request = {"request": order_request("open-0001")}
+    tables.down = True
+    status, out = w.call(ORDERS, request, "agent-a")
+    assert status == 503 and "send the same request again" in out["error"]
+    assert tables.items == []
+    tables.down = False
+    # The write goes through but its reply is lost: still "try again", and then that order.
+    tables.lose_reply = True
+    assert w.call(ORDERS, request, "agent-a")[0] == 503
+    status, placed = w.call(ORDERS, request, "agent-a")
+    assert (status, placed["status"]) == (200, "submitted")
+    assert [i["id"] for i, _, _ in tables.items] == [placed["order_id"]]
+
+
+class SlowHosts:
+    """Hosts that take a request and do not answer until told to."""
+
+    def __init__(self) -> None:
+        self.asked = threading.Semaphore(0)
+        self.answer = threading.Event()
+
+    def ask(self, strategy: str, message: dict[str, Any]) -> Any:
+        self.asked.release()
+        self.answer.wait(10)
+        return {"request_id": message["request"]["request_id"], "status": "refused"}
+
+
+@pytest.fixture
+def slow(monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[World, SlowHosts]]:
+    hosts = SlowHosts()
+    for world in _world(monkeypatch, hosts, max_in_flight=1):
+        yield world, hosts
+
+
+def test_an_agent_has_a_bounded_number_of_order_requests_in_the_hosts_hands_at_once(
+    slow: tuple[World, SlowHosts],
+) -> None:
+    w, hosts = slow
+    live_remote(w)
+    live_remote(w, "agent-b", id="Agent-002", subaccount="sub-2")
+    answers: list[tuple[int, Any]] = []
+    waiting = threading.Thread(
+        target=lambda: answers.append(
+            w.call(ORDERS, {"request": order_request("open-0001")}, "agent-a")
+        )
+    )
+    waiting.start()
+    assert hosts.asked.acquire(timeout=10)
+    status, out = w.call(ORDERS, {"request": order_request("open-0002")}, "agent-a")
+    assert status == 403 and "being handled" in out["error"]
+    hosts.answer.set()
+    # Another agent is not held up by the first one's requests.
+    other = order_request("open-0001", sid="Agent-002")
+    assert w.call(ORDERS, {"request": other}, "agent-b")[0] == 200
+    waiting.join(10)
+    assert answers[0][0] == 200
+    assert w.call(ORDERS, {"request": order_request("open-0002")}, "agent-a")[0] == 200
+
+
+def test_only_an_approved_remote_strategy_takes_order_requests(w: World, venue: FakeWorld) -> None:
     hosted = manifest()
     w.propose(hosted)
     assert w.sign(w.registration("enable", hosted))[0] == 204
     w.book.tick()
-    status, out = w.call(
-        "/v1/agent/order-requests", {"request": order_request("open-0003")}, "agent-a"
-    )
+    status, out = w.call(ORDERS, {"request": order_request("open-0003")}, "agent-a")
     assert status == 403 and "hosted" in out["error"]
     bad = {**order_request("open-0004"), "slot": "main-read"}
-    remote = manifest(mode="remote", id="Agent-002", subaccount="sub-2")
-    w.propose(remote)
-    assert w.sign(w.registration("enable", remote))[0] == 204
-    w.book.tick()
+    remote = live_remote(w, id="Agent-002", subaccount="sub-2")
+    tables = MemoryItemTables()
+    RemoteHost(remote, tables, venue)
     bad["strategy"] = "Agent-002"
-    status, out = w.call("/v1/agent/order-requests", {"request": bad}, "agent-a")
+    status, out = w.call(ORDERS, {"request": bad}, "agent-a")
     assert status == 400 and "not a trade slot" in out["error"]
-    status, out = w.call("/v1/agent/order-requests", {"request": {"request": 1}}, "agent-a")
+    status, out = w.call(ORDERS, {"request": {"request": 1}}, "agent-a")
     assert status == 400
-    assert w.journal.requests == {}
+    assert tables.items == []

@@ -19,8 +19,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey,
 
 from arb.control.approvals import ApprovalService, PgApprovalTables, serve
 from arb.control.drafts import DraftService, PgDraftTables
-from arb.control.orders import OrderQueue
-from arb.hosted.journal import PgJournal
+from arb.control.orders import OrderRequests, SocketHosts
 from arb.items.broker import SignerBroker
 from arb.items.client import ItemClient, PgItemTables
 from arb.supervisor.strategies import PgControlTables
@@ -101,7 +100,8 @@ def control_api_from_env() -> ThreadingHTTPServer | None:
     control_db = os.environ.get("CONTROL_DATABASE_URL")
     configs = PgControlTables(control_db) if control_db else None
     drafts = DraftService(PgDraftTables(control_db)) if control_db else None
-    orders = OrderQueue(drafts, PgJournal(control_db)) if drafts and control_db else None
+    # A remote strategy's order requests go straight to its host; nothing is stored here.
+    orders = OrderRequests(drafts, SocketHosts()) if drafts else None
     server = serve(
         ApprovalService(PgApprovalTables(item_store), configs, drafts, orders), token, host, port
     )

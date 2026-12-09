@@ -8,8 +8,9 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from arb.core.types import Intent, OptionContract, OptionKind, OrderIntent
 from arb.items.broker import SignerBroker
-from arb.items.client import ItemClient, decimal_text, timestamp
+from arb.items.client import DuplicateRequest, ItemClient, decimal_text, timestamp
 from arb.items.codec import ChainBroken, seal, verify
+from arb.items.contracts import validator
 from tests.fakes import RECEIPT_KEY
 from tests.fakes import MemoryItemTables as MemoryTables
 
@@ -139,3 +140,70 @@ def test_broker_counts_unfilled_sell_contracts_still_working() -> None:
     tables.sign("filled", opened, fill={"size": "12", "avg_price": "0.0155"})
     broker.refresh()
     assert broker.working_sell_contracts() == Decimal(0)
+
+
+def client_v2(tables: MemoryTables) -> ItemClient:
+    """A strategy registered by a manifest: its items are version 2 and name a trade slot."""
+    return ItemClient(
+        tables,
+        "Agent-001",
+        STRATEGY_KEY,
+        RECEIPT_KEY.public_key(),
+        "preview",
+        "agent",
+        now=lambda: NOW,
+        slot="main-trade",
+    )
+
+
+def test_a_version_2_item_carries_its_request_id_and_is_found_by_it() -> None:
+    tables = MemoryTables()
+    c = client_v2(tables)
+    with pytest.raises(ValueError, match="request id"):
+        c.submit({"kind": "cancel", "parent": "a" * 64})
+    item = c.submit({"kind": "cancel", "parent": "a" * 64}, "cancel-0001")
+    [(stored, _, _)] = tables.items
+    assert not list(validator("item.v2").iter_errors(stored))
+    assert (stored["body"]["request_id"], stored["body"]["slot"]) == ("cancel-0001", "main-trade")
+    # Any later process of the strategy finds it; another strategy's client does not.
+    found = client_v2(tables).find("cancel-0001")
+    assert found is not None and (found.id, found.action["kind"]) == (item, "cancel")
+    assert client_v2(tables).find("cancel-0002") is None
+    assert client(tables).find("cancel-0001") is None
+
+
+def test_the_item_store_takes_one_item_per_request_id_and_the_nonce_is_not_spent() -> None:
+    tables = MemoryTables()
+    c = client_v2(tables)
+    c.submit({"kind": "cancel", "parent": "a" * 64}, "cancel-0001")
+    with pytest.raises(DuplicateRequest):
+        c.submit({"kind": "cancel", "parent": "b" * 64}, "cancel-0001")
+    c.submit({"kind": "cancel", "parent": "b" * 64}, "cancel-0002")
+    assert [(i["body"]["request_id"], n) for i, _, n in tables.items] == [
+        ("cancel-0001", 0),
+        ("cancel-0002", 1),
+    ]
+
+
+def test_a_version_1_item_has_no_request_id_whatever_the_intent_carries() -> None:
+    tables = MemoryTables()
+    broker = SignerBroker(client(tables))
+    broker.submit_limit(intent(Intent.SELL_OPEN))
+    broker.submit_limit(intent(Intent.SELL_OPEN))
+    assert ["request_id" in i["body"] for i, _, _ in tables.items] == [False, False]
+    assert not list(validator("item").iter_errors(tables.items[0][0]))
+
+
+def test_each_cancel_of_a_built_in_strategy_is_an_item_under_a_request_id_of_its_own() -> None:
+    tables = MemoryTables()
+    broker = SignerBroker(client_v2(tables))
+    first = intent(Intent.SELL_OPEN)
+    opened = broker.submit_limit(first)
+    # The same intent sent again is the same request: the item store has it already.
+    with pytest.raises(DuplicateRequest):
+        broker.submit_limit(first)
+    broker.cancel(opened)
+    broker.cancel(opened)
+    ids = [i["body"]["request_id"] for i, _, _ in tables.items]
+    assert ids[0] == first.request_id and len(set(ids)) == 3
+    assert all(not list(validator("item.v2").iter_errors(i)) for i, _, _ in tables.items)

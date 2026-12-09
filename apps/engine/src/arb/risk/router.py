@@ -65,8 +65,8 @@ class OrderRouter:
         self._events.order_submitted(intent, new_id, False)
         return Routed(new_id, False)
 
-    def cancel(self, order_id: str) -> None:
-        self._broker.cancel(order_id)
+    def cancel(self, order_id: str, request_id: str | None = None) -> None:
+        self._broker.cancel(order_id, request_id)
 
     def cancel_all(self) -> None:
         self._broker.cancel_all()

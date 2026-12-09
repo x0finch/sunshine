@@ -66,7 +66,7 @@ def build_node(
         .with_logging(LoggerConfig(stdout_level=LogLevel.INFO))
         .with_cache_config(CacheConfig(tick_capacity=CACHE_HISTORY_PER_INSTRUMENT))
         .with_timeout_connection(CONNECT_TIMEOUT_SECS)
-        # Nothing to reconcile with: the warden's journal, not this node, keeps the orders.
+        # Nothing to reconcile with: the item store, read by the warden, keeps the orders.
         .with_reconciliation(False)
         .add_data_client(
             None,

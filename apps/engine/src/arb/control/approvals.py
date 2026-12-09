@@ -24,7 +24,7 @@ import psycopg
 
 from arb.config import CONFIG_DIR
 from arb.control.drafts import BadRequest, DraftService, Forbidden, NotFound, agent_id
-from arb.control.orders import OrderQueue
+from arb.control.orders import OrderRequests, Unavailable
 from arb.items.codec import body_hash
 from arb.items.contracts import manifest_hash, registration_v2_problems
 from arb.supervisor.agents import previous_problem
@@ -161,7 +161,7 @@ class ApprovalService:
         tables: ApprovalTables,
         configs: ConfigTables | None = None,
         drafts: DraftService | None = None,
-        orders: OrderQueue | None = None,
+        orders: OrderRequests | None = None,
     ) -> None:
         self._tables = tables
         self._configs = configs
@@ -408,6 +408,8 @@ def _handler(service: ApprovalService, token: str) -> type[BaseHTTPRequestHandle
                 self._send(403, {"error": str(e)})
             except NotFound as e:
                 self._send(404, {"error": f"not found: {e}"})
+            except Unavailable as e:
+                self._send(503, {"error": str(e)})
             except Exception:
                 log.exception("control api failed")
                 self._send(500, {"error": "internal"})

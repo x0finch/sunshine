@@ -22,6 +22,10 @@ ALL_STRATEGIES = "*"
 _TIGHTNESS = {TradingState.ACTIVE: 0, TradingState.REDUCING: 1, TradingState.HALTED: 2}
 
 
+def is_tighter(state: TradingState, than: TradingState) -> bool:
+    return _TIGHTNESS[state] > _TIGHTNESS[than]
+
+
 def tighter(
     own: tuple[TradingState, str], every: tuple[TradingState, str]
 ) -> tuple[TradingState, str]:
@@ -121,7 +125,10 @@ class Broker(Protocol):
     """The only path to the venue. Held by the order router alone."""
 
     def submit_limit(self, intent: OrderIntent) -> str: ...
-    def cancel(self, order_id: str) -> None: ...
+    def cancel(self, order_id: str, request_id: str | None = None) -> None:
+        """`request_id` is the cancel's own, when what asked for it chose one."""
+        ...
+
     def cancel_all(self) -> None: ...
     def set_trading_state(self, state: TradingState) -> None: ...
 

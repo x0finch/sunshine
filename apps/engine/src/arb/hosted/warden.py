@@ -30,7 +30,6 @@ from arb.config import CONFIG_DIR, env_flag, load_risk, trading_enabled
 from arb.core.ports import DecisionRecord, FillRecord, Store, TradingState
 from arb.core.types import OrderIntent, Position
 from arb.hosted.desk import OrderDesk, Outcome
-from arb.hosted.journal import PgJournal
 from arb.hosted.restview import RestRiskView
 from arb.hosted.wire import Lines, WireError
 from arb.items.broker import SignerBroker
@@ -39,6 +38,7 @@ from arb.risk.router import OrderRouter
 from arb.runtime.okx_rest import OkxRest
 from arb.runtime.signer_route import signer_from_env
 from arb.store.memory import MemoryStore
+from arb.store.mirrored import MirroredStore
 from arb.store.postgres import PostgresStore
 from arb.supervisor.agents import risk_file_problem
 
@@ -93,8 +93,8 @@ class VenueIds:
             order_id, replace(intent, contract=replace(intent.contract, instrument_id=bare))
         )
 
-    def cancel(self, order_id: str) -> None:
-        self._broker.cancel(order_id)
+    def cancel(self, order_id: str, request_id: str | None = None) -> None:
+        self._broker.cancel(order_id, request_id)
 
     def cancel_all(self) -> None:
         self._broker.cancel_all()
@@ -113,12 +113,15 @@ class Desk(Protocol):
 
     def status(self, request_id: object) -> dict[str, Any]: ...
 
+    def recent(self) -> dict[str, Any]: ...
+
 
 def serve(desk: Desk, path: str, account: Account) -> socket.socket:
     """Order requests over `path`, one at a time: one live order path per strategy.
 
-    The code may also ask what became of a request (`status`) and what the warden reads of
-    its account (`account`); neither changes anything.
+    The peer may also ask what became of a request (`status`), for the strategy's latest
+    orders (`recent`) and what this process reads of the account (`account`); none of
+    these changes anything.
     """
     if os.path.exists(path):
         os.unlink(path)
@@ -143,6 +146,10 @@ def serve(desk: Desk, path: str, account: Account) -> socket.socket:
                 if op == "status":
                     with lock:
                         lines.write(_answer(partial(desk.status, message.get("request_id"))))
+                    continue
+                if op == "recent":
+                    with lock:
+                        lines.write(_answer(desk.recent))
                     continue
                 if op == "account":
                     with lock:
@@ -183,8 +190,13 @@ def account_reader(view: RestRiskView, desk: OrderDesk, currency: str) -> Accoun
     """
 
     def read() -> dict[str, Any]:
-        out: dict[str, Any] = {"currency": currency, "equity": None, "positions": []}
-        out["opens"] = desk.opens()
+        out: dict[str, Any] = {"currency": currency, "equity": None, "positions": [], "opens": []}
+        try:
+            out["opens"] = desk.opens()
+        except Exception as e:
+            # Without them a buy finds no sell to close and is rejected; nothing is placed.
+            out["detail"] = f"the item store could not be read ({type(e).__name__})"
+            return out
         try:
             equity = view.equity()
             out["positions"] = [
@@ -200,35 +212,42 @@ def account_reader(view: RestRiskView, desk: OrderDesk, currency: str) -> Accoun
     return read
 
 
-def _store(strategy: str) -> Store:
+def _store(strategy: str) -> tuple[Store, MirroredStore | None]:
+    """Risk state in memory, written through to the main database off the order path."""
     dsn = os.environ.get("DATABASE_URL")
-    return PostgresStore(dsn, strategy) if dsn else MemoryStore()
+    if not dsn:
+        log.warning(f"{strategy}: no DATABASE_URL: risk state is kept in memory only")
+        return MemoryStore(), None
+    mirrored = MirroredStore(
+        PostgresStore(dsn, strategy), on_error=lambda m: log.warning(f"{strategy}: {m}")
+    )
+    mirrored.start(datetime.now(UTC).date())
+    return mirrored, mirrored
 
 
 @dataclass(frozen=True)
 class Trusted:
-    """An agent strategy's trusted side: its desk, and the broker whose receipts it follows."""
+    """An agent strategy's trusted side: its desk, and the broker whose receipts it reads."""
 
     desk: OrderDesk
     broker: SignerBroker
     dry_run: bool
     account: Account
+    # The copy of the main database's risk state the gate reads; None without a database.
+    mirrored: MirroredStore | None = None
 
 
-def trusted(strategy: str, manifest: Mapping[str, Any], source: str) -> Trusted:
-    """Gate, router, item key and journal of one agent strategy, from the environment."""
+def trusted(strategy: str, manifest: Mapping[str, Any]) -> Trusted:
+    """Gate, router and item key of one agent strategy, from the environment."""
     environment = os.environ.get("ARB_ENV", "demo").lower()
     problem = risk_file_problem(manifest["risk"])
     if problem is not None:
         raise SystemExit(f"{strategy}: {problem}")
     risk = load_risk(CONFIG_DIR / manifest["risk"]["name"])
     family = risk.limits.allowed_families[0]
-    dsn = os.environ.get("DATABASE_URL")
-    if not dsn:
-        raise SystemExit(f"{strategy}: DATABASE_URL is required for the order journal")
-    store = _store(strategy)
+    store, mirrored = _store(strategy)
     trade_slot = next(k["slot"] for k in manifest["keys"] if k["permission"] == "trade")
-    broker = signer_from_env(strategy, environment, dsn, trade_slot)
+    broker = signer_from_env(strategy, environment, os.environ.get("DATABASE_URL"), trade_slot)
     if broker is None:
         raise SystemExit(f"{strategy}: ITEM_STORE_URL is required")
     venue = risk.limits.venue
@@ -240,28 +259,27 @@ def trusted(strategy: str, manifest: Mapping[str, Any], source: str) -> Trusted:
     gate = RiskGate(risk.limits, view, store, trading_enabled)
     router = OrderRouter(gate, VenueIds(broker, venue), store, LogEvents(strategy), dry_run)
     desk = OrderDesk(
-        manifest,
-        router,
-        view.venue_contract,
-        venue,
-        lambda: datetime.now(UTC),
-        PgJournal(dsn),
-        source,
-        broker,
+        manifest, router, view.venue_contract, venue, lambda: datetime.now(UTC), broker
     )
-    return Trusted(desk, broker, dry_run, account_reader(view, desk, family.split("-")[0]))
+    account = account_reader(view, desk, family.split("-")[0])
+    return Trusted(desk, broker, dry_run, account, mirrored)
 
 
 def follow(t: Trusted) -> None:
-    """Settle interrupted requests, then record what the receipts say; never raises."""
+    """What the process reads beside the order path, every round; never raises.
+
+    The signer's receipts, which every order's state comes from, and a halt written to the
+    main database by the supervisor or a human. Neither failing stops an order.
+    """
     try:
-        t.desk.recover()
+        t.broker.refresh()
     except Exception:
-        log.exception("interrupted requests could not be settled")
-    try:
-        t.desk.follow(t.broker.refresh())
-    except Exception:
-        log.exception("receipts could not be read or recorded")
+        log.exception("receipts could not be read")
+    if t.mirrored is not None:
+        try:
+            t.mirrored.pull_trading_state()
+        except Exception:
+            log.exception("the trading state could not be read from the main database")
 
 
 def main() -> None:
@@ -269,7 +287,7 @@ def main() -> None:
     strategy = os.environ["ARB_STRATEGY_ID"]
     own = Path(os.environ["HOSTED_DIR"])
     manifest: Mapping[str, Any] = json.loads(os.environ["HOSTED_MANIFEST"])
-    t = trusted(strategy, manifest, "hosted")
+    t = trusted(strategy, manifest)
     serve(t.desk, str(own / "sock" / "orders.sock"), t.account)
     log.info(f"{strategy}: warden ready; trade slot {t.desk.slot}; dry run {t.dry_run}")
     while True:

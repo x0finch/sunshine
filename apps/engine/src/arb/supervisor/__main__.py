@@ -16,9 +16,11 @@ import signal
 import sys
 import threading
 from datetime import UTC, datetime
+from pathlib import Path
 
 import psycopg
 
+from arb.hosted.wire import remote_socket
 from arb.items.contracts import read_slots
 from arb.supervisor import passkey, sandbox
 from arb.supervisor.agents import AgentRun, PgManifestStore, prepare
@@ -131,6 +133,8 @@ def run() -> None:
     if node_module != "arb.main" and os.environ.get("ARB_ENV") == "live":
         raise RuntimeError("SUPERVISOR_CHILD_MODULE is refused when ARB_ENV is live")
 
+    # Where the control API hands a remote strategy's order requests to its host.
+    sandbox.child_only_dir(Path(remote_socket("x")).parent)
     supervisor.add(
         "control-api",
         [*python, "arb.runtime.signer_route"],
