@@ -25,7 +25,8 @@ EVENT = "EVENT "
 START_SECS = 60.0
 
 # A strategy that does what its settings say, one step at a time, and reports every order
-# event it is given. `{"wait": "OrderAccepted"}` holds the next step until that event came.
+# event it is given. `{"wait": "OrderAccepted"}` holds the next step until that event came
+# (`"times": 2`, until it came twice).
 SCRIPTED = """
 import json
 import os
@@ -95,7 +96,7 @@ class Scripted(Strategy):
             return
         step = self._steps[0]
         if "wait" in step:
-            if step["wait"] not in self._seen:
+            if self._seen.count(step["wait"]) < step.get("times", 1):
                 return
             self._seen.clear()
             self._steps.pop(0)
@@ -115,6 +116,13 @@ class Scripted(Strategy):
                 self._instrument_id, OrderSide.SELL, self._instrument.make_qty(Decimal(1))
             )
             self.submit_order(self._orders[name])
+        elif do == "close":
+            # A close sized from the position the node holds, as a strategy sizes one.
+            held = abs(self.portfolio.net_position(self._instrument_id))
+            self._orders[name] = self._limit(OrderSide.BUY, {**step, "size": str(held)})
+            parent = step.get("parent")
+            params = {"parent": str(self._orders[parent].client_order_id)} if parent else None
+            self.submit_order(self._orders[name], params=params)
         elif do == "reprice":
             price = self._instrument.make_price(Decimal(step["price"]))
             self.modify_order(self._orders[name].client_order_id, price=price)

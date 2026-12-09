@@ -402,9 +402,11 @@ class WardenExecutionClient(ExecutionClient):
             events = await self._link.status(followed.request_id)
             # A reprice answered meanwhile moved this order's receipts to another request.
             if self._following.get(order_id) is followed:
-                self._receipts(order_id, followed, events)
+                await self._receipts(order_id, followed, events)
 
-    def _receipts(self, order_id: str, followed: _Followed, events: list[dict[str, Any]]) -> None:
+    async def _receipts(
+        self, order_id: str, followed: _Followed, events: list[dict[str, Any]]
+    ) -> None:
         order = self.cache.order(ClientOrderId(order_id))
         if order is None:
             del self._following[order_id]
@@ -421,6 +423,8 @@ class WardenExecutionClient(ExecutionClient):
             detail = str(event.get("detail") or status)
             now = self.clock.timestamp_ns()
             if status in AT_VENUE:
+                if followed.replaces is not None:
+                    await self._parent_filled(order, followed.replaces)
                 followed.replaces = None
                 continue
             replaced = followed.replaces
@@ -453,6 +457,21 @@ class WardenExecutionClient(ExecutionClient):
                 continue
             del self._following[order_id]
             return
+
+    async def _parent_filled(self, order: Any, parent: _Followed) -> None:
+        """What the order a reprice replaced filled before the signer took it down.
+
+        The signer places a reprice only once its parent is done at the venue, and writes the
+        parent's last receipt first: `filled`, with what it filled and at what average price,
+        or `canceled`. The reprice is cut to what the parent left, so the node's order keeps
+        its quantity: the parent's fill and the reprice's own add up to it.
+        """
+        events = await self._link.status(parent.request_id)
+        filled = [str(e.get("detail") or "") for e in events if e.get("status") == "filled"]
+        if filled and " at " in filled[-1]:
+            # Its own trade id: the parent's receipts are not followed one by one any more.
+            parent.seen = len(events)
+            self._filled(order, parent, filled[-1])
 
     def _filled(self, order: Any, followed: _Followed, detail: str) -> None:
         """`detail` is the receipt's cumulative fill as the warden tells it: `<size> at <price>`."""

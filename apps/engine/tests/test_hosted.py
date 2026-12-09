@@ -420,6 +420,71 @@ def test_a_new_price_that_never_reaches_the_venue_leaves_the_order_live_at_its_o
     assert _actions(hosted.tables)[2] == {"kind": "cancel", "parent": first}
 
 
+def test_what_an_order_filled_before_its_reprice_reached_the_venue_reaches_the_node(
+    hosted: Hosted,
+) -> None:
+    node = hosted.run(
+        {**SELL, "size": "5"},
+        {"wait": "OrderAccepted"},
+        {"do": "reprice", "name": "a", "price": "0.0158"},
+        {"wait": "OrderUpdated"},
+        {"wait": "OrderFilled", "times": 2},
+        {"do": "report", "name": "a"},
+        {"do": "close", "name": "b", "parent": "a", "price": "0.016"},
+    )
+    [first] = hosted.items(1)
+    hosted.receipts(first, "accepted", "working")
+    node.expect("OrderAccepted", order="a")
+    # Two of five fill at the venue; the strategy then moves its price.
+    hosted.receipts(first, "working", fill="2")
+    node.expect("OrderUpdated", order="a")
+    [_, replacement] = hosted.items(2)
+    # The signer takes the order down, says what it filled, and places what is left.
+    hosted.receipts(first, "filled", fill="2")
+    hosted.receipts(replacement, "accepted", "sent", "working")
+    hosted.receipts(replacement, "filled", fill="3")
+    hosted.world.held.append(Position(PUT, Decimal(-5)))
+    fills = [node.expect("OrderFilled", order="a")["qty"] for _ in range(2)]
+    assert fills == ["2", "3"]
+    report = node.expect("report")
+    assert (report["status"], report["filled"]) == ("FILLED", "5")
+    assert Decimal(report["position"]) == Decimal(-5)
+    # The close the strategy sizes from its position asks for all five.
+    node.expect("OrderAccepted", order="b")
+    hosted.items(3)
+    assert _actions(hosted.tables)[2] == {
+        "kind": "close",
+        "parent": replacement,
+        "order": {"instrument": SYMBOL, "side": "buy", "size": "5", "price": "0.016"},
+    }
+
+
+def test_an_order_that_fills_while_its_reprice_waits_is_one_filled_order(hosted: Hosted) -> None:
+    node = hosted.run(
+        {**SELL, "size": "5"},
+        {"wait": "OrderAccepted"},
+        {"do": "reprice", "name": "a", "price": "0.0158"},
+        {"wait": "OrderFilled"},
+        {"do": "report", "name": "a"},
+    )
+    [first] = hosted.items(1)
+    hosted.receipts(first, "accepted", "working")
+    node.expect("OrderAccepted", order="a")
+    node.expect("OrderUpdated", order="a")
+    [_, replacement] = hosted.items(2)
+    # The whole order fills while the new price waits for its approval: nothing is left to
+    # place, and the signer refuses the reprice.
+    hosted.receipts(first, "filled", fill="5")
+    hosted.receipts(replacement, "accepted", "rejected", detail="parent order filled")
+    assert node.expect("OrderFilled", order="a")["qty"] == "5"
+    report = node.expect("report")
+    assert (report["status"], report["filled"]) == ("FILLED", "5")
+    assert Decimal(report["position"]) == Decimal(-5)
+    events = [line for line in node.output if '"OrderFilled"' in line]
+    assert len(events) == 1
+    assert len(hosted.tables.items) == 2
+
+
 def test_an_order_whose_answer_was_lost_is_asked_about_again_and_placed_once(
     hosted: Hosted,
 ) -> None:
