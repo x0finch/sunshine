@@ -33,6 +33,8 @@ def listening_inodes() -> dict[str, int]:
     """Socket inode to port, for every TCP socket listening on this host."""
     found: dict[str, int] = {}
     for table in ("/proc/net/tcp", "/proc/net/tcp6"):
+        if not Path(table).exists():  # a host without IPv6
+            continue
         for line in Path(table).read_text().splitlines()[1:]:
             fields = line.split()
             if fields[3] == "0A":
