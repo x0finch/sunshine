@@ -471,6 +471,17 @@ strategy is three processes:
   strategy is slowed, never killed). Per process: open files (`HOSTED_OPEN_FILES`), file
   size (`HOSTED_FILE_BYTES`) and reserved addresses (`HOSTED_ADDRESS_SPACE_BYTES`, 4 GiB).
 
+Each warden serves Prometheus metrics on a port of its own: the supervisor gives the
+strategies `METRICS_PORT` (9091) and the ports after it, one each while it runs, and the first
+is the one Fly scrapes. The server listens on every address of the engine machine, so it is
+reachable from your organisation's private network, not from the internet (no service in
+`apps/engine/fly.v2.toml` exposes it), and not from the hosted code, whose network namespace has only its own
+loopback. What it publishes is the strategy's equity, open contracts and delta, the venue's
+margin ratio, the index price and its 30-day average, the signal side, when the last decision
+ran, the age of the oldest feed, the trading state, and counts of orders sent and of orders
+the gate refused by rule. No key material, and no order's contents: no price, size, id or
+request id.
+
 The node's only execution client (`arb.hosted.exec_client`) turns the strategy's order
 commands into order requests on the warden's socket; the process holds no trading client
 and no trade key. Its market data comes from the framework's OKX data client through the

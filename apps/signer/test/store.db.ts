@@ -336,6 +336,66 @@ describe("order requests", () => {
     ).rejects.toThrow(/became an item/);
   });
 
+  /** One account's open transaction: statements run in it until it commits. */
+  async function opened(role: string) {
+    const pg = (await import("pg")).default;
+    const c = new pg.Client({ connectionString: store.url });
+    await c.connect();
+    await c.query(`SET ROLE ${role}`);
+    await c.query("BEGIN");
+    return c;
+  }
+  const settled = (p: Promise<unknown>) =>
+    p.then(
+      () => "done",
+      (e: Error) => e.message,
+    );
+  const items_of = async (strategy: string) =>
+    (await asRole(store.url, "postgres", "SELECT id FROM items WHERE strategy = $1", [strategy]))
+      .rows.length;
+
+  it("never lets an item and its request's expiry, started together, both succeed", async () => {
+    // A request one second from expiring. The item's transaction starts while it is in time;
+    // the host's expiry starts after.
+    await asRole(
+      store.url,
+      "postgres",
+      "INSERT INTO order_requests (strategy, request_id, agent, body, requested_at) VALUES ('Remote-205', 'ask-0001', 'agt_1', '{}', now() - order_request_ttl() + interval '1 second'), ('Remote-206', 'ask-0001', 'agt_1', '{}', now() - order_request_ttl() + interval '1 second')",
+    );
+    const early = [await opened("item_engine"), await opened("item_engine")];
+    for (const c of early) await c.query("SELECT now()");
+    await new Promise((r) => setTimeout(r, 1500));
+
+    // The expiry first: the item waits for it, then sees the request expired.
+    const expiry = await opened("item_engine");
+    await expiry.query(
+      "UPDATE order_requests SET outcome = 'expired' WHERE strategy = 'Remote-205'",
+    );
+    const item = settled(
+      early[0]!.query(insertItem, v2("a5".repeat(32), "Remote-205", "ask-0001")),
+    );
+    await new Promise((r) => setTimeout(r, 300));
+    await expiry.query("COMMIT");
+    expect(await item).toMatch(/was expired/);
+    await early[0]!.query("ROLLBACK");
+    expect((await outcome("Remote-205", "ask-0001")).rows[0].outcome).toBe("expired");
+    expect(await items_of("Remote-205")).toBe(0);
+
+    // The item first: the expiry waits for it, then finds the item.
+    await early[1]!.query(insertItem, v2("a6".repeat(32), "Remote-206", "ask-0001"));
+    const late = await opened("item_engine");
+    const expired = settled(
+      late.query("UPDATE order_requests SET outcome = 'expired' WHERE strategy = 'Remote-206'"),
+    );
+    await new Promise((r) => setTimeout(r, 300));
+    await early[1]!.query("COMMIT");
+    expect(await expired).toMatch(/became an item/);
+    await late.query("ROLLBACK");
+    expect((await outcome("Remote-206", "ask-0001")).rows[0].outcome).toBeNull();
+    expect(await items_of("Remote-206")).toBe(1);
+    for (const c of [...early, expiry, late]) await c.end();
+  });
+
   it("wakes whoever listens when the console asks", async () => {
     const pg = (await import("pg")).default;
     const listener = new pg.Client({ connectionString: store.url });
