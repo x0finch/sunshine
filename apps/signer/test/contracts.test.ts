@@ -10,6 +10,7 @@ import {
   manifestProblems,
   orderRequestProblems,
   registrationV2Problems,
+  resumeProblems,
   schemaAccepts,
   type CodeBundle,
   type Manifest,
@@ -77,6 +78,17 @@ describe("code bundle", () => {
       : c.record;
     expect(bundleProblems(bundle)).not.toEqual([]);
     expect(schemaAccepts.code_bundle(bundle)).toBe(c.by === "code");
+  });
+});
+
+describe("resume", () => {
+  const resumes = read("resume.json");
+  it.each(resumes.valid as { name: string; resume: unknown }[])("accepts $name", (c) => {
+    expect(resumeProblems(c.resume)).toEqual([]);
+  });
+  it.each(resumes.invalid as Invalid[])("refuses $name", (c) => {
+    expect(resumeProblems(c.record)).not.toEqual([]);
+    expect(schemaAccepts.resume(c.record)).toBe(c.by === "code");
   });
 });
 

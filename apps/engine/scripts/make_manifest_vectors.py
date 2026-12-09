@@ -254,6 +254,57 @@ def registrations(key: Ed25519PrivateKey) -> dict[str, Any]:
     }
 
 
+def resumes() -> dict[str, Any]:
+    engine = {
+        "version": 1,
+        "type": "resume",
+        "target": "engine",
+        "strategy": "SmaStrike-002",
+        "from": "HALTED",
+        "seen": "daily reconciliation: venue short 2, receipts short 1",
+        "nonce": "00112233445566778899aabbccddeeff",
+        "expires_at": "2026-12-09T09:10:00Z",
+    }
+    signer = {
+        "version": 1,
+        "type": "resume",
+        "target": "signer",
+        "from": "tighten_only",
+        "seen": "local storage was lost",
+        "nonce": "ffeeddccbbaa99887766554433221100",
+        "expires_at": "2026-12-09T09:10:00Z",
+    }
+
+    def rec(body: dict[str, Any]) -> dict[str, Any]:
+        return {"id": body_hash(body), "body": body}
+
+    return {
+        "description": (
+            "Resume requests (contracts/schemas/resume.schema.json): the passkey signs the id."
+        ),
+        "valid": [
+            {"name": "the engine, one strategy halted", "resume": rec(engine)},
+            {"name": "the engine, every strategy", "resume": rec(engine | {"strategy": "*"})},
+            {
+                "name": "the engine, one strategy reducing",
+                "resume": rec(engine | {"from": "REDUCING"}),
+            },
+            {"name": "the signer, tighten-only", "resume": rec(signer)},
+        ],
+        "invalid": [
+            invalid("the engine from ACTIVE", rec(engine | {"from": "ACTIVE"})),
+            invalid("the engine without a strategy", rec(changed(engine, "strategy", ...))),
+            invalid("the signer naming a strategy", rec(signer | {"strategy": "SmaStrike-002"})),
+            invalid("the signer from HALTED", rec(signer | {"from": "HALTED"})),
+            invalid("an unknown target", rec(engine | {"target": "venue"})),
+            invalid("without what the human saw", rec(changed(signer, "seen", ...))),
+            invalid(
+                "an id that is not the body's hash", {"id": "00" * 32, "body": engine}, by="code"
+            ),
+        ],
+    }
+
+
 def items(key: Ed25519PrivateKey) -> dict[str, Any]:
     open_item = {
         "version": 2,
@@ -371,6 +422,7 @@ def main() -> None:
     write("registration.v2.json", registrations(key))
     write("item.v2.json", items(key))
     write("order_request.json", order_requests())
+    write("resume.json", resumes())
     print(f"wrote version 2 vectors to {OUT}")
 
 
