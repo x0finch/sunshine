@@ -63,6 +63,9 @@ Secrets: `WEB_DATABASE_URL`, `BETTER_AUTH_URL` (its public URL), `BETTER_AUTH_SE
 Sign up with an allowed email (a password of 12 characters or more), open **Passkey** and
 create the approval passkey. Copy the credential id and public key it shows.
 
+Optional settings: `MCP_REQUESTS_PER_MINUTE` (60) and `MCP_ORDER_REQUESTS_PER_MINUTE` (6),
+the most one agent may send over MCP; see "Connecting an agent" below.
+
 ## 4. Engine (`sunshine-engine`)
 
 1. Secrets: `SUPERVISOR_DATABASE_URL` (main database as `arb_supervisor`),
@@ -157,6 +160,45 @@ is accepted only for a `read` slot of the approved manifest, and the strategy wa
 every read slot holds one. Until the remote host (batch 5) exists, an approved remote
 strategy logs `approved; waits for a remote host` and starts nothing.
 
+### Connecting an agent (MCP)
+
+An outside agent works through the console's MCP endpoint, `https://<console>/api/mcp`
+(Streamable HTTP; MCP revision 2026-07-28, and the 2025 revisions for older clients).
+
+1. Open **Agents** in the console. Give the agent a name, a token lifetime in days (1 to
+   365) and its scopes: **Read** (its own strategies, versions and order outcomes),
+   **Propose** (submit code and manifests, ask for enabling), **Trade** (send order requests
+   for an approved remote strategy). Tick only what it needs; Trade is off until you tick it.
+2. The page shows the token once. Hand it to the agent's operator over a channel you trust;
+   the console keeps only its hash and cannot show it again.
+3. The agent's MCP client connects to the address above and sends the token on every request
+   as `Authorization: Bearer <token>`. There is no OAuth sign-in to go through.
+4. **New token** replaces an identity's token with a fresh one of the same scopes and
+   lifetime; the old one stops working at once and the agent keeps its strategies, because
+   the engine knows it by the identity (`agt_...`), not by the token. It works after the
+   token has expired too. **Revoke** ends the identity for good: its tokens are refused from the next
+   request, its name is not given out again, and its strategies stay as they are (take a
+   live one off on the **Strategies** page).
+
+What an agent can do with it: list and read its own strategies, manifest versions, code and
+settings; submit a code bundle; submit a manifest; ask you to enable a version; send an order
+request for an approved remote strategy; read an order request's outcome. There is no tool
+that approves, enables, disables, enters a key or changes a limit, and a token is not a
+console sign-in. Everything an agent sends still waits for your passkey.
+
+The console refuses an agent beyond `MCP_REQUESTS_PER_MINUTE` requests a minute, and beyond
+`MCP_ORDER_REQUESTS_PER_MINUTE` order requests a minute, and says so in the refusal. Both
+are counted in the console's memory, so a restart empties the current minute.
+
+Every request of an authenticated agent is one row of `web.mcp_audit`: when, which identity
+and token, the method and tool, how it ended, and a summary of the arguments (ids and hashes
+as they are; code, settings and any other content only as a SHA-256 and a size). The table
+is append-only: a trigger refuses UPDATE, DELETE and TRUNCATE for every role. Read it with
+SQL for now, for example
+`SELECT at, agent, tool, status, detail FROM web.mcp_audit ORDER BY pos DESC LIMIT 50;`.
+Requests without a valid token are refused and not logged, and of the refusals for
+exceeding the request limit only the first in a minute is.
+
 ### The order journal: the main database is on an agent strategy's order path
 
 For built-in strategies the main database stays off the order path: when it is down they
@@ -236,6 +278,10 @@ has only met a fake venue so far; this is its first contact with OKX.
 
 ## Assumptions to confirm
 
+- A signed-in human makes and revokes agent identities without a passkey: an identity only
+  lets an agent propose and ask, and each effect still needs one.
+- An agent's token is a long-lived bearer token (up to 365 days) rather than an OAuth
+  grant. Whoever holds it is the agent until it expires or you revoke it.
 - OKX's `GET /api/v5/account/config` returns `perm` and `ip` for the requesting key
   (docs/findings.md); the signer and the strategy processes rely on it.
 - A subaccount's key can trade options (the design lists this as unverified).
