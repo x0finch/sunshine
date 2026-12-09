@@ -157,6 +157,27 @@ is accepted only for a `read` slot of the approved manifest, and the strategy wa
 every read slot holds one. Until the remote host (batch 5) exists, an approved remote
 strategy logs `approved; waits for a remote host` and starts nothing.
 
+### The order journal: the main database is on an agent strategy's order path
+
+For built-in strategies the main database stays off the order path: when it is down they
+keep trading and the failure is only reported. For agent strategies (hosted and remote) it
+is on the path, on purpose. Every order request is recorded in the main database
+(`order_requests`, `order_events`) before the desk acts on it and again when the outcome is
+known, so that a request_id is placed at most once whatever restarts in between. The desk
+fails closed: when the journal cannot be read or written, the request is refused and
+nothing is placed. No journal, no order. A remote strategy's requests are also queued
+there by the control API, so with the main database down they do not arrive at all.
+Built-in strategies do not use the journal and are unaffected.
+
+The journal also ties a request to its item. The item's id (the hash of its signed body) is
+recorded after the item is signed and before it is written to the item store. A request
+interrupted while being placed (a restart, a lost connection) is never placed again; the
+strategy's host looks that id up in the item store instead. If the item is there, the
+request is recorded as `submitted` with that order id and its receipts are followed as
+usual; if it is not, or no id was recorded, the request is recorded as `refused`. While the
+item store cannot be read nothing final is recorded: the request stays `placing`, which is
+what the agent reads, and the host settles it by itself once the store answers.
+
 ### Hosted code and how it is confined
 
 The supervisor runs as root for one reason: to start children. Every child drops to an

@@ -6,8 +6,10 @@ own checks and the human's approval, places it.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from decimal import Decimal
+from typing import Any
 
 from arb.core.ports import TradingState
 from arb.core.types import Intent, OrderIntent
@@ -30,6 +32,14 @@ class SignerBroker:
         self._orders: dict[str, SentOrder] = {}
         self._states: dict[str, ItemState] = {}
         self.state = TradingState.ACTIVE
+
+    def before_write(self, hook: Callable[[str], None]) -> None:
+        """`hook` gets each item's id after it is signed and before it is written."""
+        self._client.before_write(hook)
+
+    def written(self, item_id: str) -> dict[str, Any] | None:
+        """The action of an item this strategy wrote; None when the item store has none."""
+        return self._client.written(item_id)
 
     def submit_limit(self, intent: OrderIntent) -> str:
         order = {

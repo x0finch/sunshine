@@ -15,7 +15,9 @@ from typing import Any, Protocol
 
 import psycopg
 
-# The desk's own answers; every other status comes from the signer's receipts.
+# The desk's own answers. Every other status comes from the signer's receipts, except
+# "placing": the desk took the request up and, where the event carries an order id, signed
+# that item and was about to write it.
 DECISIONS = frozenset({"submitted", "refused", "canceled"})
 # After these, nothing more happens to the order.
 SETTLED = frozenset({"refused", "rejected", "filled", "canceled", "expired", "voided"})
@@ -52,6 +54,10 @@ class Recorded:
     def placing(self) -> bool:
         return any(e.status == "placing" for e in self.events)
 
+    def item(self) -> str | None:
+        """The id of the item the desk was about to write for this request, if it got there."""
+        return next((e.order_id for e in self.events if e.status == "placing" and e.order_id), None)
+
     def latest(self) -> Event | None:
         return self.events[-1] if self.events else None
 
@@ -68,6 +74,9 @@ class Journal(Protocol):
 
     def waiting(self, strategy: str, source: str) -> list[Recorded]:
         """Requests the desk has not taken up yet, oldest first."""
+
+    def interrupted(self, strategy: str) -> list[Recorded]:
+        """Requests the desk took up and recorded no decision for, oldest first."""
 
     def unsettled(self, strategy: str) -> list[Recorded]:
         """Requests that became an order the signer has not finished with."""
@@ -121,6 +130,19 @@ class PgJournal:
                 (strategy, source),
             ).fetchall()
         return [Recorded(r[0], r[1], source) for r in rows]
+
+    def interrupted(self, strategy: str) -> list[Recorded]:
+        with psycopg.connect(self._dsn) as conn:
+            rows = conn.execute(
+                "SELECT r.request_id, r.body, r.source FROM order_requests r "
+                "WHERE r.strategy=%s AND EXISTS (SELECT 1 FROM order_events e "
+                "WHERE e.strategy=r.strategy AND e.request_id=r.request_id "
+                "AND e.status='placing') "
+                "AND NOT EXISTS (SELECT 1 FROM order_events e WHERE e.strategy=r.strategy "
+                "AND e.request_id=r.request_id AND e.status = ANY(%s)) ORDER BY r.pos",
+                (strategy, sorted(DECISIONS)),
+            ).fetchall()
+            return [Recorded(r[0], r[1], r[2], _events(conn, strategy, r[0])) for r in rows]
 
     def unsettled(self, strategy: str) -> list[Recorded]:
         with psycopg.connect(self._dsn) as conn:

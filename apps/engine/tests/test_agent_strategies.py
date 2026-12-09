@@ -37,7 +37,15 @@ from arb.supervisor.intake import KeyRequestRow, ReadKeyIntake
 from arb.supervisor.secrets import SecretStore
 from arb.supervisor.strategies import RegistrationRow, Strategy, StrategyBook, plan
 from tests.fakes import LIMITS as FAKE_LIMITS
-from tests.fakes import FakeWorld, MemoryJournal, RecordingEvents, contract, quote, utc
+from tests.fakes import (
+    FakeWorld,
+    MemoryJournal,
+    NoItems,
+    RecordingEvents,
+    contract,
+    quote,
+    utc,
+)
 from tests.test_control_approvals import TOKEN, FakeTables
 from tests.test_strategies import Registrations, Used
 from tests.test_supervisor import NOW, MemoryRequests, MemorySecrets, SoftPasskey
@@ -761,7 +769,8 @@ def remote_host(w: World, m: dict[str, Any]) -> tuple[OrderDesk, FakeWorld]:
         found = venue.contract(f"{symbol}.OKX")
         return None if found is None else dataclasses.replace(found, instrument_id=symbol)
 
-    return OrderDesk(m, router, lookup, "OKX", lambda: NOW, w.journal, "remote"), venue
+    desk = OrderDesk(m, router, lookup, "OKX", lambda: NOW, w.journal, "remote", NoItems())
+    return desk, venue
 
 
 def test_an_agent_queues_orders_for_its_remote_strategy_and_reads_what_became_of_them(

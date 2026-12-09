@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Any
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -10,49 +9,12 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from arb.core.types import Intent, OptionContract, OptionKind, OrderIntent
 from arb.items.broker import SignerBroker
 from arb.items.client import ItemClient, decimal_text, timestamp
-from arb.items.codec import GENESIS, ChainBroken, ChainHead, seal, verify
+from arb.items.codec import ChainBroken, seal, verify
+from tests.fakes import RECEIPT_KEY
+from tests.fakes import MemoryItemTables as MemoryTables
 
 STRATEGY_KEY = Ed25519PrivateKey.generate()
-RECEIPT_KEY = Ed25519PrivateKey.generate()
 NOW = datetime(2026, 12, 8, 9, 0, 0, 123456, tzinfo=UTC)
-
-
-class MemoryTables:
-    def __init__(self) -> None:
-        self.items: list[tuple[dict[str, Any], str, int]] = []
-        self.receipt_rows: list[dict[str, Any]] = []
-        self.head: ChainHead | None = None
-
-    def max_nonce(self, strategy: str) -> int | None:
-        nonces = [n for _, s, n in self.items if s == strategy]
-        return max(nonces) if nonces else None
-
-    def insert_item(self, sealed: Any, strategy: str, nonce: int) -> None:
-        self.items.append((dict(sealed), strategy, nonce))
-
-    def receipts(self) -> list[dict[str, Any]]:
-        return list(self.receipt_rows)
-
-    def known_head(self) -> ChainHead | None:
-        return self.head
-
-    def remember_head(self, head: ChainHead) -> None:
-        if self.head is None or self.head.seq < head.seq:
-            self.head = head
-
-    def sign(self, status: str, item: str, **extra: Any) -> None:
-        prev = self.receipt_rows[-1]["id"] if self.receipt_rows else GENESIS
-        body = {
-            "version": 1,
-            "type": "receipt",
-            "seq": len(self.receipt_rows),
-            "prev": prev,
-            "ts": "2026-12-08T09:00:00Z",
-            "status": status,
-            "item": item,
-            **extra,
-        }
-        self.receipt_rows.append(seal(body, RECEIPT_KEY))
 
 
 def client(tables: MemoryTables) -> ItemClient:

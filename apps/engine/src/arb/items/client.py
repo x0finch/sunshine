@@ -17,7 +17,7 @@ from typing import Any, Protocol
 import psycopg
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
-from arb.items.codec import ChainHead, seal, verify_chain
+from arb.items.codec import ChainHead, seal, verify, verify_chain
 
 FINAL = frozenset({"filled", "canceled", "rejected", "expired", "voided"})
 
@@ -45,9 +45,14 @@ class ItemState:
     statuses: list[str] = field(default_factory=list)
 
 
+class ItemNotVerified(Exception):
+    """A row in the item store under one of our ids is not the item this strategy signed."""
+
+
 class ItemTables(Protocol):
     def max_nonce(self, strategy: str) -> int | None: ...
     def insert_item(self, sealed: Mapping[str, Any], strategy: str, nonce: int) -> None: ...
+    def item(self, item_id: str) -> dict[str, Any] | None: ...
     def receipts(self) -> list[dict[str, Any]]: ...
     def known_head(self) -> ChainHead | None: ...
     def remember_head(self, head: ChainHead) -> None: ...
@@ -73,6 +78,13 @@ class PgItemTables:
                 "INSERT INTO items (id, strategy, nonce, body, signature) VALUES (%s,%s,%s,%s,%s)",
                 (sealed["id"], strategy, nonce, json.dumps(sealed["body"]), sealed["signature"]),
             )
+
+    def item(self, item_id: str) -> dict[str, Any] | None:
+        with psycopg.connect(self._items) as conn:
+            row = conn.execute(
+                "SELECT id, body, signature FROM items WHERE id = %s", (item_id,)
+            ).fetchone()
+        return None if row is None else {"id": row[0], "body": row[1], "signature": row[2]}
 
     def receipts(self) -> list[dict[str, Any]]:
         with psycopg.connect(self._items) as conn:
@@ -126,6 +138,29 @@ class ItemClient:
         self._slot = slot
         last = tables.max_nonce(strategy)
         self._next_nonce = 0 if last is None else last + 1
+        self._before_write: Callable[[str], None] | None = None
+
+    def before_write(self, hook: Callable[[str], None]) -> None:
+        """Call `hook` with each item's id after it is signed and before it is written.
+
+        Whoever must know after a crash whether an item was written keeps the id first: the
+        id is the hash of the body, so it names that item and no other. If the hook raises,
+        the item is not written.
+        """
+        self._before_write = hook
+
+    def written(self, item_id: str) -> dict[str, Any] | None:
+        """The action of an item this strategy wrote, or None when the store does not hold it.
+
+        Raises when the store cannot be read, or holds under that id something this
+        strategy's key did not sign.
+        """
+        row = self._tables.item(item_id)
+        if row is None:
+            return None
+        if row["id"] != item_id or not verify(row, self._key.public_key()):
+            raise ItemNotVerified(f"item {item_id[:12]} in the item store does not verify")
+        return dict(row["body"]["action"])
 
     def submit(self, action: Mapping[str, Any]) -> str:
         nonce = self._next_nonce
@@ -142,6 +177,8 @@ class ItemClient:
         if self._slot is not None:
             body["slot"] = self._slot
         sealed = seal(body, self._key)
+        if self._before_write is not None:
+            self._before_write(str(sealed["id"]))
         self._tables.insert_item(sealed, self._strategy, nonce)
         self._next_nonce = nonce + 1
         return str(sealed["id"])

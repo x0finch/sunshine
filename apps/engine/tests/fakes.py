@@ -7,6 +7,8 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
 from arb.core.chaser import ChaserParams
 from arb.core.decision import StrategyParams
 from arb.core.ports import DecisionRecord, FillRecord, TradingState
@@ -18,7 +20,8 @@ from arb.core.types import (
     OrderIntent,
     Position,
 )
-from arb.hosted.journal import SETTLED, Event, Recorded
+from arb.hosted.journal import DECISIONS, SETTLED, Event, Recorded
+from arb.items.codec import GENESIS, ChainHead, seal
 from arb.risk.limits import RiskLimits
 
 D = Decimal
@@ -265,6 +268,15 @@ class MemoryJournal:
             if sid == strategy and src == source and not self.events.get((sid, rid))
         ]
 
+    def interrupted(self, strategy: str) -> list[Recorded]:
+        self._check()
+        found = [self.get(sid, rid) for sid, rid in self.requests if sid == strategy]
+        return [
+            r
+            for r in found
+            if r is not None and r.placing() and not any(e.status in DECISIONS for e in r.events)
+        ]
+
     def unsettled(self, strategy: str) -> list[Recorded]:
         out = []
         for sid, rid in self.requests:
@@ -300,3 +312,81 @@ class MemoryJournal:
                 if action["kind"] == "reprice" and action["parent"] == parent:
                     out.append(r)
         return out
+
+
+RECEIPT_KEY = Ed25519PrivateKey.generate()
+
+
+class Crash(BaseException):
+    """The process dies here: nothing after this line of the code under test runs."""
+
+
+class MemoryItemTables:
+    """The item store as the engine's account sees it, kept across process restarts."""
+
+    def __init__(self) -> None:
+        self.items: list[tuple[dict[str, Any], str, int]] = []
+        self.receipt_rows: list[dict[str, Any]] = []
+        self.head: ChainHead | None = None
+        # "before_write" or "after_write": the process dies at that point of the next insert.
+        self.crash: str | None = None
+        # The next insert is stored, but the connection drops before the engine hears so.
+        self.lose_reply = False
+        self.down = False
+
+    def _check(self) -> None:
+        if self.down:
+            raise ConnectionError("item store is down")
+
+    def max_nonce(self, strategy: str) -> int | None:
+        nonces = [n for _, s, n in self.items if s == strategy]
+        return max(nonces) if nonces else None
+
+    def insert_item(self, sealed: Any, strategy: str, nonce: int) -> None:
+        self._check()
+        if self.crash == "before_write":
+            raise Crash
+        self.items.append((dict(sealed), strategy, nonce))
+        if self.crash == "after_write":
+            raise Crash
+        if self.lose_reply:
+            self.lose_reply = False
+            raise ConnectionError("connection lost")
+
+    def item(self, item_id: str) -> dict[str, Any] | None:
+        self._check()
+        return next((dict(i) for i, _, _ in self.items if i["id"] == item_id), None)
+
+    def receipts(self) -> list[dict[str, Any]]:
+        return list(self.receipt_rows)
+
+    def known_head(self) -> ChainHead | None:
+        return self.head
+
+    def remember_head(self, head: ChainHead) -> None:
+        if self.head is None or self.head.seq < head.seq:
+            self.head = head
+
+    def sign(self, status: str, item: str, **extra: Any) -> None:
+        prev = self.receipt_rows[-1]["id"] if self.receipt_rows else GENESIS
+        body = {
+            "version": 1,
+            "type": "receipt",
+            "seq": len(self.receipt_rows),
+            "prev": prev,
+            "ts": "2026-12-08T09:00:00Z",
+            "status": status,
+            "item": item,
+            **extra,
+        }
+        self.receipt_rows.append(seal(body, RECEIPT_KEY))
+
+
+class NoItems:
+    """For a desk whose router sends orders straight to the fake venue: no item is written."""
+
+    def before_write(self, hook: Any) -> None:
+        pass
+
+    def written(self, item_id: str) -> dict[str, Any] | None:
+        return None

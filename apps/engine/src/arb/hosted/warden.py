@@ -189,12 +189,17 @@ def trusted(strategy: str, manifest: Mapping[str, Any], source: str) -> Trusted:
         lambda: datetime.now(UTC),
         PgJournal(dsn),
         source,
+        broker,
     )
     return Trusted(desk, broker, dry_run)
 
 
 def follow(t: Trusted) -> None:
-    """Read the receipts and record what became of each order; never raises."""
+    """Settle interrupted requests, then record what the receipts say; never raises."""
+    try:
+        t.desk.recover()
+    except Exception:
+        log.exception("interrupted requests could not be settled")
     try:
         t.desk.follow(t.broker.refresh())
     except Exception:

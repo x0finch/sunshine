@@ -13,12 +13,20 @@ reprice what it sold, buy them back and cancel, and nothing else.
 Every request and what became of it is kept in the journal before and after the desk acts,
 so after a restart the same request_id is answered with its first outcome and never placed
 twice, and a close, reprice or cancel still finds the open it names.
+
+A request ties to its item by the item's id, the hash of the signed body: the journal gets
+that id after the item is signed and before it is written. A request interrupted between
+being taken up and its outcome is therefore settled from the item store alone: no id on
+record, nothing was written; an id the store holds, the order exists and its receipts are
+followed; an id it does not hold, nothing was written. While the store cannot be read the
+request stays `placing`, which is what the agent is told, and nothing final is recorded.
 """
 
 from __future__ import annotations
 
 import dataclasses
 import logging
+import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
@@ -35,16 +43,32 @@ from arb.risk.router import DRY_RUN_ORDER_ID, Routed
 log = logging.getLogger(__name__)
 
 
+# Not an outcome: the desk took the request up and cannot yet say what became of it.
+PLACING = "placing"
+
+
 class Router(Protocol):
     def submit(self, intent: OrderIntent, now: datetime) -> Routed | Rejection: ...
     def reprice(self, order_id: str, intent: OrderIntent, now: datetime) -> Routed | Rejection: ...
     def cancel(self, order_id: str) -> None: ...
 
 
+class Items(Protocol):
+    """What the desk needs of the strategy's item store, through the broker that signs."""
+
+    def before_write(self, hook: Callable[[str], None]) -> None:
+        """`hook` gets each item's id after it is signed and before it is written."""
+
+    def written(self, item_id: str) -> Mapping[str, Any] | None:
+        """The action of an item this strategy wrote; None when the store holds no such
+        item. Raises when that cannot be told."""
+
+
 @dataclass(frozen=True)
 class Outcome:
     request_id: str
-    status: str  # "submitted", "refused" or "canceled"
+    # "submitted", "refused" or "canceled"; "placing" while it is not yet known which.
+    status: str
     detail: str = ""
     order_id: str | None = None
 
@@ -77,6 +101,7 @@ class OrderDesk:
         now: Callable[[], datetime],
         journal: Journal,
         source: str,
+        items: Items,
     ) -> None:
         self._manifest = manifest
         self._strategy: str = manifest["id"]
@@ -90,6 +115,12 @@ class OrderDesk:
         self._source = source
         # One trade slot per desk: its items name it, and the signer holds its key.
         self.slot = trade_slots(manifest)[0]
+        self._items = items
+        # The request being placed right now; an item signed meanwhile is its item.
+        self._taken: str | None = None
+        # Requests come from the socket's threads, recovery from the receipt loop.
+        self._lock = threading.RLock()
+        items.before_write(self._signed)
 
     def handle(self, request: Any) -> Outcome:
         rid = request.get("request_id") if isinstance(request, dict) else None
@@ -100,12 +131,13 @@ class OrderDesk:
         assert isinstance(request, dict)
         if request["strategy"] != self._strategy:
             return Outcome(rid, "refused", f"this desk is {self._strategy}'s")
-        try:
-            return self._handle(request)
-        except Exception as e:
-            # Without the journal a retry could be placed twice: nothing is placed.
-            log.exception(f"{self._strategy}: order journal")
-            return Outcome(rid, "refused", f"order journal unavailable ({type(e).__name__})")
+        with self._lock:
+            try:
+                return self._handle(request)
+            except Exception as e:
+                # Without the journal a retry could be placed twice: nothing is placed.
+                log.exception(f"{self._strategy}: order journal")
+                return Outcome(rid, "refused", f"order journal unavailable ({type(e).__name__})")
 
     def _handle(self, request: dict[str, Any]) -> Outcome:
         rid = request["request_id"]
@@ -120,16 +152,63 @@ class OrderDesk:
             # The same request again is answered with its first outcome, never placed twice.
             return Outcome(rid, decided.status, decided.detail, decided.order_id)
         if recorded.placing():
-            # Interrupted between taking it up and recording the outcome: it may have been
-            # placed, so it is not placed again.
-            outcome = Outcome(rid, "refused", "interrupted while being placed; not placed again")
-        else:
-            self.journal.append(self._strategy, rid, Event("placing"))
+            return self._settle(recorded)
+        self.journal.append(self._strategy, rid, Event(PLACING))
+        self._taken = rid
+        try:
             outcome = self._decide(request)
+            self.journal.append(
+                self._strategy, rid, Event(outcome.status, outcome.detail, outcome.order_id)
+            )
+        except Exception as e:
+            # The item may or may not have been written and the journal says only
+            # "placing": the item store settles it on the next look, never a guess here.
+            log.exception(f"{self._strategy}: request {rid} interrupted while being placed")
+            return Outcome(rid, PLACING, f"{_UNKNOWN} ({type(e).__name__})")
+        finally:
+            self._taken = None
+        return outcome
+
+    def _signed(self, item_id: str) -> None:
+        # Kept before the item is written, so a restart can ask the item store for it.
+        if self._taken is not None:
+            self.journal.append(self._strategy, self._taken, Event(PLACING, "item signed", item_id))
+
+    def _settle(self, recorded: Recorded) -> Outcome:
+        """What became of a request taken up earlier and left without an outcome.
+
+        It is never placed again; the item store says whether it was placed.
+        """
+        rid = recorded.request_id
+        item = recorded.item()
+        action: Mapping[str, Any] | None = None
+        if item is not None:
+            try:
+                action = self._items.written(item)
+            except Exception as e:
+                log.warning(f"{self._strategy}: request {rid}: item store: {e!r}")
+                return Outcome(rid, PLACING, f"{_UNKNOWN} (item store: {type(e).__name__})")
+        if item is None or action is None:
+            outcome = Outcome(rid, "refused", "interrupted before it was placed; not placed again")
+        elif action.get("kind") == "cancel":
+            outcome = Outcome(rid, "canceled", _RECOVERED, action.get("parent"))
+        else:
+            outcome = Outcome(rid, "submitted", _RECOVERED, item)
         self.journal.append(
             self._strategy, rid, Event(outcome.status, outcome.detail, outcome.order_id)
         )
         return outcome
+
+    def recover(self) -> None:
+        """Settle every interrupted request the item store can settle now.
+
+        A remote strategy's agent cannot hand an interrupted request to the desk again (the
+        queue holds only requests not taken up), and hosted code may never retry.
+        """
+        with self._lock:
+            for recorded in self.journal.interrupted(self._strategy):
+                outcome = self._settle(recorded)
+                log.info(f"interrupted request {outcome.request_id}: {outcome.status}")
 
     def _decide(self, request: dict[str, Any]) -> Outcome:
         rid = request["request_id"]
@@ -219,6 +298,10 @@ class OrderDesk:
                 self.journal.append(
                     self._strategy, recorded.request_id, Event(status, detail, decided.order_id)
                 )
+
+
+_UNKNOWN = "interrupted while being placed; whether it became an order is not yet known"
+_RECOVERED = "interrupted while being placed; found in the item store"
 
 
 def _outcome(rid: str, routed: Routed | Rejection) -> Outcome:
