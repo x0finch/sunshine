@@ -1,6 +1,8 @@
+import { buttonVariants } from "@sunshine/ui/components/motion/button";
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { enableRow, type EnableRow } from "@/lib/enable-row";
+import { MODE } from "@/lib/manifest";
 import { pendingRow } from "@/lib/pending-row";
 import { listEnableRequests, listPending } from "@/lib/server/engine";
 
@@ -11,6 +13,16 @@ export const Route = createFileRoute("/_authed/")({
   },
   component: Pending,
 });
+
+const NAV = [
+  ["/strategies", "Strategies"],
+  ["/keys", "Keys"],
+  ["/agents", "Agents"],
+  ["/passkey", "Passkey"],
+] as const;
+
+// beUI's ghost button as a link; narrower than a button so four fit a phone's width.
+const PILL = buttonVariants({ variant: "ghost", className: "px-3" });
 
 function EnableRequests() {
   const { requests } = Route.useLoaderData();
@@ -32,7 +44,7 @@ function EnableRequests() {
                 <span className="text-sm text-muted-foreground">{row.state}</span>
               </span>
               <span className="text-sm text-muted-foreground">
-                {row.mode === null ? row.agent : `${row.agent} · ${row.mode}`}
+                {row.mode === null ? row.agent : `${row.agent} · ${MODE[row.mode]}`}
               </span>
               {row.code !== null && (
                 <span className="font-mono text-sm text-muted-foreground">{row.code}</span>
@@ -50,12 +62,13 @@ function Pending() {
   return (
     <>
       <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-4">
-        <h1 className="text-[18px] font-semibold">Approvals</h1>
-        <nav className="flex gap-6 text-sm text-muted-foreground">
-          <Link to="/strategies">Strategies</Link>
-          <Link to="/keys">Keys</Link>
-          <Link to="/agents">Agents</Link>
-          <Link to="/passkey">Passkey</Link>
+        <h1 className="text-lg font-semibold">Approvals</h1>
+        <nav className="-mx-3 flex flex-wrap">
+          {NAV.map(([to, label]) => (
+            <Link key={to} to={to} className={PILL}>
+              {label}
+            </Link>
+          ))}
         </nav>
       </div>
       {items.length === 0 ? (

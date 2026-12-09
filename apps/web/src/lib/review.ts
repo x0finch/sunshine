@@ -96,7 +96,7 @@ export async function review(pageHash: string, input: ReviewInput): Promise<Revi
   if (s.subaccount !== manifest.subaccount)
     blocked.push("The manifest's subaccount is not the strategy's.");
   if (s.itemPublicKey === null)
-    blocked.push("The supervisor has not made this strategy's item key yet. Reload in a moment.");
+    blocked.push("The supervisor has not made this strategy's item key yet.");
 
   const isApproved = s.approvedManifest === hash;
   let approved: Manifest | null = null;
@@ -111,7 +111,7 @@ export async function review(pageHash: string, input: ReviewInput): Promise<Revi
     blocked.push(
       s.approvedManifest === null
         ? "Stale: this version says it replaces another one, but none was approved."
-        : "Stale: this version does not replace the version approved now. The agent must submit it again on top of the approved one.",
+        : "Stale: this version does not replace the version approved now.",
     );
   if (isApproved && s.enabled) blocked.push("This version is already approved and live.");
 

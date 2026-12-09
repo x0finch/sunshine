@@ -1,9 +1,10 @@
 import { Button } from "@sunshine/ui/components/motion/button";
 import { Checkbox } from "@sunshine/ui/components/motion/checkbox";
 import { CopyButton } from "@sunshine/ui/components/motion/copy-button";
-import { Input } from "@sunshine/ui/components/motion/input";
+import { Field } from "@/components/field";
 import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { useState } from "react";
+import { Entry, Heading, Row, Rows } from "@/components/rows";
 import { createAgent, listAgents, renewAgent, revokeAgent } from "@/lib/server/agent-fns";
 import type { Identity } from "@/lib/server/agents";
 
@@ -12,14 +13,11 @@ export const Route = createFileRoute("/_authed/agents")({
   component: Agents,
 });
 
+// What each scope lets an agent do is in docs/v2-setup.md.
 const SCOPES = [
-  { id: "read", label: "Read", description: "Its own strategies, versions and order outcomes" },
-  { id: "propose", label: "Propose", description: "Submit code and manifests, ask for enabling" },
-  {
-    id: "trade",
-    label: "Trade",
-    description: "Send order requests for an approved remote strategy",
-  },
+  { id: "read", label: "Read" },
+  { id: "propose", label: "Propose" },
+  { id: "trade", label: "Trade" },
 ];
 
 const DEFAULT_SCOPES = ["read", "propose"];
@@ -37,20 +35,15 @@ function stateOf(a: Identity, now: number): string {
 function Token(props: { name: string; token: string; endpoint: string }) {
   return (
     <section className="flex flex-col gap-4">
-      <h2 className="text-base font-medium">{`Token for ${props.name}`}</h2>
-      <div className="flex items-start justify-between gap-4">
-        <p className="font-mono text-sm break-all" data-testid="token">
-          {props.token}
-        </p>
-        <CopyButton value={props.token} />
-      </div>
-      <p className="text-sm text-muted-foreground">
-        Shown once. The agent sends it as a bearer token to the address below.
-      </p>
-      <div className="flex items-start justify-between gap-4">
-        <p className="font-mono text-sm break-all">{props.endpoint}</p>
-        <CopyButton value={props.endpoint} />
-      </div>
+      <Heading state="Shown once">{`Token for ${props.name}`}</Heading>
+      {[props.token, props.endpoint].map((value, i) => (
+        <div key={value} className="flex items-start justify-between gap-4">
+          <p className="font-mono text-sm break-all" data-testid={i === 0 ? "token" : undefined}>
+            {value}
+          </p>
+          <CopyButton value={value} />
+        </div>
+      ))}
     </section>
   );
 }
@@ -92,66 +85,62 @@ function Agents() {
 
   return (
     <>
-      <h1 className="text-[18px] font-semibold">Agents</h1>
-      <p className="text-sm text-muted-foreground">
-        An agent connects over MCP with a token made here. It can propose and ask; whatever it sends
-        still waits for your passkey.
-      </p>
+      <h1 className="text-lg font-semibold">Agents</h1>
       {rows.length === 0 ? (
         <p className="text-muted-foreground">No agents yet.</p>
       ) : (
-        <ul className="flex flex-col gap-8">
+        <ul className="flex flex-col gap-12">
           {rows.map((a) => {
             const state = stateOf(a, now);
             return (
-              <li key={a.id} className="group flex flex-col gap-2">
-                <div className="flex items-baseline justify-between gap-4">
-                  <span className="text-base font-medium">{a.name}</span>
-                  <span className="text-sm text-muted-foreground">{state}</span>
-                </div>
-                <dl className="grid grid-cols-[max-content_1fr] items-baseline gap-x-8 gap-y-1 text-sm">
-                  <dt className="text-muted-foreground">Identity</dt>
-                  <dd className="font-mono text-xs">{a.id}</dd>
-                  <dt className="text-muted-foreground">Scopes</dt>
-                  <dd>{a.scopes.join(", ") || "—"}</dd>
-                  <dt className="text-muted-foreground">
-                    {a.revokedAt === null ? "Expires" : "Revoked"}
-                  </dt>
-                  <dd>{day(a.revokedAt ?? a.expiresAt ?? "") || "—"}</dd>
-                  <dt className="text-muted-foreground">Last used</dt>
-                  <dd>{a.lastUsedAt === null ? "Never" : minute(a.lastUsedAt)}</dd>
-                </dl>
-                {state !== "Revoked" && (
-                  // Secondary actions wait for the pointer or the keyboard; a touch screen
-                  // has neither, so there they stay in view.
-                  <div className="flex gap-3 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100">
-                    <Button
-                      variant="secondary"
-                      disabled={busy}
-                      onClick={() =>
-                        void act(async () => ({
-                          name: a.name,
-                          token: (await renewAgent({ data: a.id })).token,
-                        }))
-                      }
-                    >
-                      New token
-                    </Button>
-                    <Button
-                      variant="secondary"
-                      disabled={busy}
-                      onClick={() =>
-                        void act(async () => {
-                          await revokeAgent({ data: a.id });
-                          return null;
-                        })
-                      }
-                    >
-                      Revoke
-                    </Button>
-                  </div>
-                )}
-              </li>
+              <Entry
+                key={a.id}
+                name={a.name}
+                state={state}
+                actions={
+                  state === "Revoked" ? undefined : (
+                    <>
+                      <Button
+                        variant="secondary"
+                        disabled={busy}
+                        onClick={() =>
+                          void act(async () => ({
+                            name: a.name,
+                            token: (await renewAgent({ data: a.id })).token,
+                          }))
+                        }
+                      >
+                        New token
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        disabled={busy}
+                        onClick={() =>
+                          void act(async () => {
+                            await revokeAgent({ data: a.id });
+                            return null;
+                          })
+                        }
+                      >
+                        Revoke
+                      </Button>
+                    </>
+                  )
+                }
+              >
+                <Rows>
+                  <Row label="Identity" mono>
+                    {a.id}
+                  </Row>
+                  <Row label="Scopes">{a.scopes.join(", ") || "—"}</Row>
+                  <Row label={a.revokedAt === null ? "Expires" : "Revoked"}>
+                    {day(a.revokedAt ?? a.expiresAt ?? "") || "—"}
+                  </Row>
+                  <Row label="Last used">
+                    {a.lastUsedAt === null ? "Never" : minute(a.lastUsedAt)}
+                  </Row>
+                </Rows>
+              </Entry>
             );
           })}
         </ul>
@@ -168,14 +157,13 @@ function Agents() {
         }}
       >
         <h2 className="text-base font-medium">Add an agent</h2>
-        <Input label="Name" value={name} onChange={setName} placeholder="research-agent" />
-        <Input label="Token lifetime in days" value={days} onChange={setDays} inputMode="numeric" />
-        <div className="flex flex-col gap-3">
+        <Field label="Name" value={name} onChange={setName} placeholder="research-agent" />
+        <Field label="Token lifetime in days" value={days} onChange={setDays} inputMode="numeric" />
+        <div className="flex flex-col gap-4">
           {SCOPES.map((s) => (
             <Checkbox
               key={s.id}
               label={s.label}
-              description={s.description}
               checked={scopes.includes(s.id)}
               onCheckedChange={(on) =>
                 setScopes(on ? [...scopes, s.id] : scopes.filter((x) => x !== s.id))

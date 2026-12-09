@@ -2,6 +2,7 @@ import { Button } from "@sunshine/ui/components/motion/button";
 import { startAuthentication } from "@simplewebauthn/browser";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
+import { Row, Rows } from "@/components/rows";
 import { SignerLine } from "@/components/signer-line";
 import { compare, type Comparison } from "@/lib/compare";
 import { describe } from "@/lib/describe";
@@ -67,26 +68,20 @@ function Approve() {
       {comparison && (
         <SignerLine
           line={comparison.line}
-          detail={comparison.parent === null ? undefined : `Parent ${comparison.parent}`}
-        >
-          Compare this line with the signer's Telegram message. Approve only if they are the same.
-        </SignerLine>
+          rows={comparison.parent === null ? undefined : [["Parent", comparison.parent]]}
+        />
       )}
-      <h1 className="text-[18px] font-semibold">{describe(item.body)}</h1>
-      <dl className="grid grid-cols-[max-content_1fr] gap-x-8 gap-y-3 text-sm">
-        <dt className="text-muted-foreground">Environment</dt>
-        <dd>{body.env}</dd>
-        <dt className="text-muted-foreground">Subaccount</dt>
-        <dd>{body.subaccount}</dd>
-        <dt className="text-muted-foreground">Expires</dt>
-        <dd>{body.expires_at}</dd>
-        <dt className="text-muted-foreground">Hash</dt>
-        <dd className="font-mono text-xs break-all">{id}</dd>
-      </dl>
+      <h1 className="text-lg font-semibold">{describe(item.body)}</h1>
+      <Rows>
+        <Row label="Environment">{body.env}</Row>
+        <Row label="Subaccount">{body.subaccount}</Row>
+        <Row label="Expires">{body.expires_at}</Row>
+        <Row label="Hash" mono>
+          {id}
+        </Row>
+      </Rows>
       {comparison === null ? (
-        <p className="text-sm text-destructive">
-          The content does not match its hash. Do not approve.
-        </p>
+        <p className="text-sm text-destructive">The content does not match its hash.</p>
       ) : (
         <Button onClick={() => void approve()} disabled={!comparison}>
           Approve with passkey

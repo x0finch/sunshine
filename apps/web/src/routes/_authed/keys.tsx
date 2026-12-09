@@ -1,9 +1,10 @@
 import { Button } from "@sunshine/ui/components/motion/button";
-import { Input } from "@sunshine/ui/components/motion/input";
+import { Field } from "@/components/field";
 import { startAuthentication } from "@simplewebauthn/browser";
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { EMPTY, KeyFields, complete } from "@/components/key-fields";
+import { Row, Rows } from "@/components/rows";
 import { SignerLine } from "@/components/signer-line";
 import { hexToBase64Url } from "@/lib/item-hash";
 import { buildRequest, keyFingerprint, type ApiKey, type Role } from "@/lib/key-intake";
@@ -27,7 +28,7 @@ function Keys() {
   const [prints, setPrints] = useState<{ signer: string; supervisor: string } | null>(null);
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
   // The request the signer holds: its code is in the signer's message during the hold.
-  const [sent, setSent] = useState<{ code: string; trade: boolean } | null>(null);
+  const [sent, setSent] = useState<{ code: string } | null>(null);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -73,7 +74,7 @@ function Keys() {
       });
       setTrade(EMPTY);
       setRead(EMPTY);
-      setSent({ code: shortCode(request.id), trade: keys.trade !== undefined });
+      setSent({ code: shortCode(request.id) });
     } catch (e) {
       setStatus({ ok: false, text: e instanceof Error ? e.message : "Failed" });
     } finally {
@@ -83,17 +84,13 @@ function Keys() {
 
   return (
     <>
-      <h1 className="text-[18px] font-semibold">Exchange keys</h1>
-      <p className="text-sm text-muted-foreground">
-        Keys are encrypted in this browser before they leave it: the trade key to the signer, the
-        read-only key to the supervisor. Neither is ever shown again.
-      </p>
+      <h1 className="text-lg font-semibold">Exchange keys</h1>
       {agents.length > 0 && (
         <section className="flex flex-col gap-4">
           <h2 className="text-base font-medium">Strategies from agents</h2>
           <ul className="flex flex-col gap-3 text-sm">
             {agents.map((s) => (
-              <li key={s.id} className="flex items-baseline justify-between gap-4">
+              <li key={s.id} className="flex items-baseline justify-between gap-6">
                 {s.approvedManifest === null ? (
                   <span>{s.id}</span>
                 ) : (
@@ -102,9 +99,7 @@ function Keys() {
                   </Link>
                 )}
                 <span className="text-muted-foreground">
-                  {s.approvedManifest === null
-                    ? "Approve its manifest first"
-                    : "Keys by the slots of its manifest"}
+                  {s.approvedManifest === null ? "Not approved" : "Approved"}
                 </span>
               </li>
             ))}
@@ -112,7 +107,7 @@ function Keys() {
         </section>
       )}
       <form
-        className="flex flex-col gap-8"
+        className="flex flex-col gap-12"
         onSubmit={(e) => {
           e.preventDefault();
           void send();
@@ -120,45 +115,31 @@ function Keys() {
       >
         <div className="flex flex-col gap-4">
           {agents.length > 0 && <h2 className="text-base font-medium">Built-in strategy</h2>}
-          <Input
+          <Field
             label="Strategy"
             value={strategy}
             onChange={setStrategy}
             placeholder="SmaStrike-001"
           />
-          <Input label="Subaccount" value={subaccount} onChange={setSubaccount} />
+          <Field label="Subaccount" value={subaccount} onChange={setSubaccount} />
         </div>
-        <KeyFields
-          title="Trade"
-          hint="Read and Trade only, no Withdraw, bound to the signer's IP."
-          value={trade}
-          onChange={setTrade}
-        />
-        <KeyFields
-          title="Read-only"
-          hint="Read only, bound to the engine's IP."
-          value={read}
-          onChange={setRead}
-        />
+        <KeyFields title="Trade" value={trade} onChange={setTrade} />
+        <KeyFields title="Read-only" value={read} onChange={setRead} />
         <Button type="submit" disabled={!ready || busy}>
           Encrypt and approve with passkey
         </Button>
       </form>
       {prints && (
-        <dl className="grid grid-cols-[max-content_1fr] gap-x-8 gap-y-2 text-sm">
-          <dt className="text-muted-foreground">Signer key</dt>
-          <dd className="font-mono text-xs">{prints.signer}</dd>
-          <dt className="text-muted-foreground">Supervisor key</dt>
-          <dd className="font-mono text-xs">{prints.supervisor}</dd>
-        </dl>
+        <Rows>
+          <Row label="Signer key" mono>
+            {prints.signer}
+          </Row>
+          <Row label="Supervisor key" mono>
+            {prints.supervisor}
+          </Row>
+        </Rows>
       )}
-      {sent && (
-        <SignerLine line={sent.code}>
-          {sent.trade
-            ? `Sent as ${sent.code}. Compare it with the signer's Telegram message; if it differs, press 撤销 there before the hold ends.`
-            : `Sent as ${sent.code}. The supervisor checks it and reports.`}
-        </SignerLine>
-      )}
+      {sent && <SignerLine line={sent.code} state="Sent" />}
       {status && (
         <p className={status.ok ? "text-sm text-muted-foreground" : "text-sm text-destructive"}>
           {status.text}

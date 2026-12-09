@@ -32,29 +32,29 @@ async function open(hash: string): Promise<Review | null> {
 }
 
 describe("a first hosted version", () => {
-  test("is shown in plain words with its code, settings and risk caps, and may be signed", async () => {
+  test("is shown label by label with its code, settings and risk caps, and may be signed", async () => {
     const m = hosted();
     e.strategy(m);
     const r = await open(e.propose(m));
     expect(r?.blocked).toEqual([]);
     expect(r?.hash).toBe(hashOf(m));
     expect(r?.changes).toBeNull();
-    expect(slotLines(r!.manifest).map((s) => `${s.slot}: ${s.text}`)).toEqual([
-      "main-trade: OKX key that can place orders, held by the signing machine",
-      "main-read: OKX key that can only read, held by the engine",
+    expect(slotLines(r!.manifest).map((s) => [s.slot, s.venue, s.access, s.holder])).toEqual([
+      ["main-trade", "OKX", "Trade", "Signing machine"],
+      ["main-read", "OKX", "Read-only", "Engine"],
     ]);
-    expect(limitLines(r!.manifest.limits).map((l) => l.text)).toEqual([
-      "Trades only instruments whose name starts with BTC-USD-.",
-      "At most 5 contracts in one order.",
-      "A limit price at most 5% on the unfavourable side of the mark price.",
-      "At most 5 new orders a day (UTC). Closes and cancels are not counted.",
-      "At most 20 contracts open at once, over all instruments, working orders counted as filled.",
-      "At most 2 of the coin open at once: contracts times the venue's contract size, working orders counted as filled.",
+    expect(limitLines(r!.manifest.limits).map((l) => [l.label, l.value])).toEqual([
+      ["Instruments", "BTC-USD-*"],
+      ["Largest order", "5 contracts"],
+      ["Limit price beyond mark", "5%"],
+      ["New orders a day", "5"],
+      ["Open at once", "20 contracts"],
+      ["Open notional, in coin", "2"],
     ]);
-    const caps = r!.risk!.map((l) => l.text);
-    expect(caps).toContain("Short notional at most 2.0 times the account's equity.");
-    expect(caps).toContain("A sell priced at most 20% below the mark price.");
-    expect(caps).toContain("Margin ratio halt: off.");
+    const caps = r!.risk!.map((l) => [l.label, l.value]);
+    expect(caps).toContainEqual(["Short notional to equity", "2.0×"]);
+    expect(caps).toContainEqual(["Sell below mark", "20%"]);
+    expect(caps).toContainEqual(["Margin ratio halt", "Off"]);
     expect(r!.files!.map((f) => [f.path, f.state])).toEqual([
       ["lib/notes.md", "added"],
       ["strategy.py", "added"],
@@ -71,7 +71,7 @@ describe("a first hosted version", () => {
     });
   });
 
-  test("every cap of the release's risk files has a sentence of its own", () => {
+  test("every cap of the release's risk files has a label of its own", () => {
     for (const name of ["risk.yaml", "risk.pm_updown.yaml"]) {
       const lines = riskLines(riskText(name));
       expect(lines?.filter((l) => !l.known)).toEqual([]);
@@ -79,14 +79,10 @@ describe("a first hosted version", () => {
     }
   });
 
-  test("a cap this page has no sentence for is still shown, as written", () => {
+  test("a cap this page has no label for is still shown, as written", () => {
     expect(riskLines("max_leverage: '3'\nnew_cap: 7\n")).toEqual([
-      {
-        key: "max_leverage",
-        text: "Short notional at most 3 times the account's equity.",
-        known: true,
-      },
-      { key: "new_cap", text: "new_cap: 7", known: false },
+      { key: "max_leverage", label: "Short notional to equity", value: "3×", known: true },
+      { key: "new_cap", label: "new_cap", value: "7", known: false },
     ]);
   });
 });
@@ -127,7 +123,7 @@ describe("a version that replaces an approved one", () => {
         before: shortCode(hashOf(SETTINGS)),
         after: shortCode(hashOf(settings2)),
       },
-      { label: "Largest order (contracts)", before: "5", after: "10", note: "looser" },
+      { label: "Largest order", before: "5 contracts", after: "10 contracts", note: "looser" },
       { label: "New orders a day", before: "5", after: "3", note: "tighter" },
       { label: "Hosts", before: "www.okx.com", after: "www.okx.com, api.example.com" },
     ]);
@@ -285,9 +281,7 @@ describe("content that is not what its hash names blocks signing", () => {
 
   test("a strategy whose item key the supervisor has not made yet", async () => {
     const blocked = await blockedAfter(() => e.strategy(m, { itemPublicKey: null }));
-    expect(blocked).toEqual([
-      "The supervisor has not made this strategy's item key yet. Reload in a moment.",
-    ]);
+    expect(blocked).toEqual(["The supervisor has not made this strategy's item key yet."]);
   });
 });
 

@@ -1,12 +1,12 @@
-import { Button } from "@sunshine/ui/components/motion/button";
+import { Button, buttonVariants } from "@sunshine/ui/components/motion/button";
 import { Link, createFileRoute, useRouter } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { EMPTY, KeyFields, complete } from "@/components/key-fields";
+import { Heading, Row, Rows } from "@/components/rows";
 import { SignerLine } from "@/components/signer-line";
-import { Steps } from "@/components/steps";
 import { itemHash } from "@/lib/item-hash";
 import { buildRequestV2, keyFingerprint, type ApiKey } from "@/lib/key-intake";
-import { readManifest, type Manifest } from "@/lib/manifest";
+import { ACCESS, readManifest, type Manifest } from "@/lib/manifest";
 import { assertOver } from "@/lib/passkey-assert";
 import { getAgentStrategy, intakeKeys, submitKeys, type Json } from "@/lib/server/engine";
 import { shortCode } from "@/lib/short-code";
@@ -22,11 +22,6 @@ export const Route = createFileRoute("/_authed/keys_/$strategy")({
   },
   component: SlotKeys,
 });
-
-const HINT = {
-  trade: "Read and Trade only, no Withdraw, bound to the signer's IP.",
-  read: "Read only, bound to the engine's IP.",
-};
 
 function SlotKeys() {
   const { recipients, found } = Route.useLoaderData();
@@ -63,14 +58,9 @@ function SlotKeys() {
   if (approvedHash === null)
     return (
       <>
-        <Steps current={1} />
-        <h1 className="text-[18px] font-semibold">{`Keys for ${id}`}</h1>
-        <p className="text-sm">
-          No manifest of this strategy is approved yet. Keys are entered for the slots of an
-          approved manifest.
-        </p>
-        <Link to="/" className="text-sm underline">
-          Go to approvals
+        <Heading1 state="Not approved">{`Keys for ${id}`}</Heading1>
+        <Link to="/" className={buttonVariants({ variant: "secondary" })}>
+          Approvals
         </Link>
       </>
     );
@@ -79,7 +69,7 @@ function SlotKeys() {
   if (manifest === null)
     return (
       <p className="text-sm text-destructive">
-        The approved manifest shown does not have the hash the engine names. Enter no key.
+        The approved manifest shown does not have the hash the engine names.
       </p>
     );
 
@@ -119,19 +109,11 @@ function SlotKeys() {
 
   return (
     <>
-      <Steps current={2} />
       <div className="flex flex-col gap-4">
-        <h1 className="text-[18px] font-semibold">{`Keys for ${id}`}</h1>
-        <p className="text-sm text-muted-foreground">
-          Keys are encrypted in this browser before they leave it: a trade key to the signer, a
-          read-only key to the supervisor. Neither is ever shown again. The strategy starts when
-          every read slot holds a key; the signer refuses its orders until the trade slot does.
-        </p>
-        <dl className="grid grid-cols-[max-content_1fr] gap-x-8 gap-y-3 text-sm">
-          <dt className="text-muted-foreground">Subaccount</dt>
-          <dd>{manifest.subaccount}</dd>
-          <dt className="text-muted-foreground">Manifest</dt>
-          <dd>
+        <Heading1>{`Keys for ${id}`}</Heading1>
+        <Rows>
+          <Row label="Subaccount">{manifest.subaccount}</Row>
+          <Row label="Manifest">
             <Link
               to="/manifest/$hash"
               params={{ hash: approvedHash }}
@@ -139,8 +121,8 @@ function SlotKeys() {
             >
               {shortCode(approvedHash)}
             </Link>
-          </dd>
-        </dl>
+          </Row>
+        </Rows>
       </div>
       <form
         className="flex flex-col gap-12"
@@ -150,26 +132,21 @@ function SlotKeys() {
         }}
       >
         {slots.map((s) => (
-          <div key={s.slot} className="flex flex-col gap-4 border-t border-border pt-12">
-            <div className="flex flex-col gap-1">
-              <div className="flex items-baseline justify-between gap-4">
-                <h2 className="font-mono text-base font-medium">{s.slot}</h2>
-                <span className="text-sm text-muted-foreground">
-                  {`${s.permission === "trade" ? "Trade" : "Read-only"} · ${s.holder}`}
-                </span>
-              </div>
-              <p
-                className={
-                  s.held === false ? "text-sm font-medium" : "text-sm text-muted-foreground"
-                }
-              >
-                {s.text}
-              </p>
-            </div>
+          <div key={s.slot} className="flex flex-col gap-4">
+            <Heading mono state={s.state}>
+              {s.slot}
+            </Heading>
+            <Rows>
+              <Row label="Access">{ACCESS[s.permission]}</Row>
+              <Row label="Holder">{s.holder}</Row>
+              {s.print !== null && (
+                <Row label="Stored key" mono>
+                  {s.print}
+                </Row>
+              )}
+            </Rows>
             <KeyFields
               title={s.slot}
-              hint={HINT[s.permission]}
-              legend={false}
               value={keys[s.slot] ?? EMPTY}
               onChange={(v) => setKeys({ ...keys, [s.slot]: v })}
             />
@@ -180,24 +157,34 @@ function SlotKeys() {
         </Button>
       </form>
       {prints && (
-        <dl className="grid grid-cols-[max-content_1fr] gap-x-8 gap-y-2 text-sm">
-          <dt className="text-muted-foreground">Signer key</dt>
-          <dd className="font-mono text-xs">{prints.signer}</dd>
-          <dt className="text-muted-foreground">Supervisor key</dt>
-          <dd className="font-mono text-xs">{prints.supervisor}</dd>
-        </dl>
+        <Rows>
+          <Row label="Signer key" mono>
+            {prints.signer}
+          </Row>
+          <Row label="Supervisor key" mono>
+            {prints.supervisor}
+          </Row>
+        </Rows>
       )}
       {sent && (
         <SignerLine
           line={sent.code}
-          detail={sent.trade.length === 0 ? undefined : `密钥槽 ${sent.trade.join(", ")}`}
-        >
-          {sent.trade.length > 0
-            ? `Sent as ${sent.code}. Compare it with the signer's Telegram message; if it differs, press 撤销 there before the hold ends.`
-            : `Sent as ${sent.code}. The supervisor checks it and stores it; reload to see the slot filled.`}
-        </SignerLine>
+          state="Sent"
+          rows={sent.trade.length === 0 ? undefined : [["密钥槽", sent.trade.join(", ")]]}
+        />
       )}
       {status && <p className="text-sm text-destructive">{status}</p>}
     </>
+  );
+}
+
+function Heading1(props: { children: string; state?: string }) {
+  return (
+    <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
+      <h1 className="text-lg font-semibold">{props.children}</h1>
+      {props.state !== undefined && (
+        <span className="text-sm text-muted-foreground">{props.state}</span>
+      )}
+    </div>
   );
 }

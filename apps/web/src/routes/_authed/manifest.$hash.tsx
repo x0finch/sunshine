@@ -1,13 +1,13 @@
 import { BouncyAccordion } from "@sunshine/ui/components/motion/bouncy-accordion";
-import { Button } from "@sunshine/ui/components/motion/button";
+import { Button, buttonVariants } from "@sunshine/ui/components/motion/button";
 import { Link, createFileRoute, useRouter } from "@tanstack/react-router";
 import { useEffect, useState, type ReactNode } from "react";
 import { CodeText, DiffView } from "@/components/diff-view";
+import { Row, Rows } from "@/components/rows";
 import { SignerLine } from "@/components/signer-line";
-import { Steps } from "@/components/steps";
 import type { FileDiff } from "@/lib/code-diff";
 import { agentLabel } from "@/lib/enable-row";
-import { HOLDER, MODE, limitLines, slotLines } from "@/lib/manifest";
+import { MODE, limitLines, slotLines, type Change } from "@/lib/manifest";
 import { assertOver } from "@/lib/passkey-assert";
 import { buildEnableV2 } from "@/lib/registration-v2";
 import { review, type Review } from "@/lib/review";
@@ -39,9 +39,9 @@ function fileTitle(f: FileDiff, first: boolean): ReactNode {
   const counts = f.state === "changed" ? ` +${f.added} −${f.removed}` : "";
   return (
     <span className="flex items-baseline justify-between gap-4">
-      <span className="font-mono text-sm break-all">{f.path}</span>
+      <span className="truncate font-mono">{f.path}</span>
       {!first && (
-        <span className="shrink-0 text-xs text-muted-foreground">
+        <span className="shrink-0 font-normal text-muted-foreground">
           {FILE_STATE[f.state] + counts}
         </span>
       )}
@@ -49,9 +49,18 @@ function fileTitle(f: FileDiff, first: boolean): ReactNode {
   );
 }
 
+// beUI's accordion at the sizes DESIGN.md allows: 14px text, a 56px row, an 18px chevron.
+const ACCORDION = {
+  trigger: "min-h-14",
+  title: "text-sm",
+  description: "text-sm",
+  chevron: "[&_svg]:size-[18px]",
+};
+
 function Files(props: { files: FileDiff[]; first: boolean }) {
   return (
     <BouncyAccordion
+      classNames={ACCORDION}
       items={props.files.map((f) => ({
         id: f.path,
         title: fileTitle(f, props.first),
@@ -66,6 +75,24 @@ function Files(props: { files: FileDiff[]; first: boolean }) {
           ),
       }))}
     />
+  );
+}
+
+/** One changed field: the old value struck through, then the new one. */
+function ChangeRow(props: { change: Change }) {
+  const c = props.change;
+  return (
+    <Row label={c.label}>
+      <span className="text-muted-foreground line-through">{c.before}</span>
+      <span aria-hidden className="text-muted-foreground">
+        {" → "}
+      </span>
+      {/* The one functional mark: a limit that lets the strategy do more. */}
+      <span className={c.note === "looser" ? "font-medium text-warn" : "font-medium"}>
+        {c.after}
+      </span>
+      {c.note !== undefined && <span className="sr-only">{` (${c.note})`}</span>}
+    </Row>
   );
 }
 
@@ -92,9 +119,7 @@ function ManifestReview() {
   const r = checked.r;
   if (r === null)
     return (
-      <p className="text-sm text-destructive">
-        This is not a manifest this page can show in full. Do not approve it.
-      </p>
+      <p className="text-sm text-destructive">This is not a manifest this page can show in full.</p>
     );
 
   const m = r.manifest;
@@ -119,144 +144,143 @@ function ManifestReview() {
     }
   };
 
-  const codes = `描述文件 ${r.codes.manifest}${r.codes.code === null ? "" : ` · 代码 ${r.codes.code}`}`;
+  const codes: [string, string][] = [["描述文件", r.codes.manifest]];
+  if (r.codes.code !== null) codes.push(["代码", r.codes.code]);
+  const risk = loaded.input.risk;
 
   return (
     <>
-      <Steps current={1} />
       {sent === null ? (
-        <SignerLine line={r.codes.manifest} detail={codes}>
-          {r.blocked.length > 0
-            ? "This version cannot be signed; the reasons are at the end of the page."
-            : "After you sign, the signer's Telegram message shows these codes. Compare them during its 10-second hold; if one differs, press 撤销 there."}
-        </SignerLine>
+        <SignerLine
+          line={r.codes.manifest}
+          state={r.blocked.length > 0 ? "Blocked" : undefined}
+          blocked={r.blocked.length > 0}
+          rows={codes}
+        />
       ) : (
-        <SignerLine line={sent} detail={codes}>
-          {`Sent as ${sent}. Compare it and the codes above with the signer's Telegram message; if one differs, press 撤销 there before the hold ends. `}
+        <>
+          <SignerLine line={sent} state="Sent" rows={codes} />
           <Link
             to="/keys/$strategy"
             params={{ strategy: m.id }}
-            className="text-foreground underline"
+            className={buttonVariants({ variant: "secondary" })}
           >
-            Then enter its keys.
+            Enter keys
           </Link>
-        </SignerLine>
+        </>
       )}
       <div className="flex flex-col gap-4">
-        <h1 className="text-[18px] font-semibold">{m.title}</h1>
+        <h1 className="text-lg font-semibold">{m.title}</h1>
         {m.description !== "" && <p className="text-sm whitespace-pre-wrap">{m.description}</p>}
-        <dl className="grid grid-cols-[max-content_1fr] gap-x-8 gap-y-3 text-sm">
-          <dt className="text-muted-foreground">Strategy</dt>
-          <dd>{m.id}</dd>
-          <dt className="text-muted-foreground">Submitted by</dt>
-          <dd>
-            {agentLabel(loaded.agentName)}
-            <span className="block font-mono text-xs text-muted-foreground">
-              {loaded.input.manifest.submittedBy}
-            </span>
-          </dd>
-          <dt className="text-muted-foreground">Mode</dt>
-          <dd>{MODE[m.mode]}</dd>
-          <dt className="text-muted-foreground">Subaccount</dt>
-          <dd>{m.subaccount}</dd>
-          <dt className="text-muted-foreground">Manifest</dt>
-          <dd className="font-mono text-xs break-all">{r.hash}</dd>
-        </dl>
+        <Rows>
+          <Row label="Strategy">{m.id}</Row>
+          <Row label="Agent">{agentLabel(loaded.agentName)}</Row>
+          <Row label="Agent id" mono>
+            {loaded.input.manifest.submittedBy}
+          </Row>
+          <Row label="Mode">{MODE[m.mode]}</Row>
+          <Row label="Subaccount">{m.subaccount}</Row>
+          <Row label="Manifest" mono>
+            {r.hash}
+          </Row>
+        </Rows>
       </div>
 
       <Section title="Keys">
-        <ul className="flex flex-col gap-3 text-sm">
+        <Rows>
           {slotLines(m).map((s) => (
-            <li key={s.slot} className="flex flex-col gap-1">
-              <span className="font-mono">{s.slot}</span>
-              <span className="text-muted-foreground">{`${s.text}.`}</span>
-            </li>
+            <Row key={s.slot} label={<span className="font-mono">{s.slot}</span>}>
+              {`${s.venue} · ${s.access} · ${s.holder}`}
+            </Row>
           ))}
-        </ul>
+        </Rows>
       </Section>
 
       <Section title="Limits">
-        <ul className="flex flex-col gap-3 text-sm">
+        <Rows>
           {limitLines(m.limits).map((l) => (
-            <li key={l.field}>{l.text}</li>
+            <Row key={l.field} label={l.label} mono={l.field === "instruments"}>
+              {l.value}
+            </Row>
           ))}
-        </ul>
-        <p className="text-sm text-muted-foreground">
-          The signing machine enforces these, or its own rules where they are tighter. An agent
-          strategy can only sell to open and buy back to close.
-        </p>
+        </Rows>
       </Section>
 
-      <Section title={`Risk caps: ${m.risk.name}`}>
+      <Section title="Risk caps">
+        <Rows>
+          <Row label="File" mono>
+            {m.risk.name}
+          </Row>
+          <Row label="Hash" mono>
+            {m.risk.hash}
+          </Row>
+          {r.risk?.map((l) => (
+            <Row
+              key={l.key}
+              label={l.known ? l.label : <span className="font-mono">{l.label}</span>}
+            >
+              {l.value}
+            </Row>
+          ))}
+        </Rows>
         {r.risk === null ? (
           <p className="text-sm text-destructive">The risk file could not be shown.</p>
         ) : (
-          <>
-            <ul className="flex flex-col gap-3 text-sm">
-              {r.risk.map((l) => (
-                <li key={l.key} className={l.known ? undefined : "font-mono text-xs"}>
-                  {l.text}
-                </li>
-              ))}
-            </ul>
-            <BouncyAccordion
-              items={[
-                {
-                  id: "file",
-                  title: <span className="text-sm">The file as written</span>,
-                  description: <CodeText text={loaded.input.risk?.text ?? ""} />,
-                },
-              ]}
-            />
-          </>
+          <BouncyAccordion
+            classNames={ACCORDION}
+            items={[
+              {
+                id: "file",
+                title: <span className="font-mono">{m.risk.name}</span>,
+                description: <CodeText text={risk?.text ?? ""} />,
+              },
+            ]}
+          />
         )}
-        <p className="font-mono text-xs break-all text-muted-foreground">{m.risk.hash}</p>
       </Section>
 
       <Section title="Network">
         {m.hosts.length === 0 ? (
-          <p className="text-sm">Reaches no outside host.</p>
+          <p className="text-sm text-muted-foreground">None</p>
         ) : (
-          <ul className="flex flex-col gap-1 font-mono text-sm">
+          <ul className="flex flex-col gap-3 font-mono text-sm">
             {m.hosts.map((h) => (
-              <li key={h}>{h}</li>
-            ))}
-          </ul>
-        )}
-      </Section>
-
-      <Section title="Changes since the approved version">
-        {first ? (
-          <p className="text-sm">First version: nothing was approved for this strategy before.</p>
-        ) : r.isApproved ? (
-          <p className="text-sm">This is the approved version.</p>
-        ) : r.changes === null ? (
-          <p className="text-sm text-destructive">The difference could not be shown.</p>
-        ) : r.changes.length === 0 ? (
-          <p className="text-sm">No field differs.</p>
-        ) : (
-          <ul className="flex flex-col gap-4 text-sm">
-            {r.changes.map((c) => (
-              <li key={c.label} className="flex flex-col gap-1">
-                <span className="text-muted-foreground">
-                  {c.note ? `${c.label} · ${c.note}` : c.label}
-                </span>
-                <span className="break-words text-muted-foreground line-through">{c.before}</span>
-                <span className="font-medium break-words">{c.after}</span>
+              <li key={h} className="break-all">
+                {h}
               </li>
             ))}
           </ul>
         )}
       </Section>
 
+      <Section title="Changes">
+        {first ? (
+          <p className="text-sm text-muted-foreground">First version</p>
+        ) : r.isApproved ? (
+          <p className="text-sm text-muted-foreground">Approved version</p>
+        ) : r.changes === null ? (
+          <p className="text-sm text-destructive">The difference could not be shown.</p>
+        ) : r.changes.length === 0 ? (
+          <p className="text-sm text-muted-foreground">None</p>
+        ) : (
+          <Rows>
+            {r.changes.map((c) => (
+              <ChangeRow key={c.label} change={c} />
+            ))}
+          </Rows>
+        )}
+      </Section>
+
       {m.code !== undefined && (
         <Section title="Code">
-          <dl className="grid grid-cols-[max-content_1fr] gap-x-8 gap-y-3 text-sm">
-            <dt className="text-muted-foreground">Starts at</dt>
-            <dd className="font-mono">{m.code.entry}</dd>
-            <dt className="text-muted-foreground">Bundle</dt>
-            <dd className="font-mono text-xs break-all">{m.code.hash}</dd>
-          </dl>
+          <Rows>
+            <Row label="Entry" mono>
+              {m.code.entry}
+            </Row>
+            <Row label="Bundle" mono>
+              {m.code.hash}
+            </Row>
+          </Rows>
           {r.files === null ? (
             <p className="text-sm text-destructive">The code could not be shown.</p>
           ) : (
@@ -267,39 +291,35 @@ function ManifestReview() {
 
       {m.settings_hash !== undefined && (
         <Section title="Settings">
+          <Rows>
+            <Row label="Hash" mono>
+              {m.settings_hash}
+            </Row>
+          </Rows>
           {r.settings === null ? (
             <p className="text-sm text-destructive">The settings could not be shown.</p>
           ) : (
             <>
               <CodeText text={r.settings.text} />
-              {r.settings.diff !== null &&
-                (r.settings.diff.length === 0 ? (
-                  <p className="text-sm text-muted-foreground">Same as the approved version.</p>
-                ) : (
-                  <DiffView lines={r.settings.diff} />
-                ))}
+              {r.settings.diff !== null && r.settings.diff.length > 0 && (
+                <DiffView lines={r.settings.diff} />
+              )}
             </>
           )}
-          <p className="font-mono text-xs break-all text-muted-foreground">{m.settings_hash}</p>
         </Section>
       )}
 
       <section className="flex flex-col gap-4 border-t border-border pt-12">
         {r.blocked.length > 0 ? (
-          <ul className="flex flex-col gap-2 text-sm text-destructive">
+          <ul className="flex flex-col gap-3 text-sm text-destructive">
             {r.blocked.map((reason) => (
               <li key={reason}>{reason}</li>
             ))}
           </ul>
         ) : (
-          <>
-            <p className="text-sm text-muted-foreground">
-              {`Every hash above was recomputed in this browser. Your passkey signs this manifest; the ${HOLDER.trade.toLowerCase()} and the supervisor check it again. The strategy starts once its keys are entered.`}
-            </p>
-            <Button onClick={() => void sign()} disabled={busy || sent !== null}>
-              Approve and put live with passkey
-            </Button>
-          </>
+          <Button onClick={() => void sign()} disabled={busy || sent !== null}>
+            Approve and put live with passkey
+          </Button>
         )}
         {status && <p className="text-sm text-destructive">{status}</p>}
       </section>

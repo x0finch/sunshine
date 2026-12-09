@@ -1,5 +1,5 @@
 import { Button } from "@sunshine/ui/components/motion/button";
-import { Input } from "@sunshine/ui/components/motion/input";
+import { Field } from "@/components/field";
 import { Envelope, Eye, EyeSlash, Lock } from "reicon-react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
@@ -32,9 +32,9 @@ function Login() {
 
   return (
     <main className="mx-auto flex min-h-dvh max-w-sm flex-col justify-center gap-12 px-6">
-      <h1 className="text-[18px] font-semibold">Sunshine</h1>
+      <h1 className="text-lg font-semibold">Sunshine</h1>
       <form onSubmit={submit} className="flex flex-col gap-6">
-        <Input
+        <Field
           label="Email"
           type="email"
           placeholder="you@example.com"
@@ -43,7 +43,7 @@ function Login() {
           autoComplete="email"
           leftIcon={<Envelope size={18} strokeWidth={2} />}
         />
-        <Input
+        <Field
           label="Password"
           type={shown ? "text" : "password"}
           value={password}

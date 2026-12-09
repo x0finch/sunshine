@@ -1,10 +1,11 @@
 import { Button } from "@sunshine/ui/components/motion/button";
-import { Input } from "@sunshine/ui/components/motion/input";
+import { Field } from "@/components/field";
 import { Link, createFileRoute, useRouter } from "@tanstack/react-router";
 import { useState } from "react";
+import { Entry, Row, Rows } from "@/components/rows";
 import { SignerLine } from "@/components/signer-line";
 import { agentLabel } from "@/lib/enable-row";
-import { readManifest } from "@/lib/manifest";
+import { MODE, readManifest } from "@/lib/manifest";
 import { assertOver } from "@/lib/passkey-assert";
 import { buildRegistration, type StrategyRow } from "@/lib/registration";
 import { buildDisableV2 } from "@/lib/registration-v2";
@@ -34,7 +35,7 @@ const HOST = "arb.runtime.host:OptionSellerHost";
 function stateOf(s: StrategyRow): string {
   if (s.itemPublicKey === null) return "Preparing item key";
   if (s.running) return "Live";
-  if (s.enabled) return "Changed since approval: stopped until approved again";
+  if (s.enabled) return "Changed since approval";
   return "Off";
 }
 
@@ -76,15 +77,11 @@ function Editor(props: { onSaved: () => void }) {
       }}
     >
       <h2 className="text-base font-medium">Add or change a strategy</h2>
-      <p className="text-sm text-muted-foreground">
-        Settings and risk caps are reviewed files in the release; here you pick which ones. A change
-        to a live strategy stops it until you approve the new configuration.
-      </p>
-      <Input label="Strategy id" value={id} onChange={setId} placeholder="SmaStrike-002" />
-      <Input label="Subaccount" value={subaccount} onChange={setSubaccount} />
-      <Input label="Settings file" value={settings} onChange={setSettings} />
-      <Input label="Risk file" value={risk} onChange={setRisk} />
-      <Input label="Strikes watched per side" value={strikes} onChange={setStrikes} />
+      <Field label="Strategy id" value={id} onChange={setId} placeholder="SmaStrike-002" />
+      <Field label="Subaccount" value={subaccount} onChange={setSubaccount} />
+      <Field label="Settings file" value={settings} onChange={setSettings} />
+      <Field label="Risk file" value={risk} onChange={setRisk} />
+      <Field label="Strikes watched per side" value={strikes} onChange={setStrikes} />
       <Button type="submit" disabled={id === "" || subaccount === ""}>
         Save
       </Button>
@@ -101,33 +98,36 @@ function AgentStrategies(props: {
   return (
     <section className="flex flex-col gap-6 border-t border-border pt-12">
       <h2 className="text-base font-medium">Strategies from agents</h2>
-      <ul className="flex flex-col gap-6">
+      <ul className="flex flex-col gap-12">
         {props.agents.map((a) => {
           const s = a.strategy;
           const manifest = a.approved === null ? null : readManifest(a.approved.body);
           const slots = manifest === null ? null : slotStatus(manifest, s.readKeys);
           const latest = s.versions.at(-1)?.hash ?? null;
           return (
-            <li key={s.id} className="flex flex-col gap-2">
-              <div className="flex items-baseline justify-between gap-4">
-                <span className="text-base font-medium">{s.id}</span>
-                <span className="text-sm text-muted-foreground">{agentState(s, slots)}</span>
-              </div>
-              <dl className="grid grid-cols-[max-content_1fr] gap-x-8 gap-y-1 text-sm">
-                <dt className="text-muted-foreground">Agent</dt>
-                <dd>{agentLabel(a.agentName)}</dd>
-                <dt className="text-muted-foreground">Subaccount</dt>
-                <dd>{s.subaccount}</dd>
-                {manifest !== null && (
-                  <>
-                    <dt className="text-muted-foreground">Mode</dt>
-                    <dd>{manifest.mode}</dd>
-                  </>
-                )}
-                <dt className="text-muted-foreground">Approved</dt>
-                <dd>
+            <Entry
+              key={s.id}
+              name={s.id}
+              state={agentState(s, slots)}
+              actions={
+                s.enabled && s.approvedManifest !== null ? (
+                  <Button
+                    variant="secondary"
+                    disabled={props.busy}
+                    onClick={() => props.onTakeOff(a)}
+                  >
+                    Take off with passkey
+                  </Button>
+                ) : undefined
+              }
+            >
+              <Rows>
+                <Row label="Agent">{agentLabel(a.agentName)}</Row>
+                <Row label="Subaccount">{s.subaccount}</Row>
+                {manifest !== null && <Row label="Mode">{MODE[manifest.mode]}</Row>}
+                <Row label="Approved">
                   {s.approvedManifest === null ? (
-                    "Nothing yet"
+                    "None"
                   ) : (
                     <Link
                       to="/manifest/$hash"
@@ -137,44 +137,27 @@ function AgentStrategies(props: {
                       {shortCode(s.approvedManifest)}
                     </Link>
                   )}
-                </dd>
+                </Row>
                 {latest !== null && latest !== s.approvedManifest && (
-                  <>
-                    <dt className="text-muted-foreground">Latest version</dt>
-                    <dd>
-                      <Link
-                        to="/manifest/$hash"
-                        params={{ hash: latest }}
-                        className="font-mono underline"
-                      >
-                        {shortCode(latest)}
-                      </Link>
-                    </dd>
-                  </>
+                  <Row label="Latest version">
+                    <Link
+                      to="/manifest/$hash"
+                      params={{ hash: latest }}
+                      className="font-mono underline"
+                    >
+                      {shortCode(latest)}
+                    </Link>
+                  </Row>
                 )}
                 {s.approvedManifest !== null && (
-                  <>
-                    <dt className="text-muted-foreground">Keys</dt>
-                    <dd>
-                      <Link to="/keys/$strategy" params={{ strategy: s.id }} className="underline">
-                        Enter or replace keys
-                      </Link>
-                    </dd>
-                  </>
+                  <Row label="Keys">
+                    <Link to="/keys/$strategy" params={{ strategy: s.id }} className="underline">
+                      Enter or replace
+                    </Link>
+                  </Row>
                 )}
-              </dl>
-              {s.enabled && s.approvedManifest !== null && (
-                <div className="flex gap-3">
-                  <Button
-                    variant="secondary"
-                    disabled={props.busy}
-                    onClick={() => props.onTakeOff(a)}
-                  >
-                    Take off with passkey
-                  </Button>
-                </div>
-              )}
-            </li>
+              </Rows>
+            </Entry>
           );
         })}
       </ul>
@@ -246,41 +229,17 @@ function Strategies() {
 
   return (
     <>
-      <h1 className="text-[18px] font-semibold">Strategies</h1>
-      <p className="text-sm text-muted-foreground">
-        Putting a strategy live registers its item key with the signer and starts its process;
-        taking it off cancels its open orders and stops it. Open positions stay as they are. Each
-        needs your passkey. Nothing is redeployed.
-      </p>
+      <h1 className="text-lg font-semibold">Strategies</h1>
       {rows.length === 0 ? (
         <p className="text-muted-foreground">No built-in strategies yet.</p>
       ) : (
-        <ul className="flex flex-col gap-6">
+        <ul className="flex flex-col gap-12">
           {rows.map((s) => (
-            <li key={s.id} className="flex flex-col gap-2">
-              <div className="flex items-baseline justify-between gap-4">
-                <span className="text-base font-medium">{s.id}</span>
-                <span className="text-sm text-muted-foreground">{stateOf(s)}</span>
-              </div>
-              <dl className="grid grid-cols-[max-content_1fr] gap-x-8 gap-y-1 text-sm">
-                <dt className="text-muted-foreground">Subaccount</dt>
-                <dd>{s.subaccount}</dd>
-                <dt className="text-muted-foreground">Settings</dt>
-                <dd>{String(s.config.settings_file)}</dd>
-                <dt className="text-muted-foreground">Risk caps</dt>
-                <dd>{String(s.config.risk_file)}</dd>
-                <dt className="text-muted-foreground">Item key</dt>
-                <dd className="font-mono text-xs">{s.itemPublicKey ?? "—"}</dd>
-                <dt className="text-muted-foreground">Configuration</dt>
-                <dd className="font-mono text-xs">{s.configHash}</dd>
-              </dl>
-              <div className="flex gap-3">
-                <Button
-                  disabled={busy || s.running || s.itemPublicKey === null}
-                  onClick={() => void decide(s, "enable")}
-                >
-                  Put live with passkey
-                </Button>
+            <Entry
+              key={s.id}
+              name={s.id}
+              state={stateOf(s)}
+              actions={
                 <Button
                   variant="secondary"
                   disabled={busy || !s.enabled || s.itemPublicKey === null}
@@ -288,8 +247,28 @@ function Strategies() {
                 >
                   Take off with passkey
                 </Button>
+              }
+            >
+              <Rows>
+                <Row label="Subaccount">{s.subaccount}</Row>
+                <Row label="Settings">{String(s.config.settings_file)}</Row>
+                <Row label="Risk caps">{String(s.config.risk_file)}</Row>
+                <Row label="Item key" mono>
+                  {s.itemPublicKey ?? "—"}
+                </Row>
+                <Row label="Configuration" mono>
+                  {s.configHash}
+                </Row>
+              </Rows>
+              <div className="flex">
+                <Button
+                  disabled={busy || s.running || s.itemPublicKey === null}
+                  onClick={() => void decide(s, "enable")}
+                >
+                  Put live with passkey
+                </Button>
               </div>
-            </li>
+            </Entry>
           ))}
         </ul>
       )}
@@ -299,16 +278,15 @@ function Strategies() {
       {sent && (
         <SignerLine
           line={sent.code}
-          detail={
+          state="Sent"
+          rows={
             sent.manifest !== undefined
-              ? `描述文件 ${sent.manifest}`
+              ? [["描述文件", sent.manifest]]
               : sent.config === null
                 ? undefined
-                : `Configuration ${sent.config}`
+                : [["Configuration", sent.config]]
           }
-        >
-          {`Sent as ${sent.code}. Compare it with the signer's Telegram message; if it differs, press 撤销 there before the hold ends.`}
-        </SignerLine>
+        />
       )}
       {status && (
         <p className={status.ok ? "text-sm text-muted-foreground" : "text-sm text-destructive"}>

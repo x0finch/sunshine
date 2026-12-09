@@ -8,7 +8,9 @@ export interface SlotStatus {
   holder: string;
   /** True, false, or null when the console has no way to know. */
   held: boolean | null;
-  text: string;
+  state: "Not visible" | "Waiting" | "Stored";
+  /** The stored read key's fingerprint. */
+  print: string | null;
 }
 
 export function slotStatus(
@@ -18,15 +20,11 @@ export function slotStatus(
   return manifest.keys.map((k) => {
     const base = { slot: k.slot, permission: k.permission, holder: HOLDER[k.permission] };
     if (k.permission === "trade")
-      return {
-        ...base,
-        held: null,
-        text: "Not visible here: only the signing machine knows. Its Telegram message says when the key is stored.",
-      };
+      return { ...base, held: null, state: "Not visible" as const, print: null };
     const print = readKeys[k.slot] ?? null;
     return print === null
-      ? { ...base, held: false, text: "Waiting for a key" }
-      : { ...base, held: true, text: `Key stored (${print})` };
+      ? { ...base, held: false, state: "Waiting" as const, print }
+      : { ...base, held: true, state: "Stored" as const, print };
   });
 }
 

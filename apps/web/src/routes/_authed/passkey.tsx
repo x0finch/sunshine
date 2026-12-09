@@ -2,6 +2,7 @@ import { Button } from "@sunshine/ui/components/motion/button";
 import { startRegistration } from "@simplewebauthn/browser";
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
+import { Row, Rows } from "@/components/rows";
 
 export const Route = createFileRoute("/_authed/passkey")({ component: Passkey });
 
@@ -39,15 +40,17 @@ function Passkey() {
   };
   return (
     <>
-      <h1 className="text-[18px] font-semibold">Approval passkey</h1>
+      <h1 className="text-lg font-semibold">Approval passkey</h1>
       <Button onClick={() => void create()}>Create passkey</Button>
       {result && (
-        <dl className="grid grid-cols-[max-content_1fr] gap-x-8 gap-y-3 text-sm">
-          <dt className="text-muted-foreground">credentialId</dt>
-          <dd className="font-mono text-xs break-all">{result.credentialId}</dd>
-          <dt className="text-muted-foreground">publicKeySpki</dt>
-          <dd className="font-mono text-xs break-all">{result.publicKey}</dd>
-        </dl>
+        <Rows>
+          <Row label="credentialId" mono>
+            {result.credentialId}
+          </Row>
+          <Row label="publicKeySpki" mono>
+            {result.publicKey}
+          </Row>
+        </Rows>
       )}
       {error && <p className="text-sm text-destructive">{error}</p>}
     </>

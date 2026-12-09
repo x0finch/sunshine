@@ -92,14 +92,9 @@ test("the key page knows which read slots wait, and says it cannot know trade sl
   const waiting = await gatherAgentStrategy(call, NAMES, m.id);
   expect(waiting?.agentName).toBe("research-agent");
   const slots = slotStatus(readManifest(waiting!.approved!.body)!, waiting!.strategy.readKeys);
-  expect(slots.map((s) => [s.slot, s.holder, s.held, s.text])).toEqual([
-    [
-      "main-trade",
-      "Signing machine",
-      null,
-      "Not visible here: only the signing machine knows. Its Telegram message says when the key is stored.",
-    ],
-    ["main-read", "Engine", false, "Waiting for a key"],
+  expect(slots.map((s) => [s.slot, s.holder, s.held, s.state])).toEqual([
+    ["main-trade", "Signing machine", null, "Not visible"],
+    ["main-read", "Engine", false, "Waiting"],
   ]);
   expect(waitingReadSlots(slots)).toEqual(["main-read"]);
   // The order a human follows: approval, then keys, then the strategy runs.
@@ -115,7 +110,7 @@ test("the key page knows which read slots wait, and says it cannot know trade sl
   });
   const stored = await gatherAgentStrategy(call, NAMES, m.id);
   const after = slotStatus(readManifest(stored!.approved!.body)!, stored!.strategy.readKeys);
-  expect(after[1]).toMatchObject({ held: true, text: "Key stored (0a1b2c3d4e5f)" });
+  expect(after[1]).toMatchObject({ held: true, state: "Stored", print: "0a1b2c3d4e5f" });
   expect(waitingReadSlots(after)).toEqual([]);
   expect(agentState(stored!.strategy, after)).toBe("Live");
   expect(agentState({ ...stored!.strategy, enabled: false }, after)).toBe("Off");
