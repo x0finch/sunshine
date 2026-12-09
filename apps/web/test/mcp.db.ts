@@ -402,13 +402,14 @@ describe("an identity that is no longer good", () => {
 });
 
 describe("scopes", () => {
-  const request = {
+  const cancel = {
     version: 1,
     type: "order_request",
     strategy: "Remote-1",
     request_id: "req-00000001",
     action: { kind: "cancel", parent: "req-00000000" },
   };
+  const request = cancel;
 
   test("a token without trade cannot submit an order request", async () => {
     const url = await endpoint();
@@ -431,30 +432,79 @@ describe("scopes", () => {
     expect(engine.received).toEqual([]);
   });
 
-  test("a token with trade queues the request and reads its outcome", async () => {
+  test("a token with trade is answered with the order and reads it by its request id", async () => {
     const url = await endpoint();
     const a = await identity(["read", "trade"]);
-    const view = { request_id: "req-00000001", status: "queued", request, events: [] };
-    engine.routes["POST /v1/agent/order-requests"] = { status: 200, body: view };
+    const sell = { instrument: "BTC-USD-261218-92000-P", side: "sell", size: "1", price: "0.0155" };
+    const request = { ...cancel, action: { kind: "open", order: sell } };
+    const order = { request_id: "req-00000001", status: "submitted", order_id: "ab".repeat(32) };
+    engine.routes["POST /v1/agent/order-requests"] = {
+      status: 200,
+      body: { ...order, events: [{ status: "submitted" }] },
+    };
     engine.routes["GET /v1/agent/order-requests/Remote-1/req-00000001"] = {
       status: 200,
       body: {
-        ...view,
-        status: "submitted",
-        events: [{ status: "submitted", at: "2026-12-09T00:00:00Z" }],
+        ...order,
+        status: "accepted",
+        events: [
+          { status: "submitted", at: "2026-12-09T00:00:00Z" },
+          { status: "accepted", at: "2026-12-09T00:01:00Z" },
+        ],
       },
     };
     const client = await connect(url, a.token);
 
-    const queued = await client.callTool({ name: "submit_order_request", arguments: { request } });
+    const placed = await client.callTool({ name: "submit_order_request", arguments: { request } });
     const outcome = await client.callTool({
       name: "get_order_request",
       arguments: { strategy: "Remote-1", request_id: "req-00000001" },
     });
 
-    expect(JSON.parse(textOf(queued)).status).toBe("queued");
-    expect(JSON.parse(textOf(outcome)).status).toBe("submitted");
+    expect(JSON.parse(textOf(placed))).toMatchObject(order);
+    expect(JSON.parse(textOf(outcome)).status).toBe("accepted");
     expect(engine.received[0].body).toEqual({ request });
+  });
+
+  test("a refused request comes back with the reason and leaves no order to read", async () => {
+    const url = await endpoint();
+    const a = await identity(["read", "trade"]);
+    const refused = {
+      request_id: "req-00000001",
+      status: "refused",
+      detail: "risk gate: price: 0.005 is below the mark",
+    };
+    engine.routes["POST /v1/agent/order-requests"] = { status: 200, body: refused };
+    engine.routes["GET /v1/agent/order-requests/Remote-1/req-00000001"] = {
+      status: 404,
+      body: { error: "not found: req-00000001" },
+    };
+    const client = await connect(url, a.token);
+
+    const answer = await client.callTool({ name: "submit_order_request", arguments: { request } });
+    const read = await client.callTool({
+      name: "get_order_request",
+      arguments: { strategy: "Remote-1", request_id: "req-00000001" },
+    });
+
+    expect(answer.isError).not.toBe(true);
+    expect(JSON.parse(textOf(answer))).toEqual(refused);
+    expect(textOf(read)).toBe("Refused (404): not found: req-00000001");
+  });
+
+  test("an agent is told to try again when the strategy's host decided nothing", async () => {
+    const url = await endpoint();
+    const a = await identity(["read", "trade"]);
+    const reason =
+      "Remote-1's host is not running or did not answer (ConnectionRefusedError); try again: a request_id is never placed twice";
+    engine.routes["POST /v1/agent/order-requests"] = { status: 503, body: { error: reason } };
+    const client = await connect(url, a.token);
+
+    const answer = await client.callTool({ name: "submit_order_request", arguments: { request } });
+
+    expect(answer.isError).toBe(true);
+    expect(textOf(answer)).toBe(`Try again (503): ${reason}`);
+    expect((await audit(a.id)).at(-1)).toMatchObject({ status: "engine_503", detail: reason });
   });
 
   test("a read-only token cannot submit code, a manifest or an enable request", async () => {
@@ -571,7 +621,7 @@ describe("rate limits", () => {
   test("hold order requests to a tighter limit of their own", async () => {
     const url = await endpoint({ requestsPerMinute: 1000, ordersPerMinute: 2 });
     const a = await identity();
-    engine.routes["POST /v1/agent/order-requests"] = { status: 200, body: { status: "queued" } };
+    engine.routes["POST /v1/agent/order-requests"] = { status: 200, body: { status: "refused" } };
     engine.routes["GET /v1/agent/strategies"] = { status: 200, body: [] };
     const client = await connect(url, a.token);
     vi.useFakeTimers({ toFake: ["Date"] });

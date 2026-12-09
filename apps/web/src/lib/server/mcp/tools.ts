@@ -1,5 +1,6 @@
 // What an agent can do over MCP. Every tool is one of the engine's agent paths: it reads the
-// agent's own things, stores a proposal, or queues an order request. Nothing here approves,
+// agent's own things, stores a proposal, or hands an order request to the strategy's host.
+// Nothing here approves,
 // enables, disables, enters a key or changes a limit, and no such tool may be added: those
 // need a human's passkey, which the supervisor and the signing machine verify themselves.
 import * as z from "zod";
@@ -93,7 +94,7 @@ export const TOOLS: ToolSpec[] = [
     scope: "read",
     title: "List recent order requests",
     description:
-      "The most recent order requests of one of your strategies (up to 100), each with its status and events.",
+      "The most recent orders of one of your strategies (up to 100, newest first), each with the request_id it answers, its status and its events. Only requests that became an order are listed: a refused request is stored nowhere.",
     input: z.object({ strategy }),
     call: (a) => ({ method: "GET", segments: ["order-requests", a.strategy] }),
   }),
@@ -102,7 +103,7 @@ export const TOOLS: ToolSpec[] = [
     scope: "read",
     title: "Read an order request's outcome",
     description:
-      "What became of one order request: status and the events so far. queued: not taken up yet. refused: the strategy's risk gate or the service refused it (see the event's detail). submitted: it is an item waiting for the human's passkey approval and then a 10-second hold; later events come from the signing machine (for example filled, canceled, expired, rejected, or voided when the human undid the approval). Poll this; nothing is pushed to you.",
+      "The order a request became, read by its request_id: order_id, the action, status (the latest event's) and the events so far. The first event is submitted (canceled for a cancel request): it is an order waiting for the human's passkey approval and then a 10-second hold. Every later event is one of the signing machine's receipts: accepted, sent, working, filled, canceled, expired, rejected, or voided when the human undid the approval. Not found means no order exists under that request_id: it was never sent, or it was refused, which stores nothing. Poll this; nothing is pushed to you.",
     input: z.object({ strategy, request_id: requestId }),
     call: (a) => ({ method: "GET", segments: ["order-requests", a.strategy, a.request_id] }),
   }),
@@ -157,7 +158,7 @@ export const TOOLS: ToolSpec[] = [
     scope: "trade",
     title: "Submit an order request",
     description:
-      "Queue an order request for one of your remote strategies whose manifest a human has approved and enabled. It is not an order yet: the service passes it through the strategy's risk gate, then every order waits for the human's passkey approval and a 10-second hold in which the human can undo it, and the signing machine checks it against the approved manifest's limits before it reaches the venue. So an order can take minutes or never happen; read the outcome with get_order_request. Sending the same request_id again returns the first request's outcome and places nothing twice. Order requests have their own, tighter rate limit.",
+      "Send an order request for one of your remote strategies whose manifest a human has approved and enabled, and get the outcome in the answer. submitted, with an order_id: it passed the strategy's risk gate and is now an order (canceled, for a cancel request the service took). The order still waits for the human's passkey approval and a 10-second hold in which the human can undo it, and the signing machine checks it against the approved manifest's limits before it reaches the venue, so it can take minutes or never happen; follow it with get_order_request. refused, with the reason in detail: nothing was stored, and you may send the same request again later, when it is judged again. \"Try again\": the strategy's host is not running or could not reach its store, and nothing is known to be placed; send the same request with the same request_id. A request_id that became an order always answers with that order and is never placed twice, so use a new request_id for a new order, also after the signing machine rejected one. Order requests have their own, tighter rate limit.",
     input: z.object({
       request: record(
         'An order request: {"version": 1, "type": "order_request", "strategy": "<id>", "request_id": "<8 to 64 of A-Z a-z 0-9 _ ->", "slot": "<trade slot, optional when the manifest has one>", "action": {"kind": "open", "order": {"instrument", "side": "buy" | "sell", "size", "price"}} | {"kind": "reprice", "parent": "<request_id of the open>", "price"} | {"kind": "close", "parent", "order"} | {"kind": "cancel", "parent"}}. Sizes and prices are decimal strings.',

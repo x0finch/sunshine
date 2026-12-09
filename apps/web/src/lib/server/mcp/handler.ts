@@ -109,6 +109,12 @@ async function run(
     outcome.detail = reason;
     return failed(`Refused (${response.status}): ${reason.slice(0, 500)}`);
   }
+  // The engine decided nothing (a strategy's host is not running, its item store is away)
+  // and says the same request may be sent again.
+  if (response.status === 503 && typeof reason === "string") {
+    outcome.detail = reason;
+    return failed(`Try again (503): ${reason.slice(0, 500)}`);
+  }
   console.error(`mcp: engine answered ${response.status} for ${spec.name}`);
   return failed(
     "The service could not complete this. Try again later; if it keeps failing, tell the human.",
