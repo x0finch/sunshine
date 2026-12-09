@@ -113,7 +113,6 @@ describe("a resume of the signer", () => {
   it.each([
     ["unsigned", () => request({}, "ab".repeat(32))],
     ["for another reason", () => request({ seen: "receipts were rewritten" })],
-    ["expired", () => request({ expires_at: "2026-12-08T08:59:00Z" })],
     ["too long", () => request({ expires_at: "2026-12-08T09:30:00Z" })],
     [
       "for the engine",
@@ -126,6 +125,22 @@ describe("a resume of the signer", () => {
     await resumes.tick();
     expect(s.tightenOnly).toMatch(/lost/);
     expect(w.alerts.at(-1)).toMatch(/resume .*: refused/);
+  });
+
+  it("passes over old requests without a word, also after a restart", async () => {
+    request({ expires_at: "2026-12-08T08:59:00Z" });
+    request({}, "ab".repeat(32));
+    later(60 * 60_000);
+    w.db = await freshStateDb();
+    s = w.signer();
+    await s.start();
+    resumes = make();
+    const alerts = w.alerts.length;
+    await resumes.tick();
+    later(HOLD_MS);
+    await resumes.tick();
+    expect(w.alerts.slice(alerts)).toEqual([]);
+    expect(s.tightenOnly).toMatch(/lost/);
   });
 
   it("never resumes a halted signer", async () => {

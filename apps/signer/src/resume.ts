@@ -86,6 +86,9 @@ export class SignerResumes {
     }
     for (const row of await this.deps.store.resumes()) {
       if (this.held.has(row.id) || (await this.deps.vault.used(row.id))) continue;
+      // Every row is read on every tick, and used marks are pruned at expiry: an old request
+      // nobody waits on any more is passed over without a word.
+      if (Date.parse(this.expiry(row)) <= this.deps.now().getTime()) continue;
       const refusal = await this.verify(row);
       if (refusal !== null) {
         // Marked used: a refused request is never retried; the human asks again with a new one.

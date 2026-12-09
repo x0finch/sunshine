@@ -40,7 +40,9 @@ class ResumeTables(Protocol):
 
 class TradingStates(Protocol):
     def get(self, strategy: str) -> tuple[str, str] | None: ...
-    def resume(self, strategy: str, reason: str) -> None: ...
+    def resume(self, strategy: str, was: str, seen: str, reason: str) -> bool:
+        """ACTIVE, only if the state is still `was` for `seen`; whether it was."""
+        ...
 
 
 class Used(Protocol):
@@ -88,13 +90,15 @@ class PgTradingStates:
             ).fetchone()
         return None if row is None else (row[0], row[1])
 
-    def resume(self, strategy: str, reason: str) -> None:
+    def resume(self, strategy: str, was: str, seen: str, reason: str) -> bool:
+        # One statement: a warden that tightens after the check is never overwritten.
         with psycopg.connect(self._dsn) as conn:
-            conn.execute(
+            cur = conn.execute(
                 "UPDATE trading_state SET state = 'ACTIVE', reason = %s, updated_at = now() "
-                "WHERE strategy = %s",
-                (reason, strategy),
+                "WHERE strategy = %s AND state = %s AND reason = %s",
+                (reason, strategy, was, seen),
             )
+            return cur.rowcount == 1
 
 
 def resume_refusal(
@@ -156,20 +160,39 @@ class EngineResumes:
             self._pos = row.pos
             if self._used.used(row.id):
                 continue
+            if _expired(row.body, self._now()):
+                # Old rows read again after a restart, once their used marks were pruned:
+                # nobody is waiting on them, so they are not alerted again.
+                log.info(f"resume {row.id[:12]}: expired before it was looked at")
+                continue
             refusal = resume_refusal(row, self._states, self._used, self._config, self._now())
             strategy = _strategy(row.body)
+            body = row.body
+            if refusal is None and not self._states.resume(
+                strategy,
+                body["from"],
+                body["seen"],
+                f"resumed with passkey (request {row.id[:12]})",
+            ):
+                refusal = "the state changed after it was checked"
             if refusal is not None:
                 log.warning(f"resume {row.id[:12]}: refused: {refusal}")
                 self._alert(zh.resume_refused(strategy, refusal))
                 continue
-            body = row.body
-            self._states.resume(strategy, f"resumed with passkey (request {row.id[:12]})")
             expires = datetime.fromisoformat(body["expires_at"].replace("Z", "+00:00"))
             self._used.mark_used(row.id, expires)
             log.warning(f"resume {row.id[:12]}: {strategy} ACTIVE")
             self._alert(zh.resumed(strategy, body["from"], body["seen"]))
             resumed.append(strategy)
         return resumed
+
+
+def _expired(body: Any, now: datetime) -> bool:
+    at = body.get("expires_at") if isinstance(body, Mapping) else None
+    try:
+        return isinstance(at, str) and datetime.fromisoformat(at.replace("Z", "+00:00")) <= now
+    except ValueError:
+        return False
 
 
 def _strategy(body: Mapping[str, Any]) -> str:

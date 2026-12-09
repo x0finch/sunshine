@@ -27,8 +27,11 @@ class States:
     def get(self, strategy: str) -> tuple[str, str] | None:
         return self.rows.get(strategy)
 
-    def resume(self, strategy: str, reason: str) -> None:
+    def resume(self, strategy: str, was: str, seen: str, reason: str) -> bool:
+        if self.rows.get(strategy) != (was, seen):
+            return False
         self.rows[strategy] = ("ACTIVE", reason)
+        return True
 
 
 class Rows:
@@ -106,7 +109,6 @@ def test_a_signed_resume_returns_the_strategy_to_active_once(e: Engine) -> None:
     [
         "unsigned",
         "altered",
-        "expired",
         "too long",
         "another halt",
         "now reducing",
@@ -121,8 +123,6 @@ def test_a_resume_that_is_not_exactly_the_approved_one_changes_nothing(
         e.sign(body, signed_id="ab" * 32)
     elif change == "altered":
         e.sign({**body, "strategy": "*"}, signed_id=body_hash(body))
-    elif change == "expired":
-        e.sign(e.request(expires_at="2026-12-08T08:59:00Z"))
     elif change == "too long":
         e.sign(
             e.request(expires_at=(NOW + timedelta(minutes=16)).isoformat().replace("+00:00", "Z"))
@@ -141,6 +141,20 @@ def test_a_resume_that_is_not_exactly_the_approved_one_changes_nothing(
     assert e.resumes.tick() == []
     assert e.states.rows == before
     assert len(e.alerts) == 1 and "被拒绝" in e.alerts[0]
+
+
+def test_a_restart_over_old_requests_resumes_nothing_and_alerts_nothing(e: Engine) -> None:
+    # Review of batch 2: used marks are pruned at expiry, and a restart reads every row again.
+    e.sign(e.request(expires_at="2026-12-08T08:59:00Z"))
+    e.sign(e.request(strategy="*", expires_at="2026-12-08T08:58:00Z"))
+    e.sign(e.request(), signed_id="ab" * 32)
+    later = NOW + timedelta(hours=1)
+    restarted = EngineResumes(
+        e.rows, e.states, Used(), e.passkey.config, lambda: later, e.alerts.append
+    )
+    assert restarted.tick() == []
+    assert e.alerts == []
+    assert e.states.rows["SmaStrike-002"] == ("HALTED", HALT)
 
 
 def test_without_a_request_the_state_never_loosens(e: Engine) -> None:
