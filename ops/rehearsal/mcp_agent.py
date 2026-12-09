@@ -262,10 +262,9 @@ def main() -> None:
         wrong = outcome_until(REMOTE, "remote-open-suffixed", {"rejected", "voided", "filled"}, 120)
     elif error:
         wrong = f"refused: {wrong}"
-    say(
-        f"an open for a venue-suffixed id: {status_of(wrong)}"
-        f" ({((wrong.get('events') or [{}])[-1].get('detail', '')) if isinstance(wrong, dict) else str(wrong)[:120]})"
-    )
+    last = (wrong.get("events") or [{}])[-1] if isinstance(wrong, dict) else {}
+    why = last.get("detail", "") if isinstance(wrong, dict) else str(wrong)[:120]
+    say(f"an open for a venue-suffixed id: {status_of(wrong)} ({why})")
 
     # The hosted strategy places its own order; the agent only watches.
     end = time.time() + 600
