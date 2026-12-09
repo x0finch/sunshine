@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Reads a rehearsal's report (run.sh writes checks.txt in its work directory) and fails on
+# anything a reviewer would read as wrong, so CI can run the rehearsal unattended.
+# Usage: bash ops/rehearsal/verdict.sh <work directory>
+set -u
+S=${1:?work directory}
+C=$S/checks.txt
+bad=0
+fail() { echo "REHEARSAL FAIL: $1"; bad=1; }
+has() { grep -qE -- "$1" "$C" || fail "$2"; }
+hasnt() { ! grep -qE -- "$1" "$C" || fail "$2"; }
+
+[ -f "$S/human-done" ] || fail "the human's browser did not finish (human.log)"
+[ -f "$C" ] || { echo "REHEARSAL FAIL: no report"; exit 1; }
+has '^  [0-9]+ passed, 0 failed' "the confinement self-test did not pass"
+hasnt '^  FAIL' "a confinement check failed"
+has 'without CAP_SYS_ADMIN: PASS' "hosted code ran without the confinement it needs"
+has 'rows holding a plaintext secret: 0 \(main\), 0 \(item store\)' "a plaintext secret in a database"
+has 'signer rows holding a plaintext secret: 0$' "a plaintext secret in the signer's database"
+has 'engine role reading key requests: .*permission denied' "the engine's role reads key requests"
+has 'supervisor role reading fills: .*permission denied' "the supervisor's role reads fills"
+has "strategy processes' role .* reading sealed keys: .*permission denied" "a strategy's role reads sealed keys"
+has 'item store role reading the signer.s database: .*(denied|FATAL|failed)' "the item store's role reaches the signer's database"
+has "laid out: 0 times" "unapproved code was laid out"
+has 'version 1 registrations and items: 0 registrations, 0 items' "a version 1 row was written"
+has 'resume with a passkey \(#48 A4\): Agent-Hosted-001 after the passkey resume: ACTIVE' \
+  "a halted strategy did not come back with the human's passkey"
+exit $bad

@@ -129,3 +129,56 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: docker build -f ${{ matrix.dockerfile }} .
+
+  rehearsal:
+    # The whole v2 path from the deploy images against a fake OKX (ops/rehearsal/run.sh): the
+    # console, a human with a virtual passkey, the supervisor with its confined strategies, the
+    # signer, an outside agent over MCP, and the confinement self-test. It fails on any check
+    # `ops/rehearsal/verdict.sh` reads as wrong.
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          version: "0.11.32"
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: uv sync --frozen
+        working-directory: apps/engine
+      - name: Playwright and Chromium for the human's browser
+        run: |
+          npm install -g playwright@1.63.0
+          npx -y playwright@1.63.0 install --with-deps chromium
+      - run: docker build -t sunshine-signer -f apps/signer/Dockerfile .
+      - run: docker build -t sunshine-web -f apps/web/Dockerfile .
+      - run: docker build -t sunshine-engine-v2 -f apps/engine/Dockerfile.v2 .
+      - name: rehearsal
+        run: |
+          mkdir -p "$REHEARSAL_DIR"
+          NODE_PATH=$(npm root -g) bash ops/rehearsal/run.sh
+        env:
+          REHEARSAL_PG: postgresql://postgres@localhost:5432
+          REHEARSAL_DIR: ${{ runner.temp }}/rehearsal
+          REHEARSAL_STRICT: "1"
+      # The report and the logs only: the run's throwaway keys stay on the runner.
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rehearsal
+          path: |
+            ${{ runner.temp }}/rehearsal/checks.txt
+            ${{ runner.temp }}/rehearsal/*.log
+            ${{ runner.temp }}/rehearsal/*.png
+          if-no-files-found: ignore

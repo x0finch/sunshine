@@ -38,7 +38,9 @@ const option = (instId) => ({
 
 // Each subaccount's uid, as the manifests the rehearsal submits name it; 448800 is the main
 // account's. A key of any other account reports a uid of its own.
-const UIDS = { sma: "448801", "sub-agent-hosted": "448802", "sub-agent-remote": "448803" };
+// By the account a test key names (sim-<kind>-<account>), which for the agent strategies is
+// not their subaccount's name: agenthosted keys belong to sub-agent-hosted.
+const UIDS = { sma: "448801", agenthosted: "448802", agentremote: "448803" };
 const MAIN_UID = "448800";
 
 const accountOf = (key, kind) =>

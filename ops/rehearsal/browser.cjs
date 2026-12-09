@@ -4,6 +4,7 @@
 // show what the other components logged in between.
 const { chromium } = require("playwright");
 const fs = require("node:fs");
+const { execFileSync } = require("node:child_process");
 const dir = __dirname;
 const base = "http://localhost:3210";
 const video = process.env.REHEARSAL_VIDEO;
@@ -356,7 +357,33 @@ async function type(locator, text) {
     ["Supervisor", logLines("supervisor.log", /registration|stopped SmaStrike/)],
   ], 6000);
 
-  await go(page, `${base}/agents`, "13. Revoke the agent's token");
+  // An operator halts a running strategy; only a human's passkey brings it back (#48 A4).
+  const halted = "Agent-Hosted-001";
+  const mainDb = `${process.env.REHEARSAL_PG}/mainsim`;
+  const sql = (q) => execFileSync("psql", ["-tAc", q, mainDb], { encoding: "utf8" }).trim();
+  sql(
+    `INSERT INTO trading_state (strategy, state, reason) VALUES ('${halted}', 'HALTED', 'rehearsal: halted by an operator') ` +
+      "ON CONFLICT (strategy) DO UPDATE SET state = EXCLUDED.state, reason = EXCLUDED.reason",
+  );
+  await go(page, `${base}/strategies`, "13. A halted strategy comes back only with a passkey");
+  const tightened = page.locator("section", { has: page.getByRole("heading", { name: "交易状态" }) });
+  const row = tightened.locator("li", { has: page.getByText(halted, { exact: true }) });
+  await row.waitFor({ timeout: 15000 });
+  await page.screenshot({ path: `${dir}/13-halted.png`, fullPage: true });
+  await row.hover();
+  await row.getByRole("button", { name: "用通行密钥恢复交易" }).click();
+  await answer(page).waitFor({ timeout: 15000 });
+  log("resume page says:", await answer(page).innerText());
+  await page.screenshot({ path: `${dir}/13-resume-sent.png`, fullPage: true });
+  let state = "";
+  for (let i = 0; i < 30 && state !== "ACTIVE"; i++) {
+    await page.waitForTimeout(1000);
+    state = sql(`SELECT state FROM trading_state WHERE strategy = '${halted}'`);
+  }
+  log(`${halted} after the passkey resume:`, state);
+  await card(page, "Resumed", [["Supervisor", logLines("supervisor.log", /resume/)]], 5000);
+
+  await go(page, `${base}/agents`, "14. Revoke the agent's token");
   await page.getByRole("button", { name: "吊销" }).first().click();
   await page.waitForTimeout(2000);
   fs.writeFileSync(`${dir}/token-revoked`, "yes");
