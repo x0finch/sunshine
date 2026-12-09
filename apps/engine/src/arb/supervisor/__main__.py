@@ -38,6 +38,7 @@ from arb.supervisor.hosted import HostedLauncher
 from arb.supervisor.intake import PgKeyRequestTables, PgRefusals, ReadKeyIntake
 from arb.supervisor.procs import Supervisor, child_env
 from arb.supervisor.remote import RemoteLauncher
+from arb.supervisor.resume import EngineResumes, PgResumeTables, PgTradingStates, to_restart
 from arb.supervisor.secrets import PgSecretTables, SecretStore
 from arb.supervisor.strategies import (
     Decisions,
@@ -262,6 +263,14 @@ def run() -> None:
             },
         )
 
+    resumes = EngineResumes(
+        PgResumeTables(item_store),
+        PgTradingStates(main_dsn),
+        tables,
+        approval_passkey,
+        now,
+        outbox.message,
+    )
     bot = operator_bot(main_dsn, now)
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
@@ -286,6 +295,14 @@ def run() -> None:
                     remotes.start(strategy.id, functools.partial(remote_env, strategy))
             for strategy_id in intake.tick():
                 launcher.restart(strategy_id)
+            # A resumed state is read when a process starts: stop them, the next pass starts
+            # them again, through the same start check as any start.
+            for name in to_restart(resumes.tick(), running):
+                launcher.stop(name)
+                remotes.stop(name)
+                ports.pop(name, None)
+                waiting.pop(name, None)
+                del running[name]
             if bot is not None:
                 bot.live(sorted(running))
         except Exception:
