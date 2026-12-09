@@ -26,8 +26,10 @@ from psycopg import conninfo
 
 from arb.control.operator_bot import OperatorBot, PgOperatorTables
 from arb.control.types import Reply
-from arb.core.ports import TradingState
+from arb.core.ports import DecisionRecord, EquitySnapshot, FillRecord, TradingState
+from arb.core.types import Intent
 from arb.items.client import DuplicateRequest, ItemClient, PgItemTables
+from arb.items.codec import ChainHead
 from arb.items.contracts import validator
 from arb.store.postgres import PostgresStore, migrate, pending_migrations
 from arb.store.warden_tables import PgWardenTables
@@ -255,3 +257,66 @@ def test_the_operator_bot_reaches_each_warden_only_through_rows_it_may_write(mai
     press(press(page, "全部停机"), "确认")
     state, reason = PostgresStore(main_db, "Agent-001").get_trading_state()
     assert (state, reason) == (TradingState.HALTED, "all strategies: operator: halt from Telegram")
+
+
+def test_a_strategy_process_role_keeps_its_risk_state_and_reaches_nothing_else(
+    main_db: str,
+) -> None:
+    migrate(main_db)
+    url = _as(main_db, "arb_strategy")
+    assert pending_migrations(url) == []
+    store = PostgresStore(url, "Agent-001")
+    store.save_decision(DecisionRecord(NOW.date(), False, "OPEN", "spot above its average"))
+    store.save_decision(DecisionRecord(NOW.date(), True, "OPEN", "spot above its average"))
+    store.record_fill(
+        FillRecord(
+            "o-1", "BTC-USD-261218-92000-P", "SELL", Decimal(1), Decimal("0.0155"), None, NOW
+        )
+    )
+    store.record_equity(EquitySnapshot(NOW, Decimal("0.5"), None, None))
+    store.record_risk_event(NOW, "max_size", "2 > 1", "rejected")
+    store.record_order(NOW.date(), "c1", Intent.SELL_OPEN)
+    store.set_trading_state(TradingState.REDUCING, "drawdown")
+    store.set_trading_state(TradingState.HALTED, "drawdown")
+    store.set_param_override("Agent-001", "leverage", "0.5")
+    store.set_open_params("Agent-001", {"leverage": "0.5"})
+    store.set_paused("Agent-001", True)
+    store.record_control(NOW, "alice", "pause", "ok")
+    warden = PgWardenTables(url, "Agent-001")
+    warden.remember("decision", "{}")
+    warden.publish_account(NOW, Decimal("0.5"), None, [])
+    warden.publish_account(NOW, Decimal("0.4"), None, [])
+    assert warden.take_close_requests() == []
+    heads = PgItemTables("unused", url)
+    heads.remember_head(ChainHead(3, "r-3"))
+    heads.remember_head(ChainHead(4, "r-4"))
+    assert (
+        store.get_decision(NOW.date()),
+        store.count_orders(NOW.date()),
+        store.get_trading_state()[0],
+        heads.known_head(),
+    ) == (
+        DecisionRecord(NOW.date(), True, "OPEN", "spot above its average"),
+        1,
+        TradingState.HALTED,
+        ChainHead(4, "r-4"),
+    )
+    with psycopg.connect(main_db) as conn:
+        fee = conn.execute("SELECT fee FROM fills WHERE order_id = 'o-1'").fetchone()
+    # A receipt's fill has no fee: none is written, not a zero.
+    assert fee == (None,)
+    # Not the strategies, their sealed keys, manifests and code, nor the control API's rows.
+    for table in (
+        "strategies",
+        "strategy_secrets",
+        "key_requests_used",
+        "manifests",
+        "code_bundles",
+        "strategy_settings",
+        "submissions",
+        "enable_requests",
+    ):
+        with psycopg.connect(url) as conn, pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute(f"SELECT count(*) FROM {table}")
+    with psycopg.connect(url) as conn, pytest.raises(psycopg.errors.InsufficientPrivilege):
+        conn.execute("CREATE TABLE mine (x int)")

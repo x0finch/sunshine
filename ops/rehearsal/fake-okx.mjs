@@ -1,4 +1,5 @@
-// A fake OKX V5 for the local rehearsal: accepts signed orders, fills each on its second query,
+// A fake OKX V5 for the local rehearsal: accepts signed orders for the options it lists, refuses
+// any other instrument id as OKX does, fills each order on its second query,
 // and answers the reads a strategy's gate makes (contract terms, book, mark, delta, index,
 // equity, positions). Each throwaway key names an account: `sim-trade-<x>` trades on account
 // <x>, `sim-read-<x>` reads it, so every strategy in the run has a book of its own.
@@ -9,19 +10,28 @@ const positions = new Map(); // account -> Map(instId -> signed contracts)
 let seq = 0;
 const log = (...a) => console.log(new Date().toISOString(), "fake-okx", ...a);
 
-// The one option every agent strategy trades in the run, as `arb.hosted.fake_okx` names it
-// for the hosted node's streams: a put struck at 100000, expiring 14 days from today.
+// The options every strategy in the run trades, as `arb.hosted.fake_okx.rehearsal_options`
+// names them for the hosted node's reads: puts struck at 90000 and 100000, expiring 14 days
+// from today. The remote strategy trades the one at 100000; the built-in seller, hosted,
+// picks the one at 90000 (the index is above its average there too).
 const day = new Date(Date.now() + 14 * 86400e3);
 const yymmdd = day.toISOString().slice(2, 10).replaceAll("-", "");
-const OPTION = `BTC-USD-${yymmdd}-100000-P`;
+const STRIKES = { "90000": "-0.2", "100000": "-0.5" }; // strike -> delta
+const OPTIONS = Object.keys(STRIKES).map((k) => `BTC-USD-${yymmdd}-${k}-P`);
 const expTime = Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate(), 8);
 const BID = "0.015";
 const ASK = "0.016";
 const MARK = "0.0155";
+// The hosted seller sizes from its equity: 0.01 BTC sells one contract, within the signer's
+// rules. Every other account holds 1 BTC.
+const EQUITY = { agenthosted: "0.01" };
+// What OKX answers for an instrument id it does not list, such as one with the framework's
+// venue suffix: a stand-in that accepted any id let such a bug through once.
+const UNKNOWN = { code: "51001", msg: "Instrument ID does not exist", data: [] };
 
 const option = (instId) => ({
   instType: "OPTION", instId, instFamily: "BTC-USD", uly: "BTC-USD", optType: "P",
-  stk: "100000", expTime: String(expTime), ctVal: "1", ctMult: "0.01", ctValCcy: "BTC",
+  stk: instId.split("-")[3], expTime: String(expTime), ctVal: "1", ctMult: "0.01", ctValCcy: "BTC",
   lotSz: "1", minSz: "1", tickSz: "0.0001", state: "live",
 });
 
@@ -40,24 +50,31 @@ http
     };
     const ok = (data) => send({ code: "0", msg: "", data });
     const ts = String(Date.now());
+    const id = q("instId");
+    const listed = (instId) => OPTIONS.includes(instId);
+    const ids = id === null ? OPTIONS : [id];
+    if (url.pathname === "/api/v5/market/index-tickers") {
+      if (id !== "BTC-USD") return send(UNKNOWN);
+      return ok([{ instId: id, idxPx: "100000", ts }]);
+    }
+    if (url.pathname.startsWith("/api/v5/public/") || url.pathname.startsWith("/api/v5/market/")) {
+      if (id !== null && !listed(id)) {
+        log("refused an unlisted instrument id", id, "on", url.pathname);
+        return send(UNKNOWN);
+      }
+    }
     if (url.pathname === "/api/v5/public/mark-price") {
-      return ok([{ instId: q("instId") ?? OPTION, markPx: MARK, ts }]);
+      return ok(ids.map((instId) => ({ instId, markPx: MARK, ts })));
     }
     if (url.pathname === "/api/v5/public/instruments") {
-      // A coin-margined BTC option: 0.01 BTC a contract.
-      return ok([option(q("instId") ?? OPTION)]);
+      // Coin-margined BTC options: 0.01 BTC a contract.
+      return ok(ids.map(option));
     }
-    if (url.pathname === "/api/v5/market/ticker") {
-      return ok([{ instId: q("instId"), bidPx: BID, askPx: ASK, ts }]);
-    }
-    if (url.pathname === "/api/v5/market/tickers") {
-      return ok([{ instId: OPTION, bidPx: BID, askPx: ASK, ts }]);
+    if (url.pathname === "/api/v5/market/ticker" || url.pathname === "/api/v5/market/tickers") {
+      return ok(ids.map((instId) => ({ instId, bidPx: BID, askPx: ASK, ts })));
     }
     if (url.pathname === "/api/v5/public/opt-summary") {
-      return ok([{ instId: OPTION, deltaBS: "-0.3", ts }]);
-    }
-    if (url.pathname === "/api/v5/market/index-tickers") {
-      return ok([{ instId: q("instId"), idxPx: "100000", ts }]);
+      return ok(ids.map((instId) => ({ instId, deltaBS: STRIKES[instId.split("-")[3]], ts })));
     }
     for (const h of ["ok-access-key", "ok-access-sign", "ok-access-timestamp", "ok-access-passphrase"]) {
       if (!req.headers[h]) return send({ code: "50113", msg: `missing ${h}`, data: [] });
@@ -76,7 +93,7 @@ http
     const reader = accountOf(key, "read") ?? accountOf(key, "trade");
     if (url.pathname === "/api/v5/account/balance") {
       const ccy = q("ccy") ?? "BTC";
-      return ok([{ mgnRatio: "", details: [{ ccy, eq: "1", mgnRatio: "" }] }]);
+      return ok([{ mgnRatio: "", details: [{ ccy, eq: EQUITY[reader] ?? "1", mgnRatio: "" }] }]);
     }
     if (url.pathname === "/api/v5/account/positions") {
       const held = positions.get(reader) ?? new Map();
@@ -89,6 +106,10 @@ http
       if (!account) {
         log("refused order from key", key);
         return send({ code: "1", msg: "", data: [{ sCode: "50120", sMsg: "no trade permission" }] });
+      }
+      if (!listed(o.instId)) {
+        log("refused an order for an unlisted instrument id", o.instId);
+        return send({ code: "1", msg: "", data: [{ sCode: UNKNOWN.code, sMsg: UNKNOWN.msg }] });
       }
       orders.set(o.clOrdId, { ...o, ordId, account, state: "live", queries: 0 });
       log("placed", o.clOrdId, o.side, o.sz, "@", o.px, o.instId, "on", account);
@@ -116,4 +137,4 @@ http
     }
     send({ code: "404", msg: "unknown path", data: [] });
   })
-  .listen(4200, () => log("listening on 4200; agent strategies trade", OPTION));
+  .listen(4200, () => log("listening on 4200; strategies trade", OPTIONS.join(", ")));

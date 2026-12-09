@@ -222,9 +222,15 @@ def stand_in(allowed: Iterable[str], ca_path: Path) -> Egress:
         raise SystemExit(refusal)
     from datetime import UTC, datetime
 
-    from arb.hosted.fake_okx import FakeOkx, rehearsal_option
+    from arb.hosted import fake_okx
 
-    okx = FakeOkx([rehearsal_option(datetime.now(UTC))])
+    now = datetime.now(UTC)
+    options = fake_okx.rehearsal_options(now)
+    okx = fake_okx.FakeOkx(
+        options,
+        index=fake_okx.rehearsal_index(now.date()),
+        deltas={o: fake_okx.REHEARSAL_DELTAS[o.split("-")[3]] for o in options},
+    )
     ca_path.write_bytes(okx.ca_pem)
     os.chmod(ca_path, 0o644)
     return Egress(allowed, okx.resolve, okx.connect)

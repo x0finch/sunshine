@@ -668,7 +668,7 @@ class OptionSellerHost(Strategy):
                 side=sent.side.upper(),
                 contracts=fill.contracts,
                 price=fill.price,
-                fee=Decimal(0),
+                fee=None,
                 ts=self._now(),
             )
         )

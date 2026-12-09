@@ -6,12 +6,14 @@ keys and a fake OKX: see `ops/rehearsal/run.sh`. It plays every part from the de
 images: the human in a browser with a virtual passkey, the built-in strategy (a stand-in
 process) through approval, hold and fill, and an outside agent that works only through the
 console's MCP endpoint with a token the human issues. The agent proposes a hosted
-NautilusTrader strategy and a remote one; the human approves both and enters their keys;
-the hosted strategy, confined, places its own order through its warden, and the agent sends
-the remote one's; the human approves both and they fill. Then come the refusals: a request
-id reused for another order, a close outside the manifest's price band (passed by the gate,
-rejected by the signer), a code version never approved (it never runs), and the revoked
-token. The hosted node meets a stand-in venue behind its egress proxy
+strategy (the built-in option seller as a hosted template, below) and a remote one; the
+human approves both and enters their keys; the hosted seller, confined, decides its day
+from the stand-in venue's index and option chain and places its open through its warden,
+and the agent sends the remote one's; the human approves both and they fill. Then come the
+refusals: a request id reused for another order, a close outside the manifest's price band
+(passed by the gate, rejected by the signer), an order on an instrument id with the
+framework's venue suffix (the stand-in venues, like OKX, refuse any id they do not list), a
+code version never approved (it never runs), and the revoked token. The hosted node meets a stand-in venue behind its egress proxy
 (`HOSTED_STAND_IN_VENUE=1`), the gates read the fake OKX (`OKX_REST_BASE_URL`) and the
 built-in strategy is a stand-in process (`SUPERVISOR_CHILD_MODULE`). Each of these is
 allowed only with `ARB_ENV=rehearsal`, a value nothing but the rehearsal uses: with any
@@ -53,9 +55,12 @@ On your own computer, not on a shared machine:
    It creates the roles `item_engine`, `item_signer` and `item_supervisor` without a login.
 3. Give each a password: `ALTER ROLE item_engine LOGIN PASSWORD '...';` and the same for
    `item_signer` and `item_supervisor`.
-4. Main database: `uv run python -m arb.cli migrate` (in `apps/engine`) applies up to
-   `0007_strategies.sql`, which creates the roles `arb_supervisor` and `arb_control`; give
-   each a password the same way.
+4. Main database: `uv run python -m arb.cli migrate` (in `apps/engine`) applies every
+   migration. They create the roles `arb_supervisor`, `arb_control` and `arb_strategy`
+   (`0012_strategy_role.sql`: the strategy processes' role, for `DATABASE_URL`); give each a
+   password the same way. `arb_strategy` reaches the risk state and the rows beside the
+   order path only: not the strategies, their sealed keys, manifests and code, nor the
+   control API's or the console's tables.
 5. Console schema: `WEB_DATABASE_OWNER_URL=... pnpm --filter @sunshine/web db:migrate`.
 6. The signer's own database: a third PostgreSQL database, separate from the item store and
    the main database. Put it on another server than the item store where the platform allows
@@ -84,7 +89,8 @@ the most one agent may send over MCP; see "Connecting an agent" below.
 
 1. Secrets: `SUPERVISOR_DATABASE_URL` (main database as `arb_supervisor`),
    `CONTROL_DATABASE_URL` (main database as `arb_control`, for the control API), `DATABASE_URL`
-   (main database for the strategy processes), `ITEM_STORE_SUPERVISOR_URL` (as
+   (main database as `arb_strategy`, for the strategy processes: wardens, remote hosts'
+   relays, the built-in strategy's live node; never the owner), `ITEM_STORE_SUPERVISOR_URL` (as
    `item_supervisor`), `ITEM_STORE_ENGINE_URL` (as `item_engine`), `SUPERVISOR_MASTER_KEY`,
    `SUPERVISOR_INTAKE_KEY`, `APPROVAL_PASSKEY` (JSON: `credentialId`, `publicKeySpki`,
    `rpId` = the console's host name, `origin` = its URL), `ENGINE_CONTROL_TOKEN`,
@@ -553,6 +559,22 @@ it to its node with `ImportableStrategyConfig`, as the built-in strategies are l
   - `notify(text)`: a message to the operators' chat, at most 1000 characters and 20 an
     hour, shown under `📝 策略代码的消息 · <strategy>` so it never looks like one of the
     platform's alerts. False when refused.
+- **The built-in option seller is a hosted template.** A bundle of one file runs it:
+
+  ```text
+  from arb.runtime.hosted_seller import HostedSeller as SmaStrike
+  from arb.runtime.hosted_seller import HostedSellerConfig as SmaStrikeConfig
+  ```
+
+  with `code.entry` `strategy:SmaStrike`. It decides as the built-in strategy does (signal,
+  expiry and strike choice, sizing, the daily cycle, the chaser's prices; `arb.core`), from
+  the settings file `strategy.sma_strike.yaml` in the release; the manifest's settings may
+  name another file (`settings_file`) or another check time (`check_time_utc`, `HH:MM`). It
+  reads the index's daily closes and the option chain from OKX's public REST endpoints
+  through its egress proxy, so its manifest lists `www.okx.com`; its equity and positions
+  are the ones its warden reports. Which day it has decided it keeps with `remember`
+  (`decision`); when that memory cannot be read it does not decide. Its decisions and its
+  own alerts reach the chat through `notify`.
 - **What the operator does to it** acts at the warden and needs nothing from the code: a
   pause refuses its opens (closes and cancels still go through), and a close request is the
   warden's own forced close, as above. Each fill the signer's receipts show is recorded and
@@ -667,5 +689,6 @@ has only met a fake venue so far; this is its first contact with OKX.
 - The signer keeps registrations in its own database. If that database is lost, it forgets
   them and refuses every strategy's items until you put each live again; it also turns
   tighten-only, as it does whenever it finds receipts but no state of its own.
-- Receipts carry no fee; a fill recorded from a receipt has a fee of zero, and the venue
-  poller's account figures are the source for fees.
+- Receipts carry no fee; a fill recorded from a receipt is stored without one (empty, not
+  zero) and announced as "回执不含，见账户". The account's equity, read from the venue,
+  includes fees.

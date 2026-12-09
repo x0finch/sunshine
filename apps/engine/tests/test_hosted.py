@@ -9,7 +9,9 @@ namespaces, limits) needs root and runs in the image: `arb.hosted.selftest`.
 from __future__ import annotations
 
 import dataclasses
+import json
 import socket
+import ssl
 import tempfile
 import threading
 from collections.abc import Callable, Iterator
@@ -1512,3 +1514,36 @@ def test_the_control_api_reads_a_hosted_strategys_orders_but_cannot_place_one(
         ]
         for server in servers:
             server.close()
+
+
+def _venue_get(okx: FakeOkx, path: str) -> dict[str, Any]:
+    """A GET to the stand-in, the way the hosted node reaches it: TLS for www.okx.com."""
+    context = ssl.create_default_context(cadata=okx.ca_pem.decode())
+    with (
+        okx.connect(okx.resolve("www.okx.com")[0], 443) as raw,
+        context.wrap_socket(raw, server_hostname="www.okx.com") as tls,
+    ):
+        tls.sendall(f"GET {path} HTTP/1.1\r\nHost: www.okx.com\r\n\r\n".encode())
+        answer = b""
+        while chunk := tls.recv(65536):
+            answer += chunk
+    return dict(json.loads(answer.split(b"\r\n\r\n", 1)[1]))
+
+
+def test_the_stand_in_venue_refuses_an_instrument_id_it_does_not_list() -> None:
+    okx = FakeOkx([SYMBOL])
+    try:
+        listed = _venue_get(okx, f"/api/v5/market/ticker?instId={SYMBOL}")
+        # The venue suffix is the framework's, never OKX's: OKX answers 51001 for it.
+        refused = [
+            _venue_get(okx, f"{path}?{kind}instId={SYMBOL}.OKX")
+            for path, kind in (
+                ("/api/v5/market/ticker", ""),
+                ("/api/v5/public/mark-price", "instType=OPTION&"),
+                ("/api/v5/public/instruments", "instType=OPTION&"),
+            )
+        ]
+    finally:
+        okx.close()
+    assert (listed["code"], listed["data"][0]["instId"]) == ("0", SYMBOL)
+    assert [(r["code"], r["data"]) for r in refused] == [("51001", [])] * 3

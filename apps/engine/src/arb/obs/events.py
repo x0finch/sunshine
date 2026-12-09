@@ -145,7 +145,11 @@ class EventFanout:
                 f"<b>{zh.SIDES.get(fill.side, escape(fill.side))}</b> "
                 f"{_contracts(fill.contracts)} 张 {_code(_symbol(fill.instrument_id))}",
                 f"价格：{_code(fill.price)} BTC",
-                f"手续费：{_code(f'{abs(fill.fee):f}')} BTC",
+                (
+                    "手续费：回执不含，见账户"
+                    if fill.fee is None
+                    else f"手续费：{_code(f'{abs(fill.fee):f}')} BTC"
+                ),
             ],
             actionable=True,
         )

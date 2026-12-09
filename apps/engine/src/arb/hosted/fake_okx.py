@@ -51,13 +51,30 @@ FAMILY = "BTC-USD"
 INDEX_PRICE = "100000"
 
 
-def rehearsal_option(today: datetime) -> str:
-    """The option every agent strategy trades in the local rehearsal.
+def rehearsal_option(today: datetime, strike: str = "100000") -> str:
+    """The option the remote agent strategy trades in the local rehearsal.
 
-    `ops/rehearsal/fake-okx.mjs` lists the same one: a put struck at 100000 that expires 14
-    days from `today`.
+    `ops/rehearsal/fake-okx.mjs` lists the same ones (`rehearsal_options`): puts that expire
+    14 days from `today`.
     """
-    return f"{FAMILY}-{(today + timedelta(days=14)):%y%m%d}-100000-P"
+    return f"{FAMILY}-{(today + timedelta(days=14)):%y%m%d}-{strike}-P"
+
+
+def rehearsal_options(today: datetime) -> list[str]:
+    """Every option the rehearsal's venue lists: the one at the money and one below it."""
+    return [rehearsal_option(today, "90000"), rehearsal_option(today)]
+
+
+def rehearsal_index(today: date) -> Callable[[date], str]:
+    """The rehearsal's index: 90000 until today, 100000 today, so spot is above its average
+    and the built-in seller picks the put struck at 90000."""
+    return lambda day: INDEX_PRICE if day >= today else "90000"
+
+
+# The rehearsal's deltas; `ops/rehearsal/fake-okx.mjs` answers the same.
+REHEARSAL_DELTAS = {"90000": "-0.2", "100000": "-0.5"}
+# OKX's answer for an instrument id it does not list.
+UNKNOWN_INSTRUMENT = ("51001", "Instrument ID does not exist")
 
 
 def _named(name: str) -> x509.Name:
@@ -238,14 +255,24 @@ class FakeOkx:
             return None
         query = {k: v[0] for k, v in parse_qs(url.query).items()}
         data: list[Any] = []
+        symbol = query.get("instId")
+        known = {o["instId"] for o in self._options} | {FAMILY, SWAP["instId"]}
+        if symbol is not None and symbol not in known:
+            # As OKX does: an id it does not list (a venue suffix, a typo) is an error.
+            return self._answer(*UNKNOWN_INSTRUMENT, [])
         if url.path == "/api/v5/public/instruments":
             kind = query.get("instType", "")
             data = self._options if kind == "OPTION" else [SWAP] if kind == "SWAP" else []
+            data = [o for o in data if symbol is None or o["instId"] == symbol]
         elif url.path == "/api/v5/market/history-index-candles":
             data = self._candles(query.get("after"), int(query.get("limit", "100")))
         else:
-            data = self._market(url.path, query.get("instId"))
-        body = json.dumps({"code": "0", "msg": "", "data": data}).encode()
+            data = self._market(url.path, symbol)
+        return self._answer("0", "", data)
+
+    @staticmethod
+    def _answer(code: str, msg: str, data: list[Any]) -> Response:
+        body = json.dumps({"code": code, "msg": msg, "data": data}).encode()
         headers = Headers(
             [
                 ("Content-Type", "application/json"),

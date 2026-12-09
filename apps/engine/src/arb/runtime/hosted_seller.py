@@ -41,7 +41,7 @@ from nautilus_trader.model import (
 )
 from nautilus_trader.trading import Strategy
 
-from arb.config import CONFIG_DIR, load_strategy
+from arb.config import CONFIG_DIR, load_strategy, parse_time
 from arb.core import types as t
 from arb.core.cycle import DailyCycle
 from arb.core.ports import DecisionRecord
@@ -62,9 +62,17 @@ DECISION_KEY = "decision"
 
 
 class HostedSellerConfig(StrategyConfig):
-    def __init__(self, *, settings_file: str = "strategy.sma_strike.yaml", **_other: Any) -> None:
+    def __init__(
+        self,
+        *,
+        settings_file: str = "strategy.sma_strike.yaml",
+        check_time_utc: str | None = None,
+        **_other: Any,
+    ) -> None:
         super().__init__()
         self.settings_file = settings_file
+        # The settings file's check time, unless the approved settings name another (HH:MM).
+        self.check_time_utc = check_time_utc
 
 
 class Memory:
@@ -132,7 +140,10 @@ class Notices:
 class HostedSeller(Strategy):
     def __init__(self, config: HostedSellerConfig) -> None:
         super().__init__(config)
-        self._settings = load_strategy(CONFIG_DIR / config.settings_file)
+        settings = load_strategy(CONFIG_DIR / config.settings_file)
+        if config.check_time_utc is not None:
+            settings = replace(settings, check_time=parse_time(config.check_time_utc))
+        self._settings = settings
         self._venue = Venue(self._settings.venue)
         self._currency = Currency.from_str(self._settings.family.split("-")[0])
         check = self._settings.check_time

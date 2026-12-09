@@ -26,7 +26,7 @@ def env_flag(name: str, default: bool) -> bool:
     return raw.strip().lower() in TRUE_VALUES
 
 
-def _time(text: str) -> time:
+def parse_time(text: str) -> time:
     hours, minutes = text.split(":")
     return time(int(hours), int(minutes))
 
@@ -172,7 +172,7 @@ def load_strategy(path: Path) -> StrategySettings:
         venue=raw["venue"],
         family=raw["family"],
         index_symbol=raw["index_symbol"],
-        check_time=_time(raw["check_time_utc"]),
+        check_time=parse_time(raw["check_time_utc"]),
         params=StrategyParams(
             ma_window=int(raw["ma_window_days"]),
             min_days=int(days["min"]),
@@ -199,7 +199,7 @@ def load_trend(path: Path) -> TrendSettings:
         family=raw["family"],
         index_symbol=raw["index_symbol"],
         volatility_currency=raw["volatility_currency"],
-        check_time=_time(raw["check_time_utc"]),
+        check_time=parse_time(raw["check_time_utc"]),
         delay=timedelta(minutes=float(raw["delay_mins"])),
         catchup=timedelta(hours=float(raw["catchup_hours"])),
         params=TrendParams(
@@ -223,7 +223,7 @@ def load_collar(path: Path) -> CollarSettings:
     return CollarSettings(
         family=raw["family"],
         index_symbol=raw["index_symbol"],
-        check_time=_time(raw["check_time_utc"]),
+        check_time=parse_time(raw["check_time_utc"]),
         delay=timedelta(minutes=float(raw["delay_mins"])),
         catchup=timedelta(hours=float(raw["catchup_hours"])),
         repeat_after=timedelta(days=float(raw["repeat_after_days"])),
@@ -258,7 +258,7 @@ def load_risk(path: Path) -> RiskSettings:
             max_daily_loss_ratio=_decimal(raw["max_daily_loss_ratio"]),
             emergency_close_loss_ratio=_decimal(raw["emergency_close_loss_ratio"]),
         ),
-        reconcile_time=_time(raw["reconcile_time_utc"]),
+        reconcile_time=parse_time(raw["reconcile_time_utc"]),
         sample_interval_secs=int(raw["sample_interval_secs"]),
         engine_submit_rate=str(engine["max_order_submit_rate"]),
         engine_modify_rate=str(engine["max_order_modify_rate"]),

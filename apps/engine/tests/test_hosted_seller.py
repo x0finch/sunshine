@@ -11,16 +11,15 @@ import shutil
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
-import yaml
 
 from arb.hosted.desk import Outcome
 from arb.hosted.facilities import Facilities
-from arb.hosted.fake_okx import FakeOkx
+from arb.hosted.fake_okx import FakeOkx, rehearsal_index, rehearsal_options
 from arb.hosted.warden import serve
 from arb.store.warden_tables import MemoryWardenTables
 from tests.hosted_node import HostedNode, temporary_directory
@@ -70,6 +69,7 @@ class Seller:
     said: list[str]
     config: Path
     today: date
+    started: datetime
     put: str
     nodes: list[HostedNode] = field(default_factory=list)
 
@@ -78,7 +78,9 @@ class Seller:
             self.directory,
             BUNDLE,
             "strategy:SmaStrike",
-            {"settings_file": "strategy.test.yaml"},
+            # Decided now: the check time is the start of this hour, on the hour like the
+            # candles. The rehearsal's settings name it the same way.
+            {"check_time_utc": f"{self.started:%H}:00"},
             self.okx,
             env={"ARB_CONFIG_DIR": str(self.config)},
         )
@@ -99,23 +101,18 @@ class Seller:
 def seller(tmp_path: Path) -> Iterator[Seller]:
     now = datetime.now(UTC)
     today = now.date()
-    expiry = now + timedelta(days=14)
-    put = f"BTC-USD-{expiry:%y%m%d}-90000-P"
-    at_the_money = f"BTC-USD-{expiry:%y%m%d}-100000-P"
-    # Thirty days at 90,000 and today at 100,000: spot above its average, so sell the put
-    # struck nearest the average, which is out of the money.
+    # The rehearsal's venue: thirty days at 90,000 and today at 100,000, so spot is above its
+    # average and the put struck nearest the average, out of the money, is sold.
+    put, at_the_money = rehearsal_options(now)
     okx = FakeOkx(
         [put, at_the_money],
-        index=lambda day: "100000" if day == today else "90000",
+        index=rehearsal_index(today),
         deltas={put: "-0.2", at_the_money: "-0.5"},
     )
     config = tmp_path / "config"
     config.mkdir()
-    shutil.copy(REPO_CONFIG / "risk.yaml", config / "risk.yaml")
-    settings = yaml.safe_load((REPO_CONFIG / "strategy.sma_strike.yaml").read_text())
-    # Decided now: the check time is the start of this hour, on the hour like the candles.
-    settings["check_time_utc"] = f"{now:%H}:00"
-    (config / "strategy.test.yaml").write_text(yaml.safe_dump(settings))
+    for name in ("risk.yaml", "strategy.sma_strike.yaml"):
+        shutil.copy(REPO_CONFIG / name, config / name)
     warden, tables, said = Warden(), MemoryWardenTables(), []
     with temporary_directory() as d:
         directory = Path(d)
@@ -126,7 +123,7 @@ def seller(tmp_path: Path) -> Iterator[Seller]:
             warden.account,
             facilities=Facilities("Agent-001", tables, said.append),
         )
-        s = Seller(directory, okx, warden, tables, said, config, today, put)
+        s = Seller(directory, okx, warden, tables, said, config, today, now, put)
         yield s
         for node in s.nodes:
             node.close()

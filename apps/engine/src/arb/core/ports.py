@@ -57,7 +57,8 @@ class FillRecord:
     side: str
     contracts: Decimal
     price: Decimal
-    fee: Decimal
+    # None when the source does not say: a signer's receipts carry no fee.
+    fee: Decimal | None
     ts: datetime
 
 

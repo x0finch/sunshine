@@ -421,7 +421,7 @@ class Guard:
                 # The receipt holds the average over every fill; this fill's own price is
                 # what its contracts added to the total.
                 price=(notional - before[1]) / contracts,
-                fee=Decimal(0),
+                fee=None,
                 ts=now,
             )
             self._store.record_fill(fill)
