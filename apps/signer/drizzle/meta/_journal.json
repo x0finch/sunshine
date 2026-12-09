@@ -50,6 +50,13 @@
       "when": 1796781950997,
       "tag": "0006_key_requests_v2",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796792149750,
+      "tag": "0007_item_request_id",
+      "breakpoints": true
     }
   ]
 }

@@ -71,6 +71,66 @@ describe("item store accounts", () => {
   });
 });
 
+describe("an item's request id", () => {
+  const v2 = (id: string, strategy: string, requestId: string) => [
+    id,
+    strategy,
+    1,
+    JSON.stringify({ version: 2, strategy, request_id: requestId }),
+    "sig",
+  ];
+  const stored = (id: string) =>
+    asRole(store.url, "item_signer", "SELECT request_id FROM items WHERE id = $1", [id]);
+
+  it("refuses a second item of the same strategy with the same request id", async () => {
+    await asRole(
+      store.url,
+      "item_engine",
+      insertItem,
+      v2("1".repeat(64), "Remote-001", "req-0001"),
+    );
+    await expect(
+      asRole(store.url, "item_engine", insertItem, v2("2".repeat(64), "Remote-001", "req-0001")),
+    ).rejects.toThrow(/items_strategy_request_id/);
+    expect((await stored("2".repeat(64))).rows).toEqual([]);
+    await asRole(
+      store.url,
+      "item_engine",
+      insertItem,
+      v2("3".repeat(64), "Remote-001", "req-0002"),
+    );
+  });
+
+  it("accepts the same request id under another strategy", async () => {
+    await asRole(
+      store.url,
+      "item_engine",
+      insertItem,
+      v2("4".repeat(64), "Remote-002", "req-0001"),
+    );
+    expect((await stored("4".repeat(64))).rows).toEqual([{ request_id: "req-0001" }]);
+  });
+
+  it("takes the request id from the body, never from the writer", async () => {
+    await expect(
+      asRole(
+        store.url,
+        "item_engine",
+        "INSERT INTO items (id, strategy, nonce, body, signature, request_id) " +
+          "VALUES ($1, $2, $3, $4, $5, 'req-9999')",
+        v2("5".repeat(64), "Remote-001", "req-0003"),
+      ),
+    ).rejects.toThrow(/cannot insert a non-DEFAULT value into column "request_id"/);
+  });
+
+  it("leaves version 1 items, which have none, alone", async () => {
+    const v1 = (id: string) => [id, "SmaStrike-001", 8, JSON.stringify({ version: 1 }), "sig"];
+    await asRole(store.url, "item_engine", insertItem, v1("6".repeat(64)));
+    await asRole(store.url, "item_engine", insertItem, v1("7".repeat(64)));
+    expect((await stored("7".repeat(64))).rows).toEqual([{ request_id: null }]);
+  });
+});
+
 describe("key requests", () => {
   const insertKey =
     "INSERT INTO key_requests (id, recipient, role, body, envelope, credential_id, " +

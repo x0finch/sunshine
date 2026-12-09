@@ -1,0 +1,2 @@
+ALTER TABLE "items" ADD COLUMN "request_id" text GENERATED ALWAYS AS ((body ->> 'request_id')) STORED;--> statement-breakpoint
+CREATE UNIQUE INDEX "items_strategy_request_id" ON "items" USING btree ("strategy","request_id") WHERE "items"."request_id" IS NOT NULL;

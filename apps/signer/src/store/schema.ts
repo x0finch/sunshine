@@ -10,7 +10,9 @@ import {
   pgTable,
   text,
   timestamp,
+  uniqueIndex,
 } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 
 export const items = pgTable(
   "items",
@@ -23,8 +25,17 @@ export const items = pgTable(
     body: jsonb("body").notNull(),
     signature: text("signature").notNull(),
     submittedAt: timestamp("submitted_at", { withTimezone: true }).notNull().defaultNow(),
+    // Read from the body by the database, so no writer can state one the body does not carry.
+    // Null for a version 1 item, which has none.
+    requestId: text("request_id").generatedAlwaysAs(sql`(body ->> 'request_id')`),
   },
-  (t) => [index("items_strategy_nonce").on(t.strategy, t.nonce)],
+  (t) => [
+    index("items_strategy_nonce").on(t.strategy, t.nonce),
+    // A request becomes one item at most; the signer checks the same from its own state.
+    uniqueIndex("items_strategy_request_id")
+      .on(t.strategy, t.requestId)
+      .where(sql`${t.requestId} IS NOT NULL`),
+  ],
 );
 
 // A human's passkey assertion over an item's id. The signer verifies it itself.
