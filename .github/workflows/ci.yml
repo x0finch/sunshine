@@ -164,6 +164,10 @@ jobs:
       - run: docker build -t sunshine-signer -f apps/signer/Dockerfile .
       - run: docker build -t sunshine-web -f apps/web/Dockerfile .
       - run: docker build -t sunshine-engine-v2 -f apps/engine/Dockerfile.v2 .
+      - name: AppArmor on this runner
+        run: |
+          echo "enabled: $(cat /sys/module/apparmor/parameters/enabled 2>/dev/null || echo absent)"
+          sudo aa-status 2>&1 | head -5 || true
       - name: rehearsal
         run: |
           mkdir -p "$REHEARSAL_DIR"
