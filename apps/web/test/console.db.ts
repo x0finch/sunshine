@@ -4,7 +4,6 @@
 // host and the supervisor are the outside world and are played by writing their rows.
 import { readdirSync, readFileSync } from "node:fs";
 import canonicalize from "canonicalize";
-import pg from "pg";
 import { afterAll, beforeAll, describe, expect, test } from "vite-plus/test";
 import { manifestHash, type Manifest } from "@sunshine/signer/contracts";
 import { closeDatabases, itemStore, mainPool } from "@/lib/server/db";
