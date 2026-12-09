@@ -331,8 +331,8 @@ describe("key intake, version 2: a trade key for a slot of the approved manifest
   ).valid[0].manifest as Manifest;
   const approved = manifestHash(manifest);
 
-  async function v2(live: Manifest | null = manifest) {
-    const s = await setup("read_only,trade", "203.0.113.7", { manifestOf: () => live });
+  async function v2(live: Manifest | null = manifest, over: Partial<KeyIntakeDeps> = {}) {
+    const s = await setup("read_only,trade", "203.0.113.7", { manifestOf: () => live, ...over });
     let pos = 100;
     const submit = (slot: string, over: Partial<KeyRequestV2Body> = {}, key: ApiKey = KEY) => {
       const envelope = sealEnvelope(key, "signer", INTAKE_SPKI);
@@ -387,5 +387,26 @@ describe("key intake, version 2: a trade key for a slot of the approved manifest
     await keys.tick();
     expect(alerts.join("\n")).toMatch(`${manifest.id} has no approved manifest here`);
     expect(await vault.fingerprints()).toEqual({});
+  });
+
+  it("entered while the approval of its manifest is still in its hold, waits for it", async () => {
+    // The human approved the manifest and entered the keys at once: the signer has the
+    // registration but has not applied it yet.
+    let live: Manifest | null = null;
+    let registering = true;
+    const { keys, submit, vault, alerts } = await v2(null, {
+      manifestOf: () => live,
+      registering: async () => registering,
+    });
+    submit("main-trade");
+    await keys.tick();
+    expect(alerts).toEqual([]);
+    expect(await vault.fingerprints()).toEqual({});
+    live = manifest;
+    registering = false;
+    await keys.tick();
+    expect(Object.keys(await vault.fingerprints())).toEqual([
+      keyName(manifest.subaccount, "main-trade"),
+    ]);
   });
 });

@@ -32,6 +32,12 @@ export interface KeyIntakeDeps {
   subaccountOf: (strategy: string) => string | undefined;
   /** The approved manifest of a strategy live by version 2: the only slots a v2 key may fill. */
   manifestOf?: (strategy: string) => Manifest | null;
+  /**
+   * Whether a registration of the strategy is stored but not yet applied (in its hold, or
+   * behind one). A version 2 key request for it waits for that instead of being refused, so a
+   * human may enter the keys right after approving the manifest.
+   */
+  registering?: (strategy: string) => Promise<boolean>;
   alerts: Alerts;
   now: () => Date;
   /** The signer's bot: the confirmation with the two buttons, edited to the outcome. */
@@ -86,6 +92,7 @@ export class KeyIntake {
     const now = this.deps.now().getTime();
     for (const r of await this.deps.store.keyRequests()) {
       if (!this.held.has(r.id)) {
+        if (await this.waitsForRegistration(r)) continue;
         // Verified first; nothing is opened, checked with the venue or stored during the hold.
         const refusal = await this.verify(r);
         if (refusal !== null) {
@@ -106,6 +113,12 @@ export class KeyIntake {
       }
       if (now >= (this.held.get(r.id) ?? Infinity)) await this.apply(r);
     }
+  }
+
+  private async waitsForRegistration(r: StoredKeyRequest): Promise<boolean> {
+    if (!isV2(r) || this.deps.registering === undefined) return false;
+    const strategy = (r.body as { strategy?: unknown }).strategy;
+    return typeof strategy === "string" && (await this.deps.registering(strategy));
   }
 
   /** Whether a request with this id is in its hold here; its taps belong to key intake. */

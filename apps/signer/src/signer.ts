@@ -583,6 +583,13 @@ export class Signer {
     }
   }
 
+  /** Whether a registration of `strategy` is stored and not yet applied: held, or behind one. */
+  async registering(strategy: string): Promise<boolean> {
+    if (this.heldRegistration?.body.strategy === strategy) return true;
+    const pending = await this.deps.store.registrationsAfter(this.state.registrationPos);
+    return pending.some((r) => (r.body as { strategy?: unknown } | null)?.strategy === strategy);
+  }
+
   /** The hold ended or place now was tapped: applied exactly as before the hold. */
   private async applyRegistration(): Promise<void> {
     const held = this.heldRegistration;
