@@ -160,6 +160,42 @@ is accepted only for a `read` slot of the approved manifest, and the strategy wa
 every read slot holds one. Until the remote host (batch 5) exists, an approved remote
 strategy logs `approved; waits for a remote host` and starts nothing.
 
+### Approving an agent's strategy
+
+The order is always: approve the manifest, enter the keys its slots name, and only then
+does the strategy start.
+
+1. **Approvals** lists, under "Strategies agents ask to enable", each version an agent asked
+   you to look at: the agent's name, the strategy, hosted or remote, and the manifest's short
+   code. "Stale" means the version does not replace the one approved now; it cannot be signed
+   and the agent must submit it again.
+2. Open one. The page shows who submitted it, the mode, the subaccount, every key slot and
+   which machine will hold it, every limit as a sentence, the caps of the risk file the
+   manifest names (parsed from the file itself; "The file as written" shows it whole), the
+   hosts it may reach, and what changed since the approved version. For a hosted strategy it
+   also shows every file of the code, a line-by-line difference from the approved code, and
+   the settings with their difference. Read all of it: this is the review of that exact
+   version.
+3. Your browser recomputes the manifest's hash, the code bundle's, the settings' and the
+   risk file's from what it shows. If one does not match, or the version is stale, the page
+   says which and offers no passkey button. The risk file is checked against the copy in the
+   release the engine runs; the page cannot tell you whether the release is the right one.
+4. Press **Approve and put live with passkey**. The signer's Telegram message then shows
+   `启用策略 <code>`, `描述文件 <code>` and, for hosted, `代码 <code>`. Compare them with the
+   codes at the top of the page during the 10-second hold; if one differs, press 撤销 in
+   Telegram.
+5. Follow "Then enter its keys" (or **Keys**, then the strategy). The page lists the slots of
+   the approved manifest. Enter a key for each: a trade slot's key is sealed to the signer, a
+   read slot's to the supervisor. A read slot shows "Waiting for a key" or the stored key's
+   fingerprint. A trade slot's state is not visible in the console, because only the signer
+   knows its vault; its Telegram message says when the key is stored. Slots can be entered
+   one at a time.
+6. **Strategies** shows each agent strategy as waiting for your approval, waiting for a key
+   (and which read slot), live or off. **Take off with passkey** there signs a disable that
+   names the live manifest's hash.
+
+Built-in strategies keep their own form on **Strategies** and the typed form on **Keys**.
+
 ### Connecting an agent (MCP)
 
 An outside agent works through the console's MCP endpoint, `https://<console>/api/mcp`
