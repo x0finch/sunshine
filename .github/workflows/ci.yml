@@ -14,11 +14,10 @@ jobs:
     runs-on: ubuntu-latest
     # The node tests each start a real NautilusTrader process: the suite runs in eight shards,
     # each test going to shard (its position in the collection) mod 8, so the slow ones spread.
-    # The one test that takes over a minute by itself (a restarted seller node cancelling and
-    # deciding again) runs alone in shard `slow`.
+    # The one test that takes over a minute by itself runs in its own job (`slow`).
     strategy:
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, slow]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
     # For tests/test_databases_pg.py, which is skipped without ITEM_STORE_TEST_URL.
     services:
       postgres:
@@ -39,16 +38,27 @@ jobs:
       - name: pytest (shard ${{ matrix.shard }})
         run: |
           slow='test_a_restart_while_its_open_waits_for_approval_cancels_it_before_deciding_again'
-          if [ "${{ matrix.shard }}" = slow ]; then
-            uv run pytest --collect-only -q | grep "::$slow\$" > shard.txt
-          else
-            uv run pytest --collect-only -q | grep '::' | grep -v "::$slow\$" \
-              | awk -v k=${{ matrix.shard }} '(NR - 1) % 8 == k' > shard.txt
-          fi
+          uv run pytest --collect-only -q | grep '::' | grep -v "::$slow\$" \
+            | awk -v k=${{ matrix.shard }} '(NR - 1) % 8 == k' > shard.txt
           test -s shard.txt
           tr '\n' '\0' < shard.txt | xargs -0 uv run pytest -q
         env:
           ITEM_STORE_TEST_URL: postgresql://postgres@localhost:5432/postgres
+
+  slow:
+    # A restarted seller node cancelling its waiting open and deciding again: over a minute by
+    # itself, and it needs no database. Its name here must match the one excluded above.
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/engine
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          version: "0.11.32"
+      - run: uv sync --frozen
+      - run: uv run pytest -q "tests/test_hosted_seller.py::test_a_restart_while_its_open_waits_for_approval_cancels_it_before_deciding_again"
 
   lint:
     runs-on: ubuntu-latest
