@@ -87,6 +87,8 @@ export interface ReceiptRow {
 export interface RegistrationRow {
   body: Json;
   submittedAt: string;
+  /** The latest receipt the signer wrote about it; null until it decided anything. */
+  decision: { status: string; detail?: string; hold_ends?: string } | null;
 }
 
 export type ContentKind = "code_bundle" | "settings";
@@ -118,7 +120,10 @@ export interface ConsoleTables {
     a: Assertion,
   ): Promise<void>;
   insertRegistration(id: string, strategy: string, body: Json, a: Assertion): Promise<void>;
+  /** The strategy's latest registration, with the signer's latest receipt about it. */
   latestRegistration(strategy: string): Promise<RegistrationRow | null>;
+  /** The trade slots with an `applied` key receipt naming the strategy. */
+  tradeKeys(strategy: string): Promise<string[]>;
   /** Writes the request unless one is there under the same strategy and request id. */
   insertOrderRequest(strategy: string, requestId: string, agent: string, body: Json): Promise<void>;
   orderRequest(strategy: string, requestId: string): Promise<OrderRequestRow | null>;
@@ -302,12 +307,49 @@ export class PgConsoleTables implements ConsoleTables {
 
   async latestRegistration(strategy: string): Promise<RegistrationRow | null> {
     const [r] = await this.store
-      .select({ body: registrations.body, submittedAt: registrations.submittedAt })
+      .select({
+        id: registrations.id,
+        body: registrations.body,
+        submittedAt: registrations.submittedAt,
+      })
       .from(registrations)
       .where(eq(registrations.strategy, strategy))
       .orderBy(desc(registrations.pos))
       .limit(1);
-    return r === undefined ? null : { body: r.body as Json, submittedAt: iso(r.submittedAt) };
+    if (r === undefined) return null;
+    const [d] = await this.store
+      .select({ body: receipts.body })
+      .from(receipts)
+      .where(eq(sql`${receipts.body} ->> 'registration'`, r.id))
+      .orderBy(desc(receipts.seq))
+      .limit(1);
+    const b = d?.body as { status: string; detail?: string; hold_ends?: string } | undefined;
+    return {
+      body: r.body as Json,
+      submittedAt: iso(r.submittedAt),
+      decision:
+        b === undefined
+          ? null
+          : {
+              status: b.status,
+              ...(b.detail === undefined ? {} : { detail: b.detail }),
+              ...(b.hold_ends === undefined ? {} : { hold_ends: b.hold_ends }),
+            },
+    };
+  }
+
+  async tradeKeys(strategy: string): Promise<string[]> {
+    const rows = await this.store
+      .selectDistinct({ slot: sql<string>`${receipts.body} ->> 'slot'` })
+      .from(receipts)
+      .where(
+        and(
+          eq(sql`${receipts.body} ->> 'strategy'`, strategy),
+          eq(sql`${receipts.body} ->> 'status'`, "applied"),
+          sql`${receipts.body} ? 'key_request'`,
+        ),
+      );
+    return rows.map((r) => r.slot);
   }
 
   async storedBy(agent: string): Promise<number> {

@@ -36,7 +36,7 @@ import { isItem } from "./schema.ts";
 import { shortCode } from "./shortcode.ts";
 import type { Change, ItemRow, Rebuild, RegistryEntry, StateDb, UsedRequest } from "./state/db.ts";
 import type { Bot, Tap } from "./telegram.ts";
-import type { Env, ItemBody, Order, ReceiptBody } from "./types.ts";
+import type { DecisionFields, DecisionStatus, Env, ItemBody, Order, ReceiptBody } from "./types.ts";
 import * as zh from "./zh.ts";
 
 type Snapshot = SnapshotFrom<typeof orderMachine>;
@@ -106,6 +106,8 @@ interface Registration {
   pos: number;
   id: string;
   body: Decision | null;
+  /** The strategy an unverified registration names, when it is a strategy's name at all. */
+  claimed: string | null;
   state: SnapshotFrom<typeof registrationMachine>;
 }
 
@@ -567,6 +569,7 @@ export class Signer {
         pos: r.pos,
         id: r.id,
         body: check.ok ? check.decision : null,
+        claimed: claimedStrategy(r.body),
         state: registrationMachine.resolveState({ value: "received" }),
       };
       await this.stepRegistration(
@@ -599,57 +602,54 @@ export class Signer {
     const inHold = next.matches(HOLD);
     this.heldRegistration = inHold ? reg : null;
     this.holds.follow(reg.id, inHold);
-    // Settled, it is passed over for good; applying moves the position with the registry.
-    if (next.status === "done" && !actions.some((a) => a.type === "apply")) {
-      await this.save({ meta: { registrationPos: reg.pos } });
+    const d = reg.body;
+    const outcome =
+      d === null
+        ? ""
+        : d.action === "enable"
+          ? `${d.strategy} is live on ${d.subaccount}`
+          : `${d.strategy} is off`;
+    // One transaction: the decision's receipt, the position passed and what applying changes.
+    const change: Change = {};
+    if (next.status === "done") change.meta = { registrationPos: reg.pos };
+    const applying = d !== null && actions.some((a) => a.type === "apply");
+    if (applying) change.registry = registryChange(d);
+    const receipt = actions.find((a) => a.type === "receipt");
+    const strategy = d?.strategy ?? reg.claimed;
+    if (receipt !== undefined && strategy !== null) {
+      const p = receipt.params as { status: DecisionStatus; detail?: string };
+      const detail = p.status === "applied" ? outcome : p.detail;
+      await this.record(
+        {
+          status: p.status,
+          registration: reg.id,
+          strategy,
+          ...(detail === undefined ? {} : { detail }),
+          ...(p.status === "held" ? { hold_ends: this.holdEnds(reg.id) } : {}),
+        },
+        change,
+      );
+    } else if (change.meta !== undefined || change.registry !== undefined) {
+      await this.save(change);
     }
+    if (applying && d.action === "disable") await this.takeOff(d.strategy);
     for (const action of actions) {
       const params = action.params as { message?: string; kind?: string; detail?: string };
-      if (action.type === "apply" && reg.body !== null) {
-        await this.applyRegistration(reg.pos, reg.body);
-      } else if (action.type === "alert") {
+      if (action.type === "alert") {
         this.deps.alerts.alert(`registration ${reg.id.slice(0, 12)}: ${params.message}`);
-      } else if (action.type === "notify" && params.kind === "confirm" && reg.body !== null) {
+      } else if (action.type === "notify" && params.kind === "confirm" && d !== null) {
         this.deps.telegram?.confirm(
           reg.id,
-          zh.registrationConfirm(shortCode(reg.id), reg.body, this.holds.seconds),
+          zh.registrationConfirm(shortCode(reg.id), d, this.holds.seconds),
           zh.REQUEST_BUTTONS,
         );
-      } else if (action.type === "notify" && reg.body !== null) {
-        const d = reg.body;
-        if (params.kind === "applied") {
-          const live = `${d.strategy} is live on ${"subaccount" in d ? d.subaccount : ""}`;
-          this.settleRequest(
-            reg.id,
-            "applied",
-            d.action === "enable" ? live : `${d.strategy} is off`,
-          );
-        } else if (params.kind === "undone") {
+      } else if (action.type === "notify" && d !== null) {
+        if (params.kind === "applied") this.settleRequest(reg.id, "applied", outcome);
+        else if (params.kind === "undone")
           this.settleRequest(reg.id, "undone", "undone in Telegram");
-        } else {
-          this.settleRequest(reg.id, "refused", params.detail ?? "refused");
-        }
+        else this.settleRequest(reg.id, "refused", params.detail ?? "refused");
       }
     }
-  }
-
-  /** A new enable replaces the limits and manifest; a disable drops them with the key. */
-  private async applyRegistration(pos: number, d: Decision): Promise<void> {
-    await this.save({
-      meta: { registrationPos: pos },
-      registry: {
-        [d.strategy]:
-          d.action === "enable"
-            ? {
-                publicKey: d.publicKey,
-                subaccount: d.subaccount,
-                limits: d.limits,
-                manifest: d.manifest,
-              }
-            : null,
-      },
-    });
-    if (d.action === "disable") await this.takeOff(d.strategy);
   }
 
   private settleRequest(id: string, kind: "applied" | "undone" | "refused", outcome: string) {
@@ -1252,8 +1252,39 @@ export class Signer {
     await this.deliver([r]);
   }
 
+  /**
+   * A decision about a registration or a trade key request: its receipt, chained like any
+   * other and committed in one transaction with `also`, the change it records.
+   */
+  async record(fields: DecisionFields, also: Change = {}): Promise<void> {
+    if (this.halted !== null) throw new Error(`signer halted: ${this.halted}`);
+    const r = this.seal(fields, this.state.head);
+    await this.save({
+      ...also,
+      receipts: [r],
+      meta: { ...also.meta, head: { seq: r.body.seq, id: r.id } },
+    });
+    await this.deliver([r]);
+  }
+
+  /** When the hold of `id` ends, as a receipt states it. */
+  private holdEnds(id: string): string {
+    return isoSeconds(new Date(this.holds.ends(id) ?? this.deps.now().getTime()));
+  }
+
   private seal(
-    fields: Pick<ReceiptBody, "status" | "item" | "detail" | "fill">,
+    fields: Pick<
+      ReceiptBody,
+      | "status"
+      | "item"
+      | "detail"
+      | "fill"
+      | "registration"
+      | "key_request"
+      | "strategy"
+      | "slot"
+      | "hold_ends"
+    >,
     head: ChainHead | null,
   ): Sealed<ReceiptBody> {
     const body: ReceiptBody = {
@@ -1285,6 +1316,27 @@ const requestKey = (r: Pick<UsedRequest, "strategy" | "requestId">) =>
 function usedRequest(item: Sealed<ItemBody>): UsedRequest | null {
   const { strategy, request_id: requestId } = item.body;
   return requestId === undefined ? null : { strategy, requestId, item: item.id };
+}
+
+const STRATEGY = /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/;
+const claimedStrategy = (body: unknown): string | null => {
+  const name = (body as { strategy?: unknown } | null)?.strategy;
+  return typeof name === "string" && STRATEGY.test(name) ? name : null;
+};
+
+/** A new enable replaces the limits and manifest; a disable drops them with the key. */
+function registryChange(d: Decision): Record<string, RegistryEntry> {
+  return {
+    [d.strategy]:
+      d.action === "enable"
+        ? {
+            publicKey: d.publicKey,
+            subaccount: d.subaccount,
+            limits: d.limits,
+            manifest: d.manifest,
+          }
+        : null,
+  };
 }
 
 function rowOf(t: Pick<Tracked, "pos" | "id" | "record" | "state" | "order">): ItemRow {

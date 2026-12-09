@@ -16,6 +16,8 @@ import { tradeKeyRefusal } from "./okx.ts";
 import { verifyApproval, type PasskeyConfig } from "./passkey.ts";
 import { keyName, type Alerts, type KeyRequestStore, type StoredKeyRequest } from "./ports.ts";
 import { HOLD, HoldClock, holding, tapped, type HoldEvent } from "./hold.ts";
+import type { Change, VaultPut } from "./state/db.ts";
+import type { DecisionFields, DecisionStatus } from "./types.ts";
 import { errors, validator } from "./schema.ts";
 import { shortCode } from "./shortcode.ts";
 import { DEFAULT_HOLD_MS } from "./signer.ts";
@@ -43,6 +45,13 @@ export interface KeyIntakeDeps {
   telegram?: Bot | null;
   /** The same hold as an approved item's (`approval_hold_seconds`). */
   holdMs?: number;
+  /**
+   * The signer's receipt chain: each decision's receipt, committed with what it records (the
+   * stored key, the used mark). Without it, as in tests of intake alone, nothing is recorded.
+   */
+  record?: (fields: DecisionFields, also: Change) => Promise<void>;
+  /** Why the signer acts on nothing, or null: then no key is decided either. */
+  halted?: () => string | null;
 }
 
 const isKeyRequestV2 = validator("key_request.v2");
@@ -73,6 +82,8 @@ export const keyMachine = setup({
   actions: {
     apply: () => {},
     markUsed: () => {},
+    // The decision's receipt, in the same transaction as what it records.
+    receipt: (_, _params: { status: DecisionStatus; detail?: string }) => {},
     alert: (_, _params: { message: string }) => {},
     notify: (_, _params: { kind: KeyNotice; detail?: string }) => {},
   },
@@ -83,13 +94,22 @@ export const keyMachine = setup({
     received: {
       on: {
         WAIT_FOR_REGISTRATION: "waitingForRegistration",
-        VERIFIED: "holding",
+        VERIFIED: {
+          target: "holding",
+          actions: { type: "receipt", params: { status: "held" } },
+        },
         REFUSED: {
           target: "refused",
-          actions: {
-            type: "notify",
-            params: ({ event }) => ({ kind: "refused", detail: `refused: ${event.reason}` }),
-          },
+          actions: [
+            {
+              type: "receipt",
+              params: ({ event }) => ({ status: "refused", detail: event.reason }),
+            },
+            {
+              type: "notify",
+              params: ({ event }) => ({ kind: "refused", detail: `refused: ${event.reason}` }),
+            },
+          ],
         },
       },
     },
@@ -101,11 +121,16 @@ export const keyMachine = setup({
       // Undone for good: marked used, so the same request can never be applied later.
       UNDO: {
         target: "undone",
-        actions: ["markUsed", { type: "notify", params: { kind: "undone" } }],
+        actions: [
+          "markUsed",
+          { type: "receipt", params: { status: "undone" } },
+          { type: "notify", params: { kind: "undone" } },
+        ],
       },
       EXPIRE: {
         target: "refused",
         actions: [
+          { type: "receipt", params: { status: "refused", detail: "expired" } },
           { type: "notify", params: { kind: "refused", detail: "refused: expired" } },
           { type: "alert", params: { message: "refused: expired" } },
         ],
@@ -116,15 +141,25 @@ export const keyMachine = setup({
       on: {
         APPLIED: {
           target: "applied",
-          actions: {
-            type: "notify",
-            params: ({ event }) => ({ kind: "applied", detail: event.message }),
-          },
+          actions: [
+            {
+              type: "receipt",
+              params: ({ event }) => ({ status: "applied", detail: event.message }),
+            },
+            {
+              type: "notify",
+              params: ({ event }) => ({ kind: "applied", detail: event.message }),
+            },
+          ],
         },
         // A key the venue check refuses is an alert as well as the edit.
         APPLY_FAILED: {
           target: "refused",
           actions: [
+            {
+              type: "receipt",
+              params: ({ event }) => ({ status: "refused", detail: event.message }),
+            },
             {
               type: "notify",
               params: ({ event }) => ({ kind: "refused", detail: event.message }),
@@ -142,6 +177,16 @@ export const keyMachine = setup({
 
 type KeySnapshot = SnapshotFrom<typeof keyMachine>;
 
+const STRATEGY = /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/;
+const SLOT = /^[a-z][a-z0-9-]{0,31}$/;
+
+/** The strategy and slot a request names, as its receipts name them; null when it names none. */
+function aboutOf(r: StoredKeyRequest): { strategy: string; slot: string } | null {
+  const strategy = (r.body as { strategy?: unknown } | null)?.strategy;
+  if (typeof strategy !== "string" || !STRATEGY.test(strategy) || !SLOT.test(r.role)) return null;
+  return { strategy, slot: r.role };
+}
+
 /** A request names its version; version 1 is retired. */
 const isV2 = (r: StoredKeyRequest) => (r.body as { version?: unknown } | null)?.version === 2;
 
@@ -155,6 +200,8 @@ export class KeyIntake {
   private readonly clock: HoldClock;
   // Unsettled version 2 requests: id -> strategy/slot.
   private readonly pending = new Map<string, string>();
+  // A key opened and checked with the venue, to store with the receipt that says so.
+  private readonly ready = new Map<string, { put: VaultPut; name: string; venue: OkxVenue }>();
 
   constructor(deps: KeyIntakeDeps) {
     this.deps = deps;
@@ -197,6 +244,7 @@ export class KeyIntake {
 
   async tick(): Promise<void> {
     const requests = await this.readPending();
+    if (this.deps.halted?.() != null) return;
     const taps = this.deps.telegram?.takeTaps((id) => this.clock.holds(id)) ?? [];
     for (const tap of taps) {
       const r = requests.find((x) => x.id === tap.id);
@@ -256,8 +304,10 @@ export class KeyIntake {
   /** One transition of the request's machine, then its effects, in order. */
   private async step(r: StoredKeyRequest, event: KeyEvent): Promise<void> {
     const [next, actions] = transition(keyMachine, this.stateOf(r), event);
-    this.machines.set(r.id, next);
     this.clock.follow(r.id, next.matches(HOLD));
+    // Taken as the request's state only once what it records is committed.
+    await this.commit(r, next, actions);
+    this.machines.set(r.id, next);
     if (next.status === "done") {
       this.machines.delete(r.id);
       this.pending.delete(r.id);
@@ -285,9 +335,6 @@ export class KeyIntake {
             this.settle(r, detail, held ? zh.requestOutcome(code, params.kind, detail) : undefined);
           }
           break;
-        case "markUsed":
-          await this.deps.vault.markUsed(r.id, (r.body as KeyRequestV2Body).expires_at);
-          break;
         case "apply": {
           const result = await this.handle(r);
           await this.step(r, {
@@ -303,6 +350,45 @@ export class KeyIntake {
           break;
       }
     }
+  }
+
+  /**
+   * What a step records, in one transaction: its receipt, the key stored or the request marked
+   * used. Only then is a stored key used for orders.
+   */
+  private async commit(
+    r: StoredKeyRequest,
+    next: KeySnapshot,
+    actions: readonly { type: string; params?: unknown }[],
+  ): Promise<void> {
+    const expiresAt = (r.body as KeyRequestV2Body).expires_at;
+    const ready = next.matches("applied") ? this.ready.get(r.id) : undefined;
+    this.ready.delete(r.id);
+    const vault: NonNullable<Change["vault"]> = {};
+    if (actions.some((a) => a.type === "markUsed")) vault.used = [{ request: r.id, expiresAt }];
+    if (ready !== undefined) vault.put = [ready.put];
+    const receipt = actions.find((a) => a.type === "receipt");
+    const about = aboutOf(r);
+    if (this.deps.record !== undefined && receipt !== undefined && about !== null) {
+      const p = receipt.params as { status: DecisionStatus; detail?: string };
+      const ends = this.clock.ends(r.id);
+      await this.deps.record(
+        {
+          status: p.status,
+          key_request: r.id,
+          ...about,
+          ...(p.detail === undefined ? {} : { detail: p.detail }),
+          ...(p.status === "held" && ends !== undefined
+            ? { hold_ends: new Date(ends).toISOString().replace(/\.\d{3}Z$/, "Z") }
+            : {}),
+        },
+        vault.put !== undefined || vault.used !== undefined ? { vault } : {},
+      );
+    } else {
+      if (vault.used !== undefined) await this.deps.vault.markUsed(r.id, expiresAt);
+      if (ready !== undefined) await this.deps.vault.store(ready.put);
+    }
+    if (ready !== undefined) this.deps.venues.set(ready.name, ready.venue);
   }
 
   private async waitsForRegistration(r: StoredKeyRequest): Promise<boolean> {
@@ -375,8 +461,7 @@ export class KeyIntake {
     const venueRefusal = tradeKeyRefusal(await venue.accountConfig());
     if (venueRefusal !== null)
       return { ok: false, message: `trade key ${fp} refused: ${venueRefusal}` };
-    await vault.put(name, key, r.id, body.expires_at);
-    venues.set(name, venue);
+    this.ready.set(r.id, { put: vault.sealed(name, key, r.id, body.expires_at), name, venue });
     return { ok: true, message: `trade key ${fp} stored and enabled for ${name}` };
   }
 }

@@ -4,11 +4,15 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import type { ApiKey } from "./intake.ts";
 import { fingerprint } from "./intake.ts";
-import type { StateDb, VaultEntry } from "./state/db.ts";
+import type { StateDb, VaultEntry, VaultPut } from "./state/db.ts";
 
 export interface Vault {
   get(subaccount: string): Promise<ApiKey | null>;
   put(subaccount: string, key: ApiKey, request: string, expiresAt: string): Promise<void>;
+  /** The key sealed for storing, to commit with what else the signer writes about it. */
+  sealed(subaccount: string, key: ApiKey, request: string, expiresAt: string): VaultPut;
+  /** Stores a key sealed by `sealed`, alone. */
+  store(put: VaultPut): Promise<void>;
   used(request: string): Promise<boolean>;
   /** Marks a request used without storing anything: it can never be applied. */
   markUsed(request: string, expiresAt: string): Promise<void>;
@@ -56,6 +60,14 @@ export class DbVault implements Vault {
   }
 
   async put(subaccount: string, key: ApiKey, request: string, expiresAt: string): Promise<void> {
+    await this.db.vaultPut(this.sealed(subaccount, key, request, expiresAt));
+  }
+
+  async store(put: VaultPut): Promise<void> {
+    await this.db.vaultPut(put);
+  }
+
+  sealed(subaccount: string, key: ApiKey, request: string, expiresAt: string): VaultPut {
     const now = this.now();
     const entry: VaultEntry = {
       ...sealKey(this.master, key, subaccount),
@@ -63,7 +75,7 @@ export class DbVault implements Vault {
       request,
       storedAt: now.toISOString(),
     };
-    await this.db.vaultPut(subaccount, entry, expiresAt, now);
+    return { subaccount, entry, expiresAt, now };
   }
 
   used(request: string): Promise<boolean> {

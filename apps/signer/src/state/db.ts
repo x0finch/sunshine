@@ -72,6 +72,16 @@ export interface Change {
   items?: ItemRow[];
   /** Sealed receipts; the head in `meta` must already include them. */
   receipts?: Sealed<ReceiptBody>[];
+  /** Trade keys stored and requests marked used, with the receipt that says so. */
+  vault?: { put?: VaultPut[]; used?: { request: string; expiresAt: string }[] };
+}
+
+/** A sealed trade key ready to store: its request is marked used in the same transaction. */
+export interface VaultPut {
+  subaccount: string;
+  entry: VaultEntry;
+  expiresAt: string;
+  now: Date;
 }
 
 export interface Loaded {
@@ -186,31 +196,12 @@ export class StateDb {
   }
 
   async vaultMarkUsed(request: string, expiresAt: string): Promise<void> {
-    await this.db
-      .insert(vaultUsed)
-      .values({ request, expiresAt: new Date(expiresAt) })
-      .onConflictDoNothing();
+    await this.commit({ vault: { used: [{ request, expiresAt }] } });
   }
 
   /** Stores a sealed key and marks its request used, dropping used marks that have expired. */
-  async vaultPut(
-    subaccount: string,
-    entry: VaultEntry,
-    expiresAt: string,
-    now: Date,
-  ): Promise<void> {
-    await this.db.transaction(async (tx) => {
-      await tx.delete(vaultUsed).where(lt(vaultUsed.expiresAt, now));
-      await tx
-        .insert(vaultUsed)
-        .values({ request: entry.request, expiresAt: new Date(expiresAt) })
-        .onConflictDoNothing();
-      const v = { ...entry, storedAt: new Date(entry.storedAt) };
-      await tx
-        .insert(vaultKeys)
-        .values({ subaccount, ...v })
-        .onConflictDoUpdate({ target: vaultKeys.subaccount, set: v });
-    });
+  async vaultPut(put: VaultPut): Promise<void> {
+    await this.commit({ vault: { put: [put] } });
   }
 
   /** The one-time import of state.json and vault.json, in one transaction. */
@@ -232,6 +223,24 @@ export class StateDb {
 }
 
 async function write(tx: StateDatabase, change: Change): Promise<void> {
+  for (const { request, expiresAt } of change.vault?.used ?? []) {
+    await tx
+      .insert(vaultUsed)
+      .values({ request, expiresAt: new Date(expiresAt) })
+      .onConflictDoNothing();
+  }
+  for (const { subaccount, entry, expiresAt, now } of change.vault?.put ?? []) {
+    await tx.delete(vaultUsed).where(lt(vaultUsed.expiresAt, now));
+    await tx
+      .insert(vaultUsed)
+      .values({ request: entry.request, expiresAt: new Date(expiresAt) })
+      .onConflictDoNothing();
+    const v = { ...entry, storedAt: new Date(entry.storedAt) };
+    await tx
+      .insert(vaultKeys)
+      .values({ subaccount, ...v })
+      .onConflictDoUpdate({ target: vaultKeys.subaccount, set: v });
+  }
   if (change.meta !== undefined) {
     const set: Partial<typeof meta.$inferInsert> = {};
     const m = change.meta;

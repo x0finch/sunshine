@@ -19,7 +19,6 @@ import psycopg
 from arb.items.contracts import manifest_hash
 from arb.supervisor import passkey
 from arb.supervisor.agents import Candidate, ManifestStore, check_registration_v2, stored_manifest
-from arb.supervisor.state import Facts, derive
 
 log = logging.getLogger(__name__)
 
@@ -45,11 +44,10 @@ class Strategy:
         """What a running child was started with: a change restarts it."""
         return self.approved_hash or ""
 
-    def runnable(self, now: datetime) -> bool:
-        # A `rule` row belongs to the retired version 1 path: nothing runs it.
-        if self.kind != "agent":
-            return False
-        return derive(Facts(now=now, enabled=self.enabled, approved=self.approved_hash)).runs
+    def runnable(self) -> bool:
+        # A `rule` row belongs to the retired version 1 path: nothing runs it. Otherwise it
+        # runs exactly when it is enabled with an approved manifest (contracts/strategy_states).
+        return self.kind == "agent" and self.enabled and self.approved_hash is not None
 
 
 _COLUMNS = (
@@ -229,8 +227,7 @@ class StrategyBook:
             approved = manifest_hash(row.body["manifest"]) if enable else strategy.approved_hash
             self._strategies.set_enabled(strategy.id, enable, approved)
             log.warning(f"registration {row.id[:12]}: {strategy.id} {'live' if enable else 'off'}")
-        now = self._now()
-        return {s.id: s for s in self._strategies.rows() if s.runnable(now)}
+        return {s.id: s for s in self._strategies.rows() if s.runnable()}
 
     def approved_manifest(self, strategy: str) -> dict[str, Any] | None:
         """The manifest last approved for an agent strategy, as stored under its hash."""

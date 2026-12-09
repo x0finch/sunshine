@@ -76,7 +76,7 @@ function SlotKeys() {
       </p>
     );
 
-  const slots = slotStatus(manifest, found.strategy.readKeys);
+  const slots = slotStatus(manifest, found.strategy.readKeys, found.strategy.tradeKeys);
   const entered = Object.entries(keys).filter(([, k]) => Object.values(k).some(Boolean));
   const ready = entered.length > 0 && entered.every(([, k]) => complete(k));
 

@@ -65,6 +65,8 @@ function open(): void {
     now: () => w.clock.now,
     telegram: w.bot,
     holdMs: HOLD,
+    record: (fields, also) => s.record(fields, also),
+    halted: () => s.halted,
   });
 }
 
@@ -292,5 +294,143 @@ describe("an enable, its trade key and a first item entered together", () => {
     expect(w.statuses(id)).toEqual(["rejected"]);
     expect(detail(id)).toBe("strategy SmaStrike-001 is not registered");
     expect(await stored()).toEqual([]);
+  });
+});
+
+describe("what the signer decides about a registration or a key is a receipt in its chain", () => {
+  const decisions = () =>
+    w.store.receiptRows
+      .map((r) => r.body)
+      .filter((b) => b.registration !== undefined || b.key_request !== undefined)
+      .map(({ seq: _seq, prev: _prev, version: _v, type: _t, ...rest }) => rest);
+  const at = (ms: number) =>
+    new Date(Date.parse("2026-12-08T09:00:00Z") + ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+
+  it("an enable: held with the end of its hold, again after a restart, then applied", async () => {
+    const reg = w.register("enable");
+    await tick();
+    later(4000);
+    await restart();
+    later(HOLD);
+    await tick();
+    expect(decisions()).toEqual([
+      {
+        ts: at(0),
+        status: "held",
+        registration: reg,
+        strategy: "SmaStrike-001",
+        hold_ends: at(HOLD),
+      },
+      {
+        ts: at(4000),
+        status: "held",
+        registration: reg,
+        strategy: "SmaStrike-001",
+        hold_ends: at(4000 + HOLD),
+      },
+      {
+        ts: at(4000 + HOLD),
+        status: "applied",
+        registration: reg,
+        strategy: "SmaStrike-001",
+        detail: "SmaStrike-001 is live on sma",
+      },
+    ]);
+  });
+
+  it("an undone enable and one refused at verification, with the reason", async () => {
+    const reg = w.register("enable");
+    await tick();
+    await w.tap("undo", reg);
+    await tick();
+    const late = w.register("enable", { expires_at: "2026-12-08T10:00:00Z" });
+    await tick();
+    expect(decisions().map((d) => [d.registration, d.status, d.detail])).toEqual([
+      [reg, "held", undefined],
+      [reg, "undone", undefined],
+      [late, "refused", "expires too late"],
+    ]);
+  });
+
+  it("a trade key: held naming its slot, then applied, and never anything of the key", async () => {
+    await enabled();
+    const key = enterKey();
+    await tick();
+    later(HOLD);
+    await tick();
+    const mine = decisions().filter((d) => d.key_request === key);
+    expect(mine.map((d) => [d.status, d.strategy, d.slot, d.hold_ends, d.detail])).toEqual([
+      ["held", "SmaStrike-001", "main-trade", at(HOLD), undefined],
+      ["applied", "SmaStrike-001", "main-trade", undefined, mine[1]?.detail],
+    ]);
+    expect(mine[0]?.ts).toBe(at(0));
+    expect(mine[1]?.detail).toMatch(/^trade key \S+ stored and enabled for sma\/main-trade$/);
+    const text = JSON.stringify(w.store.receiptRows);
+    for (const secret of ["ak-1", "sk-1", "pp-1"]) expect(text).not.toContain(secret);
+  });
+
+  it("a trade key undone, and one refused, with the reason", async () => {
+    await enabled();
+    const undone = enterKey();
+    await tick();
+    await w.tap("undo", undone);
+    await tick();
+    expect(
+      decisions()
+        .filter((d) => d.key_request === undone)
+        .map((d) => d.status),
+    ).toEqual(["held", "undone"]);
+    // A request for a slot the manifest lacks.
+    const id = enterKey();
+    const row = requests.rows.find((r) => r.id === id);
+    if (row !== undefined) row.role = "other-trade";
+    await tick();
+    expect(decisions().filter((d) => d.key_request === id)).toEqual([
+      expect.objectContaining({
+        status: "refused",
+        slot: "other-trade",
+        detail: "slot other-trade is not in the approved manifest",
+      }),
+    ]);
+  });
+
+  it("a key whose storing fails leaves neither the key nor its receipt, and is decided again", async () => {
+    await enabled();
+    const key = enterKey();
+    await tick();
+    later(HOLD);
+    const commit = w.db.commit.bind(w.db);
+    w.db.commit = async (change) => {
+      if (change.vault?.put !== undefined) throw new Error("connection lost");
+      return commit(change);
+    };
+    await expect(tick()).rejects.toThrow("connection lost");
+    expect(await stored()).toEqual([]);
+    expect(
+      decisions()
+        .filter((d) => d.key_request === key)
+        .map((d) => d.status),
+    ).toEqual(["held"]);
+    w.db.commit = commit;
+    await restart();
+    await tick();
+    later(HOLD);
+    await tick();
+    expect(await stored()).toEqual([NAME]);
+    expect(
+      decisions()
+        .filter((d) => d.key_request === key)
+        .map((d) => d.status),
+    ).toEqual(["held", "held", "applied"]);
+  });
+
+  it("the chain with these receipts verifies after a restart", async () => {
+    await enabled();
+    enterKey();
+    await tick();
+    later(HOLD);
+    await tick();
+    await restart();
+    expect(s.halted).toBeNull();
   });
 });

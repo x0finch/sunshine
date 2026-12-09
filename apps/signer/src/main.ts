@@ -84,6 +84,8 @@ async function open() {
     now: () => new Date(),
     telegram: bot,
     holdMs: config.holdMs,
+    record: (fields, also) => s.record(fields, also),
+    halted: () => s.halted,
   });
   const s: Signer = new Signer({
     store,

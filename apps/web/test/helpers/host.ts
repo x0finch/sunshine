@@ -83,8 +83,27 @@ export class Host {
   }
 
   async receipt(item: string, status: string, over: Record<string, unknown> = {}): Promise<void> {
+    await this.write({ item, status, ...over });
+  }
+
+  /**
+   * A receipt the signer writes about a registration or a trade key request: its decision,
+   * naming the strategy, and the registration or the request and slot.
+   */
+  async decision(
+    status: "held" | "applied" | "undone" | "refused",
+    about: { strategy: string } & (
+      | { registration: string }
+      | { key_request: string; slot: string }
+    ),
+    over: { detail?: string; hold_ends?: string } = {},
+  ): Promise<void> {
+    await this.write({ status, ...about, ...over });
+  }
+
+  private async write(fields: Record<string, unknown>): Promise<void> {
     const seq = ++this.seq;
-    const body = { item, status, ts: `2026-12-09T00:0${seq}:00Z`, ...over };
+    const body = { ts: `2026-12-09T00:0${seq}:00Z`, ...fields };
     await run(
       this.admin,
       "INSERT INTO receipts (seq, id, body, signature) VALUES ($1, $2, $3, 'sig')",

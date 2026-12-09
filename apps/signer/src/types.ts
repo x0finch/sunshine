@@ -41,7 +41,20 @@ export type ReceiptStatus =
   | "canceled"
   | "expired"
   | "voided"
+  | DecisionStatus
   | "chain_head";
+
+/** What the signer decided about a strategy registration or a trade key request. */
+export type DecisionStatus = "held" | "applied" | "undone" | "refused";
+
+/** A decision receipt's own fields: what it is about, never anything of a key. */
+export type DecisionFields = {
+  status: DecisionStatus;
+  strategy: string;
+  detail?: string;
+  /** When the hold ends, for `held`. */
+  hold_ends?: string;
+} & ({ registration: string } | { key_request: string; slot: string });
 
 export interface ReceiptBody {
   [key: string]: unknown;
@@ -54,4 +67,9 @@ export interface ReceiptBody {
   item?: string;
   detail?: string;
   fill?: { size: string; avg_price: string };
+  registration?: string;
+  key_request?: string;
+  strategy?: string;
+  slot?: string;
+  hold_ends?: string;
 }

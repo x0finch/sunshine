@@ -72,7 +72,7 @@ test("a request whose manifest is not the one its hash names shows no code", asy
   expect(row).toMatchObject({ code: null, mode: null, state: "无法读取" });
 });
 
-test("the key page knows which read slots wait, and says it cannot know trade slots", async () => {
+test("the key page knows which slots wait: read keys by fingerprint, trade keys by the signer's receipt", async () => {
   const m = hosted();
   e.manifest(m);
   e.strategy(m, {
@@ -82,9 +82,13 @@ test("the key page knows which read slots wait, and says it cannot know trade sl
   });
   const waiting = await gatherAgentStrategy(e.reads, NAMES, m.id);
   expect(waiting?.agentName).toBe("research-agent");
-  const slots = slotStatus(readManifest(waiting!.approved!.body)!, waiting!.strategy.readKeys);
+  const slots = slotStatus(
+    readManifest(waiting!.approved!.body)!,
+    waiting!.strategy.readKeys,
+    waiting!.strategy.tradeKeys,
+  );
   expect(slots.map((s) => [s.slot, s.holder, s.held, s.state])).toEqual([
-    ["main-trade", "签名机", null, "此处不可见"],
+    ["main-trade", "签名机", false, "待录入"],
     ["main-read", "引擎", false, "待录入"],
   ]);
 
@@ -92,9 +96,15 @@ test("the key page knows which read slots wait, and says it cannot know trade sl
     approvedManifest: hashOf(m),
     enabled: true,
     readKeys: { "main-read": "0a1b2c3d4e5f" },
+    tradeKeys: ["main-trade"],
   });
   const stored = await gatherAgentStrategy(e.reads, NAMES, m.id);
-  const after = slotStatus(readManifest(stored!.approved!.body)!, stored!.strategy.readKeys);
+  const after = slotStatus(
+    readManifest(stored!.approved!.body)!,
+    stored!.strategy.readKeys,
+    stored!.strategy.tradeKeys,
+  );
+  expect(after[0]).toMatchObject({ held: true, state: "已录入", print: null });
   expect(after[1]).toMatchObject({ held: true, state: "已录入", print: "0a1b2c3d4e5f" });
 });
 

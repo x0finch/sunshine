@@ -120,7 +120,13 @@ export class MemoryReads {
       ...over,
     };
     this.rows = [...this.rows.filter((s) => s.id !== m.id), row];
-    this.put(`/v1/strategies/${m.id}`, { ...row, versions: [], readKeys: {}, ...over });
+    this.put(`/v1/strategies/${m.id}`, {
+      ...row,
+      versions: [],
+      readKeys: {},
+      tradeKeys: [],
+      ...over,
+    });
   }
 
   asked(m: AnyManifest, over: AnyManifest = {}): void {

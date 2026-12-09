@@ -88,6 +88,20 @@ There is one record of an order, the item, and its states are the signer's recei
 - An order's outcome is read from the item and its receipts, found by strategy and
   `request_id`.
 
+### Decisions about registrations and trade keys
+
+The signer writes a receipt for each decision it takes on a registration or a trade key
+request (epic #47, decision D13), in the same chain, signed the same way, in the same
+transaction as its own change of state:
+
+- `held`, with `hold_ends`, when the hold starts; written again when a restart starts it again;
+- `applied`, `undone`, or `refused` with the reason in `detail`.
+
+A decision names its `strategy` and either the `registration` id, or the `key_request` id and
+the `slot`; never an `item`, and nothing of a key. The engine verifies these receipts in the
+chain and otherwise ignores them. The console reads a strategy's state from them
+(`strategy_states.json`).
+
 Who reads which part:
 
 | Part | Signer | Supervisor and engine | Console |

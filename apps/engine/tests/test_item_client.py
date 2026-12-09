@@ -197,3 +197,45 @@ def test_each_cancel_of_a_built_in_strategy_is_an_item_under_a_request_id_of_its
     ids = [i["body"]["request_id"] for i, _, _ in tables.items]
     assert ids[0] == first.request_id and len(set(ids)) == 3
     assert all(not list(validator("item.v2").iter_errors(i)) for i, _, _ in tables.items)
+
+
+def decision(tables: MemoryTables, status: str, **about: str) -> None:
+    """A receipt the signer writes about a registration or a trade key request."""
+    prev = tables.receipt_rows[-1]["id"]
+    body = {
+        "version": 1,
+        "type": "receipt",
+        "seq": len(tables.receipt_rows),
+        "prev": prev,
+        "ts": "2026-12-08T09:00:00Z",
+        "status": status,
+        "strategy": "SmaStrike-001",
+        **about,
+    }
+    tables.receipt_rows.append(seal(body, RECEIPT_KEY))
+
+
+def test_decisions_about_registrations_and_keys_verify_in_the_chain_and_move_no_item() -> None:
+    tables = MemoryTables()
+    c = client(tables)
+    item = c.submit({"kind": "cancel", "parent": "a" * 64}, "cancel-0001")
+    tables.sign("accepted", item)
+    decision(tables, "held", registration="5e" * 32, hold_ends="2026-12-08T09:00:10Z")
+    decision(tables, "applied", registration="5e" * 32, detail="SmaStrike-001 is live on sma")
+    decision(
+        tables, "held", key_request="7c" * 32, slot="main-trade", hold_ends="2026-12-08T09:00:10Z"
+    )
+    decision(tables, "refused", key_request="7c" * 32, slot="main-trade", detail="expired")
+    tables.sign("filled", item, fill={"size": "12", "avg_price": "0.0155"})
+    for receipt in tables.receipt_rows:
+        validator("receipt").validate(receipt)
+    states = c.states()
+    assert list(states) == [item]
+    assert states[item].statuses == ["accepted", "filled"]
+    assert tables.head is not None and tables.head.seq == 5
+    # A decision rewritten after the fact breaks the chain like any other receipt.
+    tables.receipt_rows[3] = seal(
+        {**tables.receipt_rows[3]["body"], "status": "undone"}, RECEIPT_KEY
+    )
+    with pytest.raises(ChainBroken):
+        c.states()

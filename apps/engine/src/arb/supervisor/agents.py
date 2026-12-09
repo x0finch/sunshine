@@ -12,7 +12,7 @@ import hashlib
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Any, Protocol
 
 import psycopg
@@ -250,9 +250,9 @@ def prepare(
     if manifest["subaccount"] != subaccount:
         return "subaccount does not match the approved manifest's"
     slots = read_slots(manifest)
+    # No trade slots: a process does not wait for its trade keys, its items do (at the signer).
     state = derive(
         Facts(
-            now=datetime.now(UTC),
             enabled=True,
             approved=approved_hash,
             read_slots=slots,

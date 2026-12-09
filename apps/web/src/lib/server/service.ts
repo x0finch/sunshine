@@ -21,7 +21,12 @@ import {
 } from "@sunshine/signer/contracts";
 import { errors, validator } from "@sunshine/signer/schema";
 import type { Json } from "../json.ts";
-import { RUNS, deriveState, type StateFacts, type StrategyState } from "../strategy-state.ts";
+import {
+  deriveState,
+  type Decision,
+  type StateFacts,
+  type StrategyState,
+} from "../strategy-state.ts";
 import type {
   Assertion,
   ConsoleTables,
@@ -72,8 +77,6 @@ export interface Limits {
   maxStrategies: number;
   maxStored: number;
   maxWaiting: number;
-  /** The signer's approval_hold_seconds: how long an enable just approved is in its hold. */
-  holdSeconds?: number;
 }
 
 export function limitsFromEnv(): Limits {
@@ -82,7 +85,6 @@ export function limitsFromEnv(): Limits {
     maxStrategies: n("AGENT_MAX_STRATEGIES", 20),
     maxStored: n("AGENT_MAX_STORED", 500),
     maxWaiting: n("AGENT_MAX_IN_FLIGHT_ORDERS", 4),
-    holdSeconds: n("APPROVAL_HOLD_SECONDS", 10),
   };
 }
 
@@ -142,7 +144,8 @@ export function strategyJson(s: StrategyRow, state: StrategyState): { [key: stri
       approvedManifest: s.approvedHash,
       itemPublicKey: s.itemPublicKey,
       enabled: s.enabled,
-      running: RUNS.has(state.state),
+      // The supervisor runs it exactly when it is enabled with an approved manifest.
+      running: s.enabled && s.approvedHash !== null,
       state: { ...state },
     };
   }
@@ -156,19 +159,24 @@ export function strategyJson(s: StrategyRow, state: StrategyState): { [key: stri
   };
 }
 
+const DECIDED = new Set(["held", "applied", "undone", "refused"]);
+
 /**
  * A registration as a fact of a strategy's state: an enable names the hash of the manifest it
- * carries, a disable the hash it takes off. One the console cannot read is no fact.
+ * carries, a disable the hash it takes off, each with what the signer decided about it. One the
+ * console cannot read is no fact.
  */
 function registrationFact(r: RegistrationRow | null): StateFacts["registration"] {
   const body = r?.body;
-  if (r == null || !object(body) || typeof body.expires_at !== "string") return null;
+  if (r == null || !object(body)) return null;
+  const decision =
+    r.decision !== null && DECIDED.has(r.decision.status) ? (r.decision as Decision) : null;
   if (body.action === "enable" && object(body.manifest)) {
     return {
       action: "enable",
       manifest: manifestHash(body.manifest as unknown as Manifest),
       submittedAt: r.submittedAt,
-      expiresAt: body.expires_at,
+      decision,
     };
   }
   if (body.action === "disable" && typeof body.manifest_hash === "string") {
@@ -176,7 +184,7 @@ function registrationFact(r: RegistrationRow | null): StateFacts["registration"]
       action: "disable",
       manifest: body.manifest_hash,
       submittedAt: r.submittedAt,
-      expiresAt: body.expires_at,
+      decision,
     };
   }
   return null;
@@ -296,7 +304,15 @@ export class ConsoleService {
       };
     });
     const state = await this.stateOf(s);
-    return { ...strategyJson(s, state), state, versions, readKeys: slots };
+    const trade = manifest === null ? [] : tradeSlots(manifest);
+    const tradeKeys = trade.length === 0 ? [] : await this.t.tradeKeys(s.id);
+    return {
+      ...strategyJson(s, state),
+      state,
+      versions,
+      readKeys: slots,
+      tradeKeys: trade.filter((slot) => tradeKeys.includes(slot)),
+    };
   }
 
   private async listed(rows: StrategyRow[]) {
@@ -309,6 +325,7 @@ export class ConsoleService {
     if (s.kind !== "agent") return { state: "taken_off", slots: [] };
     const manifest = await this.approvedManifest(s);
     const slots = manifest === null ? [] : readSlots(manifest);
+    const trade = manifest === null ? [] : tradeSlots(manifest);
     const keys = await this.t.readKeys(s.id);
     const previous = new Map(
       (await this.t.manifestsOf(s.id)).map((m) => [
@@ -324,14 +341,14 @@ export class ConsoleService {
         requestedAt: r.requestedAt,
       }));
     return deriveState({
-      now: new Date(),
-      holdSeconds: this.limits.holdSeconds ?? 10,
       enabled: s.enabled,
       approved: s.approvedHash,
       requests,
       registration: registrationFact(await this.t.latestRegistration(s.id)),
       readSlots: slots,
       readKeys: slots.filter((slot) => keys[`okx_read:${slot}`] !== undefined),
+      tradeSlots: trade,
+      tradeKeys: trade.length === 0 ? [] : await this.t.tradeKeys(s.id),
     });
   }
 

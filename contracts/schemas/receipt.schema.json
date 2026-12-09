@@ -2,14 +2,20 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://sunshine.local/contracts/receipt.schema.json",
   "title": "Receipt",
-  "description": "What the signing machine did. Receipts form one chain: each names the hash of the one before.",
+  "description": "What the signing machine did. Receipts form one chain: each names the hash of the one before. Most are about an item; a decision about a strategy registration or a trade key request names that instead, with its strategy (and slot), never anything of a key.",
   "type": "object",
   "additionalProperties": false,
   "required": ["id", "body", "signature"],
   "properties": {
-    "id": { "$ref": "defs.schema.json#/$defs/hash" },
-    "signature": { "$ref": "defs.schema.json#/$defs/signature" },
-    "body": { "$ref": "#/$defs/body" }
+    "id": {
+      "$ref": "defs.schema.json#/$defs/hash"
+    },
+    "signature": {
+      "$ref": "defs.schema.json#/$defs/signature"
+    },
+    "body": {
+      "$ref": "#/$defs/body"
+    }
   },
   "$defs": {
     "body": {
@@ -17,14 +23,22 @@
       "additionalProperties": false,
       "required": ["version", "type", "seq", "prev", "ts", "status"],
       "properties": {
-        "version": { "const": 1 },
-        "type": { "const": "receipt" },
-        "seq": { "$ref": "defs.schema.json#/$defs/counter" },
+        "version": {
+          "const": 1
+        },
+        "type": {
+          "const": "receipt"
+        },
+        "seq": {
+          "$ref": "defs.schema.json#/$defs/counter"
+        },
         "prev": {
           "description": "Hash of the previous receipt; 64 zeros for the first.",
           "$ref": "defs.schema.json#/$defs/hash"
         },
-        "ts": { "$ref": "defs.schema.json#/$defs/timestamp" },
+        "ts": {
+          "$ref": "defs.schema.json#/$defs/timestamp"
+        },
         "status": {
           "enum": [
             "accepted",
@@ -35,24 +49,180 @@
             "canceled",
             "expired",
             "voided",
+            "held",
+            "applied",
+            "undone",
+            "refused",
             "chain_head"
           ]
         },
-        "item": { "$ref": "defs.schema.json#/$defs/hash" },
-        "detail": { "type": "string", "maxLength": 500 },
+        "item": {
+          "$ref": "defs.schema.json#/$defs/hash"
+        },
+        "detail": {
+          "type": "string",
+          "maxLength": 500
+        },
         "fill": {
           "type": "object",
           "additionalProperties": false,
           "required": ["size", "avg_price"],
           "properties": {
-            "size": { "$ref": "defs.schema.json#/$defs/decimal" },
-            "avg_price": { "$ref": "defs.schema.json#/$defs/decimal" }
+            "size": {
+              "$ref": "defs.schema.json#/$defs/decimal"
+            },
+            "avg_price": {
+              "$ref": "defs.schema.json#/$defs/decimal"
+            }
           }
+        },
+        "registration": {
+          "description": "The id of the strategy registration this decision is about.",
+          "$ref": "defs.schema.json#/$defs/hash"
+        },
+        "key_request": {
+          "description": "The id of the trade key request this decision is about.",
+          "$ref": "defs.schema.json#/$defs/hash"
+        },
+        "strategy": {
+          "$ref": "defs.schema.json#/$defs/strategy"
+        },
+        "slot": {
+          "$ref": "defs.schema.json#/$defs/slot"
+        },
+        "hold_ends": {
+          "description": "When the hold ends, as the signer computes it; written again when a restart starts the hold again.",
+          "$ref": "defs.schema.json#/$defs/timestamp"
         }
       },
-      "if": { "properties": { "status": { "const": "chain_head" } } },
-      "then": { "not": { "required": ["item"] } },
-      "else": { "required": ["item"] }
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "enum": [
+                  "accepted",
+                  "rejected",
+                  "sent",
+                  "working",
+                  "filled",
+                  "canceled",
+                  "expired",
+                  "voided"
+                ]
+              }
+            }
+          },
+          "then": {
+            "required": ["item"],
+            "not": {
+              "anyOf": [
+                {
+                  "required": ["registration"]
+                },
+                {
+                  "required": ["key_request"]
+                },
+                {
+                  "required": ["strategy"]
+                },
+                {
+                  "required": ["slot"]
+                },
+                {
+                  "required": ["hold_ends"]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "chain_head"
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": ["item"]
+                },
+                {
+                  "required": ["registration"]
+                },
+                {
+                  "required": ["key_request"]
+                },
+                {
+                  "required": ["strategy"]
+                },
+                {
+                  "required": ["slot"]
+                },
+                {
+                  "required": ["hold_ends"]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "enum": ["held", "applied", "undone", "refused"]
+              }
+            }
+          },
+          "then": {
+            "required": ["strategy"],
+            "not": {
+              "required": ["item"]
+            },
+            "oneOf": [
+              {
+                "required": ["registration"],
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": ["key_request"]
+                    },
+                    {
+                      "required": ["slot"]
+                    }
+                  ]
+                }
+              },
+              {
+                "required": ["key_request", "slot"],
+                "not": {
+                  "required": ["registration"]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "held"
+              }
+            }
+          },
+          "then": {
+            "required": ["hold_ends"]
+          },
+          "else": {
+            "not": {
+              "required": ["hold_ends"]
+            }
+          }
+        }
+      ]
     }
   }
 }

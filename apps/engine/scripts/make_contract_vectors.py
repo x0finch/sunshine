@@ -75,11 +75,65 @@ def bodies() -> list[tuple[str, str, dict]]:
         "item": parent,
         "fill": {"size": "12", "avg_price": "0.0155"},
     }
+    # Decisions about a strategy registration and a trade key request: chained like any other,
+    # naming the request and its strategy (and slot), never anything of a key.
+    registration = "5e" * 32
+    key_request = "7c" * 32
+    held = {
+        "version": 1,
+        "type": "receipt",
+        "seq": 2,
+        "prev": body_hash(receipt1),
+        "ts": "2026-12-08T09:04:00Z",
+        "status": "held",
+        "registration": registration,
+        "strategy": "SmaStrike-001",
+        "hold_ends": "2026-12-08T09:04:10Z",
+    }
+    applied = {
+        "version": 1,
+        "type": "receipt",
+        "seq": 3,
+        "prev": body_hash(held),
+        "ts": "2026-12-08T09:04:10Z",
+        "status": "applied",
+        "registration": registration,
+        "strategy": "SmaStrike-001",
+        "detail": "SmaStrike-001 is live on sma-strike",
+    }
+    key_held = {
+        "version": 1,
+        "type": "receipt",
+        "seq": 4,
+        "prev": body_hash(applied),
+        "ts": "2026-12-08T09:05:00Z",
+        "status": "held",
+        "key_request": key_request,
+        "strategy": "SmaStrike-001",
+        "slot": "main-trade",
+        "hold_ends": "2026-12-08T09:05:10Z",
+    }
+    key_refused = {
+        "version": 1,
+        "type": "receipt",
+        "seq": 5,
+        "prev": body_hash(key_held),
+        "ts": "2026-12-08T09:05:10Z",
+        "status": "refused",
+        "key_request": key_request,
+        "strategy": "SmaStrike-001",
+        "slot": "main-trade",
+        "detail": "trade key 1a2b3c4d refused: withdrawal permission",
+    }
     return [
         ("item.v2", "open a short put", open_item),
         ("item.v2", "reprice the order above", reprice),
         ("receipt", "first receipt of the chain", receipt0),
         ("receipt", "second receipt, chained to the first", receipt1),
+        ("receipt", "a registration held, with the end of its hold", held),
+        ("receipt", "the registration applied", applied),
+        ("receipt", "a trade key request held, naming its slot", key_held),
+        ("receipt", "the trade key refused, with the reason", key_refused),
     ]
 
 

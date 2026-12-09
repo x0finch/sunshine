@@ -11,6 +11,7 @@ import {
 } from "./contracts.ts";
 import { setup } from "xstate";
 import { holding, type HoldEvent } from "./hold.ts";
+import type { DecisionStatus } from "./types.ts";
 import { verifyApproval } from "./passkey.ts";
 import type { PasskeyConfig } from "./passkey.ts";
 import type { StoredRegistration } from "./ports.ts";
@@ -121,6 +122,8 @@ export const registrationMachine = setup({
   },
   actions: {
     apply: () => {},
+    // The decision's receipt, in the same transaction as what it records.
+    receipt: (_, _params: { status: DecisionStatus; detail?: string }) => {},
     alert: (_, _params: { message: string }) => {},
     notify: (_, _params: { kind: RegistrationNotice; detail?: string }) => {},
   },
@@ -130,26 +133,48 @@ export const registrationMachine = setup({
   states: {
     received: {
       on: {
-        VERIFIED: "holding",
+        VERIFIED: {
+          target: "holding",
+          actions: { type: "receipt", params: { status: "held" } },
+        },
         // Never held: nothing was approved that verified.
         REFUSED: {
           target: "refused",
-          actions: {
-            type: "alert",
-            params: ({ event }) => ({ message: `refused: ${event.reason}` }),
-          },
+          actions: [
+            {
+              type: "receipt",
+              params: ({ event }) => ({ status: "refused", detail: event.reason }),
+            },
+            {
+              type: "alert",
+              params: ({ event }) => ({ message: `refused: ${event.reason}` }),
+            },
+          ],
         },
       },
     },
     holding: holding({
       RELEASE: {
         target: "applied",
-        actions: ["apply", { type: "notify", params: { kind: "applied" } }],
+        actions: [
+          "apply",
+          { type: "receipt", params: { status: "applied" } },
+          { type: "notify", params: { kind: "applied" } },
+        ],
       },
-      UNDO: { target: "undone", actions: { type: "notify", params: { kind: "undone" } } },
+      UNDO: {
+        target: "undone",
+        actions: [
+          { type: "receipt", params: { status: "undone" } },
+          { type: "notify", params: { kind: "undone" } },
+        ],
+      },
       EXPIRE: {
         target: "refused",
-        actions: { type: "notify", params: { kind: "refused", detail: "refused: expired" } },
+        actions: [
+          { type: "receipt", params: { status: "refused", detail: "expired" } },
+          { type: "notify", params: { kind: "refused", detail: "refused: expired" } },
+        ],
       },
     }),
     applied: { type: "final" },

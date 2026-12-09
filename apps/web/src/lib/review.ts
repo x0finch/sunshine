@@ -32,6 +32,8 @@ export interface StrategyDetail {
   versions: { hash: string; approved: boolean; submittedAt: string }[];
   /** Read slot to its key's fingerprint, null while the slot waits for a key. */
   readKeys: Record<string, string | null>;
+  /** Trade slots the signer applied a key for, as its receipts say. */
+  tradeKeys: string[];
 }
 
 export interface RiskFile {

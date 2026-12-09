@@ -1,6 +1,7 @@
 // A strategy's state, defined once in contracts/strategy_states.json and derived here from
-// facts already in the databases; the supervisor derives the same states in Python, and both
-// reproduce contracts/vectors/strategy_state.json. Nothing stores it.
+// facts already in the databases, the signer's receipts among them; the supervisor derives
+// the same states in Python, and both reproduce contracts/vectors/strategy_state.json.
+// Nothing stores it.
 import definition from "../../../../contracts/strategy_states.json";
 
 export type StateId =
@@ -15,13 +16,22 @@ export type StateId =
 
 export interface StrategyState {
   state: StateId;
-  /** The read slots it waits for; empty in any other state. */
+  /** The slots it waits for; empty in any other state. */
   slots: string[];
+  /** When the signer's hold ends, as its `held` receipt says; only in `held`. */
+  hold_ends?: string;
+  /** The signer's reason; only in `refused`. */
+  reason?: string;
+}
+
+/** The latest receipt the signer wrote about a registration. */
+export interface Decision {
+  status: "held" | "applied" | "undone" | "refused";
+  detail?: string;
+  hold_ends?: string;
 }
 
 export interface StateFacts {
-  now: Date;
-  holdSeconds: number;
   enabled: boolean;
   approved: string | null;
   /** Enable requests, each with the `previous` of the manifest it names. */
@@ -31,45 +41,52 @@ export interface StateFacts {
     action: "enable" | "disable";
     manifest: string;
     submittedAt: string;
-    expiresAt: string;
+    decision: Decision | null;
   } | null;
   readSlots: string[];
   readKeys: string[];
+  tradeSlots: string[];
+  tradeKeys: string[];
 }
 
 const at = (iso: string) => Date.parse(iso);
 
 export function deriveState(f: StateFacts): StrategyState {
   const open = f.requests.filter((r) => r.manifest !== f.approved && r.previous === f.approved);
-  const reg = f.registration;
-  const now = f.now.getTime();
+  // Only an enable's decision changes what the strategy is: a disable is off at once.
+  const enable = f.registration?.action === "enable" ? f.registration : null;
+  const decided = enable?.decision ?? null;
+  const refused = (d: Decision): StrategyState =>
+    d.detail === undefined
+      ? { state: "refused", slots: [] }
+      : { state: "refused", slots: [], reason: d.detail };
+  if (decided?.status === "held") {
+    return decided.hold_ends === undefined
+      ? { state: "held", slots: [] }
+      : { state: "held", slots: [], hold_ends: decided.hold_ends };
+  }
   if (f.enabled && f.approved !== null) {
-    if (
-      reg !== null &&
-      reg.action === "enable" &&
-      reg.manifest === f.approved &&
-      now < at(reg.submittedAt) + f.holdSeconds * 1000
-    ) {
-      return { state: "held", slots: [] };
+    if (enable !== null && decided !== null && enable.manifest === f.approved) {
+      if (decided.status === "undone") return { state: "taken_off", slots: [] };
+      if (decided.status === "refused") return refused(decided);
     }
-    const missing = f.readSlots.filter((s) => !f.readKeys.includes(s));
+    const missing = [
+      ...f.readSlots.filter((s) => !f.readKeys.includes(s)),
+      ...f.tradeSlots.filter((s) => !f.tradeKeys.includes(s)),
+    ];
     if (missing.length > 0) return { state: "waiting_for_keys", slots: missing };
     return { state: open.length > 0 ? "new_version" : "running", slots: [] };
   }
   if (
-    reg !== null &&
-    reg.action === "enable" &&
-    at(reg.expiresAt) <= now &&
-    !open.some((r) => at(r.requestedAt) > at(reg.submittedAt))
+    enable !== null &&
+    decided?.status === "refused" &&
+    !open.some((r) => at(r.requestedAt) > at(enable.submittedAt))
   ) {
-    return { state: "refused", slots: [] };
+    return refused(decided);
   }
   if (open.length > 0) return { state: "enable_requested", slots: [] };
   return { state: f.approved !== null ? "taken_off" : "draft", slots: [] };
 }
-
-/** The states in which the strategy is enabled with an approved manifest: its process runs. */
-export const RUNS: ReadonlySet<StateId> = new Set(definition.runs as StateId[]);
 
 /** Each state's one Chinese label, from the contract. */
 export const LABEL = Object.fromEntries(definition.states.map((s) => [s.id, s.label])) as Record<
@@ -77,6 +94,12 @@ export const LABEL = Object.fromEntries(definition.states.map((s) => [s.id, s.la
   string
 >;
 
-/** What the console shows for a state: its label, and the slots it waits for. */
-export const stateText = (s: StrategyState): string =>
-  s.slots.length > 0 ? `${LABEL[s.state]}：${s.slots.join(", ")}` : LABEL[s.state];
+const clock = (iso: string) => `${iso.slice(0, 10)} ${iso.slice(11, 19)} UTC`;
+
+/** What the console shows for a state: its label, then the slots, the hold's end or the reason. */
+export function stateText(s: StrategyState): string {
+  if (s.slots.length > 0) return `${LABEL[s.state]}：${s.slots.join(", ")}`;
+  if (s.hold_ends !== undefined) return `${LABEL[s.state]}：至 ${clock(s.hold_ends)}`;
+  if (s.reason !== undefined) return `${LABEL[s.state]}：${s.reason}`;
+  return LABEL[s.state];
+}

@@ -55,6 +55,11 @@ export class HoldClock {
     else if (!this.until.has(id)) this.start(id);
   }
 
+  /** When the hold of `id` ends, in milliseconds; undefined when it is not in one. */
+  ends(id: string): number | undefined {
+    return this.until.get(id);
+  }
+
   holds(id: string): boolean {
     return this.until.has(id);
   }

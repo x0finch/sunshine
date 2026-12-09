@@ -621,10 +621,6 @@ describe("a strategy's state, as the human and its agent read it", () => {
       enabled,
       approved,
     ]);
-  // The console's view of the signer's hold, as long or as short as a test needs.
-  const inHold = () => service({ ...LIMITS, holdSeconds: 3600 });
-  const pastHold = () => service({ ...LIMITS, holdSeconds: 0 });
-
   async function submitted() {
     const m = hosted({ id: id("Agent"), subaccount: sub() });
     await console_.submitBundle("agent-a", { bundle: BUNDLE });
@@ -634,59 +630,97 @@ describe("a strategy's state, as the human and its agent read it", () => {
   }
 
   test("follows a request, approval, its hold, keys, a next version and taking it off", async () => {
+    const s = service();
     const m = await submitted();
     const h = manifestHash(m);
-    expect(await stateOf(pastHold(), m.id)).toEqual({ state: "draft", slots: [] });
+    expect(await stateOf(s, m.id)).toEqual({ state: "draft", slots: [] });
 
     await console_.requestEnable("agent-a", { strategy: m.id, manifest: h });
-    expect(await stateOf(pastHold(), m.id)).toEqual({ state: "enable_requested", slots: [] });
+    expect(await stateOf(s, m.id)).toEqual({ state: "enable_requested", slots: [] });
 
-    // Signed, and not applied yet: still waiting for approval as far as anything shows.
-    await console_.register({
-      registration: await buildEnableV2(m, ITEM_KEY),
-      assertion: ASSERTION,
-    });
-    expect(await stateOf(inHold(), m.id)).toEqual({ state: "enable_requested", slots: [] });
+    // Signed, and not decided by the signer yet: still waiting for approval as far as anything shows.
+    const signed = await buildEnableV2(m, ITEM_KEY);
+    await console_.register({ registration: signed, assertion: ASSERTION });
+    expect(await stateOf(s, m.id)).toEqual({ state: "enable_requested", slots: [] });
 
+    // The signer holds it; the supervisor may apply it meanwhile.
+    const about = { strategy: m.id, registration: signed.id };
+    await host.decision("held", about, { hold_ends: "2026-12-09T00:10:00Z" });
     await supervisor(m.id, true, h);
-    expect(await stateOf(inHold(), m.id)).toEqual({ state: "held", slots: [] });
-    expect(await stateOf(pastHold(), m.id)).toEqual({
-      state: "waiting_for_keys",
-      slots: ["main-read"],
+    expect(await stateOf(s, m.id)).toEqual({
+      state: "held",
+      slots: [],
+      hold_ends: "2026-12-09T00:10:00Z",
     });
-    expect(await inHold().humanStrategy(m.id)).toMatchObject({ running: true });
+    expect(await s.humanStrategy(m.id)).toMatchObject({ running: true });
+
+    // Applied: both slots of the manifest wait, the read slot first.
+    await host.decision("applied", about, { detail: `${m.id} is live on ${m.subaccount}` });
+    expect(await stateOf(s, m.id)).toEqual({
+      state: "waiting_for_keys",
+      slots: ["main-read", "main-trade"],
+    });
 
     await main(
       "INSERT INTO strategy_secrets (strategy, kind, sealed, public_info) VALUES ($1, 'okx_read:main-read', 'SEALED', 'fp0123456789')",
       [m.id],
     );
-    expect(await stateOf(pastHold(), m.id)).toEqual({ state: "running", slots: [] });
+    expect(await stateOf(s, m.id)).toEqual({ state: "waiting_for_keys", slots: ["main-trade"] });
+
+    // A trade key the signer held and then refused is no key; one it applied is.
+    const trade = (request: string) => ({
+      strategy: m.id,
+      key_request: request,
+      slot: "main-trade",
+    });
+    await host.decision("held", trade("7a".repeat(32)), { hold_ends: "2026-12-09T00:20:00Z" });
+    await host.decision("refused", trade("7a".repeat(32)), { detail: "expired" });
+    expect(await stateOf(s, m.id)).toEqual({ state: "waiting_for_keys", slots: ["main-trade"] });
+    await host.decision("held", trade("7b".repeat(32)), { hold_ends: "2026-12-09T00:30:00Z" });
+    await host.decision("applied", trade("7b".repeat(32)), { detail: "stored" });
+    expect(await stateOf(s, m.id)).toEqual({ state: "running", slots: [] });
 
     const next = { ...m, title: "the next version", previous: h };
     await console_.submitManifest("agent-a", { manifest: next, settings: SETTINGS });
     await console_.requestEnable("agent-a", { strategy: m.id, manifest: manifestHash(next) });
-    expect(await stateOf(pastHold(), m.id)).toEqual({ state: "new_version", slots: [] });
+    expect(await stateOf(s, m.id)).toEqual({ state: "new_version", slots: [] });
 
     await supervisor(m.id, false, h);
     // Taken off with the next version asked for: that request waits for approval.
-    expect(await stateOf(pastHold(), m.id)).toEqual({ state: "enable_requested", slots: [] });
-    expect(await pastHold().humanStrategy(m.id)).toMatchObject({ running: false });
+    expect(await stateOf(s, m.id)).toEqual({ state: "enable_requested", slots: [] });
+    expect(await s.humanStrategy(m.id)).toMatchObject({ running: false });
   });
 
-  test("taken off with nothing asked, and refused when a signed enable expires unapplied", async () => {
+  test("taken off with nothing asked, refused with the signer's reason, undone in its hold", async () => {
+    const s = service();
     const m = await submitted();
     const h = manifestHash(m);
     await supervisor(m.id, false, h);
-    expect(await stateOf(pastHold(), m.id)).toEqual({ state: "taken_off", slots: [] });
+    expect(await stateOf(s, m.id)).toEqual({ state: "taken_off", slots: [] });
 
     const other = await submitted();
     await console_.requestEnable("agent-a", { strategy: other.id, manifest: manifestHash(other) });
     const signed = await buildEnableV2(other, ITEM_KEY);
-    // What a human signed, read back after its expiry: the supervisor never applied it.
-    await items(
-      "INSERT INTO registrations (id, strategy, body, credential_id, authenticator_data, client_data_json, signature) VALUES ($1, $2, $3, 'c', 'a', 'j', 's')",
-      [signed.id, other.id, JSON.stringify({ ...signed.body, expires_at: "2026-01-01T00:00:00Z" })],
+    await console_.register({ registration: signed, assertion: ASSERTION });
+    await host.decision(
+      "refused",
+      { strategy: other.id, registration: signed.id },
+      {
+        detail: "expired",
+      },
     );
-    expect(await stateOf(pastHold(), other.id)).toEqual({ state: "refused", slots: [] });
+    expect(await stateOf(s, other.id)).toEqual({ state: "refused", slots: [], reason: "expired" });
+
+    // Undone in its hold after the supervisor applied it: taken off, though the row says enabled.
+    const third = await submitted();
+    const h3 = manifestHash(third);
+    await console_.requestEnable("agent-a", { strategy: third.id, manifest: h3 });
+    const undone = await buildEnableV2(third, ITEM_KEY);
+    await console_.register({ registration: undone, assertion: ASSERTION });
+    const about = { strategy: third.id, registration: undone.id };
+    await host.decision("held", about, { hold_ends: "2026-12-09T00:40:00Z" });
+    await supervisor(third.id, true, h3);
+    await host.decision("undone", about);
+    expect(await stateOf(s, third.id)).toEqual({ state: "taken_off", slots: [] });
   });
 });
