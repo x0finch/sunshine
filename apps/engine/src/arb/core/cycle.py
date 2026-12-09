@@ -5,13 +5,36 @@ from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from enum import StrEnum
+from typing import Protocol
 
 from arb.core.chaser import Alert, Cancel, Chaser, ChaserAction, ChaserParams, Finished, Submit
 from arb.core.decision import Action, Decision, StrategyParams, decide
-from arb.core.ports import DecisionRecord, Events, MarketView, Store
-from arb.core.types import Intent
+from arb.core.ports import DecisionRecord, MarketView
+from arb.core.types import Intent, OrderIntent, Position
 from arb.risk.gate import Rejection
-from arb.risk.router import OrderRouter
+from arb.risk.router import Routed
+
+
+class Orders(Protocol):
+    """Where the cycle's orders go: the `OrderRouter`, or a hosted node's own orders."""
+
+    def submit(self, intent: OrderIntent, now: datetime) -> Routed | Rejection: ...
+    def cancel(self, order_id: str, request_id: str | None = None) -> None: ...
+    def cancel_all(self) -> None: ...
+
+
+class Decisions(Protocol):
+    """Where each day's decision is kept, so a day is decided once."""
+
+    def get_decision(self, day: date) -> DecisionRecord | None: ...
+    def save_decision(self, record: DecisionRecord) -> None: ...
+
+
+class Notices(Protocol):
+    def alert(self, message: str) -> None: ...
+    def decision(
+        self, record: DecisionRecord, position: Position | None, equity: Decimal | None
+    ) -> None: ...
 
 
 class Phase(StrEnum):
@@ -35,9 +58,9 @@ class DailyCycle:
         params: StrategyParams,
         chaser_params: ChaserParams,
         market: MarketView,
-        router: OrderRouter,
-        store: Store,
-        events: Events,
+        router: Orders,
+        store: Decisions,
+        events: Notices,
         check_time: time,
         catchup: timedelta,
         not_ready_alert_after: timedelta = timedelta(minutes=5),

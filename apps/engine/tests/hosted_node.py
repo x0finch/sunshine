@@ -181,6 +181,7 @@ class HostedNode:
         settings: dict[str, Any],
         okx: FakeOkx,
         strategy: str = "Agent-001",
+        env: dict[str, str] | None = None,
     ) -> None:
         """`directory` holds `sock/orders.sock`, served by the test's warden."""
         # A node started again in the same directory finds its code there as before.
@@ -206,6 +207,7 @@ class HostedNode:
                 "HOSTED_OKX_WS_URL": WS_URL,
                 # The fake venue's authority, for this process only.
                 "SSL_CERT_FILE": str(directory / "ca.pem"),
+                **(env or {}),
             },
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,

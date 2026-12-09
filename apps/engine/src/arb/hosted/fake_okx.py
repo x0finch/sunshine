@@ -4,7 +4,9 @@ A hosted strategy runs in a NautilusTrader node whose OKX data client must conne
 strategy starts. Where the real venue cannot be used (the self-test in the image, the tests),
 this serves the little of OKX V5 that client needs: the instrument list over HTTPS, under a
 certificate authority made on the spot, and the public and business WebSockets, which
-acknowledge subscriptions and push one quote or index price for each.
+acknowledge subscriptions and push one quote or index price for each. For the built-in
+seller run as a hosted strategy it also serves the public REST endpoints that strategy
+reads: hourly index candles, the options' tickers, marks and deltas.
 
 The WebSockets are served without TLS (`WS_URL`; port 443 all the same, the only port the
 proxy opens). The adapter's WebSocket client accepts only publicly trusted certificates:
@@ -24,8 +26,9 @@ import ssl
 import tempfile
 import threading
 import time
-from collections.abc import Sequence
-from datetime import UTC, datetime, timedelta
+from collections.abc import Callable, Mapping, Sequence
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
@@ -88,6 +91,7 @@ def _certificates(hosts: Sequence[str]) -> tuple[bytes, bytes, bytes]:
             ),
             critical=True,
         )
+        .add_extension(x509.SubjectKeyIdentifier.from_public_key(ca_key.public_key()), False)
         .sign(ca_key, hashes.SHA256())
     )
     key = ec.generate_private_key(ec.SECP256R1())
@@ -104,6 +108,11 @@ def _certificates(hosts: Sequence[str]) -> tuple[bytes, bytes, bytes]:
         .add_extension(
             x509.ExtendedKeyUsage([x509.oid.ExtendedKeyUsageOID.SERVER_AUTH]), critical=False
         )
+        # Python 3.13 verifies strictly by default and wants these key identifiers.
+        .add_extension(
+            x509.AuthorityKeyIdentifier.from_issuer_public_key(ca_key.public_key()), False
+        )
+        .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), False)
         .sign(ca_key, hashes.SHA256())
     )
     pem = serialization.Encoding.PEM
@@ -179,9 +188,19 @@ SWAP = {
 
 
 class FakeOkx:
-    def __init__(self, options: Sequence[str], bid: str = "0.0150", ask: str = "0.0160") -> None:
+    def __init__(
+        self,
+        options: Sequence[str],
+        bid: str = "0.0150",
+        ask: str = "0.0160",
+        index: Callable[[date], str] = lambda _day: INDEX_PRICE,
+        deltas: Mapping[str, str] | None = None,
+    ) -> None:
         self._options = [_option(symbol) for symbol in options]
         self._bid, self._ask = bid, ask
+        # The index on each day, for its hourly candles; and each option's delta.
+        self._index = index
+        self._deltas = dict(deltas or {})
         ca, cert, key = _certificates(HOSTS)
         # What a client must trust to accept this server as the venue.
         self.ca_pem = ca
@@ -217,10 +236,15 @@ class FakeOkx:
         url = urlsplit(request.path)
         if url.path.startswith("/ws/"):
             return None
-        data: list[dict[str, Any]] = []
+        query = {k: v[0] for k, v in parse_qs(url.query).items()}
+        data: list[Any] = []
         if url.path == "/api/v5/public/instruments":
-            kind = parse_qs(url.query).get("instType", [""])[0]
+            kind = query.get("instType", "")
             data = self._options if kind == "OPTION" else [SWAP] if kind == "SWAP" else []
+        elif url.path == "/api/v5/market/history-index-candles":
+            data = self._candles(query.get("after"), int(query.get("limit", "100")))
+        else:
+            data = self._market(url.path, query.get("instId"))
         body = json.dumps({"code": "0", "msg": "", "data": data}).encode()
         headers = Headers(
             [
@@ -230,6 +254,37 @@ class FakeOkx:
             ]
         )
         return Response(200, "OK", headers, body)
+
+    def _candles(self, after: str | None, limit: int) -> list[list[str]]:
+        """Hourly index candles, newest first, for the last 40 days; `after` pages back."""
+        newest = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
+        end = newest if after is None else datetime.fromtimestamp(int(after) / 1000, UTC)
+        if after is not None:
+            end -= timedelta(hours=1)
+        rows: list[list[str]] = []
+        at = end
+        while len(rows) < limit and at > newest - timedelta(days=40):
+            price = self._index(at.date())
+            rows.append([str(int(at.timestamp() * 1000)), price, price, price, price, "1"])
+            at -= timedelta(hours=1)
+        return rows
+
+    def _market(self, path: str, symbol: str | None) -> list[dict[str, str]]:
+        """Book, mark and delta of the listed options, as the public REST endpoints give them."""
+        ts = str(int(time.time() * 1000))
+        rows = []
+        for option in self._options:
+            name = option["instId"]
+            if symbol is not None and name != symbol:
+                continue
+            if path in ("/api/v5/market/tickers", "/api/v5/market/ticker"):
+                rows.append({"instId": name, "bidPx": self._bid, "askPx": self._ask, "ts": ts})
+            elif path == "/api/v5/public/mark-price":
+                mark = str((Decimal(self._bid) + Decimal(self._ask)) / 2)
+                rows.append({"instId": name, "markPx": mark, "ts": ts})
+            elif path == "/api/v5/public/opt-summary" and name in self._deltas:
+                rows.append({"instId": name, "deltaBS": self._deltas[name], "ts": ts})
+        return rows
 
     def _stream(self, connection: ServerConnection) -> None:
         with contextlib.suppress(ConnectionClosed):
