@@ -44,7 +44,7 @@ psql -q $PG/signersim -c "ALTER ROLE signer_state LOGIN PASSWORD 'state-sim';"
 (cd $R/apps/web && WEB_DATABASE_OWNER_URL=$PG/websim pnpm -s db:migrate)
 (cd $R/apps/engine && DATABASE_URL=$PG/mainsim uv run -q python -m arb.cli migrate 2>/dev/null)
 psql -q $PG/mainsim -c "ALTER ROLE arb_supervisor LOGIN PASSWORD 'arbsup-sim'; ALTER ROLE arb_control LOGIN PASSWORD 'control-sim';"
-rm -f $S/checks.txt $S/signer.json $S/passkey.json $S/*.png $S/*.log
+rm -f $S/agent-token.txt $S/agent-proposed.json $S/agent-orders-done $S/token-revoked $S/agent-finished $S/human-done $S/checks.txt $S/signer.json $S/passkey.json $S/*.png $S/*.log
 
 node $S/fake-okx.mjs > $S/okx.log 2>&1 &
 docker run -d --name sim-web --network host -e PORT=3210 -e WEB_DATABASE_URL=$PG/websim \
@@ -76,7 +76,9 @@ docker run -d --name sim-sup --network host --cap-add SYS_ADMIN --cap-add NET_AD
   -e CONTROL_DATABASE_URL=postgresql://arb_control:control-sim@$H/mainsim \
   -e ENGINE_CONTROL_TOKEN=$CONTROL_TOKEN -e ENGINE_CONTROL_HOST=127.0.0.1 \
   -e SIGNER_RECEIPT_PUBLIC_KEY=$RECEIPT_PUB -e SIM_MAIN_DSN=$PG/mainsim \
-  -e SUPERVISOR_CHILD_MODULE=engine_sim -e PYTHONPATH=/sim sunshine-engine-v2 >/dev/null
+  -e SUPERVISOR_CHILD_MODULE=engine_sim -e PYTHONPATH=/sim \
+  -e OKX_REST_BASE_URL=http://localhost:4200 -e HOSTED_STAND_IN_VENUE=1 \
+  -e DRY_RUN=false -e TRADING_ENABLED=true sunshine-engine-v2 >/dev/null
 
 for i in $(seq 60); do curl -s --noproxy '*' -o /dev/null http://localhost:8081/v1/strategies && break; sleep 1; done
 # The signer starts knowing no strategy: each is registered later by a human's passkey.
@@ -96,7 +98,10 @@ docker run -d --name sim-signer --network host -v $S/signer-config.json:/config/
   -e SIGNER_MASTER_KEY=$SIGNER_MASTER -e SIGNER_INTAKE_KEY=$SIGNER_INTAKE_KEY \
   sunshine-signer >/dev/null
 
-for i in $(seq 240); do docker logs sim-sup 2>&1 | grep -q "stopped SmaStrike\|REJECTED\|timed out" && break; sleep 1; done
+# The outside agent works only through the console's MCP endpoint, with the token the human
+# issues on the Agents page.
+(cd $R/apps/engine && uv run -q python $HERE/mcp_agent.py $S http://localhost:3210 2>&1 | grep --line-buffered -v UV_NATIVE > $S/agent.log) &
+for i in $(seq 1500); do [ -f $S/human-done ] && break; kill -0 $HUMAN 2>/dev/null || break; sleep 1; done
 sleep 1
 docker logs sim-sup > $S/supervisor.log 2>&1; docker logs sim-signer > $S/signer.log 2>&1
 {
@@ -115,7 +120,13 @@ docker logs sim-sup > $S/supervisor.log 2>&1; docker logs sim-signer > $S/signer
   echo "rows holding a plaintext secret: $(psql $PG/mainsim -tAc "SELECT count(*) FROM strategy_secrets WHERE sealed LIKE '%sim-%'") (main), $(psql $PG/itemsim -tAc "SELECT count(*) FROM receipts WHERE body::text LIKE '%sim-%secret%'") (item store)"
   echo "engine role reading key requests: $(psql postgresql://item_engine:engine-sim@$H/itemsim -tAc 'SELECT count(*) FROM key_requests' 2>&1 | head -1)"
   echo "supervisor role reading fills: $(psql postgresql://arb_supervisor:arbsup-sim@$H/mainsim -tAc 'SELECT count(*) FROM fills' 2>&1 | head -1)"
-  echo "agent (through the control API, as the console will over MCP):"
+  echo "outside agent, over MCP:"
+  sed 's/^/  /' $S/agent.log
+  echo "  hosted code that ran: $(docker logs sim-sup 2>&1 | grep -o "Agent-Hosted-001: code [0-9a-f]* laid out" | sort -u | tr '\n' ' ')"
+  echo "  unapproved code version $(head -c 12 $S/agent-unapproved-code.txt 2>/dev/null) laid out: $(docker logs sim-sup 2>&1 | grep -c "code $(head -c 12 $S/agent-unapproved-code.txt 2>/dev/null) laid out") times"
+  echo "  hosted seller in its confinement: $(docker logs sim-sup 2>&1 | grep -o "rehearsal seller [a-z ]*[A-Za-z]*" | sort -u | tr '\n' ';')"
+  echo "  remote host: $(docker logs sim-sup 2>&1 | grep -m1 -o "remote hosts[^\"]*")"
+  echo "agent (through the control API directly):"
   (cd $R/apps/engine && uv run -q python $HERE/agent.py "$CONTROL_TOKEN" "$PG/mainsim" 2>&1 | grep -v UV_NATIVE) | sed 's/^/  /'
   echo "hosted code confinement (in the engine image, hostile strategies):"
   docker run --rm --cap-add SYS_ADMIN --cap-add NET_ADMIN sunshine-engine-v2 python -m arb.hosted.selftest 2>&1 | grep "^PASS\|^FAIL\|passed," | sed 's/^/  /'
@@ -126,7 +137,7 @@ docker logs sim-sup > $S/supervisor.log 2>&1; docker logs sim-signer > $S/signer
 } > $S/checks.tmp && mv $S/checks.tmp $S/checks.txt
 wait $HUMAN
 kill $LOGS 2>/dev/null
-for f in okx human signer supervisor; do echo "== $f"; grep -v "UV_NATIVE\|GET /\|POST /" $S/$f.log | cut -c1-220; done
+for f in okx human agent signer supervisor; do echo "== $f"; grep -v "UV_NATIVE\|GET /\|POST /" $S/$f.log | cut -c1-220; done
 echo "== checks"; cat $S/checks.txt
 if [ -n "${REHEARSAL_VIDEO:-}" ]; then
   webm=$(ls -t $REHEARSAL_VIDEO/*.webm | head -1)

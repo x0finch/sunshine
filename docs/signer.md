@@ -237,7 +237,16 @@ are in `v2-setup.md`.
   manifest live here, naming that manifest's hash, in its subaccount; the key is stored
   under `subaccount/slot` and used only for that slot's orders. Until a slot holds a key the
   signer refuses that slot's items ("no trade key for slot …"), so the order a human follows
-  is: approve the manifest, enter its keys, then orders.
+  is: approve the manifest, enter its keys, then orders. The human need not wait between the
+  steps:
+  - a key request for a strategy whose enable is stored but not yet applied (in its hold, or
+    behind another registration's) waits for it, instead of being refused as "no approved
+    manifest here";
+  - an item for a slot whose trade key was entered but is not settled yet (waiting, or in its
+    hold) waits unchecked, like an item during its strategy's enable. The supervisor starts
+    a strategy as soon as its read key is stored, so its first order can arrive while the
+    trade key from the same request is still held; it is checked when the key is stored, and
+    refused as above if the key is refused or undone.
 - The Telegram confirmation of a version 2 enable shows the mode, the manifest's short
   code, for a hosted strategy the code bundle's short code, the trade slots and every limit.
 

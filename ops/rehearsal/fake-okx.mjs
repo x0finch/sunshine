@@ -1,25 +1,63 @@
-// A fake OKX V5 for the local rehearsal: accepts signed orders, fills each on its second query.
+// A fake OKX V5 for the local rehearsal: accepts signed orders, fills each on its second query,
+// and answers the reads a strategy's gate makes (contract terms, book, mark, delta, index,
+// equity, positions). Each throwaway key names an account: `sim-trade-<x>` trades on account
+// <x>, `sim-read-<x>` reads it, so every strategy in the run has a book of its own.
 import http from "node:http";
 
 const orders = new Map(); // clOrdId -> order
+const positions = new Map(); // account -> Map(instId -> signed contracts)
 let seq = 0;
 const log = (...a) => console.log(new Date().toISOString(), "fake-okx", ...a);
+
+// The one option every agent strategy trades in the run, as `arb.hosted.fake_okx` names it
+// for the hosted node's streams: a put struck at 100000, expiring 14 days from today.
+const day = new Date(Date.now() + 14 * 86400e3);
+const yymmdd = day.toISOString().slice(2, 10).replaceAll("-", "");
+const OPTION = `BTC-USD-${yymmdd}-100000-P`;
+const expTime = Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate(), 8);
+const BID = "0.015";
+const ASK = "0.016";
+const MARK = "0.0155";
+
+const option = (instId) => ({
+  instType: "OPTION", instId, instFamily: "BTC-USD", uly: "BTC-USD", optType: "P",
+  stk: "100000", expTime: String(expTime), ctVal: "1", ctMult: "0.01", ctValCcy: "BTC",
+  lotSz: "1", minSz: "1", tickSz: "0.0001", state: "live",
+});
+
+const accountOf = (key, kind) =>
+  typeof key === "string" && key.startsWith(`sim-${kind}-`) ? key.slice(`sim-${kind}-`.length) : null;
 
 http
   .createServer(async (req, res) => {
     let body = "";
     for await (const c of req) body += c;
     const url = new URL(req.url, "http://x");
+    const q = (k) => url.searchParams.get(k);
     const send = (o) => {
       res.setHeader("content-type", "application/json");
       res.end(JSON.stringify(o));
     };
+    const ok = (data) => send({ code: "0", msg: "", data });
+    const ts = String(Date.now());
     if (url.pathname === "/api/v5/public/mark-price") {
-      return send({ code: "0", msg: "", data: [{ markPx: "0.0155" }] });
+      return ok([{ instId: q("instId") ?? OPTION, markPx: MARK, ts }]);
     }
     if (url.pathname === "/api/v5/public/instruments") {
       // A coin-margined BTC option: 0.01 BTC a contract.
-      return send({ code: "0", msg: "", data: [{ instId: url.searchParams.get("instId"), ctVal: "1", ctMult: "0.01", ctValCcy: "BTC" }] });
+      return ok([option(q("instId") ?? OPTION)]);
+    }
+    if (url.pathname === "/api/v5/market/ticker") {
+      return ok([{ instId: q("instId"), bidPx: BID, askPx: ASK, ts }]);
+    }
+    if (url.pathname === "/api/v5/market/tickers") {
+      return ok([{ instId: OPTION, bidPx: BID, askPx: ASK, ts }]);
+    }
+    if (url.pathname === "/api/v5/public/opt-summary") {
+      return ok([{ instId: OPTION, deltaBS: "-0.3", ts }]);
+    }
+    if (url.pathname === "/api/v5/market/index-tickers") {
+      return ok([{ instId: q("instId"), idxPx: "100000", ts }]);
     }
     for (const h of ["ok-access-key", "ok-access-sign", "ok-access-timestamp", "ok-access-passphrase"]) {
       if (!req.headers[h]) return send({ code: "50113", msg: `missing ${h}`, data: [] });
@@ -27,45 +65,55 @@ http
     if (req.headers["x-simulated-trading"] !== "1") {
       return send({ code: "50101", msg: "not a demo request", data: [] });
     }
+    const key = req.headers["ok-access-key"];
     if (url.pathname === "/api/v5/account/config") {
       // Test keys: the trade key may trade from a bound IP, the read key may only read.
-      const key = req.headers["ok-access-key"];
-      const perm = key === "sim-trade-key" ? "read_only,trade" : key === "sim-read-key" ? "read_only" : "";
+      const perm = accountOf(key, "trade") ? "read_only,trade" : accountOf(key, "read") ? "read_only" : "";
       log("account/config for", key, "->", perm || "unknown key");
       if (!perm) return send({ code: "50111", msg: "Invalid OK-ACCESS-KEY", data: [] });
-      return send({ code: "0", msg: "", data: [{ perm, ip: "127.0.0.1" }] });
+      return ok([{ perm, ip: "127.0.0.1" }]);
+    }
+    const reader = accountOf(key, "read") ?? accountOf(key, "trade");
+    if (url.pathname === "/api/v5/account/balance") {
+      const ccy = q("ccy") ?? "BTC";
+      return ok([{ mgnRatio: "", details: [{ ccy, eq: "1", mgnRatio: "" }] }]);
+    }
+    if (url.pathname === "/api/v5/account/positions") {
+      const held = positions.get(reader) ?? new Map();
+      return ok([...held].filter(([, pos]) => pos !== 0).map(([instId, pos]) => ({ instId, pos: String(pos), upl: "0" })));
     }
     if (url.pathname === "/api/v5/trade/order" && req.method === "POST") {
       const o = JSON.parse(body);
       const ordId = String(++seq);
-      if (req.headers["ok-access-key"] !== "sim-trade-key") {
-        log("refused order from key", req.headers["ok-access-key"]);
+      const account = accountOf(key, "trade");
+      if (!account) {
+        log("refused order from key", key);
         return send({ code: "1", msg: "", data: [{ sCode: "50120", sMsg: "no trade permission" }] });
       }
-      orders.set(o.clOrdId, { ...o, ordId, state: "live", queries: 0 });
-      log("placed", o.clOrdId, o.side, o.sz, "@", o.px, o.instId);
-      return send({ code: "0", msg: "", data: [{ ordId, sCode: "0", sMsg: "" }] });
+      orders.set(o.clOrdId, { ...o, ordId, account, state: "live", queries: 0 });
+      log("placed", o.clOrdId, o.side, o.sz, "@", o.px, o.instId, "on", account);
+      return ok([{ ordId, sCode: "0", sMsg: "" }]);
     }
     if (url.pathname === "/api/v5/trade/order" && req.method === "GET") {
-      const o = orders.get(url.searchParams.get("clOrdId"));
+      const o = orders.get(q("clOrdId"));
       if (!o) return send({ code: "51603", msg: "Order does not exist", data: [] });
       o.queries += 1;
       if (o.state === "live" && o.queries >= 2) {
         o.state = "filled";
-        log("filled", o.clOrdId);
+        const held = positions.get(o.account) ?? new Map();
+        const signed = (o.side === "sell" ? -1 : 1) * Number(o.sz);
+        held.set(o.instId, (held.get(o.instId) ?? 0) + signed);
+        positions.set(o.account, held);
+        log("filled", o.clOrdId, o.side, o.sz, o.instId, "on", o.account);
       }
       const filled = o.state === "filled";
-      return send({
-        code: "0",
-        msg: "",
-        data: [{ ordId: o.ordId, state: o.state, accFillSz: filled ? o.sz : "0", avgPx: filled ? o.px : "" }],
-      });
+      return ok([{ ordId: o.ordId, state: o.state, accFillSz: filled ? o.sz : "0", avgPx: filled ? o.px : "" }]);
     }
     if (url.pathname === "/api/v5/trade/cancel-order") {
       const o = orders.get(JSON.parse(body).clOrdId);
       if (o && o.state === "live") o.state = "canceled";
-      return send({ code: "0", msg: "", data: [{ sCode: "0", sMsg: "" }] });
+      return ok([{ sCode: "0", sMsg: "" }]);
     }
     send({ code: "404", msg: "unknown path", data: [] });
   })
-  .listen(4200, () => log("listening on 4200"));
+  .listen(4200, () => log("listening on 4200; agent strategies trade", OPTION));

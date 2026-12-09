@@ -249,13 +249,103 @@ async function type(locator, text) {
   await page.getByRole("button", { name: "用通行密钥下线" }).click();
   await answer(page).waitFor({ timeout: 15000 });
   await say(page, "The signer revokes its key and cancels its orders; the supervisor stops it");
-  for (let i = 0; i < 30 && !fs.existsSync(`${dir}/checks.txt`); i++) await page.waitForTimeout(1000);
+  await page.waitForTimeout(3000);
   await page.reload({ waitUntil: "networkidle" });
   await page.screenshot({ path: `${dir}/7-off.png` });
   await card(page, "Taken off", [
     ["Signer", logLines("signer.log", /registration/)],
     ["Supervisor", logLines("supervisor.log", /registration|stopped SmaStrike/)],
   ], 6000);
+  // ---- Agent strategies: an outside agent proposes over MCP, the human decides. ----------
+  const waitFile = async (name, secs = 600) => {
+    for (let i = 0; i < secs && !fs.existsSync(`${dir}/${name}`); i++) await page.waitForTimeout(1000);
+    if (!fs.existsSync(`${dir}/${name}`)) throw new Error(`no ${name}`);
+    return fs.readFileSync(`${dir}/${name}`, "utf8").trim();
+  };
+  // Every order waiting for a human, approved as it appears, until `doneFile` exists.
+  const approveOrders = async (doneFile, secs = 900) => {
+    let approved = 0;
+    // An approved order stays on the list during its hold; it is approved once.
+    const done = new Set();
+    for (let i = 0; i < secs / 2 && !fs.existsSync(`${dir}/${doneFile}`); i++) {
+      await page.goto(`${base}/`);
+      await page.waitForTimeout(1500);
+      const hrefs = await page.locator('a[href^="/approve/"]').evaluateAll((as) => as.map((a) => a.getAttribute("href")));
+      const href = hrefs.find((h) => !done.has(h));
+      if (href === undefined) continue;
+      done.add(href);
+      await go(page, `${base}${href}`, "An agent strategy's order waits for a human");
+      const approve = page.getByRole("button", { name: "用通行密钥批准" });
+      await approve.waitFor();
+      for (let j = 0; j < 20 && !(await approve.isEnabled()); j++) await page.waitForTimeout(250);
+      if (approved === 0) await page.screenshot({ path: `${dir}/10-agent-order.png` });
+      await approve.click();
+      await page.waitForURL(`${base}/`);
+      approved += 1;
+      log("approved agent order", href);
+    }
+    return approved;
+  };
+
+  await go(page, `${base}/agents`, "9. Issue a token for an outside agent: read, propose, trade");
+  await type(page.getByLabel("名称", { exact: true }), "rehearsal-agent");
+  await page.getByRole("checkbox", { name: "下单" }).click();
+  await page.getByRole("button", { name: "创建并显示令牌" }).click();
+  const token = (await page.getByTestId("token").innerText()).trim();
+  await page.screenshot({ path: `${dir}/8-agent-token.png` });
+  fs.writeFileSync(`${dir}/agent-token.txt`, token);
+  log("agent token issued");
+
+  const proposed = JSON.parse(await waitFile("agent-proposed.json"));
+  log("agent proposed", JSON.stringify(proposed));
+  const strategies = { hosted: "Agent-Hosted-001", remote: "Agent-Remote-001" };
+  for (const kind of ["hosted", "remote"]) {
+    await go(page, `${base}/manifest/${proposed[kind]}`, `10. Review the ${kind} strategy and approve it`);
+    const sign = page.getByRole("button", { name: "用通行密钥批准并上线" });
+    // The supervisor makes the strategy's item key within a few seconds of the proposal.
+    for (let i = 0; i < 30 && !(await sign.isVisible()); i++) {
+      await page.waitForTimeout(2000);
+      await page.reload({ waitUntil: "networkidle" });
+    }
+    try {
+      await sign.waitFor({ timeout: 10000 });
+    } catch (e) {
+      await page.screenshot({ path: `${dir}/9-manifest-${kind}-failed.png`, fullPage: true });
+      log(`${kind} manifest page without its button:`, (await page.locator("main").innerText()).slice(-1200));
+      throw e;
+    }
+    if (kind === "hosted") await page.screenshot({ path: `${dir}/9-manifest.png`, fullPage: true });
+    await sign.click();
+    await answer(page).waitFor({ timeout: 15000 });
+    log(`${kind} manifest page says:`, await answer(page).innerText());
+    await page.waitForTimeout(3000);
+
+    const id = strategies[kind];
+    await go(page, `${base}/keys/${id}`, `11. Enter the ${kind} strategy's keys, one per slot`);
+    const account = `agent${kind}`;
+    for (const [slot, prefix] of [["main-trade", "sim-trade"], ["main-read", "sim-read"]]) {
+      await type(page.getByLabel(`${slot} · API Key`, { exact: true }), `${prefix}-${account}`);
+      await type(page.getByLabel(`${slot} · Secret Key`, { exact: true }), `${prefix}-${account}-secret`);
+      await type(page.getByLabel(`${slot} · Passphrase（口令）`, { exact: true }), `${prefix}-${account}-pass`);
+    }
+    await page.getByRole("button", { name: "加密并用通行密钥批准" }).click();
+    await answer(page).waitFor({ timeout: 15000 });
+    log(`${kind} keys page says:`, await answer(page).innerText());
+  }
+
+  caption = "12. The agent strategies' orders wait for a human";
+  const approved = await approveOrders("agent-orders-done");
+  log("agent orders approved:", approved);
+
+  await go(page, `${base}/agents`, "13. Revoke the agent's token");
+  await page.getByRole("button", { name: "吊销" }).first().click();
+  await page.waitForTimeout(2000);
+  fs.writeFileSync(`${dir}/token-revoked`, "yes");
+  log("agent token revoked");
+  await waitFile("agent-finished", 120);
+  fs.writeFileSync(`${dir}/human-done`, "yes");
+  for (let i = 0; i < 120 && !fs.existsSync(`${dir}/checks.txt`); i++) await page.waitForTimeout(1000);
+
   const checks = fs.existsSync(`${dir}/checks.txt`)
     ? fs.readFileSync(`${dir}/checks.txt`, "utf8").trim().split("\n")
     : [];

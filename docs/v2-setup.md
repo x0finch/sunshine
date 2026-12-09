@@ -2,7 +2,18 @@
 
 Everything here handles a key, a password or an approval, so an agent does not do it.
 Work through it in order. The whole path can be rehearsed locally first, with throwaway
-keys and a fake OKX: see `ops/rehearsal/run.sh`.
+keys and a fake OKX: see `ops/rehearsal/run.sh`. It plays every part from the deploy
+images: the human in a browser with a virtual passkey, the built-in strategy (a stand-in
+process) through approval, hold and fill, and an outside agent that works only through the
+console's MCP endpoint with a token the human issues. The agent proposes a hosted
+NautilusTrader strategy and a remote one; the human approves both and enters their keys;
+the hosted strategy, confined, places its own order through its warden, and the agent sends
+the remote one's; the human approves both and they fill. Then come the refusals: a request
+id reused for another order, a close outside the manifest's price band (passed by the gate,
+rejected by the signer), a code version never approved (it never runs), and the revoked
+token. The hosted node meets a stand-in venue behind its egress proxy
+(`HOSTED_STAND_IN_VENUE=1`, refused when `ARB_ENV` is live), and the gates read the fake OKX
+(`OKX_REST_BASE_URL`, likewise refused for a live remote host).
 
 ## What runs where
 
@@ -185,13 +196,14 @@ manifest names, and the risk file in the release with the hash it names. A new v
 manifest is a new hash; the approved one keeps running until you approve the new one, and
 the new one must name the approved one as `previous`. Keys follow the approval: a read key
 is accepted only for a `read` slot of the approved manifest, and the strategy waits until
-every read slot holds one. Until the remote host (batch 5) exists, an approved remote
-strategy logs `approved; waits for a remote host` and starts nothing.
+every read slot holds one.
 
 ### Approving an agent's strategy
 
 The order is always: approve the manifest, enter the keys its slots name, and only then
-does the strategy start.
+does the strategy start. You can enter the keys as soon as the approval is sent: the signer
+keeps a key request until the approval has left its hold, and a strategy's first order
+until its trade key has left its own (`docs/signer.md`).
 
 1. **审批** lists, under "Agent 申请上线的策略", each version an agent asked
    you to look at: the agent's name, the strategy, hosted (托管) or remote (远程), and the manifest's short
@@ -359,6 +371,28 @@ requests in a host's hands at once; `AGENT_MAX_QUEUED_ORDERS` is gone with the q
 agent reads an order through the same host, by `request_id`: the first event is the host's
 answer, every later one a receipt. While a strategy is taken off, its host does not run and
 its orders cannot be read over MCP; the items and receipts stay in the item store.
+
+A hosted strategy's agent reads its orders the same way: the warden also listens in
+`REMOTE_SOCK_DIR`, on a socket that answers what became of a request and the latest orders
+and refuses every order request. Orders of a hosted strategy come only from its code.
+
+**A remote strategy's host has no network of its own.** It runs in a network namespace with
+only a loopback, like hosted code, and reaches what it needs through Unix sockets the
+supervisor lays out in `REMOTE_NET_BASE` (`/run/sunshine/remote-net/<strategy>`), a
+directory only the unprivileged uid may enter:
+
+- the venue's REST host (`www.okx.com`) through the same default-deny egress proxy as hosted
+  code (`<strategy>/egress`), for the gate's own reads with the read key;
+- the item store, and the main database when `DATABASE_URL` is set, through fixed routes
+  (`<strategy>/tunnel`, `arb.hosted.tunnel`). Each route leads to the one host and port of the
+  supervisor's own URL, never to anything a manifest or the host chooses. The host keeps the
+  database's name for TLS and only dials it at the route's loopback port.
+
+At start the supervisor logs `remote hosts: network confined`, or `remote hosts refused:
+<why>` where it cannot make a network namespace (it needs `CAP_SYS_ADMIN` and
+`CAP_NET_ADMIN`); then no remote strategy's host starts. `python -m arb.hosted.selftest`
+checks that such a host reaches its database through its route and cannot reach that
+database, or any other address, directly.
 
 Migration `0010_drop_order_requests.sql` removes `order_requests` and `order_events`; run
 `uv run python -m arb.cli migrate` before starting this release.
@@ -562,9 +596,6 @@ has only met a fake venue so far; this is its first contact with OKX.
 - A warden or remote host loads the risk state (trading state, today's order counts) from
   the main database when it starts and then keeps its own copy, as a built-in strategy
   does. If the main database is down at start, the process does not start.
-- `ops/rehearsal/run.sh` does not yet send an agent's order request end to end (batch 8);
-  the path is covered by the engine's tests, with a real PostgreSQL behind the look-up by
-  request id (`tests/test_databases_pg.py`).
 - A hosted node has met OKX's public API only: its instruments and quote streams, through
   the real egress proxy, with no key. With a read key the framework's data client sends the
   same public requests (it did not log in when given one against the stand-in venue); the
