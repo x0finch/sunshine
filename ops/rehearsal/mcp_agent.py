@@ -1,11 +1,10 @@
 """The rehearsal's outside agent: everything it does goes through the console's MCP endpoint.
 
 It waits for the token a human issues on the Agents page, proposes a hosted strategy (the
-built-in option seller as a hosted template: a bundle of one file that names it, settings,
-manifest) and a remote one, and a second code version that is never approved. Once a human
-has approved both and entered their keys, it trades the remote strategy and watches the
-hosted one decide its day and trade, then tries what must be refused. Every check is one line
-on stdout.
+setup guide's example: a bundle of one file, settings, manifest) and a remote one, and a
+second code version that is never approved. Once a human has approved both and entered their
+keys, it trades the remote strategy and watches the hosted one trade, then tries what must be
+refused. Every check is one line on stdout.
 
 Run from apps/engine:
     uv run python ../../ops/rehearsal/mcp_agent.py <work directory> <console URL>
@@ -27,15 +26,14 @@ from arb.hosted.fake_okx import rehearsal_option
 from arb.items.codec import body_hash
 
 WORK, CONSOLE = Path(sys.argv[1]), sys.argv[2]
-CONFIG = Path(__file__).resolve().parents[2] / "apps" / "engine" / "config"
+ROOT = Path(__file__).resolve().parents[2]
+CONFIG = ROOT / "apps" / "engine" / "config"
 STARTED = datetime.now(UTC)
 OPTION = rehearsal_option(STARTED)
-# The hosted strategy's code: the built-in seller, named by the one file of its bundle.
-TEMPLATE = """from arb.runtime.hosted_seller import HostedSeller as SmaStrike
-from arb.runtime.hosted_seller import HostedSellerConfig as SmaStrikeConfig
-
-__all__ = ["SmaStrike", "SmaStrikeConfig"]
-"""
+# The hosted strategy's code: the example in the setup guide, as an agent would copy it.
+_GUIDE = (ROOT / "docs" / "v2-setup.md").read_text().split("### Writing a hosted strategy", 1)[1]
+EXAMPLE = _GUIDE.split("```python\n", 1)[1].split("```", 1)[0]
+ENTRY = "strategy:Seller"
 HOSTED, REMOTE = "Agent-Hosted-001", "Agent-Remote-001"
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 token = ""
@@ -163,13 +161,11 @@ def main() -> None:
         },
     )
 
-    bundle = {"version": 1, "type": "code_bundle", "files": {"strategy.py": TEMPLATE}}
-    # Its day is decided at the start of this hour, so the run sees it decide now; the other
-    # settings are those of `config/strategy.sma_strike.yaml` in the image.
-    settings = {"check_time_utc": f"{STARTED:%H}:00"}
+    bundle = {"version": 1, "type": "code_bundle", "files": {"strategy.py": EXAMPLE}}
+    settings = {"instrument": f"{OPTION}.OKX", "contracts": "1"}
     error, out = call("submit_code_bundle", bundle=bundle)
     say(f"agent submits hosted code over MCP: {'refused ' + str(out) if error else 'stored'}")
-    code = {"hash": body_hash(bundle), "entry": "strategy:SmaStrike"}
+    code = {"hash": body_hash(bundle), "entry": ENTRY}
     hosted = manifest(HOSTED, "hosted", "sub-agent-hosted", code, settings)
     error, out = call("submit_manifest", manifest=hosted, settings=settings)
     hosted_hash = out["hash"] if not error else ""
@@ -258,20 +254,20 @@ def main() -> None:
             if hosted_status in ("filled", "rejected", "voided"):
                 break
         time.sleep(3)
-    say(f"hosted seller's own open, read over MCP: {hosted_status}")
+    say(f"hosted strategy's own open, read over MCP: {hosted_status}")
 
     # A second code version of the hosted strategy, proposed but never approved.
     other = {
         "version": 1,
         "type": "code_bundle",
-        "files": {"strategy.py": TEMPLATE + "\n# UNAPPROVED VERSION\n"},
+        "files": {"strategy.py": EXAMPLE + "\n# UNAPPROVED VERSION\n"},
     }
     call("submit_code_bundle", bundle=other)
     unapproved = manifest(
         HOSTED,
         "hosted",
         "sub-agent-hosted",
-        {"hash": body_hash(other), "entry": "strategy:SmaStrike"},
+        {"hash": body_hash(other), "entry": ENTRY},
         settings,
     )
     unapproved["previous"] = hosted_hash

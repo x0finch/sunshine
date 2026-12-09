@@ -1,4 +1,4 @@
-"""Stand-ins for the venue and the live node exist only in a local rehearsal.
+"""Stand-ins for the venue exist only in a local rehearsal.
 
 `ops/rehearsal` names itself with ARB_ENV=rehearsal. Anywhere else (ARB_ENV unset, demo,
 sandbox or live) each override is refused: the supervisor will not start, and the egress
@@ -20,7 +20,6 @@ from arb.supervisor.__main__ import rehearsal_stand_ins
 
 NOT_REHEARSAL = ({}, {"ARB_ENV": "demo"}, {"ARB_ENV": "sandbox"}, {"ARB_ENV": "live"})
 OVERRIDES = (
-    {"SUPERVISOR_CHILD_MODULE": "engine_sim"},
     {"HOSTED_STAND_IN_VENUE": "1"},
     {"OKX_REST_BASE_URL": "http://localhost:4200"},
 )
@@ -39,11 +38,7 @@ def test_the_supervisor_names_the_stand_ins_of_a_rehearsal() -> None:
     env = {"ARB_ENV": "rehearsal"}
     for override in OVERRIDES:
         env.update(override)
-    assert rehearsal_stand_ins(env) == [
-        "SUPERVISOR_CHILD_MODULE",
-        "HOSTED_STAND_IN_VENUE",
-        "OKX_REST_BASE_URL",
-    ]
+    assert rehearsal_stand_ins(env) == ["HOSTED_STAND_IN_VENUE", "OKX_REST_BASE_URL"]
     assert rehearsal_stand_ins({"ARB_ENV": "live"}) == []
 
 

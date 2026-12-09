@@ -110,13 +110,6 @@ async function post(path: string, data: unknown): Promise<void> {
   }
 }
 
-export const saveStrategy = createServerFn({ method: "POST" })
-  .validator((input: { [key: string]: Json }) => input)
-  .handler(async ({ data }) => {
-    await signedIn();
-    await post("/v1/strategies", data);
-  });
-
 export const submitRegistration = createServerFn({ method: "POST" })
   .validator((input: { registration: { [key: string]: Json }; assertion: Assertion }) => input)
   .handler(async ({ data }) => {

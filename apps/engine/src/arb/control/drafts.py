@@ -387,8 +387,9 @@ class DraftService:
             raise BadRequest(
                 f"{sid} trades in {existing.subaccount}; a new subaccount is a new strategy"
             )
+        # A retired `rule` row can never run again, so it holds no subaccount.
         if any(
-            s.id != sid and s.subaccount == manifest["subaccount"]
+            s.id != sid and s.kind != "rule" and s.subaccount == manifest["subaccount"]
             for s in self._tables.strategies()
         ):
             # Not named: it may be another agent's.

@@ -12,8 +12,9 @@ const log = (...a) => console.log(new Date().toISOString(), "fake-okx", ...a);
 
 // The options every strategy in the run trades, as `arb.hosted.fake_okx.rehearsal_options`
 // names them for the hosted node's reads: puts struck at 90000 and 100000, expiring 14 days
-// from today. The remote strategy trades the one at 100000; the built-in seller, hosted,
-// picks the one at 90000 (the index is above its average there too).
+// from today. The remote strategy and the agent's hosted one trade the one at 100000; the
+// option seller, started from its template, picks the one at 90000 (the index is above its
+// average there too).
 const day = new Date(Date.now() + 14 * 86400e3);
 const yymmdd = day.toISOString().slice(2, 10).replaceAll("-", "");
 const STRIKES = { "90000": "-0.2", "100000": "-0.5" }; // strike -> delta
@@ -22,9 +23,9 @@ const expTime = Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate
 const BID = "0.015";
 const ASK = "0.016";
 const MARK = "0.0155";
-// The hosted seller sizes from its equity: 0.01 BTC sells one contract, within the signer's
+// The option seller sizes from its equity: 0.01 BTC sells one contract, within the signer's
 // rules. Every other account holds 1 BTC.
-const EQUITY = { agenthosted: "0.01" };
+const EQUITY = { sma: "0.01" };
 // What OKX answers for an instrument id it does not list, such as one with the framework's
 // venue suffix: a stand-in that accepted any id let such a bug through once.
 const UNKNOWN = { code: "51001", msg: "Instrument ID does not exist", data: [] };

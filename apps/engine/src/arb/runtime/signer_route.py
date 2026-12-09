@@ -1,8 +1,8 @@
 """Builds the signing-machine route and the console's control API from the environment.
 
-Set ITEM_STORE_URL and orders leave as signed items for the signing machine; leave it unset
-and the node trades through its own execution client as before. The strategy's signing key
-arrives as a seed from the process manager; this module never logs it.
+A warden or a remote host sends its strategy's orders as signed items for the signing
+machine. The strategy's signing key arrives as a seed from the process manager; this module
+never logs it.
 """
 
 from __future__ import annotations

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Local rehearsal of the whole v2 path, every component as its own process and DB role:
-# fake OKX, console, a human with a virtual passkey, supervisor (with control API and a
-# stand-in strategy process as children), signer.
+# fake OKX, console, a human with a virtual passkey, supervisor (with the control API, and each
+# strategy's warden and confined node as its children), signer.
 #
 # Needs: Docker, Node 26 with Playwright's Chromium, and a scratch PostgreSQL superuser URL:
 #   docker build -t sunshine-signer -f apps/signer/Dockerfile .
@@ -17,7 +17,7 @@ R=$(cd "$(dirname "$0")/../.." && pwd)
 HERE=$R/ops/rehearsal
 S=${REHEARSAL_DIR:-$(mktemp -d)}
 chmod 755 "$S"
-cp $HERE/fake-okx.mjs $HERE/browser.cjs $HERE/engine_sim.py "$S"/
+cp $HERE/fake-okx.mjs $HERE/browser.cjs "$S"/
 export NO_PROXY=localhost,127.0.0.1,::1 no_proxy=localhost,127.0.0.1,::1
 PG=${REHEARSAL_PG:?set REHEARSAL_PG to a scratch PostgreSQL superuser URL}
 H=${PG#postgresql://*@}
@@ -75,9 +75,8 @@ docker run -d --name sim-sup --network host --cap-add SYS_ADMIN --cap-add NET_AD
   -e APPROVAL_PASSKEY="$(cat $S/passkey.json)" \
   -e CONTROL_DATABASE_URL=postgresql://arb_control:control-sim@$H/mainsim \
   -e ENGINE_CONTROL_TOKEN=$CONTROL_TOKEN -e ENGINE_CONTROL_HOST=127.0.0.1 \
-  -e SIGNER_RECEIPT_PUBLIC_KEY=$RECEIPT_PUB -e SIM_MAIN_DSN=$PG/mainsim \
+  -e SIGNER_RECEIPT_PUBLIC_KEY=$RECEIPT_PUB \
   -e DATABASE_URL=postgresql://arb_strategy:strategy-sim@$H/mainsim \
-  -e SUPERVISOR_CHILD_MODULE=engine_sim -e PYTHONPATH=/sim \
   -e OKX_REST_BASE_URL=http://localhost:4200 -e HOSTED_STAND_IN_VENUE=1 \
   -e ARB_ENV=rehearsal -e DRY_RUN=false -e TRADING_ENABLED=true sunshine-engine-v2 >/dev/null
 
@@ -111,7 +110,7 @@ docker logs sim-sup > $S/supervisor.log 2>&1; docker logs sim-signer > $S/signer
   echo "strategies (id | enabled | item key | approved):"
   psql $PG/mainsim -tAc "SELECT id, enabled, left(item_public_key,16), approved_hash IS NOT NULL FROM strategies" | sed 's/^/  /'
   echo "registrations (action | strategy): $(psql $PG/itemsim -tAc "SELECT string_agg(body->>'action' || ' ' || strategy, ', ' ORDER BY pos) FROM registrations")"
-  echo "strategy processes still running: $(docker exec sim-sup python -c "import os; print(sum(b'-m\\x00engine_sim' in open(f'/proc/{p}/cmdline','rb').read() for p in os.listdir('/proc') if p.isdigit()))")"
+  echo "the seller stopped once taken off: $(docker logs sim-sup 2>&1 | grep -c "stopped SmaStrike-001") times"
   echo "key requests left in the item store: $(psql $PG/itemsim -tAc 'SELECT count(*) FROM key_requests')"
   echo "strategy_secrets (strategy | kind | shown | sealed, first 16 chars):"
   psql $PG/mainsim -tAc "SELECT strategy, kind, left(public_info,16), left(sealed,16) FROM strategy_secrets ORDER BY kind" | sed 's/^/  /'
@@ -129,12 +128,12 @@ docker logs sim-sup > $S/supervisor.log 2>&1; docker logs sim-signer > $S/signer
   sed 's/^/  /' $S/agent.log
   echo "  hosted code that ran: $(docker logs sim-sup 2>&1 | grep -o "Agent-Hosted-001: code [0-9a-f]* laid out" | sort -u | tr '\n' ' ')"
   echo "  unapproved code version $(head -c 12 $S/agent-unapproved-code.txt 2>/dev/null) laid out: $(docker logs sim-sup 2>&1 | grep -c "code $(head -c 12 $S/agent-unapproved-code.txt 2>/dev/null) laid out") times"
-  echo "  hosted seller's decision, kept by its warden (main database): $(psql $PG/mainsim -tAc "SELECT string_agg(strategy || ' ' || key || '=' || value, ', ') FROM strategy_state")"
-  echo "  hosted seller's orders (item store: kind | instrument | side | size | price): $(psql $PG/itemsim -tAc "SELECT string_agg((body->'action'->>'kind') || ' ' || (body->'action'->'order'->>'instrument') || ' ' || (body->'action'->'order'->>'side') || ' ' || (body->'action'->'order'->>'size') || ' ' || (body->'action'->'order'->>'price'), '; ' ORDER BY pos) FROM items WHERE strategy = 'Agent-Hosted-001'")"
+  echo "  the seller's decision, kept by its warden (main database): $(psql $PG/mainsim -tAc "SELECT string_agg(strategy || ' ' || key || '=' || value, ', ') FROM strategy_state")"
+  echo "  hosted orders (item store: strategy | kind | instrument | side | size | price): $(psql $PG/itemsim -tAc "SELECT string_agg(strategy || ' ' || (body->'action'->>'kind') || ' ' || (body->'action'->'order'->>'instrument') || ' ' || (body->'action'->'order'->>'side') || ' ' || (body->'action'->'order'->>'size') || ' ' || (body->'action'->'order'->>'price'), '; ' ORDER BY pos) FROM items WHERE strategy IN ('SmaStrike-001', 'Agent-Hosted-001')")"
   # A warden publishes its account every sample_interval_secs (60): wait for the one after
-  # both fills rather than read an older one.
+  # every fill rather than read an older one.
   for i in $(seq 90); do
-    [ "$(psql $PG/mainsim -tAc "SELECT count(*) FROM strategy_accounts WHERE positions <> '[]'")" = 2 ] && break; sleep 1
+    [ "$(psql $PG/mainsim -tAc "SELECT count(*) FROM strategy_accounts WHERE positions <> '[]'")" = 3 ] && break; sleep 1
   done
   echo "  accounts published by the wardens: $(psql $PG/mainsim -tAc "SELECT string_agg(strategy || ' ' || equity || ' ' || positions::text, '; ') FROM strategy_accounts")"
   echo "  strategies held back by an unexplained subaccount: $(docker logs sim-sup 2>&1 | grep -c "does not start: its subaccount") lines"
@@ -146,7 +145,8 @@ docker logs sim-sup > $S/supervisor.log 2>&1; docker logs sim-signer > $S/signer
   echo "  without CAP_SYS_ADMIN: $(docker run --rm sunshine-engine-v2 python -m arb.hosted.selftest --expect-refusal 2>&1 | grep "^PASS\|^FAIL")"
   echo "  supervisor: $(docker logs sim-sup 2>&1 | grep -m1 "hosted mode")"
   sleep 3
-  echo "  agent strategy in the list (id | enabled | approved): $(psql $PG/mainsim -tAc "SELECT id || ' | ' || enabled || ' | ' || (approved_hash IS NOT NULL) FROM strategies WHERE kind = 'agent'")"
+  echo "  strategies in the list (id | kind | enabled | approved): $(psql $PG/mainsim -tAc "SELECT string_agg(id || ' | ' || kind || ' | ' || enabled || ' | ' || (approved_hash IS NOT NULL), '; ' ORDER BY id) FROM strategies")"
+  echo "  version 1 registrations and items: $(psql $PG/itemsim -tAc "SELECT (SELECT count(*) FROM registrations WHERE (body->>'version')::int = 1) || ' registrations, ' || (SELECT count(*) FROM items WHERE (body->>'version')::int = 1) || ' items'")"
 } > $S/checks.tmp && mv $S/checks.tmp $S/checks.txt
 wait $HUMAN
 kill $LOGS 2>/dev/null

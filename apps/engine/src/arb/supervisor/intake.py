@@ -98,21 +98,17 @@ class ReadKeyIntake:
         tables: SecretTables,
         intake_key: ec.EllipticCurvePrivateKey,
         passkey_config: passkey.PasskeyConfig,
-        subaccount_of: Callable[[str], str | None],
+        manifest_of: Callable[[str], Mapping[str, Any] | None],
         now: Callable[[], datetime],
-        manifest_of: Callable[[str], Mapping[str, Any] | None] = lambda _: None,
     ) -> None:
         self._requests = requests
         self._secrets = secrets
         self._tables = tables
         self._key = intake_key
         self._passkey = passkey_config
-        # A strategy's subaccount, from the strategy list; None for one that does not exist.
-        self._subaccount_of = subaccount_of
         self._now = now
-        # An agent strategy's manifest last approved; None when it has none.
+        # A strategy's manifest last approved; None when it has none.
         self._manifest_of = manifest_of
-        self._schema = contract_validator("key_request")
         self._schema_v2 = contract_validator("key_request.v2")
 
     def tick(self) -> list[str]:
@@ -128,21 +124,9 @@ class ReadKeyIntake:
         return changed
 
     def _handle(self, row: KeyRequestRow) -> tuple[str, str | None]:
-        if isinstance(row.body, dict) and row.body.get("version") == 2:
-            return self._handle_v2(row)
-        if row.role != "read":
-            return "refused: not a read-only key", None
-        record = {"id": row.id, "body": row.body, "envelopes": {"read": row.envelope}}
-        if not self._schema.is_valid(record):
-            return "refused: does not match the contract", None
-        body = row.body
-        strategy = body["strategy"]
-        if self._subaccount_of(strategy) != body["subaccount"]:
-            return f"refused: {body['subaccount']} is not {strategy}'s subaccount", None
-        reason = check_request(row.id, body, "read", row.envelope, self._now())
-        if reason is not None:
-            return f"refused: {reason}", None
-        return self._store(row, strategy, None)
+        if not isinstance(row.body, dict) or row.body.get("version") != 2:
+            return "refused: version 1 is retired: a key fills a slot of a manifest", None
+        return self._handle_v2(row)
 
     def _handle_v2(self, row: KeyRequestRow) -> tuple[str, str | None]:
         """A key for one slot of an approved manifest; only a read slot comes here."""
@@ -166,7 +150,7 @@ class ReadKeyIntake:
             return f"refused: {reason}", None
         return self._store(row, strategy, slot)
 
-    def _store(self, row: KeyRequestRow, strategy: str, slot: str | None) -> tuple[str, str | None]:
+    def _store(self, row: KeyRequestRow, strategy: str, slot: str) -> tuple[str, str | None]:
         if self._tables.used(row.id):
             return "refused: request already used", None
         if not passkey.verify(row.id, row.assertion, self._passkey):
@@ -178,5 +162,4 @@ class ReadKeyIntake:
         expires = datetime.fromisoformat(row.body["expires_at"].replace("Z", "+00:00"))
         self._tables.mark_used(row.id, expires)
         self._secrets.put_read_key(strategy, key, row.id, slot)
-        where = strategy if slot is None else f"{strategy} slot {slot}"
-        return f"read key {key.fingerprint()} stored for {where}", strategy
+        return f"read key {key.fingerprint()} stored for {strategy} slot {slot}", strategy

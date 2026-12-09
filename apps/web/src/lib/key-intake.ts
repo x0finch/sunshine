@@ -79,52 +79,6 @@ export async function keyFingerprint(spki: string): Promise<string> {
     .join("");
 }
 
-export interface KeyRequest {
-  id: string;
-  body: {
-    version: 1;
-    type: "key_request";
-    strategy: string;
-    subaccount: string;
-    nonce: string;
-    expires_at: string;
-    envelopes: Partial<Record<Role, string>>;
-  };
-  envelopes: Partial<Record<Role, Envelope>>;
-}
-
-export async function buildRequest(
-  strategy: string,
-  subaccount: string,
-  keys: Partial<Record<Role, ApiKey>>,
-  recipients: Record<Recipient, string>,
-  now = new Date(),
-): Promise<KeyRequest> {
-  const envelopes: Partial<Record<Role, Envelope>> = {};
-  const hashes: Partial<Record<Role, string>> = {};
-  for (const role of ["trade", "read"] as const) {
-    const key = keys[role];
-    if (key === undefined) continue;
-    const e = await sealEnvelope(key, RECIPIENT[role], recipients[RECIPIENT[role]]);
-    envelopes[role] = e;
-    hashes[role] = await itemHash({ ...e });
-  }
-  const nonce = [...crypto.getRandomValues(new Uint8Array(16))]
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
-  const expires = new Date(now.getTime() + 10 * 60_000).toISOString().replace(/\.\d{3}Z$/, "Z");
-  const body: KeyRequest["body"] = {
-    version: 1,
-    type: "key_request",
-    strategy,
-    subaccount,
-    nonce,
-    expires_at: expires,
-    envelopes: hashes,
-  };
-  return { id: await itemHash(body), body, envelopes };
-}
-
 export interface KeyRequestV2 {
   id: string;
   body: {

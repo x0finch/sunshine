@@ -416,7 +416,7 @@ def test_the_supervisor_refuses_a_registration_it_cannot_verify(w: World, change
             "strategy": "Agent-001",
             "subaccount": "sub-agent",
             "item_public_key": "aa" * 32,
-            "config_hash": w.db.by_id["Agent-001"].config_hash(),
+            "config_hash": "ab" * 32,
             "nonce": "0f" * 16,
             "expires_at": "2026-12-08T09:10:00Z",
         }
@@ -541,9 +541,15 @@ def test_a_built_in_strategy_name_cannot_be_taken_by_an_agent(w: World) -> None:
 def test_two_strategies_never_share_a_subaccount(
     w: World, caplog: pytest.LogCaptureFixture
 ) -> None:
+    # A retired version 1 row can never run again, so it holds no subaccount.
     w.db.by_id["SmaStrike-001"] = Strategy(
         "SmaStrike-001", "sma", "arb.runtime.host:OptionSellerHost", "x", {}, None, False, None
     )
+    seller = manifest(id="SmaStrike-002", subaccount="sma")
+    w.propose(seller, "human:u1")
+    assert w.sign(w.registration("enable", seller))[0] == 204
+    assert "SmaStrike-002" in w.book.tick()
+    # Once a strategy is approved there, a second strategy on that subaccount is refused.
     aimed = manifest(mode="remote", id="Agent-009", subaccount="sma")
     status, out = w.call("/v1/agent/manifests", {"manifest": aimed}, "agent-a")
     assert status == 400 and "another strategy's" in out["error"]
@@ -665,6 +671,12 @@ def test_keys_go_only_to_the_slots_of_the_approved_manifest(w: World) -> None:
     bad = {"request": swapped, "assertion": w.passkey.approve(swapped["id"])}
     status, out = w.call("/v1/keys", bad)
     assert status == 400 and "wrong recipient" in out["error"]
+    elsewhere = copy.deepcopy(vector)
+    elsewhere["body"]["subaccount"] = "other"
+    elsewhere["id"] = body_hash(elsewhere["body"])
+    bad = {"request": elsewhere, "assertion": w.passkey.approve(elsewhere["id"])}
+    status, out = w.call("/v1/keys", bad)
+    assert status == 400 and "subaccount" in out["error"]
 
 
 def test_the_console_shows_which_read_slots_still_wait_for_a_key(w: World) -> None:
@@ -707,7 +719,9 @@ VECTOR_MANIFEST = json.loads((CONTRACTS / "manifest.json").read_text())["valid"]
 INTAKE_NOW = datetime(2026, 12, 9, 9, 0, tzinfo=UTC)
 
 
-def intake(manifest_of: Any) -> tuple[ReadKeyIntake, MemoryRequests, SecretStore, SoftPasskey]:
+def intake(
+    manifest_of: Any, now: datetime = INTAKE_NOW
+) -> tuple[ReadKeyIntake, MemoryRequests, SecretStore, SoftPasskey]:
     p, tables, requests = SoftPasskey(), MemorySecrets(), MemoryRequests()
     store = SecretStore(tables, "22" * 32)
     reader = ReadKeyIntake(
@@ -716,9 +730,8 @@ def intake(manifest_of: Any) -> tuple[ReadKeyIntake, MemoryRequests, SecretStore
         tables,
         intake_key(V1_KEYS["supervisor"]),
         p.config,
-        lambda _: None,
-        lambda: INTAKE_NOW,
         manifest_of,
+        lambda: now,
     )
     return reader, requests, store, p
 
@@ -735,14 +748,21 @@ def test_the_supervisor_stores_a_read_key_for_a_read_slot_of_the_approved_manife
     assert reader.tick() == ["SmaStrike-002"]
     key = store.read_key("SmaStrike-002", "main-read")
     assert key is not None and key.secret == "test-secret"
-    # Not under the version 1 name: a version 1 child would never be handed it.
-    assert store.read_key("SmaStrike-002") is None
     requests.items.append(v2_row(p, pos=2))
     assert reader.tick() == []
 
 
 @pytest.mark.parametrize(
-    "change", ["no approved manifest", "another manifest", "trade slot", "unsigned"]
+    "change",
+    [
+        "no approved manifest",
+        "another manifest",
+        "trade slot",
+        "unsigned",
+        "expired",
+        "another subaccount",
+        "version 1",
+    ],
 )
 def test_the_supervisor_refuses_a_read_key_outside_the_approved_manifest(change: str) -> None:
     approved: dict[str, Any] = {"SmaStrike-002": VECTOR_MANIFEST}
@@ -750,10 +770,18 @@ def test_the_supervisor_refuses_a_read_key_outside_the_approved_manifest(change:
         approved = {}
     if change == "another manifest":
         approved = {"SmaStrike-002": {**VECTOR_MANIFEST, "title": "Changed"}}
-    reader, requests, store, p = intake(approved.get)
+    later = INTAKE_NOW + timedelta(days=1) if change == "expired" else INTAKE_NOW
+    reader, requests, store, p = intake(approved.get, later)
     row = v2_row(p, "main-trade" if change == "trade slot" else "main-read")
     if change == "unsigned":
         row = dataclasses.replace(row, assertion=p.approve("cd" * 32))
+    if change in ("another subaccount", "version 1"):
+        # Signed by the passkey as it stands: only what it says is wrong.
+        body = {**row.body, "subaccount": "other"}
+        if change == "version 1":
+            body = {**row.body, "version": 1}
+        rid = body_hash(body)
+        row = dataclasses.replace(row, id=rid, body=body, assertion=p.approve(rid))
     requests.items.append(row)
     assert reader.tick() == []
     assert requests.items == []

@@ -3,19 +3,19 @@
 Everything here handles a key, a password or an approval, so an agent does not do it.
 Work through it in order. The whole path can be rehearsed locally first, with throwaway
 keys and a fake OKX: see `ops/rehearsal/run.sh`. It plays every part from the deploy
-images: the human in a browser with a virtual passkey, the built-in strategy (a stand-in
-process) through approval, hold and fill, and an outside agent that works only through the
-console's MCP endpoint with a token the human issues. The agent proposes a hosted
-strategy (the built-in option seller as a hosted template, below) and a remote one; the
-human approves both and enters their keys; the hosted seller, confined, decides its day
-from the stand-in venue's index and option chain and places its open through its warden,
-and the agent sends the remote one's; the human approves both and they fill. Then come the
+images: the human in a browser with a virtual passkey starts the option seller from its
+template, approves its manifest, enters its keys, and approves its order through the hold
+to the fill; the seller, confined, decides its day from the stand-in venue's index and
+option chain and places its open through its warden. Then an outside agent, working only
+through the console's MCP endpoint with a token the human issues, proposes a hosted
+strategy (the example below) and a remote one; the human approves both and enters their
+keys; each sends one open, the human approves both and they fill. Last the human takes the
+seller off. Then come the
 refusals: a request id reused for another order, a close outside the manifest's price band
 (passed by the gate, rejected by the signer), an order on an instrument id with the
 framework's venue suffix (the stand-in venues, like OKX, refuse any id they do not list), a
 code version never approved (it never runs), and the revoked token. The hosted node meets a stand-in venue behind its egress proxy
-(`HOSTED_STAND_IN_VENUE=1`), the gates read the fake OKX (`OKX_REST_BASE_URL`) and the
-built-in strategy is a stand-in process (`SUPERVISOR_CHILD_MODULE`). Each of these is
+(`HOSTED_STAND_IN_VENUE=1`) and the gates read the fake OKX (`OKX_REST_BASE_URL`). Each of these is
 allowed only with `ARB_ENV=rehearsal`, a value nothing but the rehearsal uses: with any
 other value, or none, the supervisor refuses to start and the egress proxy refuses to serve
 a stand-in. The supervisor logs the ones in use at start (`rehearsal stand-ins: …`).
@@ -127,38 +127,50 @@ the most one agent may send over MCP; see "Connecting an agent" below.
 
 ## 6. Strategies and exchange keys
 
-On the console's **策略** (strategies) page, add the strategy: its id, its OKX subaccount, and which
-reviewed settings and risk files it uses. Within a few seconds the supervisor makes its item
-key and the page shows it.
+The option seller is started from its template; any other strategy is proposed by an agent
+(below). Both are manifests, approved the same way.
+
+On the console's **策略** (strategies) page, **从模板新建** (new from template) takes the
+strategy's id, its OKX subaccount, its settings file and check time (empty keeps the file's
+time), the risk file and the manifest's limits. **提交审核** stores the template's code, the
+settings and the manifest through the control API, as submitted by you, and opens the
+manifest's review page. The form cannot raise a cap: the signer and the gate still apply
+`config/risk*.yaml` and their own rules. Within a few seconds the supervisor makes the
+strategy's item key and the page offers **用通行密钥批准并上线** (approve and put live with
+passkey). Read the page (below), then approve. The signer verifies your passkey itself,
+holds the registration like any approval and only then trusts that item key.
 
 In OKX, for each strategy's subaccount, create two API keys: a trade key with Read and
 Trade only (no Withdraw), bound to the signer's egress IP; a read-only key with Read only,
 bound to the engine's egress IP. The console's key pages do not repeat this; the signer and
 the strategy process check it and refuse a key that is anything else. Start with demo-trading keys (`ARB_ENV=demo`, signer `env: preview`).
 
-On the console's **密钥** (keys) page, check that both fingerprints (签名机公钥指纹, 进程管理器公钥指纹) match step 1, fill in the
-strategy, subaccount and both keys, and approve with your passkey. The keys are encrypted in
-your browser before they leave it, the trade key to the signer and the read-only key to the
-supervisor, and neither is ever shown again. Then:
+On the console's **密钥** (keys) page, open the strategy, check that both fingerprints
+(签名机公钥指纹, 进程管理器公钥指纹) match step 1, fill in one key per slot of its
+manifest, and approve with your passkey. The keys are encrypted in your browser before they
+leave it, each trade slot's key to the signer and each read slot's key to the supervisor,
+and neither is ever shown again. A strategy's keys are its own: a new strategy on a
+subaccount gets new keys, never those entered for an earlier one. Then:
 
 - the signer's bot shows the request with two buttons and applies it after the hold
   (`approval_hold_seconds`; **撤销** drops it, **立即生效** applies it at once), then edits the
   message to `trade key <fingerprint> stored and enabled`, or why it refused (it asks OKX
   first and refuses a key that can withdraw, cannot trade or has no bound IP). Without
   Telegram it logs the same line after the hold;
-- the supervisor logs `read key <fingerprint> stored`.
+- the supervisor logs `read key <fingerprint> stored`, and starts the strategy once every
+  read slot has its key.
 
-Back on **策略**, press **用通行密钥上线** (put live with passkey). The browser recomputes the
-configuration's hash, and your passkey signs it together with the item key. The signer
-verifies your passkey itself, holds the registration like any approval (the bot's buttons
-undo it or apply it at once) and only then trusts that item key (`… is live`). Until then
-the strategy's items are refused as unregistered, though the supervisor has already started
-it; the supervisor verifies it too and starts the strategy process, which refuses to
-start if its key is anything but read-only. **用通行密钥下线** (take off with passkey) revokes the item key
-at the signer, which cancels the strategy's working orders, and stops the process. Open
-positions stay as they are. Changing a live strategy's configuration stops it until you
-approve the new one ("批准后有改动"). Settings and risk caps are reviewed files in
-the release; the form only picks which ones. Nothing is redeployed.
+**用通行密钥下线** (take off with passkey), on the strategy's row, revokes the item key at the
+signer, which cancels the strategy's working orders, and stops it. Open positions stay as
+they are. Nothing is redeployed.
+
+**Switching the option seller to the template.** Strategies the console of version 1 added
+are listed under **已停用（旧版）**: they can no longer run, by any path, and they hold no
+subaccount, so the seller started from its template may use the same subaccount (`sma`),
+with keys of its own. Do it between cycles, after expiry, with the old app taken off first.
+The new seller starts only once `sma` holds nothing its own orders do not explain (the
+start check, below): a position or working order the old app left keeps it from starting,
+and its warden says so in the chat until you close or cancel it by hand.
 
 ### Reading the console
 
@@ -194,7 +206,8 @@ owner. The control API records which agent submitted each and shows an agent onl
 An agent may also ask for its manifest to be enabled; that only puts it on the console's list
 (`GET /v1/enable-requests`) and changes nothing else. No two strategies share a subaccount:
 the control API refuses a manifest in another strategy's subaccount, and the supervisor and
-the signer each refuse to put one live there, from what each holds. One agent may have at
+the signer each refuse to put one live there, from what each holds. A row left by the
+retired version 1 console holds none. One agent may have at
 most `AGENT_MAX_STRATEGIES` strategies (20) and store at most `AGENT_MAX_STORED` versions
 (500); raise them on the engine if an agent needs more.
 
@@ -574,7 +587,8 @@ it to its node with `ImportableStrategyConfig`, as the built-in strategies are l
   on. It starts the strategy as soon as the subaccount is explained. So a strategy is put
   live on an empty subaccount, or one only its own earlier orders filled: for the
   built-in seller, between cycles, after expiry, with the old app taken off first.
-- **The built-in option seller is a hosted template.** A bundle of one file runs it:
+- **The built-in option seller is a hosted template** (`contracts/templates/sma_strike.json`),
+  started from the console's **从模板新建**. A bundle of one file runs it:
 
   ```text
   from arb.runtime.hosted_seller import HostedSeller as SmaStrike

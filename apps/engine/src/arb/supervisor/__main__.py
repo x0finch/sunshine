@@ -42,7 +42,6 @@ from arb.supervisor.strategies import (
     PgStrategyTables,
     Strategy,
     StrategyBook,
-    child_entry,
     plan,
 )
 
@@ -52,8 +51,6 @@ log = logging.getLogger("arb.supervisor")
 def rehearsal_stand_ins(env: Mapping[str, str]) -> list[str]:
     """The rehearsal-only overrides set here; raises when one is set outside a rehearsal."""
     named = []
-    if env.get("SUPERVISOR_CHILD_MODULE", "arb.main") != "arb.main":
-        named.append("SUPERVISOR_CHILD_MODULE")
     if env.get("HOSTED_STAND_IN_VENUE") is not None:
         named.append("HOSTED_STAND_IN_VENUE")
     if env.get("OKX_REST_BASE_URL"):
@@ -159,9 +156,8 @@ def run() -> None:
         tables,
         intake_key(_required("SUPERVISOR_INTAKE_KEY")),
         approval_passkey,
-        book.subaccount_of,
-        now,
         book.approved_manifest,
+        now,
     )
     engine_item_store = _required("ITEM_STORE_ENGINE_URL")
     # Root only to start children: every child drops to an unprivileged uid first.
@@ -197,7 +193,6 @@ def run() -> None:
         metrics_port=port_of,
     )
     python = [sys.executable, "-m"]
-    node_module = os.environ.get("SUPERVISOR_CHILD_MODULE", "arb.main")
     stand_ins = rehearsal_stand_ins(os.environ)
     log.warning(
         f"rehearsal stand-ins: {', '.join(stand_ins)}" if stand_ins else "rehearsal stand-ins: none"
@@ -263,27 +258,6 @@ def run() -> None:
             },
         )
 
-    def strategy_env(strategy: Strategy) -> dict[str, str] | None:
-        key = secrets.read_key(strategy.id)
-        if key is None:
-            log.warning(f"{strategy.id} waits for its read-only key")
-            return None
-        port = port_of(strategy.id)
-        return child_env(
-            base,
-            {
-                "ARB_STRATEGY_ID": strategy.id,
-                **child_entry(strategy),
-                "METRICS_PORT": str(port),
-                "ARB_SUBACCOUNT": strategy.subaccount,
-                "ITEM_STORE_URL": engine_item_store,
-                "ARB_ITEM_KEY_SEED": secrets.item_key_seed(strategy.id)[0],
-                "OKX_API_KEY": key.api_key,
-                "OKX_API_SECRET": key.secret,
-                "OKX_API_PASSPHRASE": key.passphrase,
-            },
-        )
-
     bot = operator_bot(main_dsn, now)
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
@@ -302,15 +276,10 @@ def run() -> None:
                 del running[name]
             for strategy in starts:
                 running[strategy.id] = strategy.run_hash()
-                if strategy.kind == "agent" and launcher.is_hosted(strategy):
+                if launcher.is_hosted(strategy):
                     launcher.start(strategy)
-                    continue
-                if strategy.kind == "agent":
+                else:
                     remotes.start(strategy.id, functools.partial(remote_env, strategy))
-                    continue
-                supervisor.add(
-                    strategy.id, [*python, node_module], functools.partial(strategy_env, strategy)
-                )
             for strategy_id in intake.tick():
                 launcher.restart(strategy_id)
             if bot is not None:

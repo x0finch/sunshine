@@ -22,15 +22,13 @@ from typing import Any, Protocol
 import jsonschema
 import psycopg
 
-from arb.config import CONFIG_DIR
 from arb.control.drafts import BadRequest, DraftService, Forbidden, NotFound, agent_id
 from arb.control.orders import OrderRequests, Unavailable
-from arb.items.codec import body_hash
 from arb.items.contracts import manifest_hash, registration_v2_problems
 from arb.supervisor.agents import previous_problem
 from arb.supervisor.envelope import RECIPIENT, envelope_hash, request_id
 from arb.supervisor.intake import contract_validator
-from arb.supervisor.strategies import LIVE_HOSTS, STRATEGY_ID, Strategy
+from arb.supervisor.strategies import Strategy
 
 __all__ = ["ApprovalService", "BadRequest", "Forbidden", "NotFound", "Pending", "serve"]
 
@@ -50,7 +48,6 @@ CONTENT_PATHS = {"code-bundles": "code_bundle", "settings": "settings"}
 # The console passes an agent's identity on in this header, after authenticating the agent.
 AGENT_HEADER = "x-agent-id"
 MAX_FIELD = 4096
-SAFE_FILE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}\.yaml$")
 
 
 @dataclass(frozen=True)
@@ -82,7 +79,6 @@ class ApprovalTables(Protocol):
 
 class ConfigTables(Protocol):
     def rows(self) -> list[Strategy]: ...
-    def save(self, strategy: Strategy) -> None: ...
 
 
 class PgApprovalTables:
@@ -181,62 +177,16 @@ class ApprovalService:
     def list_strategies(self) -> list[dict[str, Any]]:
         return [s.to_json() for s in self._strategy_tables().rows()]
 
-    def save_strategy(self, payload: Any) -> None:
-        """Add a strategy or change one; a change stops it until a human approves it again."""
-        if not isinstance(payload, dict):
-            raise BadRequest("expected an object")
-        sid, sub = payload.get("id"), payload.get("subaccount")
-        path, config = payload.get("strategy_path"), payload.get("config")
-        if not isinstance(sid, str) or not STRATEGY_ID.match(sid):
-            raise BadRequest("bad strategy id")
-        if not isinstance(sub, str) or not 0 < len(sub) <= 64:
-            raise BadRequest("bad subaccount")
-        if path not in LIVE_HOSTS:
-            raise BadRequest(f"the live node cannot host {path}")
-        if not isinstance(config, dict) or config.get("strategy_id") != sid:
-            raise BadRequest("config.strategy_id must equal the strategy id")
-        if config.get("simulated"):
-            raise BadRequest("a live strategy is not simulated")
-        for field in ("settings_file", "risk_file"):
-            name = config.get(field)
-            # Settings and hard risk caps stay reviewed files; the console only picks one.
-            if not isinstance(name, str) or not SAFE_FILE.match(name):
-                raise BadRequest(f"bad {field}")
-            if not (CONFIG_DIR / name).is_file():
-                raise BadRequest(f"{field} {name} is not in the release")
-        self._strategy_tables().save(
-            Strategy(sid, sub, path, LIVE_HOSTS[path], config, None, False, None)
-        )
-
     def register(self, payload: Any) -> None:
         """Pass on a human's decision to put a strategy live or take it off."""
         if not isinstance(payload, dict):
             raise BadRequest("expected an object")
         registration = payload.get("registration")
         assertion = self._assertion(payload.get("assertion"))
-        if _version(registration) == 2:
-            assert isinstance(registration, dict)
-            self._register_v2(registration, assertion)
-            return
-        if not _registration_schema().is_valid(registration):
-            raise BadRequest("not a registration")
+        if _version(registration) != 2:
+            raise BadRequest("version 1 is retired: a strategy is put live by its manifest")
         assert isinstance(registration, dict)
-        body = registration["body"]
-        if body_hash(body) != registration["id"]:
-            raise BadRequest("id does not match the body")
-        rows = {s.id: s for s in self._strategy_tables().rows()}
-        strategy = rows.get(body["strategy"])
-        if strategy is None:
-            raise NotFound(body["strategy"])
-        if strategy.kind != "rule":
-            raise BadRequest(f"{strategy.id} is registered by its manifest (version 2)")
-        if body["item_public_key"] != strategy.item_public_key:
-            raise BadRequest("item key does not match the strategy's")
-        if body["subaccount"] != strategy.subaccount:
-            raise BadRequest("subaccount does not match the strategy's")
-        if body["action"] == "enable" and body["config_hash"] != strategy.config_hash():
-            raise BadRequest("configuration changed; reload and approve again")
-        self._tables.insert_registration(registration["id"], body, assertion)
+        self._register_v2(registration, assertion)
 
     def _register_v2(self, registration: dict[str, Any], assertion: dict[str, str]) -> None:
         """Pass on a decision over a manifest. The supervisor and the signer check it again."""
@@ -279,27 +229,10 @@ class ApprovalService:
             raise BadRequest("expected an object")
         request = payload.get("request")
         assertion = self._assertion(payload.get("assertion"))
-        if _version(request) == 2:
-            assert isinstance(request, dict)
-            self._submit_keys_v2(request, assertion)
-            return
-        if not _key_request_schema().is_valid(request):
-            raise BadRequest("not a key request")
+        if _version(request) != 2:
+            raise BadRequest("version 1 is retired: a key fills a slot of a manifest")
         assert isinstance(request, dict)
-        body, envelopes = request["body"], request["envelopes"]
-        if request_id(body) != request["id"]:
-            raise BadRequest("id does not match the body")
-        if set(envelopes) != set(body["envelopes"]):
-            raise BadRequest("envelopes do not match the body")
-        for role, envelope in envelopes.items():
-            if envelope_hash(envelope) != body["envelopes"][role]:
-                raise BadRequest(f"{role} envelope does not match its hash")
-            if envelope["recipient"] != RECIPIENT[role]:
-                raise BadRequest(f"{role} envelope is addressed to the wrong recipient")
-        for role, envelope in envelopes.items():
-            self._tables.insert_key_request(
-                request["id"], role, RECIPIENT[role], body, envelope, assertion
-            )
+        self._submit_keys_v2(request, assertion)
 
     def _submit_keys_v2(self, request: dict[str, Any], assertion: dict[str, str]) -> None:
         """One row per slot, addressed to the recipient the slot's permission names."""
@@ -360,16 +293,6 @@ class ApprovalService:
 def _version(record: Any) -> Any:
     body = record.get("body") if isinstance(record, dict) else None
     return body.get("version") if isinstance(body, dict) else None
-
-
-@functools.cache
-def _registration_schema() -> jsonschema.Draft202012Validator:
-    return contract_validator("registration")
-
-
-@functools.cache
-def _key_request_schema() -> jsonschema.Draft202012Validator:
-    return contract_validator("key_request")
 
 
 @functools.cache
@@ -519,7 +442,6 @@ def _handler(service: ApprovalService, token: str) -> type[BaseHTTPRequestHandle
             routes: dict[str, Callable[[Any], Any]] = {
                 "/v1/approvals": service.approve,
                 "/v1/keys": service.submit_keys,
-                "/v1/strategies": service.save_strategy,
                 "/v1/registrations": service.register,
             }
             if agent is not None and service.drafts is not None:

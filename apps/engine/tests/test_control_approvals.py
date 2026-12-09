@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import copy
 import json
 import urllib.error
 import urllib.request
@@ -127,21 +126,3 @@ def test_refuses_a_short_token() -> None:
 VECTOR = json.loads(
     (Path(__file__).resolve().parents[3] / "contracts" / "vectors" / "key_intake.json").read_text()
 )
-
-
-def test_passes_a_key_request_on_to_each_recipient(api: tuple[str, FakeTables]) -> None:
-    base, tables = api
-    body = {"request": VECTOR["request"], "assertion": ASSERTION}
-    assert call(f"{base}/v1/keys", body=body)[0] == 204
-    assert sorted(tables.keys) == [("read", "supervisor"), ("trade", "signer")]
-
-
-def test_refuses_a_key_request_whose_envelope_was_swapped(api: tuple[str, FakeTables]) -> None:
-    base, tables = api
-    request = copy.deepcopy(VECTOR["request"])
-    request["envelopes"]["read"] = request["envelopes"]["trade"] | {"recipient": "supervisor"}
-    assert call(f"{base}/v1/keys", body={"request": request, "assertion": ASSERTION})[0] == 400
-    request = copy.deepcopy(VECTOR["request"])
-    request["body"]["subaccount"] = "other"
-    assert call(f"{base}/v1/keys", body={"request": request, "assertion": ASSERTION})[0] == 400
-    assert tables.keys == []

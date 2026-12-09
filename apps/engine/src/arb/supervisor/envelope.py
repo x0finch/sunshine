@@ -84,14 +84,14 @@ def check_request(
     role: str,
     envelope: Mapping[str, Any],
     now: datetime,
-    recipient: str | None = None,
+    recipient: str,
 ) -> str | None:
     """Why the request is refused, or None. The passkey is checked separately, over the id.
 
-    In version 1 `role` is trade or read and names the recipient; in version 2 it is a slot of
-    the approved manifest, and the caller names the recipient its permission sends it to.
+    `role` is a slot of the approved manifest; the caller names the recipient its permission
+    sends it to.
     """
-    if body.get("version") not in (1, 2) or body.get("type") != "key_request":
+    if body.get("version") != 2 or body.get("type") != "key_request":
         return "not a key request"
     if request_id(body) != request_id_:
         return "id does not match the body"
@@ -100,6 +100,6 @@ def check_request(
         return "expired"
     if body.get("envelopes", {}).get(role) != envelope_hash(envelope):
         return "envelope does not match the signed hash"
-    if envelope.get("recipient") != (recipient or RECIPIENT.get(role)):
+    if envelope.get("recipient") != recipient:
         return "wrong recipient"
     return None
