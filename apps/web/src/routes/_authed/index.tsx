@@ -1,5 +1,5 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
-import { describe } from "@/lib/describe";
+import { pendingRow } from "@/lib/pending-row";
 import { listPending } from "@/lib/server/engine";
 
 export const Route = createFileRoute("/_authed/")({
@@ -23,14 +23,19 @@ function Pending() {
         <p className="text-muted-foreground">Nothing waiting.</p>
       ) : (
         <ul className="flex flex-col gap-6">
-          {items.map((item) => (
-            <li key={item.id}>
-              <Link to="/approve/$id" params={{ id: item.id }} className="flex flex-col gap-1">
-                <span className="text-base font-medium">{describe(item.body)}</span>
-                <span className="font-mono text-xs text-muted-foreground">{item.id}</span>
-              </Link>
-            </li>
-          ))}
+          {items.map((item) => {
+            const { text, line } = pendingRow(item);
+            return (
+              <li key={item.id}>
+                <Link to="/approve/$id" params={{ id: item.id }} className="flex flex-col gap-1">
+                  <span className="text-base font-medium">{text}</span>
+                  {line !== null && (
+                    <span className="font-mono text-sm text-muted-foreground">{line}</span>
+                  )}
+                </Link>
+              </li>
+            );
+          })}
         </ul>
       )}
     </>

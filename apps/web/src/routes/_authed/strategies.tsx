@@ -2,9 +2,11 @@ import { Button } from "@sunshine/ui/components/motion/button";
 import { Input } from "@sunshine/ui/components/motion/input";
 import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { useState } from "react";
+import { SignerLine } from "@/components/signer-line";
 import { assertOver } from "@/lib/passkey-assert";
 import { buildRegistration, type StrategyRow } from "@/lib/registration";
 import { listStrategies, saveStrategy, submitRegistration, type Json } from "@/lib/server/engine";
+import { shortCode } from "@/lib/short-code";
 
 export const Route = createFileRoute("/_authed/strategies")({
   loader: async () => (await listStrategies()) as unknown as StrategyRow[],
@@ -80,10 +82,13 @@ function Strategies() {
   const router = useRouter();
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  // The registration the signer holds: its codes are in the signer's message during the hold.
+  const [sent, setSent] = useState<{ code: string; config: string | null } | null>(null);
 
   const decide = async (s: StrategyRow, action: "enable" | "disable") => {
     setBusy(true);
     setStatus(null);
+    setSent(null);
     try {
       const registration = await buildRegistration(s, action);
       const assertion = await assertOver(registration.id);
@@ -93,9 +98,9 @@ function Strategies() {
           assertion,
         },
       });
-      setStatus({
-        ok: true,
-        text: `Sent as ${registration.id.slice(0, 12)}. The signer and the supervisor each verify it.`,
+      setSent({
+        code: shortCode(registration.id),
+        config: action === "enable" ? shortCode(registration.body.config_hash) : null,
       });
       await router.invalidate();
     } catch (e) {
@@ -153,6 +158,14 @@ function Strategies() {
             </li>
           ))}
         </ul>
+      )}
+      {sent && (
+        <SignerLine
+          line={sent.code}
+          detail={sent.config === null ? undefined : `Configuration ${sent.config}`}
+        >
+          {`Sent as ${sent.code}. Compare it with the signer's Telegram message; if it differs, press 撤销 there before the hold ends.`}
+        </SignerLine>
       )}
       {status && (
         <p className={status.ok ? "text-sm text-muted-foreground" : "text-sm text-destructive"}>
