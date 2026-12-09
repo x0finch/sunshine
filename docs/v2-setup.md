@@ -193,10 +193,31 @@ they are. Nothing is redeployed.
 **Switching the option seller to the template.** Strategies the console of version 1 added
 are listed under **已停用（旧版）**: they can no longer run, by any path, and they hold no
 subaccount, so the seller started from its template may use the same subaccount (`sma`),
-with keys of its own. Do it between cycles, after expiry, with the old app taken off first.
-The new seller starts only once `sma` holds nothing its own orders do not explain (the
-start check, below): a position or working order the old app left keeps it from starting,
-and its warden says so in the chat until you close or cancel it by hand.
+with keys of its own.
+
+A strategy registered by version 1 that still holds a position cannot close it through the
+signer: the signer refuses every version 1 item, and a close by the template instance must
+name one of its own opens. Close that position yourself at the venue (OKX, the subaccount's
+positions) before the template instance can start on that subaccount. Until then the start
+check below holds the instance back and its warden says why in the chat.
+
+To move the money strategy onto the template:
+
+1. Wait until between cycles: after the day's expiry (08:00 UTC) and before the next check
+   time, so no open or close of the old strategy is under way.
+2. Take the old app off: stop `sunshine-live` (`flyctl scale count 0 -a sunshine-live`), so
+   it places nothing more.
+3. Make the subaccount flat: in OKX, `sma` holds no position and no working order. Close or
+   cancel by hand whatever is left (above).
+4. Set `ARB_ENV=live` on the engine (`apps/engine/fly.v2.toml`, `[env]`, then a deploy you
+   approve), so the supervisor and the strategy read OKX's live endpoints, not the demo ones.
+5. On the console's **策略** page, **从模板新建** with id, subaccount `sma`, the settings and
+   limits; **提交审核**, read the review page and **用通行密钥批准并上线**. The signer holds
+   the registration, then applies it.
+6. On the **密钥** page enter the subaccount's new trade and read keys (made as above, live
+   keys this time) and approve them with your passkey. The strategy starts once its read
+   key is stored and the start check finds `sma` explained; its first open goes out at its
+   next check time.
 
 ### Reading the console
 
