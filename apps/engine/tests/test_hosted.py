@@ -1197,6 +1197,29 @@ def test_a_daily_loss_over_the_limit_halts_and_pulls_the_strategys_working_order
     assert p.desk.handle(_request("open-0002", sell())).status == "refused"
 
 
+def test_a_strategy_restarted_in_reducing_halts_on_a_daily_loss_and_pulls_its_close(
+    world: FakeWorld,
+) -> None:
+    # #48 B2: REDUCING -> HALTED, starting in REDUCING (persisted, as after a restart).
+    tables, state = MemoryItemTables(), MemoryStore()
+    p = _process(world, tables, risk_state=state)
+    p.guard.round(NOW)
+    _filled_open(world, tables, p, "open-0001")
+    state.set_trading_state(TradingState.REDUCING, "margin ratio 2.9 < 3")
+    p = _process(world, tables, risk_state=state)
+    assert p.guard.start() is TradingState.REDUCING
+    reopen = p.desk.handle(_request("open-0002", sell()))
+    assert reopen.status == "refused" and "REDUCING" in reopen.detail
+    close = p.desk.handle(_request("close-0001", _close("open-0001"))).order_id
+    assert close is not None
+    world.equity_value = Decimal("0.9")
+    p.guard.round(NOW + timedelta(seconds=61))
+    assert state.get_trading_state() == (TradingState.HALTED, "daily loss 0.1000 > 0.08")
+    assert _actions(tables)[-1] == {"kind": "cancel", "parent": close}
+    assert p.desk.handle(_request("close-0002", _close("open-0001"))).status == "refused"
+    assert p.events.states[-1][:2] == (TradingState.REDUCING, TradingState.HALTED)
+
+
 def test_at_the_reconcile_time_a_venue_position_the_orders_do_not_explain_halts(
     world: FakeWorld,
 ) -> None:
