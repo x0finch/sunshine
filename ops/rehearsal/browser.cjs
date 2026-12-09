@@ -215,6 +215,13 @@ async function type(locator, text) {
   await page.screenshot({ path: `${dir}/4-pending.png` });
   log("pending item", link);
 
+  // The human takes longer than one of the seller's chaser steps (20 s): the seller must
+  // leave its open alone while it waits, so the timing cannot pass this by itself.
+  const appeared = Date.now();
+  caption = "The human takes longer than one chaser step";
+  await showCaption(page);
+  while (Date.now() - appeared < 35000) await page.waitForTimeout(1000);
+  log("approving the seller's open", Math.round((Date.now() - appeared) / 1000), "s after it appeared");
   await go(page, `${base}${link}`, "7. Check what is being signed");
   const approve = page.getByRole("button", { name: "用通行密钥批准" });
   await approve.waitFor();
@@ -229,9 +236,23 @@ async function type(locator, text) {
   await pause(page, 2000);
   await page.screenshot({ path: `${dir}/6-approved.png` });
   log("approved; page now", page.url());
+  // A new price waits for the human like the open did: each is approved as it appears.
+  const sellerDone = new Set([link]);
   for (let i = 0; i < 60; i++) {
-    if (/filled/.test(fs.readFileSync(`${dir}/okx.log`, "utf8"))) break;
-    await page.waitForTimeout(1000);
+    if (/filled .* on sma\b/.test(fs.readFileSync(`${dir}/okx.log`, "utf8"))) break;
+    await page.goto(`${base}/`);
+    await page.waitForTimeout(1500);
+    const hrefs = await page.locator('a[href^="/approve/"]').evaluateAll((as) => as.map((a) => a.getAttribute("href")));
+    const next = hrefs.find((h) => !sellerDone.has(h));
+    if (next === undefined) continue;
+    sellerDone.add(next);
+    await page.goto(`${base}${next}`);
+    const again = page.getByRole("button", { name: "用通行密钥批准" });
+    await again.waitFor();
+    for (let j = 0; j < 20 && !(await again.isEnabled()); j++) await page.waitForTimeout(250);
+    await again.click();
+    await page.waitForURL(`${base}/`);
+    log("approved the seller's new price", next);
   }
   await card(page, "The order went out and came back as receipts", [
     ["Fake OKX", logLines("okx.log", /placed|filled/)],

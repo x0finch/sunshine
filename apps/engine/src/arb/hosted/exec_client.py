@@ -67,6 +67,9 @@ from arb.hosted.link import (
 from arb.hosted.wire import DECISIONS, RETRY
 from arb.risk.router import DRY_RUN_ORDER_ID
 
+# A receipt saying the signer sent the item to the venue, or the venue has it.
+AT_VENUE = frozenset({"sent", "working"})
+
 log = logging.getLogger(__name__)
 
 CLIENT_NAME = "WARDEN"
@@ -92,6 +95,10 @@ class _Followed:
     item: str
     seen: int = 0
     filled: Decimal = Decimal(0)
+    # For a reprice not yet at the venue: the order it replaces, followed again (at its own
+    # price) if the reprice ends first, since the signer cancels a parent only on placing.
+    replaces: _Followed | None = None
+    replaced_price: Any = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -338,7 +345,12 @@ class WardenExecutionClient(ExecutionClient):
                 # The signer replaces the order: its receipts now arrive under this request,
                 # and count the new item's own fill, from zero (a reprice is cut to what its
                 # parent left unfilled).
-                self._following[asked.order_id] = _Followed(asked.request_id, str(item))
+                self._following[asked.order_id] = _Followed(
+                    asked.request_id,
+                    str(item),
+                    replaces=self._following.get(asked.order_id),
+                    replaced_price=order.price,
+                )
                 self.generate_order_updated(
                     order,
                     VenueOrderId(str(item)),
@@ -408,6 +420,25 @@ class WardenExecutionClient(ExecutionClient):
             status = event.get("status")
             detail = str(event.get("detail") or status)
             now = self.clock.timestamp_ns()
+            if status in AT_VENUE:
+                followed.replaces = None
+                continue
+            replaced = followed.replaces
+            if replaced is not None and status in ("rejected", "voided", "expired"):
+                # The new price never reached the venue: the order there is still the one it
+                # would have replaced, at its own price.
+                log.warning(f"{order_id}: its reprice ended {status} ({detail}); the order stays")
+                self._following[order_id] = replaced
+                self.generate_order_updated(
+                    order,
+                    VenueOrderId(replaced.item),
+                    order.quantity,
+                    followed.replaced_price,
+                    None,
+                    None,
+                    now,
+                )
+                return
             if status == "filled":
                 self._filled(order, followed, detail)
             elif status == "canceled":

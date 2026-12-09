@@ -37,13 +37,30 @@ EQUITY = "0.05"
 
 @dataclass
 class Warden:
-    """Takes the code's requests and answers each as placed; nothing fills. An open stays
-    working, as one waiting for a human's approval does, until a cancel names it."""
+    """Takes the code's requests and answers each as the warden does when it hands an item to
+    the signer; nothing fills. An item waits for a human's approval until `approve` (the
+    signer sends it to the venue) or `undo`; an open stays working until a cancel names it."""
 
     requests: list[dict[str, Any]] = field(default_factory=list)
     equity: str = EQUITY
     working: dict[str, dict[str, Any]] = field(default_factory=dict)
     canceled: set[str] = field(default_factory=set)
+    # The signer's receipts by request id, after the warden's answer.
+    receipts: dict[str, list[dict[str, str]]] = field(default_factory=dict)
+
+    def approve(self, request_id: str) -> None:
+        self.receipts.setdefault(request_id, []).extend(
+            [{"status": "accepted"}, {"status": "sent"}, {"status": "working"}]
+        )
+
+    def undo(self, request_id: str) -> None:
+        self.receipts.setdefault(request_id, []).extend(
+            [{"status": "accepted"}, {"status": "voided", "detail": "undone in Telegram"}]
+        )
+        self.working.pop(request_id, None)
+
+    def kinds(self) -> list[str]:
+        return [r["action"]["kind"] for r in self.requests]
 
     def handle(self, request: Any) -> Outcome:
         self.requests.append(request)
@@ -64,14 +81,26 @@ class Warden:
     def opens(self) -> list[str]:
         return [r["request_id"] for r in self.requests if r["action"]["kind"] == "open"]
 
-    def status(self, request_id: object) -> dict[str, Any]:
-        events = [{"status": "submitted"}]
+    def _events(self, request_id: str) -> list[dict[str, str]]:
+        events = [{"status": "submitted"}, *self.receipts.get(request_id, [])]
         if request_id in self.canceled:
             events.append({"status": "canceled"})
-        return {"request_id": request_id, "events": events}
+        return events
+
+    def status(self, request_id: object) -> dict[str, Any]:
+        return {"request_id": request_id, "events": self._events(str(request_id))}
 
     def recent(self) -> dict[str, Any]:
-        return {"orders": []}
+        orders = [
+            {
+                "request_id": r["request_id"],
+                "order_id": f"item-{r['request_id']}",
+                "events": self._events(r["request_id"]),
+            }
+            for r in reversed(self.requests)
+            if r["action"]["kind"] != "cancel"
+        ]
+        return {"orders": orders}
 
     def book(self) -> dict[str, Any]:
         """What a restarted node learns of its working orders, as the warden reports them."""
@@ -229,3 +258,58 @@ def test_a_setting_the_seller_does_not_read_keeps_it_from_starting(seller: Selle
 
 def test_the_template_names_the_settings_the_seller_reads() -> None:
     assert frozenset(TEMPLATE["settings"]) == SETTINGS
+
+
+STEP_SECS = 3
+
+
+def _quick(seller: Seller) -> None:
+    """The chaser steps every few seconds and the clock ticks each second, to keep it short."""
+    path = seller.config / "strategy.sma_strike.yaml"
+    text = path.read_text().replace("step_secs: 20", f"step_secs: {STEP_SECS}")
+    path.write_text(text.replace("clock_interval_secs: 5", "clock_interval_secs: 1"))
+
+
+def test_an_open_approved_after_several_steps_is_repriced_as_the_same_open_only_once_placed(
+    seller: Seller,
+) -> None:
+    _quick(seller)
+    seller.start()
+    seller.wait(lambda: seller.warden.requests)
+    [opened] = seller.warden.opens()
+    # The human takes longer than several steps: the strategy leaves its open alone meanwhile.
+    time.sleep(4 * STEP_SECS)
+    assert seller.warden.kinds() == ["open"]
+    seller.warden.approve(opened)
+    seller.wait(lambda: len(seller.warden.requests) == 2, secs=60)
+    reprice = seller.warden.requests[1]
+    # A new price for the same open, not a cancel and a second open the gate would refuse.
+    assert reprice["action"]["kind"] == "reprice"
+    assert reprice["action"]["parent"] == opened
+    first_price = seller.warden.requests[0]["action"]["order"]["price"]
+    assert reprice["action"]["price"] < first_price
+    # The new price waits for the human too, and nothing moves until it is at the venue.
+    time.sleep(4 * STEP_SECS)
+    assert seller.warden.kinds() == ["open", "reprice"]
+    seller.warden.approve(reprice["request_id"])
+    seller.wait(lambda: len(seller.warden.requests) == 3, secs=60)
+    assert seller.warden.kinds() == ["open", "reprice", "reprice"]
+    assert seller.warden.requests[2]["action"]["parent"] == opened
+    assert seller.warden.cancels() == []
+
+
+def test_an_open_the_human_undoes_ends_the_day_with_one_notice_and_no_other_open(
+    seller: Seller,
+) -> None:
+    _quick(seller)
+    seller.start()
+    seller.wait(lambda: seller.warden.requests)
+    [opened] = seller.warden.opens()
+    seller.warden.undo(opened)
+    seller.wait(lambda: any("not approved" in s for s in seller.said), secs=60)
+    time.sleep(4 * STEP_SECS)
+    assert seller.warden.kinds() == ["open"]
+    [said] = [s for s in seller.said if "not approved" in s]
+    assert "voided" in said and "no other open today" in said
+    kept = seller.tables.state["decision"]
+    assert f'"day": "{seller.today}"' in kept and '"done": true' in kept

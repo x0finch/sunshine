@@ -607,6 +607,11 @@ it to its node with `ImportableStrategyConfig`, as the built-in strategies are l
   working in its node (an open may still wait for its approval) and decides only once the
   warden has confirmed each. It reads OKX's demo endpoints unless `ARB_ENV=live`; the live
   app's supervisor must set `ARB_ENV=live`, which it passes on to the strategy.
+  Its chaser steps, and spends its patience (`open_timeout_secs`), only while its order is
+  at the venue, as the signer's receipts tell it; a new price is a reprice of the same open
+  (`modify_order`), which waits for your approval like any item, so while every order needs
+  approval the seller chases at the pace you approve. An open you undo, or leave to expire
+  unapproved, ends its day: it says so once and sends no other open that day.
 - **What the operator does to it** acts at the warden and needs nothing from the code: a
   pause refuses its opens (closes and cancels still go through), and a close request is the
   warden's own forced close, as above. Each fill the signer's receipts show is recorded and

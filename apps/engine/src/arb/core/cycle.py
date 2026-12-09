@@ -67,11 +67,14 @@ class DailyCycle:
         params_source: Callable[[], StrategyParams] | None = None,
         paused: Callable[[], bool] = lambda: False,
         on_opened: Callable[[], None] = lambda: None,
+        placement_reported: bool = False,
     ) -> None:
         self._params = params
         self._params_source = params_source
         self._paused = paused
         self._on_opened = on_opened
+        # The host reports when an order reaches the venue (`on_order_placed`): see Chaser.
+        self._placement_reported = placement_reported
         self._chaser_params = chaser_params
         self._market = market
         self._router = router
@@ -191,6 +194,7 @@ class DailyCycle:
             contracts=decision.contracts,
             params=self._chaser_params,
             started_at=now,
+            placement_reported=self._placement_reported,
         )
         self.phase = Phase.CLOSING if closing else Phase.OPENING
         self._tick_chaser(now)
@@ -296,11 +300,15 @@ class DailyCycle:
 
     def on_order_filled(self, order_id: str, contracts: Decimal, now: datetime) -> None:
         if self._chaser is not None:
-            self._perform(self._chaser.on_fill(order_id, contracts), now)
+            self._perform(self._chaser.on_fill(order_id, contracts, now), now)
+
+    def on_order_placed(self, order_id: str, now: datetime) -> None:
+        if self._chaser is not None:
+            self._chaser.on_placed(order_id, now)
 
     def on_order_canceled(self, order_id: str, now: datetime) -> None:
         if self._chaser is not None:
-            self._perform(self._chaser.on_canceled(order_id), now)
+            self._perform(self._chaser.on_canceled(order_id, now), now)
             if self._chaser is not None:
                 self._tick_chaser(now)
 

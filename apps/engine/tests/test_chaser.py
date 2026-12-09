@@ -139,3 +139,31 @@ def test_missing_quote_sends_nothing() -> None:
     chaser = make(Intent.SELL_OPEN)
     assert chaser.on_tick(at(0), None, ASK, MARK) == []
     assert chaser.on_tick(at(0), D(0), ASK, MARK) == []
+
+
+def test_an_order_waiting_for_approval_neither_steps_nor_spends_the_opens_patience() -> None:
+    # A host whose orders wait for a human says when each reaches the venue.
+    chaser = Chaser("c1", Intent.SELL_OPEN, C, D(10), CHASER, T0, placement_reported=True)
+    first = only(chaser.on_tick(at(0), BID, ASK, MARK), Submit)
+    chaser.on_submitted("o1")
+    # Approved after twenty minutes, longer than every step and the open's timeout.
+    assert chaser.on_tick(at(1200), BID, ASK, MARK) == []
+    chaser.on_placed("o1", at(1200))
+    assert chaser.on_tick(at(1219), BID, ASK, MARK) == []
+    # The first step comes twenty seconds after it reached the venue; the new price waits too.
+    moved = only(chaser.on_tick(at(1220), BID, ASK, MARK), Cancel)
+    chaser.on_canceled(moved.order_id, at(1220))
+    second = only(chaser.on_tick(at(1220), BID, ASK, MARK), Submit)
+    assert second.intent.limit_price < first.intent.limit_price
+    chaser.on_submitted("o2")
+    assert chaser.on_tick(at(1800), BID, ASK, MARK) == []
+    chaser.on_placed("o2", at(1800))
+    third = only(chaser.on_tick(at(1820), BID, ASK, MARK), Cancel)
+    assert third.order_id == "o2"
+    # Its patience counts venue time only: the timeout comes 300 s of it after the start.
+    chaser.on_canceled("o2", at(1820))
+    chaser.on_tick(at(1820), BID, ASK, MARK)
+    chaser.on_submitted("o3")
+    chaser.on_placed("o3", at(1820))
+    assert not [a for a in chaser.on_tick(at(1980), BID, ASK, MARK) if isinstance(a, Alert)]
+    assert [a for a in chaser.on_tick(at(2081), BID, ASK, MARK) if isinstance(a, Alert)]

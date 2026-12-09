@@ -135,3 +135,12 @@ def remember(key: str, value: str | None) -> None:
 def notify(text: str) -> bool:
     """Send the human a short text, marked as this strategy's; False when refused."""
     return bool(_ask({"op": "notify", "text": text}).get("sent"))
+
+
+def items() -> dict[str, dict[str, Any]]:
+    """This strategy's latest items by id, each with its receipts as its warden reads them
+    (the `recent` call); raises when the warden does not answer."""
+    orders = _ask({"op": "recent"}).get("orders")
+    if not isinstance(orders, list):
+        raise RuntimeError("the warden's recent orders are not a list")
+    return {str(o["order_id"]): o for o in orders if isinstance(o, dict) and "order_id" in o}

@@ -393,6 +393,33 @@ def test_a_new_price_passes_the_gate_and_the_order_lives_on_under_it(hosted: Hos
     assert (report["status"], report["price"]) == ("FILLED", "0.0158")
 
 
+def test_a_new_price_that_never_reaches_the_venue_leaves_the_order_live_at_its_own(
+    hosted: Hosted,
+) -> None:
+    node = hosted.run(
+        SELL,
+        {"wait": "OrderAccepted"},
+        {"do": "reprice", "name": "a", "price": "0.0158"},
+        {"wait": "OrderUpdated"},
+        {"wait": "OrderUpdated"},
+        {"do": "report", "name": "a"},
+        {"do": "cancel", "name": "a"},
+    )
+    [first] = hosted.items(1)
+    hosted.receipts(first, "accepted", "working")
+    node.expect("OrderUpdated", order="a")
+    [_, replacement] = hosted.items(2)
+    # The human undoes the new price before the signer places it.
+    hosted.receipts(replacement, "accepted", "voided", detail="undone in Telegram")
+    back = node.expect("OrderUpdated", order="a")
+    assert back["venue_order_id"] == first
+    report = node.expect("report")
+    assert (report["status"], report["price"]) == ("ACCEPTED", "0.0155")
+    # A later cancel names the order still at the venue.
+    hosted.items(3)
+    assert _actions(hosted.tables)[2] == {"kind": "cancel", "parent": first}
+
+
 def test_an_order_whose_answer_was_lost_is_asked_about_again_and_placed_once(
     hosted: Hosted,
 ) -> None:
@@ -854,6 +881,23 @@ def test_a_reprice_passes_the_gate_and_later_requests_act_on_the_new_order(
     )
     assert cancel.order_id == moved.order_id
     assert _actions(tables)[2] == {"kind": "cancel", "parent": moved.order_id}
+
+
+def test_a_reprice_of_the_days_open_passes_a_gate_that_allows_one_open_cycle_a_day(
+    world: FakeWorld,
+) -> None:
+    tables = MemoryItemTables()
+    desk = _process(world, tables, limits=LIMITS).desk
+    assert LIMITS.max_open_cycles_per_day == 1
+    assert desk.handle(_request("open-0031", sell())).status == "submitted"
+    for n, price in enumerate(("0.0154", "0.0153")):
+        moved = desk.handle(
+            _request(f"repr-003{n}", {"kind": "reprice", "parent": "open-0031", "price": price})
+        )
+        assert moved.status == "submitted", moved.detail
+    # A second open the same day is what the limit refuses.
+    again = desk.handle(_request("open-0032", sell()))
+    assert again.status == "refused" and "open cap" in again.detail
 
 
 def test_a_reprice_the_signer_never_placed_leaves_the_order_it_named_the_live_one(

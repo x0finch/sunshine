@@ -12,6 +12,14 @@ REST endpoints, through the node's egress proxy. Which day was decided it keeps 
 warden's `state`; when that cannot be read it does not decide. Its decisions and its own
 alerts reach the human through `notify`.
 
+Each of its orders may wait for a human's approval before it reaches the venue. The chaser
+steps, and spends its patience, only while the order is at the venue: the seller reads that
+from its warden's receipts (the `recent` call; no framework event says it here, since the
+node's OrderAccepted and OrderUpdated mean the warden took the order or its new price). A
+reprice is the chaser's cancel and resubmit folded into one `modify_order`, so the warden
+sees a reprice of the same open, in the same cycle. An open the human does not approve
+(undone, or expired unapproved) ends the day: no other open is sent that day.
+
 A hosted bundle uses it with one file, for example `strategy.py`:
 
     from arb.runtime.hosted_seller import HostedSeller as SmaStrike
@@ -59,6 +67,9 @@ POLL_SECS = 5.0
 CHAIN_EVERY = timedelta(seconds=30)
 CHAIN_MAX_AGE = timedelta(minutes=2)
 DECISION_KEY = "decision"
+# What a receipt says of an item: it reached the venue, or it ended before it did.
+PLACED = frozenset({"sent", "working", "filled"})
+NOT_PLACED = frozenset({"rejected", "voided", "expired"})
 
 
 SETTINGS = frozenset({"settings_file", "check_time_utc"})
@@ -162,6 +173,18 @@ class HostedSeller(Strategy):
         # Until the orders left working before a restart are cancelled, the cycle waits.
         self._begun = False
         self._cancel_asked: set[ClientOrderId] = set()
+        # This strategy's orders not yet at the venue, each with the item whose receipts say
+        # when it is (None until the warden has taken it).
+        self._waiting: dict[str, str | None] = {}
+        # Orders this strategy itself asked the warden to cancel.
+        self._own_cancels: set[str] = set()
+        self._ended: set[str] = set()
+        # A cancel the chaser asked for, held until it is known whether a resubmit follows.
+        self._held_cancel: str | None = None
+        self._folding: str | None = None
+        self._folded = False
+        # Orders at the venue whose new price waits: declined, the order there is cancelled.
+        self._repricing: set[str] = set()
         self._venue = Venue(self._settings.venue)
         self._currency = Currency.from_str(self._settings.family.split("-")[0])
         check = self._settings.check_time
@@ -194,6 +217,7 @@ class HostedSeller(Strategy):
             events=Notices(),
             check_time=check,
             catchup=self._settings.catchup,
+            placement_reported=True,
         )
 
     def _now(self) -> datetime:
@@ -243,12 +267,70 @@ class HostedSeller(Strategy):
     def _tick(self, step: Any) -> None:
         # A failed read (its memory, the venue) skips this tick; the next one tries again.
         try:
+            self._follow(self._now())
             self._focus()
             step(self._now())
+            self._settle(self._now())
         except facilities.MemoryUnavailable as error:
             log.warning(f"memory unavailable, not deciding: {error}")
         except Exception:
             log.exception("tick failed")
+
+    def _follow(self, now: datetime) -> None:
+        """Tells the cycle which of its waiting orders reached the venue, or never will."""
+        known = {o: i for o, i in self._waiting.items() if i is not None}
+        if not known:
+            return
+        try:
+            items = facilities.items()
+        except Exception as error:
+            log.warning(f"receipts not read: {error}")
+            return
+        for order_id, item in known.items():
+            view = items.get(item)
+            statuses = [str(e.get("status")) for e in (view or {}).get("events", [])]
+            if PLACED.intersection(statuses):
+                del self._waiting[order_id]
+                self._repricing.discard(order_id)
+                self._cycle.on_order_placed(order_id, now)
+            elif view is not None and statuses[-1] in NOT_PLACED:
+                detail = str(view["events"][-1].get("detail") or "")
+                self._not_placed(order_id, statuses[-1], detail, now)
+
+    def _not_placed(self, order_id: str, status: str, detail: str, now: datetime) -> None:
+        """The order, or its new price, ended before it reached the venue: the day ends.
+
+        Sending it again would ask the human again for what they just declined. What is
+        still working (the order a declined reprice would have replaced) is cancelled.
+        """
+        self._waiting.pop(order_id, None)
+        if order_id in self._ended:
+            return
+        self._ended.add(order_id)
+        order = self.cache.order(ClientOrderId(order_id))
+        if order_id in self._repricing and order is not None and order.is_open:
+            self._own_cancels.add(order_id)
+            self.cancel_order(order.client_order_id)
+        self._repricing.discard(order_id)
+        why = "not approved" if status in ("voided", "expired") else "refused"
+        said = f"{why} ({status}{': ' + detail if detail else ''}); no other open today"
+        self._cycle.on_order_rejected(order_id, said, now)
+
+    def _settle(self, now: datetime) -> None:
+        """A cancel the chaser asked for becomes a new price when it resubmits at once."""
+        order_id, self._held_cancel = self._held_cancel, None
+        if order_id is None:
+            return
+        self._folding, self._folded = order_id, False
+        try:
+            self._cycle.on_order_canceled(order_id, now)
+        finally:
+            self._folding = None
+        if not self._folded:
+            order = self.cache.order(ClientOrderId(order_id))
+            if order is not None and order.is_open:
+                self._own_cancels.add(order_id)
+                self.cancel_order(order.client_order_id)
 
     def _focus(self) -> None:
         held = self.position()
@@ -357,45 +439,109 @@ class HostedSeller(Strategy):
         instrument = self.cache.instrument(InstrumentId.from_str(intent.contract.instrument_id))
         if instrument is None:
             return Rejection("instrument", f"{intent.contract.instrument_id} is not loaded")
+        side = OrderSide.SELL if intent.side is t.Side.SELL else OrderSide.BUY
+        working = self.cache.order(ClientOrderId(self._folding)) if self._folding else None
+        if (
+            working is not None
+            and working.is_open
+            and working.instrument_id == instrument.id
+            and working.side == side
+        ):
+            # The chaser's cancel and resubmit, as one new price for the order at the venue.
+            self._folded = True
+            self._waiting[self._folding or ""] = None
+            self._repricing.add(self._folding or "")
+            price = instrument.make_price(float(intent.limit_price))
+            self.modify_order(working.client_order_id, price=price)
+            return Routed(str(working.client_order_id), False)
         order = self.order_factory.limit(
             instrument_id=instrument.id,
-            order_side=OrderSide.SELL if intent.side is t.Side.SELL else OrderSide.BUY,
+            order_side=side,
             quantity=instrument.make_qty(float(intent.contracts), round_down=True),
             price=instrument.make_price(float(intent.limit_price)),
             time_in_force=TimeInForce.GTC,
         )
+        self._waiting[str(order.client_order_id)] = None
         self.submit_order(order)
         # The warden's answer comes back as an order event: accepted, or rejected with why.
         return Routed(str(order.client_order_id), False)
 
     def cancel(self, order_id: str, request_id: str | None = None) -> None:
         order = self.cache.order(ClientOrderId(order_id))
-        if order is not None and order.is_open:
-            self.cancel_order(order.client_order_id)
+        if order is None or not order.is_open:
+            return
+        if order_id not in self._waiting and self._held_cancel is None:
+            # At the venue: held until the tick ends, in case the chaser resubmits at once.
+            self._held_cancel = order_id
+            return
+        self._own_cancels.add(order_id)
+        self.cancel_order(order.client_order_id)
 
     def cancel_all(self) -> None:
         # Every order working in this node is this strategy's, claimed or learned again.
         for order in self.cache.orders_open(venue=self._venue):
+            self._own_cancels.add(str(order.client_order_id))
             self.cancel_order(order.client_order_id)
 
     # -- order events ------------------------------------------------------------------
 
+    def on_order_accepted(self, event: Any) -> None:
+        self._taken(event)
+
+    def on_order_updated(self, event: Any) -> None:
+        self._taken(event)
+
+    def _taken(self, event: Any) -> None:
+        # The warden took the order, or its new price: its item is what reaches the venue.
+        order_id = str(event.client_order_id)
+        if order_id in self._waiting and self._waiting[order_id] is None:
+            self._waiting[order_id] = str(event.venue_order_id)
+
     def on_order_filled(self, event: Any) -> None:
+        self._waiting.pop(str(event.client_order_id), None)
         self._cycle.on_order_filled(
             str(event.client_order_id), Decimal(str(event.last_qty)), self._now()
         )
+        self._settle(self._now())
 
     def on_order_canceled(self, event: Any) -> None:
-        self._cycle.on_order_canceled(str(event.client_order_id), self._now())
+        order_id = str(event.client_order_id)
+        if order_id in self._waiting and order_id not in self._own_cancels:
+            # Ended before it reached the venue, and not by this strategy: its receipts say why.
+            self._ended_unplaced(order_id)
+            return
+        self._waiting.pop(order_id, None)
+        self._cycle.on_order_canceled(order_id, self._now())
+        self._settle(self._now())
+
+    def _ended_unplaced(self, order_id: str) -> None:
+        item = self._waiting.get(order_id)
+        status, detail = "canceled", ""
+        try:
+            view = facilities.items().get(item or "")
+            if view is not None:
+                last = view["events"][-1]
+                status, detail = str(last.get("status")), str(last.get("detail") or "")
+        except Exception as error:
+            log.warning(f"receipts not read: {error}")
+        self._not_placed(order_id, status, detail, self._now())
 
     def on_order_expired(self, event: Any) -> None:
-        self._cycle.on_order_canceled(str(event.client_order_id), self._now())
+        self.on_order_canceled(event)
 
     def on_order_rejected(self, event: Any) -> None:
+        self._waiting.pop(str(event.client_order_id), None)
         self._cycle.on_order_rejected(str(event.client_order_id), str(event.reason), self._now())
 
     def on_order_denied(self, event: Any) -> None:
+        self._waiting.pop(str(event.client_order_id), None)
         self._cycle.on_order_rejected(str(event.client_order_id), str(event.reason), self._now())
+
+    def on_order_modify_rejected(self, event: Any) -> None:
+        # The warden refused the new price: the order stays at the venue at its own.
+        order_id = str(event.client_order_id)
+        if order_id in self._waiting:
+            self._not_placed(order_id, "rejected", str(event.reason), self._now())
 
     def on_order_cancel_rejected(self, event: Any) -> None:
         self._cycle.on_cancel_rejected(str(event.client_order_id))
