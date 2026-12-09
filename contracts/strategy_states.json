@@ -61,5 +61,5 @@
   "assumptions": [
     "A registration the signer has not decided yet has no decision: the state reads as if it were not there, for the one tick until the signer writes `held`."
   ],
-  "runs": "The supervisor runs a strategy exactly when it is enabled with an approved manifest (accepted on the pull request); its process starts once every read slot has a key."
+  "runs": "The supervisor runs a strategy's processes when it is enabled with an approved manifest, it has a latest registration, and that registration is not an enable of the approved manifest the signer has undone, refused or not yet decided: the signer's latest receipt on it must be `held` or `applied`. A later registration that is a disable or an enable of another manifest (one the supervisor did not apply) leaves the approved one running. Its process starts once every read slot has a key. Each case of vectors/strategy_state.json says whether it runs (`runs`)."
 }

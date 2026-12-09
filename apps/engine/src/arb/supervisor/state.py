@@ -105,3 +105,18 @@ def derive(f: Facts) -> StrategyState:
     if open_requests:
         return StrategyState("enable_requested")
     return StrategyState("taken_off" if f.approved is not None else "draft")
+
+
+def runs(f: Facts) -> bool:
+    """Whether the supervisor runs the strategy's processes (contracts/strategy_states.json).
+
+    Enabled with an approved manifest, and the signer holds or applied the enable of that
+    manifest: one it undid, refused or has not decided yet runs nothing. A later registration
+    the supervisor did not apply (another version, a disable) leaves the approved one as it is.
+    """
+    reg = f.registration
+    if not f.enabled or f.approved is None or reg is None:
+        return False
+    if reg.action != "enable" or reg.manifest != f.approved:
+        return True
+    return reg.decision is not None and reg.decision.status in ("held", "applied")

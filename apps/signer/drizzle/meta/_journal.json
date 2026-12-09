@@ -78,6 +78,13 @@
       "when": 1796828295078,
       "tag": "0010_item_in_time_lock",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796828355078,
+      "tag": "0011_supervisor_reads_receipts",
+      "breakpoints": true
     }
   ]
 }

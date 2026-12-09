@@ -103,3 +103,14 @@ export function stateText(s: StrategyState): string {
   if (s.reason !== undefined) return `${LABEL[s.state]}：${s.reason}`;
   return LABEL[s.state];
 }
+
+/**
+ * Whether the supervisor runs the strategy's processes (contracts/strategy_states.json `runs`):
+ * only while the signer holds or applied the enable of the approved manifest.
+ */
+export function runs(f: StateFacts): boolean {
+  const reg = f.registration;
+  if (!f.enabled || f.approved === null || reg === null) return false;
+  if (reg.action !== "enable" || reg.manifest !== f.approved) return true;
+  return reg.decision?.status === "held" || reg.decision?.status === "applied";
+}

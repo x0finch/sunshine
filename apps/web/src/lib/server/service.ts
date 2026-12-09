@@ -23,6 +23,7 @@ import { errors, validator } from "@sunshine/signer/schema";
 import type { Json } from "../json.ts";
 import {
   deriveState,
+  runs,
   type Decision,
   type StateFacts,
   type StrategyState,
@@ -134,7 +135,11 @@ export function settingsProblems(settings: unknown): string[] {
 }
 
 /** A strategy as the console lists it; a retired version 1 row is never shown as running. */
-export function strategyJson(s: StrategyRow, state: StrategyState): { [key: string]: Json } {
+export function strategyJson(
+  s: StrategyRow,
+  state: StrategyState,
+  running = false,
+): { [key: string]: Json } {
   if (s.kind === "agent") {
     return {
       id: s.id,
@@ -144,8 +149,8 @@ export function strategyJson(s: StrategyRow, state: StrategyState): { [key: stri
       approvedManifest: s.approvedHash,
       itemPublicKey: s.itemPublicKey,
       enabled: s.enabled,
-      // The supervisor runs it exactly when it is enabled with an approved manifest.
-      running: s.enabled && s.approvedHash !== null,
+      // As the supervisor decides it, from the same facts (contracts/strategy_states.json `runs`).
+      running,
       state: { ...state },
     };
   }
@@ -157,6 +162,11 @@ export function strategyJson(s: StrategyRow, state: StrategyState): { [key: stri
     enabled: false,
     running: false,
   };
+}
+
+/** A retired version 1 row is listed apart and never runs. */
+function stateFrom(facts: StateFacts | null): StrategyState {
+  return facts === null ? { state: "taken_off", slots: [] } : deriveState(facts);
 }
 
 const DECIDED = new Set(["held", "applied", "undone", "refused"]);
@@ -303,11 +313,12 @@ export class ConsoleService {
         approved: m.hash === s.approvedHash,
       };
     });
-    const state = await this.stateOf(s);
+    const facts = await this.factsOf(s);
+    const state = stateFrom(facts);
     const trade = manifest === null ? [] : tradeSlots(manifest);
     const tradeKeys = trade.length === 0 ? [] : await this.t.tradeKeys(s.id);
     return {
-      ...strategyJson(s, state),
+      ...strategyJson(s, state, facts !== null && runs(facts)),
       state,
       versions,
       readKeys: slots,
@@ -318,13 +329,18 @@ export class ConsoleService {
   }
 
   private async listed(rows: StrategyRow[]) {
-    return Promise.all(rows.map(async (s) => strategyJson(s, await this.stateOf(s))));
+    return Promise.all(
+      rows.map(async (s) => {
+        const facts = await this.factsOf(s);
+        return strategyJson(s, stateFrom(facts), facts !== null && runs(facts));
+      }),
+    );
   }
 
-  /** The strategy's state, from the strategy list, its requests, registration and keys. */
-  private async stateOf(s: StrategyRow): Promise<StrategyState> {
-    // A retired version 1 row is listed apart and never runs.
-    if (s.kind !== "agent") return { state: "taken_off", slots: [] };
+  /** The facts of a strategy's state: the strategy list, its requests, registration and keys;
+   * null for a retired version 1 row. */
+  private async factsOf(s: StrategyRow): Promise<StateFacts | null> {
+    if (s.kind !== "agent") return null;
     const manifest = await this.approvedManifest(s);
     const slots = manifest === null ? [] : readSlots(manifest);
     const trade = manifest === null ? [] : tradeSlots(manifest);
@@ -342,7 +358,7 @@ export class ConsoleService {
         previous: (previous.get(r.manifest) ?? null) as string | null,
         requestedAt: r.requestedAt,
       }));
-    return deriveState({
+    return {
       enabled: s.enabled,
       approved: s.approvedHash,
       requests,
@@ -351,7 +367,7 @@ export class ConsoleService {
       readKeys: slots.filter((slot) => keys[`okx_read:${slot}`] !== undefined),
       tradeSlots: trade,
       tradeKeys: trade.length === 0 ? [] : await this.t.tradeKeys(s.id),
-    });
+    };
   }
 
   // The human's console --------------------------------------------------------------------

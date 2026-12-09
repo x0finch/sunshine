@@ -28,7 +28,7 @@ from arb.hosted.requests import Waiting, take_up
 from arb.hosted.warden import VenueIds
 from arb.items.broker import SignerBroker
 from arb.items.client import ItemClient
-from arb.items.codec import body_hash
+from arb.items.codec import GENESIS, body_hash, seal
 from arb.risk.gate import RiskGate
 from arb.risk.router import OrderRouter
 from arb.store.memory import MemoryStore
@@ -36,7 +36,7 @@ from arb.supervisor.agents import AgentRun, prepare
 from arb.supervisor.envelope import intake_key
 from arb.supervisor.intake import KeyRequestRow, ReadKeyIntake
 from arb.supervisor.secrets import SecretStore
-from arb.supervisor.strategies import RegistrationRow, Strategy, StrategyBook, plan
+from arb.supervisor.strategies import Decisions, RegistrationRow, Strategy, StrategyBook, plan
 from tests.fakes import LIMITS as FAKE_LIMITS
 from tests.fakes import (
     RECEIPT_KEY,
@@ -157,6 +157,46 @@ class SupervisorReads:
         return self._db.contents.get(("settings", hash_))
 
 
+class SignerReceipts:
+    """The signer's receipt chain in the item store, as the supervisor reads it."""
+
+    def __init__(self) -> None:
+        self.chain: list[dict[str, Any]] = []
+
+    def decide(self, registration: str, strategy: str, status: str, **extra: str) -> None:
+        body = {
+            "version": 1,
+            "type": "receipt",
+            "seq": len(self.chain),
+            "prev": self.chain[-1]["id"] if self.chain else GENESIS,
+            "ts": "2026-12-08T09:00:00Z",
+            "status": status,
+            "registration": registration,
+            "strategy": strategy,
+            **extra,
+        }
+        self.chain.append(seal(body, RECEIPT_KEY))
+
+    def after(self, seq: int) -> list[dict[str, Any]]:
+        return [copy.deepcopy(r) for r in self.chain if r["body"]["seq"] > seq]
+
+
+def book_of(
+    db: MainDb, regs: Registrations, p: SoftPasskey, receipts: SignerReceipts
+) -> StrategyBook:
+    """The supervisor's strategy list, as a fresh start of the supervisor builds it."""
+    return StrategyBook(
+        db,
+        regs,
+        Used(),
+        lambda sid: "aa" * 32,
+        p.config,
+        lambda: NOW,
+        SupervisorReads(db),
+        Decisions(receipts, RECEIPT_KEY.public_key()),
+    )
+
+
 @dataclasses.dataclass
 class World:
     db: MainDb
@@ -164,6 +204,7 @@ class World:
     book: StrategyBook
     passkey: SoftPasskey
     secrets: SecretStore
+    receipts: SignerReceipts
 
     def propose(self, m: dict[str, Any], agent: str = "agent-a") -> str:
         """The rows the console writes for an agent's code, settings and manifest."""
@@ -195,15 +236,24 @@ class World:
         body.update(over)
         return body
 
-    def sign(self, body: dict[str, Any], signer: SoftPasskey | None = None) -> None:
-        """A human's decision, as the console writes it to the item store. The console's
-        own checks are not here: the supervisor verifies every row by itself."""
+    def sign(
+        self,
+        body: dict[str, Any],
+        signer: SoftPasskey | None = None,
+        decision: str | None = "applied",
+    ) -> str:
+        """A human's decision, as the console writes it to the item store, and the signer's
+        receipt on it (`decision`; None while it has decided nothing). The console's own
+        checks are not here: the supervisor verifies every row by itself."""
         rid = body_hash(body)
         self.regs.rows.append(
             RegistrationRow(
                 len(self.regs.rows) + 1, rid, body, (signer or self.passkey).approve(rid)
             )
         )
+        if decision is not None:
+            self.receipts.decide(rid, body["strategy"], decision)
+        return rid
 
     def run(self, sid: str) -> AgentRun | str:
         s = self.db.by_id[sid]
@@ -218,12 +268,9 @@ class World:
 
 @pytest.fixture
 def w() -> World:
-    db, regs, p = MainDb(), Registrations(), SoftPasskey()
+    db, regs, p, receipts = MainDb(), Registrations(), SoftPasskey(), SignerReceipts()
     secrets = SecretStore(db.secrets, "22" * 32)
-    book = StrategyBook(
-        db, regs, Used(), lambda sid: "aa" * 32, p.config, lambda: NOW, SupervisorReads(db)
-    )
-    return World(db, regs, book, p, secrets)
+    return World(db, regs, book_of(db, regs, p, receipts), p, secrets, receipts)
 
 
 def put_read_key(w: World, sid: str, slot: str) -> None:
@@ -350,6 +397,48 @@ def test_after_a_disable_only_a_version_replacing_the_last_approved_comes_back(
     assert w.book.tick() == {}
     w.sign(w.registration("enable", v1, nonce="12" * 16))
     assert list(w.book.tick()) == ["Agent-001"]
+
+
+@pytest.mark.parametrize("decision", ["undone", "refused"])
+def test_an_enable_the_signer_undid_or_refused_stops_the_strategy_and_its_read_key(
+    w: World, decision: str
+) -> None:
+    m = manifest()
+    h = w.propose(m)
+    rid = w.sign(w.registration("enable", m), decision="held")
+    running = {"Agent-001": h}
+    # In its hold the strategy runs, with its read key.
+    assert plan(w.book.tick(), running) == ([], [])
+    w.receipts.decide(rid, "Agent-001", decision, detail="undone in Telegram")
+    stops, starts = plan(w.book.tick(), running)
+    assert (stops, starts) == (["Agent-001"], [])
+    # A restarted supervisor reads the same answer from the same receipts.
+    assert book_of(w.db, w.regs, w.passkey, w.receipts).tick() == {}
+
+
+def test_an_enable_the_signer_applied_runs_and_a_restart_reads_the_same(w: World) -> None:
+    m = manifest()
+    h = w.propose(m)
+    rid = w.sign(w.registration("enable", m), decision=None)
+    # Applied by the supervisor, but nothing decided by the signer: nothing runs yet.
+    assert w.book.tick() == {}
+    assert w.db.by_id["Agent-001"].approved_hash == h
+    w.receipts.decide(rid, "Agent-001", "held", hold_ends="2026-12-08T09:00:10Z")
+    w.receipts.decide(rid, "Agent-001", "applied")
+    assert list(w.book.tick()) == ["Agent-001"]
+    assert list(book_of(w.db, w.regs, w.passkey, w.receipts).tick()) == ["Agent-001"]
+
+
+def test_a_receipt_that_does_not_verify_runs_nothing(w: World) -> None:
+    m = manifest()
+    w.propose(m)
+    rid = w.sign(w.registration("enable", m))
+    assert list(w.book.tick()) == ["Agent-001"]
+    forged = Ed25519PrivateKey.generate()
+    body = {**w.receipts.chain[-1]["body"], "seq": len(w.receipts.chain), "status": "applied"}
+    body["prev"] = w.receipts.chain[-1]["id"]
+    w.receipts.chain.append(seal({**body, "registration": rid}, forged))
+    assert w.book.tick() == {}
 
 
 def test_two_strategies_never_share_a_subaccount(

@@ -5,8 +5,10 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   LABEL,
   deriveState,
+  runs,
   stateText,
   type Decision,
+  type StateFacts,
   type StateId,
 } from "../src/lib/strategy-state";
 
@@ -20,6 +22,7 @@ interface Case {
   slots: string[];
   hold_ends?: string;
   reason?: string;
+  runs: boolean;
   facts: {
     enabled: boolean;
     approved: string | null;
@@ -41,7 +44,7 @@ const cases: Case[] = read("vectors/strategy_state.json").cases;
 describe("a strategy's state", () => {
   it.each(cases.map((c) => [c.name, c] as const))("%s", (_, c) => {
     const f = c.facts;
-    const got = deriveState({
+    const facts: StateFacts = {
       enabled: f.enabled,
       approved: f.approved,
       requests: f.requests.map((r) => ({
@@ -62,9 +65,10 @@ describe("a strategy's state", () => {
       readKeys: f.read_keys,
       tradeSlots: f.trade_slots,
       tradeKeys: f.trade_keys,
-    });
-    const { name: _name, facts: _facts, ...want } = c;
-    expect(got).toEqual(want);
+    };
+    const { name: _name, facts: _facts, runs: run, ...want } = c;
+    expect(deriveState(facts)).toEqual(want);
+    expect(runs(facts)).toBe(run);
   });
 
   it("is shown by the contract's one label, then the slots, the hold's end or the reason", () => {

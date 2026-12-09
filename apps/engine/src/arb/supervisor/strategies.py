@@ -15,10 +15,13 @@ from datetime import datetime, timedelta
 from typing import Any, Protocol
 
 import psycopg
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
+from arb.items.codec import GENESIS, verify
 from arb.items.contracts import manifest_hash
 from arb.supervisor import passkey
 from arb.supervisor.agents import Candidate, ManifestStore, check_registration_v2, stored_manifest
+from arb.supervisor.state import Decision, Facts, Registration, runs
 
 log = logging.getLogger(__name__)
 
@@ -134,6 +137,63 @@ class PgRegistrationTables:
         ]
 
 
+class ReceiptTables(Protocol):
+    def after(self, seq: int) -> list[dict[str, Any]]: ...
+
+
+class PgReceiptTables:
+    """The signer's receipts in the item store, read as `item_supervisor`."""
+
+    def __init__(self, dsn: str) -> None:
+        self._dsn = dsn
+
+    def after(self, seq: int) -> list[dict[str, Any]]:
+        with psycopg.connect(self._dsn) as conn:
+            rows = conn.execute(
+                "SELECT id, body, signature FROM receipts WHERE seq > %s ORDER BY seq", (seq,)
+            ).fetchall()
+        return [{"id": r[0], "body": r[1], "signature": r[2]} for r in rows]
+
+
+class Decisions:
+    """What the signer decided about each registration, from its receipts, checked in order.
+
+    A receipt that does not verify, or does not follow the one before it, ends the reading: from
+    then on no decision is known, so nothing runs (it only tightens) until a restart reads the
+    chain again.
+    """
+
+    def __init__(self, receipts: ReceiptTables, key: Ed25519PublicKey) -> None:
+        self._receipts = receipts
+        self._key = key
+        self._seq = -1
+        self._prev = GENESIS
+        self._by_registration: dict[str, Decision] = {}
+        self.broken: str | None = None
+
+    def of(self, registration: str) -> Decision | None:
+        self._read()
+        return None if self.broken else self._by_registration.get(registration)
+
+    def _read(self) -> None:
+        if self.broken:
+            return
+        for receipt in self._receipts.after(self._seq):
+            body = receipt["body"]
+            if not verify(receipt, self._key) or body.get("prev") != self._prev:
+                self.broken = f"receipt {body.get('seq')} does not verify or follow the chain"
+                log.error(f"the signer's receipts: {self.broken}; no strategy runs")
+                return
+            self._seq, self._prev = body["seq"], receipt["id"]
+            if body.get("registration") and body.get("status") in DECISIONS:
+                self._by_registration[body["registration"]] = Decision(
+                    body["status"], body.get("detail"), body.get("hold_ends")
+                )
+
+
+DECISIONS = ("held", "applied", "undone", "refused")
+
+
 class Used(Protocol):
     def used(self, request_id: str) -> bool: ...
     def mark_used(self, request_id: str, expires_at: datetime) -> None: ...
@@ -167,8 +227,12 @@ class StrategyBook:
         passkey_config: passkey.PasskeyConfig,
         now: Callable[[], datetime],
         manifests: ManifestStore | None = None,
+        decisions: Decisions | None = None,
     ) -> None:
         self._strategies = strategies
+        self._decisions = decisions
+        # Each strategy's latest registration, whether or not this supervisor applied it.
+        self._latest: dict[str, RegistrationRow] = {}
         self._manifests = manifests
         self._registrations = registrations
         self._used = used
@@ -185,6 +249,8 @@ class StrategyBook:
                 self._strategies.set_public_key(s.id, self._make_item_key(s.id))
         for row in self._registrations.after(self._pos):
             self._pos = row.pos
+            if isinstance(row.body, dict) and isinstance(row.body.get("strategy"), str):
+                self._latest[row.body["strategy"]] = row
             if self._used.used(row.id):
                 continue
             current = {s.id: s for s in self._strategies.rows()}
@@ -227,7 +293,29 @@ class StrategyBook:
             approved = manifest_hash(row.body["manifest"]) if enable else strategy.approved_hash
             self._strategies.set_enabled(strategy.id, enable, approved)
             log.warning(f"registration {row.id[:12]}: {strategy.id} {'live' if enable else 'off'}")
-        return {s.id: s for s in self._strategies.rows() if s.runnable()}
+        return {s.id: s for s in self._strategies.rows() if s.runnable() and self._runs(s)}
+
+    def _runs(self, s: Strategy) -> bool:
+        """The signer's word on the strategy's latest registration (contracts/strategy_states)."""
+        row = self._latest.get(s.id)
+        registration = None
+        if row is not None and self._decisions is not None:
+            body = row.body
+            enable = body.get("action") == "enable"
+            carried = body.get("manifest")
+            hashed = (
+                (manifest_hash(carried) if isinstance(carried, dict) else None)
+                if enable
+                else body.get("manifest_hash")
+            )
+            if isinstance(hashed, str):
+                registration = Registration(
+                    "enable" if enable else "disable",
+                    hashed,
+                    self._now(),
+                    self._decisions.of(row.id),
+                )
+        return runs(Facts(enabled=s.enabled, approved=s.approved_hash, registration=registration))
 
     def approved_manifest(self, strategy: str) -> dict[str, Any] | None:
         """The manifest last approved for an agent strategy, as stored under its hash."""

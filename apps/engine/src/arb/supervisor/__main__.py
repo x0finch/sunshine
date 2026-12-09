@@ -21,6 +21,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import psycopg
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from arb.config import Runtime
 from arb.control.operator_bot import OperatorBot, PgOperatorTables
@@ -39,6 +40,8 @@ from arb.supervisor.procs import Supervisor, child_env
 from arb.supervisor.remote import RemoteLauncher
 from arb.supervisor.secrets import PgSecretTables, SecretStore
 from arb.supervisor.strategies import (
+    Decisions,
+    PgReceiptTables,
     PgRegistrationTables,
     PgStrategyTables,
     Strategy,
@@ -155,6 +158,12 @@ def run() -> None:
         approval_passkey,
         now,
         manifests,
+        Decisions(
+            PgReceiptTables(item_store),
+            Ed25519PublicKey.from_public_bytes(
+                bytes.fromhex(_required("SIGNER_RECEIPT_PUBLIC_KEY"))
+            ),
+        ),
     )
     demo = os.environ.get("ARB_ENV", "demo").lower() != "live"
     intake = ReadKeyIntake(

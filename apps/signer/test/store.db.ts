@@ -52,6 +52,14 @@ describe("item store accounts", () => {
     ).rejects.toThrow(/permission denied/);
   });
 
+  it("lets the supervisor read the signer's receipts and write none", async () => {
+    const r = await asRole(store.url, "item_supervisor", "SELECT count(*)::int AS n FROM receipts");
+    expect(r.rows[0].n).toBeGreaterThanOrEqual(0);
+    await expect(
+      asRole(store.url, "item_supervisor", insertReceipt, [90, "d".repeat(64), "{}", "s"]),
+    ).rejects.toThrow(/permission denied/);
+  });
+
   it("refuses even the owner a rewrite of history", async () => {
     await expect(
       asRole(store.url, "postgres", "UPDATE receipts SET signature = 'x'"),

@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from arb.supervisor.state import Decision, Facts, Registration, Request, derive
+from arb.supervisor.state import Decision, Facts, Registration, Request, derive, runs
 
 CONTRACTS = Path(__file__).resolve().parents[3] / "contracts"
 DEFINITION = json.loads((CONTRACTS / "strategy_states.json").read_text())
@@ -55,6 +55,7 @@ def test_reproduces_the_shared_vector(case: dict[str, Any]) -> None:
         case.get("hold_ends"),
         case.get("reason"),
     )
+    assert runs(_facts(case["facts"])) is case["runs"]
 
 
 def test_knows_exactly_the_states_of_the_definition() -> None:
