@@ -91,9 +91,10 @@ class Group:
     def remove(self) -> None:
         """Kill everything in the group, then remove it."""
         # No process in it may fork any more: one that forks while the others die survives.
-        pids_dir = self.dirs["pids" if self.version == 1 else ""]
-        with contextlib.suppress(OSError):
-            _write(pids_dir / "pids.max", "0")
+        pids_dir = self.dirs.get("pids" if self.version == 1 else "")
+        if pids_dir is not None:
+            with contextlib.suppress(OSError):
+                _write(pids_dir / "pids.max", "0")
         for _ in range(100):
             pids = self.pids()
             if not pids:
@@ -177,13 +178,13 @@ class Cgroups:
     def group(self, name: str, memory_bytes: int, processes: int, cpu_share: float) -> Group:
         """A fresh group for one strategy, its limits set before anything joins it."""
         quota = max(1000, int(cpu_share * PERIOD_US))
-        dirs: dict[str, Path] = {}
-        for controller, root in self._roots.items():
-            d = root / f"{PREFIX}{name}"
-            if d.exists():
-                Group(self.version, {controller: d}).remove()
+        dirs = {c: root / f"{PREFIX}{name}" for c, root in self._roots.items()}
+        # Left behind by a supervisor that ended before it could remove the group.
+        left = {c: d for c, d in dirs.items() if d.exists()}
+        if left:
+            Group(self.version, left).remove()
+        for d in dirs.values():
             d.mkdir()
-            dirs[controller] = d
         if self.version == 2:
             d = dirs[""]
             _write(d / "memory.max", str(memory_bytes))
