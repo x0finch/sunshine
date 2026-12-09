@@ -18,11 +18,13 @@ export type Action =
 
 export interface ItemBody {
   [key: string]: unknown;
-  /** 2 adds `slot`: a strategy registered by a manifest sends only version 2. */
+  /** 2 adds `slot` and `request_id`: a strategy registered by a manifest sends only version 2. */
   version: 1 | 2;
   type: "item";
   strategy: string;
   slot?: string;
+  /** The request this item answers; a strategy uses each once. */
+  request_id?: string;
   nonce: number;
   expires_at: string;
   env: Env;

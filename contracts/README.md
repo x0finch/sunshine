@@ -55,13 +55,34 @@ work; a module that has switched still reads version 1 records it already holds.
   disable names the manifest hash it takes off. Replaces version 1's `subaccount`,
   `config_hash` and `limits`.
 - `schemas/item.v2.schema.json`: version 1 plus `slot`, the trade slot whose key places the
-  order.
+  order, and `request_id` (see "One order, one request id" below).
 - `schemas/key_request.v2.schema.json`: envelopes keyed by slot name, and the hash of the
   approved manifest those slots belong to. The envelope format is version 1's.
 - `schemas/order_request.schema.json`: what a remote strategy sends over MCP. Not signed and
   without a nonce: the engine's host for the strategy turns it into an `OrderIntent` for its
-  `OrderRouter`, and the item is made and signed on the service. `request_id` makes a retry
-  harmless; a `parent` is the `request_id` of an earlier open.
+  `OrderRouter`, and the item is made and signed on the service. It is only the wire format
+  an agent sends: nothing stores it. Its `request_id` goes into the item; a `parent` is the
+  `request_id` of an earlier open.
+
+### One order, one request id
+
+There is one record of an order, the item, and its states are the signer's receipts (epic
+#40, decision D11). Version 2 has not been deployed, so `request_id` was added to it in
+place; version 1 items have none and verify as before.
+
+- `request_id` is the id of the request an item answers: 8 to 64 of `A-Za-z0-9_-`, chosen by
+  whoever asks for the order (a remote strategy's agent in its order request, a hosted or
+  built-in strategy itself). It is inside the body, so the item's id covers it and the
+  strategy's item key signs it.
+- It is **unique per strategy**. The item store refuses a second item with the same strategy
+  and `request_id` (a unique index), and the signer refuses one itself from its own state,
+  with a `rejected` receipt whose detail says the request id was used before. Two strategies
+  may use the same `request_id`. This is what keeps a request from being placed twice: a
+  retry after a crash finds the item, or finds none and makes it.
+- A reprice, close or cancel is a request of its own and carries **its own** `request_id`,
+  not its parent's. Its `parent` is still the parent item's id.
+- An order's outcome is read from the item and its receipts, found by strategy and
+  `request_id`.
 
 Who reads which part:
 
@@ -87,7 +108,8 @@ Rules about what a reader already holds, run by the signer and the supervisor:
   `subaccount` for the human and the digest; a reader refuses one that differs.
 
 Vectors: `vectors/manifest.json`, `code_bundle.json`, `registration.v2.json`, `item.v2.json`,
-`order_request.json` (from `uv run python scripts/make_manifest_vectors.py` in `apps/engine`)
+`order_request.json` (from `uv run python scripts/make_manifest_vectors.py` in `apps/engine`,
+then `pnpm exec vp fmt contracts` from the root so the diff shows only what changed)
 and `key_intake.v2.json` (then `node scripts/make-intake-vector-v2.ts` in `apps/signer`).
 Each file lists valid cases with their hashes and invalid cases, each marked with what
 refuses it: the schema, or the rules above (`"by": "code"`).

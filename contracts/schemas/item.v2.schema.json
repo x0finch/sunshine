@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://sunshine.local/contracts/item.v2.schema.json",
   "title": "Item, version 2",
-  "description": "Version 1 plus the trade slot whose key places the order. Its id is the hash of body; the submitter signs that hash. The actions are version 1's.",
+  "description": "Version 1 plus the trade slot whose key places the order and the request_id of the request it answers. Its id is the hash of body; the submitter signs that hash. The actions are version 1's.",
   "type": "object",
   "additionalProperties": false,
   "required": ["id", "body", "signature"],
@@ -20,6 +20,7 @@
         "type",
         "strategy",
         "slot",
+        "request_id",
         "nonce",
         "expires_at",
         "env",
@@ -33,6 +34,11 @@
         "slot": {
           "description": "A trade slot of the strategy's approved manifest; the signer refuses any other.",
           "$ref": "defs.schema.json#/$defs/slot"
+        },
+        "request_id": {
+          "description": "The id of the request this item answers, unique per strategy: the item store and the signer each refuse a second item of the same strategy with the same one. A reprice, close or cancel carries its own, not its parent's.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{8,64}$"
         },
         "nonce": {
           "description": "The strategy's own counter; the signing machine accepts only the next one.",

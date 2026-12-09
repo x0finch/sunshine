@@ -255,6 +255,7 @@ def items(key: Ed25519PrivateKey) -> dict[str, Any]:
         "type": "item",
         "strategy": "SmaStrike-002",
         "slot": "main-trade",
+        "request_id": "req-0001",
         "nonce": 1,
         "expires_at": "2026-12-09T09:15:00Z",
         "env": "preview",
@@ -270,7 +271,8 @@ def items(key: Ed25519PrivateKey) -> dict[str, Any]:
         },
     }
     cancel = changed(open_item, "action", {"kind": "cancel", "parent": body_hash(open_item)})
-    cancel["nonce"] = 2
+    # A request of its own: the request_id names the cancel, not the open it withdraws.
+    cancel |= {"nonce": 2, "request_id": "req-0002"}
     cases = []
     for name, body in (("open with a slot", open_item), ("cancel it", cancel)):
         sealed = seal(body, key)
@@ -283,6 +285,23 @@ def items(key: Ed25519PrivateKey) -> dict[str, Any]:
         "valid": cases,
         "invalid": [
             invalid("no slot", seal(changed(open_item, "slot", ...), key)),
+            invalid("no request id", seal(changed(open_item, "request_id", ...), key)),
+            invalid(
+                "a request id too short to be unique",
+                seal(changed(open_item, "request_id", "r1"), key),
+            ),
+            invalid(
+                "a request id with a space",
+                seal(changed(open_item, "request_id", "req 0001"), key),
+            ),
+            invalid(
+                "a request id over 64 characters",
+                seal(changed(open_item, "request_id", "r" * 65), key),
+            ),
+            invalid(
+                "version 1 with a request id",
+                seal(changed(changed(open_item, "version", 1), "slot", ...), key),
+            ),
             invalid("a slot name in capitals", seal(changed(open_item, "slot", "Main"), key)),
             invalid("version 1 with a slot", seal(changed(open_item, "version", 1), key)),
         ],

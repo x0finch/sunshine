@@ -61,6 +61,7 @@ function submit(action: ItemBody["action"], over: Partial<ItemBody> = {}): strin
     type: "item",
     strategy: STRATEGY,
     slot: "main-trade",
+    request_id: `req-${String(nonce).padStart(4, "0")}`,
     nonce: nonce++,
     expires_at: "2026-12-08T09:30:00Z",
     env: "preview",
@@ -394,6 +395,7 @@ describe("keys and sequence", () => {
     const v2 = w.submit({ kind: "open", order: order({ size: "1" }) }, {
       version: 2,
       slot: "main-trade",
+      request_id: "req-0001",
     } as Partial<ItemBody>);
     await s.tick();
     expect(await w.waiting(v1)).toBe(true);
