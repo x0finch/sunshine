@@ -499,8 +499,13 @@ export class Signer {
       const liveHash = live === null ? null : manifestHash(live);
       return liveHash === d.manifestHash ? null : "names a manifest that is not the live one";
     }
-    if (d.manifest === null) return null;
     const last = this.state.approved[d.strategy];
+    if (d.manifest === null) {
+      // A version 1 enable has no slots and optional limits: it would undo the manifest's.
+      return last === undefined
+        ? null
+        : "has had a manifest: only a version 2 registration can enable it";
+    }
     const lastHash = last === undefined ? null : manifestHash(last);
     if (d.manifestHash === lastHash || d.manifest.previous === lastHash) return null;
     return lastHash === null
@@ -768,25 +773,28 @@ export class Signer {
   /**
    * Whether this item, counted as working, would take its strategy past the cumulative limits:
    * contracts open (filled opens less filled closes, plus what working opens may still fill)
-   * and their notional in the coin, from the venue's contract terms. Closes only reduce it.
+   * and their notional in the coin, from the venue's contract terms. Closes only reduce it, and
+   * an instrument past the expiry in its venue definition no longer counts.
    */
   private async exposureRefusal(t: Tracked, limits: Limits | null): Promise<string | null> {
     const maxContracts = tighter(this.deps.rules.maxOpenContracts, limits?.max_open_contracts);
     const maxNotional = tighter(this.deps.rules.maxNotional, limits?.max_notional);
     if (maxContracts === null && maxNotional === null) return null;
     const strategy = t.item?.body.strategy ?? "";
-    const byInstrument = this.openContracts(strategy, t);
-    const total = [...byInstrument.values()].reduce(add, "0");
+    const now = this.deps.now().getTime();
+    let total = "0";
+    let notional = "0";
+    for (const [instrument, contracts] of this.openContracts(strategy, t)) {
+      const terms = await this.deps.venue.contractTerms(instrument);
+      if (terms === null) return `no contract terms for ${instrument} from the venue`;
+      if (terms.expiresAt !== null && terms.expiresAt.getTime() <= now) continue;
+      total = add(total, contracts);
+      notional = add(notional, multiplyDecimal(contracts, terms.size));
+    }
     if (maxContracts !== null && compareDecimal(total, maxContracts) > 0) {
       return `${strategy} would hold ${total} contracts open, over its limit of ${maxContracts}`;
     }
     if (maxNotional === null) return null;
-    let notional = "0";
-    for (const [instrument, contracts] of byInstrument) {
-      const size = await this.deps.venue.contractSize(instrument);
-      if (size === null) return `no contract terms for ${instrument} from the venue`;
-      notional = add(notional, multiplyDecimal(contracts, size));
-    }
     if (compareDecimal(notional, maxNotional) > 0) {
       return `${strategy} would hold ${notional} notional open, over its limit of ${maxNotional}`;
     }

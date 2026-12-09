@@ -4,7 +4,14 @@
 import { createHmac } from "node:crypto";
 import { multiplyDecimal } from "./checks.ts";
 import { keyName } from "./ports.ts";
-import type { OrderRef, PlaceResult, QueryResult, Venue, VenueOrder } from "./ports.ts";
+import type {
+  ContractTerms,
+  OrderRef,
+  PlaceResult,
+  QueryResult,
+  Venue,
+  VenueOrder,
+} from "./ports.ts";
 
 export interface OkxCredentials {
   apiKey: string;
@@ -47,7 +54,7 @@ export class OkxVenue implements Venue {
 
   private readonly creds: OkxCredentials;
   private readonly opts: OkxOptions;
-  private readonly sizes = new Map<string, string>();
+  private readonly terms = new Map<string, ContractTerms>();
 
   constructor(creds: OkxCredentials, opts: OkxOptions) {
     this.creds = creds;
@@ -160,23 +167,33 @@ export class OkxVenue implements Venue {
     }
   }
 
-  async contractSize(instrument: string): Promise<string | null> {
-    const cached = this.sizes.get(instrument);
+  async contractTerms(instrument: string): Promise<ContractTerms | null> {
+    const cached = this.terms.get(instrument);
     if (cached !== undefined) return cached;
     const q = new URLSearchParams({ instType: instrumentType(instrument), instId: instrument });
     try {
       const response = await this.fetch(`${this.base}/api/v5/public/instruments?${q.toString()}`, {
         signal: AbortSignal.timeout(this.timeoutMs),
       });
-      const r = (await response.json()) as Envelope<{ ctVal: string; ctMult: string }>;
+      const r = (await response.json()) as Envelope<{
+        ctVal: string;
+        ctMult: string;
+        expTime?: string;
+      }>;
       const row = r.code === "0" ? r.data[0] : undefined;
       const ctVal = row ? decimal(row.ctVal) : null;
       const ctMult = row ? decimal(row.ctMult) : null;
-      if (ctVal === null || ctMult === null) return null;
-      const size = multiplyDecimal(ctVal, ctMult);
+      if (row === undefined || ctVal === null || ctMult === null) return null;
+      // Milliseconds since the epoch; empty for an instrument that does not expire.
+      const exp = row.expTime ?? "";
+      if (exp !== "" && !/^\d{1,16}$/.test(exp)) return null;
+      const terms = {
+        size: multiplyDecimal(ctVal, ctMult),
+        expiresAt: exp === "" ? null : new Date(Number(exp)),
+      };
       // Contract terms do not change for an instrument's life.
-      this.sizes.set(instrument, size);
-      return size;
+      this.terms.set(instrument, terms);
+      return terms;
     } catch {
       return null;
     }
@@ -258,7 +275,7 @@ export class VenueBook implements Venue {
     return this.publicVenue.mark(instrument);
   }
 
-  contractSize(instrument: string): Promise<string | null> {
-    return this.publicVenue.contractSize(instrument);
+  contractTerms(instrument: string): Promise<ContractTerms | null> {
+    return this.publicVenue.contractTerms(instrument);
   }
 }

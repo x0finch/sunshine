@@ -38,10 +38,17 @@ export interface Venue {
   cancel(ref: OrderRef): Promise<void>;
   mark(instrument: string): Promise<string | null>;
   /**
-   * Coin per contract from the venue's instrument definition (contract value times multiplier),
-   * or null if it cannot be read: notional limits then refuse rather than guess.
+   * The venue's instrument definition, or null if it cannot be read: cumulative limits then
+   * refuse rather than guess.
    */
-  contractSize(instrument: string): Promise<string | null>;
+  contractTerms(instrument: string): Promise<ContractTerms | null>;
+}
+
+export interface ContractTerms {
+  /** Coin per contract: contract value times multiplier. */
+  size: string;
+  /** When the instrument expires; null for one that never does (a swap). */
+  expiresAt: Date | null;
 }
 
 /** Where a trade key is kept: by subaccount for version 1, by subaccount and slot for 2. */

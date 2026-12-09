@@ -190,7 +190,9 @@ are in `v2-setup.md`.
   `subaccount`, trade slots and `limits` are what it enforces.
 - A new enable for a strategy that is live by a manifest must name that manifest in
   `previous`; a disable must name the live manifest's hash. Anything else is refused, so an
-  older approval cannot come back while it has not expired.
+  older approval cannot come back while it has not expired. Once a strategy has had a
+  manifest, a version 1 enable for it is refused (it would bring back optional limits and no
+  slots); a version 1 disable is still taken, since it only tightens.
 - Items of such a strategy are version 2 (`item.v2`): `slot` must be one of the manifest's
   trade slots, and a reprice, close or cancel uses its parent's slot. A strategy registered
   by version 1 keeps version 1 items; the two never mix.
@@ -203,8 +205,12 @@ are in `v2-setup.md`.
   over its parent's remainder). `max_open_contracts` caps the sum in contracts;
   `max_notional` caps the sum of contracts times the contract size in the coin, read from
   OKX's instrument definition (`ctVal` × `ctMult`, `GET /api/v5/public/instruments`) and
-  never a constant. When OKX does not give the contract terms, the item is refused. Rows are
-  in the signer's database, so the sums survive a restart.
+  never a constant. An instrument past the expiry in that same definition (`expTime`) no
+  longer counts, so a short option that runs to expiry gives its room back without a close.
+  When OKX does not give the contract terms, the item is refused. Rows are in the signer's
+  database, so the sums survive a restart. The sums see only what went through the signer:
+  a position changed outside it (a manual trade on OKX, a liquidation, an exercise settled
+  early) is not in them, and they still count the contracts the signer saw filled.
 - **Trade keys by slot.** A version 2 key request is accepted only for a trade slot of the
   manifest live here, naming that manifest's hash, in its subaccount; the key is stored
   under `subaccount/slot` and used only for that slot's orders. Until a slot holds a key the

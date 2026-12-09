@@ -204,6 +204,27 @@ describe("the manifest's limits", () => {
     expect(await w.waiting(fourth)).toBe(true);
   });
 
+  it("stop counting an instrument once the venue says it has expired", async () => {
+    const later = "BTC-USD-270101-92000-P";
+    w.venue.marks.set(later, "0.016");
+    w.venue.sizes.set(later, "0.01");
+    w.venue.expiries.set(INSTRUMENT, new Date("2026-12-18T08:00:00Z"));
+    w.venue.expiries.set(later, new Date("2027-01-01T08:00:00Z"));
+    const s = await live(limits({ max_size: "5", max_open_contracts: "5", max_notional: "10" }));
+    const sold = open({ size: "5" });
+    await s.tick();
+    await fill(s, sold, "5");
+    // Not yet expired: the contracts still count, whatever instrument the next order is on.
+    const early = open({ size: "1", instrument: later });
+    await s.tick();
+    expect(detail(early)).toBe(`${STRATEGY} would hold 6 contracts open, over its limit of 5`);
+    // Expired without a close, as a short option does: its room comes back.
+    w.clock.now = new Date("2026-12-18T08:00:01Z");
+    const next = open({ size: "5", instrument: later }, { expires_at: "2026-12-18T08:30:00Z" });
+    await s.tick();
+    expect(await w.waiting(next)).toBe(true);
+  });
+
   it("cap the notional in the coin, from the venue's contract terms", async () => {
     // 0.01 BTC a contract: 0.05 is five contracts.
     const s = await live(
@@ -318,6 +339,30 @@ describe("keys and sequence", () => {
     const back = open({ size: "1", price: "0.0156" }, { nonce: 0 });
     await restarted.tick();
     expect(await w.waiting(back)).toBe(true);
+  });
+
+  it("refuses a version 1 enable once a strategy has had a manifest, but takes a disable", async () => {
+    const s = await live();
+    const v1 = { strategy: STRATEGY, subaccount: SUB, item_public_key: rawHex(itemKey) };
+    w.register("enable", v1);
+    await s.tick();
+    expect(w.alerts.join("\n")).toMatch(
+      /refused: has had a manifest: only a version 2 registration can enable it/,
+    );
+    const big = open({ size: "6" });
+    await s.tick();
+    expect(detail(big)).toBe("size 6 exceeds 5");
+    w.register("disable", v1);
+    await s.tick();
+    const off = open({ size: "1" });
+    await s.tick();
+    expect(detail(off)).toMatch(`strategy ${STRATEGY} is not registered`);
+    // Taken off by version 1, the manifest is still the last approved: version 1 stays refused.
+    const restarted = w.signer();
+    await restarted.start();
+    w.register("enable", v1);
+    await restarted.tick();
+    expect(w.alerts.filter((a) => /has had a manifest/.test(a))).toHaveLength(2);
   });
 
   it("leaves a strategy registered by version 1 on version 1 items", async () => {

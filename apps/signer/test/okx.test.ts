@@ -136,12 +136,17 @@ describe("OKX client", () => {
 });
 
 describe("contract terms", () => {
-  it("are coin per contract from the instrument definition, read once", async () => {
+  it("are coin per contract and the expiry from the instrument definition, read once", async () => {
     const { v, calls } = venue(() =>
-      json({ code: "0", msg: "", data: [{ ctVal: "1", ctMult: "0.01", ctValCcy: "BTC" }] }),
+      json({
+        code: "0",
+        msg: "",
+        data: [{ ctVal: "1", ctMult: "0.01", ctValCcy: "BTC", expTime: "1797580800000" }],
+      }),
     );
-    expect(await v.contractSize(ref.instrument)).toBe("0.01");
-    expect(await v.contractSize(ref.instrument)).toBe("0.01");
+    const terms = { size: "0.01", expiresAt: new Date("2026-12-18T08:00:00Z") };
+    expect(await v.contractTerms(ref.instrument)).toEqual(terms);
+    expect(await v.contractTerms(ref.instrument)).toEqual(terms);
     expect(calls.map((c) => new URL(c.url).search)).toEqual([
       "?instType=OPTION&instId=BTC-USD-261218-92000-P",
     ]);
@@ -151,6 +156,13 @@ describe("contract terms", () => {
     const { v } = venue(() =>
       json({ code: "51001", msg: "Instrument ID does not exist", data: [] }),
     );
-    expect(await v.contractSize("BTC-USD-SWAP")).toBeNull();
+    expect(await v.contractTerms("BTC-USD-SWAP")).toBeNull();
+  });
+
+  it("have no expiry for an instrument that does not expire", async () => {
+    const { v } = venue(() =>
+      json({ code: "0", msg: "", data: [{ ctVal: "100", ctMult: "1", expTime: "" }] }),
+    );
+    expect(await v.contractTerms("BTC-USD-SWAP")).toEqual({ size: "100", expiresAt: null });
   });
 });
