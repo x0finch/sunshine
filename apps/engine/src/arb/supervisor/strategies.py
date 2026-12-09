@@ -19,9 +19,10 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from arb.items.codec import GENESIS, verify
 from arb.items.contracts import manifest_hash
+from arb.obs import zh
 from arb.supervisor import passkey
 from arb.supervisor.agents import Candidate, ManifestStore, check_registration_v2, stored_manifest
-from arb.supervisor.state import Decision, Facts, Registration, runs
+from arb.supervisor.state import Decision, Facts, runs
 
 log = logging.getLogger(__name__)
 
@@ -42,6 +43,8 @@ class Strategy:
     approved_hash: str | None
     kind: str = "rule"
     agent: str | None = None
+    # The registration the supervisor applied for `approved_hash`; kept after a disable too.
+    approved_registration: str | None = None
 
     def run_hash(self) -> str:
         """What a running child was started with: a change restarts it."""
@@ -55,7 +58,7 @@ class Strategy:
 
 _COLUMNS = (
     "id, subaccount, strategy_path, config_path, config, item_public_key, enabled, approved_hash, "
-    "kind, agent"
+    "kind, agent, approved_registration"
 )
 
 
@@ -68,7 +71,9 @@ def strategy_rows(dsn: str) -> list[Strategy]:
 class StrategyTables(Protocol):
     def rows(self) -> list[Strategy]: ...
     def set_public_key(self, strategy: str, public_key: str) -> None: ...
-    def set_enabled(self, strategy: str, enabled: bool, approved_hash: str | None) -> None: ...
+    def set_enabled(
+        self, strategy: str, enabled: bool, approved_hash: str | None, registration: str | None
+    ) -> None: ...
 
 
 class PgStrategyTables:
@@ -88,11 +93,16 @@ class PgStrategyTables:
                 (public_key, strategy),
             )
 
-    def set_enabled(self, strategy: str, enabled: bool, approved_hash: str | None) -> None:
+    def set_enabled(
+        self, strategy: str, enabled: bool, approved_hash: str | None, registration: str | None
+    ) -> None:
+        """`registration` names an applied enable; None (a disable) keeps the one recorded."""
         with psycopg.connect(self._dsn) as conn:
             conn.execute(
-                "UPDATE strategies SET enabled=%s, approved_hash=%s, updated_at=now() WHERE id=%s",
-                (enabled, approved_hash, strategy),
+                "UPDATE strategies SET enabled=%s, approved_hash=%s, "
+                "approved_registration=COALESCE(%s, approved_registration), updated_at=now() "
+                "WHERE id=%s",
+                (enabled, approved_hash, registration, strategy),
             )
 
 
@@ -163,8 +173,14 @@ class Decisions:
     chain again.
     """
 
-    def __init__(self, receipts: ReceiptTables, key: Ed25519PublicKey) -> None:
+    def __init__(
+        self,
+        receipts: ReceiptTables,
+        key: Ed25519PublicKey,
+        alert: Callable[[str], None] = lambda _: None,
+    ) -> None:
         self._receipts = receipts
+        self._alert = alert
         self._key = key
         self._seq = -1
         self._prev = GENESIS
@@ -183,6 +199,7 @@ class Decisions:
             if not verify(receipt, self._key) or body.get("prev") != self._prev:
                 self.broken = f"receipt {body.get('seq')} does not verify or follow the chain"
                 log.error(f"the signer's receipts: {self.broken}; no strategy runs")
+                self._alert(zh.receipts_broken(self.broken))
                 return
             self._seq, self._prev = body["seq"], receipt["id"]
             if body.get("registration") and body.get("status") in DECISIONS:
@@ -232,7 +249,6 @@ class StrategyBook:
         self._strategies = strategies
         self._decisions = decisions
         # Each strategy's latest registration, whether or not this supervisor applied it.
-        self._latest: dict[str, RegistrationRow] = {}
         self._manifests = manifests
         self._registrations = registrations
         self._used = used
@@ -249,8 +265,6 @@ class StrategyBook:
                 self._strategies.set_public_key(s.id, self._make_item_key(s.id))
         for row in self._registrations.after(self._pos):
             self._pos = row.pos
-            if isinstance(row.body, dict) and isinstance(row.body.get("strategy"), str):
-                self._latest[row.body["strategy"]] = row
             if self._used.used(row.id):
                 continue
             current = {s.id: s for s in self._strategies.rows()}
@@ -291,31 +305,15 @@ class StrategyBook:
             # The manifest last approved stays named after a disable: the next version must
             # replace it, and an older approval cannot come back.
             approved = manifest_hash(row.body["manifest"]) if enable else strategy.approved_hash
-            self._strategies.set_enabled(strategy.id, enable, approved)
+            self._strategies.set_enabled(strategy.id, enable, approved, row.id if enable else None)
             log.warning(f"registration {row.id[:12]}: {strategy.id} {'live' if enable else 'off'}")
         return {s.id: s for s in self._strategies.rows() if s.runnable() and self._runs(s)}
 
     def _runs(self, s: Strategy) -> bool:
-        """The signer's word on the strategy's latest registration (contracts/strategy_states)."""
-        row = self._latest.get(s.id)
-        registration = None
-        if row is not None and self._decisions is not None:
-            body = row.body
-            enable = body.get("action") == "enable"
-            carried = body.get("manifest")
-            hashed = (
-                (manifest_hash(carried) if isinstance(carried, dict) else None)
-                if enable
-                else body.get("manifest_hash")
-            )
-            if isinstance(hashed, str):
-                registration = Registration(
-                    "enable" if enable else "disable",
-                    hashed,
-                    self._now(),
-                    self._decisions.of(row.id),
-                )
-        return runs(Facts(enabled=s.enabled, approved=s.approved_hash, registration=registration))
+        """The signer's word on the registration applied for the approved manifest."""
+        rid = s.approved_registration
+        approval = None if rid is None or self._decisions is None else self._decisions.of(rid)
+        return runs(Facts(enabled=s.enabled, approved=s.approved_hash, approval=approval))
 
     def approved_manifest(self, strategy: str) -> dict[str, Any] | None:
         """The manifest last approved for an agent strategy, as stored under its hash."""

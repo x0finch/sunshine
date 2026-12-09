@@ -210,6 +210,8 @@ def test_the_console_role_reads_and_appends_what_it_shows_and_the_control_api_ro
             "SELECT public_info FROM strategy_secrets WHERE strategy = 'Agent-001'"
         ).fetchone()
         conn.execute("SELECT count(*) FROM strategy_accounts")
+        # It shows a halted strategy's state and reason for a passkey resume (#48 A4).
+        conn.execute("SELECT state, reason FROM trading_state")
         refused = []
         for statement in (
             "SELECT sealed FROM strategy_secrets",
@@ -219,7 +221,8 @@ def test_the_console_role_reads_and_appends_what_it_shows_and_the_control_api_ro
             "UPDATE manifests SET body = '{}'",
             "INSERT INTO risk_files (name, text, hash) VALUES ('risk.x.yaml', '', 'ab')",
             "SELECT count(*) FROM fills",
-            "SELECT count(*) FROM trading_state",
+            "UPDATE strategies SET approved_registration = NULL",
+            "UPDATE trading_state SET state = 'ACTIVE'",
             "SELECT count(*) FROM strategy_state",
         ):
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
@@ -228,7 +231,7 @@ def test_the_console_role_reads_and_appends_what_it_shows_and_the_control_api_ro
     data = (CONFIG_DIR / "risk.yaml").read_bytes()
     assert risk == ("risk.yaml", hashlib.sha256(data).hexdigest())
     assert fingerprint == ("fp",)
-    assert len(refused) == 9
+    assert len(refused) == 10
 
 
 def test_a_wardens_rows_are_its_strategys_own_and_the_operator_bot_reaches_only_its_part(

@@ -164,6 +164,7 @@ def run() -> None:
             Ed25519PublicKey.from_public_bytes(
                 bytes.fromhex(_required("SIGNER_RECEIPT_PUBLIC_KEY"))
             ),
+            lambda text: outbox.message(text),
         ),
     )
     demo = os.environ.get("ARB_ENV", "demo").lower() != "live"

@@ -17,6 +17,7 @@ from typing import Any, Protocol
 import psycopg
 
 from arb.items.contracts import resume_problems
+from arb.obs import zh
 from arb.supervisor import passkey
 
 log = logging.getLogger(__name__)
@@ -159,14 +160,14 @@ class EngineResumes:
             strategy = _strategy(row.body)
             if refusal is not None:
                 log.warning(f"resume {row.id[:12]}: refused: {refusal}")
-                self._alert(f"▶️ 恢复交易被拒绝 · {strategy}\n{refusal}")
+                self._alert(zh.resume_refused(strategy, refusal))
                 continue
             body = row.body
             self._states.resume(strategy, f"resumed with passkey (request {row.id[:12]})")
             expires = datetime.fromisoformat(body["expires_at"].replace("Z", "+00:00"))
             self._used.mark_used(row.id, expires)
             log.warning(f"resume {row.id[:12]}: {strategy} ACTIVE")
-            self._alert(f"▶️ 已恢复交易 · {strategy}\n原状态 {body['from']} · {body['seen']}")
+            self._alert(zh.resumed(strategy, body["from"], body["seen"]))
             resumed.append(strategy)
         return resumed
 

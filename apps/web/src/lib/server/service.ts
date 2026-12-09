@@ -178,11 +178,13 @@ const DECIDED = new Set(["held", "applied", "undone", "refused"]);
  * carries, a disable the hash it takes off, each with what the signer decided about it. One the
  * console cannot read is no fact.
  */
+const decisionFact = (d: RegistrationRow["decision"]): Decision | null =>
+  d !== null && DECIDED.has(d.status) ? (d as Decision) : null;
+
 function registrationFact(r: RegistrationRow | null): StateFacts["registration"] {
   const body = r?.body;
   if (r == null || !object(body)) return null;
-  const decision =
-    r.decision !== null && DECIDED.has(r.decision.status) ? (r.decision as Decision) : null;
+  const decision = decisionFact(r.decision);
   if (body.action === "enable" && object(body.manifest)) {
     return {
       action: "enable",
@@ -365,6 +367,9 @@ export class ConsoleService {
       approved: s.approvedHash,
       requests,
       registration: registrationFact(await this.t.latestRegistration(s.id)),
+      approval: decisionFact(
+        s.approvedRegistration === null ? null : await this.t.decisionOn(s.approvedRegistration),
+      ),
       readSlots: slots,
       readKeys: slots.filter((slot) => keys[`okx_read:${slot}`] !== undefined),
       tradeSlots: trade,

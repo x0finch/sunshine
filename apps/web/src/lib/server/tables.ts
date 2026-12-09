@@ -26,6 +26,8 @@ export interface StrategyRow {
   itemPublicKey: string | null;
   enabled: boolean;
   approvedHash: string | null;
+  /** The registration the supervisor applied for `approvedHash` (contracts/strategy_states). */
+  approvedRegistration: string | null;
 }
 
 export interface StoredManifest {
@@ -142,6 +144,8 @@ export interface ConsoleTables {
   insertResume(id: string, target: string, body: Json, a: Assertion): Promise<void>;
   /** The strategy's latest registration, with the signer's latest receipt about it. */
   latestRegistration(strategy: string): Promise<RegistrationRow | null>;
+  /** The signer's latest receipt naming a registration; null before it decided anything. */
+  decisionOn(registration: string): Promise<RegistrationRow["decision"]>;
   /** The trade slots with an `applied` key receipt naming the strategy. */
   tradeKeys(strategy: string): Promise<string[]>;
   /** Writes the request unless one is there under the same strategy and request id. */
@@ -188,9 +192,10 @@ export class PgConsoleTables implements ConsoleTables {
       item_public_key: string | null;
       enabled: boolean;
       approved_hash: string | null;
+      approved_registration: string | null;
     }>(
-      "SELECT id, subaccount, kind, agent, config, item_public_key, enabled, approved_hash " +
-        "FROM strategies ORDER BY id",
+      "SELECT id, subaccount, kind, agent, config, item_public_key, enabled, approved_hash, " +
+        "approved_registration FROM strategies ORDER BY id",
     );
     return rows.map((r) => ({
       id: r.id,
@@ -201,6 +206,7 @@ export class PgConsoleTables implements ConsoleTables {
       itemPublicKey: r.item_public_key,
       enabled: r.enabled,
       approvedHash: r.approved_hash,
+      approvedRegistration: r.approved_registration,
     }));
   }
 
@@ -350,25 +356,28 @@ export class PgConsoleTables implements ConsoleTables {
       .orderBy(desc(registrations.pos))
       .limit(1);
     if (r === undefined) return null;
-    const [d] = await this.store
-      .select({ body: receipts.body })
-      .from(receipts)
-      .where(eq(sql`${receipts.body} ->> 'registration'`, r.id))
-      .orderBy(desc(receipts.seq))
-      .limit(1);
-    const b = d?.body as { status: string; detail?: string; hold_ends?: string } | undefined;
     return {
       body: r.body as Json,
       submittedAt: iso(r.submittedAt),
-      decision:
-        b === undefined
-          ? null
-          : {
-              status: b.status,
-              ...(b.detail === undefined ? {} : { detail: b.detail }),
-              ...(b.hold_ends === undefined ? {} : { hold_ends: b.hold_ends }),
-            },
+      decision: await this.decisionOn(r.id),
     };
+  }
+
+  async decisionOn(registration: string): Promise<RegistrationRow["decision"]> {
+    const [d] = await this.store
+      .select({ body: receipts.body })
+      .from(receipts)
+      .where(eq(sql`${receipts.body} ->> 'registration'`, registration))
+      .orderBy(desc(receipts.seq))
+      .limit(1);
+    const b = d?.body as { status: string; detail?: string; hold_ends?: string } | undefined;
+    return b === undefined
+      ? null
+      : {
+          status: b.status,
+          ...(b.detail === undefined ? {} : { detail: b.detail }),
+          ...(b.hold_ends === undefined ? {} : { hold_ends: b.hold_ends }),
+        };
   }
 
   async tradeKeys(strategy: string): Promise<string[]> {

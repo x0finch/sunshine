@@ -33,6 +33,7 @@ interface Case {
       submitted_at: string;
       decision: Decision | null;
     } | null;
+    approval: Decision | null;
     read_slots: string[];
     read_keys: string[];
     trade_slots: string[];
@@ -61,6 +62,7 @@ describe("a strategy's state", () => {
               submittedAt: f.registration.submitted_at,
               decision: f.registration.decision,
             },
+      approval: f.approval,
       readSlots: f.read_slots,
       readKeys: f.read_keys,
       tradeSlots: f.trade_slots,

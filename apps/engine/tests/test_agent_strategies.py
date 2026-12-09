@@ -135,9 +135,15 @@ class MainDb:
     def set_public_key(self, sid: str, public_key: str) -> None:
         self.by_id[sid] = dataclasses.replace(self.by_id[sid], item_public_key=public_key)
 
-    def set_enabled(self, sid: str, enabled: bool, approved_hash: str | None) -> None:
+    def set_enabled(
+        self, sid: str, enabled: bool, approved_hash: str | None, registration: str | None
+    ) -> None:
+        current = self.by_id[sid]
         self.by_id[sid] = dataclasses.replace(
-            self.by_id[sid], enabled=enabled, approved_hash=approved_hash
+            current,
+            enabled=enabled,
+            approved_hash=approved_hash,
+            approved_registration=registration or current.approved_registration,
         )
 
 
@@ -183,7 +189,11 @@ class SignerReceipts:
 
 
 def book_of(
-    db: MainDb, regs: Registrations, p: SoftPasskey, receipts: SignerReceipts
+    db: MainDb,
+    regs: Registrations,
+    p: SoftPasskey,
+    receipts: SignerReceipts,
+    alerts: list[str] | None = None,
 ) -> StrategyBook:
     """The supervisor's strategy list, as a fresh start of the supervisor builds it."""
     return StrategyBook(
@@ -194,7 +204,9 @@ def book_of(
         p.config,
         lambda: NOW,
         SupervisorReads(db),
-        Decisions(receipts, RECEIPT_KEY.public_key()),
+        Decisions(
+            receipts, RECEIPT_KEY.public_key(), (alerts if alerts is not None else []).append
+        ),
     )
 
 
@@ -417,6 +429,39 @@ def test_an_enable_the_signer_undid_or_refused_stops_the_strategy_and_its_read_k
     assert book_of(w.db, w.regs, w.passkey, w.receipts).tick() == {}
 
 
+@pytest.mark.parametrize(
+    "later",
+    [
+        "an enable of another version, signed by a passkey the supervisor does not know",
+        "a disable that names a manifest that is not live",
+        "an expired disable",
+    ],
+)
+def test_an_undone_enable_stays_stopped_whatever_row_the_supervisor_refuses_after_it(
+    w: World, later: str
+) -> None:
+    # Review of batch 1: the console's database account can write any registration row; only
+    # one the supervisor itself applies may change whether the strategy runs.
+    m = manifest()
+    h = w.propose(m)
+    rid = w.sign(w.registration("enable", m), decision="undone")
+    assert w.book.tick() == {}
+    if later.startswith("an enable"):
+        other = manifest(title="Another version", previous=h)
+        w.propose(other)
+        w.sign(w.registration("enable", other), signer=SoftPasskey(), decision="refused")
+    elif later.startswith("a disable"):
+        w.sign(w.registration("disable", m, manifest_hash="ab" * 32), decision=None)
+    else:
+        w.sign(w.registration("disable", m, expires_at="2026-12-08T08:00:00Z"), decision=None)
+    assert w.book.tick() == {}
+    assert book_of(w.db, w.regs, w.passkey, w.receipts).tick() == {}
+    assert w.db.by_id["Agent-001"].approved_registration == rid
+    # A human's new enable of the same version, applied by the supervisor, runs it again.
+    w.sign(w.registration("enable", m, nonce="34" * 16), decision="applied")
+    assert list(w.book.tick()) == ["Agent-001"]
+
+
 def test_an_enable_the_signer_applied_runs_and_a_restart_reads_the_same(w: World) -> None:
     m = manifest()
     h = w.propose(m)
@@ -430,16 +475,21 @@ def test_an_enable_the_signer_applied_runs_and_a_restart_reads_the_same(w: World
     assert list(book_of(w.db, w.regs, w.passkey, w.receipts).tick()) == ["Agent-001"]
 
 
-def test_a_receipt_that_does_not_verify_runs_nothing(w: World) -> None:
+def test_a_receipt_that_does_not_verify_runs_nothing_and_is_told_once(w: World) -> None:
+    alerts: list[str] = []
+    w.book = book_of(w.db, w.regs, w.passkey, w.receipts, alerts)
     m = manifest()
     w.propose(m)
     rid = w.sign(w.registration("enable", m))
     assert list(w.book.tick()) == ["Agent-001"]
+    assert alerts == []
     forged = Ed25519PrivateKey.generate()
     body = {**w.receipts.chain[-1]["body"], "seq": len(w.receipts.chain), "status": "applied"}
     body["prev"] = w.receipts.chain[-1]["id"]
     w.receipts.chain.append(seal({**body, "registration": rid}, forged))
     assert w.book.tick() == {}
+    assert w.book.tick() == {}
+    assert len(alerts) == 1 and "回执链" in alerts[0] and f"receipt {body['seq']}" in alerts[0]
 
 
 def test_two_strategies_never_share_a_subaccount(

@@ -17,6 +17,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from referencing import Registry, Resource
 
 from arb.items.contracts import manifest_hash, read_slots
+from arb.obs import zh
 from arb.supervisor import passkey
 from arb.supervisor.envelope import ApiKey, check_request, open_envelope
 from arb.supervisor.secrets import SecretStore, SecretTables
@@ -185,7 +186,7 @@ class ReadKeyIntake:
             self._refusals.add(strategy, row.role, row.id, reason)
         except Exception:
             log.exception("a read key refusal could not be recorded")
-        self._alert(f"🔑 只读密钥被拒绝 · {strategy} · {row.role}\n{reason}")
+        self._alert(zh.read_key_refused(strategy, row.role, reason))
 
     def _handle(self, row: KeyRequestRow) -> tuple[str, str | None]:
         if not isinstance(row.body, dict) or row.body.get("version") != 2:

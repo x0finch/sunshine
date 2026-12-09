@@ -43,6 +43,8 @@ export interface StateFacts {
     submittedAt: string;
     decision: Decision | null;
   } | null;
+  /** The signer's word on the registration the supervisor applied for the approved manifest. */
+  approval: Decision | null;
   readSlots: string[];
   readKeys: string[];
   tradeSlots: string[];
@@ -66,10 +68,8 @@ export function deriveState(f: StateFacts): StrategyState {
       : { state: "held", slots: [], hold_ends: decided.hold_ends };
   }
   if (f.enabled && f.approved !== null) {
-    if (enable !== null && decided !== null && enable.manifest === f.approved) {
-      if (decided.status === "undone") return { state: "taken_off", slots: [] };
-      if (decided.status === "refused") return refused(decided);
-    }
+    if (f.approval?.status === "undone") return { state: "taken_off", slots: [] };
+    if (f.approval?.status === "refused") return refused(f.approval);
     const missing = [
       ...f.readSlots.filter((s) => !f.readKeys.includes(s)),
       ...f.tradeSlots.filter((s) => !f.tradeKeys.includes(s)),
@@ -106,11 +106,10 @@ export function stateText(s: StrategyState): string {
 
 /**
  * Whether the supervisor runs the strategy's processes (contracts/strategy_states.json `runs`):
- * only while the signer holds or applied the enable of the approved manifest.
+ * only while the signer holds or applied the registration the supervisor applied for the
+ * approved manifest. Rows after it change nothing until the supervisor applies one.
  */
 export function runs(f: StateFacts): boolean {
-  const reg = f.registration;
-  if (!f.enabled || f.approved === null || reg === null) return false;
-  if (reg.action !== "enable" || reg.manifest !== f.approved) return true;
-  return reg.decision?.status === "held" || reg.decision?.status === "applied";
+  if (!f.enabled || f.approved === null || f.approval === null) return false;
+  return f.approval.status === "held" || f.approval.status === "applied";
 }

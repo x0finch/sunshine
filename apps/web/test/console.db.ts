@@ -644,12 +644,18 @@ describe("a strategy's state, as the human and its agent read it", () => {
     return human;
   }
   // The supervisor applies a registration it verified: played by writing its row.
-  const supervisor = (strategy: string, enabled: boolean, approved: string) =>
-    main("UPDATE strategies SET enabled = $2, approved_hash = $3 WHERE id = $1", [
-      strategy,
-      enabled,
-      approved,
-    ]);
+  // An enable it applied is recorded with the manifest; a disable keeps the one recorded.
+  const supervisor = (
+    strategy: string,
+    enabled: boolean,
+    approved: string,
+    registration?: string,
+  ) =>
+    main(
+      "UPDATE strategies SET enabled = $2, approved_hash = $3, " +
+        "approved_registration = COALESCE($4, approved_registration) WHERE id = $1",
+      [strategy, enabled, approved, registration ?? null],
+    );
   async function submitted() {
     const m = hosted({ id: id("Agent"), subaccount: sub() });
     await console_.submitBundle("agent-a", { bundle: BUNDLE });
@@ -675,7 +681,7 @@ describe("a strategy's state, as the human and its agent read it", () => {
     // The signer holds it; the supervisor may apply it meanwhile.
     const about = { strategy: m.id, registration: signed.id };
     await host.decision("held", about, { hold_ends: "2026-12-09T00:10:00Z" });
-    await supervisor(m.id, true, h);
+    await supervisor(m.id, true, h, signed.id);
     expect(await stateOf(s, m.id)).toEqual({
       state: "held",
       slots: [],
@@ -748,7 +754,7 @@ describe("a strategy's state, as the human and its agent read it", () => {
     await console_.register({ registration: undone, assertion: ASSERTION });
     const about = { strategy: third.id, registration: undone.id };
     await host.decision("held", about, { hold_ends: "2026-12-09T00:40:00Z" });
-    await supervisor(third.id, true, h3);
+    await supervisor(third.id, true, h3, undone.id);
     await host.decision("undone", about);
     expect(await stateOf(s, third.id)).toEqual({ state: "taken_off", slots: [] });
   });

@@ -39,6 +39,11 @@ def _facts(f: dict[str, Any]) -> Facts:
             if decision is None
             else Decision(decision["status"], decision.get("detail"), decision.get("hold_ends")),
         ),
+        approval=None
+        if f["approval"] is None
+        else Decision(
+            f["approval"]["status"], f["approval"].get("detail"), f["approval"].get("hold_ends")
+        ),
         read_slots=f["read_slots"],
         read_keys=frozenset(f["read_keys"]),
         trade_slots=f["trade_slots"],

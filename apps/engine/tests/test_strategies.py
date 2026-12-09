@@ -45,9 +45,15 @@ class Tables:
     def set_public_key(self, sid: str, public_key: str) -> None:
         self.by_id[sid] = dataclasses.replace(self.by_id[sid], item_public_key=public_key)
 
-    def set_enabled(self, sid: str, enabled: bool, approved_hash: str | None) -> None:
+    def set_enabled(
+        self, sid: str, enabled: bool, approved_hash: str | None, registration: str | None
+    ) -> None:
+        current = self.by_id[sid]
         self.by_id[sid] = dataclasses.replace(
-            self.by_id[sid], enabled=enabled, approved_hash=approved_hash
+            current,
+            enabled=enabled,
+            approved_hash=approved_hash,
+            approved_registration=registration or current.approved_registration,
         )
 
 

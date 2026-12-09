@@ -8,6 +8,7 @@
         "approved": null,
         "requests": [],
         "registration": null,
+        "approval": null,
         "read_slots": [],
         "read_keys": [],
         "trade_slots": [],
@@ -30,6 +31,7 @@
           }
         ],
         "registration": null,
+        "approval": null,
         "read_slots": [],
         "read_keys": [],
         "trade_slots": [],
@@ -52,6 +54,7 @@
           }
         ],
         "registration": null,
+        "approval": null,
         "read_slots": [],
         "read_keys": [],
         "trade_slots": [],
@@ -79,6 +82,7 @@
           "submitted_at": "2026-12-08T08:59:58Z",
           "decision": null
         },
+        "approval": null,
         "read_slots": [],
         "read_keys": [],
         "trade_slots": [],
@@ -109,6 +113,7 @@
             "hold_ends": "2026-12-08T09:00:10Z"
           }
         },
+        "approval": null,
         "read_slots": [],
         "read_keys": [],
         "trade_slots": [],
@@ -133,6 +138,10 @@
             "status": "held",
             "hold_ends": "2026-12-08T09:00:10Z"
           }
+        },
+        "approval": {
+          "status": "held",
+          "hold_ends": "2026-12-08T09:00:10Z"
         },
         "read_slots": ["main-read"],
         "read_keys": [],
@@ -159,6 +168,10 @@
             "detail": "S is live on sma"
           }
         },
+        "approval": {
+          "status": "applied",
+          "detail": "S is live on sma"
+        },
         "read_slots": ["main-read"],
         "read_keys": [],
         "trade_slots": ["main-trade"],
@@ -182,6 +195,10 @@
             "status": "applied",
             "detail": "S is live on sma"
           }
+        },
+        "approval": {
+          "status": "applied",
+          "detail": "S is live on sma"
         },
         "read_slots": ["main-read"],
         "read_keys": ["main-read"],
@@ -207,6 +224,10 @@
             "detail": "S is live on sma"
           }
         },
+        "approval": {
+          "status": "applied",
+          "detail": "S is live on sma"
+        },
         "read_slots": ["main-read", "alt-read"],
         "read_keys": ["main-read"],
         "trade_slots": ["main-trade"],
@@ -231,6 +252,10 @@
             "detail": "S is live on sma"
           }
         },
+        "approval": {
+          "status": "applied",
+          "detail": "S is live on sma"
+        },
         "read_slots": ["main-read"],
         "read_keys": ["main-read"],
         "trade_slots": ["main-trade"],
@@ -252,6 +277,7 @@
           "submitted_at": "2026-12-08T08:00:00Z",
           "decision": null
         },
+        "approval": null,
         "read_slots": ["main-read"],
         "read_keys": ["main-read"],
         "trade_slots": ["main-trade"],
@@ -287,6 +313,10 @@
             "detail": "S is live on sma"
           }
         },
+        "approval": {
+          "status": "applied",
+          "detail": "S is live on sma"
+        },
         "read_slots": ["main-read"],
         "read_keys": ["main-read"],
         "trade_slots": ["main-trade"],
@@ -317,6 +347,10 @@
             "detail": "S is live on sma"
           }
         },
+        "approval": {
+          "status": "applied",
+          "detail": "S is live on sma"
+        },
         "read_slots": ["main-read"],
         "read_keys": [],
         "trade_slots": ["main-trade"],
@@ -339,6 +373,9 @@
           "decision": {
             "status": "undone"
           }
+        },
+        "approval": {
+          "status": "undone"
         },
         "read_slots": ["main-read"],
         "read_keys": ["main-read"],
@@ -363,6 +400,10 @@
             "status": "refused",
             "detail": "expired"
           }
+        },
+        "approval": {
+          "status": "refused",
+          "detail": "expired"
         },
         "read_slots": ["main-read"],
         "read_keys": ["main-read"],
@@ -395,6 +436,9 @@
             "detail": "the manifest names a previous version that is not the approved one"
           }
         },
+        "approval": {
+          "status": "applied"
+        },
         "read_slots": ["main-read"],
         "read_keys": ["main-read"],
         "trade_slots": ["main-trade"],
@@ -419,6 +463,7 @@
             "detail": "S is off"
           }
         },
+        "approval": null,
         "read_slots": [],
         "read_keys": [],
         "trade_slots": [],
@@ -443,6 +488,7 @@
             "hold_ends": "2026-12-08T08:30:10Z"
           }
         },
+        "approval": null,
         "read_slots": [],
         "read_keys": [],
         "trade_slots": [],
@@ -472,6 +518,7 @@
             "status": "applied"
           }
         },
+        "approval": null,
         "read_slots": [],
         "read_keys": [],
         "trade_slots": [],
@@ -502,6 +549,7 @@
             "detail": "passkey did not verify"
           }
         },
+        "approval": null,
         "read_slots": [],
         "read_keys": [],
         "trade_slots": [],
@@ -538,6 +586,7 @@
             "detail": "expired"
           }
         },
+        "approval": null,
         "read_slots": [],
         "read_keys": [],
         "trade_slots": [],
@@ -567,12 +616,37 @@
             "status": "undone"
           }
         },
+        "approval": null,
         "read_slots": [],
         "read_keys": [],
         "trade_slots": [],
         "trade_keys": []
       },
       "state": "enable_requested",
+      "slots": [],
+      "runs": false
+    },
+    {
+      "name": "an undone enable stays undone when a later registration the supervisor refused arrives",
+      "facts": {
+        "enabled": true,
+        "approved": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "requests": [],
+        "registration": {
+          "action": "enable",
+          "manifest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "submitted_at": "2026-12-08T09:00:00Z",
+          "decision": null
+        },
+        "approval": {
+          "status": "undone"
+        },
+        "read_slots": [],
+        "read_keys": [],
+        "trade_slots": [],
+        "trade_keys": []
+      },
+      "state": "taken_off",
       "slots": [],
       "runs": false
     }

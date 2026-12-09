@@ -60,6 +60,8 @@ class Facts:
     approved: str | None
     requests: Sequence[Request] = ()
     registration: Registration | None = None
+    # The signer's word on the registration the supervisor applied for the approved manifest.
+    approval: Decision | None = None
     read_slots: Sequence[str] = ()
     read_keys: frozenset[str] = field(default_factory=frozenset)
     trade_slots: Sequence[str] = ()
@@ -84,11 +86,10 @@ def derive(f: Facts) -> StrategyState:
     if decided is not None and decided.status == "held":
         return StrategyState("held", hold_ends=decided.hold_ends)
     if f.enabled and f.approved is not None:
-        if enable is not None and decided is not None and enable.manifest == f.approved:
-            if decided.status == "undone":
-                return StrategyState("taken_off")
-            if decided.status == "refused":
-                return StrategyState("refused", reason=decided.detail)
+        if f.approval is not None and f.approval.status == "undone":
+            return StrategyState("taken_off")
+        if f.approval is not None and f.approval.status == "refused":
+            return StrategyState("refused", reason=f.approval.detail)
         missing = tuple(s for s in f.read_slots if s not in f.read_keys) + tuple(
             s for s in f.trade_slots if s not in f.trade_keys
         )
@@ -110,13 +111,9 @@ def derive(f: Facts) -> StrategyState:
 def runs(f: Facts) -> bool:
     """Whether the supervisor runs the strategy's processes (contracts/strategy_states.json).
 
-    Enabled with an approved manifest, and the signer holds or applied the enable of that
-    manifest: one it undid, refused or has not decided yet runs nothing. A later registration
-    the supervisor did not apply (another version, a disable) leaves the approved one as it is.
+    Enabled with an approved manifest, and the signer holds or applied the registration the
+    supervisor applied for it. Rows after it change nothing until the supervisor applies one.
     """
-    reg = f.registration
-    if not f.enabled or f.approved is None or reg is None:
+    if not f.enabled or f.approved is None or f.approval is None:
         return False
-    if reg.action != "enable" or reg.manifest != f.approved:
-        return True
-    return reg.decision is not None and reg.decision.status in ("held", "applied")
+    return f.approval.status in ("held", "applied")
