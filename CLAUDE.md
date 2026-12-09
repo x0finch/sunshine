@@ -55,6 +55,7 @@ funds; `sunshine-sandbox` paper-trades candidate strategies on live market data.
 
 - Talk to the maintainer in Chinese.
 - Everything in the repository is English: code, comments, docs, test names, commits.
+- The console's user-facing text is Chinese; everything else in the repository stays English.
 - Comments say only what the code cannot: the reason behind a non-obvious choice.
 
 ## Layout

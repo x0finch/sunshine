@@ -13,7 +13,7 @@ keys and a fake OKX: see `ops/rehearsal/run.sh`.
 | `sunshine-console` | `apps/web/Dockerfile` | login sessions; only ciphertext of keys | the engine's control API (private network) |
 
 The supervisor starts two kinds of children: the control API (`arb.runtime.signer_route`)
-and one live node per strategy a human put live on the console's **Strategies** page, each
+and one live node per strategy a human put live on the console's **策略** (strategies) page, each
 with only its own read-only key and item signing key. Adding, changing, putting live and
 taking off a strategy needs no deploy (section 6).
 
@@ -60,8 +60,8 @@ Secrets: `WEB_DATABASE_URL`, `BETTER_AUTH_URL` (its public URL), `BETTER_AUTH_SE
 `ALLOWED_EMAILS` (comma separated), `ENGINE_CONTROL_TOKEN`, `SIGNER_INTAKE_PUBLIC_KEY`,
 `SUPERVISOR_INTAKE_PUBLIC_KEY`. Deploy with the command in `apps/web/fly.toml`.
 
-Sign up with an allowed email (a password of 12 characters or more), open **Passkey** and
-create the approval passkey. Copy the credential id and public key it shows.
+Sign up with an allowed email (a password of 12 characters or more), open **通行密钥** (passkey) and
+create the approval passkey (**创建通行密钥**). Copy the credential id and public key it shows.
 
 Optional settings: `MCP_REQUESTS_PER_MINUTE` (60) and `MCP_ORDER_REQUESTS_PER_MINUTE` (6),
 the most one agent may send over MCP; see "Connecting an agent" below.
@@ -107,7 +107,7 @@ the most one agent may send over MCP; see "Connecting an agent" below.
 
 ## 6. Strategies and exchange keys
 
-On the console's **Strategies** page, add the strategy: its id, its OKX subaccount, and which
+On the console's **策略** (strategies) page, add the strategy: its id, its OKX subaccount, and which
 reviewed settings and risk files it uses. Within a few seconds the supervisor makes its item
 key and the page shows it.
 
@@ -116,7 +116,7 @@ Trade only (no Withdraw), bound to the signer's egress IP; a read-only key with 
 bound to the engine's egress IP. The console's key pages do not repeat this; the signer and
 the strategy process check it and refuse a key that is anything else. Start with demo-trading keys (`ARB_ENV=demo`, signer `env: preview`).
 
-On the console's **Keys** page, check that both fingerprints match step 1, fill in the
+On the console's **密钥** (keys) page, check that both fingerprints (签名机公钥指纹, 进程管理器公钥指纹) match step 1, fill in the
 strategy, subaccount and both keys, and approve with your passkey. The keys are encrypted in
 your browser before they leave it, the trade key to the signer and the read-only key to the
 supervisor, and neither is ever shown again. Then:
@@ -128,37 +128,39 @@ supervisor, and neither is ever shown again. Then:
   Telegram it logs the same line after the hold;
 - the supervisor logs `read key <fingerprint> stored`.
 
-Back on **Strategies**, press **Put live with passkey**. The browser recomputes the
+Back on **策略**, press **用通行密钥上线** (put live with passkey). The browser recomputes the
 configuration's hash, and your passkey signs it together with the item key. The signer
 verifies your passkey itself, holds the registration like any approval (the bot's buttons
 undo it or apply it at once) and only then trusts that item key (`… is live`). Until then
 the strategy's items are refused as unregistered, though the supervisor has already started
 it; the supervisor verifies it too and starts the strategy process, which refuses to
-start if its key is anything but read-only. **Take off with passkey** revokes the item key
+start if its key is anything but read-only. **用通行密钥下线** (take off with passkey) revokes the item key
 at the signer, which cancels the strategy's working orders, and stops the process. Open
 positions stay as they are. Changing a live strategy's configuration stops it until you
-approve the new one ("Changed since approval"). Settings and risk caps are reviewed files in
+approve the new one ("批准后有改动"). Settings and risk caps are reviewed files in
 the release; the form only picks which ones. Nothing is redeployed.
 
 ### Reading the console
 
 The pages carry data and state only, no instructions; this section is where the instructions
-are.
+are. The console's text is Chinese; labels are quoted here as the pages show them. The same
+navigation is at the top of every page: **审批** (approvals), **策略** (strategies), **密钥**
+(keys), **Agents** and **通行密钥** (passkey).
 
 - **The short code.** Whenever you sign something (an order approval, a registration, a key
-  request), the page shows its short code in large type, with "Sent" beside it once it has
+  request), the page shows its short code in large type, with "已发送" beside it once it has
   gone. The signer's Telegram message shows the same code. Compare the two during the hold
   (`approval_hold_seconds`, 10 seconds by default); if they differ, press **撤销** in Telegram
   before the hold ends. On an order's approval page the code is there before you sign:
-  compare the line (`#<nonce> <code>`, and `Parent <code>` for a close, reprice or cancel)
+  compare the line (`#<nonce> <code>`, and `原单 <code>` for a close, reprice or cancel)
   with the signer's message and approve only if they are the same. A request that carries
   only read-only keys goes to the supervisor, which checks it and logs the result; there is
   no hold to watch.
-- **A red line** is a reason the page offers no passkey button, one line per reason. "Blocked"
+- **A red line** is a reason the page offers no passkey button, one line per reason. "不可签署"
   beside a manifest's code means such reasons are listed at the end of that page. Do not
   work around one.
-- **Buttons that appear when you point.** Second-rank actions (**Take off with passkey**,
-  **New token**, **Revoke**) stay out of view until the pointer is over their row or the
+- **Buttons that appear when you point.** Second-rank actions (**用通行密钥下线**,
+  **换发令牌**, **吊销**) stay out of view until the pointer is over their row or the
   keyboard focus is inside it (Tab reaches them). On a touch screen they are always shown.
 - **Light and dark** follow your system setting.
 
@@ -191,17 +193,17 @@ strategy logs `approved; waits for a remote host` and starts nothing.
 The order is always: approve the manifest, enter the keys its slots name, and only then
 does the strategy start.
 
-1. **Approvals** lists, under "Strategies agents ask to enable", each version an agent asked
-   you to look at: the agent's name, the strategy, hosted or remote, and the manifest's short
-   code. "Stale" means the version does not replace the one approved now; it cannot be signed
+1. **审批** lists, under "Agent 申请上线的策略", each version an agent asked
+   you to look at: the agent's name, the strategy, hosted (托管) or remote (远程), and the manifest's short
+   code. "已过期" means the version does not replace the one approved now; it cannot be signed
    and the agent must submit it again.
 2. Open one. The page shows who submitted it, the mode (hosted: its code runs on this
    service; remote: it runs on the agent's machine and sends order requests), the subaccount,
    every key slot with its venue, access and the machine that will hold it, every limit, the
-   caps of the risk file the manifest names (parsed from the file itself; the row with the
-   file's name opens it whole), the hosts it may reach ("None" when it reaches no outside
-   host), and under **Changes** what differs from the approved version: the old value struck
-   through, then the new one, coloured when a limit became looser. "First version" means
+   caps of the risk file the manifest names (parsed from the file itself; the whole file is
+   shown under them), the hosts it may reach ("无" when it reaches no outside
+   host), and under **与已批准版本的差异** what differs from the approved version: the old value struck
+   through, then the new one, coloured when a limit became looser. "首个版本" means
    nothing was approved for this strategy before. For a hosted strategy it
    also shows every file of the code, a line-by-line difference from the approved code, and
    the settings with their difference. Read all of it: this is the review of that exact
@@ -210,65 +212,65 @@ does the strategy start.
    risk file's from what it shows. If one does not match, or the version is stale, the page
    says which and offers no passkey button. The risk file is checked against the copy in the
    release the engine runs; the page cannot tell you whether the release is the right one.
-4. Press **Approve and put live with passkey**. Every hash was recomputed in your browser;
+4. Press **用通行密钥批准并上线** (approve and put live with passkey). Every hash was recomputed in your browser;
    your passkey signs this manifest, and the signer and the supervisor check it again. The
    signer's Telegram message then shows `启用策略 <code>`, `描述文件 <code>` and, for hosted,
    `代码 <code>`. Compare them with the codes at the top of the page (the large one is the
-   registration's, shown as "Sent") during the 10-second hold; if one differs, press 撤销 in
+   registration's, shown as "已发送") during the 10-second hold; if one differs, press 撤销 in
    Telegram.
-5. Press **Enter keys** (or **Keys**, then the strategy). The page lists the slots of the
+5. Press **录入密钥** (or **密钥**, then the strategy). The page lists the slots of the
    approved manifest. Enter a key for each: a trade slot's key is sealed to the signer, a
    read slot's to the supervisor, both in your browser, and neither is shown again. A read
-   slot shows "Waiting" or "Stored" with the stored key's fingerprint. A trade slot shows
-   "Not visible", because only the signer knows its vault; its Telegram message says when the
+   slot shows "待录入" or "已录入" with the stored key's fingerprint. A trade slot shows
+   "此处不可见", because only the signer knows its vault; its Telegram message says when the
    key is stored. Slots can be entered one at a time. The strategy starts when every read
    slot holds a key; the signer refuses its orders until the trade slot does.
-6. **Strategies** shows each agent strategy as waiting for your approval, waiting for a key
-   (and which read slot), live or off. **Take off with passkey** there signs a disable that
+6. **策略** shows each agent strategy as 待审批, 待录入密钥
+   (and which read slot), 已上线 or 未上线. **用通行密钥下线** there signs a disable that
    names the live manifest's hash.
 
-Built-in strategies keep their own form on **Strategies** and the typed form on **Keys**.
+Built-in strategies keep their own form on **策略** and the typed form on **密钥**.
 
-What the rows under **Limits** mean. The signing machine enforces each, or its own rule where
+What the rows under **限额** mean. The signing machine enforces each, or its own rule where
 that is tighter, and an agent strategy can only sell to open and buy back to close.
 
 | Row | Meaning |
 |---|---|
-| Instruments | Only instruments whose name starts with one of these prefixes (`BTC-USD-*`). |
-| Largest order | Most contracts in one order. |
-| Limit price beyond mark | How far a limit price may sit on the unfavourable side of the mark price. |
-| New orders a day | New orders in one UTC day. Closes and cancels are not counted. |
-| Open at once | Most contracts open at once, over all instruments, working orders counted as filled. |
-| Open notional, in coin | Most of the coin open at once: contracts times the venue's contract size, working orders counted as filled. |
+| 可交易品种 | Only instruments whose name starts with one of these prefixes (`BTC-USD-*`). |
+| 单笔最大张数 | Most contracts in one order. |
+| 限价偏离标记价上限 | How far a limit price may sit on the unfavourable side of the mark price. |
+| 每日新开单数 | New orders in one UTC day. Closes and cancels are not counted. |
+| 最大持仓张数 | Most contracts open at once, over all instruments, working orders counted as filled. |
+| 最大持仓币量 | Most of the coin open at once: contracts times the venue's contract size, working orders counted as filled. |
 
-The rows under **Risk caps** are the values of the risk file, one per key; "Off" is a cap
+The rows under **风控上限** are the values of the risk file, one per key; "未启用" is a cap
 left empty in the file. A key the page has no label for is shown as written, in monospace.
-The row with the file's name opens the file itself, comments included.
+The block under the rows is the file itself, comments included.
 
 | Row | Key | Meaning |
 |---|---|---|
-| Venue | `venue` | Trades on this venue only. |
-| Instrument families | `allowed_families` | Only these instrument families. |
-| Short notional to equity | `max_leverage` | Short notional at most this many times the account's equity. |
-| New positions a day | `max_open_cycles_per_day` | Most new positions in a day. |
-| Orders a day | `max_orders_per_day` | Most orders in a day. |
-| Oldest market data | `max_data_age_secs` | No order on market data older than this. |
-| Sell below mark | `max_sell_discount_to_mark` | A sell is priced at most this far below the mark price. |
-| Buy above mark | `max_buy_premium_to_mark` | A buy is priced at most this far above the mark price. |
-| Margin ratio alert | `margin_ratio_alert` | Alert when the margin ratio reaches this. |
-| Margin ratio halt | `margin_ratio_halt` | Halt when the margin ratio reaches this. |
-| Daily loss halt | `max_daily_loss_ratio` | Halt after losing this share of equity in a day. |
-| Emergency close at floating loss | `emergency_close_loss_ratio` | Buy the position back at once when its floating loss passes this share of equity. |
-| Daily reconcile | `reconcile_time_utc` | When positions are reconciled with the venue each day. |
-| Risk sample interval | `sample_interval_secs` | How often risk is sampled. |
-| Framework submit rate | `engine.max_order_submit_rate` | NautilusTrader's own gate on order submissions, as count/hh:mm:ss. |
-| Framework modify rate | `engine.max_order_modify_rate` | NautilusTrader's own gate on order changes, as count/hh:mm:ss. |
-| Largest stake | `max_stake` | Most staked on one order. |
-| Orders per market window | `max_orders_per_window` | Most orders in one market window. |
-| Trades per market window | `max_trades_per_window` | Most trades in one market window. |
-| Trades a day | `max_trades_per_day` | Most trades in a day. |
-| Daily loss stop | `max_daily_loss` | No new order after losing this much in a day. |
-| Smallest balance | `min_balance` | No order that would leave the balance under this. |
+| 交易所 | `venue` | Trades on this venue only. |
+| 可交易的品种类别 | `allowed_families` | Only these instrument families. |
+| 卖出名义价值上限 | `max_leverage` | Short notional at most this many times the account's equity. |
+| 每日新开仓次数 | `max_open_cycles_per_day` | Most new positions in a day. |
+| 每日下单数 | `max_orders_per_day` | Most orders in a day. |
+| 行情最长延迟 | `max_data_age_secs` | No order on market data older than this. |
+| 卖价低于标记价上限 | `max_sell_discount_to_mark` | A sell is priced at most this far below the mark price. |
+| 买价高于标记价上限 | `max_buy_premium_to_mark` | A buy is priced at most this far above the mark price. |
+| 保证金率预警线 | `margin_ratio_alert` | Alert when the margin ratio reaches this. |
+| 保证金率停机线 | `margin_ratio_halt` | Halt when the margin ratio reaches this. |
+| 单日亏损停机线 | `max_daily_loss_ratio` | Halt after losing this share of equity in a day. |
+| 浮亏强平线 | `emergency_close_loss_ratio` | Buy the position back at once when its floating loss passes this share of equity. |
+| 每日对账时间 | `reconcile_time_utc` | When positions are reconciled with the venue each day. |
+| 风控检查间隔 | `sample_interval_secs` | How often risk is sampled. |
+| 框架下单频率上限 | `engine.max_order_submit_rate` | NautilusTrader's own gate on order submissions, as count/hh:mm:ss. |
+| 框架改单频率上限 | `engine.max_order_modify_rate` | NautilusTrader's own gate on order changes, as count/hh:mm:ss. |
+| 单笔最大下注额 | `max_stake` | Most staked on one order. |
+| 每个市场窗口下单数 | `max_orders_per_window` | Most orders in one market window. |
+| 每个市场窗口成交数 | `max_trades_per_window` | Most trades in one market window. |
+| 每日成交数 | `max_trades_per_day` | Most trades in a day. |
+| 单日亏损停止线 | `max_daily_loss` | No new order after losing this much in a day. |
+| 最低余额 | `min_balance` | No order that would leave the balance under this. |
 
 ### Connecting an agent (MCP)
 
@@ -276,20 +278,21 @@ An outside agent works through the console's MCP endpoint, `https://<console>/ap
 (Streamable HTTP; MCP revision 2026-07-28, and the 2025 revisions for older clients).
 
 1. Open **Agents** in the console. Give the agent a name, a token lifetime in days (1 to
-   365) and its scopes: **Read** (its own strategies, versions and order outcomes),
-   **Propose** (submit code and manifests, ask for enabling), **Trade** (send order requests
-   for an approved remote strategy). Tick only what it needs; Trade is off until you tick it.
-2. The page shows the token once ("Shown once"), and under it the address the agent sends
+   365) and its scopes: **读取** (read: its own strategies, versions and order outcomes),
+   **提交** (propose: submit code and manifests, ask for enabling), **下单** (trade: send order
+   requests for an approved remote strategy). Tick only what it needs; 下单 is off until you
+   tick it.
+2. The page shows the token once ("仅显示一次"), and under it the address the agent sends
    it to as a bearer token. Hand it to the agent's operator over a channel you trust;
    the console keeps only its hash and cannot show it again.
 3. The agent's MCP client connects to the address above and sends the token on every request
    as `Authorization: Bearer <token>`. There is no OAuth sign-in to go through.
-4. **New token** replaces an identity's token with a fresh one of the same scopes and
+4. **换发令牌** (new token) replaces an identity's token with a fresh one of the same scopes and
    lifetime; the old one stops working at once and the agent keeps its strategies, because
    the engine knows it by the identity (`agt_...`), not by the token. It works after the
-   token has expired too. **Revoke** ends the identity for good: its tokens are refused from the next
+   token has expired too. **吊销** (revoke) ends the identity for good: its tokens are refused from the next
    request, its name is not given out again, and its strategies stay as they are (take a
-   live one off on the **Strategies** page).
+   live one off on the **策略** page).
 
 What an agent can do with it: list and read its own strategies, manifest versions, code and
 settings; submit a code bundle; submit a manifest; ask you to enable a version; send an order
