@@ -29,26 +29,36 @@ def as_role(url: str, sql: str) -> str:
         return str(e).splitlines()[0]
 
 
-def listening_inodes() -> dict[str, int]:
-    """Socket inode to port, for every TCP socket listening on this host."""
-    found: dict[str, int] = {}
+def address(hex_address: str) -> str:
+    host, port = hex_address.rsplit(":", 1)
+    if len(host) == 8:
+        shown = ".".join(str(b) for b in reversed(bytes.fromhex(host)))
+    else:
+        shown = "::1" if host.endswith("01000000") and set(host[:-8]) == {"0"} else host
+    return f"{shown}:{int(port, 16)}"
+
+
+def listening_inodes() -> dict[str, str]:
+    """Socket inode to address, for every TCP socket listening on this host."""
+    found: dict[str, str] = {}
     for table in ("/proc/net/tcp", "/proc/net/tcp6"):
         if not Path(table).exists():  # a host without IPv6
             continue
         for line in Path(table).read_text().splitlines()[1:]:
             fields = line.split()
             if fields[3] == "0A":
-                found[fields[9]] = int(fields[1].rsplit(":", 1)[1], 16)
+                found[fields[9]] = address(fields[1])
     return found
 
 
-def engine_ports() -> list[int]:
-    """Ports any process of the engine's container listens on (it shares the host's network)."""
+def engine_ports() -> list[str]:
+    """What any process of the engine's container listens on (it shares the host's network),
+    as address and port, with the process's command."""
     top = subprocess.run(
         ["docker", "top", ENGINE, "-o", "pid"], capture_output=True, text=True, check=True
     ).stdout.split()[1:]
     listening = listening_inodes()
-    ports: set[int] = set()
+    ports: set[str] = set()
     for pid in top:
         try:
             for fd in Path(f"/proc/{pid}/fd").iterdir():
@@ -56,7 +66,8 @@ def engine_ports() -> list[int]:
                 if target.startswith("socket:["):
                     inode = target[8:-1]
                     if inode in listening:
-                        ports.add(listening[inode])
+                        command = Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\0", b" ")
+                        ports.add(f"{listening[inode]} ({command.decode().strip()[:60]})")
         except (FileNotFoundError, PermissionError, ProcessLookupError):
             continue
     return sorted(ports)
