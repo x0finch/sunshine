@@ -31,7 +31,14 @@ LONG_HISTORY_PAUSE_SECS = 0.25
 
 
 class OkxError(Exception):
-    pass
+    def __init__(self, message: str, code: str | None = None) -> None:
+        super().__init__(message)
+        # The venue's own error code, when it answered with one.
+        self.code = code
+
+
+# OKX's code for an instrument id it does not list.
+UNKNOWN_INSTRUMENT = "51001"
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,7 +109,8 @@ class OkxRest:
         response.raise_for_status()
         body = response.json()
         if body.get("code") != "0":
-            raise OkxError(f"{path}: code {body.get('code')} {body.get('msg')}")
+            code = str(body.get("code"))
+            raise OkxError(f"{path}: code {code} {body.get('msg')}", code)
         data: list[Any] = body["data"]
         return data
 
@@ -222,11 +230,17 @@ class OkxRest:
 
     def instrument(self, symbol: str, family: str) -> OptionContract | None:
         """One option's terms from the venue's definition, or None if it is not listed."""
-        rows = self._get(
-            "/api/v5/public/instruments",
-            {"instType": "OPTION", "instFamily": family, "instId": symbol},
-            signed=False,
-        )
+        try:
+            rows = self._get(
+                "/api/v5/public/instruments",
+                {"instType": "OPTION", "instFamily": family, "instId": symbol},
+                signed=False,
+            )
+        except OkxError as error:
+            # Asked for one id, OKX answers an error, not an empty list, when it lists none.
+            if error.code == UNKNOWN_INSTRUMENT:
+                return None
+            raise
         row = next((r for r in rows if r.get("instId") == symbol), None)
         if row is None or row.get("state", "live") != "live":
             return None
