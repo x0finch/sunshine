@@ -12,6 +12,11 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    # The node tests each start a real NautilusTrader process: the suite runs in six shards,
+    # each test going to shard (its position in the collection) mod 6, so the slow ones spread.
+    strategy:
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5]
     # For tests/test_databases_pg.py, which is skipped without ITEM_STORE_TEST_URL.
     services:
       postgres:
@@ -29,15 +34,22 @@ jobs:
         with:
           version: "0.11.32"
       - run: uv sync --frozen
-      - run: uv run ruff check .
-      - run: uv run ruff format --check .
-      - run: uv run mypy
-      - run: uv run pytest -q
+      - if: matrix.shard == 0
+        run: uv run ruff check . && uv run ruff format --check . && uv run mypy
+      - name: pytest (shard ${{ matrix.shard }} of 6)
+        run: |
+          uv run pytest --collect-only -q | grep '::' | awk -v k=${{ matrix.shard }} '(NR - 1) % 6 == k' > shard.txt
+          test -s shard.txt
+          tr '\n' '\0' < shard.txt | xargs -0 uv run pytest -q
         env:
           ITEM_STORE_TEST_URL: postgresql://postgres@localhost:5432/postgres
 
   ts:
     runs-on: ubuntu-latest
+    # The signer's unit tests run in two shards; the checks and the rest run in the first.
+    strategy:
+      matrix:
+        shard: [1, 2]
     services:
       postgres:
         image: postgres:17
@@ -53,12 +65,15 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm exec vp check
-      - run: pnpm --filter @sunshine/signer typecheck
-      - run: pnpm --filter @sunshine/web typecheck
-      - run: pnpm --filter @sunshine/web build
-      - run: pnpm --filter @sunshine/signer test
-      - run: pnpm --filter @sunshine/signer test:db
+      - if: matrix.shard == 1
+        run: |
+          pnpm exec vp check
+          pnpm --filter @sunshine/signer typecheck
+          pnpm --filter @sunshine/web typecheck
+          pnpm --filter @sunshine/web build
+      - run: pnpm --filter @sunshine/signer test --shard=${{ matrix.shard }}/2
+      - if: matrix.shard == 2
+        run: pnpm --filter @sunshine/signer test:db
         env:
           ITEM_STORE_TEST_URL: postgresql://postgres@localhost:5432/postgres
 
