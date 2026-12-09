@@ -46,15 +46,15 @@ test("each request shows its agent, strategy, mode and the manifest's short code
       agent: "research-agent",
       mode: "remote",
       code: shortCode(hashOf(orphan)),
-      state: "Stale",
+      state: "已过期",
     },
     {
       strategy: "Remote-001",
       hash: hashOf(next),
-      agent: "Unknown agent",
+      agent: "未知 Agent",
       mode: "remote",
       code: shortCode(hashOf(next)),
-      state: "Waiting for review",
+      state: "待审核",
     },
     {
       strategy: "SmaStrike-002",
@@ -62,7 +62,7 @@ test("each request shows its agent, strategy, mode and the manifest's short code
       agent: "research-agent",
       mode: "hosted",
       code: shortCode(hashOf(h)),
-      state: "Waiting for review",
+      state: "待审核",
     },
   ]);
 });
@@ -78,7 +78,7 @@ test("a request whose manifest is not the one its hash names shows no code", asy
     requestedAt: "",
     approvedManifest: null,
   });
-  expect(row).toMatchObject({ code: null, mode: null, state: "Cannot be read" });
+  expect(row).toMatchObject({ code: null, mode: null, state: "无法读取" });
 });
 
 test("the key page knows which read slots wait, and says it cannot know trade slots", async () => {
@@ -93,15 +93,13 @@ test("the key page knows which read slots wait, and says it cannot know trade sl
   expect(waiting?.agentName).toBe("research-agent");
   const slots = slotStatus(readManifest(waiting!.approved!.body)!, waiting!.strategy.readKeys);
   expect(slots.map((s) => [s.slot, s.holder, s.held, s.state])).toEqual([
-    ["main-trade", "Signing machine", null, "Not visible"],
-    ["main-read", "Engine", false, "Waiting"],
+    ["main-trade", "签名机", null, "此处不可见"],
+    ["main-read", "引擎", false, "待录入"],
   ]);
   expect(waitingReadSlots(slots)).toEqual(["main-read"]);
   // The order a human follows: approval, then keys, then the strategy runs.
-  expect(agentState({ approvedManifest: null, enabled: false }, null)).toBe(
-    "Waiting for your approval",
-  );
-  expect(agentState(waiting!.strategy, slots)).toBe("Approved · waiting for a key: main-read");
+  expect(agentState({ approvedManifest: null, enabled: false }, null)).toBe("待审批");
+  expect(agentState(waiting!.strategy, slots)).toBe("已批准 · 待录入密钥：main-read");
 
   e.strategy(m, {
     approvedManifest: hashOf(m),
@@ -110,10 +108,10 @@ test("the key page knows which read slots wait, and says it cannot know trade sl
   });
   const stored = await gatherAgentStrategy(call, NAMES, m.id);
   const after = slotStatus(readManifest(stored!.approved!.body)!, stored!.strategy.readKeys);
-  expect(after[1]).toMatchObject({ held: true, state: "Stored", print: "0a1b2c3d4e5f" });
+  expect(after[1]).toMatchObject({ held: true, state: "已录入", print: "0a1b2c3d4e5f" });
   expect(waitingReadSlots(after)).toEqual([]);
-  expect(agentState(stored!.strategy, after)).toBe("Live");
-  expect(agentState({ ...stored!.strategy, enabled: false }, after)).toBe("Off");
+  expect(agentState(stored!.strategy, after)).toBe("已上线");
+  expect(agentState({ ...stored!.strategy, enabled: false }, after)).toBe("未上线");
 });
 
 test("a built-in strategy has no manifest key page", async () => {

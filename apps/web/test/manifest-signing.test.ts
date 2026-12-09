@@ -71,7 +71,7 @@ describe("the version 2 registration", () => {
   test("a disable is not built for a manifest other than the live one", async () => {
     const manifest = readManifest(hosted({ title: "Another" }))!;
     await expect(buildDisableV2(manifest, DISABLE.body.manifest_hash)).rejects.toThrow(
-      "not the live one",
+      "所示策略描述不是已上线的版本",
     );
   });
 
@@ -233,13 +233,15 @@ describe("the version 2 key request", () => {
     const hash = await itemHash(manifest);
     await expect(
       buildRequestV2(manifest, hash, { "other-trade": FAKE_TRADE }, recipients),
-    ).rejects.toThrow("slot other-trade is not in the manifest");
+    ).rejects.toThrow("策略描述中没有密钥 other-trade");
     await expect(
       buildRequestV2(manifest, hashOf(hosted()), { "main-read": FAKE_READ }, recipients),
-    ).rejects.toThrow("not the approved one");
+    ).rejects.toThrow("所示策略描述不是已批准的版本");
     await expect(
       buildRequestV2(manifest, null, { "main-read": FAKE_READ }, recipients),
-    ).rejects.toThrow("not the approved one");
-    await expect(buildRequestV2(manifest, hash, {}, recipients)).rejects.toThrow("no key");
+    ).rejects.toThrow("所示策略描述不是已批准的版本");
+    await expect(buildRequestV2(manifest, hash, {}, recipients)).rejects.toThrow(
+      "没有要发送的密钥",
+    );
   });
 });

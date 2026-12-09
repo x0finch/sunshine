@@ -14,7 +14,7 @@ const MAX_LISTED = 50;
 async function get<T>(call: Call, path: string): Promise<T | null> {
   const r = await call(path);
   if (r.status === 404) return null;
-  if (!r.ok) throw new Error(`engine answered ${r.status}`);
+  if (!r.ok) throw new Error(`引擎返回 ${r.status}`);
   return (await r.json()) as T;
 }
 

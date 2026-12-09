@@ -1,6 +1,6 @@
-import { buttonVariants } from "@sunshine/ui/components/motion/button";
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
+import { Title } from "@/components/rows";
 import { enableRow, type EnableRow } from "@/lib/enable-row";
 import { MODE } from "@/lib/manifest";
 import { pendingRow } from "@/lib/pending-row";
@@ -11,18 +11,9 @@ export const Route = createFileRoute("/_authed/")({
     const [items, requests] = await Promise.all([listPending(), listEnableRequests()]);
     return { items, requests };
   },
+  head: () => ({ meta: [{ title: "审批 · Sunshine" }] }),
   component: Pending,
 });
-
-const NAV = [
-  ["/strategies", "Strategies"],
-  ["/keys", "Keys"],
-  ["/agents", "Agents"],
-  ["/passkey", "Passkey"],
-] as const;
-
-// beUI's ghost button as a link; narrower than a button so four fit a phone's width.
-const PILL = buttonVariants({ variant: "ghost", className: "px-3" });
 
 function EnableRequests() {
   const { requests } = Route.useLoaderData();
@@ -34,7 +25,7 @@ function EnableRequests() {
   if (requests.length === 0) return null;
   return (
     <section className="flex flex-col gap-6 border-t border-border pt-12">
-      <h2 className="text-base font-medium">Strategies agents ask to enable</h2>
+      <Title>Agent 申请上线的策略</Title>
       <ul className="flex flex-col gap-6">
         {(rows ?? []).map((row) => (
           <li key={row.hash}>
@@ -61,18 +52,9 @@ function Pending() {
   const { items } = Route.useLoaderData();
   return (
     <>
-      <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-4">
-        <h1 className="text-lg font-semibold">Approvals</h1>
-        <nav className="-mx-3 flex flex-wrap">
-          {NAV.map(([to, label]) => (
-            <Link key={to} to={to} className={PILL}>
-              {label}
-            </Link>
-          ))}
-        </nav>
-      </div>
+      <Title as="h1">待审批的订单</Title>
       {items.length === 0 ? (
-        <p className="text-muted-foreground">Nothing waiting.</p>
+        <p className="text-muted-foreground">暂无待审批的订单</p>
       ) : (
         <ul className="flex flex-col gap-6">
           {items.map((item) => {

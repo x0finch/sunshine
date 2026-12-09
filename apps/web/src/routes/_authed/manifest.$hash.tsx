@@ -1,12 +1,12 @@
-import { BouncyAccordion } from "@sunshine/ui/components/motion/bouncy-accordion";
 import { Button, buttonVariants } from "@sunshine/ui/components/motion/button";
 import { Link, createFileRoute, useRouter } from "@tanstack/react-router";
-import { useEffect, useState, type ReactNode } from "react";
-import { CodeText, DiffView } from "@/components/diff-view";
-import { Row, Rows } from "@/components/rows";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
+import { Code, Diff } from "@/components/code";
+import { Row, Rows, Title } from "@/components/rows";
 import { SignerLine } from "@/components/signer-line";
 import type { FileDiff } from "@/lib/code-diff";
 import { agentLabel } from "@/lib/enable-row";
+import { errorText } from "@/lib/error-text";
 import { MODE, limitLines, slotLines, type Change } from "@/lib/manifest";
 import { assertOver } from "@/lib/passkey-assert";
 import { buildEnableV2 } from "@/lib/registration-v2";
@@ -16,65 +16,44 @@ import { shortCode } from "@/lib/short-code";
 
 export const Route = createFileRoute("/_authed/manifest/$hash")({
   loader: ({ params }) => getReview({ data: params.hash }),
+  head: () => ({ meta: [{ title: "审核策略 · Sunshine" }] }),
   component: ManifestReview,
 });
 
 function Section(props: { title: string; children: ReactNode }) {
   return (
     <section className="flex flex-col gap-4 border-t border-border pt-12">
-      <h2 className="text-base font-medium">{props.title}</h2>
+      <Title>{props.title}</Title>
       {props.children}
     </section>
   );
 }
 
 const FILE_STATE: Record<FileDiff["state"], string> = {
-  added: "New",
-  removed: "Removed",
-  changed: "Changed",
-  same: "Unchanged",
+  added: "新增",
+  removed: "已删除",
+  changed: "已修改",
+  same: "未改动",
 };
 
-function fileTitle(f: FileDiff, first: boolean): ReactNode {
-  const counts = f.state === "changed" ? ` +${f.added} −${f.removed}` : "";
-  return (
-    <span className="flex items-baseline justify-between gap-4">
-      <span className="truncate font-mono">{f.path}</span>
-      {!first && (
-        <span className="shrink-0 font-normal text-muted-foreground">
-          {FILE_STATE[f.state] + counts}
-        </span>
-      )}
-    </span>
-  );
-}
-
-// beUI's accordion at the sizes DESIGN.md allows: 14px text, a 56px row, an 18px chevron.
-const ACCORDION = {
-  trigger: "min-h-14",
-  title: "text-sm",
-  description: "text-sm",
-  chevron: "[&_svg]:size-[18px]",
-};
-
+/**
+ * Every file of the bundle in full, and before a changed one what changed in it. `first` is a
+ * version with nothing to compare against, so no file carries a state word.
+ */
 function Files(props: { files: FileDiff[]; first: boolean }) {
   return (
-    <BouncyAccordion
-      classNames={ACCORDION}
-      items={props.files.map((f) => ({
-        id: f.path,
-        title: fileTitle(f, props.first),
-        description:
-          f.state === "changed" ? (
-            <div className="flex flex-col gap-6">
-              <DiffView lines={f.lines} />
-              <CodeText text={f.text} />
-            </div>
-          ) : (
-            <CodeText text={f.text} />
-          ),
-      }))}
-    />
+    <div className="flex flex-col gap-4">
+      {props.files.map((f) => (
+        <Fragment key={f.path}>
+          {f.state === "changed" && <Diff name={f.path} path={f.path} lines={f.lines} />}
+          <Code
+            name={props.first ? f.path : `${f.path} · ${FILE_STATE[f.state]}`}
+            path={f.path}
+            text={f.text}
+          />
+        </Fragment>
+      ))}
+    </div>
   );
 }
 
@@ -91,7 +70,9 @@ function ChangeRow(props: { change: Change }) {
       <span className={c.note === "looser" ? "font-medium text-warn" : "font-medium"}>
         {c.after}
       </span>
-      {c.note !== undefined && <span className="sr-only">{` (${c.note})`}</span>}
+      {c.note !== undefined && (
+        <span className="sr-only">{c.note === "looser" ? "（放宽）" : "（收紧）"}</span>
+      )}
     </Row>
   );
 }
@@ -114,13 +95,11 @@ function ManifestReview() {
         .catch(() => setChecked({ hash, r: null }));
   }, [loaded, hash]);
 
-  if (!loaded) return <p className="text-muted-foreground">No manifest with this hash.</p>;
-  if (checked?.hash !== hash) return <p className="text-muted-foreground">Checking hashes…</p>;
+  if (!loaded) return <p className="text-muted-foreground">没有这个哈希的策略描述</p>;
+  if (checked?.hash !== hash) return <p className="text-muted-foreground">正在核对哈希…</p>;
   const r = checked.r;
   if (r === null)
-    return (
-      <p className="text-sm text-destructive">This is not a manifest this page can show in full.</p>
-    );
+    return <p className="text-sm text-destructive">本页无法完整显示这份策略描述，不可签署。</p>;
 
   const m = r.manifest;
   const strategy = loaded.input.strategy;
@@ -138,7 +117,7 @@ function ManifestReview() {
       setSent(shortCode(registration.id));
       await router.invalidate();
     } catch (e) {
-      setStatus(e instanceof Error ? e.message : "Failed");
+      setStatus(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -153,40 +132,40 @@ function ManifestReview() {
       {sent === null ? (
         <SignerLine
           line={r.codes.manifest}
-          state={r.blocked.length > 0 ? "Blocked" : undefined}
+          state={r.blocked.length > 0 ? "不可签署" : undefined}
           blocked={r.blocked.length > 0}
           rows={codes}
         />
       ) : (
         <>
-          <SignerLine line={sent} state="Sent" rows={codes} />
+          <SignerLine line={sent} state="已发送" rows={codes} />
           <Link
             to="/keys/$strategy"
             params={{ strategy: m.id }}
             className={buttonVariants({ variant: "secondary", className: "self-start" })}
           >
-            Enter keys
+            录入密钥
           </Link>
         </>
       )}
       <div className="flex flex-col gap-4">
-        <h1 className="text-lg font-semibold">{m.title}</h1>
+        <Title as="h1">{m.title}</Title>
         {m.description !== "" && <p className="text-sm whitespace-pre-wrap">{m.description}</p>}
         <Rows>
-          <Row label="Strategy">{m.id}</Row>
+          <Row label="策略">{m.id}</Row>
           <Row label="Agent">{agentLabel(loaded.agentName)}</Row>
-          <Row label="Agent id" mono>
+          <Row label="Agent ID" mono>
             {loaded.input.manifest.submittedBy}
           </Row>
-          <Row label="Mode">{MODE[m.mode]}</Row>
-          <Row label="Subaccount">{m.subaccount}</Row>
-          <Row label="Manifest" mono>
+          <Row label="模式">{MODE[m.mode]}</Row>
+          <Row label="子账户">{m.subaccount}</Row>
+          <Row label="策略描述哈希" mono>
             {r.hash}
           </Row>
         </Rows>
       </div>
 
-      <Section title="Keys">
+      <Section title="密钥">
         <Rows>
           {slotLines(m).map((s) => (
             <Row key={s.slot} label={<span className="font-mono">{s.slot}</span>}>
@@ -196,7 +175,7 @@ function ManifestReview() {
         </Rows>
       </Section>
 
-      <Section title="Limits">
+      <Section title="限额">
         <Rows>
           {limitLines(m.limits).map((l) => (
             <Row key={l.field} label={l.label} mono={l.field === "instruments"}>
@@ -206,12 +185,12 @@ function ManifestReview() {
         </Rows>
       </Section>
 
-      <Section title="Risk caps">
+      <Section title="风控上限">
         <Rows>
-          <Row label="File" mono>
+          <Row label="文件" mono>
             {m.risk.name}
           </Row>
-          <Row label="Hash" mono>
+          <Row label="哈希" mono>
             {m.risk.hash}
           </Row>
           {r.risk?.map((l) => (
@@ -224,24 +203,15 @@ function ManifestReview() {
           ))}
         </Rows>
         {r.risk === null ? (
-          <p className="text-sm text-destructive">The risk file could not be shown.</p>
+          <p className="text-sm text-destructive">无法显示风控文件</p>
         ) : (
-          <BouncyAccordion
-            classNames={ACCORDION}
-            items={[
-              {
-                id: "file",
-                title: <span className="font-mono">{m.risk.name}</span>,
-                description: <CodeText text={risk?.text ?? ""} />,
-              },
-            ]}
-          />
+          <Code name={m.risk.name} path={m.risk.name} text={risk?.text ?? ""} />
         )}
       </Section>
 
-      <Section title="Network">
+      <Section title="可访问的网站">
         {m.hosts.length === 0 ? (
-          <p className="text-sm text-muted-foreground">None</p>
+          <p className="text-sm text-muted-foreground">无</p>
         ) : (
           <ul className="flex flex-col gap-3 font-mono text-sm">
             {m.hosts.map((h) => (
@@ -253,15 +223,15 @@ function ManifestReview() {
         )}
       </Section>
 
-      <Section title="Changes">
+      <Section title="与已批准版本的差异">
         {first ? (
-          <p className="text-sm text-muted-foreground">First version</p>
+          <p className="text-sm text-muted-foreground">首个版本</p>
         ) : r.isApproved ? (
-          <p className="text-sm text-muted-foreground">Approved version</p>
+          <p className="text-sm text-muted-foreground">本版本即已批准版本</p>
         ) : r.changes === null ? (
-          <p className="text-sm text-destructive">The difference could not be shown.</p>
+          <p className="text-sm text-destructive">无法显示差异</p>
         ) : r.changes.length === 0 ? (
-          <p className="text-sm text-muted-foreground">None</p>
+          <p className="text-sm text-muted-foreground">无差异</p>
         ) : (
           <Rows>
             {r.changes.map((c) => (
@@ -272,17 +242,17 @@ function ManifestReview() {
       </Section>
 
       {m.code !== undefined && (
-        <Section title="Code">
+        <Section title="策略代码">
           <Rows>
-            <Row label="Entry" mono>
+            <Row label="入口" mono>
               {m.code.entry}
             </Row>
-            <Row label="Bundle" mono>
+            <Row label="策略代码哈希" mono>
               {m.code.hash}
             </Row>
           </Rows>
           {r.files === null ? (
-            <p className="text-sm text-destructive">The code could not be shown.</p>
+            <p className="text-sm text-destructive">无法显示策略代码</p>
           ) : (
             <Files files={r.files} first={strategy.approvedManifest === null || r.isApproved} />
           )}
@@ -290,20 +260,20 @@ function ManifestReview() {
       )}
 
       {m.settings_hash !== undefined && (
-        <Section title="Settings">
+        <Section title="参数">
           <Rows>
-            <Row label="Hash" mono>
+            <Row label="哈希" mono>
               {m.settings_hash}
             </Row>
           </Rows>
           {r.settings === null ? (
-            <p className="text-sm text-destructive">The settings could not be shown.</p>
+            <p className="text-sm text-destructive">无法显示参数</p>
           ) : (
             <>
-              <CodeText text={r.settings.text} />
               {r.settings.diff !== null && r.settings.diff.length > 0 && (
-                <DiffView lines={r.settings.diff} />
+                <Diff name="参数" path="settings.json" lines={r.settings.diff} />
               )}
+              <Code name="参数" path="settings.json" text={r.settings.text} />
             </>
           )}
         </Section>
@@ -318,7 +288,7 @@ function ManifestReview() {
           </ul>
         ) : (
           <Button onClick={() => void sign()} disabled={busy || sent !== null}>
-            Approve and put live with passkey
+            用通行密钥批准并上线
           </Button>
         )}
         {status && <p className="text-sm text-destructive">{status}</p>}

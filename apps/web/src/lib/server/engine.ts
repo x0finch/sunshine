@@ -30,26 +30,26 @@ export interface Assertion {
 
 async function signedIn(): Promise<void> {
   const session = await auth().api.getSession({ headers: getRequestHeaders() });
-  if (!session) throw new Error("signed out");
+  if (!session) throw new Error("登录已失效，请重新登录");
 }
 
 export const listPending = createServerFn({ method: "GET" }).handler(async () => {
   await signedIn();
   const r = await engine("/v1/items/pending");
-  if (!r.ok) throw new Error(`engine answered ${r.status}`);
+  if (!r.ok) throw new Error(`引擎返回 ${r.status}`);
   return (await r.json()) as PendingItem[];
 });
 
 export const getPending = createServerFn({ method: "GET" })
   .validator((id: string) => {
-    if (!/^[0-9a-f]{64}$/.test(id)) throw new Error("bad item id");
+    if (!/^[0-9a-f]{64}$/.test(id)) throw new Error("订单 ID 格式不对");
     return id;
   })
   .handler(async ({ data }) => {
     await signedIn();
     const r = await engine(`/v1/items/pending/${data}`);
     if (r.status === 404) return null;
-    if (!r.ok) throw new Error(`engine answered ${r.status}`);
+    if (!r.ok) throw new Error(`引擎返回 ${r.status}`);
     return (await r.json()) as PendingItem;
   });
 
@@ -62,7 +62,7 @@ export const submitApproval = createServerFn({ method: "POST" })
       headers: { "content-type": "application/json" },
       body: JSON.stringify(data),
     });
-    if (!r.ok) throw new Error(`engine answered ${r.status}`);
+    if (!r.ok) throw new Error(`引擎返回 ${r.status}`);
   });
 
 export const currentUser = createServerFn({ method: "GET" }).handler(async () => {
@@ -75,7 +75,7 @@ export const intakeKeys = createServerFn({ method: "GET" }).handler(async () => 
   await signedIn();
   const signer = process.env.SIGNER_INTAKE_PUBLIC_KEY;
   const supervisor = process.env.SUPERVISOR_INTAKE_PUBLIC_KEY;
-  if (!signer || !supervisor) throw new Error("intake public keys are not configured");
+  if (!signer || !supervisor) throw new Error("接收密钥的公钥尚未配置");
   return { signer, supervisor };
 });
 
@@ -88,13 +88,13 @@ export const submitKeys = createServerFn({ method: "POST" })
       headers: { "content-type": "application/json" },
       body: JSON.stringify(data),
     });
-    if (!r.ok) throw new Error(`engine answered ${r.status}`);
+    if (!r.ok) throw new Error(`引擎返回 ${r.status}`);
   });
 
 export const listStrategies = createServerFn({ method: "GET" }).handler(async () => {
   await signedIn();
   const r = await engine("/v1/strategies");
-  if (!r.ok) throw new Error(`engine answered ${r.status}`);
+  if (!r.ok) throw new Error(`引擎返回 ${r.status}`);
   return (await r.json()) as { [key: string]: Json }[];
 });
 
@@ -106,7 +106,7 @@ async function post(path: string, data: unknown): Promise<void> {
   });
   if (!r.ok) {
     const detail = ((await r.json().catch(() => null)) as { error?: string } | null)?.error;
-    throw new Error(detail ?? `engine answered ${r.status}`);
+    throw new Error(detail ?? `引擎返回 ${r.status}`);
   }
 }
 
@@ -135,7 +135,7 @@ export const listEnableRequests = createServerFn({ method: "GET" }).handler(asyn
 /** One manifest version with all it names, for the browser to check and show. */
 export const getReview = createServerFn({ method: "GET" })
   .validator((hash: string) => {
-    if (!/^[0-9a-f]{64}$/.test(hash)) throw new Error("bad manifest hash");
+    if (!/^[0-9a-f]{64}$/.test(hash)) throw new Error("策略描述哈希格式不对");
     return hash;
   })
   .handler(async ({ data }) => {

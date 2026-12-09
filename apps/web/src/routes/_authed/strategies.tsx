@@ -2,9 +2,10 @@ import { Button } from "@sunshine/ui/components/motion/button";
 import { Field } from "@/components/field";
 import { Link, createFileRoute, useRouter } from "@tanstack/react-router";
 import { useState } from "react";
-import { Entry, Row, Rows } from "@/components/rows";
+import { Entry, Row, Rows, Title } from "@/components/rows";
 import { SignerLine } from "@/components/signer-line";
 import { agentLabel } from "@/lib/enable-row";
+import { errorText } from "@/lib/error-text";
 import { MODE, readManifest } from "@/lib/manifest";
 import { assertOver } from "@/lib/passkey-assert";
 import { buildRegistration, type StrategyRow } from "@/lib/registration";
@@ -27,16 +28,17 @@ export const Route = createFileRoute("/_authed/strategies")({
     const rows = all.filter((s) => s.kind !== "agent") as unknown as StrategyRow[];
     return { rows, agents };
   },
+  head: () => ({ meta: [{ title: "策略 · Sunshine" }] }),
   component: Strategies,
 });
 
 const HOST = "arb.runtime.host:OptionSellerHost";
 
 function stateOf(s: StrategyRow): string {
-  if (s.itemPublicKey === null) return "Preparing item key";
-  if (s.running) return "Live";
-  if (s.enabled) return "Changed since approval";
-  return "Off";
+  if (s.itemPublicKey === null) return "正在生成订单签名密钥";
+  if (s.running) return "已上线";
+  if (s.enabled) return "批准后有改动";
+  return "未上线";
 }
 
 function Editor(props: { onSaved: () => void }) {
@@ -65,7 +67,7 @@ function Editor(props: { onSaved: () => void }) {
       });
       props.onSaved();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed");
+      setError(errorText(e));
     }
   };
   return (
@@ -76,14 +78,14 @@ function Editor(props: { onSaved: () => void }) {
         void save();
       }}
     >
-      <h2 className="text-base font-medium">Add or change a strategy</h2>
-      <Field label="Strategy id" value={id} onChange={setId} placeholder="SmaStrike-002" />
-      <Field label="Subaccount" value={subaccount} onChange={setSubaccount} />
-      <Field label="Settings file" value={settings} onChange={setSettings} />
-      <Field label="Risk file" value={risk} onChange={setRisk} />
-      <Field label="Strikes watched per side" value={strikes} onChange={setStrikes} />
+      <Title>添加或修改内置策略</Title>
+      <Field label="策略 ID" value={id} onChange={setId} placeholder="SmaStrike-002" />
+      <Field label="子账户" value={subaccount} onChange={setSubaccount} />
+      <Field label="参数文件" value={settings} onChange={setSettings} />
+      <Field label="风控文件" value={risk} onChange={setRisk} />
+      <Field label="每侧关注的行权价数量" value={strikes} onChange={setStrikes} />
       <Button type="submit" disabled={id === "" || subaccount === ""}>
-        Save
+        保存
       </Button>
       {error && <p className="text-sm text-destructive">{error}</p>}
     </form>
@@ -97,7 +99,7 @@ function AgentStrategies(props: {
 }) {
   return (
     <section className="flex flex-col gap-6 border-t border-border pt-12">
-      <h2 className="text-base font-medium">Strategies from agents</h2>
+      <Title>Agent 策略</Title>
       <ul className="flex flex-col gap-12">
         {props.agents.map((a) => {
           const s = a.strategy;
@@ -116,18 +118,18 @@ function AgentStrategies(props: {
                     disabled={props.busy}
                     onClick={() => props.onTakeOff(a)}
                   >
-                    Take off with passkey
+                    用通行密钥下线
                   </Button>
                 ) : undefined
               }
             >
               <Rows>
                 <Row label="Agent">{agentLabel(a.agentName)}</Row>
-                <Row label="Subaccount">{s.subaccount}</Row>
-                {manifest !== null && <Row label="Mode">{MODE[manifest.mode]}</Row>}
-                <Row label="Approved">
+                <Row label="子账户">{s.subaccount}</Row>
+                {manifest !== null && <Row label="模式">{MODE[manifest.mode]}</Row>}
+                <Row label="已批准版本">
                   {s.approvedManifest === null ? (
-                    "None"
+                    "无"
                   ) : (
                     <Link
                       to="/manifest/$hash"
@@ -139,7 +141,7 @@ function AgentStrategies(props: {
                   )}
                 </Row>
                 {latest !== null && latest !== s.approvedManifest && (
-                  <Row label="Latest version">
+                  <Row label="最新版本">
                     <Link
                       to="/manifest/$hash"
                       params={{ hash: latest }}
@@ -150,9 +152,9 @@ function AgentStrategies(props: {
                   </Row>
                 )}
                 {s.approvedManifest !== null && (
-                  <Row label="Keys">
+                  <Row label="密钥">
                     <Link to="/keys/$strategy" params={{ strategy: s.id }} className="underline">
-                      Enter or replace
+                      录入或更换
                     </Link>
                   </Row>
                 )}
@@ -196,7 +198,7 @@ function Strategies() {
       });
       await router.invalidate();
     } catch (e) {
-      setStatus({ ok: false, text: e instanceof Error ? e.message : "Failed" });
+      setStatus({ ok: false, text: errorText(e) });
     } finally {
       setBusy(false);
     }
@@ -208,7 +210,7 @@ function Strategies() {
     setSent(null);
     try {
       const manifest = a.approved === null ? null : readManifest(a.approved.body);
-      if (manifest === null) throw new Error("the live manifest cannot be read");
+      if (manifest === null) throw new Error("无法读取已上线的策略描述");
       const registration = await buildDisableV2(manifest, a.strategy.approvedManifest);
       const assertion = await assertOver(registration.id);
       await submitRegistration({
@@ -221,7 +223,7 @@ function Strategies() {
       });
       await router.invalidate();
     } catch (e) {
-      setStatus({ ok: false, text: e instanceof Error ? e.message : "Failed" });
+      setStatus({ ok: false, text: errorText(e) });
     } finally {
       setBusy(false);
     }
@@ -229,9 +231,9 @@ function Strategies() {
 
   return (
     <>
-      <h1 className="text-lg font-semibold">Strategies</h1>
+      <Title as="h1">内置策略</Title>
       {rows.length === 0 ? (
-        <p className="text-muted-foreground">No built-in strategies yet.</p>
+        <p className="text-muted-foreground">暂无内置策略</p>
       ) : (
         <ul className="flex flex-col gap-12">
           {rows.map((s) => (
@@ -245,18 +247,18 @@ function Strategies() {
                   disabled={busy || !s.enabled || s.itemPublicKey === null}
                   onClick={() => void decide(s, "disable")}
                 >
-                  Take off with passkey
+                  用通行密钥下线
                 </Button>
               }
             >
               <Rows>
-                <Row label="Subaccount">{s.subaccount}</Row>
-                <Row label="Settings">{String(s.config.settings_file)}</Row>
-                <Row label="Risk caps">{String(s.config.risk_file)}</Row>
-                <Row label="Item key" mono>
+                <Row label="子账户">{s.subaccount}</Row>
+                <Row label="参数文件">{String(s.config.settings_file)}</Row>
+                <Row label="风控文件">{String(s.config.risk_file)}</Row>
+                <Row label="订单签名公钥" mono>
                   {s.itemPublicKey ?? "—"}
                 </Row>
-                <Row label="Configuration" mono>
+                <Row label="配置哈希" mono>
                   {s.configHash}
                 </Row>
               </Rows>
@@ -265,7 +267,7 @@ function Strategies() {
                   disabled={busy || s.running || s.itemPublicKey === null}
                   onClick={() => void decide(s, "enable")}
                 >
-                  Put live with passkey
+                  用通行密钥上线
                 </Button>
               </div>
             </Entry>
@@ -278,13 +280,13 @@ function Strategies() {
       {sent && (
         <SignerLine
           line={sent.code}
-          state="Sent"
+          state="已发送"
           rows={
             sent.manifest !== undefined
               ? [["描述文件", sent.manifest]]
               : sent.config === null
                 ? undefined
-                : [["Configuration", sent.config]]
+                : [["配置", sent.config]]
           }
         />
       )}

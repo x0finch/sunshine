@@ -49,16 +49,16 @@ export function readManifest(body: unknown): Manifest | null {
   return r.data;
 }
 
-export const MODE: Record<Manifest["mode"], string> = { hosted: "Hosted", remote: "Remote" };
+export const MODE: Record<Manifest["mode"], string> = { hosted: "托管", remote: "远程" };
 
 export const HOLDER: Record<KeySlot["permission"], string> = {
-  trade: "Signing machine",
-  read: "Engine",
+  trade: "签名机",
+  read: "引擎",
 };
 
 export const ACCESS: Record<KeySlot["permission"], string> = {
-  trade: "Trade",
-  read: "Read-only",
+  trade: "交易",
+  read: "只读",
 };
 
 export interface SlotLine {
@@ -87,22 +87,22 @@ export function percent(fraction: string): string {
 
 // What each limit means in full is in docs/v2-setup.md; the page shows label and value only.
 const LIMIT_LABEL: Record<keyof Limits, string> = {
-  instruments: "Instruments",
-  max_size: "Largest order",
-  price_band: "Limit price beyond mark",
-  max_orders_per_day: "New orders a day",
-  max_open_contracts: "Open at once",
-  max_notional: "Open notional, in coin",
+  instruments: "可交易品种",
+  max_size: "单笔最大张数",
+  price_band: "限价偏离标记价上限",
+  max_orders_per_day: "每日新开单数",
+  max_open_contracts: "最大持仓张数",
+  max_notional: "最大持仓币量",
 };
 
-const contracts = (v: string) => (Number(v) === 1 ? `${v} contract` : `${v} contracts`);
+const contracts = (v: string) => `${v} 张`;
 
 const LIMIT_VALUE: { [K in keyof Limits]: (v: Limits[K]) => string } = {
   // A name prefix, written the way a shell pattern is.
-  instruments: (v) => (v.length === 0 ? "none" : v.map((p) => `${p}*`).join(", ")),
+  instruments: (v) => (v.length === 0 ? "无" : v.map((p) => `${p}*`).join(", ")),
   max_size: contracts,
   price_band: percent,
-  max_orders_per_day: String,
+  max_orders_per_day: (v) => `${v} 单`,
   max_open_contracts: contracts,
   max_notional: String,
 };
@@ -137,8 +137,9 @@ function direction(before: string | number, after: string | number): Change["not
   return b > a ? "looser" : "tighter";
 }
 
-const list = (items: string[]) => (items.length === 0 ? "none" : items.join(", "));
-const slotText = (k: KeySlot) => `${k.slot} (${k.venue}, ${k.permission})`;
+const NONE = "无";
+const list = (items: string[]) => (items.length === 0 ? NONE : items.join(", "));
+const slotText = (k: KeySlot) => `${k.slot} (${k.venue.toUpperCase()} · ${ACCESS[k.permission]})`;
 
 /** Every field that differs from the approved version, in the order the page shows them. */
 export function manifestChanges(next: Manifest, approved: Manifest): Change[] {
@@ -146,33 +147,33 @@ export function manifestChanges(next: Manifest, approved: Manifest): Change[] {
   const add = (label: string, before: string, after: string, note?: Change["note"]) => {
     if (before !== after) out.push({ label, before, after, ...(note ? { note } : {}) });
   };
-  add("Title", approved.title, next.title);
-  add("Description", approved.description, next.description);
-  add("Mode", approved.mode, next.mode);
-  add("Subaccount", approved.subaccount, next.subaccount);
+  add("标题", approved.title, next.title);
+  add("说明", approved.description, next.description);
+  add("模式", MODE[approved.mode], MODE[next.mode]);
+  add("子账户", approved.subaccount, next.subaccount);
   add(
-    "Code",
-    approved.code ? shortCode(approved.code.hash) : "none",
-    next.code ? shortCode(next.code.hash) : "none",
+    "策略代码",
+    approved.code ? shortCode(approved.code.hash) : NONE,
+    next.code ? shortCode(next.code.hash) : NONE,
   );
-  add("Code entry", approved.code?.entry ?? "none", next.code?.entry ?? "none");
+  add("代码入口", approved.code?.entry ?? NONE, next.code?.entry ?? NONE);
   add(
-    "Settings",
-    approved.settings_hash ? shortCode(approved.settings_hash) : "none",
-    next.settings_hash ? shortCode(next.settings_hash) : "none",
+    "参数",
+    approved.settings_hash ? shortCode(approved.settings_hash) : NONE,
+    next.settings_hash ? shortCode(next.settings_hash) : NONE,
   );
   add(
-    "Risk file",
+    "风控文件",
     `${approved.risk.name} ${shortCode(approved.risk.hash)}`,
     `${next.risk.name} ${shortCode(next.risk.hash)}`,
   );
-  add("Key slots", list(approved.keys.map(slotText)), list(next.keys.map(slotText)));
+  add("密钥", list(approved.keys.map(slotText)), list(next.keys.map(slotText)));
   for (const field of Object.keys(LIMIT_LABEL) as (keyof Limits)[]) {
     const [a, b] = [limitLine(field, approved.limits), limitLine(field, next.limits)];
     const note =
       field === "instruments" ? undefined : direction(approved.limits[field], next.limits[field]);
     add(a.label, a.value, b.value, note);
   }
-  add("Hosts", list(approved.hosts), list(next.hosts));
+  add("可访问的网站", list(approved.hosts), list(next.hosts));
   return out;
 }

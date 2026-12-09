@@ -44,9 +44,9 @@ export async function buildRegistration(
   action: "enable" | "disable",
   now = new Date(),
 ): Promise<Registration> {
-  if (s.itemPublicKey === null) throw new Error("the supervisor has not made its item key yet");
+  if (s.itemPublicKey === null) throw new Error("进程管理器尚未生成该策略的订单签名密钥");
   const hash = await configHash(s);
-  if (hash !== s.configHash) throw new Error("configuration hash does not match what is shown");
+  if (hash !== s.configHash) throw new Error("配置哈希与所示内容不符");
   const nonce = [...crypto.getRandomValues(new Uint8Array(16))]
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("");

@@ -154,13 +154,13 @@ export async function buildRequestV2(
   fresh: Fresh = {},
 ): Promise<KeyRequestV2> {
   const hash = await itemHash(manifest);
-  if (hash !== approvedHash) throw new Error("the manifest shown is not the approved one");
-  if (Object.keys(keys).length === 0) throw new Error("no key to send");
+  if (hash !== approvedHash) throw new Error("所示策略描述不是已批准的版本");
+  if (Object.keys(keys).length === 0) throw new Error("没有要发送的密钥");
   const envelopes: Record<string, Envelope> = {};
   const hashes: Record<string, string> = {};
   for (const [slot, key] of Object.entries(keys)) {
     const declared = manifest.keys.find((k) => k.slot === slot);
-    if (declared === undefined) throw new Error(`slot ${slot} is not in the manifest`);
+    if (declared === undefined) throw new Error(`策略描述中没有密钥 ${slot}`);
     const to = RECIPIENT[declared.permission];
     const e = await sealEnvelope(key, to, recipients[to]);
     envelopes[slot] = e;

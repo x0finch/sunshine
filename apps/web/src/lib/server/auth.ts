@@ -69,7 +69,7 @@ function create() {
         create: {
           before: async (user) => {
             if (!allowedEmails().has(user.email.toLowerCase())) {
-              throw new APIError("FORBIDDEN", { message: "This email is not on the list." });
+              throw new APIError("FORBIDDEN", { message: "该邮箱不在允许名单中。" });
             }
             return { data: user };
           },

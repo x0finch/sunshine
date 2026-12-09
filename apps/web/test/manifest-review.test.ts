@@ -40,21 +40,21 @@ describe("a first hosted version", () => {
     expect(r?.hash).toBe(hashOf(m));
     expect(r?.changes).toBeNull();
     expect(slotLines(r!.manifest).map((s) => [s.slot, s.venue, s.access, s.holder])).toEqual([
-      ["main-trade", "OKX", "Trade", "Signing machine"],
-      ["main-read", "OKX", "Read-only", "Engine"],
+      ["main-trade", "OKX", "交易", "签名机"],
+      ["main-read", "OKX", "只读", "引擎"],
     ]);
     expect(limitLines(r!.manifest.limits).map((l) => [l.label, l.value])).toEqual([
-      ["Instruments", "BTC-USD-*"],
-      ["Largest order", "5 contracts"],
-      ["Limit price beyond mark", "5%"],
-      ["New orders a day", "5"],
-      ["Open at once", "20 contracts"],
-      ["Open notional, in coin", "2"],
+      ["可交易品种", "BTC-USD-*"],
+      ["单笔最大张数", "5 张"],
+      ["限价偏离标记价上限", "5%"],
+      ["每日新开单数", "5 单"],
+      ["最大持仓张数", "20 张"],
+      ["最大持仓币量", "2"],
     ]);
     const caps = r!.risk!.map((l) => [l.label, l.value]);
-    expect(caps).toContainEqual(["Short notional to equity", "2.0×"]);
-    expect(caps).toContainEqual(["Sell below mark", "20%"]);
-    expect(caps).toContainEqual(["Margin ratio halt", "Off"]);
+    expect(caps).toContainEqual(["卖出名义价值上限", "权益的 2.0 倍"]);
+    expect(caps).toContainEqual(["卖价低于标记价上限", "20%"]);
+    expect(caps).toContainEqual(["保证金率停机线", "未启用"]);
     expect(r!.files!.map((f) => [f.path, f.state])).toEqual([
       ["lib/notes.md", "added"],
       ["strategy.py", "added"],
@@ -81,7 +81,7 @@ describe("a first hosted version", () => {
 
   test("a cap this page has no label for is still shown, as written", () => {
     expect(riskLines("max_leverage: '3'\nnew_cap: 7\n")).toEqual([
-      { key: "max_leverage", label: "Short notional to equity", value: "3×", known: true },
+      { key: "max_leverage", label: "卖出名义价值上限", value: "权益的 3 倍", known: true },
       { key: "new_cap", label: "new_cap", value: "7", known: false },
     ]);
   });
@@ -113,19 +113,19 @@ describe("a version that replaces an approved one", () => {
     expect(r?.blocked).toEqual([]);
     expect(r?.changes).toEqual([
       {
-        label: "Title",
+        label: "标题",
         before: "Sell two-week BTC puts at the 30-day average",
         after: "Sell two-week BTC puts, larger",
       },
-      { label: "Code", before: shortCode(hashOf(BUNDLE)), after: shortCode(hashOf(bundle2)) },
+      { label: "策略代码", before: shortCode(hashOf(BUNDLE)), after: shortCode(hashOf(bundle2)) },
       {
-        label: "Settings",
+        label: "参数",
         before: shortCode(hashOf(SETTINGS)),
         after: shortCode(hashOf(settings2)),
       },
-      { label: "Largest order", before: "5 contracts", after: "10 contracts", note: "looser" },
-      { label: "New orders a day", before: "5", after: "3", note: "tighter" },
-      { label: "Hosts", before: "www.okx.com", after: "www.okx.com, api.example.com" },
+      { label: "单笔最大张数", before: "5 张", after: "10 张", note: "looser" },
+      { label: "每日新开单数", before: "5 单", after: "3 单", note: "tighter" },
+      { label: "可访问的网站", before: "www.okx.com", after: "www.okx.com, api.example.com" },
     ]);
     expect(r!.files!.map((f) => [f.path, f.state, f.added, f.removed])).toEqual([
       ["lib/notes.md", "removed", 0, 1],
@@ -148,20 +148,20 @@ describe("a version that replaces an approved one", () => {
     e.propose(other);
     e.strategy(first, { approvedManifest: hashOf(other), enabled: true });
     const r = await open(e.manifest(second));
-    expect(r?.blocked.join(" ")).toContain("Stale");
+    expect(r?.blocked.join(" ")).toContain("已过期");
   });
 
   test("a first-looking version is stale once the strategy has an approved one", async () => {
     e.strategy(first, { approvedManifest: hashOf(second), enabled: true });
     e.manifest(second);
     const r = await open(e.manifest(first));
-    expect(r?.blocked.join(" ")).toContain("Stale");
+    expect(r?.blocked.join(" ")).toContain("已过期");
   });
 
   test("names a previous version though none was approved: stale", async () => {
     e.strategy(first);
     const r = await open(e.manifest(second));
-    expect(r?.blocked.join(" ")).toContain("none was approved");
+    expect(r?.blocked.join(" ")).toContain("尚无已批准版本");
   });
 
   test("is not signed when the approved code it is compared with has been changed", async () => {
@@ -170,9 +170,7 @@ describe("a version that replaces an approved one", () => {
     const hash = e.propose(second, bundle2, settings2);
     e.put(`/v1/code-bundles/${hashOf(BUNDLE)}`, { ...BUNDLE, files: { "strategy.py": "pass\n" } });
     const r = await open(hash);
-    expect(r?.blocked).toEqual([
-      "The approved code could not be checked, so no difference can be shown.",
-    ]);
+    expect(r?.blocked).toEqual(["已批准的策略代码未通过核对，无法显示差异。"]);
     e.bundle(BUNDLE);
   });
 
@@ -183,9 +181,7 @@ describe("a version that replaces an approved one", () => {
     expect(off?.blocked).toEqual([]);
     expect(off?.isApproved).toBe(true);
     e.strategy(first, { approvedManifest: hashOf(first), enabled: true });
-    expect((await open(hashOf(first)))?.blocked).toEqual([
-      "This version is already approved and live.",
-    ]);
+    expect((await open(hashOf(first)))?.blocked).toEqual(["该版本已批准并已上线。"]);
   });
 });
 
@@ -212,9 +208,7 @@ describe("content that is not what its hash names blocks signing", () => {
         submittedAt: "",
       }),
     );
-    expect(blocked).toContain(
-      "The manifest shown does not have the hash this page was opened for.",
-    );
+    expect(blocked).toContain("策略描述的内容与本页地址中的哈希不符。");
   });
 
   test("a code bundle with one changed line", async () => {
@@ -223,14 +217,14 @@ describe("content that is not what its hash names blocks signing", () => {
       files: { ...BUNDLE.files, "strategy.py": `${BUNDLE.files["strategy.py"]}import os\n` },
     };
     expect(await blockedAfter(() => e.put(`/v1/code-bundles/${hashOf(BUNDLE)}`, changed))).toEqual([
-      "The code shown does not have the hash the manifest names.",
+      "策略代码与策略描述指定的哈希不符。",
     ]);
   });
 
   test("a code bundle with a file added beside the reviewed ones", async () => {
     const more = { ...BUNDLE, files: { ...BUNDLE.files, "extra.py": "" } };
     expect(await blockedAfter(() => e.put(`/v1/code-bundles/${hashOf(BUNDLE)}`, more))).toEqual([
-      "The code shown does not have the hash the manifest names.",
+      "策略代码与策略描述指定的哈希不符。",
     ]);
   });
 
@@ -239,7 +233,7 @@ describe("content that is not what its hash names blocks signing", () => {
       await blockedAfter(() =>
         e.put(`/v1/settings/${hashOf(SETTINGS)}`, { ...SETTINGS, size: "9" }),
       ),
-    ).toEqual(["The settings shown do not have the hash the manifest names."]);
+    ).toEqual(["参数与策略描述指定的哈希不符。"]);
   });
 
   test("a risk file whose caps differ from the file the manifest names", async () => {
@@ -248,7 +242,7 @@ describe("content that is not what its hash names blocks signing", () => {
       await blockedAfter(() =>
         e.put("/v1/risk-files/risk.yaml", { name: "risk.yaml", hash: m.risk.hash, text }),
       ),
-    ).toEqual(["The risk file risk.yaml in this release is not the one the manifest names."]);
+    ).toEqual(["本次发布中的风控文件 risk.yaml 与策略描述指定的不一致。"]);
     e.put("/v1/risk-files/risk.yaml", {
       name: "risk.yaml",
       hash: m.risk.hash,
@@ -268,8 +262,8 @@ describe("content that is not what its hash names blocks signing", () => {
     const r = await review(hash, input!);
     await bare.stop();
     expect(r?.blocked).toEqual([
-      "The code shown does not have the hash the manifest names.",
-      "The settings shown do not have the hash the manifest names.",
+      "策略代码与策略描述指定的哈希不符。",
+      "参数与策略描述指定的哈希不符。",
     ]);
   });
 
@@ -281,7 +275,7 @@ describe("content that is not what its hash names blocks signing", () => {
 
   test("a strategy whose item key the supervisor has not made yet", async () => {
     const blocked = await blockedAfter(() => e.strategy(m, { itemPublicKey: null }));
-    expect(blocked).toEqual(["The supervisor has not made this strategy's item key yet."]);
+    expect(blocked).toEqual(["进程管理器尚未生成该策略的订单签名密钥。"]);
   });
 });
 

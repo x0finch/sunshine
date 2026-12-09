@@ -8,12 +8,12 @@ import { auth } from "./auth.ts";
 
 async function human(): Promise<string> {
   const session = await auth().api.getSession({ headers: getRequestHeaders() });
-  if (!session) throw new Error("signed out");
+  if (!session) throw new Error("登录已失效，请重新登录");
   return session.user.id;
 }
 
 const idOf = (id: string) => {
-  if (!/^agt_[0-9a-f]{24}$/.test(id)) throw new Error("bad identity");
+  if (!/^agt_[0-9a-f]{24}$/.test(id)) throw new Error("Agent ID 格式不对");
   return id;
 };
 

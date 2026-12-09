@@ -8,7 +8,7 @@ export interface SlotStatus {
   holder: string;
   /** True, false, or null when the console has no way to know. */
   held: boolean | null;
-  state: "Not visible" | "Waiting" | "Stored";
+  state: "此处不可见" | "待录入" | "已录入";
   /** The stored read key's fingerprint. */
   print: string | null;
 }
@@ -20,11 +20,11 @@ export function slotStatus(
   return manifest.keys.map((k) => {
     const base = { slot: k.slot, permission: k.permission, holder: HOLDER[k.permission] };
     if (k.permission === "trade")
-      return { ...base, held: null, state: "Not visible" as const, print: null };
+      return { ...base, held: null, state: "此处不可见" as const, print: null };
     const print = readKeys[k.slot] ?? null;
     return print === null
-      ? { ...base, held: false, state: "Waiting" as const, print }
-      : { ...base, held: true, state: "Stored" as const, print };
+      ? { ...base, held: false, state: "待录入" as const, print }
+      : { ...base, held: true, state: "已录入" as const, print };
   });
 }
 
@@ -37,9 +37,9 @@ export function agentState(
   strategy: { approvedManifest: string | null; enabled: boolean },
   slots: SlotStatus[] | null,
 ): string {
-  if (strategy.approvedManifest === null) return "Waiting for your approval";
-  if (!strategy.enabled) return "Off";
-  if (slots === null) return "Approved, but its manifest cannot be read";
+  if (strategy.approvedManifest === null) return "待审批";
+  if (!strategy.enabled) return "未上线";
+  if (slots === null) return "已批准，但策略描述无法读取";
   const waiting = waitingReadSlots(slots);
-  return waiting.length > 0 ? `Approved · waiting for a key: ${waiting.join(", ")}` : "Live";
+  return waiting.length > 0 ? `已批准 · 待录入密钥：${waiting.join(", ")}` : "已上线";
 }

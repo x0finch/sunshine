@@ -2,7 +2,8 @@ import { Button, buttonVariants } from "@sunshine/ui/components/motion/button";
 import { Link, createFileRoute, useRouter } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { EMPTY, KeyFields, complete } from "@/components/key-fields";
-import { Heading, Row, Rows } from "@/components/rows";
+import { Heading, Row, Rows, Title } from "@/components/rows";
+import { errorText } from "@/lib/error-text";
 import { SignerLine } from "@/components/signer-line";
 import { itemHash } from "@/lib/item-hash";
 import { buildRequestV2, keyFingerprint, type ApiKey } from "@/lib/key-intake";
@@ -20,6 +21,7 @@ export const Route = createFileRoute("/_authed/keys_/$strategy")({
     ]);
     return { recipients, found };
   },
+  head: () => ({ meta: [{ title: "密钥 · Sunshine" }] }),
   component: SlotKeys,
 });
 
@@ -54,22 +56,22 @@ function SlotKeys() {
     ]).then(([signer, supervisor]) => setPrints({ signer, supervisor }));
   }, [recipients]);
 
-  if (!found) return <p className="text-muted-foreground">No agent strategy with this name.</p>;
+  if (!found) return <p className="text-muted-foreground">没有这个名称的 Agent 策略</p>;
   if (approvedHash === null)
     return (
       <>
-        <Heading1 state="Not approved">{`Keys for ${id}`}</Heading1>
+        <Title as="h1" state="未批准">{`${id} 的密钥`}</Title>
         <Link to="/" className={buttonVariants({ variant: "secondary", className: "self-start" })}>
-          Approvals
+          审批
         </Link>
       </>
     );
-  if (checked?.id !== id) return <p className="text-muted-foreground">Checking the manifest…</p>;
+  if (checked?.id !== id) return <p className="text-muted-foreground">正在核对策略描述…</p>;
   const manifest = checked.manifest;
   if (manifest === null)
     return (
       <p className="text-sm text-destructive">
-        The approved manifest shown does not have the hash the engine names.
+        已批准的策略描述与引擎给出的哈希不符，不可录入密钥。
       </p>
     );
 
@@ -101,7 +103,7 @@ function SlotKeys() {
       });
       await router.invalidate();
     } catch (e) {
-      setStatus(e instanceof Error ? e.message : "Failed");
+      setStatus(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -110,10 +112,10 @@ function SlotKeys() {
   return (
     <>
       <div className="flex flex-col gap-4">
-        <Heading1>{`Keys for ${id}`}</Heading1>
+        <Title as="h1">{`${id} 的密钥`}</Title>
         <Rows>
-          <Row label="Subaccount">{manifest.subaccount}</Row>
-          <Row label="Manifest">
+          <Row label="子账户">{manifest.subaccount}</Row>
+          <Row label="描述文件">
             <Link
               to="/manifest/$hash"
               params={{ hash: approvedHash }}
@@ -137,10 +139,10 @@ function SlotKeys() {
               {s.slot}
             </Heading>
             <Rows>
-              <Row label="Access">{ACCESS[s.permission]}</Row>
-              <Row label="Holder">{s.holder}</Row>
+              <Row label="权限">{ACCESS[s.permission]}</Row>
+              <Row label="保管方">{s.holder}</Row>
               {s.print !== null && (
-                <Row label="Stored key" mono>
+                <Row label="已录入密钥指纹" mono>
                   {s.print}
                 </Row>
               )}
@@ -153,15 +155,15 @@ function SlotKeys() {
           </div>
         ))}
         <Button type="submit" disabled={!ready || busy}>
-          Encrypt and approve with passkey
+          加密并用通行密钥批准
         </Button>
       </form>
       {prints && (
         <Rows>
-          <Row label="Signer key" mono>
+          <Row label="签名机公钥指纹" mono>
             {prints.signer}
           </Row>
-          <Row label="Supervisor key" mono>
+          <Row label="进程管理器公钥指纹" mono>
             {prints.supervisor}
           </Row>
         </Rows>
@@ -169,22 +171,11 @@ function SlotKeys() {
       {sent && (
         <SignerLine
           line={sent.code}
-          state="Sent"
+          state="已发送"
           rows={sent.trade.length === 0 ? undefined : [["密钥槽", sent.trade.join(", ")]]}
         />
       )}
       {status && <p className="text-sm text-destructive">{status}</p>}
     </>
-  );
-}
-
-function Heading1(props: { children: string; state?: string }) {
-  return (
-    <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
-      <h1 className="text-lg font-semibold">{props.children}</h1>
-      {props.state !== undefined && (
-        <span className="text-sm text-muted-foreground">{props.state}</span>
-      )}
-    </div>
   );
 }

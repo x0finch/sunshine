@@ -2,17 +2,23 @@ import { Button } from "@sunshine/ui/components/motion/button";
 import { startAuthentication } from "@simplewebauthn/browser";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
-import { Row, Rows } from "@/components/rows";
+import { Row, Rows, Title } from "@/components/rows";
 import { SignerLine } from "@/components/signer-line";
 import { compare, type Comparison } from "@/lib/compare";
 import { describe } from "@/lib/describe";
+import { errorText } from "@/lib/error-text";
 import { hexToBase64Url } from "@/lib/item-hash";
 import { getPending, submitApproval } from "@/lib/server/engine";
 
 export const Route = createFileRoute("/_authed/approve/$id")({
   loader: ({ params }) => getPending({ data: params.id }),
+  head: () => ({ meta: [{ title: "审批订单 · Sunshine" }] }),
   component: Approve,
 });
+
+// As the signer's digest writes it: `2026-12-09 09:10:00 UTC`.
+const utc = (iso: string) =>
+  iso.endsWith("Z") ? `${iso.replace("T", " ").slice(0, -1)} UTC` : iso;
 
 function Approve() {
   const item = Route.useLoaderData();
@@ -31,7 +37,7 @@ function Approve() {
         .catch(() => setResult({ id, c: null }));
   }, [item, id]);
 
-  if (!item) return <p className="text-muted-foreground">This item is no longer waiting.</p>;
+  if (!item) return <p className="text-muted-foreground">该订单已不在待审批中</p>;
 
   const approve = async () => {
     if (!comparison) return;
@@ -58,7 +64,7 @@ function Approve() {
       });
       await navigate({ to: "/" });
     } catch (e) {
-      setStatus(e instanceof Error ? e.message : "Failed");
+      setStatus(errorText(e));
     }
   };
 
@@ -68,23 +74,23 @@ function Approve() {
       {comparison && (
         <SignerLine
           line={comparison.line}
-          rows={comparison.parent === null ? undefined : [["Parent", comparison.parent]]}
+          rows={comparison.parent === null ? undefined : [["原单", comparison.parent]]}
         />
       )}
-      <h1 className="text-lg font-semibold">{describe(item.body)}</h1>
+      <Title as="h1">{describe(item.body)}</Title>
       <Rows>
-        <Row label="Environment">{body.env}</Row>
-        <Row label="Subaccount">{body.subaccount}</Row>
-        <Row label="Expires">{body.expires_at}</Row>
-        <Row label="Hash" mono>
+        <Row label="环境">{body.env}</Row>
+        <Row label="子账户">{body.subaccount}</Row>
+        <Row label="有效至">{utc(body.expires_at)}</Row>
+        <Row label="哈希" mono>
           {id}
         </Row>
       </Rows>
       {comparison === null ? (
-        <p className="text-sm text-destructive">The content does not match its hash.</p>
+        <p className="text-sm text-destructive">订单内容与其哈希不符，不可批准。</p>
       ) : (
         <Button onClick={() => void approve()} disabled={!comparison}>
-          Approve with passkey
+          用通行密钥批准
         </Button>
       )}
       {status && <p className="text-sm text-destructive">{status}</p>}

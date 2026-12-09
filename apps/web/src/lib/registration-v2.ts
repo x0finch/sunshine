@@ -52,7 +52,7 @@ export async function buildEnableV2(
   itemPublicKey: string | null,
   fresh: Fresh = {},
 ): Promise<EnableV2> {
-  if (itemPublicKey === null) throw new Error("the supervisor has not made its item key yet");
+  if (itemPublicKey === null) throw new Error("进程管理器尚未生成该策略的订单签名密钥");
   const body: EnableV2["body"] = {
     version: 2,
     type: "strategy_registration",
@@ -76,7 +76,7 @@ export async function buildDisableV2(
   fresh: Fresh = {},
 ): Promise<DisableV2> {
   const hash = await itemHash(manifest);
-  if (hash !== liveHash) throw new Error("the manifest shown is not the live one");
+  if (hash !== liveHash) throw new Error("所示策略描述不是已上线的版本");
   const body: DisableV2["body"] = {
     version: 2,
     type: "strategy_registration",

@@ -9,20 +9,20 @@ export function KeyFields(props: { title: string; value: ApiKey; onChange: (v: A
   return (
     <fieldset className="flex flex-col gap-4" aria-label={title}>
       <Field
-        label={`${title} API key`}
+        label={`${title} · API Key`}
         value={value.apiKey}
         onChange={(apiKey) => onChange({ ...value, apiKey })}
         autoComplete="off"
       />
       <Field
-        label={`${title} secret`}
+        label={`${title} · Secret Key`}
         type="password"
         value={value.secret}
         onChange={(secret) => onChange({ ...value, secret })}
         autoComplete="off"
       />
       <Field
-        label={`${title} passphrase`}
+        label={`${title} · Passphrase（口令）`}
         type="password"
         value={value.passphrase}
         onChange={(passphrase) => onChange({ ...value, passphrase })}

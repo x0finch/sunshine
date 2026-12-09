@@ -8,7 +8,7 @@ const [open] = items;
 describe("a row of the pending list", () => {
   test("shows what the item does and #<nonce> <short code>", () => {
     expect(pendingRow(open)).toEqual({
-      text: "SmaStrike-001 · open · sell 12 BTC-USD-261218-92000-P @ 0.0155",
+      text: "SmaStrike-001 · 开仓 卖出 12 张 BTC-USD-261218-92000-P @ 0.0155",
       line: `#7 ${codeOf(open.id)}`,
     });
   });

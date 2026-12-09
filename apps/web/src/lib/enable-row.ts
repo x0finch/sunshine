@@ -23,21 +23,21 @@ export interface EnableRow {
   mode: "hosted" | "remote" | null;
   /** The manifest's short code, the one the signer shows as 描述文件; null when unreadable. */
   code: string | null;
-  state: "Waiting for review" | "Stale" | "Cannot be read";
+  state: "待审核" | "已过期" | "无法读取";
 }
 
-export const agentLabel = (name: string | null) => name ?? "Unknown agent";
+export const agentLabel = (name: string | null) => name ?? "未知 Agent";
 
 export async function enableRow(r: EnableRequest): Promise<EnableRow> {
   const base = { strategy: r.strategy, hash: r.manifest, agent: agentLabel(r.agentName) };
   const manifest = readManifest(r.body);
   if (manifest === null || manifest.id !== r.strategy || (await itemHash(manifest)) !== r.manifest)
-    return { ...base, mode: null, code: null, state: "Cannot be read" };
+    return { ...base, mode: null, code: null, state: "无法读取" };
   const current = r.approvedManifest === r.manifest || manifest.previous === r.approvedManifest;
   return {
     ...base,
     mode: manifest.mode,
     code: shortCode(r.manifest),
-    state: current ? "Waiting for review" : "Stale",
+    state: current ? "待审核" : "已过期",
   };
 }

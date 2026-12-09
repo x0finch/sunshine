@@ -88,15 +88,14 @@ export async function review(pageHash: string, input: ReviewInput): Promise<Revi
   const blocked: string[] = [];
   const hash = await itemHash(manifest);
   if (!HASH.test(pageHash) || hash !== pageHash || input.manifest.hash !== hash)
-    blocked.push("The manifest shown does not have the hash this page was opened for.");
+    blocked.push("策略描述的内容与本页地址中的哈希不符。");
 
   const s = input.strategy;
   if (s.id !== manifest.id || s.kind !== "agent")
-    blocked.push("The manifest belongs to another strategy than the one the engine named.");
+    blocked.push("这份策略描述不属于引擎所指的策略。");
   if (s.subaccount !== manifest.subaccount)
-    blocked.push("The manifest's subaccount is not the strategy's.");
-  if (s.itemPublicKey === null)
-    blocked.push("The supervisor has not made this strategy's item key yet.");
+    blocked.push("策略描述中的子账户与该策略的子账户不一致。");
+  if (s.itemPublicKey === null) blocked.push("进程管理器尚未生成该策略的订单签名密钥。");
 
   const isApproved = s.approvedManifest === hash;
   let approved: Manifest | null = null;
@@ -104,16 +103,16 @@ export async function review(pageHash: string, input: ReviewInput): Promise<Revi
     approved = input.approved === null ? null : readManifest(input.approved.body);
     if (approved === null || (await itemHash(approved)) !== s.approvedManifest) {
       approved = null;
-      blocked.push("The approved version could not be checked, so no difference can be shown.");
+      blocked.push("已批准版本未通过核对，无法显示差异。");
     }
   }
   if (!isApproved && manifest.previous !== s.approvedManifest)
     blocked.push(
       s.approvedManifest === null
-        ? "Stale: this version says it replaces another one, but none was approved."
-        : "Stale: this version does not replace the version approved now.",
+        ? "已过期：它声明替换某个版本，但尚无已批准版本。"
+        : "已过期：它不是基于当前已批准版本。",
     );
-  if (isApproved && s.enabled) blocked.push("This version is already approved and live.");
+  if (isApproved && s.enabled) blocked.push("该版本已批准并已上线。");
 
   let risk: RiskLine[] | null = null;
   if (
@@ -121,12 +120,10 @@ export async function review(pageHash: string, input: ReviewInput): Promise<Revi
     input.risk.name !== manifest.risk.name ||
     (await textHash(input.risk.text)) !== manifest.risk.hash
   )
-    blocked.push(
-      `The risk file ${manifest.risk.name} in this release is not the one the manifest names.`,
-    );
+    blocked.push(`本次发布中的风控文件 ${manifest.risk.name} 与策略描述指定的不一致。`);
   else {
     risk = riskLines(input.risk.text);
-    if (risk === null) blocked.push(`The risk file ${manifest.risk.name} could not be read.`);
+    if (risk === null) blocked.push(`风控文件 ${manifest.risk.name} 无法读取。`);
   }
 
   let fileDiffs: FileDiff[] | null = null;
@@ -134,20 +131,20 @@ export async function review(pageHash: string, input: ReviewInput): Promise<Revi
   if (manifest.mode === "hosted") {
     const now = files(input.bundle);
     if (now === null || (await hashOf(input.bundle)) !== manifest.code?.hash)
-      blocked.push("The code shown does not have the hash the manifest names.");
+      blocked.push("策略代码与策略描述指定的哈希不符。");
     else {
       let before: Record<string, string> | null = null;
       if (approved?.code !== undefined && approved.code.hash !== manifest.code.hash) {
         before = files(input.approvedBundle);
         if (before === null || (await hashOf(input.approvedBundle)) !== approved.code.hash) {
           before = null;
-          blocked.push("The approved code could not be checked, so no difference can be shown.");
+          blocked.push("已批准的策略代码未通过核对，无法显示差异。");
         }
       } else if (approved?.code !== undefined) before = now;
       fileDiffs = bundleDiff(now, before);
     }
     if ((await hashOf(input.settings)) !== manifest.settings_hash)
-      blocked.push("The settings shown do not have the hash the manifest names.");
+      blocked.push("参数与策略描述指定的哈希不符。");
     else {
       const text = settingsText(input.settings);
       let diff: DiffLine[] | null = null;
@@ -155,10 +152,7 @@ export async function review(pageHash: string, input: ReviewInput): Promise<Revi
         if (approved.settings_hash === manifest.settings_hash) diff = [];
         else if ((await hashOf(input.approvedSettings)) === approved.settings_hash)
           diff = textDiff(settingsText(input.approvedSettings), text);
-        else
-          blocked.push(
-            "The approved settings could not be checked, so no difference can be shown.",
-          );
+        else blocked.push("已批准的参数未通过核对，无法显示差异。");
       }
       settings = { text, diff };
     }
