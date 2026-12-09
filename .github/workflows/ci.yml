@@ -87,10 +87,11 @@ jobs:
       - run: pnpm --filter @sunshine/signer typecheck
       - run: pnpm --filter @sunshine/web typecheck
       - run: pnpm --filter @sunshine/web build
+      - run: pnpm --filter @sunshine/web test
 
   ts:
     runs-on: ubuntu-latest
-    # The signer's unit tests run in two shards; its database tests in the second.
+    # The signer's unit tests run in two shards; the database tests in the second.
     strategy:
       matrix:
         shard: [1, 2]
@@ -114,6 +115,10 @@ jobs:
         run: pnpm --filter @sunshine/signer test:db
         env:
           ITEM_STORE_TEST_URL: postgresql://postgres@localhost:5432/postgres
+      - if: matrix.shard == 2
+        run: pnpm --filter @sunshine/web test:db
+        env:
+          WEB_TEST_URL: postgresql://postgres@localhost:5432/postgres
 
   images:
     # The deploy images must build; nothing is pushed.
