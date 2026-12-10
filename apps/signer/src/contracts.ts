@@ -140,6 +140,30 @@ export function registrationV2Problems(r: unknown): string[] {
   return problems;
 }
 
+/**
+ * Why an enable's `subaccount_uid` is not its strategy's to use, or null. `held` is what the
+ * reader itself holds: the manifest last approved for each strategy, live or taken off. A uid is
+ * the account every key check compares with, so two strategies on one uid would share keys and
+ * positions whatever their subaccount names; a new version keeps the uid its strategy was
+ * approved on.
+ */
+export function subaccountUidProblem(
+  manifest: Manifest,
+  held: Readonly<Record<string, Manifest>>,
+): string | null {
+  const { subaccount_uid: uid, id: strategy } = manifest;
+  const own = Object.hasOwn(held, strategy) ? held[strategy] : undefined;
+  if (own !== undefined && own.subaccount_uid !== uid) {
+    return `${strategy} trades in subaccount uid ${own.subaccount_uid}; a new subaccount is a new strategy`;
+  }
+  for (const [name, other] of Object.entries(held)) {
+    if (name !== strategy && other.subaccount_uid === uid) {
+      return `subaccount uid ${uid} belongs to ${name}`;
+    }
+  }
+  return null;
+}
+
 export function orderRequestProblems(r: unknown): string[] {
   return isOrderRequestSchema(r) ? [] : [errors(isOrderRequestSchema)];
 }

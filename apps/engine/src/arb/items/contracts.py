@@ -97,6 +97,29 @@ def registration_v2_problems(registration: Any) -> list[str]:
     return problems
 
 
+def subaccount_uid_problem(
+    manifest: Mapping[str, Any], held: Mapping[str, Mapping[str, Any]]
+) -> str | None:
+    """Why an enable's `subaccount_uid` is not its strategy's to use, or None.
+
+    `held` is what the reader itself holds: the manifest last approved for each strategy, live
+    or taken off. A uid is the account every key check compares with, so two strategies on one
+    uid would share keys and positions whatever their subaccount names; a new version keeps
+    the uid its strategy was approved on.
+    """
+    uid, strategy = manifest["subaccount_uid"], manifest["id"]
+    own = held.get(strategy)
+    if own is not None and own["subaccount_uid"] != uid:
+        return (
+            f"{strategy} trades in subaccount uid {own['subaccount_uid']}; "
+            "a new subaccount is a new strategy"
+        )
+    for name, other in held.items():
+        if name != strategy and other["subaccount_uid"] == uid:
+            return f"subaccount uid {uid} belongs to {name}"
+    return None
+
+
 def order_request_problems(request: Any) -> list[str]:
     return _schema_problems("order_request", request)
 
