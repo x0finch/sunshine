@@ -6,7 +6,7 @@ import { Heading, Row, Rows, Title } from "@/components/rows";
 import { errorText } from "@/lib/error-text";
 import { SignerLine } from "@/components/signer-line";
 import { itemHash } from "@/lib/item-hash";
-import { buildRequestV2, keyFingerprint, type ApiKey } from "@/lib/key-intake";
+import { buildRequestV2, type ApiKey } from "@/lib/key-intake";
 import { ACCESS, readManifest, type Manifest } from "@/lib/manifest";
 import { assertOver } from "@/lib/passkey-assert";
 import { getAgentStrategy, intakeKeys, submitKeys, type Json } from "@/lib/server/console-fns";
@@ -33,7 +33,6 @@ function SlotKeys() {
   // The approved manifest, once this browser has hashed it to the hash the engine names.
   const [checked, setChecked] = useState<{ id: string; manifest: Manifest | null } | null>(null);
   const [keys, setKeys] = useState<Record<string, ApiKey>>({});
-  const [prints, setPrints] = useState<{ signer: string; supervisor: string } | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   // The request the signer holds: its code is in the signer's message during the hold.
   const [sent, setSent] = useState<{ code: string; trade: string[] } | null>(null);
@@ -49,13 +48,6 @@ function SlotKeys() {
       }),
     );
   }, [found, approvedHash, id]);
-
-  useEffect(() => {
-    void Promise.all([
-      keyFingerprint(recipients.signer),
-      keyFingerprint(recipients.supervisor),
-    ]).then(([signer, supervisor]) => setPrints({ signer, supervisor }));
-  }, [recipients]);
 
   if (!found) return <p className="text-muted-foreground">没有这个名称的 Agent 策略</p>;
   if (approvedHash === null)
@@ -166,16 +158,6 @@ function SlotKeys() {
           加密并用通行密钥批准
         </Button>
       </form>
-      {prints && (
-        <Rows>
-          <Row label="签名机公钥指纹" mono>
-            {prints.signer}
-          </Row>
-          <Row label="进程管理器公钥指纹" mono>
-            {prints.supervisor}
-          </Row>
-        </Rows>
-      )}
       {sent && (
         <SignerLine
           line={sent.code}

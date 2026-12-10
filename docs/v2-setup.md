@@ -50,10 +50,14 @@ grouped by app, the name and value of every secret it generates:
 - the receipt key seed for the signer and its public key for the engine;
 - the console's session secret.
 
-It also prints each intake public key's check words: eight BIP39 English words from the first
-88 bits of SHA-256 over the key. Write them down somewhere the console cannot reach. The
-Keys page shows the same words for the keys it is using; they must match before you enter a
-key, every time.
+The console's pages show no check of these keys. Its code reaches the browser from the
+console itself, so a console taken over could show any value while sealing to another key, or
+read an exchange key as you type it. The defence against that is on the exchange: a trade
+key without Withdraw, bound to the signer's egress IP, and a read-only key bound to the
+engine's, which the signer and the supervisor check with OKX before they keep a key (section
+6). A key read off a console taken over is then of no use anywhere else. "No other component,
+the web layer included, ever sees a plaintext key" holds only while the console is not taken
+over.
 
 ## 2. Databases
 
@@ -216,8 +220,7 @@ account other than the manifest's subaccount UID. A refused read key is shown on
 **密钥** page with the reason (拒绝原因) and sent as an alert; a refused trade key is the
 signer's receipt and Telegram message. Start with demo-trading keys (`ARB_ENV=demo`, signer `env: preview`).
 
-On the console's **密钥** (keys) page, open the strategy, check that both sets of check words
-(签名机公钥指纹, 进程管理器公钥指纹) match step 1, fill in one key per slot of its
+On the console's **密钥** (keys) page, open the strategy, fill in one key per slot of its
 manifest, and approve with your passkey. The keys are encrypted in your browser before they
 leave it, each trade slot's key to the signer and each read slot's key to the supervisor,
 and neither is ever shown again. A strategy's keys are its own: a new strategy on a
