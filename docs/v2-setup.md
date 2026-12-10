@@ -385,9 +385,14 @@ until its trade key has left its own (`docs/signer.md`).
    "此处不可见", because only the signer knows its vault; its Telegram message says when the
    key is stored. Slots can be entered one at a time. The strategy starts when every read
    slot holds a key; the signer refuses its orders until the trade slot does.
-6. **策略** shows each agent strategy as 待审批, 待录入密钥
-   (and which read slot), 已上线 or 未上线. **用通行密钥下线** there signs a disable that
-   names the live manifest's hash.
+6. **策略** lists the strategies the service runs under **运行中** (approved and
+   switched on, with its state: 持有期内 during the signer's hold, 待录入密钥 and which slot,
+   已上线, or 新版本待审批 while a newer version waits) and the others under **已保存**
+   (草稿, 未上线, 已拒绝, or 待审批 for a strategy approved before whose next version waits).
+   A version waiting for approval is shown and opened on **审批** only: a strategy whose
+   first version waits is on neither list, and no list links a version other than the
+   approved one. **密钥** lists only strategies with an approved version. **用通行密钥下线**
+   on **策略** signs a disable that names the live manifest's hash.
 
 Built-in strategies keep their own form on **策略** and the typed form on **密钥**.
 

@@ -5,7 +5,12 @@ import { stateText } from "@/lib/strategy-state";
 import { head } from "@/lib/titles";
 
 export const Route = createFileRoute("/_authed/keys")({
-  loader: async () => ({ strategies: (await listAgentStrategies()).map((a) => a.strategy) }),
+  // Only an approved manifest names slots a key can be entered for.
+  loader: async () => ({
+    strategies: (await listAgentStrategies())
+      .map((a) => a.strategy)
+      .filter((s) => s.approvedManifest !== null),
+  }),
   head,
   component: Keys,
 });
@@ -21,13 +26,9 @@ function Keys() {
         <ul className="flex flex-col gap-3 text-sm">
           {strategies.map((s) => (
             <li key={s.id} className="flex items-baseline justify-between gap-6">
-              {s.approvedManifest === null ? (
-                <span>{s.id}</span>
-              ) : (
-                <Link to="/keys/$strategy" params={{ strategy: s.id }} className="underline">
-                  {s.id}
-                </Link>
-              )}
+              <Link to="/keys/$strategy" params={{ strategy: s.id }} className="underline">
+                {s.id}
+              </Link>
               <span className="text-muted-foreground">{stateText(s.state)}</span>
             </li>
           ))}
