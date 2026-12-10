@@ -4,7 +4,7 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, labeled]
   push:
-    branches: [main]
+    branches: [main, v2]
   workflow_call:
 
 permissions:
@@ -152,8 +152,8 @@ jobs:
     # console, a human with a virtual passkey, the supervisor with its confined strategies, the
     # signer, an outside agent over MCP, and the confinement self-test. It fails on any check
     # `ops/rehearsal/verdict.sh` reads as wrong.
-    # Six minutes: on a pull request it runs only once the label `rehearsal` is on it, which is
-    # put on last, before merging. A push after that runs it again.
+    # Six minutes, so it runs on what reaches v2, not on every pull request: on a pull request
+    # only with the label `rehearsal`, put on one that repairs what the rehearsal found broken.
     if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'rehearsal')
     runs-on: ubuntu-latest
     timeout-minutes: 45
