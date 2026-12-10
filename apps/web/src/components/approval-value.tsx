@@ -17,7 +17,6 @@ export function ApprovalValue(props: { credentialId: string; publicKeySpki: stri
       <Row label="publicKeySpki" mono>
         {props.publicKeySpki}
       </Row>
-      <Row label="设置到">sunshine-engine、sunshine-signer</Row>
       <Row label="APPROVAL_PASSKEY" mono>
         <span className="flex items-start justify-between gap-4">
           <span data-testid="approval-passkey">{value}</span>
