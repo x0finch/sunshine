@@ -240,9 +240,20 @@ against it, reads each request's CPU time from Workers Logs (`$workers.cpuTimeMs
 table per kind of request to the run's summary, and then deletes that Worker and those two
 configurations, also when a step failed. It names no other Worker. To run it, once:
 
-1. A throwaway PostgreSQL server reachable from the internet over TLS, with a **superuser**
-   (the rehearsal creates databases and roles and reads `pg_authid`); a small `fly postgres`
-   app is one way. Nothing of the real databases goes on it.
+1. A throwaway PostgreSQL server reachable from the internet over TLS, and a role on it with
+   **CREATEDB** and **CREATEROLE** (a free Neon or Supabase project's default role has both);
+   no superuser is needed. The rehearsal creates its three databases (`itemsim`, `mainsim`,
+   `signersim`) and the component roles with that role as their owner. It starts from the
+   database `postgres`; if the server has none by that name, add the environment variable
+   `CPU_TEST_DATABASE_NAME` (not a secret) naming one the role can connect to. Every
+   connection uses TLS (`sslmode=require`), and the signer and the console's Node clients
+   also check the server's certificate against Node's built-in list of public certificate
+   authorities: a certificate signed by a provider's own authority fails. PostgreSQL 16 or
+   later. Three of the rehearsal's checks of #50 (component passwords unchanged
+   by a second run, a password kept by take-back, no generated password in the server's log)
+   read `pg_authid` or the server's log, which only a superuser can; without one they say
+   "not checked", and CI's rehearsal still runs them. Nothing of the real databases goes on
+   this server.
 2. A Cloudflare API token (**My Profile → API Tokens → Create Token → Custom token**), for
    the account only, no zone permissions, expiring in 2 days: **Account → Workers Scripts →
    Edit**, **Account → Hyperdrive → Edit**, and **Account → Workers Observability → Read**
@@ -251,7 +262,7 @@ configurations, also when a step failed. It names no other Worker. To run it, on
    branches and tags**, choose **Selected branches and tags** and add only
    `claude/console-cloudflare-workers`. Add three environment secrets:
    `CLOUDFLARE_API_TOKEN` (step 2), `CLOUDFLARE_ACCOUNT_ID`, and `CPU_TEST_DATABASE_URL`, the
-   superuser's URL without a database name (`postgresql://user:password@host:5432`).
+   role's URL without a database name (`postgresql://user:password@host:5432`).
 4. **Actions → CF CPU test → Run workflow** on that branch.
 
 Each secret is given only to the steps that use it: the token and the account id to the

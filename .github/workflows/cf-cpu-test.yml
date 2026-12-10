@@ -21,12 +21,20 @@ concurrency:
 
 env:
   WORKER: sunshine-console-cputest
+  # A hosted server (Neon, Supabase) takes TLS only: libpq tools on the runner use it, and the
+  # owner URLs carry it into every URL the rehearsal hands out.
+  PGSSLMODE: require
+  # sslcertmode=disable: a confined warden cannot read the client certificate path libpq looks at.
+  REHEARSAL_PG_QUERY: "?sslmode=require&sslcertmode=disable"
 
 jobs:
   measure:
     runs-on: ubuntu-latest
     environment: cf-test
     timeout-minutes: 60
+    env:
+      # An environment variable of cf-test, read where the job runs in that environment.
+      REHEARSAL_PG_DB: ${{ vars.CPU_TEST_DATABASE_NAME || 'postgres' }}
     steps:
       - run: echo "REHEARSAL_DIR=$RUNNER_TEMP/rehearsal" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
