@@ -14,6 +14,3 @@ export const codeOf = (id: string) => {
   if (!c) throw new Error(`no short-code vector for ${id}`);
   return c.short_code;
 };
-
-export const intakeFingerprints: { spki: string; words: string }[] =
-  read("intake_fingerprint.json").cases;
