@@ -1,6 +1,6 @@
 # CF CPU test: the console's CPU time per request as Cloudflare counts it, on the Workers free
-# plan's terms. Started by hand only, in environment `cf-test`, which admits only the branch
-# claude/console-cloudflare-workers and holds three secrets (docs/v2-setup.md, "Measuring the
+# plan's terms. Runs in environment `cf-test`, which admits only the branch `cf-test` (a copy
+# of claude/console-cloudflare-workers pushed for the test) and holds three secrets (docs/v2-setup.md, "Measuring the
 # console's CPU on Cloudflare"). It deploys the console as its own Worker,
 # `sunshine-console-cputest`, on workers.dev with its own two Hyperdrive configurations over
 # the throwaway database, runs the rehearsal against it (ops/rehearsal/run.sh), reads each
@@ -14,7 +14,7 @@ on:
   # GitHub dispatches only a workflow it has registered, and it registers a workflow that is
   # on no default branch only once it has run: a change to this file starts it.
   push:
-    branches: [claude/console-cloudflare-workers]
+    branches: [cf-test]
     paths: [.github/workflows/cf-cpu-test.yml]
 
 permissions:
