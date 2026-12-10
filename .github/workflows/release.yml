@@ -34,6 +34,7 @@ jobs:
       ITEM_STORE_OWNER_URL: ${{ secrets.ITEM_STORE_OWNER_URL }}
       SIGNER_DB_OWNER_URL: ${{ secrets.SIGNER_DB_OWNER_URL }}
       URLS: ${{ runner.temp }}/db-urls.txt
+      STAGED: ${{ runner.temp }}/staged-apps.txt
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.0
@@ -58,35 +59,31 @@ jobs:
           FLY_TOKEN_SIGNER: ${{ secrets.FLY_TOKEN_SIGNER }}
           FLY_TOKEN_CONSOLE: ${{ secrets.FLY_TOKEN_CONSOLE }}
         run: |
-          while read -r app name role url; do echo "::add-mask::$url"; done < "$URLS"
+          while read -r _ _ _ url; do echo "::add-mask::$url"; done < "$URLS"
+          : > "$STAGED"
           for app in sunshine-engine sunshine-signer sunshine-console; do
             case $app in
               sunshine-engine) token=$FLY_TOKEN_ENGINE ;;
               sunshine-signer) token=$FLY_TOKEN_SIGNER ;;
               sunshine-console) token=$FLY_TOKEN_CONSOLE ;;
             esac
-            lines=$(awk -v a="$app" '$1 == a { print $2 "=" $4 }' "$URLS")
-            [ -n "$lines" ] || continue
-            printf '%s\n' "$lines" | FLY_API_TOKEN=$token flyctl secrets import --stage --app "$app"
-            echo "$app: staged $(printf '%s\n' "$lines" | cut -d= -f1 | tr '\n' ' ')"
+            awk -v a="$app" '$1 == a { print $2 "=" $4 }' "$URLS" > "$RUNNER_TEMP/one.env"
+            if [ -s "$RUNNER_TEMP/one.env" ]; then
+              FLY_API_TOKEN=$token flyctl secrets import --stage --app "$app" < "$RUNNER_TEMP/one.env"
+              echo "$app: staged $(cut -d= -f1 "$RUNNER_TEMP/one.env" | tr '\n' ' ')"
+            fi
+            rm -f "$RUNNER_TEMP/one.env"
+            echo "$app" >> "$STAGED"
           done
-      # A role given a password that no app received could never be given one again: take
-      # the login back, so the next run hands out a new password.
-      - name: Take back logins that were not staged
+      # A role whose URL no app received could never be given one again: take back the
+      # logins of the apps not staged, and only those, so the next run hands out new ones.
+      - name: Take back the logins of apps that did not receive their URLs
         if: failure()
-        run: |
-          [ -f "$URLS" ] || exit 0
-          while read -r app name role url; do
-            case $role in
-              arb_*) owner=$MAIN_OWNER_URL ;;
-              item_*) owner=$ITEM_STORE_OWNER_URL ;;
-              signer_state) owner=$SIGNER_DB_OWNER_URL ;;
-            esac
-            psql -X -q "$owner" -c "ALTER ROLE $role NOLOGIN PASSWORD NULL" && echo "took back the login of $role"
-          done < "$URLS"
+        working-directory: apps/engine
+        run: uv run -q python ../../ops/db/roles.py take-back "$URLS" $(cat "$STAGED" 2>/dev/null)
       - name: Forget the URLs
         if: always()
-        run: rm -f "$URLS"
+        run: rm -f "$URLS" "$STAGED" "$RUNNER_TEMP/one.env"
 
   deploy:
     needs: migrate

@@ -25,6 +25,10 @@ has "laid out: 0 times" "unapproved code was laid out"
 has 'version 1 registrations and items: 0 registrations, 0 items' "a version 1 row was written"
 has 'migrations run again \(#50\): roles given a login: 0; component passwords: unchanged; console schema owner can log in: f$' \
   "a second migration run changed a role, or a component's password stopped working"
+has 'take-back after a partial staging \(#50\): staged arb_console can log in: t, its password kept: yes; unstaged item_signer can log in: f$' \
+  "a failed staging took back a login an app had received, or kept one it had not"
+has 'server log \(#50\): ALTER ROLE statements logged: [1-9][0-9]*; generated passwords in it: 0 of [1-9]' \
+  "a generated password reached the database server, or its log could not be read"
 has 'resume with a passkey \(#48 A4\): Agent-Hosted-001 after the passkey resume: ACTIVE' \
   "a halted strategy did not come back with the human's passkey"
 exit $bad

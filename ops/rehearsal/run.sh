@@ -42,10 +42,20 @@ for d in itemsim mainsim signersim; do psql -q $PG/postgres -c "DROP DATABASE IF
 # The same script the Release workflow runs (#50); the URLs it hands out are the only
 # passwords the components get.
 DBURLS=$S/db-urls.txt; rm -f $DBURLS
+# Every statement is logged, so the report can show no generated password reaches the server.
+psql -q $PG/postgres -c "ALTER SYSTEM SET log_statement = 'all'" -c "SELECT pg_reload_conf()" >/dev/null
+OWNERS="MAIN_OWNER_URL=$PG/mainsim ITEM_STORE_OWNER_URL=$PG/itemsim SIGNER_DB_OWNER_URL=$PG/signersim"
+roles() { (cd $R/apps/engine && env $OWNERS uv run -q python $R/ops/db/roles.py "$@"); }
+# The server's log: REHEARSAL_PG_LOG names a command that prints it, else a postgres container
+# (CI's service) or the Debian package's log file.
+pglog() {
+  if [ -n "${REHEARSAL_PG_LOG:-}" ]; then eval "$REHEARSAL_PG_LOG"
+  elif c=$(docker ps -q --filter ancestor=postgres:17 | head -1) && [ -n "$c" ]; then docker logs "$c" 2>&1
+  else cat /var/log/postgresql/*.log 2>/dev/null; fi
+}
 # Roles belong to the server and outlive the databases dropped above: start from none that can log in.
 psql -q $PG/postgres -c "DO \$\$ DECLARE r text; BEGIN FOREACH r IN ARRAY ARRAY['arb_supervisor','arb_strategy','arb_console','item_supervisor','item_engine','item_signer','item_console','signer_state'] LOOP IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN EXECUTE format('ALTER ROLE %I NOLOGIN PASSWORD NULL', r); END IF; END LOOP; END \$\$;"
-MAIN_OWNER_URL=$PG/mainsim ITEM_STORE_OWNER_URL=$PG/itemsim SIGNER_DB_OWNER_URL=$PG/signersim \
-  bash $R/ops/db/migrate.sh $DBURLS
+env $OWNERS bash $R/ops/db/migrate.sh $DBURLS
 url() { awk -v r="$1" '$3 == r { print $4 }' $DBURLS; }
 rm -f $S/agent-token.txt $S/agent-proposed.json $S/agent-orders-done $S/token-revoked $S/agent-finished $S/human-done $S/checks.txt $S/signer.json $S/passkey.json $S/*.png $S/*.log
 
@@ -159,13 +169,29 @@ docker logs sim-sup > $S/supervisor.log 2>&1; docker logs sim-signer > $S/signer
   roles="'arb_supervisor','arb_strategy','arb_console','item_supervisor','item_engine','item_signer','item_console','signer_state'"
   passwords() { psql $PG/postgres -tAc "SELECT string_agg(rolname || ':' || coalesce(rolpassword, ''), ',' ORDER BY rolname) FROM pg_authid WHERE rolname IN ($roles)" | sha256sum; }
   before=$(passwords)
-  again=$(MAIN_OWNER_URL=$PG/mainsim ITEM_STORE_OWNER_URL=$PG/itemsim SIGNER_DB_OWNER_URL=$PG/signersim \
-    bash $R/ops/db/migrate.sh $S/db-urls-again.txt 2>&1 | grep "^roles given a login")
+  again=$(env $OWNERS bash $R/ops/db/migrate.sh $S/db-urls-again.txt 2>&1 | grep "^roles given a login")
   same=$([ "$(passwords)" = "$before" ] && echo unchanged || echo CHANGED)
   echo "migrations run again (#50): $again; component passwords: $same; console schema owner can log in: $(psql $PG/mainsim -tAc "SELECT rolcanlogin FROM pg_roles WHERE rolname = 'console_owner'")"
   echo "resume with a passkey (#48 A4): $(grep -o "Agent-Hosted-001 after the passkey resume: [A-Z]*" $S/human.log | tail -1); supervisor: $(docker logs sim-sup 2>&1 | grep -c "Agent-Hosted-001 ACTIVE") resumes"
   echo "  strategies in the list (id | kind | enabled | approved): $(psql $PG/mainsim -tAc "SELECT string_agg(id || ' | ' || kind || ' | ' || enabled || ' | ' || (approved_hash IS NOT NULL), '; ' ORDER BY id) FROM strategies")"
   echo "  version 1 registrations and items: $(psql $PG/itemsim -tAc "SELECT (SELECT count(*) FROM registrations WHERE (body->>'version')::int = 1) || ' registrations, ' || (SELECT count(*) FROM items WHERE (body->>'version')::int = 1) || ' items'")"
+  # Last, because it takes logins away: the console's staging succeeded, the signer's failed.
+  psql -q $PG/postgres -c "ALTER ROLE arb_console NOLOGIN PASSWORD NULL" -c "ALTER ROLE item_signer NOLOGIN PASSWORD NULL"
+  rm -f $S/db-urls-partial.txt; roles grant $S/db-urls-partial.txt >/dev/null
+  kept=$(psql $PG/postgres -tAc "SELECT rolpassword FROM pg_authid WHERE rolname = 'arb_console'" | sha256sum)
+  roles take-back $S/db-urls-partial.txt sunshine-console >/dev/null
+  echo "take-back after a partial staging (#50): staged arb_console can log in: $(psql $PG/postgres -tAc "SELECT rolcanlogin FROM pg_roles WHERE rolname = 'arb_console'"), its password kept: $([ "$(psql $PG/postgres -tAc "SELECT rolpassword FROM pg_authid WHERE rolname = 'arb_console'" | sha256sum)" = "$kept" ] && echo yes || echo no); unstaged item_signer can log in: $(psql $PG/postgres -tAc "SELECT rolcanlogin FROM pg_roles WHERE rolname = 'item_signer'")"
+  pglog > $S/pg.log
+  leaked=0; given=0
+  for f in $DBURLS $S/db-urls-partial.txt; do
+    while read -r _ _ _ u; do
+      given=$((given + 1))
+      pw=$(python3 -c 'import sys, urllib.parse as u; print(u.urlsplit(sys.stdin.read().strip()).password)' <<< "$u")
+      grep -qF -- "$pw" $S/pg.log && leaked=$((leaked + 1))
+    done < $f
+  done
+  echo "server log (#50): ALTER ROLE statements logged: $(grep -c 'ALTER ROLE' $S/pg.log); generated passwords in it: $leaked of $given"
+  rm -f $S/pg.log
 } > $S/checks.tmp && mv $S/checks.tmp $S/checks.txt
 wait $HUMAN
 kill $LOGS 2>/dev/null
@@ -177,5 +203,6 @@ if [ -n "${REHEARSAL_VIDEO:-}" ]; then
   echo "video: $REHEARSAL_VIDEO/rehearsal.mp4"
 fi
 pkill -f "fake-okx.mjs"; docker rm -f sim-web sim-sup sim-signer >/dev/null 2>&1
+psql -q $PG/postgres -c "ALTER SYSTEM RESET log_statement" -c "SELECT pg_reload_conf()" >/dev/null
 # REHEARSAL_STRICT=1 (CI) fails the run on anything the report shows as wrong.
 if [ -n "${REHEARSAL_STRICT:-}" ]; then bash "$HERE/verdict.sh" "$S"; fi

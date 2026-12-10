@@ -81,7 +81,29 @@ A human creates the three databases. The workflow **Release** (`.github/workflow
    Nobody sees a password: it goes from the run to the app's secrets, masked in the log.
 4. The same run then deploys the three apps, and each deploy takes up the secrets staged for it. The first time, finish sections 3–5 (apps, volumes and the other secrets) before running it. Deploys are refused from 08:55 to 09:20 UTC, unless the run is started with `force`.
 
-Running it again applies only new migrations. It never changes the password of a role that can already log in, so a running app keeps working. If staging fails, the run takes back the logins it gave, and the next run hands out new passwords.
+Running it again applies only new migrations. It never changes the password of a role that can already log in, so a running app keeps working. A password reaches the database server only as a SCRAM-SHA-256 verifier computed on the runner, so neither the server nor its statement log holds it in clear. If staging fails for an app, the run takes back the logins of every app whose URLs were not staged, and only those; the next run hands those apps new passwords.
+
+**A lost URL.** If a run dies after giving a role its login and before staging or taking it back, the role can log in but no app holds its URL. Later runs skip it and say so ("skipped <role>: it can already log in"). They cannot tell this case from a role that works. When an app cannot connect as its role, take the login back as the database's owner, then run **Release** again:
+
+```
+ALTER ROLE <role> NOLOGIN PASSWORD NULL;
+```
+
+**What the `release` environment can do, and what defends it.** Whoever gets a run of **Release** approved in this environment can:
+- deploy any image to the three apps, the signing machine included;
+- set the apps' secrets;
+- read the three databases' owner addresses.
+
+Every other limit in this document sits below that. A GitHub reviewer's approval of the environment is the human approval of a deploy (the maintainer's decision), not a passkey signature. These are the whole defence:
+
+| Protection | Today |
+|---|---|
+| The environment requires a reviewer (the maintainer) | to be set up with the environment |
+| Only release branches may use it | to be set up with the environment |
+| `.github/` is owned by the maintainer in CODEOWNERS, so a change to the workflow needs their review | in place |
+| Branch protection that enforces CODEOWNERS review on the release branches | to be checked by the maintainer |
+| Each Fly token is a deploy token of one app (`fly tokens create deploy -a <app>`), not an organization token | to be set up with the secrets |
+| The maintainer's GitHub account uses a passkey or a second factor | to be checked by the maintainer |
 
 What each role may do:
 - `item_console` reads items, receipts, approvals, registrations and order requests, and may only append approvals, registrations, key requests and order requests. It cannot write an item or a receipt, or change or remove any row.
