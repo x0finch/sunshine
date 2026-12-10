@@ -50,6 +50,22 @@ describe("a strategy's own limits", () => {
     expect(w.statuses(ok)).toEqual(["accepted", "sent"]);
   });
 
+  it("are the only limits when the signer's config gives no rules", async () => {
+    const s = await enabled(
+      { instruments: ["BTC-USD-261218-"], max_size: "5", price_band: "0.05" },
+      {},
+    );
+    const big = w.open({ size: "6" });
+    const elsewhere = w.open({ size: "5", instrument: LATER });
+    const cheap = w.open({ size: "5", price: "0.015" });
+    const ok = w.open({ size: "5" });
+    await s.tick();
+    expect(detail(w, big)).toBe("size 6 exceeds 5");
+    expect(detail(w, elsewhere)).toMatch(/not in the strategy's limits/);
+    expect(detail(w, cheap)).toMatch(/too far below the mark/);
+    expect(await w.waiting(ok)).toBe(true);
+  });
+
   it("never loosen the deploy rules, however loose they are", async () => {
     const s = await enabled({ instruments: ["ETH-", "BTC-"], max_size: "50", price_band: "0.5" });
     const big = w.open({ size: "21" });

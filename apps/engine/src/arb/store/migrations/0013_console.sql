@@ -43,6 +43,11 @@ GRANT SELECT ON risk_files TO arb_console;
 DO $$
 BEGIN
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'arb_control') THEN
+        -- DROP OWNED needs the privileges of the role. A superuser has them; an owner that
+        -- only created the role (Neon's) holds it with ADMIN, which lets it grant them itself.
+        IF NOT pg_has_role(current_user, 'arb_control', 'USAGE') THEN
+            EXECUTE format('GRANT arb_control TO %I', current_user);
+        END IF;
         EXECUTE 'DROP OWNED BY arb_control';
         BEGIN
             DROP ROLE arb_control;
