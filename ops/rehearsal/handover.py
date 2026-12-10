@@ -14,7 +14,7 @@ from pathlib import Path
 
 import psycopg
 
-PG, HOST, ENGINE, CONSOLE_MAIN, CONSOLE_ITEMS = sys.argv[1:6]
+PG, HOST, ENGINE, CONSOLE_MAIN, CONSOLE_ITEMS, CONSOLE_VARS = sys.argv[1:7]
 REMOTE = "Agent-Remote-001"
 
 
@@ -72,19 +72,13 @@ def engine_ports() -> list[str]:
 
 
 print(f"ports the engine's processes listen on: {engine_ports() or 'none'}")
+# The console's variables, by name only (the file also holds its database passwords).
+console_names = [
+    line.split("=", 1)[0] for line in Path(CONSOLE_VARS).read_text().splitlines() if "=" in line
+]
 print(
     "the console's environment names the engine: "
-    + str(
-        any(
-            name.startswith(("ENGINE_", "CONTROL_"))
-            for name in subprocess.run(
-                ["docker", "inspect", "-f", "{{range .Config.Env}}{{println .}}{{end}}", "sim-web"],
-                capture_output=True,
-                text=True,
-                check=True,
-            ).stdout.split()
-        )
-    )
+    + str(any(name.startswith(("ENGINE_", "CONTROL_")) for name in console_names))
 )
 
 refusals = {

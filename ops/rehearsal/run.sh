@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Local rehearsal of the whole v2 path, every component as its own process and DB role:
-# fake OKX, console, a human with a virtual passkey, supervisor (with each strategy's warden and
+# fake OKX, console (the Worker build, under wrangler dev), a human with a virtual passkey, supervisor (with each strategy's warden and
 # confined node as its children), signer. The console and the engine share no port: they hand
 # over through the main database and the item store only (decision D12).
 #
 # Needs: Docker, Node 26 with Playwright's Chromium, and a scratch PostgreSQL superuser URL:
 #   docker build -t sunshine-signer -f apps/signer/Dockerfile .
-#   docker build -t sunshine-web -f apps/web/Dockerfile .
+#   pnpm --filter @sunshine/web build
 #   docker build -t sunshine-engine-v2 -f apps/engine/Dockerfile.v2 .
 #   REHEARSAL_PG=postgresql://postgres@localhost:5432 bash ops/rehearsal/run.sh
 # REHEARSAL_STRICT=1 exits non-zero when ops/rehearsal/verdict.sh reads the report as wrong.
@@ -37,7 +37,7 @@ PY
 )
 set -a; . "$S/keys.env"; set +a
 echo "work directory: $S"
-pkill -f "fake-okx.mjs"; docker rm -f sim-web sim-sup sim-signer >/dev/null 2>&1; sleep 1
+pkill -f "fake-okx.mjs"; pkill -f "wrangler.* dev .*--port 3211"; pkill -f "rehearsal/cpu.mjs"; docker rm -f sim-sup sim-signer >/dev/null 2>&1; sleep 1
 for d in itemsim mainsim signersim; do psql -q $PG/postgres -c "DROP DATABASE IF EXISTS $d" -c "CREATE DATABASE $d" 2>/dev/null; done
 # The same script the Release workflow runs (#50); the URLs it hands out are the only
 # passwords the components get.
@@ -60,13 +60,25 @@ url() { awk -v r="$1" '$3 == r { print $4 }' $DBURLS; }
 rm -f $S/agent-token.txt $S/agent-proposed.json $S/agent-orders-done $S/token-revoked $S/agent-finished $S/human-done $S/checks.txt $S/signer.json $S/passkey.json $S/*.png $S/*.log
 
 node $S/fake-okx.mjs > $S/okx.log 2>&1 &
-docker run -d --name sim-web --network host -e PORT=3210 \
-  -e MAIN_DATABASE_URL=$(url arb_console) \
-  -e ITEM_STORE_URL=$(url item_console) \
-  -e BETTER_AUTH_URL=http://localhost:3210 -e BETTER_AUTH_SECRET=sim-only-secret-sim-only-secret-0123456789 \
-  -e ALLOWED_EMAILS=me@example.com \
-  -e SIGNER_INTAKE_PUBLIC_KEY=$SIGNER_INTAKE_PUB -e SUPERVISOR_INTAKE_PUBLIC_KEY=$SUPERVISOR_INTAKE_PUB \
-  sunshine-web >/dev/null
+# The console runs as it does on Cloudflare: the Worker build in workerd, its secrets read from
+# an env file the way a deployed Worker reads them.
+(umask 077; cat > $S/console.vars <<EOF
+MAIN_DATABASE_URL=$(url arb_console)
+ITEM_STORE_URL=$(url item_console)
+BETTER_AUTH_URL=http://localhost:3210
+BETTER_AUTH_SECRET=sim-only-secret-sim-only-secret-0123456789
+ALLOWED_EMAILS=me@example.com
+SIGNER_INTAKE_PUBLIC_KEY=$SIGNER_INTAKE_PUB
+SUPERVISOR_INTAKE_PUBLIC_KEY=$SUPERVISOR_INTAKE_PUB
+EOF
+)
+(cd $R/apps/web && exec node_modules/.bin/wrangler dev -c dist/server/wrangler.json --port 3211 \
+  --inspector-port ${REHEARSAL_INSPECTOR_PORT:-9230} --env-file $S/console.vars \
+  --show-interactive-dev-session=false > $S/console.log 2>&1) &
+# Everyone reaches the console on 3210 through ops/rehearsal/cpu.mjs, which writes the CPU
+# time of each request to cpu.json at the end.
+rm -f $S/cpu.stop $S/cpu.json
+node $HERE/cpu.mjs 3210 3211 $R/apps/web/dist/server $S/cpu.stop $S/cpu.json > $S/cpu.log 2>&1 &
 for i in $(seq 60); do curl -s --noproxy '*' -o /dev/null http://localhost:3210/login && break; sleep 1; done
 
 # The browser's cards show the other components' logs as they happen.
@@ -158,7 +170,7 @@ docker logs sim-sup > $S/supervisor.log 2>&1; docker logs sim-signer > $S/signer
   echo "  strategies held back by an unexplained subaccount: $(docker logs sim-sup 2>&1 | grep -c "does not start: its subaccount") lines"
   echo "  remote host: $(docker logs sim-sup 2>&1 | grep -m1 -o "remote hosts[^\"]*")"
   echo "the console and the engine hand over through the databases only:"
-  (cd $R/apps/engine && uv run -q python $HERE/handover.py "$PG" "$H" sim-sup "$(url arb_console)" "$(url item_console)" 2>&1 | grep -v UV_NATIVE) | sed 's/^/  /'
+  (cd $R/apps/engine && uv run -q python $HERE/handover.py "$PG" "$H" sim-sup "$(url arb_console)" "$(url item_console)" $S/console.vars 2>&1 | grep -v UV_NATIVE) | sed 's/^/  /'
   echo "hosted code confinement (in the engine image, hostile strategies):"
   docker run --rm $CONFINE --cap-add SYS_ADMIN --cap-add NET_ADMIN sunshine-engine-v2 python -m arb.hosted.selftest 2>&1 | grep "^PASS\|^FAIL\|passed," | sed 's/^/  /'
   echo "  without CAP_SYS_ADMIN: $(docker run --rm $CONFINE sunshine-engine-v2 python -m arb.hosted.selftest --expect-refusal 2>&1 | grep "^PASS\|^FAIL")"
@@ -194,6 +206,7 @@ docker logs sim-sup > $S/supervisor.log 2>&1; docker logs sim-signer > $S/signer
   rm -f $S/pg.log
 } > $S/checks.tmp && mv $S/checks.tmp $S/checks.txt
 wait $HUMAN
+touch $S/cpu.stop; for i in $(seq 30); do [ -f $S/cpu.json ] && break; sleep 1; done
 kill $LOGS 2>/dev/null
 for f in okx human agent signer supervisor; do echo "== $f"; grep -v "UV_NATIVE\|GET /\|POST /" $S/$f.log | cut -c1-220; done
 echo "== checks"; cat $S/checks.txt
@@ -202,7 +215,7 @@ if [ -n "${REHEARSAL_VIDEO:-}" ]; then
   ffmpeg -loglevel error -y -i "$webm" -c:v libx264 -pix_fmt yuv420p -crf 23 -movflags +faststart "$REHEARSAL_VIDEO/rehearsal.mp4"
   echo "video: $REHEARSAL_VIDEO/rehearsal.mp4"
 fi
-pkill -f "fake-okx.mjs"; docker rm -f sim-web sim-sup sim-signer >/dev/null 2>&1
+pkill -f "fake-okx.mjs"; pkill -f "wrangler.* dev .*--port 3211"; pkill -f "rehearsal/cpu.mjs"; docker rm -f sim-sup sim-signer >/dev/null 2>&1
 psql -q $PG/postgres -c "ALTER SYSTEM RESET log_statement" -c "SELECT pg_reload_conf()" >/dev/null
 # REHEARSAL_STRICT=1 (CI) fails the run on anything the report shows as wrong.
 if [ -n "${REHEARSAL_STRICT:-}" ]; then bash "$HERE/verdict.sh" "$S"; fi

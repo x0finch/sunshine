@@ -131,7 +131,7 @@ jobs:
       - run: docker build -f ${{ matrix.dockerfile }} .
 
   rehearsal:
-    # The whole v2 path from the deploy images against a fake OKX (ops/rehearsal/run.sh): the
+    # The whole v2 path from the deploy builds against a fake OKX (ops/rehearsal/run.sh): the
     # console, a human with a virtual passkey, the supervisor with its confined strategies, the
     # signer, an outside agent over MCP, and the confinement self-test. It fails on any check
     # `ops/rehearsal/verdict.sh` reads as wrong.
@@ -162,7 +162,8 @@ jobs:
           npm install -g playwright@1.63.0
           npx -y playwright@1.63.0 install --with-deps chromium
       - run: docker build -t sunshine-signer -f apps/signer/Dockerfile .
-      - run: docker build -t sunshine-web -f apps/web/Dockerfile .
+      # The console runs as its Worker build under wrangler dev.
+      - run: pnpm --filter @sunshine/web build
       - run: docker build -t sunshine-engine-v2 -f apps/engine/Dockerfile.v2 .
       - name: AppArmor on this runner
         run: |
@@ -183,6 +184,7 @@ jobs:
           name: rehearsal
           path: |
             ${{ runner.temp }}/rehearsal/checks.txt
+            ${{ runner.temp }}/rehearsal/cpu.json
             ${{ runner.temp }}/rehearsal/*.log
             ${{ runner.temp }}/rehearsal/*.png
           if-no-files-found: ignore
