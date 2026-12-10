@@ -31,6 +31,8 @@ env:
   PGSSLMODE: require
   # sslcertmode=disable: a confined warden cannot read the client certificate path libpq looks at.
   REHEARSAL_PG_QUERY: "?sslmode=require&sslcertmode=disable"
+  # Neon takes a role's password only in plaintext, not as a SCRAM verifier (ops/db/roles.py).
+  DB_PLAINTEXT_PASSWORDS: "1"
 
 jobs:
   measure:

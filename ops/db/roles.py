@@ -60,11 +60,16 @@ def as_role(owner_url: str, role: str, password: str) -> str:
 
 def set_login(conn: psycopg.Connection, role: str) -> str:
     password = secrets.token_hex(24)
-    verifier = conn.pgconn.encrypt_password(password.encode(), role.encode(), b"scram-sha-256")
+    if os.environ.get("DB_PLAINTEXT_PASSWORDS") == "1":
+        # Neon refuses a SCRAM verifier ("Neon only supports being given plaintext passwords").
+        # The plaintext then reaches the server and any statement log it keeps: opt-in only.
+        given = password
+    else:
+        given = conn.pgconn.encrypt_password(
+            password.encode(), role.encode(), b"scram-sha-256"
+        ).decode()
     conn.execute(
-        sql.SQL("ALTER ROLE {} LOGIN PASSWORD {}").format(
-            sql.Identifier(role), sql.Literal(verifier.decode())
-        )
+        sql.SQL("ALTER ROLE {} LOGIN PASSWORD {}").format(sql.Identifier(role), sql.Literal(given))
     )
     return password
 
