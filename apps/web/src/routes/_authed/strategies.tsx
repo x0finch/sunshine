@@ -20,6 +20,7 @@ import type { AgentStrategy } from "@/lib/server/manifests";
 import { shortCode } from "@/lib/short-code";
 import { TEMPLATES, formProblem, type TemplateForm } from "@/lib/template";
 import { startFromTemplate } from "@/lib/server/template-fns";
+import { strategyList } from "@/lib/strategy-lists";
 import { stateText } from "@/lib/strategy-state";
 import { passkeyOver, useAction } from "@/lib/use-action";
 import { head } from "@/lib/titles";
@@ -208,20 +209,26 @@ function Tightened(props: {
   );
 }
 
+/**
+ * One list of strategies. A version other than the approved one is not linked: one waiting for
+ * approval is acted on from the approvals page only.
+ */
 function AgentStrategies(props: {
+  title: string;
+  /** The first list on the page is its heading; a later one is set off by a hairline. */
+  first: boolean;
   agents: AgentStrategy[];
   action: Action;
   onTakeOff: (a: AgentStrategy) => void;
 }) {
   const { action } = props;
   return (
-    <section className="flex flex-col gap-6">
-      <Title as="h1">策略</Title>
+    <section className={`flex flex-col gap-6 ${props.first ? "" : "border-t border-border pt-12"}`}>
+      <Title as={props.first ? "h1" : "h2"}>{props.title}</Title>
       <ul className="flex flex-col gap-12">
         {props.agents.map((a) => {
           const s = a.strategy;
           const manifest = a.approved === null ? null : readManifest(a.approved.body);
-          const latest = s.versions.at(-1)?.hash ?? null;
           return (
             <Entry
               key={s.id}
@@ -257,17 +264,6 @@ function AgentStrategies(props: {
                     </Link>
                   )}
                 </Row>
-                {latest !== null && latest !== s.approvedManifest && (
-                  <Row label="最新版本">
-                    <Link
-                      to="/manifest/$hash"
-                      params={{ hash: latest }}
-                      className="font-mono underline"
-                    >
-                      {shortCode(latest)}
-                    </Link>
-                  </Row>
-                )}
                 {s.approvedManifest !== null && (
                   <Row label="密钥">
                     <Link to="/keys/$strategy" params={{ strategy: s.id }} className="underline">
@@ -328,6 +324,13 @@ function Strategies() {
       "connecting",
     );
 
+  const lists = (
+    [
+      ["运行中", agents.filter((a) => strategyList(a.strategy) === "running")],
+      ["已保存", agents.filter((a) => strategyList(a.strategy) === "saved")],
+    ] as const
+  ).filter(([, shown]) => shown.length > 0);
+
   // The template form shows its own failures.
   const failed = action.errorOf("template") === null ? action.error : null;
 
@@ -338,13 +341,22 @@ function Strategies() {
         action={action}
         onResume={(key, build) => void resume(key, build)}
       />
-      {agents.length === 0 ? (
+      {lists.length === 0 ? (
         <>
           <Title as="h1">策略</Title>
           <p className="text-muted-foreground">暂无策略</p>
         </>
       ) : (
-        <AgentStrategies agents={agents} action={action} onTakeOff={(a) => void takeOff(a)} />
+        lists.map(([title, shown], i) => (
+          <AgentStrategies
+            key={title}
+            title={title}
+            first={i === 0}
+            agents={shown}
+            action={action}
+            onTakeOff={(a) => void takeOff(a)}
+          />
+        ))
       )}
       {sent && (
         <SignerLine
