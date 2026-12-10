@@ -29,10 +29,12 @@ jobs:
     runs-on: ubuntu-latest
     environment: release
     timeout-minutes: 20
-    env:
-      URLS: ${{ runner.temp }}/db-urls.txt
-      STAGED: ${{ runner.temp }}/staged-apps.txt
     steps:
+      # `runner` is not available in a job's env (GitHub rejects the whole workflow), so the paths
+      # are set by the first step.
+      - run: |
+          echo "URLS=$RUNNER_TEMP/db-urls.txt" >> "$GITHUB_ENV"
+          echo "STAGED=$RUNNER_TEMP/staged-apps.txt" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
