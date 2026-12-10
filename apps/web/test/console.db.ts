@@ -68,6 +68,8 @@ async function refusal(p: Promise<unknown>): Promise<[number, string]> {
 
 const id = (prefix: string) => `${prefix}-${++n}`;
 const sub = () => `sub-console-${++n}`;
+/** An account of its own, as each strategy has: a fresh subaccount name and uid. */
+const account = () => ({ subaccount: sub(), subaccount_uid: String(448_900_000 + n) });
 const main = (text: string, values: unknown[] = []) => asAdmin(store.mainAdmin, text, values);
 const items = (text: string, values: unknown[] = []) => asAdmin(store.itemsAdmin, text, values);
 /** A statement as one role, refused or not. */
@@ -96,7 +98,7 @@ afterAll(async () => {
 
 describe("an agent", () => {
   async function propose(agent: string, over: Record<string, unknown> = {}) {
-    const m = hosted({ id: id("Agent"), subaccount: sub(), ...over });
+    const m = hosted({ id: id("Agent"), ...account(), ...over });
     await console_.submitBundle(agent, { bundle: BUNDLE });
     const { hash } = await console_.submitManifest(agent, { manifest: m, settings: SETTINGS });
     return { m, hash };
@@ -122,7 +124,7 @@ describe("an agent", () => {
         await refusal(console_.submitManifest("agent-b", { manifest: taken, settings: SETTINGS }))
       )[0],
     ).toBe(403);
-    const borrowed = { ...m, id: id("Agent"), subaccount: sub() };
+    const borrowed = { ...m, id: id("Agent"), ...account() };
     expect(
       await refusal(console_.submitManifest("agent-b", { manifest: borrowed, settings: SETTINGS })),
     ).toEqual([400, "code: submit the code bundle first"]);
@@ -147,7 +149,7 @@ describe("an agent", () => {
     await main(
       "INSERT INTO strategies (id, subaccount, strategy_path, config_path, config) VALUES ('SmaStrike-001', 'sma', 'x', 'x', '{}')",
     );
-    const m = remote({ id: "SmaStrike-001", subaccount: sub() });
+    const m = remote({ id: "SmaStrike-001", ...account() });
 
     expect((await refusal(console_.submitManifest("agent-a", { manifest: m })))[0]).toBe(403);
   });
@@ -166,26 +168,57 @@ describe("an agent", () => {
     expect(await console_.humanStrategy(m.id)).toBeNull();
   });
 
+  test("cannot put a strategy on another strategy's subaccount uid under another name, and is not told whose", async () => {
+    const { m } = await propose("agent-b");
+    const taker = remote({ id: id("Agent"), subaccount: sub(), subaccount_uid: m.subaccount_uid });
+
+    const [status, message] = await refusal(
+      console_.submitManifest("agent-a", { manifest: taker }),
+    );
+
+    expect([status, message]).toEqual([
+      400,
+      `subaccount uid ${m.subaccount_uid} is another strategy's`,
+    ]);
+    expect(message).not.toContain(m.id);
+    expect(await console_.humanStrategy(taker.id)).toBeNull();
+  });
+
+  test("cannot move a strategy to another subaccount uid in a new version", async () => {
+    const { m } = await propose("agent-a");
+    const moved = { ...m, title: "Moved", subaccount_uid: String(448_800_000 + ++n) };
+
+    expect(
+      await refusal(console_.submitManifest("agent-a", { manifest: moved, settings: SETTINGS })),
+    ).toEqual([
+      400,
+      `${m.id} trades in subaccount uid ${m.subaccount_uid}; a new subaccount is a new strategy`,
+    ]);
+    expect(
+      await main("SELECT count(*)::int AS n FROM manifests WHERE strategy = $1", [m.id]),
+    ).toEqual([{ n: 1 }]);
+  });
+
   test("cannot take every name or fill the database", async () => {
     const tight = service({ maxStrategies: 2, maxStored: 4, maxWaiting: 4 });
-    const subs = [sub(), sub(), sub()];
+    const subs = [account(), account(), account()];
     const ids = [id("Agent"), id("Agent"), id("Agent")];
     for (const i of [0, 1]) {
       await tight.submitManifest("agent-c", {
-        manifest: remote({ id: ids[i], subaccount: subs[i] }),
+        manifest: remote({ id: ids[i], ...subs[i] }),
       });
     }
-    const third = remote({ id: ids[2], subaccount: subs[2] });
+    const third = remote({ id: ids[2], ...subs[2] });
     const [status, message] = await refusal(tight.submitManifest("agent-c", { manifest: third }));
     expect(status).toBe(403);
     expect(message).toContain("AGENT_MAX_STRATEGIES");
     // Another agent is not held back by this one.
     await tight.submitManifest("agent-d", { manifest: third });
     for (const title of ["two", "three"]) {
-      const again = remote({ id: ids[0], subaccount: subs[0], title });
+      const again = remote({ id: ids[0], ...subs[0], title });
       await tight.submitManifest("agent-c", { manifest: again });
     }
-    const full = remote({ id: ids[0], subaccount: subs[0], title: "four" });
+    const full = remote({ id: ids[0], ...subs[0], title: "four" });
     expect((await refusal(tight.submitManifest("agent-c", { manifest: full })))[1]).toContain(
       "AGENT_MAX_STORED",
     );
@@ -193,7 +226,7 @@ describe("an agent", () => {
       "AGENT_MAX_STORED",
     );
     // Sending what is already stored again costs nothing.
-    const first = remote({ id: ids[0], subaccount: subs[0] });
+    const first = remote({ id: ids[0], ...subs[0] });
     await tight.submitManifest("agent-c", { manifest: first });
   });
 
@@ -206,7 +239,7 @@ describe("an agent", () => {
     ["not a manifest", "not a manifest"],
   ])("cannot store a manifest the supervisor would refuse: %s", async (change, fragment) => {
     await console_.submitBundle("agent-e", { bundle: BUNDLE });
-    let m: Record<string, any> = hosted({ id: id("Agent"), subaccount: sub() });
+    let m: Record<string, any> = hosted({ id: id("Agent"), ...account() });
     let settings: unknown = SETTINGS;
     if (change === "a risk file outside the release")
       m.risk = { name: "risk.missing.yaml", hash: "00".repeat(32) };
@@ -214,7 +247,7 @@ describe("an agent", () => {
       m.risk = { name: "risk.pm_updown.yaml", hash: sha256(riskText("risk.yaml")) };
     if (change === "settings that do not hash") settings = { other: 1 };
     if (change === "settings for a remote strategy")
-      m = remote({ id: m.id, subaccount: m.subaccount });
+      m = remote({ id: m.id, subaccount: m.subaccount, subaccount_uid: m.subaccount_uid });
     if (change === "hosted without its code")
       m.code = { hash: "ef".repeat(32), entry: "strategy:Strategy" };
     if (change === "not a manifest") m.limits = {};
@@ -232,7 +265,7 @@ describe("an agent", () => {
 describe("a human", () => {
   /** A hosted strategy whose version a human has reviewed, with the supervisor's item key. */
   async function reviewed() {
-    const m = hosted({ id: id("Agent"), subaccount: sub() });
+    const m = hosted({ id: id("Agent"), ...account() });
     await console_.submitBundle("agent-a", { bundle: BUNDLE });
     await console_.submitManifest("agent-a", { manifest: m, settings: SETTINGS });
     await main("UPDATE strategies SET item_public_key = $2 WHERE id = $1", [m.id, ITEM_KEY]);
@@ -346,7 +379,7 @@ describe("a human", () => {
   test("sees a read key's fingerprint, where its agent only learns that the slot is filled", async () => {
     const approved = vector("manifest.json").valid[0];
     const strategy = id("Agent");
-    const body = { ...approved.manifest, id: strategy, subaccount: sub() };
+    const body = { ...approved.manifest, id: strategy, ...account() };
     await agentStrategy(store.mainAdmin, {
       id: strategy,
       agent: "agent-a",
@@ -374,7 +407,7 @@ describe("a human", () => {
   test("sees why the process manager refused a read key, until a key is stored after it", async () => {
     const approved = vector("manifest.json").valid[0];
     const strategy = id("Agent");
-    const body = { ...approved.manifest, id: strategy, subaccount: sub() };
+    const body = { ...approved.manifest, id: strategy, ...account() };
     await agentStrategy(store.mainAdmin, {
       id: strategy,
       agent: "agent-a",
@@ -414,7 +447,7 @@ describe("a human", () => {
 
 describe("an order request", () => {
   async function live(agent: string, over: Record<string, unknown> = {}) {
-    const body = remote({ id: id("Remote"), subaccount: sub(), ...over });
+    const body = remote({ id: id("Remote"), ...account(), ...over });
     await agentStrategy(store.mainAdmin, {
       id: body.id,
       agent,
@@ -437,7 +470,7 @@ describe("an order request", () => {
     await agentStrategy(store.mainAdmin, { id: idle, agent: "agent-o", subaccount: sub() });
     const off = await live("agent-o");
     await main("UPDATE strategies SET enabled = false WHERE id = $1", [off]);
-    const hostedOne = hosted({ id: id("Agent"), subaccount: sub() });
+    const hostedOne = hosted({ id: id("Agent"), ...account() });
     await agentStrategy(store.mainAdmin, {
       id: hostedOne.id,
       agent: "agent-o",
@@ -659,7 +692,7 @@ describe("a strategy's state, as the human and its agent read it", () => {
       [strategy, enabled, approved, registration ?? null],
     );
   async function submitted() {
-    const m = hosted({ id: id("Agent"), subaccount: sub() });
+    const m = hosted({ id: id("Agent"), ...account() });
     await console_.submitBundle("agent-a", { bundle: BUNDLE });
     await console_.submitManifest("agent-a", { manifest: m, settings: SETTINGS });
     await main("UPDATE strategies SET item_public_key = $2 WHERE id = $1", [m.id, ITEM_KEY]);
@@ -814,7 +847,7 @@ describe("starting a strategy from a template (#48 B5)", () => {
     template: "sma_strike",
     id: id("SmaStrike"),
     subaccount: sub(),
-    subaccountUid: "448831",
+    subaccountUid: String(448_900_000 + n),
     settingsFile: "strategy.sma_strike.yaml",
     checkTime: "09:00",
     riskFile: "risk.yaml",
@@ -848,7 +881,11 @@ describe("starting a strategy from a template (#48 B5)", () => {
     expect(manifest?.submitted_by).toBe(by);
     const body = manifest?.body as Manifest & { code: { hash: string }; settings_hash: string };
     expect(manifestHash(body)).toBe(hash);
-    expect(body).toMatchObject({ id: f.id, subaccount: f.subaccount, subaccount_uid: "448831" });
+    expect(body).toMatchObject({
+      id: f.id,
+      subaccount: f.subaccount,
+      subaccount_uid: f.subaccountUid,
+    });
     expect(
       await main("SELECT count(*)::int AS n FROM code_bundles WHERE hash = $1", [body.code.hash]),
     ).toEqual([{ n: 1 }]);
@@ -864,6 +901,18 @@ describe("starting a strategy from a template (#48 B5)", () => {
     expect(await console_.enableRequests()).toContainEqual(
       expect.objectContaining({ strategy: f.id, manifest: hash, live: false }),
     );
+  });
+
+  test("writes nothing for a subaccount uid another strategy holds", async () => {
+    const theirs = form();
+    await startFromTemplateAs(console_, humanSubmitter("user_b5"), theirs);
+    const f = form({ subaccountUid: theirs.subaccountUid });
+
+    await expect(startFromTemplateAs(console_, humanSubmitter("user_b5"), f)).rejects.toThrow(
+      `subaccount uid ${theirs.subaccountUid} is another strategy's`,
+    );
+    expect(await main("SELECT 1 FROM strategies WHERE id = $1", [f.id])).toEqual([]);
+    expect(await main("SELECT 1 FROM enable_requests WHERE strategy = $1", [f.id])).toEqual([]);
   });
 
   test("writes nothing for a risk file the release does not have", async () => {

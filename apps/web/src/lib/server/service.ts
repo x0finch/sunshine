@@ -608,6 +608,22 @@ export class ConsoleService {
     if (all.some((s) => s.id !== m.id && s.kind !== "rule" && s.subaccount === m.subaccount)) {
       throw bad(`subaccount ${m.subaccount} is another strategy's`);
     }
+    // The uid as well: every key check compares it, whatever the name. Only a manifest names
+    // one, so a `rule` row holds none.
+    const uids = await this.t.subaccountUids();
+    const own = uids.find((u) => u.strategy === m.id && u.uid !== m.subaccount_uid);
+    if (own !== undefined) {
+      throw bad(`${m.id} trades in subaccount uid ${own.uid}; a new subaccount is a new strategy`);
+    }
+    const kinds = new Map(all.map((s) => [s.id, s.kind]));
+    if (
+      uids.some(
+        (u) =>
+          u.strategy !== m.id && kinds.get(u.strategy) !== "rule" && u.uid === m.subaccount_uid,
+      )
+    ) {
+      throw bad(`subaccount uid ${m.subaccount_uid} is another strategy's`);
+    }
     if (
       existing === null &&
       all.filter((s) => s.agent === agent).length >= this.limits.maxStrategies
