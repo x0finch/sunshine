@@ -11,6 +11,11 @@ name: CF CPU test
 
 on:
   workflow_dispatch:
+  # GitHub dispatches only a workflow it has registered, and it registers a workflow that is
+  # on no default branch only once it has run: a change to this file starts it.
+  push:
+    branches: [claude/console-cloudflare-workers]
+    paths: [.github/workflows/cf-cpu-test.yml]
 
 permissions:
   contents: read
