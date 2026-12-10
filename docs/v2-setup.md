@@ -51,42 +51,43 @@ On your own computer, not on a shared machine:
 
 ## 2. Databases
 
-1. Create a separate PostgreSQL database for the item store (for example a new Neon
-   project); it must not be the main database.
-2. Item store schema, as its owner:
-   `ITEM_STORE_OWNER_URL=... pnpm --filter @sunshine/signer db:migrate`.
-   It creates the roles `item_engine`, `item_signer`, `item_supervisor` and `item_console`
-   without a login. `item_console` reads items, receipts, approvals, registrations and order
-   requests, and may only append approvals, registrations, key requests and order requests;
-   it cannot write an item or a receipt, or change or remove any row.
-3. Give each a password: `ALTER ROLE item_engine LOGIN PASSWORD '...';` and the same for
-   `item_signer`, `item_supervisor` and `item_console`.
-4. Main database: `uv run python -m arb.cli migrate` (in `apps/engine`) applies every
-   migration. They create the roles `arb_supervisor`, `arb_console` and `arb_strategy`
-   (`0012_strategy_role.sql`: the strategy processes' role, for `DATABASE_URL`) and drop
-   `arb_control`, the retired control API's; give each a password the same way.
-   `arb_strategy` reaches the risk state and the rows beside the order path only: not the
-   strategies, their sealed keys, manifests and code, nor the console's schema.
-   `arb_console` reads the strategies, manifests, code, settings, enable requests, the
-   public columns of `strategy_secrets` (never `sealed`), the accounts and the risk files the
-   supervisor publishes from the release (`risk_files`), and may only append what agents
-   submit; it can change or remove none of the engine's rows.
-5. Console schema: the console's tables are the schema `web` of the main database, owned by
-   a role of its own that is no engine role and not `arb_console`:
-   `CREATE ROLE console_owner LOGIN PASSWORD '...'; GRANT CREATE ON DATABASE <main> TO console_owner;`,
-   then, after the engine's migrations,
-   `CONSOLE_SCHEMA_OWNER_URL=postgresql://console_owner:...@<main> pnpm --filter @sunshine/web db:migrate`.
-   It grants `arb_console` its tables and no engine role anything there. The separate console
-   database of earlier versions is no longer used; there are three databases in all (main,
-   item store, the signer's own).
-6. The signer's own database: a third PostgreSQL database, separate from the item store and
-   the main database. Put it on another server than the item store where the platform allows
-   it: restored from a backup together with the item store, it would no longer notice a
-   rolled-back receipt chain. Apply its schema as its owner:
-   `SIGNER_DB_OWNER_URL=... pnpm --filter @sunshine/signer db:migrate:signer`.
-   It creates the role `signer_state` without a login and grants it alone the tables;
-   no other role, the item store's included, can connect or read them.
-7. Give it a password: `ALTER ROLE signer_state LOGIN PASSWORD '...';`.
+A human creates the three databases; the workflow **Migrate databases** (`.github/workflows/migrate.yml`, #50) does the rest, the first time and after every release that brings a migration.
+
+1. Create three PostgreSQL databases: the main database, the item store and the signer's own.
+   - Keep them separate.
+   - Put the signer's own on another server than the item store where the platform allows it. Restored from a backup together with the item store, it would no longer notice a rolled-back receipt chain.
+2. In GitHub, create the environment `databases`:
+   - require a reviewer, and limit it to the release branches;
+   - give it the secrets `MAIN_OWNER_URL`, `ITEM_STORE_OWNER_URL` and `SIGNER_DB_OWNER_URL`: each database's owner address, direct, not pooled;
+   - give it `FLY_TOKEN_ENGINE`, `FLY_TOKEN_SIGNER` and `FLY_TOKEN_CONSOLE`: a deploy token of each app (`fly tokens create deploy -a <app>`).
+
+   No app holds an owner address.
+3. Run **Migrate databases** (Actions, Run workflow) and approve it. It runs `ops/db/migrate.sh`, which:
+   - applies the item store, signer and main migrations, then the console's schema `web` as its own role `console_owner`, which can log in only while they run;
+   - gives every component role that cannot log in yet a login and a random password;
+   - stages each resulting URL as a secret of the app that uses it (`fly secrets import --stage`, so nothing restarts):
+
+| App | Secret | Role and database |
+|---|---|---|
+| `sunshine-engine` | `SUPERVISOR_DATABASE_URL` | `arb_supervisor` on main |
+| `sunshine-engine` | `DATABASE_URL` | `arb_strategy` on main |
+| `sunshine-engine` | `ITEM_STORE_SUPERVISOR_URL` | `item_supervisor` on the item store |
+| `sunshine-engine` | `ITEM_STORE_ENGINE_URL` | `item_engine` on the item store |
+| `sunshine-signer` | `ITEM_STORE_URL` | `item_signer` on the item store |
+| `sunshine-signer` | `SIGNER_DB_URL` | `signer_state` on its own database |
+| `sunshine-console` | `MAIN_DATABASE_URL` | `arb_console` on main |
+| `sunshine-console` | `ITEM_STORE_URL` | `item_console` on the item store |
+
+   Nobody sees a password: it goes from the run to the app's secrets, masked in the log.
+4. Deploy each app (sections 3–5); a deploy is what takes the staged secrets up. After a release with a migration, run the workflow before the deploy.
+
+Running the workflow again applies only new migrations. It never changes the password of a role that can already log in, so a running app keeps working. If staging fails, the run takes back the logins it gave, and the next run hands out new passwords.
+
+What each role may do:
+- `item_console` reads items, receipts, approvals, registrations and order requests, and may only append approvals, registrations, key requests and order requests. It cannot write an item or a receipt, or change or remove any row.
+- `arb_strategy` (the strategy processes) reaches the risk state and the rows beside the order path only. It cannot reach the strategies, their sealed keys, manifests and code, or the console's schema.
+- `arb_console` reads the strategies, manifests, code, settings, enable requests, the public columns of `strategy_secrets` (never `sealed`), the accounts, and the risk files the supervisor publishes from the release (`risk_files`). It may only append what agents submit, and can change or remove none of the engine's rows.
+- `signer_state` alone reaches the signer's tables. No other role, the item store's included, can connect to or read them.
 
 The signer uses LISTEN, so its item store URL must be the direct (non-pooled) address.
 
@@ -480,7 +481,7 @@ checks that such a host reaches its database through its route and cannot reach 
 database, or any other address, directly.
 
 Migration `0010_drop_order_requests.sql` removes `order_requests` and `order_events`; run
-`uv run python -m arb.cli migrate` before starting this release.
+**Migrate databases** (section 2) before deploying this release.
 
 ### Hosted code and how it is confined
 

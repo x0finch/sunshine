@@ -1,0 +1,80 @@
+name: Migrate databases
+
+# Applies every schema migration to the three v2 databases and gives each component role
+# that cannot log in yet a password, staged as a secret of the Fly app that uses it (#50).
+# Started by hand. The `databases` environment must require a human reviewer and limit
+# itself to the release branches: it alone holds the databases' owner URLs, which no app
+# holds. Staged secrets take effect at each app's next deploy, which stays a human's act.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: migrate-databases
+  cancel-in-progress: false
+
+jobs:
+  migrate:
+    runs-on: ubuntu-latest
+    environment: databases
+    timeout-minutes: 20
+    env:
+      MAIN_OWNER_URL: ${{ secrets.MAIN_OWNER_URL }}
+      ITEM_STORE_OWNER_URL: ${{ secrets.ITEM_STORE_OWNER_URL }}
+      SIGNER_DB_OWNER_URL: ${{ secrets.SIGNER_DB_OWNER_URL }}
+      URLS: ${{ runner.temp }}/db-urls.txt
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          version: "0.11.32"
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: uv sync --frozen
+        working-directory: apps/engine
+      - uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1 # 1.6
+        with:
+          version: 0.5.18
+      - name: Migrate
+        run: bash ops/db/migrate.sh "$URLS"
+      - name: Stage the new database URLs on the Fly apps
+        env:
+          FLY_TOKEN_ENGINE: ${{ secrets.FLY_TOKEN_ENGINE }}
+          FLY_TOKEN_SIGNER: ${{ secrets.FLY_TOKEN_SIGNER }}
+          FLY_TOKEN_CONSOLE: ${{ secrets.FLY_TOKEN_CONSOLE }}
+        run: |
+          while read -r app name role url; do echo "::add-mask::$url"; done < "$URLS"
+          for app in sunshine-engine sunshine-signer sunshine-console; do
+            case $app in
+              sunshine-engine) token=$FLY_TOKEN_ENGINE ;;
+              sunshine-signer) token=$FLY_TOKEN_SIGNER ;;
+              sunshine-console) token=$FLY_TOKEN_CONSOLE ;;
+            esac
+            lines=$(awk -v a="$app" '$1 == a { print $2 "=" $4 }' "$URLS")
+            [ -n "$lines" ] || continue
+            printf '%s\n' "$lines" | FLY_API_TOKEN=$token flyctl secrets import --stage --app "$app"
+            echo "$app: staged $(printf '%s\n' "$lines" | cut -d= -f1 | tr '\n' ' ')"
+          done
+      # A role given a password that no app received could never be given one again: take
+      # the login back, so the next run hands out a new password.
+      - name: Take back logins that were not staged
+        if: failure()
+        run: |
+          [ -f "$URLS" ] || exit 0
+          while read -r app name role url; do
+            case $role in
+              arb_*) owner=$MAIN_OWNER_URL ;;
+              item_*) owner=$ITEM_STORE_OWNER_URL ;;
+              signer_state) owner=$SIGNER_DB_OWNER_URL ;;
+            esac
+            psql -X -q "$owner" -c "ALTER ROLE $role NOLOGIN PASSWORD NULL" && echo "took back the login of $role"
+          done < "$URLS"
+      - name: Forget the URLs
+        if: always()
+        run: rm -f "$URLS"
