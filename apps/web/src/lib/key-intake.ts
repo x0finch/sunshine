@@ -4,6 +4,7 @@ import canonicalize from "canonicalize";
 import { itemHash } from "./item-hash";
 import type { Manifest } from "./manifest";
 import { freshNonce, tenMinutesFrom, type Fresh } from "./registration-v2";
+import { wordlist } from "@scure/bip39/wordlists/english.js";
 
 export type Recipient = "signer" | "supervisor";
 export type Role = "trade" | "read";
@@ -70,13 +71,18 @@ export async function sealEnvelope(
   return { recipient, epk: b64(epk), iv: b64(iv), ct: b64(ct) };
 }
 
-/** Shown beside the form, so the human can compare it with the value recorded at setup. */
+/**
+ * Shown beside the form, so the human can compare it with the words the setup script
+ * printed. Eight BIP39 words carry the first 88 bits of SHA-256 over the key's SPKI: easier
+ * to compare by eye than hex, and too long to grind a look-alike key for.
+ */
 export async function keyFingerprint(spki: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", unb64(spki));
-  return [...new Uint8Array(digest)]
-    .slice(0, 6)
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", unb64(spki)));
+  const bits = [...digest.slice(0, 11)].map((b) => b.toString(2).padStart(8, "0")).join("");
+  return Array.from(
+    { length: 8 },
+    (_, i) => wordlist[parseInt(bits.slice(i * 11, i * 11 + 11), 2)],
+  ).join(" ");
 }
 
 export interface KeyRequestV2 {

@@ -134,10 +134,19 @@ def run() -> None:
     main_dsn = _required("SUPERVISOR_DATABASE_URL")
     tables = PgSecretTables(main_dsn)
     secrets = SecretStore(tables, _required("SUPERVISOR_MASTER_KEY"))
-    approval = json.loads(_required("APPROVAL_PASSKEY"))
-    approval_passkey = passkey.PasskeyConfig(
-        approval["credentialId"], approval["publicKeySpki"], approval["rpId"], approval["origin"]
-    )
+    # Unset on the first deploy, before the passkey is registered on the console: the
+    # supervisor then runs and refuses every approval until it is set.
+    approval_passkey: passkey.PasskeyConfig | None = None
+    if raw := os.environ.get("APPROVAL_PASSKEY"):
+        approval = json.loads(raw)
+        approval_passkey = passkey.PasskeyConfig(
+            approval["credentialId"],
+            approval["publicKeySpki"],
+            approval["rpId"],
+            approval["origin"],
+        )
+    else:
+        log.warning("APPROVAL_PASSKEY is not set: every approval is refused")
     now = lambda: datetime.now(UTC)  # noqa: E731
     item_store = _required("ITEM_STORE_SUPERVISOR_URL")
     try:

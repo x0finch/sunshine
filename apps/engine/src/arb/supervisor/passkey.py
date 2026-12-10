@@ -37,8 +37,13 @@ class PasskeyConfig:
         )
 
 
-def verify(request_id: str, assertion: Mapping[str, str], config: PasskeyConfig) -> bool:
-    """True only for the configured passkey, user-verified, over exactly this id."""
+def verify(request_id: str, assertion: Mapping[str, str], config: PasskeyConfig | None) -> bool:
+    """True only for the configured passkey, user-verified, over exactly this id.
+
+    With no passkey configured (the first deploy, before one exists) nothing verifies.
+    """
+    if config is None:
+        return False
     if assertion.get("credentialId") != config.credential_id:
         return False
     try:

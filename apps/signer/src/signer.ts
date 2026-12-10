@@ -81,7 +81,7 @@ export interface SignerDeps {
   receiptKey: KeyObject;
   env: Env;
   strategies: ReadonlyMap<string, StrategyConfig>;
-  passkey: PasskeyConfig;
+  passkey: PasskeyConfig | null;
   rules: Rules;
   now: () => Date;
   /** The signer's own bot; without it nothing is sent and no tap is read. */

@@ -143,7 +143,7 @@ class ReadKeyIntake:
         secrets: SecretStore,
         tables: SecretTables,
         intake_key: ec.EllipticCurvePrivateKey,
-        passkey_config: passkey.PasskeyConfig,
+        passkey_config: passkey.PasskeyConfig | None,
         manifest_of: Callable[[str], Mapping[str, Any] | None],
         now: Callable[[], datetime],
         check_key: KeyCheck,

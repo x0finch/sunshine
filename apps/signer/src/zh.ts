@@ -74,8 +74,9 @@ export const ALERT = (message: string) => `⚠️ 签名机警报：${message}`;
 
 export const wrongSender = (who: string) => `来自未授权的聊天或用户的按键已忽略（${who}）`;
 
-export const started = (env: string, holdSeconds: number) =>
-  `签名机已启动（${env}），批准后等待 ${holdSeconds} 秒再下单。`;
+export const started = (env: string, holdSeconds: number, passkey = true) =>
+  `签名机已启动（${env}），批准后等待 ${holdSeconds} 秒再下单。` +
+  (passkey ? "" : "\n尚未配置通行密钥：所有批准一律拒绝。配置后重启签名机。");
 
 const holdLine = (holdSeconds: number) => `已验证。${holdSeconds} 秒后生效，可撤销或立即生效。`;
 

@@ -30,7 +30,7 @@ export interface KeyIntakeDeps {
   vault: Vault;
   venues: VenueBook;
   intakeKey: KeyObject;
-  passkey: PasskeyConfig;
+  passkey: PasskeyConfig | null;
   /** The approved manifest of a strategy live by version 2: the only slots a v2 key may fill. */
   manifestOf?: (strategy: string) => Manifest | null;
   /**
