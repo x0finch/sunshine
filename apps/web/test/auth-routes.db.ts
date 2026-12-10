@@ -84,6 +84,12 @@ afterAll(async () => {
 });
 
 describe("a console nobody has set up", () => {
+  test("asks for a P-256 passkey, the only kind the engine and the signer can verify", async () => {
+    const r = await browser().call("/passkey/generate-register-options");
+    const options = (await r.json()) as { pubKeyCredParams: { alg: number }[] };
+    expect(options.pubKeyCredParams.map((p) => p.alg)).toEqual([-7]);
+  });
+
   test("lets its first visitor register the one passkey, signed in at once", async () => {
     expect(await initialized()).toBe(false);
     // Someone else asks for registration options first, and answers only after the human.

@@ -83,6 +83,9 @@ function create() {
         rpName: "Sunshine",
         authenticatorSelection: { residentKey: "required", userVerification: "required" },
         registration: {
+          // P-256 only: the same passkey approves, and the engine and the signer verify ES256.
+          // Left to choose, a browser may make an Ed25519 one.
+          supportedAlgorithmIDs: [-7],
           requireSession: false,
           resolveUser: async () => {
             if (await initialized()) throw already();
