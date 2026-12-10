@@ -243,9 +243,10 @@ configurations, also when a step failed. It names no other Worker. To run it, on
 1. A throwaway PostgreSQL server reachable from the internet over TLS, and a role on it with
    **CREATEDB** and **CREATEROLE** (a free Neon or Supabase project's default role has both);
    no superuser is needed. The rehearsal creates its three databases (`itemsim`, `mainsim`,
-   `signersim`) and the component roles with that role as their owner. It starts from the
-   database `postgres`; if the server has none by that name, add the environment variable
-   `CPU_TEST_DATABASE_NAME` (not a secret) naming one the role can connect to. Every
+   `signersim`) and the component roles with that role as their owner. Paste the URL as
+   the service gives it: the test starts from the database it names (else `postgres`), or
+   from the one the environment variable `CPU_TEST_DATABASE_NAME` (not a secret) names, and
+   drops the URL's own options in favour of its own TLS settings. Every
    connection uses TLS (`sslmode=require`), and the signer and the console's Node clients
    also check the server's certificate against Node's built-in list of public certificate
    authorities: a certificate signed by a provider's own authority fails. PostgreSQL 16 or
