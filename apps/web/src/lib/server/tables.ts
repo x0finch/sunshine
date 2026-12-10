@@ -12,6 +12,7 @@ import {
   receipts,
   registrations,
   resumes,
+  signerPasskey,
   signerStatus,
 } from "@sunshine/signer/store/schema";
 import type { Json } from "../json.ts";
@@ -102,6 +103,9 @@ export interface TradingStateRow {
   reason: string;
 }
 
+/** What a verifier said about its approval passkey at start; null when it has not said. */
+export type PasskeyReport = { credentialId: string | null } | null;
+
 export interface SignerStatusRow {
   state: string;
   reason: string;
@@ -141,6 +145,8 @@ export interface ConsoleTables {
   tightened(): Promise<TradingStateRow[]>;
   /** What the signer last published about itself; null before it ever has. */
   signerStatus(): Promise<SignerStatusRow | null>;
+  /** The approval passkey the supervisor and the signer each say they were deployed with. */
+  approvalPasskeys(): Promise<{ engine: PasskeyReport; signer: PasskeyReport }>;
   insertResume(id: string, target: string, body: Json, a: Assertion): Promise<void>;
   /** The strategy's latest registration, with the signer's latest receipt about it. */
   latestRegistration(strategy: string): Promise<RegistrationRow | null>;
@@ -466,6 +472,19 @@ export class PgConsoleTables implements ConsoleTables {
       .select({ state: signerStatus.state, reason: signerStatus.reason })
       .from(signerStatus);
     return row ?? null;
+  }
+
+  async approvalPasskeys(): Promise<{ engine: PasskeyReport; signer: PasskeyReport }> {
+    const [engine] = await this.rows<{ credential_id: string | null }>(
+      "SELECT credential_id FROM approval_passkey",
+    );
+    const [signer] = await this.store
+      .select({ credentialId: signerPasskey.credentialId })
+      .from(signerPasskey);
+    return {
+      engine: engine ? { credentialId: engine.credential_id } : null,
+      signer: signer ?? null,
+    };
   }
 
   async insertResume(id: string, target: string, body: Json, a: Assertion): Promise<void> {

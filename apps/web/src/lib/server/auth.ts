@@ -1,8 +1,10 @@
 import { apiKey } from "@better-auth/api-key";
+import { passkey } from "@better-auth/passkey";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { APIError } from "better-auth/api";
 import { tanstackStartCookies } from "better-auth/tanstack-start";
+import { count } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { mainPool } from "./db.ts";
 import * as schema from "./schema.ts";
@@ -11,16 +13,6 @@ function required(name: string): string {
   const value = process.env[name];
   if (!value) throw new Error(`${name} is not set`);
   return value;
-}
-
-/** Only these addresses may create an account; signing in grants reading, not approving. */
-export function allowedEmails(): Set<string> {
-  return new Set(
-    (process.env.ALLOWED_EMAILS ?? "")
-      .split(",")
-      .map((e) => e.trim().toLowerCase())
-      .filter(Boolean),
-  );
 }
 
 let database: ReturnType<typeof connect> | undefined;
@@ -54,6 +46,27 @@ export const API_KEY_PATHS = [
   "/api-key/delete-all-expired-api-keys",
 ] as const;
 
+/**
+ * Passkey routes no page uses: a stolen session must not take away or rename the passkey the
+ * human signs in with.
+ */
+export const PASSKEY_SHUT_PATHS = [
+  "/passkey/delete-passkey",
+  "/passkey/update-passkey",
+  "/passkey/list-user-passkeys",
+] as const;
+
+/** The human's account; there is one, made with the first passkey. */
+const OWNER = { email: "owner@sunshine.invalid", name: "Sunshine" };
+
+/** Whether the human has registered the passkey they sign in with. */
+export async function initialized(): Promise<boolean> {
+  const [row] = await db().select({ n: count() }).from(schema.passkey);
+  return (row?.n ?? 0) > 0;
+}
+
+const already = () => new APIError("FORBIDDEN", { message: "控制台已初始化，请用通行密钥登录" });
+
 let instance: ReturnType<typeof create> | undefined;
 
 function create() {
@@ -61,21 +74,36 @@ function create() {
     baseURL: required("BETTER_AUTH_URL"),
     secret: required("BETTER_AUTH_SECRET"),
     database: drizzleAdapter(db(), { provider: "pg", schema }),
-    emailAndPassword: { enabled: true, autoSignIn: true, minPasswordLength: 12 },
-    databaseHooks: {
-      user: {
-        create: {
-          before: async (user) => {
-            if (!allowedEmails().has(user.email.toLowerCase())) {
-              throw new APIError("FORBIDDEN", { message: "该邮箱不在允许名单中。" });
-            }
-            return { data: user };
+    emailAndPassword: { enabled: false },
+    disabledPaths: [...API_KEY_PATHS, ...PASSKEY_SHUT_PATHS],
+    plugins: [
+      // The first visitor of a console nobody has set up registers its only passkey, with no
+      // session; after that the routes refuse, and the database refuses a second row anyway.
+      passkey({
+        rpName: "Sunshine",
+        authenticatorSelection: { residentKey: "required", userVerification: "required" },
+        registration: {
+          // P-256 only: the same passkey approves, and the engine and the signer verify ES256.
+          // Left to choose, a browser may make an Ed25519 one.
+          supportedAlgorithmIDs: [-7],
+          requireSession: false,
+          resolveUser: async () => {
+            if (await initialized()) throw already();
+            return { id: "owner", name: OWNER.name, displayName: OWNER.name };
+          },
+          afterVerification: async ({ ctx }) => {
+            if (await initialized()) throw already();
+            const found = await ctx.context.internalAdapter.findUserByEmail(OWNER.email);
+            const user =
+              found?.user ??
+              (await ctx.context.internalAdapter.createUser(
+                { ...OWNER, emailVerified: true },
+                { method: "first-passkey" },
+              ));
+            return { userId: user.id };
           },
         },
-      },
-    },
-    disabledPaths: [...API_KEY_PATHS],
-    plugins: [
+      }),
       // A token is never a console session (`enableSessionForAPIKeys` stays off): it opens
       // the MCP endpoint and nothing else.
       apiKey({

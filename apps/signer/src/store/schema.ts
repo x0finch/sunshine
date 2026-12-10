@@ -122,6 +122,17 @@ export const signerStatus = pgTable("signer_status", {
 });
 
 /**
+ * Which approval passkey the signer was deployed with (its credential id, or null when none
+ * is set): written by the signer at start, for the console to show. Display only: it is not
+ * the passkey the signer verifies against, which comes from its deploy config.
+ */
+export const signerPasskey = pgTable("signer_passkey", {
+  one: boolean("one").primaryKey().default(true),
+  credentialId: text("credential_id"),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/**
  * A remote strategy's order in its first state: the console writes the agent's request, and
  * the strategy's host takes it up. The host either writes the signed item (same strategy and
  * request id) or sets `outcome` once: `refused` with the gate's reason, or `expired` when it

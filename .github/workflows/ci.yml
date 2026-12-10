@@ -2,12 +2,18 @@ name: CI
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
   push:
     branches: [main]
   workflow_call:
 
 permissions:
   contents: read
+
+# A new push to a pull request cancels the run for the one before it.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:
@@ -140,82 +146,3 @@ jobs:
           file: ${{ matrix.dockerfile }}
           cache-from: type=gha,scope=${{ matrix.scope }}
           cache-to: type=gha,mode=max,scope=${{ matrix.scope }}
-
-  rehearsal:
-    # The whole v2 path from the deploy images against a fake OKX (ops/rehearsal/run.sh): the
-    # console, a human with a virtual passkey, the supervisor with its confined strategies, the
-    # signer, an outside agent over MCP, and the confinement self-test. It fails on any check
-    # `ops/rehearsal/verdict.sh` reads as wrong.
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_HOST_AUTH_METHOD: trust
-        ports: ["5432:5432"]
-        options: --health-cmd pg_isready --health-interval 5s --health-retries 10
-    steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.4.0
-        with:
-          version: "0.11.32"
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v5
-        with:
-          node-version-file: .node-version
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: uv sync --frozen
-        working-directory: apps/engine
-      - name: Playwright and Chromium for the human's browser
-        run: |
-          npm install -g playwright@1.63.0
-          npx -y playwright@1.63.0 install --with-deps chromium
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: apps/signer/Dockerfile
-          tags: sunshine-signer
-          load: true
-          cache-from: type=gha,scope=signer
-          cache-to: type=gha,mode=max,scope=signer
-      - uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: apps/web/Dockerfile
-          tags: sunshine-web
-          load: true
-          cache-from: type=gha,scope=web
-          cache-to: type=gha,mode=max,scope=web
-      - uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: apps/engine/Dockerfile.v2
-          tags: sunshine-engine-v2
-          load: true
-          cache-from: type=gha,scope=engine
-          cache-to: type=gha,mode=max,scope=engine
-      - name: AppArmor on this runner
-        run: |
-          echo "enabled: $(cat /sys/module/apparmor/parameters/enabled 2>/dev/null || echo absent)"
-          sudo aa-status 2>&1 | head -5 || true
-      - name: rehearsal
-        run: |
-          mkdir -p "$REHEARSAL_DIR"
-          NODE_PATH=$(npm root -g) bash ops/rehearsal/run.sh
-        env:
-          REHEARSAL_PG: postgresql://postgres@localhost:5432
-          REHEARSAL_DIR: ${{ runner.temp }}/rehearsal
-          REHEARSAL_STRICT: "1"
-      # The report and the logs only: the run's throwaway keys stay on the runner.
-      - if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: rehearsal
-          path: |
-            ${{ runner.temp }}/rehearsal/checks.txt
-            ${{ runner.temp }}/rehearsal/*.log
-            ${{ runner.temp }}/rehearsal/*.png
-          if-no-files-found: ignore

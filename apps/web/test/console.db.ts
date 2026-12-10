@@ -935,6 +935,44 @@ describe("a human's resume, from the strategies page", () => {
   });
 });
 
+describe("the passkey page", () => {
+  test("shows the approval passkey each verifier says it was deployed with, which it cannot change", async () => {
+    expect(await console_.approvalPasskeys()).toEqual({ engine: null, signer: null });
+
+    // As each one writes it when it starts: the supervisor before it has a passkey, the signer
+    // with one.
+    await asRole(
+      store.mainAdmin,
+      "arb_supervisor",
+      "INSERT INTO approval_passkey (credential_id) VALUES (NULL)",
+    );
+    await asRole(
+      store.itemsAdmin,
+      "item_signer",
+      "INSERT INTO signer_passkey (credential_id) VALUES ('cred-1')",
+    );
+    expect(await console_.approvalPasskeys()).toEqual({
+      engine: { credentialId: null },
+      signer: { credentialId: "cred-1" },
+    });
+
+    await asRole(
+      store.mainAdmin,
+      "arb_supervisor",
+      "INSERT INTO approval_passkey (credential_id) VALUES ('cred-1') ON CONFLICT (one) DO UPDATE SET credential_id = EXCLUDED.credential_id",
+    );
+    expect((await console_.approvalPasskeys()).engine).toEqual({ credentialId: "cred-1" });
+
+    const refused = /permission denied/;
+    await expect(
+      asRole(store.mainAdmin, "arb_console", "UPDATE approval_passkey SET credential_id = 'x'"),
+    ).rejects.toThrow(refused);
+    await expect(
+      asRole(store.itemsAdmin, "item_console", "UPDATE signer_passkey SET credential_id = 'x'"),
+    ).rejects.toThrow(refused);
+  });
+});
+
 describe("the console shutting down", () => {
   test("holds no connection to either database once it has closed them", async () => {
     // Every connection both pools can hold, so closing has some to end.
