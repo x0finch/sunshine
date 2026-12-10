@@ -103,8 +103,15 @@ jobs:
             Object.assign(c, { name, workers_dev: true, observability: { enabled: true, head_sampling_rate: 1 } });
             delete c.routes; delete c.route;
             fs.writeFileSync(file, JSON.stringify(c, null, 1));' dist/server/wrangler.json "$WORKER"
-          node_modules/.bin/wrangler deploy -c dist/server/wrangler.json \
-            --secrets-file "$REHEARSAL_DIR/console.vars"
+          # A first deploy uploads the new Worker, then can fail to turn on its workers.dev address
+          # with "This Worker does not exist on your account" (code 10007): the API has not caught
+          # up yet. The same deploy again finds it.
+          for try in 1 2 3; do
+            node_modules/.bin/wrangler deploy -c dist/server/wrangler.json \
+              --secrets-file "$REHEARSAL_DIR/console.vars" && break
+            [ "$try" = 3 ] && exit 1
+            sleep 10
+          done
           echo "FROM_MS=$(date +%s%3N)" >> "$GITHUB_ENV"
 
       - name: Rehearse against it
