@@ -39,15 +39,21 @@ taking off a strategy needs no deploy (section 6).
 
 ## 1. Generate the machine secrets
 
-On your own computer, not on a shared machine:
+On your own computer, not on a shared machine, with no checkout of this repository needed:
+download `ops/keys/sunshine-keys.sh` and run `bash sunshine-keys.sh`. It needs OpenSSL 3
+(on a Mac, `brew install openssl` first), writes no file and makes no network call. It prints,
+grouped by app, the name and value of every secret it generates:
 
-- Two intake keypairs: run `pnpm --filter @sunshine/signer intake-keypair` twice, once
-  for the signer and once for the supervisor. Note each fingerprint; the Keys page shows
-  them, and they must match before you enter a key.
-- Two master keys: `openssl rand -hex 32`, one each for the signer and the supervisor.
-- The receipt key seed: `openssl rand -hex 32`. Its public key is needed by the engine:
-  `node -e 'const c=require("crypto");const k=c.createPrivateKey({key:Buffer.concat([Buffer.from("302e020100300506032b657004220420","hex"),Buffer.from(process.argv[1],"hex")]),format:"der",type:"pkcs8"});console.log(c.createPublicKey(k).export({format:"der",type:"spki"}).subarray(12).toString("hex"))' <seed>`
-- The console's session secret: `openssl rand -hex 32`.
+- the two intake keypairs (the signer's and the supervisor's): private halves for the signer
+  and the engine, public halves for the console;
+- the two master keys;
+- the receipt key seed for the signer and its public key for the engine;
+- the console's session secret.
+
+It also prints each intake public key's check words: eight BIP39 English words from the first
+88 bits of SHA-256 over the key. Write them down somewhere the console cannot reach. The
+Keys page shows the same words for the keys it is using; they must match before you enter a
+key, every time.
 
 ## 2. Databases
 
@@ -79,7 +85,9 @@ A human creates the three databases. The workflow **Release** (`.github/workflow
 | `sunshine-console` | `ITEM_STORE_URL` | `item_console` on the item store |
 
    Nobody sees a password: it goes from the run to the app's secrets, masked in the log.
-4. The same run then deploys the three apps, and each deploy takes up the secrets staged for it. The first time, finish sections 3–5 (apps, volumes and the other secrets) before running it. Deploys are refused from 08:55 to 09:20 UTC, unless the run is started with `force`.
+4. The same run then deploys the three apps, and each deploy takes up the secrets staged for it. The signer and the engine do not start without the approval passkey, which is registered on the console, so the first time:
+   - set the console's secrets (section 3) and run **Release** with `console_only`: it migrates and deploys the console alone;
+   - register the passkey (section 3), finish sections 4–5, then run **Release** again without it. Deploys are refused from 08:55 to 09:20 UTC, unless the run is started with `force`.
 
 Running it again applies only new migrations. It never changes the password of a role that can already log in, so a running app keeps working. A password reaches the database server only as a SCRAM-SHA-256 verifier computed on the runner, so neither the server nor its statement log holds it in clear. If staging fails for an app, the run takes back the logins of every app whose URLs were not staged, and only those; the next run hands those apps new passwords.
 
@@ -210,7 +218,7 @@ account other than the manifest's subaccount UID. A refused read key is shown on
 **密钥** page with the reason (拒绝原因) and sent as an alert; a refused trade key is the
 signer's receipt and Telegram message. Start with demo-trading keys (`ARB_ENV=demo`, signer `env: preview`).
 
-On the console's **密钥** (keys) page, open the strategy, check that both fingerprints
+On the console's **密钥** (keys) page, open the strategy, check that both sets of check words
 (签名机公钥指纹, 进程管理器公钥指纹) match step 1, fill in one key per slot of its
 manifest, and approve with your passkey. The keys are encrypted in your browser before they
 leave it, each trade slot's key to the signer and each read slot's key to the supervisor,
