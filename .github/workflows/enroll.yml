@@ -1,0 +1,57 @@
+name: Enroll
+
+# Stores a one-time link to register a sign-in passkey on the console (docs/v2-setup.md,
+# section 3). The human makes the token on their own computer with
+# ops/enroll/sunshine-enroll.sh and gives this workflow only its SHA-256, so nothing in this
+# run, its inputs or its log can be used to enroll. Runs in `release`, which already holds
+# the main database's owner URL: whoever can start a run there can already deploy every app.
+on:
+  workflow_dispatch:
+    inputs:
+      email:
+        description: An email in ALLOWED_EMAILS
+        type: string
+        required: true
+      token_sha256:
+        description: The SHA-256 the enroll script printed (64 hexadecimal characters)
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+# The release's migrations give the console schema's owner a login for a moment, as this does;
+# the two never run at once.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  enroll:
+    runs-on: ubuntu-latest
+    environment: release
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.11.32"
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: uv sync --frozen
+        working-directory: apps/engine
+      # The owner URL is set on this step only. The inputs reach the script as environment
+      # variables, never as part of the command, and the script refuses an email outside
+      # ALLOWED_EMAILS and anything but 64 hexadecimal characters.
+      - name: Store the link's hash
+        working-directory: apps/engine
+        env:
+          MAIN_OWNER_URL: ${{ secrets.MAIN_OWNER_URL }}
+          ALLOWED_EMAILS: ${{ vars.ALLOWED_EMAILS }}
+          ENROLL_EMAIL: ${{ inputs.email }}
+          ENROLL_TOKEN_SHA256: ${{ inputs.token_sha256 }}
+        run: uv run -q python ../../ops/db/roles.py console-owner -- pnpm -s --dir ../web enroll:record

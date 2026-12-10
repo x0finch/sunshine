@@ -1,11 +1,13 @@
 // The API key plugin keeps agent tokens; its own HTTP routes would let any signed-in browser
 // mint or read one past the console's record of who did it. Every one of them is refused,
 // here over HTTP with a real session, against the real web schema.
+import { createHash, randomBytes } from "node:crypto";
 import { apiKey } from "@better-auth/api-key";
 import pg from "pg";
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";
 import { API_KEY_PATHS, auth } from "@/lib/server/auth";
 import { closeDatabases } from "@/lib/server/db";
+import { Browser } from "./helpers/browser.ts";
 import { freshDatabases, listen, useDatabases } from "./helpers/console.ts";
 
 let store: Awaited<ReturnType<typeof freshDatabases>>;
@@ -24,20 +26,15 @@ beforeAll(async () => {
   sql = new pg.Client({ connectionString: store.mainAdmin });
   await sql.connect();
   served = await listen((request) => auth().handler(request));
-  const signUp = await fetch(`${served.url}/api/auth/sign-up/email`, {
-    method: "POST",
-    headers: { "content-type": "application/json", origin: ORIGIN },
-    body: JSON.stringify({
-      name: "Human",
-      email: "me@example.com",
-      password: "a-fake-password-for-tests",
-    }),
-  });
-  expect(signUp.status).toBe(200);
-  cookie = signUp.headers
-    .getSetCookie()
-    .map((c) => c.split(";")[0])
-    .join("; ");
+  // A real session, the only way there is one: a passkey registered with a one-time link.
+  const token = randomBytes(32).toString("hex");
+  await sql.query(
+    "INSERT INTO web.enrollments (hash, email, expires_at) VALUES ($1, $2, now() + interval '30 minutes')",
+    [createHash("sha256").update(token).digest("hex"), "me@example.com"],
+  );
+  const browser = new Browser(served.url, ORIGIN);
+  expect((await browser.enroll(token)).status).toBe(200);
+  cookie = browser.cookieHeader();
 });
 
 afterAll(async () => {

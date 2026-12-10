@@ -137,3 +137,40 @@ export const mcpAudit = web.table(
   },
   (t) => [index("mcp_audit_agent_idx").on(t.agent, t.pos)],
 );
+
+/** The passkey plugin's table: the passkeys a person signs in with, by public key only. */
+export const passkey = web.table(
+  "passkey",
+  {
+    id: text("id").primaryKey(),
+    name: text("name"),
+    publicKey: text("public_key").notNull(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    credentialID: text("credential_id").notNull(),
+    counter: integer("counter").notNull(),
+    deviceType: text("device_type").notNull(),
+    backedUp: boolean("backed_up").notNull(),
+    transports: text("transports"),
+    createdAt: timestamp("created_at", { withTimezone: true }),
+    aaguid: text("aaguid"),
+  },
+  (t) => [
+    index("passkey_user_id_idx").on(t.userId),
+    index("passkey_credential_id_idx").on(t.credentialID),
+  ],
+);
+
+/**
+ * One-time links to register a passkey, written by the workflow Enroll as the schema's owner
+ * (`ops/enroll/record.sh`). The token itself is never stored, only its SHA-256; a link is
+ * redeemed once, by a single statement that also checks it has not expired.
+ */
+export const enrollment = web.table("enrollments", {
+  hash: text("hash").primaryKey(),
+  email: text("email").notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  usedAt: timestamp("used_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});

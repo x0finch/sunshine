@@ -1,10 +1,12 @@
 import { apiKey } from "@better-auth/api-key";
+import { passkey } from "@better-auth/passkey";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { APIError } from "better-auth/api";
 import { tanstackStartCookies } from "better-auth/tanstack-start";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { mainPool } from "./db.ts";
+import { LINK_INVALID, linkEmail, redeemLink } from "./enrollment.ts";
 import * as schema from "./schema.ts";
 
 function required(name: string): string {
@@ -54,14 +56,25 @@ export const API_KEY_PATHS = [
   "/api-key/delete-all-expired-api-keys",
 ] as const;
 
+/**
+ * Passkey routes no page uses. A stolen session must not be able to take away the passkeys a
+ * person signs in with, or rename them.
+ */
+export const PASSKEY_SHUT_PATHS = ["/passkey/delete-passkey", "/passkey/update-passkey"] as const;
+
+const invalidLink = () => new APIError("FORBIDDEN", { message: LINK_INVALID });
+
 let instance: ReturnType<typeof create> | undefined;
 
 function create() {
+  const baseURL = required("BETTER_AUTH_URL");
   return betterAuth({
-    baseURL: required("BETTER_AUTH_URL"),
+    baseURL,
     secret: required("BETTER_AUTH_SECRET"),
     database: drizzleAdapter(db(), { provider: "pg", schema }),
-    emailAndPassword: { enabled: true, autoSignIn: true, minPasswordLength: 12 },
+    // A password's hash costs more CPU than a Worker request on the free plan may use; people
+    // sign in with a passkey only.
+    emailAndPassword: { enabled: false },
     databaseHooks: {
       user: {
         create: {
@@ -74,8 +87,42 @@ function create() {
         },
       },
     },
-    disabledPaths: [...API_KEY_PATHS],
+    disabledPaths: [...API_KEY_PATHS, ...PASSKEY_SHUT_PATHS],
     plugins: [
+      // Every passkey is registered with a one-time link (`enrollment.ts`), signed in or not:
+      // the pinned plugin has no way to confirm a new passkey with an existing one, so a
+      // session alone must not be enough to add one.
+      passkey({
+        rpID: new URL(baseURL).hostname,
+        rpName: "Sunshine",
+        registration: {
+          requireSession: false,
+          resolveUser: async ({ context }) => {
+            const email = await linkEmail(context);
+            if (email === null || !allowedEmails().has(email.toLowerCase())) throw invalidLink();
+            return { id: crypto.randomUUID(), name: email, displayName: email };
+          },
+          // Runs only once the ceremony has succeeded, before the passkey is stored and before
+          // any session: the link is used up here, and the person is found or created.
+          afterVerification: async ({ ctx, context }) => {
+            const email = await redeemLink(context);
+            if (email === null || !allowedEmails().has(email.toLowerCase())) throw invalidLink();
+            const signedIn = ctx.context.session?.user;
+            if (signedIn && signedIn.email.toLowerCase() !== email.toLowerCase()) {
+              throw invalidLink();
+            }
+            const found = await ctx.context.internalAdapter.findUserByEmail(email);
+            const user =
+              found?.user ??
+              (await ctx.context.internalAdapter.createUser(
+                { email, name: email, emailVerified: true },
+                { method: "enrollment-link" },
+              ));
+            if (!user) throw invalidLink();
+            return { userId: user.id };
+          },
+        },
+      }),
       // A token is never a console session (`enableSessionForAPIKeys` stays off): it opens
       // the MCP endpoint and nothing else.
       apiKey({

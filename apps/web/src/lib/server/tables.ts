@@ -128,6 +128,8 @@ export interface ConsoleTables {
 
   pending(): Promise<PendingItem[]>;
   insertApproval(item: string, a: Assertion): Promise<void>;
+  /** Whether a credential is one of the console's sign-in passkeys, not the approval one. */
+  isSignInPasskey(credentialId: string): Promise<boolean>;
   insertKeyRequest(
     id: string,
     slot: string,
@@ -440,6 +442,13 @@ export class PgConsoleTables implements ConsoleTables {
 
   async insertApproval(item: string, a: Assertion): Promise<void> {
     await this.store.insert(approvals).values({ item, ...a });
+  }
+
+  async isSignInPasskey(credentialId: string): Promise<boolean> {
+    const rows = await this.rows("SELECT 1 FROM web.passkey WHERE credential_id = $1", [
+      credentialId,
+    ]);
+    return rows.length > 0;
   }
 
   async insertKeyRequest(

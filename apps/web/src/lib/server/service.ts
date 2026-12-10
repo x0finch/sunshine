@@ -420,11 +420,24 @@ export class ConsoleService {
     return (await this.t.pending()).find((p) => p.id === item) ?? null;
   }
 
+  /**
+   * The browser offers every passkey of this site when an approval is signed, sign-in ones
+   * included; one of those would only be refused later by the machine that checks it, after
+   * the page had said it was sent.
+   */
+  private async humanAssertion(value: unknown): Promise<Assertion> {
+    const clean = assertion(value);
+    if (await this.t.isSignInPasskey(clean.credentialId)) {
+      throw bad("这是登录用的通行密钥，不能用来批准；请选用名为 approver 的通行密钥");
+    }
+    return clean;
+  }
+
   async approve(payload: unknown): Promise<void> {
     if (!object(payload)) throw bad("expected an object");
     const item = payload.item;
     if (typeof item !== "string" || !HASH.test(item)) throw bad("bad item id");
-    const clean = assertion(payload.assertion);
+    const clean = await this.humanAssertion(payload.assertion);
     if ((await this.getPending(item)) === null) throw notFound(item);
     await this.t.insertApproval(item, clean);
   }
@@ -433,7 +446,7 @@ export class ConsoleService {
   async register(payload: unknown): Promise<void> {
     if (!object(payload)) throw bad("expected an object");
     const registration = payload.registration;
-    const clean = assertion(payload.assertion);
+    const clean = await this.humanAssertion(payload.assertion);
     const body = object(registration) ? registration.body : undefined;
     if (!object(body) || body.version !== 2) {
       throw bad("version 1 is retired: a strategy is put live by its manifest");
@@ -475,7 +488,7 @@ export class ConsoleService {
    */
   async resume(payload: unknown): Promise<void> {
     if (!object(payload)) throw bad("expected an object");
-    const clean = assertion(payload.assertion);
+    const clean = await this.humanAssertion(payload.assertion);
     const problems = resumeProblems(payload.resume);
     if (problems.length > 0) throw bad(`not a resume: ${problems[0]}`);
     const r = payload.resume as { id: string; body: ResumeBody };
@@ -496,7 +509,7 @@ export class ConsoleService {
   async submitKeys(payload: unknown): Promise<void> {
     if (!object(payload)) throw bad("expected an object");
     const request = payload.request;
-    const clean = assertion(payload.assertion);
+    const clean = await this.humanAssertion(payload.assertion);
     const body = object(request) ? request.body : undefined;
     if (!object(body) || body.version !== 2) {
       throw bad("version 1 is retired: a key fills a slot of a manifest");
