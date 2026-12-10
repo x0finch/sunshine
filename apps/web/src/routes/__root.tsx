@@ -1,6 +1,6 @@
 import { LocaleProvider, type LocaleMessages } from "@sunshine/ui/lib/i18n";
 import { HeadContent, Outlet, Scripts, createRootRoute } from "@tanstack/react-router";
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import css from "../styles.css?url";
 
 // The tokens in @sunshine/ui switch on a `dark` class. The console has no theme setting of its
@@ -39,13 +39,24 @@ export const Route = createRootRoute({
     scripts: [{ children: FOLLOW_SYSTEM_THEME }],
     links: [{ rel: "stylesheet", href: css }],
   }),
-  component: () => (
+  component: Root,
+  shellComponent: Document,
+});
+
+function Root() {
+  // The page shell that shows while the server wakes (public/sw.js). Not in development, where
+  // the dev server answers at once.
+  useEffect(() => {
+    if (import.meta.env.PROD && "serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js").catch(() => {});
+    }
+  }, []);
+  return (
     <LocaleProvider locale="zh-CN" messages={BEUI_ZH}>
       <Outlet />
     </LocaleProvider>
-  ),
-  shellComponent: Document,
-});
+  );
+}
 
 function Document({ children }: { children: ReactNode }) {
   return (
