@@ -147,8 +147,9 @@ page, which does not show it again, and set it as the secret `APPROVAL_PASSKEY` 
 `sunshine-engine` and `sunshine-signer`: the console signs you in with the passkey it
 registered, never with that secret, and only the engine and the signer read it. After that
 the console offers only **用通行密钥登录** (sign in with passkey). Its **通行密钥** page shows the
-credential id the engine and the signer each have, and 已设置 when they agree; it can also
-create a new approval passkey to replace that value.
+credential id the engine and the signer each have, and 已设置 when they agree. To change the
+passkey, delete the row of `web.passkey` as the schema's owner and set the console up again:
+it offers the new value then.
 
 Do this right after the first deploy: until a passkey is registered, whoever opens the
 console first registers it. If the page already says it is set up and you did not do it,
