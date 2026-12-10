@@ -139,7 +139,10 @@ Removed in this version: `ENGINE_URL`, `ENGINE_CONTROL_TOKEN`, `WEB_DATABASE_URL
 (`flyctl secrets unset ...`); they are read by nothing.
 
 Sign up with an allowed email (a password of 12 characters or more), open **通行密钥** (passkey) and
-create the approval passkey (**创建通行密钥**). Copy the credential id and public key it shows.
+create the approval passkey (**创建通行密钥**). The page then prints two `fly secrets set`
+commands that give the engine and the signer the same `APPROVAL_PASSKEY`, with `rpId` and
+`origin` taken from the address you opened the console at. Run both in a terminal before you
+leave the page; it does not show them again.
 
 Optional settings: `MCP_REQUESTS_PER_MINUTE` (60) and `MCP_ORDER_REQUESTS_PER_MINUTE` (6),
 the most one agent may send over MCP; see "Connecting an agent" below.
