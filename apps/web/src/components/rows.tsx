@@ -59,6 +59,8 @@ export function Entry(props: {
   name: string;
   state: string;
   actions?: ReactNode;
+  /** One of its actions is under way: they stay in view until it ends. */
+  busy?: boolean;
   children: ReactNode;
 }) {
   return (
@@ -72,7 +74,9 @@ export function Entry(props: {
       </div>
       <div className="col-span-full flex flex-col gap-4">{props.children}</div>
       {props.actions !== undefined && (
-        <div className="col-span-full flex flex-wrap gap-4 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 sm:col-span-1 sm:col-start-2 sm:row-start-1 [@media(hover:none)]:opacity-100">
+        <div
+          className={`col-span-full flex flex-wrap gap-4 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 sm:col-span-1 sm:col-start-2 sm:row-start-1 [@media(hover:none)]:opacity-100 ${props.busy ? "opacity-100" : "opacity-0"}`}
+        >
           {props.actions}
         </div>
       )}
