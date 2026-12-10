@@ -4,7 +4,7 @@
     roles.py grant <urls-file>                gives each role that cannot log in a password
     roles.py take-back <urls-file> [app...]   takes back the logins of every app not named
 
-The owner URLs come from MAIN_OWNER_URL, ITEM_STORE_OWNER_URL and SIGNER_DB_OWNER_URL in the
+The owner URLs come from MAIN_DB_ADMIN_URL, ITEM_STORE_DB_ADMIN_URL and SIGNER_DB_ADMIN_URL in the
 environment, and no URL or password is ever a program argument. A password is generated
 here and reaches the server only as a SCRAM-SHA-256 verifier computed here (what psql's
 \\password does), so neither the server nor its statement log holds it in clear.
@@ -23,9 +23,9 @@ import psycopg
 from psycopg import sql
 
 OWNERS = {
-    "main": "MAIN_OWNER_URL",
-    "items": "ITEM_STORE_OWNER_URL",
-    "signer": "SIGNER_DB_OWNER_URL",
+    "main": "MAIN_DB_ADMIN_URL",
+    "items": "ITEM_STORE_DB_ADMIN_URL",
+    "signer": "SIGNER_DB_ADMIN_URL",
 }
 # role, database, Fly app, the app's secret that holds the role's URL
 ROLES = (

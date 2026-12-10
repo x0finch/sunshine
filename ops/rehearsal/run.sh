@@ -44,7 +44,7 @@ for d in itemsim mainsim signersim; do psql -q $PG/postgres -c "DROP DATABASE IF
 DBURLS=$S/db-urls.txt; rm -f $DBURLS
 # Every statement is logged, so the report can show no generated password reaches the server.
 psql -q $PG/postgres -c "ALTER SYSTEM SET log_statement = 'all'" -c "SELECT pg_reload_conf()" >/dev/null
-OWNERS="MAIN_OWNER_URL=$PG/mainsim ITEM_STORE_OWNER_URL=$PG/itemsim SIGNER_DB_OWNER_URL=$PG/signersim"
+OWNERS="MAIN_DB_ADMIN_URL=$PG/mainsim ITEM_STORE_DB_ADMIN_URL=$PG/itemsim SIGNER_DB_ADMIN_URL=$PG/signersim"
 roles() { (cd $R/apps/engine && env $OWNERS uv run -q python $R/ops/db/roles.py "$@"); }
 # The server's log: REHEARSAL_PG_LOG names a command that prints it, else a postgres container
 # (CI's service) or the Debian package's log file.
