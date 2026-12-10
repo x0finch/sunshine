@@ -348,6 +348,41 @@ describe("keys and sequence", () => {
     expect(detail(stranger)).toMatch("strategy Other-003 is not registered");
   });
 
+  it("refuses a manifest on a uid another strategy holds under another name, live or taken off", async () => {
+    const s = await live();
+    const uid = HOSTED.subaccount_uid;
+    enable({ ...HOSTED, id: "Other-001", subaccount: "other" });
+    await s.tick();
+    expect(w.alerts.join("\n")).toMatch(`refused: subaccount uid ${uid} belongs to ${STRATEGY}`);
+    register({ action: "disable", manifest_hash: manifestHash(HOSTED) });
+    await s.tick();
+    // Taken off, it may still hold positions there; a restart remembers it.
+    const restarted = w.signer();
+    await restarted.start();
+    enable({ ...HOSTED, id: "Other-002", subaccount: "other" });
+    await restarted.tick();
+    expect(w.alerts.join("\n")).toMatch(`refused: subaccount uid ${uid} belongs to ${STRATEGY}`);
+    const stranger = open({ size: "1" }, { strategy: "Other-002", subaccount: "other" });
+    await restarted.tick();
+    expect(detail(stranger)).toMatch("strategy Other-002 is not registered");
+    // On a uid of its own, the same strategy is taken.
+    enable({ ...HOSTED, id: "Other-003", subaccount: "other", subaccount_uid: "448899" });
+    await restarted.tick();
+    expect(w.alerts.join("\n")).not.toMatch(/Other-003.*refused|refused.*Other-003/);
+    expect(restarted.manifest("Other-003")?.subaccount_uid).toBe("448899");
+  });
+
+  it("refuses a new version that moves the strategy to another uid", async () => {
+    const s = await live();
+    const moved = { ...HOSTED, subaccount_uid: "448899", previous: manifestHash(HOSTED) };
+    enable(moved);
+    await s.tick();
+    expect(w.alerts.join("\n")).toMatch(
+      `refused: ${STRATEGY} trades in subaccount uid ${HOSTED.subaccount_uid}; a new subaccount is a new strategy`,
+    );
+    expect(s.manifest(STRATEGY)).toEqual(HOSTED);
+  });
+
   it("refuses a first enable that names a previous manifest", async () => {
     const s = w.signer();
     await s.start();
