@@ -2,7 +2,9 @@ import { Button } from "@sunshine/ui/components/motion/button";
 import { startRegistration } from "@simplewebauthn/browser";
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
+import { Code } from "@/components/code";
 import { Row, Rows, Title } from "@/components/rows";
+import { approvalPasskeyCommands } from "@/lib/approval-passkey";
 import { errorText } from "@/lib/error-text";
 
 export const Route = createFileRoute("/_authed/passkey")({
@@ -18,8 +20,9 @@ const random = () => {
     .replace(/=+$/, "");
 };
 
-// Creates the approval passkey. Its public key goes into the signer's deploy config by hand;
-// nothing here registers it anywhere, so this page cannot change who may approve.
+// Creates the approval passkey and prints the commands that give it to the engine and the
+// signer. Nothing here registers it anywhere, so this page cannot change who may approve:
+// a human runs those commands.
 function Passkey() {
   const [result, setResult] = useState<{ credentialId: string; publicKey: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -55,6 +58,23 @@ function Passkey() {
             {result.publicKey}
           </Row>
         </Rows>
+      )}
+      {result && (
+        <>
+          <p className="text-sm">
+            在电脑终端里执行下面两条命令，把它交给引擎和签名机（每条会让对应应用重启一次）。这个页面一刷新就不再显示，请现在复制。
+          </p>
+          <Code
+            name="设置审批通行密钥"
+            path="commands.sh"
+            text={approvalPasskeyCommands({
+              credentialId: result.credentialId,
+              publicKeySpki: result.publicKey,
+              rpId: location.hostname,
+              origin: location.origin,
+            })}
+          />
+        </>
       )}
       {error && <p className="text-sm text-destructive">{error}</p>}
     </>
