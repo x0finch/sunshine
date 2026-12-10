@@ -13,6 +13,7 @@ import { getAgentStrategy, intakeKeys, submitKeys, type Json } from "@/lib/serve
 import { shortCode } from "@/lib/short-code";
 import { slotStatus } from "@/lib/slots";
 import { stateText } from "@/lib/strategy-state";
+import { head } from "@/lib/titles";
 
 export const Route = createFileRoute("/_authed/keys_/$strategy")({
   loader: async ({ params }) => {
@@ -22,7 +23,7 @@ export const Route = createFileRoute("/_authed/keys_/$strategy")({
     ]);
     return { recipients, found };
   },
-  head: () => ({ meta: [{ title: "密钥 · Sunshine" }] }),
+  head,
   component: SlotKeys,
 });
 

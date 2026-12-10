@@ -5,9 +5,13 @@ import { ApprovalValue } from "@/components/approval-value";
 import { Title } from "@/components/rows";
 import { authClient } from "@/lib/auth-client";
 import { consoleInitialized } from "@/lib/server/console-fns";
+import { signedIn } from "@/lib/session";
+import { head } from "@/lib/titles";
 
 export const Route = createFileRoute("/login")({
-  head: () => ({ meta: [{ title: "登录 · Sunshine" }] }),
+  head,
+  // Signed out, or sent here by a server function that found no session.
+  beforeLoad: () => signedIn.forget(),
   loader: () => consoleInitialized(),
   component: Login,
 });

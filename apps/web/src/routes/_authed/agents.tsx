@@ -8,10 +8,11 @@ import { Entry, Row, Rows, Title } from "@/components/rows";
 import { errorText } from "@/lib/error-text";
 import { createAgent, listAgents, renewAgent, revokeAgent } from "@/lib/server/agent-fns";
 import type { Identity } from "@/lib/server/agents";
+import { head } from "@/lib/titles";
 
 export const Route = createFileRoute("/_authed/agents")({
   loader: () => listAgents(),
-  head: () => ({ meta: [{ title: "Agents · Sunshine" }] }),
+  head,
   component: Agents,
 });
 

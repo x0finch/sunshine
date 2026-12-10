@@ -23,6 +23,7 @@ import { shortCode } from "@/lib/short-code";
 import { TEMPLATES, formProblem, type TemplateForm } from "@/lib/template";
 import { startFromTemplate } from "@/lib/server/template-fns";
 import { stateText } from "@/lib/strategy-state";
+import { head } from "@/lib/titles";
 
 export const Route = createFileRoute("/_authed/strategies")({
   loader: async () => {
@@ -35,7 +36,7 @@ export const Route = createFileRoute("/_authed/strategies")({
     const retired = all.filter((s) => s.kind === "rule") as unknown as RetiredRow[];
     return { retired, agents, resumable };
   },
-  head: () => ({ meta: [{ title: "策略 · Sunshine" }] }),
+  head,
   component: Strategies,
 });
 

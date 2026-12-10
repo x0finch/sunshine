@@ -14,10 +14,11 @@ import { review, type Review } from "@/lib/review";
 import { getReview, submitRegistration, type Json } from "@/lib/server/console-fns";
 import { shortCode } from "@/lib/short-code";
 import { stateText } from "@/lib/strategy-state";
+import { head } from "@/lib/titles";
 
 export const Route = createFileRoute("/_authed/manifest/$hash")({
   loader: ({ params }) => getReview({ data: params.hash }),
-  head: () => ({ meta: [{ title: "审核策略 · Sunshine" }] }),
+  head,
   component: ManifestReview,
 });
 

@@ -9,10 +9,11 @@ import { describe } from "@/lib/describe";
 import { errorText } from "@/lib/error-text";
 import { hexToBase64Url } from "@/lib/item-hash";
 import { getPending, submitApproval } from "@/lib/server/console-fns";
+import { head } from "@/lib/titles";
 
 export const Route = createFileRoute("/_authed/approve/$id")({
   loader: ({ params }) => getPending({ data: params.id }),
-  head: () => ({ meta: [{ title: "审批订单 · Sunshine" }] }),
+  head,
   component: Approve,
 });
 
