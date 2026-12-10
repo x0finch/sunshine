@@ -1,3 +1,4 @@
+import { Button } from "@sunshine/ui/components/motion/button";
 import { Tabs, TabsList, TabsTrigger } from "@sunshine/ui/components/motion/tabs";
 import {
   Outlet,
@@ -6,6 +7,7 @@ import {
   useNavigate,
   useRouterState,
 } from "@tanstack/react-router";
+import { authClient } from "@/lib/auth-client";
 import { currentUser } from "@/lib/server/console-fns";
 
 const NAV = [
@@ -25,8 +27,12 @@ const sectionOf = (pathname: string): Section =>
 function Nav() {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const navigate = useNavigate();
+  const signOut = async () => {
+    await authClient.signOut();
+    await navigate({ to: "/login" });
+  };
   return (
-    <nav aria-label="主导航" className="-mx-1">
+    <nav aria-label="主导航" className="-mx-1 flex items-center justify-between gap-4">
       <Tabs
         value={sectionOf(pathname)}
         onValueChange={(to) => void navigate({ to: to as Section })}
@@ -39,6 +45,9 @@ function Nav() {
           ))}
         </TabsList>
       </Tabs>
+      <Button variant="ghost" size="sm" onClick={() => void signOut()}>
+        登出
+      </Button>
     </nav>
   );
 }
