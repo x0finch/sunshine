@@ -6,7 +6,7 @@ import { getRequestHeaders } from "@tanstack/react-start/server";
 import { identityNames } from "./agents.ts";
 import type { Json } from "../json.ts";
 import type { RiskFile, StoredManifest, StrategyDetail } from "../review.ts";
-import { auth } from "./auth.ts";
+import { auth, initialized } from "./auth.ts";
 import { consoleService } from "./console.ts";
 import {
   gatherAgentStrategies,
@@ -71,6 +71,9 @@ export const submitApproval = createServerFn({ method: "POST" })
     await signedIn();
     await shown(() => consoleService().approve(data));
   });
+
+/** For the sign-in page, before anyone is signed in: whether a passkey is registered yet. */
+export const consoleInitialized = createServerFn({ method: "GET" }).handler(() => initialized());
 
 export const currentUser = createServerFn({ method: "GET" }).handler(async () => {
   const session = await auth().api.getSession({ headers: getRequestHeaders() });
@@ -140,6 +143,11 @@ export const getAgentStrategy = createServerFn({ method: "GET" })
   });
 
 /** The engine's halted or reducing strategies and the signer's state, for a resume. */
+export const getApprovalPasskeys = createServerFn({ method: "GET" }).handler(async () => {
+  await signedIn();
+  return shown(() => consoleService().approvalPasskeys());
+});
+
 export const listResumable = createServerFn({ method: "GET" }).handler(async () => {
   await signedIn();
   return shown(() => consoleService().resumable());

@@ -53,7 +53,6 @@ line BETTER_AUTH_SECRET "控制台登录会话密钥" "$AUTH_SECRET"
 line SIGNER_INTAKE_PUBLIC_KEY "签名机收件公钥（浏览器用它加密交易密钥）" "$signer_PUB"
 line SUPERVISOR_INTAKE_PUBLIC_KEY "引擎收件公钥（浏览器用它加密只读密钥）" "$engine_PUB"
 line BETTER_AUTH_URL "控制台网址，自己填" "https://sunshine-console.fly.dev（或你的域名）"
-line ALLOWED_EMAILS "允许登录的邮箱，自己填，多个用逗号隔开" "你的邮箱"
 
 cat <<EOF
 

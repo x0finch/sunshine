@@ -127,29 +127,33 @@ async function type(locator, text) {
     );
   }
 
-  await go(page, `${base}/login`, "1. Sign up on the console (the email is on the allow list)");
-  await page.getByRole("button", { name: "创建账号" }).click();
-  await type(page.getByLabel("邮箱"), "me@example.com");
-  await type(page.getByLabel("密码", { exact: true }), "a-long-sim-password");
-  await page.locator("form").getByRole("button", { name: "创建账号" }).click();
-  await page.waitForURL(`${base}/`);
-  await say(page, "Signed in: no approvals waiting yet");
-  log("signed up");
-
-  await go(page, `${base}/passkey`, "2. Create the approval passkey (Face ID on the phone)");
+  await go(page, `${base}/login`, "1. A console nobody has set up: create its passkey (Face ID on the phone)");
   await page.getByRole("button", { name: "创建通行密钥" }).click();
-  const dd = page.locator("dd");
-  await dd.nth(1).waitFor();
-  const credentialId = (await dd.nth(0).innerText()).trim();
-  const publicKeySpki = (await dd.nth(1).innerText()).trim();
-  await say(page, "Its public key goes into the signer's and the supervisor's config");
+  const value = (label) =>
+    page.locator("dt", { hasText: new RegExp(`^${label}$`) }).locator("xpath=following-sibling::dd[1]");
+  const approval = page.getByTestId("approval-passkey");
+  await approval.waitFor();
+  const credentialId = (await value("credentialId").innerText()).trim();
+  const passkeyValue = (await approval.innerText()).trim();
+  await say(page, "The same passkey approves once its value is set on the supervisor and the signer");
   await page.screenshot({ path: `${dir}/1-passkey.png` });
   log("passkey created", credentialId.slice(0, 12));
+  fs.writeFileSync(`${dir}/passkey.json`, passkeyValue);
 
-  fs.writeFileSync(
-    `${dir}/passkey.json`,
-    JSON.stringify({ credentialId, publicKeySpki, rpId: "localhost", origin: base }),
-  );
+  await page.getByRole("button", { name: "进入控制台" }).click();
+  await page.waitForURL(`${base}/`);
+  log("signed in with the passkey just registered");
+
+  // Signing out and in again: the console now offers sign-in only.
+  await page.context().clearCookies();
+  await go(page, `${base}/login`, "2. Sign in again with the same passkey");
+  if ((await page.getByRole("button", { name: "创建通行密钥" }).count()) !== 0) {
+    throw new Error("a set-up console still offers to create a passkey");
+  }
+  await page.getByRole("button", { name: "用通行密钥登录" }).click();
+  await page.waitForURL(`${base}/`);
+  await say(page, "Signed in: no approvals waiting yet");
+  log("signed in again");
   log("passkey config written; waiting for the signer config");
   for (let i = 0; i < 120 && !fs.existsSync(`${dir}/signer.json`); i++) await page.waitForTimeout(500);
   await page.waitForTimeout(video ? 2500 : 0);
@@ -157,6 +161,21 @@ async function type(locator, text) {
     ["Supervisor (engine machine)", logLines("supervisor.log", /arb\.supervisor|control API/)],
     ["Signer", logLines("signer.log", /./)],
   ]);
+
+  // Both verifiers report the passkey they were deployed with; the page says they agree.
+  await go(page, `${base}/passkey`, "The passkey page shows what the engine and the signer have");
+  for (let i = 0; i < 60; i++) {
+    if ((await page.getByText("已设置", { exact: true }).count()) > 0) break;
+    await page.waitForTimeout(1000);
+    await page.reload();
+  }
+  await page.getByText("已设置", { exact: true }).waitFor({ timeout: 1000 });
+  for (const label of ["引擎", "签名机"]) {
+    const shown = (await value(label).innerText()).trim();
+    if (shown !== credentialId) throw new Error(`${label} reports ${shown}, not ${credentialId}`);
+  }
+  await page.screenshot({ path: `${dir}/1b-passkey-set.png` });
+  log("both verifiers report the passkey");
 
   // The built-in option seller is a template the release ships: a human starts it, on the
   // subaccount that holds its funds, as a submission of its own.

@@ -31,7 +31,13 @@ from arb.obs.outbox import Outbox
 from arb.rehearsal import refuse_outside_rehearsal
 from arb.runtime.okx_rest import key_config
 from arb.supervisor import passkey, sandbox
-from arb.supervisor.agents import AgentRun, PgManifestStore, prepare, publish_risk_files
+from arb.supervisor.agents import (
+    AgentRun,
+    PgManifestStore,
+    prepare,
+    publish_approval_passkey,
+    publish_risk_files,
+)
 from arb.supervisor.cgroups import Cgroups
 from arb.supervisor.envelope import intake_key
 from arb.supervisor.hosted import HostedLauncher
@@ -154,6 +160,13 @@ def run() -> None:
     except Exception:
         # Off the order path: until they are there, the console approves no manifest.
         log.exception("the risk files could not be written to the main database")
+    try:
+        publish_approval_passkey(
+            main_dsn, approval_passkey.credential_id if approval_passkey else None
+        )
+    except Exception:
+        # Display only: the console's passkey page then says it does not know.
+        log.exception("the approval passkey could not be written to the main database")
 
     def make_item_key(strategy: str) -> str:
         secrets.item_key_seed(strategy)

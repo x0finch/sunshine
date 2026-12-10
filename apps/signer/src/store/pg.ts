@@ -20,6 +20,7 @@ import {
   receipts,
   registrations,
   resumes,
+  signerPasskey,
   signerStatus,
 } from "./schema.ts";
 
@@ -38,6 +39,16 @@ export class PgItemStore implements ItemStore, KeyRequestStore, ResumeStore {
         signature: r.signature,
       },
     }));
+  }
+
+  async publishPasskey(credentialId: string | null): Promise<void> {
+    await this.db
+      .insert(signerPasskey)
+      .values({ credentialId })
+      .onConflictDoUpdate({
+        target: signerPasskey.one,
+        set: { credentialId, updatedAt: new Date() },
+      });
   }
 
   async publishStatus(state: string, reason: string): Promise<void> {

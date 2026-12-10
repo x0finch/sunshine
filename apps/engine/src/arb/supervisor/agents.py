@@ -145,6 +145,17 @@ def publish_risk_files(dsn: str) -> list[str]:
     return list(found)
 
 
+def publish_approval_passkey(dsn: str, credential_id: str | None) -> None:
+    """Write which approval passkey this supervisor was deployed with, for the console to show."""
+    with psycopg.connect(dsn) as conn:
+        conn.execute(
+            "INSERT INTO approval_passkey (credential_id) VALUES (%s) "
+            "ON CONFLICT (one) DO UPDATE SET credential_id = EXCLUDED.credential_id, "
+            "written_at = now()",
+            (credential_id,),
+        )
+
+
 def content_problem(manifest: Mapping[str, Any], store: ManifestStore) -> str | None:
     """Why what the manifest names cannot be found as approved, or None."""
     risk = risk_file_problem(manifest["risk"])

@@ -21,8 +21,13 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # No CI here: what reaches a release branch has passed CI on its pull request.
+  # No CI here: what reaches a release branch has passed CI on its pull request. The rehearsal
+  # runs first, on what is about to be deployed.
+  rehearsal:
+    uses: ./.github/workflows/rehearsal.yml
+
   migrate:
+    needs: rehearsal
     runs-on: ubuntu-latest
     environment: release
     timeout-minutes: 20
