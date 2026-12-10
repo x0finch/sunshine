@@ -124,6 +124,13 @@ Rules about what a reader already holds, run by the signer and the supervisor:
 - **disable**: its `manifest_hash` must be the hash of the manifest approved and live.
 - **subaccount**: an item version 2 and a key request version 2 repeat the manifest's
   `subaccount` for the human and the digest; a reader refuses one that differs.
+- **one account, one strategy**: an enable is refused when another strategy holds its
+  `subaccount` name or its `subaccount_uid` (a manifest of that strategy was approved, live or
+  taken off since), and when it changes the `subaccount_uid` its strategy's last approved
+  manifest names. The console refuses such a manifest when it is stored. A strategy left by
+  the retired version 1 has no manifest and holds no uid. The uid part is
+  `subaccount_uid_problem` (`arb.items.contracts`) and `subaccountUidProblem`
+  (`apps/signer/src/contracts.ts`), given the manifest last approved for each strategy.
 
 Vectors: `vectors/manifest.json`, `code_bundle.json`, `registration.v2.json`, `item.v2.json`,
 `order_request.json` (from `uv run python scripts/make_manifest_vectors.py` in `apps/engine`,
@@ -131,7 +138,9 @@ then `pnpm exec vp fmt contracts` from the root so the diff shows only what chan
 and `key_intake.v2.json` (then `node scripts/make-intake-vector-v2.ts` in `apps/signer`,
 which keeps the test keys and plaintext the file already holds).
 Each file lists valid cases with their hashes and invalid cases, each marked with what
-refuses it: the schema, or the rules above (`"by": "code"`).
+refuses it: the schema, or the rules above (`"by": "code"`). `registration.v2.json` also
+lists `held` cases (`"by": "held"`): a registration, the manifests a reader holds, and the
+`problem` the uid rule answers (null when it accepts).
 
 ## Templates
 
