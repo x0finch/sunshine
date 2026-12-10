@@ -23,6 +23,8 @@ has "strategy processes' role .* reading sealed keys: .*permission denied" "a st
 has 'item store role reading the signer.s database: .*(denied|FATAL|failed)' "the item store's role reaches the signer's database"
 has "laid out: 0 times" "unapproved code was laid out"
 has 'version 1 registrations and items: 0 registrations, 0 items' "a version 1 row was written"
+has 'migrations run again \(#50\): roles given a login: 0; component passwords: unchanged; console schema owner can log in: f$' \
+  "a second migration run changed a role, or a component's password stopped working"
 has 'resume with a passkey \(#48 A4\): Agent-Hosted-001 after the passkey resume: ACTIVE' \
   "a halted strategy did not come back with the human's passkey"
 exit $bad

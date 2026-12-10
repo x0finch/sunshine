@@ -14,9 +14,7 @@ from pathlib import Path
 
 import psycopg
 
-PG, HOST, ENGINE = sys.argv[1], sys.argv[2], sys.argv[3]
-CONSOLE_MAIN = f"postgresql://arb_console:console-sim@{HOST}/mainsim"
-CONSOLE_ITEMS = f"postgresql://item_console:console-items-sim@{HOST}/itemsim"
+PG, HOST, ENGINE, CONSOLE_MAIN, CONSOLE_ITEMS = sys.argv[1:6]
 REMOTE = "Agent-Remote-001"
 
 
