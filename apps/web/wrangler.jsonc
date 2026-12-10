@@ -5,4 +5,6 @@
   "compatibility_flags": ["nodejs_compat"],
   "main": "./src/server.ts",
   "observability": { "enabled": true },
+  // A page navigation that matches no file gets the shell, without running the Worker.
+  "assets": { "not_found_handling": "single-page-application" },
 }

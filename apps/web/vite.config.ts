@@ -12,7 +12,9 @@ export default defineConfig({
       ? []
       : [precompiledSchemas(), cloudflare({ viteEnvironment: { name: "ssr" } })]),
     tailwindcss(),
-    tanstackStart(),
+    // No server rendering: the pages are one static shell (Cloudflare serves it without running
+    // the Worker); the Worker answers the API routes and server functions only.
+    tanstackStart({ spa: { enabled: true, prerender: { outputPath: "/index.html" } } }),
     viteReact(),
   ],
   test: {
