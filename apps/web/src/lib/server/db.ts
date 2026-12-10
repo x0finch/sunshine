@@ -13,8 +13,9 @@ function required(name: string): string {
 }
 
 /**
- * Whether a query failed because its connection was already gone: the database or a network
- * hop dropped it while it sat in the pool, so the statement never reached the server.
+ * Whether a query failed because its connection was gone: the database or a network hop dropped
+ * it, usually while it sat in the pool. The error does not say whether the statement reached
+ * the server first.
  */
 export function deadConnection(e: unknown): boolean {
   if (!(e instanceof Error)) return false;
@@ -23,11 +24,18 @@ export function deadConnection(e: unknown): boolean {
   return /^Connection terminated|is not queryable/.test(e.message);
 }
 
+/** Whether a statement only reads, so that sending it a second time changes nothing. */
+function reads(query: unknown): boolean {
+  const text = typeof query === "string" ? query : (query as { text?: unknown } | null)?.text;
+  return typeof text === "string" && /^\s*select\b/i.test(text);
+}
+
 /**
  * The console's pool. On Fly the machine is suspended when idle and resumed with its memory as
  * it was: a connection the pool kept may have been closed by the database in the meantime,
- * without this process hearing of it. Such a connection costs one transparent retry on a fresh
- * one, never an error on the page. Idle connections are closed after 10 s anyway (pg's own
+ * without this process hearing of it. For a read, such a connection costs one transparent retry
+ * on a fresh one, never an error on the page. A write is not sent again: it may have reached the
+ * server before the connection died, so its error goes to the page and the human decides. Idle connections are closed after 10 s anyway (pg's own
  * default, written out because the reasoning depends on it), long before Fly suspends an idle
  * machine, so in practice the pool is empty when the machine resumes.
  */
@@ -43,7 +51,7 @@ class ConsolePool extends pg.Pool {
     const query = (super.query as (...a: unknown[]) => Promise<unknown>).bind(this);
     if (typeof args.at(-1) === "function") return query(...args);
     return query(...args).catch((e: unknown) => {
-      if (!deadConnection(e)) throw e;
+      if (!deadConnection(e) || !reads(args[0])) throw e;
       return query(...args);
     });
   }

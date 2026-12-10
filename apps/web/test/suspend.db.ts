@@ -6,7 +6,7 @@ import net from "node:net";
 import { afterAll, beforeAll, describe, expect, test } from "vite-plus/test";
 import { initialized } from "@/lib/server/auth";
 import { consoleService } from "@/lib/server/console";
-import { closeDatabases } from "@/lib/server/db";
+import { closeDatabases, mainPool } from "@/lib/server/db";
 import { asAdmin, freshDatabases } from "./helpers/console.ts";
 
 /** A network hop between the console and PostgreSQL that can lose every connection it carries. */
@@ -88,6 +88,17 @@ describe("after the machine resumes", () => {
     expect(await consoleService().pending()).toEqual([]);
     // Each answered over one new connection: the dead one cost one retry, nothing more.
     expect(main.opened() + items.opened()).toBe(before + 2);
+  });
+
+  test("a statement that is not a read is not sent a second time", async () => {
+    await mainPool().query("SELECT 1");
+    const before = main.opened();
+    main.forget();
+    // It may have reached the database before the connection died: sending it again could
+    // apply it twice.
+    await expect(mainPool().query("DO $$ BEGIN END $$")).rejects.toThrow();
+    expect(main.opened()).toBe(before);
+    expect((await mainPool().query("SELECT 1 AS one")).rows).toEqual([{ one: 1 }]);
   });
 
   test("a connection the database ends while idle does not end the process", async () => {

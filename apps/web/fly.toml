@@ -15,7 +15,7 @@ force_https = true
 # instead of a cold start of several. Suspend needs at most 2 GB of memory, no swap and no
 # schedule (docs.fly.io/reference/suspend-resume); the [[vm]] below has none of those. A deploy
 # discards the snapshot, so the first request after one is a cold start. Pooled database
-# connections a resume finds dead are retried (src/lib/server/db.ts).
+# connections a resume finds dead cost a read one retry (src/lib/server/db.ts).
 auto_stop_machines = "suspend"
 auto_start_machines = true
 min_machines_running = 0

@@ -43,6 +43,7 @@ function Nav() {
   return (
     <nav aria-label="主导航" className="-mx-1 flex items-center justify-between gap-4">
       <Tabs
+        className="min-w-0"
         value={sectionOf(pathname)}
         onValueChange={(to) => void navigate({ to: to as Section })}
       >
@@ -57,6 +58,7 @@ function Nav() {
       <StatefulButton
         variant="ghost"
         size="sm"
+        className="shrink-0"
         state={leaving ? "loading" : "idle"}
         loadingText="正在登出"
         onClick={() => void signOut()}
