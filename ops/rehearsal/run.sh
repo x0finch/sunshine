@@ -105,6 +105,8 @@ const [, passkeyPath, out] = process.argv;
 const passkey = JSON.parse(require("fs").readFileSync(passkeyPath, "utf8"));
 require("fs").writeFileSync(out, JSON.stringify({
   env: "preview", passkey,
+  // 2 s instead of 10: nothing here acts during a hold, and every approval waits one out.
+  approval_hold_seconds: 2,
   rules: { instruments: ["BTC-USD-"], maxSize: "1", priceBand: 0.2 },
 }, null, 2));' $S/passkey.json $S/signer.json.tmp && mv $S/signer.json.tmp $S/signer.json
 
