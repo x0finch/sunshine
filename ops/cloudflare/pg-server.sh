@@ -7,6 +7,10 @@ url=${CPU_TEST_DATABASE_URL:?CPU_TEST_DATABASE_URL is not set}
 rest=${url#*://}
 server=${rest%%/*}
 server=${server%%\?*}
+# Neon's pooled endpoint (host label ending in -pooler) refuses startup options, and the
+# rehearsal sets createrole_self_grant through PGOPTIONS; the same host without -pooler is
+# Neon's direct endpoint.
+case $server in *-pooler.*) server=${server/-pooler./.} ;; esac
 path=
 case $rest in */*) path=${rest#*/} ;; esac
 db=${path%%\?*}
