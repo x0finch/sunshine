@@ -27,9 +27,11 @@ funds; `sunshine-sandbox` paper-trades candidate strategies on live market data.
    console may set lower values; raising one within its cap needs a passkey-signed
    approval, and the gate applies the lower of the two. The signing machine's rules are
    risk limits too, and it verifies the approval itself before loosening one.
-5. **The live app is human-controlled.** Deploying a release, enabling a live strategy,
-   putting a strategy code version live and resuming from HALTED need a human's
-   passkey-signed approval every time. Strategy code an agent submits runs on the service
+5. **The live app is human-controlled.** Enabling a live strategy, putting a strategy code
+   version live and resuming from HALTED need a human's passkey-signed approval every time.
+   Deploying a release needs a human reviewer's approval of the GitHub environment `release`
+   every time (workflow **Release**); whoever can get a run approved there can deploy to
+   every app, the signing machine included. Strategy code an agent submits runs on the service
    only after a human has reviewed that exact version; agents test their code outside the
    service, on machines that hold no key. A live strategy trades only through its own
    `OrderRouter`, within limits a human approved. The `OrderRouter` hands every order to
@@ -109,7 +111,7 @@ a strategy gets its collaborators through `runtime/shared.py`.
 - The risk gate re-reads positions, equity, quotes and contract terms itself. It does not
   trust numbers computed by a strategy.
 - The trading state only tightens automatically (ACTIVE → REDUCING → HALTED). Only a human
-  moves it back (`python -m arb.cli resume`).
+  moves it back, with a passkey-signed resume from the console.
 - The main database, dashboards and alerts sit off the order path: a failure there is
   reported and never blocks or breaks an order. The item store is the one database on it:
   the signing machine trusts nothing there that it cannot verify by signature, and when its

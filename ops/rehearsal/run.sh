@@ -39,23 +39,30 @@ set -a; . "$S/keys.env"; set +a
 echo "work directory: $S"
 pkill -f "fake-okx.mjs"; docker rm -f sim-web sim-sup sim-signer >/dev/null 2>&1; sleep 1
 for d in itemsim mainsim signersim; do psql -q $PG/postgres -c "DROP DATABASE IF EXISTS $d" -c "CREATE DATABASE $d" 2>/dev/null; done
-(cd $R/apps/signer && ITEM_STORE_OWNER_URL=$PG/itemsim pnpm -s db:migrate)
-psql -q $PG/itemsim -c "ALTER ROLE item_engine LOGIN PASSWORD 'engine-sim'; ALTER ROLE item_signer LOGIN PASSWORD 'signer-sim'; ALTER ROLE item_supervisor LOGIN PASSWORD 'supervisor-sim'; ALTER ROLE item_console LOGIN PASSWORD 'console-items-sim';"
-(cd $R/apps/signer && SIGNER_DB_OWNER_URL=$PG/signersim pnpm -s db:migrate:signer)
-psql -q $PG/signersim -c "ALTER ROLE signer_state LOGIN PASSWORD 'state-sim';"
-(cd $R/apps/engine && DATABASE_URL=$PG/mainsim uv run -q python -m arb.cli migrate 2>/dev/null)
-# The console's schema of the main database belongs to a role of its own, which runs its
-# migrations after the engine's and holds nothing in the engine's schema.
-psql -q $PG/mainsim -c "DO \$\$ BEGIN CREATE ROLE console_owner; EXCEPTION WHEN duplicate_object THEN NULL; END \$\$;" \
-  -c "ALTER ROLE console_owner LOGIN PASSWORD 'console-owner-sim'; GRANT CREATE ON DATABASE mainsim TO console_owner;"
-(cd $R/apps/web && CONSOLE_SCHEMA_OWNER_URL=postgresql://console_owner:console-owner-sim@$H/mainsim pnpm -s db:migrate)
-psql -q $PG/mainsim -c "ALTER ROLE arb_supervisor LOGIN PASSWORD 'arbsup-sim'; ALTER ROLE arb_console LOGIN PASSWORD 'console-sim'; ALTER ROLE arb_strategy LOGIN PASSWORD 'strategy-sim';"
+# The same script the Release workflow runs (#50); the URLs it hands out are the only
+# passwords the components get.
+DBURLS=$S/db-urls.txt; rm -f $DBURLS
+# Every statement is logged, so the report can show no generated password reaches the server.
+psql -q $PG/postgres -c "ALTER SYSTEM SET log_statement = 'all'" -c "SELECT pg_reload_conf()" >/dev/null
+OWNERS="MAIN_OWNER_URL=$PG/mainsim ITEM_STORE_OWNER_URL=$PG/itemsim SIGNER_DB_OWNER_URL=$PG/signersim"
+roles() { (cd $R/apps/engine && env $OWNERS uv run -q python $R/ops/db/roles.py "$@"); }
+# The server's log: REHEARSAL_PG_LOG names a command that prints it, else a postgres container
+# (CI's service) or the Debian package's log file.
+pglog() {
+  if [ -n "${REHEARSAL_PG_LOG:-}" ]; then eval "$REHEARSAL_PG_LOG"
+  elif c=$(docker ps -q --filter ancestor=postgres:17 | head -1) && [ -n "$c" ]; then docker logs "$c" 2>&1
+  else cat /var/log/postgresql/*.log 2>/dev/null; fi
+}
+# Roles belong to the server and outlive the databases dropped above: start from none that can log in.
+psql -q $PG/postgres -c "DO \$\$ DECLARE r text; BEGIN FOREACH r IN ARRAY ARRAY['arb_supervisor','arb_strategy','arb_console','item_supervisor','item_engine','item_signer','item_console','signer_state'] LOOP IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN EXECUTE format('ALTER ROLE %I NOLOGIN PASSWORD NULL', r); END IF; END LOOP; END \$\$;"
+env $OWNERS bash $R/ops/db/migrate.sh $DBURLS
+url() { awk -v r="$1" '$3 == r { print $4 }' $DBURLS; }
 rm -f $S/agent-token.txt $S/agent-proposed.json $S/agent-orders-done $S/token-revoked $S/agent-finished $S/human-done $S/checks.txt $S/signer.json $S/passkey.json $S/*.png $S/*.log
 
 node $S/fake-okx.mjs > $S/okx.log 2>&1 &
 docker run -d --name sim-web --network host -e PORT=3210 \
-  -e MAIN_DATABASE_URL=postgresql://arb_console:console-sim@$H/mainsim \
-  -e ITEM_STORE_URL=postgresql://item_console:console-items-sim@$H/itemsim \
+  -e MAIN_DATABASE_URL=$(url arb_console) \
+  -e ITEM_STORE_URL=$(url item_console) \
   -e BETTER_AUTH_URL=http://localhost:3210 -e BETTER_AUTH_SECRET=sim-only-secret-sim-only-secret-0123456789 \
   -e ALLOWED_EMAILS=me@example.com \
   -e SIGNER_INTAKE_PUBLIC_KEY=$SIGNER_INTAKE_PUB -e SUPERVISOR_INTAKE_PUBLIC_KEY=$SUPERVISOR_INTAKE_PUB \
@@ -80,13 +87,13 @@ if [ "$(cat /sys/module/apparmor/parameters/enabled 2>/dev/null)" = Y ]; then CO
 # SYS_ADMIN lets the supervisor confine hosted code in namespaces and NET_ADMIN lets it bring
 # up the loopback inside one; /sim holds the run's keys.
 docker run -d --name sim-sup --network host $CONFINE --cap-add SYS_ADMIN --cap-add NET_ADMIN -e HOSTED_HIDE=/sim -v $S:/sim:ro \
-  -e SUPERVISOR_DATABASE_URL=postgresql://arb_supervisor:arbsup-sim@$H/mainsim \
-  -e ITEM_STORE_SUPERVISOR_URL=postgresql://item_supervisor:supervisor-sim@$H/itemsim \
-  -e ITEM_STORE_ENGINE_URL=postgresql://item_engine:engine-sim@$H/itemsim \
+  -e SUPERVISOR_DATABASE_URL=$(url arb_supervisor) \
+  -e ITEM_STORE_SUPERVISOR_URL=$(url item_supervisor) \
+  -e ITEM_STORE_ENGINE_URL=$(url item_engine) \
   -e SUPERVISOR_MASTER_KEY=$SUPERVISOR_MASTER -e SUPERVISOR_INTAKE_KEY=$SUPERVISOR_INTAKE_KEY \
   -e APPROVAL_PASSKEY="$(cat $S/passkey.json)" \
   -e SIGNER_RECEIPT_PUBLIC_KEY=$RECEIPT_PUB \
-  -e DATABASE_URL=postgresql://arb_strategy:strategy-sim@$H/mainsim \
+  -e DATABASE_URL=$(url arb_strategy) \
   -e OKX_REST_BASE_URL=http://localhost:4200 -e HOSTED_STAND_IN_VENUE=1 \
   -e ARB_ENV=rehearsal -e DRY_RUN=false -e TRADING_ENABLED=true sunshine-engine-v2 >/dev/null
 
@@ -104,8 +111,8 @@ require("fs").writeFileSync(out, JSON.stringify({
 cp $S/signer.json $S/signer-config.json; chmod 644 $S/signer-config.json
 docker run -d --name sim-signer --network host -v $S/signer-config.json:/config/signer.json:ro \
   -e SIGNER_CONFIG=/config/signer.json \
-  -e ITEM_STORE_URL=postgresql://item_signer:signer-sim@$H/itemsim -e OKX_BASE_URL=http://localhost:4200 \
-  -e SIGNER_DB_URL=postgresql://signer_state:state-sim@$H/signersim -e SIGNER_RECEIPT_KEY_SEED=$RECEIPT_SEED \
+  -e ITEM_STORE_URL=$(url item_signer) -e OKX_BASE_URL=http://localhost:4200 \
+  -e SIGNER_DB_URL=$(url signer_state) -e SIGNER_RECEIPT_KEY_SEED=$RECEIPT_SEED \
   -e SIGNER_MASTER_KEY=$SIGNER_MASTER -e SIGNER_INTAKE_KEY=$SIGNER_INTAKE_KEY \
   sunshine-signer >/dev/null
 
@@ -128,11 +135,11 @@ docker logs sim-sup > $S/supervisor.log 2>&1; docker logs sim-signer > $S/signer
   psql $PG/mainsim -tAc "SELECT strategy, kind, left(public_info,16), left(sealed,16) FROM strategy_secrets ORDER BY kind" | sed 's/^/  /'
   echo "signer rows holding a plaintext secret: $(psql $PG/signersim -tAc "SELECT count(*) FROM vault_keys v WHERE v::text LIKE '%sim-trade-secret%'")"
   echo "trade keys in the signer's database (subaccount | fingerprint): $(psql $PG/signersim -tAc "SELECT string_agg(subaccount || ' ' || fingerprint, ', ') FROM vault_keys")"
-  echo "item store role reading the signer's database: $(psql postgresql://item_signer:signer-sim@$H/signersim -tAc 'SELECT count(*) FROM vault_keys' 2>&1 | head -1)"
+  echo "item store role reading the signer's database: $(psql "$(url item_signer | sed "s#/itemsim#/signersim#")" -tAc 'SELECT count(*) FROM vault_keys' 2>&1 | head -1)"
   echo "rows holding a plaintext secret: $(psql $PG/mainsim -tAc "SELECT count(*) FROM strategy_secrets WHERE sealed LIKE '%sim-%'") (main), $(psql $PG/itemsim -tAc "SELECT count(*) FROM receipts WHERE body::text LIKE '%sim-%secret%'") (item store)"
-  echo "engine role reading key requests: $(psql postgresql://item_engine:engine-sim@$H/itemsim -tAc 'SELECT count(*) FROM key_requests' 2>&1 | head -1)"
-  echo "supervisor role reading fills: $(psql postgresql://arb_supervisor:arbsup-sim@$H/mainsim -tAc 'SELECT count(*) FROM fills' 2>&1 | head -1)"
-  echo "strategy processes' role (wardens, remote hosts) reading sealed keys: $(psql postgresql://arb_strategy:strategy-sim@$H/mainsim -tAc 'SELECT count(*) FROM strategy_secrets' 2>&1 | head -1)"
+  echo "engine role reading key requests: $(psql "$(url item_engine)" -tAc 'SELECT count(*) FROM key_requests' 2>&1 | head -1)"
+  echo "supervisor role reading fills: $(psql "$(url arb_supervisor)" -tAc 'SELECT count(*) FROM fills' 2>&1 | head -1)"
+  echo "strategy processes' role (wardens, remote hosts) reading sealed keys: $(psql "$(url arb_strategy)" -tAc 'SELECT count(*) FROM strategy_secrets' 2>&1 | head -1)"
   echo "fills recorded (strategy | side | contracts | fee): $(psql $PG/mainsim -tAc "SELECT string_agg(strategy || ' ' || side || ' ' || contracts || ' ' || coalesce(fee::text, 'none'), '; ') FROM fills")"
   suffixed=$(psql $PG/itemsim -tAc "SELECT body->'action'->'order'->>'instrument' FROM items WHERE strategy = 'Agent-Remote-001' ORDER BY pos LIMIT 1").OKX
   echo "the venue, for an order on $suffixed: $(curl -s --noproxy '*' -X POST http://localhost:4200/api/v5/trade/order -H 'ok-access-key: sim-trade-agentremote' -H 'ok-access-sign: x' -H 'ok-access-timestamp: x' -H 'ok-access-passphrase: x' -H 'x-simulated-trading: 1' -d "{\"instId\":\"$suffixed\",\"clOrdId\":\"suffixcheck\",\"side\":\"sell\",\"sz\":\"1\",\"px\":\"0.015\",\"ordType\":\"limit\",\"tdMode\":\"isolated\"}")"
@@ -151,15 +158,40 @@ docker logs sim-sup > $S/supervisor.log 2>&1; docker logs sim-signer > $S/signer
   echo "  strategies held back by an unexplained subaccount: $(docker logs sim-sup 2>&1 | grep -c "does not start: its subaccount") lines"
   echo "  remote host: $(docker logs sim-sup 2>&1 | grep -m1 -o "remote hosts[^\"]*")"
   echo "the console and the engine hand over through the databases only:"
-  (cd $R/apps/engine && uv run -q python $HERE/handover.py "$PG" "$H" sim-sup 2>&1 | grep -v UV_NATIVE) | sed 's/^/  /'
+  (cd $R/apps/engine && uv run -q python $HERE/handover.py "$PG" "$H" sim-sup "$(url arb_console)" "$(url item_console)" 2>&1 | grep -v UV_NATIVE) | sed 's/^/  /'
   echo "hosted code confinement (in the engine image, hostile strategies):"
   docker run --rm $CONFINE --cap-add SYS_ADMIN --cap-add NET_ADMIN sunshine-engine-v2 python -m arb.hosted.selftest 2>&1 | grep "^PASS\|^FAIL\|passed," | sed 's/^/  /'
   echo "  without CAP_SYS_ADMIN: $(docker run --rm $CONFINE sunshine-engine-v2 python -m arb.hosted.selftest --expect-refusal 2>&1 | grep "^PASS\|^FAIL")"
   echo "  supervisor: $(docker logs sim-sup 2>&1 | grep -m1 "hosted mode")"
   sleep 3
+  # The local server trusts local connections without a password, so whether a password
+  # changed is read from the server's own record, as a digest, never printed.
+  roles="'arb_supervisor','arb_strategy','arb_console','item_supervisor','item_engine','item_signer','item_console','signer_state'"
+  passwords() { psql $PG/postgres -tAc "SELECT string_agg(rolname || ':' || coalesce(rolpassword, ''), ',' ORDER BY rolname) FROM pg_authid WHERE rolname IN ($roles)" | sha256sum; }
+  before=$(passwords)
+  again=$(env $OWNERS bash $R/ops/db/migrate.sh $S/db-urls-again.txt 2>&1 | grep "^roles given a login")
+  same=$([ "$(passwords)" = "$before" ] && echo unchanged || echo CHANGED)
+  echo "migrations run again (#50): $again; component passwords: $same; console schema owner can log in: $(psql $PG/mainsim -tAc "SELECT rolcanlogin FROM pg_roles WHERE rolname = 'console_owner'")"
   echo "resume with a passkey (#48 A4): $(grep -o "Agent-Hosted-001 after the passkey resume: [A-Z]*" $S/human.log | tail -1); supervisor: $(docker logs sim-sup 2>&1 | grep -c "Agent-Hosted-001 ACTIVE") resumes"
   echo "  strategies in the list (id | kind | enabled | approved): $(psql $PG/mainsim -tAc "SELECT string_agg(id || ' | ' || kind || ' | ' || enabled || ' | ' || (approved_hash IS NOT NULL), '; ' ORDER BY id) FROM strategies")"
   echo "  version 1 registrations and items: $(psql $PG/itemsim -tAc "SELECT (SELECT count(*) FROM registrations WHERE (body->>'version')::int = 1) || ' registrations, ' || (SELECT count(*) FROM items WHERE (body->>'version')::int = 1) || ' items'")"
+  # Last, because it takes logins away: the console's staging succeeded, the signer's failed.
+  psql -q $PG/postgres -c "ALTER ROLE arb_console NOLOGIN PASSWORD NULL" -c "ALTER ROLE item_signer NOLOGIN PASSWORD NULL"
+  rm -f $S/db-urls-partial.txt; roles grant $S/db-urls-partial.txt >/dev/null
+  kept=$(psql $PG/postgres -tAc "SELECT rolpassword FROM pg_authid WHERE rolname = 'arb_console'" | sha256sum)
+  roles take-back $S/db-urls-partial.txt sunshine-console >/dev/null
+  echo "take-back after a partial staging (#50): staged arb_console can log in: $(psql $PG/postgres -tAc "SELECT rolcanlogin FROM pg_roles WHERE rolname = 'arb_console'"), its password kept: $([ "$(psql $PG/postgres -tAc "SELECT rolpassword FROM pg_authid WHERE rolname = 'arb_console'" | sha256sum)" = "$kept" ] && echo yes || echo no); unstaged item_signer can log in: $(psql $PG/postgres -tAc "SELECT rolcanlogin FROM pg_roles WHERE rolname = 'item_signer'")"
+  pglog > $S/pg.log
+  leaked=0; given=0
+  for f in $DBURLS $S/db-urls-partial.txt; do
+    while read -r _ _ _ u; do
+      given=$((given + 1))
+      pw=$(python3 -c 'import sys, urllib.parse as u; print(u.urlsplit(sys.stdin.read().strip()).password)' <<< "$u")
+      grep -qF -- "$pw" $S/pg.log && leaked=$((leaked + 1))
+    done < $f
+  done
+  echo "server log (#50): ALTER ROLE statements logged: $(grep -c 'ALTER ROLE' $S/pg.log); generated passwords in it: $leaked of $given"
+  rm -f $S/pg.log
 } > $S/checks.tmp && mv $S/checks.tmp $S/checks.txt
 wait $HUMAN
 kill $LOGS 2>/dev/null
@@ -171,5 +203,6 @@ if [ -n "${REHEARSAL_VIDEO:-}" ]; then
   echo "video: $REHEARSAL_VIDEO/rehearsal.mp4"
 fi
 pkill -f "fake-okx.mjs"; docker rm -f sim-web sim-sup sim-signer >/dev/null 2>&1
+psql -q $PG/postgres -c "ALTER SYSTEM RESET log_statement" -c "SELECT pg_reload_conf()" >/dev/null
 # REHEARSAL_STRICT=1 (CI) fails the run on anything the report shows as wrong.
 if [ -n "${REHEARSAL_STRICT:-}" ]; then bash "$HERE/verdict.sh" "$S"; fi
