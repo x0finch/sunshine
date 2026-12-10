@@ -1,6 +1,6 @@
 name: Release
 
-# Releases v2: every CI check, then every schema migration (and, the first time, each
+# Releases v2: every schema migration (and, the first time, each
 # component role's password, staged as a secret of the Fly app that uses it; #50), then a
 # deploy of the signer, the engine and the console, in that order. Started by hand. The
 # `release` environment must require a human reviewer and limit itself to the release
@@ -21,11 +21,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  test:
-    uses: ./.github/workflows/ci.yml
-
+  # No CI here: what reaches a release branch has passed CI on its pull request.
   migrate:
-    needs: test
     runs-on: ubuntu-latest
     environment: release
     timeout-minutes: 20
