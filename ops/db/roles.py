@@ -6,8 +6,9 @@
 
 The owner URLs come from MAIN_DB_ADMIN_URL, HANDOFF_DB_ADMIN_URL and SIGNER_DB_ADMIN_URL in the
 environment, and no URL or password is ever a program argument. A password is generated
-here and reaches the server only as a SCRAM-SHA-256 verifier computed here (what psql's
-\\password does), so neither the server nor its statement log holds it in clear.
+here and reaches the server as a SCRAM-SHA-256 verifier computed here (what psql's
+\\password does), so neither the server nor its statement log holds it in clear. Neon refuses a
+verifier; there the password is sent in clear over TLS, and Neon's control plane hashes it.
 """
 
 from __future__ import annotations
@@ -58,14 +59,21 @@ def as_role(owner_url: str, role: str, password: str) -> str:
     return urlunsplit((p.scheme, netloc, p.path, p.query, p.fragment))
 
 
+# Neon's answer to a verifier; it then takes the password itself (its control plane hashes it).
+PLAINTEXT_ONLY = "only supports being given plaintext passwords"
+
+
 def set_login(conn: psycopg.Connection, role: str) -> str:
     password = secrets.token_hex(24)
     verifier = conn.pgconn.encrypt_password(password.encode(), role.encode(), b"scram-sha-256")
-    conn.execute(
-        sql.SQL("ALTER ROLE {} LOGIN PASSWORD {}").format(
-            sql.Identifier(role), sql.Literal(verifier.decode())
-        )
-    )
+    query = sql.SQL("ALTER ROLE {} LOGIN PASSWORD {}")
+    try:
+        conn.execute(query.format(sql.Identifier(role), sql.Literal(verifier.decode())))
+    except psycopg.Error as e:
+        if PLAINTEXT_ONLY not in str(e):
+            raise
+        conn.execute(query.format(sql.Identifier(role), sql.Literal(password)))
+        print(f"{role}: the server takes plaintext passwords only (Neon); sent in clear over TLS")
     return password
 
 
