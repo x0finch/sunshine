@@ -33,7 +33,12 @@ export interface SignerConfig {
 }
 
 export function loadConfig(path: string): SignerConfig {
-  const file = JSON.parse(readFileSync(path, "utf8")) as ConfigFile;
+  return parseConfig(readFileSync(path, "utf8"));
+}
+
+/** The config as JSON text: on Fly it is the secret SIGNER_CONFIG_JSON, so no volume is needed. */
+export function parseConfig(text: string): SignerConfig {
+  const file = JSON.parse(text) as ConfigFile;
   if (file.env !== "preview" && file.env !== "release")
     throw new Error(`bad env ${String(file.env)}`);
   if (file.passkey !== undefined) {

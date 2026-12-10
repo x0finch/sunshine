@@ -158,18 +158,16 @@ the most one agent may send over MCP; see "Connecting an agent" below.
 
 ## 5. Signer (`sunshine-signer`)
 
-1. Create the volume `signer_data`, then put `signer.json` on it (see
-   `apps/signer/config.example.json`): `passkey` from step 3 and the rules. It lists no
-   strategy: each is registered when you put it live from the console. Optionally
-   `rules.maxOrdersPerDay` caps every strategy's orders per UTC day (`docs/signer.md`).
-2. Secrets: `ITEM_STORE_URL` (as `item_signer`, direct address), `SIGNER_DB_URL` (its own
-   database as `signer_state`), `SIGNER_MASTER_KEY`, `SIGNER_INTAKE_KEY`,
-   `SIGNER_RECEIPT_KEY_SEED`, optionally `SIGNER_HEARTBEAT_URL`.
-   An upgrade of a signer that ran before its own database existed: leave
-   `SIGNER_STATE_PATH` and `SIGNER_VAULT_PATH` as `fly.toml` sets them. On its first start
-   with an empty database the signer imports `state.json` and `vault.json` and renames them
-   `*.imported`; check its log for `signer state: imported …`, then keep or delete the
-   renamed files yourself. The master key must be the same one the vault was written with.
+1. Set the secret `SIGNER_CONFIG_JSON` to the signer's config, the JSON of
+   `apps/signer/config.example.json`: `env`, the rules and, once you have one, `passkey` from
+   step 3 (without it the signer runs and refuses every approval). It lists no strategy: each
+   is registered when you put it live from the console. Optionally `rules.maxOrdersPerDay`
+   caps every strategy's orders per UTC day (`docs/signer.md`). The signer has no volume.
+   For example:
+   `fly secrets set -a sunshine-signer SIGNER_CONFIG_JSON='{"env":"preview","rules":{"instruments":["BTC-USD-"],"maxSize":"1","priceBand":0.2}}'`
+2. Secrets: `ITEM_STORE_URL` (as `item_signer`, direct address) and `SIGNER_DB_URL` (its own
+   database as `signer_state`), both staged by **Release**; `SIGNER_MASTER_KEY`,
+   `SIGNER_INTAKE_KEY`, `SIGNER_RECEIPT_KEY_SEED`, optionally `SIGNER_HEARTBEAT_URL`.
 3. Give the signer a static egress IP (Fly's documentation on egress IPs) so the trade
    key can be bound to it. **Release** deploys it (section 2); the command in `apps/signer/fly.toml` deploys it by hand.
 4. The signer's own Telegram bot (`docs/signer.md`, "Telegram"). In Telegram, ask
@@ -181,7 +179,7 @@ the most one agent may send over MCP; see "Connecting an agent" below.
    (only that user's taps on the buttons count), and allow `api.telegram.org` outbound from
    the signing machine. Without the token or chat id the signer runs and logs to standard
    error only; it says so once at start. Expect `签名机已启动` in the chat after a deploy.
-5. `approval_hold_seconds` in `signer.json` (default 10) is how long every approved item,
+5. `approval_hold_seconds` in `SIGNER_CONFIG_JSON` (default 10) is how long every approved item,
    registration and trade key waits before it takes effect, so you can undo the approval.
    Only a deploy changes it. The console needs no copy of it: the signer writes a `held`
    receipt that says when the hold ends, and the console shows 已批准 · 持有期内 with that
