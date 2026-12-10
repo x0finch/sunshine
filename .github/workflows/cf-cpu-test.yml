@@ -1,0 +1,135 @@
+# CF CPU test: the console's CPU time per request as Cloudflare counts it, on the Workers free
+# plan's terms. Started by hand only, in environment `cf-test`, which admits only the branch
+# claude/console-cloudflare-workers and holds three secrets (docs/v2-setup.md, "Measuring the
+# console's CPU on Cloudflare"). It deploys the console as its own Worker,
+# `sunshine-console-cputest`, on workers.dev with its own two Hyperdrive configurations over
+# the throwaway database, runs the rehearsal against it (ops/rehearsal/run.sh), reads each
+# request's CPU time from Workers Logs, writes the table to the job summary, and then deletes
+# that Worker and those two configurations, also when a step failed. It names no other Worker
+# and no other configuration.
+name: CF CPU test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cf-cpu-test
+  cancel-in-progress: false
+
+env:
+  WORKER: sunshine-console-cputest
+
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    environment: cf-test
+    timeout-minutes: 60
+    steps:
+      - run: echo "REHEARSAL_DIR=$RUNNER_TEMP/rehearsal" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.11.32"
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: uv sync --frozen
+        working-directory: apps/engine
+      - name: Playwright and Chromium for the human's browser
+        run: |
+          npm install -g playwright@1.63.0
+          npx -y playwright@1.63.0 install --with-deps chromium
+      - run: docker build -t sunshine-signer -f apps/signer/Dockerfile .
+      - run: pnpm --filter @sunshine/web build
+      - run: docker build -t sunshine-engine-v2 -f apps/engine/Dockerfile.v2 .
+
+      - name: Find the Worker's address on workers.dev
+        id: address
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          sub=$(curl -sf -H "authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" \
+            | jq -r '.result.subdomain')
+          [ -n "$sub" ] && [ "$sub" != null ] || { echo "the account has no workers.dev subdomain"; exit 1; }
+          echo "url=https://$WORKER.$sub.workers.dev" >> "$GITHUB_OUTPUT"
+
+      - name: Make the rehearsal's databases and roles on the throwaway server
+        env:
+          REHEARSAL_PG: ${{ secrets.CPU_TEST_DATABASE_URL }}
+          REHEARSAL_PHASE: prepare
+          REHEARSAL_CONSOLE_URL: ${{ steps.address.outputs.url }}
+        run: |
+          mkdir -p "$REHEARSAL_DIR"
+          bash ops/rehearsal/run.sh
+
+      - name: Deploy the console as its own Worker
+        working-directory: apps/web
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          node ../../ops/cloudflare/console.mjs stage "$REHEARSAL_DIR/db-urls.txt" "$WORKER"
+          node ../../ops/cloudflare/console.mjs bind dist/server/wrangler.json "$WORKER"
+          # Its own name, on workers.dev, with Workers Logs on for every request.
+          node -e '
+            const fs = require("fs"), [file, name] = process.argv.slice(1);
+            const c = JSON.parse(fs.readFileSync(file, "utf8"));
+            Object.assign(c, { name, workers_dev: true, observability: { enabled: true, head_sampling_rate: 1 } });
+            delete c.routes; delete c.route;
+            fs.writeFileSync(file, JSON.stringify(c, null, 1));' dist/server/wrangler.json "$WORKER"
+          node_modules/.bin/wrangler deploy -c dist/server/wrangler.json \
+            --secrets-file "$REHEARSAL_DIR/console.vars"
+          echo "FROM_MS=$(date +%s%3N)" >> "$GITHUB_ENV"
+
+      - name: Rehearse against it
+        env:
+          REHEARSAL_PG: ${{ secrets.CPU_TEST_DATABASE_URL }}
+          REHEARSAL_PHASE: run
+          REHEARSAL_CONSOLE_URL: ${{ steps.address.outputs.url }}
+        run: |
+          NODE_PATH=$(npm root -g) bash ops/rehearsal/run.sh
+          echo "TO_MS=$(date +%s%3N)" >> "$GITHUB_ENV"
+
+      - name: Read each request's CPU time from Workers Logs
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          # Logs reach the query API a little after the request.
+          sleep 120
+          node ops/cloudflare/cpu-report.mjs "$WORKER" "$FROM_MS" "$((TO_MS + 60000))" \
+            "$REHEARSAL_DIR" apps/web/dist/server "$REHEARSAL_DIR/cpu-cloudflare.json" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Delete the Worker and its two Hyperdrive configurations
+        if: always()
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          # The Worker first: Hyperdrive refuses to delete a configuration a Worker still binds.
+          code=$(curl -s -o /dev/null -w '%{http_code}' -X DELETE \
+            -H "authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/$WORKER?force=true")
+          echo "delete Worker $WORKER: HTTP $code"
+          node ops/cloudflare/console.mjs delete "$WORKER"
+          case $code in 200|404) ;; *) exit 1 ;; esac
+
+      # The report and the logs only: the run's throwaway keys stay on the runner.
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: cf-cpu-test
+          path: |
+            ${{ env.REHEARSAL_DIR }}/checks.txt
+            ${{ env.REHEARSAL_DIR }}/cpu-cloudflare.json
+            ${{ env.REHEARSAL_DIR }}/*.log
+          if-no-files-found: ignore

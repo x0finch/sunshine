@@ -12,6 +12,10 @@
 # REHEARSAL_STRICT=1 exits non-zero when ops/rehearsal/verdict.sh reads the report as wrong.
 # REHEARSAL_VIDEO=<dir> also records the browser, with captions, and writes rehearsal.mp4
 # there (needs ffmpeg).
+# REHEARSAL_CONSOLE_URL=<url> uses a console already deployed there instead of wrangler dev
+# (workflow CF CPU test): REHEARSAL_PHASE=prepare makes the keys, databases and roles and the
+# console's settings, then stops so the console can be deployed with them; REHEARSAL_PHASE=run
+# then runs the rest with the same REHEARSAL_DIR.
 # It drops and recreates the databases itemsim, mainsim and signersim there. Every key it uses
 # is a throwaway made for the run; it never touches a real exchange.
 set -u
@@ -19,10 +23,13 @@ R=$(cd "$(dirname "$0")/../.." && pwd)
 HERE=$R/ops/rehearsal
 S=${REHEARSAL_DIR:-$(mktemp -d)}
 chmod 755 "$S"
+PHASE=${REHEARSAL_PHASE:-all}
+CONSOLE=${REHEARSAL_CONSOLE_URL:-http://localhost:3210}
 cp $HERE/fake-okx.mjs $HERE/browser.cjs "$S"/
 export NO_PROXY=localhost,127.0.0.1,::1 no_proxy=localhost,127.0.0.1,::1
 PG=${REHEARSAL_PG:?set REHEARSAL_PG to a scratch PostgreSQL superuser URL}
 H=${PG#postgresql://*@}
+if [ "$PHASE" != run ]; then
 node "$HERE/make-keys.mjs" > "$S/keys.env"
 (cd $R/apps/engine && uv run -q python - >> "$S/keys.env" <<'PY'
 import secrets
@@ -35,17 +42,14 @@ for name in ("STRATEGY", "RECEIPT"):
     print(f"{name}_SEED={seed.hex()}\n{name}_PUB={raw.hex()}")
 PY
 )
+fi
 set -a; . "$S/keys.env"; set +a
 echo "work directory: $S"
 pkill -f "fake-okx.mjs"; pkill -f "wrangler.* dev .*--port 3211"; pkill -f "rehearsal/cpu.mjs"; docker rm -f sim-sup sim-signer >/dev/null 2>&1; sleep 1
-for d in itemsim mainsim signersim; do psql -q $PG/postgres -c "DROP DATABASE IF EXISTS $d" -c "CREATE DATABASE $d" 2>/dev/null; done
-# The same script the Release workflow runs (#50); the URLs it hands out are the only
-# passwords the components get.
-DBURLS=$S/db-urls.txt; rm -f $DBURLS
-# Every statement is logged, so the report can show no generated password reaches the server.
-psql -q $PG/postgres -c "ALTER SYSTEM SET log_statement = 'all'" -c "SELECT pg_reload_conf()" >/dev/null
+DBURLS=$S/db-urls.txt
 OWNERS="MAIN_OWNER_URL=$PG/mainsim ITEM_STORE_OWNER_URL=$PG/itemsim SIGNER_DB_OWNER_URL=$PG/signersim"
 roles() { (cd $R/apps/engine && env $OWNERS uv run -q python $R/ops/db/roles.py "$@"); }
+url() { awk -v r="$1" '$3 == r { print $4 }' $DBURLS; }
 # The server's log: REHEARSAL_PG_LOG names a command that prints it, else a postgres container
 # (CI's service) or the Debian package's log file.
 pglog() {
@@ -53,24 +57,40 @@ pglog() {
   elif c=$(docker ps -q --filter ancestor=postgres:17 | head -1) && [ -n "$c" ]; then docker logs "$c" 2>&1
   else cat /var/log/postgresql/*.log 2>/dev/null; fi
 }
+if [ "$PHASE" != run ]; then
+for d in itemsim mainsim signersim; do psql -q $PG/postgres -c "DROP DATABASE IF EXISTS $d" -c "CREATE DATABASE $d" 2>/dev/null; done
+# The same script the Release workflow runs (#50); the URLs it hands out are the only
+# passwords the components get.
+rm -f $DBURLS
+# Every statement is logged, so the report can show no generated password reaches the server.
+psql -q $PG/postgres -c "ALTER SYSTEM SET log_statement = 'all'" -c "SELECT pg_reload_conf()" >/dev/null
 # Roles belong to the server and outlive the databases dropped above: start from none that can log in.
 psql -q $PG/postgres -c "DO \$\$ DECLARE r text; BEGIN FOREACH r IN ARRAY ARRAY['arb_supervisor','arb_strategy','arb_console','item_supervisor','item_engine','item_signer','item_console','signer_state'] LOOP IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN EXECUTE format('ALTER ROLE %I NOLOGIN PASSWORD NULL', r); END IF; END LOOP; END \$\$;"
 env $OWNERS bash $R/ops/db/migrate.sh $DBURLS
-url() { awk -v r="$1" '$3 == r { print $4 }' $DBURLS; }
-rm -f $S/agent-token.txt $S/agent-proposed.json $S/agent-orders-done $S/token-revoked $S/agent-finished $S/human-done $S/checks.txt $S/signer.json $S/passkey.json $S/*.png $S/*.log
-
-node $S/fake-okx.mjs > $S/okx.log 2>&1 &
-# The console runs as it does on Cloudflare: the Worker build in workerd, its secrets read from
-# an env file the way a deployed Worker reads them, and each database reached through its
-# Hyperdrive binding, which wrangler dev points straight at the database.
+# The console's settings, which a deployed Worker holds as secrets.
 (umask 077; cat > $S/console.vars <<EOF
-BETTER_AUTH_URL=http://localhost:3210
+BETTER_AUTH_URL=$CONSOLE
 BETTER_AUTH_SECRET=sim-only-secret-sim-only-secret-0123456789
 ALLOWED_EMAILS=me@example.com
 SIGNER_INTAKE_PUBLIC_KEY=$SIGNER_INTAKE_PUB
 SUPERVISOR_INTAKE_PUBLIC_KEY=$SUPERVISOR_INTAKE_PUB
 EOF
 )
+fi
+if [ "$PHASE" = prepare ]; then echo "prepared: deploy the console at $CONSOLE, then run REHEARSAL_PHASE=run"; exit 0; fi
+rm -f $S/enroll-link.txt $S/agent-token.txt $S/agent-proposed.json $S/agent-orders-done $S/token-revoked $S/agent-finished $S/human-done $S/checks.txt $S/signer.json $S/passkey.json $S/*.png $S/*.log
+
+node $S/fake-okx.mjs > $S/okx.log 2>&1 &
+# The console runs as it does on Cloudflare: the Worker build in workerd, its secrets read from
+# an env file the way a deployed Worker reads them, and each database reached through its
+# Hyperdrive binding, which wrangler dev points straight at the database.
+rm -f $S/cpu.stop $S/cpu.json $S/probes-browser.jsonl
+if [ -n "${REHEARSAL_CONSOLE_URL:-}" ]; then
+  # The browser goes to the deployed console itself (its passkeys belong to that origin); the
+  # agent goes through ops/rehearsal/cpu.mjs on 3210, which tags its requests for cpu-report.mjs.
+  node $HERE/cpu.mjs 3210 $CONSOLE $R/apps/web/dist/server $S/cpu.stop $S/cpu.json > $S/cpu.log 2>&1 &
+  for i in $(seq 60); do curl -s -o /dev/null $CONSOLE/login && break; sleep 1; done
+else
 (cd $R/apps/web && CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_MAIN_DB=$(url arb_console) \
   CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_ITEM_STORE=$(url item_console) \
   exec node_modules/.bin/wrangler dev -c dist/server/wrangler.json --port 3211 \
@@ -78,9 +98,9 @@ EOF
   --show-interactive-dev-session=false > $S/console.log 2>&1) &
 # Everyone reaches the console on 3210 through ops/rehearsal/cpu.mjs, which writes the CPU
 # time of each request to cpu.json at the end.
-rm -f $S/cpu.stop $S/cpu.json
 node $HERE/cpu.mjs 3210 3211 $R/apps/web/dist/server $S/cpu.stop $S/cpu.json > $S/cpu.log 2>&1 &
 for i in $(seq 60); do curl -s --noproxy '*' -o /dev/null http://localhost:3210/login && break; sleep 1; done
+fi
 
 # The browser's cards show the other components' logs as they happen.
 (while true; do
@@ -89,7 +109,15 @@ for i in $(seq 60); do curl -s --noproxy '*' -o /dev/null http://localhost:3210/
   sleep 1
 done) &
 LOGS=$!
-node $S/browser.cjs > $S/human.log 2>&1 &
+# The human's sign-in passkey, as docs/v2-setup.md has them make it: a token from the one-file
+# script on their computer, its hash stored by the workflow Enroll's own step, the link opened
+# in their browser.
+enroll=$(bash $R/ops/enroll/sunshine-enroll.sh $CONSOLE)
+(umask 077; grep -o "$CONSOLE/enroll#[0-9a-f]\{64\}" <<< "$enroll" > $S/enroll-link.txt)
+(cd $R/apps/engine && env MAIN_OWNER_URL=$PG/mainsim ALLOWED_EMAILS=me@example.com ENROLL_EMAIL=me@example.com \
+  ENROLL_TOKEN_SHA256=$(grep token_sha256 <<< "$enroll" | grep -o '[0-9a-f]\{64\}') \
+  uv run -q python $R/ops/db/roles.py console-owner -- pnpm -s --dir $R/apps/web enroll:record 2>&1 | grep -v UV_NATIVE)
+REHEARSAL_CONSOLE_URL=${REHEARSAL_CONSOLE_URL:-} node $S/browser.cjs > $S/human.log 2>&1 &
 HUMAN=$!
 for i in $(seq 60); do [ -f $S/passkey.json ] && break; sleep 1; done
 

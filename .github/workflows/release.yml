@@ -1,10 +1,11 @@
 name: Release
 
 # Releases v2: every CI check, then every schema migration (and, the first time, each
-# component role's password, staged as a secret of the Fly app that uses it; #50), then a
-# deploy of the signer, the engine and the console, in that order. Started by hand. The
-# `release` environment must require a human reviewer and limit itself to the release
-# branches: it alone holds the databases' owner URLs and the apps' deploy tokens.
+# component role's password, staged as a secret of the Fly app that uses it, or for the
+# console stored in its Hyperdrive configurations on Cloudflare; #50), then a deploy of the
+# signer and the engine on Fly and of the console on Cloudflare Workers, in that order.
+# Started by hand. The `release` environment must require a human reviewer and limit itself
+# to the release branches: it alone holds the databases' owner URLs and the deploy tokens.
 on:
   workflow_dispatch:
     inputs:
@@ -63,15 +64,13 @@ jobs:
         env:
           FLY_TOKEN_ENGINE: ${{ secrets.FLY_TOKEN_ENGINE }}
           FLY_TOKEN_SIGNER: ${{ secrets.FLY_TOKEN_SIGNER }}
-          FLY_TOKEN_CONSOLE: ${{ secrets.FLY_TOKEN_CONSOLE }}
         run: |
           while read -r _ _ _ url; do echo "::add-mask::$url"; done < "$URLS"
           : > "$STAGED"
-          for app in sunshine-engine sunshine-signer sunshine-console; do
+          for app in sunshine-engine sunshine-signer; do
             case $app in
               sunshine-engine) token=$FLY_TOKEN_ENGINE ;;
               sunshine-signer) token=$FLY_TOKEN_SIGNER ;;
-              sunshine-console) token=$FLY_TOKEN_CONSOLE ;;
             esac
             awk -v a="$app" '$1 == a { print $2 "=" $4 }' "$URLS" > "$RUNNER_TEMP/one.env"
             if [ -s "$RUNNER_TEMP/one.env" ]; then
@@ -81,6 +80,15 @@ jobs:
             rm -f "$RUNNER_TEMP/one.env"
             echo "$app" >> "$STAGED"
           done
+      # The console's database URLs live in its two Hyperdrive configurations (query cache
+      # off), which the Worker reaches through bindings; they take effect at once.
+      - name: Store the console's database URLs in Hyperdrive
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          node ops/cloudflare/console.mjs stage "$URLS"
+          echo sunshine-console >> "$STAGED"
       # A role whose URL no app received could never be given one again: take back the
       # logins of the apps not staged, and only those, so the next run hands out new ones.
       - name: Take back the logins of apps that did not receive their URLs
@@ -129,9 +137,20 @@ jobs:
           --build-arg ARB_VERSION=${GITHUB_REF_NAME}-${GITHUB_SHA::7}
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_TOKEN_ENGINE }}
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @sunshine/web build
+      # The Worker's secrets (BETTER_AUTH_SECRET and the rest) are set once in Cloudflare and
+      # kept across deploys; the database URLs are not among them (docs/v2-setup.md section 3).
       - name: Console
-        run: >
-          flyctl deploy . --remote-only --config apps/web/fly.toml
-          --dockerfile apps/web/Dockerfile
+        working-directory: apps/web
         env:
-          FLY_API_TOKEN: ${{ secrets.FLY_TOKEN_CONSOLE }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          node ../../ops/cloudflare/console.mjs bind dist/server/wrangler.json
+          node_modules/.bin/wrangler deploy -c dist/server/wrangler.json

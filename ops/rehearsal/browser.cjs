@@ -6,7 +6,8 @@ const { chromium } = require("playwright");
 const fs = require("node:fs");
 const { execFileSync } = require("node:child_process");
 const dir = __dirname;
-const base = "http://localhost:3210";
+// REHEARSAL_CONSOLE_URL names a deployed console (workflow CPU test); else wrangler dev's.
+const base = process.env.REHEARSAL_CONSOLE_URL || "http://localhost:3210";
 const video = process.env.REHEARSAL_VIDEO;
 const log = (...a) => console.log(new Date().toISOString(), "human", ...a);
 const pause = (page, ms) => (video ? page.waitForTimeout(ms) : Promise.resolve());
@@ -95,19 +96,40 @@ async function type(locator, text) {
     ...(video ? { recordVideo: { dir: video, size: { width: 1280, height: 800 } } } : {}),
   });
   const page = await context.newPage();
+  // Against a deployed console, each request that runs the Worker carries a `probe` parameter,
+  // by which ops/cloudflare/cpu-report.mjs finds its CPU time in Workers Logs.
+  if (process.env.REHEARSAL_CONSOLE_URL) {
+    let n = 0;
+    const probes = fs.openSync(`${dir}/probes-browser.jsonl`, "a");
+    await context.route(`${base}/**`, (route) => {
+      const url = new URL(route.request().url());
+      if (!/^\/(_serverFn|api)\//.test(url.pathname)) return route.continue();
+      const probe = `human-${n++}`;
+      url.searchParams.set("probe", probe);
+      fs.writeSync(
+        probes,
+        `${JSON.stringify({ probe, method: route.request().method(), path: url.pathname })}\n`,
+      );
+      return route.continue({ url: url.toString() });
+    });
+  }
   page.on("load", () => void showCaption(page));
   const cdp = await context.newCDPSession(page);
   await cdp.send("WebAuthn.enable");
-  await cdp.send("WebAuthn.addVirtualAuthenticator", {
-    options: {
-      protocol: "ctap2",
-      transport: "internal",
-      hasResidentKey: true,
-      hasUserVerification: true,
-      isUserVerified: true,
-      automaticPresenceSimulation: true,
-    },
-  });
+  const authenticator = () =>
+    cdp.send("WebAuthn.addVirtualAuthenticator", {
+      options: {
+        protocol: "ctap2",
+        transport: "internal",
+        hasResidentKey: true,
+        hasUserVerification: true,
+        isUserVerified: true,
+        automaticPresenceSimulation: true,
+      },
+    });
+  // The sign-in passkey lives on the laptop. A real browser that holds both passkeys asks
+  // which one to use; a virtual one picks by itself, so the laptop leaves once signed in.
+  const laptop = await authenticator();
 
   if (video) {
     await card(
@@ -127,14 +149,28 @@ async function type(locator, text) {
     );
   }
 
-  await go(page, `${base}/login`, "1. Sign up on the console (the email is on the allow list)");
-  await page.getByRole("button", { name: "创建账号" }).click();
-  await type(page.getByLabel("邮箱"), "me@example.com");
-  await type(page.getByLabel("密码", { exact: true }), "a-long-sim-password");
-  await page.locator("form").getByRole("button", { name: "创建账号" }).click();
+  // The link the human opens: the token from ops/enroll/sunshine-enroll.sh, whose hash the
+  // workflow Enroll's own step stored for an email on the allow list.
+  const enrollLink = fs.readFileSync(`${dir}/enroll-link.txt`, "utf8").trim();
+  await go(page, enrollLink, "1. Create the sign-in passkey with a one-time link");
+  await page.getByRole("button", { name: "创建通行密钥" }).click();
   await page.waitForURL(`${base}/`);
-  await say(page, "Signed in: no approvals waiting yet");
-  log("signed up");
+  await say(page, "Signed in with the new passkey: no approvals waiting yet");
+  log("enrolled");
+
+  await go(page, enrollLink, "The same link a second time");
+  await page.getByRole("button", { name: "创建通行密钥" }).click();
+  await page.getByText("这个链接已失效，请重新生成").waitFor();
+  log("link used again: refused");
+
+  await context.clearCookies();
+  await go(page, `${base}/`, "Signed out: the console sends the human to sign in");
+  await page.waitForURL(`${base}/login`);
+  await page.getByRole("button", { name: "用通行密钥登录" }).click();
+  await page.waitForURL(`${base}/`);
+  log("signed in with the passkey");
+  await cdp.send("WebAuthn.removeVirtualAuthenticator", { authenticatorId: laptop.authenticatorId });
+  await authenticator();
 
   await go(page, `${base}/passkey`, "2. Create the approval passkey (Face ID on the phone)");
   await page.getByRole("button", { name: "创建通行密钥" }).click();
@@ -148,7 +184,7 @@ async function type(locator, text) {
 
   fs.writeFileSync(
     `${dir}/passkey.json`,
-    JSON.stringify({ credentialId, publicKeySpki, rpId: "localhost", origin: base }),
+    JSON.stringify({ credentialId, publicKeySpki, rpId: new URL(base).hostname, origin: base }),
   );
   log("passkey config written; waiting for the signer config");
   for (let i = 0; i < 120 && !fs.existsSync(`${dir}/signer.json`); i++) await page.waitForTimeout(500);

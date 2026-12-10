@@ -5,13 +5,18 @@
 // numbers compare request kinds, they are not the figure Cloudflare counts. A request that
 // overlaps another is charged everything spent in its window, so its figure is an upper bound.
 //
-//   node cpu.mjs <listen port> <wrangler dev port> <server build dir> <stop file> <out.json>
+//   node cpu.mjs <listen port> <wrangler dev port | console URL> <server build dir> <stop file> <out.json>
 // Serves until <stop file> exists, then writes every request with its CPU time. The build dir
 // names each server function; an MCP request is named by its JSON-RPC method or tool.
+// Given a deployed console's URL instead of a port, it measures nothing: it tags each request
+// with a `probe` query parameter, by which ops/cloudflare/cpu-report.mjs finds Cloudflare's
+// own CPU time for it in Workers Logs.
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import http from "node:http";
+import https from "node:https";
 
 const [listen, target, build, stopFile, out] = process.argv.slice(2);
+const remote = /^https?:\/\//.test(target) ? new URL(target) : null;
 
 // wrangler dev starts two workerd processes: one serves the port and one runs the Worker (the
 // one with an inspector); the second is measured.
@@ -73,8 +78,27 @@ const server = http.createServer((req, res) => {
         // not JSON; the console answers that itself
       }
     }
-    const upstream = http.request(
-      { host: "127.0.0.1", port: target, method: req.method, path: req.url, headers: req.headers },
+    let options = {
+      host: "127.0.0.1",
+      port: target,
+      method: req.method,
+      path: req.url,
+      headers: req.headers,
+    };
+    if (remote) {
+      r.probe = `agent-${requests.length}`;
+      const url = new URL(req.url, remote);
+      url.searchParams.set("probe", r.probe);
+      options = {
+        host: remote.hostname,
+        port: remote.port || (remote.protocol === "https:" ? 443 : 80),
+        method: req.method,
+        path: url.pathname + url.search,
+        headers: { ...req.headers, host: remote.host },
+      };
+    }
+    const upstream = (remote?.protocol === "https:" ? https : http).request(
+      options,
       (answer) => {
         r.status = answer.statusCode;
         res.writeHead(answer.statusCode, answer.headers);
@@ -91,7 +115,7 @@ server.listen(Number(listen), "localhost");
 let pid = null;
 const marks = []; // [wall ms, cpu ns]
 while (!existsSync(stopFile)) {
-  pid ??= workerPid();
+  if (!remote) pid ??= workerPid();
   if (pid !== null) {
     try {
       marks.push([now(), cpuNs(pid)]);
@@ -117,9 +141,10 @@ const report = done.map((r) => ({
   method: r.method,
   path: r.path.startsWith("/_serverFn/") ? "/_serverFn" : r.path,
   ...(r.name ? { name: r.name } : {}),
+  ...(r.probe ? { probe: r.probe } : {}),
   status: r.status,
   wallMs: Math.round(r.end - r.start),
-  cpuMs: Math.round(spent(r.start, r.end) * 100) / 100,
+  cpuMs: remote ? null : Math.round(spent(r.start, r.end) * 100) / 100,
   overlaps: done.some((o) => o !== r && o.start < r.end && r.start < o.end),
 }));
 writeFileSync(out, JSON.stringify(report, null, 1));

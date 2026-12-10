@@ -22,11 +22,15 @@ a stand-in. The supervisor logs the ones in use at start (`rehearsal stand-ins: 
 
 ## What runs where
 
-| Fly app | Image | Holds | Reaches |
+| App | Built from | Holds | Reaches |
 |---|---|---|---|
 | `sunshine-engine` | `apps/engine/Dockerfile.v2` | supervisor: master key, intake key, read-only keys (memory only) | databases; OKX through its children |
 | `sunshine-signer` | `apps/signer/Dockerfile` | trade keys (encrypted, in its own database), master key, intake key, receipt key | item store, its own database, OKX |
-| `sunshine-console` | `apps/web/Dockerfile` | login sessions; only ciphertext of keys | main database (as `arb_console`), item store (as `item_console`) |
+| `sunshine-console` (Cloudflare Worker) | `apps/web` (`wrangler.jsonc`) | login sessions; only ciphertext of keys | main database (as `arb_console`), item store (as `item_console`), each through Hyperdrive |
+
+The engine and the signer run on Fly. The console is a Cloudflare Worker on the free plan:
+its pages are static files Cloudflare serves without running the Worker, and the Worker runs
+only the console's API, server functions and MCP endpoint (section 3).
 
 The console and the engine share no port and call each other in neither direction: they
 hand over through the main database and the item store only (decision D12). The engine
@@ -61,7 +65,7 @@ over.
 
 ## 2. Databases
 
-A human creates the three databases. The workflow **Release** (`.github/workflows/release.yml`, #50) does the rest on every release: all CI checks, then the migrations, then a deploy of the signer, the engine and the console, in that order.
+A human creates the three databases. The workflow **Release** (`.github/workflows/release.yml`, #50) does the rest on every release: all CI checks, then the migrations, then a deploy of the signer and the engine on Fly and of the console on Cloudflare, in that order.
 
 1. Create three PostgreSQL databases: the main database, the item store and the signer's own.
    - Keep them separate.
@@ -69,13 +73,14 @@ A human creates the three databases. The workflow **Release** (`.github/workflow
 2. In GitHub, create the environment `release` (the one releases deploy from):
    - require a reviewer, and limit it to the release branches;
    - give it the secrets `MAIN_OWNER_URL`, `ITEM_STORE_OWNER_URL` and `SIGNER_DB_OWNER_URL`: each database's owner address, direct, not pooled;
-   - give it `FLY_TOKEN_ENGINE`, `FLY_TOKEN_SIGNER` and `FLY_TOKEN_CONSOLE`: a deploy token of each app (`fly tokens create deploy -a <app>`).
+   - give it `FLY_TOKEN_ENGINE` and `FLY_TOKEN_SIGNER`: a deploy token of each app (`fly tokens create deploy -a <app>`);
+   - give it the secret `CLOUDFLARE_API_TOKEN` and the variables `CLOUDFLARE_ACCOUNT_ID` and `ALLOWED_EMAILS` (section 3).
 
    No app holds an owner address.
 3. Run **Release** (Actions, Run workflow) and approve it. GitHub's reviewer approval is the human's approval of a deploy here, not a passkey signature (maintainer's decision). Its migration step runs `ops/db/migrate.sh`, which:
    - applies the item store, signer and main migrations, then the console's schema `web` as its own role `console_owner`, which can log in only while they run;
    - gives every component role that cannot log in yet a login and a random password;
-   - stages each resulting URL as a secret of the app that uses it (`fly secrets import --stage`, so nothing restarts):
+   - stages each resulting URL as a secret of the Fly app that uses it (`fly secrets import --stage`, so nothing restarts), and stores the console's two in its Hyperdrive configurations on Cloudflare (`ops/cloudflare/console.mjs`, section 3):
 
 | App | Secret | Role and database |
 |---|---|---|
@@ -85,11 +90,11 @@ A human creates the three databases. The workflow **Release** (`.github/workflow
 | `sunshine-engine` | `ITEM_STORE_ENGINE_URL` | `item_engine` on the item store |
 | `sunshine-signer` | `ITEM_STORE_URL` | `item_signer` on the item store |
 | `sunshine-signer` | `SIGNER_DB_URL` | `signer_state` on its own database |
-| `sunshine-console` | `MAIN_DATABASE_URL` | `arb_console` on main |
-| `sunshine-console` | `ITEM_STORE_URL` | `item_console` on the item store |
+| `sunshine-console` | `MAIN_DATABASE_URL`, in Hyperdrive `sunshine-console-main` | `arb_console` on main |
+| `sunshine-console` | `ITEM_STORE_URL`, in Hyperdrive `sunshine-console-items` | `item_console` on the item store |
 
-   Nobody sees a password: it goes from the run to the app's secrets, masked in the log.
-4. The same run then deploys the three apps, and each deploy takes up the secrets staged for it. The first time, finish sections 3–5 before running it, except the approval passkey, which is registered on the console once it runs. Until it is configured the signer and the engine start and refuse every approval (the signer says so in Telegram). Then register it on the console and give it to both: `APPROVAL_PASSKEY` on the engine (setting a secret restarts it) and `passkey` in the signer's `signer.json`, followed by a restart of the signer. Deploys are refused from 08:55 to 09:20 UTC, unless the run is started with `force`.
+   Nobody sees a password: it goes from the run to the app's secrets or the Hyperdrive configuration, masked in the log.
+4. The same run then deploys the three apps, and each Fly deploy takes up the secrets staged for it; the console's Hyperdrive configurations take effect at once. The first time, finish sections 3–5 before running it, except the approval passkey, which is registered on the console once it runs. Until it is configured the signer and the engine start and refuse every approval (the signer says so in Telegram). Then register it on the console and give it to both: `APPROVAL_PASSKEY` on the engine (setting a secret restarts it) and `passkey` in the signer's `signer.json`, followed by a restart of the signer. Deploys are refused from 08:55 to 09:20 UTC, unless the run is started with `force`.
 
 Running it again applies only new migrations. It never changes the password of a role that can already log in, so a running app keeps working. A password reaches the database server only as a SCRAM-SHA-256 verifier computed on the runner, so neither the server nor its statement log holds it in clear. If staging fails for an app, the run takes back the logins of every app whose URLs were not staged, and only those; the next run hands those apps new passwords.
 
@@ -113,6 +118,7 @@ Every other limit in this document sits below that. A GitHub reviewer's approval
 | `.github/` is owned by the maintainer in CODEOWNERS, so a change to the workflow needs their review | in place |
 | Branch protection that enforces CODEOWNERS review on the release branches | to be checked by the maintainer |
 | Each Fly token is a deploy token of one app (`fly tokens create deploy -a <app>`), not an organization token | to be set up with the secrets |
+| The Cloudflare token can edit Workers scripts and Hyperdrive in one account and nothing else (no zone, no DNS), and is set only on the two steps that use it | to be set up with the secrets; in place (`release.yml`) |
 | The maintainer's GitHub account uses a passkey or a second factor | to be checked by the maintainer |
 | The owner addresses are set only on the two steps that need them (migrate, take-back), not on the job, so installs and actions run without them | in place (`release.yml`) |
 | Every third-party action in `release.yml` is pinned by commit, so a moved tag changes nothing | in place (`release.yml`) |
@@ -128,21 +134,133 @@ The signer uses LISTEN, so its item store URL must be the direct (non-pooled) ad
 
 ## 3. Console (`sunshine-console`)
 
-Secrets: `MAIN_DATABASE_URL` (main database as `arb_console`), `ITEM_STORE_URL` (item store
-as `item_console`), `BETTER_AUTH_URL` (its public URL), `BETTER_AUTH_SECRET`,
-`ALLOWED_EMAILS` (comma separated), `SIGNER_INTAKE_PUBLIC_KEY`,
-`SUPERVISOR_INTAKE_PUBLIC_KEY`. **Release** deploys it (section 2); the command in `apps/web/fly.toml` deploys it by hand.
+The console is a Cloudflare Worker on the Workers free plan. **Release** builds and deploys it
+(`wrangler deploy`, section 2); nothing deploys it by hand.
 
-Removed in this version: `ENGINE_URL`, `ENGINE_CONTROL_TOKEN`, `WEB_DATABASE_URL` and
-`WEB_DATABASE_OWNER_URL` on the console; `CONTROL_DATABASE_URL`, `ENGINE_CONTROL_TOKEN`,
-`ENGINE_CONTROL_HOST`, `ENGINE_CONTROL_PORT` and `REMOTE_SOCK_DIR` on the engine. Unset them
-(`flyctl secrets unset ...`); they are read by nothing.
+**What the free plan allows, and how the console stays inside it.**
+- Every request may use 10 ms of CPU. So the console renders nothing on the server: its pages
+  are static files, served by Cloudflare without running the Worker and without counting as
+  Worker requests ([static assets billing](https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/)).
+  The Worker runs only the API, the server functions the pages call, and MCP.
+- People sign in with a passkey only: a password's hash costs more CPU than one request may use.
+- Every database query goes through Hyperdrive, which allows 100,000 a day for the whole
+  account and then fails every query until 00:00 UTC
+  ([Hyperdrive pricing](https://developers.cloudflare.com/hyperdrive/platform/pricing/)).
+  When that happens a page says so ("今天的数据库查询额度已用完…"), and an agent is told so in
+  English. The agents together may cause at most `MCP_QUERIES_PER_DAY` (40,000) of them a
+  day; see "Connecting an agent" below for the arithmetic. No page polls: a page reads again
+  only when the person acts on it.
 
-Sign up with an allowed email (a password of 12 characters or more), open **通行密钥** (passkey) and
-create the approval passkey (**创建通行密钥**). Copy the credential id and public key it shows.
+**The databases must accept connections from the internet.** Hyperdrive connects from
+[Cloudflare's IP address ranges](https://www.cloudflare.com/ips/), which every Cloudflare
+customer shares ([Hyperdrive FAQ](https://developers.cloudflare.com/hyperdrive/reference/faq/)).
+So the two database servers either accept every address, or, where the platform has a
+firewall, only those ranges. Neither keeps out someone with a Cloudflare account of their
+own: the ranges are not this console's. What that means:
+- anyone can try to log in to the two databases' servers; a role's password is what stops
+  them. Each component role's password is 32 random bytes made by the release (section 2),
+  and the owner addresses' passwords must be as strong;
+- allowing only Cloudflare's ranges, where possible, still keeps out the rest of the
+  internet; the engine and the signer on Fly need their own way in (Fly's private network, or
+  their own addresses);
+- the servers must require TLS (Hyperdrive refuses a server without it), so passwords and
+  data never cross the internet in clear;
+- the console's two roles can do only what section 2 lists, so a leaked console URL cannot
+  write an item, a receipt or an approval, or read a sealed key;
+- watch the servers' logs for failed logins; a platform that can limit connection attempts
+  per address should.
 
-Optional settings: `MCP_REQUESTS_PER_MINUTE` (60) and `MCP_ORDER_REQUESTS_PER_MINUTE` (6),
-the most one agent may send over MCP; see "Connecting an agent" below.
+**Setting it up, once.**
+1. Create a Cloudflare account (the free plan is enough) and note its account id
+   (dashboard, Workers & Pages, right-hand column).
+2. Create an API token (My Profile, API Tokens, Create Custom Token) with only
+   **Account · Workers Scripts · Edit** and **Account · Hyperdrive · Edit**, for this one
+   account, with no zone permissions. In the GitHub environment `release`, store it as the
+   secret `CLOUDFLARE_API_TOKEN`, the account id as the variable `CLOUDFLARE_ACCOUNT_ID`, and
+   the allowed emails (comma separated) as the variable `ALLOWED_EMAILS` (the workflow Enroll
+   reads it; it is not secret).
+3. Make both database servers reachable from the internet with TLS (above).
+4. Run **Release**. Its migration step stores the console's two database URLs in the
+   Hyperdrive configurations `sunshine-console-main` and `sunshine-console-items`, with the
+   query cache off; its deploy step puts their ids into the Worker and deploys
+   `sunshine-console`, at `https://sunshine-console.<your subdomain>.workers.dev`.
+5. In the dashboard, open the Worker `sunshine-console`, Settings, Variables and Secrets, and
+   add as secrets: `BETTER_AUTH_URL` (the address above, or your own domain),
+   `BETTER_AUTH_SECRET`, `ALLOWED_EMAILS` (the same list), `SIGNER_INTAKE_PUBLIC_KEY` and
+   `SUPERVISOR_INTAKE_PUBLIC_KEY` (all from `ops/keys/sunshine-keys.sh`). Later deploys keep
+   them. The database URLs are not among them: the Worker gets those from Hyperdrive.
+
+Removed in this version: the console's Fly app, `apps/web/Dockerfile`, `apps/web/fly.toml` and
+`FLY_TOKEN_CONSOLE`; once the Worker runs, delete the Fly app `sunshine-console`
+(`fly apps destroy sunshine-console`). Also removed earlier: `ENGINE_URL`,
+`ENGINE_CONTROL_TOKEN`, `WEB_DATABASE_URL` and `WEB_DATABASE_OWNER_URL` on the console;
+`CONTROL_DATABASE_URL`, `ENGINE_CONTROL_TOKEN`, `ENGINE_CONTROL_HOST`, `ENGINE_CONTROL_PORT`
+and `REMOTE_SOCK_DIR` on the engine. Unset them (`flyctl secrets unset ...`); they are read by
+nothing.
+
+**Signing in.** There are no passwords. A person signs in with a passkey (**用通行密钥登录**),
+and gets a passkey only through a one-time link:
+1. On your own computer: `bash ops/enroll/sunshine-enroll.sh https://<console address>`. It
+   needs only `openssl`, `od` and `base64` (the file can be copied on its own, like
+   `sunshine-keys.sh`). It prints a token's SHA-256 and the link `/enroll#<token>`.
+2. On GitHub, run the workflow **Enroll** (Actions, Run workflow) with your email and the
+   SHA-256, and approve it. It refuses an email outside `ALLOWED_EMAILS` and anything but 64
+   hexadecimal characters, and stores only the hash, valid for 30 minutes. It never sees the
+   token, so its inputs and log reveal nothing that can be used.
+3. Within 30 minutes, on the device that should hold the passkey, open the link and press
+   **创建通行密钥**. The link is redeemed once, by one statement; the email is checked against
+   `ALLOWED_EMAILS` again; the passkey is stored before any session exists, and you are then
+   signed in. Every failure says "这个链接已失效，请重新生成".
+
+A second passkey (another device, or one lost) takes a new link the same way. A session alone
+cannot add one: the pinned passkey plugin cannot confirm a new passkey with an existing one,
+so every registration needs a link. Deleting or renaming a passkey has no route.
+
+Whoever can start a run in the environment `release` can enroll a passkey for an allowed
+email and sign in to the console. That is the same people who can already deploy every app
+(section 2), so it adds no one; on this free private repository it includes anyone with
+write access, agents included. Signing in still approves nothing: approvals need the
+approval passkey, which stays separate.
+
+**The approval passkey.** Once signed in, open **通行密钥** (passkey) and create the approval
+passkey (**创建通行密钥**). Copy the credential id and public key it shows. It lives on the same
+site as the sign-in passkey, so the browser's passkey list may show both: sign in with the one
+named with your email, and approve with "approver". An approval signed with the sign-in
+passkey is refused on the page at once, saying so.
+
+Optional settings: `MCP_REQUESTS_PER_MINUTE` (60), `MCP_ORDER_REQUESTS_PER_MINUTE` (6) and
+`MCP_QUERIES_PER_DAY` (40000), the limits on agents over MCP; see "Connecting an agent" below.
+
+**Measuring the console's CPU on Cloudflare (workflow CF CPU test).** Workers on the free
+plan get 10 ms of CPU per request; a local run cannot show what Cloudflare counts. The
+workflow **CF CPU test** deploys the console as a Worker of its own,
+`sunshine-console-cputest`, on workers.dev, with its own two Hyperdrive configurations
+(`sunshine-console-cputest-main` and `-items`), runs the rehearsal (`ops/rehearsal/run.sh`)
+against it, reads each request's CPU time from Workers Logs (`$workers.cpuTimeMs`), writes a
+table per kind of request to the run's summary, and then deletes that Worker and those two
+configurations, also when a step failed. It names no other Worker. To run it, once:
+
+1. A throwaway PostgreSQL server reachable from the internet over TLS, with a **superuser**
+   (the rehearsal creates databases and roles and reads `pg_authid`); a small `fly postgres`
+   app is one way. Nothing of the real databases goes on it.
+2. A Cloudflare API token (**My Profile → API Tokens → Create Token → Custom token**), for
+   the account only, no zone permissions, expiring in 2 days: **Account → Workers Scripts →
+   Edit**, **Account → Hyperdrive → Edit**, and **Account → Workers Observability → Read**
+   (the telemetry query API accepts that one for reading Workers Logs).
+3. In GitHub, **Settings → Environments → New environment** `cf-test`. Under **Deployment
+   branches and tags**, choose **Selected branches and tags** and add only
+   `claude/console-cloudflare-workers`. Add three environment secrets:
+   `CLOUDFLARE_API_TOKEN` (step 2), `CLOUDFLARE_ACCOUNT_ID`, and `CPU_TEST_DATABASE_URL`, the
+   superuser's URL without a database name (`postgresql://user:password@host:5432`).
+4. **Actions → CF CPU test → Run workflow** on that branch.
+
+Each secret is given only to the steps that use it: the token and the account id to the
+steps that talk to Cloudflare, the database URL to the two rehearsal steps. The rehearsal's
+keys and passwords are throwaways made for the run and stay on the runner. Afterwards delete
+all four: the token (**API Tokens → Delete**), the throwaway database server, the
+environment's three secrets, and the environment `cf-test`. If a run was cancelled before its
+last step, check **Workers & Pages** and **Hyperdrive** for anything named
+`sunshine-console-cputest` and delete it by hand.
 
 ## 4. Engine (`sunshine-engine`)
 
@@ -430,9 +548,22 @@ its request id. There is no tool that approves, enables, disables, enters a key 
 a limit, and a token is not a console sign-in. Everything an agent sends still waits for
 your passkey.
 
-The console refuses an agent beyond `MCP_REQUESTS_PER_MINUTE` requests a minute, and beyond
-`MCP_ORDER_REQUESTS_PER_MINUTE` order requests a minute, and says so in the refusal. Both
-are counted in the console's memory, so a restart empties the current minute.
+The console refuses an agent beyond `MCP_REQUESTS_PER_MINUTE` requests a minute (default 60),
+and beyond `MCP_ORDER_REQUESTS_PER_MINUTE` order requests a minute (default 6), and says so in
+the refusal. On top of that, all agents together may cause at most `MCP_QUERIES_PER_DAY`
+database queries a day (default 40,000); past it every agent is refused until 00:00 UTC.
+The counters live in one Durable Object (`McpLimits`), so every console instance counts the
+same minute and the same day, and a deploy keeps the day's spending. If the counters cannot
+be reached, nothing is let in.
+
+Why 40,000: Hyperdrive on the free plan allows 100,000 queries a day for both databases
+together, and the console's own pages need the rest. Measured queries per MCP call (most
+seen): `initialize`, `tools/list` and the like 5; most read tools 6 to 8; `list_strategies`
+10 plus about 7 per strategy; `submit_code_bundle` 11; `get_strategy` 16;
+`submit_order_request` up to 63, because it waits up to 5 seconds for the outcome. So
+40,000 is about 6,000 ordinary calls, or about 630 order requests, a day for all agents
+together. The budget is charged after each call with what it really used. When Hyperdrive's
+own quota is spent anyway, MCP answers say so in English and the console's pages in Chinese.
 
 Every request of an authenticated agent is one row of `web.mcp_audit`: when, which identity
 and token, the method and tool, how it ended, and a summary of the arguments (ids and hashes

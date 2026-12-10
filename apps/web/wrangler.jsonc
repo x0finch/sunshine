@@ -5,6 +5,9 @@
   "compatibility_flags": ["nodejs_compat"],
   "main": "./src/server.ts",
   "observability": { "enabled": true },
+  // Settings are kept in Cloudflare, not here (docs/v2-setup.md section 3): a deploy must not
+  // remove a plain-text one someone set there.
+  "keep_vars": true,
   // A page navigation that matches no file gets the shell, without running the Worker.
   "assets": { "not_found_handling": "single-page-application" },
   // The main database as `arb_console` and the item store as `item_console`, each through a

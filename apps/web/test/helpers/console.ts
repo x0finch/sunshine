@@ -1,6 +1,6 @@
 // A console for one test file: a fresh main database with the engine's tables and the
 // console's `web` schema, a fresh item store, each reached through the console's own role,
-// and the MCP endpoint served over HTTP the way srvx serves it in production.
+// and the MCP endpoint served over HTTP on a local port.
 import { readdirSync, readFileSync } from "node:fs";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";

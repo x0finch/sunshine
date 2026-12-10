@@ -42,7 +42,7 @@ line() { printf '\n  名称：%s\n  说明：%s\n  值：  %s\n' "$1" "$2" "$3";
 cat <<EOF
 
 ================================================================
- 下面每一项：在 Fly 网页上打开对应应用 → Secrets → 添加，
+ 下面每一项：控制台在 Cloudflare 网页上打开 Worker sunshine-console → Settings → Variables and Secrets → 添加（类型选 Secret）；引擎和签名机在 Fly 网页上打开对应应用 → Secrets → 添加，
  "名称"原样填，"值"整段复制。
  全部填完前不要关这个窗口；关了就重新运行，整套重新填。
 ================================================================
@@ -52,7 +52,7 @@ EOF
 line BETTER_AUTH_SECRET "控制台登录会话密钥" "$AUTH_SECRET"
 line SIGNER_INTAKE_PUBLIC_KEY "签名机收件公钥（浏览器用它加密交易密钥）" "$signer_PUB"
 line SUPERVISOR_INTAKE_PUBLIC_KEY "引擎收件公钥（浏览器用它加密只读密钥）" "$engine_PUB"
-line BETTER_AUTH_URL "控制台网址，自己填" "https://sunshine-console.fly.dev（或你的域名）"
+line BETTER_AUTH_URL "控制台网址，自己填" "https://sunshine-console.<你的子域>.workers.dev（或你的域名）"
 line ALLOWED_EMAILS "允许登录的邮箱，自己填，多个用逗号隔开" "你的邮箱"
 
 cat <<EOF

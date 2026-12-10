@@ -125,7 +125,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        dockerfile: [apps/signer/Dockerfile, apps/web/Dockerfile, apps/engine/Dockerfile.v2]
+        dockerfile: [apps/signer/Dockerfile, apps/engine/Dockerfile.v2]
     steps:
       - uses: actions/checkout@v7
       - run: docker build -f ${{ matrix.dockerfile }} .
