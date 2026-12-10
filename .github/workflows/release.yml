@@ -54,9 +54,9 @@ jobs:
       # nothing else in it (installs, actions) runs with them readable.
       - name: Migrate
         env:
-          MAIN_OWNER_URL: ${{ secrets.MAIN_OWNER_URL }}
-          ITEM_STORE_OWNER_URL: ${{ secrets.ITEM_STORE_OWNER_URL }}
-          SIGNER_DB_OWNER_URL: ${{ secrets.SIGNER_DB_OWNER_URL }}
+          MAIN_DB_ADMIN_URL: ${{ secrets.MAIN_DB_ADMIN_URL }}
+          HANDOFF_DB_ADMIN_URL: ${{ secrets.HANDOFF_DB_ADMIN_URL }}
+          SIGNER_DB_ADMIN_URL: ${{ secrets.SIGNER_DB_ADMIN_URL }}
         run: bash ops/db/migrate.sh "$URLS"
       - name: Stage the new database URLs on the Fly apps
         env:
@@ -86,9 +86,9 @@ jobs:
         if: failure()
         working-directory: apps/engine
         env:
-          MAIN_OWNER_URL: ${{ secrets.MAIN_OWNER_URL }}
-          ITEM_STORE_OWNER_URL: ${{ secrets.ITEM_STORE_OWNER_URL }}
-          SIGNER_DB_OWNER_URL: ${{ secrets.SIGNER_DB_OWNER_URL }}
+          MAIN_DB_ADMIN_URL: ${{ secrets.MAIN_DB_ADMIN_URL }}
+          HANDOFF_DB_ADMIN_URL: ${{ secrets.HANDOFF_DB_ADMIN_URL }}
+          SIGNER_DB_ADMIN_URL: ${{ secrets.SIGNER_DB_ADMIN_URL }}
         run: uv run -q python ../../ops/db/roles.py take-back "$URLS" $(cat "$STAGED" 2>/dev/null)
       - name: Forget the URLs
         if: always()

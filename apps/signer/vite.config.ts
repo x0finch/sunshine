@@ -11,7 +11,9 @@ export default defineConfig({
         },
       },
       // Needs a PostgreSQL superuser URL in ITEM_STORE_TEST_URL; creates and drops its own database.
-      { test: { name: "db", include: ["test/**/*.db.ts"] } },
+      // One file at a time: each migrates its own database, but roles belong to the whole server,
+      // and two migrations checking for and creating the same role at once collide.
+      { test: { name: "db", include: ["test/**/*.db.ts"], fileParallelism: false } },
     ],
   },
 });

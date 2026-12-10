@@ -5,9 +5,9 @@ import { migrate } from "drizzle-orm/node-postgres/migrator";
 import pg from "pg";
 import { MIGRATIONS } from "./db.ts";
 
-const url = process.env.SIGNER_DB_OWNER_URL;
+const url = process.env.SIGNER_DB_ADMIN_URL;
 if (!url) {
-  console.error("SIGNER_DB_OWNER_URL is not set");
+  console.error("SIGNER_DB_ADMIN_URL is not set");
   process.exit(1);
 }
 const pool = new pg.Pool({ connectionString: url, max: 1 });
