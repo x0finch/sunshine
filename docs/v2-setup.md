@@ -158,13 +158,10 @@ the most one agent may send over MCP; see "Connecting an agent" below.
 
 ## 5. Signer (`sunshine-signer`)
 
-1. Set the secret `SIGNER_CONFIG_JSON` to the signer's config, the JSON of
-   `apps/signer/config.example.json`: `env`, the rules and, once you have one, `passkey` from
-   step 3 (without it the signer runs and refuses every approval). It lists no strategy: each
-   is registered when you put it live from the console. Optionally `rules.maxOrdersPerDay`
-   caps every strategy's orders per UTC day (`docs/signer.md`). The signer has no volume.
-   For example:
-   `fly secrets set -a sunshine-signer SIGNER_CONFIG_JSON='{"env":"preview","rules":{"instruments":["BTC-USD-"],"maxSize":"1","priceBand":0.2}}'`
+1. The signer has no volume and no config file. `fly.toml` sets `SIGNER_ENV`. Once you have
+   a passkey (step 3), set the secret `APPROVAL_PASSKEY` to the same JSON as on the engine;
+   until then the signer runs and refuses every approval. It has no limits of its own: each
+   strategy's limits come from its passkey-approved manifest, and the signer enforces them.
 2. Secrets: `ITEM_STORE_URL` (as `item_signer`, direct address) and `SIGNER_DB_URL` (its own
    database as `signer_state`), both staged by **Release**; `SIGNER_MASTER_KEY`,
    `SIGNER_INTAKE_KEY`, `SIGNER_RECEIPT_KEY_SEED`, optionally `SIGNER_HEARTBEAT_URL`.
@@ -179,7 +176,7 @@ the most one agent may send over MCP; see "Connecting an agent" below.
    (only that user's taps on the buttons count), and allow `api.telegram.org` outbound from
    the signing machine. Without the token or chat id the signer runs and logs to standard
    error only; it says so once at start. Expect `签名机已启动` in the chat after a deploy.
-5. `approval_hold_seconds` in `SIGNER_CONFIG_JSON` (default 10) is how long every approved item,
+5. The hold (`approval_hold_seconds`, 10 s) is how long every approved item,
    registration and trade key waits before it takes effect, so you can undo the approval.
    Only a deploy changes it. The console needs no copy of it: the signer writes a `held`
    receipt that says when the hold ends, and the console shows 已批准 · 持有期内 with that

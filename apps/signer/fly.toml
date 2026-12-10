@@ -1,11 +1,15 @@
 # The signing machine: one machine, no public port, no volume. Its state and key vault live in
-# its own PostgreSQL database; its config (passkey and rules) is the secret SIGNER_CONFIG_JSON.
+# its own PostgreSQL database. The passkey is the secret APPROVAL_PASSKEY (as on the engine);
+# without it the signer runs and refuses every approval. Limits come from each manifest.
 # Deploy from the repository root (a human, see docs/v2-setup.md):
 #   flyctl deploy . --config apps/signer/fly.toml --dockerfile apps/signer/Dockerfile --ha=false
 app = "sunshine-signer"
 primary_region = "sin"
 kill_signal = "SIGTERM"
 kill_timeout = 30
+
+[env]
+SIGNER_ENV = "preview"
 
 [[restart]]
 policy = "always"

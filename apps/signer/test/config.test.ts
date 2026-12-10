@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
-import { loadConfig, parseConfig } from "../src/config.ts";
+import { configFromEnv, loadConfig } from "../src/config.ts";
 import { softPasskey } from "./helpers/passkey.ts";
 
 const rules = { instruments: ["BTC-USD-"], maxSize: "20", priceBand: 0.2 };
@@ -18,9 +18,15 @@ describe("signer.json", () => {
     expect(loadConfig(file({ env: "release", rules })).passkey).toBeNull();
   });
 
-  it("can come as the text of a secret instead of a file, with the same checks", () => {
-    expect(parseConfig(JSON.stringify({ env: "release", rules })).rules).toEqual(rules);
-    expect(() => parseConfig(JSON.stringify({ env: "prod", rules }))).toThrow("bad env");
+  it("comes from the environment on Fly: no file, no rules, the passkey once there is one", () => {
+    expect(configFromEnv({ SIGNER_ENV: "release" }).passkey).toBeNull();
+    expect(configFromEnv({ SIGNER_ENV: "release" }).rules).toEqual({});
+    const { credentialId } = softPasskey().config;
+    const half = JSON.stringify({ credentialId, rpId: "x", origin: "y" });
+    expect(() => configFromEnv({ SIGNER_ENV: "release", APPROVAL_PASSKEY: half })).toThrow(
+      "passkey.publicKeySpki is missing",
+    );
+    expect(() => configFromEnv({})).toThrow("bad env");
   });
 
   it("still refuses a passkey with a field missing", () => {

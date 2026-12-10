@@ -4,7 +4,7 @@
 import { drizzle } from "drizzle-orm/node-postgres";
 import pg from "pg";
 import { privateKeyFromSeedHex } from "./codec.ts";
-import { loadConfig, parseConfig } from "./config.ts";
+import { configFromEnv, loadConfig } from "./config.ts";
 import { intakeKeyFromBase64 } from "./intake.ts";
 import { SignerResumes } from "./resume.ts";
 import { KeyIntake } from "./keys.ts";
@@ -27,8 +27,10 @@ function required(name: string): string {
   return value;
 }
 
-const configText = process.env.SIGNER_CONFIG_JSON;
-const config = configText ? parseConfig(configText) : loadConfig(required("SIGNER_CONFIG"));
+// A config file only where one is mounted (the rehearsal); on Fly the environment alone.
+const config = process.env.SIGNER_CONFIG
+  ? loadConfig(process.env.SIGNER_CONFIG)
+  : configFromEnv(process.env);
 // Only for a local rehearsal against a fake venue; a release signer talks to OKX alone.
 const baseUrl = process.env.OKX_BASE_URL;
 if (baseUrl && config.env === "release") throw new Error("OKX_BASE_URL is refused in release");

@@ -16,7 +16,8 @@ interface ConfigFile {
    * first deploy, before a passkey exists: the signer then runs and refuses every approval.
    */
   passkey?: { credentialId: string; publicKeySpki: string; rpId: string; origin: string };
-  rules: Rules;
+  /** An optional outer ceiling over every strategy's manifest limits. */
+  rules?: Rules;
   /** How long an approved item waits before it is placed; default 10. Only a deploy changes it. */
   approval_hold_seconds?: number;
   /** Optional: strategies are normally registered by a human's passkey from the console. */
@@ -36,7 +37,16 @@ export function loadConfig(path: string): SignerConfig {
   return parseConfig(readFileSync(path, "utf8"));
 }
 
-/** The config as JSON text: on Fly it is the secret SIGNER_CONFIG_JSON, so no volume is needed. */
+/**
+ * The config on Fly, from the environment, with no file and no volume: SIGNER_ENV (preview or
+ * release) and APPROVAL_PASSKEY, the same JSON the engine takes, as the console's passkey page
+ * shows it. No rules: every strategy's limits come from its passkey-approved manifest.
+ */
+export function configFromEnv(env: Record<string, string | undefined>): SignerConfig {
+  const passkey = env.APPROVAL_PASSKEY ? JSON.parse(env.APPROVAL_PASSKEY) : undefined;
+  return parseConfig(JSON.stringify({ env: env.SIGNER_ENV, passkey }));
+}
+
 export function parseConfig(text: string): SignerConfig {
   const file = JSON.parse(text) as ConfigFile;
   if (file.env !== "preview" && file.env !== "release")
@@ -67,5 +77,5 @@ export function parseConfig(text: string): SignerConfig {
     const { publicKeySpki, ...rest } = file.passkey;
     passkey = { ...rest, publicKey: spkiToCose(publicKeySpki) };
   }
-  return { env: file.env, passkey, rules: file.rules, holdMs: hold * 1000, strategies };
+  return { env: file.env, passkey, rules: file.rules ?? {}, holdMs: hold * 1000, strategies };
 }
