@@ -104,6 +104,9 @@ Every other limit in this document sits below that. A GitHub reviewer's approval
 | Branch protection that enforces CODEOWNERS review on the release branches | to be checked by the maintainer |
 | Each Fly token is a deploy token of one app (`fly tokens create deploy -a <app>`), not an organization token | to be set up with the secrets |
 | The maintainer's GitHub account uses a passkey or a second factor | to be checked by the maintainer |
+| The owner addresses are set only on the two steps that need them (migrate, take-back), not on the job, so installs and actions run without them | in place (`release.yml`) |
+| Every third-party action in `release.yml` is pinned by commit, so a moved tag changes nothing | in place (`release.yml`) |
+| The lockfiles (`pnpm-lock.yaml`, `apps/engine/uv.lock`) fix every dependency that runs with the owner addresses: `migrate.sh` runs `pnpm` and `uv run` with them present, so a dependency change is a change to what reads them, reviewed as one | in place; dependency updates need that review |
 
 What each role may do:
 - `item_console` reads items, receipts, approvals, registrations and order requests, and may only append approvals, registrations, key requests and order requests. It cannot write an item or a receipt, or change or remove any row.
