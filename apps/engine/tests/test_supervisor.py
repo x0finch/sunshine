@@ -15,7 +15,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 
 from arb.supervisor import passkey
 from arb.supervisor.intake import KeyRequestRow
-from arb.supervisor.procs import CRASH_LIMIT, PRIVATE_ENV, Supervisor, child_env
+from arb.supervisor.procs import CHILD_HOME, CRASH_LIMIT, PRIVATE_ENV, Supervisor, child_env
 from arb.supervisor.secrets import Row, SecretStore
 
 NOW = datetime(2026, 12, 8, 9, 0, tzinfo=UTC)
@@ -193,7 +193,15 @@ def test_waits_for_a_key_and_restarts_on_a_key_change() -> None:
 def test_children_never_inherit_the_supervisors_secrets() -> None:
     base = {name: "secret" for name in PRIVATE_ENV} | {"DATABASE_URL": "db"}
     env = child_env(base, {"OKX_API_KEY": "k"})
-    assert env == {"DATABASE_URL": "db", "OKX_API_KEY": "k"}
+    assert env == {"DATABASE_URL": "db", "OKX_API_KEY": "k", "HOME": CHILD_HOME}
+
+
+def test_a_child_looks_for_no_files_in_the_supervisors_home() -> None:
+    # The supervisor runs as root; a child cannot read /root, and libpq then refuses every TLS
+    # connection while it looks for a client certificate there (found by the CF CPU test, #54).
+    env = child_env({"HOME": "/root", "PATH": "/usr/bin"}, {})
+    assert env["HOME"] != "/root"
+    assert not Path(env["HOME"]).exists()
 
 
 def test_taking_a_hosted_strategy_off_stops_its_code_before_its_warden(tmp_path: Path) -> None:

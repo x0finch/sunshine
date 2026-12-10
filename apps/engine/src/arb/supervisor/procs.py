@@ -64,8 +64,15 @@ class Child:
     halted: bool = False
 
 
+# A child runs as an unprivileged user while the supervisor's HOME is root's, which that user
+# cannot read. libpq looks for a client certificate under HOME on every TLS connection and
+# fails on "Permission denied", though it skips a file that is not there.
+CHILD_HOME = "/nonexistent"
+
+
 def child_env(base: Mapping[str, str], extra: Mapping[str, str]) -> dict[str, str]:
     env = {k: v for k, v in base.items() if k not in PRIVATE_ENV}
+    env["HOME"] = CHILD_HOME
     env.update(extra)
     return env
 
