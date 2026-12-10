@@ -51,7 +51,7 @@ On your own computer, not on a shared machine:
 
 ## 2. Databases
 
-A human creates the three databases; the workflow **Migrate databases** (`.github/workflows/migrate.yml`, #50) does the rest, the first time and after every release that brings a migration.
+A human creates the three databases. The workflow **Release** (`.github/workflows/release.yml`, #50) does the rest on every release: all CI checks, then the migrations, then a deploy of the signer, the engine and the console, in that order.
 
 1. Create three PostgreSQL databases: the main database, the item store and the signer's own.
    - Keep them separate.
@@ -62,7 +62,7 @@ A human creates the three databases; the workflow **Migrate databases** (`.githu
    - give it `FLY_TOKEN_ENGINE`, `FLY_TOKEN_SIGNER` and `FLY_TOKEN_CONSOLE`: a deploy token of each app (`fly tokens create deploy -a <app>`).
 
    No app holds an owner address.
-3. Run **Migrate databases** (Actions, Run workflow) and approve it. It runs `ops/db/migrate.sh`, which:
+3. Run **Release** (Actions, Run workflow) and approve it. GitHub's reviewer approval is the human's approval of a deploy here, not a passkey signature (maintainer's decision). Its migration step runs `ops/db/migrate.sh`, which:
    - applies the item store, signer and main migrations, then the console's schema `web` as its own role `console_owner`, which can log in only while they run;
    - gives every component role that cannot log in yet a login and a random password;
    - stages each resulting URL as a secret of the app that uses it (`fly secrets import --stage`, so nothing restarts):
@@ -79,9 +79,9 @@ A human creates the three databases; the workflow **Migrate databases** (`.githu
 | `sunshine-console` | `ITEM_STORE_URL` | `item_console` on the item store |
 
    Nobody sees a password: it goes from the run to the app's secrets, masked in the log.
-4. Deploy each app (sections 3–5); a deploy is what takes the staged secrets up. After a release with a migration, run the workflow before the deploy.
+4. The same run then deploys the three apps, and each deploy takes up the secrets staged for it. The first time, finish sections 3–5 (apps, volumes and the other secrets) before running it. Deploys are refused from 08:55 to 09:20 UTC, unless the run is started with `force`.
 
-Running the workflow again applies only new migrations. It never changes the password of a role that can already log in, so a running app keeps working. If staging fails, the run takes back the logins it gave, and the next run hands out new passwords.
+Running it again applies only new migrations. It never changes the password of a role that can already log in, so a running app keeps working. If staging fails, the run takes back the logins it gave, and the next run hands out new passwords.
 
 What each role may do:
 - `item_console` reads items, receipts, approvals, registrations and order requests, and may only append approvals, registrations, key requests and order requests. It cannot write an item or a receipt, or change or remove any row.
@@ -96,7 +96,7 @@ The signer uses LISTEN, so its item store URL must be the direct (non-pooled) ad
 Secrets: `MAIN_DATABASE_URL` (main database as `arb_console`), `ITEM_STORE_URL` (item store
 as `item_console`), `BETTER_AUTH_URL` (its public URL), `BETTER_AUTH_SECRET`,
 `ALLOWED_EMAILS` (comma separated), `SIGNER_INTAKE_PUBLIC_KEY`,
-`SUPERVISOR_INTAKE_PUBLIC_KEY`. Deploy with the command in `apps/web/fly.toml`.
+`SUPERVISOR_INTAKE_PUBLIC_KEY`. **Release** deploys it (section 2); the command in `apps/web/fly.toml` deploys it by hand.
 
 Removed in this version: `ENGINE_URL`, `ENGINE_CONTROL_TOKEN`, `WEB_DATABASE_URL` and
 `WEB_DATABASE_OWNER_URL` on the console; `CONTROL_DATABASE_URL`, `ENGINE_CONTROL_TOKEN`,
@@ -119,7 +119,7 @@ the most one agent may send over MCP; see "Connecting an agent" below.
    `SUPERVISOR_INTAKE_KEY`, `APPROVAL_PASSKEY` (JSON: `credentialId`, `publicKeySpki`,
    `rpId` = the console's host name, `origin` = its URL),
    `SIGNER_RECEIPT_PUBLIC_KEY`, plus the existing Telegram and heartbeat values.
-2. Deploy with the command in `apps/engine/fly.v2.toml`. It starts with no strategy running.
+2. **Release** deploys it (section 2); the command in `apps/engine/fly.v2.toml` deploys it by hand. It starts with no strategy running.
 
 ## 5. Signer (`sunshine-signer`)
 
@@ -136,7 +136,7 @@ the most one agent may send over MCP; see "Connecting an agent" below.
    `*.imported`; check its log for `signer state: imported …`, then keep or delete the
    renamed files yourself. The master key must be the same one the vault was written with.
 3. Give the signer a static egress IP (Fly's documentation on egress IPs) so the trade
-   key can be bound to it. Deploy with the command in `apps/signer/fly.toml`.
+   key can be bound to it. **Release** deploys it (section 2); the command in `apps/signer/fly.toml` deploys it by hand.
 4. The signer's own Telegram bot (`docs/signer.md`, "Telegram"). In Telegram, ask
    @BotFather for a new bot (`/newbot`); it is the signer's alone, never the engine's.
    Create a private group or use a direct chat with the bot, send it one message, and read
@@ -480,8 +480,8 @@ At start the supervisor logs `remote hosts: network confined`, or `remote hosts 
 checks that such a host reaches its database through its route and cannot reach that
 database, or any other address, directly.
 
-Migration `0010_drop_order_requests.sql` removes `order_requests` and `order_events`; run
-**Migrate databases** (section 2) before deploying this release.
+Migration `0010_drop_order_requests.sql` removes `order_requests` and `order_events`; **Release**
+(section 2) applies it before it deploys.
 
 ### Hosted code and how it is confined
 

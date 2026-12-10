@@ -1,22 +1,31 @@
-name: Migrate databases
+name: Release
 
-# Applies every schema migration to the three v2 databases and gives each component role
-# that cannot log in yet a password, staged as a secret of the Fly app that uses it (#50).
-# Started by hand. The `release` environment must require a human reviewer and limit
-# itself to the release branches: it alone holds the databases' owner URLs, which no app
-# holds. Staged secrets take effect at each app's next deploy, which stays a human's act.
+# Releases v2: every CI check, then every schema migration (and, the first time, each
+# component role's password, staged as a secret of the Fly app that uses it; #50), then a
+# deploy of the signer, the engine and the console, in that order. Started by hand. The
+# `release` environment must require a human reviewer and limit itself to the release
+# branches: it alone holds the databases' owner URLs and the apps' deploy tokens.
 on:
   workflow_dispatch:
+    inputs:
+      force:
+        description: Skip the deploy-time block
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: migrate-databases
+  group: release
   cancel-in-progress: false
 
 jobs:
+  test:
+    uses: ./.github/workflows/ci.yml
+
   migrate:
+    needs: test
     runs-on: ubuntu-latest
     environment: release
     timeout-minutes: 20
@@ -78,3 +87,44 @@ jobs:
       - name: Forget the URLs
         if: always()
         run: rm -f "$URLS"
+
+  deploy:
+    needs: migrate
+    runs-on: ubuntu-latest
+    environment: release
+    timeout-minutes: 45
+    steps:
+      # A restart is safe at any time; the block only keeps one from landing while the day's
+      # decision is most likely being worked, as for the v1 live app. `force` skips it.
+      - name: Refuse to deploy while the daily decision is being executed
+        if: ${{ !inputs.force }}
+        run: |
+          now=$((10#$(date -u +%H) * 60 + 10#$(date -u +%M)))
+          if [ "$now" -ge 535 ] && [ "$now" -lt 560 ]; then
+            echo "Deploys are blocked from 08:55 to 09:20 UTC. Start the run by hand with force to override." >&2
+            exit 1
+          fi
+      - uses: actions/checkout@v7
+      - uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1 # 1.6
+        with:
+          version: 0.5.18
+      # Each deploy also takes up the secrets the migrations staged for its app.
+      - name: Signer
+        run: >
+          flyctl deploy . --remote-only --ha=false --config apps/signer/fly.toml
+          --dockerfile apps/signer/Dockerfile
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_TOKEN_SIGNER }}
+      - name: Engine
+        run: >
+          flyctl deploy . --remote-only --ha=false --config apps/engine/fly.v2.toml
+          --dockerfile apps/engine/Dockerfile.v2
+          --build-arg ARB_VERSION=${GITHUB_REF_NAME}-${GITHUB_SHA::7}
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_TOKEN_ENGINE }}
+      - name: Console
+        run: >
+          flyctl deploy . --remote-only --config apps/web/fly.toml
+          --dockerfile apps/web/Dockerfile
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_TOKEN_CONSOLE }}

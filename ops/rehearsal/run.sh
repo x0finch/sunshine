@@ -39,7 +39,7 @@ set -a; . "$S/keys.env"; set +a
 echo "work directory: $S"
 pkill -f "fake-okx.mjs"; docker rm -f sim-web sim-sup sim-signer >/dev/null 2>&1; sleep 1
 for d in itemsim mainsim signersim; do psql -q $PG/postgres -c "DROP DATABASE IF EXISTS $d" -c "CREATE DATABASE $d" 2>/dev/null; done
-# The same script CI's "Migrate databases" runs (#50); the URLs it hands out are the only
+# The same script the Release workflow runs (#50); the URLs it hands out are the only
 # passwords the components get.
 DBURLS=$S/db-urls.txt; rm -f $DBURLS
 # Roles belong to the server and outlive the databases dropped above: start from none that can log in.
