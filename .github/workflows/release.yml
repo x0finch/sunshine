@@ -127,7 +127,7 @@ jobs:
           FLY_API_TOKEN: ${{ secrets.FLY_TOKEN_ENGINE }}
       - name: Console
         run: >
-          flyctl deploy . --remote-only --config apps/web/fly.toml
+          flyctl deploy . --remote-only --ha=false --config apps/web/fly.toml
           --dockerfile apps/web/Dockerfile
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_TOKEN_CONSOLE }}
