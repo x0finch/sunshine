@@ -133,7 +133,14 @@ beforeEach(async () => {
     demo: true,
     fetch: (async (url: string) => {
       const data = url.includes("account/config")
-        ? [{ perm: "read_only,trade", ip: "203.0.113.7" }]
+        ? [
+            {
+              perm: "read_only,trade",
+              ip: "203.0.113.7",
+              uid: MANIFEST.subaccount_uid,
+              mainUid: "448800",
+            },
+          ]
         : [{ ordId: "1", sCode: "0", sMsg: "" }];
       return new Response(JSON.stringify({ code: "0", msg: "", data }));
     }) as typeof fetch,

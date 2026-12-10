@@ -19,6 +19,7 @@ from arb.items.contracts import (
     manifest_problems,
     order_request_problems,
     registration_v2_problems,
+    resume_problems,
     validator,
 )
 from arb.supervisor.envelope import open_envelope
@@ -85,6 +86,20 @@ def test_an_invalid_bundle_is_refused(case: dict[str, Any]) -> None:
     bundle = built(case)
     assert bundle_problems(bundle) != []
     assert validator("code_bundle").is_valid(bundle) == (case["by"] == "code")
+
+
+RESUMES = load("resume.json")
+
+
+@named(RESUMES["valid"])
+def test_a_valid_resume_is_accepted(case: dict[str, Any]) -> None:
+    assert resume_problems(case["resume"]) == []
+
+
+@named(RESUMES["invalid"])
+def test_an_invalid_resume_is_refused(case: dict[str, Any]) -> None:
+    assert resume_problems(case["record"]) != []
+    assert validator("resume").is_valid(case["record"]) == (case["by"] == "code")
 
 
 @named(REGISTRATIONS["valid"])

@@ -52,6 +52,14 @@ describe("item store accounts", () => {
     ).rejects.toThrow(/permission denied/);
   });
 
+  it("lets the supervisor read the signer's receipts and write none", async () => {
+    const r = await asRole(store.url, "item_supervisor", "SELECT count(*)::int AS n FROM receipts");
+    expect(r.rows[0].n).toBeGreaterThanOrEqual(0);
+    await expect(
+      asRole(store.url, "item_supervisor", insertReceipt, [90, "d".repeat(64), "{}", "s"]),
+    ).rejects.toThrow(/permission denied/);
+  });
+
   it("refuses even the owner a rewrite of history", async () => {
     await expect(
       asRole(store.url, "postgres", "UPDATE receipts SET signature = 'x'"),
@@ -408,5 +416,50 @@ describe("order requests", () => {
     await asRole(store.url, "item_console", ask, ["Remote-105", "ask-0001"]);
     expect(await heard).toBe("Remote-105");
     await listener.end();
+  });
+});
+
+describe("resumes and the signer's status", () => {
+  const insert =
+    "INSERT INTO resumes (id, target, body, credential_id, authenticator_data, " +
+    "client_data_json, signature) VALUES ($1, $2, $3, 'c', 'a', 'd', 's')";
+
+  it("lets the console append, each target read only its own, and nobody change one", async () => {
+    await asRole(store.url, "item_console", insert, [
+      "e".repeat(64),
+      "engine",
+      { target: "engine" },
+    ]);
+    await asRole(store.url, "item_console", insert, [
+      "f".repeat(64),
+      "signer",
+      { target: "signer" },
+    ]);
+    await expect(
+      asRole(store.url, "item_console", insert, ["9".repeat(64), "signer", { target: "engine" }]),
+    ).rejects.toThrow(/resumes_target/);
+    const engine = await asRole(store.url, "item_supervisor", "SELECT target FROM resumes");
+    expect(engine.rows).toEqual([{ target: "engine" }]);
+    const signer = await asRole(store.url, "item_signer", "SELECT target FROM resumes");
+    expect(signer.rows).toEqual([{ target: "signer" }]);
+    await expect(asRole(store.url, "item_engine", "SELECT * FROM resumes")).rejects.toThrow(
+      /permission denied/,
+    );
+    await expect(asRole(store.url, "postgres", "DELETE FROM resumes")).rejects.toThrow(
+      /append-only/,
+    );
+  });
+
+  it("is written by the signer and read by the console", async () => {
+    await asRole(
+      store.url,
+      "item_signer",
+      "INSERT INTO signer_status (state, reason) VALUES ('tighten_only', 'x') ON CONFLICT (one) DO UPDATE SET state = EXCLUDED.state",
+    );
+    const r = await asRole(store.url, "item_console", "SELECT state FROM signer_status");
+    expect(r.rows).toEqual([{ state: "tighten_only" }]);
+    await expect(
+      asRole(store.url, "item_console", "UPDATE signer_status SET state = 'normal'"),
+    ).rejects.toThrow(/permission denied/);
   });
 });

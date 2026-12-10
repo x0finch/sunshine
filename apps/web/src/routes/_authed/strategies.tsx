@@ -9,10 +9,13 @@ import { errorText } from "@/lib/error-text";
 import { MODE, readManifest } from "@/lib/manifest";
 import { assertOver } from "@/lib/passkey-assert";
 import { buildDisableV2 } from "@/lib/registration-v2";
+import { buildEngineResume, buildSignerResume, type Resume } from "@/lib/resume";
 import {
   listAgentStrategies,
+  listResumable,
   listStrategies,
   submitRegistration,
+  submitResume,
   type Json,
 } from "@/lib/server/console-fns";
 import type { AgentStrategy } from "@/lib/server/manifests";
@@ -23,10 +26,14 @@ import { stateText } from "@/lib/strategy-state";
 
 export const Route = createFileRoute("/_authed/strategies")({
   loader: async () => {
-    const [all, agents] = await Promise.all([listStrategies(), listAgentStrategies()]);
+    const [all, agents, resumable] = await Promise.all([
+      listStrategies(),
+      listAgentStrategies(),
+      listResumable(),
+    ]);
     // Rows of the retired version 1 path: they can no longer run and are only listed.
     const retired = all.filter((s) => s.kind === "rule") as unknown as RetiredRow[];
-    return { retired, agents };
+    return { retired, agents, resumable };
   },
   head: () => ({ meta: [{ title: "策略 · Sunshine" }] }),
   component: Strategies,
@@ -44,6 +51,7 @@ function FromTemplate() {
     template: "sma_strike",
     id: "",
     subaccount: "",
+    subaccountUid: "",
     settingsFile: "strategy.sma_strike.yaml",
     checkTime: "",
     riskFile: "risk.yaml",
@@ -81,6 +89,7 @@ function FromTemplate() {
       <Title>从模板新建 · {TEMPLATES[form.template].title}</Title>
       <Field label="策略 ID" value={form.id} onChange={set("id")} placeholder="SmaStrike-002" />
       <Field label="子账户" value={form.subaccount} onChange={set("subaccount")} />
+      <Field label="子账户 UID" value={form.subaccountUid} onChange={set("subaccountUid")} />
       <Field label="参数文件" value={form.settingsFile} onChange={set("settingsFile")} />
       <Field
         label="检查时间（UTC）"
@@ -106,6 +115,83 @@ function FromTemplate() {
       </div>
       {error && <p className="text-sm text-destructive">{error}</p>}
     </form>
+  );
+}
+
+const TIGHTENED: Record<string, string> = {
+  HALTED: "已停止交易",
+  REDUCING: "只减仓",
+  tighten_only: "只减仓",
+};
+
+/**
+ * What the engine and the signer have tightened, with the reason they gave. Only a human's
+ * passkey moves either back; the page names the state and reason it shows, so a resume signed
+ * for an older one is refused.
+ */
+function Tightened(props: {
+  resumable: Awaited<ReturnType<typeof listResumable>>;
+  busy: boolean;
+  onResume: (build: () => Promise<Resume>) => void;
+}) {
+  const { engine, signer } = props.resumable;
+  const signerTight = signer?.state === "tighten_only" ? signer : null;
+  if (engine.length === 0 && signerTight === null && signer?.state !== "halted") return null;
+  return (
+    <section className="flex flex-col gap-6">
+      <Title>交易状态</Title>
+      <ul className="flex flex-col gap-12">
+        {engine.map((t) => (
+          <Entry
+            key={t.strategy}
+            name={t.strategy === "*" ? "全部策略" : t.strategy}
+            state={TIGHTENED[t.state] ?? t.state}
+            actions={
+              <Button
+                variant="secondary"
+                disabled={props.busy}
+                onClick={() =>
+                  props.onResume(() => buildEngineResume(t.strategy, t.state, t.reason))
+                }
+              >
+                用通行密钥恢复交易
+              </Button>
+            }
+          >
+            <Rows>
+              <Row label="原因">{t.reason}</Row>
+            </Rows>
+          </Entry>
+        ))}
+        {signerTight !== null && (
+          <Entry
+            name="签名机"
+            state={TIGHTENED.tighten_only}
+            actions={
+              <Button
+                variant="secondary"
+                disabled={props.busy}
+                onClick={() => props.onResume(() => buildSignerResume(signerTight.reason))}
+              >
+                恢复签名机
+              </Button>
+            }
+          >
+            <Rows>
+              <Row label="原因">{signerTight.reason}</Row>
+            </Rows>
+          </Entry>
+        )}
+        {signer?.state === "halted" && (
+          <Entry name="签名机" state="已停机">
+            <Rows>
+              <Row label="原因">{signer.reason}</Row>
+              <Row label="处理">回执链不一致，不能在此恢复，见 docs/signer.md</Row>
+            </Rows>
+          </Entry>
+        )}
+      </ul>
+    </section>
   );
 }
 
@@ -184,12 +270,12 @@ function AgentStrategies(props: {
 }
 
 function Strategies() {
-  const { retired, agents } = Route.useLoaderData();
+  const { retired, agents, resumable } = Route.useLoaderData();
   const router = useRouter();
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   // The registration the signer holds: its codes are in the signer's message during the hold.
-  const [sent, setSent] = useState<{ code: string; manifest: string } | null>(null);
+  const [sent, setSent] = useState<{ code: string; manifest: string | null } | null>(null);
 
   const takeOff = async (a: AgentStrategy) => {
     setBusy(true);
@@ -215,8 +301,28 @@ function Strategies() {
     }
   };
 
+  const resume = async (build: () => Promise<Resume>) => {
+    setBusy(true);
+    setStatus(null);
+    setSent(null);
+    try {
+      const r = await build();
+      const assertion = await assertOver(r.id);
+      await submitResume({
+        data: { resume: r as unknown as { [key: string]: Json }, assertion },
+      });
+      setSent({ code: shortCode(r.id), manifest: null });
+      await router.invalidate();
+    } catch (e) {
+      setStatus({ ok: false, text: errorText(e) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <>
+      <Tightened resumable={resumable} busy={busy} onResume={(b) => void resume(b)} />
       {agents.length === 0 ? (
         <>
           <Title as="h1">策略</Title>
@@ -225,7 +331,13 @@ function Strategies() {
       ) : (
         <AgentStrategies agents={agents} busy={busy} onTakeOff={(a) => void takeOff(a)} />
       )}
-      {sent && <SignerLine line={sent.code} state="已发送" rows={[["策略描述", sent.manifest]]} />}
+      {sent && (
+        <SignerLine
+          line={sent.code}
+          state="已发送"
+          rows={sent.manifest === null ? [] : [["策略描述", sent.manifest]]}
+        />
+      )}
       {status && (
         <p className={status.ok ? "text-sm text-muted-foreground" : "text-sm text-destructive"}>
           {status.text}

@@ -232,6 +232,40 @@ describe("restarts and lost state at the venue", () => {
   });
 });
 
+describe("a tighten-only signer and a working order (#48 B1)", () => {
+  it("withholds a reprice of it and still passes a cancel", async () => {
+    const s = w.signer();
+    await s.start();
+    const working = w.open();
+    w.approve(working);
+    await s.tick();
+    expect(w.statuses(working)).toEqual(["accepted", "sent"]);
+    w.db = await freshStateDb();
+    const lost = w.signer();
+    await lost.start();
+    expect(lost.tightenOnly).toMatch(/lost/);
+    const before = [...w.venue.calls];
+
+    const reprice = w.submit({ kind: "reprice", parent: working, price: "0.0175" });
+    w.approve(reprice);
+    await lost.tick();
+    await lost.tick();
+    // Refused at its first check, before anything else is done with it.
+    expect(w.statuses(reprice)).toEqual(["rejected"]);
+    const about = w.store.receiptRows.filter((r) => r.body.item === reprice);
+    expect(about.map((r) => r.body.detail)).toEqual(["tighten-only: local storage was lost"]);
+    // Nothing reached the venue but status queries: the working order is neither cancelled
+    // nor replaced.
+    const acted = () => w.venue.calls.slice(before.length).filter((c) => !c.startsWith("query"));
+    expect(acted()).toEqual([]);
+
+    const cancel = w.submit({ kind: "cancel", parent: working });
+    await lost.tick();
+    expect(acted()).toEqual([`cancel ${clientOrderId(working)}`]);
+    expect(w.statuses(cancel).at(-1)).not.toBe("rejected");
+  });
+});
+
 describe("the one-time import of state.json and vault.json", () => {
   const MASTER = "22".repeat(32);
   const KEY = { apiKey: "ak-9", secret: "sk-9", passphrase: "pp-9" };

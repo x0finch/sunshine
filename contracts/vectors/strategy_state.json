@@ -8,13 +8,15 @@
         "approved": null,
         "requests": [],
         "registration": null,
+        "approval": null,
         "read_slots": [],
         "read_keys": [],
         "trade_slots": [],
         "trade_keys": []
       },
       "state": "draft",
-      "slots": []
+      "slots": [],
+      "runs": false
     },
     {
       "name": "a request naming a version that does not follow the approved one leaves it a draft",
@@ -29,13 +31,15 @@
           }
         ],
         "registration": null,
+        "approval": null,
         "read_slots": [],
         "read_keys": [],
         "trade_slots": [],
         "trade_keys": []
       },
       "state": "draft",
-      "slots": []
+      "slots": [],
+      "runs": false
     },
     {
       "name": "a first version an agent asked to enable waits for approval",
@@ -50,13 +54,15 @@
           }
         ],
         "registration": null,
+        "approval": null,
         "read_slots": [],
         "read_keys": [],
         "trade_slots": [],
         "trade_keys": []
       },
       "state": "enable_requested",
-      "slots": []
+      "slots": [],
+      "runs": false
     },
     {
       "name": "a signed enable the signer has not decided yet still waits for approval",
@@ -76,13 +82,15 @@
           "submitted_at": "2026-12-08T08:59:58Z",
           "decision": null
         },
+        "approval": null,
         "read_slots": [],
         "read_keys": [],
         "trade_slots": [],
         "trade_keys": []
       },
       "state": "enable_requested",
-      "slots": []
+      "slots": [],
+      "runs": false
     },
     {
       "name": "the signer holds the enable: in its hold, until the time its receipt says",
@@ -105,6 +113,7 @@
             "hold_ends": "2026-12-08T09:00:10Z"
           }
         },
+        "approval": null,
         "read_slots": [],
         "read_keys": [],
         "trade_slots": [],
@@ -112,7 +121,8 @@
       },
       "state": "held",
       "slots": [],
-      "hold_ends": "2026-12-08T09:00:10Z"
+      "hold_ends": "2026-12-08T09:00:10Z",
+      "runs": false
     },
     {
       "name": "in its hold even once the supervisor applied it and keys are missing",
@@ -129,6 +139,10 @@
             "hold_ends": "2026-12-08T09:00:10Z"
           }
         },
+        "approval": {
+          "status": "held",
+          "hold_ends": "2026-12-08T09:00:10Z"
+        },
         "read_slots": ["main-read"],
         "read_keys": [],
         "trade_slots": ["main-trade"],
@@ -136,7 +150,8 @@
       },
       "state": "held",
       "slots": [],
-      "hold_ends": "2026-12-08T09:00:10Z"
+      "hold_ends": "2026-12-08T09:00:10Z",
+      "runs": true
     },
     {
       "name": "applied with no key yet: waits for the read slot, then the trade slot",
@@ -153,13 +168,18 @@
             "detail": "S is live on sma"
           }
         },
+        "approval": {
+          "status": "applied",
+          "detail": "S is live on sma"
+        },
         "read_slots": ["main-read"],
         "read_keys": [],
         "trade_slots": ["main-trade"],
         "trade_keys": []
       },
       "state": "waiting_for_keys",
-      "slots": ["main-read", "main-trade"]
+      "slots": ["main-read", "main-trade"],
+      "runs": true
     },
     {
       "name": "only the trade key missing: the trade slot is named",
@@ -176,13 +196,18 @@
             "detail": "S is live on sma"
           }
         },
+        "approval": {
+          "status": "applied",
+          "detail": "S is live on sma"
+        },
         "read_slots": ["main-read"],
         "read_keys": ["main-read"],
         "trade_slots": ["main-trade"],
         "trade_keys": []
       },
       "state": "waiting_for_keys",
-      "slots": ["main-trade"]
+      "slots": ["main-trade"],
+      "runs": true
     },
     {
       "name": "only the read key missing",
@@ -199,13 +224,18 @@
             "detail": "S is live on sma"
           }
         },
+        "approval": {
+          "status": "applied",
+          "detail": "S is live on sma"
+        },
         "read_slots": ["main-read", "alt-read"],
         "read_keys": ["main-read"],
         "trade_slots": ["main-trade"],
         "trade_keys": ["main-trade"]
       },
       "state": "waiting_for_keys",
-      "slots": ["alt-read"]
+      "slots": ["alt-read"],
+      "runs": true
     },
     {
       "name": "approved, applied and every key entered, it runs",
@@ -222,13 +252,40 @@
             "detail": "S is live on sma"
           }
         },
+        "approval": {
+          "status": "applied",
+          "detail": "S is live on sma"
+        },
         "read_slots": ["main-read"],
         "read_keys": ["main-read"],
         "trade_slots": ["main-trade"],
         "trade_keys": ["main-trade"]
       },
       "state": "running",
-      "slots": []
+      "slots": [],
+      "runs": true
+    },
+    {
+      "name": "enabled by the supervisor before the signer decided anything: nothing runs yet",
+      "facts": {
+        "enabled": true,
+        "approved": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "requests": [],
+        "registration": {
+          "action": "enable",
+          "manifest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "submitted_at": "2026-12-08T08:00:00Z",
+          "decision": null
+        },
+        "approval": null,
+        "read_slots": ["main-read"],
+        "read_keys": ["main-read"],
+        "trade_slots": ["main-trade"],
+        "trade_keys": ["main-trade"]
+      },
+      "state": "running",
+      "slots": [],
+      "runs": false
     },
     {
       "name": "a newer version asked for while it runs",
@@ -256,13 +313,18 @@
             "detail": "S is live on sma"
           }
         },
+        "approval": {
+          "status": "applied",
+          "detail": "S is live on sma"
+        },
         "read_slots": ["main-read"],
         "read_keys": ["main-read"],
         "trade_slots": ["main-trade"],
         "trade_keys": ["main-trade"]
       },
       "state": "new_version",
-      "slots": []
+      "slots": [],
+      "runs": true
     },
     {
       "name": "a newer version asked for while keys are missing: the keys come first",
@@ -285,13 +347,18 @@
             "detail": "S is live on sma"
           }
         },
+        "approval": {
+          "status": "applied",
+          "detail": "S is live on sma"
+        },
         "read_slots": ["main-read"],
         "read_keys": [],
         "trade_slots": ["main-trade"],
         "trade_keys": ["main-trade"]
       },
       "state": "waiting_for_keys",
-      "slots": ["main-read"]
+      "slots": ["main-read"],
+      "runs": true
     },
     {
       "name": "an enable undone in its hold, though the supervisor applied it, is taken off",
@@ -307,13 +374,17 @@
             "status": "undone"
           }
         },
+        "approval": {
+          "status": "undone"
+        },
         "read_slots": ["main-read"],
         "read_keys": ["main-read"],
         "trade_slots": ["main-trade"],
         "trade_keys": ["main-trade"]
       },
       "state": "taken_off",
-      "slots": []
+      "slots": [],
+      "runs": false
     },
     {
       "name": "an enable the signer refused, though the supervisor applied it, is refused with its reason",
@@ -330,6 +401,10 @@
             "detail": "expired"
           }
         },
+        "approval": {
+          "status": "refused",
+          "detail": "expired"
+        },
         "read_slots": ["main-read"],
         "read_keys": ["main-read"],
         "trade_slots": ["main-trade"],
@@ -337,7 +412,8 @@
       },
       "state": "refused",
       "slots": [],
-      "reason": "expired"
+      "reason": "expired",
+      "runs": false
     },
     {
       "name": "a refused next version while the approved one runs: it keeps running, the request still open",
@@ -360,13 +436,17 @@
             "detail": "the manifest names a previous version that is not the approved one"
           }
         },
+        "approval": {
+          "status": "applied"
+        },
         "read_slots": ["main-read"],
         "read_keys": ["main-read"],
         "trade_slots": ["main-trade"],
         "trade_keys": ["main-trade"]
       },
       "state": "new_version",
-      "slots": []
+      "slots": [],
+      "runs": true
     },
     {
       "name": "approved once and disabled, it is taken off",
@@ -383,13 +463,15 @@
             "detail": "S is off"
           }
         },
+        "approval": null,
         "read_slots": [],
         "read_keys": [],
         "trade_slots": [],
         "trade_keys": []
       },
       "state": "taken_off",
-      "slots": []
+      "slots": [],
+      "runs": false
     },
     {
       "name": "a disable in its hold: the supervisor took it off already",
@@ -406,13 +488,15 @@
             "hold_ends": "2026-12-08T08:30:10Z"
           }
         },
+        "approval": null,
         "read_slots": [],
         "read_keys": [],
         "trade_slots": [],
         "trade_keys": []
       },
       "state": "taken_off",
-      "slots": []
+      "slots": [],
+      "runs": false
     },
     {
       "name": "taken off, a next version asked for waits for approval",
@@ -434,13 +518,15 @@
             "status": "applied"
           }
         },
+        "approval": null,
         "read_slots": [],
         "read_keys": [],
         "trade_slots": [],
         "trade_keys": []
       },
       "state": "enable_requested",
-      "slots": []
+      "slots": [],
+      "runs": false
     },
     {
       "name": "a first enable the signer refused is refused, with its reason",
@@ -463,6 +549,7 @@
             "detail": "passkey did not verify"
           }
         },
+        "approval": null,
         "read_slots": [],
         "read_keys": [],
         "trade_slots": [],
@@ -470,7 +557,8 @@
       },
       "state": "refused",
       "slots": [],
-      "reason": "passkey did not verify"
+      "reason": "passkey did not verify",
+      "runs": false
     },
     {
       "name": "refused, then asked again, it waits for approval",
@@ -498,13 +586,15 @@
             "detail": "expired"
           }
         },
+        "approval": null,
         "read_slots": [],
         "read_keys": [],
         "trade_slots": [],
         "trade_keys": []
       },
       "state": "enable_requested",
-      "slots": []
+      "slots": [],
+      "runs": false
     },
     {
       "name": "a first enable undone in its hold: nothing was ever approved, and the request is still open",
@@ -526,13 +616,39 @@
             "status": "undone"
           }
         },
+        "approval": null,
         "read_slots": [],
         "read_keys": [],
         "trade_slots": [],
         "trade_keys": []
       },
       "state": "enable_requested",
-      "slots": []
+      "slots": [],
+      "runs": false
+    },
+    {
+      "name": "an undone enable stays undone when a later registration the supervisor refused arrives",
+      "facts": {
+        "enabled": true,
+        "approved": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "requests": [],
+        "registration": {
+          "action": "enable",
+          "manifest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "submitted_at": "2026-12-08T09:00:00Z",
+          "decision": null
+        },
+        "approval": {
+          "status": "undone"
+        },
+        "read_slots": [],
+        "read_keys": [],
+        "trade_slots": [],
+        "trade_keys": []
+      },
+      "state": "taken_off",
+      "slots": [],
+      "runs": false
     }
   ]
 }

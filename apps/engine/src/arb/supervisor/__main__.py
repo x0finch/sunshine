@@ -21,6 +21,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import psycopg
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from arb.config import Runtime
 from arb.control.operator_bot import OperatorBot, PgOperatorTables
@@ -28,16 +29,20 @@ from arb.control.telegram import TelegramControl
 from arb.items.contracts import read_slots
 from arb.obs.outbox import Outbox
 from arb.rehearsal import refuse_outside_rehearsal
+from arb.runtime.okx_rest import key_config
 from arb.supervisor import passkey, sandbox
 from arb.supervisor.agents import AgentRun, PgManifestStore, prepare, publish_risk_files
 from arb.supervisor.cgroups import Cgroups
 from arb.supervisor.envelope import intake_key
 from arb.supervisor.hosted import HostedLauncher
-from arb.supervisor.intake import PgKeyRequestTables, ReadKeyIntake
+from arb.supervisor.intake import PgKeyRequestTables, PgRefusals, ReadKeyIntake
 from arb.supervisor.procs import Supervisor, child_env
 from arb.supervisor.remote import RemoteLauncher
+from arb.supervisor.resume import EngineResumes, PgResumeTables, PgTradingStates, to_restart
 from arb.supervisor.secrets import PgSecretTables, SecretStore
 from arb.supervisor.strategies import (
+    Decisions,
+    PgReceiptTables,
     PgRegistrationTables,
     PgStrategyTables,
     Strategy,
@@ -154,7 +159,15 @@ def run() -> None:
         approval_passkey,
         now,
         manifests,
+        Decisions(
+            PgReceiptTables(item_store),
+            Ed25519PublicKey.from_public_bytes(
+                bytes.fromhex(_required("SIGNER_RECEIPT_PUBLIC_KEY"))
+            ),
+            lambda text: outbox.message(text),
+        ),
     )
+    demo = os.environ.get("ARB_ENV", "demo").lower() != "live"
     intake = ReadKeyIntake(
         PgKeyRequestTables(item_store),
         secrets,
@@ -163,6 +176,9 @@ def run() -> None:
         approval_passkey,
         book.approved_manifest,
         now,
+        lambda key: key_config(key.api_key, key.secret, key.passphrase, demo),
+        PgRefusals(main_dsn),
+        lambda text: outbox.message(text),
     )
     engine_item_store = _required("ITEM_STORE_ENGINE_URL")
     # Root only to start children: every child drops to an unprivileged uid first.
@@ -248,6 +264,14 @@ def run() -> None:
             },
         )
 
+    resumes = EngineResumes(
+        PgResumeTables(item_store),
+        PgTradingStates(main_dsn),
+        tables,
+        approval_passkey,
+        now,
+        outbox.message,
+    )
     bot = operator_bot(main_dsn, now)
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
@@ -272,6 +296,14 @@ def run() -> None:
                     remotes.start(strategy.id, functools.partial(remote_env, strategy))
             for strategy_id in intake.tick():
                 launcher.restart(strategy_id)
+            # A resumed state is read when a process starts: stop them, the next pass starts
+            # them again, through the same start check as any start.
+            for name in to_restart(resumes.tick(), running):
+                launcher.stop(name)
+                remotes.stop(name)
+                ports.pop(name, None)
+                waiting.pop(name, None)
+                del running[name]
             if bot is not None:
                 bot.live(sorted(running))
         except Exception:

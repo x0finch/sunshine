@@ -25,6 +25,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from arb.core.ports import Store, TradingState
 from arb.core.types import OptionKind, Position
+from arb.hosted import remote, warden
 from arb.hosted.beside import Beside
 from arb.hosted.desk import OrderDesk
 from arb.hosted.egress import Egress, check_request
@@ -1197,6 +1198,29 @@ def test_a_daily_loss_over_the_limit_halts_and_pulls_the_strategys_working_order
     assert p.desk.handle(_request("open-0002", sell())).status == "refused"
 
 
+def test_a_strategy_restarted_in_reducing_halts_on_a_daily_loss_and_pulls_its_close(
+    world: FakeWorld,
+) -> None:
+    # #48 B2: REDUCING -> HALTED, starting in REDUCING (persisted, as after a restart).
+    tables, state = MemoryItemTables(), MemoryStore()
+    p = _process(world, tables, risk_state=state)
+    p.guard.round(NOW)
+    _filled_open(world, tables, p, "open-0001")
+    state.set_trading_state(TradingState.REDUCING, "margin ratio 2.9 < 3")
+    p = _process(world, tables, risk_state=state)
+    assert p.guard.start() is TradingState.REDUCING
+    reopen = p.desk.handle(_request("open-0002", sell()))
+    assert reopen.status == "refused" and "REDUCING" in reopen.detail
+    close = p.desk.handle(_request("close-0001", _close("open-0001"))).order_id
+    assert close is not None
+    world.equity_value = Decimal("0.9")
+    p.guard.round(NOW + timedelta(seconds=61))
+    assert state.get_trading_state() == (TradingState.HALTED, "daily loss 0.1000 > 0.08")
+    assert _actions(tables)[-1] == {"kind": "cancel", "parent": close}
+    assert p.desk.handle(_request("close-0002", _close("open-0001"))).status == "refused"
+    assert p.events.states[-1][:2] == (TradingState.REDUCING, TradingState.HALTED)
+
+
 def test_at_the_reconcile_time_a_venue_position_the_orders_do_not_explain_halts(
     world: FakeWorld,
 ) -> None:
@@ -1684,6 +1708,73 @@ def test_a_strategy_does_not_start_on_a_subaccount_holding_what_its_orders_do_no
     world.fill(PUT, Decimal(1))
     working.clear()
     assert check.ready(NOW + timedelta(minutes=20))
+    assert said[-1] == "Agent-001 starts: its subaccount is now explained"
+
+
+class _Stopped(Exception):
+    """Ends a process entry's endless loop once the test has seen what it came for."""
+
+
+class _AtNow(datetime):
+    """The process entry's clock, at the test's NOW (the fake contract expires later)."""
+
+    @classmethod
+    def now(cls, tz: Any = None) -> _AtNow:
+        return cls.fromtimestamp(NOW.timestamp(), tz)
+
+
+class _NoRequests:
+    def __init__(self, dsn: str, strategy: str) -> None:
+        pass
+
+    def listen(self, woken: Callable[[], None], stop: threading.Event) -> None:
+        pass
+
+
+@pytest.mark.parametrize("entry", ["hosted", "remote"])
+def test_no_order_is_taken_through_the_process_entry_while_the_start_check_holds(
+    world: FakeWorld, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, entry: str
+) -> None:
+    # #48 B3: the warden (hosted) and the remote host run the start check before they open
+    # their socket or take up an order request.
+    tables = MemoryItemTables()
+    p = _process(world, tables)
+    said: list[str] = []
+    t = Trusted(p.desk, p.broker, False, lambda: {}, p.guard, None, None, None)
+    t = dataclasses.replace(t, start_check=_start_check(world, p, [], said))
+    world.fill(PUT, Decimal(-1))
+    seen: list[str] = []
+
+    def sleep(_: float) -> None:
+        seen.append("waited")
+        if seen.count("waited") == 3:
+            world.fill(PUT, Decimal(1))  # the human buys the stray short back
+
+    def opened(*_: object, **__: object) -> None:
+        seen.append("orders taken")
+        raise _Stopped
+
+    monkeypatch.setattr(warden.time, "sleep", sleep)
+    monkeypatch.setattr(warden, "datetime", _AtNow)
+    monkeypatch.setenv("ARB_STRATEGY_ID", "Agent-001")
+    if entry == "hosted":
+        monkeypatch.setenv("HOSTED_DIR", str(tmp_path))
+        monkeypatch.setenv("HOSTED_MANIFEST", "{}")
+        monkeypatch.setattr(warden, "trusted", lambda *_: t)
+        monkeypatch.setattr(warden, "serve", opened)
+        with pytest.raises(_Stopped):
+            warden.main()
+    else:
+        monkeypatch.delenv("REMOTE_NET_DIR", raising=False)
+        monkeypatch.setenv("REMOTE_MANIFEST", "{}")
+        monkeypatch.setenv("ITEM_STORE_URL", "postgresql://item-store")
+        monkeypatch.setattr(remote, "trusted", lambda *_: t)
+        monkeypatch.setattr(remote, "PgRequests", _NoRequests)
+        monkeypatch.setattr(remote, "take_up", opened)
+        with pytest.raises(_Stopped):
+            remote.main()
+    assert seen == ["waited"] * 3 + ["orders taken"]
+    assert said[0].startswith("Agent-001 does not start: its subaccount holds")
     assert said[-1] == "Agent-001 starts: its subaccount is now explained"
 
 

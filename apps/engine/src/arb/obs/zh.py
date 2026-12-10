@@ -10,6 +10,7 @@ import re
 from collections.abc import Callable
 from datetime import UTC, date, datetime
 from decimal import ROUND_DOWN, Decimal
+from html import escape
 from zoneinfo import ZoneInfo
 
 from arb.config import CollarSettings, TrendSettings
@@ -553,3 +554,33 @@ def collar_summary(seen: tuple[Reading, datetime] | None, mood: Mood | None, fai
         return f"🛡 <b>领口提示</b> · {'数据没取到' if failed else '读取中'}"
     state = "🟢 已触发" if seen[0].fired else "⚪ 未触发"
     return f"🛡 <b>领口提示</b> · {state}\n　 {_mood(mood)}" + ("（数据未更新）" if failed else "")
+
+
+# The process manager (arb.supervisor) -------------------------------------------------
+
+
+def child_halted(name: str, exits: int, strategy: str) -> str:
+    return (
+        f"🛑 <b>{escape(name)}</b> 进程 {exits} 次退出，"
+        f"已停机（{escape(strategy)}），需在服务器上人工恢复"
+    )
+
+
+def child_restarting(name: str, code: int | None, seconds: int) -> str:
+    return f"⚠️ <b>{escape(name)}</b> 进程退出（代码 {code}），{seconds} 秒后重启"
+
+
+def read_key_refused(strategy: str, slot: str, reason: str) -> str:
+    return f"🔑 只读密钥被拒绝 · {strategy} · {slot}\n{reason}"
+
+
+def resume_refused(strategy: str, refusal: str) -> str:
+    return f"▶️ 恢复交易被拒绝 · {strategy}\n{refusal}"
+
+
+def resumed(strategy: str, was: str, seen: str) -> str:
+    return f"▶️ 已恢复交易 · {strategy}\n原状态 {was} · {seen}"
+
+
+def receipts_broken(why: str) -> str:
+    return f"⛔ 签名机回执链校验失败，所有策略已停止 · {why}\n需人工核查后重启进程管理器"

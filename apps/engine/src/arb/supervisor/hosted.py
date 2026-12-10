@@ -216,7 +216,12 @@ class HostedLauncher:
         }
 
     def stop(self, strategy: str) -> None:
-        for name in self._supervisor.of(strategy):
+        # The code first, its warden next, the proxy last: a warden stopped under running
+        # code leaves the node's order socket closed mid-call (a traceback on every take-off).
+        def rank(name: str) -> int:
+            return 0 if name == strategy else 1 if name == f"{strategy}/warden" else 2
+
+        for name in sorted(self._supervisor.of(strategy), key=rank):
             self._supervisor.remove(name)
         group = self._groups.pop(strategy, None)
         if group is not None:

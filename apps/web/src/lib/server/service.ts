@@ -14,15 +14,18 @@ import {
   orderRequestProblems,
   readSlots,
   registrationV2Problems,
+  resumeProblems,
   tradeSlots,
   type CodeBundle,
   type Manifest,
   type RegistrationV2Body,
+  type ResumeBody,
 } from "@sunshine/signer/contracts";
 import { errors, validator } from "@sunshine/signer/schema";
 import type { Json } from "../json.ts";
 import {
   deriveState,
+  runs,
   type Decision,
   type StateFacts,
   type StrategyState,
@@ -134,7 +137,11 @@ export function settingsProblems(settings: unknown): string[] {
 }
 
 /** A strategy as the console lists it; a retired version 1 row is never shown as running. */
-export function strategyJson(s: StrategyRow, state: StrategyState): { [key: string]: Json } {
+export function strategyJson(
+  s: StrategyRow,
+  state: StrategyState,
+  running = false,
+): { [key: string]: Json } {
   if (s.kind === "agent") {
     return {
       id: s.id,
@@ -144,8 +151,8 @@ export function strategyJson(s: StrategyRow, state: StrategyState): { [key: stri
       approvedManifest: s.approvedHash,
       itemPublicKey: s.itemPublicKey,
       enabled: s.enabled,
-      // The supervisor runs it exactly when it is enabled with an approved manifest.
-      running: s.enabled && s.approvedHash !== null,
+      // As the supervisor decides it, from the same facts (contracts/strategy_states.json `runs`).
+      running,
       state: { ...state },
     };
   }
@@ -159,6 +166,11 @@ export function strategyJson(s: StrategyRow, state: StrategyState): { [key: stri
   };
 }
 
+/** A retired version 1 row is listed apart and never runs. */
+function stateFrom(facts: StateFacts | null): StrategyState {
+  return facts === null ? { state: "taken_off", slots: [] } : deriveState(facts);
+}
+
 const DECIDED = new Set(["held", "applied", "undone", "refused"]);
 
 /**
@@ -166,11 +178,13 @@ const DECIDED = new Set(["held", "applied", "undone", "refused"]);
  * carries, a disable the hash it takes off, each with what the signer decided about it. One the
  * console cannot read is no fact.
  */
+const decisionFact = (d: RegistrationRow["decision"]): Decision | null =>
+  d !== null && DECIDED.has(d.status) ? (d as Decision) : null;
+
 function registrationFact(r: RegistrationRow | null): StateFacts["registration"] {
   const body = r?.body;
   if (r == null || !object(body)) return null;
-  const decision =
-    r.decision !== null && DECIDED.has(r.decision.status) ? (r.decision as Decision) : null;
+  const decision = decisionFact(r.decision);
   if (body.action === "enable" && object(body.manifest)) {
     return {
       action: "enable",
@@ -303,26 +317,34 @@ export class ConsoleService {
         approved: m.hash === s.approvedHash,
       };
     });
-    const state = await this.stateOf(s);
+    const facts = await this.factsOf(s);
+    const state = stateFrom(facts);
     const trade = manifest === null ? [] : tradeSlots(manifest);
     const tradeKeys = trade.length === 0 ? [] : await this.t.tradeKeys(s.id);
     return {
-      ...strategyJson(s, state),
+      ...strategyJson(s, state, facts !== null && runs(facts)),
       state,
       versions,
       readKeys: slots,
       tradeKeys: trade.filter((slot) => tradeKeys.includes(slot)),
+      // For the human's key page only; an agent learns whether a slot waits.
+      ...(agent === null ? { readKeyRefusals: await this.t.readKeyRefusals(s.id) } : {}),
     };
   }
 
   private async listed(rows: StrategyRow[]) {
-    return Promise.all(rows.map(async (s) => strategyJson(s, await this.stateOf(s))));
+    return Promise.all(
+      rows.map(async (s) => {
+        const facts = await this.factsOf(s);
+        return strategyJson(s, stateFrom(facts), facts !== null && runs(facts));
+      }),
+    );
   }
 
-  /** The strategy's state, from the strategy list, its requests, registration and keys. */
-  private async stateOf(s: StrategyRow): Promise<StrategyState> {
-    // A retired version 1 row is listed apart and never runs.
-    if (s.kind !== "agent") return { state: "taken_off", slots: [] };
+  /** The facts of a strategy's state: the strategy list, its requests, registration and keys;
+   * null for a retired version 1 row. */
+  private async factsOf(s: StrategyRow): Promise<StateFacts | null> {
+    if (s.kind !== "agent") return null;
     const manifest = await this.approvedManifest(s);
     const slots = manifest === null ? [] : readSlots(manifest);
     const trade = manifest === null ? [] : tradeSlots(manifest);
@@ -340,16 +362,19 @@ export class ConsoleService {
         previous: (previous.get(r.manifest) ?? null) as string | null,
         requestedAt: r.requestedAt,
       }));
-    return deriveState({
+    return {
       enabled: s.enabled,
       approved: s.approvedHash,
       requests,
       registration: registrationFact(await this.t.latestRegistration(s.id)),
+      approval: decisionFact(
+        s.approvedRegistration === null ? null : await this.t.decisionOn(s.approvedRegistration),
+      ),
       readSlots: slots,
       readKeys: slots.filter((slot) => keys[`okx_read:${slot}`] !== undefined),
       tradeSlots: trade,
       tradeKeys: trade.length === 0 ? [] : await this.t.tradeKeys(s.id),
-    });
+    };
   }
 
   // The human's console --------------------------------------------------------------------
@@ -436,6 +461,35 @@ export class ConsoleService {
       throw bad("names a manifest that is not the live one");
     }
     await this.t.insertRegistration(r.id, s.id, r.body as unknown as Json, clean);
+  }
+
+  /** What a human may resume: the engine's tightened strategies and the signer's own state. */
+  async resumable() {
+    const [engine, signer] = await Promise.all([this.t.tightened(), this.t.signerStatus()]);
+    return { engine, signer };
+  }
+
+  /**
+   * A human's passkey-signed resume. Written only while the state it names is still the one
+   * shown; the supervisor or the signer verifies the passkey and checks the state again.
+   */
+  async resume(payload: unknown): Promise<void> {
+    if (!object(payload)) throw bad("expected an object");
+    const clean = assertion(payload.assertion);
+    const problems = resumeProblems(payload.resume);
+    if (problems.length > 0) throw bad(`not a resume: ${problems[0]}`);
+    const r = payload.resume as { id: string; body: ResumeBody };
+    if (r.body.target === "engine") {
+      const { strategy, from, seen } = r.body;
+      const now = (await this.t.tightened()).find((s) => s.strategy === strategy);
+      if (now === undefined) throw bad(`${strategy} is not halted or reducing`);
+      if (now.state !== from || now.reason !== seen) throw bad("the state has changed since");
+    } else {
+      const now = await this.t.signerStatus();
+      if (now?.state !== "tighten_only") throw bad("the signer is not in tighten-only");
+      if (now.reason !== r.body.seen) throw bad("the state has changed since");
+    }
+    await this.t.insertResume(r.id, r.body.target, r.body as unknown as Json, clean);
   }
 
   /** One row per slot, addressed to the recipient the slot's permission names. */

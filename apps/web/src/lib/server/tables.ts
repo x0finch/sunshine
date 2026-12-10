@@ -11,6 +11,8 @@ import {
   orderRequests,
   receipts,
   registrations,
+  resumes,
+  signerStatus,
 } from "@sunshine/signer/store/schema";
 import type { Json } from "../json.ts";
 import type { ItemStore } from "./db.ts";
@@ -24,6 +26,8 @@ export interface StrategyRow {
   itemPublicKey: string | null;
   enabled: boolean;
   approvedHash: string | null;
+  /** The registration the supervisor applied for `approvedHash` (contracts/strategy_states). */
+  approvedRegistration: string | null;
 }
 
 export interface StoredManifest {
@@ -91,6 +95,18 @@ export interface RegistrationRow {
   decision: { status: string; detail?: string; hold_ends?: string } | null;
 }
 
+/** A strategy the engine has tightened (`*` is every strategy), as the main database has it. */
+export interface TradingStateRow {
+  strategy: string;
+  state: "HALTED" | "REDUCING";
+  reason: string;
+}
+
+export interface SignerStatusRow {
+  state: string;
+  reason: string;
+}
+
 export type ContentKind = "code_bundle" | "settings";
 
 export interface ConsoleTables {
@@ -106,6 +122,7 @@ export interface ConsoleTables {
   enableRequests(): Promise<EnableRequestRow[]>;
   /** Read slot kinds (`okx_read:<slot>`) to the key's fingerprint; never the sealed key. */
   readKeys(strategy: string): Promise<Record<string, string>>;
+  readKeyRefusals(strategy: string): Promise<Record<string, string>>;
   storedBy(agent: string): Promise<number>;
   riskFile(name: string): Promise<{ name: string; hash: string; text: string } | null>;
 
@@ -120,8 +137,15 @@ export interface ConsoleTables {
     a: Assertion,
   ): Promise<void>;
   insertRegistration(id: string, strategy: string, body: Json, a: Assertion): Promise<void>;
+  /** The engine's trading states other than ACTIVE. */
+  tightened(): Promise<TradingStateRow[]>;
+  /** What the signer last published about itself; null before it ever has. */
+  signerStatus(): Promise<SignerStatusRow | null>;
+  insertResume(id: string, target: string, body: Json, a: Assertion): Promise<void>;
   /** The strategy's latest registration, with the signer's latest receipt about it. */
   latestRegistration(strategy: string): Promise<RegistrationRow | null>;
+  /** The signer's latest receipt naming a registration; null before it decided anything. */
+  decisionOn(registration: string): Promise<RegistrationRow["decision"]>;
   /** The trade slots with an `applied` key receipt naming the strategy. */
   tradeKeys(strategy: string): Promise<string[]>;
   /** Writes the request unless one is there under the same strategy and request id. */
@@ -168,9 +192,10 @@ export class PgConsoleTables implements ConsoleTables {
       item_public_key: string | null;
       enabled: boolean;
       approved_hash: string | null;
+      approved_registration: string | null;
     }>(
-      "SELECT id, subaccount, kind, agent, config, item_public_key, enabled, approved_hash " +
-        "FROM strategies ORDER BY id",
+      "SELECT id, subaccount, kind, agent, config, item_public_key, enabled, approved_hash, " +
+        "approved_registration FROM strategies ORDER BY id",
     );
     return rows.map((r) => ({
       id: r.id,
@@ -181,6 +206,7 @@ export class PgConsoleTables implements ConsoleTables {
       itemPublicKey: r.item_public_key,
       enabled: r.enabled,
       approvedHash: r.approved_hash,
+      approvedRegistration: r.approved_registration,
     }));
   }
 
@@ -305,6 +331,19 @@ export class PgConsoleTables implements ConsoleTables {
     return Object.fromEntries(rows.map((r) => [r.kind, r.public_info]));
   }
 
+  /** The latest refusal of each read slot, unless a key was stored there since. */
+  async readKeyRefusals(strategy: string): Promise<Record<string, string>> {
+    const rows = await this.rows<{ slot: string; reason: string }>(
+      `SELECT DISTINCT ON (r.slot) r.slot, r.reason FROM read_key_refusals r
+         LEFT JOIN strategy_secrets k
+           ON k.strategy = r.strategy AND k.kind = 'okx_read:' || r.slot
+        WHERE r.strategy = $1 AND (k.updated_at IS NULL OR r.at > k.updated_at)
+        ORDER BY r.slot, r.at DESC`,
+      [strategy],
+    );
+    return Object.fromEntries(rows.map((r) => [r.slot, r.reason]));
+  }
+
   async latestRegistration(strategy: string): Promise<RegistrationRow | null> {
     const [r] = await this.store
       .select({
@@ -317,25 +356,28 @@ export class PgConsoleTables implements ConsoleTables {
       .orderBy(desc(registrations.pos))
       .limit(1);
     if (r === undefined) return null;
-    const [d] = await this.store
-      .select({ body: receipts.body })
-      .from(receipts)
-      .where(eq(sql`${receipts.body} ->> 'registration'`, r.id))
-      .orderBy(desc(receipts.seq))
-      .limit(1);
-    const b = d?.body as { status: string; detail?: string; hold_ends?: string } | undefined;
     return {
       body: r.body as Json,
       submittedAt: iso(r.submittedAt),
-      decision:
-        b === undefined
-          ? null
-          : {
-              status: b.status,
-              ...(b.detail === undefined ? {} : { detail: b.detail }),
-              ...(b.hold_ends === undefined ? {} : { hold_ends: b.hold_ends }),
-            },
+      decision: await this.decisionOn(r.id),
     };
+  }
+
+  async decisionOn(registration: string): Promise<RegistrationRow["decision"]> {
+    const [d] = await this.store
+      .select({ body: receipts.body })
+      .from(receipts)
+      .where(eq(sql`${receipts.body} ->> 'registration'`, registration))
+      .orderBy(desc(receipts.seq))
+      .limit(1);
+    const b = d?.body as { status: string; detail?: string; hold_ends?: string } | undefined;
+    return b === undefined
+      ? null
+      : {
+          status: b.status,
+          ...(b.detail === undefined ? {} : { detail: b.detail }),
+          ...(b.hold_ends === undefined ? {} : { hold_ends: b.hold_ends }),
+        };
   }
 
   async tradeKeys(strategy: string): Promise<string[]> {
@@ -411,6 +453,23 @@ export class PgConsoleTables implements ConsoleTables {
     await this.store
       .insert(keyRequests)
       .values({ id, role: slot, recipient, body, envelope, ...a });
+  }
+
+  async tightened(): Promise<TradingStateRow[]> {
+    return this.rows<TradingStateRow>(
+      "SELECT strategy, state, reason FROM trading_state WHERE state IN ('HALTED', 'REDUCING') ORDER BY strategy",
+    );
+  }
+
+  async signerStatus(): Promise<SignerStatusRow | null> {
+    const [row] = await this.store
+      .select({ state: signerStatus.state, reason: signerStatus.reason })
+      .from(signerStatus);
+    return row ?? null;
+  }
+
+  async insertResume(id: string, target: string, body: Json, a: Assertion): Promise<void> {
+    await this.store.insert(resumes).values({ id, target, body, ...a });
   }
 
   async insertRegistration(id: string, strategy: string, body: Json, a: Assertion) {

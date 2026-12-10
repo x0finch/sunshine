@@ -28,7 +28,7 @@ from arb.hosted.requests import Waiting, take_up
 from arb.hosted.warden import VenueIds
 from arb.items.broker import SignerBroker
 from arb.items.client import ItemClient
-from arb.items.codec import body_hash
+from arb.items.codec import GENESIS, body_hash, seal
 from arb.risk.gate import RiskGate
 from arb.risk.router import OrderRouter
 from arb.store.memory import MemoryStore
@@ -36,7 +36,7 @@ from arb.supervisor.agents import AgentRun, prepare
 from arb.supervisor.envelope import intake_key
 from arb.supervisor.intake import KeyRequestRow, ReadKeyIntake
 from arb.supervisor.secrets import SecretStore
-from arb.supervisor.strategies import RegistrationRow, Strategy, StrategyBook, plan
+from arb.supervisor.strategies import Decisions, RegistrationRow, Strategy, StrategyBook, plan
 from tests.fakes import LIMITS as FAKE_LIMITS
 from tests.fakes import (
     RECEIPT_KEY,
@@ -80,6 +80,7 @@ def manifest(mode: str = "hosted", **over: Any) -> dict[str, Any]:
         "description": "Sells one call near the 30-day average.",
         "mode": mode,
         "subaccount": "sub-agent",
+        "subaccount_uid": "448821",
         "risk": RISK,
         "keys": [
             {"slot": "main-trade", "venue": "okx", "permission": "trade"},
@@ -134,9 +135,15 @@ class MainDb:
     def set_public_key(self, sid: str, public_key: str) -> None:
         self.by_id[sid] = dataclasses.replace(self.by_id[sid], item_public_key=public_key)
 
-    def set_enabled(self, sid: str, enabled: bool, approved_hash: str | None) -> None:
+    def set_enabled(
+        self, sid: str, enabled: bool, approved_hash: str | None, registration: str | None
+    ) -> None:
+        current = self.by_id[sid]
         self.by_id[sid] = dataclasses.replace(
-            self.by_id[sid], enabled=enabled, approved_hash=approved_hash
+            current,
+            enabled=enabled,
+            approved_hash=approved_hash,
+            approved_registration=registration or current.approved_registration,
         )
 
 
@@ -157,6 +164,52 @@ class SupervisorReads:
         return self._db.contents.get(("settings", hash_))
 
 
+class SignerReceipts:
+    """The signer's receipt chain in the item store, as the supervisor reads it."""
+
+    def __init__(self) -> None:
+        self.chain: list[dict[str, Any]] = []
+
+    def decide(self, registration: str, strategy: str, status: str, **extra: str) -> None:
+        body = {
+            "version": 1,
+            "type": "receipt",
+            "seq": len(self.chain),
+            "prev": self.chain[-1]["id"] if self.chain else GENESIS,
+            "ts": "2026-12-08T09:00:00Z",
+            "status": status,
+            "registration": registration,
+            "strategy": strategy,
+            **extra,
+        }
+        self.chain.append(seal(body, RECEIPT_KEY))
+
+    def after(self, seq: int) -> list[dict[str, Any]]:
+        return [copy.deepcopy(r) for r in self.chain if r["body"]["seq"] > seq]
+
+
+def book_of(
+    db: MainDb,
+    regs: Registrations,
+    p: SoftPasskey,
+    receipts: SignerReceipts,
+    alerts: list[str] | None = None,
+) -> StrategyBook:
+    """The supervisor's strategy list, as a fresh start of the supervisor builds it."""
+    return StrategyBook(
+        db,
+        regs,
+        Used(),
+        lambda sid: "aa" * 32,
+        p.config,
+        lambda: NOW,
+        SupervisorReads(db),
+        Decisions(
+            receipts, RECEIPT_KEY.public_key(), (alerts if alerts is not None else []).append
+        ),
+    )
+
+
 @dataclasses.dataclass
 class World:
     db: MainDb
@@ -164,6 +217,7 @@ class World:
     book: StrategyBook
     passkey: SoftPasskey
     secrets: SecretStore
+    receipts: SignerReceipts
 
     def propose(self, m: dict[str, Any], agent: str = "agent-a") -> str:
         """The rows the console writes for an agent's code, settings and manifest."""
@@ -195,15 +249,24 @@ class World:
         body.update(over)
         return body
 
-    def sign(self, body: dict[str, Any], signer: SoftPasskey | None = None) -> None:
-        """A human's decision, as the console writes it to the item store. The console's
-        own checks are not here: the supervisor verifies every row by itself."""
+    def sign(
+        self,
+        body: dict[str, Any],
+        signer: SoftPasskey | None = None,
+        decision: str | None = "applied",
+    ) -> str:
+        """A human's decision, as the console writes it to the item store, and the signer's
+        receipt on it (`decision`; None while it has decided nothing). The console's own
+        checks are not here: the supervisor verifies every row by itself."""
         rid = body_hash(body)
         self.regs.rows.append(
             RegistrationRow(
                 len(self.regs.rows) + 1, rid, body, (signer or self.passkey).approve(rid)
             )
         )
+        if decision is not None:
+            self.receipts.decide(rid, body["strategy"], decision)
+        return rid
 
     def run(self, sid: str) -> AgentRun | str:
         s = self.db.by_id[sid]
@@ -218,12 +281,9 @@ class World:
 
 @pytest.fixture
 def w() -> World:
-    db, regs, p = MainDb(), Registrations(), SoftPasskey()
+    db, regs, p, receipts = MainDb(), Registrations(), SoftPasskey(), SignerReceipts()
     secrets = SecretStore(db.secrets, "22" * 32)
-    book = StrategyBook(
-        db, regs, Used(), lambda sid: "aa" * 32, p.config, lambda: NOW, SupervisorReads(db)
-    )
-    return World(db, regs, book, p, secrets)
+    return World(db, regs, book_of(db, regs, p, receipts), p, secrets, receipts)
 
 
 def put_read_key(w: World, sid: str, slot: str) -> None:
@@ -352,6 +412,86 @@ def test_after_a_disable_only_a_version_replacing_the_last_approved_comes_back(
     assert list(w.book.tick()) == ["Agent-001"]
 
 
+@pytest.mark.parametrize("decision", ["undone", "refused"])
+def test_an_enable_the_signer_undid_or_refused_stops_the_strategy_and_its_read_key(
+    w: World, decision: str
+) -> None:
+    m = manifest()
+    h = w.propose(m)
+    rid = w.sign(w.registration("enable", m), decision="held")
+    running = {"Agent-001": h}
+    # In its hold the strategy runs, with its read key.
+    assert plan(w.book.tick(), running) == ([], [])
+    w.receipts.decide(rid, "Agent-001", decision, detail="undone in Telegram")
+    stops, starts = plan(w.book.tick(), running)
+    assert (stops, starts) == (["Agent-001"], [])
+    # A restarted supervisor reads the same answer from the same receipts.
+    assert book_of(w.db, w.regs, w.passkey, w.receipts).tick() == {}
+
+
+@pytest.mark.parametrize(
+    "later",
+    [
+        "an enable of another version, signed by a passkey the supervisor does not know",
+        "a disable that names a manifest that is not live",
+        "an expired disable",
+    ],
+)
+def test_an_undone_enable_stays_stopped_whatever_row_the_supervisor_refuses_after_it(
+    w: World, later: str
+) -> None:
+    # Review of batch 1: the console's database account can write any registration row; only
+    # one the supervisor itself applies may change whether the strategy runs.
+    m = manifest()
+    h = w.propose(m)
+    rid = w.sign(w.registration("enable", m), decision="undone")
+    assert w.book.tick() == {}
+    if later.startswith("an enable"):
+        other = manifest(title="Another version", previous=h)
+        w.propose(other)
+        w.sign(w.registration("enable", other), signer=SoftPasskey(), decision="refused")
+    elif later.startswith("a disable"):
+        w.sign(w.registration("disable", m, manifest_hash="ab" * 32), decision=None)
+    else:
+        w.sign(w.registration("disable", m, expires_at="2026-12-08T08:00:00Z"), decision=None)
+    assert w.book.tick() == {}
+    assert book_of(w.db, w.regs, w.passkey, w.receipts).tick() == {}
+    assert w.db.by_id["Agent-001"].approved_registration == rid
+    # A human's new enable of the same version, applied by the supervisor, runs it again.
+    w.sign(w.registration("enable", m, nonce="34" * 16), decision="applied")
+    assert list(w.book.tick()) == ["Agent-001"]
+
+
+def test_an_enable_the_signer_applied_runs_and_a_restart_reads_the_same(w: World) -> None:
+    m = manifest()
+    h = w.propose(m)
+    rid = w.sign(w.registration("enable", m), decision=None)
+    # Applied by the supervisor, but nothing decided by the signer: nothing runs yet.
+    assert w.book.tick() == {}
+    assert w.db.by_id["Agent-001"].approved_hash == h
+    w.receipts.decide(rid, "Agent-001", "held", hold_ends="2026-12-08T09:00:10Z")
+    w.receipts.decide(rid, "Agent-001", "applied")
+    assert list(w.book.tick()) == ["Agent-001"]
+    assert list(book_of(w.db, w.regs, w.passkey, w.receipts).tick()) == ["Agent-001"]
+
+
+def test_a_receipt_that_does_not_verify_runs_nothing_and_is_told_once(w: World) -> None:
+    alerts: list[str] = []
+    w.book = book_of(w.db, w.regs, w.passkey, w.receipts, alerts)
+    m = manifest()
+    w.propose(m)
+    rid = w.sign(w.registration("enable", m))
+    assert list(w.book.tick()) == ["Agent-001"]
+    assert alerts == []
+    forged = Ed25519PrivateKey.generate()
+    body = {**w.receipts.chain[-1]["body"], "seq": len(w.receipts.chain), "status": "applied"}
+    body["prev"] = w.receipts.chain[-1]["id"]
+    w.receipts.chain.append(seal({**body, "registration": rid}, forged))
+    assert w.book.tick() == {}
+    assert w.book.tick() == {}
+    assert len(alerts) == 1 and "回执链" in alerts[0] and f"receipt {body['seq']}" in alerts[0]
+
+
 def test_two_strategies_never_share_a_subaccount(
     w: World, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -384,11 +524,40 @@ VECTOR_MANIFEST = json.loads((CONTRACTS / "manifest.json").read_text())["valid"]
 INTAKE_NOW = datetime(2026, 12, 9, 9, 0, tzinfo=UTC)
 
 
+class Venue:
+    """What OKX says of a key (`/api/v5/account/config`); None when it does not answer."""
+
+    def __init__(self, perm: str | None = "read_only", uid: str | None = None) -> None:
+        self.perm = perm
+        # The account the key belongs to: by default the vector manifest's subaccount.
+        self.uid = VECTOR_MANIFEST["subaccount_uid"] if uid is None else uid
+        self.asked: list[str] = []
+
+    def config(self, key: Any) -> dict[str, str] | None:
+        self.asked.append(key.fingerprint())
+        if self.perm is None:
+            return None
+        return {"perm": self.perm, "ip": "", "uid": self.uid, "mainUid": "448800"}
+
+
+class Refused:
+    def __init__(self) -> None:
+        self.rows: list[tuple[str, str, str, str]] = []
+        self.alerts: list[str] = []
+
+    def add(self, strategy: str, slot: str, request_id: str, reason: str) -> None:
+        self.rows.append((strategy, slot, request_id, reason))
+
+
 def intake(
-    manifest_of: Any, now: datetime = INTAKE_NOW
+    manifest_of: Any,
+    now: datetime = INTAKE_NOW,
+    venue: Venue | None = None,
+    refused: Refused | None = None,
 ) -> tuple[ReadKeyIntake, MemoryRequests, SecretStore, SoftPasskey]:
     p, tables, requests = SoftPasskey(), MemorySecrets(), MemoryRequests()
     store = SecretStore(tables, "22" * 32)
+    refused = refused or Refused()
     reader = ReadKeyIntake(
         requests,
         store,
@@ -397,6 +566,9 @@ def intake(
         p.config,
         manifest_of,
         lambda: now,
+        (venue or Venue()).config,
+        refused,
+        refused.alerts.append,
     )
     return reader, requests, store, p
 
@@ -451,6 +623,46 @@ def test_the_supervisor_refuses_a_read_key_outside_the_approved_manifest(change:
     assert reader.tick() == []
     assert requests.items == []
     assert store.read_key("SmaStrike-002", "main-read") is None
+
+
+@pytest.mark.parametrize(
+    ("perm", "reason"),
+    [
+        ("read_only,trade", "the key can trade"),
+        ("read_only,withdraw", "the key can withdraw"),
+        ("", "the key is not read-only"),
+        (None, "OKX did not answer the key check"),
+        ("uid:999999", "the key is not of the manifest's subaccount (uid)"),
+        ("uid:448800", "the key is a main account's key"),
+    ],
+)
+def test_a_read_key_the_venue_does_not_call_read_only_is_refused_and_the_human_told_why(
+    perm: str | None, reason: str
+) -> None:
+    # "uid:<n>": a read-only key of the account the venue reports as <n>.
+    venue = Venue("read_only", perm[4:]) if perm and perm.startswith("uid:") else Venue(perm)
+    refused = Refused()
+    reader, requests, store, p = intake(
+        {"SmaStrike-002": VECTOR_MANIFEST}.get, venue=venue, refused=refused
+    )
+    requests.items.append(v2_row(p))
+    assert reader.tick() == []
+    assert store.read_key("SmaStrike-002", "main-read") is None
+    assert venue.asked, "the venue was asked about the key"
+    assert refused.rows == [("SmaStrike-002", "main-read", V2["id"], reason)]
+    assert len(refused.alerts) == 1 and reason in refused.alerts[0]
+    assert "test-secret" not in refused.alerts[0] and "test-secret" not in reason
+
+
+def test_a_read_key_refused_while_the_venue_was_silent_is_stored_on_a_later_attempt() -> None:
+    venue = Venue(None)
+    reader, requests, store, p = intake({"SmaStrike-002": VECTOR_MANIFEST}.get, venue=venue)
+    requests.items.append(v2_row(p))
+    assert reader.tick() == []
+    venue.perm = "read_only"
+    requests.items.append(v2_row(p, pos=2))
+    assert reader.tick() == ["SmaStrike-002"]
+    assert store.read_key("SmaStrike-002", "main-read") is not None
 
 
 # Remote strategies: order requests ------------------------------------------------------------

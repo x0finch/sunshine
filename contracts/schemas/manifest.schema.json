@@ -13,6 +13,7 @@
     "description",
     "mode",
     "subaccount",
+    "subaccount_uid",
     "risk",
     "keys",
     "limits",
@@ -48,6 +49,11 @@
       "type": "string",
       "minLength": 1,
       "maxLength": 64
+    },
+    "subaccount_uid": {
+      "description": "The venue's account id (OKX `uid`) of that subaccount, as the venue's own account configuration reports it for a key of the subaccount. Every machine that receives a key for the strategy asks the venue for the key's `uid` and `mainUid`, and refuses a key whose `uid` differs from this or equals its `mainUid` (a main-account key). `subaccount` stays the name people read.",
+      "type": "string",
+      "pattern": "^[0-9]{1,32}$"
     },
     "code": {
       "description": "Hosted only: the code bundle to run and where to start it.",

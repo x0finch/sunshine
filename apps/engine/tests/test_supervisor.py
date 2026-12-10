@@ -5,6 +5,7 @@ import hashlib
 import json
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -193,3 +194,39 @@ def test_children_never_inherit_the_supervisors_secrets() -> None:
     base = {name: "secret" for name in PRIVATE_ENV} | {"DATABASE_URL": "db"}
     env = child_env(base, {"OKX_API_KEY": "k"})
     assert env == {"DATABASE_URL": "db", "OKX_API_KEY": "k"}
+
+
+def test_taking_a_hosted_strategy_off_stops_its_code_before_its_warden(tmp_path: Path) -> None:
+    # #48 C: the warden stopped first left the node's order socket closed mid-call.
+    from arb.supervisor.hosted import HostedLauncher
+
+    stopped: list[str] = []
+
+    class Named(FakeProcess):
+        def __init__(self, name: str) -> None:
+            super().__init__()
+            self.name = name
+
+        def terminate(self) -> None:
+            stopped.append(self.name)
+            super().terminate()
+
+    sup = Supervisor(Halts(), lambda: NOW, lambda cmd, env: Named(cmd[0]))
+    # Started in the order the launcher starts them: proxy, warden, then the code.
+    for name in ("Agent-001/egress", "Agent-001/warden", "Agent-001"):
+        sup.add(name, [name], lambda: {}, "Agent-001")
+    sup.add("Other-001/warden", ["Other-001/warden"], lambda: {}, "Other-001")
+    sup.tick()
+    launcher = HostedLauncher(
+        sup,
+        None,
+        None,
+        {},
+        "",
+        None,
+        None,
+        base=tmp_path,  # type: ignore[arg-type]
+    )
+    launcher.stop("Agent-001")
+    assert stopped == ["Agent-001", "Agent-001/warden", "Agent-001/egress"]
+    assert list(sup.children) == ["Other-001/warden"]

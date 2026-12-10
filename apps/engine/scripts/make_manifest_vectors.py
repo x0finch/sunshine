@@ -61,6 +61,7 @@ def hosted() -> dict[str, Any]:
         "description": ("Sells one put about 14 days out, struck at the 30-day moving average."),
         "mode": "hosted",
         "subaccount": "sub-btc-01",
+        "subaccount_uid": "448811",
         "code": {"hash": body_hash(BUNDLE), "entry": "strategy:Strategy"},
         "settings_hash": body_hash(SETTINGS),
         "risk": {"name": "risk.yaml", "hash": "ab" * 32},
@@ -80,6 +81,7 @@ def remote(previous: str | None = None) -> dict[str, Any]:
         "description": "",
         "mode": "remote",
         "subaccount": "sub-btc-02",
+        "subaccount_uid": "448812",
         # A risk file whose name has a dot after "risk", as config/risk.pm_updown.yaml.
         "risk": {"name": "risk.pm_updown.yaml", "hash": "cd" * 32},
         "keys": copy.deepcopy(KEYS),
@@ -144,6 +146,9 @@ def manifests() -> dict[str, Any]:
             "a risk file outside the release's risk files", changed(h, "risk/name", "../risk.yaml")
         ),
         invalid("no previous field", changed(h, "previous", ...)),
+        invalid("no subaccount uid", changed(h, "subaccount_uid", ...)),
+        invalid("a subaccount uid that is not digits", changed(h, "subaccount_uid", "sub-01")),
+        invalid("a subaccount uid as a number", changed(h, "subaccount_uid", 448811)),
         invalid("an unknown field", changed(h, "owner", "agent")),
         invalid("a strategy id that is a path", changed(h, "id", "../SmaStrike")),
     ]
@@ -245,6 +250,57 @@ def registrations(key: Ed25519PrivateKey) -> dict[str, Any]:
             invalid("an enable without an item key", reg(changed(enable, "item_public_key", ...))),
             invalid("a disable carrying a manifest", reg(disable | {"manifest": h})),
             invalid("version 1's clear fields", reg(enable | {"config_hash": "ab" * 32})),
+        ],
+    }
+
+
+def resumes() -> dict[str, Any]:
+    engine = {
+        "version": 1,
+        "type": "resume",
+        "target": "engine",
+        "strategy": "SmaStrike-002",
+        "from": "HALTED",
+        "seen": "daily reconciliation: venue short 2, receipts short 1",
+        "nonce": "00112233445566778899aabbccddeeff",
+        "expires_at": "2026-12-09T09:10:00Z",
+    }
+    signer = {
+        "version": 1,
+        "type": "resume",
+        "target": "signer",
+        "from": "tighten_only",
+        "seen": "local storage was lost",
+        "nonce": "ffeeddccbbaa99887766554433221100",
+        "expires_at": "2026-12-09T09:10:00Z",
+    }
+
+    def rec(body: dict[str, Any]) -> dict[str, Any]:
+        return {"id": body_hash(body), "body": body}
+
+    return {
+        "description": (
+            "Resume requests (contracts/schemas/resume.schema.json): the passkey signs the id."
+        ),
+        "valid": [
+            {"name": "the engine, one strategy halted", "resume": rec(engine)},
+            {"name": "the engine, every strategy", "resume": rec(engine | {"strategy": "*"})},
+            {
+                "name": "the engine, one strategy reducing",
+                "resume": rec(engine | {"from": "REDUCING"}),
+            },
+            {"name": "the signer, tighten-only", "resume": rec(signer)},
+        ],
+        "invalid": [
+            invalid("the engine from ACTIVE", rec(engine | {"from": "ACTIVE"})),
+            invalid("the engine without a strategy", rec(changed(engine, "strategy", ...))),
+            invalid("the signer naming a strategy", rec(signer | {"strategy": "SmaStrike-002"})),
+            invalid("the signer from HALTED", rec(signer | {"from": "HALTED"})),
+            invalid("an unknown target", rec(engine | {"target": "venue"})),
+            invalid("without what the human saw", rec(changed(signer, "seen", ...))),
+            invalid(
+                "an id that is not the body's hash", {"id": "00" * 32, "body": engine}, by="code"
+            ),
         ],
     }
 
@@ -366,6 +422,7 @@ def main() -> None:
     write("registration.v2.json", registrations(key))
     write("item.v2.json", items(key))
     write("order_request.json", order_requests())
+    write("resume.json", resumes())
     print(f"wrote version 2 vectors to {OUT}")
 
 

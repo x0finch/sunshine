@@ -47,6 +47,7 @@
     "approved": "strategies.approved_hash (main database): the manifest last approved, kept after a disable; null until one is.",
     "requests": "The strategy's enable requests (main database enable_requests), each with its manifest's `previous`, read from the stored manifest, and when it was made. One whose manifest cannot be read is left out. The supervisor has no grant on this table and passes [].",
     "registration": "The strategy's latest registration (item store registrations): action, manifest hash (an enable's carried manifest, hashed), when it was submitted, and `decision`, the latest receipt that names it (status, detail, hold_ends), null until the signer decided anything; null when there is none.",
+    "approval": "The signer's latest receipt naming the registration that put the approved manifest live (status, detail, hold_ends): strategies.approved_registration (main database), the enable the supervisor itself verified and applied, kept with approved_hash. Null when none is recorded or the signer has decided nothing about it. A registration the supervisor refused never becomes it.",
     "read_slots": "The read slots of the approved manifest; [] when nothing is approved.",
     "read_keys": "The read slots that have a stored key (main database strategy_secrets).",
     "trade_slots": "The trade slots of the approved manifest. The supervisor passes []: a strategy's process does not wait for its trade keys, its items do (at the signer).",
@@ -55,11 +56,11 @@
   "derive": [
     "A request is open when its manifest is not the approved one and its `previous` is the approved hash (both null for a first version).",
     "held, if the registration is an enable whose decision is `held` (with that decision's hold_ends).",
-    "Enabled with an approved manifest: taken_off if the registration is an enable of the approved manifest whose decision is `undone`; refused (with the decision's detail) if that decision is `refused`; else waiting_for_keys if a read slot has no key or a trade slot has no applied key (read slots first, each list in manifest order); else new_version if a request is open; else running.",
+    "Enabled with an approved manifest: taken_off if the approval is `undone`; refused (with its detail) if the approval is `refused`; else waiting_for_keys if a read slot has no key or a trade slot has no applied key (read slots first, each list in manifest order); else new_version if a request is open; else running.",
     "Otherwise: refused (with the decision's detail), if the registration is an enable whose decision is `refused` and no open request was made after it was submitted; else enable_requested, if a request is open; else taken_off, if a manifest was ever approved; else draft."
   ],
   "assumptions": [
     "A registration the signer has not decided yet has no decision: the state reads as if it were not there, for the one tick until the signer writes `held`."
   ],
-  "runs": "The supervisor runs a strategy exactly when it is enabled with an approved manifest (accepted on the pull request); its process starts once every read slot has a key."
+  "runs": "The supervisor runs a strategy's processes when it is enabled with an approved manifest and the approval (the signer's latest receipt on the registration the supervisor applied for that manifest) is `held` or `applied`. Undone, refused, undecided or unrecorded runs nothing. Any later registration row, one the supervisor refused included, changes nothing until the supervisor applies it. Its process starts once every read slot has a key. Each case of vectors/strategy_state.json says whether it runs (`runs`)."
 }

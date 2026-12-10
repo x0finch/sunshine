@@ -9,6 +9,7 @@
 #   docker build -t sunshine-web -f apps/web/Dockerfile .
 #   docker build -t sunshine-engine-v2 -f apps/engine/Dockerfile.v2 .
 #   REHEARSAL_PG=postgresql://postgres@localhost:5432 bash ops/rehearsal/run.sh
+# REHEARSAL_STRICT=1 exits non-zero when ops/rehearsal/verdict.sh reads the report as wrong.
 # REHEARSAL_VIDEO=<dir> also records the browser, with captions, and writes rehearsal.mp4
 # there (needs ffmpeg).
 # It drops and recreates the databases itemsim, mainsim and signersim there. Every key it uses
@@ -72,9 +73,13 @@ node $S/browser.cjs > $S/human.log 2>&1 &
 HUMAN=$!
 for i in $(seq 60); do [ -f $S/passkey.json ] && break; sleep 1; done
 
+# Where the host runs AppArmor (GitHub's Ubuntu runners), docker-default denies the supervisor the
+# mounts its confinement needs even with SYS_ADMIN; its children stay confined by the supervisor.
+CONFINE=""
+if [ "$(cat /sys/module/apparmor/parameters/enabled 2>/dev/null)" = Y ]; then CONFINE="--security-opt apparmor=unconfined"; fi
 # SYS_ADMIN lets the supervisor confine hosted code in namespaces and NET_ADMIN lets it bring
 # up the loopback inside one; /sim holds the run's keys.
-docker run -d --name sim-sup --network host --cap-add SYS_ADMIN --cap-add NET_ADMIN -e HOSTED_HIDE=/sim -v $S:/sim:ro \
+docker run -d --name sim-sup --network host $CONFINE --cap-add SYS_ADMIN --cap-add NET_ADMIN -e HOSTED_HIDE=/sim -v $S:/sim:ro \
   -e SUPERVISOR_DATABASE_URL=postgresql://arb_supervisor:arbsup-sim@$H/mainsim \
   -e ITEM_STORE_SUPERVISOR_URL=postgresql://item_supervisor:supervisor-sim@$H/itemsim \
   -e ITEM_STORE_ENGINE_URL=postgresql://item_engine:engine-sim@$H/itemsim \
@@ -148,10 +153,11 @@ docker logs sim-sup > $S/supervisor.log 2>&1; docker logs sim-signer > $S/signer
   echo "the console and the engine hand over through the databases only:"
   (cd $R/apps/engine && uv run -q python $HERE/handover.py "$PG" "$H" sim-sup 2>&1 | grep -v UV_NATIVE) | sed 's/^/  /'
   echo "hosted code confinement (in the engine image, hostile strategies):"
-  docker run --rm --cap-add SYS_ADMIN --cap-add NET_ADMIN sunshine-engine-v2 python -m arb.hosted.selftest 2>&1 | grep "^PASS\|^FAIL\|passed," | sed 's/^/  /'
-  echo "  without CAP_SYS_ADMIN: $(docker run --rm sunshine-engine-v2 python -m arb.hosted.selftest --expect-refusal 2>&1 | grep "^PASS\|^FAIL")"
+  docker run --rm $CONFINE --cap-add SYS_ADMIN --cap-add NET_ADMIN sunshine-engine-v2 python -m arb.hosted.selftest 2>&1 | grep "^PASS\|^FAIL\|passed," | sed 's/^/  /'
+  echo "  without CAP_SYS_ADMIN: $(docker run --rm $CONFINE sunshine-engine-v2 python -m arb.hosted.selftest --expect-refusal 2>&1 | grep "^PASS\|^FAIL")"
   echo "  supervisor: $(docker logs sim-sup 2>&1 | grep -m1 "hosted mode")"
   sleep 3
+  echo "resume with a passkey (#48 A4): $(grep -o "Agent-Hosted-001 after the passkey resume: [A-Z]*" $S/human.log | tail -1); supervisor: $(docker logs sim-sup 2>&1 | grep -c "Agent-Hosted-001 ACTIVE") resumes"
   echo "  strategies in the list (id | kind | enabled | approved): $(psql $PG/mainsim -tAc "SELECT string_agg(id || ' | ' || kind || ' | ' || enabled || ' | ' || (approved_hash IS NOT NULL), '; ' ORDER BY id) FROM strategies")"
   echo "  version 1 registrations and items: $(psql $PG/itemsim -tAc "SELECT (SELECT count(*) FROM registrations WHERE (body->>'version')::int = 1) || ' registrations, ' || (SELECT count(*) FROM items WHERE (body->>'version')::int = 1) || ' items'")"
 } > $S/checks.tmp && mv $S/checks.tmp $S/checks.txt
@@ -165,3 +171,5 @@ if [ -n "${REHEARSAL_VIDEO:-}" ]; then
   echo "video: $REHEARSAL_VIDEO/rehearsal.mp4"
 fi
 pkill -f "fake-okx.mjs"; docker rm -f sim-web sim-sup sim-signer >/dev/null 2>&1
+# REHEARSAL_STRICT=1 (CI) fails the run on anything the report shows as wrong.
+if [ -n "${REHEARSAL_STRICT:-}" ]; then bash "$HERE/verdict.sh" "$S"; fi

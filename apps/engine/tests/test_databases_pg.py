@@ -18,7 +18,7 @@ import threading
 import time
 import uuid
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -210,6 +210,8 @@ def test_the_console_role_reads_and_appends_what_it_shows_and_the_control_api_ro
             "SELECT public_info FROM strategy_secrets WHERE strategy = 'Agent-001'"
         ).fetchone()
         conn.execute("SELECT count(*) FROM strategy_accounts")
+        # It shows a halted strategy's state and reason for a passkey resume (#48 A4).
+        conn.execute("SELECT state, reason FROM trading_state")
         refused = []
         for statement in (
             "SELECT sealed FROM strategy_secrets",
@@ -219,7 +221,8 @@ def test_the_console_role_reads_and_appends_what_it_shows_and_the_control_api_ro
             "UPDATE manifests SET body = '{}'",
             "INSERT INTO risk_files (name, text, hash) VALUES ('risk.x.yaml', '', 'ab')",
             "SELECT count(*) FROM fills",
-            "SELECT count(*) FROM trading_state",
+            "UPDATE strategies SET approved_registration = NULL",
+            "UPDATE trading_state SET state = 'ACTIVE'",
             "SELECT count(*) FROM strategy_state",
         ):
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
@@ -228,7 +231,7 @@ def test_the_console_role_reads_and_appends_what_it_shows_and_the_control_api_ro
     data = (CONFIG_DIR / "risk.yaml").read_bytes()
     assert risk == ("risk.yaml", hashlib.sha256(data).hexdigest())
     assert fingerprint == ("fp",)
-    assert len(refused) == 9
+    assert len(refused) == 10
 
 
 def test_a_wardens_rows_are_its_strategys_own_and_the_operator_bot_reaches_only_its_part(
@@ -446,3 +449,78 @@ def test_a_remote_host_is_woken_by_the_consoles_request(item_store: str) -> None
     _ask(item_store, "open-0001")
     assert woken.wait(10) and len(calls) == 2
     stop.set()
+
+
+def test_a_resume_never_overwrites_a_state_that_tightened_after_its_check(main_db: str) -> None:
+    # Review of batch 2 (#48 A4): the check and the write are one statement.
+    from arb.supervisor.resume import EngineResumes, PgTradingStates
+    from tests.test_resume import HALT, Rows
+    from tests.test_strategies import Used
+    from tests.test_supervisor import NOW as SUPERVISOR_NOW
+    from tests.test_supervisor import SoftPasskey
+
+    migrate(main_db)
+    with psycopg.connect(main_db, autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO trading_state (strategy, state, reason) "
+            "VALUES ('SmaStrike-002', 'REDUCING', %s)",
+            (HALT,),
+        )
+    supervisor = _as(main_db, "arb_supervisor")
+
+    class TightenedAfterTheCheck(PgTradingStates):
+        def get(self, strategy: str) -> tuple[str, str] | None:
+            seen = super().get(strategy)
+            # The strategy's warden halts it between the check and the write.
+            with psycopg.connect(main_db, autocommit=True) as conn:
+                conn.execute(
+                    "UPDATE trading_state SET state = 'HALTED', "
+                    "reason = 'daily loss 0.1000 > 0.08' WHERE strategy = 'SmaStrike-002'"
+                )
+            return seen
+
+    rows, passkey, alerts = Rows(), SoftPasskey(), []
+    body = {
+        "version": 1,
+        "type": "resume",
+        "target": "engine",
+        "strategy": "SmaStrike-002",
+        "from": "REDUCING",
+        "seen": HALT,
+        "nonce": "00" * 16,
+        "expires_at": (SUPERVISOR_NOW + timedelta(minutes=10)).isoformat().replace("+00:00", "Z"),
+    }
+    from arb.items.codec import body_hash
+    from arb.supervisor.resume import ResumeRow
+
+    rid = body_hash(body)
+    rows.rows.append(ResumeRow(1, rid, body, passkey.approve(rid)))
+    resumes = EngineResumes(
+        rows,
+        TightenedAfterTheCheck(supervisor),
+        Used(),
+        passkey.config,
+        lambda: SUPERVISOR_NOW,
+        alerts.append,
+    )
+    assert resumes.tick() == []
+    with psycopg.connect(main_db) as conn:
+        state = conn.execute(
+            "SELECT state, reason FROM trading_state WHERE strategy = 'SmaStrike-002'"
+        ).fetchone()
+    assert state == ("HALTED", "daily loss 0.1000 > 0.08")
+    assert len(alerts) == 1 and "the state changed after it was checked" in alerts[0]
+    # Without the race, the same kind of request applies.
+    rows.rows.clear()
+    again = {**body, "from": "HALTED", "seen": "daily loss 0.1000 > 0.08", "nonce": "01" * 16}
+    rid = body_hash(again)
+    rows.rows.append(ResumeRow(2, rid, again, passkey.approve(rid)))
+    plain = EngineResumes(
+        rows,
+        PgTradingStates(supervisor),
+        Used(),
+        passkey.config,
+        lambda: SUPERVISOR_NOW,
+        alerts.append,
+    )
+    assert plain.tick() == ["SmaStrike-002"]

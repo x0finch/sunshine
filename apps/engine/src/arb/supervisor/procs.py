@@ -11,8 +11,9 @@ import subprocess
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from html import escape
 from typing import Protocol
+
+from arb.obs import zh
 
 log = logging.getLogger(__name__)
 
@@ -138,18 +139,12 @@ class Supervisor:
                         child.strategy, f"exited {len(child.exits)} times in {CRASH_WINDOW}"
                     )
                     log.error(f"{child.name} halted after repeated exits; not restarting")
-                    self._tell(
-                        f"🛑 <b>{escape(child.name)}</b> 进程 {len(child.exits)} 次退出，"
-                        f"已停机（{escape(child.strategy)}），需在服务器上人工恢复"
-                    )
+                    self._tell(zh.child_halted(child.name, len(child.exits), child.strategy))
                     continue
                 backoff = min(FIRST_BACKOFF * 2 ** (len(child.exits) - 1), MAX_BACKOFF)
                 child.next_start = now + backoff
                 log.error(f"{child.name} exited with {code}; restarting in {backoff}")
-                self._tell(
-                    f"⚠️ <b>{escape(child.name)}</b> 进程退出（代码 {code}），"
-                    f"{int(backoff.total_seconds())} 秒后重启"
-                )
+                self._tell(zh.child_restarting(child.name, code, int(backoff.total_seconds())))
             if child.halted:
                 # A strategy halted for any other reason keeps running so it can still watch
                 # its positions; one halted for crashing waits for a human's resume.

@@ -8,15 +8,18 @@ export interface SlotStatus {
   permission: "trade" | "read";
   holder: string;
   held: boolean;
-  state: "待录入" | "已录入";
+  state: "待录入" | "已录入" | "已拒绝";
   /** The stored read key's fingerprint. */
   print: string | null;
+  /** Why the process manager refused the read key last entered here, when it did. */
+  refusal: string | null;
 }
 
 export function slotStatus(
   manifest: Manifest,
   readKeys: Record<string, string | null>,
   tradeKeys: string[],
+  readKeyRefusals: Record<string, string> = {},
 ): SlotStatus[] {
   return manifest.keys.map((k) => {
     const base = { slot: k.slot, permission: k.permission, holder: HOLDER[k.permission] };
@@ -27,11 +30,14 @@ export function slotStatus(
         held,
         state: held ? ("已录入" as const) : ("待录入" as const),
         print: null,
+        refusal: null,
       };
     }
     const print = readKeys[k.slot] ?? null;
+    const refusal = readKeyRefusals[k.slot] ?? null;
+    if (refusal !== null) return { ...base, held: print !== null, state: "已拒绝", print, refusal };
     return print === null
-      ? { ...base, held: false, state: "待录入" as const, print }
-      : { ...base, held: true, state: "已录入" as const, print };
+      ? { ...base, held: false, state: "待录入" as const, print, refusal }
+      : { ...base, held: true, state: "已录入" as const, print, refusal };
   });
 }

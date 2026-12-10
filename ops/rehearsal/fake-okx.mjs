@@ -36,6 +36,13 @@ const option = (instId) => ({
   lotSz: "1", minSz: "1", tickSz: "0.0001", state: "live",
 });
 
+// Each subaccount's uid, as the manifests the rehearsal submits name it; 448800 is the main
+// account's. A key of any other account reports a uid of its own.
+// By the account a test key names (sim-<kind>-<account>), which for the agent strategies is
+// not their subaccount's name: agenthosted keys belong to sub-agent-hosted.
+const UIDS = { sma: "448801", agenthosted: "448802", agentremote: "448803" };
+const MAIN_UID = "448800";
+
 const accountOf = (key, kind) =>
   typeof key === "string" && key.startsWith(`sim-${kind}-`) ? key.slice(`sim-${kind}-`.length) : null;
 
@@ -89,7 +96,8 @@ http
       const perm = accountOf(key, "trade") ? "read_only,trade" : accountOf(key, "read") ? "read_only" : "";
       log("account/config for", key, "->", perm || "unknown key");
       if (!perm) return send({ code: "50111", msg: "Invalid OK-ACCESS-KEY", data: [] });
-      return ok([{ perm, ip: "127.0.0.1" }]);
+      const sub = accountOf(key, "trade") ?? accountOf(key, "read");
+      return ok([{ perm, ip: "127.0.0.1", uid: UIDS[sub] ?? "448899", mainUid: MAIN_UID }]);
     }
     const reader = accountOf(key, "read") ?? accountOf(key, "trade");
     if (url.pathname === "/api/v5/account/balance") {

@@ -1,0 +1,185 @@
+{
+  "description": "Resume requests (contracts/schemas/resume.schema.json): the passkey signs the id.",
+  "valid": [
+    {
+      "name": "the engine, one strategy halted",
+      "resume": {
+        "id": "22bef41d4c17ab0b2a88ad1167ba119438ed1160011c965d99294616fbe48641",
+        "body": {
+          "version": 1,
+          "type": "resume",
+          "target": "engine",
+          "strategy": "SmaStrike-002",
+          "from": "HALTED",
+          "seen": "daily reconciliation: venue short 2, receipts short 1",
+          "nonce": "00112233445566778899aabbccddeeff",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    },
+    {
+      "name": "the engine, every strategy",
+      "resume": {
+        "id": "387cdffa3be6af5dfdaca1a0424d674c93dedbe83ba715f7461c28e8ac3288c7",
+        "body": {
+          "version": 1,
+          "type": "resume",
+          "target": "engine",
+          "strategy": "*",
+          "from": "HALTED",
+          "seen": "daily reconciliation: venue short 2, receipts short 1",
+          "nonce": "00112233445566778899aabbccddeeff",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    },
+    {
+      "name": "the engine, one strategy reducing",
+      "resume": {
+        "id": "42e8d747b838e5fb052bed2f63751362f820172552e5020ce7f654fe37da36c8",
+        "body": {
+          "version": 1,
+          "type": "resume",
+          "target": "engine",
+          "strategy": "SmaStrike-002",
+          "from": "REDUCING",
+          "seen": "daily reconciliation: venue short 2, receipts short 1",
+          "nonce": "00112233445566778899aabbccddeeff",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    },
+    {
+      "name": "the signer, tighten-only",
+      "resume": {
+        "id": "ee0ec7d6c62b162f86eeb1a9d874f2e32cb1d45dfab15504d54f1f6850f19ffc",
+        "body": {
+          "version": 1,
+          "type": "resume",
+          "target": "signer",
+          "from": "tighten_only",
+          "seen": "local storage was lost",
+          "nonce": "ffeeddccbbaa99887766554433221100",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "the engine from ACTIVE",
+      "by": "schema",
+      "record": {
+        "id": "97c57ccc066dd69b447a194fddb30e8d0a44dd8afb31c057df9a24305a70d648",
+        "body": {
+          "version": 1,
+          "type": "resume",
+          "target": "engine",
+          "strategy": "SmaStrike-002",
+          "from": "ACTIVE",
+          "seen": "daily reconciliation: venue short 2, receipts short 1",
+          "nonce": "00112233445566778899aabbccddeeff",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    },
+    {
+      "name": "the engine without a strategy",
+      "by": "schema",
+      "record": {
+        "id": "ca66c8c4e43c6e5387c921c834923a13ce83a60cbaf8c79c147e3eaa82c51545",
+        "body": {
+          "version": 1,
+          "type": "resume",
+          "target": "engine",
+          "from": "HALTED",
+          "seen": "daily reconciliation: venue short 2, receipts short 1",
+          "nonce": "00112233445566778899aabbccddeeff",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    },
+    {
+      "name": "the signer naming a strategy",
+      "by": "schema",
+      "record": {
+        "id": "02797a292888cb66cb07e8ae1e6bf134f5b16f4a64d011341154a5990f9e8018",
+        "body": {
+          "version": 1,
+          "type": "resume",
+          "target": "signer",
+          "from": "tighten_only",
+          "seen": "local storage was lost",
+          "nonce": "ffeeddccbbaa99887766554433221100",
+          "expires_at": "2026-12-09T09:10:00Z",
+          "strategy": "SmaStrike-002"
+        }
+      }
+    },
+    {
+      "name": "the signer from HALTED",
+      "by": "schema",
+      "record": {
+        "id": "62accbc9f143bd2359764340847ee5ae2dc6b673824fe8a4c1c7bcf202fd29a3",
+        "body": {
+          "version": 1,
+          "type": "resume",
+          "target": "signer",
+          "from": "HALTED",
+          "seen": "local storage was lost",
+          "nonce": "ffeeddccbbaa99887766554433221100",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    },
+    {
+      "name": "an unknown target",
+      "by": "schema",
+      "record": {
+        "id": "901c896c306b95b19123637a4d639fa335bd324608864a0cf522cceaa0674c36",
+        "body": {
+          "version": 1,
+          "type": "resume",
+          "target": "venue",
+          "strategy": "SmaStrike-002",
+          "from": "HALTED",
+          "seen": "daily reconciliation: venue short 2, receipts short 1",
+          "nonce": "00112233445566778899aabbccddeeff",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    },
+    {
+      "name": "without what the human saw",
+      "by": "schema",
+      "record": {
+        "id": "9a093b0c7a0e9ab38c9f7d2d8b8a1ca6429a79f5828155e4a3c840377eae629d",
+        "body": {
+          "version": 1,
+          "type": "resume",
+          "target": "signer",
+          "from": "tighten_only",
+          "nonce": "ffeeddccbbaa99887766554433221100",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    },
+    {
+      "name": "an id that is not the body's hash",
+      "by": "code",
+      "record": {
+        "id": "0000000000000000000000000000000000000000000000000000000000000000",
+        "body": {
+          "version": 1,
+          "type": "resume",
+          "target": "engine",
+          "strategy": "SmaStrike-002",
+          "from": "HALTED",
+          "seen": "daily reconciliation: venue short 2, receipts short 1",
+          "nonce": "00112233445566778899aabbccddeeff",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    }
+  ]
+}

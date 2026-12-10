@@ -29,6 +29,8 @@ export interface Manifest {
   description: string;
   mode: "hosted" | "remote";
   subaccount: string;
+  /** The venue's uid of that subaccount; a key whose uid differs is refused. */
+  subaccount_uid: string;
   code?: { hash: string; entry: string };
   settings_hash?: string;
   risk: { name: string; hash: string };
@@ -74,6 +76,35 @@ const isRegistrationV2Schema = validator<{ id: string; body: RegistrationV2Body 
 );
 const isOrderRequestSchema = validator("order_request");
 
+/** A passkey-approved resume of the engine's trading state or of the signer (resume.schema.json). */
+export type ResumeBody =
+  | {
+      version: 1;
+      type: "resume";
+      target: "engine";
+      strategy: string;
+      from: "HALTED" | "REDUCING";
+      seen: string;
+      nonce: string;
+      expires_at: string;
+    }
+  | {
+      version: 1;
+      type: "resume";
+      target: "signer";
+      from: "tighten_only";
+      seen: string;
+      nonce: string;
+      expires_at: string;
+    };
+const isResumeSchema = validator<{ id: string; body: ResumeBody }>("resume");
+
+/** Empty when the resume request is well formed and its id is its body's hash. */
+export function resumeProblems(r: unknown): string[] {
+  if (!isResumeSchema(r)) return [errors(isResumeSchema)];
+  return bodyHash({ ...r.body }) === r.id ? [] : ["id: not the hash of the body"];
+}
+
 export const manifestHash = (m: Manifest): string => bodyHash({ ...m });
 export const bundleHash = (b: CodeBundle): string => bodyHash({ ...b });
 
@@ -118,4 +149,5 @@ export const schemaAccepts = {
   manifest: (m: unknown) => isManifestSchema(m),
   code_bundle: (b: unknown) => isBundleSchema(b),
   "registration.v2": (r: unknown) => isRegistrationV2Schema(r),
+  resume: (r: unknown) => isResumeSchema(r),
 };

@@ -9,6 +9,9 @@ import { afterAll, beforeAll, describe, expect, test } from "vite-plus/test";
 import { manifestHash, type Manifest } from "@sunshine/signer/contracts";
 import { closeDatabases, itemStore, mainPool } from "@/lib/server/db";
 import { buildEnableV2 } from "@/lib/registration-v2";
+import { buildEngineResume, buildSignerResume } from "@/lib/resume";
+import { startFromTemplateAs } from "@/lib/server/template-start";
+import { humanSubmitter, type TemplateForm } from "@/lib/template";
 import { ConsoleService, Refusal, type Limits } from "@/lib/server/service";
 import { PgConsoleTables } from "@/lib/server/tables";
 import {
@@ -368,6 +371,33 @@ describe("a human", () => {
     });
   });
 
+  test("sees why the process manager refused a read key, until a key is stored after it", async () => {
+    const approved = vector("manifest.json").valid[0];
+    const strategy = id("Agent");
+    const body = { ...approved.manifest, id: strategy, subaccount: sub() };
+    await agentStrategy(store.mainAdmin, {
+      id: strategy,
+      agent: "agent-a",
+      subaccount: body.subaccount,
+      manifest: { hash: manifestHash(body), body },
+    });
+    await main(
+      "INSERT INTO read_key_refusals (request_id, strategy, slot, reason) VALUES ($1, $2, 'main-read', 'the key can trade')",
+      [`req-${strategy}`, strategy],
+    );
+
+    expect((await console_.humanStrategy(strategy))?.readKeyRefusals).toEqual({
+      "main-read": "the key can trade",
+    });
+    expect(await console_.agentStrategy("agent-a", strategy)).not.toHaveProperty("readKeyRefusals");
+
+    await main(
+      "INSERT INTO strategy_secrets (strategy, kind, sealed, public_info) VALUES ($1, 'okx_read:main-read', 'SEALED', 'fp0123456789')",
+      [strategy],
+    );
+    expect((await console_.humanStrategy(strategy))?.readKeyRefusals).toEqual({});
+  });
+
   test("reads the risk file a manifest names, as the release has it, and nothing else", async () => {
     const text = riskText("risk.yaml");
 
@@ -616,12 +646,18 @@ describe("a strategy's state, as the human and its agent read it", () => {
     return human;
   }
   // The supervisor applies a registration it verified: played by writing its row.
-  const supervisor = (strategy: string, enabled: boolean, approved: string) =>
-    main("UPDATE strategies SET enabled = $2, approved_hash = $3 WHERE id = $1", [
-      strategy,
-      enabled,
-      approved,
-    ]);
+  // An enable it applied is recorded with the manifest; a disable keeps the one recorded.
+  const supervisor = (
+    strategy: string,
+    enabled: boolean,
+    approved: string,
+    registration?: string,
+  ) =>
+    main(
+      "UPDATE strategies SET enabled = $2, approved_hash = $3, " +
+        "approved_registration = COALESCE($4, approved_registration) WHERE id = $1",
+      [strategy, enabled, approved, registration ?? null],
+    );
   async function submitted() {
     const m = hosted({ id: id("Agent"), subaccount: sub() });
     await console_.submitBundle("agent-a", { bundle: BUNDLE });
@@ -647,7 +683,7 @@ describe("a strategy's state, as the human and its agent read it", () => {
     // The signer holds it; the supervisor may apply it meanwhile.
     const about = { strategy: m.id, registration: signed.id };
     await host.decision("held", about, { hold_ends: "2026-12-09T00:10:00Z" });
-    await supervisor(m.id, true, h);
+    await supervisor(m.id, true, h, signed.id);
     expect(await stateOf(s, m.id)).toEqual({
       state: "held",
       slots: [],
@@ -692,6 +728,53 @@ describe("a strategy's state, as the human and its agent read it", () => {
     expect(await s.humanStrategy(m.id)).toMatchObject({ running: false });
   });
 
+  test("a second version goes from new_version to held through the console, the first still running (#48 B7)", async () => {
+    const s = service();
+    const m = await submitted();
+    const h = manifestHash(m);
+    await console_.requestEnable("agent-a", { strategy: m.id, manifest: h });
+    const first = await buildEnableV2(m, ITEM_KEY);
+    await console_.register({ registration: first, assertion: ASSERTION });
+    await host.decision("applied", { strategy: m.id, registration: first.id });
+    await supervisor(m.id, true, h, first.id);
+    await main(
+      "INSERT INTO strategy_secrets (strategy, kind, sealed, public_info) VALUES ($1, 'okx_read:main-read', 'SEALED', 'fp0123456789')",
+      [m.id],
+    );
+    const trade = { strategy: m.id, key_request: "7c".repeat(32), slot: "main-trade" };
+    await host.decision("applied", trade, { detail: "stored" });
+    expect(await stateOf(s, m.id)).toEqual({ state: "running", slots: [] });
+
+    const next = { ...m, title: "the second version", previous: h } as Manifest;
+    const hNext = manifestHash(next);
+    await console_.submitManifest("agent-a", { manifest: next, settings: SETTINGS });
+    await console_.requestEnable("agent-a", { strategy: m.id, manifest: hNext });
+    expect(await stateOf(s, m.id)).toEqual({ state: "new_version", slots: [] });
+
+    // The human signs the second version on the console; the signer holds it.
+    const second = await buildEnableV2(next, ITEM_KEY);
+    await console_.register({ registration: second, assertion: ASSERTION });
+    await host.decision(
+      "held",
+      { strategy: m.id, registration: second.id },
+      {
+        hold_ends: "2026-12-09T01:00:00Z",
+      },
+    );
+    expect(await stateOf(s, m.id)).toEqual({
+      state: "held",
+      slots: [],
+      hold_ends: "2026-12-09T01:00:00Z",
+    });
+    // The first version keeps running through the hold, until the supervisor applies the second.
+    expect(await s.humanStrategy(m.id)).toMatchObject({ running: true });
+    await supervisor(m.id, true, hNext, second.id);
+    expect(await s.humanStrategy(m.id)).toMatchObject({ running: true });
+    await host.decision("undone", { strategy: m.id, registration: second.id });
+    expect(await stateOf(s, m.id)).toEqual({ state: "taken_off", slots: [] });
+    expect(await s.humanStrategy(m.id)).toMatchObject({ running: false });
+  });
+
   test("taken off with nothing asked, refused with the signer's reason, undone in its hold", async () => {
     const s = service();
     const m = await submitted();
@@ -720,9 +803,135 @@ describe("a strategy's state, as the human and its agent read it", () => {
     await console_.register({ registration: undone, assertion: ASSERTION });
     const about = { strategy: third.id, registration: undone.id };
     await host.decision("held", about, { hold_ends: "2026-12-09T00:40:00Z" });
-    await supervisor(third.id, true, h3);
+    await supervisor(third.id, true, h3, undone.id);
     await host.decision("undone", about);
     expect(await stateOf(s, third.id)).toEqual({ state: "taken_off", slots: [] });
+  });
+});
+
+describe("starting a strategy from a template (#48 B5)", () => {
+  const form = (over: Partial<TemplateForm> = {}): TemplateForm => ({
+    template: "sma_strike",
+    id: id("SmaStrike"),
+    subaccount: sub(),
+    subaccountUid: "448831",
+    settingsFile: "strategy.sma_strike.yaml",
+    checkTime: "09:00",
+    riskFile: "risk.yaml",
+    instruments: "BTC-USD-",
+    maxSize: "1",
+    priceBand: "0.05",
+    maxOrdersPerDay: "4",
+    maxOpenContracts: "1",
+    maxNotional: "1",
+    ...over,
+  });
+
+  test("stores the bundle, settings, manifest and enable request as the signed-in human", async () => {
+    const by = humanSubmitter("user_b5");
+    const f = form();
+    const { hash } = await startFromTemplateAs(console_, by, f);
+
+    const [strategy] = await main(
+      "SELECT kind, agent, subaccount, enabled FROM strategies WHERE id = $1",
+      [f.id],
+    );
+    expect(strategy).toEqual({
+      kind: "agent",
+      agent: by,
+      subaccount: f.subaccount,
+      enabled: false,
+    });
+    const [manifest] = await main("SELECT body, submitted_by FROM manifests WHERE hash = $1", [
+      hash,
+    ]);
+    expect(manifest?.submitted_by).toBe(by);
+    const body = manifest?.body as Manifest & { code: { hash: string }; settings_hash: string };
+    expect(manifestHash(body)).toBe(hash);
+    expect(body).toMatchObject({ id: f.id, subaccount: f.subaccount, subaccount_uid: "448831" });
+    expect(
+      await main("SELECT count(*)::int AS n FROM code_bundles WHERE hash = $1", [body.code.hash]),
+    ).toEqual([{ n: 1 }]);
+    expect(
+      await main("SELECT count(*)::int AS n FROM strategy_settings WHERE hash = $1", [
+        body.settings_hash,
+      ]),
+    ).toEqual([{ n: 1 }]);
+    expect(
+      await main("SELECT manifest, requested_by FROM enable_requests WHERE strategy = $1", [f.id]),
+    ).toEqual([{ manifest: hash, requested_by: by }]);
+    // What the review page lists for a passkey; nothing is approved or live.
+    expect(await console_.enableRequests()).toContainEqual(
+      expect.objectContaining({ strategy: f.id, manifest: hash, live: false }),
+    );
+  });
+
+  test("writes nothing for a risk file the release does not have", async () => {
+    const f = form({ riskFile: "risk.missing.yaml" });
+    await expect(startFromTemplateAs(console_, humanSubmitter("user_b5"), f)).rejects.toThrow(
+      "风控文件 risk.missing.yaml 不在当前版本中",
+    );
+    expect(await main("SELECT id FROM strategies WHERE id = $1", [f.id])).toEqual([]);
+  });
+});
+
+describe("a human's resume, from the strategies page", () => {
+  test("shows what the engine and the signer tightened, and writes a resume only for what it shows", async () => {
+    const strategy = id("Halted");
+    await main("INSERT INTO trading_state (strategy, state, reason) VALUES ($1, 'HALTED', $2)", [
+      strategy,
+      "daily reconciliation: venue short 2",
+    ]);
+    await items(
+      "INSERT INTO signer_status (state, reason) VALUES ('tighten_only', 'local storage was lost')",
+    );
+    const shown = await console_.resumable();
+    expect(shown.engine).toContainEqual({
+      strategy,
+      state: "HALTED",
+      reason: "daily reconciliation: venue short 2",
+    });
+    expect(shown.signer).toEqual({ state: "tighten_only", reason: "local storage was lost" });
+
+    // Signed for a state or reason other than the current one: nothing is written.
+    const stale = await buildEngineResume(strategy, "HALTED", "an older reason");
+    expect(await refusal(console_.resume({ resume: stale, assertion: ASSERTION }))).toEqual([
+      400,
+      "the state has changed since",
+    ]);
+    const reducing = await buildEngineResume(
+      strategy,
+      "REDUCING",
+      "daily reconciliation: venue short 2",
+    );
+    expect((await refusal(console_.resume({ resume: reducing, assertion: ASSERTION })))[0]).toBe(
+      400,
+    );
+    const forged = { ...(await buildSignerResume("local storage was lost")), id: "ab".repeat(32) };
+    expect((await refusal(console_.resume({ resume: forged, assertion: ASSERTION })))[1]).toMatch(
+      /not a resume/,
+    );
+
+    const engine = await buildEngineResume(
+      strategy,
+      "HALTED",
+      "daily reconciliation: venue short 2",
+    );
+    const signer = await buildSignerResume("local storage was lost");
+    await console_.resume({ resume: engine, assertion: ASSERTION });
+    await console_.resume({ resume: signer, assertion: ASSERTION });
+    expect(
+      await items("SELECT id, target, credential_id FROM resumes WHERE id = ANY($1) ORDER BY pos", [
+        [engine.id, signer.id],
+      ]),
+    ).toEqual([
+      { id: engine.id, target: "engine", credential_id: "cred" },
+      { id: signer.id, target: "signer", credential_id: "cred" },
+    ]);
+    // The console reads the trading state and never writes it.
+    await expect(
+      asRole(store.main, "arb_console", "UPDATE trading_state SET state = 'ACTIVE'"),
+    ).rejects.toThrow(/permission denied/);
   });
 });
 

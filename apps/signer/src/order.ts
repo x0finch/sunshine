@@ -326,11 +326,17 @@ export const orderMachine = setup({
         },
         // The signer cannot tell whether an order exists, so it sends nothing more for this
         // item until the venue answers or a human checks.
+        // Once the venue shows it after all, it is placed as far as anyone is told: the
+        // strategy learns of it from the same receipt as any other send.
         stuck: {
           on: {
             LIVE: {
               target: "working",
-              actions: assign({ venueOrderId: ({ event }) => event.venueOrderId }),
+              actions: [
+                assign({ venueOrderId: ({ event }) => event.venueOrderId }),
+                { type: "receipt", params: { status: "sent" } },
+                { type: "notify", params: { kind: "placed" } },
+              ],
             },
           },
         },

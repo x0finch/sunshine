@@ -73,7 +73,7 @@ describe("an enable", () => {
     expect(confirmations).toEqual([
       [
         `启用策略 ${shortCode(plain)}`,
-        "策略 SmaStrike-001 · 子账户 sma",
+        "策略 SmaStrike-001 · 子账户 sma（UID 448801）",
         "模式 远程（订单经 MCP 提交）",
         `策略描述 ${shortCode(manifestHash(MANIFEST))}`,
         "交易密钥槽 main-trade",
@@ -85,7 +85,7 @@ describe("an enable", () => {
       ].join("\n"),
       [
         `启用策略 ${shortCode(limited)}`,
-        "策略 SmaStrike-001 · 子账户 sma",
+        "策略 SmaStrike-001 · 子账户 sma（UID 448801）",
         "模式 远程（订单经 MCP 提交）",
         `策略描述 ${shortCode(manifestHash(narrowed))}`,
         "交易密钥槽 main-trade",

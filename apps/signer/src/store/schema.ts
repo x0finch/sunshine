@@ -4,6 +4,7 @@
 // (drizzle/0001_roles.sql and those after it).
 import {
   bigint,
+  boolean,
   bigserial,
   char,
   check,
@@ -91,6 +92,33 @@ export const registrations = pgTable("registrations", {
   clientDataJson: text("client_data_json").notNull(),
   signature: text("signature").notNull(),
   submittedAt: timestamp("submitted_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/**
+ * A human's passkey-approved resume (contracts/schemas/resume.schema.json): the console appends
+ * one, the supervisor reads those for the engine and the signer those for itself.
+ */
+export const resumes = pgTable("resumes", {
+  pos: bigserial("pos", { mode: "number" }).primaryKey(),
+  id: char("id", { length: 64 }).notNull().unique(),
+  target: text("target").notNull(),
+  body: jsonb("body").notNull(),
+  credentialId: text("credential_id").notNull(),
+  authenticatorData: text("authenticator_data").notNull(),
+  clientDataJson: text("client_data_json").notNull(),
+  signature: text("signature").notNull(),
+  submittedAt: timestamp("submitted_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/**
+ * Whether the signer is in tighten-only, and why: written by the signer for the console to know
+ * what to offer. The signer never reads it back.
+ */
+export const signerStatus = pgTable("signer_status", {
+  one: boolean("one").primaryKey().default(true),
+  state: text("state").notNull(),
+  reason: text("reason").notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
 /**

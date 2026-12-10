@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sunshine.local/contracts/resume.schema.json",
+  "title": "A human's decision to resume the engine's trading state or the signer from tighten-only",
+  "description": "The body's id (SHA-256 of its RFC 8785 encoding) is the passkey challenge. One request resumes one thing: the engine's trading state of one strategy (or of all, `*`), acted on by the supervisor, or the signer's tighten-only state, acted on by the signer after its hold. `from` and `seen` are what the human was shown; a reader refuses the request when its own state or reason is not that, so an approval never resumes something the human did not look at. Each reader keeps the ids it acted on, so a request acts once. A halted signer (receipt chain broken) is never resumed this way.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "body"],
+  "properties": {
+    "id": { "$ref": "defs.schema.json#/$defs/hash" },
+    "body": { "oneOf": [{ "$ref": "#/$defs/engine" }, { "$ref": "#/$defs/signer" }] }
+  },
+  "$defs": {
+    "engine": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "type", "target", "strategy", "from", "seen", "nonce", "expires_at"],
+      "properties": {
+        "version": { "const": 1 },
+        "type": { "const": "resume" },
+        "target": { "const": "engine" },
+        "strategy": {
+          "description": "The trading_state row: a strategy id, or `*` for the row that holds every strategy.",
+          "anyOf": [{ "$ref": "defs.schema.json#/$defs/strategy" }, { "const": "*" }]
+        },
+        "from": { "enum": ["HALTED", "REDUCING"] },
+        "seen": { "type": "string", "maxLength": 500 },
+        "nonce": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+        "expires_at": { "$ref": "defs.schema.json#/$defs/timestamp" }
+      }
+    },
+    "signer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "type", "target", "from", "seen", "nonce", "expires_at"],
+      "properties": {
+        "version": { "const": 1 },
+        "type": { "const": "resume" },
+        "target": { "const": "signer" },
+        "from": { "const": "tighten_only" },
+        "seen": { "type": "string", "maxLength": 500 },
+        "nonce": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+        "expires_at": { "$ref": "defs.schema.json#/$defs/timestamp" }
+      }
+    }
+  }
+}

@@ -44,6 +44,35 @@ are in `v2-setup.md`.
   `*.imported`. Nothing else reads them; a database that holds anything is never imported
   into.
 
+## Leaving tighten-only (#48 A4)
+
+- Tighten-only ends only by a human's passkey-signed resume (`contracts/schemas/resume.schema.json`,
+  target `signer`), written by the console to the item store's `resumes` table. The signer
+  reads only rows with that target; the engine reads only its own.
+- The request names the reason it was signed for (`seen`). It is refused when the signer is
+  no longer tighten-only for that reason, when the passkey does not verify, when it has
+  expired or was made to last more than 15 minutes. Each request acts once: its id is kept
+  with the other used request ids in the signer's own database, a refused or undone one
+  included. Lost storage loses those ids too; the 15-minute expiry bounds any replay, and a
+  signer that lost its storage is tighten-only for a new reason anyway.
+- An accepted request is held like every other approval: the Telegram message shows its
+  short code (the same one the console shows after signing) and the reason, with undo and
+  apply now. When the hold ends the signer checks the reason again and leaves tighten-only.
+- An `open` or `reprice` that tighten-only stopped stays `rejected`; it is never sent after a
+  resume. The strategy submits a new order if it still wants one.
+- The signer writes its state (`normal`, `tighten_only` or `halted`, and the reason) to the
+  item store's one-row `signer_status` table whenever it changes, for the console only. It
+  never reads it back.
+- A halted signer (its receipt chain does not match) is never resumed this way; the request
+  is refused. A human then:
+  1. stops the signer (`fly scale count 0`) so it places nothing;
+  2. compares the item store's `receipts` with the signer's own copy and finds the first
+     receipt that does not verify or does not continue the chain (the halt reason names it);
+  3. restores the item store's receipts from the signer's own copy, or, if the signer's own
+     database is the one damaged, empties it so the signer rebuilds from the receipts;
+  4. starts the signer again. It comes up tighten-only ("local storage was lost") or normal,
+     and a tighten-only signer is resumed with a passkey as above.
+
 ## Nonces (#39 B1)
 
 - An item whose signature verifies and whose nonce is the expected one uses that nonce up,

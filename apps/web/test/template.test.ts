@@ -19,6 +19,7 @@ const FORM: TemplateForm = {
   template: "sma_strike",
   id: "SmaStrike-002",
   subaccount: "sma",
+  subaccountUid: "448801",
   settingsFile: "strategy.sma_strike.yaml",
   checkTime: "09:00",
   riskFile: "risk.yaml",
@@ -44,6 +45,7 @@ describe("a strategy started from a template", () => {
     });
     expect(manifest.hosts).toEqual(["www.okx.com", "ws.okx.com"]);
     expect(manifest.previous).toBeNull();
+    expect(manifest.subaccount_uid).toBe("448801");
   });
 
   test("without a check time keeps the settings file's", async () => {
@@ -54,6 +56,7 @@ describe("a strategy started from a template", () => {
   test("is refused before anything is sent when the form is wrong", async () => {
     expect(formProblem({ ...FORM, checkTime: "9am" })).toBe("检查时间格式为 HH:MM");
     expect(formProblem({ ...FORM, maxSize: "-1" })).toBe("限额必须是数字");
+    expect(formProblem({ ...FORM, subaccountUid: "sub-01" })).toBe("子账户 UID 只能是数字");
     await expect(fromTemplate({ ...FORM, id: "no spaces" }, RISK)).rejects.toThrow("策略 ID");
   });
 

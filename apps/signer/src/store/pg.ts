@@ -12,9 +12,44 @@ import type {
   StoredRegistration,
 } from "../ports.ts";
 import type { ReceiptBody } from "../types.ts";
-import { approvals, items, keyRequests, receipts, registrations } from "./schema.ts";
+import type { ResumeStore, StoredResume } from "../resume.ts";
+import {
+  approvals,
+  items,
+  keyRequests,
+  receipts,
+  registrations,
+  resumes,
+  signerStatus,
+} from "./schema.ts";
 
-export class PgItemStore implements ItemStore, KeyRequestStore {
+export class PgItemStore implements ItemStore, KeyRequestStore, ResumeStore {
+  /** The signer's resumes: row-level security shows it only those for the signer. */
+  async resumes(): Promise<StoredResume[]> {
+    const rows = await this.db.select().from(resumes).orderBy(asc(resumes.pos));
+    return rows.map((r) => ({
+      pos: r.pos,
+      id: r.id,
+      body: r.body,
+      assertion: {
+        credentialId: r.credentialId,
+        authenticatorData: r.authenticatorData,
+        clientDataJson: r.clientDataJson,
+        signature: r.signature,
+      },
+    }));
+  }
+
+  async publishStatus(state: string, reason: string): Promise<void> {
+    await this.db
+      .insert(signerStatus)
+      .values({ state, reason })
+      .onConflictDoUpdate({
+        target: signerStatus.one,
+        set: { state, reason, updatedAt: new Date() },
+      });
+  }
+
   private readonly db: NodePgDatabase;
   private readonly pool: pg.Pool;
 

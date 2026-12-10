@@ -99,3 +99,11 @@ def registration_v2_problems(registration: Any) -> list[str]:
 
 def order_request_problems(request: Any) -> list[str]:
     return _schema_problems("order_request", request)
+
+
+def resume_problems(resume: Any) -> list[str]:
+    """Empty when the resume request is well formed and its id is its body's hash."""
+    problems = _schema_problems("resume", resume)
+    if not problems and body_hash(resume["body"]) != resume["id"]:
+        problems.append("id: not the hash of the body")
+    return problems

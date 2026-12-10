@@ -161,6 +161,9 @@ function ManifestReview() {
           </Row>
           <Row label="模式">{MODE[m.mode]}</Row>
           <Row label="子账户">{m.subaccount}</Row>
+          <Row label="子账户 UID" mono>
+            {m.subaccount_uid}
+          </Row>
           <Row label="策略描述哈希" mono>
             {r.hash}
           </Row>

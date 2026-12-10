@@ -17,8 +17,9 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from referencing import Registry, Resource
 
 from arb.items.contracts import manifest_hash, read_slots
+from arb.obs import zh
 from arb.supervisor import passkey
-from arb.supervisor.envelope import check_request, open_envelope
+from arb.supervisor.envelope import ApiKey, check_request, open_envelope
 from arb.supervisor.secrets import SecretStore, SecretTables
 
 log = logging.getLogger(__name__)
@@ -79,6 +80,51 @@ class PgKeyRequestTables:
             conn.execute("DELETE FROM key_requests WHERE pos=%s", (pos,))
 
 
+class Refusals(Protocol):
+    def add(self, strategy: str, slot: str, request_id: str, reason: str) -> None: ...
+
+
+class PgRefusals:
+    """The main database as `arb_supervisor`: what the console shows on the key page."""
+
+    def __init__(self, dsn: str) -> None:
+        self._dsn = dsn
+
+    def add(self, strategy: str, slot: str, request_id: str, reason: str) -> None:
+        with psycopg.connect(self._dsn) as conn:
+            conn.execute(
+                "INSERT INTO read_key_refusals (request_id, strategy, slot, reason) "
+                "VALUES (%s, %s, %s, %s) ON CONFLICT (request_id) DO NOTHING",
+                (request_id, strategy, slot, reason),
+            )
+
+
+KeyCheck = Callable[[ApiKey], Mapping[str, Any] | None]
+
+
+def read_key_refusal(config: Mapping[str, Any] | None, subaccount_uid: str) -> str | None:
+    """Why the venue's answer about a key rules it out of a read slot (docs/findings.md).
+
+    `uid` is the account the key belongs to and `mainUid` its main account; the reason names
+    which check failed and nothing the venue reported.
+    """
+    if config is None:
+        return "OKX did not answer the key check"
+    perms = {p.strip() for p in str(config.get("perm", "")).split(",")}
+    if "withdraw" in perms:
+        return "the key can withdraw"
+    if "trade" in perms:
+        return "the key can trade"
+    if "read_only" not in perms:
+        return "the key is not read-only"
+    uid = str(config.get("uid", ""))
+    if uid == "" or uid == str(config.get("mainUid", "")):
+        return "the key is a main account's key"
+    if uid != subaccount_uid:
+        return "the key is not of the manifest's subaccount (uid)"
+    return None
+
+
 def contract_validator(name: str) -> jsonschema.Draft202012Validator:
     schemas = {
         s["$id"]: s for s in (json.loads(p.read_text()) for p in SCHEMAS.glob("*.schema.json"))
@@ -100,6 +146,9 @@ class ReadKeyIntake:
         passkey_config: passkey.PasskeyConfig,
         manifest_of: Callable[[str], Mapping[str, Any] | None],
         now: Callable[[], datetime],
+        check_key: KeyCheck,
+        refusals: Refusals,
+        alert: Callable[[str], None],
     ) -> None:
         self._requests = requests
         self._secrets = secrets
@@ -110,6 +159,10 @@ class ReadKeyIntake:
         # A strategy's manifest last approved; None when it has none.
         self._manifest_of = manifest_of
         self._schema_v2 = contract_validator("key_request.v2")
+        # The venue's own word on a key, asked before it is stored.
+        self._check_key = check_key
+        self._refusals = refusals
+        self._alert = alert
 
     def tick(self) -> list[str]:
         """Handle every waiting request; returns the strategies whose read key changed."""
@@ -119,9 +172,21 @@ class ReadKeyIntake:
             # Handled either way: a refused request is not retried.
             self._requests.delete(row.pos)
             log.warning(f"key request {row.id[:12]}: {outcome}")
+            if outcome.startswith("refused") and isinstance(row.body, dict):
+                self._refused(row, outcome)
             if strategy is not None:
                 changed.append(strategy)
         return changed
+
+    def _refused(self, row: KeyRequestRow, outcome: str) -> None:
+        strategy = str(row.body.get("strategy", ""))
+        reason = outcome.removeprefix("refused: ")
+        # Off the key's path: the key is refused whether or not this is recorded.
+        try:
+            self._refusals.add(strategy, row.role, row.id, reason)
+        except Exception:
+            log.exception("a read key refusal could not be recorded")
+        self._alert(zh.read_key_refused(strategy, row.role, reason))
 
     def _handle(self, row: KeyRequestRow) -> tuple[str, str | None]:
         if not isinstance(row.body, dict) or row.body.get("version") != 2:
@@ -148,9 +213,11 @@ class ReadKeyIntake:
         reason = check_request(row.id, body, slot, row.envelope, self._now(), "supervisor")
         if reason is not None:
             return f"refused: {reason}", None
-        return self._store(row, strategy, slot)
+        return self._store(row, strategy, slot, str(manifest["subaccount_uid"]))
 
-    def _store(self, row: KeyRequestRow, strategy: str, slot: str) -> tuple[str, str | None]:
+    def _store(
+        self, row: KeyRequestRow, strategy: str, slot: str, subaccount_uid: str
+    ) -> tuple[str, str | None]:
         if self._tables.used(row.id):
             return "refused: request already used", None
         if not passkey.verify(row.id, row.assertion, self._passkey):
@@ -159,6 +226,10 @@ class ReadKeyIntake:
             key = open_envelope(row.envelope, self._key, "supervisor")
         except Exception:
             return "refused: envelope did not open", None
+        refusal = read_key_refusal(self._check_key(key), subaccount_uid)
+        if refusal is not None:
+            # Not marked used: the venue not answering may pass on a later attempt.
+            return f"refused: {refusal}", None
         expires = datetime.fromisoformat(row.body["expires_at"].replace("Z", "+00:00"))
         self._tables.mark_used(row.id, expires)
         self._secrets.put_read_key(strategy, key, row.id, slot)

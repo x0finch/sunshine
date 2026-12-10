@@ -22,6 +22,8 @@ export interface TemplateForm {
   template: string;
   id: string;
   subaccount: string;
+  /** The venue's uid of the subaccount, as OKX shows it. */
+  subaccountUid: string;
   settingsFile: string;
   /** HH:MM in UTC; empty keeps the settings file's. */
   checkTime: string;
@@ -49,6 +51,7 @@ export function formProblem(form: TemplateForm): string | null {
   if (!(form.template in TEMPLATES)) return "没有这个模板";
   if (!STRATEGY.test(form.id)) return "策略 ID 只能用字母、数字和连字符";
   if (form.subaccount.trim() === "") return "请填写子账户";
+  if (!/^[0-9]{1,32}$/.test(form.subaccountUid.trim())) return "子账户 UID 只能是数字";
   if (form.checkTime !== "" && !TIME.test(form.checkTime)) return "检查时间格式为 HH:MM";
   for (const value of [form.maxSize, form.priceBand, form.maxOpenContracts, form.maxNotional]) {
     if (!DECIMAL.test(value)) return "限额必须是数字";
@@ -73,6 +76,7 @@ export async function fromTemplate(form: TemplateForm, riskHash: string): Promis
     description: `模板 ${template.id}`,
     mode: "hosted",
     subaccount: form.subaccount.trim(),
+    subaccount_uid: form.subaccountUid.trim(),
     risk: { name: form.riskFile, hash: riskHash },
     keys: [
       { slot: "main-trade", venue: "okx", permission: "trade" },
