@@ -7,7 +7,7 @@ import canonicalize from "canonicalize";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, test } from "vite-plus/test";
 import { manifestHash, type Manifest } from "@sunshine/signer/contracts";
-import { closeDatabases, itemStore, mainPool } from "@/lib/server/db";
+import { closeDatabases, itemStore, mainPool, withRequestPools } from "@/lib/server/db";
 import { buildEnableV2 } from "@/lib/registration-v2";
 import { buildEngineResume, buildSignerResume } from "@/lib/resume";
 import { startFromTemplateAs } from "@/lib/server/template-start";
@@ -957,5 +957,56 @@ describe("the console shutting down", () => {
     } finally {
       await watcher.end();
     }
+  });
+});
+
+describe("the console on Workers, one request at a time", () => {
+  /** Answers like the Worker entry, returning the answer's text once everything kept is done. */
+  async function answer(work: () => Promise<string>): Promise<string> {
+    const kept: Promise<unknown>[] = [];
+    const response = await withRequestPools(
+      async () => new Response(await work()),
+      (p) => kept.push(p),
+    );
+    const text = await response.text();
+    await Promise.all(kept);
+    return text;
+  }
+
+  async function openConnections(): Promise<number> {
+    const watcher = new pg.Client({ connectionString: store.mainAdmin });
+    await watcher.connect();
+    try {
+      const { rows } = await watcher.query(
+        "SELECT count(*)::int AS n FROM pg_stat_activity " +
+          "WHERE datname = ANY($1) AND pid <> pg_backend_pid()",
+        [[new URL(store.mainAdmin).pathname.slice(1), new URL(store.itemsAdmin).pathname.slice(1)]],
+      );
+      return rows[0].n;
+    } finally {
+      await watcher.end();
+    }
+  }
+
+  test("holds no connection to either database once a request's answer is sent", async () => {
+    await closeDatabases();
+    const text = await answer(async () => {
+      await mainPool().query("SELECT 1");
+      await itemStore().execute("SELECT 1");
+      return "answered";
+    });
+    expect(text).toBe("answered");
+    expect(await openConnections()).toBe(0);
+  });
+
+  test("never hands one request a connection another request opened", async () => {
+    // A Worker may not use a connection another request opened; a shared pool would reuse it.
+    const backend = () =>
+      answer(async () =>
+        String((await mainPool().query("SELECT pg_backend_pid() AS pid")).rows[0].pid),
+      );
+    const first = await backend();
+    const second = await backend();
+    expect(second).not.toBe(first);
   });
 });
