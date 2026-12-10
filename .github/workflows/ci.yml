@@ -2,12 +2,18 @@ name: CI
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
   push:
     branches: [main]
   workflow_call:
 
 permissions:
   contents: read
+
+# A new push to a pull request cancels the run for the one before it.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:
@@ -146,6 +152,9 @@ jobs:
     # console, a human with a virtual passkey, the supervisor with its confined strategies, the
     # signer, an outside agent over MCP, and the confinement self-test. It fails on any check
     # `ops/rehearsal/verdict.sh` reads as wrong.
+    # Six minutes: on a pull request it runs only once the label `rehearsal` is on it, which is
+    # put on last, before merging. A push after that runs it again.
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'rehearsal')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     services:
