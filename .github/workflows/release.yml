@@ -55,7 +55,7 @@ jobs:
       - name: Migrate
         env:
           MAIN_DB_ADMIN_URL: ${{ secrets.MAIN_DB_ADMIN_URL }}
-          ITEM_STORE_DB_ADMIN_URL: ${{ secrets.ITEM_STORE_DB_ADMIN_URL }}
+          HANDOFF_DB_ADMIN_URL: ${{ secrets.HANDOFF_DB_ADMIN_URL }}
           SIGNER_DB_ADMIN_URL: ${{ secrets.SIGNER_DB_ADMIN_URL }}
         run: bash ops/db/migrate.sh "$URLS"
       - name: Stage the new database URLs on the Fly apps
@@ -87,7 +87,7 @@ jobs:
         working-directory: apps/engine
         env:
           MAIN_DB_ADMIN_URL: ${{ secrets.MAIN_DB_ADMIN_URL }}
-          ITEM_STORE_DB_ADMIN_URL: ${{ secrets.ITEM_STORE_DB_ADMIN_URL }}
+          HANDOFF_DB_ADMIN_URL: ${{ secrets.HANDOFF_DB_ADMIN_URL }}
           SIGNER_DB_ADMIN_URL: ${{ secrets.SIGNER_DB_ADMIN_URL }}
         run: uv run -q python ../../ops/db/roles.py take-back "$URLS" $(cat "$STAGED" 2>/dev/null)
       - name: Forget the URLs

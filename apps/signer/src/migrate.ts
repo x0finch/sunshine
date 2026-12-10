@@ -4,9 +4,9 @@ import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import pg from "pg";
 
-const url = process.env.ITEM_STORE_DB_ADMIN_URL;
+const url = process.env.HANDOFF_DB_ADMIN_URL;
 if (!url) {
-  console.error("ITEM_STORE_DB_ADMIN_URL is not set");
+  console.error("HANDOFF_DB_ADMIN_URL is not set");
   process.exit(1);
 }
 const pool = new pg.Pool({ connectionString: url, max: 1 });

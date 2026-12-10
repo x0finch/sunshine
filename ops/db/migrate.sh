@@ -2,7 +2,7 @@
 # Applies every schema migration to the three databases and gives each component role that
 # cannot log in yet a login and a fresh password (#50). A human only creates the databases.
 #
-#   MAIN_DB_ADMIN_URL=... ITEM_STORE_DB_ADMIN_URL=... SIGNER_DB_ADMIN_URL=... \
+#   MAIN_DB_ADMIN_URL=... HANDOFF_DB_ADMIN_URL=... SIGNER_DB_ADMIN_URL=... \
 #     bash ops/db/migrate.sh <urls-file>
 #
 # The owner URLs are the databases' highest-privilege addresses, direct (not pooled), and
@@ -13,7 +13,7 @@
 # apps that did not receive their URLs.
 set -euo pipefail
 
-: "${MAIN_DB_ADMIN_URL:?}" "${ITEM_STORE_DB_ADMIN_URL:?}" "${SIGNER_DB_ADMIN_URL:?}"
+: "${MAIN_DB_ADMIN_URL:?}" "${HANDOFF_DB_ADMIN_URL:?}" "${SIGNER_DB_ADMIN_URL:?}"
 OUT=${1:?usage: migrate.sh <urls-file>}
 R=$(cd "$(dirname "$0")/../.." && pwd)
 umask 077
