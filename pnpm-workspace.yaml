@@ -29,3 +29,6 @@ onlyBuiltDependencies:
 overrides:
   vite: npm:@voidzero-dev/vite-plus-core@8.4.0
   vitest: 5.1.2
+  # wrangler brings Cloudflare's types, an optional peer of drizzle-orm: with it the console
+  # would get a copy of drizzle-orm of its own, whose types the signer's schema does not fit.
+  "drizzle-orm>@cloudflare/workers-types": "-"

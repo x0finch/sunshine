@@ -1,6 +1,6 @@
 {
   "extends": "../../tsconfig.base.json",
-  "include": ["src", "test", "vite.config.ts", "drizzle.config.ts"],
+  "include": ["src", "test", "build", "vite.config.ts", "drizzle.config.ts"],
   "compilerOptions": {
     "jsx": "react-jsx",
     "lib": ["es2023", "dom", "dom.iterable"],
