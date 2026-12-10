@@ -56,7 +56,7 @@ A human creates the three databases; the workflow **Migrate databases** (`.githu
 1. Create three PostgreSQL databases: the main database, the item store and the signer's own.
    - Keep them separate.
    - Put the signer's own on another server than the item store where the platform allows it. Restored from a backup together with the item store, it would no longer notice a rolled-back receipt chain.
-2. In GitHub, create the environment `databases`:
+2. In GitHub, create the environment `release` (the one releases deploy from):
    - require a reviewer, and limit it to the release branches;
    - give it the secrets `MAIN_OWNER_URL`, `ITEM_STORE_OWNER_URL` and `SIGNER_DB_OWNER_URL`: each database's owner address, direct, not pooled;
    - give it `FLY_TOKEN_ENGINE`, `FLY_TOKEN_SIGNER` and `FLY_TOKEN_CONSOLE`: a deploy token of each app (`fly tokens create deploy -a <app>`).

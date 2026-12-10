@@ -2,7 +2,7 @@ name: Migrate databases
 
 # Applies every schema migration to the three v2 databases and gives each component role
 # that cannot log in yet a password, staged as a secret of the Fly app that uses it (#50).
-# Started by hand. The `databases` environment must require a human reviewer and limit
+# Started by hand. The `release` environment must require a human reviewer and limit
 # itself to the release branches: it alone holds the databases' owner URLs, which no app
 # holds. Staged secrets take effect at each app's next deploy, which stays a human's act.
 on:
@@ -18,7 +18,7 @@ concurrency:
 jobs:
   migrate:
     runs-on: ubuntu-latest
-    environment: databases
+    environment: release
     timeout-minutes: 20
     env:
       MAIN_OWNER_URL: ${{ secrets.MAIN_OWNER_URL }}
