@@ -105,7 +105,7 @@ def resume_refusal(
     row: ResumeRow,
     states: TradingStates,
     used: Used,
-    config: passkey.PasskeyConfig,
+    config: passkey.PasskeyConfig | None,
     now: datetime,
 ) -> str | None:
     """Why this request may not resume anything, or None."""
@@ -141,7 +141,7 @@ class EngineResumes:
         rows: ResumeTables,
         states: TradingStates,
         used: Used,
-        config: passkey.PasskeyConfig,
+        config: passkey.PasskeyConfig | None,
         now: Callable[[], datetime],
         alert: Callable[[str], None],
     ) -> None:

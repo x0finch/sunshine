@@ -25,7 +25,7 @@ let alerts: string[];
 let now: Date;
 let nonce: number;
 
-function signer(): Signer {
+function signer(config: { passkey?: typeof passkey.config | null } = {}): Signer {
   return new Signer({
     store,
     venue,
@@ -39,7 +39,7 @@ function signer(): Signer {
         { publicKey: createPublicKey(strategyKey), subaccount: "sma", slots: ["main-trade"] },
       ],
     ]),
-    passkey: passkey.config,
+    passkey: config.passkey === undefined ? passkey.config : config.passkey,
     rules: { instruments: ["BTC-USD-"], maxSize: "20", priceBand: 0.2 },
     now: () => now,
     // The hold has its own tests (hold.test.ts); here an approved item goes out in the same tick.
@@ -122,6 +122,17 @@ describe("signer", () => {
     approve(id);
     await s.tick();
     expect(venue.placed()).toEqual([]);
+  });
+
+  it("runs before a passkey is configured, and places nothing whoever approves", async () => {
+    const s = signer({ passkey: null });
+    await s.start();
+    const id = open();
+    approve(id);
+    await s.tick();
+    expect(venue.placed()).toEqual([]);
+    expect(store.statuses(id)).toEqual([]);
+    expect(alerts).toHaveLength(1);
   });
 
   it("ignores an approval made for another item or by another passkey", async () => {

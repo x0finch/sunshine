@@ -39,7 +39,7 @@ export interface ResumeDeps {
   signer: Resumable;
   /** The used request ids, durable in the signer's own database. */
   vault: Pick<Vault, "used" | "markUsed">;
-  passkey: PasskeyConfig;
+  passkey: PasskeyConfig | null;
   alerts: Alerts;
   now: () => Date;
   telegram?: Bot | null;

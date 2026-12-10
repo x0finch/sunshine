@@ -104,6 +104,13 @@ def test_a_signed_resume_returns_the_strategy_to_active_once(e: Engine) -> None:
     assert e.states.rows["SmaStrike-002"][0] == "HALTED"
 
 
+def test_before_a_passkey_is_configured_no_resume_loosens_anything(e: Engine) -> None:
+    e.sign(e.request())
+    unconfigured = EngineResumes(e.rows, e.states, e.used, None, lambda: NOW, e.alerts.append)
+    assert unconfigured.tick() == []
+    assert e.states.rows["SmaStrike-002"][0] == "HALTED"
+
+
 @pytest.mark.parametrize(
     "change",
     [

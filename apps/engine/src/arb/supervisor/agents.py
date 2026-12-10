@@ -187,7 +187,7 @@ def check_registration_v2(
     assertion: Mapping[str, str],
     strategy: Candidate | None,
     store: ManifestStore,
-    passkey_config: passkey.PasskeyConfig,
+    passkey_config: passkey.PasskeyConfig | None,
     now: datetime,
     max_lifetime: timedelta,
 ) -> str | None:

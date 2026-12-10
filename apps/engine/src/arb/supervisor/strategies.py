@@ -241,7 +241,7 @@ class StrategyBook:
         registrations: RegistrationTables,
         used: Used,
         make_item_key: Callable[[str], str],
-        passkey_config: passkey.PasskeyConfig,
+        passkey_config: passkey.PasskeyConfig | None,
         now: Callable[[], datetime],
         manifests: ManifestStore | None = None,
         decisions: Decisions | None = None,

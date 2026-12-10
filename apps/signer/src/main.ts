@@ -119,6 +119,7 @@ async function open() {
   await s.start();
   signer = s;
   console.log(`signer started (${config.env}); halted=${s.halted ?? "no"}`);
+if (config.passkey === null) console.log("no passkey configured: every approval is refused");
   return {
     tick: async () => {
       await k.tick();
@@ -169,7 +170,7 @@ async function run(): Promise<void> {
   }
 }
 
-bot?.send(started(config.env, config.holdMs / 1000));
+bot?.send(started(config.env, config.holdMs / 1000, config.passkey !== null));
 await run();
 await store
   .listen(() => void run())

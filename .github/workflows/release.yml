@@ -12,10 +12,6 @@ on:
         description: Skip the deploy-time block
         type: boolean
         default: false
-      console_only:
-        description: Deploy the console alone (the first release, before a passkey exists)
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -117,17 +113,13 @@ jobs:
         with:
           version: 0.5.18
       # Each deploy also takes up the secrets the migrations staged for its app.
-      # The signer and the engine refuse to start without the approval passkey, which is
-      # registered on the console: the first release deploys the console alone.
       - name: Signer
-        if: ${{ !inputs.console_only }}
         run: >
           flyctl deploy . --remote-only --ha=false --config apps/signer/fly.toml
           --dockerfile apps/signer/Dockerfile
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_TOKEN_SIGNER }}
       - name: Engine
-        if: ${{ !inputs.console_only }}
         run: >
           flyctl deploy . --remote-only --ha=false --config apps/engine/fly.v2.toml
           --dockerfile apps/engine/Dockerfile.v2

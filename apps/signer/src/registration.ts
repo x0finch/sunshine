@@ -84,7 +84,7 @@ function formProblem(r: StoredRegistration): string | null {
 
 export async function checkRegistration(
   r: StoredRegistration,
-  passkey: PasskeyConfig,
+  passkey: PasskeyConfig | null,
   now: Date,
 ): Promise<RegistrationCheck> {
   const problem = formProblem(r);

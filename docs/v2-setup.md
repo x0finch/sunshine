@@ -85,9 +85,7 @@ A human creates the three databases. The workflow **Release** (`.github/workflow
 | `sunshine-console` | `ITEM_STORE_URL` | `item_console` on the item store |
 
    Nobody sees a password: it goes from the run to the app's secrets, masked in the log.
-4. The same run then deploys the three apps, and each deploy takes up the secrets staged for it. The signer and the engine do not start without the approval passkey, which is registered on the console, so the first time:
-   - set the console's secrets (section 3) and run **Release** with `console_only`: it migrates and deploys the console alone;
-   - register the passkey (section 3), finish sections 4–5, then run **Release** again without it. Deploys are refused from 08:55 to 09:20 UTC, unless the run is started with `force`.
+4. The same run then deploys the three apps, and each deploy takes up the secrets staged for it. The first time, finish sections 3–5 before running it, except the approval passkey, which is registered on the console once it runs. Until it is configured the signer and the engine start and refuse every approval (the signer says so in Telegram). Then register it on the console and give it to both: `APPROVAL_PASSKEY` on the engine (setting a secret restarts it) and `passkey` in the signer's `signer.json`, followed by a restart of the signer. Deploys are refused from 08:55 to 09:20 UTC, unless the run is started with `force`.
 
 Running it again applies only new migrations. It never changes the password of a role that can already log in, so a running app keeps working. A password reaches the database server only as a SCRAM-SHA-256 verifier computed on the runner, so neither the server nor its statement log holds it in clear. If staging fails for an app, the run takes back the logins of every app whose URLs were not staged, and only those; the next run hands those apps new passwords.
 

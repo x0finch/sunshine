@@ -24,12 +24,16 @@ export function challengeFor(itemId: string): string {
   return isoBase64URL.fromBuffer(Uint8Array.from(Buffer.from(itemId, "hex")));
 }
 
-/** True only for the configured passkey, user-verified, over exactly this item id. */
+/**
+ * True only for the configured passkey, user-verified, over exactly this item id. With no
+ * passkey configured nothing verifies.
+ */
 export async function verifyApproval(
   itemId: string,
   assertion: Assertion,
-  config: PasskeyConfig,
+  config: PasskeyConfig | null,
 ): Promise<boolean> {
+  if (config === null) return false;
   if (assertion.credentialId !== config.credentialId) return false;
   try {
     const result = await verifyAuthenticationResponse({
