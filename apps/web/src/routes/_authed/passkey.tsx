@@ -1,14 +1,17 @@
 import { Button } from "@sunshine/ui/components/motion/button";
+import { CopyButton } from "@sunshine/ui/components/motion/copy-button";
 import { startRegistration } from "@simplewebauthn/browser";
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
-import { Code } from "@/components/code";
 import { Row, Rows, Title } from "@/components/rows";
-import { approvalPasskeyCommands } from "@/lib/approval-passkey";
+import { approvalPasskeyValue, passkeyState, reportText } from "@/lib/approval-passkey";
 import { errorText } from "@/lib/error-text";
+import { getApprovalPasskeys } from "@/lib/server/console-fns";
 
 export const Route = createFileRoute("/_authed/passkey")({
   head: () => ({ meta: [{ title: "通行密钥 · Sunshine" }] }),
+  // Display only: when it cannot be read, a passkey can still be created.
+  loader: () => getApprovalPasskeys().catch(() => ({ engine: null, signer: null })),
   component: Passkey,
 });
 
@@ -20,10 +23,11 @@ const random = () => {
     .replace(/=+$/, "");
 };
 
-// Creates the approval passkey and prints the commands that give it to the engine and the
-// signer. Nothing here registers it anywhere, so this page cannot change who may approve:
-// a human runs those commands.
+// Shows which approval passkey the engine and the signer say they were deployed with, and
+// creates a new one with the APPROVAL_PASSKEY value for both. Nothing here registers it
+// anywhere, so this page cannot change who may approve: a human sets that value.
 function Passkey() {
+  const reported = Route.useLoaderData();
   const [result, setResult] = useState<{ credentialId: string; publicKey: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const create = async () => {
@@ -45,38 +49,56 @@ function Passkey() {
       setError(errorText(e));
     }
   };
+  const value =
+    result &&
+    approvalPasskeyValue({
+      credentialId: result.credentialId,
+      publicKeySpki: result.publicKey,
+      rpId: location.hostname,
+      origin: location.origin,
+    });
   return (
-    <>
-      <Title as="h1">审批用的通行密钥 (Passkey)</Title>
-      <Button onClick={() => void create()}>创建通行密钥</Button>
-      {result && (
+    <div className="flex flex-col gap-12">
+      <section className="flex flex-col gap-6">
+        <Title as="h1" state={passkeyState(reported.engine, reported.signer)}>
+          审批通行密钥
+        </Title>
         <Rows>
-          <Row label="credentialId" mono>
-            {result.credentialId}
+          <Row label="引擎" mono>
+            {reportText(reported.engine)}
           </Row>
-          <Row label="publicKeySpki" mono>
-            {result.publicKey}
+          <Row label="签名机" mono>
+            {reportText(reported.signer)}
           </Row>
         </Rows>
-      )}
-      {result && (
-        <>
-          <p className="text-sm">
-            在电脑终端里执行下面两条命令，把它交给引擎和签名机（每条会让对应应用重启一次）。这个页面一刷新就不再显示，请现在复制。
-          </p>
-          <Code
-            name="设置审批通行密钥"
-            path="commands.sh"
-            text={approvalPasskeyCommands({
-              credentialId: result.credentialId,
-              publicKeySpki: result.publicKey,
-              rpId: location.hostname,
-              origin: location.origin,
-            })}
-          />
-        </>
-      )}
-      {error && <p className="text-sm text-destructive">{error}</p>}
-    </>
+      </section>
+      <section className="flex flex-col gap-6">
+        <Title state={result ? "仅显示一次" : undefined}>新建</Title>
+        {!result && (
+          <div>
+            <Button onClick={() => void create()}>创建通行密钥</Button>
+          </div>
+        )}
+        {result && value && (
+          <>
+            <Rows>
+              <Row label="credentialId" mono>
+                {result.credentialId}
+              </Row>
+              <Row label="publicKeySpki" mono>
+                {result.publicKey}
+              </Row>
+            </Rows>
+            <div className="flex items-start justify-between gap-4">
+              <p className="font-mono text-sm break-all" data-testid="approval-passkey">
+                {value}
+              </p>
+              <CopyButton value={value} />
+            </div>
+          </>
+        )}
+        {error && <p className="text-sm text-destructive">{error}</p>}
+      </section>
+    </div>
   );
 }

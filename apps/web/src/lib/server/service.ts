@@ -463,6 +463,11 @@ export class ConsoleService {
     await this.t.insertRegistration(r.id, s.id, r.body as unknown as Json, clean);
   }
 
+  /** Which approval passkey the engine and the signer each say they have. */
+  approvalPasskeys() {
+    return this.t.approvalPasskeys();
+  }
+
   /** What a human may resume: the engine's tightened strategies and the signer's own state. */
   async resumable() {
     const [engine, signer] = await Promise.all([this.t.tightened(), this.t.signerStatus()]);

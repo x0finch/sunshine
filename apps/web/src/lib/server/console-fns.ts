@@ -140,6 +140,11 @@ export const getAgentStrategy = createServerFn({ method: "GET" })
   });
 
 /** The engine's halted or reducing strategies and the signer's state, for a resume. */
+export const getApprovalPasskeys = createServerFn({ method: "GET" }).handler(async () => {
+  await signedIn();
+  return shown(() => consoleService().approvalPasskeys());
+});
+
 export const listResumable = createServerFn({ method: "GET" }).handler(async () => {
   await signedIn();
   return shown(() => consoleService().resumable());

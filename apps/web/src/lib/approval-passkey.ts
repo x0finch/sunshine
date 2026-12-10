@@ -1,6 +1,3 @@
-/** The apps that verify approval signatures; both take the same passkey. */
-export const VERIFIERS = ["sunshine-engine", "sunshine-signer"] as const;
-
 export interface ApprovalPasskey {
   credentialId: string;
   publicKeySpki: string;
@@ -8,12 +5,25 @@ export interface ApprovalPasskey {
   origin: string;
 }
 
-/**
- * The commands a human runs to give the verifiers this passkey. The values are base64url and
- * a host name, so single quotes need no escaping; anything else is refused rather than quoted.
- */
-export function approvalPasskeyCommands(passkey: ApprovalPasskey): string {
-  const value = JSON.stringify(passkey);
-  if (value.includes("'")) throw new Error("unexpected quote in the passkey");
-  return VERIFIERS.map((app) => `fly secrets set -a ${app} APPROVAL_PASSKEY='${value}'`).join("\n");
+/** The value of `APPROVAL_PASSKEY`, the same on the engine and the signer. */
+export function approvalPasskeyValue(passkey: ApprovalPasskey): string {
+  const { credentialId, publicKeySpki, rpId, origin } = passkey;
+  return JSON.stringify({ credentialId, publicKeySpki, rpId, origin });
+}
+
+/** What a verifier said about its approval passkey at start; null when it has not said. */
+export type PasskeyReport = { credentialId: string | null } | null;
+
+/** One verifier's report, as a row shows it. */
+export function reportText(r: PasskeyReport): string {
+  if (r === null) return "未知";
+  return r.credentialId ?? "未设置";
+}
+
+/** The two reports as one state word. */
+export function passkeyState(engine: PasskeyReport, signer: PasskeyReport): string {
+  if (engine === null || signer === null) return "未知";
+  if (engine.credentialId === null && signer.credentialId === null) return "未设置";
+  if (engine.credentialId === signer.credentialId) return "已设置";
+  return "不一致";
 }

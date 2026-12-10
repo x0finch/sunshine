@@ -138,10 +138,11 @@ async function type(locator, text) {
 
   await go(page, `${base}/passkey`, "2. Create the approval passkey (Face ID on the phone)");
   await page.getByRole("button", { name: "创建通行密钥" }).click();
-  const dd = page.locator("dd");
-  await dd.nth(1).waitFor();
-  const credentialId = (await dd.nth(0).innerText()).trim();
-  const publicKeySpki = (await dd.nth(1).innerText()).trim();
+  const value = (label) =>
+    page.locator("dt", { hasText: new RegExp(`^${label}$`) }).locator("xpath=following-sibling::dd[1]");
+  await value("publicKeySpki").waitFor();
+  const credentialId = (await value("credentialId").innerText()).trim();
+  const publicKeySpki = (await value("publicKeySpki").innerText()).trim();
   await say(page, "Its public key goes into the signer's and the supervisor's config");
   await page.screenshot({ path: `${dir}/1-passkey.png` });
   log("passkey created", credentialId.slice(0, 12));
@@ -157,6 +158,21 @@ async function type(locator, text) {
     ["Supervisor (engine machine)", logLines("supervisor.log", /arb\.supervisor|control API/)],
     ["Signer", logLines("signer.log", /./)],
   ]);
+
+  // Both verifiers report the passkey they were deployed with; the page says they agree.
+  await go(page, `${base}/passkey`, "The passkey page shows what the engine and the signer have");
+  for (let i = 0; i < 60; i++) {
+    if ((await page.getByText("已设置", { exact: true }).count()) > 0) break;
+    await page.waitForTimeout(1000);
+    await page.reload();
+  }
+  await page.getByText("已设置", { exact: true }).waitFor({ timeout: 1000 });
+  for (const label of ["引擎", "签名机"]) {
+    const shown = (await value(label).innerText()).trim();
+    if (shown !== credentialId) throw new Error(`${label} reports ${shown}, not ${credentialId}`);
+  }
+  await page.screenshot({ path: `${dir}/1b-passkey-set.png` });
+  log("both verifiers report the passkey");
 
   // The built-in option seller is a template the release ships: a human starts it, on the
   // subaccount that holds its funds, as a submission of its own.

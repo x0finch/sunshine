@@ -123,6 +123,10 @@ async function open() {
   signer = s;
   console.log(`signer started (${config.env}); halted=${s.halted ?? "no"}`);
   if (config.passkey === null) console.log("no passkey configured: every approval is refused");
+  // For the console's passkey page only; nothing reads it back.
+  store
+    .publishPasskey(config.passkey?.credentialId ?? null)
+    .catch((e: unknown) => console.error(`the passkey could not be published: ${String(e)}`));
   return {
     tick: async () => {
       await k.tick();
