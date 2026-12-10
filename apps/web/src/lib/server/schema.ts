@@ -137,3 +137,30 @@ export const mcpAudit = web.table(
   },
   (t) => [index("mcp_audit_agent_idx").on(t.agent, t.pos)],
 );
+
+/**
+ * The passkey plugin's table: the one passkey the human signs in with. The first is registered
+ * without a session and no other ever can be (`passkey_only_one`, drizzle/0003_passkey.sql).
+ */
+export const passkey = web.table(
+  "passkey",
+  {
+    id: text("id").primaryKey(),
+    name: text("name"),
+    publicKey: text("public_key").notNull(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    credentialID: text("credential_id").notNull(),
+    counter: integer("counter").notNull(),
+    deviceType: text("device_type").notNull(),
+    backedUp: boolean("backed_up").notNull(),
+    transports: text("transports"),
+    createdAt: timestamp("created_at", { withTimezone: true }),
+    aaguid: text("aaguid"),
+  },
+  (t) => [
+    index("passkey_user_id_idx").on(t.userId),
+    index("passkey_credential_id_idx").on(t.credentialID),
+  ],
+);

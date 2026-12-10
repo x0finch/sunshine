@@ -127,30 +127,33 @@ async function type(locator, text) {
     );
   }
 
-  await go(page, `${base}/login`, "1. Sign up on the console (the email is on the allow list)");
-  await page.getByRole("button", { name: "创建账号" }).click();
-  await type(page.getByLabel("邮箱"), "me@example.com");
-  await type(page.getByLabel("密码", { exact: true }), "a-long-sim-password");
-  await page.locator("form").getByRole("button", { name: "创建账号" }).click();
-  await page.waitForURL(`${base}/`);
-  await say(page, "Signed in: no approvals waiting yet");
-  log("signed up");
-
-  await go(page, `${base}/passkey`, "2. Create the approval passkey (Face ID on the phone)");
+  await go(page, `${base}/login`, "1. A console nobody has set up: create its passkey (Face ID on the phone)");
   await page.getByRole("button", { name: "创建通行密钥" }).click();
   const value = (label) =>
     page.locator("dt", { hasText: new RegExp(`^${label}$`) }).locator("xpath=following-sibling::dd[1]");
-  await value("publicKeySpki").waitFor();
+  const approval = page.getByTestId("approval-passkey");
+  await approval.waitFor();
   const credentialId = (await value("credentialId").innerText()).trim();
-  const publicKeySpki = (await value("publicKeySpki").innerText()).trim();
-  await say(page, "Its public key goes into the signer's and the supervisor's config");
+  const passkeyValue = (await approval.innerText()).trim();
+  await say(page, "The same passkey approves once its value is set on the supervisor and the signer");
   await page.screenshot({ path: `${dir}/1-passkey.png` });
   log("passkey created", credentialId.slice(0, 12));
+  fs.writeFileSync(`${dir}/passkey.json`, passkeyValue);
 
-  fs.writeFileSync(
-    `${dir}/passkey.json`,
-    JSON.stringify({ credentialId, publicKeySpki, rpId: "localhost", origin: base }),
-  );
+  await page.getByRole("button", { name: "进入控制台" }).click();
+  await page.waitForURL(`${base}/`);
+  log("signed in with the passkey just registered");
+
+  // Signing out and in again: the console now offers sign-in only.
+  await page.context().clearCookies();
+  await go(page, `${base}/login`, "2. Sign in again with the same passkey");
+  if ((await page.getByRole("button", { name: "创建通行密钥" }).count()) !== 0) {
+    throw new Error("a set-up console still offers to create a passkey");
+  }
+  await page.getByRole("button", { name: "用通行密钥登录" }).click();
+  await page.waitForURL(`${base}/`);
+  await say(page, "Signed in: no approvals waiting yet");
+  log("signed in again");
   log("passkey config written; waiting for the signer config");
   for (let i = 0; i < 120 && !fs.existsSync(`${dir}/signer.json`); i++) await page.waitForTimeout(500);
   await page.waitForTimeout(video ? 2500 : 0);

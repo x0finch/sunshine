@@ -64,7 +64,6 @@ docker run -d --name sim-web --network host -e PORT=3210 \
   -e MAIN_DATABASE_URL=$(url arb_console) \
   -e ITEM_STORE_URL=$(url item_console) \
   -e BETTER_AUTH_URL=http://localhost:3210 -e BETTER_AUTH_SECRET=sim-only-secret-sim-only-secret-0123456789 \
-  -e ALLOWED_EMAILS=me@example.com \
   -e SIGNER_INTAKE_PUBLIC_KEY=$SIGNER_INTAKE_PUB -e SUPERVISOR_INTAKE_PUBLIC_KEY=$SUPERVISOR_INTAKE_PUB \
   sunshine-web >/dev/null
 for i in $(seq 60); do curl -s --noproxy '*' -o /dev/null http://localhost:3210/login && break; sleep 1; done

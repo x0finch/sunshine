@@ -1,10 +1,10 @@
 import { Button } from "@sunshine/ui/components/motion/button";
-import { CopyButton } from "@sunshine/ui/components/motion/copy-button";
 import { startRegistration } from "@simplewebauthn/browser";
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
 import { Row, Rows, Title } from "@/components/rows";
-import { approvalPasskeyValue, passkeyState, reportText } from "@/lib/approval-passkey";
+import { ApprovalValue } from "@/components/approval-value";
+import { passkeyState, reportText } from "@/lib/approval-passkey";
 import { errorText } from "@/lib/error-text";
 import { getApprovalPasskeys } from "@/lib/server/console-fns";
 
@@ -49,14 +49,6 @@ function Passkey() {
       setError(errorText(e));
     }
   };
-  const value =
-    result &&
-    approvalPasskeyValue({
-      credentialId: result.credentialId,
-      publicKeySpki: result.publicKey,
-      rpId: location.hostname,
-      origin: location.origin,
-    });
   return (
     <div className="flex flex-col gap-12">
       <section className="flex flex-col gap-6">
@@ -79,23 +71,8 @@ function Passkey() {
             <Button onClick={() => void create()}>创建通行密钥</Button>
           </div>
         )}
-        {result && value && (
-          <>
-            <Rows>
-              <Row label="credentialId" mono>
-                {result.credentialId}
-              </Row>
-              <Row label="publicKeySpki" mono>
-                {result.publicKey}
-              </Row>
-            </Rows>
-            <div className="flex items-start justify-between gap-4">
-              <p className="font-mono text-sm break-all" data-testid="approval-passkey">
-                {value}
-              </p>
-              <CopyButton value={value} />
-            </div>
-          </>
+        {result && (
+          <ApprovalValue credentialId={result.credentialId} publicKeySpki={result.publicKey} />
         )}
         {error && <p className="text-sm text-destructive">{error}</p>}
       </section>

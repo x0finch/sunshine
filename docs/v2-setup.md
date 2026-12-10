@@ -130,7 +130,7 @@ The signer uses LISTEN, so its item store URL must be the direct (non-pooled) ad
 
 Secrets: `MAIN_DATABASE_URL` (main database as `arb_console`), `ITEM_STORE_URL` (item store
 as `item_console`), `BETTER_AUTH_URL` (its public URL), `BETTER_AUTH_SECRET`,
-`ALLOWED_EMAILS` (comma separated), `SIGNER_INTAKE_PUBLIC_KEY`,
+`SIGNER_INTAKE_PUBLIC_KEY`,
 `SUPERVISOR_INTAKE_PUBLIC_KEY`. **Release** deploys it (section 2); the command in `apps/web/fly.toml` deploys it by hand.
 
 Removed in this version: `ENGINE_URL`, `ENGINE_CONTROL_TOKEN`, `WEB_DATABASE_URL` and
@@ -138,12 +138,22 @@ Removed in this version: `ENGINE_URL`, `ENGINE_CONTROL_TOKEN`, `WEB_DATABASE_URL
 `ENGINE_CONTROL_HOST`, `ENGINE_CONTROL_PORT` and `REMOTE_SOCK_DIR` on the engine. Unset them
 (`flyctl secrets unset ...`); they are read by nothing.
 
-Sign up with an allowed email (a password of 12 characters or more), open **通行密钥** (passkey) and
-create the approval passkey (**创建通行密钥**). The page then shows the value of
-`APPROVAL_PASSKEY` (with `rpId` and `origin` taken from the address you opened the console at)
-and a copy button. Copy it before you leave the page, which does not show it again, and set
-it as the secret `APPROVAL_PASSKEY` on both `sunshine-engine` and `sunshine-signer`. Once both
-have restarted, the page shows the credential id each one has and 已设置 when they agree.
+There is no email or password. Open the console right after its first deploy: a console
+nobody has set up shows **创建通行密钥** (create passkey). The passkey you create is the only one
+that can ever sign in to it (the database refuses a second); you are signed in at once. The
+page then shows the same passkey's `APPROVAL_PASSKEY` value (with `rpId` and `origin` taken
+from the address you opened the console at) and a copy button. Copy it before you leave the
+page, which does not show it again, and set it as the secret `APPROVAL_PASSKEY` on both
+`sunshine-engine` and `sunshine-signer`: the console signs you in with the passkey it
+registered, never with that secret, and only the engine and the signer read it. After that
+the console offers only **用通行密钥登录** (sign in with passkey). Its **通行密钥** page shows the
+credential id the engine and the signer each have, and 已设置 when they agree; it can also
+create a new approval passkey to replace that value.
+
+Do this right after the first deploy: until a passkey is registered, whoever opens the
+console first registers it. If the page already says it is set up and you did not do it,
+delete the row of `web.passkey` as the schema's owner and register again. An old account
+from the email sign-in of earlier versions can no longer sign in.
 
 Optional settings: `MCP_REQUESTS_PER_MINUTE` (60) and `MCP_ORDER_REQUESTS_PER_MINUTE` (6),
 the most one agent may send over MCP; see "Connecting an agent" below.
