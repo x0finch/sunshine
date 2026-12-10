@@ -1,6 +1,7 @@
 // An outside agent at the MCP endpoint, over HTTP with the official client, against a real main
 // database and item store reached through the console's own roles. A remote strategy's host is
 // the outside world here: it is played by writing what it would write to the item store.
+import { writeFileSync } from "node:fs";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import pg from "pg";
 import {
@@ -26,7 +27,13 @@ import { closeDatabases, itemStore, mainPool } from "@/lib/server/db";
 import { record } from "@/lib/server/mcp/audit";
 import { MCP_QUOTA_TEXT } from "@/lib/database-trouble";
 import { createMcpEndpoint } from "@/lib/server/mcp/handler";
-import { createLimits } from "@/lib/server/mcp/limits";
+import {
+  createLimits,
+  durableLimits,
+  type Limits,
+  type LimitsNamespace,
+} from "@/lib/server/mcp/limits";
+import { McpLimits } from "@/lib/server/mcp/limits-object";
 import { ConsoleService } from "@/lib/server/service";
 import { PgConsoleTables } from "@/lib/server/tables";
 import { remote } from "./helpers/agent-reads.ts";
@@ -38,6 +45,7 @@ import {
   type Databases,
 } from "./helpers/console.ts";
 import { Host } from "./helpers/host.ts";
+import { countConsoleQueries } from "./helpers/query-count.ts";
 import { quotaSpent } from "./helpers/quota.ts";
 
 const HUMAN = "human-1";
@@ -100,27 +108,54 @@ async function liveRemote(id: string, agent: string): Promise<void> {
   });
 }
 let served: { url: string; close: () => Promise<void> }[] = [];
+const queriesSent = countConsoleQueries();
+/** The most queries one request of each kind cost, over every request this file makes. */
+const mostQueries = new Map<string, number>();
+
+/** The endpoint as served, noting what each request cost in database queries. */
+function counting(handler: (request: Request) => Promise<Response>) {
+  return async (request: Request): Promise<Response> => {
+    let kind = request.method;
+    try {
+      const m = (await request.clone().json()) as { method?: string; params?: { name?: string } };
+      kind = m.method === "tools/call" ? `tools/call ${m.params?.name}` : String(m.method);
+    } catch {
+      // Not JSON: counted under the HTTP method.
+    }
+    const before = queriesSent();
+    const response = await handler(request);
+    const cost = queriesSent() - before;
+    mostQueries.set(kind, Math.max(mostQueries.get(kind) ?? 0, cost));
+    return response;
+  };
+}
 let names = 0;
 
 /** The endpoint with its own counters, so one test's calls do not use up another's limit. */
 async function endpoint(
-  limits = { requestsPerMinute: 1000, ordersPerMinute: 1000 },
+  limits: Parameters<typeof serveWith>[1] = { requestsPerMinute: 1000, ordersPerMinute: 1000 },
 ): Promise<string> {
   return serveWith(service(), limits);
 }
 
 async function serveWith(
   console: ConsoleService,
-  limits = { requestsPerMinute: 1000, ordersPerMinute: 1000 },
+  limits:
+    | Limits
+    | { requestsPerMinute: number; ordersPerMinute: number; queriesPerDay?: number } = {
+    requestsPerMinute: 1000,
+    ordersPerMinute: 1000,
+  },
 ): Promise<string> {
   const handler = createMcpEndpoint({
     verify: verifyToken,
     service: console,
     audit: record,
-    limits: createLimits(limits),
+    limits: "request" in limits ? limits : createLimits(limits),
     host: "console.test",
+    queries: queriesSent,
   });
-  const s = await listen(handler);
+  const s = await listen(counting(handler));
   served.push(s);
   return `${s.url}/api/mcp`;
 }
@@ -212,6 +247,9 @@ afterEach(async () => {
 });
 
 afterAll(async () => {
+  // The figures behind the daily budget's arithmetic (docs/v2-setup.md), on request.
+  const report = process.env.MCP_QUERY_REPORT;
+  if (report) writeFileSync(report, JSON.stringify(Object.fromEntries(mostQueries)));
   await closeDatabases();
   await sql.end();
   await store.drop();
@@ -793,6 +831,116 @@ describe("rate limits", () => {
     expect(limited(later)).toBe(false);
     const sent = calls.filter((c) => c.method === "submitOrderRequest").map((c) => c.args[0]);
     expect(sent).toEqual([{ request: { n: 0 } }, { request: { n: 1 } }, { request: { n: 3 } }]);
+  });
+});
+
+describe("the agents' daily database budget", () => {
+  test("refuses every agent once their requests together have used it, and serves them again the next UTC day", async () => {
+    // A call that only lists costs a few queries: the token, the listing, the audit row.
+    const url = await endpoint({
+      requestsPerMinute: 1000,
+      ordersPerMinute: 1000,
+      queriesPerDay: 12,
+    });
+    const a = await identity();
+    const b = await identity();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-10T23:59:00Z"));
+
+    const served = [];
+    for (let i = 0; i < 6; i++) {
+      const r = await post(url, i % 2 === 0 ? a.token : b.token, "get_settings", {});
+      served.push(r.status);
+      if (r.status === 429) break;
+    }
+    const refusedB = await post(url, b.token, "get_settings", {});
+    vi.setSystemTime(new Date("2026-12-11T00:00:01Z"));
+    const nextDay = await post(url, a.token, "get_settings", {});
+
+    expect(served.at(-1)).toBe(429);
+    expect(served.slice(0, -1).every((s) => s === 200)).toBe(true);
+    expect(refusedB.status).toBe(429);
+    expect(Number(refusedB.headers.get("retry-after"))).toBeLessThanOrEqual(60);
+    expect((await refusedB.json()).error.message).toBe(
+      "daily limit: the agents together may cause at most 12 database queries a day, and today's are used up; it resets at 00:00 UTC",
+    );
+    expect(nextDay.status).toBe(200);
+    // One audit row says the agents ran into the day's limit; the refusals after it add none.
+    const limited = [...(await audit(a.id)), ...(await audit(b.id))].filter(
+      (r) => r.status === "rate_limited",
+    );
+    expect(limited).toHaveLength(1);
+  });
+});
+
+describe("the limits, kept where every console instance counts", () => {
+  /** Cloudflare's storage for one Durable Object, and the namespace that always finds it. */
+  function cloudflare() {
+    const stored = new Map<string, unknown>();
+    const storage = {
+      get: async <T>(key: string) => stored.get(key) as T | undefined,
+      put: async (key: string, value: unknown) => {
+        stored.set(key, structuredClone(value));
+      },
+    };
+    let object: McpLimits | undefined;
+    const start = () => {
+      object = new McpLimits({ storage, blockConcurrencyWhile: (work) => work() });
+    };
+    start();
+    const namespace: LimitsNamespace = {
+      idFromName: (name) => name,
+      get: () => ({ fetch: (request: Request) => object!.fetch(request) }),
+    };
+    return { namespace, restart: start };
+  }
+
+  test("refuse the request over the limit whichever instance it reaches", async () => {
+    const { namespace } = cloudflare();
+    const settings = { requestsPerMinute: 3, ordersPerMinute: 1000, queriesPerDay: 1_000_000 };
+    const one = await serveWith(service(), durableLimits(namespace, settings));
+    const two = await serveWith(service(), durableLimits(namespace, settings));
+    const a = await identity();
+
+    const statuses = [];
+    for (const url of [one, two, one, two]) {
+      statuses.push((await post(url, a.token, "get_settings", {})).status);
+    }
+
+    expect(statuses).toEqual([200, 200, 200, 429]);
+  });
+
+  test("let nothing in while the counter cannot be reached", async () => {
+    const away: LimitsNamespace = {
+      idFromName: (name) => name,
+      get: () => ({ fetch: async () => new Response(null, { status: 500 }) }),
+    };
+    const settings = { requestsPerMinute: 1000, ordersPerMinute: 1000, queriesPerDay: 1_000_000 };
+    const url = await serveWith(service(), durableLimits(away, settings));
+    const a = await identity();
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const answer = await post(url, a.token, "list_strategies", {});
+
+    errors.mockRestore();
+    expect(answer.status).toBe(429);
+    expect((await answer.json()).error.message).toMatch(/^The request limits cannot be checked/);
+    expect(calls.filter((c) => c.agent === a.id)).toHaveLength(0);
+  });
+
+  test("keep the day's spent budget when the counter restarts", async () => {
+    const { namespace, restart } = cloudflare();
+    const settings = { requestsPerMinute: 1000, ordersPerMinute: 1000, queriesPerDay: 6 };
+    const url = await serveWith(service(), durableLimits(namespace, settings));
+    const a = await identity();
+
+    const first = await post(url, a.token, "get_settings", {});
+    restart();
+    const after = [];
+    for (let i = 0; i < 3; i++) after.push((await post(url, a.token, "get_settings", {})).status);
+
+    expect(first.status).toBe(200);
+    expect(after).toContain(429);
   });
 });
 

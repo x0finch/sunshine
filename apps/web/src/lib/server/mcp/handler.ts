@@ -13,10 +13,11 @@ import {
 } from "@modelcontextprotocol/server";
 import { MCP_QUOTA_TEXT, databaseTrouble } from "../../database-trouble.ts";
 import { verifyToken, type Scope, type Verified } from "../agents.ts";
+import { queriesSent } from "../db.ts";
 import { consoleService } from "../console.ts";
 import { Refusal, type ConsoleService } from "../service.ts";
 import { record, summarize, type Audit } from "./audit.ts";
-import { limitsFromEnv, type Limits } from "./limits.ts";
+import { limitsFromEnv, type Limits, type Refusal as LimitRefusal } from "./limits.ts";
 import { INSTRUCTIONS, TOOLS, type ToolSpec } from "./tools.ts";
 
 export interface McpDeps {
@@ -26,6 +27,8 @@ export interface McpDeps {
   limits: Limits;
   /** The console's own host name: a browser page of any other origin is refused. */
   host: string;
+  /** How many database queries this process has sent so far for the current request. */
+  queries?: () => number;
 }
 
 // A code bundle is up to 1 MiB of text, escaped in JSON; the JSON-RPC envelope adds a little.
@@ -43,6 +46,14 @@ interface Caller {
   scopes: Scope[];
   outcome: Outcome;
 }
+
+/** What a request is told when its limits cannot be checked. */
+const UNCOUNTED: LimitRefusal = {
+  reason:
+    "The request limits cannot be checked right now, so nothing is let in; try again in a minute.",
+  retryAfterSeconds: 60,
+  first: false,
+};
 
 const failed = (text: string): CallToolResult => ({
   content: [{ type: "text", text }],
@@ -78,7 +89,10 @@ async function run(
     );
   }
   if (spec.name === "submit_order_request") {
-    const refusal = await deps.limits.order(who.agent);
+    const refusal = await deps.limits.order(who.agent).catch((e: unknown) => {
+      console.error("mcp: the limits did not answer:", e instanceof Error ? e.message : e);
+      return UNCOUNTED;
+    });
     if (refusal !== null) {
       outcome.status = "order_rate_limited";
       return failed(refusal.reason);
@@ -184,7 +198,7 @@ export function createMcpEndpoint(deps: McpDeps): (request: Request) => Promise<
     },
   );
 
-  return async (request) => {
+  const answer = async (request: Request): Promise<Response> => {
     const foreign = originValidationResponse(request, [deps.host]);
     if (foreign) return foreign;
     const noted = { quota: false };
@@ -194,7 +208,11 @@ export function createMcpEndpoint(deps: McpDeps): (request: Request) => Promise<
     const agent = auth.clientId;
     const entry = { agent, token: auth.token, tool: null as string | null, summary: {} };
 
-    const refusal = await deps.limits.request(agent);
+    // Nothing is let in that could not be counted.
+    const refusal = await deps.limits.request(agent).catch((e: unknown) => {
+      console.error("mcp: the limits did not answer:", e instanceof Error ? e.message : e);
+      return UNCOUNTED;
+    });
     if (refusal !== null) {
       // One row per minute says the agent ran into the limit; a flood must not fill the log.
       if (refusal.first) {
@@ -278,6 +296,25 @@ export function createMcpEndpoint(deps: McpDeps): (request: Request) => Promise<
     return settle(
       await mcp.fetch(request, { authInfo: { ...auth, extra: { caller } }, parsedBody: message }),
     );
+  };
+
+  // Each request is charged what it sent, the token check and the audit row included; a
+  // budget that cannot be charged is reported and does not change the answer.
+  return async (request) => {
+    const sent = deps.queries ?? queriesSent;
+    const before = sent();
+    try {
+      return await answer(request);
+    } finally {
+      const cost = sent() - before;
+      if (cost > 0) {
+        await deps.limits
+          .spend(cost)
+          .catch((e) =>
+            console.error("mcp: charging the budget failed:", e instanceof Error ? e.message : e),
+          );
+      }
+    }
   };
 }
 

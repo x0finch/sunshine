@@ -20,6 +20,8 @@ export type Urls = Record<Which, string>;
 interface Scope {
   pools: Pools;
   urls?: Urls;
+  /** Statements this request has sent; Hyperdrive counts each toward the daily quota. */
+  queries: number;
 }
 
 const VARIABLE: Record<Which, string> = { main: "MAIN_DATABASE_URL", items: "ITEM_STORE_URL" };
@@ -37,10 +39,30 @@ function open(which: Which): pg.Pool {
   const current = scope.getStore();
   if (current) {
     const url = current.urls?.[which] ?? required(VARIABLE[which]);
-    return (current.pools[which] ??= new pg.Pool({ connectionString: url, max: PER_POOL.scoped }));
+    return (current.pools[which] ??= counted(
+      new pg.Pool({ connectionString: url, max: PER_POOL.scoped }),
+      current,
+    ));
   }
   const url = required(VARIABLE[which]);
   return (shared[which] ??= new pg.Pool({ connectionString: url, max: PER_POOL.shared }));
+}
+
+/** Counts every statement a client of `pool` sends; `pool.query` goes through one too. */
+function counted(pool: pg.Pool, current: Scope): pg.Pool {
+  pool.on("connect", (client) => {
+    const query = client.query.bind(client) as (...args: unknown[]) => unknown;
+    client.query = ((...args: unknown[]) => {
+      current.queries++;
+      return query(...args);
+    }) as typeof client.query;
+  });
+  return pool;
+}
+
+/** How many statements the current request has sent so far; 0 outside a request's scope. */
+export function queriesSent(): number {
+  return scope.getStore()?.queries ?? 0;
 }
 
 /**
@@ -123,7 +145,7 @@ export async function withRequestPools(
     );
   let response: Response;
   try {
-    response = await scope.run({ pools, urls }, answer);
+    response = await scope.run({ pools, urls, queries: 0 }, answer);
   } catch (e) {
     keep(close());
     throw e;

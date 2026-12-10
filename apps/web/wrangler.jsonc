@@ -26,4 +26,8 @@
       "localConnectionString": "postgresql://unset:unset@localhost:1/unset",
     },
   ],
+  // The agents' request counters and their daily query budget, in one object every instance
+  // asks (src/lib/server/mcp/limits-object.ts). The free plan has only SQLite-backed objects.
+  "durable_objects": { "bindings": [{ "name": "MCP_LIMITS", "class_name": "McpLimits" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["McpLimits"] }],
 }

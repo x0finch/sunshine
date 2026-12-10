@@ -9,7 +9,13 @@ import { afterAll, beforeAll, describe, expect, test } from "vite-plus/test";
 import { manifestHash, type Manifest } from "@sunshine/signer/contracts";
 import { PAGE_TEXT, inWords } from "@/lib/database-trouble";
 import { errorText } from "@/lib/error-text";
-import { closeDatabases, itemStore, mainPool, withRequestPools } from "@/lib/server/db";
+import {
+  closeDatabases,
+  itemStore,
+  mainPool,
+  queriesSent,
+  withRequestPools,
+} from "@/lib/server/db";
 import { buildEnableV2 } from "@/lib/registration-v2";
 import { buildEngineResume, buildSignerResume } from "@/lib/resume";
 import { startFromTemplateAs } from "@/lib/server/template-start";
@@ -1011,6 +1017,23 @@ describe("the console on Workers, one request at a time", () => {
     const first = await backend();
     const second = await backend();
     expect(second).not.toBe(first);
+  });
+
+  test("counts every statement a request sends, as Hyperdrive counts them toward its quota", async () => {
+    const text = await answer(async () => {
+      await mainPool().query("SELECT 1");
+      await itemStore().execute("SELECT 1");
+      const client = await mainPool().connect();
+      try {
+        await client.query("BEGIN");
+        await client.query("SELECT 2");
+        await client.query("COMMIT");
+      } finally {
+        client.release();
+      }
+      return String(queriesSent());
+    });
+    expect(text).toBe("5");
   });
 
   test("reaches each database through the address the request's bindings give", async () => {
