@@ -7,4 +7,23 @@
   "observability": { "enabled": true },
   // A page navigation that matches no file gets the shell, without running the Worker.
   "assets": { "not_found_handling": "single-page-application" },
+  // The main database as `arb_console` and the item store as `item_console`, each through a
+  // Hyperdrive configuration with its query cache off: a cached read could show an approval
+  // or a receipt that has since changed. Release creates both configurations and puts their
+  // ids in the built config (`ops/cloudflare/console.mjs`); the ids below only name the
+  // bindings for local runs, where `CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_<BINDING>`
+  // points each at a local database. The `localConnectionString` below reaches nothing: it is
+  // there for the build's prerender of the page shell, which opens no connection.
+  "hyperdrive": [
+    {
+      "binding": "MAIN_DB",
+      "id": "00000000000000000000000000000001",
+      "localConnectionString": "postgresql://unset:unset@localhost:1/unset",
+    },
+    {
+      "binding": "ITEM_STORE",
+      "id": "00000000000000000000000000000002",
+      "localConnectionString": "postgresql://unset:unset@localhost:1/unset",
+    },
+  ],
 }

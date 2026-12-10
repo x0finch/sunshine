@@ -61,10 +61,9 @@ rm -f $S/agent-token.txt $S/agent-proposed.json $S/agent-orders-done $S/token-re
 
 node $S/fake-okx.mjs > $S/okx.log 2>&1 &
 # The console runs as it does on Cloudflare: the Worker build in workerd, its secrets read from
-# an env file the way a deployed Worker reads them.
+# an env file the way a deployed Worker reads them, and each database reached through its
+# Hyperdrive binding, which wrangler dev points straight at the database.
 (umask 077; cat > $S/console.vars <<EOF
-MAIN_DATABASE_URL=$(url arb_console)
-ITEM_STORE_URL=$(url item_console)
 BETTER_AUTH_URL=http://localhost:3210
 BETTER_AUTH_SECRET=sim-only-secret-sim-only-secret-0123456789
 ALLOWED_EMAILS=me@example.com
@@ -72,7 +71,9 @@ SIGNER_INTAKE_PUBLIC_KEY=$SIGNER_INTAKE_PUB
 SUPERVISOR_INTAKE_PUBLIC_KEY=$SUPERVISOR_INTAKE_PUB
 EOF
 )
-(cd $R/apps/web && exec node_modules/.bin/wrangler dev -c dist/server/wrangler.json --port 3211 \
+(cd $R/apps/web && CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_MAIN_DB=$(url arb_console) \
+  CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_ITEM_STORE=$(url item_console) \
+  exec node_modules/.bin/wrangler dev -c dist/server/wrangler.json --port 3211 \
   --inspector-port ${REHEARSAL_INSPECTOR_PORT:-9230} --env-file $S/console.vars \
   --show-interactive-dev-session=false > $S/console.log 2>&1) &
 # Everyone reaches the console on 3210 through ops/rehearsal/cpu.mjs, which writes the CPU

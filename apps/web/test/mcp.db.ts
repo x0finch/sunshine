@@ -24,6 +24,7 @@ import { manifestHash, type Manifest } from "@sunshine/signer/contracts";
 import { auth } from "@/lib/server/auth";
 import { closeDatabases, itemStore, mainPool } from "@/lib/server/db";
 import { record } from "@/lib/server/mcp/audit";
+import { MCP_QUOTA_TEXT } from "@/lib/database-trouble";
 import { createMcpEndpoint } from "@/lib/server/mcp/handler";
 import { createLimits } from "@/lib/server/mcp/limits";
 import { ConsoleService } from "@/lib/server/service";
@@ -37,6 +38,7 @@ import {
   type Databases,
 } from "./helpers/console.ts";
 import { Host } from "./helpers/host.ts";
+import { quotaSpent } from "./helpers/quota.ts";
 
 const HUMAN = "human-1";
 const HASH = "ab".repeat(32);
@@ -693,6 +695,47 @@ describe("what the console refuses", () => {
       expect(textOf(result)).not.toContain("127.0.0.1");
     }
     expect((await audit(a.id)).at(-1)).toMatchObject({ status: "unavailable", detail: null });
+  });
+
+  test("tells the agent plainly that the day's database quota is spent, and when it resets", async () => {
+    const spent = quotaSpent(store.mainAdmin);
+    const url = await serveWith(new ConsoleService(new PgConsoleTables(spent, itemStore())));
+    const a = await identity();
+    const client = await connect(url, a.token);
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const result = await client.callTool({ name: "list_strategies", arguments: {} });
+
+    errors.mockRestore();
+    await spent.end();
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toBe(MCP_QUOTA_TEXT);
+    expect(textOf(result)).toContain("resets at 00:00 UTC");
+    expect((await audit(a.id)).at(-1)).toMatchObject({ status: "quota_spent", detail: null });
+  });
+
+  test("says the quota is spent when even the token cannot be checked", async () => {
+    const a = await identity();
+    const spent = quotaSpent(store.mainAdmin);
+    const s = await listen(
+      createMcpEndpoint({
+        verify: () => spent.query("SELECT 1").then(() => null),
+        service: service(),
+        audit: record,
+        limits: createLimits({ requestsPerMinute: 1000, ordersPerMinute: 1000 }),
+        host: "console.test",
+      }),
+    );
+    served.push(s);
+    const url = `${s.url}/api/mcp`;
+
+    const answer = await post(url, a.token, "list_strategies", {});
+
+    await spent.end();
+    expect(answer.status).toBe(503);
+    expect(((await answer.json()) as { error: { message: string } }).error.message).toBe(
+      MCP_QUOTA_TEXT,
+    );
   });
 });
 

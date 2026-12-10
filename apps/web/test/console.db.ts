@@ -7,6 +7,8 @@ import canonicalize from "canonicalize";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, test } from "vite-plus/test";
 import { manifestHash, type Manifest } from "@sunshine/signer/contracts";
+import { PAGE_TEXT, inWords } from "@/lib/database-trouble";
+import { errorText } from "@/lib/error-text";
 import { closeDatabases, itemStore, mainPool, withRequestPools } from "@/lib/server/db";
 import { buildEnableV2 } from "@/lib/registration-v2";
 import { buildEngineResume, buildSignerResume } from "@/lib/resume";
@@ -34,6 +36,7 @@ import {
   type Databases,
 } from "./helpers/console.ts";
 import { Host } from "./helpers/host.ts";
+import { quotaSpent } from "./helpers/quota.ts";
 
 let store: Databases;
 let host: Host;
@@ -1008,5 +1011,60 @@ describe("the console on Workers, one request at a time", () => {
     const first = await backend();
     const second = await backend();
     expect(second).not.toBe(first);
+  });
+
+  test("reaches each database through the address the request's bindings give", async () => {
+    // A Worker has no database address in its environment: Hyperdrive hands one to each request.
+    const saved = { main: process.env.MAIN_DATABASE_URL, items: process.env.ITEM_STORE_URL };
+    process.env.MAIN_DATABASE_URL = "postgresql://nobody:x@127.0.0.1:1/none";
+    process.env.ITEM_STORE_URL = "postgresql://nobody:x@127.0.0.1:1/none";
+    try {
+      const kept: Promise<unknown>[] = [];
+      const response = await withRequestPools(
+        async () => {
+          const main = await mainPool().query("SELECT current_database() AS db");
+          const items = await itemStore().execute("SELECT current_database() AS db");
+          return new Response(`${main.rows[0].db} ${(items.rows[0] as { db: string }).db}`);
+        },
+        (p) => kept.push(p),
+        { main: store.mainAdmin, items: store.itemsAdmin },
+      );
+      const text = await response.text();
+      await Promise.all(kept);
+      expect(text).toBe(
+        `${new URL(store.mainAdmin).pathname.slice(1)} ${new URL(store.itemsAdmin).pathname.slice(1)}`,
+      );
+    } finally {
+      process.env.MAIN_DATABASE_URL = saved.main;
+      process.env.ITEM_STORE_URL = saved.items;
+    }
+  });
+});
+
+describe("a page whose database cannot be used", () => {
+  /** What the page shows for the error a server function met. */
+  const shown = (e: unknown) => errorText(inWords(e));
+
+  test("says the day's query quota is spent, and when it comes back", async () => {
+    const spent = quotaSpent(store.mainAdmin);
+    const error = await spent.query("SELECT 1").catch((e: unknown) => e);
+    await spent.end();
+    expect(shown(error)).toBe(PAGE_TEXT.quota);
+    expect(shown(error)).toContain("北京时间 08:00");
+  });
+
+  test("says the database cannot be reached, without its address", async () => {
+    const away = new pg.Pool({ connectionString: "postgresql://nobody@127.0.0.1:1/none" });
+    const error = await away.query("SELECT 1").catch((e: unknown) => e);
+    await away.end();
+    expect(shown(error)).toBe(PAGE_TEXT.unreachable);
+    expect(shown(error)).not.toContain("127.0.0.1");
+  });
+
+  test("still shows a statement's own refusal as it is", async () => {
+    const error = await mainPool()
+      .query("SELECT 1/0")
+      .catch((e: unknown) => e);
+    expect(shown(error)).toBe("division by zero");
   });
 });

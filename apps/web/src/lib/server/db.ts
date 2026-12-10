@@ -15,20 +15,31 @@ function required(name: string): string {
 
 type Which = "main" | "items";
 type Pools = Partial<Record<Which, pg.Pool>>;
+/** Where a request's pools connect: on Workers, each database's Hyperdrive binding. */
+export type Urls = Record<Which, string>;
+interface Scope {
+  pools: Pools;
+  urls?: Urls;
+}
+
+const VARIABLE: Record<Which, string> = { main: "MAIN_DATABASE_URL", items: "ITEM_STORE_URL" };
 
 // On Workers a connection can be used only by the request that opened it
 // (https://developers.cloudflare.com/hyperdrive/observability/troubleshooting/), so the Worker
 // entry runs each request in a scope of its own pools and closes them once the answer is sent.
 // Outside a scope (Node, the tests) one pool per database serves every caller, as before.
-const scope = new AsyncLocalStorage<Pools>();
+const scope = new AsyncLocalStorage<Scope>();
 const shared: Pools = {};
 // At most 6 connections may be open at once per Worker request; two pools of 3 stay under it.
 const PER_POOL = { scoped: 3, shared: 5 };
 
 function open(which: Which): pg.Pool {
-  const pools = scope.getStore();
-  const url = required(which === "main" ? "MAIN_DATABASE_URL" : "ITEM_STORE_URL");
-  if (pools) return (pools[which] ??= new pg.Pool({ connectionString: url, max: PER_POOL.scoped }));
+  const current = scope.getStore();
+  if (current) {
+    const url = current.urls?.[which] ?? required(VARIABLE[which]);
+    return (current.pools[which] ??= new pg.Pool({ connectionString: url, max: PER_POOL.scoped }));
+  }
+  const url = required(VARIABLE[which]);
   return (shared[which] ??= new pg.Pool({ connectionString: url, max: PER_POOL.shared }));
 }
 
@@ -97,11 +108,13 @@ export async function closeDatabases(): Promise<void> {
 
 /**
  * Runs `answer` with pools of its own, and closes them once the answer's body has been sent
- * or abandoned; `keep` holds the request open until then (a Worker's `ctx.waitUntil`).
+ * or abandoned; `keep` holds the request open until then (a Worker's `ctx.waitUntil`). With
+ * `urls` the pools connect there instead of to the URLs in the environment.
  */
 export async function withRequestPools(
   answer: () => Promise<Response>,
   keep: (done: Promise<unknown>) => void,
+  urls?: Urls,
 ): Promise<Response> {
   const pools: Pools = {};
   const close = () =>
@@ -110,7 +123,7 @@ export async function withRequestPools(
     );
   let response: Response;
   try {
-    response = await scope.run(pools, answer);
+    response = await scope.run({ pools, urls }, answer);
   } catch (e) {
     keep(close());
     throw e;

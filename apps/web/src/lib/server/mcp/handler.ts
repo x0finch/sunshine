@@ -11,6 +11,7 @@ import {
   type AuthInfo,
   type CallToolResult,
 } from "@modelcontextprotocol/server";
+import { MCP_QUOTA_TEXT, databaseTrouble } from "../../database-trouble.ts";
 import { verifyToken, type Scope, type Verified } from "../agents.ts";
 import { consoleService } from "../console.ts";
 import { Refusal, type ConsoleService } from "../service.ts";
@@ -94,6 +95,10 @@ async function run(
     }
     // A database that did not answer; what it was is for the console's log only.
     console.error(`mcp: ${spec.name} failed:`, e instanceof Error ? e.message : e);
+    if (databaseTrouble(e) === "quota") {
+      outcome.status = "quota_spent";
+      return failed(MCP_QUOTA_TEXT);
+    }
     outcome.status = "unavailable";
     return failed(
       "The service did not answer, so whether this was stored is unknown. Sending the same thing again is safe: records are stored by hash and an order request_id is decided once.",
@@ -137,26 +142,34 @@ function server(who: Caller, deps: McpDeps): McpServer {
 }
 
 export function createMcpEndpoint(deps: McpDeps): (request: Request) => Promise<Response> {
-  const gate = requireBearerAuth({
-    verifier: {
-      verifyAccessToken: async (token): Promise<AuthInfo> => {
-        const who = await deps.verify(token);
-        if (who === null) {
-          throw new OAuthError(
-            OAuthErrorCode.InvalidToken,
-            "The token is unknown, expired, replaced or revoked. Ask the human for a new one.",
-          );
-        }
-        // The secret goes no further than this check: handlers see the token's id.
-        return {
-          token: who.token,
-          clientId: who.agent,
-          scopes: who.scopes,
-          expiresAt: Math.floor(who.expiresAt.getTime() / 1000),
-        };
+  // The token check reads the database; when that fails the gate answers a bare 500, so the
+  // check notes a spent quota for the answer to say so.
+  const gateFor = (noted: { quota: boolean }) =>
+    requireBearerAuth({
+      verifier: {
+        verifyAccessToken: (token) =>
+          verifyAccess(token).catch((e: unknown) => {
+            noted.quota = databaseTrouble(e) === "quota";
+            throw e;
+          }),
       },
-    },
-  });
+    });
+  const verifyAccess = async (token: string): Promise<AuthInfo> => {
+    const who = await deps.verify(token);
+    if (who === null) {
+      throw new OAuthError(
+        OAuthErrorCode.InvalidToken,
+        "The token is unknown, expired, replaced or revoked. Ask the human for a new one.",
+      );
+    }
+    // The secret goes no further than this check: handlers see the token's id.
+    return {
+      token: who.token,
+      clientId: who.agent,
+      scopes: who.scopes,
+      expiresAt: Math.floor(who.expiresAt.getTime() / 1000),
+    };
+  };
   const mcp = createMcpHandler(
     (ctx) => {
       const caller = (ctx.authInfo?.extra as { caller?: Caller } | undefined)?.caller;
@@ -174,7 +187,9 @@ export function createMcpEndpoint(deps: McpDeps): (request: Request) => Promise<
   return async (request) => {
     const foreign = originValidationResponse(request, [deps.host]);
     if (foreign) return foreign;
-    const auth = await gate(request);
+    const noted = { quota: false };
+    const auth = await gateFor(noted)(request);
+    if (noted.quota) return rpcError(503, null, -32000, MCP_QUOTA_TEXT);
     if (auth instanceof Response) return auth;
     const agent = auth.clientId;
     const entry = { agent, token: auth.token, tool: null as string | null, summary: {} };
@@ -219,7 +234,13 @@ export function createMcpEndpoint(deps: McpDeps): (request: Request) => Promise<
       } catch (e) {
         // A call that cannot be logged is not answered. Repeating it is safe (see `run`).
         console.error("mcp: audit log failed:", e instanceof Error ? e.message : e);
-        return rpcError(503, message.id, -32000, "The audit log is unavailable; try again later.");
+        const quota = databaseTrouble(e) === "quota";
+        return rpcError(
+          503,
+          message.id,
+          -32000,
+          quota ? MCP_QUOTA_TEXT : "The audit log is unavailable; try again later.",
+        );
       }
       return new Response(body.byteLength === 0 ? null : body, {
         status: response.status,
