@@ -1,7 +1,7 @@
 // A human's passkey-approved resume of the signer from tighten-only (resume.schema.json, target
 // "signer"). Tighten-only has no other way back. A resume loosens, so it passes through the same
 // hold as every other passkey-approved act here: the Telegram message with the short code and
-// the reason, undo and apply now. Each request acts once: its id is kept with the other used
+// the reason, undo and apply now; an undo in the console (request_undos, #72) ends it too. Each request acts once: its id is kept with the other used
 // request ids in the signer's own database. A halted signer (receipt chain broken) is never
 // resumed this way.
 import { resumeProblems, type ResumeBody } from "./contracts.ts";
@@ -24,6 +24,10 @@ export interface StoredResume {
 export interface ResumeStore {
   resumes(): Promise<StoredResume[]>;
   publishStatus(state: "normal" | "tighten_only" | "halted", reason: string): Promise<void>;
+  /** Of these request ids, the ones a human undid in the console (#72). */
+  undone(ids: string[]): Promise<Set<string>>;
+  /** Records an undo; a request undone already keeps its first record. */
+  recordUndo(id: string, by: string): Promise<void>;
 }
 
 /** What a resume needs of the signer: its state, and the one way out of tighten-only. */
@@ -84,6 +88,14 @@ export class SignerResumes {
         await this.release(r);
       } else {
         bot?.answer(tap.callbackId, zh.TAP.undone);
+        try {
+          // Recorded, so the console stops counting down too.
+          await this.deps.store.recordUndo(r.id, "telegram");
+        } catch (e) {
+          this.deps.alerts.alert(
+            `resume ${r.id.slice(0, 12)}: undo not recorded: ${e instanceof Error ? e.message : String(e)}`,
+          );
+        }
         await this.done(r, "undone", "undone in Telegram");
       }
     }
@@ -105,6 +117,12 @@ export class SignerResumes {
       const text = zh.resumeConfirm(shortCode(row.id), signed.body.seen, this.clock.seconds);
       if (bot != null) bot.confirm(row.id, text, zh.REQUEST_BUTTONS);
       else this.deps.alerts.alert(text);
+    }
+    if (this.held.size > 0) {
+      for (const id of await this.deps.store.undone([...this.held.keys()])) {
+        const r = this.held.get(id);
+        if (r !== undefined) await this.done(r, "undone", "undone in the console");
+      }
     }
     for (const r of [...this.held.values()]) if (this.clock.ended(r.id)) await this.release(r);
     await this.publish();

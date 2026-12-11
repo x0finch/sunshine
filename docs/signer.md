@@ -57,7 +57,9 @@ are in `v2-setup.md`.
   signer that lost its storage is tighten-only for a new reason anyway.
 - An accepted request is held like every other approval: the Telegram message shows its
   short code (the same one the console shows after signing) and the reason, with undo and
-  apply now. When the hold ends the signer checks the reason again and leaves tighten-only.
+  apply now. An undo in the console (a row in the item store's `request_undos`, #72) ends the
+  hold the same way; an undo in Telegram is recorded there too, so the console stops
+  counting down. When the hold ends the signer checks the reason again and leaves tighten-only.
 - An `open` or `reprice` that tighten-only stopped stays `rejected`; it is never sent after a
   resume. The strategy submits a new order if it still wants one.
 - The signer writes its state (`normal`, `tighten_only` or `halted`, and the reason) to the
