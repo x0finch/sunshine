@@ -5,6 +5,7 @@ import { Fragment, useEffect, useState } from "react";
 import { Badge, STATE_TONE } from "@/components/badge";
 import { Code, Diff } from "@/components/code";
 import { ActionBar, DetailHead, Section } from "@/components/page";
+import { Reject, RejectedRows } from "@/components/reject";
 import { Row, Rows } from "@/components/rows";
 import { SignerLine } from "@/components/signer-line";
 import type { FileDiff } from "@/lib/code-diff";
@@ -12,7 +13,7 @@ import { agentLabel } from "@/lib/enable-row";
 import { MODE, limitLines, slotLines, type Change } from "@/lib/manifest";
 import { buildEnableV2 } from "@/lib/registration-v2";
 import { review, type Review } from "@/lib/review";
-import { getReview, submitRegistration, type Json } from "@/lib/server/console-fns";
+import { getReview, rejectManifest, submitRegistration, type Json } from "@/lib/server/console-fns";
 import { shortCode } from "@/lib/short-code";
 import { LABEL, stateText } from "@/lib/strategy-state";
 import { passkeyOver, useAction } from "@/lib/use-action";
@@ -106,17 +107,40 @@ function ManifestReview() {
         <p className="text-muted-foreground">正在核对哈希…</p>
       </>
     );
+  const strategy = loaded.input.strategy;
+  const rejected = strategy.versions.find((v) => v.hash === hash)?.rejected ?? null;
+  const reject = async (reason: string) => {
+    await rejectManifest({ data: reason === "" ? { manifest: hash } : { manifest: hash, reason } });
+    await router.invalidate();
+  };
+
   const r = checked.r;
   if (r === null)
     return (
       <>
-        <DetailHead back={BACK} title={title} badge={<Badge tone="danger">不可签署</Badge>} />
-        <p className="text-sm text-destructive">本页无法完整显示这份策略描述，不可签署。</p>
+        <DetailHead
+          back={BACK}
+          title={title}
+          badge={rejected !== null ? <Badge>已拒绝</Badge> : <Badge tone="danger">不可签署</Badge>}
+        />
+        {rejected !== null ? (
+          <Rows>
+            <RejectedRows rejected={rejected} />
+          </Rows>
+        ) : (
+          <>
+            <p className="text-sm text-destructive">本页无法完整显示这份策略描述，不可签署。</p>
+            {loaded.waiting && (
+              <ActionBar>
+                <Reject title="拒绝该版本" action={action} send={reject} />
+              </ActionBar>
+            )}
+          </>
+        )}
       </>
     );
 
   const m = r.manifest;
-  const strategy = loaded.input.strategy;
   const first = strategy.approvedManifest === null;
 
   const sign = () =>
@@ -145,7 +169,9 @@ function ManifestReview() {
         back={BACK}
         title={m.title}
         badge={
-          r.blocked.length > 0 ? (
+          rejected !== null ? (
+            <Badge>已拒绝</Badge>
+          ) : r.blocked.length > 0 ? (
             <Badge tone="danger">不可签署</Badge>
           ) : (
             <Badge tone={STATE_TONE[state]}>{LABEL[state]}</Badge>
@@ -188,6 +214,7 @@ function ManifestReview() {
           <Row label="策略描述哈希" mono>
             {r.hash}
           </Row>
+          {rejected !== null && <RejectedRows rejected={rejected} />}
         </Rows>
       </div>
 
@@ -305,24 +332,31 @@ function ManifestReview() {
         </Section>
       )}
 
-      <ActionBar error={action.error}>
-        {r.blocked.length > 0 ? (
-          <ul className="mr-auto flex flex-col gap-3 text-sm text-destructive">
-            {r.blocked.map((reason) => (
-              <li key={reason}>{reason}</li>
-            ))}
-          </ul>
-        ) : (
-          <StatefulButton
-            {...action.button("sign")}
-            disabled={action.busy || sent !== null}
-            icon={<Fingerprint />}
-            onClick={() => void sign()}
-          >
-            用通行密钥批准并上线
-          </StatefulButton>
-        )}
-      </ActionBar>
+      {rejected === null && (
+        <ActionBar error={action.errorOf("sign")}>
+          {r.blocked.length > 0 && (
+            <ul className="mr-auto flex flex-col gap-3 text-sm text-destructive">
+              {r.blocked.map((reason) => (
+                <li key={reason}>{reason}</li>
+              ))}
+            </ul>
+          )}
+          {/* A version that cannot be signed may still be refused, while an agent asks for it. */}
+          {loaded.waiting && sent === null && (
+            <Reject title="拒绝该版本" action={action} send={reject} />
+          )}
+          {r.blocked.length === 0 && (
+            <StatefulButton
+              {...action.button("sign")}
+              disabled={action.busy || sent !== null}
+              icon={<Fingerprint />}
+              onClick={() => void sign()}
+            >
+              用通行密钥批准并上线
+            </StatefulButton>
+          )}
+        </ActionBar>
+      )}
     </>
   );
 }

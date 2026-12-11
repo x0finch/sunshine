@@ -121,7 +121,7 @@ Every other limit in this document sits below that. A GitHub reviewer's approval
 What each role may do:
 - `item_console` reads items, receipts, approvals, registrations and order requests, and may only append approvals, registrations, key requests and order requests. It cannot write an item or a receipt, or change or remove any row.
 - `arb_strategy` (the strategy processes) reaches the risk state and the rows beside the order path only. It cannot reach the strategies, their sealed keys, manifests and code, or the console's schema.
-- `arb_console` reads the strategies, manifests, code, settings, enable requests, the public columns of `strategy_secrets` (never `sealed`), the accounts, and the risk files the supervisor publishes from the release (`risk_files`). It may only append what agents submit, and can change or remove none of the engine's rows.
+- `arb_console` reads the strategies, manifests, code, settings, enable requests, the public columns of `strategy_secrets` (never `sealed`), the accounts, and the risk files the supervisor publishes from the release (`risk_files`). It may only append what agents submit, and can change or remove none of the engine's rows. In its own schema it also appends your rejections (`web.rejection`), which no other role can read and no role can change or remove.
 - `signer_state` alone reaches the signer's tables. No other role, the item store's included, can connect to or read them.
 
 The signer uses LISTEN, so its item store URL must be the direct (non-pooled) address.
@@ -340,6 +340,11 @@ are. The console's text is Chinese; labels are quoted here as the pages show the
 - **审批** lists what waits for you: **订单** (an order an agent or strategy asks
   you to approve) and **策略** (a version an agent asked you to review), with the agent, the
   mode and the short code. **审核** opens the review page.
+- **Rejecting.** A review page has **拒绝** (reject) beside the passkey button. It asks again,
+  with an optional reason (原因) the agent can read, and needs no passkey: a rejection only
+  takes something away. The order or version leaves **审批** and its count, and its page
+  shows **已拒绝** with when and why, and no button. A rejection cannot be undone. See
+  "Rejecting an order or a version" below for what it does and does not stop.
 - **策略** has three tabs, kept in the address so a reload or a shared link keeps them:
   **运行中** (running), **已保存** (saved) and, when there are any, **旧版** (version 1
   strategies). When a strategy or the signer has been tightened, **交易状态** (trading state)
@@ -497,6 +502,30 @@ The block under the rows is the file itself, comments included.
 | 单日亏损停止线 | `max_daily_loss` | No new order after losing this much in a day. |
 | 最低余额 | `min_balance` | No order that would leave the balance under this. |
 
+### Rejecting an order or a version
+
+Press **拒绝** on the review page, give a reason if you want the agent to know it, and
+confirm. The rejection is stored by the console in its own schema (`web.rejection`, one row
+per order or version, append-only for every role) under your signed-in account. It is the
+console's word only: no machine that holds a key reads it, so it can only take something
+away.
+
+- **An order.** The console never offers it for approval again and refuses an approval for
+  it, also from a page opened before you rejected it. The signing machine does not learn of
+  the rejection: the order keeps waiting there, its Telegram message stays, and it expires at
+  its `expires_at` (15 minutes after it was made, by default) with an `expired` receipt; until
+  then a strategy that has one live order at a time sends no other. The agent reads the
+  order as `rejected_by_human`, with your reason in `detail`, also after it expired. An
+  order you already approved cannot be rejected: undo it in Telegram during its hold.
+- **A strategy version.** It leaves the list for good: the console refuses to put it live,
+  and the agent cannot ask for it again; it must submit a new version. The strategy's state
+  is what it would be had nobody asked (草稿 for a first version, 已上线 with the approved
+  version still running, or 未上线), and the agent reads the rejection, with your reason, on
+  that version in `get_strategy`. A version whose passkey approval is already with the
+  signing machine cannot be rejected; one the signing machine refused, or you undid in its
+  hold, can.
+- **Rejecting is refused** for something no longer waiting, or already rejected.
+
 ### Connecting an agent (MCP)
 
 An outside agent works through the console's MCP endpoint, `https://<console>/api/mcp`
@@ -522,8 +551,9 @@ An outside agent works through the console's MCP endpoint, `https://<console>/ap
 What an agent can do with it: list and read its own strategies, manifest versions, code and
 settings; submit a code bundle; submit a manifest; ask you to enable a version; send an order
 request for an approved remote strategy and get its outcome in the answer; read an order by
-its request id. There is no tool that approves, enables, disables, enters a key or changes
-a limit, and a token is not a console sign-in. Everything an agent sends still waits for
+its request id, and see what you rejected, with your reason. There is no tool that approves,
+rejects, enables, disables, enters a key or changes a limit, and a token is not a console
+sign-in. Everything an agent sends still waits for
 your passkey.
 
 The console refuses an agent beyond `MCP_REQUESTS_PER_MINUTE` requests a minute, and beyond
@@ -895,6 +925,11 @@ then check that the console, the signer's receipts and OKX agree. The signer's O
 has only met a fake venue so far; this is its first contact with OKX.
 
 ## Assumptions to confirm
+
+- A rejection on the console is the console's word only, under your signed-in session, with
+  no passkey. The signing machine does not read it, so a rejected order waits there until it
+  expires. Making the signing machine decline it at once would mean it acts on a row it
+  cannot verify by signature; that is not done.
 
 - A request id that became an order stays that order for good. After the signing machine
   rejects an item, or you undo its approval, the agent or the hosted code needs a new

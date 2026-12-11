@@ -45,7 +45,7 @@
   "facts": {
     "enabled": "strategies.enabled (main database).",
     "approved": "strategies.approved_hash (main database): the manifest last approved, kept after a disable; null until one is.",
-    "requests": "The strategy's enable requests (main database enable_requests), each with its manifest's `previous`, read from the stored manifest, and when it was made. One whose manifest cannot be read is left out. The supervisor has no grant on this table and passes [].",
+    "requests": "The strategy's enable requests (main database enable_requests), each with its manifest's `previous`, read from the stored manifest, and when it was made. One whose manifest cannot be read is left out, and so is one whose manifest the human rejected on the console's approvals page (main database web.rejection): a rejected version is asked for no longer. The supervisor has no grant on either table and passes [].",
     "registration": "The strategy's latest registration (item store registrations): action, manifest hash (an enable's carried manifest, hashed), when it was submitted, and `decision`, the latest receipt that names it (status, detail, hold_ends), null until the signer decided anything; null when there is none.",
     "approval": "The signer's latest receipt naming the registration that put the approved manifest live (status, detail, hold_ends): strategies.approved_registration (main database), the enable the supervisor itself verified and applied, kept with approved_hash. Null when none is recorded or the signer has decided nothing about it. A registration the supervisor refused never becomes it.",
     "read_slots": "The read slots of the approved manifest; [] when nothing is approved.",
