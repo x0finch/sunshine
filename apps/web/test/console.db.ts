@@ -1408,6 +1408,79 @@ describe("the run board (#72)", () => {
     });
     expect((await refusal(console_.recentOrders("not a name")))[0]).toBe(404);
   });
+
+  test("reads how a strategy's equity and trading state changed (phase 2)", async () => {
+    const strategy = id("Hist");
+    const m = remote({ id: strategy, ...account() });
+    await agentStrategy(store.mainAdmin, {
+      id: strategy,
+      agent: "agent-hist",
+      subaccount: m.subaccount,
+      manifest: { hash: hashOf(m), body: m },
+    });
+    // As the risk monitor writes them: a sample a minute, a record of each tightening.
+    for (const [ts, equity] of [
+      ["2026-06-14T23:00:00Z", "1.0"],
+      ["2026-06-15T06:59:00Z", "1.1"],
+      ["2026-06-15T07:00:00Z", "1.2"],
+      ["2026-06-15T07:30:00Z", "1.3"],
+      ["2026-06-15T11:00:00Z", "1.25"],
+    ]) {
+      await main(
+        "INSERT INTO equity_snapshots (strategy, ts, equity, margin_ratio) VALUES ($1, $2, $3, 0.1)",
+        [strategy, ts, equity],
+      );
+    }
+    await main(
+      "INSERT INTO risk_events (strategy, ts, rule, detail, outcome) VALUES " +
+        "($1, '2026-06-15T08:00:00Z', 'trading_state', 'loss', 'REDUCING'), " +
+        "($1, '2026-06-15T09:00:00Z', 'trading_state', 'margin', 'HALTED'), " +
+        "($1, '2026-06-15T09:30:00Z', 'leverage', 'too high', 'rejected')",
+      [strategy],
+    );
+    await main(
+      "INSERT INTO trading_state (strategy, state, reason, updated_at) " +
+        "VALUES ($1, 'ACTIVE', 'resumed', '2026-06-15T10:00:00Z')",
+      [strategy],
+    );
+
+    const now = new Date("2026-06-15T12:00:00Z");
+    const history = await console_.runHistory(strategy, "1d", now);
+    // The last sample of each five minutes, since a day before.
+    expect(history.range).toBe("1d");
+    expect(history.curve.map((p) => p.equity)).toEqual([1.0, 1.1, 1.2, 1.3, 1.25]);
+    // Midnight in Vancouver (UTC-7 in June) was 07:00 UTC.
+    expect(history.opening).toBe("1.2");
+    // The resume, then the tightenings newest first; not the rejected order.
+    expect(history.states.map((c) => [c.state, c.reason])).toEqual([
+      ["ACTIVE", "resumed"],
+      ["HALTED", "margin"],
+      ["REDUCING", "loss"],
+    ]);
+    // An hour a point over the week; an unknown range reads as a week.
+    const week = await console_.runHistory(strategy, "1y", now);
+    expect(week.range).toBe("7d");
+    expect(week.curve.map((p) => p.equity)).toEqual([1.0, 1.1, 1.3, 1.25]);
+    expect((await refusal(console_.runHistory("not a name", "1d", now)))[0]).toBe(404);
+
+    const facts = await console_.runBoard(now);
+    expect(facts.opening[strategy]).toBe("1.2");
+    expect(facts.trend.filter((p) => p.strategy === strategy).map((p) => p.equity)).toEqual([
+      "1.0",
+      "1.1",
+      "1.3",
+      "1.25",
+    ]);
+  });
+
+  test("the console reads the history and never writes it", async () => {
+    for (const table of ["equity_snapshots", "risk_events"]) {
+      await asRole(store.mainAdmin, "arb_console", `SELECT count(*) FROM ${table}`);
+      await expect(
+        asRole(store.mainAdmin, "arb_console", `DELETE FROM ${table}`),
+      ).rejects.toThrow();
+    }
+  });
 });
 
 describe("the console shutting down", () => {

@@ -24,6 +24,7 @@ import {
 import { errors, validator } from "@sunshine/signer/schema";
 import type { Json } from "../json.ts";
 import { publishSecsOf, type LiveStrategy } from "../run-board.ts";
+import { curveOf, isRange, midnight, RANGES, stateHistory } from "../run-history.ts";
 import {
   deriveState,
   stateText,
@@ -79,6 +80,8 @@ const MAX_REASON = 500;
 const MAX_SETTINGS_BYTES = 64 * 1024;
 const RECIPIENT = { trade: "signer", read: "supervisor" } as const;
 const RECENT = 100;
+/** How many changes of trading state a run page lists. */
+const STATE_HISTORY = 20;
 // An order request's answer waits this long for its host; then the agent reads it later.
 const ANSWER_WAIT_MS = 5000;
 const ANSWER_POLL_MS = 200;
@@ -704,13 +707,47 @@ export class ConsoleService {
    */
   async runBoard(now: Date = new Date()) {
     const put = (await this.t.strategies()).filter((s) => s.kind === "agent" && s.enabled);
-    const [strategies, accounts, tightened, ordersToday] = await Promise.all([
+    const week = new Date(now.getTime() - RANGES["7d"].secs * 1000).toISOString();
+    const [strategies, accounts, tightened, ordersToday, opening, trend] = await Promise.all([
       Promise.all(put.map((s) => this.live(s))),
       this.t.accounts(),
       this.t.tightened(),
       this.t.opensAcceptedOn(now.toISOString().slice(0, 10)),
+      this.t.equityAt(midnight(now.getTime())),
+      this.t.equitySince(week, RANGES["7d"].step),
     ]);
-    return { strategies, accounts, tightened, ordersToday, now: now.toISOString() };
+    return {
+      strategies,
+      accounts,
+      tightened,
+      ordersToday,
+      opening,
+      trend: trend.map((p) => ({ strategy: p.strategy, equity: p.equity })),
+      now: now.toISOString(),
+    };
+  }
+
+  /**
+   * How one strategy's equity and trading state changed: its equity over the range, the first
+   * sample since local midnight, and each change of its trading state.
+   */
+  async runHistory(id: string, range: unknown, now: Date = new Date()) {
+    const s = STRATEGY_ID.test(id) ? await this.strategy(id) : null;
+    if (s === null) throw notFound(id);
+    const r = isRange(range) ? range : "7d";
+    const since = new Date(now.getTime() - RANGES[r].secs * 1000).toISOString();
+    const [points, opening, tightenings, current] = await Promise.all([
+      this.t.equitySince(since, RANGES[r].step, s.id),
+      this.t.equityAt(midnight(now.getTime())),
+      this.t.tightenings(s.id, STATE_HISTORY),
+      this.t.stateNow(s.id),
+    ]);
+    return {
+      range: r,
+      curve: curveOf(points),
+      opening: opening[s.id] ?? null,
+      states: stateHistory(tightenings, current),
+    };
   }
 
   /** The latest orders of every strategy, or of one, for the run pages. */

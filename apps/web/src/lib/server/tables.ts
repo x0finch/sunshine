@@ -101,6 +101,20 @@ export interface RecentOrder {
   fill: { size: string; avg_price: string } | null;
 }
 
+/** A strategy's equity at one instant, as its host's risk monitor sampled it. */
+export interface EquityPoint {
+  strategy: string;
+  ts: string;
+  equity: string;
+}
+
+/** One change of a strategy's trading state: a tightening its risk monitor recorded, or the row now. */
+export interface StateChange {
+  ts: string;
+  state: string;
+  reason: string;
+}
+
 export interface ReceiptRow {
   item: string;
   status: string;
@@ -222,6 +236,17 @@ export interface ConsoleTables {
   opensAcceptedOn(day: string): Promise<Record<string, number>>;
   /** The latest orders, one row each with its latest receipt, of one strategy or of all. */
   recentOrders(limit: number, strategy?: string): Promise<RecentOrder[]>;
+  /**
+   * Equity since an instant, the last sample in each `stepSecs` bucket, oldest first; of one
+   * strategy or of all.
+   */
+  equitySince(since: string, stepSecs: number, strategy?: string): Promise<EquityPoint[]>;
+  /** Each strategy's first equity sample at or after an instant. */
+  equityAt(since: string): Promise<Record<string, string>>;
+  /** The tightenings the strategy's risk monitor recorded, newest first. */
+  tightenings(strategy: string, limit: number): Promise<StateChange[]>;
+  /** The strategy's trading-state row as it is now; null when it has none. */
+  stateNow(strategy: string): Promise<StateChange | null>;
 }
 
 const iso = (t: Date | string | null): string =>
@@ -859,5 +884,44 @@ export class PgConsoleTables implements ConsoleTables {
         fill: r.fill ?? null,
       };
     });
+  }
+
+  // History of state and returns ------------------------------------------------------------
+
+  async equitySince(since: string, stepSecs: number, strategy?: string): Promise<EquityPoint[]> {
+    const rows = await this.rows<{ strategy: string; ts: Date; equity: string }>(
+      "SELECT strategy, max(ts) AS ts, (array_agg(equity ORDER BY ts DESC))[1]::text AS equity " +
+        "FROM equity_snapshots WHERE ts >= $1 AND ($3::text IS NULL OR strategy = $3) " +
+        "GROUP BY strategy, date_bin(make_interval(secs => $2), ts, 'epoch'::timestamptz) " +
+        "ORDER BY strategy, ts",
+      [since, stepSecs, strategy ?? null],
+    );
+    return rows.map((r) => ({ strategy: r.strategy, ts: iso(r.ts), equity: r.equity }));
+  }
+
+  async equityAt(since: string): Promise<Record<string, string>> {
+    const rows = await this.rows<{ strategy: string; equity: string }>(
+      "SELECT DISTINCT ON (strategy) strategy, equity::text AS equity FROM equity_snapshots " +
+        "WHERE ts >= $1 ORDER BY strategy, ts",
+      [since],
+    );
+    return Object.fromEntries(rows.map((r) => [r.strategy, r.equity]));
+  }
+
+  async tightenings(strategy: string, limit: number): Promise<StateChange[]> {
+    const rows = await this.rows<{ ts: Date; state: string; reason: string }>(
+      "SELECT ts, outcome AS state, detail AS reason FROM risk_events " +
+        "WHERE strategy = $1 AND rule = 'trading_state' ORDER BY ts DESC, id DESC LIMIT $2",
+      [strategy, limit],
+    );
+    return rows.map((r) => ({ ts: iso(r.ts), state: r.state, reason: r.reason }));
+  }
+
+  async stateNow(strategy: string): Promise<StateChange | null> {
+    const [row] = await this.rows<{ ts: Date; state: string; reason: string }>(
+      "SELECT updated_at AS ts, state, reason FROM trading_state WHERE strategy = $1",
+      [strategy],
+    );
+    return row === undefined ? null : { ts: iso(row.ts), state: row.state, reason: row.reason };
   }
 }

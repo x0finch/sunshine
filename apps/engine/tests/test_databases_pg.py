@@ -212,6 +212,9 @@ def test_the_console_role_reads_and_appends_what_it_shows_and_the_control_api_ro
         conn.execute("SELECT count(*) FROM strategy_accounts")
         # It shows a halted strategy's state and reason for a passkey resume (#48 A4).
         conn.execute("SELECT state, reason FROM trading_state")
+        # It shows how equity and the trading state changed (#72 phase 2).
+        conn.execute("SELECT count(*) FROM equity_snapshots")
+        conn.execute("SELECT count(*) FROM risk_events")
         refused = []
         for statement in (
             "SELECT sealed FROM strategy_secrets",

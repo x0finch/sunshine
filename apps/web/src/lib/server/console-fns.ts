@@ -194,3 +194,19 @@ export const listRecentOrders = createServerFn({ method: "GET" })
     await signedIn();
     return shown(() => consoleService().recentOrders(data));
   });
+
+/** How one strategy's equity and trading state changed over a range (`1d`, `7d`, `30d`). */
+export const getRunHistory = createServerFn({ method: "GET" })
+  .validator((input: { id: string; range?: string }) => input)
+  .handler(async ({ data }) => {
+    await signedIn();
+    return shown(() => consoleService().runHistory(data.id, data.range));
+  });
+
+/** Every order of one strategy with each step it went through, newest first. */
+export const listOrderTimeline = createServerFn({ method: "GET" })
+  .validator((id: string) => id)
+  .handler(async ({ data }) => {
+    await signedIn();
+    return shown(() => consoleService().humanOrders(data));
+  });
