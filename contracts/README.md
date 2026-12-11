@@ -144,9 +144,10 @@ lists `held` cases (`"by": "held"`): a registration, the manifests a reader hold
 
 ## Key library
 
-Not yet accepted anywhere: nothing stores, routes or shows these records, and key request
-version 2 stays the way keys arrive until the holders and the console take them. Keys entered
-by key request version 2 are not carried over: they are entered into the library again.
+The signer accepts trade adds and removes and the supervisor read-only ones, each reporting
+their status (below); the console does not take these records yet, no binding is accepted
+anywhere, and key request version 2 stays the way a strategy's keys arrive. Keys entered by key request
+version 2 are not carried over: they are entered into the library again.
 
 A strategy's slots no longer each get a key of their own. A human adds keys to one library,
 and points each slot of an approved manifest at one of them. On screen the library is grouped
@@ -208,6 +209,17 @@ supervisor (each with its own refusals and alerts):
 - a re-check that finds a definite refusal marks the key `venue_refused` and takes it out of
   use; only a new add or binding, each signed with a passkey, puts it back. A venue that does
   not answer changes only `checked_at` and `reason`.
+
+The supervisor (`apps/engine/src/arb/supervisor/library.py`) takes a `library_key` record
+addressed to `supervisor` from the item store's `key_requests`, routed on the body's `type`
+whatever the row's `role`. It keeps its keys and their status in the main database: `library_keys` holds each key sealed under its master key with the key id bound in,
+which only `arb_supervisor` reaches; `library_status` holds the status rows, which
+`arb_console` may only read. A record that does not match the contract or is addressed to the
+signer is refused with an alert and no status row. Any other refusal is a `refused` row for a
+key it does not hold; for a key it holds, the row stays as it is and only the alert goes out,
+so a request that does not verify never changes what a held key's row says. A refusal because
+the venue did not answer leaves the request unused, so the same signed request may pass
+later. No library key is handed to a strategy process before bindings.
 
 Vectors: `vectors/library_key.json` (with the test keys that open its envelopes, the key ids
 of its test API keys, and `opened` cases a recipient refuses once it has opened the

@@ -524,3 +524,70 @@ def test_a_resume_never_overwrites_a_state_that_tightened_after_its_check(main_d
         alerts.append,
     )
     assert plain.tick() == ["SmaStrike-002"]
+
+
+def test_the_key_library_is_held_across_a_restart_and_the_console_reads_only_its_status(
+    main_db: str,
+) -> None:
+    from arb.items.contracts import key_id
+    from arb.supervisor.library import PgLibraryTables
+    from tests.test_key_library import READ_ADD, READ_KEY_ID, add_request, supervisor
+    from tests.test_supervisor import SoftPasskey
+
+    migrate(main_db)
+    tables, p = PgLibraryTables(_as(main_db, "arb_supervisor")), SoftPasskey()
+    first = supervisor(tables=tables, p=p)
+    first.ask(READ_ADD["request"])
+    first.intake.tick()
+    # A request that does not verify leaves the held key's row as it is.
+    first.ask(add_request("test-library-swapped-key", named_id=READ_KEY_ID))
+    first.intake.tick()
+    restarted = supervisor(tables=PgLibraryTables(_as(main_db, "arb_supervisor")), p=p)
+    report = {s.key_id: s.record() for s in restarted.library.start()}
+    assert restarted.alerts == []
+    assert report[READ_KEY_ID]["state"] == "stored"
+    assert report[READ_KEY_ID]["request"] == READ_ADD["request"]["id"]
+    assert report[READ_KEY_ID]["reported"]["perm"] == ["read_only"]
+    held = restarted.held_key()
+    assert held is not None and held.secret == READ_ADD["opened"]["secret"]
+    with psycopg.connect(main_db) as conn:
+        used = conn.execute(
+            "SELECT count(*) FROM key_requests_used WHERE id = %s", (READ_ADD["request"]["id"],)
+        ).fetchone()
+        sealed = conn.execute("SELECT sealed FROM library_keys").fetchone()
+    assert used == (1,)
+    assert sealed is not None and READ_ADD["opened"]["secret"] not in sealed[0]
+    # A key the venue says can trade is refused, and only its status is written.
+    restarted.venue.perm = "read_only,trade"
+    restarted.ask(add_request("test-library-trading-key"))
+    restarted.intake.tick()
+    assert list(restarted.tables.sealed()) == [READ_KEY_ID]
+
+    with psycopg.connect(_as(main_db, "arb_console"), autocommit=True) as conn:
+        shown = conn.execute("SELECT key_id, state, uid, okx_label FROM library_status").fetchall()
+        reason = conn.execute(
+            "SELECT reason FROM library_status WHERE key_id = %s",
+            (key_id("test-library-trading-key"),),
+        ).fetchone()
+        refused = []
+        for statement in (
+            "SELECT sealed FROM library_keys",
+            "SELECT key_id FROM library_keys",
+            "DELETE FROM library_keys",
+            "UPDATE library_status SET state = 'removed'",
+            "DELETE FROM library_status",
+            "INSERT INTO library_status (key_id, state, checked_at, request) "
+            f"VALUES ('{'ab' * 32}', 'removed', now(), '{'ab' * 32}')",
+            "INSERT INTO key_requests_used (id, expires_at) VALUES ('x', now())",
+        ):
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                conn.execute(statement)
+            refused.append(statement)
+    assert sorted(shown) == sorted(
+        [
+            (READ_KEY_ID, "stored", "448811", "sun-read"),
+            (key_id("test-library-trading-key"), "refused", "448811", "sun-read"),
+        ]
+    )
+    assert reason == ("the key can trade",)
+    assert len(refused) == 7

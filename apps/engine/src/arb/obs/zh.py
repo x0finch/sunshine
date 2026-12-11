@@ -584,3 +584,11 @@ def resumed(strategy: str, was: str, seen: str) -> str:
 
 def receipts_broken(why: str) -> str:
     return f"⛔ 签名机回执链校验失败，所有策略已停止 · {why}\n需人工核查后重启进程管理器"
+
+
+def library_key_refused(fingerprint: str, reason: str) -> str:
+    return f"🔑 密钥库只读密钥被拒绝 · {fingerprint or '未知'}\n{reason}"
+
+
+def library_key_unusable(fingerprint: str, problem: str) -> str:
+    return f"🔑 密钥库只读密钥无法使用 · {fingerprint}\n{problem}"
