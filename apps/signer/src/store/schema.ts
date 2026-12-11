@@ -130,6 +130,23 @@ export const closeRequests = pgTable("close_requests", {
 });
 
 /**
+ * A human's passkey-signed request to pause or resume one strategy's new positions
+ * (pause_request.schema.json), as the console stores it (#72). Only the supervisor reads it: it
+ * verifies the passkey itself, holds it, and writes strategy_pause in the main database.
+ */
+export const pauseRequests = pgTable("pause_requests", {
+  pos: bigserial("pos", { mode: "number" }).primaryKey(),
+  id: char("id", { length: 64 }).notNull().unique(),
+  strategy: text("strategy").notNull(),
+  body: jsonb("body").notNull(),
+  credentialId: text("credential_id").notNull(),
+  authenticatorData: text("authenticator_data").notNull(),
+  clientDataJson: text("client_data_json").notNull(),
+  signature: text("signature").notNull(),
+  submittedAt: timestamp("submitted_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/**
  * A human's undo of a request still in its hold (#72): no signature, recorded. The console
  * appends one from its undo button and the signer one from its Telegram button; the signer and
  * the supervisor each drop the request from their hold when they see it. One row per request.

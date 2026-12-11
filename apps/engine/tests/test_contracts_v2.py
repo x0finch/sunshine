@@ -25,6 +25,7 @@ from arb.items.contracts import (
     manifest_problems,
     opened_key_problem,
     order_request_problems,
+    pause_request_problems,
     registration_v2_problems,
     resume_problems,
     subaccount_uid_problem,
@@ -108,6 +109,20 @@ def test_a_valid_close_request_is_accepted(case: dict[str, Any]) -> None:
 def test_an_invalid_close_request_is_refused(case: dict[str, Any]) -> None:
     assert close_request_problems(case["record"]) != []
     assert validator("close_request").is_valid(case["record"]) == (case["by"] == "code")
+
+
+PAUSE_REQUESTS = load("pause_request.json")
+
+
+@named(PAUSE_REQUESTS["valid"])
+def test_a_valid_pause_request_is_accepted(case: dict[str, Any]) -> None:
+    assert pause_request_problems(case["pause_request"]) == []
+
+
+@named(PAUSE_REQUESTS["invalid"])
+def test_an_invalid_pause_request_is_refused(case: dict[str, Any]) -> None:
+    assert pause_request_problems(case["record"]) != []
+    assert validator("pause_request").is_valid(case["record"]) == (case["by"] == "code")
 
 
 RESUMES = load("resume.json")

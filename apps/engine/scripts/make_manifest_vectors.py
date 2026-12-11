@@ -384,6 +384,39 @@ def close_requests() -> dict[str, Any]:
     }
 
 
+def pause_requests() -> dict[str, Any]:
+    body = {
+        "version": 1,
+        "type": "pause_request",
+        "strategy": "SmaStrike-002",
+        "action": "pause",
+        "nonce": "00112233445566778899aabbccddeeff",
+        "expires_at": "2026-12-09T09:10:00Z",
+    }
+
+    def rec(b: dict[str, Any]) -> dict[str, Any]:
+        return {"id": body_hash(b), "body": b}
+
+    return {
+        "description": (
+            "Pause requests (contracts/schemas/pause_request.schema.json): the passkey signs the "
+            "id. One strategy; pause or resume its new positions."
+        ),
+        "valid": [
+            {"name": "pause", "pause_request": rec(body)},
+            {"name": "resume", "pause_request": rec(body | {"action": "resume"})},
+        ],
+        "invalid": [
+            invalid("no strategy", rec(changed(body, "strategy", ...))),
+            invalid("every strategy", rec(body | {"strategy": "*"})),
+            invalid("another action", rec(body | {"action": "close"})),
+            invalid("no expiry", rec(changed(body, "expires_at", ...))),
+            invalid("a nonce too short", rec(body | {"nonce": "0011"})),
+            invalid("an id that is not the body's hash", {"id": "0" * 64, "body": body}, "code"),
+        ],
+    }
+
+
 def items(key: Ed25519PrivateKey) -> dict[str, Any]:
     open_item = {
         "version": 2,
@@ -542,6 +575,7 @@ def main() -> None:
     write("order_request.json", order_requests())
     write("resume.json", resumes())
     write("close_request.json", close_requests())
+    write("pause_request.json", pause_requests())
     print(f"wrote version 2 vectors to {OUT}")
 
 

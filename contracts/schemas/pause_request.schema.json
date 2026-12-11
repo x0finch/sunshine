@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sunshine.local/contracts/pause_request.schema.json",
+  "title": "A human's request to pause or resume one strategy's new positions, signed once",
+  "description": "The body's id (SHA-256 of its RFC 8785 encoding) is the passkey challenge. The supervisor verifies the passkey itself and holds the request for the approval hold, during which it can be undone without a signature; then it adds or removes the strategy's row in strategy_pause. A pause is refused when the strategy is paused already and a resume when it is not: the request says what the human saw. Pausing stops new positions only; holding, closing and the warden's own checks go on. The request must reach the supervisor before `expires_at`, at most 15 minutes after it was made. Each id acts once.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "body"],
+  "properties": {
+    "id": { "$ref": "defs.schema.json#/$defs/hash" },
+    "body": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "type", "strategy", "action", "nonce", "expires_at"],
+      "properties": {
+        "version": { "const": 1 },
+        "type": { "const": "pause_request" },
+        "strategy": { "$ref": "defs.schema.json#/$defs/strategy" },
+        "action": { "enum": ["pause", "resume"] },
+        "nonce": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+        "expires_at": { "$ref": "defs.schema.json#/$defs/timestamp" }
+      }
+    }
+  }
+}

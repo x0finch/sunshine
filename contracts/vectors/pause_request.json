@@ -1,0 +1,123 @@
+{
+  "description": "Pause requests (contracts/schemas/pause_request.schema.json): the passkey signs the id. One strategy; pause or resume its new positions.",
+  "valid": [
+    {
+      "name": "pause",
+      "pause_request": {
+        "id": "9476c805a723119a85764c219459e2d5e13e9988acef1b14b42399bd72005224",
+        "body": {
+          "version": 1,
+          "type": "pause_request",
+          "strategy": "SmaStrike-002",
+          "action": "pause",
+          "nonce": "00112233445566778899aabbccddeeff",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    },
+    {
+      "name": "resume",
+      "pause_request": {
+        "id": "c2faef52f9898397192cfa3ca5540ca7beabf048d1199250b57ad5636f765697",
+        "body": {
+          "version": 1,
+          "type": "pause_request",
+          "strategy": "SmaStrike-002",
+          "action": "resume",
+          "nonce": "00112233445566778899aabbccddeeff",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "no strategy",
+      "by": "schema",
+      "record": {
+        "id": "d4107b409f0148bf87a934fcb2f57760196ddad71244e59f4a569c0099a63d1a",
+        "body": {
+          "version": 1,
+          "type": "pause_request",
+          "action": "pause",
+          "nonce": "00112233445566778899aabbccddeeff",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    },
+    {
+      "name": "every strategy",
+      "by": "schema",
+      "record": {
+        "id": "aca82e1aa34279dd0f075618171b34c049034443e0cde68f37b710189b9928c5",
+        "body": {
+          "version": 1,
+          "type": "pause_request",
+          "strategy": "*",
+          "action": "pause",
+          "nonce": "00112233445566778899aabbccddeeff",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    },
+    {
+      "name": "another action",
+      "by": "schema",
+      "record": {
+        "id": "476b8c9d28261cb815a07e0c73f6d0276b250e58945130b30e0fdac0ffc37767",
+        "body": {
+          "version": 1,
+          "type": "pause_request",
+          "strategy": "SmaStrike-002",
+          "action": "close",
+          "nonce": "00112233445566778899aabbccddeeff",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    },
+    {
+      "name": "no expiry",
+      "by": "schema",
+      "record": {
+        "id": "cd2da7d22fb146f92d0f6a8046e218b3485f349fbbef44d91acf327c3a57e423",
+        "body": {
+          "version": 1,
+          "type": "pause_request",
+          "strategy": "SmaStrike-002",
+          "action": "pause",
+          "nonce": "00112233445566778899aabbccddeeff"
+        }
+      }
+    },
+    {
+      "name": "a nonce too short",
+      "by": "schema",
+      "record": {
+        "id": "d4f4649ad234caa8c53824aaedf7f58f6f33d9a7be6269d91dbe73c54218543f",
+        "body": {
+          "version": 1,
+          "type": "pause_request",
+          "strategy": "SmaStrike-002",
+          "action": "pause",
+          "nonce": "0011",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    },
+    {
+      "name": "an id that is not the body's hash",
+      "by": "code",
+      "record": {
+        "id": "0000000000000000000000000000000000000000000000000000000000000000",
+        "body": {
+          "version": 1,
+          "type": "pause_request",
+          "strategy": "SmaStrike-002",
+          "action": "pause",
+          "nonce": "00112233445566778899aabbccddeeff",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    }
+  ]
+}

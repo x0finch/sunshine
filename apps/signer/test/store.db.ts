@@ -505,6 +505,40 @@ describe("close requests (#72)", () => {
   });
 });
 
+describe("pause requests (#72)", () => {
+  const insert =
+    "INSERT INTO pause_requests (id, strategy, body, credential_id, authenticator_data, " +
+    "client_data_json, signature) VALUES ($1, $2, $3, 'c', 'a', 'd', 's')";
+  const body = { type: "pause_request", strategy: "SmaStrike-001" };
+
+  it("lets the console append, the supervisor read, and nobody change one", async () => {
+    await asRole(store.url, "item_console", insert, ["c".repeat(64), "SmaStrike-001", body]);
+    await expect(
+      asRole(store.url, "item_console", insert, ["d".repeat(64), "Other-001", body]),
+    ).rejects.toThrow(/pause_requests_strategy/);
+    await expect(
+      asRole(store.url, "item_console", insert, [
+        "e".repeat(64),
+        "SmaStrike-001",
+        { ...body, type: "close_request" },
+      ]),
+    ).rejects.toThrow(/pause_requests_strategy/);
+    const r = await asRole(store.url, "item_supervisor", "SELECT strategy FROM pause_requests");
+    expect(r.rows).toEqual([{ strategy: "SmaStrike-001" }]);
+    for (const role of ["item_signer", "item_engine"]) {
+      await expect(asRole(store.url, role, "SELECT * FROM pause_requests")).rejects.toThrow(
+        /permission denied/,
+      );
+    }
+    await expect(
+      asRole(store.url, "item_supervisor", insert, ["f".repeat(64), "SmaStrike-001", body]),
+    ).rejects.toThrow(/permission denied/);
+    await expect(asRole(store.url, "postgres", "DELETE FROM pause_requests")).rejects.toThrow(
+      /append-only/,
+    );
+  });
+});
+
 describe("request undos (#72)", () => {
   const insert = "INSERT INTO request_undos (request, undone_by) VALUES ($1, $2)";
 

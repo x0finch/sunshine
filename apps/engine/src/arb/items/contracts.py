@@ -232,3 +232,11 @@ def close_request_problems(request: Any) -> list[str]:
     if any(Decimal(p["contracts"]) == 0 for p in request["body"]["positions"]):
         return ["positions: zero contracts"]
     return []
+
+
+def pause_request_problems(request: Any) -> list[str]:
+    """Empty when the pause request is well formed and its id is its body's hash."""
+    problems = _schema_problems("pause_request", request)
+    if not problems and body_hash(request["body"]) != request["id"]:
+        problems.append("id: not the hash of the body")
+    return problems
