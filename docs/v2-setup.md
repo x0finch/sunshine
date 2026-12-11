@@ -214,7 +214,9 @@ the one that counts). It goes into the manifest, so your passkey approves it wit
 everything else; the review page and the signer's Telegram confirmation show it next to the
 subaccount's name. Every key entered later is checked against it: the signer and the
 supervisor each ask OKX which account a key belongs to, and refuse a key of another account
-or of the main account. **提交审核** stores the template's code, the
+or of the main account; the signer asks again for each stored trade key when it starts. A
+UID another strategy holds is refused, whatever the subaccount's name, and a later version
+of the strategy cannot change it. **提交审核** stores the template's code, the
 settings and the manifest in the main database, as submitted by you, and opens the
 manifest's review page. The form cannot raise a cap: the signer and the gate still apply
 `config/risk*.yaml` and their own rules. Within a few seconds the supervisor makes the
@@ -309,10 +311,12 @@ the hash of its content in the main database (`manifests`, `code_bundles`,
 `strategy_settings`), and nobody can change or remove a stored row, not even the database
 owner. The console records which agent submitted each and shows an agent only its own.
 An agent may also ask for its manifest to be enabled; that only puts it on the console's list
-(`enable_requests`) and changes nothing else. No two strategies share a subaccount:
-the console refuses a manifest in another strategy's subaccount, and the supervisor and
-the signer each refuse to put one live there, from what each holds. A row left by the
-retired version 1 console holds none. One agent may have at
+(`enable_requests`) and changes nothing else. No two strategies share a subaccount, by
+name or by `subaccount_uid`: the console refuses a manifest whose subaccount name or uid is
+another strategy's, and the supervisor and the signer each refuse to put one live there,
+from what each holds. A new version keeps its strategy's subaccount name and uid; a new
+subaccount is a new strategy. A row left by the retired version 1 console holds neither. One
+agent may have at
 most `AGENT_MAX_STRATEGIES` strategies (20) and store at most `AGENT_MAX_STORED` versions
 (500); raise them on the console if an agent needs more.
 

@@ -232,6 +232,20 @@ def subaccount_owner(strategy: Strategy, others: Iterable[Strategy]) -> str | No
     return None
 
 
+def held_manifests(
+    strategies: Iterable[Strategy], store: ManifestStore
+) -> dict[str, dict[str, Any] | None]:
+    """The manifest last approved for each strategy, live or taken off, as the uid rule reads it.
+
+    Only a manifest names a uid, so a retired `rule` row holds none, as it holds no subaccount.
+    """
+    return {
+        s.id: stored_manifest(store, s.approved_hash)
+        for s in strategies
+        if s.kind != "rule" and s.approved_hash is not None
+    }
+
+
 class StrategyBook:
     """Keeps the strategy list in step: item keys made, registrations applied."""
 
@@ -284,6 +298,7 @@ class StrategyBook:
                         strategy.item_public_key,
                         strategy.approved_hash,
                         subaccount_owner(strategy, current.values()),
+                        held_manifests(current.values(), self._manifests),
                     )
                 reason = check_registration_v2(
                     row.id,

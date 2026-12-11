@@ -31,6 +31,7 @@ import { PgConsoleTables } from "@/lib/server/tables";
 import { remote } from "./helpers/agent-reads.ts";
 import {
   agentStrategy,
+  asAdmin,
   freshDatabases,
   listen,
   useDatabases,
@@ -68,6 +69,7 @@ let host: Host;
 /** What the strategy's host does while the console waits for its answer. */
 let hostRound: () => Promise<void> = async () => {};
 let subaccounts = 0;
+const main = (text: string) => asAdmin(store.mainAdmin, text);
 
 function recorded(service: ConsoleService): ConsoleService {
   return new Proxy(service, {
@@ -386,6 +388,16 @@ describe("the tools an agent is offered", () => {
     expect(described("submit_order_request")).toContain("passkey approval");
     expect(described("submit_order_request")).toContain("10-second hold");
   });
+
+  test("name every field a manifest needs, the subaccount's uid included", async () => {
+    const url = await endpoint();
+    const a = await identity();
+
+    const { tools } = await (await connect(url, a.token)).listTools();
+    const input = tools.find((t) => t.name === "submit_manifest")?.inputSchema;
+
+    expect(JSON.stringify(input?.properties?.manifest)).toContain("subaccount_uid");
+  });
 });
 
 describe("an identity that is no longer good", () => {
@@ -671,6 +683,26 @@ describe("what the console refuses", () => {
     expect(textOf(missing)).toBe("Refused (404): not found: Other-1");
     expect(textOf(notLive)).toBe("Refused (403): Idle-1 is not live: a human has not approved it");
     expect(textOf(invalid)).toMatch(/^Refused \(400\): not a manifest: /);
+  });
+
+  test("refuses a manifest on another strategy's subaccount uid under a name of its own", async () => {
+    const url = await endpoint();
+    const [a, b] = [await identity(), await identity()];
+    await liveRemote("Held-1", a.id);
+    const held = remote({ id: "Held-1" }).subaccount_uid as string;
+    const client = await connect(url, b.token);
+    const before = await main("SELECT count(*)::int AS n FROM manifests");
+
+    const result = await client.callTool({
+      name: "submit_manifest",
+      arguments: { manifest: remote({ id: "Taker-1", subaccount: "sub-taker-1" }) },
+    });
+
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toBe(`Refused (400): subaccount uid ${held} is another strategy's`);
+    expect(textOf(result)).not.toContain("Held-1");
+    expect(await main("SELECT count(*)::int AS n FROM manifests")).toEqual(before);
+    expect(await main("SELECT 1 FROM strategies WHERE id = 'Taker-1'")).toEqual([]);
   });
 
   test("tells the agent nothing of a database that fails, and that sending again is safe", async () => {

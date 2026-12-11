@@ -12,6 +12,7 @@ import {
   registrationV2Problems,
   resumeProblems,
   schemaAccepts,
+  subaccountUidProblem,
   type CodeBundle,
   type Manifest,
 } from "../src/contracts.ts";
@@ -105,6 +106,17 @@ describe("registration, version 2", () => {
   it.each(registrations.invalid as Invalid[])("refuses $name", (c) => {
     expect(registrationV2Problems(c.record)).not.toEqual([]);
     expect(schemaAccepts["registration.v2"](c.record)).toBe(c.by === "code");
+  });
+  it.each(
+    registrations.held as {
+      name: string;
+      held: Record<string, Manifest>;
+      registration: any;
+      problem: string | null;
+    }[],
+  )("by what a reader holds: $name", (c) => {
+    expect(registrationV2Problems(c.registration)).toEqual([]);
+    expect(subaccountUidProblem(c.registration.body.manifest, c.held)).toBe(c.problem);
   });
   it("refuses a version 1 registration: version 1 is retired", () => {
     const body = {
