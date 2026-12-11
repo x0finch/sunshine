@@ -138,6 +138,10 @@ class LibraryTables(Protocol):
         """Every binding, ended ones included."""
         ...
 
+    def applied(self, request_id: str) -> bool:
+        """Whether a binding with this id was ever applied here."""
+        ...
+
     def store(self, sealed: str, status: Status, expires_at: datetime) -> None:
         """Hold the sealed key, mark the request used and write its status, all or nothing."""
         ...
@@ -219,6 +223,11 @@ class PgLibraryTables:
         with psycopg.connect(self._dsn) as conn:
             self._mark_used(conn, request_id, expires_at)
 
+    def applied(self, request_id: str) -> bool:
+        with psycopg.connect(self._dsn) as conn:
+            r = conn.execute("SELECT 1 FROM key_bindings_applied WHERE request=%s", (request_id,))
+            return r.fetchone() is not None
+
     def bindings(self) -> list[Binding]:
         with psycopg.connect(self._dsn) as conn:
             rows = conn.execute(
@@ -285,6 +294,12 @@ class PgLibraryTables:
                     "key_id=EXCLUDED.key_id, request=EXCLUDED.request, "
                     "bound_at=EXCLUDED.bound_at, ended_at=NULL, ended=NULL",
                     (b.strategy, b.slot, b.key_id, b.request, b.bound_at),
+                )
+            if rows:
+                conn.execute(
+                    "INSERT INTO key_bindings_applied (request, applied_at) VALUES (%s,%s) "
+                    "ON CONFLICT DO NOTHING",
+                    (request_id, rows[0].bound_at),
                 )
             self._mark_used(conn, request_id, expires_at)
 

@@ -640,6 +640,7 @@ def test_key_bindings_survive_a_restart_and_the_console_only_reads_them(main_db:
             "INSERT INTO key_bindings (strategy, slot, key_id, request, bound_at) "
             f"VALUES ('{SID}', 'alt-read', '{kid}', '{'ab' * 32}', now())",
             "UPDATE library_status SET bound_strategy = 'x', bound_slot = 'y'",
+            "SELECT request FROM key_bindings_applied",
         ):
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
                 conn.execute(statement)
@@ -659,6 +660,15 @@ def test_key_bindings_survive_a_restart_and_the_console_only_reads_them(main_db:
             )
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             conn.execute("DELETE FROM key_bindings")
+        # Both bindings applied are recorded, and a record is never changed or taken back.
+        applied = conn.execute("SELECT count(*) FROM key_bindings_applied").fetchone()
+        assert applied == (2,)
+        for statement in (
+            "DELETE FROM key_bindings_applied",
+            "UPDATE key_bindings_applied SET applied_at = now()",
+        ):
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                conn.execute(statement)
         with pytest.raises(psycopg.errors.CheckViolation):
             conn.execute(
                 "UPDATE library_status SET bound_strategy = 'x', bound_slot = 'y' "

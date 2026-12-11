@@ -78,6 +78,7 @@ class MemoryLibrary:
         self.keys: dict[str, str] = {}
         self.status: dict[str, Status] = {}
         self.used_ids: set[str] = set()
+        self.applied_ids: set[str] = set()
         self.slots: dict[tuple[str, str], Binding] = {}
 
     def used(self, request_id: str) -> bool:
@@ -96,7 +97,12 @@ class MemoryLibrary:
             self.status[st.key_id] = st
         for b in rows:
             self.slots[(b.strategy, b.slot)] = b
+        if rows:
+            self.applied_ids.add(request_id)
         self.used_ids.add(request_id)
+
+    def applied(self, request_id: str) -> bool:
+        return request_id in self.applied_ids
 
     def _end(self, b: Binding) -> None:
         now = self.slots.get((b.strategy, b.slot))

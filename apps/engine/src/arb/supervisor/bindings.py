@@ -139,10 +139,9 @@ class KeyBindings:
         rows = self._own_rows(rows)
         if not rows:
             return "ignored: no read slot of the binding reached the supervisor"
-        if any(b.request == first.id for b in self._tables.bindings()) and self._tables.used(
-            first.id
-        ):
-            # Delivered again after it applied: its slots were bound, so it is not refused.
+        if self._tables.applied(first.id):
+            # Delivered again after it applied (also after a newer binding replaced it): its
+            # slots were bound, so it is not refused.
             log.warning(f"key binding {first.id[:12]}: delivered again after it applied")
             return "ignored: the binding already applied"
         try:

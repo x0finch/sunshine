@@ -352,8 +352,12 @@ def test_a_binding_that_does_not_hold_leaves_the_slot_as_it_was(s: Supervisor, c
     if case == "expired":
         s.clock.at = NOW + timedelta(minutes=11)
     if case == "replayed":
+        # Refused once its passkey verified (the venue then said the key can withdraw), so it
+        # is used up: replayed once the venue allows the key, it is refused again. A replay of
+        # a binding that applied is taken away without a refusal (test below).
+        s.venue.says(OTHER_KEY, perm="read_only,withdraw")
         s.bind(binding)
-        s.bind(s.binding({"main-read": first}, nonce="3"))
+        s.venue.says(OTHER_KEY, perm="read_only")
         assert s.handed() == READ_API
         before = s.alerts[:]
     if case == "expires too late":
@@ -643,3 +647,18 @@ def test_a_refused_remove_of_a_bound_key_cannot_be_replayed_after_the_take_off(
     assert "request already used" in s.alerts[-1]
     assert s.status(kid)["state"] == "stored"  # type: ignore[index]
     assert s.read_keys.read_key(SID, "main-read") is not None
+
+
+def test_a_late_row_of_a_binding_a_newer_one_replaced_is_not_refused_nor_applied(
+    s: Supervisor,
+) -> None:
+    first_key, second_key = s.add(READ_API), s.add(OTHER_KEY)
+    first = s.binding({"main-read": first_key})
+    s.bind(first)
+    s.bind(s.binding({"main-read": second_key}))
+    assert s.handed() == OTHER_KEY
+    before = s.alerts[:]
+    assert s.bind(first) == []
+    assert s.requests.items == []
+    assert s.alerts == before
+    assert s.handed() == OTHER_KEY

@@ -24,6 +24,16 @@ ALTER TABLE library_status
     ADD CONSTRAINT library_status_bound CHECK ((bound_strategy IS NULL) = (bound_slot IS NULL)),
     ADD CONSTRAINT library_status_bound_stored CHECK (state = 'stored' OR bound_strategy IS NULL);
 
+-- Every binding the supervisor applied, by id, kept after a newer binding replaces it in its
+-- slot: a late row of an older binding is then recognised as applied, not refused.
+CREATE TABLE key_bindings_applied (
+    request     text PRIMARY KEY CHECK (request ~ '^[0-9a-f]{64}$'),
+    applied_at  timestamptz NOT NULL
+);
+
+REVOKE ALL ON key_bindings_applied FROM PUBLIC;
+GRANT SELECT, INSERT ON key_bindings_applied TO arb_supervisor;
+
 REVOKE ALL ON key_bindings FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON key_bindings TO arb_supervisor;
 GRANT SELECT ON key_bindings TO arb_console;
