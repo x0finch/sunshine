@@ -310,9 +310,22 @@ export const KIND_WORD: Record<string, string> = {
   cancel: "撤单",
 };
 
+/**
+ * The status an order's timeline shows for a signer receipt. A close the signer let through
+ * without an approval, under a human's close request (#72), is accepted with the detail
+ * `close request <id>`: it shows as let through, not as signed after an approval.
+ */
+export function receiptStatus(status: string, detail: string | null): string {
+  return status === "accepted" && detail !== null && /^close request [0-9a-f]{64}$/.test(detail)
+    ? LET_THROUGH
+    : status;
+}
+export const LET_THROUGH = "let_through";
+
 /** A signer receipt's status, as the run pages name it. */
 export const RECEIPT_WORD: Record<string, string> = {
   accepted: "已签名",
+  [LET_THROUGH]: "平仓请求放行",
   rejected: "被拒",
   sent: "已发送",
   working: "挂单中",

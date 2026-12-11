@@ -3,7 +3,17 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { describe, expect, test } from "vite-plus/test";
-import { buildCloseRequest, buildPauseRequest, closePositions, holdLeft } from "@/lib/requests";
+import {
+  buildCloseRequest,
+  buildPauseRequest,
+  closePositions,
+  holdLeft,
+  outcomeLine,
+  signerDecimal,
+  stage,
+  waitingWord,
+  type HeldRequest,
+} from "@/lib/requests";
 
 const CONTRACTS = new URL("../../../contracts/", import.meta.url);
 const vector = (name: string) =>
@@ -42,6 +52,112 @@ describe("a close request", () => {
       { instrument: "BTC-USD-261225-90000-P", side: "short", contracts: "2" },
       { instrument: "BTC-USD-261225-95000-C", side: "long", contracts: "1.5" },
     ]);
+  });
+});
+
+describe("a position's size", () => {
+  test.each([
+    ["-12", "12"],
+    ["-12.0", "12"],
+    ["12.000", "12"],
+    ["1.50", "1.5"],
+    ["0.5", "0.5"],
+    [".5", "0.5"],
+    ["007", "7"],
+    ["1E+1", "10"],
+    ["-1.5e2", "150"],
+    ["2.5E-1", "0.25"],
+    [" 3 ", "3"],
+  ])("%s is %s in the signer's books", (published, books) => {
+    expect(signerDecimal(published)).toBe(books);
+  });
+
+  test("anything else is left as it is, for the signer to refuse", () => {
+    expect(signerDecimal("abc")).toBe("abc");
+    expect(signerDecimal("-")).toBe("-");
+  });
+
+  test("a host's published position becomes the signer's form in the request", () => {
+    // What a warden publishes is str(Decimal) of what the venue said, venue suffix included.
+    expect(
+      closePositions([{ instrument: "BTC-USD-261225-90000-P.OKX", contracts: "-12.0" }]),
+    ).toEqual([{ instrument: "BTC-USD-261225-90000-P", side: "short", contracts: "12" }]);
+  });
+});
+
+describe("what became of a request", () => {
+  const stored = "2026-12-11T10:00:00.000Z";
+  const t = Date.parse(stored);
+  const close = (over: Partial<HeldRequest> = {}): HeldRequest => ({
+    id: "a".repeat(64),
+    kind: "close",
+    at: stored,
+    undone: false,
+    outcomes: {},
+    ...over,
+  });
+  const applied = { outcome: "applied" as const, reason: null, at: stored };
+
+  test("is held while the hold lasts, then waits for whoever has not said", () => {
+    expect(stage(close(), 10, t + 1_000)).toEqual({ kind: "held", left: 9 });
+    expect(stage(close(), 10, t + 10_000)).toEqual({
+      kind: "waiting",
+      on: ["signer", "supervisor"],
+    });
+    expect(waitingWord(["signer", "supervisor"])).toBe("等待签名机和引擎");
+    const one = close({ outcomes: { supervisor: applied } });
+    expect(stage(one, 10, t + 11_000)).toEqual({ kind: "waiting", on: ["signer"] });
+    expect(waitingWord(["signer"])).toBe("等待签名机");
+    expect(
+      stage(close({ outcomes: { signer: applied, supervisor: applied } }), 10, t + 11_000),
+    ).toEqual({
+      kind: "settled",
+    });
+  });
+
+  test("a pause or a resume waits for the engine only", () => {
+    expect(stage(close({ kind: "pause" }), 10, t + 10_000)).toEqual({
+      kind: "waiting",
+      on: ["supervisor"],
+    });
+    expect(waitingWord(["supervisor"])).toBe("等待引擎");
+    expect(
+      stage(close({ kind: "engine_resume", outcomes: { supervisor: applied } }), 10, t),
+    ).toEqual({
+      kind: "settled",
+    });
+  });
+
+  test("an undo or a refusal ends the countdown at once", () => {
+    expect(stage(close({ undone: true }), 10, t + 1_000).kind).toBe("waiting");
+    const refused = { outcome: "refused" as const, reason: "not live", at: stored };
+    expect(stage(close({ outcomes: { signer: refused } }), 10, t + 1_000)).toEqual({
+      kind: "waiting",
+      on: ["supervisor"],
+    });
+  });
+
+  test("is settled once past its lifetime, whoever said nothing", () => {
+    expect(stage(close(), 10, t + 16 * 60_000)).toEqual({ kind: "settled" });
+    expect(outcomeLine(close(), t + 16 * 60_000)).toBe("签名机：没有结果 · 引擎：没有结果");
+  });
+
+  test("is told as one line, the reason of a refusal included", () => {
+    const r = close({
+      outcomes: {
+        signer: applied,
+        supervisor: { outcome: "refused", reason: "Sma-001 is not a running strategy", at: stored },
+      },
+    });
+    expect(outcomeLine(r, t)).toBe(
+      "签名机：已生效 · 引擎：已拒绝（Sma-001 is not a running strategy）",
+    );
+    expect(outcomeLine(close({ kind: "pause" }), t)).toBe("引擎：等待中");
+    const undone = { outcome: "undone" as const, reason: null, at: stored };
+    const expired = { outcome: "expired" as const, reason: null, at: stored };
+    expect(outcomeLine(close({ outcomes: { signer: undone, supervisor: expired } }), t)).toBe(
+      "签名机：已撤销 · 引擎：已过期",
+    );
   });
 });
 

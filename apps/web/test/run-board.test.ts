@@ -11,6 +11,8 @@ import {
   needs,
   instrumentName,
   publishSecsOf,
+  RECEIPT_WORD,
+  receiptStatus,
   runBoard,
   runState,
   signedBtc,
@@ -262,5 +264,22 @@ describe("the run board's rail", () => {
 
   test("shows them all once asked", () => {
     expect(capped(items, true)).toEqual({ shown: items, more: 0 });
+  });
+});
+
+describe("receiptStatus (#72)", () => {
+  const request = "ab".repeat(32);
+
+  test("a close let through under a close request shows as let through", () => {
+    const status = receiptStatus("accepted", `close request ${request}`);
+    expect(status).toBe("let_through");
+    expect(RECEIPT_WORD[status]).toBe("平仓请求放行");
+  });
+
+  test("any other receipt keeps its status", () => {
+    expect(receiptStatus("accepted", null)).toBe("accepted");
+    expect(receiptStatus("accepted", "close request not-a-hash")).toBe("accepted");
+    expect(receiptStatus("rejected", `close request ${request}`)).toBe("rejected");
+    expect(receiptStatus("sent", null)).toBe("sent");
   });
 });

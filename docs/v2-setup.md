@@ -133,6 +133,12 @@ as `item_console`), `BETTER_AUTH_URL` (its public URL), `BETTER_AUTH_SECRET`,
 `SIGNER_INTAKE_PUBLIC_KEY`,
 `SUPERVISOR_INTAKE_PUBLIC_KEY`. **Release** deploys it (section 2); the command in `apps/web/fly.toml` deploys it by hand.
 
+Optional: `APPROVAL_HOLD_SECONDS` (10 by default), the same value as the engine's and the
+signer's `approval_hold_seconds`. The console only estimates the hold with it: on a run page a
+pause, resume or close counts it down, and then says 等待签名机 or 等待引擎 until the signer
+and the supervisor record what became of the request (`request_outcomes`). If it differs, the
+countdown is wrong; the hold itself is not.
+
 Removed in this version: `ENGINE_URL`, `ENGINE_CONTROL_TOKEN`, `WEB_DATABASE_URL` and
 `WEB_DATABASE_OWNER_URL` on the console; `CONTROL_DATABASE_URL`, `ENGINE_CONTROL_TOKEN`,
 `ENGINE_CONTROL_HOST`, `ENGINE_CONTROL_PORT` and `REMOTE_SOCK_DIR` on the engine. Unset them

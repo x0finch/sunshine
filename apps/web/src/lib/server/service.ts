@@ -25,7 +25,7 @@ import {
 } from "@sunshine/signer/contracts";
 import { errors, validator } from "@sunshine/signer/schema";
 import type { Json } from "../json.ts";
-import { publishSecsOf, type LiveStrategy } from "../run-board.ts";
+import { publishSecsOf, receiptStatus, type LiveStrategy } from "../run-board.ts";
 import { curveOf, isRange, midnight, RANGES } from "../run-history.ts";
 import {
   deriveState,
@@ -285,7 +285,11 @@ function itemView(
   const later: OrderEvent[] = [];
   const own = receipts.filter((r) => r.item === written.id);
   for (const r of own) {
-    const event: OrderEvent = { status: r.status, at: r.ts, orderId: written.id };
+    const event: OrderEvent = {
+      status: receiptStatus(r.status, r.detail),
+      at: r.ts,
+      orderId: written.id,
+    };
     const detail = r.detail ?? (r.fill === null ? null : `${r.fill.size} at ${r.fill.avg_price}`);
     if (detail) event.detail = detail;
     later.push(event);
@@ -694,13 +698,16 @@ export class ConsoleService {
    * requests still in the hold. The hold is the console's estimate: the signer and the
    * supervisor each start theirs when they read the request, within a round of this.
    */
+  /**
+   * What a run page's buttons need: whether new positions are paused, the latest requests with
+   * what became of each, and the hold as this console estimates it (`APPROVAL_HOLD_SECONDS`, as
+   * the engine's): the page counts it down, then waits for the signer and the engine to say.
+   */
   async controls(strategy: string, now: Date = new Date()) {
     const holdSecs = approvalHoldSecs();
-    // Kept a little past the hold, so a request carried out shows until the next read.
-    const since = new Date(now.getTime() - (holdSecs + 30) * 1000);
     const [paused, requests] = await Promise.all([
       this.t.paused(strategy),
-      this.t.requestsSince(strategy, since),
+      this.t.latestRequests(strategy, 4),
     ]);
     return { paused, holdSecs, requests, now: now.toISOString() };
   }

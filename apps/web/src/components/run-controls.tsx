@@ -1,7 +1,10 @@
 // A live strategy's operator actions (#72): pause or resume new positions, resume trading, and
 // close now. Each is signed with the passkey once, stored for the signer and the supervisor,
 // and held by them for the hold period; during the hold its pill counts down and undoes it, with
-// no signature. The page never writes the engine's rows: it only stores the request.
+// no signature. Once this console's estimate of the hold has run out, the pill says whom it waits
+// for until the signer and the supervisor say what became of it (request_outcomes), and a line
+// under the pills shows what each said about the latest request. The page never writes the
+// engine's rows: it only stores the request.
 import { Button, StatefulButton } from "@sunshine/ui/components/motion/button";
 import { cn } from "@sunshine/ui/lib/utils";
 import { Fingerprint } from "@sunshine/ui/icons";
@@ -15,8 +18,12 @@ import {
   buildCloseRequest,
   buildPauseRequest,
   closePositions,
-  holdLeft,
   type HeldRequest,
+  outcomeLine,
+  REQUEST_WORD,
+  stage,
+  type Stage,
+  waitingWord,
 } from "@/lib/requests";
 import { buildEngineResume } from "@/lib/resume";
 import type { Trading } from "@/lib/run-board";
@@ -92,20 +99,32 @@ export function RunControls(props: {
   const [ask, setAsk] = useState<Ask | null>(null);
   const now = useServerNow(controls.now);
 
-  const inHold = controls.requests.filter(
-    (r) => !r.undone && holdLeft(r.at, controls.holdSecs, now) > 0,
-  );
-  const held = (slot: "left" | "close") => inHold.find((r) => SLOT[r.kind] === slot) ?? null;
+  // Requests come newest first: each pill follows the newest request of its own kind.
+  const latest = (slot: "left" | "close") =>
+    controls.requests.find((r) => SLOT[r.kind] === slot) ?? null;
+  const at = (slot: "left" | "close"): { r: HeldRequest; s: Stage } | null => {
+    const r = latest(slot);
+    return r === null ? null : { r, s: stage(r, controls.holdSecs, now) };
+  };
+  const slots = { left: at("left"), close: at("close") };
   const left: Ask = trading !== "ACTIVE" ? "trade" : controls.paused ? "resume" : "pause";
   const positions = closePositions(props.positions);
+  const last = controls.requests[0] ?? null;
 
-  // When a hold ends, read again: the pill returns to its state, the history shows the change.
-  const holding = inHold.length;
+  // When a hold ends, read again; while a request waits for its outcome, read again every few
+  // seconds, until the signer and the supervisor have said what became of it.
+  const holding = [slots.left, slots.close].filter((x) => x?.s.kind === "held").length;
+  const waiting = [slots.left, slots.close].some((x) => x?.s.kind === "waiting");
   const was = useRef(holding);
   useEffect(() => {
     if (holding < was.current) void router.invalidate();
     was.current = holding;
   }, [holding, router]);
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setInterval(() => void router.invalidate(), 3000);
+    return () => clearInterval(timer);
+  }, [waiting, router]);
 
   const sign = (which: Ask) =>
     action.run(
@@ -148,19 +167,23 @@ export function RunControls(props: {
     );
 
   const pill = (slot: "left" | "close", which: Ask, disabled = false) => {
-    const h = held(slot);
-    if (h !== null)
+    const h = slots[slot];
+    if (h?.s.kind === "held")
       return (
         <StatefulButton
           variant="secondary"
-          {...action.button(`undo:${h.id}`)}
-          onClick={() => void undo(h)}
+          {...action.button(`undo:${h.r.id}`)}
+          onClick={() => void undo(h.r)}
         >
-          <span className="font-mono tabular-nums text-muted-foreground">
-            {`${holdLeft(h.at, controls.holdSecs, now)} s`}
-          </span>
+          <span className="font-mono tabular-nums text-muted-foreground">{`${h.s.left} s`}</span>
           撤销
         </StatefulButton>
+      );
+    if (h?.s.kind === "waiting")
+      return (
+        <Button variant="secondary" disabled>
+          {waitingWord(h.s.on)}
+        </Button>
       );
     return (
       <Button
@@ -180,13 +203,23 @@ export function RunControls(props: {
       {pill("close", "close", positions.length === 0)}
     </>
   );
+  // What the signer and the supervisor said became of the latest request; display only.
+  const outcome = last !== null && (
+    <p className="text-sm text-muted-foreground" data-testid="request-outcome">
+      {`${REQUEST_WORD[last.kind]} · ${outcomeLine(last, now)}`}
+    </p>
+  );
 
   return (
     <>
       {/* Wide: in the header, on the right. Phone: two pills fixed above the navigation. */}
-      <div className="hidden items-center gap-3 md:flex">{pills}</div>
-      <div className="fixed inset-x-0 bottom-[calc(max(1rem,env(safe-area-inset-bottom))+5rem)] z-20 flex justify-center gap-3 md:hidden">
-        {pills}
+      <div className="hidden flex-col items-end gap-2 md:flex">
+        <div className="flex items-center gap-3">{pills}</div>
+        {outcome}
+      </div>
+      <div className="fixed inset-x-0 bottom-[calc(max(1rem,env(safe-area-inset-bottom))+5rem)] z-20 flex flex-col items-center gap-2 px-4 text-center md:hidden">
+        <div className="flex justify-center gap-3">{pills}</div>
+        {outcome}
       </div>
       {action.error !== null && ask === null && (
         <p className="text-sm text-destructive">{action.error}</p>
@@ -222,6 +255,7 @@ export function RunControls(props: {
                       {`${p.side === "short" ? "-" : ""}${p.contracts}`}
                     </Row>
                   ))}
+                  <Row label="之后">暂停开仓，直到你恢复</Row>
                 </Rows>
               </>
             ) : (

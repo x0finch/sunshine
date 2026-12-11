@@ -2,7 +2,7 @@
 // list, what agents submitted and the release's risk files; the item store holds items, the
 // signing machine's receipts and what the console appends there (approvals, registrations,
 // key requests, order requests). Nothing here decides anything: `service.ts` does.
-import { and, asc, desc, eq, gte, inArray, isNull, notExists, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, notExists, sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import type pg from "pg";
 import {
@@ -14,13 +14,14 @@ import {
   pauseRequests,
   receipts,
   registrations,
+  requestOutcomes,
   requestUndos,
   resumes,
   signerPasskey,
   signerStatus,
 } from "@sunshine/signer/store/schema";
 import type { Json } from "../json.ts";
-import type { HeldRequest } from "../requests.ts";
+import type { HeldRequest, Outcome } from "../requests.ts";
 import type { AccountRow } from "../run-board.ts";
 import type { KeyReceipt } from "../strategy-state.ts";
 import type { ItemStore } from "./db.ts";
@@ -221,8 +222,11 @@ export interface ConsoleTables {
   insertPauseRequest(id: string, strategy: string, body: Json, a: Assertion): Promise<void>;
   /** An undo of a request in its hold; a request undone already keeps its first undo. */
   insertUndo(request: string, by: string): Promise<void>;
-  /** The strategy's close, pause and resume requests stored since `since`, newest first. */
-  requestsSince(strategy: string, since: Date): Promise<HeldRequest[]>;
+  /**
+   * The strategy's latest close, pause and resume requests, newest first, at most `limit`, each
+   * with what the signer and the supervisor said became of it (request_outcomes).
+   */
+  latestRequests(strategy: string, limit: number): Promise<HeldRequest[]>;
   /** The strategy's latest registration, with the signer's latest receipt about it. */
   latestRegistration(strategy: string): Promise<RegistrationRow | null>;
   /** The signer's latest receipt naming a registration; null before it decided anything. */
@@ -677,7 +681,7 @@ export class PgConsoleTables implements ConsoleTables {
     );
   }
 
-  async requestsSince(strategy: string, since: Date): Promise<HeldRequest[]> {
+  async latestRequests(strategy: string, limit: number): Promise<HeldRequest[]> {
     const undone = (id: AnyPgColumn) =>
       sql<boolean>`EXISTS (SELECT 1 FROM ${requestUndos} WHERE ${requestUndos.request} = ${id})`;
     const [closes, pauses, engineResumes] = await Promise.all([
@@ -688,7 +692,9 @@ export class PgConsoleTables implements ConsoleTables {
           undone: undone(closeRequests.id),
         })
         .from(closeRequests)
-        .where(and(eq(closeRequests.strategy, strategy), gte(closeRequests.submittedAt, since))),
+        .where(eq(closeRequests.strategy, strategy))
+        .orderBy(desc(closeRequests.pos))
+        .limit(limit),
       this.store
         .select({
           id: pauseRequests.id,
@@ -697,7 +703,9 @@ export class PgConsoleTables implements ConsoleTables {
           undone: undone(pauseRequests.id),
         })
         .from(pauseRequests)
-        .where(and(eq(pauseRequests.strategy, strategy), gte(pauseRequests.submittedAt, since))),
+        .where(eq(pauseRequests.strategy, strategy))
+        .orderBy(desc(pauseRequests.pos))
+        .limit(limit),
       this.store
         .select({ id: resumes.id, at: resumes.submittedAt, undone: undone(resumes.id) })
         .from(resumes)
@@ -706,11 +714,12 @@ export class PgConsoleTables implements ConsoleTables {
             eq(resumes.target, "engine"),
             // A resume of every strategy (`*`) shows on each strategy's page too.
             sql`${resumes.body}->>'strategy' IN (${strategy}, '*')`,
-            gte(resumes.submittedAt, since),
           ),
-        ),
+        )
+        .orderBy(desc(resumes.pos))
+        .limit(limit),
     ]);
-    const held: HeldRequest[] = [
+    const held: Omit<HeldRequest, "outcomes">[] = [
       ...closes.map((r) => ({
         id: r.id,
         kind: "close" as const,
@@ -730,7 +739,37 @@ export class PgConsoleTables implements ConsoleTables {
         undone: r.undone,
       })),
     ];
-    return held.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+    const latest = held.sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).slice(0, limit);
+    const said =
+      latest.length === 0
+        ? []
+        : await this.store
+            .select({
+              request: requestOutcomes.request,
+              writer: requestOutcomes.writer,
+              outcome: requestOutcomes.outcome,
+              reason: requestOutcomes.reason,
+              at: requestOutcomes.at,
+            })
+            .from(requestOutcomes)
+            .where(
+              inArray(
+                requestOutcomes.request,
+                latest.map((r) => r.id),
+              ),
+            );
+    return latest.map((r) => {
+      const outcomes: HeldRequest["outcomes"] = {};
+      for (const o of said) {
+        if (o.request !== r.id || (o.writer !== "signer" && o.writer !== "supervisor")) continue;
+        outcomes[o.writer] = {
+          outcome: o.outcome as Outcome["outcome"],
+          reason: o.reason,
+          at: o.at.toISOString(),
+        };
+      }
+      return { ...r, outcomes };
+    });
   }
 
   async insertRegistration(id: string, strategy: string, body: Json, a: Assertion) {

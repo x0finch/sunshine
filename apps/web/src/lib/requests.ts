@@ -36,8 +36,31 @@ export interface Signed<B> {
 }
 
 /**
- * The positions as the page shows them, in the form the close request names: one per
- * instrument, its side from the sign, never zero contracts.
+ * A decimal in the signer's own form, as its books write one: no sign, no exponent, no leading
+ * zeros, no trailing zeros after the point and no bare point ("-12.0" → "12", "1.50" → "1.5",
+ * "1E+1" → "10"). The signer compares a close request's positions to its books as text, so the
+ * host's published form ("-12.0", what the venue said) must be put in this one. Anything that is
+ * not a plain decimal is returned as it is, and the signer refuses the request.
+ */
+export function signerDecimal(text: string): string {
+  const m = /^[-+]?(\d*)(?:\.(\d*))?(?:[eE]([-+]?\d+))?$/.exec(text.trim());
+  if (m === null || (m[1] === "" && (m[2] ?? "") === "")) return text.trim();
+  let digits = m[1] + (m[2] ?? "");
+  let point = m[1].length + Number(m[3] ?? "0");
+  if (point < 0) {
+    digits = "0".repeat(-point) + digits;
+    point = 0;
+  }
+  if (point > digits.length) digits = digits.padEnd(point, "0");
+  const whole = digits.slice(0, point).replace(/^0+/, "") || "0";
+  const fraction = digits.slice(point).replace(/0+$/, "");
+  return fraction === "" ? whole : `${whole}.${fraction}`;
+}
+
+/**
+ * The positions as the page shows them, in the form the close request names and the signer's
+ * books hold: one per instrument without the venue suffix, its side from the sign, its size in
+ * the signer's decimal form, never zero contracts.
  */
 export function closePositions(positions: { instrument: string; contracts: string }[]) {
   return positions
@@ -45,7 +68,7 @@ export function closePositions(positions: { instrument: string; contracts: strin
     .map((p): ClosePosition => ({
       instrument: instrumentName(p.instrument),
       side: p.contracts.trim().startsWith("-") ? "short" : "long",
-      contracts: p.contracts.trim().replace(/^[-+]/, ""),
+      contracts: signerDecimal(p.contracts),
     }));
 }
 
@@ -81,16 +104,99 @@ export async function buildPauseRequest(
   return { id: await itemHash(body), body };
 }
 
-/** A request the console has stored and its hold, as the run page shows it. */
+/** Who holds a request and appends what became of it (request_outcomes). */
+export type Writer = "signer" | "supervisor";
+
+export interface Outcome {
+  outcome: "applied" | "refused" | "undone" | "expired";
+  reason: string | null;
+  at: string;
+}
+
+/** A request the console has stored, its hold and what became of it, as the run page shows it. */
 export interface HeldRequest {
   id: string;
   kind: "close" | "pause" | "resume" | "engine_resume";
   /** When the console stored it. */
   at: string;
+  /** Whether a human undid it here or in Telegram (request_undos). */
   undone: boolean;
+  /** What each of the signer and the supervisor reported, once it has. */
+  outcomes: Partial<Record<Writer, Outcome>>;
 }
 
 /** Seconds of the hold left for a request stored at `at`; 0 once it has ended. */
 export function holdLeft(at: string, holdSecs: number, now: number): number {
   return Math.max(0, Math.ceil((Date.parse(at) + holdSecs * 1000 - now) / 1000));
+}
+
+/** Who holds each kind of request: a close both, the others the supervisor only. */
+export const WRITERS: Record<HeldRequest["kind"], Writer[]> = {
+  close: ["signer", "supervisor"],
+  pause: ["supervisor"],
+  resume: ["supervisor"],
+  engine_resume: ["supervisor"],
+};
+
+/** How long a request may stay usable (as the signer and the supervisor take it). */
+const LIFETIME_MS = 15 * 60 * 1000;
+
+/**
+ * Where a request stands, as its pill shows it. Held: the hold, as this console estimates it, has
+ * not ended, nobody has refused it and it was not undone; its pill counts down and undoes it.
+ * Waiting: the estimate ran out and the writers named have not said what became of it. Settled:
+ * each has, or the request is past its lifetime, after which none ever will.
+ */
+export type Stage =
+  | { kind: "held"; left: number }
+  | { kind: "waiting"; on: Writer[] }
+  | { kind: "settled" };
+
+export function stage(r: HeldRequest, holdSecs: number, now: number): Stage {
+  const missing = WRITERS[r.kind].filter((w) => r.outcomes[w] === undefined);
+  if (missing.length === 0 || now - Date.parse(r.at) > LIFETIME_MS) return { kind: "settled" };
+  const ended = Object.values(r.outcomes).some((o) => o.outcome !== "applied");
+  const left = holdLeft(r.at, holdSecs, now);
+  if (left > 0 && !r.undone && !ended) return { kind: "held", left };
+  return { kind: "waiting", on: missing };
+}
+
+const WRITER_WORD: Record<Writer, string> = { signer: "签名机", supervisor: "引擎" };
+const OUTCOME_WORD: Record<Outcome["outcome"], string> = {
+  applied: "已生效",
+  refused: "已拒绝",
+  undone: "已撤销",
+  expired: "已过期",
+};
+export const REQUEST_WORD: Record<HeldRequest["kind"], string> = {
+  close: "平仓",
+  pause: "暂停开仓",
+  resume: "恢复开仓",
+  engine_resume: "恢复交易",
+};
+
+/** "等待签名机" / "等待引擎" / "等待签名机和引擎": what a request waits for once its hold is over. */
+export const waitingWord = (on: Writer[]): string =>
+  `等待${on.map((w) => WRITER_WORD[w]).join("和")}`;
+
+/**
+ * What became of a request at each of its writers, as one line: "签名机：已生效 · 引擎：已拒绝（…）".
+ * A writer that has not said is "等待中", or "没有结果" once the request is past its lifetime.
+ */
+export function outcomeLine(r: HeldRequest, now: number): string {
+  const stale = now - Date.parse(r.at) > LIFETIME_MS;
+  return WRITERS[r.kind]
+    .map((w) => {
+      const o = r.outcomes[w];
+      const word =
+        o === undefined
+          ? stale
+            ? "没有结果"
+            : "等待中"
+          : o.outcome === "refused" && o.reason !== null
+            ? `${OUTCOME_WORD.refused}（${o.reason}）`
+            : OUTCOME_WORD[o.outcome];
+      return `${WRITER_WORD[w]}：${word}`;
+    })
+    .join(" · ");
 }

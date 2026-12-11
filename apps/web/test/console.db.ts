@@ -1400,12 +1400,61 @@ describe("pause, close and undo from the run page (#72)", () => {
     ]);
   });
 
-  test("leaves out requests older than the hold", async () => {
+  test("shows what the signer and the supervisor each said became of a request", async () => {
     const strategy = await live();
     const close = await buildCloseRequest(strategy, position);
     await console_.closeRequest({ request: close, assertion: ASSERTION });
-    const later = new Date(Date.now() + 60 * 60_000);
-    expect((await console_.controls(strategy, later)).requests).toEqual([]);
+    expect((await console_.controls(strategy)).requests).toEqual([
+      expect.objectContaining({ id: close.id, kind: "close", outcomes: {} }),
+    ]);
+    const insert =
+      "INSERT INTO request_outcomes (request, strategy, writer, outcome, reason) VALUES ($1, $2, $3, $4, $5)";
+    await asAdmin(as(store.itemsAdmin, "item_signer"), insert, [
+      close.id,
+      strategy,
+      "signer",
+      "applied",
+      null,
+    ]);
+    await asAdmin(as(store.itemsAdmin, "item_supervisor"), insert, [
+      close.id,
+      strategy,
+      "supervisor",
+      "refused",
+      `${strategy} is not a running strategy`,
+    ]);
+    const [shown] = (await console_.controls(strategy)).requests;
+    expect(shown.outcomes).toEqual({
+      signer: { outcome: "applied", reason: null, at: expect.any(String) },
+      supervisor: {
+        outcome: "refused",
+        reason: `${strategy} is not a running strategy`,
+        at: expect.any(String),
+      },
+    });
+    // The console only reads them.
+    await expect(
+      asAdmin(as(store.itemsAdmin, "item_console"), insert, [
+        close.id,
+        strategy,
+        "signer",
+        "undone",
+        null,
+      ]),
+    ).rejects.toThrow(/permission denied/);
+  });
+
+  test("keeps the latest four requests, newest first", async () => {
+    const strategy = await live();
+    const ids: string[] = [];
+    for (let i = 0; i < 5; i++) {
+      const close = await buildCloseRequest(strategy, position);
+      await console_.closeRequest({ request: close, assertion: ASSERTION });
+      ids.push(close.id);
+    }
+    expect((await console_.controls(strategy)).requests.map((r) => r.id)).toEqual(
+      ids.slice(1).reverse(),
+    );
   });
 });
 
