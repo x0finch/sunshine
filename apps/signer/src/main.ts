@@ -8,6 +8,7 @@ import { configFromEnv, loadConfig } from "./config.ts";
 import { intakeKeyFromBase64 } from "./intake.ts";
 import { SignerResumes } from "./resume.ts";
 import { KeyIntake } from "./keys.ts";
+import { LibraryIntake } from "./library.ts";
 import { keyName } from "./ports.ts";
 import { VenueBook } from "./okx.ts";
 import { Runner } from "./runner.ts";
@@ -120,11 +121,29 @@ async function open() {
     telegram: bot,
     holdMs: config.holdMs,
   });
+  // The key library: adds and removes of trade keys. No library key is used for orders yet.
+  const l = new LibraryIntake({
+    store,
+    db,
+    masterKey,
+    venues,
+    intakeKey,
+    passkey: config.passkey,
+    egressIps: config.egressIps,
+    alerts,
+    now: () => new Date(),
+    telegram: bot,
+    halted: () => s.halted,
+  });
   await k.start();
   await s.start();
+  await l.start();
   signer = s;
   console.log(`signer started (${config.env}); halted=${s.halted ?? "no"}`);
   if (config.passkey === null) console.log("no passkey configured: every approval is refused");
+  if (config.egressIps === null) {
+    console.log("no egress IPs configured (SIGNER_EGRESS_IPS): every key library add is refused");
+  }
   // For the console's passkey page only; nothing reads it back.
   store
     .publishPasskey(config.passkey?.credentialId ?? null)
@@ -132,6 +151,7 @@ async function open() {
   return {
     tick: async () => {
       await k.tick();
+      await l.tick();
       await r.tick();
       await s.tick();
     },
