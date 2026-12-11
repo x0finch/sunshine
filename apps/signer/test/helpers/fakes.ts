@@ -19,6 +19,7 @@ export class MemoryStore implements ItemStore {
   approvals: StoredApproval[] = [];
   receiptRows: Sealed<ReceiptBody>[] = [];
   registrations: StoredRegistration[] = [];
+  undos = new Set<string>();
 
   addItem(record: unknown): void {
     this.items.push({ pos: this.items.length + 1, record: structuredClone(record) });
@@ -43,6 +44,13 @@ export class MemoryStore implements ItemStore {
   }
   async appendReceipt(r: Sealed<ReceiptBody>) {
     this.receiptRows.push(structuredClone(r));
+  }
+  /** The console's undo button (#72): one row in request_undos. */
+  addUndo(id: string): void {
+    this.undos.add(id);
+  }
+  async undone(ids: string[]) {
+    return new Set(ids.filter((id) => this.undos.has(id)));
   }
   statuses(item: string): string[] {
     return this.receiptRows.filter((r) => r.body.item === item).map((r) => r.body.status);

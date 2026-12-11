@@ -1001,6 +1001,7 @@ export class Signer {
       if (t?.state.matches("received")) this.early.set(a.item, a);
       else if (t !== undefined) await this.approval(t, a);
     }
+    await this.consoleUndos();
     // A close that arrived before its close request came into effect goes once it is.
     for (const t of [...this.byId.values()]) await this.letThrough(t);
     const now = this.deps.now().getTime();
@@ -1014,6 +1015,18 @@ export class Signer {
         await this.query(t);
       }
     }
+  }
+
+  /**
+   * An undo from the console (#72), recorded in request_undos under the item's id, voids an
+   * approval still in its hold exactly as the Telegram button does. One that arrives after the
+   * hold ended finds nothing in it and changes nothing.
+   */
+  private async consoleUndos(): Promise<void> {
+    const inHold = [...this.byId.values()].filter((t) => t.id !== null && t.state.matches(HOLD));
+    if (inHold.length === 0) return;
+    const undone = await this.deps.store.undone(inHold.map((t) => t.id ?? ""));
+    for (const t of inHold) if (undone.has(t.id ?? "")) await this.dispatch(t, { type: "UNDO" });
   }
 
   private async approval(t: Tracked, a: StoredApproval): Promise<void> {

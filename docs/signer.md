@@ -167,6 +167,10 @@ are in `v2-setup.md`.
   The first valid tap wins. A tap on an item not in its hold (still waiting, placed, ended,
   unknown) is answered and changes nothing. While the signer is halted every tap is
   answered "签名机已停止（收据链不符），不做任何改动" and nothing else happens.
+- The console's 撤销批准 (#72) records an undo in `request_undos` under the item's id, with no
+  signature. The signer reads it each tick and voids an item in its hold exactly as the button
+  does. An undo of an item that has left its hold changes nothing; one recorded while the
+  item still waits voids it once it is approved.
 - When the hold ends the rules are checked again, then the item is placed. An item that
   expires during the hold ends `expired`; an open or reprice meeting tighten-only is not
   placed; a strategy's cancel voids a held item like a waiting one; a halted signer places

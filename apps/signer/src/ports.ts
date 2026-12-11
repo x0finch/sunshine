@@ -92,6 +92,8 @@ export interface ItemStore {
   registrationsAfter(pos: number): Promise<StoredRegistration[]>;
   receipts(): Promise<Sealed<ReceiptBody>[]>;
   appendReceipt(receipt: Sealed<ReceiptBody>): Promise<void>;
+  /** Which of these ids a human undid from the console (request_undos, #72). */
+  undone(ids: string[]): Promise<Set<string>>;
 }
 
 export interface Alerts {
