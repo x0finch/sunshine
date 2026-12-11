@@ -14,6 +14,7 @@ import type {
   StoredRegistration,
 } from "../ports.ts";
 import type { ReceiptBody } from "../types.ts";
+import type { CloseRequestStore, StoredCloseRequest } from "../close-request.ts";
 import type { ResumeStore, StoredResume } from "../resume.ts";
 import {
   approvals,
@@ -22,12 +23,35 @@ import {
   libraryStatus,
   receipts,
   registrations,
+  closeRequests,
   resumes,
   signerPasskey,
   signerStatus,
 } from "./schema.ts";
 
-export class PgItemStore implements ItemStore, KeyRequestStore, ResumeStore, LibraryStatusStore {
+export class PgItemStore
+  implements ItemStore, KeyRequestStore, ResumeStore, LibraryStatusStore, CloseRequestStore
+{
+  /** Close requests after `pos`, oldest first (#72). */
+  async closeRequestsAfter(pos: number): Promise<StoredCloseRequest[]> {
+    const rows = await this.db
+      .select()
+      .from(closeRequests)
+      .where(gt(closeRequests.pos, pos))
+      .orderBy(asc(closeRequests.pos));
+    return rows.map((r) => ({
+      pos: r.pos,
+      id: r.id,
+      body: r.body,
+      assertion: {
+        credentialId: r.credentialId,
+        authenticatorData: r.authenticatorData,
+        clientDataJson: r.clientDataJson,
+        signature: r.signature,
+      },
+    }));
+  }
+
   /** The signer's resumes: row-level security shows it only those for the signer. */
   async resumes(): Promise<StoredResume[]> {
     const rows = await this.db.select().from(resumes).orderBy(asc(resumes.pos));

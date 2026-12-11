@@ -15,6 +15,7 @@ import type { Sealed } from "./codec.ts";
 import { HOLD, HoldClock, tapped } from "./hold.ts";
 import { orderMachine } from "./order.ts";
 import type { NoticeKind, OrderEvent, ReceiptStatus } from "./order.ts";
+import type { BookPosition } from "./close-request.ts";
 import { verifyApproval } from "./passkey.ts";
 import type { PasskeyConfig } from "./passkey.ts";
 import type {
@@ -97,6 +98,11 @@ export interface SignerDeps {
   tradeKeyHeld?: (subaccount: string, slot: string) => boolean;
   /** Whether a trade key for the strategy's slot was entered and is still being settled. */
   tradeKeyPending?: (strategy: string, slot: string) => boolean;
+  /**
+   * Whether a human's close request is in effect for a strategy (close-request.ts, #72). Absent:
+   * none is, and every close waits for an approval of its own.
+   */
+  closeRequests?: { inEffect(id: string, strategy: string): boolean } | null;
 }
 
 export const DEFAULT_HOLD_MS = 10_000;
@@ -520,6 +526,140 @@ export class Signer {
         };
   }
 
+  /** Whether the strategy is registered at the signer and not taken off. */
+  live(strategy: string): boolean {
+    return this.registration(strategy) !== undefined;
+  }
+
+  /**
+   * The strategy's positions in the signer's own books, by instrument: what its opens filled,
+   * less what closes of them filled, short for a sold open and long for a bought one. Only
+   * positions that are not flat; an instrument held both ways is netted.
+   */
+  books(strategy: string): BookPosition[] {
+    const sides = new Map<string, { long: string; short: string }>();
+    for (const [instrument, side, held] of this.heldOpens(strategy)) {
+      const was = sides.get(instrument) ?? { long: "0", short: "0" };
+      if (side === "sell") was.short = add(was.short, held);
+      else was.long = add(was.long, held);
+      sides.set(instrument, was);
+    }
+    const out: BookPosition[] = [];
+    for (const [instrument, { long, short }] of sides) {
+      const order = compareDecimal(long, short);
+      if (order === 0) continue;
+      out.push(
+        order > 0
+          ? { instrument, side: "long", contracts: subtract(long, short) }
+          : { instrument, side: "short", contracts: subtract(short, long) },
+      );
+    }
+    return out.sort((a, b) => a.instrument.localeCompare(b.instrument));
+  }
+
+  /** Per open chain of the strategy: its instrument, its side, and what it holds filled. */
+  private heldOpens(strategy: string): [string, "buy" | "sell", string][] {
+    const chains = new Map<Tracked, { filled: string; closed: string }>();
+    const chainOf = (root: Tracked) => {
+      let c = chains.get(root);
+      if (c === undefined) chains.set(root, (c = { filled: "0", closed: "0" }));
+      return c;
+    };
+    for (const c of this.rows.values()) {
+      if (c.item?.body.strategy !== strategy || c.order === null || c.state.matches("received")) {
+        continue;
+      }
+      const root = this.chainRoot(c);
+      if (root?.item == null) continue;
+      const action = root.item.body.action;
+      if (action.kind === "close") {
+        const parent = this.byId.get(action.parent);
+        const opened = parent === undefined ? undefined : this.chainRoot(parent);
+        if (opened !== undefined) {
+          const chain = chainOf(opened);
+          chain.closed = add(chain.closed, c.state.context.filled);
+        }
+        continue;
+      }
+      const chain = chainOf(root);
+      chain.filled = add(chain.filled, c.state.context.filled);
+    }
+    const out: [string, "buy" | "sell", string][] = [];
+    for (const [root, chain] of chains) {
+      const held = subtract(chain.filled, minimum(chain.closed, chain.filled));
+      if (root.order === null || compareDecimal(held, "0") === 0) continue;
+      out.push([root.order.instrument, root.order.side, held]);
+    }
+    return out;
+  }
+
+  /**
+   * Why a close, or a reprice of one, naming a close request may not go without an approval of
+   * its own, or null when it may (#72). The request must be in effect for the item's strategy;
+   * the item must reduce: a close, or a reprice of a close that names the same request; and on
+   * its instrument, what it and the strategy's other working closes may still fill must not pass
+   * the position the signer's own books hold. Anything else waits for an approval as before.
+   */
+  private letThroughRefusal(t: Tracked): string | null {
+    const item = t.item;
+    const action = item?.body.action;
+    if (item == null || t.order === null || action === undefined) return "no order";
+    if (action.kind !== "close" && action.kind !== "reprice") return "not a close";
+    const request = action.close_request;
+    if (request === undefined) return "names no close request";
+    const strategy = item.body.strategy;
+    if (this.deps.closeRequests?.inEffect(request, strategy) !== true) {
+      return "its close request is not in effect";
+    }
+    const root = this.root(t);
+    if (root?.kind !== "close") return "does not reduce";
+    if (root.close_request !== request) return "its close names another close request";
+    const instrument = t.order.instrument;
+    const book = this.books(strategy).find((p) => p.instrument === instrument);
+    if (book === undefined) return `no position in ${instrument} in the signer's books`;
+    // A sold open is closed by buying, a bought one by selling: the order must trade against it.
+    if ((book.side === "short") !== (t.order.side === "buy")) return "would not reduce";
+    const replaced = action.kind === "reprice" ? action.parent : null;
+    let working = this.unfilledClose(t);
+    for (const c of this.rows.values()) {
+      if (c === t || c.id === replaced || c.item?.body.strategy !== strategy) continue;
+      if (c.order?.instrument !== instrument || this.closes(c) === null) continue;
+      if (!(["holding", "atVenue"] as const).some((v) => c.state.matches(v))) continue;
+      working = add(working, this.unfilledClose(c));
+    }
+    if (compareDecimal(working, book.contracts) > 0) {
+      return `closes of ${working} would pass the ${book.contracts} held in ${instrument}`;
+    }
+    return null;
+  }
+
+  /** What a close may still fill: its size less what it filled. */
+  private unfilledClose(t: Tracked): string {
+    if (t.order === null) return "0";
+    const filled = t.state.context.filled;
+    return subtract(t.order.size, minimum(filled, t.order.size));
+  }
+
+  /**
+   * A close waiting for approval that names a close request in effect goes at once, after the
+   * rules (#72). One that may not waits for an approval of its own, as before.
+   */
+  private async letThrough(t: Tracked): Promise<void> {
+    if (!t.state.matches("awaitingApproval") || t.id === null || t.item === null) return;
+    const a = t.item.body.action;
+    if ((a.kind !== "close" && a.kind !== "reprice") || a.close_request === undefined) return;
+    if (this.letThroughRefusal(t) !== null) return;
+    const refusal = await this.refusal(t);
+    if (refusal !== null) {
+      await this.dispatch(t, { type: "DECLINE", reason: refusal });
+      return;
+    }
+    await this.dispatch(t, {
+      type: "LET_THROUGH",
+      detail: `close request ${shortCode(a.close_request)}`,
+    });
+  }
+
   /** The approved manifest of a strategy that is live by version 2, or null. */
   manifest(name: string): Manifest | null {
     return this.state.registry[name]?.manifest ?? null;
@@ -718,6 +858,8 @@ export class Signer {
       if (t?.state.matches("received")) this.early.set(a.item, a);
       else if (t !== undefined) await this.approval(t, a);
     }
+    // A close that arrived before its close request came into effect goes once it is.
+    for (const t of [...this.byId.values()]) await this.letThrough(t);
     const now = this.deps.now().getTime();
     for (const t of [...this.byId.values()]) {
       const waits = t.state.matches("awaitingApproval") || t.state.matches("holding");
@@ -839,6 +981,7 @@ export class Signer {
         : { type: "CHECK_FAILED", reason: refusal },
       spent,
     );
+    await this.letThrough(t);
   }
 
   /**

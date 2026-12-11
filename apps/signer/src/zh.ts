@@ -181,6 +181,27 @@ export const unbound = (strategy: string, slot: string, fingerprint: string, why
 export const resumeConfirm = (code: string, seen: string, holdSeconds: number) =>
   [`恢复签名机 ${code}`, `解除只减仓状态：${seen}`, holdLine(holdSeconds)].join("\n");
 
+/** A close request in its hold (#72): what it will close, then the hold. */
+export const closeConfirm = (
+  code: string,
+  strategy: string,
+  positions: { instrument: string; side: "long" | "short"; contracts: string }[],
+  holdSeconds: number,
+) =>
+  [
+    `平仓 ${code}`,
+    `${oneLine(strategy, 64)}：生效后一小时内，该策略的平仓单无需逐单批准`,
+    ...positions.map(
+      (p) =>
+        `${oneLine(p.instrument, 64)} ${p.side === "short" ? "空" : "多"} ${oneLine(p.contracts, 40)} 张`,
+    ),
+    holdLine(holdSeconds),
+  ].join("\n");
+
+/** A close request in effect ended: the strategy is flat, or its hour passed. */
+export const closeEnded = (code: string, why: "flat" | "hour") =>
+  `${code}\n平仓请求已结束：${why === "flat" ? "已无持仓" : "已满一小时"}`;
+
 const REQUEST = { applied: "已生效", undone: "已撤销，未生效", refused: "已拒绝" } as const;
 
 export const requestOutcome = (code: string, kind: keyof typeof REQUEST, detail?: string) =>

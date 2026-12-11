@@ -113,6 +113,23 @@ export const resumes = pgTable("resumes", {
 });
 
 /**
+ * A human's passkey-signed request to close one strategy's positions now
+ * (close_request.schema.json), as the console stores it (#72). The signer verifies the passkey
+ * itself and holds it; once in effect it places that strategy's closes that name it.
+ */
+export const closeRequests = pgTable("close_requests", {
+  pos: bigserial("pos", { mode: "number" }).primaryKey(),
+  id: char("id", { length: 64 }).notNull().unique(),
+  strategy: text("strategy").notNull(),
+  body: jsonb("body").notNull(),
+  credentialId: text("credential_id").notNull(),
+  authenticatorData: text("authenticator_data").notNull(),
+  clientDataJson: text("client_data_json").notNull(),
+  signature: text("signature").notNull(),
+  submittedAt: timestamp("submitted_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/**
  * Whether the signer is in tighten-only, and why: written by the signer for the console to know
  * what to offer. The signer never reads it back.
  */

@@ -1,4 +1,6 @@
+import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+import { PgItemStore } from "../src/store/pg.ts";
 import { asRole, freshStore } from "./helpers/db.ts";
 
 let store: { url: string; drop: () => Promise<void> };
@@ -461,6 +463,45 @@ describe("resumes and the signer's status", () => {
     await expect(
       asRole(store.url, "item_console", "UPDATE signer_status SET state = 'normal'"),
     ).rejects.toThrow(/permission denied/);
+  });
+});
+
+describe("close requests (#72)", () => {
+  const insert =
+    "INSERT INTO close_requests (id, strategy, body, credential_id, authenticator_data, " +
+    "client_data_json, signature) VALUES ($1, $2, $3, 'c', 'a', 'd', 's')";
+  const body = { type: "close_request", strategy: "SmaStrike-001" };
+
+  it("lets the console append, the signer and the supervisor read, and nobody change one", async () => {
+    await asRole(store.url, "item_console", insert, ["c".repeat(64), "SmaStrike-001", body]);
+    await expect(
+      asRole(store.url, "item_console", insert, ["d".repeat(64), "Other-001", body]),
+    ).rejects.toThrow(/close_requests_strategy/);
+    for (const role of ["item_signer", "item_supervisor"]) {
+      const r = await asRole(store.url, role, "SELECT strategy FROM close_requests");
+      expect(r.rows).toEqual([{ strategy: "SmaStrike-001" }]);
+    }
+    await expect(
+      asRole(store.url, "item_signer", insert, ["e".repeat(64), "SmaStrike-001", body]),
+    ).rejects.toThrow(/permission denied/);
+    await expect(asRole(store.url, "item_engine", "SELECT * FROM close_requests")).rejects.toThrow(
+      /permission denied/,
+    );
+    await expect(asRole(store.url, "postgres", "DELETE FROM close_requests")).rejects.toThrow(
+      /append-only/,
+    );
+  });
+
+  it("are read by the signer after a position, with the passkey's assertion", async () => {
+    const pool = new pg.Pool({ connectionString: store.url, max: 1 });
+    try {
+      const reader = new PgItemStore(pool);
+      const rows = await reader.closeRequestsAfter(0);
+      expect(rows.map((r) => [r.id, r.assertion.credentialId])).toEqual([["c".repeat(64), "c"]]);
+      expect(await reader.closeRequestsAfter(rows[0]!.pos)).toEqual([]);
+    } finally {
+      await pool.end();
+    }
   });
 });
 
