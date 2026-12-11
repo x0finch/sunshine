@@ -143,7 +143,8 @@ async function runBoard(page, strategy, shot) {
   await page.getByText("最近订单", { exact: true }).first().waitFor({ timeout: 15000 });
   await page.screenshot({ path: `${dir}/${shot}-run-page-phone.png`, fullPage: true });
   await page.goto(`${base}/`);
-  await page.getByRole("table", { name: "策略" }).waitFor({ timeout: 15000 });
+  // A phone lists the strategies instead of the table (#72 phone 1).
+  await page.getByRole("list", { name: "策略" }).waitFor({ timeout: 15000 });
   await page.screenshot({ path: `${dir}/${shot}-run-board-phone.png`, fullPage: true });
   // The phone's bar has three labelled tabs; the other sections and sign-out are under 我.
   await page.getByRole("link", { name: "我", exact: true }).click();
@@ -743,7 +744,9 @@ async function darkPass(page, name, shot, ready) {
 
   // The run board, a run page and its parameters, dark; the approval page was shown dark at step 7.
   await go(page, `${base}/`, "The console in dark mode follows the system's setting");
-  const board = () => page.getByRole("table", { name: "策略" }).waitFor({ timeout: 15000 });
+  // The table on a desktop, the list of strategies on a phone (#72 phone 1).
+  const board = () =>
+    page.locator('[aria-label="策略"]:visible').first().waitFor({ timeout: 15000 });
   await board();
   await darkPass(page, "run board", "15-run-board", board);
   await page.goto(`${base}/run/${halted}`);
