@@ -27,7 +27,7 @@ function context(
     ...over,
   };
   return {
-    env: "preview",
+    env: "demo",
     now: NOW,
     registration: (s) => (s === "SmaStrike-001" ? reg : undefined),
     parent: (id) => parents[id],
@@ -74,7 +74,9 @@ describe("checkItem", () => {
   it("rejects replays, gaps, other environments, other subaccounts and expired items", () => {
     expect(reason(seal(OPEN, KEY), context({ nextNonce: 8 }))).toMatch(/nonce 7, expected 8/);
     expect(reason(seal(OPEN, KEY), context({ nextNonce: 6 }))).toMatch(/nonce/);
-    expect(reason(seal({ ...OPEN, env: "release" }, KEY))).toMatch(/release/);
+    expect(reason(seal({ ...OPEN, env: "live" }, KEY))).toMatch(
+      /item is for live, this signer is demo/,
+    );
     expect(reason(seal({ ...OPEN, subaccount: "other" }, KEY))).toMatch(/subaccount/);
     expect(reason(seal({ ...OPEN, expires_at: "2026-12-08T09:00:00Z" }, KEY))).toBe("expired");
   });

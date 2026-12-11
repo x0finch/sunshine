@@ -19,8 +19,8 @@ from arb.items.client import ItemClient, PgItemTables
 
 log = logging.getLogger(__name__)
 
-# Items name the platform environment, not the venue's: preview runs on OKX demo.
-ITEM_ENVS = {"demo": "preview", "sandbox": "preview", "rehearsal": "preview", "live": "release"}
+# Items name only whether real funds trade: every environment but live runs on OKX demo.
+ITEM_ENVS = {"demo": "demo", "sandbox": "demo", "rehearsal": "demo", "live": "live"}
 
 
 def _required(name: str) -> str:

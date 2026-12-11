@@ -60,7 +60,8 @@
           "$ref": "defs.schema.json#/$defs/timestamp"
         },
         "env": {
-          "enum": ["preview", "release"]
+          "description": "demo trades on OKX demo trading, live with real funds. preview and release are the names items carried before 2026-12-11; the item store is append-only, so they stay readable, and a signer refuses them for any new order.",
+          "enum": ["demo", "live", "preview", "release"]
         },
         "subaccount": {
           "description": "Repeats the approved manifest's subaccount for the human and the signer's digest; the signer refuses an item whose subaccount is not the manifest's.",

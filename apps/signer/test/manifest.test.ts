@@ -65,7 +65,7 @@ function submit(action: ItemBody["action"], over: Partial<ItemBody> = {}): strin
     request_id: `req-${String(nonce).padStart(4, "0")}`,
     nonce: nonce++,
     expires_at: "2026-12-08T09:30:00Z",
-    env: "preview",
+    env: "demo",
     subaccount: SUB,
     action,
     ...over,
@@ -452,7 +452,7 @@ describe("keys and sequence", () => {
       strategy: STRATEGY,
       nonce: 0,
       expires_at: "2026-12-08T09:30:00Z",
-      env: "preview",
+      env: "demo",
       subaccount: SUB,
       action: { kind: "open", order: order({ size: "1" }) },
     } as ItemBody;

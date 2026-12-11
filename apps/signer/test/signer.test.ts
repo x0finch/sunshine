@@ -32,7 +32,7 @@ function signer(config: { passkey?: typeof passkey.config | null } = {}): Signer
     db,
     alerts: { alert: (m) => alerts.push(m) },
     receiptKey,
-    env: "preview",
+    env: "demo",
     strategies: new Map([
       [
         "SmaStrike-001",
@@ -61,7 +61,7 @@ function submit(
     request_id: `item-${String(n).padStart(4, "0")}`,
     nonce: n,
     expires_at: "2026-12-08T09:30:00Z",
-    env: "preview",
+    env: "demo",
     subaccount: "sma",
     action,
     ...over,
@@ -157,7 +157,7 @@ describe("signer", () => {
     const first = open();
     nonce = 0;
     const replay = open({ price: "0.016" });
-    const other = submit({ kind: "open", order: order() }, strategyKey, { env: "release" });
+    const other = submit({ kind: "open", order: order() }, strategyKey, { env: "live" });
     store.addItem(store.items[1]!.record);
     await s.tick();
     expect(store.statuses(forged)).toEqual(["rejected"]);

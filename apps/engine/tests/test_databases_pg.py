@@ -89,7 +89,7 @@ def _client(item_store: str, strategy: str = "Agent-001") -> ItemClient:
         strategy,
         KEY,
         RECEIPT_KEY.public_key(),
-        "preview",
+        "demo",
         "agent",
         now=lambda: NOW,
         slot="main-trade",

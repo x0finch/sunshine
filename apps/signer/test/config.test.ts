@@ -15,38 +15,39 @@ function file(body: object): string {
 
 describe("signer.json", () => {
   it("may leave the passkey out on the first deploy, before one exists", () => {
-    expect(loadConfig(file({ env: "release", rules })).passkey).toBeNull();
+    expect(loadConfig(file({ env: "live", rules })).passkey).toBeNull();
   });
 
   it("comes from the environment on Fly: no file, no rules, the passkey once there is one", () => {
-    expect(configFromEnv({ SIGNER_ENV: "release" }).passkey).toBeNull();
-    expect(configFromEnv({ SIGNER_ENV: "release" }).rules).toEqual({});
+    expect(configFromEnv({ SIGNER_ENV: "live" }).passkey).toBeNull();
+    expect(configFromEnv({ SIGNER_ENV: "live" }).rules).toEqual({});
     const { credentialId } = softPasskey().config;
     const half = JSON.stringify({ credentialId, rpId: "x", origin: "y" });
-    expect(() => configFromEnv({ SIGNER_ENV: "release", APPROVAL_PASSKEY: half })).toThrow(
+    expect(() => configFromEnv({ SIGNER_ENV: "live", APPROVAL_PASSKEY: half })).toThrow(
       "passkey.publicKeySpki is missing",
     );
     expect(() => configFromEnv({})).toThrow("bad env");
+    expect(() => configFromEnv({ SIGNER_ENV: "preview" })).toThrow("bad env preview: demo or live");
   });
 
   it("still refuses a passkey with a field missing", () => {
     const { credentialId } = softPasskey().config;
-    const half = { env: "release", rules, passkey: { credentialId, rpId: "x", origin: "y" } };
+    const half = { env: "live", rules, passkey: { credentialId, rpId: "x", origin: "y" } };
     expect(() => loadConfig(file(half))).toThrow("passkey.publicKeySpki is missing");
   });
 
   it("takes the egress IPs a library key must be bound to, and has none unless they are set", () => {
-    expect(configFromEnv({ SIGNER_ENV: "release" }).egressIps).toBeNull();
-    expect(configFromEnv({ SIGNER_ENV: "release", SIGNER_EGRESS_IPS: "" }).egressIps).toBeNull();
+    expect(configFromEnv({ SIGNER_ENV: "live" }).egressIps).toBeNull();
+    expect(configFromEnv({ SIGNER_ENV: "live", SIGNER_EGRESS_IPS: "" }).egressIps).toBeNull();
     expect(
-      configFromEnv({ SIGNER_ENV: "release", SIGNER_EGRESS_IPS: "203.0.113.7, 2001:db8::1" })
+      configFromEnv({ SIGNER_ENV: "live", SIGNER_EGRESS_IPS: "203.0.113.7, 2001:db8::1" })
         .egressIps,
     ).toEqual(["203.0.113.7", "2001:db8::1"]);
-    expect(loadConfig(file({ env: "release", egress_ips: ["203.0.113.7"] })).egressIps).toEqual([
+    expect(loadConfig(file({ env: "live", egress_ips: ["203.0.113.7"] })).egressIps).toEqual([
       "203.0.113.7",
     ]);
-    expect(() =>
-      configFromEnv({ SIGNER_ENV: "release", SIGNER_EGRESS_IPS: "sin.fly.dev" }),
-    ).toThrow("egress_ips: sin.fly.dev is not an IP address");
+    expect(() => configFromEnv({ SIGNER_ENV: "live", SIGNER_EGRESS_IPS: "sin.fly.dev" })).toThrow(
+      "egress_ips: sin.fly.dev is not an IP address",
+    );
   });
 });

@@ -259,7 +259,7 @@ bound to the engine's egress IP. The console's key pages do not repeat this; the
 the supervisor check it and refuse a key that is anything else, or that belongs to an
 account other than the manifest's subaccount UID. A refused read key is shown on the
 **密钥** page with the reason (拒绝原因) and sent as an alert; a refused trade key is the
-signer's receipt and Telegram message. Start with demo-trading keys (`ARB_ENV=demo`, signer `env: preview`).
+signer's receipt and Telegram message. Start with demo-trading keys (`ARB_ENV=demo`, signer `SIGNER_ENV=demo`).
 
 On the console's **密钥** (keys) page, find the strategy's subaccount and choose **录入密钥**
 in a slot's **⋯** menu (or open the strategy and press **录入密钥**). The dialog has one tab

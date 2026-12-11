@@ -17,6 +17,14 @@ export type PendingItem = NonNullable<Awaited<ReturnType<typeof getPending>>>;
 const utc = (iso: string) =>
   iso.endsWith("Z") ? `${iso.replace("T", " ").slice(0, -1)} UTC` : iso;
 
+/** demo and live; preview and release only on items written before 2026-12-11. */
+const ENV: Record<string, string> = {
+  demo: "模拟盘",
+  live: "真盘",
+  preview: "模拟盘",
+  release: "真盘",
+};
+
 /**
  * One pending order as #72 phone 3 draws it, on its own page on a wide screen and in a bottom
  * sheet on a phone. `comparison` is the hash this browser recomputed: the button is enabled
@@ -124,7 +132,7 @@ export function OrderApproval(props: {
         <Details>
           <Rows>
             <Row label="今日开单按">UTC</Row>
-            <Row label="环境">{body.env}</Row>
+            <Row label="环境">{ENV[body.env] ?? body.env}</Row>
             <Row label="子账户">{body.subaccount}</Row>
             <Row label="有效至">{utc(body.expires_at)}</Row>
             <Row label="哈希" mono>

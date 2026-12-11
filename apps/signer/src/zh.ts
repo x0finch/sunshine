@@ -20,7 +20,7 @@ export function digest(code: string, body: ItemBody, order: Order, parentCode?: 
     head(body.nonce, code),
     `待批准 · ${body.strategy}`,
     `${ACTION[a.kind]}${parentCode === undefined ? "" : `（原单 ${parentCode}）`} ${SIDE[order.side]} ${order.size} 张 ${order.instrument} @ ${order.price}`,
-    `环境 ${body.env} · 子账户 ${body.subaccount}`,
+    `环境 ${envName(body.env)} · 子账户 ${body.subaccount}`,
     `有效至 ${utc(body.expires_at)}`,
   ].join("\n");
 }
@@ -87,8 +87,17 @@ export const ALERT = (message: string) => `⚠️ 签名机警报：${message}`;
 
 export const wrongSender = (who: string) => `来自未授权的聊天或用户的按键已忽略（${who}）`;
 
+/** The environment as the human reads it. */
+export const ENV: Record<string, string> = {
+  demo: "模拟盘",
+  live: "真盘",
+  preview: "模拟盘（旧名）",
+  release: "真盘（旧名）",
+};
+const envName = (env: string) => ENV[env] ?? env;
+
 export const started = (env: string, holdSeconds: number, passkey = true) =>
-  `签名机已启动（${env}），批准后等待 ${holdSeconds} 秒再下单。` +
+  `签名机已启动（${envName(env)}），批准后等待 ${holdSeconds} 秒再下单。` +
   (passkey ? "" : "\n尚未配置通行密钥：所有批准一律拒绝。配置后重启签名机。");
 
 const holdLine = (holdSeconds: number) => `已验证。${holdSeconds} 秒后生效，可撤销或立即生效。`;

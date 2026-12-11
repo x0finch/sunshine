@@ -483,7 +483,7 @@ def items(key: Ed25519PrivateKey) -> dict[str, Any]:
         "request_id": "req-0001",
         "nonce": 1,
         "expires_at": "2026-12-09T09:15:00Z",
-        "env": "preview",
+        "env": "demo",
         "subaccount": "sub-btc-01",
         "action": {
             "kind": "open",

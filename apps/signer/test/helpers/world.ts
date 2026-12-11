@@ -135,7 +135,7 @@ export async function world(): Promise<World> {
         db: w.db,
         alerts: { alert: (m) => alerts.push(m) },
         receiptKey,
-        env: "preview",
+        env: "demo",
         strategies: new Map([
           [
             "SmaStrike-001",
@@ -162,7 +162,7 @@ export async function world(): Promise<World> {
         request_id: `item-${String(n).padStart(4, "0")}`,
         nonce: n,
         expires_at: "2026-12-08T09:30:00Z",
-        env: "preview",
+        env: "demo",
         subaccount: "sma",
         action,
         ...over,

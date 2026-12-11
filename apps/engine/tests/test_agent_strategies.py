@@ -796,7 +796,7 @@ class RemoteHost:
             m["id"],
             HOST_ITEM_KEY,
             RECEIPT_KEY.public_key(),
-            "preview",
+            "demo",
             m["subaccount"],
             now=lambda: NOW,
             slot="main-trade",

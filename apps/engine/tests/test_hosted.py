@@ -106,7 +106,7 @@ def _process(
         "Agent-001",
         ITEM_KEY,
         RECEIPT_KEY.public_key(),
-        "preview",
+        "demo",
         "agent",
         now=lambda: NOW,
         slot="main-trade",
@@ -1302,7 +1302,7 @@ def test_a_short_opened_on_the_earlier_path_is_reconciled_and_left_to_a_human_sa
         "strategy": "Agent-001",
         "nonce": 0,
         "expires_at": "2026-12-08T09:15:00Z",
-        "env": "preview",
+        "env": "demo",
         "subaccount": "agent",
         "action": {"kind": "open", "order": order},
     }

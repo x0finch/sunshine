@@ -1,6 +1,9 @@
 // Mirrors contracts/schemas. ajv validates every record read from the item store against the
 // schema before these types are trusted.
-export type Env = "preview" | "release";
+/** demo: OKX demo trading; live: real funds. */
+export type Env = "demo" | "live";
+/** What an item may name: preview and release only on items written before 2026-12-11. */
+export type ItemEnv = Env | "preview" | "release";
 export type Side = "buy" | "sell";
 
 export interface Order {
@@ -27,7 +30,7 @@ export interface ItemBody {
   request_id?: string;
   nonce: number;
   expires_at: string;
-  env: Env;
+  env: ItemEnv;
   subaccount: string;
   action: Action;
 }

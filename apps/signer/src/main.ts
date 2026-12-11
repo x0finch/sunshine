@@ -35,9 +35,9 @@ function required(name: string): string {
 const config = process.env.SIGNER_CONFIG
   ? loadConfig(process.env.SIGNER_CONFIG)
   : configFromEnv(process.env);
-// Only for a local rehearsal against a fake venue; a release signer talks to OKX alone.
+// Only for a local rehearsal against a fake venue; a live signer talks to OKX alone.
 const baseUrl = process.env.OKX_BASE_URL;
-if (baseUrl && config.env === "release") throw new Error("OKX_BASE_URL is refused in release");
+if (baseUrl && config.env === "live") throw new Error("OKX_BASE_URL is refused in live");
 const heartbeat = process.env.SIGNER_HEARTBEAT_URL;
 // The direct (non-pooled) address: LISTEN does not pass through a transaction pooler.
 const pool = new pg.Pool({ connectionString: required("ITEM_STORE_URL"), max: 3 });
@@ -65,7 +65,7 @@ const alerts = bot ?? { alert: (message: string) => console.error(`ALERT ${messa
 const statePool = new pg.Pool({ connectionString: required("SIGNER_DB_URL"), max: 2 });
 const db = new StateDb(drizzle(statePool));
 // Trade keys come only through key intake, each checked with OKX before use.
-const venues = new VenueBook({ demo: config.env === "preview", ...(baseUrl ? { baseUrl } : {}) });
+const venues = new VenueBook({ demo: config.env === "demo", ...(baseUrl ? { baseUrl } : {}) });
 const masterKey = required("SIGNER_MASTER_KEY");
 const intakeKey = intakeKeyFromBase64(required("SIGNER_INTAKE_KEY"));
 const receiptKey = privateKeyFromSeedHex(required("SIGNER_RECEIPT_KEY_SEED"));

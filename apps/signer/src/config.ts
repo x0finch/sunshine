@@ -46,8 +46,8 @@ export function loadConfig(path: string): SignerConfig {
 }
 
 /**
- * The config on Fly, from the environment, with no file and no volume: SIGNER_ENV (preview or
- * release) and APPROVAL_PASSKEY, the same JSON the engine takes, as the console's passkey page
+ * The config on Fly, from the environment, with no file and no volume: SIGNER_ENV (demo or
+ * live) and APPROVAL_PASSKEY, the same JSON the engine takes, as the console's passkey page
  * shows it, and SIGNER_EGRESS_IPS, the signer's egress addresses separated by commas. No rules:
  * every strategy's limits come from its passkey-approved manifest.
  */
@@ -72,8 +72,9 @@ function egressIps(value: unknown): string[] | null {
 
 export function parseConfig(text: string): SignerConfig {
   const file = JSON.parse(text) as ConfigFile;
-  if (file.env !== "preview" && file.env !== "release")
-    throw new Error(`bad env ${String(file.env)}`);
+  if (file.env !== "demo" && file.env !== "live") {
+    throw new Error(`bad env ${String(file.env)}: demo or live`);
+  }
   if (file.passkey !== undefined) {
     for (const field of ["credentialId", "publicKeySpki", "rpId", "origin"] as const) {
       if (!file.passkey[field]) throw new Error(`passkey.${field} is missing`);

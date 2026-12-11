@@ -51,7 +51,7 @@ function build(pool: pg.Pool, venue: FakeVenue, state: StateDb, alerts: string[]
     db: state,
     alerts: { alert: (m) => alerts.push(m) },
     receiptKey,
-    env: "preview",
+    env: "demo",
     strategies: new Map([
       [
         "SmaStrike-001",
@@ -75,7 +75,7 @@ describe("signer on PostgreSQL", () => {
       request_id: "item-0000",
       nonce: 0,
       expires_at: "2026-12-08T09:30:00Z",
-      env: "preview",
+      env: "demo",
       subaccount: "sma",
       action: {
         kind: "open",
