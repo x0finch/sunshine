@@ -352,9 +352,11 @@ export function runState(r: RunRow): {
   return { tone: "success", word: "运行中" };
 }
 
-/** A strategy's positions on one line. */
-export const positionsText = (r: RunRow): string =>
-  r.positions.map((p) => `${p.instrument} ${p.contracts}`).join(" · ");
+/**
+ * An instrument as the console shows it: without the venue suffix the positions carry
+ * (`BTC-USD-261225-90000-P.OKX`), so a position and its orders read the same.
+ */
+export const instrumentName = (name: string): string => name.replace(/\.[A-Za-z]+$/, "");
 
 const BTC = new Intl.NumberFormat("en-US", { minimumFractionDigits: 4, maximumFractionDigits: 4 });
 

@@ -5,10 +5,11 @@ import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { Badge } from "@/components/badge";
 import { OrderList } from "@/components/order-list";
 import { RunTabs } from "@/components/run-tabs";
+import { Figure } from "@/components/figure";
+import { Instrument } from "@/components/instrument";
 import { DetailHead, Empty, Section } from "@/components/page";
 import { Row, Rows } from "@/components/rows";
 import { Muted, PHONE, Table, Td, Tr } from "@/components/table";
-import { ago } from "@/lib/ago";
 import {
   beatText,
   btc,
@@ -20,7 +21,7 @@ import {
   TRADING_WORD,
   type Trading,
 } from "@/lib/run-board";
-import { axisLabel, isRange, RANGES, type Range } from "@/lib/run-history";
+import { axisLabel, isRange, RANGES, stamp, TODAY_NOTE, type Range } from "@/lib/run-history";
 import { getRunBoard, getRunHistory, listRecentOrders } from "@/lib/server/console-fns";
 import { head } from "@/lib/titles";
 import { useRefresh } from "@/lib/use-refresh";
@@ -79,28 +80,19 @@ function Run() {
       />
       <RunTabs id={id} current="run" />
 
-      {/* Wide: equity and positions on the left; limits, health and history on the right. */}
+      {/* Wide (2xl): equity and positions on the left; limits, health and history on the right.
+          The latest orders span the page under both. */}
       <div className="grid gap-10 2xl:grid-cols-2 2xl:gap-x-12">
         <div className="flex min-w-0 flex-col gap-10">
           <Section title="权益">
             <div className="grid grid-cols-2 gap-x-6 gap-y-8">
-              <div className="flex min-w-0 flex-col gap-1">
-                <span className="text-sm text-muted-foreground">权益</span>
-                <span className="truncate font-mono text-2xl font-semibold tabular-nums">
-                  {btc(r.equity)}
-                </span>
-              </div>
-              <div className="flex min-w-0 flex-col gap-1">
-                <span className="text-sm text-muted-foreground">今日权益变化</span>
-                <span
-                  className={cn(
-                    "truncate font-mono text-2xl font-semibold tabular-nums",
-                    changeTone(today),
-                  )}
-                >
-                  {signedBtc(today)}
-                </span>
-              </div>
+              <Figure label="权益" value={btc(r.equity)} />
+              <Figure
+                label="今日权益变化"
+                value={signedBtc(today)}
+                tone={changeTone(today)}
+                note={TODAY_NOTE}
+              />
             </div>
             <Tabs
               value={range}
@@ -142,21 +134,22 @@ function Run() {
             )}
           </Section>
 
-          <Section title="持仓">
+          <Section
+            title="持仓"
+            aside={r.heartbeat.ageSecs === null ? undefined : `${beatText(r.heartbeat)}上报`}
+          >
             {r.positions.length === 0 ? (
               <Empty>无持仓</Empty>
             ) : (
               <Table
                 label="持仓"
-                cols="minmax(0,1fr) 6rem 6rem 6rem"
+                cols="minmax(13rem,1fr) 6rem 6rem 6rem"
                 head={["合约", "张数", "均价", "浮动盈亏"]}
               >
                 {r.positions.map((p) => (
                   <Tr key={p.instrument}>
                     <Td className={PHONE.title}>
-                      <span className="min-w-0 font-mono font-medium break-all">
-                        {p.instrument}
-                      </span>
+                      <Instrument name={p.instrument} className="font-medium" />
                     </Td>
                     <Td className={PHONE.side}>
                       <span className="font-mono tabular-nums">{p.contracts}</span>
@@ -214,9 +207,9 @@ function Run() {
             {history.states.length === 0 ? (
               <Empty>没有状态记录</Empty>
             ) : (
-              <Table label="状态变化" cols="7rem minmax(0,1fr) 7rem" phoneCols="minmax(0,1fr) auto">
+              <Table label="状态变化" cols="7rem minmax(0,1fr) 9rem" phoneCols="minmax(0,1fr) auto">
                 {history.states.map((c) => (
-                  <Tr key={`${c.ts}-${c.state}`}>
+                  <Tr key={`${c.ts}-${c.state}-${c.all}`}>
                     <Td className={PHONE.side}>
                       <Badge tone={STATE_TONE[c.state as Trading] ?? "neutral"}>
                         {TRADING_WORD[c.state as Trading] ?? c.state}
@@ -224,12 +217,13 @@ function Run() {
                     </Td>
                     <Td className={PHONE.title}>
                       <span className="min-w-0 break-words">
+                        {c.all && "全部策略："}
                         {c.reason === "" ? "—" : c.reason}
                       </span>
                     </Td>
                     <Td className={cn(PHONE.meta, "lg:justify-end")}>
-                      <span suppressHydrationWarning className="text-xs text-muted-foreground">
-                        {ago(c.ts, now)}
+                      <span className="font-mono text-xs text-muted-foreground tabular-nums">
+                        {stamp(c.ts)}
                       </span>
                     </Td>
                   </Tr>
@@ -237,15 +231,15 @@ function Run() {
               </Table>
             )}
           </Section>
-
-          <Section title="最近订单">
-            <OrderList label="最近订单" orders={recent} now={now} />
-            <Link to="/run/$id/orders" params={{ id }} className="text-sm underline">
-              全部订单和回执
-            </Link>
-          </Section>
         </div>
       </div>
+
+      <Section title="最近订单">
+        <OrderList label="最近订单" orders={recent} now={now} />
+        <Link to="/run/$id/orders" params={{ id }} className="text-sm underline">
+          全部订单和回执
+        </Link>
+      </Section>
     </>
   );
 }

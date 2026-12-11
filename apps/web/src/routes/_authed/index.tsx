@@ -2,6 +2,8 @@ import { Sparkline } from "@sunshine/ui/components/charts/sparkline";
 import { cn } from "@sunshine/ui/lib/utils";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { Badge } from "@/components/badge";
+import { Figure } from "@/components/figure";
+import { Instrument } from "@/components/instrument";
 import { trade } from "@/components/order-list";
 import { RailList } from "@/components/rail-list";
 import { Empty, PageHead, Section } from "@/components/page";
@@ -14,7 +16,6 @@ import {
   fullest,
   needs,
   RECEIPT_WORD,
-  positionsText,
   runBoard,
   runState,
   signedBtc,
@@ -26,6 +27,7 @@ import {
   listPending,
   listRecentOrders,
 } from "@/lib/server/console-fns";
+import { TODAY_NOTE } from "@/lib/run-history";
 import { head } from "@/lib/titles";
 import { useRefresh } from "@/lib/use-refresh";
 import { overtaken } from "@/lib/waiting";
@@ -45,17 +47,6 @@ export const Route = createFileRoute("/_authed/")({
 });
 
 const NUMBER = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
-
-function Figure(props: { label: string; value: string; tone?: string }) {
-  return (
-    <div className="flex min-w-0 flex-col gap-1">
-      <span className="text-sm text-muted-foreground">{props.label}</span>
-      <span className={cn("truncate font-mono text-2xl font-semibold tabular-nums", props.tone)}>
-        {props.value}
-      </span>
-    </div>
-  );
-}
 
 const REFUSED = new Set(["rejected", "refused"]);
 
@@ -108,9 +99,14 @@ function RunBoard() {
           </div>
         )}
         <div className="flex min-w-0 flex-col gap-10 2xl:col-start-1 2xl:row-span-2 2xl:row-start-1">
-          <div className="grid grid-cols-2 gap-x-6 gap-y-8 md:grid-cols-3">
+          <div className="grid grid-cols-2 gap-x-6 gap-y-8 md:grid-cols-3 xl:grid-cols-5">
             <Figure label="权益" value={btc(f.equity)} />
-            <Figure label="今日权益变化" value={signedBtc(f.today)} tone={changeTone(f.today)} />
+            <Figure
+              label="今日权益变化"
+              value={signedBtc(f.today)}
+              tone={changeTone(f.today)}
+              note={TODAY_NOTE}
+            />
             <Figure label="运行中" value={`${f.running}/${f.total}`} />
             <Figure label="持仓张数" value={NUMBER.format(f.contracts)} />
             <Figure
@@ -126,7 +122,9 @@ function RunBoard() {
             ) : (
               <Table
                 label="策略"
-                cols="minmax(0,1.2fr) 5rem minmax(0,1.4fr) 6.5rem 4.5rem 5rem 4.5rem"
+                cols="minmax(0,1fr) 5rem minmax(13rem,1.4fr) 6.5rem 4.5rem 5rem 4.5rem"
+                midCols="minmax(0,1fr) 5rem minmax(13rem,1.4fr) 6.5rem 4.5rem"
+                wideOnly={[4, 5]}
                 head={["策略", "状态", "持仓", "今日", "7 天", "用量", "心跳"]}
               >
                 {board.rows.map((r) => {
@@ -146,7 +144,14 @@ function RunBoard() {
                         {r.positions.length === 0 ? (
                           <Muted>无持仓</Muted>
                         ) : (
-                          <span className="min-w-0 font-mono break-all">{positionsText(r)}</span>
+                          <span className="flex min-w-0 flex-wrap gap-x-3 gap-y-1">
+                            {r.positions.map((p) => (
+                              <span key={p.instrument} className="whitespace-nowrap">
+                                <Instrument name={p.instrument} />
+                                <span className="font-mono tabular-nums">{` ${p.contracts}`}</span>
+                              </span>
+                            ))}
+                          </span>
                         )}
                       </Td>
                       <Td className={PHONE.hidden}>
@@ -156,7 +161,7 @@ function RunBoard() {
                           {signedBtc(r.today)}
                         </span>
                       </Td>
-                      <Td className={PHONE.hidden}>
+                      <Td className={PHONE.wide}>
                         {r.trend.length < 2 ? (
                           <Muted>—</Muted>
                         ) : (
@@ -168,7 +173,7 @@ function RunBoard() {
                           />
                         )}
                       </Td>
-                      <Td className={PHONE.hidden}>
+                      <Td className={PHONE.wide}>
                         {use === null ? (
                           <Muted>—</Muted>
                         ) : (
@@ -203,8 +208,11 @@ function RunBoard() {
                   dot: REFUSED.has(o.status) ? "bad" : "none",
                   title: (
                     <>
-                      <span className="font-mono break-all">{o.instrument ?? o.strategy}</span>
-                      {` ${trade(o)} · ${RECEIPT_WORD[o.status] ?? o.status}`}
+                      {o.instrument !== null && (
+                        <Instrument name={o.instrument} className="block" />
+                      )}
+                      <span className="font-mono">{o.strategy}</span>
+                      {` · ${trade(o)} · ${RECEIPT_WORD[o.status] ?? o.status}`}
                       {o.fill !== null && ` · 成交 ${o.fill.size} @ ${o.fill.avg_price}`}
                     </>
                   ),

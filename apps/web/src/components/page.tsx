@@ -71,11 +71,21 @@ export function ActionBar(props: { children: ReactNode; error?: string | null })
   );
 }
 
-/** A top-level section of a long page, set off by the one hairline DESIGN.md allows. */
-export function Section(props: { title: string; children: ReactNode }) {
+/**
+ * A top-level section of a long page, set off by the one hairline DESIGN.md allows; `aside` is a
+ * small note at the title's right, such as how old what it shows is.
+ */
+export function Section(props: { title: string; aside?: string; children: ReactNode }) {
   return (
     <section className="flex flex-col gap-6 border-t border-border pt-10">
-      <h2 className="text-base font-medium">{props.title}</h2>
+      <div className="flex items-baseline justify-between gap-4">
+        <h2 className="text-base font-medium">{props.title}</h2>
+        {props.aside !== undefined && (
+          <span suppressHydrationWarning className="text-xs text-muted-foreground">
+            {props.aside}
+          </span>
+        )}
+      </div>
       {props.children}
     </section>
   );

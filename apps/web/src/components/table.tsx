@@ -6,7 +6,9 @@ import type { CSSProperties, FocusEvent, MouseEvent, ReactNode } from "react";
  * Rows of a list as a table without lines: a quiet column header, then rows under beUI's shared
  * layout background, one surface that moves to the row under the pointer or the keyboard focus.
  * On a wide screen the cells sit in the columns `cols`; on a phone a row is two lines, and each
- * cell says where it goes there with the `PHONE` classes.
+ * cell says where it goes there with the `PHONE` classes. A table too wide for a laptop beside
+ * the sidebar names the columns it shows there in `midCols` and leaves out the columns in
+ * `wideOnly`, whose cells carry `PHONE.wide`.
  */
 export function Table(props: {
   label: string;
@@ -15,10 +17,15 @@ export function Table(props: {
   head?: string[];
   /** Grid columns of a row on a phone. */
   phoneCols?: string;
+  /** Grid columns from `lg` to below `xl`; `cols` when not given. */
+  midCols?: string;
+  /** Indexes into `head` of the columns shown only from `xl`. */
+  wideOnly?: number[];
   children: ReactNode;
 }) {
   const style = {
     "--cols": props.cols,
+    "--mid-cols": props.midCols ?? props.cols,
     "--phone-cols": props.phoneCols ?? "minmax(0,1fr) auto",
   } as CSSProperties;
   return (
@@ -32,10 +39,14 @@ export function Table(props: {
         <div role="rowgroup" className="max-lg:hidden">
           <div
             role="row"
-            className="grid items-center gap-6 px-4 pb-3 text-xs text-muted-foreground [grid-template-columns:var(--cols)]"
+            className="grid items-center gap-6 px-4 pb-3 text-xs text-muted-foreground [grid-template-columns:var(--mid-cols)] xl:[grid-template-columns:var(--cols)]"
           >
             {props.head.map((h, i) => (
-              <span key={i} role="columnheader" className="truncate">
+              <span
+                key={i}
+                role="columnheader"
+                className={cn("truncate", props.wideOnly?.includes(i) && "max-xl:hidden")}
+              >
                 {h === "" ? <span className="sr-only">操作</span> : h}
               </span>
             ))}
@@ -67,7 +78,7 @@ export function Tr(props: {
       className={cn(
         "min-h-14 px-3 py-3 text-sm lg:px-4",
         "[&>:last-child]:grid [&>:last-child]:min-h-8 [&>:last-child]:items-center [&>:last-child]:gap-x-3 [&>:last-child]:gap-y-1 [&>:last-child]:[grid-template-columns:var(--phone-cols)]",
-        "lg:[&>:last-child]:gap-x-6 lg:[&>:last-child]:[grid-template-columns:var(--cols)]",
+        "lg:[&>:last-child]:gap-x-6 lg:[&>:last-child]:[grid-template-columns:var(--mid-cols)] xl:[&>:last-child]:[grid-template-columns:var(--cols)]",
         props.className,
       )}
     >
@@ -115,6 +126,8 @@ export const PHONE = {
   /** After `side`, across both lines. */
   end: "max-lg:col-start-3 max-lg:row-span-2 max-lg:row-start-1 max-lg:justify-self-end",
   hidden: "max-lg:hidden",
+  /** Only from `xl`: a column a `Table` names in `wideOnly`. */
+  wide: "max-xl:hidden",
   /** Only in a phone's row. */
   only: "lg:hidden",
 };

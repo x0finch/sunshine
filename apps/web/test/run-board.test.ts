@@ -8,7 +8,7 @@ import {
   change,
   fullest,
   needs,
-  positionsText,
+  instrumentName,
   publishSecsOf,
   runBoard,
   runState,
@@ -120,7 +120,6 @@ describe("the run board", () => {
       { label: "持仓张数", used: 8, cap: 10, near: true },
     ]);
     expect(fullest(r.usage)?.label).toBe("持仓张数");
-    expect(positionsText(r)).toBe("BTC -6 · ETH 2");
   });
 
   test("a strategy that does not run shows why, and has no heartbeat to lose", () => {
@@ -219,6 +218,14 @@ describe("the run board", () => {
     expect(publishSecsOf("sample_interval_secs: soon\n")).toBeNull();
     expect(publishSecsOf(": not yaml :")).toBeNull();
     expect(publishSecsOf(null)).toBeNull();
+  });
+});
+
+describe("an instrument as the console shows it", () => {
+  test("drops the venue suffix the positions carry, so positions and orders read the same", () => {
+    expect(instrumentName("BTC-USD-261225-90000-P.OKX")).toBe("BTC-USD-261225-90000-P");
+    expect(instrumentName("BTC-USD-261225-90000-P")).toBe("BTC-USD-261225-90000-P");
+    expect(instrumentName("BTC-USD-PERP")).toBe("BTC-USD-PERP");
   });
 });
 

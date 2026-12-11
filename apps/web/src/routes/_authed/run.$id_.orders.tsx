@@ -4,7 +4,8 @@ import { Badge } from "@/components/badge";
 import { RunTabs } from "@/components/run-tabs";
 import { DetailHead, Empty, Section } from "@/components/page";
 import { Muted, PHONE, Table, Td, Tr } from "@/components/table";
-import { KIND_WORD, RECEIPT_WORD, SIDE_WORD } from "@/lib/run-board";
+import { instrumentName, KIND_WORD, RECEIPT_WORD, SIDE_WORD } from "@/lib/run-board";
+import { stamp } from "@/lib/run-history";
 import { listOrderTimeline } from "@/lib/server/console-fns";
 import { head } from "@/lib/titles";
 import { useRefresh } from "@/lib/use-refresh";
@@ -29,21 +30,10 @@ function trade(action: unknown): string {
   const kind = KIND_WORD[a.kind ?? ""] ?? a.kind ?? "—";
   const o = a.order;
   if (o === undefined) return a.price === undefined ? kind : `${kind} @ ${a.price}`;
-  return `${kind} ${SIDE_WORD[o.side ?? ""] ?? o.side ?? ""} ${o.size ?? ""} 张 ${o.instrument ?? ""} @ ${
+  return `${kind} ${SIDE_WORD[o.side ?? ""] ?? o.side ?? ""} ${o.size ?? ""} 张 ${instrumentName(o.instrument ?? "")} @ ${
     a.price ?? o.price ?? ""
   }`;
 }
-
-/** A time to the second, in the browser's own zone. */
-const clock = (iso: string) =>
-  new Date(iso).toLocaleString("zh-CN", {
-    hour12: false,
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  });
 
 /** Every order of one strategy, newest first, and each step it went through, oldest first. */
 function Orders() {
@@ -72,7 +62,7 @@ function Orders() {
                 <Tr key={`${o.order_id ?? o.request_id}-${i}`}>
                   <Td className={PHONE.title}>
                     {i === 0 ? (
-                      <span className="min-w-0 font-mono break-all">{trade(o.action)}</span>
+                      <span className="min-w-0 font-mono break-words">{trade(o.action)}</span>
                     ) : (
                       <Muted>·</Muted>
                     )}
@@ -86,11 +76,8 @@ function Orders() {
                     <Muted className="break-words">{e.detail ?? "—"}</Muted>
                   </Td>
                   <Td className={cn(PHONE.meta, "lg:justify-end")}>
-                    <span
-                      suppressHydrationWarning
-                      className="font-mono text-xs text-muted-foreground"
-                    >
-                      {clock(e.at)}
+                    <span className="font-mono text-xs text-muted-foreground tabular-nums">
+                      {stamp(e.at)}
                     </span>
                   </Td>
                 </Tr>
