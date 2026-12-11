@@ -70,7 +70,7 @@ const SLOT: Partial<Record<HeldRequest["kind"], "left" | "close">> = {
  * The server's clock now, ticking each second, from its offset to this browser's at the last
  * read. The first render uses the read's own time, so the server's markup and the browser's agree.
  */
-function useServerNow(read: string): number {
+export function useServerNow(read: string): number {
   const [clock, setClock] = useState<{ read: string; now: number } | null>(null);
   useEffect(() => {
     const offset = Date.parse(read) - Date.now();

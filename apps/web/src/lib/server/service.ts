@@ -883,13 +883,22 @@ export class ConsoleService {
 
   // The run board ---------------------------------------------------------------------------
 
-  /** A strategy put live, with its approved version's limits and its host's publish interval. */
+  /**
+   * A strategy put live, with its approved version's limits (as in force at the signer) and its
+   * host's publish interval.
+   */
   private async live(s: StrategyRow): Promise<LiveStrategy> {
     const facts = await this.factsOf(s);
     const running = facts !== null && runs(facts);
     const state = stateFrom(facts);
     const manifest = await this.approvedManifest(s);
     const risk = manifest === null ? null : await this.t.riskFile(manifest.risk.name);
+    // A limit a human lowered (#72) counts against the value in force the signer reports for
+    // this version; until it reports one, against the manifest's own value.
+    const hash = manifest === null ? null : manifestHash(manifest);
+    const reported = hash === null ? [] : await this.t.limitsInForce(s.id);
+    const inForce = (limit: string) =>
+      reported.find((r) => r.limit === limit && r.manifest === hash)?.inForce ?? null;
     return {
       id: s.id,
       running,
@@ -899,8 +908,10 @@ export class ConsoleService {
         manifest === null
           ? null
           : {
-              maxOrdersPerDay: manifest.limits.max_orders_per_day,
-              maxOpenContracts: manifest.limits.max_open_contracts,
+              maxOrdersPerDay: Number(
+                inForce("max_orders_per_day") ?? manifest.limits.max_orders_per_day,
+              ),
+              maxOpenContracts: inForce("max_open_contracts") ?? manifest.limits.max_open_contracts,
             },
       publishSecs: publishSecsOf(risk?.text ?? null),
     };

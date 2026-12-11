@@ -1729,6 +1729,22 @@ describe("the run board (#72)", () => {
       limits: { maxOrdersPerDay: 5, maxOpenContracts: "2" },
       publishSecs: 60,
     });
+    // A limit a human lowered counts against the value in force the signer reports for this
+    // version (#72); a report for another version does not count.
+    const signerSays = (limit: string, manifest: string, value: string) =>
+      asAdmin(
+        as(store.itemsAdmin, "item_signer"),
+        'INSERT INTO limits_in_force (strategy, "limit", manifest, value, set_by, request, set_at) ' +
+          "VALUES ($1, $2, $3, $4, 'console', $5, now())",
+        [strategy, limit, manifest, value, "ef".repeat(32)],
+      );
+    await signerSays("max_open_contracts", hashOf(m), "1");
+    await signerSays("max_orders_per_day", "ab".repeat(32), "3");
+    expect(
+      (await console_.runBoard(new Date("2026-12-09T12:00:00Z"))).strategies.find(
+        (s) => s.id === strategy,
+      ),
+    ).toMatchObject({ limits: { maxOrdersPerDay: 5, maxOpenContracts: "1" } });
     expect(facts.accounts.find((a) => a.strategy === strategy)).toEqual({
       strategy,
       ts: "2026-12-09T11:59:00.000Z",

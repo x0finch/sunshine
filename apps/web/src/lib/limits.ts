@@ -75,14 +75,23 @@ export const LIMIT_WORD: Record<Tunable, string> = {
   max_notional: "最大持仓币量",
 };
 
-/** The unit a value is typed and shown in; price_band is a fraction, typed as one. */
-export const LIMIT_UNIT: Record<Tunable, string> = {
-  max_size: "张",
-  price_band: "",
-  max_orders_per_day: "单",
-  max_open_contracts: "张",
-  max_notional: "BTC",
-};
+/**
+ * A value as the page shows it, with its unit. The price band is a fraction in the manifest and
+ * is shown and typed as a percentage ("0.05" is 5%), moved by two places, so nothing is rounded.
+ */
+export function shown(limit: Tunable, value: string): string {
+  switch (limit) {
+    case "price_band":
+      return `${signerDecimal(`${value}E2`)}%`;
+    case "max_orders_per_day":
+      return `${value} 单`;
+    case "max_notional":
+      // As the manifest page shows it: in the manifest's own unit, unnamed.
+      return value;
+    default:
+      return `${value} 张`;
+  }
+}
 
 export const SET_BY_WORD: Record<NonNullable<LimitRow["setBy"]>, string> = {
   manifest: "版本",
@@ -102,8 +111,9 @@ export function compareDecimal(a: string, b: string): number {
 }
 
 /**
- * What a typed value is, in the signer's form, or why it cannot be one: a plain decimal of at
- * most 40 characters, not negative, a whole number for orders per day, at most the cap.
+ * What a typed value is, in the signer's form, or why it cannot be one: a plain decimal, not
+ * negative, a whole number for orders per day, at most 40 characters and at most the cap. A
+ * price band is typed as a percentage.
  */
 export function typedValue(
   limit: Tunable,
@@ -112,10 +122,10 @@ export function typedValue(
 ): { value: string } | { problem: string } {
   const trimmed = text.trim();
   if (!/^\+?(\d+\.?\d*|\.\d+)$/.test(trimmed)) return { problem: "请输入不小于 0 的数" };
-  const value = signerDecimal(trimmed);
+  const value = signerDecimal(limit === "price_band" ? `${trimmed}E-2` : trimmed);
   if (value.length > 40) return { problem: "数字太长" };
   if (limit === "max_orders_per_day" && value.includes(".")) return { problem: "请输入整数" };
-  if (compareDecimal(value, cap) > 0) return { problem: `不能高于版本上限 ${cap}` };
+  if (compareDecimal(value, cap) > 0) return { problem: `不能高于版本上限 ${shown(limit, cap)}` };
   return { value };
 }
 

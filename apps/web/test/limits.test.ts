@@ -4,7 +4,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { describe, expect, test } from "vite-plus/test";
 import { limitChangeProblems } from "@sunshine/signer/contracts";
-import { buildLimitChange, compareDecimal, lowers, TUNABLE, typedValue } from "@/lib/limits";
+import { buildLimitChange, compareDecimal, lowers, shown, TUNABLE, typedValue } from "@/lib/limits";
 
 const CONTRACTS = new URL("../../../contracts/", import.meta.url);
 const vector = (name: string) =>
@@ -47,17 +47,33 @@ describe("a typed value", () => {
     ["max_size", "0", "5", { value: "0" }],
     ["max_size", ".5", "5", { value: "0.5" }],
     ["max_size", "5", "5", { value: "5" }],
-    ["max_size", "5.1", "5", { problem: "不能高于版本上限 5" }],
+    ["max_size", "5.1", "5", { problem: "不能高于版本上限 5 张" }],
     ["max_size", "-1", "5", { problem: "请输入不小于 0 的数" }],
     ["max_size", "1e1", "50", { problem: "请输入不小于 0 的数" }],
     ["max_size", "", "5", { problem: "请输入不小于 0 的数" }],
     ["max_size", "abc", "5", { problem: "请输入不小于 0 的数" }],
-    ["price_band", "0.02", "0.05", { value: "0.02" }],
+    ["price_band", "2", "0.05", { value: "0.02" }],
+    ["price_band", "0.5", "0.05", { value: "0.005" }],
+    ["price_band", "6", "0.05", { problem: "不能高于版本上限 5%" }],
     ["max_orders_per_day", "3", "5", { value: "3" }],
     ["max_orders_per_day", "2.5", "5", { problem: "请输入整数" }],
     ["max_notional", `0.${"1".repeat(40)}`, "2", { problem: "数字太长" }],
   ] as const)("%s %j under a cap of %s is %j", (limit, text, cap, read) => {
     expect(typedValue(limit, text, cap)).toEqual(read);
+  });
+});
+
+describe("a value as the page shows it", () => {
+  test.each([
+    ["max_size", "2.5", "2.5 张"],
+    ["max_open_contracts", "20", "20 张"],
+    ["price_band", "0.05", "5%"],
+    ["price_band", "0.005", "0.5%"],
+    ["price_band", "0", "0%"],
+    ["max_orders_per_day", "5", "5 单"],
+    ["max_notional", "0.25", "0.25"],
+  ] as const)("%s %s is %s", (limit, value, text) => {
+    expect(shown(limit, value)).toBe(text);
   });
 });
 
