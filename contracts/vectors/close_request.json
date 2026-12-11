@@ -1,0 +1,239 @@
+{
+  "description": "Close requests (contracts/schemas/close_request.schema.json): the passkey signs the id. `positions` is what the human saw; each instrument once, never zero contracts.",
+  "valid": [
+    {
+      "name": "one short",
+      "close_request": {
+        "id": "1c6398c0efbf5f2bfcb370815a7557b93686c3efe717a96593b6de6c928b6f86",
+        "body": {
+          "version": 1,
+          "type": "close_request",
+          "strategy": "SmaStrike-002",
+          "positions": [
+            {
+              "instrument": "BTC-USD-261225-90000-P",
+              "side": "short",
+              "contracts": "2"
+            }
+          ],
+          "nonce": "00112233445566778899aabbccddeeff",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    },
+    {
+      "name": "a short and a long",
+      "close_request": {
+        "id": "f87abf35aa1e06bdffa30bafecb5c40957d84be13e9b8b7807122b74128e98d7",
+        "body": {
+          "version": 1,
+          "type": "close_request",
+          "strategy": "SmaStrike-002",
+          "positions": [
+            {
+              "instrument": "BTC-USD-261225-90000-P",
+              "side": "short",
+              "contracts": "2"
+            },
+            {
+              "instrument": "BTC-USD-261225-88000-P",
+              "side": "long",
+              "contracts": "1.5"
+            }
+          ],
+          "nonce": "00112233445566778899aabbccddeeff",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "no positions",
+      "by": "schema",
+      "record": {
+        "id": "bebad0b7e853d8bbbac5e68145932ed2e56a9c1aeadb1f753e64d2f0561fd504",
+        "body": {
+          "version": 1,
+          "type": "close_request",
+          "strategy": "SmaStrike-002",
+          "positions": [],
+          "nonce": "00112233445566778899aabbccddeeff",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    },
+    {
+      "name": "no strategy",
+      "by": "schema",
+      "record": {
+        "id": "4aac6b178ba1431bdf29738d59e26986b822ff5c8e068ab6d76c38c304e577c9",
+        "body": {
+          "version": 1,
+          "type": "close_request",
+          "positions": [
+            {
+              "instrument": "BTC-USD-261225-90000-P",
+              "side": "short",
+              "contracts": "2"
+            }
+          ],
+          "nonce": "00112233445566778899aabbccddeeff",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    },
+    {
+      "name": "every strategy",
+      "by": "schema",
+      "record": {
+        "id": "026b4ea6f86fea8d7b2c065093ce678a1f5b009e6e58734be52a9ecc035ce123",
+        "body": {
+          "version": 1,
+          "type": "close_request",
+          "strategy": "*",
+          "positions": [
+            {
+              "instrument": "BTC-USD-261225-90000-P",
+              "side": "short",
+              "contracts": "2"
+            }
+          ],
+          "nonce": "00112233445566778899aabbccddeeff",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    },
+    {
+      "name": "signed contracts",
+      "by": "schema",
+      "record": {
+        "id": "6b9a66499213cff56ca5cd847effa9aa208ed393f258026705366cca285aba96",
+        "body": {
+          "version": 1,
+          "type": "close_request",
+          "strategy": "SmaStrike-002",
+          "positions": [
+            {
+              "instrument": "BTC-USD-261225-90000-P",
+              "side": "short",
+              "contracts": "-2"
+            }
+          ],
+          "nonce": "00112233445566778899aabbccddeeff",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    },
+    {
+      "name": "a side other than long or short",
+      "by": "schema",
+      "record": {
+        "id": "cbddefb885f618fba2dafb0e16b877c63d9e68f0076552d4e97391cc7ff6d907",
+        "body": {
+          "version": 1,
+          "type": "close_request",
+          "strategy": "SmaStrike-002",
+          "positions": [
+            {
+              "instrument": "BTC-USD-261225-90000-P",
+              "side": "sell",
+              "contracts": "2"
+            }
+          ],
+          "nonce": "00112233445566778899aabbccddeeff",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    },
+    {
+      "name": "a nonce too short",
+      "by": "schema",
+      "record": {
+        "id": "ca3b78c0e0c701485d31b70e5269a113791aec774e3c18dc9f5989ae7af51381",
+        "body": {
+          "version": 1,
+          "type": "close_request",
+          "strategy": "SmaStrike-002",
+          "positions": [
+            {
+              "instrument": "BTC-USD-261225-90000-P",
+              "side": "short",
+              "contracts": "2"
+            }
+          ],
+          "nonce": "0011",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    },
+    {
+      "name": "an id that is not the body's hash",
+      "by": "code",
+      "record": {
+        "id": "0000000000000000000000000000000000000000000000000000000000000000",
+        "body": {
+          "version": 1,
+          "type": "close_request",
+          "strategy": "SmaStrike-002",
+          "positions": [
+            {
+              "instrument": "BTC-USD-261225-90000-P",
+              "side": "short",
+              "contracts": "2"
+            }
+          ],
+          "nonce": "00112233445566778899aabbccddeeff",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    },
+    {
+      "name": "zero contracts",
+      "by": "code",
+      "record": {
+        "id": "1dae2c944332a11b0edaa286e295550f7c2b0fa90efd42a6c6bef755e2bd192c",
+        "body": {
+          "version": 1,
+          "type": "close_request",
+          "strategy": "SmaStrike-002",
+          "positions": [
+            {
+              "instrument": "BTC-USD-261225-90000-P",
+              "side": "short",
+              "contracts": "0"
+            }
+          ],
+          "nonce": "00112233445566778899aabbccddeeff",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    },
+    {
+      "name": "an instrument twice",
+      "by": "code",
+      "record": {
+        "id": "dd1e3d49b1c7cfb32830d9d4ff0ca9c8ba9ba786f264b99c73987c594bd5e309",
+        "body": {
+          "version": 1,
+          "type": "close_request",
+          "strategy": "SmaStrike-002",
+          "positions": [
+            {
+              "instrument": "BTC-USD-261225-90000-P",
+              "side": "short",
+              "contracts": "2"
+            },
+            {
+              "instrument": "BTC-USD-261225-90000-P",
+              "side": "short",
+              "contracts": "2"
+            }
+          ],
+          "nonce": "00112233445566778899aabbccddeeff",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    }
+  ]
+}

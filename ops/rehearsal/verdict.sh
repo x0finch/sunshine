@@ -29,6 +29,32 @@ has 'take-back after a partial staging \(#50\): staged arb_console can log in: t
   "a failed staging took back a login an app had received, or kept one it had not"
 has 'server log \(#50\): ALTER ROLE statements logged: [1-9][0-9]*; generated passwords in it: 0 of [1-9]' \
   "a generated password reached the database server, or its log could not be read"
+has 'equity snapshots per strategy \(#72\): .*SmaStrike-001 [1-9]' \
+  "the seller's host wrote no equity snapshot for the run board"
 has 'resume with a passkey \(#48 A4\): Agent-Hosted-001 after the passkey resume: ACTIVE' \
   "a halted strategy did not come back with the human's passkey"
+has '^  Agent-Hosted-001 paused from its page: 暂停开仓 · 引擎：已生效; strategy_pause row: true$' \
+  "a pause from the run page did not pause the strategy"
+has '^  Agent-Hosted-001 resumed from its page: 恢复开仓 · 引擎：已生效; strategy_pause row: false$' \
+  "a resume from the run page did not resume the strategy"
+has '^  Agent-Hosted-001 pause undone in its hold: 暂停开仓 · 引擎：已撤销; strategy_pause row: false$' \
+  "a pause undone in its hold changed something"
+has '^  Agent-Hosted-001 price band lowered from its page: 限价偏离标记价上限 → 4% · 签名机：已生效; in force: 0.04 console$' \
+  "a limit lowered from the parameters page did not apply at once at the signer"
+has '^  Agent-Hosted-001 unsigned price band raise: 限价偏离标记价上限 → 5% · 签名机：已拒绝（a raise needs the passkey: price_band is 0.04 in force）; in force: 0.04 console$' \
+  "an unsigned raise was not refused by the signer, or changed the value in force"
+has '^  Agent-Hosted-001 price band raised back with the passkey: 限价偏离标记价上限 → 5% · 签名机：已生效; in force: 0.05 passkey$' \
+  "a limit raised with the passkey did not apply at the signer after its hold"
+has '^  Agent-Remote-001 closed from its page: 平仓 · 签名机：已生效 · 引擎：已生效; closes at the venue: [1-9][0-9]*; receipts letting it through: [1-9][0-9]*; approvals tapped: 0; strategy_pause row: true$' \
+  "close now did not reach the venue without an approval, or did not pause the strategy"
+has "^  Agent-Remote-001's orders page shows the close let through$" \
+  "the orders page does not show the close as let through"
+has '^  dark mode \(#72\) approval page: .*readable: yes$' \
+  "the approval page is not readable in dark mode, or did not switch to it"
+has '^  dark mode \(#72\) run board: .*readable: yes$' \
+  "the run board is not readable in dark mode, or did not switch to it"
+has '^  dark mode \(#72\) run page: .*readable: yes$' \
+  "the run page is not readable in dark mode, or did not switch to it"
+has '^  dark mode \(#72\) parameters page: .*readable: yes$' \
+  "the parameters page is not readable in dark mode, or did not switch to it"
 exit $bad

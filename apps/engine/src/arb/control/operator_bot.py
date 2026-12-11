@@ -16,14 +16,14 @@ import secrets
 import threading
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 from html import escape
 from typing import Any, Protocol
 
 import psycopg
 
-from arb.control.service import STATE_NAMES, ControlService, StrategyControl
+from arb.control.service import STATE_NAMES, ControlService, HeldActions, StrategyControl
 from arb.control.types import Action, Reply, Status
 from arb.core.ports import TradingState, tighter
 
@@ -185,8 +185,14 @@ class OperatorBot:
         viewer_chats: frozenset[int],
         dry_run: bool,
         now: Callable[[], datetime],
+        hold: timedelta = timedelta(0),
+        notify: Callable[[str], None] | None = None,
     ) -> None:
         self._tables = tables
+        self._hold = hold
+        self._notify = notify
+        # Held actions outlive a rebuild, so an undo pressed after one still finds its action.
+        self._held = HeldActions()
         self._admins = admins
         self._viewers = viewer_chats
         self._dry_run = dry_run
@@ -215,6 +221,9 @@ class OperatorBot:
             now=self._now,
             boot=self._boot,
             viewer_chats=self._viewers,
+            hold=self._hold,
+            held=self._held,
+            notify=self._notify,
         )
 
     def _enqueue(self, action: Action) -> None:

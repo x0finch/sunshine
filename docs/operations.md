@@ -142,8 +142,8 @@ fill notifications carry a single button that opens the same page.
 | Action | Effect | Second press needed |
 |---|---|---|
 | Parameter buttons, `/set <param> <value>`, `/reset <param>` | applies from the next open; the open position is untouched | only when the change adds risk |
-| Pause / resume opening | survives restarts; holding and closing continue | no |
-| Close now | buys the position back at once and pauses opening | yes |
+| Pause / resume opening | after the approval hold; survives restarts; holding and closing continue | no |
+| Close now | after the approval hold, buys the position back and pauses opening | yes |
 | Halt everything | trading state HALTED, working orders pulled | yes |
 
 Rules:
@@ -165,7 +165,58 @@ Rules:
   the strategy's code does. Parameters are not offered there yet. The supervisor also
   reports every exit of a strategy's process, and a halt after repeated exits, in the
   notification chat.
-- Every applied command is written to the `control_log` table.
+- Pause, resume and close wait out the approval hold (`APPROVAL_HOLD_SECONDS`, 10 s by
+  default, as for the console's requests) before they take effect (#72). The reply counts
+  down with a "↩️ 撤销" button; any operator may press it during the hold, and nothing
+  changes. When the hold ends the notification chat hears what was done. Held actions live
+  in the process's memory: a restart during the hold drops them, so nothing happens and the
+  operator presses again. Halt does not wait: it only stops trading, and its way back is
+  the command line.
+- Every applied command is written to the `control_log` table, and so are a held action
+  (`held`) and its undo (`undone`).
+
+### Pause new positions from the console (#72)
+
+"暂停开仓" and "恢复开仓" on a strategy's page ask for the passkey once over a pause request
+(`contracts/schemas/pause_request.schema.json`), appended to the item store's
+`pause_requests`. The supervisor verifies the passkey itself, holds the request for the approval
+hold, during which it can be undone without a signature (`request_undos`), and then adds or
+removes the strategy's row in `strategy_pause`. A pause is refused when the strategy is paused
+already and a resume when it is not, before and after the hold. A pause only tightens, so it is
+taken for any strategy put live, running or not (crashed, backing off, waiting for a key); its
+warden reads it when it starts. A resume needs the strategy running.
+
+### Close now from the console (#72)
+
+The console's close button asks for the passkey once over a close request
+(`contracts/schemas/close_request.schema.json`) and appends it to the item store's
+`close_requests`; the console has no write grant on `strategy_pause` or
+`strategy_close_requests`. The signer and the supervisor each verify the passkey over the
+request themselves and hold it for the approval hold (`APPROVAL_HOLD_SECONDS` on the engine,
+10 by default, as the signer's `approval_hold_seconds`). During the hold a human can undo it
+without a signature: the console's undo button, or the signer's Telegram button, records it in
+`request_undos`, and both drop the request. When its hold ends the supervisor pauses the
+strategy's new positions and writes a `strategy_close_requests` row naming the request; the
+warden closes, and the signer lets those closes through without an approval each. The pause
+stays until a human resumes. Refusals, the hold, an undo and the close are reported in the
+notification chat. A remote strategy closes the same way: its host runs the same warden round
+(`arb.hosted.remote` calls `follow`, which takes the close requests).
+
+When the supervisor cannot write the pause and the close (the main database unreachable), the
+request stays held and is tried again every round until it expires; the chat hears once that it
+could not be carried out, and again if it expires unwritten. The same holds for a pause and a
+resume. Close and pause requests are read in their own step of the round, so a failure in the
+strategy list or key intake does not hold them up.
+
+The two holds run on their own clocks. An undo that reaches one after its hold ended changes
+nothing there: when the signer lets closes through but the supervisor dropped the request, no
+close is asked for; when the supervisor asked to close but the signer dropped it, each close
+waits for an approval of its own.
+
+Each of the two appends what became of a request it held to the item store's
+`request_outcomes`: `applied`, `refused` with the reason, `undone` or `expired`. The strategy's
+run page shows the latest request's outcome from each under its buttons. It is display only:
+nothing reads it to decide anything, and a row that cannot be written changes nothing.
 
 A strategy page shows two sets of values: what the open position was opened with
 (recorded at each open) and what the next open will use. A parameter whose set value
@@ -191,8 +242,10 @@ Recovery is manual, after the cause is understood, and needs a human's passkey (
 open the console's strategies page, where "交易状态" lists each halted or reducing strategy
 with its reason, and press "用通行密钥恢复交易". The console writes the signed request to the
 item store; the process manager verifies the passkey, checks the state and reason are still
-the ones signed for, writes ACTIVE and restarts that strategy's processes, so the start check
-runs again before any order. `python -m arb.cli state` still shows the state;
+the ones signed for, and holds the request for the approval hold (`APPROVAL_HOLD_SECONDS`, #72),
+during which it can be undone without a signature. When the hold ends it checks the state again,
+writes ACTIVE and restarts that strategy's processes, so the start check runs again before any
+order. `python -m arb.cli state` still shows the state;
 `python -m arb.cli resume` no longer writes and says where to resume.
 
 The signing machine's own tighten-only is resumed the same way ("恢复签名机"), through its

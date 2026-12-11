@@ -23,7 +23,7 @@ from pathlib import Path
 import psycopg
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-from arb.config import Runtime
+from arb.config import Runtime, approval_hold
 from arb.control.operator_bot import OperatorBot, PgOperatorTables
 from arb.control.telegram import TelegramControl
 from arb.obs.outbox import Outbox
@@ -39,13 +39,16 @@ from arb.supervisor.agents import (
 )
 from arb.supervisor.bindings import KeyBindings, ReadKeys
 from arb.supervisor.cgroups import Cgroups
+from arb.supervisor.closes import EngineCloses, PgClosing
 from arb.supervisor.envelope import intake_key
+from arb.supervisor.held import PgOutcomes, PgSignedRows, PgUndos, strategy_of
 from arb.supervisor.hosted import HostedLauncher, read_key_env
 from arb.supervisor.intake import PgKeyRequestTables, PgRefusals, ReadKeyIntake
 from arb.supervisor.library import LibraryIntake, PgLibraryTables
+from arb.supervisor.pauses import EnginePauses, PgPausing
 from arb.supervisor.procs import Supervisor, child_env
 from arb.supervisor.remote import RemoteLauncher
-from arb.supervisor.resume import EngineResumes, PgResumeTables, PgTradingStates, to_restart
+from arb.supervisor.resume import EngineResumes, PgTradingStates, to_restart
 from arb.supervisor.secrets import PgSecretTables, SecretStore
 from arb.supervisor.strategies import (
     Decisions,
@@ -105,7 +108,9 @@ class PgHalts:
             )
 
 
-def operator_bot(main_dsn: str, now: Callable[[], datetime]) -> OperatorBot | None:
+def operator_bot(
+    main_dsn: str, now: Callable[[], datetime], notify: Callable[[str], None]
+) -> OperatorBot | None:
     """The operator's bot, when the supervisor is the one process that polls the bot token.
 
     `TELEGRAM_CONTROL=supervisor` moves it here from the built-in strategy's node, which then
@@ -125,6 +130,8 @@ def operator_bot(main_dsn: str, now: Callable[[], datetime]) -> OperatorBot | No
         runtime.telegram_viewer_chats,
         runtime.dry_run,
         now,
+        hold=approval_hold(),
+        notify=notify,
     )
     TelegramControl(runtime.telegram_token, bot).start()
     return bot
@@ -320,15 +327,50 @@ def run() -> None:
             },
         )
 
+    # Every passkey-signed operator action is held, and can be undone, before it acts (#72).
+    hold = approval_hold()
+    undos = PgUndos(item_store)
+    # What became of each request, for the console's run page; display only.
+    outcomes = PgOutcomes(item_store)
     resumes = EngineResumes(
-        PgResumeTables(item_store),
+        PgSignedRows(item_store, "resumes"),
+        undos,
         PgTradingStates(main_dsn),
         tables,
         approval_passkey,
+        hold,
         now,
         outbox.message,
+        outcomes,
     )
-    bot = operator_bot(main_dsn, now)
+    # A human's signed close request: held, then a pause and the warden's close.
+    closes = EngineCloses(
+        PgSignedRows(item_store, "close_requests"),
+        undos,
+        PgClosing(main_dsn),
+        tables,
+        approval_passkey,
+        hold,
+        lambda strategy: strategy in running,
+        now,
+        outbox.message,
+        outcomes,
+    )
+    # A human's signed pause or resume of new positions: held, then strategy_pause.
+    pauses = EnginePauses(
+        PgSignedRows(item_store, "pause_requests"),
+        undos,
+        PgPausing(main_dsn),
+        tables,
+        approval_passkey,
+        hold,
+        lambda strategy: strategy in running,
+        now,
+        outbox.message,
+        outcomes,
+        book.put_live,
+    )
+    bot = operator_bot(main_dsn, now, outbox.message)
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
     signal.signal(signal.SIGINT, lambda *_: stop.set())
@@ -355,7 +397,9 @@ def run() -> None:
             # A resumed state, or a read slot bound, unbound or refused by the venue, is read
             # when a process starts: stop them, the next pass starts them again, through the
             # same start check as any start; a slot without a key then waits.
-            for name in to_restart([*resumes.tick(), *bindings.tick()], running):
+            for name in to_restart(
+                [*(strategy_of(r.body) for r in resumes.tick()), *bindings.tick()], running
+            ):
                 launcher.stop(name)
                 remotes.stop(name)
                 ports.pop(name, None)
@@ -367,6 +411,16 @@ def run() -> None:
             # The strategy list and key intake are off the order path: report it and keep
             # what runs running.
             log.exception("strategy list or key intake failed")
+        # A human's close and pause each in their own try, so a failure elsewhere in this
+        # round never keeps them waiting.
+        try:
+            closes.tick()
+        except Exception:
+            log.exception("close requests failed")
+        try:
+            pauses.tick()
+        except Exception:
+            log.exception("pause requests failed")
         supervisor.tick()
         stop.wait(TICK_SECS)
     supervisor.stop_all()

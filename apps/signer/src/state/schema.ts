@@ -28,6 +28,11 @@ export const meta = pgTable(
     /** The last registration read from the item store; each is acted on once. */
     registrationPos: bigint("registration_pos", { mode: "number" }).notNull().default(0),
     /**
+     * The last limit change read from the item store and settled (#72); a raise still in its
+     * hold keeps it before that raise, so a restart holds the raise again.
+     */
+    limitPos: bigint("limit_pos", { mode: "number" }).notNull().default(0),
+    /**
      * Set by the one-time import of state.json: the items it listed as waiting or being
      * placed. The next start rebuilds the item rows from the receipts once, then clears it.
      */
@@ -66,6 +71,30 @@ export const registry = pgTable("registry", {
   /** The approved manifest of a version 2 registration; null for version 1. */
   manifest: jsonb("manifest"),
 });
+
+// A limit a human set below the approved manifest's value, or back up to it, by a limit change
+// (contracts/schemas/limit_change.schema.json, #72): one row per strategy and limit. It belongs
+// to the live version its manifest hash names; a new enable or a disable drops the strategy's
+// rows, and a row for another version is never applied. Without a row the manifest's value is
+// in force. After this database is lost, the lowerings are read again from the item store.
+export const tunedLimits = pgTable(
+  "tuned_limits",
+  {
+    strategy: text("strategy").notNull(),
+    limit: text("limit").notNull(),
+    manifest: char("manifest", { length: 64 }).notNull(),
+    value: text("value").notNull(),
+    /** console: an unsigned lowering; passkey: a passkey-signed change. */
+    setBy: text("set_by").notNull(),
+    /** The limit change that set it. */
+    request: char("request", { length: 64 }).notNull(),
+    setAt: timestamp("set_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.strategy, t.limit] }),
+    check("tuned_limits_set_by", sql`${t.setBy} IN ('console', 'passkey')`),
+  ],
+);
 
 // The signer's own copy of every record read from the item store's items table, stored on
 // arrival before any check, and the state of its order machine. The signer acts only on this

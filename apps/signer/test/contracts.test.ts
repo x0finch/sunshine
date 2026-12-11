@@ -7,6 +7,9 @@ import {
   bindingManifestProblem,
   bundleHash,
   bundleProblems,
+  closeRequestProblems,
+  pauseRequestProblems,
+  limitChangeProblems,
   keyBindingProblems,
   keyId,
   libraryKeyProblems,
@@ -98,6 +101,39 @@ describe("resume", () => {
   it.each(resumes.invalid as Invalid[])("refuses $name", (c) => {
     expect(resumeProblems(c.record)).not.toEqual([]);
     expect(schemaAccepts.resume(c.record)).toBe(c.by === "code");
+  });
+});
+
+describe("close request", () => {
+  const requests = read("close_request.json");
+  it.each(requests.valid as { name: string; close_request: unknown }[])("accepts $name", (c) => {
+    expect(closeRequestProblems(c.close_request)).toEqual([]);
+  });
+  it.each(requests.invalid as Invalid[])("refuses $name", (c) => {
+    expect(closeRequestProblems(c.record)).not.toEqual([]);
+    expect(schemaAccepts.close_request(c.record)).toBe(c.by === "code");
+  });
+});
+
+describe("pause request", () => {
+  const requests = read("pause_request.json");
+  it.each(requests.valid as { name: string; pause_request: unknown }[])("accepts $name", (c) => {
+    expect(pauseRequestProblems(c.pause_request)).toEqual([]);
+  });
+  it.each(requests.invalid as Invalid[])("refuses $name", (c) => {
+    expect(pauseRequestProblems(c.record)).not.toEqual([]);
+    expect(schemaAccepts.pause_request(c.record)).toBe(c.by === "code");
+  });
+});
+
+describe("limit change", () => {
+  const changes = read("limit_change.json");
+  it.each(changes.valid as { name: string; limit_change: unknown }[])("accepts $name", (c) => {
+    expect(limitChangeProblems(c.limit_change)).toEqual([]);
+  });
+  it.each(changes.invalid as Invalid[])("refuses $name", (c) => {
+    expect(limitChangeProblems(c.record)).not.toEqual([]);
+    expect(schemaAccepts.limit_change(c.record)).toBe(c.by === "code");
   });
 });
 

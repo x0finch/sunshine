@@ -133,6 +133,12 @@ as `item_console`), `BETTER_AUTH_URL` (its public URL), `BETTER_AUTH_SECRET`,
 `SIGNER_INTAKE_PUBLIC_KEY`,
 `SUPERVISOR_INTAKE_PUBLIC_KEY`. **Release** deploys it (section 2); the command in `apps/web/fly.toml` deploys it by hand.
 
+Optional: `APPROVAL_HOLD_SECONDS` (10 by default), the same value as the engine's and the
+signer's `approval_hold_seconds`. The console only estimates the hold with it: on a run page a
+pause, resume or close counts it down, and then says 等待签名机 or 等待引擎 until the signer
+and the supervisor record what became of the request (`request_outcomes`). If it differs, the
+countdown is wrong; the hold itself is not.
+
 Removed in this version: `ENGINE_URL`, `ENGINE_CONTROL_TOKEN`, `WEB_DATABASE_URL` and
 `WEB_DATABASE_OWNER_URL` on the console; `CONTROL_DATABASE_URL`, `ENGINE_CONTROL_TOKEN`,
 `ENGINE_CONTROL_HOST`, `ENGINE_CONTROL_PORT` and `REMOTE_SOCK_DIR` on the engine. Unset them
@@ -180,7 +186,11 @@ rather than deleting it, or browsers keep the old one.
    `item_supervisor`), `ITEM_STORE_ENGINE_URL` (as `item_engine`), `SUPERVISOR_MASTER_KEY`,
    `SUPERVISOR_INTAKE_KEY`, `APPROVAL_PASSKEY` (JSON: `credentialId`, `publicKeySpki`,
    `rpId` = the console's host name, `origin` = its URL),
-   `SIGNER_RECEIPT_PUBLIC_KEY`, plus the existing Telegram and heartbeat values.
+   `SIGNER_RECEIPT_PUBLIC_KEY`, plus the existing Telegram and heartbeat values. Optional:
+   `APPROVAL_HOLD_SECONDS`, how long the supervisor holds a passkey-approved pause, resume or
+   close, and Telegram's pause, resume or close, before it acts (10 by default; keep it equal
+   to the signer's `approval_hold_seconds`). A strategy node that polls the bot itself reads
+   the same variable.
 2. **Release** deploys it (section 2); the command in `apps/engine/fly.v2.toml` deploys it by hand. It starts with no strategy running.
 
 ## 5. Signer (`sunshine-signer`)

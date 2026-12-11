@@ -13,6 +13,7 @@ import json
 import os
 import pathlib
 from collections.abc import Mapping
+from decimal import Decimal
 from typing import Any
 
 import jsonschema
@@ -211,5 +212,39 @@ def resume_problems(resume: Any) -> list[str]:
     """Empty when the resume request is well formed and its id is its body's hash."""
     problems = _schema_problems("resume", resume)
     if not problems and body_hash(resume["body"]) != resume["id"]:
+        problems.append("id: not the hash of the body")
+    return problems
+
+
+def close_request_problems(request: Any) -> list[str]:
+    """Empty when the close request is well formed and its id is its body's hash.
+
+    Beyond the schema: each instrument once, and no position of zero contracts.
+    """
+    problems = _schema_problems("close_request", request)
+    if problems:
+        return problems
+    if body_hash(request["body"]) != request["id"]:
+        return ["id: not the hash of the body"]
+    instruments = [p["instrument"] for p in request["body"]["positions"]]
+    if len(set(instruments)) != len(instruments):
+        return ["positions: an instrument repeats"]
+    if any(Decimal(p["contracts"]) == 0 for p in request["body"]["positions"]):
+        return ["positions: zero contracts"]
+    return []
+
+
+def limit_change_problems(change: Any) -> list[str]:
+    """Empty when the limit change is well formed and its id is its body's hash."""
+    problems = _schema_problems("limit_change", change)
+    if not problems and body_hash(change["body"]) != change["id"]:
+        problems.append("id: not the hash of the body")
+    return problems
+
+
+def pause_request_problems(request: Any) -> list[str]:
+    """Empty when the pause request is well formed and its id is its body's hash."""
+    problems = _schema_problems("pause_request", request)
+    if not problems and body_hash(request["body"]) != request["id"]:
         problems.append("id: not the hash of the body")
     return problems

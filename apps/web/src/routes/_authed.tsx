@@ -1,3 +1,4 @@
+import { cn } from "@sunshine/ui/lib/utils";
 import {
   Outlet,
   createFileRoute,
@@ -11,7 +12,14 @@ import {
   AnimatedSidebarProvider,
 } from "@sunshine/ui/components/motion/animated-sidebar";
 import { useEffect, useState } from "react";
-import { BottomBar, Sidebar, sectionOf, type ShellData } from "@/components/shell";
+import {
+  BottomBar,
+  NavContext,
+  Sidebar,
+  sectionOf,
+  tabOf,
+  type ShellData,
+} from "@/components/shell";
 import { authClient } from "@/lib/auth-client";
 import { healthLines } from "@/lib/health";
 import {
@@ -103,16 +111,28 @@ function Layout() {
   };
   const nav = {
     current: sectionOf(pathname),
+    tab: tabOf(pathname),
     shell,
     leaving,
     onSignOut: () => void signOut(),
   };
   return (
-    <AnimatedSidebarProvider>
+    // 200 px, as #72 lays the run pages out at 1280 px: sidebar, main, right rail.
+    <AnimatedSidebarProvider style={{ "--sidebar-width": "12.5rem" }}>
       <Sidebar {...nav} />
       <AnimatedSidebarInset>
-        <div className="mx-auto flex w-full max-w-4xl flex-col gap-10 px-5 pt-8 pb-[calc(8rem+env(safe-area-inset-bottom))] md:px-12 md:py-10">
-          <Outlet />
+        <div
+          className={cn(
+            "mx-auto flex w-full flex-col gap-10 px-5 pt-8 pb-[calc(8rem+env(safe-area-inset-bottom)+var(--phone-strip,0px))] md:px-12 md:py-10 xl:px-10",
+            // --phone-strip: the height of a run page's fixed strip of controls on a phone
+            // (run-controls.tsx), so the last row scrolls clear of it.
+            // The run board and a strategy's run page have two columns on a wide screen (#72).
+            pathname === "/" || pathname.startsWith("/run/") ? "max-w-7xl" : "max-w-4xl",
+          )}
+        >
+          <NavContext.Provider value={nav}>
+            <Outlet />
+          </NavContext.Provider>
         </div>
       </AnimatedSidebarInset>
       <BottomBar {...nav} />

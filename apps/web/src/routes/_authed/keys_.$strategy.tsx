@@ -45,7 +45,7 @@ function SlotKeys() {
     return (
       <>
         <DetailHead back={BACK} title={`${id} 的密钥`} badge={<Badge>未批准</Badge>} />
-        <Link to="/" className="text-sm underline">
+        <Link to="/approvals" className="text-sm underline">
           审批
         </Link>
       </>

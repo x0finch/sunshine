@@ -25,6 +25,19 @@ export function digest(code: string, body: ItemBody, order: Order, parentCode?: 
   ].join("\n");
 }
 
+/** A close let through under a close request in effect (#72): already sent, nothing to approve. */
+export function letThrough(
+  code: string,
+  body: ItemBody,
+  order: Order,
+  parentCode: string | undefined,
+  requestCode: string,
+): string {
+  const lines = digest(code, body, order, parentCode).split("\n");
+  lines[1] = `已按平仓请求 ${requestCode} 下单，无需逐笔批准 · ${body.strategy}`;
+  return lines.join("\n");
+}
+
 export const confirm = (first: string, holdSeconds: number, restarted: boolean) =>
   `${first}\n${restarted ? "签名机重启，等待期重新开始。" : "已批准。"}${holdSeconds} 秒后下单，可撤销或立即下单。`;
 
@@ -181,7 +194,71 @@ export const unbound = (strategy: string, slot: string, fingerprint: string, why
 export const resumeConfirm = (code: string, seen: string, holdSeconds: number) =>
   [`恢复签名机 ${code}`, `解除只减仓状态：${seen}`, holdLine(holdSeconds)].join("\n");
 
+/** A close request in its hold (#72): what it will close, then the hold. */
+export const closeConfirm = (
+  code: string,
+  strategy: string,
+  positions: { instrument: string; side: "long" | "short"; contracts: string }[],
+  holdSeconds: number,
+) =>
+  [
+    `平仓 ${code}`,
+    `${oneLine(strategy, 64)}：生效后一小时内，该策略的平仓单无需逐单批准`,
+    ...positions.map(
+      (p) =>
+        `${oneLine(p.instrument, 64)} ${p.side === "short" ? "空" : "多"} ${oneLine(p.contracts, 40)} 张`,
+    ),
+    holdLine(holdSeconds),
+  ].join("\n");
+
+/** The manifest's numeric limits, as the console names them (apps/web/src/lib/manifest.ts). */
+const LIMIT = {
+  max_size: "单笔最大张数",
+  price_band: "限价偏离标记价上限",
+  max_orders_per_day: "每日新开单数",
+  max_open_contracts: "最大持仓张数",
+  max_notional: "最大持仓币量",
+} as const;
+
+/** A raise of a limit in its hold (#72): from what, to what, then the hold. */
+export const limitConfirm = (
+  code: string,
+  strategy: string,
+  limit: keyof typeof LIMIT,
+  from: string,
+  to: string,
+  holdSeconds: number,
+) =>
+  [
+    `调高限额 ${code}`,
+    `${oneLine(strategy, 64)}：${LIMIT[limit]} ${oneLine(from, 40)} → ${oneLine(to, 40)}`,
+    "只影响新开仓；不超过已批准清单的值",
+    holdLine(holdSeconds),
+  ].join("\n");
+
+/** A limit set lower, or to no more than in force, applied at once (#72). */
+export const limitLowered = (
+  code: string,
+  strategy: string,
+  limit: keyof typeof LIMIT,
+  to: string,
+) => `${code}\n${oneLine(strategy, 64)}：${LIMIT[limit]} 已调为 ${oneLine(to, 40)}，只影响新开仓`;
+
+/** A close request in effect ended: the strategy is flat, or its hour passed. */
+const ENDED = { flat: "已无持仓", hour: "已满一小时", stopped: "策略已停用或版本已变" } as const;
+
+export const closeEnded = (code: string, why: keyof typeof ENDED) =>
+  `${code}\n平仓请求已结束：${ENDED[why]}`;
+
 const REQUEST = { applied: "已生效", undone: "已撤销，未生效", refused: "已拒绝" } as const;
+
+/**
+ * A close request undone at the signer. The supervisor holds it on its own clock and may have
+ * paused the strategy and started closing already; the signer cannot undo that, only its own
+ * letting through, so the human is told so rather than that nothing happened.
+ */
+export const closeUndone = (code: string, where: string) =>
+  `${code}\n已撤销（${where}）：签名机不再放行平仓单。若引擎已暂停开仓并开始平仓，平仓单逐单等待批准，见控制台`;
 
 export const requestOutcome = (code: string, kind: keyof typeof REQUEST, detail?: string) =>
   `${code}\n${REQUEST[kind]}${detail === undefined ? "" : `：${detail}`}`;

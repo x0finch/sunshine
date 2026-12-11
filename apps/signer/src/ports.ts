@@ -43,6 +43,17 @@ export interface Venue {
    * refuse rather than guess.
    */
   contractTerms(instrument: string): Promise<ContractTerms | null>;
+  /**
+   * The position the venue holds on one instrument for the account that `ref` trades from, in
+   * contracts: negative when short, "0" when none, null when the venue did not answer (#72).
+   */
+  position(ref: PositionRef): Promise<string | null>;
+}
+
+export interface PositionRef {
+  subaccount: string;
+  slot?: string;
+  instrument: string;
 }
 
 export interface ContractTerms {
@@ -81,6 +92,8 @@ export interface ItemStore {
   registrationsAfter(pos: number): Promise<StoredRegistration[]>;
   receipts(): Promise<Sealed<ReceiptBody>[]>;
   appendReceipt(receipt: Sealed<ReceiptBody>): Promise<void>;
+  /** Which of these ids a human undid from the console (request_undos, #72). */
+  undone(ids: string[]): Promise<Set<string>>;
 }
 
 export interface Alerts {

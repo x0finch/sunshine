@@ -106,6 +106,78 @@ export function resumeProblems(r: unknown): string[] {
   return bodyHash({ ...r.body }) === r.id ? [] : ["id: not the hash of the body"];
 }
 
+/** A human's passkey-signed request to close one strategy's positions now (close_request.schema.json). */
+export interface CloseRequestBody {
+  version: 1;
+  type: "close_request";
+  strategy: string;
+  positions: { instrument: string; side: "long" | "short"; contracts: string }[];
+  nonce: string;
+  expires_at: string;
+}
+const isCloseRequestSchema = validator<{ id: string; body: CloseRequestBody }>("close_request");
+
+/**
+ * Empty when the close request is well formed and its id is its body's hash. Beyond the schema:
+ * each instrument once, and no position of zero contracts.
+ */
+export function closeRequestProblems(r: unknown): string[] {
+  if (!isCloseRequestSchema(r)) return [errors(isCloseRequestSchema)];
+  if (bodyHash({ ...r.body }) !== r.id) return ["id: not the hash of the body"];
+  const instruments = r.body.positions.map((p) => p.instrument);
+  if (new Set(instruments).size !== instruments.length) return ["positions: an instrument repeats"];
+  if (r.body.positions.some((p) => /^0(\.0*)?$/.test(p.contracts))) {
+    return ["positions: zero contracts"];
+  }
+  return [];
+}
+
+/** A human's passkey-signed pause or resume of one strategy's new positions (pause_request.schema.json). */
+export interface PauseRequestBody {
+  version: 1;
+  type: "pause_request";
+  strategy: string;
+  action: "pause" | "resume";
+  nonce: string;
+  expires_at: string;
+}
+const isPauseRequestSchema = validator<{ id: string; body: PauseRequestBody }>("pause_request");
+
+/** Empty when the pause request is well formed and its id is its body's hash. */
+export function pauseRequestProblems(r: unknown): string[] {
+  if (!isPauseRequestSchema(r)) return [errors(isPauseRequestSchema)];
+  return bodyHash({ ...r.body }) === r.id ? [] : ["id: not the hash of the body"];
+}
+
+/** The manifest's numeric limits, the ones a human may tune below the approved value (#72). */
+export const TUNABLE = [
+  "max_size",
+  "price_band",
+  "max_orders_per_day",
+  "max_open_contracts",
+  "max_notional",
+] as const;
+export type Tunable = (typeof TUNABLE)[number];
+
+/** A human's change to one limit of one live strategy (limit_change.schema.json). */
+export interface LimitChangeBody {
+  version: 1;
+  type: "limit_change";
+  strategy: string;
+  manifest: string;
+  limit: Tunable;
+  value: string;
+  nonce: string;
+  expires_at: string;
+}
+const isLimitChangeSchema = validator<{ id: string; body: LimitChangeBody }>("limit_change");
+
+/** Empty when the limit change is well formed and its id is its body's hash. */
+export function limitChangeProblems(r: unknown): string[] {
+  if (!isLimitChangeSchema(r)) return [errors(isLimitChangeSchema)];
+  return bodyHash({ ...r.body }) === r.id ? [] : ["id: not the hash of the body"];
+}
+
 export const manifestHash = (m: Manifest): string => bodyHash({ ...m });
 export const bundleHash = (b: CodeBundle): string => bodyHash({ ...b });
 
@@ -318,6 +390,9 @@ export const schemaAccepts = {
   code_bundle: (b: unknown) => isBundleSchema(b),
   "registration.v2": (r: unknown) => isRegistrationV2Schema(r),
   resume: (r: unknown) => isResumeSchema(r),
+  close_request: (r: unknown) => isCloseRequestSchema(r),
+  pause_request: (r: unknown) => isPauseRequestSchema(r),
+  limit_change: (r: unknown) => isLimitChangeSchema(r),
   library_key: (r: unknown) => isLibraryKeySchema(r),
   key_binding: (b: unknown) => isKeyBindingSchema(b),
 };

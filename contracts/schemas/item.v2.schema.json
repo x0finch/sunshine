@@ -134,6 +134,10 @@
         },
         "price": {
           "$ref": "defs.schema.json#/$defs/decimal"
+        },
+        "close_request": {
+          "description": "The close request this order is placed under without an approval of its own (close_request.schema.json). Only a close, or a reprice of one, may name one; the signer lets it through only while that request is in effect for the item's strategy.",
+          "$ref": "defs.schema.json#/$defs/hash"
         }
       }
     },
@@ -151,6 +155,10 @@
         },
         "order": {
           "$ref": "#/$defs/order"
+        },
+        "close_request": {
+          "description": "The close request this order is placed under without an approval of its own (close_request.schema.json). Only a close, or a reprice of one, may name one; the signer lets it through only while that request is in effect for the item's strategy.",
+          "$ref": "defs.schema.json#/$defs/hash"
         }
       }
     },

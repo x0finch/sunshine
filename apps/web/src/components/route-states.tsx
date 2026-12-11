@@ -58,3 +58,63 @@ export function Failed({ error }: ErrorComponentProps) {
     </div>
   );
 }
+
+/**
+ * The run board while it is read (#72 common): blocks the size of its figures and rows, no
+ * spinner.
+ */
+export function BoardPending() {
+  return (
+    <div className="grid gap-12 xl:grid-cols-[minmax(0,1fr)_17.5rem] xl:gap-0">
+      <div className="flex min-w-0 flex-col gap-12 xl:pr-10">
+        <div className="grid grid-cols-2 gap-x-6 gap-y-8 lg:grid-cols-[minmax(0,2fr)_repeat(3,minmax(0,1fr))]">
+          {["w-48", "w-16", "w-16", "w-12"].map((w, i) => (
+            <div key={i} className={`flex flex-col gap-3 ${i > 0 ? "max-md:hidden" : ""}`}>
+              <Skeleton className="h-4 w-20 rounded-full" />
+              <Skeleton className={`h-10 rounded-full ${w}`} />
+            </div>
+          ))}
+        </div>
+        <div className="flex flex-col">
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="flex min-h-16 items-center gap-6">
+              <Skeleton className="h-4 w-32 rounded-full" />
+              <Skeleton className="h-4 w-16 rounded-full" />
+              <Skeleton className="ml-auto h-4 w-24 rounded-full" />
+            </div>
+          ))}
+        </div>
+      </div>
+      <div className="flex flex-col gap-6 border-l border-border pl-10 max-xl:hidden">
+        <Skeleton className="h-5 w-24 rounded-full" />
+        {[0, 1, 2].map((i) => (
+          <Skeleton key={i} className="h-4 w-full rounded-full" />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** A strategy's run page while it is read (#72 common): its head, figure, curve and blocks. */
+export function RunPending() {
+  return (
+    <div className="flex flex-col gap-10">
+      <div className="flex min-h-10 items-center justify-between gap-6">
+        <Skeleton className="h-6 w-40 rounded-full" />
+        <Skeleton className="h-9 w-48 rounded-full max-md:hidden" />
+      </div>
+      <div className="grid gap-12 xl:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)] xl:gap-x-16">
+        <div className="flex flex-col gap-6">
+          <Skeleton className="h-4 w-20 rounded-full" />
+          <Skeleton className="h-10 w-48 rounded-full" />
+          <Skeleton className="h-72 w-full rounded-3xl" />
+        </div>
+        <div className="flex flex-col gap-6">
+          {[0, 1, 2, 3].map((i) => (
+            <Skeleton key={i} className="h-4 w-full rounded-full" />
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}

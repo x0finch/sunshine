@@ -80,6 +80,42 @@ describe("the hold", () => {
     expect(w.telegram.edits().at(-1)?.text).toMatch(/已撤销批准，未下单$/);
   });
 
+  it("an undo from the console inside it voids the item like the button, and nothing reaches the venue", async () => {
+    const id = await held();
+    w.store.addUndo(id);
+    await s.tick();
+    expect(w.statuses(id)).toEqual(["accepted", "voided"]);
+    later(HOLD);
+    await s.tick();
+    expect(w.statuses(id)).toEqual(["accepted", "voided"]);
+    expect(w.venue.calls).toEqual([]);
+    await w.bot.idle();
+    expect(w.telegram.edits().at(-1)?.text).toMatch(/已撤销批准，未下单$/);
+  });
+
+  it("an undo from the console after the hold ended changes nothing", async () => {
+    const id = await held();
+    later(HOLD);
+    await s.tick();
+    expect(w.statuses(id)).toEqual(["accepted", "sent"]);
+    w.store.addUndo(id);
+    await s.tick();
+    expect(w.statuses(id)).toEqual(["accepted", "sent"]);
+  });
+
+  it("an undo from the console of an item still waiting leaves it waiting, and voids it once approved", async () => {
+    // The console offers undo only in the hold; a row recorded earlier is still the human's word.
+    const id = w.open();
+    await s.tick();
+    w.store.addUndo(id);
+    await s.tick();
+    expect(w.statuses(id)).toEqual([]);
+    w.approve(id);
+    await s.tick();
+    expect(w.statuses(id)).toEqual(["accepted", "voided"]);
+    expect(w.venue.calls).toEqual([]);
+  });
+
   it("ignores a tap from another chat or user, a text message and a tap for an unknown item", async () => {
     const id = await held();
     await w.tap("undo", id, { chat: HUMAN.chat, user: 999 });

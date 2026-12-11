@@ -53,7 +53,7 @@ from arb.risk.router import OrderRouter
 from arb.runtime.okx_rest import WorkingOrder
 from arb.store.memory import MemoryStore
 from arb.store.mirrored import MirroredStore
-from arb.store.warden_tables import MemoryWardenTables
+from arb.store.warden_tables import CloseAsked, MemoryWardenTables
 from tests.fakes import (
     LIMITS,
     RECEIPT_KEY,
@@ -1328,6 +1328,13 @@ def test_a_short_opened_on_the_earlier_path_is_reconciled_and_left_to_a_human_sa
     p.guard.round(later + timedelta(minutes=16))
     assert [a for a in p.events.alerts if "earlier path" in a][-1].startswith("still: ")
     assert [a["kind"] for a in _actions(tables)] == ["open"]
+    # A human's signed close request tries again at once and says so again, and is not
+    # left to name a later close of the warden's own.
+    p.guard.forced.start("operator request", later + timedelta(minutes=17), "ab" * 32)
+    said = [a for a in p.events.alerts if "earlier path" in a]
+    assert len(said) == 3 and not said[-1].startswith("still: ")
+    assert p.guard.forced.close_request is None
+    assert [a["kind"] for a in _actions(tables)] == ["open"]
 
 
 def test_the_strategy_cannot_send_a_request_under_the_wardens_own_ids(world: FakeWorld) -> None:
@@ -1390,7 +1397,7 @@ def test_an_operators_close_request_becomes_the_wardens_own_close_and_is_taken_o
     p = _process(world, items)
     beside = _beside(world, p, tables)
     opened = _filled_open(world, items, p, "open-0001")
-    tables.close_requests.append("operator:alice")
+    tables.close_requests.append(CloseAsked("operator:alice"))
     beside.round(NOW)
     assert tables.close_requests == []
     assert p.events.alerts[-1] == "forced close: operator request by operator:alice"
@@ -1405,6 +1412,73 @@ def test_an_operators_close_request_becomes_the_wardens_own_close_and_is_taken_o
     beside.round(NOW + timedelta(seconds=1))
     p.guard.round(NOW + timedelta(seconds=1))
     assert len(items.items) == 2
+
+
+def test_a_signed_close_request_is_named_by_the_wardens_closes_and_their_reprices(
+    world: FakeWorld,
+) -> None:
+    tables, items = MemoryWardenTables(), MemoryItemTables()
+    p = _process(world, items)
+    beside = _beside(world, p, tables)
+    opened = _filled_open(world, items, p, "open-0001")
+    signed = "ab" * 32
+    tables.close_requests.append(CloseAsked("console:passkey", signed))
+    beside.round(NOW)
+    close = _actions(items)[-1]
+    assert close["kind"] == "close" and close["parent"] == opened
+    assert close["close_request"] == signed
+    own = _ids(items)[-1]
+    items.sign("sent", own)
+    p.broker.refresh()
+    _losing(world, "0.0162", NOW + timedelta(seconds=31))
+    p.guard.round(NOW + timedelta(seconds=31))
+    assert _actions(items)[-1] == {
+        "kind": "reprice",
+        "parent": own,
+        "price": "0.0162",
+        "close_request": signed,
+    }
+
+
+def test_a_close_request_without_a_signature_names_none(world: FakeWorld) -> None:
+    tables, items = MemoryWardenTables(), MemoryItemTables()
+    p = _process(world, items)
+    beside = _beside(world, p, tables)
+    _filled_open(world, items, p, "open-0001")
+    tables.close_requests.append(CloseAsked("telegram"))
+    beside.round(NOW)
+    assert "close_request" not in _actions(items)[-1]
+    assert p.guard.forced.close_request is None
+
+
+def test_a_telegram_close_in_progress_names_a_signed_request_that_arrives_later(
+    world: FakeWorld,
+) -> None:
+    tables, items = MemoryWardenTables(), MemoryItemTables()
+    p = _process(world, items)
+    beside = _beside(world, p, tables)
+    _filled_open(world, items, p, "open-0001")
+    tables.close_requests.append(CloseAsked("telegram"))
+    beside.round(NOW)
+    first = _actions(items)[-1]
+    assert first["kind"] == "close" and "close_request" not in first
+    own = _ids(items)[-1]
+    items.sign("sent", own)
+    p.broker.refresh()
+    # The signed request lands while that close is still working: no second close starts,
+    # and the running one names the request from its next reprice on.
+    signed = "cd" * 32
+    tables.close_requests.append(CloseAsked("console:passkey", signed))
+    beside.round(NOW + timedelta(seconds=1))
+    assert len(items.items) == 2 and p.guard.forced.close_request == signed
+    _losing(world, "0.0162", NOW + timedelta(seconds=31))
+    p.guard.round(NOW + timedelta(seconds=31))
+    assert _actions(items)[-1] == {
+        "kind": "reprice",
+        "parent": own,
+        "price": "0.0162",
+        "close_request": signed,
+    }
 
 
 def test_a_halt_from_the_main_database_pulls_the_strategys_working_orders(
@@ -1776,6 +1850,48 @@ def test_no_order_is_taken_through_the_process_entry_while_the_start_check_holds
     assert seen == ["waited"] * 3 + ["orders taken"]
     assert said[0].startswith("Agent-001 does not start: its subaccount holds")
     assert said[-1] == "Agent-001 starts: its subaccount is now explained"
+
+
+def test_the_remote_hosts_loop_closes_a_strategy_naming_the_humans_signed_request(
+    world: FakeWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # #72: a remote strategy closes through the same round as a hosted one. A remote host that
+    # silently closed nothing is the failure the human could not see.
+    tables, items = MemoryWardenTables(), MemoryItemTables()
+    p = _process(world, items)
+    _filled_open(world, items, p, "open-0001")
+    t = Trusted(p.desk, p.broker, False, lambda: {}, p.guard, beside=_beside(world, p, tables))
+    signed = "cd" * 32
+    rounds: list[str] = []
+
+    def take_up(*_: object) -> None:
+        # The supervisor writes the request while the host runs, after its start check.
+        if not rounds:
+            tables.close_requests.append(CloseAsked("console:passkey", signed))
+        if len(rounds) == 3:
+            raise _Stopped
+        rounds.append("orders taken")
+
+    def follow(trusted: Trusted) -> None:
+        warden.follow(trusted)
+        if len(rounds) == 2:
+            raise _Stopped
+
+    monkeypatch.setattr(warden, "datetime", _AtNow)
+    monkeypatch.setenv("ARB_STRATEGY_ID", "Agent-001")
+    monkeypatch.delenv("REMOTE_NET_DIR", raising=False)
+    monkeypatch.setenv("REMOTE_MANIFEST", "{}")
+    monkeypatch.setenv("ITEM_STORE_URL", "postgresql://item-store")
+    monkeypatch.setattr(remote, "trusted", lambda *_: t)
+    monkeypatch.setattr(remote, "PgRequests", _NoRequests)
+    monkeypatch.setattr(remote, "take_up", take_up)
+    monkeypatch.setattr(remote, "follow", follow)
+    monkeypatch.setattr(remote, "POLL_SECS", 0)
+    with pytest.raises(_Stopped):
+        remote.main()
+    close = _actions(items)[-1]
+    assert close["kind"] == "close" and close["close_request"] == signed
+    assert p.guard.forced.close_request == signed
 
 
 def test_a_strategy_restarts_on_a_subaccount_its_own_orders_explain(world: FakeWorld) -> None:

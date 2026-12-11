@@ -9,6 +9,8 @@ import { afterAll, beforeAll, describe, expect, test } from "vite-plus/test";
 import { manifestHash, type Manifest } from "@sunshine/signer/contracts";
 import { closeDatabases, itemStore, mainPool } from "@/lib/server/db";
 import { buildEnableV2 } from "@/lib/registration-v2";
+import { buildCloseRequest, buildPauseRequest } from "@/lib/requests";
+import { buildLimitChange } from "@/lib/limits";
 import { buildEngineResume, buildSignerResume } from "@/lib/resume";
 import { startFromTemplateAs } from "@/lib/server/template-start";
 import { humanSubmitter, type TemplateForm } from "@/lib/template";
@@ -1307,6 +1309,394 @@ describe("a human's resume, from the strategies page", () => {
   });
 });
 
+describe("pause, close and undo from the run page (#72)", () => {
+  const live = async () => {
+    const strategy = id("Live");
+    await agentStrategy(store.mainAdmin, { id: strategy, agent: "agent-a", subaccount: sub() });
+    await main("UPDATE strategies SET enabled = true WHERE id = $1", [strategy]);
+    return strategy;
+  };
+  const position = [{ instrument: "BTC-USD-261225-90000-P.OKX", contracts: "-2" }];
+
+  test("stores a signed close request for a live strategy only, and never writes the engine's rows", async () => {
+    const strategy = await live();
+    const close = await buildCloseRequest(strategy, position);
+    await console_.closeRequest({ request: close, assertion: ASSERTION });
+    expect(
+      await items("SELECT id, strategy, credential_id FROM close_requests WHERE id = $1", [
+        close.id,
+      ]),
+    ).toEqual([{ id: close.id, strategy, credential_id: "cred" }]);
+
+    const off = id("Off");
+    await agentStrategy(store.mainAdmin, { id: off, agent: "agent-a", subaccount: sub() });
+    const notLive = await buildCloseRequest(off, position);
+    expect(
+      await refusal(console_.closeRequest({ request: notLive, assertion: ASSERTION })),
+    ).toEqual([400, `${off} is not a live strategy`]);
+    const forged = { ...(await buildCloseRequest(strategy, position)), id: "ab".repeat(32) };
+    expect(
+      (await refusal(console_.closeRequest({ request: forged, assertion: ASSERTION })))[1],
+    ).toMatch(/not a close request/);
+
+    // Only the supervisor writes these, after verifying the passkey itself.
+    for (const statement of [
+      `INSERT INTO strategy_pause (strategy) VALUES ('${strategy}')`,
+      `INSERT INTO strategy_close_requests (strategy, requested_by) VALUES ('${strategy}', 'console')`,
+    ]) {
+      await expect(asRole(store.main, "arb_console", statement)).rejects.toThrow(
+        /permission denied/,
+      );
+    }
+  });
+
+  test("offers pause or resume by the supervisor's row, and stores only the one that fits", async () => {
+    const strategy = await live();
+    expect((await console_.controls(strategy)).paused).toBe(false);
+    const resume = await buildPauseRequest(strategy, "resume");
+    expect(await refusal(console_.pauseRequest({ request: resume, assertion: ASSERTION }))).toEqual(
+      [400, `${strategy} is not paused`],
+    );
+    const pause = await buildPauseRequest(strategy, "pause");
+    await console_.pauseRequest({ request: pause, assertion: ASSERTION });
+
+    // The supervisor carries it out after the hold.
+    await asRole(
+      store.mainAdmin,
+      "arb_supervisor",
+      `INSERT INTO strategy_pause (strategy) VALUES ('${strategy}')`,
+    );
+    const shown = await console_.controls(strategy);
+    expect(shown.paused).toBe(true);
+    expect(shown.requests).toEqual([
+      expect.objectContaining({ id: pause.id, kind: "pause", undone: false }),
+    ]);
+    const again = await buildPauseRequest(strategy, "pause");
+    expect(await refusal(console_.pauseRequest({ request: again, assertion: ASSERTION }))).toEqual([
+      400,
+      `${strategy} is paused already`,
+    ]);
+    await console_.pauseRequest({ request: resume, assertion: ASSERTION });
+    expect((await console_.controls(strategy)).requests.map((r) => r.kind)).toEqual([
+      "resume",
+      "pause",
+    ]);
+  });
+
+  test("records an undo once, without a signature, and shows the request as undone", async () => {
+    const strategy = await live();
+    const close = await buildCloseRequest(strategy, position);
+    await console_.closeRequest({ request: close, assertion: ASSERTION });
+    await console_.undoRequest(close.id, "console:user-1");
+    await console_.undoRequest(close.id, "console:user-2");
+    expect(
+      await items("SELECT request, undone_by FROM request_undos WHERE request = $1", [close.id]),
+    ).toEqual([{ request: close.id, undone_by: "console:user-1" }]);
+    expect((await console_.controls(strategy)).requests).toEqual([
+      expect.objectContaining({ id: close.id, kind: "close", undone: true }),
+    ]);
+    expect(await refusal(console_.undoRequest("not-an-id", "console:user-1"))).toEqual([
+      400,
+      "not a request id",
+    ]);
+  });
+
+  test("lists the orders the signer holds after approval, and undoes only one it still holds", async () => {
+    const strategy = id("Remote");
+    const expires_at = new Date(Date.now() + 60_000).toISOString();
+    const ts = new Date().toISOString();
+    const held = await host.place(strategy, "req-00000011", { kind: "open" }, { expires_at });
+    const placed = await host.place(strategy, "req-00000012", { kind: "open" }, { expires_at });
+    const letThrough = await host.place(strategy, "req-00000013", { kind: "open" }, { expires_at });
+    const waiting = await host.place(strategy, "req-00000014", { kind: "open" }, { expires_at });
+    await host.receipt(held, "accepted", { ts });
+    await host.receipt(placed, "accepted", { ts });
+    await host.receipt(placed, "sent", { ts });
+    await host.receipt(letThrough, "accepted", { ts, detail: "let through under close request" });
+
+    const mine = (list: { id: string }[]) =>
+      list.map((h) => h.id).filter((x) => [held, placed, letThrough, waiting].includes(x));
+    const before = await console_.held();
+    expect(mine(before.items)).toEqual([held]);
+    expect(before.items.find((h) => h.id === held)).toEqual(
+      expect.objectContaining({ approvedAt: ts, undone: false }),
+    );
+    expect(before.holdSecs).toBeGreaterThan(0);
+
+    for (const other of [placed, letThrough, waiting]) {
+      expect(await refusal(console_.undoApproval(other, "console:user-1"))).toEqual([
+        400,
+        "this order is no longer in its hold",
+      ]);
+    }
+    expect(await refusal(console_.undoApproval("not-an-id", "console:user-1"))).toEqual([
+      400,
+      "bad item id",
+    ]);
+    await console_.undoApproval(held, "console:user-1");
+    await console_.undoApproval(held, "console:user-2");
+    expect(
+      await items("SELECT request, undone_by FROM request_undos WHERE request = ANY($1)", [
+        [held, placed, letThrough, waiting],
+      ]),
+    ).toEqual([{ request: held, undone_by: "console:user-1" }]);
+    expect((await console_.held()).items.find((h) => h.id === held)?.undone).toBe(true);
+
+    // Once the signer voids it, it leaves the list.
+    await host.receipt(held, "voided", { ts, detail: "approval undone" });
+    expect(mine((await console_.held()).items)).toEqual([]);
+  });
+
+  test("shows what the signer and the supervisor each said became of a request", async () => {
+    const strategy = await live();
+    const close = await buildCloseRequest(strategy, position);
+    await console_.closeRequest({ request: close, assertion: ASSERTION });
+    expect((await console_.controls(strategy)).requests).toEqual([
+      expect.objectContaining({ id: close.id, kind: "close", outcomes: {} }),
+    ]);
+    const insert =
+      "INSERT INTO request_outcomes (request, strategy, writer, outcome, reason) VALUES ($1, $2, $3, $4, $5)";
+    await asAdmin(as(store.itemsAdmin, "item_signer"), insert, [
+      close.id,
+      strategy,
+      "signer",
+      "applied",
+      null,
+    ]);
+    await asAdmin(as(store.itemsAdmin, "item_supervisor"), insert, [
+      close.id,
+      strategy,
+      "supervisor",
+      "refused",
+      `${strategy} is not a running strategy`,
+    ]);
+    const [shown] = (await console_.controls(strategy)).requests;
+    expect(shown.outcomes).toEqual({
+      signer: { outcome: "applied", reason: null, at: expect.any(String) },
+      supervisor: {
+        outcome: "refused",
+        reason: `${strategy} is not a running strategy`,
+        at: expect.any(String),
+      },
+    });
+    // The console only reads them.
+    await expect(
+      asAdmin(as(store.itemsAdmin, "item_console"), insert, [
+        close.id,
+        strategy,
+        "signer",
+        "undone",
+        null,
+      ]),
+    ).rejects.toThrow(/permission denied/);
+  });
+
+  test("lists the pauses, resumes and closes the supervisor carried out among the state changes", async () => {
+    const strategy = await live();
+    const close = await buildCloseRequest(strategy, position);
+    await console_.closeRequest({ request: close, assertion: ASSERTION });
+    const pause = await buildPauseRequest(strategy, "pause");
+    await console_.pauseRequest({ request: pause, assertion: ASSERTION });
+    const insert =
+      "INSERT INTO request_outcomes (request, strategy, writer, outcome, reason) VALUES ($1, $2, $3, $4, $5)";
+    const say = (id: string, writer: string, outcome: string) =>
+      asAdmin(as(store.itemsAdmin, `item_${writer}`), insert, [
+        id,
+        strategy,
+        writer,
+        outcome,
+        null,
+      ]);
+    await say(pause.id, "supervisor", "applied");
+    // The signer's word alone is not a change of the strategy: listed once, as the supervisor's.
+    await say(close.id, "signer", "applied");
+    await say(close.id, "supervisor", "applied");
+    const history = await console_.runHistory(strategy, "1d");
+    // Among the trading state's changes (the strategy's own, and those of '*').
+    const acts = history.states.filter((c) => c.act !== null);
+    expect(acts.map((c) => [c.act, c.reason])).toEqual([
+      ["close", "通行密钥"],
+      ["pause", "通行密钥"],
+    ]);
+  });
+
+  test("keeps the latest four requests, newest first", async () => {
+    const strategy = await live();
+    const ids: string[] = [];
+    for (let i = 0; i < 5; i++) {
+      const close = await buildCloseRequest(strategy, position);
+      await console_.closeRequest({ request: close, assertion: ASSERTION });
+      ids.push(close.id);
+    }
+    expect((await console_.controls(strategy)).requests.map((r) => r.id)).toEqual(
+      ids.slice(1).reverse(),
+    );
+  });
+});
+
+describe("tunables from the parameters page (#72)", () => {
+  const live = async (enabled = true) => {
+    const strategy = id("Tuned");
+    const body = { ...vector("manifest.json").valid[0].manifest, id: strategy, ...account() };
+    const hash = manifestHash(body);
+    await agentStrategy(store.mainAdmin, {
+      id: strategy,
+      agent: "agent-a",
+      subaccount: body.subaccount,
+      manifest: { hash, body },
+      enabled,
+    });
+    return { strategy, hash };
+  };
+  /** The signer's report of a value in force (only item_signer writes limits_in_force). */
+  const report = (strategy: string, manifest: string, limit: string, value: string) =>
+    asAdmin(
+      as(store.itemsAdmin, "item_signer"),
+      'INSERT INTO limits_in_force (strategy, "limit", manifest, value, set_by) ' +
+        "VALUES ($1, $2, $3, $4, 'manifest') ON CONFLICT (strategy, \"limit\") " +
+        "DO UPDATE SET manifest = EXCLUDED.manifest, value = EXCLUDED.value",
+      [strategy, limit, manifest, value],
+    );
+
+  test("shows each limit's cap, and the value in force only as the signer reports it for the version approved", async () => {
+    const { strategy, hash } = await live();
+    const first = await console_.tunables(strategy);
+    expect(first.manifest).toBe(hash);
+    expect(first.rows.map((r) => [r.limit, r.cap, r.inForce])).toEqual([
+      ["max_size", "5", null],
+      ["price_band", "0.05", null],
+      ["max_orders_per_day", "5", null],
+      ["max_open_contracts", "20", null],
+      ["max_notional", "2", null],
+    ]);
+    // A report for another version is not this version's value in force.
+    await report(strategy, "ab".repeat(32), "max_size", "3");
+    expect((await console_.tunables(strategy)).rows[0].inForce).toBeNull();
+    await report(strategy, hash, "max_size", "3");
+    expect((await console_.tunables(strategy)).rows[0]).toEqual({
+      limit: "max_size",
+      cap: "5",
+      inForce: "3",
+      setBy: "manifest",
+      setAt: null,
+    });
+
+    // A strategy that is not live has no value in force and nothing to change.
+    const off = await live(false);
+    await report(off.strategy, off.hash, "max_size", "3");
+    const shown = await console_.tunables(off.strategy);
+    expect(shown.manifest).toBeNull();
+    expect(shown.rows[0]).toEqual(expect.objectContaining({ cap: "5", inForce: null }));
+  });
+
+  test("stores a lowering unsigned, and anything else only with the passkey, never over the cap", async () => {
+    const { strategy, hash } = await live();
+    const change = (limit: "max_size" | "max_orders_per_day", value: string) =>
+      buildLimitChange(strategy, hash, limit, value);
+
+    // Until the signer reports a value in force, nothing is known to lower it.
+    const early = await change("max_size", "3");
+    expect(await refusal(console_.limitChange({ request: early, assertion: null }))).toEqual([
+      400,
+      "a raise needs the passkey: max_size is not reported in force",
+    ]);
+    await report(strategy, hash, "max_size", "4");
+    const lower = await change("max_size", "3");
+    await console_.limitChange({ request: lower, assertion: null });
+    expect(
+      await items("SELECT id, strategy, credential_id FROM limit_changes WHERE id = $1", [
+        lower.id,
+      ]),
+    ).toEqual([{ id: lower.id, strategy, credential_id: null }]);
+
+    // An unsigned change that does not lower is refused here, as the signer would.
+    for (const [value, message] of [
+      ["4", "max_size is 4 in force already"],
+      ["5", "a raise needs the passkey: max_size is 4 in force"],
+    ]) {
+      const r = await change("max_size", value);
+      expect(await refusal(console_.limitChange({ request: r, assertion: null }))).toEqual([
+        400,
+        message,
+      ]);
+    }
+    const raise = await change("max_size", "5");
+    await console_.limitChange({ request: raise, assertion: ASSERTION });
+    expect(
+      await items("SELECT credential_id FROM limit_changes WHERE id = $1", [raise.id]),
+    ).toEqual([{ credential_id: "cred" }]);
+
+    const over = await change("max_size", "6");
+    expect(await refusal(console_.limitChange({ request: over, assertion: ASSERTION }))).toEqual([
+      400,
+      "max_size is over the approved 5",
+    ]);
+    const elsewhere = await buildLimitChange(strategy, "cd".repeat(32), "max_size", "1");
+    expect(
+      await refusal(console_.limitChange({ request: elsewhere, assertion: ASSERTION })),
+    ).toEqual([400, "a limit change is for the version approved"]);
+    const fraction = await change("max_orders_per_day", "1.5");
+    expect(
+      (await refusal(console_.limitChange({ request: fraction, assertion: ASSERTION })))[1],
+    ).toMatch(/not a limit change/);
+    const forged = { ...(await change("max_size", "1")), id: "ab".repeat(32) };
+    expect((await refusal(console_.limitChange({ request: forged, assertion: null })))[1]).toMatch(
+      /not a limit change/,
+    );
+    const off = await live(false);
+    const notLive = await buildLimitChange(off.strategy, off.hash, "max_size", "1");
+    expect(await refusal(console_.limitChange({ request: notLive, assertion: ASSERTION }))).toEqual(
+      [400, `${off.strategy} is not a live strategy`],
+    );
+  });
+
+  test("shows the latest changes with their undo and what the signer said, and only reads the signer's rows", async () => {
+    const { strategy, hash } = await live();
+    await report(strategy, hash, "max_size", "5");
+    const lower = await buildLimitChange(strategy, hash, "max_size", "2");
+    await console_.limitChange({ request: lower, assertion: null });
+    const raise = await buildLimitChange(strategy, hash, "max_size", "4");
+    await console_.limitChange({ request: raise, assertion: ASSERTION });
+    await console_.undoRequest(raise.id, "console:user-1");
+    await asAdmin(
+      as(store.itemsAdmin, "item_signer"),
+      "INSERT INTO request_outcomes (request, strategy, writer, outcome, reason) VALUES ($1, $2, 'signer', 'applied', NULL)",
+      [lower.id, strategy],
+    );
+    expect((await console_.tunables(strategy)).changes).toEqual([
+      expect.objectContaining({
+        id: raise.id,
+        kind: "limit",
+        limit: "max_size",
+        value: "4",
+        signed: true,
+        undone: true,
+        outcomes: {},
+      }),
+      expect.objectContaining({
+        id: lower.id,
+        kind: "limit",
+        value: "2",
+        signed: false,
+        undone: false,
+        outcomes: { signer: { outcome: "applied", reason: null, at: expect.any(String) } },
+      }),
+    ]);
+
+    // The console appends changes; it never changes one, nor the values in force.
+    for (const statement of [
+      `UPDATE limit_changes SET body = body WHERE strategy = '${strategy}'`,
+      `DELETE FROM limit_changes WHERE strategy = '${strategy}'`,
+      `UPDATE limits_in_force SET value = '5' WHERE strategy = '${strategy}'`,
+      `INSERT INTO limits_in_force (strategy, "limit", manifest, value, set_by) VALUES ('${strategy}', 'price_band', '${hash}', '0.01', 'manifest')`,
+    ]) {
+      await expect(asRole(store.itemsAdmin, "item_console", statement)).rejects.toThrow(
+        /permission denied|append-only/,
+      );
+    }
+  });
+});
+
 describe("the passkey page", () => {
   test("shows the approval passkey each verifier says it was deployed with, which it cannot change", async () => {
     expect(await console_.approvalPasskeys()).toEqual({ engine: null, signer: null });
@@ -1342,6 +1732,239 @@ describe("the passkey page", () => {
     await expect(
       asRole(store.itemsAdmin, "item_console", "UPDATE signer_passkey SET credential_id = 'x'"),
     ).rejects.toThrow(refused);
+  });
+});
+
+describe("the run board (#72)", () => {
+  test("lists a strategy a human is asked to put live, not one only drafted, and says it waits", async () => {
+    await console_.submitBundle("agent-w", { bundle: BUNDLE });
+    const asked = hosted({ id: id("Asked"), ...account() });
+    const { hash } = await console_.submitManifest("agent-w", {
+      manifest: asked,
+      settings: SETTINGS,
+    });
+    await console_.requestEnable("agent-w", { strategy: asked.id, manifest: hash });
+    const drafted = hosted({ id: id("Drafted"), ...account() });
+    await console_.submitManifest("agent-w", { manifest: drafted, settings: SETTINGS });
+
+    const listed = (await console_.runBoard()).strategies;
+    const row = listed.find((s) => s.id === asked.id);
+    expect(row).toMatchObject({ running: false, asked: true });
+    expect(row?.waiting).toBeTruthy();
+    expect(listed.some((s) => s.id === drafted.id)).toBe(false);
+  });
+
+  test("reads each live strategy's account, its version's limits and the opens the signer accepted today", async () => {
+    const strategy = id("Run");
+    const m = remote({ id: strategy, ...account() });
+    await agentStrategy(store.mainAdmin, {
+      id: strategy,
+      agent: "agent-run",
+      subaccount: m.subaccount,
+      manifest: { hash: hashOf(m), body: m },
+    });
+    await main(
+      "INSERT INTO strategy_accounts (strategy, ts, equity, margin_ratio, positions) " +
+        "VALUES ($1, '2026-12-09T11:59:00Z', 1000.5, 0.12, $2)",
+      [strategy, JSON.stringify([{ instrument: "BTC-USD-PERP", contracts: "-2" }])],
+    );
+    const order = { instrument: "BTC-USD-PERP", side: "buy", size: "1", price: "100" };
+    const open = await host.place(strategy, "o1", { kind: "open", order });
+    const reprice = await host.place(strategy, "o2", {
+      kind: "reprice",
+      parent: open,
+      price: "99",
+    });
+    const close = await host.place(strategy, "o3", { kind: "close", parent: open, order });
+    const yesterday = await host.place(strategy, "o4", { kind: "open", order });
+    await host.receipt(open, "accepted", { ts: "2026-12-09T01:00:00Z" });
+    await host.receipt(open, "filled", {
+      ts: "2026-12-09T01:00:05Z",
+      fill: { size: "1", avg_price: "100" },
+    });
+    await host.receipt(reprice, "accepted", { ts: "2026-12-09T02:00:00Z" });
+    await host.receipt(close, "accepted", { ts: "2026-12-09T03:00:00Z" });
+    await host.receipt(yesterday, "accepted", { ts: "2026-12-08T23:59:59Z" });
+
+    const facts = await console_.runBoard(new Date("2026-12-09T12:00:00Z"));
+    // An open and a reprice of it; not the close, not yesterday's open.
+    expect(facts.ordersToday[strategy]).toBe(2);
+    // Beside an order waiting for approval: the position it moves, as the host reported it,
+    // and the opens today against the cap.
+    const waiting = await host.place(
+      strategy,
+      "o5",
+      { kind: "close", parent: open, order },
+      { expires_at: new Date(Date.now() + 60_000).toISOString() },
+    );
+    expect(await console_.pendingContext(waiting, new Date("2026-12-09T12:00:00Z"))).toEqual({
+      position: { before: "-2", after: "-1" },
+      today: { used: 2, cap: 5 },
+    });
+    expect(facts.strategies.find((s) => s.id === strategy)).toMatchObject({
+      limits: { maxOrdersPerDay: 5, maxOpenContracts: "2" },
+      publishSecs: 60,
+    });
+    // A limit a human lowered counts against the value in force the signer reports for this
+    // version (#72); a report for another version does not count.
+    const signerSays = (limit: string, manifest: string, value: string) =>
+      asAdmin(
+        as(store.itemsAdmin, "item_signer"),
+        'INSERT INTO limits_in_force (strategy, "limit", manifest, value, set_by, request, set_at) ' +
+          "VALUES ($1, $2, $3, $4, 'console', $5, now())",
+        [strategy, limit, manifest, value, "ef".repeat(32)],
+      );
+    await signerSays("max_open_contracts", hashOf(m), "1");
+    await signerSays("max_orders_per_day", "ab".repeat(32), "3");
+    expect(
+      (await console_.runBoard(new Date("2026-12-09T12:00:00Z"))).strategies.find(
+        (s) => s.id === strategy,
+      ),
+    ).toMatchObject({ limits: { maxOrdersPerDay: 5, maxOpenContracts: "1" } });
+    expect(facts.accounts.find((a) => a.strategy === strategy)).toEqual({
+      strategy,
+      ts: "2026-12-09T11:59:00.000Z",
+      equity: "1000.5",
+      marginRatio: "0.12",
+      positions: [{ instrument: "BTC-USD-PERP", contracts: "-2" }],
+    });
+
+    // One row per order, newest first, with its latest receipt; a reprice shows its parent's
+    // order at its own price.
+    const recent = await console_.recentOrders(strategy);
+    expect(recent.map((r) => [r.kind, r.status, r.side, r.size, r.price])).toEqual([
+      ["open", "accepted", "buy", "1", "100"],
+      ["close", "accepted", "buy", "1", "100"],
+      ["reprice", "accepted", "buy", "1", "99"],
+      ["open", "filled", "buy", "1", "100"],
+    ]);
+    expect(recent[3]).toMatchObject({
+      instrument: "BTC-USD-PERP",
+      fill: { size: "1", avg_price: "100" },
+    });
+    expect((await refusal(console_.recentOrders("not a name")))[0]).toBe(404);
+  });
+
+  test("reads how a strategy's equity and trading state changed (phase 2)", async () => {
+    const strategy = id("Hist");
+    const m = remote({ id: strategy, ...account() });
+    await agentStrategy(store.mainAdmin, {
+      id: strategy,
+      agent: "agent-hist",
+      subaccount: m.subaccount,
+      manifest: { hash: hashOf(m), body: m },
+    });
+    // As the risk monitor writes them: a sample a minute, a record of each tightening.
+    for (const [ts, equity] of [
+      ["2026-06-14T23:00:00Z", "1.0"],
+      ["2026-06-15T06:59:00Z", "1.1"],
+      ["2026-06-15T07:00:00Z", "1.2"],
+      ["2026-06-15T07:30:00Z", "1.3"],
+      ["2026-06-15T11:00:00Z", "1.25"],
+    ]) {
+      await main(
+        "INSERT INTO equity_snapshots (strategy, ts, equity, margin_ratio) VALUES ($1, $2, $3, 0.1)",
+        [strategy, ts, equity],
+      );
+    }
+    // As the writers of `trading_state` change it: the risk monitor tightens, the same state is
+    // written again (no change), the operator halts every strategy and lets them go, a passkey
+    // resumes this one. The trigger records each change.
+    const set = (who: string, state: string, reason: string, at: string) =>
+      main(
+        "INSERT INTO trading_state (strategy, state, reason, updated_at) VALUES ($1, $2, $3, $4) " +
+          "ON CONFLICT (strategy) DO UPDATE SET state = EXCLUDED.state, " +
+          "reason = EXCLUDED.reason, updated_at = EXCLUDED.updated_at",
+        [who, state, reason, at],
+      );
+    await set(strategy, "REDUCING", "loss", "2026-06-15T08:00:00Z");
+    await set(strategy, "HALTED", "margin", "2026-06-15T09:00:00Z");
+    await set(strategy, "HALTED", "margin", "2026-06-15T09:10:00Z");
+    await set("*", "HALTED", "operator: halt", "2026-06-15T09:20:00Z");
+    await set("*", "ACTIVE", "", "2026-06-15T09:40:00Z");
+    await set(strategy, "ACTIVE", "resumed", "2026-06-15T10:00:00Z");
+
+    const now = new Date("2026-06-15T12:00:00Z");
+    const history = await console_.runHistory(strategy, "1d", now);
+    // The last sample of each five minutes, since a day before.
+    expect(history.range).toBe("1d");
+    expect(history.curve.map((p) => p.equity)).toEqual([1.0, 1.1, 1.2, 1.3, 1.25]);
+    // Midnight in Vancouver (UTC-7 in June) was 07:00 UTC.
+    expect(history.opening).toBe("1.2");
+    // Every change newest first, those of '*' marked; the repeated write is not a change.
+    // Sorted by time: '*' rows other tests wrote at today's time come first, so only this
+    // day's are compared.
+    const ours = history.states.filter((c) => c.ts.startsWith("2026-06-15"));
+    expect(ours.map((c) => [c.state, c.reason, c.all, c.ts])).toEqual([
+      ["ACTIVE", "resumed", false, "2026-06-15T10:00:00.000Z"],
+      ["ACTIVE", "", true, "2026-06-15T09:40:00.000Z"],
+      ["HALTED", "operator: halt", true, "2026-06-15T09:20:00.000Z"],
+      ["HALTED", "margin", false, "2026-06-15T09:00:00.000Z"],
+      ["REDUCING", "loss", false, "2026-06-15T08:00:00.000Z"],
+    ]);
+    expect(history.states.filter((c) => !c.all)).toHaveLength(3);
+    expect(history.states.every((c) => c.act === null)).toBe(true);
+    // An hour a point over the week; an unknown range reads as a week.
+    const week = await console_.runHistory(strategy, "1y", now);
+    expect(week.range).toBe("7d");
+    expect(week.curve.map((p) => p.equity)).toEqual([1.0, 1.1, 1.3, 1.25]);
+    expect((await refusal(console_.runHistory("not a name", "1d", now)))[0]).toBe(404);
+
+    const facts = await console_.runBoard(now);
+    expect(facts.opening[strategy]).toBe("1.2");
+    const trend = (f: typeof facts) =>
+      f.trend.filter((p) => p.strategy === strategy).map((p) => p.equity);
+    expect(trend(facts)).toEqual(["1.0", "1.1", "1.3", "1.25"]);
+
+    // The week's trend is read at most once in five minutes, not on each 15 s refresh.
+    await main(
+      "INSERT INTO equity_snapshots (strategy, ts, equity, margin_ratio) VALUES ($1, $2, '1.4', 0.1)",
+      [strategy, "2026-06-15T11:59:00Z"],
+    );
+    expect(trend(await console_.runBoard(new Date("2026-06-15T12:04:00Z")))).toEqual([
+      "1.0",
+      "1.1",
+      "1.3",
+      "1.25",
+    ]);
+    expect(trend(await console_.runBoard(new Date("2026-06-15T12:05:00Z")))).toEqual([
+      "1.0",
+      "1.1",
+      "1.3",
+      "1.4",
+    ]);
+
+    // A host's first samples show at once: a kept read that lacks a host which has reported
+    // since is read again, so an empty first read is never what the board shows.
+    const fresh = id("Fresh");
+    const fm = remote({ id: fresh, ...account() });
+    await agentStrategy(store.mainAdmin, {
+      id: fresh,
+      agent: "agent-fresh",
+      subaccount: fm.subaccount,
+      manifest: { hash: hashOf(fm), body: fm },
+    });
+    await main(
+      "INSERT INTO strategy_accounts (strategy, ts, equity, margin_ratio, positions) " +
+        "VALUES ($1, '2026-06-15T12:06:00Z', 2.0, 0.1, '[]')",
+      [fresh],
+    );
+    await main(
+      "INSERT INTO equity_snapshots (strategy, ts, equity, margin_ratio) VALUES ($1, $2, '2.0', 0.1)",
+      [fresh, "2026-06-15T12:06:00Z"],
+    );
+    const later = await console_.runBoard(new Date("2026-06-15T12:07:00Z"));
+    expect(later.opening[fresh]).toBe("2.0");
+    expect(later.trend.filter((p) => p.strategy === fresh).map((p) => p.equity)).toEqual(["2.0"]);
+  });
+
+  test("the console reads the history and never writes it", async () => {
+    for (const table of ["equity_snapshots", "trading_state_history"]) {
+      await asRole(store.mainAdmin, "arb_console", `SELECT count(*) FROM ${table}`);
+      await expect(
+        asRole(store.mainAdmin, "arb_console", `DELETE FROM ${table}`),
+      ).rejects.toThrow();
+    }
   });
 });
 

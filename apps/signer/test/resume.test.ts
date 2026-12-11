@@ -14,6 +14,15 @@ const HOLD_MS = 10_000;
 class Resumes implements ResumeStore {
   rows: StoredResume[] = [];
   status: [string, string][] = [];
+  undos = new Map<string, string>();
+  failUndo = false;
+  async undone(ids: string[]) {
+    return new Set(ids.filter((id) => this.undos.has(id)));
+  }
+  async recordUndo(id: string, by: string) {
+    if (this.failUndo) throw new Error("item store unreachable");
+    if (!this.undos.has(id)) this.undos.set(id, by);
+  }
   async resumes() {
     return structuredClone(this.rows);
   }
@@ -107,6 +116,38 @@ describe("a resume of the signer", () => {
     later(HOLD_MS);
     await resumes.tick();
     expect(resumes.holds(id)).toBe(false);
+    expect(s.tightenOnly).toMatch(/lost/);
+  });
+
+  it("is undone from the console during its hold, and tighten-only stays", async () => {
+    const id = request();
+    await resumes.tick();
+    store.undos.set(id, "console");
+    await resumes.tick();
+    expect(resumes.holds(id)).toBe(false);
+    later(HOLD_MS);
+    await resumes.tick();
+    expect(s.tightenOnly).toMatch(/lost/);
+  });
+
+  it("records an undo in Telegram, so the console stops counting down", async () => {
+    const id = request();
+    await resumes.tick();
+    await w.tap("undo", id);
+    await resumes.tick();
+    expect(store.undos.get(id)).toBe("telegram");
+  });
+
+  it("is undone in Telegram even when the undo cannot be recorded, and says so", async () => {
+    const id = request();
+    store.failUndo = true;
+    await resumes.tick();
+    await w.tap("undo", id);
+    await resumes.tick();
+    expect(resumes.holds(id)).toBe(false);
+    expect(w.alerts.some((a) => a.includes("undo not recorded"))).toBe(true);
+    later(HOLD_MS);
+    await resumes.tick();
     expect(s.tightenOnly).toMatch(/lost/);
   });
 
