@@ -24,4 +24,9 @@ ALTER TABLE "library_keys" ADD CONSTRAINT "library_keys_sealed" CHECK (("library
 -- As for its other tables, the signer alone reads and writes it.
 REVOKE ALL ON bindings FROM PUBLIC;
 --> statement-breakpoint
-GRANT SELECT, INSERT, UPDATE, DELETE ON bindings TO signer_state;
+-- Never deleted: an ended binding keeps its row. Nor is a library key: a removal keeps its row
+-- without the sealed copy. So the signer's role may not delete either (0007 granted it on
+-- library_keys).
+GRANT SELECT, INSERT, UPDATE ON bindings TO signer_state;
+--> statement-breakpoint
+REVOKE DELETE ON library_keys FROM signer_state;

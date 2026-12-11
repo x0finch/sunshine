@@ -74,7 +74,15 @@ describe("the signer's own database", () => {
     await expect(
       asRole(own.url, "signer_state", "UPDATE bindings SET ended = NULL WHERE slot = 'c-trade'"),
     ).rejects.toThrow(/bindings_ended/);
-    await asRole(own.url, "signer_state", "DELETE FROM bindings");
+    await asRole(own.url, "postgres", "DELETE FROM bindings");
+  });
+
+  it("lets the signer's role delete no binding and no library key: both keep their rows", async () => {
+    for (const t of ["bindings", "library_keys"]) {
+      await expect(asRole(own.url, "signer_state", `DELETE FROM ${t}`)).rejects.toThrow(
+        /permission denied/,
+      );
+    }
   });
 
   it("lets no role but the signer's connect", async () => {
