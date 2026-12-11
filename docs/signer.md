@@ -238,6 +238,12 @@ are in `v2-setup.md`.
   taken off since (it may still hold positions). A strategy put live by version 1 holds no
   subaccount: it can never trade again (below), and the engine's start check refuses a new
   strategy whose venue state its own items do not explain.
+- The same holds for the manifest's `subaccount_uid`, the account every key check compares
+  with: an enable is refused when another strategy's last approved manifest names the same
+  uid, whatever either subaccount's name ("subaccount uid … belongs to …"), and when the
+  strategy's own last approved manifest names another uid ("… trades in subaccount uid …; a
+  new subaccount is a new strategy"). Only a manifest names a uid, so a strategy from the
+  deploy config or version 1 holds none.
 - Items of such a strategy are version 2 (`item.v2`): `slot` must be one of the manifest's
   trade slots, and a reprice, close or cancel uses its parent's slot.
 - **One item per request (#40 D11).** A version 2 item carries its strategy's `request_id`.
@@ -277,8 +283,13 @@ are in `v2-setup.md`.
   manifest live here, naming that manifest's hash, in its subaccount; the key is stored
   under `subaccount/slot` and used only for that slot's orders. Until a slot holds a key the
   signer refuses that slot's items ("no trade key for slot …"), so the order a human follows
-  is: approve the manifest, enter its keys, then orders. The human need not wait between the
-  steps:
+  is: approve the manifest, enter its keys, then orders. Before storing a key the signer asks
+  OKX for its permissions and account, and refuses a key whose `uid` is not the manifest's
+  `subaccount_uid` or is its main account. At start it asks again for every stored key; a key
+  whose `uid` is no longer its strategy's (by the manifest last approved that names its
+  `subaccount/slot`) is left without a venue, with the alert "trade key … not enabled: …",
+  and its slot's items are refused until a new key is entered. The human need not wait
+  between the steps:
   - a key request for a strategy whose enable is stored but not yet applied (in its hold, or
     behind another registration's) waits for it, instead of being refused as "no approved
     manifest here";
@@ -289,6 +300,58 @@ are in `v2-setup.md`.
     refused as above if the key is refused or undone.
 - The Telegram confirmation of a version 2 enable shows the mode, the manifest's short
   code, for a hosted strategy the code bundle's short code, the trade slots and every limit.
+
+## The key library: trade keys (`src/library.ts`)
+
+The signer's share of the key library (`contracts/README.md`, "Key library"). Nothing uses a
+library key for an order yet: a slot gets one only through a passkey-signed binding, which is
+a later step. Key request version 2 and the keys it stored (`vault_keys`, `subaccount/slot`)
+are unchanged and not carried over.
+
+- **Requests.** A `library_key` add or remove (`contracts/schemas/library_key.schema.json`)
+  is one `key_requests` row with `role = 'library'`, addressed to the signer; a remove has no
+  envelope. The item store's route check takes only those to the signer for now; the
+  supervisor does not take library requests yet. Key intake (`keys.ts`) passes them over and
+  `library.ts` decides them, one at a time, every tick. While the signer is halted, none is
+  decided.
+- **Checks, in order.** The record (`libraryKeyProblems`: schema, id, envelope hash and
+  recipient), addressed to the signer, not expired, its id not used before (`vault_used`),
+  the passkey over the id. For an add then: the signer's egress IPs are configured, the
+  envelope opens, the SHA-256 of its API key is the `key_id` (`openedKeyProblem`), and OKX
+  (`GET /api/v5/account/config`, with the key) answers. The key is refused when it is a main
+  account's key (`uid` empty or equal to `mainUid`), can withdraw, cannot trade, is bound to
+  no IP, or its bound IPs, as a set, are not exactly the signer's egress IPs. A read-only key
+  sealed to the signer is refused as one that cannot trade.
+- **Egress IPs.** `SIGNER_EGRESS_IPS` (comma-separated; `egress_ips` in a config file) names
+  the addresses the signer reaches OKX from. A value that is not an IP address stops the
+  start. While it is not set, every add is refused ("the signer's egress IPs are not
+  configured") without opening the envelope or asking OKX, and the start says so on standard
+  error. Key request version 2 does not use it.
+- **No hold.** A library add is not held in Telegram: it puts the key in no slot. The binding
+  that will is to be held, like a key request today.
+- **Stored.** An add that passes is sealed with AES-256-GCM under `SIGNER_MASTER_KEY`, with
+  `library/<key id>` as associated data, in the signer's own table `library_keys`, in one
+  transaction with its request marked used. The same key added again replaces its sealed
+  copy. A remove signed with the passkey takes the sealed key out of the row (the row stays,
+  marked `removed`, with what OKX last said of the key). There are no bindings yet, so a
+  remove has no bound key to refuse; the check is a named seam (`boundKeyRefusal`).
+- **Status.** Every outcome is a row of the item store's `library_status`
+  (`contracts/schemas/library_status.schema.json`), one per key id: `stored`, `removed` or
+  `refused` with its reason, OKX's labels (`uid`, main account or not, `perm`, bound IPs, the
+  OKX key note, account type) when OKX answered, and the request it follows from. A reason
+  names the check and nothing of the key or of what OKX reported. Only `item_signer` writes
+  it; `item_console` reads it. A refused request never changes the row of a key that is
+  stored, nor takes the key away. A request whose `key_id` is not a key id is not reported,
+  only alerted.
+- **Used up.** A request's id is used up once it is stored or removed, and once its passkey
+  verified and it was refused anyway, except when OKX did not answer (a venue error code
+  included): the same request may then be entered again before it expires.
+- **Restart.** At start the signer writes the status of every key in `library_keys` again
+  from its own database, so a status write lost before a restart is made good. It does not
+  ask OKX again at start; the periodic re-check (`venue_refused`) is a later step.
+- **Messages.** A stored or removed key is a Telegram message (`交易密钥 <code>`, the
+  fingerprint, the UID and the OKX note, then 已加入密钥库 or 已从密钥库移除); a refusal is an
+  alert, as a key request refused before its hold is.
 
 ## When its database or the item store is unreachable
 

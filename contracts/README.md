@@ -97,8 +97,8 @@ transaction as its own change of state:
 - `held`, with `hold_ends`, when the hold starts; written again when a restart starts it again;
 - `applied`, `undone`, or `refused` with the reason in `detail`.
 
-A decision names its `strategy` and either the `registration` id, or the `key_request` id and
-the `slot`; never an `item`, and nothing of a key. The engine verifies these receipts in the
+A decision names its `strategy` and either the `registration` id, or the `key_request` id (a
+key request's or a key binding's) and the `slot`; never an `item`, and nothing of a key. The engine verifies these receipts in the
 chain and otherwise ignores them. The console reads a strategy's state from them
 (`strategy_states.json`).
 
@@ -124,6 +124,13 @@ Rules about what a reader already holds, run by the signer and the supervisor:
 - **disable**: its `manifest_hash` must be the hash of the manifest approved and live.
 - **subaccount**: an item version 2 and a key request version 2 repeat the manifest's
   `subaccount` for the human and the digest; a reader refuses one that differs.
+- **one account, one strategy**: an enable is refused when another strategy holds its
+  `subaccount` name or its `subaccount_uid` (a manifest of that strategy was approved, live or
+  taken off since), and when it changes the `subaccount_uid` its strategy's last approved
+  manifest names. The console refuses such a manifest when it is stored. A strategy left by
+  the retired version 1 has no manifest and holds no uid. The uid part is
+  `subaccount_uid_problem` (`arb.items.contracts`) and `subaccountUidProblem`
+  (`apps/signer/src/contracts.ts`), given the manifest last approved for each strategy.
 
 Vectors: `vectors/manifest.json`, `code_bundle.json`, `registration.v2.json`, `item.v2.json`,
 `order_request.json` (from `uv run python scripts/make_manifest_vectors.py` in `apps/engine`,
@@ -131,7 +138,96 @@ then `pnpm exec vp fmt contracts` from the root so the diff shows only what chan
 and `key_intake.v2.json` (then `node scripts/make-intake-vector-v2.ts` in `apps/signer`,
 which keeps the test keys and plaintext the file already holds).
 Each file lists valid cases with their hashes and invalid cases, each marked with what
-refuses it: the schema, or the rules above (`"by": "code"`).
+refuses it: the schema, or the rules above (`"by": "code"`). `registration.v2.json` also
+lists `held` cases (`"by": "held"`): a registration, the manifests a reader holds, and the
+`problem` the uid rule answers (null when it accepts).
+
+## Key library
+
+The signer accepts trade-key adds and removes and the supervisor read-only ones, and each
+reports their status (below). The item store routes these rows to the signer only so far, so
+none reaches the supervisor yet. The console does not take these records, no binding is
+accepted anywhere, and key request version 2 stays the way a strategy's keys arrive. Keys
+entered by key request version 2 are not carried over: they are entered into the library again.
+
+A strategy's slots no longer each get a key of their own. A human adds keys to one library,
+and points each slot of an approved manifest at one of them. On screen the library is grouped
+by account: the venue's `uid` for each key, as its holder reported it.
+
+- `schemas/library_key.schema.json`: an **add** or a **remove**, signed with a passkey over its
+  id. A library key belongs to no strategy. Its `key_id` is the SHA-256 of its API key string
+  (lower-case hex; the first 12 digits are the fingerprint both holders already show).
+  - **add**: the human chooses trade or read-only, and that choice is the `recipient`: a
+    trade key is sealed to the signer, a read-only key to the supervisor, never one key to
+    both. The envelope is key request version 2's, unchanged (`key-intake/v1`); the body
+    names its hash.
+  - **remove**: names the key and its holder; no envelope.
+- `schemas/key_binding.schema.json`: a human's decision, signed with a passkey, that points
+  slots of an approved manifest at library keys: the strategy, the manifest's hash, and its
+  `subaccount` and `subaccount_uid` repeated for the human, with `keys` from slot to key id.
+  Shaped like key request version 2 with key ids in place of envelopes. Slots it leaves out
+  keep their binding. Each slot goes to the holder its permission names (trade: signer, read:
+  supervisor).
+- `schemas/library_status.schema.json`: what a holder reports about a key it was sent, after
+  an add or remove, at start and on each re-check: its state (`stored`, `refused`,
+  `venue_refused`, `removed`) and reason, the venue's labels (`uid`, main account or not,
+  permissions, bound IPs, the OKX key note, account type), and the one slot it fills. Labels
+  are reported by the holder from the venue (OKX `GET /api/v5/account/config`), never typed.
+  Written only by the holder; the console reads it. Not signed: shown, never trusted.
+- **Unbind**: when the signer takes a trade slot's binding away, it writes an `undone`
+  receipt naming the binding's id as `key_request`, with `strategy`, `slot` and a `detail`
+  that starts with `unbound`. The receipt schema is unchanged.
+
+Rules each reader runs in code (`arb.items.contracts`, `apps/signer/src/contracts.ts`):
+
+- every record's id is its body's hash (`library_key_problems`, `key_binding_problems`);
+- an add's envelope hash is the one its body names, and the envelope is sealed to the body's
+  `recipient`;
+- once open, the SHA-256 of the envelope's API key is the add's `key_id`
+  (`opened_key_problem`);
+- one key fills one slot: a binding names each key once;
+- given the manifest a reader holds as approved for the strategy, a binding names that
+  manifest's hash, its `id` as `strategy`, its `subaccount` and `subaccount_uid`, and only its
+  slots (`binding_manifest_problem`).
+
+Rules about what a holder holds or what the venue answers, run by the signer and the
+supervisor (each with its own refusals and alerts):
+
+- the passkey verifies over the id, the request is not expired, and its id was never used;
+- an add is refused unless the venue answers for the key, its `uid` is not empty and is not
+  its `mainUid` (no main account's key enters the library), and it cannot withdraw. The signer
+  also requires `trade` and that the key's bound IPs are exactly the signer's configured
+  egress IPs; the supervisor requires `read_only` and no `trade`. A refusal is a `refused`
+  status with its reason, which names the check and nothing of the key;
+- a remove is refused while the key is bound to a slot of an enabled strategy. The human
+  first binds that slot to another key, or takes the strategy off. Removing a key bound to a
+  strategy that is off also unbinds it. Revoking the key at the venue stays the emergency
+  path: the next re-check marks it `venue_refused`;
+- a binding is refused for a slot unless its key is in that holder's library and `stored`,
+  and not bound to another strategy's slot; when it is applied (at the signer, after the
+  hold) the venue is asked again, with the add's checks plus the key's `uid` equal to the
+  manifest's `subaccount_uid`;
+- a re-check that finds a definite refusal marks the key `venue_refused` and takes it out of
+  use; only a new add or binding, each signed with a passkey, puts it back. A venue that does
+  not answer changes only `checked_at` and `reason`.
+
+The supervisor (`apps/engine/src/arb/supervisor/library.py`) takes a `library_key` record
+addressed to `supervisor` from the item store's `key_requests`, routed on the body's `type`
+whatever the row's `role` (the table's route check lets none through to the supervisor yet). It keeps its keys and their status in the main database: `library_keys` holds each key sealed under its master key with the key id bound in,
+which only `arb_supervisor` reaches; `library_status` holds the status rows, which
+`arb_console` may only read. A record that does not match the contract or is addressed to the
+signer is refused with an alert and no status row. Any other refusal is a `refused` row for a
+key it does not hold; for a key it holds, the row stays as it is and only the alert goes out,
+so a request that does not verify never changes what a held key's row says. A refusal because
+the venue did not answer leaves the request unused, so the same signed request may pass
+later. No library key is handed to a strategy process before bindings.
+
+Vectors: `vectors/library_key.json` (with the test keys that open its envelopes, the key ids
+of its test API keys, and `opened` cases a recipient refuses once it has opened the
+envelope), `key_binding.json` (with `held` cases: the approved manifest a reader holds and
+the `problem` the manifest rule answers) and `library_status.json`, from
+`node scripts/make-library-vectors.ts` in `apps/signer` after `make_manifest_vectors.py`, then
+`pnpm exec vp fmt contracts` from the root. The unbind receipt is a case in `vectors.json`.
 
 ## Templates
 

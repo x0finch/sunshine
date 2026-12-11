@@ -64,7 +64,8 @@ export const receipts = pgTable("receipts", {
   writtenAt: timestamp("written_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
-// A human's encrypted exchange keys, one row per recipient. The engine may only insert; each
+// A human's encrypted exchange keys, one row per recipient, and key library adds and removes
+// (`role` = 'library'). The engine may only insert; each
 // recipient reads and deletes its own rows (row-level security in 0003_key_requests_roles.sql).
 export const keyRequests = pgTable("key_requests", {
   pos: bigserial("pos", { mode: "number" }).primaryKey(),
@@ -72,7 +73,8 @@ export const keyRequests = pgTable("key_requests", {
   recipient: text("recipient").notNull(),
   role: text("role").notNull(),
   body: jsonb("body").notNull(),
-  envelope: jsonb("envelope").notNull(),
+  // Null only for a key library remove, which carries none (drizzle/0014_library_status.sql).
+  envelope: jsonb("envelope"),
   credentialId: text("credential_id").notNull(),
   authenticatorData: text("authenticator_data").notNull(),
   clientDataJson: text("client_data_json").notNull(),
@@ -131,6 +133,57 @@ export const signerPasskey = pgTable("signer_passkey", {
   credentialId: text("credential_id"),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+/**
+ * What the signer reports about each key of the key library it was sent
+ * (contracts/schemas/library_status.schema.json), one row per key id: written by the signer
+ * only, read by the console, which shows it and trusts nothing in it. The venue's labels are
+ * null when the venue was never asked or did not answer. No column holds anything a key can be
+ * rebuilt from. The supervisor reports its read-only keys in the main database.
+ */
+export const libraryStatus = pgTable(
+  "library_status",
+  {
+    keyId: char("key_id", { length: 64 }).primaryKey(),
+    holder: text("holder").notNull(),
+    venue: text("venue").notNull(),
+    state: text("state").notNull(),
+    reason: text("reason"),
+    checkedAt: timestamp("checked_at", { withTimezone: true }).notNull(),
+    request: char("request", { length: 64 }).notNull(),
+    uid: text("uid"),
+    isMain: boolean("is_main"),
+    perm: text("perm").array(),
+    ip: text("ip").array(),
+    okxLabel: text("okx_label"),
+    acctType: text("acct_type"),
+    boundStrategy: text("bound_strategy"),
+    boundSlot: text("bound_slot"),
+  },
+  (t) => [
+    check("library_status_holder", sql`${t.holder} = 'signer' AND ${t.venue} = 'okx'`),
+    check(
+      "library_status_state",
+      sql`${t.state} IN ('stored', 'refused', 'venue_refused', 'removed')`,
+    ),
+    check(
+      "library_status_reported",
+      sql`num_nulls(${t.uid}, ${t.isMain}, ${t.perm}, ${t.ip}, ${t.okxLabel}, ${t.acctType}) IN (0, 6)`,
+    ),
+    check(
+      "library_status_stored",
+      sql`${t.state} <> 'stored' OR ${t.isMain} IS NOT DISTINCT FROM false`,
+    ),
+    check(
+      "library_status_reason",
+      sql`${t.state} NOT IN ('refused', 'venue_refused') OR ${t.reason} IS NOT NULL`,
+    ),
+    check(
+      "library_status_bound",
+      sql`num_nulls(${t.boundStrategy}, ${t.boundSlot}) IN (0, 2) AND (${t.state} NOT IN ('refused', 'removed') OR ${t.boundStrategy} IS NULL)`,
+    ),
+  ],
+);
 
 /**
  * A remote strategy's order in its first state: the console writes the agent's request, and

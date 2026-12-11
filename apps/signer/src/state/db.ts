@@ -10,6 +10,7 @@ import type { Sealed } from "../codec.ts";
 import type { ReceiptBody } from "../types.ts";
 import {
   items,
+  libraryKeys,
   meta,
   nonces,
   outbox,
@@ -74,6 +75,21 @@ export interface Change {
   receipts?: Sealed<ReceiptBody>[];
   /** Trade keys stored and requests marked used, with the receipt that says so. */
   vault?: { put?: VaultPut[]; used?: { request: string; expiresAt: string }[] };
+  /** Key library entries stored or removed, committed with their request marked used. */
+  library?: LibraryEntry[];
+}
+
+/**
+ * A key library entry: a trade key sealed under its key id, or a removed key's row without it.
+ * `reported` is what OKX said of the key when it was added.
+ */
+export interface LibraryEntry {
+  keyId: string;
+  state: "stored" | "removed";
+  sealed: { iv: string; ct: string } | null;
+  request: string;
+  reported: unknown;
+  checkedAt: Date;
 }
 
 /** A sealed trade key ready to store: its request is marked used in the same transaction. */
@@ -162,6 +178,16 @@ export class StateDb {
     };
   }
 
+  /** The manifest last approved for each strategy, as `load` reads it, and nothing else. */
+  async approved(): Promise<Record<string, Manifest>> {
+    const r = await this.db
+      .select({ strategy: registry.strategy, manifest: registry.manifest })
+      .from(registry);
+    return Object.fromEntries(
+      r.filter((x) => x.manifest !== null).map((x) => [x.strategy, x.manifest as Manifest]),
+    );
+  }
+
   async commit(change: Change): Promise<void> {
     await this.db.transaction((tx) => write(tx, change));
   }
@@ -185,6 +211,18 @@ export class StateDb {
         },
       ]),
     );
+  }
+
+  async libraryEntries(): Promise<LibraryEntry[]> {
+    const rows = await this.db.select().from(libraryKeys).orderBy(asc(libraryKeys.keyId));
+    return rows.map((r) => ({
+      keyId: r.keyId,
+      state: r.state === "stored" ? "stored" : "removed",
+      sealed: r.iv === null || r.ct === null ? null : { iv: r.iv, ct: r.ct },
+      request: r.request,
+      reported: r.reported,
+      checkedAt: r.checkedAt,
+    }));
   }
 
   async vaultUsed(request: string): Promise<boolean> {
@@ -240,6 +278,20 @@ async function write(tx: StateDatabase, change: Change): Promise<void> {
       .insert(vaultKeys)
       .values({ subaccount, ...v })
       .onConflictDoUpdate({ target: vaultKeys.subaccount, set: v });
+  }
+  for (const e of change.library ?? []) {
+    const v = {
+      state: e.state,
+      iv: e.sealed?.iv ?? null,
+      ct: e.sealed?.ct ?? null,
+      request: e.request,
+      reported: e.reported,
+      checkedAt: e.checkedAt,
+    };
+    await tx
+      .insert(libraryKeys)
+      .values({ keyId: e.keyId, ...v })
+      .onConflictDoUpdate({ target: libraryKeys.keyId, set: v });
   }
   if (change.meta !== undefined) {
     const set: Partial<typeof meta.$inferInsert> = {};

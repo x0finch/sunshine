@@ -193,7 +193,13 @@ rather than deleting it, or browsers keep the old one.
    database as `signer_state`), both staged by **Release**; `SIGNER_MASTER_KEY`,
    `SIGNER_INTAKE_KEY`, `SIGNER_RECEIPT_KEY_SEED`, optionally `SIGNER_HEARTBEAT_URL`.
 3. Give the signer a static egress IP (Fly's documentation on egress IPs) so the trade
-   key can be bound to it. **Release** deploys it (section 2); the command in `apps/signer/fly.toml` deploys it by hand.
+   key can be bound to it. Then set `SIGNER_EGRESS_IPS` on the signer to that address (more
+   than one: comma-separated), for example `flyctl secrets set -a sunshine-signer
+   SIGNER_EGRESS_IPS=203.0.113.7`. It is not a secret; a Fly secret is simply where the
+   signer's other settings already are. A trade key added to the key library must be bound at
+   OKX to exactly these addresses, no more and no fewer, or the signer refuses it; while the
+   value is not set, the signer refuses every key library add (`docs/signer.md`, "The key
+   library"). Change it, and rebind the keys at OKX, whenever the egress IP changes. **Release** deploys it (section 2); the command in `apps/signer/fly.toml` deploys it by hand.
 4. The signer's own Telegram bot (`docs/signer.md`, "Telegram"). In Telegram, ask
    @BotFather for a new bot (`/newbot`); it is the signer's alone, never the engine's.
    Create a private group or use a direct chat with the bot, send it one message, and read
@@ -227,7 +233,9 @@ the one that counts). It goes into the manifest, so your passkey approves it wit
 everything else; the review page and the signer's Telegram confirmation show it next to the
 subaccount's name. Every key entered later is checked against it: the signer and the
 supervisor each ask OKX which account a key belongs to, and refuse a key of another account
-or of the main account. **提交审核** stores the template's code, the
+or of the main account; the signer asks again for each stored trade key when it starts. A
+UID another strategy holds is refused, whatever the subaccount's name, and a later version
+of the strategy cannot change it. **提交审核** stores the template's code, the
 settings and the manifest in the main database, as submitted by you, and opens the
 manifest's review page. The form cannot raise a cap: the signer and the gate still apply
 `config/risk*.yaml` and their own rules. Within a few seconds the supervisor makes the
@@ -258,6 +266,20 @@ subaccount gets new keys, never those entered for an earlier one. Then:
   Telegram it logs the same line after the hold;
 - the supervisor logs `read key <fingerprint> stored`, and starts the strategy once every
   read slot has its key.
+
+**Key library (supervisor only, not on the console yet).** The supervisor also takes
+passkey-signed adds and removes of read-only keys that belong to no strategy
+(`contracts/README.md`, "Key library"). For an add it checks the record, that it is addressed
+to the supervisor, not expired, not used before and signed by your passkey, opens the key,
+checks that the key id is the hash of the API key inside, and asks OKX: a key of the main
+account, or one that can trade or withdraw, is refused, and so is one OKX does not answer
+for. It logs `library key <fingerprint> stored` and writes the key's status (with the UID,
+permissions, bound IPs, OKX note and account type OKX reported) to `library_status` in the
+main database, which the console may read; a refusal is a `refused` status row with its
+reason and the alert 密钥库只读密钥被拒绝. A remove takes the sealed key away and writes
+`removed`. At start it logs how many library keys it holds and alerts for any sealed copy
+that no longer opens under its id. Nothing uses a library key yet: a strategy's read key
+still comes from its key request above, and binding a library key to a slot is a later step.
 
 **下线** (take off), in the strategy's **⋯** menu on **策略**, asks for confirmation in a dialog;
 its **用通行密钥下线** (take off with passkey) revokes the item key at the
@@ -366,10 +388,12 @@ the hash of its content in the main database (`manifests`, `code_bundles`,
 `strategy_settings`), and nobody can change or remove a stored row, not even the database
 owner. The console records which agent submitted each and shows an agent only its own.
 An agent may also ask for its manifest to be enabled; that only puts it on the console's list
-(`enable_requests`) and changes nothing else. No two strategies share a subaccount:
-the console refuses a manifest in another strategy's subaccount, and the supervisor and
-the signer each refuse to put one live there, from what each holds. A row left by the
-retired version 1 console holds none. One agent may have at
+(`enable_requests`) and changes nothing else. No two strategies share a subaccount, by
+name or by `subaccount_uid`: the console refuses a manifest whose subaccount name or uid is
+another strategy's, and the supervisor and the signer each refuse to put one live there,
+from what each holds. A new version keeps its strategy's subaccount name and uid; a new
+subaccount is a new strategy. A row left by the retired version 1 console holds neither. One
+agent may have at
 most `AGENT_MAX_STRATEGIES` strategies (20) and store at most `AGENT_MAX_STORED` versions
 (500); raise them on the console if an agent needs more.
 

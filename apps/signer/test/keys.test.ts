@@ -167,6 +167,67 @@ describe("key intake", () => {
     expect(again.has(NAME)).toBe(true);
   });
 
+  /** A key stored for SmaStrike-001's slot, then a signer restarted with OKX reporting `uid`. */
+  async function restartWith(uid: string) {
+    const t = await setup();
+    t.submit();
+    await t.keys.tick();
+    expect(t.venues.has(NAME)).toBe(true);
+    // The signer's own record of the manifest approved for SmaStrike-001.
+    await t.db.commit({
+      registry: {
+        "SmaStrike-001": {
+          publicKey: "ab".repeat(32),
+          subaccount: "sma",
+          limits: null,
+          manifest: MANIFEST,
+        },
+      },
+    });
+    const again = new VenueBook({
+      demo: true,
+      fetch: (async () =>
+        new Response(
+          JSON.stringify({
+            code: "0",
+            msg: "",
+            data: [{ perm: "read_only,trade", ip: "1.2.3.4", uid, mainUid: "448800" }],
+          }),
+        )) as typeof fetch,
+    });
+    const alerts: string[] = [];
+    const restarted = new KeyIntake({
+      store: new Store(),
+      vault: new DbVault(t.db, "11".repeat(32)),
+      venues: again,
+      intakeKey: intake.privateKey,
+      passkey: t.passkey.config,
+      approved: () => t.db.approved(),
+      alerts: { alert: (m) => alerts.push(m) },
+      now: () => NOW,
+    });
+    await restarted.start();
+    return { venues: again, alerts };
+  }
+
+  it("after a restart, re-enables a stored key OKX still reports in its strategy's uid", async () => {
+    const { venues, alerts } = await restartWith(MANIFEST.subaccount_uid);
+    expect(venues.has(NAME)).toBe(true);
+    expect(alerts).toEqual([]);
+  });
+
+  it("after a restart, leaves a slot without a venue when OKX reports its key in another uid", async () => {
+    // Since it was stored, the key was moved to another account at the venue.
+    const { venues, alerts } = await restartWith("999999");
+    expect(venues.has(NAME)).toBe(false);
+    expect(alerts).toEqual([
+      expect.stringMatching(
+        `for ${NAME} not enabled: the key is not of the manifest's subaccount \\(uid\\)`,
+      ),
+    ]);
+    expect(alerts.join("\n")).not.toMatch(/999999|ak-1/);
+  });
+
   it.each([
     ["read_only,trade,withdraw", "1.2.3.4", /can withdraw/],
     ["read_only", "1.2.3.4", /cannot trade/],

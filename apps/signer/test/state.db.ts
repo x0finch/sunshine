@@ -28,6 +28,7 @@ const TABLES = [
   "outbox",
   "vault_keys",
   "vault_used",
+  "library_keys",
 ];
 
 describe("the signer's own database", () => {
@@ -38,7 +39,7 @@ describe("the signer's own database", () => {
     await asRole(own.url, "signer_state", "DELETE FROM nonces");
   });
 
-  it.each(["item_engine", "item_signer", "item_supervisor", "stranger"])(
+  it.each(["item_engine", "item_signer", "item_supervisor", "item_console", "stranger"])(
     "refuses %s every table, to read or to write",
     async (role) => {
       for (const t of TABLES) {
@@ -59,7 +60,7 @@ describe("the signer's own database", () => {
     const r = await asRole(
       own.url,
       "postgres",
-      "SELECT r.rolname FROM pg_roles r WHERE has_database_privilege(r.rolname, current_database(), 'CONNECT') AND NOT r.rolsuper AND r.rolname IN ('signer_state', 'item_engine', 'item_signer', 'item_supervisor', 'stranger') ORDER BY 1",
+      "SELECT r.rolname FROM pg_roles r WHERE has_database_privilege(r.rolname, current_database(), 'CONNECT') AND NOT r.rolsuper AND r.rolname IN ('signer_state', 'item_engine', 'item_signer', 'item_supervisor', 'item_console', 'stranger') ORDER BY 1",
     );
     expect(r.rows).toEqual([{ rolname: "signer_state" }]);
   });
