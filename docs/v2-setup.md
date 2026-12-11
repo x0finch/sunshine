@@ -252,7 +252,7 @@ subaccount gets new keys, never those entered for an earlier one. Then:
 - the supervisor logs `read key <fingerprint> stored`, and starts the strategy once every
   read slot has its key.
 
-**Key library (not on the console yet).** The supervisor also takes
+**Key library and bindings (not on the console yet).** The supervisor also takes
 passkey-signed adds and removes of read-only keys that belong to no strategy
 (`contracts/README.md`, "Key library"). For an add it checks the record, that it is addressed
 to the supervisor, not expired, not used before and signed by your passkey, opens the key,
@@ -263,8 +263,23 @@ permissions, bound IPs, OKX note and account type OKX reported) to `library_stat
 main database, which the console may read; a refusal is a `refused` status row with its
 reason and the alert 密钥库只读密钥被拒绝. A remove takes the sealed key away and writes
 `removed`. At start it logs how many library keys it holds and alerts for any sealed copy
-that no longer opens under its id. Nothing uses a library key yet: a strategy's read key
-still comes from its key request above, and binding a library key to a slot is a later step.
+that no longer opens under its id.
+
+A passkey-signed key binding points slots of an enabled strategy's approved manifest at library
+keys: its read slots at the supervisor, its trade slots at the signer, each deciding its own
+(`docs/signer.md`, "Key bindings"). For read slots the supervisor checks the record, the
+passkey, that the strategy is live and its approved manifest is the one named, and that each
+key is held, stored and in no other slot, then asks OKX that the key is still a read-only key
+of the manifest's UID; all slots or none. It records the binding in `key_bindings` (main
+database; the console may read it), alerts 只读密钥已绑定, and restarts the strategy's process,
+which is handed only the keys bound to its own slots. A slot once bound never uses its key from
+a key request again, and a key request for it is refused; a strategy whose read slot has no key
+in use waits. Removing a key bound to an enabled strategy is refused: bind the slot to another
+key, or take the strategy off, first. Once an hour (and at start) it asks OKX about every held
+key: one that can trade or withdraw, is no longer read-only, is a main account's, or changed
+UID becomes `venue_refused`, its binding ends (只读密钥已解除绑定) and the strategy's process stops
+until a new binding; one OKX does not answer for stays in use, with the alert
+密钥库只读密钥复查时交易所无应答.
 
 **用通行密钥下线** (take off with passkey), on the strategy's row, revokes the item key at the
 signer, which cancels the strategy's working orders, and stops it. Open positions stay as
@@ -388,8 +403,8 @@ until its trade key has left its own (`docs/signer.md`).
    "此处不可见", because only the signer knows its vault; its Telegram message says when the
    key is stored. Slots can be entered one at a time. The strategy starts when every read
    slot holds a key; the signer refuses its orders until the trade slot does.
-6. **策略** shows each agent strategy as 待审批, 待录入密钥
-   (and which read slot), 已上线 or 未上线. **用通行密钥下线** there signs a disable that
+6. **策略** shows each agent strategy as 待审批, 待绑定密钥
+   (and which slots have no key in use), 已上线 or 未上线. **用通行密钥下线** there signs a disable that
    names the live manifest's hash.
 
 Built-in strategies keep their own form on **策略** and the typed form on **密钥**.

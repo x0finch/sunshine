@@ -145,9 +145,9 @@ lists `held` cases (`"by": "held"`): a registration, the manifests a reader hold
 ## Key library
 
 The signer accepts trade adds and removes and the supervisor read-only ones, each reporting
-their status (below); the console does not take these records yet, no binding is accepted
-anywhere, and key request version 2 stays the way a strategy's keys arrive. Keys entered by key request
-version 2 are not carried over: they are entered into the library again.
+their status (below), and each binds its own slots. The console does not write these records
+yet; key request version 2 still fills slots never bound. Keys entered by key request version 2
+are not carried over: they are entered into the library again.
 
 A strategy's slots no longer each get a key of their own. A human adds keys to one library,
 and points each slot of an approved manifest at one of them. On screen the library is grouped
@@ -175,7 +175,23 @@ by account: the venue's `uid` for each key, as its holder reported it.
   Written only by the holder; the console reads it. Not signed: shown, never trusted.
 - **Unbind**: when the signer takes a trade slot's binding away, it writes an `undone`
   receipt naming the binding's id as `key_request`, with `strategy`, `slot` and a `detail`
-  that starts with `unbound`. The receipt schema is unchanged.
+  that starts with `unbound`. The receipt schema is unchanged. The supervisor writes no
+  receipts: it records an ended read binding in `key_bindings` (`ended_at`, `ended`).
+
+Delivery: as key request version 2 is, one `key_requests` row per slot a binding names, `role`
+the slot, `recipient` the holder of the slot's permission (trade: signer, read: supervisor),
+the same body and assertion on each, and no envelope; the item store's `key_requests_route`
+takes nothing else. The console writes a binding's rows in one transaction. Each holder decides
+the rows it receives of one binding together, acts on every slot of its own permission the body
+names, refuses the binding if any row it received is for a slot of the other permission, and
+binds all its slots or none. A binding naming both kinds can therefore be bound at one holder
+and refused at the other; each says so (receipts at the signer, alerts at both).
+
+Version 2 keys and bindings: a slot never bound uses its key request version 2 key as before.
+Once a slot has a binding (in force or ended), its version 2 key is never used again, a version
+2 request for it is refused, and an ended binding leaves the slot without a key until a new
+binding: the tighter of the two, and no key falls back to another. Version 2 keys stay where
+they are.
 
 Rules each reader runs in code (`arb.items.contracts`, `apps/signer/src/contracts.ts`):
 
@@ -198,17 +214,25 @@ supervisor (each with its own refusals and alerts):
   also requires `trade` and that the key's bound IPs are exactly the signer's configured
   egress IPs; the supervisor requires `read_only` and no `trade`. A refusal is a `refused`
   status with its reason, which names the check and nothing of the key;
-- a remove is refused while the key is bound to a slot of an enabled strategy. The human
-  first binds that slot to another key, or takes the strategy off. Removing a key bound to a
-  strategy that is off also unbinds it. Revoking the key at the venue stays the emergency
-  path: the next re-check marks it `venue_refused`;
-- a binding is refused for a slot unless its key is in that holder's library and `stored`,
-  and not bound to another strategy's slot; when it is applied (at the signer, after the
-  hold) the venue is asked again, with the add's checks plus the key's `uid` equal to the
-  manifest's `subaccount_uid`;
-- a re-check that finds a definite refusal marks the key `venue_refused` and takes it out of
-  use; only a new add or binding, each signed with a passkey, puts it back. A venue that does
-  not answer changes only `checked_at` and `reason`.
+- a remove is refused while the key is bound to a slot of an enabled strategy (and, at the
+  signer, while an order of that strategy is at the venue). The human first binds that slot to
+  another key, or takes the strategy off. Removing a key bound to a strategy that is off also
+  unbinds it. Revoking the key at the venue stays the emergency path: the next re-check marks
+  it `venue_refused`;
+- a binding is refused unless its strategy is enabled at that holder; for a slot, unless its
+  key is in that holder's library (`stored`, or `venue_refused`, which a new binding may put
+  back once the venue allows it again) and fills no other slot, of this strategy or another;
+  when it is applied (at the signer, after the hold) the venue is asked again, with the add's
+  checks plus the key's `uid` equal to the manifest's `subaccount_uid`. At the signer, while an
+  order of the strategy is at the venue, a trade slot keeps the key it was last bound to (that
+  another key of the subaccount can query and cancel it is not verified);
+- a re-check (each holder, once an hour and at start) that finds a definite refusal (the
+  add's checks, the `uid` changed since the add, or not the bound slot's `subaccount_uid`)
+  marks the key `venue_refused`, ends its binding and takes it out of use; only a new add or
+  binding, each signed with a passkey, puts it back. A venue that does not answer changes only
+  `checked_at` and `reason`, and the key stays in use;
+- a binding in force ends when the approved manifest no longer has its slot (at the signer,
+  once no order of the strategy is at the venue).
 
 The supervisor (`apps/engine/src/arb/supervisor/library.py`) takes a `library_key` record
 addressed to `supervisor` from the item store's `key_requests`, routed on the body's `type`
@@ -219,7 +243,10 @@ signer is refused with an alert and no status row. Any other refusal is a `refus
 key it does not hold; for a key it holds, the row stays as it is and only the alert goes out,
 so a request that does not verify never changes what a held key's row says. A refusal because
 the venue did not answer leaves the request unused, so the same signed request may pass
-later. No library key is handed to a strategy process before bindings.
+later. Its bindings are rows of `key_bindings` (one per strategy and read slot, ended ones
+kept, a key in at most one slot in force), which `arb_supervisor` writes and `arb_console`
+reads; `library_status.bound_strategy` and `bound_slot` report the slot a stored key fills. A
+strategy's process is handed only the key bound to its own read slot.
 
 Vectors: `vectors/library_key.json` (with the test keys that open its envelopes, the key ids
 of its test API keys, and `opened` cases a recipient refuses once it has opened the
