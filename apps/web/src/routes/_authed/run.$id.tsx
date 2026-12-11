@@ -4,7 +4,9 @@ import { cn } from "@sunshine/ui/lib/utils";
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { trade } from "@/components/order-list";
+import { RunPending } from "@/components/route-states";
 import { RunControls } from "@/components/run-controls";
+import { Unread } from "@/components/unread";
 import { RunHead } from "@/components/run-tabs";
 import { Figure } from "@/components/figure";
 import { Instrument } from "@/components/instrument";
@@ -35,6 +37,7 @@ import {
   listRecentOrders,
 } from "@/lib/server/console-fns";
 import { head } from "@/lib/titles";
+import { soft, STALE_SECS } from "@/lib/soft";
 import { useRefresh } from "@/lib/use-refresh";
 
 export const Route = createFileRoute("/_authed/run/$id")({
@@ -43,15 +46,17 @@ export const Route = createFileRoute("/_authed/run/$id")({
     isRange(q.range) && q.range !== "7d" ? { range: q.range } : {},
   loaderDeps: ({ search }) => ({ range: search.range ?? "7d" }),
   loader: async ({ params, deps }) => {
+    // The board's facts are the page; the rest are blocks that may fail on their own.
     const [facts, recent, history, controls] = await Promise.all([
       getRunBoard(),
-      listRecentOrders({ data: params.id }),
-      getRunHistory({ data: { id: params.id, range: deps.range } }),
-      getControls({ data: params.id }),
+      soft(listRecentOrders({ data: params.id })),
+      soft(getRunHistory({ data: { id: params.id, range: deps.range } })),
+      soft(getControls({ data: params.id })),
     ]);
     return { facts, recent, history, controls };
   },
   head,
+  pendingComponent: RunPending,
   component: Run,
 });
 
@@ -103,6 +108,7 @@ function around(values: number[]): [number, number] {
 function Run() {
   const { facts, recent, history, controls } = Route.useLoaderData();
   const { id } = Route.useParams();
+  const search = Route.useSearch();
   const navigate = useNavigate();
   useRefresh();
   // The server's clock at the read, so the server's markup and the browser's agree.
@@ -117,8 +123,10 @@ function Run() {
       </>
     );
   const state = runState(r);
-  const today = change(r.equity, history.opening ?? undefined);
-  const range = history.range;
+  const today = history === null ? null : change(r.equity, history.opening ?? undefined);
+  const range: Range = history?.range ?? search.range ?? "7d";
+  const age = r.heartbeat.ageSecs;
+  const stale = age !== null && age > STALE_SECS;
   const readKey = readKeyText(r.readKeys);
 
   return (
@@ -129,25 +137,29 @@ function Run() {
         version={r.version}
         state={<StateWord tone={state.tone}>{state.word}</StateWord>}
         actions={
-          <RunControls
-            strategy={id}
-            trading={r.trading}
-            reason={r.reason}
-            resumeOf={
-              board.global !== null &&
-              board.global.state === r.trading &&
-              board.global.reason === r.reason
-                ? "*"
-                : id
-            }
-            positions={r.positions}
-            reportedAt={
-              r.heartbeat.ageSecs === null
-                ? null
-                : new Date(Date.parse(controls.now) - r.heartbeat.ageSecs * 1000).toISOString()
-            }
-            controls={controls}
-          />
+          controls === null ? (
+            <Unread />
+          ) : (
+            <RunControls
+              strategy={id}
+              trading={r.trading}
+              reason={r.reason}
+              resumeOf={
+                board.global !== null &&
+                board.global.state === r.trading &&
+                board.global.reason === r.reason
+                  ? "*"
+                  : id
+              }
+              positions={r.positions}
+              reportedAt={
+                r.heartbeat.ageSecs === null
+                  ? null
+                  : new Date(Date.parse(controls.now) - r.heartbeat.ageSecs * 1000).toISOString()
+              }
+              controls={controls}
+            />
+          )
         }
       />
 
@@ -160,11 +172,14 @@ function Run() {
               <Figure
                 label="权益 · BTC"
                 value={amount(r.equity)}
-                change={
-                  today === null
-                    ? undefined
-                    : { text: signedAmount(today), tone: changeTone(today), title: TODAY_NOTE }
-                }
+                tone={stale ? "text-muted-foreground" : undefined}
+                change={{
+                  text: `${today === null ? "—" : signedAmount(today)}${
+                    stale ? ` · ${when(new Date(now - age * 1000).toISOString(), now)}` : ""
+                  }`,
+                  tone: today === null || stale ? "text-muted-foreground" : changeTone(today),
+                  title: TODAY_NOTE,
+                }}
               />
               <Tabs
                 value={range}
@@ -186,7 +201,11 @@ function Run() {
                 </TabsList>
               </Tabs>
             </div>
-            {history.curve.length < 2 ? (
+            {history === null ? (
+              <div className="flex h-72 items-center justify-center">
+                <Unread />
+              </div>
+            ) : history.curve.length < 2 ? (
               <div className="flex h-72 items-center justify-center text-sm text-muted-foreground">
                 —
               </div>
@@ -304,7 +323,9 @@ function Run() {
           </Block>
 
           <Block title="状态变化">
-            {history.states.length === 0 ? (
+            {history === null ? (
+              <Unread />
+            ) : history.states.length === 0 ? (
               <p className="text-sm text-muted-foreground">—</p>
             ) : (
               <ul className="flex flex-col gap-4">
@@ -351,7 +372,9 @@ function Run() {
               </Link>
             }
           >
-            {recent.length === 0 ? (
+            {recent === null ? (
+              <Unread />
+            ) : recent.length === 0 ? (
               <p className="text-sm text-muted-foreground">暂无订单</p>
             ) : (
               <ul className="flex flex-col gap-4">

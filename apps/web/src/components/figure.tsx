@@ -15,10 +15,11 @@ export function Figure(props: {
   return (
     <div className={cn("flex min-w-0 flex-col gap-2", props.className)}>
       <span className="text-sm text-muted-foreground">{props.label}</span>
-      <span className="flex min-w-0 items-baseline gap-3">
+      {/* The value never truncates: the change wraps below it when the column is narrow. */}
+      <span className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
         <span
           className={cn(
-            "truncate font-mono font-semibold tabular-nums",
+            "shrink-0 font-mono font-semibold tabular-nums",
             props.size === "hero" ? "text-5xl" : "text-4xl",
             props.tone,
           )}

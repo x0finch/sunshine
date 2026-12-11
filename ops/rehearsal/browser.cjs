@@ -116,12 +116,14 @@ async function runBoard(page, strategy, shot) {
   // Today's change beside 总权益 comes from the hosts' equity snapshots: wait for the first to
   // reach the board, so the shot shows that a host's samples get there end to end.
   const today = page.locator("[data-figure-change]").first();
-  let change = (await today.innerText()).trim();
+  // An old figure carries its age after " · "; only the change itself counts here.
+  const read = async () => (await today.innerText()).split(" · ")[0].trim();
+  let change = await read();
   for (let i = 0; i < 24 && change === "—"; i++) {
     await page.waitForTimeout(5000);
     await page.reload();
     await page.getByRole("table", { name: "策略" }).waitFor({ timeout: 15000 });
-    change = (await today.innerText()).trim();
+    change = await read();
   }
   log(`run board (${shot}) says today's equity change ${change}`);
   if (change === "—") throw new Error("the run board shows no equity change: no snapshot reached it");

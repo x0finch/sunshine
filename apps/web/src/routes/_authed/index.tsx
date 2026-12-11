@@ -8,7 +8,9 @@ import { LimitBar } from "@/components/limit-bar";
 import { trade } from "@/components/order-list";
 import { capped, RailDot, type RailItem } from "@/components/rail-list";
 import { Empty } from "@/components/page";
+import { BoardPending } from "@/components/route-states";
 import { StateWord } from "@/components/state-word";
+import { Unread } from "@/components/unread";
 import { Muted, PHONE, RowOpen, Table, Td, TIGHT, Tr } from "@/components/table";
 import { pendingRow } from "@/lib/pending-row";
 import {
@@ -33,20 +35,23 @@ import {
 } from "@/lib/server/console-fns";
 import { TODAY_NOTE, when } from "@/lib/run-history";
 import { head } from "@/lib/titles";
+import { soft, STALE_SECS } from "@/lib/soft";
 import { useRefresh } from "@/lib/use-refresh";
 import { overtaken } from "@/lib/waiting";
 
 export const Route = createFileRoute("/_authed/")({
   loader: async () => {
+    // The board itself is the page; the rest are blocks that may fail on their own.
     const [facts, items, requests, recent] = await Promise.all([
       getRunBoard(),
-      listPending(),
-      listEnableRequests(),
-      listRecentOrders({ data: undefined }),
+      soft(listPending()),
+      soft(listEnableRequests()),
+      soft(listRecentOrders({ data: undefined })),
     ]);
     return { facts, items, requests, recent };
   },
   head,
+  pendingComponent: BoardPending,
   component: RunBoard,
 });
 
@@ -98,14 +103,14 @@ function RunBoard() {
   // The server's clock at the read, so the server's markup and the browser's agree.
   const now = Date.parse(facts.now);
   const board = runBoard({ ...facts, now });
-  const pendingIds = new Set(items.map((i) => i.id));
+  const pendingIds = new Set((items ?? []).map((i) => i.id));
   const waiting = needs(board, {
-    orders: items.map((item) => ({
+    orders: (items ?? []).map((item) => ({
       id: item.id,
       title: pendingRow(item).text,
       at: item.submittedAt,
     })),
-    versions: requests.filter((r) => !overtaken(r)).length,
+    versions: (requests ?? []).filter((r) => !overtaken(r)).length,
   });
   const open = (to: Need["to"]) => {
     if (to.kind === "approve") void navigate({ to: "/approve/$id", params: { id: to.id } });
@@ -115,6 +120,14 @@ function RunBoard() {
     else void navigate({ to: to.kind === "approvals" ? "/approvals" : "/strategies" });
   };
   const f = board.figures;
+  // The oldest account a figure sums; past STALE_SECS it shows in the secondary colour with
+  // its age (#72 common), and a lost heartbeat says the rest under "needs you".
+  const ages = board.rows.flatMap((r) =>
+    r.heartbeat.ageSecs === null ? [] : [r.heartbeat.ageSecs],
+  );
+  const oldest = ages.length === 0 ? null : Math.max(...ages);
+  const stale = (age: number | null) => age !== null && age > STALE_SECS;
+  const asOf = (age: number) => when(new Date(now - age * 1000).toISOString(), now);
   const rows = sorted(board.rows, sort.by, sort.up);
   const by = (key: Sort, label: string) => (
     <button
@@ -142,7 +155,7 @@ function RunBoard() {
         </Button>
       ) : undefined,
   }));
-  const recentItems: RailItem[] = recent.map((o) => ({
+  const recentItems: RailItem[] = (recent ?? []).map((o) => ({
     key: o.item,
     dot: REFUSED.has(o.status) ? "bad" : "none",
     title: (
@@ -179,9 +192,13 @@ function RunBoard() {
               className="max-md:col-span-2"
               label="总权益 · BTC"
               value={amount(f.equity)}
+              tone={stale(oldest) ? "text-muted-foreground" : undefined}
               change={{
-                text: f.today === null ? "—" : signedAmount(f.today),
-                tone: f.today === null ? "text-muted-foreground" : changeTone(f.today),
+                text: `${f.today === null ? "—" : signedAmount(f.today)}${
+                  oldest !== null && stale(oldest) ? ` · ${asOf(oldest)}` : ""
+                }`,
+                tone:
+                  f.today === null || stale(oldest) ? "text-muted-foreground" : changeTone(f.today),
                 title: TODAY_NOTE,
               }}
             />
@@ -233,12 +250,22 @@ function RunBoard() {
                           <Td className={PHONE.side}>
                             <StateWord tone={state.tone}>{state.word}</StateWord>
                           </Td>
-                          <Td className={PHONE.meta}>
+                          <Td
+                            className={cn(
+                              PHONE.meta,
+                              stale(r.heartbeat.ageSecs) && "text-muted-foreground",
+                            )}
+                          >
                             <Positions row={r} />
                           </Td>
                           <Td className={cn(PHONE.hidden, "justify-end")}>
                             <span
-                              className={cn("truncate font-mono tabular-nums", changeTone(r.today))}
+                              className={cn(
+                                "truncate font-mono tabular-nums",
+                                stale(r.heartbeat.ageSecs)
+                                  ? "text-muted-foreground"
+                                  : changeTone(r.today),
+                              )}
                             >
                               {signedAmount(r.today)}
                             </span>
@@ -289,14 +316,28 @@ function RunBoard() {
             )}
 
             <div className="max-md:hidden xl:hidden">
-              <Rail title="最近" items={recentItems} now={now} empty="暂无订单" />
+              <Rail
+                title="最近"
+                items={recentItems}
+                now={now}
+                empty="暂无订单"
+                unread={recent === null}
+              />
             </div>
           </div>
         </div>
 
         <aside className="flex min-w-0 flex-col gap-12 border-l border-border pl-10 max-xl:hidden">
-          {needItems.length > 0 && <Rail title="需要你处理" items={needItems} now={now} />}
-          <Rail title="最近" items={recentItems} now={now} empty="暂无订单" />
+          {(needItems.length > 0 || items === null) && (
+            <Rail title="需要你处理" items={needItems} now={now} unread={items === null} />
+          )}
+          <Rail
+            title="最近"
+            items={recentItems}
+            now={now}
+            empty="暂无订单"
+            unread={recent === null}
+          />
         </aside>
       </div>
     </>
@@ -304,13 +345,20 @@ function RunBoard() {
 }
 
 /** A titled list of the right rail. */
-function Rail(props: { title: string; items: RailItem[]; now: number; empty?: string }) {
+function Rail(props: {
+  title: string;
+  items: RailItem[];
+  now: number;
+  empty?: string;
+  unread?: boolean;
+}) {
   const [all, setAll] = useState(false);
   const { shown, more } = capped(props.items, all);
   return (
     <section className="flex flex-col gap-6">
       <h2 className="text-lg font-semibold">{props.title}</h2>
       {props.items.length === 0 ? (
+        !props.unread &&
         props.empty !== undefined && <p className="text-sm text-muted-foreground">{props.empty}</p>
       ) : (
         <ul aria-label={props.title} className="flex flex-col gap-6">
@@ -330,6 +378,7 @@ function Rail(props: { title: string; items: RailItem[]; now: number; empty?: st
           )}
         </ul>
       )}
+      {props.unread && <Unread />}
     </section>
   );
 }
@@ -405,7 +454,14 @@ function PhoneRow(props: { row: RunRow; onOpen: () => void }) {
         </StateWord>
       </div>
       <div className="flex w-32 shrink-0 flex-col items-end gap-1">
-        <span className={cn("font-mono text-base tabular-nums", changeTone(r.today))}>
+        <span
+          className={cn(
+            "font-mono text-base tabular-nums",
+            r.heartbeat.ageSecs !== null && r.heartbeat.ageSecs > STALE_SECS
+              ? "text-muted-foreground"
+              : changeTone(r.today),
+          )}
+        >
           {signedAmount(r.today)}
         </span>
         {r.trend.length >= 2 && (
