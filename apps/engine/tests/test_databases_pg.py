@@ -291,6 +291,12 @@ def test_a_wardens_rows_are_its_strategys_own_and_the_operator_bot_reaches_only_
                 "VALUES ('Agent-001', 'console:passkey', 'not a hash')"
             )
     assert mine.take_close_requests() == [CloseAsked("console:passkey", signed)]
+    # A strategy only marks a request taken; it cannot rewrite the signed request it names.
+    with psycopg.connect(_as(main_db, "arb_strategy"), autocommit=True) as conn:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute("UPDATE strategy_close_requests SET close_request = %s", ("cd" * 32,))
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute("UPDATE strategy_close_requests SET requested_by = 'someone'")
 
 
 def test_the_operator_bot_reaches_each_warden_only_through_rows_it_may_write(main_db: str) -> None:
