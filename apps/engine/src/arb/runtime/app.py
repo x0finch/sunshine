@@ -28,6 +28,7 @@ from arb.config import (
     RiskSettings,
     Runtime,
     StrategySettings,
+    approval_hold,
     load_collar,
     load_risk,
     load_strategy,
@@ -185,6 +186,8 @@ def option_seller_wiring(
             now=lambda: datetime.now(UTC),
             viewer_chats=runtime.telegram_viewer_chats,
             sections=sections,
+            hold=approval_hold(),
+            notify=outbox.message,
         )
 
         def params() -> StrategyParams:

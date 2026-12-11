@@ -125,3 +125,26 @@ def test_a_strategy_put_live_later_appears_and_earlier_pages_still_work() -> Non
     assert rows.pause == {"Agent-001"} and "Agent-001" in refreshed.text
     home = bot.handle_command(ME, "alice", "/status")
     assert home is not None and "Agent-002" in home.text
+
+
+def test_a_held_pause_can_be_undone_after_the_bot_is_rebuilt() -> None:
+    rows = Rows()
+    notices: list[str] = []
+    bot = OperatorBot(
+        rows,
+        frozenset({ME}),
+        frozenset({GROUP}),
+        False,
+        lambda: NOW,
+        hold=timedelta(seconds=60),
+        notify=notices.append,
+    )
+    bot.live(["Agent-001"])
+    page = bot.handle_command(ME, "alice", "/status")
+    assert page is not None
+    held = _press(bot, page, "暂停开仓")
+    assert "60 秒后暂停开仓" in held.text and rows.pause == set()
+    bot.live(["Agent-001", "Agent-002"])
+    undone = _press(bot, held, "撤销")
+    assert "已撤销暂停开仓" in undone.text and rows.pause == set() and notices == []
+    assert rows.log == [("alice", "pause Agent-001"), ("alice", "undo pause Agent-001")]

@@ -142,8 +142,8 @@ fill notifications carry a single button that opens the same page.
 | Action | Effect | Second press needed |
 |---|---|---|
 | Parameter buttons, `/set <param> <value>`, `/reset <param>` | applies from the next open; the open position is untouched | only when the change adds risk |
-| Pause / resume opening | survives restarts; holding and closing continue | no |
-| Close now | buys the position back at once and pauses opening | yes |
+| Pause / resume opening | after the approval hold; survives restarts; holding and closing continue | no |
+| Close now | after the approval hold, buys the position back and pauses opening | yes |
 | Halt everything | trading state HALTED, working orders pulled | yes |
 
 Rules:
@@ -165,7 +165,15 @@ Rules:
   the strategy's code does. Parameters are not offered there yet. The supervisor also
   reports every exit of a strategy's process, and a halt after repeated exits, in the
   notification chat.
-- Every applied command is written to the `control_log` table.
+- Pause, resume and close wait out the approval hold (`APPROVAL_HOLD_SECONDS`, 10 s by
+  default, as for the console's requests) before they take effect (#72). The reply counts
+  down with a "↩️ 撤销" button; any operator may press it during the hold, and nothing
+  changes. When the hold ends the notification chat hears what was done. Held actions live
+  in the process's memory: a restart during the hold drops them, so nothing happens and the
+  operator presses again. Halt does not wait: it only stops trading, and its way back is
+  the command line.
+- Every applied command is written to the `control_log` table, and so are a held action
+  (`held`) and its undo (`undone`).
 
 ### Pause new positions from the console (#72)
 

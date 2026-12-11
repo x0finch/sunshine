@@ -12,19 +12,18 @@ import functools
 import itertools
 import json
 import logging
-import math
 import os
 import signal
 import sys
 import threading
 from collections.abc import Callable, Mapping
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 
 import psycopg
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-from arb.config import Runtime
+from arb.config import Runtime, approval_hold
 from arb.control.operator_bot import OperatorBot, PgOperatorTables
 from arb.control.telegram import TelegramControl
 from arb.obs.outbox import Outbox
@@ -109,20 +108,9 @@ class PgHalts:
             )
 
 
-def approval_hold() -> timedelta:
-    """How long the supervisor holds a passkey-approved act it carries out, before it acts:
-    `APPROVAL_HOLD_SECONDS`, 10 by default, as the signer's `approval_hold_seconds`."""
-    raw = os.environ.get("APPROVAL_HOLD_SECONDS", "10")
-    try:
-        seconds = float(raw)
-    except ValueError:
-        seconds = -1
-    if not math.isfinite(seconds) or seconds < 0:
-        raise SystemExit(f"APPROVAL_HOLD_SECONDS must be a number of seconds, not {raw!r}")
-    return timedelta(seconds=seconds)
-
-
-def operator_bot(main_dsn: str, now: Callable[[], datetime]) -> OperatorBot | None:
+def operator_bot(
+    main_dsn: str, now: Callable[[], datetime], notify: Callable[[str], None]
+) -> OperatorBot | None:
     """The operator's bot, when the supervisor is the one process that polls the bot token.
 
     `TELEGRAM_CONTROL=supervisor` moves it here from the built-in strategy's node, which then
@@ -142,6 +130,8 @@ def operator_bot(main_dsn: str, now: Callable[[], datetime]) -> OperatorBot | No
         runtime.telegram_viewer_chats,
         runtime.dry_run,
         now,
+        hold=approval_hold(),
+        notify=notify,
     )
     TelegramControl(runtime.telegram_token, bot).start()
     return bot
@@ -374,7 +364,7 @@ def run() -> None:
         now,
         outbox.message,
     )
-    bot = operator_bot(main_dsn, now)
+    bot = operator_bot(main_dsn, now, outbox.message)
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
     signal.signal(signal.SIGINT, lambda *_: stop.set())

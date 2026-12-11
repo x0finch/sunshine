@@ -55,6 +55,38 @@ class _Outcome:
 
 
 @dataclass(frozen=True, slots=True)
+class _HeldAction:
+    user: str
+    verb: str
+    strategy: str
+    title: str
+
+
+# What a held pause, resume or close does, in the words of its notices.
+_HELD_WORDS = {"pause": "暂停开仓", "resume": "恢复开仓", "close": "平仓并暂停开仓"}
+
+
+def _timer(seconds: float, fire: Callable[[], None]) -> Callable[[], None]:
+    """Runs `fire` after `seconds` on its own thread; returns a cancel."""
+    timer = threading.Timer(seconds, fire)
+    timer.daemon = True
+    timer.start()
+    return timer.cancel
+
+
+class HeldActions:
+    """Pauses, resumes and closes from the chat in their hold (#72), with their cancels.
+
+    Shared by the services the operator bot rebuilds as strategies come and go, so that an
+    undo button pressed after a rebuild still finds its action.
+    """
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.actions: dict[str, tuple[_HeldAction, Callable[[], None]]] = {}
+
+
+@dataclass(frozen=True, slots=True)
 class _Pending:
     user_id: int
     verb: str
@@ -81,6 +113,10 @@ class ControlService:
         boot: str | None = None,
         viewer_chats: frozenset[int] = frozenset(),
         sections: Sequence[Section] = (),
+        hold: timedelta = timedelta(0),
+        held: HeldActions | None = None,
+        notify: Callable[[str], None] | None = None,
+        schedule: Callable[[float, Callable[[], None]], Callable[[], None]] = _timer,
     ) -> None:
         self._strategies = {s.name: s for s in strategies}
         self._store = store
@@ -98,6 +134,12 @@ class ControlService:
         self._pending: dict[str, _Pending] = {}
         self._snapshots: dict[str, dict[str, Decimal]] = {}
         self._lock = threading.Lock()
+        # Pause, resume and close wait out the approval hold and can be undone meanwhile, as
+        # from the console (#72). No hold: they act at once.
+        self._hold = hold
+        self._held = held or HeldActions()
+        self._notify = notify or (lambda _text: None)
+        self._schedule = schedule
 
     # -- read side, used by the trading thread -----------------------------------------
 
@@ -206,6 +248,8 @@ class ControlService:
             return Reply(text=tool.answer(), buttons=self.keyboard(), notice="已计算")
         if verb in ("ok", "no"):
             return self._resolve(user_id, user, verb, args[0] if args else "")
+        if verb == "undo":
+            return self._undo(user, args[0] if args else "")
         outcome = self._dispatch(user_id, user, verb, tuple(args), confirmed=False)
         if outcome.ask is not None:
             return outcome.ask
@@ -254,20 +298,13 @@ class ControlService:
         if control is None:
             return _Outcome(False, f"请指明策略：{escape('、'.join(self._strategies))}")
         name, title = control.name, control.title
-        if verb == "pause":
-            self._store.set_paused(name, True)
-            return self._done(
-                user, f"pause {name}", f"{title}：已暂停开仓，现有持仓不受影响。", name
-            )
-        if verb == "resume":
-            self._store.set_paused(name, False)
-            return self._done(user, f"resume {name}", f"{title}：已恢复开仓，下次决策生效。", name)
-        if verb == "close":
-            if not confirmed:
-                return self._ask(user_id, verb, (name,), f"{title}：立刻买回全部持仓，并暂停开仓？")
-            self._store.set_paused(name, True)
-            self._enqueue(Action("close", name))
-            return self._done(user, f"close {name}", f"{title}：已发出平仓指令，并暂停开仓。", name)
+        if verb == "close" and not confirmed:
+            return self._ask(user_id, verb, (name,), f"{title}：立刻买回全部持仓，并暂停开仓？")
+        if verb in _HELD_WORDS:
+            action = _HeldAction(user, verb, name, title)
+            if self._hold > timedelta(0):
+                return self._hold_action(action)
+            return _Outcome(True, self._apply(action), name)
         if verb in ("set", "reset"):
             return self._change(user_id, user, control, verb, rest, confirmed)
         return _Outcome(False, "未知操作")
@@ -317,6 +354,63 @@ class ControlService:
             control.name,
         )
 
+    # -- the hold (#72) ----------------------------------------------------------------
+
+    def _hold_action(self, action: _HeldAction) -> _Outcome:
+        token = secrets.token_hex(4)
+        seconds = int(self._hold.total_seconds())
+        with self._held.lock:
+            cancel = self._schedule(seconds, lambda: self._fire(token))
+            self._held.actions[token] = (action, cancel)
+        self._store.record_control(
+            self._now(), action.user, f"{action.verb} {action.strategy}", "held"
+        )
+        words = _HELD_WORDS[action.verb]
+        reply = Reply(
+            text=f"⏳ {escape(action.title)}：{seconds} 秒后{words}，之前可以撤销。",
+            buttons=((self._button("↩️ 撤销", "undo", token),),),
+            notice=f"{seconds} 秒后{words}",
+        )
+        return _Outcome(True, "", action.strategy, ask=reply)
+
+    def _fire(self, token: str) -> None:
+        with self._held.lock:
+            entry = self._held.actions.pop(token, None)
+        if entry is None:
+            return
+        self._notify(f"✅ {self._apply(entry[0])}")
+
+    def _apply(self, action: _HeldAction) -> str:
+        name, title = action.strategy, escape(action.title)
+        if action.verb == "pause":
+            self._store.set_paused(name, True)
+            text = f"{title}：已暂停开仓，现有持仓不受影响。"
+        elif action.verb == "resume":
+            self._store.set_paused(name, False)
+            text = f"{title}：已恢复开仓，下次决策生效。"
+        else:
+            self._store.set_paused(name, True)
+            self._enqueue(Action("close", name))
+            text = f"{title}：已发出平仓指令，并暂停开仓。"
+        self._done(action.user, f"{action.verb} {name}", text, name)
+        return text
+
+    def _undo(self, user: str, token: str) -> Reply:
+        """Any operator may undo an action in its hold: an undo only keeps things as they were."""
+        with self._held.lock:
+            entry = self._held.actions.pop(token, None)
+        if entry is None:
+            return Reply(notice="已生效或已撤销", alert=True)
+        action, cancel = entry
+        cancel()
+        self._store.record_control(
+            self._now(), user, f"undo {action.verb} {action.strategy}", "undone"
+        )
+        words = _HELD_WORDS[action.verb]
+        return Reply(
+            text=f"↩️ {escape(action.title)}：已撤销{words}，没有改变。", edit=True, notice="已撤销"
+        )
+
     # -- confirmation ------------------------------------------------------------------
 
     def _ask(self, user_id: int, verb: str, args: tuple[str, ...], question: str) -> _Outcome:
@@ -345,6 +439,9 @@ class ControlService:
         if verb == "no":
             return Reply(text="已取消。", edit=True, notice="已取消")
         outcome = self._dispatch(user_id, user, pending.verb, pending.args, confirmed=True)
+        if outcome.ask is not None:
+            # A confirmed close in its hold: the question turns into the countdown and its undo.
+            return replace(outcome.ask, edit=True)
         mark = "✅" if outcome.ok else "⚠️ 未修改："
         # The question turns into its own result, so the chat keeps one line per action.
         return Reply(text=f"{mark}{outcome.text}", edit=True, notice="已执行" if outcome.ok else "")

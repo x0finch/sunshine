@@ -279,7 +279,7 @@ def test_an_old_request_read_again_after_a_restart_is_passed_over_quietly(w: Wor
 def test_the_hold_comes_from_approval_hold_seconds(
     monkeypatch: pytest.MonkeyPatch, raw: str | None, seconds: float | None
 ) -> None:
-    from arb.supervisor.__main__ import approval_hold
+    from arb.config import approval_hold
 
     if raw is None:
         monkeypatch.delenv("APPROVAL_HOLD_SECONDS", raising=False)

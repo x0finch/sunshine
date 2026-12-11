@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import time as clock
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import time, timedelta
 
@@ -71,8 +72,12 @@ class Rig:
         extra: tuple[StrategyControl, ...] = (),
         admins: frozenset[int] = frozenset({ME}),
         sections: tuple[Section, ...] = (),
+        hold: timedelta = timedelta(0),
     ) -> None:
         self.store = MemoryStore()
+        self.notices: list[str] = []
+        # Timers the hold started: (seconds, fire, cancelled), fired by hand in tests.
+        self.timers: list[list[object]] = []
         self.actions: list[Action] = []
         self.now = NOW
         self.status: Status | None = Status(
@@ -94,7 +99,23 @@ class Rig:
             boot=BOOT,
             viewer_chats=frozenset({GROUP}),
             sections=sections,
+            hold=hold,
+            notify=self.notices.append,
+            schedule=self.schedule,
         )
+
+    def schedule(self, seconds: float, fire: Callable[[], None]) -> Callable[[], None]:
+        timer: list[object] = [seconds, fire, False]
+        self.timers.append(timer)
+        return lambda: timer.__setitem__(2, True)
+
+    def elapse(self) -> None:
+        """The hold runs out for every timer not cancelled."""
+        for timer in self.timers:
+            fire = timer[1]
+            assert callable(fire)
+            if not timer[2]:
+                fire()
 
     def cmd(self, text: str, user: int = ME) -> Reply:
         reply = self.service.handle_command(user, "me", text)
@@ -418,6 +439,59 @@ def test_close_and_halt_need_confirmation_then_queue_an_action() -> None:
     assert "恢复只能在服务器上操作" in ask.text
     rig.confirm(ask)
     assert rig.actions[-1] == Action("halt")
+
+
+def test_with_a_hold_pause_waits_and_then_takes_effect() -> None:
+    rig = Rig(hold=timedelta(seconds=10))
+    ask = rig.cmd("/pause")
+    assert "10 秒后暂停开仓" in ask.text and labels(ask) == [["↩️ 撤销"]]
+    assert not rig.service.is_paused("sma_strike") and rig.timers[0][0] == 10
+    rig.elapse()
+    assert rig.service.is_paused("sma_strike")
+    assert rig.notices == ["✅ 均线期权：已暂停开仓，现有持仓不受影响。"]
+    assert [c[2:] for c in rig.store.control_log] == [
+        ("pause sma_strike", "held"),
+        ("pause sma_strike", "applied"),
+    ]
+    # Too late to undo: the button says so and changes nothing.
+    late = rig.confirm(ask, verb="undo")
+    assert late.alert and late.notice == "已生效或已撤销" and rig.service.is_paused("sma_strike")
+
+
+def test_an_undo_in_the_hold_cancels_the_action_and_is_recorded() -> None:
+    rig = Rig(hold=timedelta(seconds=10))
+    rig.cmd("/pause")
+    rig.elapse()
+    ask = rig.press("resume|sma_strike")
+    assert "10 秒后恢复开仓" in ask.text
+    undone = rig.confirm(ask, verb="undo")
+    assert undone.edit and "已撤销恢复开仓" in undone.text and rig.timers[1][2] is True
+    rig.elapse()
+    assert rig.service.is_paused("sma_strike") and len(rig.notices) == 1
+    assert rig.store.control_log[-1][2:] == ("undo resume sma_strike", "undone")
+
+
+def test_with_a_hold_close_is_confirmed_then_held() -> None:
+    rig = Rig(hold=timedelta(seconds=10))
+    ask = rig.press("close|sma_strike")
+    held = rig.confirm(ask)
+    assert "10 秒后平仓并暂停开仓" in held.text and rig.actions == []
+    assert not rig.service.is_paused("sma_strike")
+    rig.elapse()
+    assert rig.actions == [Action("close", "sma_strike")] and rig.service.is_paused("sma_strike")
+
+
+def test_halt_does_not_wait_for_the_hold() -> None:
+    rig = Rig(hold=timedelta(seconds=10))
+    rig.confirm(rig.cmd("/halt"))
+    assert rig.actions == [Action("halt")] and rig.timers == []
+
+
+def test_a_member_cannot_undo() -> None:
+    rig = Rig(hold=timedelta(seconds=10))
+    ask = rig.cmd("/pause")
+    refused = rig.confirm(ask, user=MEMBER, verb="undo")
+    assert refused.notice == "无权操作" and rig.timers[0][2] is False
 
 
 def test_buttons_from_before_a_restart_are_refused() -> None:
