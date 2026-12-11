@@ -130,9 +130,13 @@ def key_config(
     if response.status_code >= 500 or not isinstance(body, dict):
         return None
     code = str(body.get("code"))
-    if response.status_code == 200 and code == "0" and body.get("data"):
-        row: dict[str, Any] = body["data"][0]
-        return row
+    if response.status_code == 200 and code == "0":
+        data = body.get("data")
+        # A body of another shape says nothing about the key.
+        if isinstance(data, list) and data and isinstance(data[0], dict):
+            row: dict[str, Any] = data[0]
+            return row
+        return None
     # OKX answers a refused key with an HTTP 401 and its code in the body.
     dead = okx_dead_key_codes().get(code)
     return None if dead is None else DeadKey(dead)

@@ -211,6 +211,31 @@ def test_a_key_check_tells_a_key_okx_refuses_from_no_answer(
     assert key_config("k", "s", "p", demo=True) == answer
 
 
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"code": "0", "msg": ""},
+        {"code": "0", "msg": "", "data": []},
+        {"code": "0", "msg": "", "data": {"uid": "448811"}},
+        {"code": "0", "msg": "", "data": ["448811"]},
+        {"code": "0", "msg": "", "data": [["448811"]]},
+        {"code": "50111", "msg": "Invalid OK-ACCESS-KEY"},
+        ["not", "an", "object"],
+    ],
+)
+def test_a_key_check_with_an_answer_of_another_shape_is_no_answer_unless_the_code_is_dead(
+    monkeypatch: pytest.MonkeyPatch, body: object
+) -> None:
+    def get(url: str, **_: object) -> httpx.Response:
+        return httpx.Response(200, json=body)
+
+    monkeypatch.setattr(okx_rest.httpx, "get", get)
+    dead = isinstance(body, dict) and body.get("code") == "50111"
+    assert key_config("k", "s", "p", demo=True) == (
+        DeadKey("OKX does not know the key") if dead else None
+    )
+
+
 def test_a_key_check_without_a_connection_is_no_answer(monkeypatch: pytest.MonkeyPatch) -> None:
     def get(url: str, **_: object) -> httpx.Response:
         raise httpx.ConnectError("down")
