@@ -538,6 +538,273 @@ describe("an order request", () => {
   });
 });
 
+describe("a human rejecting what waits on the approvals page", () => {
+  const HUMAN = "human-rejects";
+  beforeAll(async () => {
+    await main(
+      "INSERT INTO web.user (id, name, email) VALUES ($1, 'Human', 'reject@example.com')",
+      [HUMAN],
+    );
+  });
+
+  /** A remote strategy of `agent` that a human approved and enabled, with an order waiting. */
+  async function waitingOrder(agent: string) {
+    const body = remote({ id: id("Remote"), ...account() });
+    await agentStrategy(store.mainAdmin, {
+      id: body.id,
+      agent,
+      subaccount: body.subaccount,
+      manifest: { hash: manifestHash(body as Manifest), body },
+    });
+    const requestId = `req-${String(++n).padStart(8, "0")}`;
+    const expires_at = new Date(Date.now() + 60_000).toISOString();
+    const item = await host.place(body.id, requestId, { kind: "open" }, { expires_at });
+    return { strategy: body.id as string, requestId, item };
+  }
+
+  /** A first version of a hosted strategy its agent asked a human to enable. */
+  async function askedVersion(agent = "agent-a") {
+    const m = hosted({ id: id("Agent"), ...account() });
+    await console_.submitBundle(agent, { bundle: BUNDLE });
+    const { hash } = await console_.submitManifest(agent, { manifest: m, settings: SETTINGS });
+    await main("UPDATE strategies SET item_public_key = $2 WHERE id = $1", [m.id, ITEM_KEY]);
+    await console_.requestEnable(agent, { strategy: m.id, manifest: hash });
+    return { m: m as unknown as Manifest, hash };
+  }
+
+  test("an order leaves the list, is never approvable again, and its agent reads the refusal with the reason", async () => {
+    const { strategy, requestId, item } = await waitingOrder("agent-r");
+    expect((await console_.pending()).map((p) => p.id)).toContain(item);
+
+    await console_.rejectItem(HUMAN, { item, reason: "  price is off  " });
+
+    expect((await console_.pending()).map((p) => p.id)).not.toContain(item);
+    expect(await console_.getPending(item)).toMatchObject({
+      id: item,
+      rejected: { reason: "price is off" },
+    });
+    expect(await refusal(console_.approve({ item, assertion: ASSERTION }))).toEqual([
+      403,
+      "a human rejected this item",
+    ]);
+    expect(await items("SELECT 1 FROM approvals WHERE item = $1", [item])).toEqual([]);
+    const read = await console_.agentOrder("agent-r", strategy, requestId);
+    expect(read).toMatchObject({ status: "rejected_by_human", order_id: item });
+    expect(read.events.at(-1)).toMatchObject({
+      status: "rejected_by_human",
+      detail: "price is off",
+    });
+
+    // The signer never learns of it: the item runs out of time there, and was never placed.
+    await host.receipt(item, "expired");
+    const later = await console_.agentOrder("agent-r", strategy, requestId);
+    expect(later.status).toBe("rejected_by_human");
+    expect(later.events.map((e) => e.status)).toContain("expired");
+    expect((await console_.agentOrders("agent-r", strategy))[0].status).toBe("rejected_by_human");
+    expect(await console_.humanOrders(strategy)).toEqual(
+      await console_.agentOrders("agent-r", strategy),
+    );
+  });
+
+  test("an order rejected without a reason reads as refused by the human, with no detail", async () => {
+    const { strategy, requestId, item } = await waitingOrder("agent-r");
+
+    await console_.rejectItem(HUMAN, { item, reason: "   " });
+
+    const read = await console_.agentOrder("agent-r", strategy, requestId);
+    expect(read.status).toBe("rejected_by_human");
+    expect(read.events.at(-1)).not.toHaveProperty("detail");
+  });
+
+  test("an order already approved, rejected or decided is not rejected again", async () => {
+    const approved = await waitingOrder("agent-r");
+    const twice = await waitingOrder("agent-r");
+    const decided = await waitingOrder("agent-r");
+    await console_.approve({ item: approved.item, assertion: ASSERTION });
+    await console_.rejectItem(HUMAN, { item: twice.item });
+    await host.receipt(decided.item, "rejected", { detail: "over the cap" });
+
+    expect(await refusal(console_.rejectItem(HUMAN, { item: approved.item }))).toEqual([
+      400,
+      "already approved",
+    ]);
+    expect(await refusal(console_.rejectItem(HUMAN, { item: twice.item }))).toEqual([
+      400,
+      "already rejected",
+    ]);
+    expect((await refusal(console_.rejectItem(HUMAN, { item: decided.item })))[0]).toBe(404);
+    expect((await refusal(console_.rejectItem(HUMAN, { item: "../x" })))[0]).toBe(400);
+    expect(
+      (
+        await refusal(console_.rejectItem(HUMAN, { item: decided.item, reason: "x".repeat(501) }))
+      )[1],
+    ).toMatch(/^reason: more than 500/);
+    const rows = await main(
+      "SELECT target FROM web.rejection WHERE kind = 'item' AND target = ANY($1)",
+      [[approved.item, decided.item]],
+    );
+    expect(rows).toEqual([]);
+    expect(
+      (await console_.agentOrder("agent-r", approved.strategy, approved.requestId)).status,
+    ).toBe("submitted");
+  });
+
+  test("is recorded only under a signed-in human: an agent's identity or a made-up one cannot reject", async () => {
+    const { item } = await waitingOrder("agent-r");
+    const { hash } = await askedVersion();
+
+    for (const who of ["agent-r", "agt_0123456789abcdef01234567", ""]) {
+      await expect(console_.rejectItem(who, { item })).rejects.toThrow(/foreign key/);
+      await expect(console_.rejectManifest(who, { manifest: hash })).rejects.toThrow(/foreign key/);
+    }
+
+    expect((await console_.pending()).map((p) => p.id)).toContain(item);
+    expect((await console_.enableRequests()).map((r) => r.manifest)).toContain(hash);
+  });
+
+  test("a version leaves the list, cannot be approved or asked for again, and reads as rejected to its agent", async () => {
+    const { m, hash } = await askedVersion();
+    expect((await console_.humanStrategy(m.id))?.state).toEqual({
+      state: "enable_requested",
+      slots: [],
+    });
+
+    await console_.rejectManifest(HUMAN, { manifest: hash, reason: "reaches too many hosts" });
+
+    expect((await console_.enableRequests()).map((r) => r.manifest)).not.toContain(hash);
+    // Asked for no longer: a first version is a draft again (contracts/strategy_states.json).
+    const human = await console_.humanStrategy(m.id);
+    const agent = await console_.agentStrategy("agent-a", m.id);
+    const listed = (await console_.agentStrategies("agent-a")).find((s) => s.id === m.id);
+    for (const read of [human?.state, agent.state, listed?.state]) {
+      expect(read).toEqual({ state: "draft", slots: [] });
+    }
+    expect(agent.versions).toEqual([
+      expect.objectContaining({
+        hash,
+        approved: false,
+        rejected: { at: expect.any(String), reason: "reaches too many hosts" },
+      }),
+    ]);
+    const registration = await buildEnableV2(m, ITEM_KEY);
+    expect(await refusal(console_.register({ registration, assertion: ASSERTION }))).toEqual([
+      403,
+      "a human rejected this version",
+    ]);
+    expect(await items("SELECT 1 FROM registrations WHERE strategy = $1", [m.id])).toEqual([]);
+    expect(
+      await refusal(console_.requestEnable("agent-a", { strategy: m.id, manifest: hash })),
+    ).toEqual([403, "a human rejected this version; submit a new one to be reviewed"]);
+    expect(await refusal(console_.rejectManifest(HUMAN, { manifest: hash }))).toEqual([
+      400,
+      "already rejected",
+    ]);
+
+    // A new version is asked for and reviewed as any other.
+    const next = { ...m, title: "fewer hosts" } as Manifest;
+    const again = await console_.submitManifest("agent-a", { manifest: next, settings: SETTINGS });
+    await console_.requestEnable("agent-a", { strategy: m.id, manifest: again.hash });
+    expect((await console_.humanStrategy(m.id))?.state.state).toBe("enable_requested");
+  });
+
+  test("a next version rejected leaves the approved one running", async () => {
+    const { m, hash: h } = await askedVersion();
+    const first = await buildEnableV2(m, ITEM_KEY);
+    await console_.register({ registration: first, assertion: ASSERTION });
+    await host.decision("applied", { strategy: m.id, registration: first.id });
+    await main(
+      "UPDATE strategies SET enabled = true, approved_hash = $2, approved_registration = $3 WHERE id = $1",
+      [m.id, h, first.id],
+    );
+    await main(
+      "INSERT INTO strategy_secrets (strategy, kind, sealed, public_info) VALUES ($1, 'okx_read:main-read', 'SEALED', 'fp0123456789')",
+      [m.id],
+    );
+    const trade = { strategy: m.id, key_request: "7d".repeat(32), slot: "main-trade" };
+    await host.decision("applied", trade, { detail: "stored" });
+    const next = { ...m, title: "the second version", previous: h } as Manifest;
+    const asked = await console_.submitManifest("agent-a", { manifest: next, settings: SETTINGS });
+    await console_.requestEnable("agent-a", { strategy: m.id, manifest: asked.hash });
+    expect((await console_.humanStrategy(m.id))?.state.state).toBe("new_version");
+
+    await console_.rejectManifest(HUMAN, { manifest: asked.hash });
+
+    const read = await console_.agentStrategy("agent-a", m.id);
+    expect(read.state).toEqual({ state: "running", slots: [] });
+    expect(read).toMatchObject({ running: true });
+    expect(read.versions.find((v) => v.hash === h)?.rejected).toBeNull();
+  });
+
+  test("a version approved with a passkey, live, or never asked for is not rejected", async () => {
+    const signed = await askedVersion();
+    const registration = await buildEnableV2(signed.m, ITEM_KEY);
+    await console_.register({ registration, assertion: ASSERTION });
+    const quiet = hosted({ id: id("Agent"), ...account() });
+    const unasked = await console_.submitManifest("agent-a", {
+      manifest: quiet,
+      settings: SETTINGS,
+    });
+    const live = remote({ id: id("Remote"), ...account() });
+    const liveHash = manifestHash(live as Manifest);
+    await agentStrategy(store.mainAdmin, {
+      id: live.id,
+      agent: "agent-a",
+      subaccount: live.subaccount,
+      manifest: { hash: liveHash, body: live },
+    });
+    await main(
+      "INSERT INTO enable_requests (strategy, manifest, requested_by) VALUES ($1, $2, 'agent-a')",
+      [live.id, liveHash],
+    );
+
+    expect(await refusal(console_.rejectManifest(HUMAN, { manifest: signed.hash }))).toEqual([
+      400,
+      "already approved",
+    ]);
+    for (const h of [unasked.hash, liveHash]) {
+      expect(await refusal(console_.rejectManifest(HUMAN, { manifest: h }))).toEqual([
+        400,
+        "no request waits for this version",
+      ]);
+    }
+    expect((await refusal(console_.rejectManifest(HUMAN, { manifest: "cd".repeat(32) })))[0]).toBe(
+      404,
+    );
+    expect(
+      await main("SELECT target FROM web.rejection WHERE kind = 'manifest' AND target = ANY($1)", [
+        [signed.hash, unasked.hash, liveHash],
+      ]),
+    ).toEqual([]);
+
+    // Refused by the signer, the version waits again, and may be rejected.
+    await host.decision("refused", { strategy: signed.m.id, registration: registration.id });
+    await console_.rejectManifest(HUMAN, { manifest: signed.hash });
+    expect((await console_.enableRequests()).map((r) => r.manifest)).not.toContain(signed.hash);
+  });
+
+  test("stands for good: no role changes or removes a rejection, and no engine role reads one", async () => {
+    const { item } = await waitingOrder("agent-r");
+    await console_.rejectItem(HUMAN, { item, reason: "no" });
+
+    for (const statement of [
+      "UPDATE web.rejection SET reason = 'yes'",
+      "DELETE FROM web.rejection",
+      "TRUNCATE web.rejection",
+    ]) {
+      await expect(asRole(store.mainAdmin, "arb_console", statement)).rejects.toThrow();
+      await expect(main(statement)).rejects.toThrow(/append-only/);
+    }
+    for (const role of ["arb_supervisor", "arb_strategy"]) {
+      await expect(asRole(store.mainAdmin, role, "SELECT 1 FROM web.rejection")).rejects.toThrow(
+        /permission denied/,
+      );
+    }
+    expect(await main("SELECT reason FROM web.rejection WHERE target = $1", [item])).toEqual([
+      { reason: "no" },
+    ]);
+  });
+});
+
 describe("the console's roles", () => {
   test("cannot write an item or a receipt, or change or remove any row of the item store", async () => {
     const url = store.itemsAdmin;

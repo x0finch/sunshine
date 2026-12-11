@@ -39,6 +39,7 @@ import type {
   PendingItem,
   ReceiptRow,
   RegistrationRow,
+  Rejection,
   StoredManifest,
   StrategyRow,
   WrittenItem,
@@ -71,6 +72,7 @@ const ASSERTION_FIELDS = [
   "signature",
 ] as const;
 const MAX_FIELD = 4096;
+const MAX_REASON = 500;
 const MAX_SETTINGS_BYTES = 64 * 1024;
 const RECIPIENT = { trade: "signer", read: "supervisor" } as const;
 const RECENT = 100;
@@ -128,6 +130,15 @@ export function previousProblem(m: Manifest, lastApproved: string | null): strin
   return lastApproved === null
     ? "names a previous manifest, but none was approved for this strategy"
     : "does not replace the manifest last approved";
+}
+
+/** The human's optional reason for a rejection: trimmed, and null when there is none. */
+export function rejectionReason(value: unknown): string | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "string") throw bad("bad reason");
+  const reason = value.trim();
+  if (reason.length > MAX_REASON) throw bad(`reason: more than ${MAX_REASON} characters`);
+  return reason === "" ? null : reason;
 }
 
 export function settingsProblems(settings: unknown): string[] {
@@ -213,6 +224,18 @@ export interface OrderEvent {
   detail?: string;
 }
 
+/** A human's rejection as the console and the agent read it. */
+export interface Rejected {
+  at: string;
+  reason: string | null;
+}
+
+const rejected = (r: Rejection | undefined): Rejected | null =>
+  r === undefined ? null : { at: r.at, reason: r.reason };
+
+/** An item for its review page: waiting for approval, or rejected by the human. */
+export type ReviewedItem = PendingItem & { rejected: Rejected | null };
+
 export interface OrderView {
   request_id: string;
   status: string;
@@ -221,7 +244,14 @@ export interface OrderView {
   events: OrderEvent[];
 }
 
-function itemView(written: WrittenItem, receipts: ReceiptRow[]): OrderView {
+/** What an agent reads when the human rejected its order on the approvals page. */
+export const REJECTED_BY_HUMAN = "rejected_by_human";
+
+function itemView(
+  written: WrittenItem,
+  receipts: ReceiptRow[],
+  rejection: Rejection | undefined,
+): OrderView {
   const action = written.body.action as { kind: string; parent?: string };
   const cancel = action.kind === "cancel";
   const first: OrderEvent = {
@@ -229,16 +259,30 @@ function itemView(written: WrittenItem, receipts: ReceiptRow[]): OrderView {
     at: written.submittedAt,
     orderId: cancel ? (action.parent ?? written.id) : written.id,
   };
-  const events = [first];
-  for (const r of receipts.filter((r) => r.item === written.id)) {
+  const later: OrderEvent[] = [];
+  const own = receipts.filter((r) => r.item === written.id);
+  for (const r of own) {
     const event: OrderEvent = { status: r.status, at: r.ts, orderId: written.id };
     const detail = r.detail ?? (r.fill === null ? null : `${r.fill.size} at ${r.fill.avg_price}`);
     if (detail) event.detail = detail;
-    events.push(event);
+    later.push(event);
   }
+  if (rejection !== undefined) {
+    const event: OrderEvent = { status: REJECTED_BY_HUMAN, at: rejection.at, orderId: written.id };
+    if (rejection.reason !== null) event.detail = rejection.reason;
+    later.push(event);
+  }
+  // Receipts carry the signer's clock and a rejection the database's: ordered by instant.
+  const events = [first, ...later.sort((a, b) => Date.parse(a.at) - Date.parse(b.at))];
+  // The signer never learns of a rejection: it lets the item expire, or declines it for a
+  // reason of its own. Unless it accepted an approval anyway, the human's word is the outcome.
+  const status =
+    rejection !== undefined && !own.some((r) => r.status === "accepted")
+      ? REJECTED_BY_HUMAN
+      : events[events.length - 1].status;
   return {
     request_id: written.requestId ?? "",
-    status: events[events.length - 1].status,
+    status,
     order_id: written.id,
     action: action as Json,
     events,
@@ -282,6 +326,14 @@ export class ConsoleService {
 
   // What any reader of a strategy needs ----------------------------------------------------
 
+  private async rejectedManifests(hashes: string[]): Promise<Map<string, Rejection>> {
+    return new Map((await this.t.rejections("manifest", hashes)).map((r) => [r.target, r]));
+  }
+
+  private async rejectedManifest(h: string): Promise<boolean> {
+    return (await this.t.rejections("manifest", [h])).length > 0;
+  }
+
   private async strategy(id: string): Promise<StrategyRow | null> {
     return (await this.t.strategies()).find((s) => s.id === id) ?? null;
   }
@@ -311,7 +363,9 @@ export class ConsoleService {
       slots[slot] =
         agent === null ? held : readKeyInUse({ readKeys: v2, readBindings: bindings }, slot);
     }
-    const versions = (await this.t.manifestsOf(s.id)).map((m) => {
+    const stored = await this.t.manifestsOf(s.id);
+    const refused = await this.rejectedManifests(stored.map((m) => m.hash));
+    const versions = stored.map((m) => {
       const body = m.body as unknown as Manifest;
       return {
         hash: m.hash,
@@ -320,6 +374,7 @@ export class ConsoleService {
         submittedBy: m.submittedBy,
         submittedAt: m.submittedAt,
         approved: m.hash === s.approvedHash,
+        rejected: rejected(refused.get(m.hash)),
       };
     });
     const facts = await this.factsOf(s);
@@ -360,8 +415,10 @@ export class ConsoleService {
         (m.body as { previous?: Json }).previous,
       ]),
     );
+    const refused = await this.rejectedManifests([...previous.keys()]);
+    // A version the human rejected is asked no longer (contracts/strategy_states.json `requests`).
     const requests = (await this.t.enableRequests())
-      .filter((r) => r.strategy === s.id && previous.has(r.manifest))
+      .filter((r) => r.strategy === s.id && previous.has(r.manifest) && !refused.has(r.manifest))
       .map((r) => ({
         manifest: r.manifest,
         previous: (previous.get(r.manifest) ?? null) as string | null,
@@ -407,23 +464,39 @@ export class ConsoleService {
     return RISK_FILE.test(name) ? this.t.riskFile(name) : null;
   }
 
+  /** The requests waiting for the human: none for a version the human rejected. */
   async enableRequests() {
     const approved = new Map(
       (await this.t.strategies()).filter((s) => s.enabled).map((s) => [s.id, s.approvedHash]),
     );
-    return (await this.t.enableRequests()).map((r) => ({
-      ...r,
-      live: approved.get(r.strategy) === r.manifest,
-    }));
+    const requests = await this.t.enableRequests();
+    const refused = await this.rejectedManifests([...new Set(requests.map((r) => r.manifest))]);
+    return requests
+      .filter((r) => !refused.has(r.manifest))
+      .map((r) => ({ ...r, live: approved.get(r.strategy) === r.manifest }));
   }
 
+  /** Items waiting for approval, without those the human rejected. */
   async pending(): Promise<PendingItem[]> {
-    return this.t.pending();
+    const waiting = await this.t.pending();
+    const refused = await this.t.rejections(
+      "item",
+      waiting.map((p) => p.id),
+    );
+    const gone = new Set(refused.map((r) => r.target));
+    return waiting.filter((p) => !gone.has(p.id));
   }
 
-  async getPending(item: string): Promise<PendingItem | null> {
+  /** An item waiting for approval, or one the human rejected; null for anything else. */
+  async getPending(item: string): Promise<ReviewedItem | null> {
     if (!HASH.test(item)) throw bad("bad item id");
-    return (await this.t.pending()).find((p) => p.id === item) ?? null;
+    const [refused] = await this.t.rejections("item", [item]);
+    if (refused !== undefined) {
+      const found = await this.t.item(item);
+      return found === null ? null : { ...found, rejected: rejected(refused) };
+    }
+    const found = (await this.t.pending()).find((p) => p.id === item);
+    return found === undefined ? null : { ...found, rejected: null };
   }
 
   async approve(payload: unknown): Promise<void> {
@@ -431,8 +504,59 @@ export class ConsoleService {
     const item = payload.item;
     if (typeof item !== "string" || !HASH.test(item)) throw bad("bad item id");
     const clean = assertion(payload.assertion);
-    if ((await this.getPending(item)) === null) throw notFound(item);
+    const found = await this.getPending(item);
+    if (found === null) throw notFound(item);
+    if (found.rejected !== null) throw forbidden("a human rejected this item");
     await this.t.insertApproval(item, clean);
+  }
+
+  /**
+   * The signed-in human refuses an item waiting for approval. Only tightening: the console
+   * offers it no approval after this, and nothing is written where the signer reads. Refused
+   * once anything was decided about it.
+   */
+  async rejectItem(user: string, payload: unknown): Promise<void> {
+    if (!object(payload)) throw bad("expected an object");
+    const item = payload.item;
+    if (typeof item !== "string" || !HASH.test(item)) throw bad("bad item id");
+    const reason = rejectionReason(payload.reason);
+    const found = await this.getPending(item);
+    if (found === null) throw notFound(item);
+    if (found.rejected !== null) throw bad("already rejected");
+    if (await this.t.approved(item)) throw bad("already approved");
+    if (!(await this.t.insertRejection("item", item, reason, user))) {
+      throw bad("already rejected");
+    }
+  }
+
+  /**
+   * The signed-in human refuses a version an agent asked to have enabled: it leaves the list,
+   * and neither the human's console nor the agent can ask for it again. Refused once a passkey
+   * approval of it is with the signer, or when nothing asks for it.
+   */
+  async rejectManifest(user: string, payload: unknown): Promise<void> {
+    if (!object(payload)) throw bad("expected an object");
+    const h = payload.manifest;
+    if (typeof h !== "string" || !HASH.test(h)) throw bad("bad manifest hash");
+    const reason = rejectionReason(payload.reason);
+    const stored = await this.t.manifest(h);
+    const s = stored === null ? null : await this.strategy(stored.strategy);
+    if (stored === null || s === null || s.kind !== "agent") throw notFound(h);
+    if (await this.rejectedManifest(h)) throw bad("already rejected");
+    const waiting = (await this.enableRequests()).some(
+      (r) => r.strategy === s.id && r.manifest === h && !r.live,
+    );
+    if (!waiting) throw bad("no request waits for this version");
+    const signed = registrationFact(await this.t.latestRegistration(s.id));
+    // A passkey approval the signer has not refused or undone goes ahead whatever the console
+    // says: the version is decided.
+    const ahead = signed?.decision == null || ["held", "applied"].includes(signed.decision.status);
+    if (signed?.action === "enable" && signed.manifest === h && ahead) {
+      throw bad("already approved");
+    }
+    if (!(await this.t.insertRejection("manifest", h, reason, user))) {
+      throw bad("already rejected");
+    }
   }
 
   /** A human's decision to put a strategy live or take it off; both machines check it again. */
@@ -453,7 +577,9 @@ export class ConsoleService {
       if (r.body.item_public_key !== s.itemPublicKey) {
         throw bad("item key does not match the strategy's");
       }
-      const stored = await this.t.manifest(manifestHash(r.body.manifest));
+      const h = manifestHash(r.body.manifest);
+      if (await this.rejectedManifest(h)) throw forbidden("a human rejected this version");
+      const stored = await this.t.manifest(h);
       if (
         stored === null ||
         stored.strategy !== s.id ||
@@ -698,6 +824,9 @@ export class ConsoleService {
     const s = await this.owned(strategy, agent);
     const stored = await this.t.manifest(hash(manifest));
     if (stored === null || stored.strategy !== s.id) throw notFound(manifest);
+    if (await this.rejectedManifest(manifest as string)) {
+      throw forbidden("a human rejected this version; submit a new one to be reviewed");
+    }
     const reason = previousProblem(stored.body as unknown as Manifest, s.approvedHash);
     if (reason !== null) throw bad(`previous: ${reason}`);
     await this.t.insertEnableRequest(s.id, manifest, agent);
@@ -760,7 +889,10 @@ export class ConsoleService {
   /** An order by its request id: its item and the signer's receipts, or the request alone. */
   private async view(strategy: string, requestId: string): Promise<OrderView | null> {
     const written = await this.t.itemByRequest(strategy, requestId);
-    if (written !== null) return itemView(written, await this.t.receiptsOf([written.id]));
+    if (written !== null) {
+      const [refused] = await this.t.rejections("item", [written.id]);
+      return itemView(written, await this.t.receiptsOf([written.id]), refused);
+    }
     const asked = await this.t.orderRequest(strategy, requestId);
     return asked === null ? null : requestView(asked);
   }
@@ -768,10 +900,15 @@ export class ConsoleService {
   /** The strategy's latest orders and the requests no item answers for, newest first. */
   private async recent(strategy: string): Promise<OrderView[]> {
     const written = await this.t.itemsOf(strategy, RECENT);
-    const receipts = await this.t.receiptsOf(written.map((w) => w.id));
+    const ids = written.map((w) => w.id);
+    const receipts = await this.t.receiptsOf(ids);
+    const refused = new Map((await this.t.rejections("item", ids)).map((r) => [r.target, r]));
     const answered = new Set(written.map((w) => w.requestId));
     const views = [
-      ...written.map((w) => ({ at: w.submittedAt, view: itemView(w, receipts) })),
+      ...written.map((w) => ({
+        at: w.submittedAt,
+        view: itemView(w, receipts, refused.get(w.id)),
+      })),
       ...(await this.t.orderRequestsOf(strategy, RECENT))
         .filter((r) => !answered.has(r.requestId))
         .map((r) => ({ at: r.requestedAt, view: requestView(r) })),

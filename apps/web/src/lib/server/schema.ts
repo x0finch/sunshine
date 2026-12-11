@@ -1,12 +1,15 @@
 // Better Auth's tables, agent identities and the MCP audit log, in the web's own schema of
 // the main database.
+import { sql } from "drizzle-orm";
 import {
   bigserial,
   boolean,
+  check,
   index,
   integer,
   jsonb,
   pgSchema,
+  primaryKey,
   text,
   timestamp,
 } from "drizzle-orm/pg-core";
@@ -136,6 +139,31 @@ export const mcpAudit = web.table(
     detail: text("detail"),
   },
   (t) => [index("mcp_audit_agent_idx").on(t.agent, t.pos)],
+);
+
+/**
+ * What the signed-in human refused on the approvals page: an order (`item`, the item's id) or
+ * a strategy version (`manifest`, its hash). One per thing, never changed or removed (a trigger
+ * added by hand to the migration). A rejection only takes something off the human's list and
+ * out of the console's reach; no holder reads it, so it can never make anything trade.
+ */
+export const rejection = web.table(
+  "rejection",
+  {
+    kind: text("kind", { enum: ["item", "manifest"] }).notNull(),
+    target: text("target").notNull(),
+    reason: text("reason"),
+    rejectedBy: text("rejected_by")
+      .notNull()
+      .references(() => user.id),
+    rejectedAt: timestamp("rejected_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.kind, t.target] }),
+    check("rejection_kind", sql`${t.kind} IN ('item', 'manifest')`),
+    check("rejection_target", sql`${t.target} ~ '^[0-9a-f]{64}$'`),
+    check("rejection_reason", sql`char_length(${t.reason}) BETWEEN 1 AND 500`),
+  ],
 );
 
 /**

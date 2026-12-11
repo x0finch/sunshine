@@ -114,6 +114,16 @@ export interface SignerStatusRow {
 
 export type ContentKind = "code_bundle" | "settings";
 
+/** What a human may reject: an order waiting for approval, or a strategy version. */
+export type RejectionKind = "item" | "manifest";
+
+/** A human's rejection of an item or a manifest version, as the console's schema has it. */
+export interface Rejection {
+  target: string;
+  reason: string | null;
+  at: string;
+}
+
 export interface ConsoleTables {
   strategies(): Promise<StrategyRow[]>;
   createAgentStrategy(id: string, subaccount: string, agent: string): Promise<void>;
@@ -134,7 +144,20 @@ export interface ConsoleTables {
   riskFile(name: string): Promise<{ name: string; hash: string; text: string } | null>;
 
   pending(): Promise<PendingItem[]>;
+  /** One item as the item store has it, whatever became of it since. */
+  item(id: string): Promise<PendingItem | null>;
+  /** Whether an approval names the item: the signer acts on it whatever the console says. */
+  approved(item: string): Promise<boolean>;
   insertApproval(item: string, a: Assertion): Promise<void>;
+  /** The human's rejections of these items or versions. */
+  rejections(kind: RejectionKind, targets: string[]): Promise<Rejection[]>;
+  /** Writes the rejection unless one is there already; whether this call wrote it. */
+  insertRejection(
+    kind: RejectionKind,
+    target: string,
+    reason: string | null,
+    user: string,
+  ): Promise<boolean>;
   insertKeyRequest(
     id: string,
     slot: string,
@@ -471,6 +494,50 @@ export class PgConsoleTables implements ConsoleTables {
       body: r.body as { [key: string]: Json },
       submittedAt: iso(r.submittedAt),
     }));
+  }
+
+  async item(id: string): Promise<PendingItem | null> {
+    const [r] = await this.store
+      .select({ id: items.id, body: items.body, submittedAt: items.submittedAt })
+      .from(items)
+      .where(eq(items.id, id))
+      .orderBy(asc(items.pos))
+      .limit(1);
+    return r === undefined
+      ? null
+      : { id: r.id, body: r.body as { [key: string]: Json }, submittedAt: iso(r.submittedAt) };
+  }
+
+  async approved(item: string): Promise<boolean> {
+    const rows = await this.store
+      .select({ one: sql`1` })
+      .from(approvals)
+      .where(eq(approvals.item, item))
+      .limit(1);
+    return rows.length > 0;
+  }
+
+  async rejections(kind: RejectionKind, targets: string[]): Promise<Rejection[]> {
+    if (targets.length === 0) return [];
+    const rows = await this.rows<{ target: string; reason: string | null; rejected_at: Date }>(
+      "SELECT target, reason, rejected_at FROM web.rejection WHERE kind = $1 AND target = ANY($2)",
+      [kind, targets],
+    );
+    return rows.map((r) => ({ target: r.target, reason: r.reason, at: iso(r.rejected_at) }));
+  }
+
+  async insertRejection(
+    kind: RejectionKind,
+    target: string,
+    reason: string | null,
+    user: string,
+  ): Promise<boolean> {
+    const { rowCount } = await this.main.query(
+      "INSERT INTO web.rejection (kind, target, reason, rejected_by) VALUES ($1, $2, $3, $4) " +
+        "ON CONFLICT (kind, target) DO NOTHING",
+      [kind, target, reason, user],
+    );
+    return rowCount === 1;
   }
 
   async insertApproval(item: string, a: Assertion): Promise<void> {
