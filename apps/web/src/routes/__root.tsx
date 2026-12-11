@@ -25,6 +25,8 @@ const BEUI_ZH: LocaleMessages = {
   CopyButton: { copy: "复制", copied: "已复制" },
   tabs: { scrollLeft: "向左滚动", scrollRight: "向右滚动" },
   checkbox: { checked: "已选", indeterminate: "部分选中" },
+  drawer: { close: "关闭" },
+  morphingModal: { close: "关闭" },
 };
 
 // No title of its own: each page's comes from `lib/titles.ts`, also while its data is on the way
