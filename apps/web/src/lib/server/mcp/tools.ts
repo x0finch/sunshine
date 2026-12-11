@@ -50,7 +50,7 @@ export const TOOLS: ToolSpec[] = [
     scope: "read",
     title: "List my strategies",
     description:
-      "The strategies this agent identity owns: id, subaccount, the hash of the manifest a human approved (approvedManifest, null until one is), whether it is enabled and running, and its state. state.state is one of draft (nothing approved or asked), enable_requested (you asked; a human has not approved), held (the signing machine holds the approved enable; the human may still undo it until state.hold_ends), waiting_for_keys (approved; state.slots names the slots still without a key, read slots first, then trade slots), running, new_version (a newer version waits for approval; the approved one keeps running), taken_off (also when the human undid the enable in its hold), or refused (the signing machine refused the enable; state.reason says why). The state comes from what the databases hold, the signing machine's receipts among them. Other agents' strategies are never listed.",
+      "The strategies this agent identity owns: id, subaccount, the hash of the manifest a human approved (approvedManifest, null until one is), whether it is enabled and running, and its state. state.state is one of draft (nothing approved or asked), enable_requested (you asked; a human has not approved), held (the signing machine holds the approved enable; the human may still undo it until state.hold_ends), waiting_for_keys (approved; state.slots names the slots still without a key, read slots first, then trade slots), running, new_version (a newer version waits for approval; the approved one keeps running), taken_off (also when the human undid the enable in its hold), or refused (the signing machine refused the enable; state.reason says why). A version the human rejected on the console is asked for no longer: the state reads as if you had never asked for it (draft, taken_off, or the approved version's state), and get_strategy shows the rejection on that version. The state comes from what the databases hold, the signing machine's receipts among them. Other agents' strategies are never listed.",
     input: z.object({}),
     call: () => (s, agent) => s.agentStrategies(agent),
   }),
@@ -59,7 +59,7 @@ export const TOOLS: ToolSpec[] = [
     scope: "read",
     title: "Read one strategy",
     description:
-      "One of your strategies with every manifest version you submitted (hash, mode, previous, when, and which one is approved) and its read key slots: readKeys maps each read slot of the approved manifest to true once a human has entered its key, false while it still waits; tradeKeys lists the trade slots the signing machine has applied a key for. A strategy starts only after a human approved its manifest and entered every key; you never see a key. state is as list_strategies gives it.",
+      "One of your strategies with every manifest version you submitted (hash, mode, previous, when, which one is approved, and rejected: null, or {at, reason} once the human refused that version on the console, reason null when they gave none; a rejected version can never be approved or asked for again, so submit a new version) and its read key slots: readKeys maps each read slot of the approved manifest to true once a human has entered its key, false while it still waits; tradeKeys lists the trade slots the signing machine has applied a key for. A strategy starts only after a human approved its manifest and entered every key; you never see a key. state is as list_strategies gives it.",
     input: z.object({ strategy }),
     call: (a) => (s, agent) => s.agentStrategy(agent, a.strategy),
   }),
@@ -92,7 +92,7 @@ export const TOOLS: ToolSpec[] = [
     scope: "read",
     title: "List recent order requests",
     description:
-      "The most recent order requests of one of your strategies (up to 100, newest first), each with its request_id, its status and its events: those that became an order, and those refused, expired or still waiting for the strategy's host.",
+      "The most recent order requests of one of your strategies (up to 100, newest first), each with its request_id, its status and its events: those that became an order (rejected_by_human when the human refused it), and those refused, expired or still waiting for the strategy's host. Statuses are as get_order_request describes them.",
     input: z.object({ strategy }),
     call: (a) => (s, agent) => s.agentOrders(agent, a.strategy),
   }),
@@ -101,7 +101,7 @@ export const TOOLS: ToolSpec[] = [
     scope: "read",
     title: "Read an order request's outcome",
     description:
-      "What became of an order request, read by its request_id: order_id (null until it is an order), the action, status (the latest event's) and the events so far. requested: it waits for the strategy's host. refused (with the gate's reason in detail) or expired (the host did not take it up within 15 seconds): it never becomes an order. submitted (canceled for a cancel request): it is an order waiting for the human's passkey approval and then a 10-second hold. Every later event is one of the signing machine's receipts: accepted, sent, working, filled, canceled, expired, rejected, or voided when the human undid the approval. Not found means you never sent that request_id. Poll this; nothing is pushed to you.",
+      "What became of an order request, read by its request_id: order_id (null until it is an order), the action, status (the latest event's) and the events so far. requested: it waits for the strategy's host. refused (with the gate's reason in detail) or expired (the host did not take it up within 15 seconds): it never becomes an order. submitted (canceled for a cancel request): it is an order waiting for the human's passkey approval and then a 10-second hold. Every later event is one of the signing machine's receipts: accepted, sent, working, filled, canceled, expired, rejected, or voided when the human undid the approval; or rejected_by_human, when the human refused the order on the console instead of approving it, with their reason in detail if they gave one. An order the human refused is never placed: its status stays rejected_by_human, also after the signing machine's expired receipt that follows when the order's time runs out. Not found means you never sent that request_id. Poll this; nothing is pushed to you.",
     input: z.object({ strategy, request_id: requestId }),
     call: (a) => (s, agent) => s.agentOrder(agent, a.strategy, a.request_id),
   }),
@@ -124,7 +124,7 @@ export const TOOLS: ToolSpec[] = [
     description: `Store a manifest version and get its hash. The first manifest with a new id creates the strategy, owned by this identity; a changed manifest is a new version with a new hash, and the running strategy keeps the approved one until a human approves the new one. The limits you write are a proposal: they bind only once approved, and the signing machine then enforces the tighter of them and its own rules. Storing a manifest starts nothing; call request_enable to ask the human to look at it. ${HUMAN}`,
     input: z.object({
       manifest: record(
-        'A strategy manifest: version 1, type "strategy_manifest", id, title, description, mode ("hosted" or "remote"), subaccount, risk {name, hash}, keys [{slot, venue: "okx", permission: "trade" | "read"}], limits {instruments, max_size, price_band, max_orders_per_day, max_open_contracts, max_notional}, hosts, previous (the hash of the manifest last approved for this strategy, or null); for hosted also code {hash, entry} and settings_hash.',
+        'A strategy manifest: version 1, type "strategy_manifest", id, title, description, mode ("hosted" or "remote"), subaccount (the name people read), subaccount_uid (the account id the venue reports for that subaccount, digits: OKX `uid`; every key entered for the strategy must be of this account, no two strategies share one, and a new version keeps it), risk {name, hash}, keys [{slot, venue: "okx", permission: "trade" | "read"}], limits {instruments, max_size, price_band, max_orders_per_day, max_open_contracts, max_notional}, hosts, previous (the hash of the manifest last approved for this strategy, or null); for hosted also code {hash, entry} and settings_hash.',
       ),
       settings: record(
         "Hosted only: the settings object that hashes to the manifest's settings_hash. Leave it out for a remote strategy, or when you already submitted these settings.",
@@ -143,7 +143,7 @@ export const TOOLS: ToolSpec[] = [
     scope: "propose",
     title: "Ask a human to enable a manifest",
     description:
-      "Ask the human to review one of your stored manifest versions. This only adds an entry to the list the human sees in the console; it enables nothing. The human reads the manifest (and for hosted the code at that hash), approves it with a passkey, then enters the keys its slots name; only then does the strategy start. Watch get_strategy to see when a version is approved and its key slots are filled.",
+      "Ask the human to review one of your stored manifest versions. This only adds an entry to the list the human sees in the console; it enables nothing. The human reads the manifest (and for hosted the code at that hash), approves it with a passkey, then enters the keys its slots name; only then does the strategy start. Watch get_strategy to see when a version is approved and its key slots are filled, or whether the human rejected it (rejected on the version, with their reason). A version the human rejected cannot be asked for again: submit a new one.",
     input: z.object({
       strategy,
       manifest: hash.describe("The hash of the stored manifest version."),

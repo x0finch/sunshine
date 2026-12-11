@@ -39,7 +39,7 @@ from arb.items.client import DuplicateRequest, ItemClient, PgItemTables
 from arb.items.codec import ChainHead
 from arb.items.contracts import validator
 from arb.store.postgres import PostgresStore, migrate, pending_migrations
-from arb.store.warden_tables import PgWardenTables
+from arb.store.warden_tables import CloseAsked, PgWardenTables
 from arb.supervisor.agents import publish_risk_files
 from tests.fakes import RECEIPT_KEY
 
@@ -212,6 +212,9 @@ def test_the_console_role_reads_and_appends_what_it_shows_and_the_control_api_ro
         conn.execute("SELECT count(*) FROM strategy_accounts")
         # It shows a halted strategy's state and reason for a passkey resume (#48 A4).
         conn.execute("SELECT state, reason FROM trading_state")
+        # It shows how equity and the trading state changed (#72 phase 2).
+        conn.execute("SELECT count(*) FROM equity_snapshots")
+        conn.execute("SELECT count(*) FROM trading_state_history")
         refused = []
         for statement in (
             "SELECT sealed FROM strategy_secrets",
@@ -272,8 +275,28 @@ def test_a_wardens_rows_are_its_strategys_own_and_the_operator_bot_reaches_only_
     )
     assert (mine.paused(), other.paused()) == (True, False)
     assert other.take_close_requests() == []
-    assert mine.take_close_requests() == ["operator:alice"]
+    assert mine.take_close_requests() == [CloseAsked("operator:alice")]
     assert mine.take_close_requests() == []
+    # A close the human signed once (#72) carries the request's id; only a hash is taken.
+    signed = "ab" * 32
+    with psycopg.connect(_as(main_db, "arb_supervisor"), autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO strategy_close_requests (strategy, requested_by, close_request) "
+            "VALUES ('Agent-001', 'console:passkey', %s)",
+            (signed,),
+        )
+        with pytest.raises(psycopg.errors.CheckViolation):
+            conn.execute(
+                "INSERT INTO strategy_close_requests (strategy, requested_by, close_request) "
+                "VALUES ('Agent-001', 'console:passkey', 'not a hash')"
+            )
+    assert mine.take_close_requests() == [CloseAsked("console:passkey", signed)]
+    # A strategy only marks a request taken; it cannot rewrite the signed request it names.
+    with psycopg.connect(_as(main_db, "arb_strategy"), autocommit=True) as conn:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute("UPDATE strategy_close_requests SET close_request = %s", ("cd" * 32,))
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute("UPDATE strategy_close_requests SET requested_by = 'someone'")
 
 
 def test_the_operator_bot_reaches_each_warden_only_through_rows_it_may_write(main_db: str) -> None:
@@ -296,7 +319,7 @@ def test_the_operator_bot_reaches_each_warden_only_through_rows_it_may_write(mai
         return bot.handle_button(7, "alice", data)
 
     press(press(page, "立刻平仓"), "确认")
-    assert (warden.paused(), warden.take_close_requests()) == (True, ["telegram"])
+    assert (warden.paused(), warden.take_close_requests()) == (True, [CloseAsked("telegram")])
     press(press(page, "全部停机"), "确认")
     state, reason = PostgresStore(main_db, "Agent-001").get_trading_state()
     assert (state, reason) == (TradingState.HALTED, "all strategies: operator: halt from Telegram")
@@ -453,8 +476,8 @@ def test_a_remote_host_is_woken_by_the_consoles_request(item_store: str) -> None
 
 def test_a_resume_never_overwrites_a_state_that_tightened_after_its_check(main_db: str) -> None:
     # Review of batch 2 (#48 A4): the check and the write are one statement.
-    from arb.supervisor.resume import EngineResumes, PgTradingStates
-    from tests.test_resume import HALT, Rows
+    from arb.supervisor.resume import PgTradingStates
+    from tests.test_resume import HALT, Rows, resumes, strategies
     from tests.test_strategies import Used
     from tests.test_supervisor import NOW as SUPERVISOR_NOW
     from tests.test_supervisor import SoftPasskey
@@ -469,14 +492,18 @@ def test_a_resume_never_overwrites_a_state_that_tightened_after_its_check(main_d
     supervisor = _as(main_db, "arb_supervisor")
 
     class TightenedAfterTheCheck(PgTradingStates):
+        checks = 0
+
         def get(self, strategy: str) -> tuple[str, str] | None:
             seen = super().get(strategy)
-            # The strategy's warden halts it between the check and the write.
-            with psycopg.connect(main_db, autocommit=True) as conn:
-                conn.execute(
-                    "UPDATE trading_state SET state = 'HALTED', "
-                    "reason = 'daily loss 0.1000 > 0.08' WHERE strategy = 'SmaStrike-002'"
-                )
+            self.checks += 1
+            if self.checks == 2:
+                # The strategy's warden halts it between the last check and the write.
+                with psycopg.connect(main_db, autocommit=True) as conn:
+                    conn.execute(
+                        "UPDATE trading_state SET state = 'HALTED', "
+                        "reason = 'daily loss 0.1000 > 0.08' WHERE strategy = 'SmaStrike-002'"
+                    )
             return seen
 
     rows, passkey, alerts = Rows(), SoftPasskey(), []
@@ -491,36 +518,345 @@ def test_a_resume_never_overwrites_a_state_that_tightened_after_its_check(main_d
         "expires_at": (SUPERVISOR_NOW + timedelta(minutes=10)).isoformat().replace("+00:00", "Z"),
     }
     from arb.items.codec import body_hash
-    from arb.supervisor.resume import ResumeRow
+    from arb.supervisor.held import SignedRow
 
     rid = body_hash(body)
-    rows.rows.append(ResumeRow(1, rid, body, passkey.approve(rid)))
-    resumes = EngineResumes(
+    rows.rows.append(SignedRow(1, rid, body, passkey.approve(rid)))
+    # With no hold, the check before the hold and the one after it run in the same tick.
+    raced = resumes(
         rows,
         TightenedAfterTheCheck(supervisor),
         Used(),
         passkey.config,
         lambda: SUPERVISOR_NOW,
         alerts.append,
+        hold=timedelta(0),
     )
-    assert resumes.tick() == []
+    assert raced.tick() == []
     with psycopg.connect(main_db) as conn:
         state = conn.execute(
             "SELECT state, reason FROM trading_state WHERE strategy = 'SmaStrike-002'"
         ).fetchone()
     assert state == ("HALTED", "daily loss 0.1000 > 0.08")
-    assert len(alerts) == 1 and "the state changed after it was checked" in alerts[0]
+    assert len(alerts) == 2 and "the state changed after it was checked" in alerts[-1]
     # Without the race, the same kind of request applies.
     rows.rows.clear()
     again = {**body, "from": "HALTED", "seen": "daily loss 0.1000 > 0.08", "nonce": "01" * 16}
     rid = body_hash(again)
-    rows.rows.append(ResumeRow(2, rid, again, passkey.approve(rid)))
-    plain = EngineResumes(
+    rows.rows.append(SignedRow(2, rid, again, passkey.approve(rid)))
+    plain = resumes(
         rows,
         PgTradingStates(supervisor),
         Used(),
         passkey.config,
         lambda: SUPERVISOR_NOW,
         alerts.append,
+        hold=timedelta(0),
     )
-    assert plain.tick() == ["SmaStrike-002"]
+    assert strategies(plain.tick()) == ["SmaStrike-002"]
+
+
+def test_every_change_of_a_trading_state_is_kept_whoever_writes_it(main_db: str) -> None:
+    # Review of #72 phase 2: a monitor's tightening and a passkey resume alike, and no one edits it.
+    migrate(main_db)
+    store = PostgresStore(_as(main_db, "arb_strategy"), "Agent-001")
+    store.set_trading_state(TradingState.REDUCING, "drawdown")
+    store.set_trading_state(TradingState.REDUCING, "drawdown")  # the same again is no change
+    store.set_trading_state(TradingState.HALTED, "daily loss")
+    with psycopg.connect(_as(main_db, "arb_supervisor"), autocommit=True) as conn:
+        conn.execute(
+            "UPDATE trading_state SET state = 'ACTIVE', reason = 'resumed', updated_at = now() "
+            "WHERE strategy = 'Agent-001'"
+        )
+    with psycopg.connect(_as(main_db, "arb_console"), autocommit=True) as conn:
+        rows = conn.execute(
+            "SELECT strategy, state, reason FROM trading_state_history ORDER BY pos"
+        ).fetchall()
+    # The history starts with each state as the migration found it.
+    assert sorted(rows[:2]) == [("*", "ACTIVE", ""), ("SmaStrike-001", "ACTIVE", "")]
+    assert rows[2:] == [
+        ("Agent-001", "REDUCING", "drawdown"),
+        ("Agent-001", "HALTED", "daily loss"),
+        ("Agent-001", "ACTIVE", "resumed"),
+    ]
+    for role in ("arb_console", "arb_strategy", "arb_supervisor"):
+        for statement in (
+            "DELETE FROM trading_state_history",
+            "INSERT INTO trading_state_history (strategy, state, reason, changed_at) "
+            "VALUES ('Agent-001', 'ACTIVE', '', now())",
+        ):
+            with (
+                psycopg.connect(_as(main_db, role)) as conn,
+                pytest.raises(psycopg.errors.InsufficientPrivilege),
+            ):
+                conn.execute(statement)
+    with psycopg.connect(main_db) as conn, pytest.raises(psycopg.errors.RaiseException):
+        conn.execute("DELETE FROM trading_state_history")
+
+    # A history that cannot take a row never stops the state from tightening.
+    with psycopg.connect(main_db, autocommit=True) as conn:
+        conn.execute(
+            "ALTER TABLE trading_state_history ADD CONSTRAINT refuse_all CHECK (false) NOT VALID"
+        )
+    store.set_trading_state(TradingState.HALTED, "margin")
+    with psycopg.connect(main_db, autocommit=True) as conn:
+        state = conn.execute(
+            "SELECT state, reason FROM trading_state WHERE strategy = 'Agent-001'"
+        ).fetchone()
+        recorded = conn.execute(
+            "SELECT count(*) FROM trading_state_history WHERE reason = 'margin'"
+        ).fetchone()
+        conn.execute("ALTER TABLE trading_state_history DROP CONSTRAINT refuse_all")
+    assert (state, recorded) == (("HALTED", "margin"), (0,))
+
+
+def test_the_key_library_is_held_across_a_restart_and_the_console_reads_only_its_status(
+    main_db: str,
+) -> None:
+    from arb.items.contracts import key_id
+    from arb.supervisor.library import PgLibraryTables
+    from tests.test_key_library import READ_ADD, READ_KEY_ID, add_request, supervisor
+    from tests.test_supervisor import SoftPasskey
+
+    migrate(main_db)
+    tables, p = PgLibraryTables(_as(main_db, "arb_supervisor")), SoftPasskey()
+    first = supervisor(tables=tables, p=p)
+    first.ask(READ_ADD["request"])
+    first.intake.tick()
+    with psycopg.connect(main_db) as conn:
+        # Read now: a later request's mark prunes used ids already expired by the database's
+        # clock, and the vector's expiry is in the past.
+        used = conn.execute(
+            "SELECT count(*) FROM key_requests_used WHERE id = %s", (READ_ADD["request"]["id"],)
+        ).fetchone()
+    assert used == (1,)
+    # A request that does not verify leaves the held key's row as it is.
+    first.ask(add_request("test-library-swapped-key", named_id=READ_KEY_ID))
+    first.intake.tick()
+    restarted = supervisor(tables=PgLibraryTables(_as(main_db, "arb_supervisor")), p=p)
+    report = {s.key_id: s.record() for s in restarted.library.start()}
+    assert restarted.alerts == []
+    assert report[READ_KEY_ID]["state"] == "stored"
+    assert report[READ_KEY_ID]["request"] == READ_ADD["request"]["id"]
+    assert report[READ_KEY_ID]["reported"]["perm"] == ["read_only"]
+    held = restarted.held_key()
+    assert held is not None and held.secret == READ_ADD["opened"]["secret"]
+    with psycopg.connect(main_db) as conn:
+        sealed = conn.execute("SELECT sealed FROM library_keys").fetchone()
+    assert sealed is not None and READ_ADD["opened"]["secret"] not in sealed[0]
+    # A key the venue says can trade is refused, and only its status is written.
+    restarted.venue.perm = "read_only,trade"
+    restarted.ask(add_request("test-library-trading-key"))
+    restarted.intake.tick()
+    assert list(restarted.tables.sealed()) == [READ_KEY_ID]
+
+    with psycopg.connect(_as(main_db, "arb_console"), autocommit=True) as conn:
+        shown = conn.execute("SELECT key_id, state, uid, okx_label FROM library_status").fetchall()
+        reason = conn.execute(
+            "SELECT reason FROM library_status WHERE key_id = %s",
+            (key_id("test-library-trading-key"),),
+        ).fetchone()
+        refused = []
+        for statement in (
+            "SELECT sealed FROM library_keys",
+            "SELECT key_id FROM library_keys",
+            "DELETE FROM library_keys",
+            "UPDATE library_status SET state = 'removed'",
+            "DELETE FROM library_status",
+            "INSERT INTO library_status (key_id, state, checked_at, request) "
+            f"VALUES ('{'ab' * 32}', 'removed', now(), '{'ab' * 32}')",
+            "INSERT INTO key_requests_used (id, expires_at) VALUES ('x', now())",
+        ):
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                conn.execute(statement)
+            refused.append(statement)
+    assert sorted(shown) == sorted(
+        [
+            (READ_KEY_ID, "stored", "448811", "sun-read"),
+            (key_id("test-library-trading-key"), "refused", "448811", "sun-read"),
+        ]
+    )
+    assert reason == ("the key can trade",)
+    assert len(refused) == 7
+
+
+def test_key_bindings_survive_a_restart_and_the_console_only_reads_them(main_db: str) -> None:
+    from arb.supervisor.library import PgLibraryTables
+    from tests.test_key_bindings import (
+        MANIFEST,
+        OTHER_KEY,
+        READ_API,
+        SID,
+        Clock,
+        Strategies,
+        Supervisor,
+        Venue,
+    )
+    from tests.test_key_library import remove_request
+    from tests.test_supervisor import MemorySecrets, SoftPasskey
+
+    migrate(main_db)
+    tables = PgLibraryTables(_as(main_db, "arb_supervisor"))
+    s = Supervisor(tables, MemorySecrets(), SoftPasskey(), Venue(), Strategies(), Clock())
+    kid, other = s.add(READ_API), s.add(OTHER_KEY)
+    assert s.bind(s.binding({"main-read": kid})) == [SID]
+    restarted = s.restart()
+    assert restarted.handed() == READ_API
+    # Rebinding the slot moves it to the other key in one transaction.
+    restarted.bind(restarted.binding({"main-read": other}))
+    assert restarted.handed() == OTHER_KEY
+    assert restarted.status(kid)["bound"] is None  # type: ignore[index]
+    # Taken off and removed: the binding ends and stays recorded.
+    s.strategies.enabled.discard(SID)
+    restarted.ask(remove_request(other))
+    assert restarted.tick() == [SID]
+    assert restarted.handed() is None
+    with psycopg.connect(_as(main_db, "arb_console"), autocommit=True) as conn:
+        rows = conn.execute(
+            "SELECT strategy, slot, key_id, ended FROM key_bindings ORDER BY 1, 2"
+        ).fetchall()
+        bound = conn.execute(
+            "SELECT bound_strategy FROM library_status WHERE bound_strategy IS NOT NULL"
+        ).fetchall()
+        for statement in (
+            "UPDATE key_bindings SET ended_at = NULL, ended = NULL",
+            "DELETE FROM key_bindings",
+            "INSERT INTO key_bindings (strategy, slot, key_id, request, bound_at) "
+            f"VALUES ('{SID}', 'alt-read', '{kid}', '{'ab' * 32}', now())",
+            "UPDATE library_status SET bound_strategy = 'x', bound_slot = 'y'",
+            "SELECT request FROM key_bindings_applied",
+        ):
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                conn.execute(statement)
+    assert rows == [(SID, "main-read", other, "unbound: the key was removed from the library")]
+    assert bound == []
+    assert MANIFEST["id"] == SID
+    with psycopg.connect(_as(main_db, "arb_supervisor"), autocommit=True) as conn:
+        # One key fills one slot, a row is never deleted, and only a stored key fills one.
+        conn.execute(
+            "INSERT INTO key_bindings (strategy, slot, key_id, request, bound_at) "
+            f"VALUES ('{SID}', 'alt-read', '{kid}', '{'ab' * 32}', now())"
+        )
+        with pytest.raises(psycopg.errors.UniqueViolation):
+            conn.execute(
+                "INSERT INTO key_bindings (strategy, slot, key_id, request, bound_at) "
+                f"VALUES ('Other-001', 'main-read', '{kid}', '{'cd' * 32}', now())"
+            )
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute("DELETE FROM key_bindings")
+        # Both bindings applied are recorded, and a record is never changed or taken back.
+        applied = conn.execute("SELECT count(*) FROM key_bindings_applied").fetchone()
+        assert applied == (2,)
+        for statement in (
+            "DELETE FROM key_bindings_applied",
+            "UPDATE key_bindings_applied SET applied_at = now()",
+        ):
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                conn.execute(statement)
+        with pytest.raises(psycopg.errors.CheckViolation):
+            conn.execute(
+                "UPDATE library_status SET bound_strategy = 'x', bound_slot = 'y' "
+                "WHERE state = 'removed'"
+            )
+        with pytest.raises(psycopg.errors.ForeignKeyViolation):
+            conn.execute(
+                "INSERT INTO key_bindings (strategy, slot, key_id, request, bound_at) "
+                f"VALUES ('Other-001', 'alt-read', '{'ef' * 32}', '{'cd' * 32}', now())"
+            )
+
+
+def test_the_supervisor_reads_close_requests_and_undos_and_alone_pauses_and_closes(
+    item_store: str, main_db: str
+) -> None:
+    # #72 phase 3: the console appends the request and its undo; only the supervisor writes
+    # the pause and the warden's close request, naming the signed request.
+    from arb.supervisor.closes import PgClosing
+    from arb.supervisor.held import PgOutcomes, PgSignedRows, PgUndos
+
+    rid, other = "a" * 64, "b" * 64
+    body = {"type": "close_request", "strategy": "SmaStrike-002", "expires_at": "x"}
+    with psycopg.connect(_as(item_store, "item_console"), autocommit=True) as conn:
+        for request in (rid, other):
+            conn.execute(
+                "INSERT INTO close_requests (id, strategy, body, credential_id, "
+                "authenticator_data, client_data_json, signature) "
+                "VALUES (%s, 'SmaStrike-002', %s, 'c', 'a', 'd', 's')",
+                (request, psycopg.types.json.Jsonb(body)),
+            )
+        conn.execute(
+            "INSERT INTO request_undos (request, undone_by) VALUES (%s, 'console:alice')", (other,)
+        )
+    tables = PgSignedRows(_as(item_store, "item_supervisor"), "close_requests")
+    undos = PgUndos(_as(item_store, "item_supervisor"))
+    rows = tables.after(0)
+    assert [(r.id, r.body["strategy"], r.assertion["credentialId"]) for r in rows] == [
+        (rid, "SmaStrike-002", "c"),
+        (other, "SmaStrike-002", "c"),
+    ]
+    assert tables.after(rows[-1].pos) == []
+    assert undos.undone([]) == set()
+    assert undos.undone([rid, other]) == {other}
+    # What became of a request, for the console: the supervisor appends its own, once each.
+    outcomes = PgOutcomes(_as(item_store, "item_supervisor"))
+    outcomes.record(rid, "SmaStrike-002", "refused", "x" * 600)
+    outcomes.record(rid, "SmaStrike-002", "applied", None)
+    with psycopg.connect(_as(item_store, "item_console")) as conn:
+        assert conn.execute(
+            "SELECT writer, outcome, length(reason) FROM request_outcomes WHERE request = %s",
+            (rid,),
+        ).fetchall() == [("supervisor", "refused", 500)]
+
+    migrate(main_db)
+    PgClosing(_as(main_db, "arb_supervisor")).close(
+        "SmaStrike-002", f"passkey (request {rid[:12]})", rid
+    )
+    with psycopg.connect(main_db) as conn:
+        assert conn.execute("SELECT strategy FROM strategy_pause").fetchall() == [
+            ("SmaStrike-002",)
+        ]
+        assert conn.execute(
+            "SELECT strategy, requested_by, close_request FROM strategy_close_requests"
+        ).fetchall() == [("SmaStrike-002", f"passkey (request {rid[:12]})", rid)]
+    # Paused already: a second close keeps the one pause and asks the warden again.
+    PgClosing(_as(main_db, "arb_supervisor")).close("SmaStrike-002", "passkey", rid)
+    for sql in (
+        "INSERT INTO strategy_pause (strategy) VALUES ('x')",
+        "INSERT INTO strategy_close_requests (strategy, requested_by) VALUES ('x', 'y')",
+    ):
+        with (
+            pytest.raises(psycopg.errors.InsufficientPrivilege),
+            psycopg.connect(_as(main_db, "arb_console")) as conn,
+        ):
+            conn.execute(sql)
+
+
+def test_the_supervisor_alone_pauses_and_resumes_new_positions_for_a_signed_request(
+    item_store: str, main_db: str
+) -> None:
+    from arb.supervisor.held import PgSignedRows
+    from arb.supervisor.pauses import PgPausing
+
+    body = {"type": "pause_request", "strategy": "SmaStrike-002", "action": "pause"}
+    with psycopg.connect(_as(item_store, "item_console"), autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO pause_requests (id, strategy, body, credential_id, "
+            "authenticator_data, client_data_json, signature) "
+            "VALUES (%s, 'SmaStrike-002', %s, 'c', 'a', 'd', 's')",
+            ("a" * 64, psycopg.types.json.Jsonb(body)),
+        )
+    rows = PgSignedRows(_as(item_store, "item_supervisor"), "pause_requests").after(0)
+    assert [(r.id, r.body["action"]) for r in rows] == [("a" * 64, "pause")]
+
+    migrate(main_db)
+    pausing = PgPausing(_as(main_db, "arb_supervisor"))
+    assert not pausing.paused("SmaStrike-002")
+    assert pausing.set_paused("SmaStrike-002", True)
+    assert not pausing.set_paused("SmaStrike-002", True)
+    assert pausing.paused("SmaStrike-002")
+    assert pausing.set_paused("SmaStrike-002", False)
+    assert not pausing.set_paused("SmaStrike-002", False)
+    with (
+        pytest.raises(psycopg.errors.InsufficientPrivilege),
+        psycopg.connect(_as(main_db, "arb_console")) as conn,
+    ):
+        conn.execute("DELETE FROM strategy_pause")

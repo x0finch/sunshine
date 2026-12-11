@@ -25,6 +25,11 @@ export type OrderEvent =
   /** What it waited for settled, either way: it is checked now. */
   | { type: "WAITED" }
   | { type: "APPROVE" }
+  /**
+   * A close, or a reprice of one, that names a close request in effect (#72): placed at once,
+   * without an approval of its own; the request was signed and held already.
+   */
+  | { type: "LET_THROUGH"; detail: string }
   /** The hold ended, or a human tapped place now: the rules passed once more. Undo takes it back. */
   | HoldEvent
   | { type: "DECLINE"; reason: string }
@@ -157,6 +162,13 @@ export const orderMachine = setup({
         APPROVE: {
           target: "holding",
           actions: { type: "receipt", params: { status: "accepted" } },
+        },
+        LET_THROUGH: {
+          target: "atVenue",
+          actions: {
+            type: "receipt",
+            params: ({ event }) => ({ status: "accepted", detail: event.detail }),
+          },
         },
         DECLINE: {
           target: "rejected",

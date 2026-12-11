@@ -97,7 +97,12 @@ http
       log("account/config for", key, "->", perm || "unknown key");
       if (!perm) return send({ code: "50111", msg: "Invalid OK-ACCESS-KEY", data: [] });
       const sub = accountOf(key, "trade") ?? accountOf(key, "read");
-      return ok([{ perm, ip: "127.0.0.1", uid: UIDS[sub] ?? "448899", mainUid: MAIN_UID }]);
+      // `label` is the note a human gives a key at OKX and `type` 1 a standard subaccount: a
+      // key library add reports both, and its status is refused without a numeric type.
+      const label = `rehearsal ${sub} ${accountOf(key, "trade") ? "trade" : "read"}`;
+      return ok([
+        { perm, ip: "127.0.0.1", uid: UIDS[sub] ?? "448899", mainUid: MAIN_UID, label, type: "1" },
+      ]);
     }
     const reader = accountOf(key, "read") ?? accountOf(key, "trade");
     if (url.pathname === "/api/v5/account/balance") {

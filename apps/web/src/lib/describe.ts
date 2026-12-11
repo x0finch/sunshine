@@ -9,8 +9,23 @@ const ACTION: Record<string, string> = {
 const SIDE: Record<string, string> = { buy: "买入", sell: "卖出" };
 
 export function describe(body: Record<string, unknown>): string {
+  const { strategy, doing, where } = describeParts(body);
+  if (doing === null) return strategy;
+  return where === null ? `${strategy} · ${doing}` : `${strategy} · ${doing} ${where}`;
+}
+
+/**
+ * The same words in parts, as the approval sheet sets them (#72 phone 3): the strategy, what it
+ * does, then the contract and the price (null when the order names none).
+ */
+export function describeParts(body: Record<string, unknown>): {
+  strategy: string;
+  doing: string | null;
+  where: string | null;
+} {
   const strategy = String(body.strategy);
-  if (typeof body.action !== "object" || body.action === null) return strategy;
+  if (typeof body.action !== "object" || body.action === null)
+    return { strategy, doing: null, where: null };
   const action = body.action as {
     kind: string;
     order?: { side: string; size: string; instrument: string; price: string };
@@ -20,8 +35,12 @@ export function describe(body: Record<string, unknown>): string {
   const kind = ACTION[action.kind] ?? action.kind;
   if (action.order) {
     const o = action.order;
-    return `${strategy} · ${kind} ${SIDE[o.side] ?? o.side} ${o.size} 张 ${o.instrument} @ ${o.price}`;
+    return {
+      strategy,
+      doing: `${kind} ${SIDE[o.side] ?? o.side} ${o.size} 张`,
+      where: `${o.instrument} @ ${o.price}`,
+    };
   }
-  if (action.kind === "reprice") return `${strategy} · ${kind} @ ${action.price ?? ""}`;
-  return `${strategy} · ${kind}`;
+  if (action.kind === "reprice") return { strategy, doing: kind, where: `@ ${action.price ?? ""}` };
+  return { strategy, doing: kind, where: null };
 }

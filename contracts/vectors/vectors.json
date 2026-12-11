@@ -164,6 +164,25 @@
       "canonical": "{\"detail\":\"trade key 1a2b3c4d refused: withdrawal permission\",\"key_request\":\"7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c\",\"prev\":\"0815b8f97e1637e4c31d1c56426a42535fef63a4715cdfc1413002f8e41e3c68\",\"seq\":5,\"slot\":\"main-trade\",\"status\":\"refused\",\"strategy\":\"SmaStrike-001\",\"ts\":\"2026-12-08T09:05:10Z\",\"type\":\"receipt\",\"version\":1}",
       "id": "ca617ddae1305e48fee8ad53a993d852cfc9863b6ecfd08afad7d3953232e896",
       "signature": "ezvbvpiaYbP4avbrGuS1VoxH8jrZcjxjXGFH4mgyV62jYYnsiy9bGLruchv6nNs2eoFgwdzexsShTDV_sDM1DA"
+    },
+    {
+      "name": "a key binding's slot unbound",
+      "schema": "receipt",
+      "body": {
+        "version": 1,
+        "type": "receipt",
+        "seq": 6,
+        "prev": "ca617ddae1305e48fee8ad53a993d852cfc9863b6ecfd08afad7d3953232e896",
+        "ts": "2026-12-08T09:06:00Z",
+        "status": "undone",
+        "key_request": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+        "strategy": "SmaStrike-001",
+        "slot": "main-trade",
+        "detail": "unbound: key 1a2b3c4d5e6f removed"
+      },
+      "canonical": "{\"detail\":\"unbound: key 1a2b3c4d5e6f removed\",\"key_request\":\"b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1\",\"prev\":\"ca617ddae1305e48fee8ad53a993d852cfc9863b6ecfd08afad7d3953232e896\",\"seq\":6,\"slot\":\"main-trade\",\"status\":\"undone\",\"strategy\":\"SmaStrike-001\",\"ts\":\"2026-12-08T09:06:00Z\",\"type\":\"receipt\",\"version\":1}",
+      "id": "bdf0beaa075bf36913dafe5347261b0554d60a53cf11b8bbc188891f5c941d4f",
+      "signature": "ULamZMflM8D-TWfyYJknq0DWY_ZJWgLWmOuwwdphu-VOIQNISo-bDENNMaweE5dRlX07hOXyedkm2wIIKL3QDg"
     }
   ]
 }

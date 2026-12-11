@@ -11,9 +11,17 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
-from typing import Any, Protocol
+from typing import Any, NamedTuple, Protocol
 
 import psycopg
+
+
+class CloseAsked(NamedTuple):
+    """A request to close a strategy's positions now: who asked, and the human's signed close
+    request it carries (#72), or None for one without (the Telegram fallback)."""
+
+    who: str
+    close_request: str | None = None
 
 
 class WardenTables(Protocol):
@@ -24,8 +32,8 @@ class WardenTables(Protocol):
         """Whether an operator paused this strategy's opens."""
         ...
 
-    def take_close_requests(self) -> list[str]:
-        """Who asked, for each close request not yet taken; marks them taken."""
+    def take_close_requests(self) -> list[CloseAsked]:
+        """Each close request not yet taken, oldest first; marks them taken."""
         ...
 
     def publish_account(
@@ -78,13 +86,14 @@ class PgWardenTables:
         rows = self._run("SELECT 1 FROM strategy_pause WHERE strategy = %s", (self._strategy,))
         return bool(rows)
 
-    def take_close_requests(self) -> list[str]:
+    def take_close_requests(self) -> list[CloseAsked]:
         rows = self._run(
             "UPDATE strategy_close_requests SET taken_at = now() "
-            "WHERE strategy = %s AND taken_at IS NULL RETURNING requested_by",
+            "WHERE strategy = %s AND taken_at IS NULL RETURNING id, requested_by, close_request",
             (self._strategy,),
         )
-        return [str(r[0]) for r in rows]
+        rows.sort(key=lambda r: int(r[0]))
+        return [CloseAsked(str(r[1]), None if r[2] is None else str(r[2])) for r in rows]
 
     def publish_account(
         self,
@@ -108,7 +117,7 @@ class MemoryWardenTables:
     """For a warden without a main database, and for the tests: nothing survives it."""
 
     state: dict[str, str] = field(default_factory=dict)
-    close_requests: list[str] = field(default_factory=list)
+    close_requests: list[CloseAsked] = field(default_factory=list)
     account: tuple[datetime, Decimal | None, Decimal | None, list[tuple[str, Decimal]]] | None = (
         None
     )
@@ -138,7 +147,7 @@ class MemoryWardenTables:
         self._check()
         return self.pause
 
-    def take_close_requests(self) -> list[str]:
+    def take_close_requests(self) -> list[CloseAsked]:
         self._check()
         taken, self.close_requests = self.close_requests, []
         return taken

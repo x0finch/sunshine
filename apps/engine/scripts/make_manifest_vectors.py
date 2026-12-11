@@ -1,11 +1,13 @@
 """Write the version 2 contract vectors to /contracts/vectors.
 
-manifest.json, code_bundle.json, registration.v2.json, item.v2.json and order_request.json.
+manifest.json, code_bundle.json, registration.v2.json, item.v2.json, order_request.json,
+resume.json, close_request.json, pause_request.json and limit_change.json.
 Run after a change to one of their schemas, then `node scripts/make-intake-vector.ts` in
 apps/signer (the version 2 key request names a manifest hash from here); review the diff.
 Every implementation validates each valid case, reproduces its hash and refuses each invalid
 case. A case marked "by": "code" passes the schema and is refused by the rules each reader
-adds to it (arb.items.contracts and its TypeScript twins).
+adds to it (arb.items.contracts and its TypeScript twins). A case marked "by": "held" is
+judged by what a reader holds: the uid rule's answer given the manifests approved before.
 """
 
 from __future__ import annotations
@@ -224,6 +226,9 @@ def registrations(key: Ed25519PrivateKey) -> dict[str, Any]:
         return {"id": body_hash(body), "body": body}
 
     other = changed(enable, "strategy", "SmaStrike-003")
+    # Another strategy, under another subaccount name, approved on the same uid.
+    elsewhere = h | {"id": "Other-001", "subaccount": "other", "previous": None}
+    moved = h | {"subaccount_uid": "448899"}
     return {
         "description": (
             "Version 2 registrations (contracts/schemas/registration.v2.schema.json). An "
@@ -250,6 +255,33 @@ def registrations(key: Ed25519PrivateKey) -> dict[str, Any]:
             invalid("an enable without an item key", reg(changed(enable, "item_public_key", ...))),
             invalid("a disable carrying a manifest", reg(disable | {"manifest": h})),
             invalid("version 1's clear fields", reg(enable | {"config_hash": "ab" * 32})),
+        ],
+        # Refused by what a reader holds ("by": "held"): the manifest last approved for each
+        # strategy. `problem` is what subaccount_uid_problem answers, null when it accepts.
+        "held": [
+            {
+                "name": "a uid held by another strategy under another name",
+                "by": "held",
+                "held": {"Other-001": elsewhere},
+                "registration": reg(enable),
+                "problem": f"subaccount uid {h['subaccount_uid']} belongs to Other-001",
+            },
+            {
+                "name": "a new version that changes the uid",
+                "by": "held",
+                "held": {h["id"]: moved},
+                "registration": reg(enable),
+                "problem": (
+                    f"{h['id']} trades in subaccount uid 448899; a new subaccount is a new strategy"
+                ),
+            },
+            {
+                "name": "its own uid, with another strategy on another uid",
+                "by": "held",
+                "held": {h["id"]: h, "Other-001": elsewhere | {"subaccount_uid": "448899"}},
+                "registration": reg(enable),
+                "problem": None,
+            },
         ],
     }
 
@@ -305,6 +337,143 @@ def resumes() -> dict[str, Any]:
     }
 
 
+def close_requests() -> dict[str, Any]:
+    short = {"instrument": "BTC-USD-261225-90000-P", "side": "short", "contracts": "2"}
+    body = {
+        "version": 1,
+        "type": "close_request",
+        "strategy": "SmaStrike-002",
+        "positions": [short],
+        "nonce": "00112233445566778899aabbccddeeff",
+        "expires_at": "2026-12-09T09:10:00Z",
+    }
+    two = body | {
+        "positions": [
+            short,
+            {"instrument": "BTC-USD-261225-88000-P", "side": "long", "contracts": "1.5"},
+        ]
+    }
+
+    def rec(b: dict[str, Any]) -> dict[str, Any]:
+        return {"id": body_hash(b), "body": b}
+
+    return {
+        "description": (
+            "Close requests (contracts/schemas/close_request.schema.json): the passkey signs the "
+            "id. `positions` is what the human saw; each instrument once, never zero contracts."
+        ),
+        "valid": [
+            {"name": "one short", "close_request": rec(body)},
+            {"name": "a short and a long", "close_request": rec(two)},
+        ],
+        "invalid": [
+            invalid("no positions", rec(body | {"positions": []})),
+            invalid("no strategy", rec(changed(body, "strategy", ...))),
+            invalid("every strategy", rec(body | {"strategy": "*"})),
+            invalid("signed contracts", rec(body | {"positions": [short | {"contracts": "-2"}]})),
+            invalid(
+                "a side other than long or short",
+                rec(body | {"positions": [short | {"side": "sell"}]}),
+            ),
+            invalid("a nonce too short", rec(body | {"nonce": "0011"})),
+            invalid("an id that is not the body's hash", {"id": "0" * 64, "body": body}, "code"),
+            invalid(
+                "zero contracts", rec(body | {"positions": [short | {"contracts": "0"}]}), "code"
+            ),
+            invalid("an instrument twice", rec(body | {"positions": [short, short]}), "code"),
+        ],
+    }
+
+
+def pause_requests() -> dict[str, Any]:
+    body = {
+        "version": 1,
+        "type": "pause_request",
+        "strategy": "SmaStrike-002",
+        "action": "pause",
+        "nonce": "00112233445566778899aabbccddeeff",
+        "expires_at": "2026-12-09T09:10:00Z",
+    }
+
+    def rec(b: dict[str, Any]) -> dict[str, Any]:
+        return {"id": body_hash(b), "body": b}
+
+    return {
+        "description": (
+            "Pause requests (contracts/schemas/pause_request.schema.json): the passkey signs the "
+            "id. One strategy; pause or resume its new positions."
+        ),
+        "valid": [
+            {"name": "pause", "pause_request": rec(body)},
+            {"name": "resume", "pause_request": rec(body | {"action": "resume"})},
+        ],
+        "invalid": [
+            invalid("no strategy", rec(changed(body, "strategy", ...))),
+            invalid("every strategy", rec(body | {"strategy": "*"})),
+            invalid("another action", rec(body | {"action": "close"})),
+            invalid("no expiry", rec(changed(body, "expires_at", ...))),
+            invalid("a nonce too short", rec(body | {"nonce": "0011"})),
+            invalid("an id that is not the body's hash", {"id": "0" * 64, "body": body}, "code"),
+        ],
+    }
+
+
+def limit_changes() -> dict[str, Any]:
+    body = {
+        "version": 1,
+        "type": "limit_change",
+        "strategy": "SmaStrike-002",
+        "manifest": body_hash(hosted()),
+        "limit": "max_size",
+        "value": "2.5",
+        "nonce": "00112233445566778899aabbccddeeff",
+        "expires_at": "2026-12-09T09:10:00Z",
+    }
+    orders = body | {"limit": "max_orders_per_day", "value": "3"}
+
+    def rec(b: dict[str, Any]) -> dict[str, Any]:
+        return {"id": body_hash(b), "body": b}
+
+    return {
+        "description": (
+            "Limit changes (contracts/schemas/limit_change.schema.json): one numeric limit of the "
+            "live version the manifest hash names; the passkey signs the id of a raise. The value "
+            "is a decimal of the limit's own type: a whole number for max_orders_per_day."
+        ),
+        "valid": [
+            {"name": "a smaller order size", "limit_change": rec(body)},
+            {"name": "fewer orders a day", "limit_change": rec(orders)},
+            {"name": "no new positions", "limit_change": rec(body | {"value": "0"})},
+            {
+                "name": "a narrower price band",
+                "limit_change": rec(body | {"limit": "price_band", "value": "0.01"}),
+            },
+            {
+                "name": "fewer contracts open",
+                "limit_change": rec(body | {"limit": "max_open_contracts", "value": "10"}),
+            },
+            {
+                "name": "less notional open",
+                "limit_change": rec(body | {"limit": "max_notional", "value": "1.25"}),
+            },
+        ],
+        "invalid": [
+            invalid("a negative value", rec(body | {"value": "-1"})),
+            invalid("a value as a number", rec(body | {"value": 2})),
+            invalid("a value with a trailing zero", rec(body | {"value": "2.50"})),
+            invalid("an exponent", rec(body | {"value": "1e3"})),
+            invalid("a value too long", rec(body | {"value": "1" * 41})),
+            invalid("a fraction of an order", rec(orders | {"value": "2.5"})),
+            invalid("the instruments", rec(body | {"limit": "instruments", "value": "1"})),
+            invalid("no manifest", rec(changed(body, "manifest", ...))),
+            invalid("every strategy", rec(body | {"strategy": "*"})),
+            invalid("no expiry", rec(changed(body, "expires_at", ...))),
+            invalid("a nonce too short", rec(body | {"nonce": "0011"})),
+            invalid("an id that is not the body's hash", {"id": "0" * 64, "body": body}, "code"),
+        ],
+    }
+
+
 def items(key: Ed25519PrivateKey) -> dict[str, Any]:
     open_item = {
         "version": 2,
@@ -329,8 +498,39 @@ def items(key: Ed25519PrivateKey) -> dict[str, Any]:
     cancel = changed(open_item, "action", {"kind": "cancel", "parent": body_hash(open_item)})
     # A request of its own: the request_id names the cancel, not the open it withdraws.
     cancel |= {"nonce": 2, "request_id": "req-0002"}
+    request = "ab" * 32
+    close = changed(
+        open_item,
+        "action",
+        {
+            "kind": "close",
+            "parent": body_hash(open_item),
+            "order": {
+                "instrument": "BTC-USD-261225-90000-P",
+                "side": "buy",
+                "size": "2",
+                "price": "0.017",
+            },
+            "close_request": request,
+        },
+    ) | {"nonce": 3, "request_id": "req-0003"}
+    reprice = changed(
+        open_item,
+        "action",
+        {
+            "kind": "reprice",
+            "parent": body_hash(close),
+            "price": "0.018",
+            "close_request": request,
+        },
+    ) | {"nonce": 4, "request_id": "req-0004"}
     cases = []
-    for name, body in (("open with a slot", open_item), ("cancel it", cancel)):
+    for name, body in (
+        ("open with a slot", open_item),
+        ("cancel it", cancel),
+        ("a close under a close request", close),
+        ("its reprice under the same request", reprice),
+    ):
         sealed = seal(body, key)
         cases.append(sealed | {"name": name, "client_order_id": client_order_id(sealed["id"])})
     return {
@@ -360,6 +560,14 @@ def items(key: Ed25519PrivateKey) -> dict[str, Any]:
             ),
             invalid("a slot name in capitals", seal(changed(open_item, "slot", "Main"), key)),
             invalid("version 1 with a slot", seal(changed(open_item, "version", 1), key)),
+            invalid(
+                "an open naming a close request",
+                seal(changed(open_item, "action/close_request", request), key),
+            ),
+            invalid(
+                "a cancel naming a close request",
+                seal(changed(cancel, "action/close_request", request), key),
+            ),
         ],
     }
 
@@ -423,6 +631,9 @@ def main() -> None:
     write("item.v2.json", items(key))
     write("order_request.json", order_requests())
     write("resume.json", resumes())
+    write("close_request.json", close_requests())
+    write("pause_request.json", pause_requests())
+    write("limit_change.json", limit_changes())
     print(f"wrote version 2 vectors to {OUT}")
 
 

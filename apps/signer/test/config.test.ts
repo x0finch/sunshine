@@ -34,4 +34,19 @@ describe("signer.json", () => {
     const half = { env: "release", rules, passkey: { credentialId, rpId: "x", origin: "y" } };
     expect(() => loadConfig(file(half))).toThrow("passkey.publicKeySpki is missing");
   });
+
+  it("takes the egress IPs a library key must be bound to, and has none unless they are set", () => {
+    expect(configFromEnv({ SIGNER_ENV: "release" }).egressIps).toBeNull();
+    expect(configFromEnv({ SIGNER_ENV: "release", SIGNER_EGRESS_IPS: "" }).egressIps).toBeNull();
+    expect(
+      configFromEnv({ SIGNER_ENV: "release", SIGNER_EGRESS_IPS: "203.0.113.7, 2001:db8::1" })
+        .egressIps,
+    ).toEqual(["203.0.113.7", "2001:db8::1"]);
+    expect(loadConfig(file({ env: "release", egress_ips: ["203.0.113.7"] })).egressIps).toEqual([
+      "203.0.113.7",
+    ]);
+    expect(() =>
+      configFromEnv({ SIGNER_ENV: "release", SIGNER_EGRESS_IPS: "sin.fly.dev" }),
+    ).toThrow("egress_ips: sin.fly.dev is not an IP address");
+  });
 });

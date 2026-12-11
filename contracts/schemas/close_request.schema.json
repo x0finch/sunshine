@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sunshine.local/contracts/close_request.schema.json",
+  "title": "A human's request to close one strategy's positions now, signed once",
+  "description": "The body's id (SHA-256 of its RFC 8785 encoding) is the passkey challenge. The signer verifies the passkey itself and holds the request for its hold period, during which it can be undone. Once in effect, the signer places that strategy's close orders, and reprices of them, that name this request without asking for each one: only orders that reduce, and per instrument no more than the position the signer's own books hold. `positions` is what the human was shown, a check only: the signer refuses the request when its own books do not show the same. The request must reach the signer before `expires_at`, at most 15 minutes after it was made; in effect it lasts until the strategy is flat in the signer's books, or one hour at most. Opening orders still need an approval each. Each id acts once.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "body"],
+  "properties": {
+    "id": { "$ref": "defs.schema.json#/$defs/hash" },
+    "body": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "type", "strategy", "positions", "nonce", "expires_at"],
+      "properties": {
+        "version": { "const": 1 },
+        "type": { "const": "close_request" },
+        "strategy": { "$ref": "defs.schema.json#/$defs/strategy" },
+        "positions": {
+          "description": "The positions the human saw, one per instrument, each with its side; a position of zero contracts is refused.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 50,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["instrument", "side", "contracts"],
+            "properties": {
+              "instrument": { "type": "string", "minLength": 1, "maxLength": 64 },
+              "side": { "enum": ["long", "short"] },
+              "contracts": { "$ref": "defs.schema.json#/$defs/decimal" }
+            }
+          }
+        },
+        "nonce": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+        "expires_at": { "$ref": "defs.schema.json#/$defs/timestamp" }
+      }
+    }
+  }
+}

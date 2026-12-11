@@ -11,6 +11,7 @@ import type {
   VenueOrder,
 } from "../../src/ports.ts";
 import type { Assertion } from "../../src/passkey.ts";
+import { signedSum } from "../../src/okx.ts";
 import type { ReceiptBody } from "../../src/types.ts";
 
 export class MemoryStore implements ItemStore {
@@ -18,6 +19,7 @@ export class MemoryStore implements ItemStore {
   approvals: StoredApproval[] = [];
   receiptRows: Sealed<ReceiptBody>[] = [];
   registrations: StoredRegistration[] = [];
+  undos = new Set<string>();
 
   addItem(record: unknown): void {
     this.items.push({ pos: this.items.length + 1, record: structuredClone(record) });
@@ -42,6 +44,13 @@ export class MemoryStore implements ItemStore {
   }
   async appendReceipt(r: Sealed<ReceiptBody>) {
     this.receiptRows.push(structuredClone(r));
+  }
+  /** The console's undo button (#72): one row in request_undos. */
+  addUndo(id: string): void {
+    this.undos.add(id);
+  }
+  async undone(ids: string[]) {
+    return new Set(ids.filter((id) => this.undos.has(id)));
   }
   statuses(item: string): string[] {
     return this.receiptRows.filter((r) => r.body.item === item).map((r) => r.body.status);
@@ -102,6 +111,17 @@ export class FakeVenue implements Venue {
     if (!o) throw new Error(`no order ${clOrdId}`);
     o.filled = filled;
     if (done) o.live = false;
+  }
+  /** Positions the venue reports, by instrument, over what the fills here make. */
+  positions = new Map<string, string | null>();
+  async position(ref: { instrument: string }): Promise<string | null> {
+    this.calls.push(`position ${ref.instrument}`);
+    if (this.positions.has(ref.instrument)) return this.positions.get(ref.instrument) ?? null;
+    return signedSum(
+      [...this.orders.values()]
+        .filter((o) => o.instrument === ref.instrument && o.filled !== "0")
+        .map((o) => (o.side === "sell" ? `-${o.filled}` : o.filled)),
+    );
   }
   placed(): string[] {
     return this.calls.filter((c) => c.startsWith("place"));

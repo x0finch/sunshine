@@ -4,15 +4,27 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vite-plus/test";
 import { bodyHash, clientOrderId, privateKeyFromSeedHex, seal } from "../src/codec.ts";
 import {
+  bindingManifestProblem,
   bundleHash,
   bundleProblems,
+  closeRequestProblems,
+  pauseRequestProblems,
+  limitChangeProblems,
+  keyBindingProblems,
+  keyId,
+  libraryKeyProblems,
+  libraryStatusProblems,
   manifestHash,
+  openedKeyProblem,
   manifestProblems,
   orderRequestProblems,
   registrationV2Problems,
   resumeProblems,
   schemaAccepts,
+  subaccountUidProblem,
   type CodeBundle,
+  type KeyBindingBody,
+  type LibraryKeyAdd,
   type Manifest,
 } from "../src/contracts.ts";
 import { envelopeHash, intakeKeyFromBase64, openEnvelope, type Envelope } from "../src/intake.ts";
@@ -92,6 +104,39 @@ describe("resume", () => {
   });
 });
 
+describe("close request", () => {
+  const requests = read("close_request.json");
+  it.each(requests.valid as { name: string; close_request: unknown }[])("accepts $name", (c) => {
+    expect(closeRequestProblems(c.close_request)).toEqual([]);
+  });
+  it.each(requests.invalid as Invalid[])("refuses $name", (c) => {
+    expect(closeRequestProblems(c.record)).not.toEqual([]);
+    expect(schemaAccepts.close_request(c.record)).toBe(c.by === "code");
+  });
+});
+
+describe("pause request", () => {
+  const requests = read("pause_request.json");
+  it.each(requests.valid as { name: string; pause_request: unknown }[])("accepts $name", (c) => {
+    expect(pauseRequestProblems(c.pause_request)).toEqual([]);
+  });
+  it.each(requests.invalid as Invalid[])("refuses $name", (c) => {
+    expect(pauseRequestProblems(c.record)).not.toEqual([]);
+    expect(schemaAccepts.pause_request(c.record)).toBe(c.by === "code");
+  });
+});
+
+describe("limit change", () => {
+  const changes = read("limit_change.json");
+  it.each(changes.valid as { name: string; limit_change: unknown }[])("accepts $name", (c) => {
+    expect(limitChangeProblems(c.limit_change)).toEqual([]);
+  });
+  it.each(changes.invalid as Invalid[])("refuses $name", (c) => {
+    expect(limitChangeProblems(c.record)).not.toEqual([]);
+    expect(schemaAccepts.limit_change(c.record)).toBe(c.by === "code");
+  });
+});
+
 describe("registration, version 2", () => {
   it.each(registrations.valid as { name: string; registration: any; manifest_hash: string }[])(
     "accepts $name",
@@ -105,6 +150,17 @@ describe("registration, version 2", () => {
   it.each(registrations.invalid as Invalid[])("refuses $name", (c) => {
     expect(registrationV2Problems(c.record)).not.toEqual([]);
     expect(schemaAccepts["registration.v2"](c.record)).toBe(c.by === "code");
+  });
+  it.each(
+    registrations.held as {
+      name: string;
+      held: Record<string, Manifest>;
+      registration: any;
+      problem: string | null;
+    }[],
+  )("by what a reader holds: $name", (c) => {
+    expect(registrationV2Problems(c.registration)).toEqual([]);
+    expect(subaccountUidProblem(c.registration.body.manifest, c.held)).toBe(c.problem);
   });
   it("refuses a version 1 registration: version 1 is retired", () => {
     const body = {
@@ -159,5 +215,94 @@ describe("key request, version 2", () => {
       const own = intakeKeyFromBase64(intake.private_keys_pkcs8[recipient]);
       expect(openEnvelope(e, own, recipient)).toEqual(intake.plaintext);
     }
+  });
+});
+
+describe("library key", () => {
+  const library = read("library_key.json");
+  type Request = { id: string; body: any; envelope?: Envelope };
+  const open = (r: Request, recipient = r.envelope!.recipient) =>
+    openEnvelope(
+      r.envelope!,
+      intakeKeyFromBase64(library.private_keys_pkcs8[recipient]),
+      recipient,
+    );
+
+  it("reproduces each key id from its API key", () => {
+    for (const c of library.key_ids as { api_key: string; key_id: string }[]) {
+      expect(keyId(c.api_key)).toBe(c.key_id);
+    }
+  });
+  it.each(library.valid as { name: string; request: Request; opened?: unknown }[])(
+    "accepts $name",
+    (c) => {
+      expect(libraryKeyProblems(c.request)).toEqual([]);
+      if (c.request.body.action !== "add") return;
+      const key = open(c.request);
+      expect(key).toEqual(c.opened);
+      expect(openedKeyProblem(c.request.body as LibraryKeyAdd, key.apiKey)).toBeNull();
+      const other = c.request.body.recipient === "signer" ? "supervisor" : "signer";
+      expect(() =>
+        openEnvelope(
+          { ...c.request.envelope!, recipient: other },
+          intakeKeyFromBase64(library.private_keys_pkcs8[other]),
+          other,
+        ),
+      ).toThrow("unable to authenticate data");
+    },
+  );
+  it.each(library.invalid as Invalid[])("refuses $name", (c) => {
+    expect(libraryKeyProblems(c.record)).not.toEqual([]);
+    expect(schemaAccepts.library_key(c.record)).toBe(c.by === "code");
+  });
+  it.each(library.opened as { name: string; request: Request; opened: unknown; problem: string }[])(
+    "refuses once open: $name",
+    (c) => {
+      expect(libraryKeyProblems(c.request)).toEqual([]);
+      const key = open(c.request);
+      expect(key).toEqual(c.opened);
+      expect(openedKeyProblem(c.request.body as LibraryKeyAdd, key.apiKey)).toBe(c.problem);
+    },
+  );
+});
+
+describe("key binding", () => {
+  const bindings = read("key_binding.json");
+  const library = new Set(
+    (read("library_key.json").key_ids as { key_id: string }[]).map((k) => k.key_id),
+  );
+  type Binding = { id: string; body: KeyBindingBody };
+  it.each(bindings.valid as { name: string; binding: Binding }[])(
+    "accepts $name for the approved manifest",
+    (c) => {
+      expect(keyBindingProblems(c.binding)).toEqual([]);
+      expect(bindingManifestProblem(c.binding.body, manifests.valid[0].manifest)).toBeNull();
+      for (const k of Object.values(c.binding.body.keys)) expect(library.has(k)).toBe(true);
+    },
+  );
+  it.each(bindings.invalid as Invalid[])("refuses $name", (c) => {
+    expect(keyBindingProblems(c.record)).not.toEqual([]);
+    expect(schemaAccepts.key_binding(c.record)).toBe(c.by === "code");
+  });
+  it.each(
+    bindings.held as {
+      name: string;
+      manifest: Manifest;
+      binding: Binding;
+      problem: string | null;
+    }[],
+  )("by the manifest a reader approved: $name", (c) => {
+    expect(keyBindingProblems(c.binding)).toEqual([]);
+    expect(bindingManifestProblem(c.binding.body, c.manifest)).toBe(c.problem);
+  });
+});
+
+describe("library status", () => {
+  const statuses = read("library_status.json");
+  it.each(statuses.valid as { name: string; status: unknown }[])("accepts $name", (c) => {
+    expect(libraryStatusProblems(c.status)).toEqual([]);
+  });
+  it.each(statuses.invalid as Invalid[])("refuses $name", (c) => {
+    expect(libraryStatusProblems(c.record)).not.toEqual([]);
   });
 });

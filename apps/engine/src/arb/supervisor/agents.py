@@ -11,7 +11,7 @@ from __future__ import annotations
 import hashlib
 import re
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, Protocol
 
@@ -27,6 +27,7 @@ from arb.items.contracts import (
     manifest_problems,
     read_slots,
     registration_v2_problems,
+    subaccount_uid_problem,
 )
 from arb.supervisor import passkey
 from arb.supervisor.state import Facts, derive
@@ -190,6 +191,9 @@ class Candidate:
     last_approved: str | None
     # Another strategy that holds this subaccount, by what the supervisor itself holds.
     subaccount_owner: str | None = None
+    # The manifest last approved for each strategy, this one included, by what the supervisor
+    # itself holds; None where the stored manifest of that hash cannot be read.
+    held: Mapping[str, Mapping[str, Any] | None] = field(default_factory=dict)
 
 
 def check_registration_v2(
@@ -226,6 +230,9 @@ def check_registration_v2(
             return "subaccount does not match the strategy's"
         if strategy.subaccount_owner is not None:
             return f"subaccount {strategy.subaccount} belongs to {strategy.subaccount_owner}"
+        reason = uid_problem(manifest, strategy.held)
+        if reason is not None:
+            return reason
         reason = previous_problem(manifest, strategy.last_approved)
         if reason is not None:
             return reason
@@ -237,6 +244,24 @@ def check_registration_v2(
     if not passkey.verify(rid, assertion, passkey_config):
         return "passkey did not verify"
     return None
+
+
+def uid_problem(
+    manifest: Mapping[str, Any], held: Mapping[str, Mapping[str, Any] | None]
+) -> str | None:
+    """Why the manifest's `subaccount_uid` is not its strategy's to use, or None.
+
+    A held manifest that cannot be read leaves its uid unknown, so nothing is approved on any
+    uid until it can be.
+    """
+    readable: dict[str, Mapping[str, Any]] = {}
+    for name, held_manifest in held.items():
+        if held_manifest is None:
+            return (
+                f"the manifest approved for {name} cannot be read, so its subaccount uid is unknown"
+            )
+        readable[name] = held_manifest
+    return subaccount_uid_problem(manifest, readable)
 
 
 @dataclass(frozen=True)
@@ -253,8 +278,13 @@ def prepare(
     subaccount: str,
     store: ManifestStore,
     read_key_held: Callable[[str], bool],
+    read_binding: Callable[[str], bool | None] = lambda slot: None,
 ) -> AgentRun | str:
-    """The run of an approved manifest, or why it cannot start yet."""
+    """The run of an approved manifest, or why it cannot start yet.
+
+    `read_key_held` says whether a read slot has a key request version 2 key, `read_binding`
+    whether its library binding is in force (None for a slot never bound); `derive` decides.
+    """
     manifest = stored_manifest(store, approved_hash)
     if manifest is None:
         return f"approved manifest {approved_hash[:12]} is not stored"
@@ -268,6 +298,9 @@ def prepare(
             approved=approved_hash,
             read_slots=slots,
             read_keys=frozenset(slot for slot in slots if read_key_held(slot)),
+            read_bindings={
+                slot: bound for slot in slots if (bound := read_binding(slot)) is not None
+            },
         )
     )
     if state.state == "waiting_for_keys":

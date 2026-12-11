@@ -14,7 +14,14 @@ import {
 import type { OkxVenue, VenueBook } from "./okx.ts";
 import { tradeKeyRefusal } from "./okx.ts";
 import { verifyApproval, type PasskeyConfig } from "./passkey.ts";
-import { keyName, type Alerts, type KeyRequestStore, type StoredKeyRequest } from "./ports.ts";
+import {
+  isBindingRequest,
+  isLibraryRequest,
+  keyName,
+  type Alerts,
+  type KeyRequestStore,
+  type StoredKeyRequest,
+} from "./ports.ts";
 import { HOLD, HoldClock, holding, tapped, type HoldEvent } from "./hold.ts";
 import type { Change, VaultPut } from "./state/db.ts";
 import type { DecisionFields, DecisionStatus } from "./types.ts";
@@ -34,6 +41,11 @@ export interface KeyIntakeDeps {
   /** The approved manifest of a strategy live by version 2: the only slots a v2 key may fill. */
   manifestOf?: (strategy: string) => Manifest | null;
   /**
+   * The manifest last approved for each strategy, live or taken off, read before the signer
+   * starts: at start a stored key is held to its strategy's `subaccount_uid` again.
+   */
+  approved?: () => Promise<Record<string, Manifest>>;
+  /**
    * Whether a registration of the strategy is stored but not yet applied (in its hold, or
    * behind one). A version 2 key request for it waits for that instead of being refused, so a
    * human may enter the keys right after approving the manifest.
@@ -52,6 +64,11 @@ export interface KeyIntakeDeps {
   record?: (fields: DecisionFields, also: Change) => Promise<void>;
   /** Why the signer acts on nothing, or null: then no key is decided either. */
   halted?: () => string | null;
+  /**
+   * Whether a strategy's slot was ever bound to a key of the key library (bindings.ts). Such a
+   * slot never takes or uses a key of this version again: its binding replaced it.
+   */
+  everBound?: (strategy: string, slot: string) => boolean;
 }
 
 const isKeyRequestV2 = validator("key_request.v2");
@@ -187,6 +204,33 @@ function aboutOf(r: StoredKeyRequest): { strategy: string; slot: string } | null
   return { strategy, slot: r.role };
 }
 
+/**
+ * The `subaccount_uid` each slot's key name answers to, by the manifests approved. A key name
+ * no manifest gives, such as one stored by the retired version 1 under the subaccount alone,
+ * has none: it is checked as before, and no item of the retired version can use it.
+ */
+function uidsByKeyName(manifests: Manifest[]): Map<string, string> {
+  const uids = new Map<string, string>();
+  for (const m of manifests) {
+    for (const k of m.keys) uids.set(keyName(m.subaccount, k.slot), m.subaccount_uid);
+  }
+  return uids;
+}
+
+/** The key names of slots a binding of the key library took over: never used from the vault. */
+function boundNames(
+  manifests: Manifest[],
+  everBound: ((strategy: string, slot: string) => boolean) | undefined,
+): Set<string> {
+  const names = new Set<string>();
+  for (const m of manifests) {
+    for (const k of m.keys) {
+      if (everBound?.(m.id, k.slot) === true) names.add(keyName(m.subaccount, k.slot));
+    }
+  }
+  return names;
+}
+
 /** A request names its version; version 1 is retired. */
 const isV2 = (r: StoredKeyRequest) => (r.body as { version?: unknown } | null)?.version === 2;
 
@@ -221,11 +265,15 @@ export class KeyIntake {
     // waits again, instead of being refused for want of it.
     await this.readPending();
     const { vault, venues, alerts } = this.deps;
+    const manifests = Object.values((await this.deps.approved?.()) ?? {});
+    const uids = uidsByKeyName(manifests);
+    const bound = boundNames(manifests, this.deps.everBound);
     for (const [name, fp] of Object.entries(await vault.fingerprints())) {
+      if (bound.has(name)) continue;
       const key = await vault.get(name);
       if (key === null) continue;
       const venue = venues.venueFor(key);
-      const refusal = tradeKeyRefusal(await venue.accountConfig());
+      const refusal = tradeKeyRefusal(await venue.accountConfig(), uids.get(name));
       if (refusal !== null) {
         alerts.alert(`trade key ${fp} for ${name} not enabled: ${refusal}`);
         continue;
@@ -259,6 +307,9 @@ export class KeyIntake {
       }
     }
     for (const r of await this.deps.store.keyRequests()) {
+      // Key library adds, removes and bindings share the table; library.ts and bindings.ts
+      // decide them.
+      if (isLibraryRequest(r) || isBindingRequest(r)) continue;
       const state = this.stateOf(r);
       if (state.matches("received") || state.matches("waitingForRegistration")) {
         if (await this.waitsForRegistration(r)) {
@@ -439,6 +490,9 @@ export class KeyIntake {
     const slot = manifest.keys.find((k) => k.slot === r.role);
     if (slot === undefined) return `slot ${r.role} is not in the approved manifest`;
     if (slot.permission !== "trade") return `slot ${r.role} is not a trade slot`;
+    if (this.deps.everBound?.(body.strategy, r.role) === true) {
+      return `slot ${r.role} is bound to the key library: bind a library key to it instead`;
+    }
     const check = checkRequestV2(r.id, body, slot, r.envelope as Envelope, this.deps.now());
     return check.ok ? null : check.reason;
   }

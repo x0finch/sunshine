@@ -1,0 +1,128 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sunshine.local/contracts/library_status.schema.json",
+  "title": "What a key's holder reports about a library key",
+  "description": "Written only by the holder (the signer for a trade key, the supervisor for a read-only key) after an add or remove, at start and on each re-check; the console reads it and writes nothing. Not signed: it is shown, never trusted, and every holder decides from its own state and the venue. The labels are what the venue reported for the key (OKX `GET /api/v5/account/config`), never typed by a human. Nothing in it is ciphertext, plaintext, or anything a key can be rebuilt from; a reason names the check that failed and nothing of the key.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "type",
+    "key_id",
+    "holder",
+    "venue",
+    "state",
+    "reason",
+    "checked_at",
+    "request",
+    "reported",
+    "bound"
+  ],
+  "properties": {
+    "version": { "const": 1 },
+    "type": { "const": "library_status" },
+    "key_id": { "$ref": "defs.schema.json#/$defs/key_id" },
+    "holder": { "enum": ["signer", "supervisor"] },
+    "venue": { "const": "okx" },
+    "state": {
+      "description": "stored: held and usable once bound. refused: the add was refused and nothing is held. venue_refused: held, but a re-check found the venue no longer allows it (it can withdraw, lost its IP binding, another uid, or invalid); out of use until a new add or binding. removed: a remove took it out.",
+      "enum": ["stored", "refused", "venue_refused", "removed"]
+    },
+    "reason": {
+      "description": "Why it was refused, or why the last check said nothing (the venue did not answer); null when there is nothing to say.",
+      "anyOf": [{ "type": "string", "minLength": 1, "maxLength": 500 }, { "type": "null" }]
+    },
+    "checked_at": {
+      "description": "When the holder last decided about the key or asked the venue.",
+      "$ref": "defs.schema.json#/$defs/timestamp"
+    },
+    "request": {
+      "description": "The id of the library request this state follows from: the add that stored or was refused, or the remove.",
+      "$ref": "defs.schema.json#/$defs/hash"
+    },
+    "reported": {
+      "description": "The venue's last answer about the key; null when it was never asked or never answered.",
+      "anyOf": [{ "$ref": "#/$defs/reported" }, { "type": "null" }]
+    },
+    "bound": {
+      "description": "The one slot the key fills, or null.",
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["strategy", "slot"],
+          "properties": {
+            "strategy": { "$ref": "defs.schema.json#/$defs/strategy" },
+            "slot": { "$ref": "defs.schema.json#/$defs/slot" }
+          }
+        },
+        { "type": "null" }
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "state": { "const": "stored" } } },
+      "then": {
+        "description": "A stored key passed the venue's check, and no main account's key enters the library.",
+        "properties": {
+          "reported": {
+            "type": "object",
+            "required": ["is_main"],
+            "properties": { "is_main": { "const": false } }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "state": { "enum": ["refused", "venue_refused"] } } },
+      "then": { "properties": { "reason": { "type": "string" } } }
+    },
+    {
+      "if": { "properties": { "state": { "enum": ["refused", "removed"] } } },
+      "then": { "properties": { "bound": { "type": "null" } } }
+    }
+  ],
+  "$defs": {
+    "reported": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["uid", "is_main", "perm", "ip", "okx_label", "acct_type"],
+      "properties": {
+        "uid": {
+          "description": "OKX `uid`: the account the key belongs to.",
+          "type": "string",
+          "pattern": "^[0-9]{0,32}$"
+        },
+        "is_main": {
+          "description": "Whether `uid` is OKX's `mainUid` (or empty): a main account's key. The main uid itself is not kept.",
+          "type": "boolean"
+        },
+        "perm": {
+          "description": "OKX `perm`, split at commas: read_only, trade, withdraw.",
+          "type": "array",
+          "maxItems": 8,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[a-z_]{1,32}$" }
+        },
+        "ip": {
+          "description": "OKX `ip`, split at commas: the addresses the key is bound to; empty when none.",
+          "type": "array",
+          "maxItems": 20,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[0-9A-Fa-f:./]{1,49}$" }
+        },
+        "okx_label": {
+          "description": "OKX `label`: the note the human gave the key at OKX. Shown as plain text.",
+          "type": "string",
+          "maxLength": 100
+        },
+        "acct_type": {
+          "description": "OKX `type`: 0 main account, 1 standard subaccount, other values managed or custody subaccounts.",
+          "type": "string",
+          "pattern": "^[0-9]{1,4}$"
+        }
+      }
+    }
+  }
+}

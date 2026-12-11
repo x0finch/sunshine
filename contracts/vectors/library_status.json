@@ -1,0 +1,481 @@
+{
+  "description": "What a holder reports about a library key (contracts/schemas/library_status.schema.json), for the keys of library_key.json. Not signed: no id.",
+  "valid": [
+    {
+      "name": "a trade key stored at the signer, bound to a slot",
+      "status": {
+        "version": 1,
+        "type": "library_status",
+        "key_id": "1bd7ab77b93bd55093133ae45a8df9447e3e0ae8e5073ddf57a79a7b0375928f",
+        "holder": "signer",
+        "venue": "okx",
+        "state": "stored",
+        "reason": null,
+        "checked_at": "2026-12-09T09:01:00Z",
+        "request": "f2c3f8457856f8c737e0265859fd7e9a09858357e18510355f42b2801b2049bf",
+        "reported": {
+          "uid": "448811",
+          "is_main": false,
+          "perm": ["read_only", "trade"],
+          "ip": ["203.0.113.7"],
+          "okx_label": "sun-trade",
+          "acct_type": "1"
+        },
+        "bound": {
+          "strategy": "SmaStrike-002",
+          "slot": "main-trade"
+        }
+      }
+    },
+    {
+      "name": "a read-only key stored at the supervisor, bound to nothing",
+      "status": {
+        "version": 1,
+        "type": "library_status",
+        "key_id": "3ae51df61f2d8650d83590b5a6c307fce7db54a35546ddfb20543b50ff301618",
+        "holder": "supervisor",
+        "venue": "okx",
+        "state": "stored",
+        "reason": null,
+        "checked_at": "2026-12-09T09:01:00Z",
+        "request": "8085d45f545fb6909cfb761da69b0596e9a745c5764ee76c99758c5e9f0b4c55",
+        "reported": {
+          "uid": "448811",
+          "is_main": false,
+          "perm": ["read_only"],
+          "ip": [],
+          "okx_label": "sun-read",
+          "acct_type": "1"
+        },
+        "bound": null
+      }
+    },
+    {
+      "name": "stored, and the venue did not answer the last check",
+      "status": {
+        "version": 1,
+        "type": "library_status",
+        "key_id": "1bd7ab77b93bd55093133ae45a8df9447e3e0ae8e5073ddf57a79a7b0375928f",
+        "holder": "signer",
+        "venue": "okx",
+        "state": "stored",
+        "reason": "OKX did not answer the key check",
+        "checked_at": "2026-12-09T10:01:00Z",
+        "request": "f2c3f8457856f8c737e0265859fd7e9a09858357e18510355f42b2801b2049bf",
+        "reported": {
+          "uid": "448811",
+          "is_main": false,
+          "perm": ["read_only", "trade"],
+          "ip": ["203.0.113.7"],
+          "okx_label": "sun-trade",
+          "acct_type": "1"
+        },
+        "bound": {
+          "strategy": "SmaStrike-002",
+          "slot": "main-trade"
+        }
+      }
+    },
+    {
+      "name": "refused: a main account's key",
+      "status": {
+        "version": 1,
+        "type": "library_status",
+        "key_id": "1bd7ab77b93bd55093133ae45a8df9447e3e0ae8e5073ddf57a79a7b0375928f",
+        "holder": "signer",
+        "venue": "okx",
+        "state": "refused",
+        "reason": "the key is a main account's key",
+        "checked_at": "2026-12-09T09:01:00Z",
+        "request": "f2c3f8457856f8c737e0265859fd7e9a09858357e18510355f42b2801b2049bf",
+        "reported": {
+          "uid": "448800",
+          "is_main": true,
+          "perm": ["read_only", "trade"],
+          "ip": ["203.0.113.7"],
+          "okx_label": "sun-trade",
+          "acct_type": "0"
+        },
+        "bound": null
+      }
+    },
+    {
+      "name": "refused before the venue was asked",
+      "status": {
+        "version": 1,
+        "type": "library_status",
+        "key_id": "1bd7ab77b93bd55093133ae45a8df9447e3e0ae8e5073ddf57a79a7b0375928f",
+        "holder": "signer",
+        "venue": "okx",
+        "state": "refused",
+        "reason": "envelope: not the hash the body names",
+        "checked_at": "2026-12-09T09:01:00Z",
+        "request": "f2c3f8457856f8c737e0265859fd7e9a09858357e18510355f42b2801b2049bf",
+        "reported": null,
+        "bound": null
+      }
+    },
+    {
+      "name": "out of use: a re-check found it can withdraw",
+      "status": {
+        "version": 1,
+        "type": "library_status",
+        "key_id": "1bd7ab77b93bd55093133ae45a8df9447e3e0ae8e5073ddf57a79a7b0375928f",
+        "holder": "signer",
+        "venue": "okx",
+        "state": "venue_refused",
+        "reason": "the key can withdraw",
+        "checked_at": "2026-12-09T10:01:00Z",
+        "request": "f2c3f8457856f8c737e0265859fd7e9a09858357e18510355f42b2801b2049bf",
+        "reported": {
+          "uid": "448811",
+          "is_main": false,
+          "perm": ["read_only", "trade", "withdraw"],
+          "ip": ["203.0.113.7"],
+          "okx_label": "sun-trade",
+          "acct_type": "1"
+        },
+        "bound": {
+          "strategy": "SmaStrike-002",
+          "slot": "main-trade"
+        }
+      }
+    },
+    {
+      "name": "removed",
+      "status": {
+        "version": 1,
+        "type": "library_status",
+        "key_id": "1bd7ab77b93bd55093133ae45a8df9447e3e0ae8e5073ddf57a79a7b0375928f",
+        "holder": "signer",
+        "venue": "okx",
+        "state": "removed",
+        "reason": null,
+        "checked_at": "2026-12-09T09:11:00Z",
+        "request": "e9b75e97e77baa87ce9fdf27fb57f7145270560faa81d667b977dafa744b0336",
+        "reported": {
+          "uid": "448811",
+          "is_main": false,
+          "perm": ["read_only", "trade"],
+          "ip": ["203.0.113.7"],
+          "okx_label": "sun-trade",
+          "acct_type": "1"
+        },
+        "bound": null
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "stored without what the venue reported",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "library_status",
+        "key_id": "1bd7ab77b93bd55093133ae45a8df9447e3e0ae8e5073ddf57a79a7b0375928f",
+        "holder": "signer",
+        "venue": "okx",
+        "state": "stored",
+        "reason": null,
+        "checked_at": "2026-12-09T09:01:00Z",
+        "request": "f2c3f8457856f8c737e0265859fd7e9a09858357e18510355f42b2801b2049bf",
+        "reported": null,
+        "bound": {
+          "strategy": "SmaStrike-002",
+          "slot": "main-trade"
+        }
+      }
+    },
+    {
+      "name": "stored, a main account's key",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "library_status",
+        "key_id": "1bd7ab77b93bd55093133ae45a8df9447e3e0ae8e5073ddf57a79a7b0375928f",
+        "holder": "signer",
+        "venue": "okx",
+        "state": "stored",
+        "reason": null,
+        "checked_at": "2026-12-09T09:01:00Z",
+        "request": "f2c3f8457856f8c737e0265859fd7e9a09858357e18510355f42b2801b2049bf",
+        "reported": {
+          "uid": "448800",
+          "is_main": true,
+          "perm": ["read_only", "trade"],
+          "ip": ["203.0.113.7"],
+          "okx_label": "sun-trade",
+          "acct_type": "0"
+        },
+        "bound": null
+      }
+    },
+    {
+      "name": "refused without a reason",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "library_status",
+        "key_id": "1bd7ab77b93bd55093133ae45a8df9447e3e0ae8e5073ddf57a79a7b0375928f",
+        "holder": "signer",
+        "venue": "okx",
+        "state": "refused",
+        "reason": null,
+        "checked_at": "2026-12-09T09:01:00Z",
+        "request": "f2c3f8457856f8c737e0265859fd7e9a09858357e18510355f42b2801b2049bf",
+        "reported": {
+          "uid": "448800",
+          "is_main": true,
+          "perm": ["read_only", "trade"],
+          "ip": ["203.0.113.7"],
+          "okx_label": "sun-trade",
+          "acct_type": "0"
+        },
+        "bound": null
+      }
+    },
+    {
+      "name": "removed but still bound",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "library_status",
+        "key_id": "1bd7ab77b93bd55093133ae45a8df9447e3e0ae8e5073ddf57a79a7b0375928f",
+        "holder": "signer",
+        "venue": "okx",
+        "state": "removed",
+        "reason": null,
+        "checked_at": "2026-12-09T09:01:00Z",
+        "request": "f2c3f8457856f8c737e0265859fd7e9a09858357e18510355f42b2801b2049bf",
+        "reported": {
+          "uid": "448811",
+          "is_main": false,
+          "perm": ["read_only", "trade"],
+          "ip": ["203.0.113.7"],
+          "okx_label": "sun-trade",
+          "acct_type": "1"
+        },
+        "bound": {
+          "strategy": "SmaStrike-002",
+          "slot": "main-trade"
+        }
+      }
+    },
+    {
+      "name": "refused but bound",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "library_status",
+        "key_id": "1bd7ab77b93bd55093133ae45a8df9447e3e0ae8e5073ddf57a79a7b0375928f",
+        "holder": "signer",
+        "venue": "okx",
+        "state": "refused",
+        "reason": "the key is a main account's key",
+        "checked_at": "2026-12-09T09:01:00Z",
+        "request": "f2c3f8457856f8c737e0265859fd7e9a09858357e18510355f42b2801b2049bf",
+        "reported": {
+          "uid": "448800",
+          "is_main": true,
+          "perm": ["read_only", "trade"],
+          "ip": ["203.0.113.7"],
+          "okx_label": "sun-trade",
+          "acct_type": "0"
+        },
+        "bound": {
+          "strategy": "SmaStrike-002",
+          "slot": "main-trade"
+        }
+      }
+    },
+    {
+      "name": "a field holding the secret",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "library_status",
+        "key_id": "1bd7ab77b93bd55093133ae45a8df9447e3e0ae8e5073ddf57a79a7b0375928f",
+        "holder": "signer",
+        "venue": "okx",
+        "state": "stored",
+        "reason": null,
+        "checked_at": "2026-12-09T09:01:00Z",
+        "request": "f2c3f8457856f8c737e0265859fd7e9a09858357e18510355f42b2801b2049bf",
+        "reported": {
+          "uid": "448811",
+          "is_main": false,
+          "perm": ["read_only", "trade"],
+          "ip": ["203.0.113.7"],
+          "okx_label": "sun-trade",
+          "acct_type": "1"
+        },
+        "bound": {
+          "strategy": "SmaStrike-002",
+          "slot": "main-trade"
+        },
+        "secret": "test-library-trade-secret"
+      }
+    },
+    {
+      "name": "the venue's main uid kept",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "library_status",
+        "key_id": "1bd7ab77b93bd55093133ae45a8df9447e3e0ae8e5073ddf57a79a7b0375928f",
+        "holder": "signer",
+        "venue": "okx",
+        "state": "stored",
+        "reason": null,
+        "checked_at": "2026-12-09T09:01:00Z",
+        "request": "f2c3f8457856f8c737e0265859fd7e9a09858357e18510355f42b2801b2049bf",
+        "reported": {
+          "uid": "448811",
+          "is_main": false,
+          "perm": ["read_only", "trade"],
+          "ip": ["203.0.113.7"],
+          "okx_label": "sun-trade",
+          "acct_type": "1",
+          "main_uid": "448800"
+        },
+        "bound": {
+          "strategy": "SmaStrike-002",
+          "slot": "main-trade"
+        }
+      }
+    },
+    {
+      "name": "a holder other than the signer or the supervisor",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "library_status",
+        "key_id": "1bd7ab77b93bd55093133ae45a8df9447e3e0ae8e5073ddf57a79a7b0375928f",
+        "holder": "engine",
+        "venue": "okx",
+        "state": "stored",
+        "reason": null,
+        "checked_at": "2026-12-09T09:01:00Z",
+        "request": "f2c3f8457856f8c737e0265859fd7e9a09858357e18510355f42b2801b2049bf",
+        "reported": {
+          "uid": "448811",
+          "is_main": false,
+          "perm": ["read_only", "trade"],
+          "ip": ["203.0.113.7"],
+          "okx_label": "sun-trade",
+          "acct_type": "1"
+        },
+        "bound": {
+          "strategy": "SmaStrike-002",
+          "slot": "main-trade"
+        }
+      }
+    },
+    {
+      "name": "bound to a strategy without a slot",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "library_status",
+        "key_id": "1bd7ab77b93bd55093133ae45a8df9447e3e0ae8e5073ddf57a79a7b0375928f",
+        "holder": "signer",
+        "venue": "okx",
+        "state": "stored",
+        "reason": null,
+        "checked_at": "2026-12-09T09:01:00Z",
+        "request": "f2c3f8457856f8c737e0265859fd7e9a09858357e18510355f42b2801b2049bf",
+        "reported": {
+          "uid": "448811",
+          "is_main": false,
+          "perm": ["read_only", "trade"],
+          "ip": ["203.0.113.7"],
+          "okx_label": "sun-trade",
+          "acct_type": "1"
+        },
+        "bound": {
+          "strategy": "SmaStrike-002"
+        }
+      }
+    },
+    {
+      "name": "permissions as the venue's one string",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "library_status",
+        "key_id": "1bd7ab77b93bd55093133ae45a8df9447e3e0ae8e5073ddf57a79a7b0375928f",
+        "holder": "signer",
+        "venue": "okx",
+        "state": "stored",
+        "reason": null,
+        "checked_at": "2026-12-09T09:01:00Z",
+        "request": "f2c3f8457856f8c737e0265859fd7e9a09858357e18510355f42b2801b2049bf",
+        "reported": {
+          "uid": "448811",
+          "is_main": false,
+          "perm": "read_only,trade",
+          "ip": ["203.0.113.7"],
+          "okx_label": "sun-trade",
+          "acct_type": "1"
+        },
+        "bound": {
+          "strategy": "SmaStrike-002",
+          "slot": "main-trade"
+        }
+      }
+    },
+    {
+      "name": "an unknown state",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "library_status",
+        "key_id": "1bd7ab77b93bd55093133ae45a8df9447e3e0ae8e5073ddf57a79a7b0375928f",
+        "holder": "signer",
+        "venue": "okx",
+        "state": "pending",
+        "reason": null,
+        "checked_at": "2026-12-09T09:01:00Z",
+        "request": "f2c3f8457856f8c737e0265859fd7e9a09858357e18510355f42b2801b2049bf",
+        "reported": {
+          "uid": "448811",
+          "is_main": false,
+          "perm": ["read_only", "trade"],
+          "ip": ["203.0.113.7"],
+          "okx_label": "sun-trade",
+          "acct_type": "1"
+        },
+        "bound": {
+          "strategy": "SmaStrike-002",
+          "slot": "main-trade"
+        }
+      }
+    },
+    {
+      "name": "no key id",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "library_status",
+        "holder": "signer",
+        "venue": "okx",
+        "state": "stored",
+        "reason": null,
+        "checked_at": "2026-12-09T09:01:00Z",
+        "request": "f2c3f8457856f8c737e0265859fd7e9a09858357e18510355f42b2801b2049bf",
+        "reported": {
+          "uid": "448811",
+          "is_main": false,
+          "perm": ["read_only", "trade"],
+          "ip": ["203.0.113.7"],
+          "okx_label": "sun-trade",
+          "acct_type": "1"
+        },
+        "bound": {
+          "strategy": "SmaStrike-002",
+          "slot": "main-trade"
+        }
+      }
+    }
+  ]
+}

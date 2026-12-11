@@ -9,9 +9,12 @@ import { bodyHash } from "@sunshine/signer/codec";
 import {
   bundleHash,
   bundleProblems,
+  closeRequestProblems,
+  limitChangeProblems,
   manifestHash,
   manifestProblems,
   orderRequestProblems,
+  pauseRequestProblems,
   readSlots,
   registrationV2Problems,
   resumeProblems,
@@ -23,9 +26,16 @@ import {
 } from "@sunshine/signer/contracts";
 import { errors, validator } from "@sunshine/signer/schema";
 import type { Json } from "../json.ts";
+import { positionChange, type ApprovalContext } from "../approval-context.ts";
+import { compareDecimal, TUNABLE, type LimitChangeBody, type LimitsPage } from "../limits.ts";
+import { publishSecsOf, receiptStatus, type LiveStrategy } from "../run-board.ts";
+import { curveOf, isRange, midnight, RANGES } from "../run-history.ts";
 import {
   deriveState,
+  stateText,
+  readKeyInUse,
   runs,
+  tradeKeyInUse,
   type Decision,
   type StateFacts,
   type StrategyState,
@@ -34,9 +44,12 @@ import type {
   Assertion,
   ConsoleTables,
   OrderRequestRow,
+  HeldItem,
   PendingItem,
+  RecentOrder,
   ReceiptRow,
   RegistrationRow,
+  Rejection,
   StoredManifest,
   StrategyRow,
   WrittenItem,
@@ -69,9 +82,18 @@ const ASSERTION_FIELDS = [
   "signature",
 ] as const;
 const MAX_FIELD = 4096;
+const MAX_REASON = 500;
 const MAX_SETTINGS_BYTES = 64 * 1024;
 const RECIPIENT = { trade: "signer", read: "supervisor" } as const;
 const RECENT = 100;
+/** How many changes of trading state a run page lists. */
+const STATE_HISTORY = 20;
+/**
+ * How long the equity history read for the run pages is kept before it is read again: the
+ * trend has a point an hour and the curve's finest step is five minutes, so the 15 s refresh
+ * of the pages reads only what changes that fast (accounts, states, orders).
+ */
+const HISTORY_KEPT_MS = 5 * 60_000;
 // An order request's answer waits this long for its host; then the agent reads it later.
 const ANSWER_WAIT_MS = 5000;
 const ANSWER_POLL_MS = 200;
@@ -126,6 +148,24 @@ export function previousProblem(m: Manifest, lastApproved: string | null): strin
   return lastApproved === null
     ? "names a previous manifest, but none was approved for this strategy"
     : "does not replace the manifest last approved";
+}
+
+/** The human's optional reason for a rejection: trimmed, and null when there is none. */
+export function rejectionReason(value: unknown): string | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "string") throw bad("bad reason");
+  const reason = value.trim();
+  if (reason.length > MAX_REASON) throw bad(`reason: more than ${MAX_REASON} characters`);
+  return reason === "" ? null : reason;
+}
+
+/**
+ * How long the signer and the supervisor hold an approved act: `APPROVAL_HOLD_SECONDS`, 10 by
+ * default, as theirs. The console only shows it as a countdown.
+ */
+export function approvalHoldSecs(): number {
+  const n = Number(process.env.APPROVAL_HOLD_SECONDS ?? "10");
+  return Number.isFinite(n) && n >= 0 ? n : 10;
 }
 
 export function settingsProblems(settings: unknown): string[] {
@@ -211,6 +251,18 @@ export interface OrderEvent {
   detail?: string;
 }
 
+/** A human's rejection as the console and the agent read it. */
+export interface Rejected {
+  at: string;
+  reason: string | null;
+}
+
+const rejected = (r: Rejection | undefined): Rejected | null =>
+  r === undefined ? null : { at: r.at, reason: r.reason };
+
+/** An item for its review page: waiting for approval, or rejected by the human. */
+export type ReviewedItem = PendingItem & { rejected: Rejected | null };
+
 export interface OrderView {
   request_id: string;
   status: string;
@@ -219,7 +271,14 @@ export interface OrderView {
   events: OrderEvent[];
 }
 
-function itemView(written: WrittenItem, receipts: ReceiptRow[]): OrderView {
+/** What an agent reads when the human rejected its order on the approvals page. */
+export const REJECTED_BY_HUMAN = "rejected_by_human";
+
+function itemView(
+  written: WrittenItem,
+  receipts: ReceiptRow[],
+  rejection: Rejection | undefined,
+): OrderView {
   const action = written.body.action as { kind: string; parent?: string };
   const cancel = action.kind === "cancel";
   const first: OrderEvent = {
@@ -227,16 +286,34 @@ function itemView(written: WrittenItem, receipts: ReceiptRow[]): OrderView {
     at: written.submittedAt,
     orderId: cancel ? (action.parent ?? written.id) : written.id,
   };
-  const events = [first];
-  for (const r of receipts.filter((r) => r.item === written.id)) {
-    const event: OrderEvent = { status: r.status, at: r.ts, orderId: written.id };
+  const later: OrderEvent[] = [];
+  const own = receipts.filter((r) => r.item === written.id);
+  for (const r of own) {
+    const event: OrderEvent = {
+      status: receiptStatus(r.status, r.detail),
+      at: r.ts,
+      orderId: written.id,
+    };
     const detail = r.detail ?? (r.fill === null ? null : `${r.fill.size} at ${r.fill.avg_price}`);
     if (detail) event.detail = detail;
-    events.push(event);
+    later.push(event);
   }
+  if (rejection !== undefined) {
+    const event: OrderEvent = { status: REJECTED_BY_HUMAN, at: rejection.at, orderId: written.id };
+    if (rejection.reason !== null) event.detail = rejection.reason;
+    later.push(event);
+  }
+  // Receipts carry the signer's clock and a rejection the database's: ordered by instant.
+  const events = [first, ...later.sort((a, b) => Date.parse(a.at) - Date.parse(b.at))];
+  // The signer never learns of a rejection: it lets the item expire, or declines it for a
+  // reason of its own. Unless it accepted an approval anyway, the human's word is the outcome.
+  const status =
+    rejection !== undefined && !own.some((r) => r.status === "accepted")
+      ? REJECTED_BY_HUMAN
+      : events[events.length - 1].status;
   return {
     request_id: written.requestId ?? "",
-    status: events[events.length - 1].status,
+    status,
     order_id: written.id,
     action: action as Json,
     events,
@@ -267,6 +344,8 @@ export class ConsoleService {
   private readonly t: ConsoleTables;
   private readonly limits: Limits;
   private readonly sleep: (ms: number) => Promise<void>;
+  /** Slow reads kept for `HISTORY_KEPT_MS`, by what they read. */
+  private readonly kept = new Map<string, { at: number; value: Promise<unknown> }>();
 
   constructor(
     tables: ConsoleTables,
@@ -278,7 +357,48 @@ export class ConsoleService {
     this.sleep = sleep;
   }
 
+  /**
+   * `read()` at most once per `HISTORY_KEPT_MS` for the same `key`, as long as what was read is
+   * `complete`. `complete` is asked again on each use, so a kept read that lacks a host which has
+   * reported since (its first samples) is read again at once. A failed read is not kept.
+   */
+  private async keep<T>(
+    key: string,
+    now: Date,
+    read: () => Promise<T>,
+    complete: (value: T) => boolean,
+  ): Promise<T> {
+    const t = now.getTime();
+    for (const [k, v] of this.kept) {
+      if (t - v.at >= HISTORY_KEPT_MS || t < v.at) this.kept.delete(k);
+    }
+    const hit = this.kept.get(key);
+    if (hit !== undefined) {
+      const seen = await (hit.value as Promise<T>).then(
+        (v) => ({ v }),
+        () => null,
+      );
+      if (seen !== null && complete(seen.v)) return seen.v;
+    }
+    const entry = { at: t, value: read() };
+    this.kept.set(key, entry);
+    try {
+      return (await entry.value) as T;
+    } catch (e) {
+      if (this.kept.get(key) === entry) this.kept.delete(key);
+      throw e;
+    }
+  }
+
   // What any reader of a strategy needs ----------------------------------------------------
+
+  private async rejectedManifests(hashes: string[]): Promise<Map<string, Rejection>> {
+    return new Map((await this.t.rejections("manifest", hashes)).map((r) => [r.target, r]));
+  }
+
+  private async rejectedManifest(h: string): Promise<boolean> {
+    return (await this.t.rejections("manifest", [h])).length > 0;
+  }
 
   private async strategy(id: string): Promise<StrategyRow | null> {
     return (await this.t.strategies()).find((s) => s.id === id) ?? null;
@@ -300,13 +420,18 @@ export class ConsoleService {
   private async detail(s: StrategyRow, agent: string | null) {
     const manifest = await this.approvedManifest(s);
     const keys = await this.t.readKeys(s.id);
+    const bindings = await this.t.readBindings(s.id);
+    const v2 = Object.keys(keys).map((kind) => kind.replace(/^okx_read:/, ""));
     const slots: Record<string, string | boolean | null> = {};
     for (const slot of manifest === null ? [] : readSlots(manifest)) {
       const held = keys[`okx_read:${slot}`] ?? null;
       // A fingerprint is for the human; an agent only learns whether a slot waits.
-      slots[slot] = agent === null ? held : held !== null;
+      slots[slot] =
+        agent === null ? held : readKeyInUse({ readKeys: v2, readBindings: bindings }, slot);
     }
-    const versions = (await this.t.manifestsOf(s.id)).map((m) => {
+    const stored = await this.t.manifestsOf(s.id);
+    const refused = await this.rejectedManifests(stored.map((m) => m.hash));
+    const versions = stored.map((m) => {
       const body = m.body as unknown as Manifest;
       return {
         hash: m.hash,
@@ -315,18 +440,19 @@ export class ConsoleService {
         submittedBy: m.submittedBy,
         submittedAt: m.submittedAt,
         approved: m.hash === s.approvedHash,
+        rejected: rejected(refused.get(m.hash)),
       };
     });
     const facts = await this.factsOf(s);
     const state = stateFrom(facts);
     const trade = manifest === null ? [] : tradeSlots(manifest);
-    const tradeKeys = trade.length === 0 ? [] : await this.t.tradeKeys(s.id);
+    const receipts = trade.length === 0 ? [] : await this.t.keyReceipts(s.id);
     return {
       ...strategyJson(s, state, facts !== null && runs(facts)),
       state,
       versions,
       readKeys: slots,
-      tradeKeys: trade.filter((slot) => tradeKeys.includes(slot)),
+      tradeKeys: trade.filter((slot) => tradeKeyInUse(receipts, slot)),
       // For the human's key page only; an agent learns whether a slot waits.
       ...(agent === null ? { readKeyRefusals: await this.t.readKeyRefusals(s.id) } : {}),
     };
@@ -355,8 +481,10 @@ export class ConsoleService {
         (m.body as { previous?: Json }).previous,
       ]),
     );
+    const refused = await this.rejectedManifests([...previous.keys()]);
+    // A version the human rejected is asked no longer (contracts/strategy_states.json `requests`).
     const requests = (await this.t.enableRequests())
-      .filter((r) => r.strategy === s.id && previous.has(r.manifest))
+      .filter((r) => r.strategy === s.id && previous.has(r.manifest) && !refused.has(r.manifest))
       .map((r) => ({
         manifest: r.manifest,
         previous: (previous.get(r.manifest) ?? null) as string | null,
@@ -372,8 +500,9 @@ export class ConsoleService {
       ),
       readSlots: slots,
       readKeys: slots.filter((slot) => keys[`okx_read:${slot}`] !== undefined),
+      readBindings: slots.length === 0 ? {} : await this.t.readBindings(s.id),
       tradeSlots: trade,
-      tradeKeys: trade.length === 0 ? [] : await this.t.tradeKeys(s.id),
+      tradeReceipts: trade.length === 0 ? [] : await this.t.keyReceipts(s.id),
     };
   }
 
@@ -401,23 +530,91 @@ export class ConsoleService {
     return RISK_FILE.test(name) ? this.t.riskFile(name) : null;
   }
 
+  /** The requests waiting for the human: none for a version the human rejected. */
   async enableRequests() {
     const approved = new Map(
       (await this.t.strategies()).filter((s) => s.enabled).map((s) => [s.id, s.approvedHash]),
     );
-    return (await this.t.enableRequests()).map((r) => ({
-      ...r,
-      live: approved.get(r.strategy) === r.manifest,
-    }));
+    const requests = await this.t.enableRequests();
+    const refused = await this.rejectedManifests([...new Set(requests.map((r) => r.manifest))]);
+    return requests
+      .filter((r) => !refused.has(r.manifest))
+      .map((r) => ({ ...r, live: approved.get(r.strategy) === r.manifest }));
   }
 
+  /** Items waiting for approval, without those the human rejected. */
   async pending(): Promise<PendingItem[]> {
-    return this.t.pending();
+    const waiting = await this.t.pending();
+    const refused = await this.t.rejections(
+      "item",
+      waiting.map((p) => p.id),
+    );
+    const gone = new Set(refused.map((r) => r.target));
+    return waiting.filter((p) => !gone.has(p.id));
   }
 
-  async getPending(item: string): Promise<PendingItem | null> {
+  /**
+   * Orders the human approved that the signer still holds (#72), with the hold as this console
+   * estimates it and the server's clock, for the approvals page to count down and undo.
+   */
+  async held(
+    now: Date = new Date(),
+  ): Promise<{ holdSecs: number; now: string; items: HeldItem[] }> {
+    return {
+      holdSecs: approvalHoldSecs(),
+      now: now.toISOString(),
+      items: await this.t.heldItems(),
+    };
+  }
+
+  /**
+   * An undo of an order's approval in its hold, by the human named (#72): recorded in
+   * request_undos under the item's id, with no signature, and the signer voids the order if it
+   * still holds it. Only an order the signer still holds can be undone here.
+   */
+  async undoApproval(item: unknown, by: string): Promise<void> {
+    if (typeof item !== "string" || !HASH.test(item)) throw bad("bad item id");
+    if (by.trim() === "") throw bad("an undo names who undid it");
+    if (!(await this.t.heldItems()).some((h) => h.id === item)) {
+      throw bad("this order is no longer in its hold");
+    }
+    await this.t.insertUndo(item, by);
+  }
+
+  /** An item waiting for approval, or one the human rejected; null for anything else. */
+  async getPending(item: string): Promise<ReviewedItem | null> {
     if (!HASH.test(item)) throw bad("bad item id");
-    return (await this.t.pending()).find((p) => p.id === item) ?? null;
+    const [refused] = await this.t.rejections("item", [item]);
+    if (refused !== undefined) {
+      const found = await this.t.item(item);
+      return found === null ? null : { ...found, rejected: rejected(refused) };
+    }
+    const found = (await this.t.pending()).find((p) => p.id === item);
+    return found === undefined ? null : { ...found, rejected: null };
+  }
+
+  /**
+   * What the approval page shows beside a pending order: the position it moves, as the
+   * strategy's host last reported it, and its opens today against the cap in force.
+   */
+  async pendingContext(item: string, now: Date = new Date()): Promise<ApprovalContext> {
+    const found = await this.getPending(item);
+    if (found === null) throw notFound(item);
+    const body = found.body as {
+      strategy?: unknown;
+      action?: { order?: { instrument: string; side: string; size: string } };
+    };
+    const id = typeof body.strategy === "string" ? body.strategy : null;
+    const order = body.action?.order;
+    const account =
+      id === null ? undefined : (await this.t.accounts()).find((a) => a.strategy === id);
+    const position = order === undefined ? null : positionChange(account?.positions ?? [], order);
+    const s = id === null ? null : await this.strategy(id);
+    if (s === null || s.kind !== "agent" || !s.enabled) return { position, today: null };
+    const limits = (await this.live(s)).limits;
+    if (limits === null) return { position, today: null };
+    const opens = await this.t.opensAcceptedOn(now.toISOString().slice(0, 10));
+    return { position, today: { used: opens[s.id] ?? 0, cap: limits.maxOrdersPerDay } };
   }
 
   async approve(payload: unknown): Promise<void> {
@@ -425,8 +622,59 @@ export class ConsoleService {
     const item = payload.item;
     if (typeof item !== "string" || !HASH.test(item)) throw bad("bad item id");
     const clean = assertion(payload.assertion);
-    if ((await this.getPending(item)) === null) throw notFound(item);
+    const found = await this.getPending(item);
+    if (found === null) throw notFound(item);
+    if (found.rejected !== null) throw forbidden("a human rejected this item");
     await this.t.insertApproval(item, clean);
+  }
+
+  /**
+   * The signed-in human refuses an item waiting for approval. Only tightening: the console
+   * offers it no approval after this, and nothing is written where the signer reads. Refused
+   * once anything was decided about it.
+   */
+  async rejectItem(user: string, payload: unknown): Promise<void> {
+    if (!object(payload)) throw bad("expected an object");
+    const item = payload.item;
+    if (typeof item !== "string" || !HASH.test(item)) throw bad("bad item id");
+    const reason = rejectionReason(payload.reason);
+    const found = await this.getPending(item);
+    if (found === null) throw notFound(item);
+    if (found.rejected !== null) throw bad("already rejected");
+    if (await this.t.approved(item)) throw bad("already approved");
+    if (!(await this.t.insertRejection("item", item, reason, user))) {
+      throw bad("already rejected");
+    }
+  }
+
+  /**
+   * The signed-in human refuses a version an agent asked to have enabled: it leaves the list,
+   * and neither the human's console nor the agent can ask for it again. Refused once a passkey
+   * approval of it is with the signer, or when nothing asks for it.
+   */
+  async rejectManifest(user: string, payload: unknown): Promise<void> {
+    if (!object(payload)) throw bad("expected an object");
+    const h = payload.manifest;
+    if (typeof h !== "string" || !HASH.test(h)) throw bad("bad manifest hash");
+    const reason = rejectionReason(payload.reason);
+    const stored = await this.t.manifest(h);
+    const s = stored === null ? null : await this.strategy(stored.strategy);
+    if (stored === null || s === null || s.kind !== "agent") throw notFound(h);
+    if (await this.rejectedManifest(h)) throw bad("already rejected");
+    const waiting = (await this.enableRequests()).some(
+      (r) => r.strategy === s.id && r.manifest === h && !r.live,
+    );
+    if (!waiting) throw bad("no request waits for this version");
+    const signed = registrationFact(await this.t.latestRegistration(s.id));
+    // A passkey approval the signer has not refused or undone goes ahead whatever the console
+    // says: the version is decided.
+    const ahead = signed?.decision == null || ["held", "applied"].includes(signed.decision.status);
+    if (signed?.action === "enable" && signed.manifest === h && ahead) {
+      throw bad("already approved");
+    }
+    if (!(await this.t.insertRejection("manifest", h, reason, user))) {
+      throw bad("already rejected");
+    }
   }
 
   /** A human's decision to put a strategy live or take it off; both machines check it again. */
@@ -447,7 +695,9 @@ export class ConsoleService {
       if (r.body.item_public_key !== s.itemPublicKey) {
         throw bad("item key does not match the strategy's");
       }
-      const stored = await this.t.manifest(manifestHash(r.body.manifest));
+      const h = manifestHash(r.body.manifest);
+      if (await this.rejectedManifest(h)) throw forbidden("a human rejected this version");
+      const stored = await this.t.manifest(h);
       if (
         stored === null ||
         stored.strategy !== s.id ||
@@ -497,6 +747,149 @@ export class ConsoleService {
     await this.t.insertResume(r.id, r.body.target, r.body as unknown as Json, clean);
   }
 
+  // Pause, close and undo (#72) ----------------------------------------------------------------
+
+  /**
+   * What a run page's buttons need: whether new positions are paused, the latest requests with
+   * what became of each, and the hold as this console estimates it (`APPROVAL_HOLD_SECONDS`, as
+   * the engine's): the page counts it down, then waits for the signer and the engine to say. The
+   * signer and the supervisor each start their own hold when they read the request.
+   */
+  async controls(strategy: string, now: Date = new Date()) {
+    const holdSecs = approvalHoldSecs();
+    const [paused, requests] = await Promise.all([
+      this.t.paused(strategy),
+      this.t.latestRequests(strategy, 4),
+    ]);
+    return { paused, holdSecs, requests, now: now.toISOString() };
+  }
+
+  /**
+   * A human's passkey-signed close request for a live strategy, stored for the signer and the
+   * supervisor, which each verify the passkey and hold it. The console never writes
+   * strategy_pause or strategy_close_requests.
+   */
+  async closeRequest(payload: unknown): Promise<void> {
+    if (!object(payload)) throw bad("expected an object");
+    const clean = assertion(payload.assertion);
+    const problems = closeRequestProblems(payload.request);
+    if (problems.length > 0) throw bad(`not a close request: ${problems[0]}`);
+    const r = payload.request as { id: string; body: { strategy: string } };
+    await this.liveStrategy(r.body.strategy);
+    await this.t.insertCloseRequest(r.id, r.body.strategy, r.body as unknown as Json, clean);
+  }
+
+  /** A human's passkey-signed pause or resume of a live strategy's new positions. */
+  async pauseRequest(payload: unknown): Promise<void> {
+    if (!object(payload)) throw bad("expected an object");
+    const clean = assertion(payload.assertion);
+    const problems = pauseRequestProblems(payload.request);
+    if (problems.length > 0) throw bad(`not a pause request: ${problems[0]}`);
+    const r = payload.request as { id: string; body: { strategy: string; action: string } };
+    await this.liveStrategy(r.body.strategy);
+    const paused = await this.t.paused(r.body.strategy);
+    if (r.body.action === "pause" && paused) throw bad(`${r.body.strategy} is paused already`);
+    if (r.body.action === "resume" && !paused) throw bad(`${r.body.strategy} is not paused`);
+    await this.t.insertPauseRequest(r.id, r.body.strategy, r.body as unknown as Json, clean);
+  }
+
+  /**
+   * An undo of a request in its hold, by the human named: no signature, since an undo only keeps
+   * things as they were. Recorded once; one that arrives after a hold ended changes nothing.
+   */
+  async undoRequest(request: unknown, by: string): Promise<void> {
+    if (typeof request !== "string" || !/^[0-9a-f]{64}$/.test(request)) {
+      throw bad("not a request id");
+    }
+    if (by.trim() === "") throw bad("an undo names who undid it");
+    await this.t.insertUndo(request, by);
+  }
+
+  // Tunables (#72) ------------------------------------------------------------------------------
+
+  /**
+   * One strategy's tunable limits as its parameters page shows them: the cap from the approved
+   * manifest, and the value in force and who set it as the signer reports them for that version
+   * (limits_in_force). Nothing here works out a value in force: until the signer reports one for
+   * the live version, it is null.
+   */
+  async tunables(strategy: string, now: Date = new Date()): Promise<LimitsPage> {
+    const s = await this.strategy(strategy);
+    if (s === null || s.kind !== "agent") throw notFound(strategy);
+    const manifest = await this.approvedManifest(s);
+    const hash = manifest === null ? null : manifestHash(manifest);
+    const [reported, changes] = await Promise.all([
+      this.t.limitsInForce(strategy),
+      this.t.latestLimitChanges(strategy, 6),
+    ]);
+    const rows =
+      manifest === null
+        ? []
+        : TUNABLE.map((limit) => {
+            const r = s.enabled
+              ? reported.find((x) => x.limit === limit && x.manifest === hash)
+              : undefined;
+            return {
+              limit,
+              cap: String(manifest.limits[limit]),
+              inForce: r?.inForce ?? null,
+              setBy: r?.setBy ?? null,
+              setAt: r?.setAt ?? null,
+            };
+          });
+    return {
+      strategy,
+      manifest: s.enabled ? hash : null,
+      rows,
+      changes,
+      holdSecs: approvalHoldSecs(),
+      now: now.toISOString(),
+    };
+  }
+
+  /**
+   * A human's change to one tunable limit of a live strategy, stored for the signer, which
+   * decides. A lowering of the value in force the signer reports is stored unsigned and applies
+   * there at once; anything else needs the passkey, and the signer verifies and holds it. The
+   * console refuses here only what the signer would refuse anyway, so the human hears it now.
+   */
+  async limitChange(payload: unknown): Promise<void> {
+    if (!object(payload)) throw bad("expected an object");
+    const problems = limitChangeProblems(payload.request);
+    if (problems.length > 0) throw bad(`not a limit change: ${problems[0]}`);
+    const r = payload.request as { id: string; body: LimitChangeBody };
+    const b = r.body;
+    await this.liveStrategy(b.strategy);
+    const s = (await this.strategy(b.strategy)) as StrategyRow;
+    const manifest = await this.approvedManifest(s);
+    if (manifest === null || manifestHash(manifest) !== b.manifest) {
+      throw bad("a limit change is for the version approved");
+    }
+    const cap = String(manifest.limits[b.limit]);
+    if (compareDecimal(b.value, cap) > 0) throw bad(`${b.limit} is over the approved ${cap}`);
+    let signed: Assertion | null = null;
+    if (payload.assertion === undefined || payload.assertion === null) {
+      const reported = (await this.t.limitsInForce(b.strategy)).find(
+        (x) => x.limit === b.limit && x.manifest === b.manifest,
+      );
+      const inForce = reported?.inForce ?? null;
+      if (inForce !== null && compareDecimal(b.value, inForce) === 0) {
+        throw bad(`${b.limit} is ${inForce} in force already`);
+      }
+      if (inForce === null || compareDecimal(b.value, inForce) > 0) {
+        throw bad(`a raise needs the passkey: ${b.limit} is ${inForce ?? "not reported"} in force`);
+      }
+    } else {
+      signed = assertion(payload.assertion);
+    }
+    await this.t.insertLimitChange(r.id, b.strategy, b as unknown as Json, signed);
+  }
+
+  private async liveStrategy(id: string): Promise<void> {
+    const s = await this.strategy(id);
+    if (s === null || s.kind !== "agent" || !s.enabled) throw bad(`${id} is not a live strategy`);
+  }
+
   /** One row per slot, addressed to the recipient the slot's permission names. */
   async submitKeys(payload: unknown): Promise<void> {
     if (!object(payload)) throw bad("expected an object");
@@ -536,6 +929,139 @@ export class ConsoleService {
         clean,
       );
     }
+  }
+
+  // The run board ---------------------------------------------------------------------------
+
+  /**
+   * A strategy put live, with its approved version's limits (as in force at the signer) and its
+   * host's publish interval.
+   */
+  private async live(s: StrategyRow): Promise<LiveStrategy> {
+    const facts = await this.factsOf(s);
+    const running = facts !== null && runs(facts);
+    const state = stateFrom(facts);
+    const manifest = await this.approvedManifest(s);
+    const risk = manifest === null ? null : await this.t.riskFile(manifest.risk.name);
+    // A limit a human lowered (#72) counts against the value in force the signer reports for
+    // this version; until it reports one, against the manifest's own value.
+    const hash = manifest === null ? null : manifestHash(manifest);
+    const reported = hash === null ? [] : await this.t.limitsInForce(s.id);
+    const inForce = (limit: string) =>
+      reported.find((r) => r.limit === limit && r.manifest === hash)?.inForce ?? null;
+    return {
+      id: s.id,
+      running,
+      waiting: running ? null : stateText(state),
+      waitingForKeys: !running && state.state === "waiting_for_keys",
+      readKeys: {
+        slots: facts?.readSlots.length ?? 0,
+        inUse: facts?.readSlots.filter((slot) => readKeyInUse(facts, slot)).length ?? 0,
+      },
+      limits:
+        manifest === null
+          ? null
+          : {
+              maxOrdersPerDay: Number(
+                inForce("max_orders_per_day") ?? manifest.limits.max_orders_per_day,
+              ),
+              maxOpenContracts: inForce("max_open_contracts") ?? manifest.limits.max_open_contracts,
+            },
+      publishSecs: publishSecsOf(risk?.text ?? null),
+      version: hash,
+      asked: state.state === "enable_requested" || state.state === "held",
+    };
+  }
+
+  /**
+   * What the run board is made of, read at one instant: the strategies put live, their accounts,
+   * the engine's tightened states and the opens the signer accepted today (UTC, its own day).
+   */
+  async runBoard(now: Date = new Date()) {
+    // Live strategies, and those a human is asked to put live: the board says what each waits
+    // for (#72 common, "no data yet").
+    const agents = (await this.t.strategies()).filter((s) => s.kind === "agent");
+    const week = new Date(now.getTime() - RANGES["7d"].secs * 1000).toISOString();
+    const day = midnight(now.getTime());
+    const accounts = await this.t.accounts();
+    // A host that published an account since `since` samples its equity at the same time, so a
+    // read of the slow history without it is missing a sample, and is read again next time.
+    const has = (since: string, sampled: (strategy: string) => boolean) =>
+      accounts.every(
+        (a) =>
+          Date.parse(a.ts) < Date.parse(since) ||
+          Date.parse(a.ts) > now.getTime() ||
+          sampled(a.strategy),
+      );
+    const [strategies, tightened, ordersToday, opening, trend] = await Promise.all([
+      Promise.all(agents.map((s) => this.live(s))).then((all) =>
+        all.filter((l, i) => agents[i].enabled || l.asked),
+      ),
+      this.t.tightened(),
+      this.t.opensAcceptedOn(now.toISOString().slice(0, 10)),
+      this.keep(
+        `opening ${day}`,
+        now,
+        () => this.t.equityAt(day),
+        (o) => has(day, (id) => id in o),
+      ),
+      this.keep(
+        "trend",
+        now,
+        () => this.t.equitySince(week, RANGES["7d"].step),
+        (points) => has(week, (id) => points.some((p) => p.strategy === id)),
+      ),
+    ]);
+    return {
+      strategies,
+      accounts,
+      tightened,
+      ordersToday,
+      opening,
+      trend: trend.map((p) => ({ strategy: p.strategy, equity: p.equity })),
+      now: now.toISOString(),
+    };
+  }
+
+  /**
+   * How one strategy's equity and trading state changed: its equity over the range, the first
+   * sample since local midnight (both read at most once per `HISTORY_KEPT_MS`), and each
+   * change of its trading state and of the row '*', with the pauses, resumes and closes the
+   * supervisor carried out for a human (#72), newest first.
+   */
+  async runHistory(id: string, range: unknown, now: Date = new Date()) {
+    const s = STRATEGY_ID.test(id) ? await this.strategy(id) : null;
+    if (s === null) throw notFound(id);
+    const r = isRange(range) ? range : "7d";
+    const since = new Date(now.getTime() - RANGES[r].secs * 1000).toISOString();
+    const day = midnight(now.getTime());
+    const [points, opening, changes, requests] = await Promise.all([
+      this.keep(
+        `curve ${s.id} ${r}`,
+        now,
+        () => this.t.equitySince(since, RANGES[r].step, s.id),
+        (points) => points.length >= 2,
+      ),
+      this.keep(
+        `opening ${day} ${s.id}`,
+        now,
+        () => this.t.equityAt(day),
+        (o) => s.id in o,
+      ),
+      this.t.stateChanges(s.id, STATE_HISTORY),
+      this.t.requestChanges(s.id, STATE_HISTORY),
+    ]);
+    // The trading state's changes and the human's pauses, resumes and closes, in one list.
+    const states = [...changes, ...requests]
+      .sort((a, b) => Date.parse(b.ts) - Date.parse(a.ts))
+      .slice(0, STATE_HISTORY);
+    return { range: r, curve: curveOf(points), opening: opening[s.id] ?? null, states };
+  }
+
+  /** The latest orders of every strategy, or of one, for the run pages. */
+  async recentOrders(strategy?: string): Promise<RecentOrder[]> {
+    if (strategy !== undefined && !STRATEGY_ID.test(strategy)) throw notFound(strategy);
+    return this.t.recentOrders(strategy === undefined ? 10 : 20, strategy);
   }
 
   async humanOrders(id: string): Promise<OrderView[]> {
@@ -608,6 +1134,22 @@ export class ConsoleService {
     if (all.some((s) => s.id !== m.id && s.kind !== "rule" && s.subaccount === m.subaccount)) {
       throw bad(`subaccount ${m.subaccount} is another strategy's`);
     }
+    // The uid as well: every key check compares it, whatever the name. Only a manifest names
+    // one, so a `rule` row holds none.
+    const uids = await this.t.subaccountUids();
+    const own = uids.find((u) => u.strategy === m.id && u.uid !== m.subaccount_uid);
+    if (own !== undefined) {
+      throw bad(`${m.id} trades in subaccount uid ${own.uid}; a new subaccount is a new strategy`);
+    }
+    const kinds = new Map(all.map((s) => [s.id, s.kind]));
+    if (
+      uids.some(
+        (u) =>
+          u.strategy !== m.id && kinds.get(u.strategy) !== "rule" && u.uid === m.subaccount_uid,
+      )
+    ) {
+      throw bad(`subaccount uid ${m.subaccount_uid} is another strategy's`);
+    }
     if (
       existing === null &&
       all.filter((s) => s.agent === agent).length >= this.limits.maxStrategies
@@ -676,6 +1218,9 @@ export class ConsoleService {
     const s = await this.owned(strategy, agent);
     const stored = await this.t.manifest(hash(manifest));
     if (stored === null || stored.strategy !== s.id) throw notFound(manifest);
+    if (await this.rejectedManifest(manifest as string)) {
+      throw forbidden("a human rejected this version; submit a new one to be reviewed");
+    }
     const reason = previousProblem(stored.body as unknown as Manifest, s.approvedHash);
     if (reason !== null) throw bad(`previous: ${reason}`);
     await this.t.insertEnableRequest(s.id, manifest, agent);
@@ -738,7 +1283,10 @@ export class ConsoleService {
   /** An order by its request id: its item and the signer's receipts, or the request alone. */
   private async view(strategy: string, requestId: string): Promise<OrderView | null> {
     const written = await this.t.itemByRequest(strategy, requestId);
-    if (written !== null) return itemView(written, await this.t.receiptsOf([written.id]));
+    if (written !== null) {
+      const [refused] = await this.t.rejections("item", [written.id]);
+      return itemView(written, await this.t.receiptsOf([written.id]), refused);
+    }
     const asked = await this.t.orderRequest(strategy, requestId);
     return asked === null ? null : requestView(asked);
   }
@@ -746,10 +1294,15 @@ export class ConsoleService {
   /** The strategy's latest orders and the requests no item answers for, newest first. */
   private async recent(strategy: string): Promise<OrderView[]> {
     const written = await this.t.itemsOf(strategy, RECENT);
-    const receipts = await this.t.receiptsOf(written.map((w) => w.id));
+    const ids = written.map((w) => w.id);
+    const receipts = await this.t.receiptsOf(ids);
+    const refused = new Map((await this.t.rejections("item", ids)).map((r) => [r.target, r]));
     const answered = new Set(written.map((w) => w.requestId));
     const views = [
-      ...written.map((w) => ({ at: w.submittedAt, view: itemView(w, receipts) })),
+      ...written.map((w) => ({
+        at: w.submittedAt,
+        view: itemView(w, receipts, refused.get(w.id)),
+      })),
       ...(await this.t.orderRequestsOf(strategy, RECENT))
         .filter((r) => !answered.has(r.requestId))
         .map((r) => ({ at: r.requestedAt, view: requestView(r) })),

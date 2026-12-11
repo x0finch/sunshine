@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import os
 from dataclasses import dataclass, replace
 from datetime import time, timedelta
@@ -17,6 +18,22 @@ from arb.risk.limits import RiskLimits
 
 CONFIG_DIR = Path(os.environ.get("ARB_CONFIG_DIR", "config"))
 TRUE_VALUES = {"1", "true", "yes", "on"}
+
+
+def approval_hold() -> timedelta:
+    """How long an approved act waits before it takes effect, and can be undone meanwhile:
+    `APPROVAL_HOLD_SECONDS`, 10 by default, as the signer's `approval_hold_seconds` (#72).
+
+    The supervisor holds passkey-signed requests for it; Telegram's pause, resume and close
+    wait for it too, so both ways in behave the same."""
+    raw = os.environ.get("APPROVAL_HOLD_SECONDS", "10")
+    try:
+        seconds = float(raw)
+    except ValueError:
+        seconds = -1
+    if not math.isfinite(seconds) or seconds < 0:
+        raise SystemExit(f"APPROVAL_HOLD_SECONDS must be a number of seconds, not {raw!r}")
+    return timedelta(seconds=seconds)
 
 
 def env_flag(name: str, default: bool) -> bool:

@@ -15,6 +15,7 @@ import type { Sealed } from "./codec.ts";
 import { HOLD, HoldClock, tapped } from "./hold.ts";
 import { orderMachine } from "./order.ts";
 import type { NoticeKind, OrderEvent, ReceiptStatus } from "./order.ts";
+import type { BookPosition } from "./close-request.ts";
 import { verifyApproval } from "./passkey.ts";
 import type { PasskeyConfig } from "./passkey.ts";
 import type {
@@ -26,15 +27,23 @@ import type {
   StoredItem,
   Venue,
 } from "./ports.ts";
-import { manifestHash } from "./contracts.ts";
-import type { Manifest } from "./contracts.ts";
+import { manifestHash, subaccountUidProblem } from "./contracts.ts";
+import type { Manifest, ManifestLimits, Tunable } from "./contracts.ts";
 import { checkRegistration, registrationMachine, slotsOf } from "./registration.ts";
 import type { Decision, RegistrationEvent } from "./registration.ts";
 import { checkOrder, dailyCap, tighter } from "./rules.ts";
 import type { Limits, Rules } from "./rules.ts";
 import { isItem } from "./schema.ts";
 import { shortCode } from "./shortcode.ts";
-import type { Change, ItemRow, Rebuild, RegistryEntry, StateDb, UsedRequest } from "./state/db.ts";
+import type {
+  Change,
+  ItemRow,
+  Rebuild,
+  RegistryEntry,
+  StateDb,
+  TunedRow,
+  UsedRequest,
+} from "./state/db.ts";
 import type { Bot, Tap } from "./telegram.ts";
 import type { DecisionFields, DecisionStatus, Env, ItemBody, Order, ReceiptBody } from "./types.ts";
 import * as zh from "./zh.ts";
@@ -64,6 +73,10 @@ interface Memory {
   /** The manifest last approved for each strategy, live or taken off. */
   approved: Record<string, Manifest>;
   registrationPos: number;
+  /** The last limit change settled (limits.ts). */
+  limitPos: number;
+  /** Limits set by a limit change, by strategy and limit, each for the version it names. */
+  tuned: Record<string, Partial<Record<Tunable, TunedRow>>>;
 }
 
 export interface StrategyConfig {
@@ -97,6 +110,15 @@ export interface SignerDeps {
   tradeKeyHeld?: (subaccount: string, slot: string) => boolean;
   /** Whether a trade key for the strategy's slot was entered and is still being settled. */
   tradeKeyPending?: (strategy: string, slot: string) => boolean;
+  /**
+   * Whether a human's close request is in effect for a strategy (close-request.ts, #72). Absent:
+   * none is, and every close waits for an approval of its own.
+   */
+  closeRequests?: {
+    inEffect(id: string, strategy: string): boolean;
+    /** Whether any close request is in effect for the strategy: its opens are refused. */
+    closing(strategy: string): boolean;
+  } | null;
 }
 
 export const DEFAULT_HOLD_MS = 10_000;
@@ -117,6 +139,8 @@ const ACTIVE = ["awaitingApproval", "holding", "atVenue"] as const;
 
 /** Larger records are kept only as their size: a flood of them cannot fill the database. */
 export const MAX_RECORD_BYTES = 16 * 1024;
+/** After this many queries in a row the venue did not answer, a human is told about the order. */
+export const QUERY_FAILURES_TOLD = 3;
 
 const isoSeconds = (d: Date) => d.toISOString().replace(/\.\d{3}Z$/, "Z");
 
@@ -127,6 +151,8 @@ const emptyMemory = (): Memory => ({
   registry: {},
   approved: {},
   registrationPos: 0,
+  limitPos: 0,
+  tuned: {},
 });
 
 export class Signer {
@@ -148,6 +174,14 @@ export class Signer {
   private heldRegistration: Registration | null = null;
   /** Approvals that arrived for an item not checked yet: applied once it waits for one. */
   private readonly early = new Map<string, StoredApproval>();
+  /** Closes named under a close request whose digest waits: sent if they come to wait (#72). */
+  private readonly digestHeld = new Set<string>();
+  /** The books of each strategy, computed once a tick (#72). */
+  private booksThisTick = new Map<string, Promise<BookPosition[]>>();
+  /** Closes refused against the venue's position, alerted once each (#72). */
+  private readonly venueShort = new Set<string>();
+  /** Queries in a row the venue did not answer, by item id. */
+  private readonly queryFailures = new Map<string, number>();
   /** Set when the receipt chain does not match: the signer then acts on nothing. */
   halted: string | null = null;
 
@@ -200,7 +234,10 @@ export class Signer {
         registry: loaded.registry,
         approved: loaded.approved,
         registrationPos: meta.registrationPos,
+        limitPos: meta.limitPos,
+        tuned: {},
       };
+      for (const row of loaded.tuned) this.keepTuned(row);
       rebuild = meta.rebuild;
       for (const r of loaded.requests) this.requests.set(requestKey(r), r.item);
       if (rebuild === null) for (const row of loaded.items) this.load(row);
@@ -233,8 +270,8 @@ export class Signer {
   }
 
   private metaOf() {
-    const { head, tightenOnly, registrationPos } = this.state;
-    return { head, tightenOnly, registrationPos };
+    const { head, tightenOnly, registrationPos, limitPos } = this.state;
+    return { head, tightenOnly, registrationPos, limitPos };
   }
 
   /**
@@ -516,6 +553,242 @@ export class Signer {
         };
   }
 
+  /** Whether the strategy is registered at the signer and not taken off. */
+  live(strategy: string): boolean {
+    return this.registration(strategy) !== undefined;
+  }
+
+  /** The strategy's live version: its manifest's hash, or null when it is not live (#72). */
+  version(strategy: string): string | null {
+    if (!this.live(strategy)) return null;
+    const m = this.manifest(strategy);
+    return m === null ? "live" : manifestHash(m);
+  }
+
+  /**
+   * The strategy's books with instruments past the expiry in their venue definition left out,
+   * as the exposure limits leave them out; computed once a tick. An instrument whose terms the
+   * venue does not give stays in.
+   */
+  books(strategy: string): Promise<BookPosition[]> {
+    let b = this.booksThisTick.get(strategy);
+    if (b === undefined) {
+      b = this.unexpired(this.ledger(strategy));
+      this.booksThisTick.set(strategy, b);
+    }
+    return b;
+  }
+
+  private async unexpired(books: BookPosition[]): Promise<BookPosition[]> {
+    const now = this.deps.now().getTime();
+    const out: BookPosition[] = [];
+    for (const p of books) {
+      const terms = await this.deps.venue.contractTerms(p.instrument);
+      if (terms?.expiresAt != null && terms.expiresAt.getTime() <= now) continue;
+      out.push(p);
+    }
+    return out;
+  }
+
+  /**
+   * The strategy's positions in the signer's own books, by instrument: what its opens filled,
+   * less what closes of them filled, short for a sold open and long for a bought one. Only
+   * positions that are not flat; an instrument held both ways is netted.
+   */
+  private ledger(strategy: string): BookPosition[] {
+    const sides = new Map<string, { long: string; short: string }>();
+    for (const [instrument, side, held] of this.heldOpens(strategy)) {
+      const was = sides.get(instrument) ?? { long: "0", short: "0" };
+      if (side === "sell") was.short = add(was.short, held);
+      else was.long = add(was.long, held);
+      sides.set(instrument, was);
+    }
+    const out: BookPosition[] = [];
+    for (const [instrument, { long, short }] of sides) {
+      const order = compareDecimal(long, short);
+      if (order === 0) continue;
+      out.push(
+        order > 0
+          ? { instrument, side: "long", contracts: subtract(long, short) }
+          : { instrument, side: "short", contracts: subtract(short, long) },
+      );
+    }
+    return out.sort((a, b) => a.instrument.localeCompare(b.instrument));
+  }
+
+  /** Per open chain of the strategy: its instrument, its side, and what it holds filled. */
+  private heldOpens(strategy: string): [string, "buy" | "sell", string][] {
+    const chains = new Map<Tracked, { filled: string; closed: string }>();
+    const chainOf = (root: Tracked) => {
+      let c = chains.get(root);
+      if (c === undefined) chains.set(root, (c = { filled: "0", closed: "0" }));
+      return c;
+    };
+    for (const c of this.rows.values()) {
+      if (c.item?.body.strategy !== strategy || c.order === null || c.state.matches("received")) {
+        continue;
+      }
+      const root = this.chainRoot(c);
+      if (root?.item == null) continue;
+      const action = root.item.body.action;
+      if (action.kind === "close") {
+        const parent = this.byId.get(action.parent);
+        const opened = parent === undefined ? undefined : this.chainRoot(parent);
+        if (opened !== undefined) {
+          const chain = chainOf(opened);
+          chain.closed = add(chain.closed, c.state.context.filled);
+        }
+        continue;
+      }
+      const chain = chainOf(root);
+      chain.filled = add(chain.filled, c.state.context.filled);
+    }
+    const out: [string, "buy" | "sell", string][] = [];
+    for (const [root, chain] of chains) {
+      const held = subtract(chain.filled, minimum(chain.closed, chain.filled));
+      if (root.order === null || compareDecimal(held, "0") === 0) continue;
+      out.push([root.order.instrument, root.order.side, held]);
+    }
+    return out;
+  }
+
+  /**
+   * Why a close, or a reprice of one, naming a close request may not go without an approval of
+   * its own, or null when it may (#72). The signer must not be tighten-only; the item must not
+   * have expired; the request must be in effect for the item's strategy; the item must reduce: a
+   * close, or a reprice of a close that names the same request; on its instrument it must trade
+   * against the side the signer's books hold; and what it and the strategy's other working closes
+   * may still fill must pass neither those books nor the position the venue reports. The books
+   * are the signer's own record and can be wrong (a position closed by hand at the venue,
+   * liquidated or settled), so a close the venue's position does not cover would open the other
+   * way: it waits, and an unanswered query waits too. Anything else waits for an approval.
+   */
+  private async letThroughRefusal(t: Tracked): Promise<string | null> {
+    const item = t.item;
+    const action = item?.body.action;
+    if (item == null || t.order === null || action === undefined) return "no order";
+    // After its own records were lost, the books come from records it could not verify.
+    if (this.state.tightenOnly !== null) return `tighten-only: ${this.state.tightenOnly}`;
+    if (Date.parse(item.body.expires_at) <= this.deps.now().getTime()) return "expired";
+    if (action.kind !== "close" && action.kind !== "reprice") return "not a close";
+    const request = action.close_request;
+    if (request === undefined) return "names no close request";
+    const strategy = item.body.strategy;
+    if (this.deps.closeRequests?.inEffect(request, strategy) !== true) {
+      return "its close request is not in effect";
+    }
+    const root = this.root(t);
+    if (root?.kind !== "close") return "does not reduce";
+    // A close running from before the request names none; its reprices, which name the
+    // request, go through under it like the closes made after it.
+    if (root.close_request !== undefined && root.close_request !== request) {
+      return "its close names another close request";
+    }
+    const instrument = t.order.instrument;
+    const book = (await this.books(strategy)).find((p) => p.instrument === instrument);
+    if (book === undefined) return `no position in ${instrument} in the signer's books`;
+    // A sold open is closed by buying, a bought one by selling: the order must trade against it.
+    if ((book.side === "short") !== (t.order.side === "buy")) return "would not reduce";
+    const replaced = action.kind === "reprice" ? action.parent : null;
+    let working = this.unfilledClose(t);
+    for (const c of this.rows.values()) {
+      if (c === t || c.id === replaced || c.item?.body.strategy !== strategy) continue;
+      if (c.order?.instrument !== instrument || this.closes(c) === null) continue;
+      if (!(["holding", "atVenue"] as const).some((v) => c.state.matches(v))) continue;
+      working = add(working, this.unfilledClose(c));
+    }
+    if (compareDecimal(working, book.contracts) > 0) {
+      return `closes of ${working} would pass the ${book.contracts} held in ${instrument}`;
+    }
+    const { subaccount, slot } = item.body;
+    const held = await this.deps.venue.position({
+      subaccount,
+      ...(slot === undefined ? {} : { slot }),
+      instrument,
+    });
+    if (held === null) return `the venue did not say its position in ${instrument}`;
+    const short = held.startsWith("-");
+    const size = short ? held.slice(1) : held;
+    if (compareDecimal(size, "0") === 0 || short !== (book.side === "short")) {
+      return this.venueRefusal(
+        t,
+        `the venue holds ${held} in ${instrument}, not the books' ${book.side} ${book.contracts}`,
+      );
+    }
+    if (compareDecimal(working, size) > 0) {
+      return this.venueRefusal(
+        t,
+        `closes of ${working} would pass the ${size} the venue holds in ${instrument}`,
+      );
+    }
+    return null;
+  }
+
+  /** A close the venue's position does not cover: it waits, and the human is told once. */
+  private venueRefusal(t: Tracked, reason: string): string {
+    const id = t.id ?? "";
+    if (!this.venueShort.has(id)) {
+      this.venueShort.add(id);
+      this.deps.alerts.alert(`close ${shortCode(id)} waits for an approval: ${reason}`);
+    }
+    return reason;
+  }
+
+  /** What a close may still fill: its size less what it filled. */
+  private unfilledClose(t: Tracked): string {
+    if (t.order === null) return "0";
+    const filled = t.state.context.filled;
+    return subtract(t.order.size, minimum(filled, t.order.size));
+  }
+
+  /** Whether an item names a close request now in effect: its digest waits to see if it goes. */
+  private namesRequestInEffect(t: Tracked): boolean {
+    const a = t.item?.body.action;
+    if (a === undefined || (a.kind !== "close" && a.kind !== "reprice")) return false;
+    const request = a.close_request;
+    const strategy = t.item?.body.strategy ?? "";
+    return request !== undefined && this.deps.closeRequests?.inEffect(request, strategy) === true;
+  }
+
+  /**
+   * A close waiting for approval that names a close request in effect goes at once, after the
+   * rules (#72), and the human reads that it went. One that may not waits for an approval of its
+   * own, as before, and the human reads the digest that asks for one.
+   */
+  private async letThrough(t: Tracked): Promise<void> {
+    if (!t.state.matches("awaitingApproval") || t.id === null || t.item === null) return;
+    const a = t.item.body.action;
+    if ((a.kind !== "close" && a.kind !== "reprice") || a.close_request === undefined) return;
+    if ((await this.letThroughRefusal(t)) !== null) {
+      this.releaseDigest(t);
+      return;
+    }
+    const refusal = await this.refusal(t);
+    if (refusal !== null) {
+      this.digestHeld.delete(t.id);
+      await this.dispatch(t, { type: "DECLINE", reason: refusal });
+      return;
+    }
+    this.digestHeld.delete(t.id);
+    const request = shortCode(a.close_request);
+    await this.dispatch(t, { type: "LET_THROUGH", detail: `close request ${request}` });
+    const bot = this.deps.telegram;
+    if (bot != null && t.order !== null) {
+      const parent = shortCode(a.parent);
+      bot.send(zh.letThrough(shortCode(t.id), t.item.body, t.order, parent, request));
+    }
+  }
+
+  /** Sends a digest held back for a close that, after all, waits for an approval. */
+  private releaseDigest(t: Tracked): void {
+    if (t.id === null || !this.digestHeld.delete(t.id)) return;
+    const bot = this.deps.telegram;
+    const a = t.item?.body.action;
+    if (bot == null || t.item == null || t.order === null || a === undefined) return;
+    const parent = a.kind === "open" ? undefined : shortCode(a.parent);
+    bot.send(zh.digest(shortCode(t.id), t.item.body, t.order, parent));
+  }
+
   /** The approved manifest of a strategy that is live by version 2, or null. */
   manifest(name: string): Manifest | null {
     return this.state.registry[name]?.manifest ?? null;
@@ -534,6 +807,10 @@ export class Signer {
     }
     const owner = this.subaccountOwner(d.subaccount, d.strategy);
     if (owner !== null) return `subaccount ${d.subaccount} belongs to ${owner}`;
+    // The uid as well as the name: every key check compares the uid. Only a manifest names
+    // one, so a strategy registered by the retired version 1 holds none.
+    const uid = subaccountUidProblem(d.manifest, this.state.approved);
+    if (uid !== null) return uid;
     const last = this.state.approved[d.strategy];
     const lastHash = last === undefined ? null : manifestHash(last);
     if (d.manifestHash === lastHash || d.manifest.previous === lastHash) return null;
@@ -627,7 +904,11 @@ export class Signer {
     const change: Change = {};
     if (next.status === "done") change.meta = { registrationPos: reg.pos };
     const applying = d !== null && actions.some((a) => a.type === "apply");
-    if (applying) change.registry = registryChange(d);
+    if (applying) {
+      change.registry = registryChange(d);
+      // A new live version starts from its manifest's values (#72).
+      change.untune = [d.strategy];
+    }
     const receipt = actions.find((a) => a.type === "receipt");
     const strategy = d?.strategy ?? reg.claimed;
     if (receipt !== undefined && strategy !== null) {
@@ -690,6 +971,16 @@ export class Signer {
   }
 
   async tick(): Promise<void> {
+    this.booksThisTick = new Map();
+    try {
+      await this.tickOnce();
+    } finally {
+      // Fills read this tick change the books: whoever asks next reads them anew.
+      this.booksThisTick = new Map();
+    }
+  }
+
+  private async tickOnce(): Promise<void> {
     if (this.halted !== null) {
       this.answerHalted();
       return;
@@ -710,6 +1001,9 @@ export class Signer {
       if (t?.state.matches("received")) this.early.set(a.item, a);
       else if (t !== undefined) await this.approval(t, a);
     }
+    await this.consoleUndos();
+    // A close that arrived before its close request came into effect goes once it is.
+    for (const t of [...this.byId.values()]) await this.letThrough(t);
     const now = this.deps.now().getTime();
     for (const t of [...this.byId.values()]) {
       const waits = t.state.matches("awaitingApproval") || t.state.matches("holding");
@@ -721,6 +1015,18 @@ export class Signer {
         await this.query(t);
       }
     }
+  }
+
+  /**
+   * An undo from the console (#72), recorded in request_undos under the item's id, voids an
+   * approval still in its hold exactly as the Telegram button does. One that arrives after the
+   * hold ended finds nothing in it and changes nothing.
+   */
+  private async consoleUndos(): Promise<void> {
+    const inHold = [...this.byId.values()].filter((t) => t.id !== null && t.state.matches(HOLD));
+    if (inHold.length === 0) return;
+    const undone = await this.deps.store.undone(inHold.map((t) => t.id ?? ""));
+    for (const t of inHold) if (undone.has(t.id ?? "")) await this.dispatch(t, { type: "UNDO" });
   }
 
   private async approval(t: Tracked, a: StoredApproval): Promise<void> {
@@ -831,6 +1137,7 @@ export class Signer {
         : { type: "CHECK_FAILED", reason: refusal },
       spent,
     );
+    await this.letThrough(t);
   }
 
   /**
@@ -860,13 +1167,20 @@ export class Signer {
     }
     if (kind === "cancel") return null;
     if (t.order === null || t.item === null) return "parent order is unknown";
+    // While a close request is in effect the strategy only closes (#72): no open, nor a reprice
+    // that would put an open back at the venue. The supervisor's pause is what lasts beyond it.
+    if (this.counts(t) && this.deps.closeRequests?.closing(t.item.body.strategy) === true) {
+      return `a close request is in effect for ${t.item.body.strategy}: no new positions`;
+    }
     const over = this.overClose(t);
     if (over !== null) return over;
     const { strategy, subaccount, slot } = t.item.body;
     if (slot !== undefined && this.deps.tradeKeyHeld?.(subaccount, slot) === false) {
       return `no trade key for slot ${slot} yet`;
     }
-    const limits = this.limitsOf(strategy);
+    // A limit a human lowered binds new positions only: an item that reduces, a close or a
+    // reprice of one, is checked against the manifest's own values (#72).
+    const limits = this.counts(t) ? this.limitsInForce(strategy) : this.limitsOf(strategy);
     const cap = dailyCap(this.deps.rules, limits);
     // A held item was counted when it was approved.
     if (cap !== null && this.counts(t) && this.acceptedToday(strategy) - (held ? 1 : 0) >= cap) {
@@ -972,6 +1286,61 @@ export class Signer {
   private limitsOf(strategy: string): Limits | null {
     const r = this.state.registry;
     return Object.hasOwn(r, strategy) ? (r[strategy]?.limits ?? null) : null;
+  }
+
+  /** The strategy's limits with those a human tuned for its live version in their place. */
+  private limitsInForce(strategy: string): Limits | null {
+    const limits = this.limitsOf(strategy);
+    if (limits === null) return null;
+    const out: Limits = { ...limits };
+    // Never above the manifest, whatever a row holds: a tuned value can only tighten.
+    for (const [limit, row] of Object.entries(this.tuned(strategy))) {
+      if (row === undefined) continue;
+      if (limit === "max_orders_per_day") {
+        const cap = limits.max_orders_per_day;
+        out.max_orders_per_day = Math.min(cap ?? Infinity, Number(row.value));
+      } else {
+        const l = limit as Exclude<Tunable, "max_orders_per_day">;
+        const cap = limits[l];
+        if (cap === undefined || compareDecimal(row.value, cap) < 0) out[l] = row.value;
+      }
+    }
+    return out;
+  }
+
+  /** The approved manifest's limits of a strategy live by version 2, or null (#72). */
+  caps(strategy: string): ManifestLimits | null {
+    return this.live(strategy) ? (this.manifest(strategy)?.limits ?? null) : null;
+  }
+
+  /** The strategies live by version 2, whose limits a human may tune. */
+  tunable(): string[] {
+    return Object.keys(this.state.registry).filter((name) => this.caps(name) !== null);
+  }
+
+  /** The limits a human tuned for the strategy's live version; another version's never apply. */
+  tuned(strategy: string): Partial<Record<Tunable, TunedRow>> {
+    const version = this.version(strategy);
+    const rows = this.state.tuned[strategy] ?? {};
+    return Object.fromEntries(
+      Object.entries(rows).filter(([, row]) => row !== undefined && row.manifest === version),
+    );
+  }
+
+  get limitPos(): number {
+    return this.state.limitPos;
+  }
+
+  /** Commits tuned limits, and the last limit change settled with them when given. */
+  async tune(rows: TunedRow[], limitPos?: number): Promise<void> {
+    await this.save({
+      tuned: rows,
+      ...(limitPos === undefined ? {} : { meta: { limitPos } }),
+    });
+  }
+
+  private keepTuned(row: TunedRow): void {
+    (this.state.tuned[row.strategy] ??= {})[row.limit] = row;
   }
 
   private acceptedToday(strategy: string): number {
@@ -1085,6 +1454,11 @@ export class Signer {
     switch (kind) {
       case "digest": {
         if (t.order === null) return;
+        // A close named under a close request in effect is told once it goes or comes to wait.
+        if (this.namesRequestInEffect(t)) {
+          this.digestHeld.add(t.id);
+          return;
+        }
         const a = body.action;
         const parent = a.kind === "open" ? undefined : shortCode(a.parent);
         bot.send(zh.digest(code, body, t.order, parent));
@@ -1115,7 +1489,10 @@ export class Signer {
       if (m.head !== undefined) this.state.head = m.head;
       if (m.tightenOnly !== undefined) this.state.tightenOnly = m.tightenOnly;
       if (m.registrationPos !== undefined) this.state.registrationPos = m.registrationPos;
+      if (m.limitPos !== undefined) this.state.limitPos = m.limitPos;
     }
+    for (const strategy of change.untune ?? []) delete this.state.tuned[strategy];
+    for (const row of change.tuned ?? []) this.keepTuned(row);
     Object.assign(this.state.nonces, change.nonces);
     for (const r of change.requests ?? []) this.requests.set(requestKey(r), r.item);
     Object.assign(this.state.registry, change.registry);
@@ -1148,6 +1525,11 @@ export class Signer {
     });
     t.state = next;
     if (t.id !== null) this.holds.follow(t.id, next.matches(HOLD));
+    if (t.id !== null && !next.matches("awaitingApproval")) {
+      // Both are about a close waiting for its approval; one that no longer waits is done here.
+      this.digestHeld.delete(t.id);
+      this.venueShort.delete(t.id);
+    }
     await this.deliver(receipts);
     this.count(receipts);
     for (const action of actions) {
@@ -1232,6 +1614,7 @@ export class Signer {
 
   private async query(t: Tracked): Promise<void> {
     const q: QueryResult = await this.deps.venue.query(this.ref(t));
+    this.unanswered(t, q.kind === "failed");
     switch (q.kind) {
       case "live":
         if (t.state.matches({ atVenue: "working" })) {
@@ -1258,6 +1641,27 @@ export class Signer {
     }
   }
 
+  /**
+   * An order the venue keeps not answering about stays at the venue as far as the signer
+   * knows (it still counts, and is asked again every tick), and a human is told once: the key
+   * that placed it may be dead at OKX, or a key bound since may not reach it.
+   */
+  private unanswered(t: Tracked, failed: boolean): void {
+    const id = t.id ?? "";
+    if (!failed) {
+      this.queryFailures.delete(id);
+      return;
+    }
+    const n = (this.queryFailures.get(id) ?? 0) + 1;
+    this.queryFailures.set(id, n);
+    if (n === QUERY_FAILURES_TOLD && t.state.matches("atVenue")) {
+      this.deps.alerts.alert(
+        `order ${id.slice(0, 12)} of ${t.item?.body.strategy ?? "?"}: the venue has not ` +
+          `answered about it ${n} times; it stays at the venue as far as the signer knows`,
+      );
+    }
+  }
+
   /** The daily signed chain head, forwarded to Telegram for an outside record. */
   async writeChainHead(): Promise<void> {
     if (this.halted !== null) return;
@@ -1279,6 +1683,37 @@ export class Signer {
       meta: { ...also.meta, head: { seq: r.body.seq, id: r.id } },
     });
     await this.deliver([r]);
+  }
+
+  /**
+   * Decisions about one request that names several slots (a key binding): one receipt per slot,
+   * chained in order and committed in one transaction with `also`.
+   */
+  async recordAll(fields: DecisionFields[], also: Change = {}): Promise<void> {
+    if (this.halted !== null) throw new Error(`signer halted: ${this.halted}`);
+    const receipts: Sealed<ReceiptBody>[] = [];
+    let head = this.state.head;
+    for (const f of fields) {
+      const r = this.seal(f, head);
+      receipts.push(r);
+      head = { seq: r.body.seq, id: r.id };
+    }
+    await this.save({ ...also, receipts, meta: { ...also.meta, head } });
+    await this.deliver(receipts);
+  }
+
+  /**
+   * Whether any order of the strategy is at the venue or may be: being sent, uncertain, working,
+   * being canceled or stuck. Such an order is queried and canceled with the key that placed it.
+   */
+  ordersAtVenue(strategy: string, slot?: string): number {
+    let n = 0;
+    for (const t of this.byId.values()) {
+      const body = t.item?.body;
+      if (body?.strategy !== strategy || !t.state.matches("atVenue")) continue;
+      if (slot === undefined || body.slot === slot) n += 1;
+    }
+    return n;
   }
 
   /** When the hold of `id` ends, as a receipt states it. */

@@ -499,7 +499,7 @@ def test_two_strategies_never_share_a_subaccount(
     w.db.by_id["SmaStrike-001"] = Strategy(
         "SmaStrike-001", "sma", "arb.runtime.host:OptionSellerHost", "x", {}, None, False, None
     )
-    seller = manifest(id="SmaStrike-002", subaccount="sma")
+    seller = manifest(id="SmaStrike-002", subaccount="sma", subaccount_uid="448801")
     w.propose(seller, "human:u1")
     w.sign(w.registration("enable", seller))
     assert "SmaStrike-002" in w.book.tick()
@@ -514,6 +514,63 @@ def test_two_strategies_never_share_a_subaccount(
     live = w.book.tick()
     assert "Agent-002" not in live and w.db.by_id["Agent-002"].approved_hash is None
     assert "subaccount sub-agent belongs to Agent-001" in caplog.text
+
+
+def test_two_strategies_never_share_a_subaccount_uid_whatever_their_names(
+    w: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    first = manifest(mode="remote")
+    w.propose(first)
+    w.sign(w.registration("enable", first))
+    assert "Agent-001" in w.book.tick()
+    # Another name on the same account: refused live, and refused once the first is off.
+    other = manifest(mode="remote", id="Agent-002", subaccount="sub-other")
+    w.propose(other, "agent-b")
+    w.sign(w.registration("enable", other))
+    assert "Agent-002" not in w.book.tick()
+    w.sign(w.registration("disable", first, manifest_hash=body_hash(first)))
+    w.book.tick()
+    w.sign(w.registration("enable", other, nonce="56" * 16))
+    assert w.book.tick() == {} and w.db.by_id["Agent-002"].approved_hash is None
+    assert caplog.text.count("refused: subaccount uid 448821 belongs to Agent-001") == 2
+    # On an account of its own it is taken.
+    own = manifest(mode="remote", id="Agent-003", subaccount="sub-own", subaccount_uid="448831")
+    w.propose(own, "agent-b")
+    w.sign(w.registration("enable", own))
+    assert "Agent-003" in w.book.tick()
+
+
+def test_a_new_version_keeps_the_strategy_on_its_subaccount_uid(
+    w: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    m = manifest(mode="remote")
+    h = w.propose(m)
+    w.sign(w.registration("enable", m))
+    w.book.tick()
+    moved = manifest(mode="remote", subaccount_uid="448899", previous=h)
+    w.propose(moved)
+    w.sign(w.registration("enable", moved))
+    w.book.tick()
+    assert w.db.by_id["Agent-001"].approved_hash == h
+    assert "Agent-001 trades in subaccount uid 448821; a new subaccount is a new strategy" in (
+        caplog.text
+    )
+
+
+def test_an_approved_manifest_that_cannot_be_read_holds_every_uid(
+    w: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    first = manifest(mode="remote")
+    h = w.propose(first)
+    w.sign(w.registration("enable", first))
+    w.book.tick()
+    # The row under the approved hash no longer hashes to it: its uid is unknown.
+    w.db.manifests[h].body = {**first, "subaccount_uid": "448899"}
+    other = manifest(mode="remote", id="Agent-002", subaccount="sub-other", subaccount_uid="448831")
+    w.propose(other, "agent-b")
+    w.sign(w.registration("enable", other))
+    assert "Agent-002" not in w.book.tick()
+    assert "the manifest approved for Agent-001 cannot be read" in caplog.text
 
 
 # The supervisor's key intake for version 2 requests --------------------------------------

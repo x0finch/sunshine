@@ -1,0 +1,305 @@
+{
+  "description": "Limit changes (contracts/schemas/limit_change.schema.json): one numeric limit of the live version the manifest hash names; the passkey signs the id of a raise. The value is a decimal of the limit's own type: a whole number for max_orders_per_day.",
+  "valid": [
+    {
+      "name": "a smaller order size",
+      "limit_change": {
+        "id": "e260be4399461acc07ed7eced481147183aae0d7ed1c56d12e5d50483fbb786f",
+        "body": {
+          "version": 1,
+          "type": "limit_change",
+          "strategy": "SmaStrike-002",
+          "manifest": "1bd85243d319b63bbb9c2635c868fc82e32c005d830a1006077b9ddee1e7ca56",
+          "limit": "max_size",
+          "value": "2.5",
+          "nonce": "00112233445566778899aabbccddeeff",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    },
+    {
+      "name": "fewer orders a day",
+      "limit_change": {
+        "id": "d154bc84728c4cccc2553b8da56ee9b4fbfff577e50a9fba9d40bf6de520fa40",
+        "body": {
+          "version": 1,
+          "type": "limit_change",
+          "strategy": "SmaStrike-002",
+          "manifest": "1bd85243d319b63bbb9c2635c868fc82e32c005d830a1006077b9ddee1e7ca56",
+          "limit": "max_orders_per_day",
+          "value": "3",
+          "nonce": "00112233445566778899aabbccddeeff",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    },
+    {
+      "name": "no new positions",
+      "limit_change": {
+        "id": "7b13f3be0b9a519978870a00d251713c953365f2a5ff5455e972aed3df8a6af3",
+        "body": {
+          "version": 1,
+          "type": "limit_change",
+          "strategy": "SmaStrike-002",
+          "manifest": "1bd85243d319b63bbb9c2635c868fc82e32c005d830a1006077b9ddee1e7ca56",
+          "limit": "max_size",
+          "value": "0",
+          "nonce": "00112233445566778899aabbccddeeff",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    },
+    {
+      "name": "a narrower price band",
+      "limit_change": {
+        "id": "12dba0211f69dfca4a652070a27fcbf710a8559c56f6ec18708c66edfa497762",
+        "body": {
+          "version": 1,
+          "type": "limit_change",
+          "strategy": "SmaStrike-002",
+          "manifest": "1bd85243d319b63bbb9c2635c868fc82e32c005d830a1006077b9ddee1e7ca56",
+          "limit": "price_band",
+          "value": "0.01",
+          "nonce": "00112233445566778899aabbccddeeff",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    },
+    {
+      "name": "fewer contracts open",
+      "limit_change": {
+        "id": "b1e0534525a9a508ff2e9ac120bc775923fd64a5048a787570c556d6f4f00b19",
+        "body": {
+          "version": 1,
+          "type": "limit_change",
+          "strategy": "SmaStrike-002",
+          "manifest": "1bd85243d319b63bbb9c2635c868fc82e32c005d830a1006077b9ddee1e7ca56",
+          "limit": "max_open_contracts",
+          "value": "10",
+          "nonce": "00112233445566778899aabbccddeeff",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    },
+    {
+      "name": "less notional open",
+      "limit_change": {
+        "id": "f9d813df3c846fe6d29f9e3b2497df8032e8c7fa0c474084c6c4207179085a91",
+        "body": {
+          "version": 1,
+          "type": "limit_change",
+          "strategy": "SmaStrike-002",
+          "manifest": "1bd85243d319b63bbb9c2635c868fc82e32c005d830a1006077b9ddee1e7ca56",
+          "limit": "max_notional",
+          "value": "1.25",
+          "nonce": "00112233445566778899aabbccddeeff",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "a negative value",
+      "by": "schema",
+      "record": {
+        "id": "0611a59ef9c2c1bb7c4ff84fb00e77c34f1301181dde1c8525a3ef416fea61f5",
+        "body": {
+          "version": 1,
+          "type": "limit_change",
+          "strategy": "SmaStrike-002",
+          "manifest": "1bd85243d319b63bbb9c2635c868fc82e32c005d830a1006077b9ddee1e7ca56",
+          "limit": "max_size",
+          "value": "-1",
+          "nonce": "00112233445566778899aabbccddeeff",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    },
+    {
+      "name": "a value as a number",
+      "by": "schema",
+      "record": {
+        "id": "de5eccba1510a4c0945acb0aaf394aad60410a7e4f2c6eedf3f2a27f7f215b05",
+        "body": {
+          "version": 1,
+          "type": "limit_change",
+          "strategy": "SmaStrike-002",
+          "manifest": "1bd85243d319b63bbb9c2635c868fc82e32c005d830a1006077b9ddee1e7ca56",
+          "limit": "max_size",
+          "value": 2,
+          "nonce": "00112233445566778899aabbccddeeff",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    },
+    {
+      "name": "a value with a trailing zero",
+      "by": "schema",
+      "record": {
+        "id": "e7fd2ca4b50e102305aa4cb04d77fa1c3ce17fffbe73259ccb8fcd969b6f0f4b",
+        "body": {
+          "version": 1,
+          "type": "limit_change",
+          "strategy": "SmaStrike-002",
+          "manifest": "1bd85243d319b63bbb9c2635c868fc82e32c005d830a1006077b9ddee1e7ca56",
+          "limit": "max_size",
+          "value": "2.50",
+          "nonce": "00112233445566778899aabbccddeeff",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    },
+    {
+      "name": "an exponent",
+      "by": "schema",
+      "record": {
+        "id": "da1bac08e61e6356fea163aa43640504a310010f8c6792209c5f600a63da7a00",
+        "body": {
+          "version": 1,
+          "type": "limit_change",
+          "strategy": "SmaStrike-002",
+          "manifest": "1bd85243d319b63bbb9c2635c868fc82e32c005d830a1006077b9ddee1e7ca56",
+          "limit": "max_size",
+          "value": "1e3",
+          "nonce": "00112233445566778899aabbccddeeff",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    },
+    {
+      "name": "a value too long",
+      "by": "schema",
+      "record": {
+        "id": "6eeeaf292ac5aaf7759f09802853868f421aab8b9229f8a7c9453efdffd1d6ea",
+        "body": {
+          "version": 1,
+          "type": "limit_change",
+          "strategy": "SmaStrike-002",
+          "manifest": "1bd85243d319b63bbb9c2635c868fc82e32c005d830a1006077b9ddee1e7ca56",
+          "limit": "max_size",
+          "value": "11111111111111111111111111111111111111111",
+          "nonce": "00112233445566778899aabbccddeeff",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    },
+    {
+      "name": "a fraction of an order",
+      "by": "schema",
+      "record": {
+        "id": "cf19372d4643e6c9fbfab6e0acd3ac225d354f4f70cb1c0a7422e15369cfa110",
+        "body": {
+          "version": 1,
+          "type": "limit_change",
+          "strategy": "SmaStrike-002",
+          "manifest": "1bd85243d319b63bbb9c2635c868fc82e32c005d830a1006077b9ddee1e7ca56",
+          "limit": "max_orders_per_day",
+          "value": "2.5",
+          "nonce": "00112233445566778899aabbccddeeff",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    },
+    {
+      "name": "the instruments",
+      "by": "schema",
+      "record": {
+        "id": "13ed183229d5ef9981ef0d9a648396a7d4885555cc12d2bee5ce7c2d42229aea",
+        "body": {
+          "version": 1,
+          "type": "limit_change",
+          "strategy": "SmaStrike-002",
+          "manifest": "1bd85243d319b63bbb9c2635c868fc82e32c005d830a1006077b9ddee1e7ca56",
+          "limit": "instruments",
+          "value": "1",
+          "nonce": "00112233445566778899aabbccddeeff",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    },
+    {
+      "name": "no manifest",
+      "by": "schema",
+      "record": {
+        "id": "aa54c24a1ce28b8dc17096143eff04b237e95a148048aa9bc852689cf237e1b9",
+        "body": {
+          "version": 1,
+          "type": "limit_change",
+          "strategy": "SmaStrike-002",
+          "limit": "max_size",
+          "value": "2.5",
+          "nonce": "00112233445566778899aabbccddeeff",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    },
+    {
+      "name": "every strategy",
+      "by": "schema",
+      "record": {
+        "id": "2cf2669b5a113659a115d5ffb27bb979e0920d7602ff0610c6a4271787265cdb",
+        "body": {
+          "version": 1,
+          "type": "limit_change",
+          "strategy": "*",
+          "manifest": "1bd85243d319b63bbb9c2635c868fc82e32c005d830a1006077b9ddee1e7ca56",
+          "limit": "max_size",
+          "value": "2.5",
+          "nonce": "00112233445566778899aabbccddeeff",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    },
+    {
+      "name": "no expiry",
+      "by": "schema",
+      "record": {
+        "id": "bfea8f725ef6e4db47a671d59654bee07e9a0e1b76d151ce146445721853fe3e",
+        "body": {
+          "version": 1,
+          "type": "limit_change",
+          "strategy": "SmaStrike-002",
+          "manifest": "1bd85243d319b63bbb9c2635c868fc82e32c005d830a1006077b9ddee1e7ca56",
+          "limit": "max_size",
+          "value": "2.5",
+          "nonce": "00112233445566778899aabbccddeeff"
+        }
+      }
+    },
+    {
+      "name": "a nonce too short",
+      "by": "schema",
+      "record": {
+        "id": "0ba5fd5eda652006ed1c3cbb204324103087c07bca950b95ac6b62f14dd617fc",
+        "body": {
+          "version": 1,
+          "type": "limit_change",
+          "strategy": "SmaStrike-002",
+          "manifest": "1bd85243d319b63bbb9c2635c868fc82e32c005d830a1006077b9ddee1e7ca56",
+          "limit": "max_size",
+          "value": "2.5",
+          "nonce": "0011",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    },
+    {
+      "name": "an id that is not the body's hash",
+      "by": "code",
+      "record": {
+        "id": "0000000000000000000000000000000000000000000000000000000000000000",
+        "body": {
+          "version": 1,
+          "type": "limit_change",
+          "strategy": "SmaStrike-002",
+          "manifest": "1bd85243d319b63bbb9c2635c868fc82e32c005d830a1006077b9ddee1e7ca56",
+          "limit": "max_size",
+          "value": "2.5",
+          "nonce": "00112233445566778899aabbccddeeff",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    }
+  ]
+}

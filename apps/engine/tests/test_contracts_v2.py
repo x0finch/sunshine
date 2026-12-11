@@ -15,14 +15,24 @@ from cryptography.hazmat.primitives.serialization import load_der_private_key
 
 from arb.items.codec import body_hash, client_order_id, seal
 from arb.items.contracts import (
+    binding_manifest_problem,
     bundle_problems,
+    close_request_problems,
+    key_binding_problems,
+    key_id,
+    library_key_problems,
+    library_status_problems,
+    limit_change_problems,
     manifest_problems,
+    opened_key_problem,
     order_request_problems,
+    pause_request_problems,
     registration_v2_problems,
     resume_problems,
+    subaccount_uid_problem,
     validator,
 )
-from arb.supervisor.envelope import open_envelope
+from arb.supervisor.envelope import intake_key, open_envelope
 
 VECTORS = pathlib.Path(__file__).resolve().parents[3] / "contracts" / "vectors"
 
@@ -88,6 +98,48 @@ def test_an_invalid_bundle_is_refused(case: dict[str, Any]) -> None:
     assert validator("code_bundle").is_valid(bundle) == (case["by"] == "code")
 
 
+CLOSE_REQUESTS = load("close_request.json")
+
+
+@named(CLOSE_REQUESTS["valid"])
+def test_a_valid_close_request_is_accepted(case: dict[str, Any]) -> None:
+    assert close_request_problems(case["close_request"]) == []
+
+
+@named(CLOSE_REQUESTS["invalid"])
+def test_an_invalid_close_request_is_refused(case: dict[str, Any]) -> None:
+    assert close_request_problems(case["record"]) != []
+    assert validator("close_request").is_valid(case["record"]) == (case["by"] == "code")
+
+
+PAUSE_REQUESTS = load("pause_request.json")
+
+
+@named(PAUSE_REQUESTS["valid"])
+def test_a_valid_pause_request_is_accepted(case: dict[str, Any]) -> None:
+    assert pause_request_problems(case["pause_request"]) == []
+
+
+@named(PAUSE_REQUESTS["invalid"])
+def test_an_invalid_pause_request_is_refused(case: dict[str, Any]) -> None:
+    assert pause_request_problems(case["record"]) != []
+    assert validator("pause_request").is_valid(case["record"]) == (case["by"] == "code")
+
+
+LIMIT_CHANGES = load("limit_change.json")
+
+
+@named(LIMIT_CHANGES["valid"])
+def test_a_valid_limit_change_is_accepted(case: dict[str, Any]) -> None:
+    assert limit_change_problems(case["limit_change"]) == []
+
+
+@named(LIMIT_CHANGES["invalid"])
+def test_an_invalid_limit_change_is_refused(case: dict[str, Any]) -> None:
+    assert limit_change_problems(case["record"]) != []
+    assert validator("limit_change").is_valid(case["record"]) == (case["by"] == "code")
+
+
 RESUMES = load("resume.json")
 
 
@@ -116,6 +168,13 @@ def test_a_valid_registration_is_accepted(case: dict[str, Any]) -> None:
 def test_an_invalid_registration_is_refused(case: dict[str, Any]) -> None:
     assert registration_v2_problems(case["record"]) != []
     assert validator("registration.v2").is_valid(case["record"]) == (case["by"] == "code")
+
+
+@named(REGISTRATIONS["held"])
+def test_a_registration_is_judged_by_what_the_reader_holds(case: dict[str, Any]) -> None:
+    assert registration_v2_problems(case["registration"]) == []
+    manifest = case["registration"]["body"]["manifest"]
+    assert subaccount_uid_problem(manifest, case["held"]) == case["problem"]
 
 
 @named(ITEMS["valid"])
@@ -187,3 +246,91 @@ def test_a_version_1_key_request_or_registration_is_refused() -> None:
     v1 = {k: v for k, v in enable.items() if k != "manifest"}
     v1 = {**v1, "version": 1, "subaccount": "sub-btc-01", "config_hash": "cd" * 32}
     assert not validator("registration.v2").is_valid({"id": body_hash(v1), "body": v1})
+
+
+LIBRARY = load("library_key.json")
+
+
+def test_a_key_id_is_the_hash_of_its_api_key() -> None:
+    for case in LIBRARY["key_ids"]:
+        assert key_id(case["api_key"]) == case["key_id"]
+
+
+def opened(request: dict[str, Any]) -> Any:
+    recipient = request["envelope"]["recipient"]
+    own = intake_key(LIBRARY["private_keys_pkcs8"][recipient])
+    return open_envelope(request["envelope"], own, recipient)
+
+
+@named(LIBRARY["valid"])
+def test_a_valid_library_request_is_accepted(case: dict[str, Any]) -> None:
+    request = case["request"]
+    assert library_key_problems(request) == []
+    if request["body"]["action"] == "add":
+        key = opened(request)
+        assert (key.api_key, key.secret, key.passphrase) == tuple(
+            case["opened"][f] for f in ("apiKey", "secret", "passphrase")
+        )
+        assert opened_key_problem(request["body"], key.api_key) is None
+        other = "supervisor" if request["body"]["recipient"] == "signer" else "signer"
+        with pytest.raises(ValueError):
+            open_envelope(
+                request["envelope"], intake_key(LIBRARY["private_keys_pkcs8"][other]), other
+            )
+
+
+@named(LIBRARY["invalid"])
+def test_an_invalid_library_request_is_refused(case: dict[str, Any]) -> None:
+    assert library_key_problems(case["record"]) != []
+    assert validator("library_key").is_valid(case["record"]) == (case["by"] == "code")
+
+
+@named(LIBRARY["opened"])
+def test_an_add_is_refused_once_open_when_its_key_is_not_the_one_named(
+    case: dict[str, Any],
+) -> None:
+    assert library_key_problems(case["request"]) == []
+    key = opened(case["request"])
+    assert key.api_key == case["opened"]["apiKey"]
+    assert opened_key_problem(case["request"]["body"], key.api_key) == case["problem"]
+
+
+BINDINGS = load("key_binding.json")
+
+
+@named(BINDINGS["valid"])
+def test_a_valid_key_binding_is_accepted_for_the_approved_manifest(case: dict[str, Any]) -> None:
+    binding = case["binding"]
+    assert key_binding_problems(binding) == []
+    hosted = MANIFESTS["valid"][0]
+    assert binding_manifest_problem(binding["body"], hosted["manifest"]) is None
+    library = {c["key_id"] for c in LIBRARY["key_ids"]}
+    assert set(binding["body"]["keys"].values()) <= library
+
+
+@named(BINDINGS["invalid"])
+def test_an_invalid_key_binding_is_refused(case: dict[str, Any]) -> None:
+    assert key_binding_problems(case["record"]) != []
+    assert validator("key_binding").is_valid(case["record"]) == (case["by"] == "code")
+
+
+@named(BINDINGS["held"])
+def test_a_key_binding_is_judged_by_the_manifest_the_reader_approved(
+    case: dict[str, Any],
+) -> None:
+    assert key_binding_problems(case["binding"]) == []
+    assert binding_manifest_problem(case["binding"]["body"], case["manifest"]) == case["problem"]
+
+
+STATUSES = load("library_status.json")
+
+
+@named(STATUSES["valid"])
+def test_a_holders_report_about_a_library_key_is_accepted(case: dict[str, Any]) -> None:
+    assert library_status_problems(case["status"]) == []
+    assert case["status"]["key_id"] in {c["key_id"] for c in LIBRARY["key_ids"]}
+
+
+@named(STATUSES["invalid"])
+def test_a_malformed_report_about_a_library_key_is_refused(case: dict[str, Any]) -> None:
+    assert library_status_problems(case["record"]) != []

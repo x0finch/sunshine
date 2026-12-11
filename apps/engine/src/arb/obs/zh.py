@@ -574,6 +574,16 @@ def read_key_refused(strategy: str, slot: str, reason: str) -> str:
     return f"🔑 只读密钥被拒绝 · {strategy} · {slot}\n{reason}"
 
 
+def resume_held(strategy: str, code: str, seconds: int) -> str:
+    return (
+        f"▶️ 已收到恢复交易请求 · {strategy}\n请求 {code} · {seconds} 秒后生效，之前可在控制台撤销"
+    )
+
+
+def resume_undone(strategy: str, code: str) -> str:
+    return f"↩️ 恢复交易请求已撤销 · {strategy}\n请求 {code} · 状态没有改变"
+
+
 def resume_refused(strategy: str, refusal: str) -> str:
     return f"▶️ 恢复交易被拒绝 · {strategy}\n{refusal}"
 
@@ -582,5 +592,90 @@ def resumed(strategy: str, was: str, seen: str) -> str:
     return f"▶️ 已恢复交易 · {strategy}\n原状态 {was} · {seen}"
 
 
+def request_failing(words: str, strategy: str, error: object) -> str:
+    """A held request whose hold ended could not be carried out; it is tried again each round."""
+    return f"⚠️ {words}未能执行 · {strategy}\n{error}\n每轮重试，直到请求过期"
+
+
+def close_held(strategy: str, code: str, seconds: int) -> str:
+    return (
+        f"🛑 已收到平仓请求 · {strategy}\n"
+        f"请求 {code} · {seconds} 秒后暂停开仓并开始平仓，之前可在控制台撤销"
+    )
+
+
+def close_refused(strategy: str, refusal: str) -> str:
+    return f"🛑 平仓请求被拒绝 · {strategy}\n{refusal}"
+
+
+def close_undone(strategy: str, code: str) -> str:
+    return f"↩️ 平仓请求已撤销 · {strategy}\n请求 {code} · 没有暂停，也没有平仓"
+
+
+def closing(strategy: str, code: str) -> str:
+    return f"🛑 已暂停开仓并开始平仓 · {strategy}\n请求 {code} · 恢复开仓需人工操作"
+
+
+_PAUSE = {"pause": "暂停开仓", "resume": "恢复开仓"}
+
+
+def pause_held(strategy: str, action: str, code: str, seconds: int) -> str:
+    return (
+        f"⏸️ 已收到{_PAUSE[action]}请求 · {strategy}\n"
+        f"请求 {code} · {seconds} 秒后生效，之前可在控制台撤销"
+    )
+
+
+def pause_refused(strategy: str, action: str, refusal: str) -> str:
+    return f"⏸️ {_PAUSE[action]}请求被拒绝 · {strategy}\n{refusal}"
+
+
+def pause_undone(strategy: str, action: str, code: str) -> str:
+    return f"↩️ {_PAUSE[action]}请求已撤销 · {strategy}\n请求 {code} · 没有改变"
+
+
+def pause_done(strategy: str, action: str, code: str) -> str:
+    return f"⏸️ 已{_PAUSE[action]} · {strategy}\n请求 {code}"
+
+
 def receipts_broken(why: str) -> str:
     return f"⛔ 签名机回执链校验失败，所有策略已停止 · {why}\n需人工核查后重启进程管理器"
+
+
+def library_key_refused(fingerprint: str, reason: str) -> str:
+    return f"🔑 密钥库只读密钥被拒绝 · {fingerprint or '未知'}\n{reason}"
+
+
+def library_key_unusable(fingerprint: str, problem: str) -> str:
+    return f"🔑 密钥库只读密钥无法使用 · {fingerprint}\n{problem}"
+
+
+def library_key_venue_refused(fingerprint: str, reason: str) -> str:
+    return f"🔑 密钥库只读密钥复查未通过，已停用 · {fingerprint}\n{reason}"
+
+
+def library_key_not_answered(fingerprint: str) -> str:
+    return f"🔑 密钥库只读密钥复查时交易所无应答，继续使用 · {fingerprint}"
+
+
+def library_key_unreportable(fingerprint: str) -> str:
+    return f"🔑 密钥库只读密钥复查通过，但交易所的应答无法显示，继续使用 · {fingerprint}"
+
+
+def read_key_binding_foreign_row(strategy: str, slot: str) -> str:
+    return f"🔑 密钥绑定中的交易密钥槽发到了监管进程，已忽略（由签名机决定） · {strategy} · {slot}"
+
+
+def read_key_bound(strategy: str, slot: str, fingerprint: str) -> str:
+    return f"🔑 只读密钥已绑定 · {strategy} · {slot}\n指纹 {fingerprint}"
+
+
+def read_key_unbound(strategy: str, slot: str, fingerprint: str, why: str) -> str:
+    return (
+        f"🔑 只读密钥已解除绑定 · {strategy} · {slot}\n"
+        f"指纹 {fingerprint} · {why}\n该密钥槽需重新绑定"
+    )
+
+
+def read_key_binding_refused(strategy: str, reason: str) -> str:
+    return f"🔑 只读密钥绑定被拒绝 · {strategy or '未知'}\n{reason}"

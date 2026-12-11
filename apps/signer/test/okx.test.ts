@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vite-plus/test";
-import { OkxVenue, decimal } from "../src/okx.ts";
+import { OkxVenue, decimal, signedSum } from "../src/okx.ts";
 
 interface Call {
   url: string;
@@ -98,6 +98,42 @@ describe("OKX client", () => {
     });
   });
 
+  it.each([
+    ["null", "null"],
+    ["a list", "[]"],
+    ["code 0 without data", '{"code":"0","msg":""}'],
+    ["data an object", '{"code":"0","data":{"ordId":"1"}}'],
+    ["a row that is a string", '{"code":"0","data":["x"]}'],
+    ["the service did not finish", '{"code":"50004","msg":"timeout"}'],
+  ])("takes a send answered with %s as possibly placed, never as refused", async (_, raw) => {
+    const { v } = venue(() => new Response(raw, { status: 400 }));
+    expect(await v.place({ ...ref, side: "sell", size: "1", price: "1" })).toEqual({
+      kind: "unknown",
+    });
+  });
+
+  it("takes a send refused with a code and no data as refused", async () => {
+    const { v } = venue(() => json({ code: "50113", msg: "Invalid Sign" }, 401));
+    expect(await v.place({ ...ref, side: "sell", size: "1", price: "1" })).toEqual({
+      kind: "refused",
+      reason: "50113 Invalid Sign",
+    });
+  });
+
+  it.each([
+    ["null", "null"],
+    ["code 0 without data", '{"code":"0","msg":""}'],
+    ["data an object", '{"code":"0","data":{"ordId":"1"}}'],
+    ["a row that is a list", '{"code":"0","data":[["live"]]}'],
+    [
+      "a fill that is not a decimal",
+      '{"code":"0","data":[{"ordId":"1","state":"live","accFillSz":"x","avgPx":""}]}',
+    ],
+  ])("takes a query answered with %s as failed", async (_, raw) => {
+    const { v } = venue(() => new Response(raw, { status: 400 }));
+    expect(await v.query(ref)).toEqual({ kind: "failed" });
+  });
+
   it("reads order states", async () => {
     const row = (state: string, accFillSz: string, avgPx: string) =>
       venue(() => json({ code: "0", msg: "", data: [{ ordId: "7", state, accFillSz, avgPx }] })).v;
@@ -164,5 +200,57 @@ describe("contract terms", () => {
       json({ code: "0", msg: "", data: [{ ctVal: "100", ctMult: "1", expTime: "" }] }),
     );
     expect(await v.contractTerms("BTC-USD-SWAP")).toEqual({ size: "100", expiresAt: null });
+  });
+});
+
+describe("a position (#72)", () => {
+  const inst = "BTC-USD-261218-92000-P";
+
+  it("sums the instrument's rows, short as negative, from the account's positions", async () => {
+    const { v, calls } = venue(() =>
+      json({
+        code: "0",
+        msg: "",
+        data: [
+          { instId: inst, pos: "-12", posSide: "net" },
+          { instId: inst, pos: "2.5", posSide: "net" },
+          { instId: "BTC-USD-261218-90000-P", pos: "-40", posSide: "net" },
+        ],
+      }),
+    );
+    expect(await v.position({ subaccount: "sma", instrument: inst })).toBe("-9.5");
+    expect(calls[0]!.url).toContain(`/api/v5/account/positions?instId=${inst}`);
+  });
+
+  it("reads a long/short-mode row by its side, and none as zero", async () => {
+    const short = venue(() =>
+      json({ code: "0", msg: "", data: [{ instId: inst, pos: "3", posSide: "short" }] }),
+    );
+    expect(await short.v.position({ subaccount: "sma", instrument: inst })).toBe("-3");
+    const none = venue(() => json({ code: "0", msg: "", data: [] }));
+    expect(await none.v.position({ subaccount: "sma", instrument: inst })).toBe("0");
+  });
+
+  it("is unknown when the venue fails, refuses or answers something unreadable", async () => {
+    for (const reply of [
+      () => json({}, 503),
+      () => json({ code: "50113", msg: "Invalid sign", data: [] }),
+      () => json({ code: "0", msg: "", data: [{ instId: inst, pos: "a lot" }] }),
+      () => {
+        throw new Error("timeout");
+      },
+    ]) {
+      const { v } = venue(reply);
+      expect(await v.position({ subaccount: "sma", instrument: inst })).toBeNull();
+    }
+  });
+});
+
+describe("signed sums", () => {
+  it("adds signed decimals exactly", () => {
+    expect(signedSum([])).toBe("0");
+    expect(signedSum(["-12", "12"])).toBe("0");
+    expect(signedSum(["0.1", "-0.35", "1"])).toBe("0.75");
+    expect(signedSum(["-0.5"])).toBe("-0.5");
   });
 });

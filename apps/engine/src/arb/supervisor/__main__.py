@@ -23,10 +23,9 @@ from pathlib import Path
 import psycopg
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-from arb.config import Runtime
+from arb.config import Runtime, approval_hold
 from arb.control.operator_bot import OperatorBot, PgOperatorTables
 from arb.control.telegram import TelegramControl
-from arb.items.contracts import read_slots
 from arb.obs.outbox import Outbox
 from arb.rehearsal import refuse_outside_rehearsal
 from arb.runtime.okx_rest import key_config
@@ -38,13 +37,18 @@ from arb.supervisor.agents import (
     publish_approval_passkey,
     publish_risk_files,
 )
+from arb.supervisor.bindings import KeyBindings, ReadKeys
 from arb.supervisor.cgroups import Cgroups
+from arb.supervisor.closes import EngineCloses, PgClosing
 from arb.supervisor.envelope import intake_key
-from arb.supervisor.hosted import HostedLauncher
+from arb.supervisor.held import PgOutcomes, PgSignedRows, PgUndos, strategy_of
+from arb.supervisor.hosted import HostedLauncher, read_key_env
 from arb.supervisor.intake import PgKeyRequestTables, PgRefusals, ReadKeyIntake
+from arb.supervisor.library import LibraryIntake, PgLibraryTables
+from arb.supervisor.pauses import EnginePauses, PgPausing
 from arb.supervisor.procs import Supervisor, child_env
 from arb.supervisor.remote import RemoteLauncher
-from arb.supervisor.resume import EngineResumes, PgResumeTables, PgTradingStates, to_restart
+from arb.supervisor.resume import EngineResumes, PgTradingStates, to_restart
 from arb.supervisor.secrets import PgSecretTables, SecretStore
 from arb.supervisor.strategies import (
     Decisions,
@@ -104,7 +108,9 @@ class PgHalts:
             )
 
 
-def operator_bot(main_dsn: str, now: Callable[[], datetime]) -> OperatorBot | None:
+def operator_bot(
+    main_dsn: str, now: Callable[[], datetime], notify: Callable[[str], None]
+) -> OperatorBot | None:
     """The operator's bot, when the supervisor is the one process that polls the bot token.
 
     `TELEGRAM_CONTROL=supervisor` moves it here from the built-in strategy's node, which then
@@ -124,6 +130,8 @@ def operator_bot(main_dsn: str, now: Callable[[], datetime]) -> OperatorBot | No
         runtime.telegram_viewer_chats,
         runtime.dry_run,
         now,
+        hold=approval_hold(),
+        notify=notify,
     )
     TelegramControl(runtime.telegram_token, bot).start()
     return bot
@@ -190,22 +198,55 @@ def run() -> None:
         ),
     )
     demo = os.environ.get("ARB_ENV", "demo").lower() != "live"
+    supervisor_intake_key = intake_key(_required("SUPERVISOR_INTAKE_KEY"))
+    check_key = lambda key: key_config(key.api_key, key.secret, key.passphrase, demo)  # noqa: E731
+    library_tables = PgLibraryTables(main_dsn)
+    # A strategy's read slots use the library keys a human bound to them.
+    bindings = KeyBindings(
+        library_tables,
+        secrets,
+        approval_passkey,
+        now,
+        check_key,
+        lambda text: outbox.message(text),
+        book.live_manifest,
+        book.approved_manifest,
+    )
+    library = LibraryIntake(
+        library_tables,
+        secrets,
+        supervisor_intake_key,
+        approval_passkey,
+        now,
+        check_key,
+        lambda text: outbox.message(text),
+        bindings,
+    )
+    read_keys = ReadKeys(secrets, bindings)
     intake = ReadKeyIntake(
         PgKeyRequestTables(item_store),
         secrets,
         tables,
-        intake_key(_required("SUPERVISOR_INTAKE_KEY")),
+        supervisor_intake_key,
         approval_passkey,
         book.approved_manifest,
         now,
-        lambda key: key_config(key.api_key, key.secret, key.passphrase, demo),
+        check_key,
         PgRefusals(main_dsn),
         lambda text: outbox.message(text),
+        library,
+        bindings,
     )
     engine_item_store = _required("ITEM_STORE_ENGINE_URL")
     # Root only to start children: every child drops to an unprivileged uid first.
     outbox = Outbox(os.environ.get("TELEGRAM_BOT_TOKEN"), os.environ.get("TELEGRAM_CHAT_ID"))
     outbox.start()
+    try:
+        held = [s for s in library.start() if s.state == "stored"]
+        log.info(f"key library: {len(held)} read-only keys held")
+    except Exception:
+        # Reported only: a key that does not open fills no slot (`ReadKeys`).
+        log.exception("the key library could not be read")
     supervisor = Supervisor(PgHalts(main_dsn), now, sandbox.unprivileged_spawn, outbox.message)
     metrics_port = int(os.environ.get("METRICS_PORT", "9091"))
     ports: dict[str, int] = {}
@@ -234,6 +275,7 @@ def run() -> None:
         refusal,
         cgroups,
         metrics_port=port_of,
+        read_keys=read_keys,
     )
     python = [sys.executable, "-m"]
     stand_ins = rehearsal_stand_ins(os.environ)
@@ -260,15 +302,16 @@ def run() -> None:
             strategy.approved_hash,
             strategy.subaccount,
             manifests,
-            lambda slot: secrets.has_read_key(strategy.id, slot),
+            lambda slot: read_keys.version_2(strategy.id, slot),
+            lambda slot: read_keys.binding(strategy.id, slot),
         )
         if not isinstance(run, AgentRun):
             if waiting.get(strategy.id) != run:
                 waiting[strategy.id] = run
                 log.warning(f"{strategy.id} manifest {strategy.approved_hash[:12]}: {run}")
             return None
-        key = secrets.read_key(strategy.id, read_slots(run.manifest)[0])
-        if key is None:
+        key = read_key_env(read_keys, strategy.id, run.manifest)
+        if not key:
             return None
         return child_env(
             base,
@@ -278,23 +321,56 @@ def run() -> None:
                 "ARB_SUBACCOUNT": strategy.subaccount,
                 "ITEM_STORE_URL": engine_item_store,
                 "ARB_ITEM_KEY_SEED": secrets.item_key_seed(strategy.id)[0],
-                "OKX_API_KEY": key.api_key,
-                "OKX_API_SECRET": key.secret,
-                "OKX_API_PASSPHRASE": key.passphrase,
+                **key,
                 # Its network reaches only its databases and the venue: nothing to scrape.
                 "METRICS_PORT": "",
             },
         )
 
+    # Every passkey-signed operator action is held, and can be undone, before it acts (#72).
+    hold = approval_hold()
+    undos = PgUndos(item_store)
+    # What became of each request, for the console's run page; display only.
+    outcomes = PgOutcomes(item_store)
     resumes = EngineResumes(
-        PgResumeTables(item_store),
+        PgSignedRows(item_store, "resumes"),
+        undos,
         PgTradingStates(main_dsn),
         tables,
         approval_passkey,
+        hold,
         now,
         outbox.message,
+        outcomes,
     )
-    bot = operator_bot(main_dsn, now)
+    # A human's signed close request: held, then a pause and the warden's close.
+    closes = EngineCloses(
+        PgSignedRows(item_store, "close_requests"),
+        undos,
+        PgClosing(main_dsn),
+        tables,
+        approval_passkey,
+        hold,
+        lambda strategy: strategy in running,
+        now,
+        outbox.message,
+        outcomes,
+    )
+    # A human's signed pause or resume of new positions: held, then strategy_pause.
+    pauses = EnginePauses(
+        PgSignedRows(item_store, "pause_requests"),
+        undos,
+        PgPausing(main_dsn),
+        tables,
+        approval_passkey,
+        hold,
+        lambda strategy: strategy in running,
+        now,
+        outbox.message,
+        outcomes,
+        book.put_live,
+    )
+    bot = operator_bot(main_dsn, now, outbox.message)
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
     signal.signal(signal.SIGINT, lambda *_: stop.set())
@@ -318,9 +394,12 @@ def run() -> None:
                     remotes.start(strategy.id, functools.partial(remote_env, strategy))
             for strategy_id in intake.tick():
                 launcher.restart(strategy_id)
-            # A resumed state is read when a process starts: stop them, the next pass starts
-            # them again, through the same start check as any start.
-            for name in to_restart(resumes.tick(), running):
+            # A resumed state, or a read slot bound, unbound or refused by the venue, is read
+            # when a process starts: stop them, the next pass starts them again, through the
+            # same start check as any start; a slot without a key then waits.
+            for name in to_restart(
+                [*(strategy_of(r.body) for r in resumes.tick()), *bindings.tick()], running
+            ):
                 launcher.stop(name)
                 remotes.stop(name)
                 ports.pop(name, None)
@@ -332,6 +411,16 @@ def run() -> None:
             # The strategy list and key intake are off the order path: report it and keep
             # what runs running.
             log.exception("strategy list or key intake failed")
+        # A human's close and pause each in their own try, so a failure elsewhere in this
+        # round never keeps them waiting.
+        try:
+            closes.tick()
+        except Exception:
+            log.exception("close requests failed")
+        try:
+            pauses.tick()
+        except Exception:
+            log.exception("pause requests failed")
         supervisor.tick()
         stop.wait(TICK_SECS)
     supervisor.stop_all()

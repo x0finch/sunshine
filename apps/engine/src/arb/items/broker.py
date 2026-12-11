@@ -47,19 +47,24 @@ class SignerBroker:
             parent = intent.parent or self._opened.get(instrument)
             if parent is None:
                 raise RuntimeError(f"no open item on record for {instrument}; cannot close it")
-            item = self._client.submit(
-                {"kind": "close", "parent": parent, "order": order}, intent.request_id
-            )
+            action: dict[str, object] = {"kind": "close", "parent": parent, "order": order}
+            if intent.close_request is not None:
+                action["close_request"] = intent.close_request
+            item = self._client.submit(action, intent.request_id)
         self._live.add(item)
         self._orders[item] = SentOrder(instrument, order["side"], intent.contracts)
         return item
 
     def reprice(self, order_id: str, intent: OrderIntent) -> str:
         """A new price for a working order; the signer cancels and replaces it at the venue."""
-        item = self._client.submit(
-            {"kind": "reprice", "parent": order_id, "price": decimal_text(intent.limit_price)},
-            intent.request_id,
-        )
+        action: dict[str, object] = {
+            "kind": "reprice",
+            "parent": order_id,
+            "price": decimal_text(intent.limit_price),
+        }
+        if intent.close_request is not None:
+            action["close_request"] = intent.close_request
+        item = self._client.submit(action, intent.request_id)
         self._replaced(order_id, item, intent.contract.instrument_id)
         return item
 

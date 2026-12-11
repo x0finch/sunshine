@@ -77,14 +77,21 @@ jobs:
         run: |
           echo "enabled: $(cat /sys/module/apparmor/parameters/enabled 2>/dev/null || echo absent)"
           sudo aa-status 2>&1 | head -5 || true
+      # A pull request's run is also recorded, slowed down and with captions, so a reviewer can
+      # watch the human's path; Release's run is not.
+      - name: ffmpeg for the recording
+        if: github.event_name == 'pull_request'
+        run: command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
       - name: rehearsal
         run: |
           mkdir -p "$REHEARSAL_DIR"
+          if [ -n "$RECORD" ]; then export REHEARSAL_VIDEO="$RUNNER_TEMP/rehearsal-video"; mkdir -p "$REHEARSAL_VIDEO"; fi
           NODE_PATH=$(npm root -g) bash ops/rehearsal/run.sh
         env:
           REHEARSAL_PG: postgresql://postgres@localhost:5432
           REHEARSAL_DIR: ${{ runner.temp }}/rehearsal
           REHEARSAL_STRICT: "1"
+          RECORD: ${{ github.event_name == 'pull_request' && '1' || '' }}
       # The report and the logs only: the run's throwaway keys stay on the runner.
       - if: always()
         uses: actions/upload-artifact@v4
@@ -94,4 +101,11 @@ jobs:
             ${{ runner.temp }}/rehearsal/checks.txt
             ${{ runner.temp }}/rehearsal/*.log
             ${{ runner.temp }}/rehearsal/*.png
+          if-no-files-found: ignore
+      # The recording shows only the simulator's made-up keys (`sim-trade-…`) against the fake OKX.
+      - if: always() && github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: rehearsal-video
+          path: ${{ runner.temp }}/rehearsal-video/rehearsal.mp4
           if-no-files-found: ignore

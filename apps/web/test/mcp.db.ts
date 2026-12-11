@@ -31,6 +31,7 @@ import { PgConsoleTables } from "@/lib/server/tables";
 import { remote } from "./helpers/agent-reads.ts";
 import {
   agentStrategy,
+  asAdmin,
   freshDatabases,
   listen,
   useDatabases,
@@ -68,6 +69,7 @@ let host: Host;
 /** What the strategy's host does while the console waits for its answer. */
 let hostRound: () => Promise<void> = async () => {};
 let subaccounts = 0;
+const main = (text: string) => asAdmin(store.mainAdmin, text);
 
 function recorded(service: ConsoleService): ConsoleService {
   return new Proxy(service, {
@@ -386,6 +388,16 @@ describe("the tools an agent is offered", () => {
     expect(described("submit_order_request")).toContain("passkey approval");
     expect(described("submit_order_request")).toContain("10-second hold");
   });
+
+  test("name every field a manifest needs, the subaccount's uid included", async () => {
+    const url = await endpoint();
+    const a = await identity();
+
+    const { tools } = await (await connect(url, a.token)).listTools();
+    const input = tools.find((t) => t.name === "submit_manifest")?.inputSchema;
+
+    expect(JSON.stringify(input?.properties?.manifest)).toContain("subaccount_uid");
+  });
 });
 
 describe("an identity that is no longer good", () => {
@@ -642,6 +654,120 @@ describe("scopes", () => {
   });
 });
 
+describe("what the human rejected on the approvals page", () => {
+  const human = () =>
+    new ConsoleService(new PgConsoleTables(mainPool(), itemStore()), undefined, async () => {});
+
+  test("an order reads as rejected by the human, with the reason, and is listed so", async () => {
+    const url = await endpoint();
+    const a = await identity(["read", "trade"]);
+    await liveRemote("Remote-R1", a.id);
+    const request = {
+      version: 1,
+      type: "order_request",
+      strategy: "Remote-R1",
+      request_id: "req-00000001",
+      slot: "main-trade",
+      action: {
+        kind: "open",
+        order: { instrument: "BTC-USD-261218-92000-P", side: "sell", size: "1", price: "0.0155" },
+      },
+    };
+    let placed = "";
+    hostRound = async () => {
+      for (const w of (await host.waiting()).filter((w) => w.strategy === "Remote-R1"))
+        placed = await host.place(w.strategy, w.request_id, w.body.action, {
+          expires_at: new Date(Date.now() + 60_000).toISOString(),
+        });
+    };
+    const client = await connect(url, a.token);
+    await client.callTool({ name: "submit_order_request", arguments: { request } });
+
+    await human().rejectItem(HUMAN, { item: placed, reason: "too far from the mark" });
+    const read = JSON.parse(
+      textOf(
+        await client.callTool({
+          name: "get_order_request",
+          arguments: { strategy: "Remote-R1", request_id: "req-00000001" },
+        }),
+      ),
+    );
+    const listed = JSON.parse(
+      textOf(
+        await client.callTool({
+          name: "list_order_requests",
+          arguments: { strategy: "Remote-R1" },
+        }),
+      ),
+    );
+
+    expect(read).toMatchObject({ status: "rejected_by_human", order_id: placed });
+    expect(read.events.at(-1)).toMatchObject({
+      status: "rejected_by_human",
+      detail: "too far from the mark",
+    });
+    expect(listed[0]).toEqual(read);
+  });
+
+  test("a version reads as rejected, with the reason, and cannot be asked for again", async () => {
+    const url = await endpoint();
+    const a = await identity(["read", "propose"]);
+    await liveRemote("Remote-R2", a.id);
+    const [approved] = (await asAdmin(
+      store.mainAdmin,
+      "SELECT hash, body FROM manifests WHERE strategy = 'Remote-R2'",
+    )) as { hash: string; body: Manifest }[];
+    const next = { ...approved.body, title: "the next one", previous: approved.hash } as Manifest;
+    const hNext = manifestHash(next);
+    await asAdmin(
+      store.mainAdmin,
+      "INSERT INTO manifests (hash, strategy, body, submitted_by) VALUES ($1, 'Remote-R2', $2, $3)",
+      [hNext, JSON.stringify(next), a.id],
+    );
+    const client = await connect(url, a.token);
+    await client.callTool({
+      name: "request_enable",
+      arguments: { strategy: "Remote-R2", manifest: hNext },
+    });
+
+    await human().rejectManifest(HUMAN, { manifest: hNext, reason: "no new hosts" });
+    const read = JSON.parse(
+      textOf(await client.callTool({ name: "get_strategy", arguments: { strategy: "Remote-R2" } })),
+    );
+    const again = await client.callTool({
+      name: "request_enable",
+      arguments: { strategy: "Remote-R2", manifest: hNext },
+    });
+
+    expect(read.versions.find((v: { hash: string }) => v.hash === hNext).rejected).toMatchObject({
+      reason: "no new hosts",
+    });
+    expect(read.versions.find((v: { hash: string }) => v.hash === approved.hash).rejected).toBe(
+      null,
+    );
+    expect(read.state.state).not.toBe("new_version");
+    expect(again.isError).toBe(true);
+    expect(textOf(again)).toBe(
+      "Refused (403): a human rejected this version; submit a new one to be reviewed",
+    );
+  });
+
+  test("an agent has no tool that rejects, approves or undoes a rejection", async () => {
+    const url = await endpoint();
+    const a = await identity();
+
+    const { tools } = await (await connect(url, a.token)).listTools();
+    const reject = await post(url, a.token, "reject", { item: HASH });
+
+    expect(tools.map((t) => t.name).filter((n) => /reject|refus|declin/i.test(n))).toEqual([]);
+    expect(await reject.text()).toContain("Tool reject not found");
+    expect(calls.map((c) => c.method)).not.toContain("rejectItem");
+    expect(
+      await asAdmin(store.mainAdmin, "SELECT 1 FROM web.rejection WHERE target = $1", [HASH]),
+    ).toEqual([]);
+  });
+});
+
 describe("what the console refuses", () => {
   test("reaches the agent with the reason", async () => {
     const url = await endpoint();
@@ -671,6 +797,26 @@ describe("what the console refuses", () => {
     expect(textOf(missing)).toBe("Refused (404): not found: Other-1");
     expect(textOf(notLive)).toBe("Refused (403): Idle-1 is not live: a human has not approved it");
     expect(textOf(invalid)).toMatch(/^Refused \(400\): not a manifest: /);
+  });
+
+  test("refuses a manifest on another strategy's subaccount uid under a name of its own", async () => {
+    const url = await endpoint();
+    const [a, b] = [await identity(), await identity()];
+    await liveRemote("Held-1", a.id);
+    const held = remote({ id: "Held-1" }).subaccount_uid as string;
+    const client = await connect(url, b.token);
+    const before = await main("SELECT count(*)::int AS n FROM manifests");
+
+    const result = await client.callTool({
+      name: "submit_manifest",
+      arguments: { manifest: remote({ id: "Taker-1", subaccount: "sub-taker-1" }) },
+    });
+
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toBe(`Refused (400): subaccount uid ${held} is another strategy's`);
+    expect(textOf(result)).not.toContain("Held-1");
+    expect(await main("SELECT count(*)::int AS n FROM manifests")).toEqual(before);
+    expect(await main("SELECT 1 FROM strategies WHERE id = 'Taker-1'")).toEqual([]);
   });
 
   test("tells the agent nothing of a database that fails, and that sending again is safe", async () => {

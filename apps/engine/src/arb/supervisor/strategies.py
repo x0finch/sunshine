@@ -232,6 +232,20 @@ def subaccount_owner(strategy: Strategy, others: Iterable[Strategy]) -> str | No
     return None
 
 
+def held_manifests(
+    strategies: Iterable[Strategy], store: ManifestStore
+) -> dict[str, dict[str, Any] | None]:
+    """The manifest last approved for each strategy, live or taken off, as the uid rule reads it.
+
+    Only a manifest names a uid, so a retired `rule` row holds none, as it holds no subaccount.
+    """
+    return {
+        s.id: stored_manifest(store, s.approved_hash)
+        for s in strategies
+        if s.kind != "rule" and s.approved_hash is not None
+    }
+
+
 class StrategyBook:
     """Keeps the strategy list in step: item keys made, registrations applied."""
 
@@ -284,6 +298,7 @@ class StrategyBook:
                         strategy.item_public_key,
                         strategy.approved_hash,
                         subaccount_owner(strategy, current.values()),
+                        held_manifests(current.values(), self._manifests),
                     )
                 reason = check_registration_v2(
                     row.id,
@@ -314,6 +329,21 @@ class StrategyBook:
         rid = s.approved_registration
         approval = None if rid is None or self._decisions is None else self._decisions.of(rid)
         return runs(Facts(enabled=s.enabled, approved=s.approved_hash, approval=approval))
+
+    def put_live(self, strategy: str) -> bool:
+        """Whether this is an agent strategy put live, running or not."""
+        return any(
+            s.id == strategy and s.kind == "agent" and s.enabled for s in self._strategies.rows()
+        )
+
+    def live_manifest(self, strategy: str) -> dict[str, Any] | None:
+        """The approved manifest of an enabled agent strategy; None when it is off."""
+        if self._manifests is None:
+            return None
+        for s in self._strategies.rows():
+            if s.id == strategy and s.kind == "agent" and s.enabled and s.approved_hash:
+                return stored_manifest(self._manifests, s.approved_hash)
+        return None
 
     def approved_manifest(self, strategy: str) -> dict[str, Any] | None:
         """The manifest last approved for an agent strategy, as stored under its hash."""

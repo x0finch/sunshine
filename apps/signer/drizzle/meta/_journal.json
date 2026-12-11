@@ -99,6 +99,55 @@
       "when": 1796934706210,
       "tag": "0013_signer_passkey",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1796956991362,
+      "tag": "0014_library_status",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1796958767071,
+      "tag": "0015_key_bindings",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1796981764257,
+      "tag": "0016_close_requests",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1796984684225,
+      "tag": "0017_request_undos",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1796985851567,
+      "tag": "0018_pause_requests",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1796988809581,
+      "tag": "0019_request_outcomes",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1796992495012,
+      "tag": "0020_limit_changes",
+      "breakpoints": true
     }
   ]
 }

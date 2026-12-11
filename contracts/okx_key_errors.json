@@ -1,0 +1,34 @@
+{
+  "description": "OKX error codes that are a definite answer that an API key cannot be used: a holder that gets one when it asks about a key (`GET /api/v5/account/config`) refuses the key as it refuses one that can withdraw. Every other non-zero code, a timeout, a dropped connection or an HTTP 5xx is no answer. Each code is quoted from the source with the reason a holder gives; a reason names the check and nothing of the key.",
+  "source": "https://www.okx.com/docs-v5/en/#error-code-rest-api-public — Error Code > REST API > Public > API Class and General Class, read 2026-12-11",
+  "codes": {
+    "50007": { "okx": "User blocked.", "reason": "OKX blocked the key's account" },
+    "50008": {
+      "okx": "User doesn't exist.",
+      "reason": "OKX says the key's account does not exist"
+    },
+    "50100": {
+      "okx": "API frozen, please contact customer service.",
+      "reason": "OKX froze the key"
+    },
+    "50101": {
+      "okx": "APIKey does not match current environment.",
+      "reason": "the key is not for this OKX environment (live or demo)"
+    },
+    "50105": {
+      "okx": "Request header \"OK-ACCESS-PASSPHRASE\" incorrect.",
+      "reason": "OKX says the key's passphrase is wrong"
+    },
+    "50110": {
+      "okx": "Your IP {param0} is not included in your API key's IP whitelist.",
+      "reason": "the key's IP whitelist does not admit this machine"
+    },
+    "50111": { "okx": "Invalid OK-ACCESS-KEY.", "reason": "OKX does not know the key" },
+    "50113": { "okx": "Invalid signature.", "reason": "OKX says the key's secret does not sign" },
+    "50119": { "okx": "API key doesn't exist", "reason": "OKX says the key does not exist" },
+    "50120": {
+      "okx": "This API key doesn't have permission to use this function",
+      "reason": "OKX says the key may not read its account"
+    }
+  }
+}
