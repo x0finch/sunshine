@@ -133,3 +133,25 @@ const REQUEST = { applied: "已生效", undone: "已撤销，未生效", refused
 
 export const requestOutcome = (code: string, kind: keyof typeof REQUEST, detail?: string) =>
   `${code}\n${REQUEST[kind]}${detail === undefined ? "" : `：${detail}`}`;
+
+const LIBRARY = { stored: "已加入密钥库", removed: "已从密钥库移除" } as const;
+
+/**
+ * A key library add or remove that took effect. Only what OKX reported and the signer checked:
+ * the fingerprint, the account and the key's OKX note, never key material.
+ */
+export const libraryOutcome = (
+  code: string,
+  fingerprint: string,
+  kind: keyof typeof LIBRARY,
+  reported: { uid: string; okx_label: string } | null,
+) =>
+  [
+    `交易密钥 ${code}`,
+    `指纹 ${fingerprint}` +
+      (reported === null
+        ? ""
+        : ` · UID ${reported.uid}` +
+          (reported.okx_label === "" ? "" : ` · OKX 备注 ${oneLine(reported.okx_label, 100)}`)),
+    LIBRARY[kind],
+  ].join("\n");

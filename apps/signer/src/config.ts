@@ -2,6 +2,7 @@
 // store: the human's passkey and the rules. Strategies are registered at run time, each by a
 // passkey-signed registration the signer verifies itself (registration.ts).
 import { readFileSync } from "node:fs";
+import { isIP } from "node:net";
 import { publicKeyFromHex } from "./codec.ts";
 import { spkiToCose } from "./passkey.ts";
 import type { PasskeyConfig } from "./passkey.ts";
@@ -22,6 +23,11 @@ interface ConfigFile {
   approval_hold_seconds?: number;
   /** Optional: strategies are normally registered by a human's passkey from the console. */
   strategies?: Record<string, { publicKey: string; subaccount: string; slots?: string[] }>;
+  /**
+   * The addresses the signer reaches OKX from. A key added to the key library must be bound to
+   * exactly these; absent, every library add is refused.
+   */
+  egress_ips?: string[];
 }
 
 export interface SignerConfig {
@@ -31,6 +37,8 @@ export interface SignerConfig {
   rules: Rules;
   holdMs: number;
   strategies: Map<string, StrategyConfig>;
+  /** Null when not configured: then no key enters the key library. */
+  egressIps: string[] | null;
 }
 
 export function loadConfig(path: string): SignerConfig {
@@ -40,11 +48,26 @@ export function loadConfig(path: string): SignerConfig {
 /**
  * The config on Fly, from the environment, with no file and no volume: SIGNER_ENV (preview or
  * release) and APPROVAL_PASSKEY, the same JSON the engine takes, as the console's passkey page
- * shows it. No rules: every strategy's limits come from its passkey-approved manifest.
+ * shows it, and SIGNER_EGRESS_IPS, the signer's egress addresses separated by commas. No rules:
+ * every strategy's limits come from its passkey-approved manifest.
  */
 export function configFromEnv(env: Record<string, string | undefined>): SignerConfig {
   const passkey = env.APPROVAL_PASSKEY ? JSON.parse(env.APPROVAL_PASSKEY) : undefined;
-  return parseConfig(JSON.stringify({ env: env.SIGNER_ENV, passkey }));
+  const egress_ips = env.SIGNER_EGRESS_IPS ? env.SIGNER_EGRESS_IPS.split(",") : undefined;
+  return parseConfig(JSON.stringify({ env: env.SIGNER_ENV, passkey, egress_ips }));
+}
+
+/** The configured egress addresses, or null for none; a value that is not an address stops the start. */
+function egressIps(value: unknown): string[] | null {
+  if (value === undefined) return null;
+  if (!Array.isArray(value)) throw new Error("egress_ips must be a list of IP addresses");
+  const ips = value.map((ip: unknown) => (typeof ip === "string" ? ip.trim() : ip));
+  for (const ip of ips) {
+    if (typeof ip !== "string" || isIP(ip) === 0) {
+      throw new Error(`egress_ips: ${String(ip)} is not an IP address`);
+    }
+  }
+  return ips.length === 0 ? null : [...new Set(ips as string[])];
 }
 
 export function parseConfig(text: string): SignerConfig {
@@ -77,5 +100,12 @@ export function parseConfig(text: string): SignerConfig {
     const { publicKeySpki, ...rest } = file.passkey;
     passkey = { ...rest, publicKey: spkiToCose(publicKeySpki) };
   }
-  return { env: file.env, passkey, rules: file.rules ?? {}, holdMs: hold * 1000, strategies };
+  return {
+    env: file.env,
+    passkey,
+    rules: file.rules ?? {},
+    holdMs: hold * 1000,
+    strategies,
+    egressIps: egressIps(file.egress_ips),
+  };
 }

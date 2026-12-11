@@ -463,3 +463,133 @@ describe("resumes and the signer's status", () => {
     ).rejects.toThrow(/permission denied/);
   });
 });
+
+describe("the key library", () => {
+  const insert =
+    "INSERT INTO key_requests (id, recipient, role, body, envelope, credential_id, " +
+    "authenticator_data, client_data_json, signature) VALUES ($1,$2,$3,$4,$5,'c','a','d','s')";
+  const add = { type: "library_key", action: "add", recipient: "signer" };
+  const remove = { type: "library_key", action: "remove", recipient: "signer" };
+  const envelope = { recipient: "signer", epk: "e", iv: "i", ct: "c" };
+  const status =
+    "INSERT INTO library_status (key_id, holder, venue, state, reason, checked_at, request, " +
+    "uid, is_main, perm, ip, okx_label, acct_type) VALUES ($1, 'signer', 'okx', $2, $3, now(), " +
+    "$4, $5, $6, $7, $8, $9, $10)";
+  const stored = (keyId: string) => [
+    keyId,
+    "stored",
+    null,
+    "a".repeat(64),
+    "448811",
+    false,
+    ["read_only", "trade"],
+    ["203.0.113.7"],
+    "sun-trade",
+    "1",
+  ];
+
+  it("lets the console insert an add with its envelope and a remove without one, to the signer", async () => {
+    await asRole(store.url, "item_console", insert, [
+      "7".repeat(64),
+      "signer",
+      "library",
+      add,
+      envelope,
+    ]);
+    await asRole(store.url, "item_console", insert, [
+      "8".repeat(64),
+      "signer",
+      "library",
+      remove,
+      null,
+    ]);
+    const signer = await asRole(
+      store.url,
+      "item_signer",
+      "SELECT id FROM key_requests WHERE role = 'library' ORDER BY id",
+    );
+    expect(signer.rows).toEqual([{ id: "7".repeat(64) }, { id: "8".repeat(64) }]);
+  });
+
+  it.each([
+    ["an add without its envelope", "signer", "library", add, null],
+    ["a remove with an envelope", "signer", "library", remove, envelope],
+    [
+      "a row whose recipient is not the body's",
+      "signer",
+      "library",
+      { ...add, recipient: "supervisor" },
+      envelope,
+    ],
+    [
+      "a library row to the supervisor, which does not take them yet",
+      "supervisor",
+      "library",
+      { ...add, recipient: "supervisor" },
+      envelope,
+    ],
+    ["a library request under a slot's role", "signer", "main-trade", add, envelope],
+    ["a version 2 key request without an envelope", "signer", "main-trade", { version: 2 }, null],
+    ["a version 1 key request without an envelope", "signer", "trade", {}, null],
+  ])("refuses %s", async (_, recipient, role, body, env) => {
+    await expect(
+      asRole(store.url, "item_console", insert, ["9".repeat(64), recipient, role, body, env]),
+    ).rejects.toThrow(/key_requests_route/);
+  });
+
+  it("never lets the console read a key request, its envelope least of all", async () => {
+    for (const columns of ["envelope", "id, body", "*"]) {
+      await expect(
+        asRole(store.url, "item_console", `SELECT ${columns} FROM key_requests`),
+      ).rejects.toThrow(/permission denied/);
+    }
+  });
+
+  it("is reported by the signer, read by the console, and written by nobody else", async () => {
+    await asRole(store.url, "item_signer", status, stored("1".repeat(64)));
+    await asRole(
+      store.url,
+      "item_signer",
+      "UPDATE library_status SET state = 'removed' WHERE key_id = $1",
+      ["1".repeat(64)],
+    );
+    const shown = await asRole(
+      store.url,
+      "item_console",
+      "SELECT key_id, state FROM library_status",
+    );
+    expect(shown.rows).toEqual([{ key_id: "1".repeat(64), state: "removed" }]);
+    await expect(asRole(store.url, "item_console", status, stored("2".repeat(64)))).rejects.toThrow(
+      /permission denied/,
+    );
+    await expect(
+      asRole(store.url, "item_console", "UPDATE library_status SET state = 'stored'"),
+    ).rejects.toThrow(/permission denied/);
+    await expect(asRole(store.url, "item_console", "DELETE FROM library_status")).rejects.toThrow(
+      /permission denied/,
+    );
+    for (const role of ["item_engine", "item_supervisor"]) {
+      await expect(asRole(store.url, role, "SELECT * FROM library_status")).rejects.toThrow(
+        /permission denied/,
+      );
+    }
+  });
+
+  it("refuses a status no holder may report", async () => {
+    const mainStored = stored("3".repeat(64));
+    mainStored[5] = true;
+    await expect(asRole(store.url, "item_signer", status, mainStored)).rejects.toThrow(
+      /library_status_stored/,
+    );
+    const refusedWithoutReason = stored("4".repeat(64));
+    refusedWithoutReason[1] = "refused";
+    await expect(asRole(store.url, "item_signer", status, refusedWithoutReason)).rejects.toThrow(
+      /library_status_reason/,
+    );
+    const halfReported = stored("5".repeat(64));
+    halfReported[9] = null;
+    await expect(asRole(store.url, "item_signer", status, halfReported)).rejects.toThrow(
+      /library_status_reported/,
+    );
+  });
+});

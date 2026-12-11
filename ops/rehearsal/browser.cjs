@@ -144,8 +144,12 @@ async function type(locator, text) {
   await page.waitForURL(`${base}/`);
   log("signed in with the passkey just registered");
 
-  // Signing out and in again: the console now offers sign-in only.
-  await page.context().clearCookies();
+  // Signing out and in again: the session ends and the console now offers sign-in only.
+  await page.getByRole("button", { name: "登出" }).click();
+  await page.waitForURL(`${base}/login`);
+  await page.goto(`${base}/`);
+  await page.waitForURL(`${base}/login`);
+  log("signed out");
   await go(page, `${base}/login`, "2. Sign in again with the same passkey");
   if ((await page.getByRole("button", { name: "创建通行密钥" }).count()) !== 0) {
     throw new Error("a set-up console still offers to create a passkey");

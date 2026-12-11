@@ -2,7 +2,11 @@ import { createPublicKey, generateKeyPairSync } from "node:crypto";
 import { drizzle } from "drizzle-orm/node-postgres";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
-import { clientOrderId, seal } from "../src/codec.ts";
+import { bodyHash, clientOrderId, seal } from "../src/codec.ts";
+import { keyId, type LibraryKeyAdd } from "../src/contracts.ts";
+import { envelopeHash, sealEnvelope } from "../src/intake.ts";
+import { LibraryIntake } from "../src/library.ts";
+import { VenueBook } from "../src/okx.ts";
 import { Signer } from "../src/signer.ts";
 import { PgItemStore } from "../src/store/pg.ts";
 import type { ItemBody } from "../src/types.ts";
@@ -136,6 +140,94 @@ describe("signer on PostgreSQL", () => {
     const tampered = build(pool, venue, local, alerts);
     await tampered.start();
     expect(tampered.halted).toMatch(/bad signature/);
+    await pool.end();
+    await statePool.end();
+  });
+});
+
+describe("the key library on PostgreSQL", () => {
+  it("takes a console's add, stores it sealed in the signer's own database and reports it to the console", async () => {
+    const intake = generateKeyPairSync("ec", { namedCurve: "P-256" });
+    const spki = intake.publicKey.export({ format: "der", type: "spki" }).toString("base64");
+    const key = { apiKey: "ak-db-1", secret: "sk-db-1", passphrase: "pp-db-1" };
+    const envelope = sealEnvelope(key, "signer", spki);
+    const body: LibraryKeyAdd = {
+      version: 1,
+      type: "library_key",
+      action: "add",
+      venue: "okx",
+      key_id: keyId(key.apiKey),
+      recipient: "signer",
+      envelope: envelopeHash(envelope),
+      nonce: "ab".repeat(16),
+      expires_at: "2026-12-08T09:10:00Z",
+    };
+    const id = bodyHash({ ...body });
+    const a = passkey.approve(id);
+    await asRole(
+      db.url,
+      "item_console",
+      "INSERT INTO key_requests (id, recipient, role, body, envelope, credential_id, " +
+        "authenticator_data, client_data_json, signature) VALUES ($1,'signer','library',$2,$3,$4,$5,$6,$7)",
+      [id, body, envelope, a.credentialId, a.authenticatorData, a.clientDataJson, a.signature],
+    );
+    const pool = new pg.Pool({ connectionString: signerUrl, max: 2 });
+    const statePool = new pg.Pool({ connectionString: ownUrl, max: 2 });
+    const venues = new VenueBook({
+      demo: true,
+      fetch: (async () =>
+        new Response(
+          JSON.stringify({
+            code: "0",
+            msg: "",
+            data: [
+              {
+                perm: "read_only,trade",
+                ip: "203.0.113.7",
+                uid: "448811",
+                mainUid: "448800",
+                label: "sun-trade",
+                type: "1",
+              },
+            ],
+          }),
+        )) as typeof fetch,
+    });
+    const library = new LibraryIntake({
+      store: new PgItemStore(pool),
+      db: new StateDb(drizzle(statePool)),
+      masterKey: "11".repeat(32),
+      venues,
+      intakeKey: intake.privateKey,
+      passkey: passkey.config,
+      egressIps: ["203.0.113.7"],
+      alerts: { alert: () => {} },
+      now: () => new Date("2026-12-08T09:00:00Z"),
+    });
+    await library.tick();
+    const shown = await asRole(
+      db.url,
+      "item_console",
+      "SELECT key_id, state, request, uid, is_main, perm, ip, okx_label, acct_type FROM library_status",
+    );
+    expect(shown.rows).toEqual([
+      {
+        key_id: keyId(key.apiKey),
+        state: "stored",
+        request: id,
+        uid: "448811",
+        is_main: false,
+        perm: ["read_only", "trade"],
+        ip: ["203.0.113.7"],
+        okx_label: "sun-trade",
+        acct_type: "1",
+      },
+    ]);
+    const left = await asRole(db.url, "postgres", "SELECT count(*)::int AS n FROM key_requests");
+    expect(left.rows[0].n).toBe(0);
+    const sealed = await asRole(own.url, "postgres", "SELECT * FROM library_keys");
+    expect(sealed.rows).toHaveLength(1);
+    expect(JSON.stringify(sealed.rows)).not.toMatch(/ak-db|sk-db|pp-db/);
     await pool.end();
     await statePool.end();
   });

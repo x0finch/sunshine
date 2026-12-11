@@ -14,7 +14,13 @@ import {
 import type { OkxVenue, VenueBook } from "./okx.ts";
 import { tradeKeyRefusal } from "./okx.ts";
 import { verifyApproval, type PasskeyConfig } from "./passkey.ts";
-import { keyName, type Alerts, type KeyRequestStore, type StoredKeyRequest } from "./ports.ts";
+import {
+  isLibraryRequest,
+  keyName,
+  type Alerts,
+  type KeyRequestStore,
+  type StoredKeyRequest,
+} from "./ports.ts";
 import { HOLD, HoldClock, holding, tapped, type HoldEvent } from "./hold.ts";
 import type { Change, VaultPut } from "./state/db.ts";
 import type { DecisionFields, DecisionStatus } from "./types.ts";
@@ -278,6 +284,8 @@ export class KeyIntake {
       }
     }
     for (const r of await this.deps.store.keyRequests()) {
+      // Key library adds and removes share the table; library.ts decides them.
+      if (isLibraryRequest(r)) continue;
       const state = this.stateOf(r);
       if (state.matches("received") || state.matches("waitingForRegistration")) {
         if (await this.waitsForRegistration(r)) {

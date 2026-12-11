@@ -144,10 +144,11 @@ lists `held` cases (`"by": "held"`): a registration, the manifests a reader hold
 
 ## Key library
 
-The supervisor accepts read-only adds and removes and reports their status (below); the
-signer and the console do not take these records yet, no binding is accepted anywhere, and
-key request version 2 stays the way a strategy's keys arrive. Keys entered by key request
-version 2 are not carried over: they are entered into the library again.
+The signer accepts trade-key adds and removes and the supervisor read-only ones, and each
+reports their status (below). The item store routes these rows to the signer only so far, so
+none reaches the supervisor yet. The console does not take these records, no binding is
+accepted anywhere, and key request version 2 stays the way a strategy's keys arrive. Keys
+entered by key request version 2 are not carried over: they are entered into the library again.
 
 A strategy's slots no longer each get a key of their own. A human adds keys to one library,
 and points each slot of an approved manifest at one of them. On screen the library is grouped
@@ -212,8 +213,7 @@ supervisor (each with its own refusals and alerts):
 
 The supervisor (`apps/engine/src/arb/supervisor/library.py`) takes a `library_key` record
 addressed to `supervisor` from the item store's `key_requests`, routed on the body's `type`
-whatever the row's `role` (until the signer's migrations let that table hold these rows, none
-arrives). It keeps its keys and their status in the main database: `library_keys` holds each key sealed under its master key with the key id bound in,
+whatever the row's `role` (the table's route check lets none through to the supervisor yet). It keeps its keys and their status in the main database: `library_keys` holds each key sealed under its master key with the key id bound in,
 which only `arb_supervisor` reaches; `library_status` holds the status rows, which
 `arb_console` may only read. A record that does not match the contract or is addressed to the
 signer is refused with an alert and no status row. Any other refusal is a `refused` row for a

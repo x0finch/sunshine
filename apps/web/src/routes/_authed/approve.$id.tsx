@@ -1,18 +1,17 @@
-import { Button } from "@sunshine/ui/components/motion/button";
-import { startAuthentication } from "@simplewebauthn/browser";
+import { StatefulButton } from "@sunshine/ui/components/motion/button";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { Row, Rows, Title } from "@/components/rows";
 import { SignerLine } from "@/components/signer-line";
 import { compare, type Comparison } from "@/lib/compare";
 import { describe } from "@/lib/describe";
-import { errorText } from "@/lib/error-text";
-import { hexToBase64Url } from "@/lib/item-hash";
 import { getPending, submitApproval } from "@/lib/server/console-fns";
+import { passkeyOver, useAction } from "@/lib/use-action";
+import { head } from "@/lib/titles";
 
 export const Route = createFileRoute("/_authed/approve/$id")({
   loader: ({ params }) => getPending({ data: params.id }),
-  head: () => ({ meta: [{ title: "审批订单 · Sunshine" }] }),
+  head,
   component: Approve,
 });
 
@@ -28,7 +27,7 @@ function Approve() {
   const [result, setResult] = useState<{ id: string; c: Comparison | null } | null>(null);
   // undefined while the hash is computed, null when it does not match.
   const comparison = result?.id === id ? result.c : undefined;
-  const [status, setStatus] = useState<string | null>(null);
+  const action = useAction();
 
   useEffect(() => {
     if (item)
@@ -39,34 +38,16 @@ function Approve() {
 
   if (!item) return <p className="text-muted-foreground">该订单已不在待审批中</p>;
 
-  const approve = async () => {
-    if (!comparison) return;
-    setStatus(null);
-    try {
-      const r = await startAuthentication({
-        optionsJSON: {
-          challenge: hexToBase64Url(comparison.hash),
-          rpId: location.hostname,
-          userVerification: "required",
-          timeout: 60_000,
-        },
-      });
-      await submitApproval({
-        data: {
-          item: comparison.hash,
-          assertion: {
-            credentialId: r.id,
-            authenticatorData: r.response.authenticatorData,
-            clientDataJson: r.response.clientDataJSON,
-            signature: r.response.signature,
-          },
-        },
-      });
-      await navigate({ to: "/" });
-    } catch (e) {
-      setStatus(errorText(e));
-    }
-  };
+  const approve = (hash: string) =>
+    action.run(
+      "approve",
+      async (step) => {
+        const assertion = await passkeyOver(step, hash);
+        await submitApproval({ data: { item: hash, assertion } });
+        await navigate({ to: "/" });
+      },
+      "connecting",
+    );
 
   const body = item.body as { expires_at: string; env: string; subaccount: string };
   return (
@@ -89,11 +70,15 @@ function Approve() {
       {comparison === null ? (
         <p className="text-sm text-destructive">订单内容与其哈希不符，不可批准。</p>
       ) : (
-        <Button onClick={() => void approve()} disabled={!comparison}>
+        <StatefulButton
+          {...action.button("approve")}
+          disabled={!comparison || action.busy}
+          onClick={() => comparison && void approve(comparison.hash)}
+        >
           用通行密钥批准
-        </Button>
+        </StatefulButton>
       )}
-      {status && <p className="text-sm text-destructive">{status}</p>}
+      {action.error && <p className="text-sm text-destructive">{action.error}</p>}
     </>
   );
 }

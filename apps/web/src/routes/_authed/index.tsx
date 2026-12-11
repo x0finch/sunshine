@@ -5,13 +5,14 @@ import { enableRow, type EnableRow } from "@/lib/enable-row";
 import { MODE } from "@/lib/manifest";
 import { pendingRow } from "@/lib/pending-row";
 import { listEnableRequests, listPending } from "@/lib/server/console-fns";
+import { head } from "@/lib/titles";
 
 export const Route = createFileRoute("/_authed/")({
   loader: async () => {
     const [items, requests] = await Promise.all([listPending(), listEnableRequests()]);
     return { items, requests };
   },
-  head: () => ({ meta: [{ title: "审批 · Sunshine" }] }),
+  head,
   component: Pending,
 });
 

@@ -1,18 +1,18 @@
-import { Button, buttonVariants } from "@sunshine/ui/components/motion/button";
+import { StatefulButton, buttonVariants } from "@sunshine/ui/components/motion/button";
 import { Link, createFileRoute, useRouter } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { EMPTY, KeyFields, complete } from "@/components/key-fields";
 import { Heading, Row, Rows, Title } from "@/components/rows";
-import { errorText } from "@/lib/error-text";
 import { SignerLine } from "@/components/signer-line";
 import { itemHash } from "@/lib/item-hash";
 import { buildRequestV2, type ApiKey } from "@/lib/key-intake";
 import { ACCESS, readManifest, type Manifest } from "@/lib/manifest";
-import { assertOver } from "@/lib/passkey-assert";
 import { getAgentStrategy, intakeKeys, submitKeys, type Json } from "@/lib/server/console-fns";
 import { shortCode } from "@/lib/short-code";
 import { slotStatus } from "@/lib/slots";
 import { stateText } from "@/lib/strategy-state";
+import { passkeyOver, useAction } from "@/lib/use-action";
+import { head } from "@/lib/titles";
 
 export const Route = createFileRoute("/_authed/keys_/$strategy")({
   loader: async ({ params }) => {
@@ -22,7 +22,7 @@ export const Route = createFileRoute("/_authed/keys_/$strategy")({
     ]);
     return { recipients, found };
   },
-  head: () => ({ meta: [{ title: "密钥 · Sunshine" }] }),
+  head,
   component: SlotKeys,
 });
 
@@ -33,10 +33,9 @@ function SlotKeys() {
   // The approved manifest, once this browser has hashed it to the hash the engine names.
   const [checked, setChecked] = useState<{ id: string; manifest: Manifest | null } | null>(null);
   const [keys, setKeys] = useState<Record<string, ApiKey>>({});
-  const [status, setStatus] = useState<string | null>(null);
   // The request the signer holds: its code is in the signer's message during the hold.
   const [sent, setSent] = useState<{ code: string; trade: string[] } | null>(null);
-  const [busy, setBusy] = useState(false);
+  const action = useAction();
 
   const approvedHash = found?.strategy.approvedManifest ?? null;
   useEffect(() => {
@@ -77,35 +76,32 @@ function SlotKeys() {
   const entered = Object.entries(keys).filter(([, k]) => Object.values(k).some(Boolean));
   const ready = entered.length > 0 && entered.every(([, k]) => complete(k));
 
-  const send = async () => {
-    setBusy(true);
-    setStatus(null);
-    setSent(null);
-    try {
-      const request = await buildRequestV2(
-        manifest,
-        approvedHash,
-        Object.fromEntries(entered),
-        recipients,
-      );
-      const assertion = await assertOver(request.id);
-      await submitKeys({
-        data: { request: request as unknown as { [key: string]: Json }, assertion },
-      });
-      setKeys({});
-      setSent({
-        code: shortCode(request.id),
-        trade: slots
-          .filter((s) => s.permission === "trade" && s.slot in request.envelopes)
-          .map((s) => s.slot),
-      });
-      await router.invalidate();
-    } catch (e) {
-      setStatus(errorText(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+  const send = () =>
+    action.run(
+      "send",
+      async (step) => {
+        setSent(null);
+        const request = await buildRequestV2(
+          manifest,
+          approvedHash,
+          Object.fromEntries(entered),
+          recipients,
+        );
+        const assertion = await passkeyOver(step, request.id);
+        await submitKeys({
+          data: { request: request as unknown as { [key: string]: Json }, assertion },
+        });
+        setKeys({});
+        setSent({
+          code: shortCode(request.id),
+          trade: slots
+            .filter((s) => s.permission === "trade" && s.slot in request.envelopes)
+            .map((s) => s.slot),
+        });
+        await router.invalidate();
+      },
+      "connecting",
+    );
 
   return (
     <>
@@ -154,9 +150,9 @@ function SlotKeys() {
             />
           </div>
         ))}
-        <Button type="submit" disabled={!ready || busy}>
+        <StatefulButton type="submit" {...action.button("send")} disabled={!ready || action.busy}>
           加密并用通行密钥批准
-        </Button>
+        </StatefulButton>
       </form>
       {sent && (
         <SignerLine
@@ -165,7 +161,7 @@ function SlotKeys() {
           rows={sent.trade.length === 0 ? undefined : [["密钥槽", sent.trade.join(", ")]]}
         />
       )}
-      {status && <p className="text-sm text-destructive">{status}</p>}
+      {action.error && <p className="text-sm text-destructive">{action.error}</p>}
     </>
   );
 }

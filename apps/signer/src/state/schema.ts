@@ -105,3 +105,30 @@ export const vaultUsed = pgTable("vault_used", {
   request: char("request", { length: 64 }).primaryKey(),
   expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
 });
+
+// The key library's trade keys, by key id (contracts/README.md, "Key library"). Sealed like
+// `vault_keys`, with `library/<key id>` as associated data; kept apart from it because every
+// `vault_keys` row is put in use for its slot at start, and a library key is used by nothing
+// until a binding names it. A removed key keeps its row without the sealed key, so what the
+// signer reports about it survives a restart.
+export const libraryKeys = pgTable(
+  "library_keys",
+  {
+    keyId: char("key_id", { length: 64 }).primaryKey(),
+    state: text("state").notNull(),
+    iv: text("iv"),
+    ct: text("ct"),
+    /** The add that stored it, or the remove that took it out. */
+    request: char("request", { length: 64 }).notNull(),
+    /** What OKX reported for the key when it was added (library_status.schema.json `reported`). */
+    reported: jsonb("reported").notNull(),
+    checkedAt: timestamp("checked_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    check("library_keys_state", sql`${t.state} IN ('stored', 'removed')`),
+    check(
+      "library_keys_sealed",
+      sql`(${t.state} = 'stored') = (${t.iv} IS NOT NULL AND ${t.ct} IS NOT NULL) AND (${t.iv} IS NULL) = (${t.ct} IS NULL)`,
+    ),
+  ],
+);

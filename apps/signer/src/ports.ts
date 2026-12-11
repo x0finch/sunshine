@@ -1,4 +1,5 @@
 import type { Sealed } from "./codec.ts";
+import type { LibraryStatus } from "./contracts.ts";
 import type { Assertion } from "./passkey.ts";
 import type { ReceiptBody, Side } from "./types.ts";
 
@@ -99,4 +100,16 @@ export interface StoredKeyRequest {
 export interface KeyRequestStore {
   keyRequests(): Promise<StoredKeyRequest[]>;
   deleteKeyRequest(pos: number): Promise<void>;
+}
+
+/** A key library add or remove (library_key.schema.json), as opposed to a key request. */
+export const isLibraryRequest = (r: StoredKeyRequest): boolean =>
+  (r.body as { type?: unknown } | null)?.type === "library_key";
+
+/**
+ * Where the signer reports each key library key it was sent (library_status), one row per key
+ * id. Written by the signer alone; it never reads it back.
+ */
+export interface LibraryStatusStore {
+  publishLibraryStatus(status: LibraryStatus): Promise<void>;
 }
