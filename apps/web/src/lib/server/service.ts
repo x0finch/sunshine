@@ -9,9 +9,11 @@ import { bodyHash } from "@sunshine/signer/codec";
 import {
   bundleHash,
   bundleProblems,
+  closeRequestProblems,
   manifestHash,
   manifestProblems,
   orderRequestProblems,
+  pauseRequestProblems,
   readSlots,
   registrationV2Problems,
   resumeProblems,
@@ -151,6 +153,15 @@ export function rejectionReason(value: unknown): string | null {
   const reason = value.trim();
   if (reason.length > MAX_REASON) throw bad(`reason: more than ${MAX_REASON} characters`);
   return reason === "" ? null : reason;
+}
+
+/**
+ * How long the signer and the supervisor hold an approved act: `APPROVAL_HOLD_SECONDS`, 10 by
+ * default, as theirs. The console only shows it as a countdown.
+ */
+export function approvalHoldSecs(): number {
+  const n = Number(process.env.APPROVAL_HOLD_SECONDS ?? "10");
+  return Number.isFinite(n) && n >= 0 ? n : 10;
 }
 
 export function settingsProblems(settings: unknown): string[] {
@@ -674,6 +685,70 @@ export class ConsoleService {
       if (now.reason !== r.body.seen) throw bad("the state has changed since");
     }
     await this.t.insertResume(r.id, r.body.target, r.body as unknown as Json, clean);
+  }
+
+  // Pause, close and undo (#72) ----------------------------------------------------------------
+
+  /**
+   * What the run page offers one live strategy: whether its new positions are paused, and its
+   * requests still in the hold. The hold is the console's estimate: the signer and the
+   * supervisor each start theirs when they read the request, within a round of this.
+   */
+  async controls(strategy: string, now: Date = new Date()) {
+    const holdSecs = approvalHoldSecs();
+    // Kept a little past the hold, so a request carried out shows until the next read.
+    const since = new Date(now.getTime() - (holdSecs + 30) * 1000);
+    const [paused, requests] = await Promise.all([
+      this.t.paused(strategy),
+      this.t.requestsSince(strategy, since),
+    ]);
+    return { paused, holdSecs, requests, now: now.toISOString() };
+  }
+
+  /**
+   * A human's passkey-signed close request for a live strategy, stored for the signer and the
+   * supervisor, which each verify the passkey and hold it. The console never writes
+   * strategy_pause or strategy_close_requests.
+   */
+  async closeRequest(payload: unknown): Promise<void> {
+    if (!object(payload)) throw bad("expected an object");
+    const clean = assertion(payload.assertion);
+    const problems = closeRequestProblems(payload.request);
+    if (problems.length > 0) throw bad(`not a close request: ${problems[0]}`);
+    const r = payload.request as { id: string; body: { strategy: string } };
+    await this.liveStrategy(r.body.strategy);
+    await this.t.insertCloseRequest(r.id, r.body.strategy, r.body as unknown as Json, clean);
+  }
+
+  /** A human's passkey-signed pause or resume of a live strategy's new positions. */
+  async pauseRequest(payload: unknown): Promise<void> {
+    if (!object(payload)) throw bad("expected an object");
+    const clean = assertion(payload.assertion);
+    const problems = pauseRequestProblems(payload.request);
+    if (problems.length > 0) throw bad(`not a pause request: ${problems[0]}`);
+    const r = payload.request as { id: string; body: { strategy: string; action: string } };
+    await this.liveStrategy(r.body.strategy);
+    const paused = await this.t.paused(r.body.strategy);
+    if (r.body.action === "pause" && paused) throw bad(`${r.body.strategy} is paused already`);
+    if (r.body.action === "resume" && !paused) throw bad(`${r.body.strategy} is not paused`);
+    await this.t.insertPauseRequest(r.id, r.body.strategy, r.body as unknown as Json, clean);
+  }
+
+  /**
+   * An undo of a request in its hold, by the human named: no signature, since an undo only keeps
+   * things as they were. Recorded once; one that arrives after a hold ended changes nothing.
+   */
+  async undoRequest(request: unknown, by: string): Promise<void> {
+    if (typeof request !== "string" || !/^[0-9a-f]{64}$/.test(request)) {
+      throw bad("not a request id");
+    }
+    if (by.trim() === "") throw bad("an undo names who undid it");
+    await this.t.insertUndo(request, by);
+  }
+
+  private async liveStrategy(id: string): Promise<void> {
+    const s = await this.strategy(id);
+    if (s === null || s.kind !== "agent" || !s.enabled) throw bad(`${id} is not a live strategy`);
   }
 
   /** One row per slot, addressed to the recipient the slot's permission names. */

@@ -2,6 +2,7 @@
 // (an approval, a registration, a key request) is a passkey's assertion the signing machine or
 // the supervisor verifies itself, so the session alone moves nothing. A rejection is the one
 // write the session alone makes: it only takes something off the list, and no holder reads it.
+// An undo of a request in its hold (#72) is the other: it only keeps things as they were.
 import { createServerFn } from "@tanstack/react-start";
 import { getRequestHeaders } from "@tanstack/react-start/server";
 import { identityNames } from "./agents.ts";
@@ -179,6 +180,36 @@ export const submitResume = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     await signedIn();
     await shown(() => consoleService().resume(data));
+  });
+
+/** Whether a live strategy is paused, and its close, pause and resume requests in the hold. */
+export const getControls = createServerFn({ method: "GET" })
+  .validator((strategy: string) => strategy)
+  .handler(async ({ data }) => {
+    await signedIn();
+    return shown(() => consoleService().controls(data));
+  });
+
+export const submitCloseRequest = createServerFn({ method: "POST" })
+  .validator((input: { request: { [key: string]: Json }; assertion: Assertion }) => input)
+  .handler(async ({ data }) => {
+    await signedIn();
+    await shown(() => consoleService().closeRequest(data));
+  });
+
+export const submitPauseRequest = createServerFn({ method: "POST" })
+  .validator((input: { request: { [key: string]: Json }; assertion: Assertion }) => input)
+  .handler(async ({ data }) => {
+    await signedIn();
+    await shown(() => consoleService().pauseRequest(data));
+  });
+
+/** No passkey: an undo in the hold only keeps things as they were. Recorded with who did it. */
+export const undoRequest = createServerFn({ method: "POST" })
+  .validator((id: string) => id)
+  .handler(async ({ data }) => {
+    const user = await requireHuman();
+    await shown(() => consoleService().undoRequest(data, `console:${user}`));
   });
 
 /** The run board's facts; the page puts them together (lib/run-board.ts). */

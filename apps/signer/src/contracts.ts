@@ -132,6 +132,23 @@ export function closeRequestProblems(r: unknown): string[] {
   return [];
 }
 
+/** A human's passkey-signed pause or resume of one strategy's new positions (pause_request.schema.json). */
+export interface PauseRequestBody {
+  version: 1;
+  type: "pause_request";
+  strategy: string;
+  action: "pause" | "resume";
+  nonce: string;
+  expires_at: string;
+}
+const isPauseRequestSchema = validator<{ id: string; body: PauseRequestBody }>("pause_request");
+
+/** Empty when the pause request is well formed and its id is its body's hash. */
+export function pauseRequestProblems(r: unknown): string[] {
+  if (!isPauseRequestSchema(r)) return [errors(isPauseRequestSchema)];
+  return bodyHash({ ...r.body }) === r.id ? [] : ["id: not the hash of the body"];
+}
+
 export const manifestHash = (m: Manifest): string => bodyHash({ ...m });
 export const bundleHash = (b: CodeBundle): string => bodyHash({ ...b });
 
@@ -345,6 +362,7 @@ export const schemaAccepts = {
   "registration.v2": (r: unknown) => isRegistrationV2Schema(r),
   resume: (r: unknown) => isResumeSchema(r),
   close_request: (r: unknown) => isCloseRequestSchema(r),
+  pause_request: (r: unknown) => isPauseRequestSchema(r),
   library_key: (r: unknown) => isLibraryKeySchema(r),
   key_binding: (b: unknown) => isKeyBindingSchema(b),
 };

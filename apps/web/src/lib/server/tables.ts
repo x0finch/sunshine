@@ -2,20 +2,25 @@
 // list, what agents submitted and the release's risk files; the item store holds items, the
 // signing machine's receipts and what the console appends there (approvals, registrations,
 // key requests, order requests). Nothing here decides anything: `service.ts` does.
-import { and, asc, desc, eq, inArray, isNull, notExists, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, notExists, sql } from "drizzle-orm";
+import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import type pg from "pg";
 import {
   approvals,
+  closeRequests,
   items,
   keyRequests,
   orderRequests,
+  pauseRequests,
   receipts,
   registrations,
+  requestUndos,
   resumes,
   signerPasskey,
   signerStatus,
 } from "@sunshine/signer/store/schema";
 import type { Json } from "../json.ts";
+import type { HeldRequest } from "../requests.ts";
 import type { AccountRow } from "../run-board.ts";
 import type { KeyReceipt } from "../strategy-state.ts";
 import type { ItemStore } from "./db.ts";
@@ -210,6 +215,14 @@ export interface ConsoleTables {
   /** The approval passkey the supervisor and the signer each say they were deployed with. */
   approvalPasskeys(): Promise<{ engine: PasskeyReport; signer: PasskeyReport }>;
   insertResume(id: string, target: string, body: Json, a: Assertion): Promise<void>;
+  /** Whether the strategy's new positions are paused (the supervisor writes the row, #72). */
+  paused(strategy: string): Promise<boolean>;
+  insertCloseRequest(id: string, strategy: string, body: Json, a: Assertion): Promise<void>;
+  insertPauseRequest(id: string, strategy: string, body: Json, a: Assertion): Promise<void>;
+  /** An undo of a request in its hold; a request undone already keeps its first undo. */
+  insertUndo(request: string, by: string): Promise<void>;
+  /** The strategy's close, pause and resume requests stored since `since`, newest first. */
+  requestsSince(strategy: string, since: Date): Promise<HeldRequest[]>;
   /** The strategy's latest registration, with the signer's latest receipt about it. */
   latestRegistration(strategy: string): Promise<RegistrationRow | null>;
   /** The signer's latest receipt naming a registration; null before it decided anything. */
@@ -641,6 +654,82 @@ export class PgConsoleTables implements ConsoleTables {
 
   async insertResume(id: string, target: string, body: Json, a: Assertion): Promise<void> {
     await this.store.insert(resumes).values({ id, target, body, ...a });
+  }
+
+  async paused(strategy: string): Promise<boolean> {
+    const rows = await this.rows("SELECT 1 FROM strategy_pause WHERE strategy = $1", [strategy]);
+    return rows.length > 0;
+  }
+
+  async insertCloseRequest(id: string, strategy: string, body: Json, a: Assertion) {
+    await this.store.insert(closeRequests).values({ id, strategy, body, ...a });
+  }
+
+  async insertPauseRequest(id: string, strategy: string, body: Json, a: Assertion) {
+    await this.store.insert(pauseRequests).values({ id, strategy, body, ...a });
+  }
+
+  async insertUndo(request: string, by: string): Promise<void> {
+    // Only these two columns: the role may insert no other (see insertOrderRequest).
+    await this.store.execute(
+      sql`INSERT INTO request_undos (request, undone_by) VALUES (${request}, ${by})
+          ON CONFLICT (request) DO NOTHING`,
+    );
+  }
+
+  async requestsSince(strategy: string, since: Date): Promise<HeldRequest[]> {
+    const undone = (id: AnyPgColumn) =>
+      sql<boolean>`EXISTS (SELECT 1 FROM ${requestUndos} WHERE ${requestUndos.request} = ${id})`;
+    const [closes, pauses, engineResumes] = await Promise.all([
+      this.store
+        .select({
+          id: closeRequests.id,
+          at: closeRequests.submittedAt,
+          undone: undone(closeRequests.id),
+        })
+        .from(closeRequests)
+        .where(and(eq(closeRequests.strategy, strategy), gte(closeRequests.submittedAt, since))),
+      this.store
+        .select({
+          id: pauseRequests.id,
+          at: pauseRequests.submittedAt,
+          action: sql<string>`${pauseRequests.body}->>'action'`,
+          undone: undone(pauseRequests.id),
+        })
+        .from(pauseRequests)
+        .where(and(eq(pauseRequests.strategy, strategy), gte(pauseRequests.submittedAt, since))),
+      this.store
+        .select({ id: resumes.id, at: resumes.submittedAt, undone: undone(resumes.id) })
+        .from(resumes)
+        .where(
+          and(
+            eq(resumes.target, "engine"),
+            sql`${resumes.body}->>'strategy' = ${strategy}`,
+            gte(resumes.submittedAt, since),
+          ),
+        ),
+    ]);
+    const held: HeldRequest[] = [
+      ...closes.map((r) => ({
+        id: r.id,
+        kind: "close" as const,
+        at: r.at.toISOString(),
+        undone: r.undone,
+      })),
+      ...pauses.map((r) => ({
+        id: r.id,
+        kind: r.action === "resume" ? ("resume" as const) : ("pause" as const),
+        at: r.at.toISOString(),
+        undone: r.undone,
+      })),
+      ...engineResumes.map((r) => ({
+        id: r.id,
+        kind: "engine_resume" as const,
+        at: r.at.toISOString(),
+        undone: r.undone,
+      })),
+    ];
+    return held.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
   }
 
   async insertRegistration(id: string, strategy: string, body: Json, a: Assertion) {

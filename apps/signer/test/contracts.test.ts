@@ -8,6 +8,7 @@ import {
   bundleHash,
   bundleProblems,
   closeRequestProblems,
+  pauseRequestProblems,
   keyBindingProblems,
   keyId,
   libraryKeyProblems,
@@ -110,6 +111,17 @@ describe("close request", () => {
   it.each(requests.invalid as Invalid[])("refuses $name", (c) => {
     expect(closeRequestProblems(c.record)).not.toEqual([]);
     expect(schemaAccepts.close_request(c.record)).toBe(c.by === "code");
+  });
+});
+
+describe("pause request", () => {
+  const requests = read("pause_request.json");
+  it.each(requests.valid as { name: string; pause_request: unknown }[])("accepts $name", (c) => {
+    expect(pauseRequestProblems(c.pause_request)).toEqual([]);
+  });
+  it.each(requests.invalid as Invalid[])("refuses $name", (c) => {
+    expect(pauseRequestProblems(c.record)).not.toEqual([]);
+    expect(schemaAccepts.pause_request(c.record)).toBe(c.by === "code");
   });
 });
 

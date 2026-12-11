@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, test } from "vite-plus/test";
 import { manifestHash, type Manifest } from "@sunshine/signer/contracts";
 import { closeDatabases, itemStore, mainPool } from "@/lib/server/db";
 import { buildEnableV2 } from "@/lib/registration-v2";
+import { buildCloseRequest, buildPauseRequest } from "@/lib/requests";
 import { buildEngineResume, buildSignerResume } from "@/lib/resume";
 import { startFromTemplateAs } from "@/lib/server/template-start";
 import { humanSubmitter, type TemplateForm } from "@/lib/template";
@@ -1304,6 +1305,107 @@ describe("a human's resume, from the strategies page", () => {
     await expect(
       asRole(store.main, "arb_console", "UPDATE trading_state SET state = 'ACTIVE'"),
     ).rejects.toThrow(/permission denied/);
+  });
+});
+
+describe("pause, close and undo from the run page (#72)", () => {
+  const live = async () => {
+    const strategy = id("Live");
+    await agentStrategy(store.mainAdmin, { id: strategy, agent: "agent-a", subaccount: sub() });
+    await main("UPDATE strategies SET enabled = true WHERE id = $1", [strategy]);
+    return strategy;
+  };
+  const position = [{ instrument: "BTC-USD-261225-90000-P.OKX", contracts: "-2" }];
+
+  test("stores a signed close request for a live strategy only, and never writes the engine's rows", async () => {
+    const strategy = await live();
+    const close = await buildCloseRequest(strategy, position);
+    await console_.closeRequest({ request: close, assertion: ASSERTION });
+    expect(
+      await items("SELECT id, strategy, credential_id FROM close_requests WHERE id = $1", [
+        close.id,
+      ]),
+    ).toEqual([{ id: close.id, strategy, credential_id: "cred" }]);
+
+    const off = id("Off");
+    await agentStrategy(store.mainAdmin, { id: off, agent: "agent-a", subaccount: sub() });
+    const notLive = await buildCloseRequest(off, position);
+    expect(
+      await refusal(console_.closeRequest({ request: notLive, assertion: ASSERTION })),
+    ).toEqual([400, `${off} is not a live strategy`]);
+    const forged = { ...(await buildCloseRequest(strategy, position)), id: "ab".repeat(32) };
+    expect(
+      (await refusal(console_.closeRequest({ request: forged, assertion: ASSERTION })))[1],
+    ).toMatch(/not a close request/);
+
+    // Only the supervisor writes these, after verifying the passkey itself.
+    for (const statement of [
+      `INSERT INTO strategy_pause (strategy) VALUES ('${strategy}')`,
+      `INSERT INTO strategy_close_requests (strategy, requested_by) VALUES ('${strategy}', 'console')`,
+    ]) {
+      await expect(asRole(store.main, "arb_console", statement)).rejects.toThrow(
+        /permission denied/,
+      );
+    }
+  });
+
+  test("offers pause or resume by the supervisor's row, and stores only the one that fits", async () => {
+    const strategy = await live();
+    expect((await console_.controls(strategy)).paused).toBe(false);
+    const resume = await buildPauseRequest(strategy, "resume");
+    expect(await refusal(console_.pauseRequest({ request: resume, assertion: ASSERTION }))).toEqual(
+      [400, `${strategy} is not paused`],
+    );
+    const pause = await buildPauseRequest(strategy, "pause");
+    await console_.pauseRequest({ request: pause, assertion: ASSERTION });
+
+    // The supervisor carries it out after the hold.
+    await asRole(
+      store.mainAdmin,
+      "arb_supervisor",
+      `INSERT INTO strategy_pause (strategy) VALUES ('${strategy}')`,
+    );
+    const shown = await console_.controls(strategy);
+    expect(shown.paused).toBe(true);
+    expect(shown.requests).toEqual([
+      expect.objectContaining({ id: pause.id, kind: "pause", undone: false }),
+    ]);
+    const again = await buildPauseRequest(strategy, "pause");
+    expect(await refusal(console_.pauseRequest({ request: again, assertion: ASSERTION }))).toEqual([
+      400,
+      `${strategy} is paused already`,
+    ]);
+    await console_.pauseRequest({ request: resume, assertion: ASSERTION });
+    expect((await console_.controls(strategy)).requests.map((r) => r.kind)).toEqual([
+      "resume",
+      "pause",
+    ]);
+  });
+
+  test("records an undo once, without a signature, and shows the request as undone", async () => {
+    const strategy = await live();
+    const close = await buildCloseRequest(strategy, position);
+    await console_.closeRequest({ request: close, assertion: ASSERTION });
+    await console_.undoRequest(close.id, "console:user-1");
+    await console_.undoRequest(close.id, "console:user-2");
+    expect(
+      await items("SELECT request, undone_by FROM request_undos WHERE request = $1", [close.id]),
+    ).toEqual([{ request: close.id, undone_by: "console:user-1" }]);
+    expect((await console_.controls(strategy)).requests).toEqual([
+      expect.objectContaining({ id: close.id, kind: "close", undone: true }),
+    ]);
+    expect(await refusal(console_.undoRequest("not-an-id", "console:user-1"))).toEqual([
+      400,
+      "not a request id",
+    ]);
+  });
+
+  test("leaves out requests older than the hold", async () => {
+    const strategy = await live();
+    const close = await buildCloseRequest(strategy, position);
+    await console_.closeRequest({ request: close, assertion: ASSERTION });
+    const later = new Date(Date.now() + 60 * 60_000);
+    expect((await console_.controls(strategy, later)).requests).toEqual([]);
   });
 });
 
