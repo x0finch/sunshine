@@ -1276,10 +1276,17 @@ export class Signer {
     const limits = this.limitsOf(strategy);
     if (limits === null) return null;
     const out: Limits = { ...limits };
+    // Never above the manifest, whatever a row holds: a tuned value can only tighten.
     for (const [limit, row] of Object.entries(this.tuned(strategy))) {
       if (row === undefined) continue;
-      if (limit === "max_orders_per_day") out.max_orders_per_day = Number(row.value);
-      else out[limit as Exclude<Tunable, "max_orders_per_day">] = row.value;
+      if (limit === "max_orders_per_day") {
+        const cap = limits.max_orders_per_day;
+        out.max_orders_per_day = Math.min(cap ?? Infinity, Number(row.value));
+      } else {
+        const l = limit as Exclude<Tunable, "max_orders_per_day">;
+        const cap = limits[l];
+        if (cap === undefined || compareDecimal(row.value, cap) < 0) out[l] = row.value;
+      }
     }
     return out;
   }

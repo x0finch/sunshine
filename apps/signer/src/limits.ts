@@ -99,7 +99,13 @@ export interface LimitDeps {
   holdMs: number;
 }
 
-type Change = { pos: number; id: string; body: LimitChangeBody };
+type Change = {
+  pos: number;
+  id: string;
+  body: LimitChangeBody;
+  /** For a raise in its hold: the value in force when it was taken into the hold. */
+  from?: string;
+};
 
 /** The approved value of a limit, as a decimal string. */
 const capOf = (caps: ManifestLimits, limit: Tunable): string => String(caps[limit]);
@@ -250,6 +256,7 @@ export class SignerLimits {
         return;
       }
     }
+    c.from = current;
     this.held.set(c.id, c);
     this.clock.start(c.id);
     const text = zh.limitConfirm(
@@ -265,13 +272,23 @@ export class SignerLimits {
     else this.deps.alerts.alert(text);
   }
 
-  /** The hold of a raise ended or apply now was tapped: applied if nothing changed meanwhile. */
+  /**
+   * The hold of a raise ended or apply now was tapped: applied if nothing changed meanwhile. A
+   * value in force other than the one the raise was held from means a change came after it: the
+   * later instruction stands, and the raise is refused.
+   */
   private async release(c: Change): Promise<void> {
     if (Date.parse(c.body.expires_at) <= this.deps.now().getTime()) {
       await this.done(c, "expired", "expired in its hold");
       return;
     }
-    const why = this.versionRefusal(c.body) ?? this.raiseRefusal(c.body);
+    const b = c.body;
+    const moved =
+      c.from !== undefined && compareDecimal(this.current(b.strategy, b.limit), c.from) !== 0;
+    const why =
+      this.versionRefusal(b) ??
+      (moved ? `${b.limit} changed during the hold` : null) ??
+      this.raiseRefusal(b);
     if (why !== null) {
       await this.done(c, "refused", why);
       return;
@@ -280,12 +297,22 @@ export class SignerLimits {
     await this.done(c, "applied", `${c.body.strategy}: ${c.body.limit} ${c.body.value}`);
   }
 
-  /** A lowering, or a signed change that does not raise: in force at once. */
+  /**
+   * A lowering, or a signed change that does not raise: in force at once. A raise of the same
+   * limit still in its hold came before it, so this later instruction overtakes it: the raise is
+   * refused now, whatever value it would have left, so that a restart, which reads both again in
+   * order, ends the same way.
+   */
   private async apply(c: Change, by: TunedRow["setBy"]): Promise<void> {
     // The position moves with it, unless a raise before it is still in its hold.
     await this.deps.signer.tune([this.row(c, by)], this.held.size === 0 ? c.pos : undefined);
     await this.record(c.id, c.body.strategy, "applied", null);
     const b = c.body;
+    for (const raise of [...this.held.values()]) {
+      if (raise.body.strategy === b.strategy && raise.body.limit === b.limit && raise.pos < c.pos) {
+        await this.done(raise, "refused", `${b.limit} changed during the hold`);
+      }
+    }
     const text = zh.limitLowered(shortCode(c.id), b.strategy, b.limit, b.value);
     if (this.deps.telegram != null) this.deps.telegram.send(text);
     else this.deps.alerts.alert(text);

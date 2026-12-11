@@ -561,11 +561,23 @@ checks the limit's name and the value's form as well.
   holds it like every other passkey-approved act (undo in the console through
   `request_undos`, or in Telegram; apply now in Telegram). At the end of the hold
   it checks the version and the cap again and applies it. Each signed id acts
-  once.
+  once. While the signer is halted a raise is refused and a lowering still
+  applies.
+- **The later change stands.** A change of the same limit applied while a raise
+  is in its hold comes after it, so the raise is refused at once ("changed
+  during the hold"); a restart reads both again in order and ends the same way.
+  At the end of the hold the signer also refuses the raise if the value in force
+  is no longer the one it was held from.
+- **Never above the manifest.** Where orders are checked, the value in force is
+  the lower of the tuned value and the manifest's, so a tuned value above the
+  cap, however it got into `tuned_limits`, can only tighten.
 - **New positions only.** The value in force binds opens and reprices of opens:
   their size and price band, the orders-per-day cap, and the contracts and
   notional open. A close, a reprice of a close and a cancel are checked against
-  the manifest's own values, so a lowered limit never stops a reducing order.
+  the manifest's own values, so a lowered limit never stops a reducing order. A
+  reprice of a working open is checked like an open: after `price_band` is
+  lowered, a reprice outside the new band is refused and the open stays at its
+  old price until it is repriced within the band, fills or is cancelled.
 - **One version.** A change names the manifest hash of the live version; one for
   another version is refused, at arrival and at the end of a raise's hold. The
   signer keeps the values in its own database (`tuned_limits`), each with the

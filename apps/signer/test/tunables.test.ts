@@ -342,6 +342,42 @@ describe("a raise", () => {
     expect(inForce("max_size")?.value).toBe("6");
   });
 
+  it("held is refused when a lowering of the same limit comes after it: the later one stands", async () => {
+    change("max_size", "5");
+    await limits.tick();
+    const up = change("max_size", "8", { signed: true });
+    await limits.tick();
+    expect(limits.holds(up)).toBe(true);
+    const down = change("max_size", "3");
+    await limits.tick();
+    expect(outcome(down)?.outcome).toBe("applied");
+    expect(outcome(up)).toMatchObject({
+      outcome: "refused",
+      reason: "max_size changed during the hold",
+    });
+    later(HOLD_MS);
+    await limits.tick();
+    expect(inForce("max_size")?.value).toBe("3");
+  });
+
+  it("held across a restart ends the same way: both are read again in order, and the lowering stands", async () => {
+    change("max_size", "5");
+    await limits.tick();
+    const up = change("max_size", "8", { signed: true });
+    await limits.tick();
+    expect(limits.holds(up)).toBe(true);
+    const down = change("max_size", "3");
+    s = w.signer();
+    await s.start();
+    limits = make();
+    await limits.tick();
+    expect(outcome(down)?.outcome).toBe("applied");
+    expect(outcome(up)?.reason).toBe("max_size changed during the hold");
+    later(HOLD_MS);
+    await limits.tick();
+    expect(inForce("max_size")?.value).toBe("3");
+  });
+
   it("is refused while the signer is tighten-only", async () => {
     change("max_size", "5");
     await limits.tick();
@@ -456,6 +492,31 @@ describe("a change", () => {
       setAt: w.clock.now,
       manifest: s.version(STRATEGY),
     });
+  });
+});
+
+describe("the signer's own state", () => {
+  it("can only tighten: a tuned value above the manifest's is enforced at the manifest's", async () => {
+    const version = s.version(STRATEGY) as string;
+    const row = (limit: "max_size" | "max_orders_per_day", value: string) => ({
+      strategy: STRATEGY,
+      limit,
+      manifest: version,
+      value,
+      setBy: "passkey" as const,
+      request: "ab".repeat(32),
+      setAt: w.clock.now,
+    });
+    await s.tune([row("max_size", "20"), row("max_orders_per_day", "9")]);
+    const big = w.open({ size: "11" });
+    const ok = w.open({ size: "10" });
+    await s.tick();
+    expect(detail(big)).toBe("size 11 exceeds 10");
+    expect(await w.waiting(ok)).toBe(true);
+    for (let i = 0; i < 5; i++) await filled("1");
+    const sixth = w.open({ size: "1" });
+    await s.tick();
+    expect(detail(sixth)).toBe(`${STRATEGY} has reached 5 orders today (UTC)`);
   });
 });
 
