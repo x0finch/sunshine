@@ -20,4 +20,12 @@ describe("hashes the browser recomputes", () => {
     "registration: $name",
     async (c) => expect(await itemHash(c.registration.body)).toBe(c.registration.id),
   );
+  it.each(read("library_key.json").valid as { name: string; request: any }[])(
+    "library key: $name",
+    async (c) => expect(await itemHash(c.request.body)).toBe(c.request.id),
+  );
+  it.each(read("key_binding.json").valid as { name: string; binding: any }[])(
+    "key binding: $name",
+    async (c) => expect(await itemHash(c.binding.body)).toBe(c.binding.id),
+  );
 });
