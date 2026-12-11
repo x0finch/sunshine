@@ -321,8 +321,11 @@ are. The console's text is Chinese; labels are quoted here as the pages show the
 - **策略** has three tabs, kept in the address so a reload or a shared link keeps them:
   **运行中** (running), **已保存** (saved) and, when there are any, **旧版** (version 1
   strategies). When a strategy or the signer has been tightened, **交易状态** (trading state)
-  is at the top of the page, one tinted panel each with the state, the reason and
-  **恢复交易** or **恢复签名机**, which asks for your passkey in a dialog.
+  is at the top of the page as a stack of cards, halted ones first, with the number tightened
+  beside it: each card has the name, the state (**已停止交易** in red, **只减仓** in amber) and
+  the reason. Pointing at it, focusing it or tapping it fans the cards out over the list; a
+  second click, Enter or tap (**查看并恢复**) opens a dialog that lists every tightened state
+  with **恢复交易** or **恢复签名机**, which asks again and then for your passkey.
 - **密钥** shows one group per strategy with an approved version: the subaccount's name, its
   UID under it, and the strategy on the right. Each slot is a row: its name, **交易** or
   **只读**, where it is held (签名机 or 引擎), **待录入** or **已录入** with the key's

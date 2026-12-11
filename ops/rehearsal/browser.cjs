@@ -402,12 +402,16 @@ async function rowAction(page, row, item) {
       "ON CONFLICT (strategy) DO UPDATE SET state = EXCLUDED.state, reason = EXCLUDED.reason",
   );
   await go(page, `${base}/strategies`, "13. A halted strategy comes back only with a passkey");
-  const tightened = page.locator("section", { has: page.getByRole("heading", { name: "交易状态" }) });
-  const row = tightened.locator("li", { has: page.getByText(halted, { exact: true }) });
-  await row.waitFor({ timeout: 15000 });
+  // The tightened states are one stack: focus fans it out, a second activation lists them.
+  const stack = page.getByRole("button", { name: /^交易状态/ });
+  await stack.getByText(halted, { exact: true }).first().waitFor({ state: "attached", timeout: 15000 });
   await page.screenshot({ path: `${dir}/13-halted.png`, fullPage: true });
+  await stack.focus();
+  await stack.press("Enter");
+  const tightened = page.getByRole("dialog");
+  const row = tightened.getByRole("listitem").filter({ has: page.getByText(halted, { exact: true }) });
   await row.getByRole("button", { name: "恢复交易", exact: true }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "用通行密钥恢复交易" }).click();
+  await tightened.getByRole("button", { name: "用通行密钥恢复交易" }).click();
   await answer(page).waitFor({ timeout: 15000 });
   log("resume page says:", await answer(page).innerText());
   await page.screenshot({ path: `${dir}/13-resume-sent.png`, fullPage: true });

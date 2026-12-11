@@ -28,7 +28,13 @@ const BEUI_ZH: LocaleMessages = {
   drawer: { close: "关闭" },
   morphingModal: { close: "关闭" },
   animatedSidebar: { label: "主导航", toggle: "切换侧栏", close: "关闭侧栏" },
-  alert: { dismiss: "关闭提示" },
+  notificationStack: {
+    collapsedLabel: "通知",
+    expandedLabel: "查看全部",
+    emptyLabel: "暂无",
+    collapsedAria: "通知：{count} 条，展开",
+    expandedAria: "通知：{count} 条，{label}",
+  },
   breadcrumb: { label: "位置", showHidden: "显示隐藏的路径" },
   loader: { label: "正在加载", scramble: "正在加载" },
 };

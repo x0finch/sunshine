@@ -1,14 +1,8 @@
-import {
-  Alert,
-  AlertAction,
-  AlertContent,
-  AlertDescription,
-  AlertIcon,
-  AlertTitle,
-} from "@sunshine/ui/components/motion/alert";
 import { Button, StatefulButton, buttonVariants } from "@sunshine/ui/components/motion/button";
+import { NotificationStack } from "@sunshine/ui/components/motion/notification-stack";
 import { Tabs, TabsList, TabsTrigger } from "@sunshine/ui/components/motion/tabs";
-import { Fingerprint, Plus } from "@sunshine/ui/icons";
+import { cn } from "@sunshine/ui/lib/utils";
+import { AlertTriangle, CircleAlert, Fingerprint, Plus } from "@sunshine/ui/icons";
 import { Link, createFileRoute, useNavigate, useRouter } from "@tanstack/react-router";
 import { useState } from "react";
 import { Badge, STATE_TONE, type Tone } from "@/components/badge";
@@ -79,11 +73,24 @@ type Open =
       key: string;
       name: string;
       state: string;
+      tone: Tone;
       reason: string;
       button: string;
       build: () => Promise<Resume>;
     }
+  | { view: "tightened"; rows: TightenedRow[] }
   | { view: "sent"; title: string; code: string; rows: [string, string][] };
+
+/** One thing the engine or the signer has tightened, and the resume a human can sign for it. */
+interface TightenedRow {
+  key: string;
+  name: string;
+  word: string;
+  tone: Tone;
+  reason: string;
+  button: string | null;
+  open: Extract<Open, { view: "resume" }> | null;
+}
 
 const TIGHTENED: Record<string, [string, Tone]> = {
   HALTED: ["已停止交易", "danger"],
@@ -98,14 +105,14 @@ const approvedOf = (a: AgentStrategy): Manifest | null =>
 const canTakeOff = (a: AgentStrategy) => a.strategy.enabled && a.strategy.approvedManifest !== null;
 
 /**
- * What the engine and the signer have tightened, with the reason they gave, at the top of the
- * page. Only a human's passkey moves either back; the dialog names the state and reason the
- * page shows, so a resume signed for an older one is refused.
+ * What the engine and the signer have tightened, with the reason they gave. Only a human's
+ * passkey moves either back; the dialog names the state and reason the page shows, so a resume
+ * signed for an older one is refused.
  */
-function Tightened(props: { resumable: Resumable; onResume: (o: Open) => void }) {
-  const { engine, signer } = props.resumable;
-  const rows = [
-    ...engine.map((t) => {
+function tightenedRows(resumable: Resumable): TightenedRow[] {
+  const { engine, signer } = resumable;
+  const rows: TightenedRow[] = [
+    ...engine.map((t): TightenedRow => {
       const name = t.strategy === "*" ? "全部策略" : t.strategy;
       const [word, tone] = TIGHTENED[t.state] ?? [t.state, "warning" as Tone];
       return {
@@ -120,10 +127,11 @@ function Tightened(props: { resumable: Resumable; onResume: (o: Open) => void })
           key: `resume:${t.strategy}`,
           name,
           state: word,
+          tone,
           reason: t.reason,
           button: "用通行密钥恢复交易",
           build: () => buildEngineResume(t.strategy, t.state, t.reason),
-        } as Open,
+        },
       };
     }),
     ...(signer?.state === "tighten_only"
@@ -136,14 +144,15 @@ function Tightened(props: { resumable: Resumable; onResume: (o: Open) => void })
             reason: signer.reason,
             button: "恢复签名机",
             open: {
-              view: "resume",
+              view: "resume" as const,
               key: "resume-signer",
               name: "签名机",
               state: "只减仓",
+              tone: "warning" as Tone,
               reason: signer.reason,
               button: "用通行密钥恢复签名机",
               build: () => buildSignerResume(signer.reason),
-            } as Open,
+            },
           },
         ]
       : []),
@@ -161,36 +170,95 @@ function Tightened(props: { resumable: Resumable; onResume: (o: Open) => void })
         ]
       : []),
   ];
-  if (rows.length === 0) return null;
+  // Halted first: the stack shows only its first cards, and those are the ones to see.
+  return rows.sort((a, b) => Number(b.tone === "danger") - Number(a.tone === "danger"));
+}
+
+function TightenedMark(props: { tone: Tone }) {
+  return props.tone === "danger" ? (
+    <CircleAlert size={16} className="shrink-0 text-neg" aria-hidden />
+  ) : (
+    <AlertTriangle size={16} className="shrink-0 text-warn" aria-hidden />
+  );
+}
+
+/**
+ * The tightened states as one stack at the top of the page: it fans out on hover, focus or tap,
+ * and a second activation lists them with their resume buttons in a dialog. The stack is a
+ * single button, so the buttons cannot sit on its cards.
+ */
+function Tightened(props: { rows: TightenedRow[]; onOpen: () => void }) {
+  if (props.rows.length === 0) return null;
+  const danger = props.rows.some((r) => r.tone === "danger");
   return (
-    <section aria-labelledby="trading-state" className="flex flex-col gap-4">
-      <h2 id="trading-state" className="text-base font-medium">
-        交易状态
-      </h2>
-      <ul className="flex flex-col gap-3">
-        {rows.map((r) => (
-          <li key={r.key}>
-            <Alert variant={r.tone === "danger" ? "destructive" : "warning"}>
-              <AlertIcon />
-              <AlertContent>
-                <AlertTitle className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-                  <span className="truncate">{r.name}</span>
-                  <Badge tone={r.tone}>{r.word}</Badge>
-                </AlertTitle>
-                <AlertDescription className="break-words">{r.reason}</AlertDescription>
-                {r.open !== null && (
-                  <AlertAction>
-                    <Button variant="secondary" size="sm" onClick={() => props.onResume(r.open)}>
-                      {r.button}
-                    </Button>
-                  </AlertAction>
-                )}
-              </AlertContent>
-            </Alert>
+    // Above the list's rows, which lift their own content to z-10 for the hover background.
+    <section aria-label="交易状态" className="relative z-20 -mx-3 -my-3">
+      <NotificationStack
+        items={props.rows.map((r) => ({
+          id: r.key,
+          title: (
+            <span className="flex min-w-0 items-center gap-2">
+              <TightenedMark tone={r.tone} />
+              <span className="truncate">{r.name}</span>
+            </span>
+          ),
+          description: <span className="line-clamp-2 break-words">{r.reason}</span>,
+          trailing: <Badge tone={r.tone}>{r.word}</Badge>,
+        }))}
+        onViewAll={props.onOpen}
+        labels={{
+          collapsedLabel: "交易状态",
+          expandedLabel: "查看并恢复",
+          collapsedAria: "交易状态：{count} 项已收紧，展开",
+          expandedAria: "交易状态：{count} 项已收紧，{label}",
+        }}
+        // beUI anchors the fanned-out list to the stack's foot, so it grows upwards; at the top of
+        // the page that runs off the screen. Anchored to its head instead, it opens over the list.
+        className="max-w-none sm:max-w-md [&>span:last-child]:top-0 [&>span:last-child]:bottom-auto"
+        classNames={{
+          title: "text-sm",
+          count: cn(
+            danger ? "bg-neg dark:bg-neg" : "bg-warn dark:bg-warn",
+            "text-background shadow-none",
+          ),
+        }}
+      />
+    </section>
+  );
+}
+
+function TightenedView(props: {
+  rows: TightenedRow[];
+  onResume: (o: Open) => void;
+  onClose: () => void;
+}) {
+  return (
+    <DialogView title="交易状态" actions={<Button onClick={props.onClose}>完成</Button>}>
+      <ul className="flex flex-col gap-5">
+        {props.rows.map((r) => (
+          <li key={r.key} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+            <div className="flex min-w-0 flex-1 basis-56 flex-col gap-1">
+              <div className="flex min-w-0 items-center gap-2">
+                <TightenedMark tone={r.tone} />
+                <span className="truncate font-medium">{r.name}</span>
+                <Badge tone={r.tone}>{r.word}</Badge>
+              </div>
+              <p className="pl-6 text-sm break-words text-muted-foreground">{r.reason}</p>
+            </div>
+            {r.open !== null && (
+              <Button
+                variant="secondary"
+                size="sm"
+                className="ml-6"
+                onClick={() => props.onResume(r.open!)}
+              >
+                {r.button}
+              </Button>
+            )}
           </li>
         ))}
       </ul>
-    </section>
+    </DialogView>
   );
 }
 
@@ -418,6 +486,7 @@ function Strategies() {
   const action = useAction();
   const [open, setOpen] = useState<Open | null>(null);
   const [panel, setPanel] = useState<string | null>(null);
+  const tightened = tightenedRows(resumable);
 
   const lists: Record<Tab, AgentStrategy[]> = {
     running: agents.filter((a) => strategyList(a.strategy) === "running"),
@@ -481,7 +550,7 @@ function Strategies() {
           </Button>
         }
       />
-      <Tightened resumable={resumable} onResume={setOpen} />
+      <Tightened rows={tightened} onOpen={() => setOpen({ view: "tightened", rows: tightened })} />
       <div className="flex flex-col gap-8">
         <Tabs
           value={shown}
@@ -531,10 +600,13 @@ function Strategies() {
         {open?.view === "off" && (
           <TakeOffView a={open.a} action={action} onCancel={close} onTakeOff={takeOff} />
         )}
+        {open?.view === "tightened" && (
+          <TightenedView rows={open.rows} onResume={setOpen} onClose={close} />
+        )}
         {open?.view === "resume" && (
           <DialogView
             title={`恢复 ${open.name}`}
-            badge={<Badge tone="warning">{open.state}</Badge>}
+            badge={<Badge tone={open.tone}>{open.state}</Badge>}
             error={action.errorOf(open.key)}
             actions={
               <>
