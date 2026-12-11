@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sunshine.local/contracts/key_binding.schema.json",
+  "title": "A human's decision to point slots of an approved manifest at library keys",
+  "description": "The body's id (SHA-256 of its RFC 8785 encoding) is the passkey challenge. Shaped like key request version 2 with key ids in place of envelopes: it names the approved manifest by its hash and maps some or all of its slots to library keys. Each slot goes to the holder its permission names (trade: signer, read: supervisor), which refuses the slot unless the key is in its library and stored, and, asking the venue again, the key's uid is the manifest's subaccount_uid and its permission fits the slot. One key fills one slot.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "body"],
+  "properties": {
+    "id": { "$ref": "defs.schema.json#/$defs/hash" },
+    "body": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "type",
+        "strategy",
+        "subaccount",
+        "subaccount_uid",
+        "manifest",
+        "keys",
+        "nonce",
+        "expires_at"
+      ],
+      "properties": {
+        "version": { "const": 1 },
+        "type": { "const": "key_binding" },
+        "strategy": { "$ref": "defs.schema.json#/$defs/strategy" },
+        "subaccount": {
+          "description": "Repeats the approved manifest's subaccount; each reader refuses a binding whose subaccount is not the manifest's.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "subaccount_uid": {
+          "description": "Repeats the approved manifest's subaccount_uid; each reader refuses a binding whose uid is not the manifest's.",
+          "type": "string",
+          "pattern": "^[0-9]{1,32}$"
+        },
+        "manifest": {
+          "description": "Hash of the approved manifest whose slots these are.",
+          "$ref": "defs.schema.json#/$defs/hash"
+        },
+        "keys": {
+          "description": "Slot name to the id of the library key bound to it. Slots left out keep their binding.",
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 8,
+          "propertyNames": { "$ref": "defs.schema.json#/$defs/slot" },
+          "additionalProperties": { "$ref": "defs.schema.json#/$defs/key_id" }
+        },
+        "nonce": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+        "expires_at": { "$ref": "defs.schema.json#/$defs/timestamp" }
+      }
+    }
+  }
+}

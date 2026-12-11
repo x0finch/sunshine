@@ -4,8 +4,10 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vite-plus/test";
 import { bodyHash, clientOrderId, privateKeyFromSeedHex, seal } from "../src/codec.ts";
 import {
+  bindingManifestProblem,
   bundleHash,
   bundleProblems,
+  keyBindingProblems,
   keyId,
   libraryKeyProblems,
   manifestHash,
@@ -17,6 +19,7 @@ import {
   schemaAccepts,
   subaccountUidProblem,
   type CodeBundle,
+  type KeyBindingBody,
   type LibraryKeyAdd,
   type Manifest,
 } from "../src/contracts.ts";
@@ -224,4 +227,35 @@ describe("library key", () => {
       expect(openedKeyProblem(c.request.body as LibraryKeyAdd, key.apiKey)).toBe(c.problem);
     },
   );
+});
+
+describe("key binding", () => {
+  const bindings = read("key_binding.json");
+  const library = new Set(
+    (read("library_key.json").key_ids as { key_id: string }[]).map((k) => k.key_id),
+  );
+  type Binding = { id: string; body: KeyBindingBody };
+  it.each(bindings.valid as { name: string; binding: Binding }[])(
+    "accepts $name for the approved manifest",
+    (c) => {
+      expect(keyBindingProblems(c.binding)).toEqual([]);
+      expect(bindingManifestProblem(c.binding.body, manifests.valid[0].manifest)).toBeNull();
+      for (const k of Object.values(c.binding.body.keys)) expect(library.has(k)).toBe(true);
+    },
+  );
+  it.each(bindings.invalid as Invalid[])("refuses $name", (c) => {
+    expect(keyBindingProblems(c.record)).not.toEqual([]);
+    expect(schemaAccepts.key_binding(c.record)).toBe(c.by === "code");
+  });
+  it.each(
+    bindings.held as {
+      name: string;
+      manifest: Manifest;
+      binding: Binding;
+      problem: string | null;
+    }[],
+  )("by the manifest a reader approved: $name", (c) => {
+    expect(keyBindingProblems(c.binding)).toEqual([]);
+    expect(bindingManifestProblem(c.binding.body, c.manifest)).toBe(c.problem);
+  });
 });

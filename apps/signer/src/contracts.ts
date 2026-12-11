@@ -232,6 +232,53 @@ export function openedKeyProblem(body: LibraryKeyAdd, apiKey: string): string | 
     : "key_id: not the hash of the API key in the envelope";
 }
 
+export interface KeyBindingBody {
+  version: 1;
+  type: "key_binding";
+  strategy: string;
+  subaccount: string;
+  subaccount_uid: string;
+  /** Hash of the approved manifest whose slots these are. */
+  manifest: string;
+  /** Slot name to library key id. */
+  keys: Record<string, string>;
+  nonce: string;
+  expires_at: string;
+}
+
+const isKeyBindingSchema = validator<{ id: string; body: KeyBindingBody }>("key_binding");
+
+/**
+ * Empty when the binding is well formed as far as the record goes. One key fills one slot, so a
+ * key is never in use under two names.
+ */
+export function keyBindingProblems(b: unknown): string[] {
+  if (!isKeyBindingSchema(b)) return [errors(isKeyBindingSchema)];
+  const problems: string[] = [];
+  if (bodyHash({ ...b.body }) !== b.id) problems.push("id: not the hash of the body");
+  const keys = Object.values(b.body.keys);
+  if (new Set(keys).size !== keys.length) problems.push("keys: one key in two slots");
+  return problems;
+}
+
+/** Why a binding is not for `manifest`, the one the reader holds as approved, or null. */
+export function bindingManifestProblem(body: KeyBindingBody, manifest: Manifest): string | null {
+  if (body.manifest !== manifestHash(manifest)) return "manifest: not the approved manifest";
+  const own = {
+    strategy: manifest.id,
+    subaccount: manifest.subaccount,
+    subaccount_uid: manifest.subaccount_uid,
+  } as const;
+  for (const field of ["strategy", "subaccount", "subaccount_uid"] as const) {
+    if (body[field] !== own[field]) return `${field}: not the manifest's`;
+  }
+  const slots = new Set(manifest.keys.map((k) => k.slot));
+  for (const slot of Object.keys(body.keys).sort()) {
+    if (!slots.has(slot)) return `keys: ${slot} is not a slot of the manifest`;
+  }
+  return null;
+}
+
 export function orderRequestProblems(r: unknown): string[] {
   return isOrderRequestSchema(r) ? [] : [errors(isOrderRequestSchema)];
 }
@@ -243,4 +290,5 @@ export const schemaAccepts = {
   "registration.v2": (r: unknown) => isRegistrationV2Schema(r),
   resume: (r: unknown) => isResumeSchema(r),
   library_key: (r: unknown) => isLibraryKeySchema(r),
+  key_binding: (b: unknown) => isKeyBindingSchema(b),
 };

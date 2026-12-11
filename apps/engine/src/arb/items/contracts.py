@@ -158,6 +158,41 @@ def opened_key_problem(body: Mapping[str, Any], api_key: str) -> str | None:
     return None
 
 
+def key_binding_problems(binding: Any) -> list[str]:
+    """Empty when the binding is well formed as far as the record goes.
+
+    One key fills one slot, so a key is never in use under two names.
+    """
+    problems = _schema_problems("key_binding", binding)
+    if problems:
+        return problems
+    body = binding["body"]
+    if body_hash(body) != binding["id"]:
+        problems.append("id: not the hash of the body")
+    keys = list(body["keys"].values())
+    if len(set(keys)) != len(keys):
+        problems.append("keys: one key in two slots")
+    return problems
+
+
+def binding_manifest_problem(body: Mapping[str, Any], manifest: Mapping[str, Any]) -> str | None:
+    """Why a binding is not for `manifest`, the one the reader holds as approved, or None."""
+    if body["manifest"] != manifest_hash(manifest):
+        return "manifest: not the approved manifest"
+    for field, own in (
+        ("strategy", manifest["id"]),
+        ("subaccount", manifest["subaccount"]),
+        ("subaccount_uid", manifest["subaccount_uid"]),
+    ):
+        if body[field] != own:
+            return f"{field}: not the manifest's"
+    slots = {k["slot"] for k in manifest["keys"]}
+    for slot in sorted(body["keys"]):
+        if slot not in slots:
+            return f"keys: {slot} is not a slot of the manifest"
+    return None
+
+
 def resume_problems(resume: Any) -> list[str]:
     """Empty when the resume request is well formed and its id is its body's hash."""
     problems = _schema_problems("resume", resume)

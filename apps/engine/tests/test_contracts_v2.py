@@ -15,7 +15,9 @@ from cryptography.hazmat.primitives.serialization import load_der_private_key
 
 from arb.items.codec import body_hash, client_order_id, seal
 from arb.items.contracts import (
+    binding_manifest_problem,
     bundle_problems,
+    key_binding_problems,
     key_id,
     library_key_problems,
     manifest_problems,
@@ -245,3 +247,30 @@ def test_an_add_is_refused_once_open_when_its_key_is_not_the_one_named(
     key = opened(case["request"])
     assert key.api_key == case["opened"]["apiKey"]
     assert opened_key_problem(case["request"]["body"], key.api_key) == case["problem"]
+
+
+BINDINGS = load("key_binding.json")
+
+
+@named(BINDINGS["valid"])
+def test_a_valid_key_binding_is_accepted_for_the_approved_manifest(case: dict[str, Any]) -> None:
+    binding = case["binding"]
+    assert key_binding_problems(binding) == []
+    hosted = MANIFESTS["valid"][0]
+    assert binding_manifest_problem(binding["body"], hosted["manifest"]) is None
+    library = {c["key_id"] for c in LIBRARY["key_ids"]}
+    assert set(binding["body"]["keys"].values()) <= library
+
+
+@named(BINDINGS["invalid"])
+def test_an_invalid_key_binding_is_refused(case: dict[str, Any]) -> None:
+    assert key_binding_problems(case["record"]) != []
+    assert validator("key_binding").is_valid(case["record"]) == (case["by"] == "code")
+
+
+@named(BINDINGS["held"])
+def test_a_key_binding_is_judged_by_the_manifest_the_reader_approved(
+    case: dict[str, Any],
+) -> None:
+    assert key_binding_problems(case["binding"]) == []
+    assert binding_manifest_problem(case["binding"]["body"], case["manifest"]) == case["problem"]

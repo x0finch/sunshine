@@ -1,0 +1,721 @@
+{
+  "description": "Key bindings (contracts/schemas/key_binding.schema.json): the passkey signs the id. They bind the slots of the hosted manifest in manifest.json to the library keys of library_key.json.",
+  "valid": [
+    {
+      "name": "both slots",
+      "binding": {
+        "id": "41a688a0d5716f1318ac863251a73e0b71205328db77ab67dce35cb936c044c2",
+        "body": {
+          "version": 1,
+          "type": "key_binding",
+          "strategy": "SmaStrike-002",
+          "subaccount": "sub-btc-01",
+          "subaccount_uid": "448811",
+          "manifest": "1bd85243d319b63bbb9c2635c868fc82e32c005d830a1006077b9ddee1e7ca56",
+          "keys": {
+            "main-trade": "1bd7ab77b93bd55093133ae45a8df9447e3e0ae8e5073ddf57a79a7b0375928f",
+            "main-read": "3ae51df61f2d8650d83590b5a6c307fce7db54a35546ddfb20543b50ff301618"
+          },
+          "nonce": "00112233445566778899aabbccddeeff",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    },
+    {
+      "name": "the trade slot alone",
+      "binding": {
+        "id": "85a44c50826031128dd019b81af85ba363797e274e630d60c52ae78cf2f9e037",
+        "body": {
+          "version": 1,
+          "type": "key_binding",
+          "strategy": "SmaStrike-002",
+          "subaccount": "sub-btc-01",
+          "subaccount_uid": "448811",
+          "manifest": "1bd85243d319b63bbb9c2635c868fc82e32c005d830a1006077b9ddee1e7ca56",
+          "keys": {
+            "main-trade": "1bd7ab77b93bd55093133ae45a8df9447e3e0ae8e5073ddf57a79a7b0375928f"
+          },
+          "nonce": "00112233445566778899aabbccddeeff",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "no slot",
+      "by": "schema",
+      "record": {
+        "id": "0ca4de3eeb17025a0f44bbadcbced71a6ba620dfd18d2e547363b296287ca4d1",
+        "body": {
+          "version": 1,
+          "type": "key_binding",
+          "strategy": "SmaStrike-002",
+          "subaccount": "sub-btc-01",
+          "subaccount_uid": "448811",
+          "manifest": "1bd85243d319b63bbb9c2635c868fc82e32c005d830a1006077b9ddee1e7ca56",
+          "keys": {},
+          "nonce": "00112233445566778899aabbccddeeff",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    },
+    {
+      "name": "a key id that is not a hash",
+      "by": "schema",
+      "record": {
+        "id": "73c5ab6b1ea0d348db16a9ac360da10ccb4a289780f16cdcff3f6801c70e98a0",
+        "body": {
+          "version": 1,
+          "type": "key_binding",
+          "strategy": "SmaStrike-002",
+          "subaccount": "sub-btc-01",
+          "subaccount_uid": "448811",
+          "manifest": "1bd85243d319b63bbb9c2635c868fc82e32c005d830a1006077b9ddee1e7ca56",
+          "keys": {
+            "main-trade": "test-library-trade-key"
+          },
+          "nonce": "00112233445566778899aabbccddeeff",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    },
+    {
+      "name": "a slot name in capitals",
+      "by": "schema",
+      "record": {
+        "id": "a50128234fad24aff43b245a6904c48c3d3c1737ccb2701540973a0220fc7266",
+        "body": {
+          "version": 1,
+          "type": "key_binding",
+          "strategy": "SmaStrike-002",
+          "subaccount": "sub-btc-01",
+          "subaccount_uid": "448811",
+          "manifest": "1bd85243d319b63bbb9c2635c868fc82e32c005d830a1006077b9ddee1e7ca56",
+          "keys": {
+            "Main-trade": "1bd7ab77b93bd55093133ae45a8df9447e3e0ae8e5073ddf57a79a7b0375928f"
+          },
+          "nonce": "00112233445566778899aabbccddeeff",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    },
+    {
+      "name": "nine slots",
+      "by": "schema",
+      "record": {
+        "id": "2d2f5b09cafe3bb07e7b23cb40c18ea884dab4e9d215acd1f401c6736f7e33fa",
+        "body": {
+          "version": 1,
+          "type": "key_binding",
+          "strategy": "SmaStrike-002",
+          "subaccount": "sub-btc-01",
+          "subaccount_uid": "448811",
+          "manifest": "1bd85243d319b63bbb9c2635c868fc82e32c005d830a1006077b9ddee1e7ca56",
+          "keys": {
+            "slot-0": "a026a3e011db0fac831a2d9319fb9eb971e95f612239ed13dd8a583234c4bee1",
+            "slot-1": "ff4417ff741f97b10e30acada05ae52c93befea1a885612fbc13ea697386f487",
+            "slot-2": "4f86f0c19357af3df7d5c3bf5c7ecc70dc59db0591a2ca0c8bd3a283df7bfbcc",
+            "slot-3": "010a9a3bac691143f4c89a42b5307e29bbcc7e1e99bdd70f47f3a2405af960f6",
+            "slot-4": "fd813bb7e7d08ab8628182bb799fd3af2a9ef6249b5d325ea27b48c88a8eaf91",
+            "slot-5": "bc38d820d8631e02bf3986526f7aa60e40139e618f30d67ef21b079a9af2332c",
+            "slot-6": "fc99efb1981f8a176ffebcd447a12c363713002f010838ef320baecbb40545af",
+            "slot-7": "c07c65ac32d5a3255897bd112d6d6ef5b4ac8478883ea8a7c3ae29b152ac4751",
+            "slot-8": "8074a64cf14a3096c4d7a4b22d17d4a4fd7aabcc1c08bfd6ff6500116f78b5e1"
+          },
+          "nonce": "00112233445566778899aabbccddeeff",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    },
+    {
+      "name": "no subaccount uid",
+      "by": "schema",
+      "record": {
+        "id": "2b0458388aa28f12bef39fca4e4faee69564304c81b197758ed672112eb77e4e",
+        "body": {
+          "version": 1,
+          "type": "key_binding",
+          "strategy": "SmaStrike-002",
+          "subaccount": "sub-btc-01",
+          "manifest": "1bd85243d319b63bbb9c2635c868fc82e32c005d830a1006077b9ddee1e7ca56",
+          "keys": {
+            "main-trade": "1bd7ab77b93bd55093133ae45a8df9447e3e0ae8e5073ddf57a79a7b0375928f",
+            "main-read": "3ae51df61f2d8650d83590b5a6c307fce7db54a35546ddfb20543b50ff301618"
+          },
+          "nonce": "00112233445566778899aabbccddeeff",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    },
+    {
+      "name": "a subaccount uid as a number",
+      "by": "schema",
+      "record": {
+        "id": "f00a417b850be003d9d4a8d3108db6d51b281abb3645be3ee015014a637ccb70",
+        "body": {
+          "version": 1,
+          "type": "key_binding",
+          "strategy": "SmaStrike-002",
+          "subaccount": "sub-btc-01",
+          "subaccount_uid": 448811,
+          "manifest": "1bd85243d319b63bbb9c2635c868fc82e32c005d830a1006077b9ddee1e7ca56",
+          "keys": {
+            "main-trade": "1bd7ab77b93bd55093133ae45a8df9447e3e0ae8e5073ddf57a79a7b0375928f",
+            "main-read": "3ae51df61f2d8650d83590b5a6c307fce7db54a35546ddfb20543b50ff301618"
+          },
+          "nonce": "00112233445566778899aabbccddeeff",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    },
+    {
+      "name": "no manifest hash",
+      "by": "schema",
+      "record": {
+        "id": "7cc23bf34b0458472ada2561cce048a7e55c5bced3f8943d3ae94b60cfa17421",
+        "body": {
+          "version": 1,
+          "type": "key_binding",
+          "strategy": "SmaStrike-002",
+          "subaccount": "sub-btc-01",
+          "subaccount_uid": "448811",
+          "keys": {
+            "main-trade": "1bd7ab77b93bd55093133ae45a8df9447e3e0ae8e5073ddf57a79a7b0375928f",
+            "main-read": "3ae51df61f2d8650d83590b5a6c307fce7db54a35546ddfb20543b50ff301618"
+          },
+          "nonce": "00112233445566778899aabbccddeeff",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    },
+    {
+      "name": "an envelope beside the key ids",
+      "by": "schema",
+      "record": {
+        "id": "41a688a0d5716f1318ac863251a73e0b71205328db77ab67dce35cb936c044c2",
+        "body": {
+          "version": 1,
+          "type": "key_binding",
+          "strategy": "SmaStrike-002",
+          "subaccount": "sub-btc-01",
+          "subaccount_uid": "448811",
+          "manifest": "1bd85243d319b63bbb9c2635c868fc82e32c005d830a1006077b9ddee1e7ca56",
+          "keys": {
+            "main-trade": "1bd7ab77b93bd55093133ae45a8df9447e3e0ae8e5073ddf57a79a7b0375928f",
+            "main-read": "3ae51df61f2d8650d83590b5a6c307fce7db54a35546ddfb20543b50ff301618"
+          },
+          "nonce": "00112233445566778899aabbccddeeff",
+          "expires_at": "2026-12-09T09:10:00Z"
+        },
+        "envelopes": {}
+      }
+    },
+    {
+      "name": "a key request's type",
+      "by": "schema",
+      "record": {
+        "id": "4840ce607e9ade78ec4f5104598708416dca92d0af98622f005fee3a0a452d49",
+        "body": {
+          "version": 1,
+          "type": "key_request",
+          "strategy": "SmaStrike-002",
+          "subaccount": "sub-btc-01",
+          "subaccount_uid": "448811",
+          "manifest": "1bd85243d319b63bbb9c2635c868fc82e32c005d830a1006077b9ddee1e7ca56",
+          "keys": {
+            "main-trade": "1bd7ab77b93bd55093133ae45a8df9447e3e0ae8e5073ddf57a79a7b0375928f",
+            "main-read": "3ae51df61f2d8650d83590b5a6c307fce7db54a35546ddfb20543b50ff301618"
+          },
+          "nonce": "00112233445566778899aabbccddeeff",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    },
+    {
+      "name": "an id that is not the body's hash",
+      "by": "code",
+      "record": {
+        "id": "0000000000000000000000000000000000000000000000000000000000000000",
+        "body": {
+          "version": 1,
+          "type": "key_binding",
+          "strategy": "SmaStrike-002",
+          "subaccount": "sub-btc-01",
+          "subaccount_uid": "448811",
+          "manifest": "1bd85243d319b63bbb9c2635c868fc82e32c005d830a1006077b9ddee1e7ca56",
+          "keys": {
+            "main-trade": "1bd7ab77b93bd55093133ae45a8df9447e3e0ae8e5073ddf57a79a7b0375928f",
+            "main-read": "3ae51df61f2d8650d83590b5a6c307fce7db54a35546ddfb20543b50ff301618"
+          },
+          "nonce": "00112233445566778899aabbccddeeff",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    },
+    {
+      "name": "one key in two slots",
+      "by": "code",
+      "record": {
+        "id": "137e0f533740621b8f3ce6653183bfa678669304aef18f6130040e31a5fed5c0",
+        "body": {
+          "version": 1,
+          "type": "key_binding",
+          "strategy": "SmaStrike-002",
+          "subaccount": "sub-btc-01",
+          "subaccount_uid": "448811",
+          "manifest": "1bd85243d319b63bbb9c2635c868fc82e32c005d830a1006077b9ddee1e7ca56",
+          "keys": {
+            "main-trade": "1bd7ab77b93bd55093133ae45a8df9447e3e0ae8e5073ddf57a79a7b0375928f",
+            "main-read": "1bd7ab77b93bd55093133ae45a8df9447e3e0ae8e5073ddf57a79a7b0375928f"
+          },
+          "nonce": "00112233445566778899aabbccddeeff",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    }
+  ],
+  "held": [
+    {
+      "name": "both slots of the approved manifest",
+      "by": "held",
+      "manifest": {
+        "version": 1,
+        "type": "strategy_manifest",
+        "id": "SmaStrike-002",
+        "title": "Sell two-week BTC puts at the 30-day average",
+        "description": "Sells one put about 14 days out, struck at the 30-day moving average.",
+        "mode": "hosted",
+        "subaccount": "sub-btc-01",
+        "subaccount_uid": "448811",
+        "code": {
+          "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
+          "entry": "strategy:Strategy"
+        },
+        "settings_hash": "0dd0b1aef4095ac1453b14e69950db3e5c42b6b646642fa6b332bdeb140b6062",
+        "risk": {
+          "name": "risk.yaml",
+          "hash": "abababababababababababababababababababababababababababababababab"
+        },
+        "keys": [
+          {
+            "slot": "main-trade",
+            "venue": "okx",
+            "permission": "trade"
+          },
+          {
+            "slot": "main-read",
+            "venue": "okx",
+            "permission": "read"
+          }
+        ],
+        "limits": {
+          "instruments": ["BTC-USD-"],
+          "max_size": "5",
+          "price_band": "0.05",
+          "max_orders_per_day": 5,
+          "max_open_contracts": "20",
+          "max_notional": "2"
+        },
+        "hosts": ["www.okx.com"],
+        "previous": null
+      },
+      "binding": {
+        "id": "41a688a0d5716f1318ac863251a73e0b71205328db77ab67dce35cb936c044c2",
+        "body": {
+          "version": 1,
+          "type": "key_binding",
+          "strategy": "SmaStrike-002",
+          "subaccount": "sub-btc-01",
+          "subaccount_uid": "448811",
+          "manifest": "1bd85243d319b63bbb9c2635c868fc82e32c005d830a1006077b9ddee1e7ca56",
+          "keys": {
+            "main-trade": "1bd7ab77b93bd55093133ae45a8df9447e3e0ae8e5073ddf57a79a7b0375928f",
+            "main-read": "3ae51df61f2d8650d83590b5a6c307fce7db54a35546ddfb20543b50ff301618"
+          },
+          "nonce": "00112233445566778899aabbccddeeff",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      },
+      "problem": null
+    },
+    {
+      "name": "one slot of the approved manifest",
+      "by": "held",
+      "manifest": {
+        "version": 1,
+        "type": "strategy_manifest",
+        "id": "SmaStrike-002",
+        "title": "Sell two-week BTC puts at the 30-day average",
+        "description": "Sells one put about 14 days out, struck at the 30-day moving average.",
+        "mode": "hosted",
+        "subaccount": "sub-btc-01",
+        "subaccount_uid": "448811",
+        "code": {
+          "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
+          "entry": "strategy:Strategy"
+        },
+        "settings_hash": "0dd0b1aef4095ac1453b14e69950db3e5c42b6b646642fa6b332bdeb140b6062",
+        "risk": {
+          "name": "risk.yaml",
+          "hash": "abababababababababababababababababababababababababababababababab"
+        },
+        "keys": [
+          {
+            "slot": "main-trade",
+            "venue": "okx",
+            "permission": "trade"
+          },
+          {
+            "slot": "main-read",
+            "venue": "okx",
+            "permission": "read"
+          }
+        ],
+        "limits": {
+          "instruments": ["BTC-USD-"],
+          "max_size": "5",
+          "price_band": "0.05",
+          "max_orders_per_day": 5,
+          "max_open_contracts": "20",
+          "max_notional": "2"
+        },
+        "hosts": ["www.okx.com"],
+        "previous": null
+      },
+      "binding": {
+        "id": "85a44c50826031128dd019b81af85ba363797e274e630d60c52ae78cf2f9e037",
+        "body": {
+          "version": 1,
+          "type": "key_binding",
+          "strategy": "SmaStrike-002",
+          "subaccount": "sub-btc-01",
+          "subaccount_uid": "448811",
+          "manifest": "1bd85243d319b63bbb9c2635c868fc82e32c005d830a1006077b9ddee1e7ca56",
+          "keys": {
+            "main-trade": "1bd7ab77b93bd55093133ae45a8df9447e3e0ae8e5073ddf57a79a7b0375928f"
+          },
+          "nonce": "00112233445566778899aabbccddeeff",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      },
+      "problem": null
+    },
+    {
+      "name": "another version of the manifest",
+      "by": "held",
+      "manifest": {
+        "version": 1,
+        "type": "strategy_manifest",
+        "id": "SmaStrike-002",
+        "title": "Sell two-week BTC puts at the 30-day average",
+        "description": "Sells one put about 14 days out, struck at the 30-day moving average.",
+        "mode": "hosted",
+        "subaccount": "sub-btc-01",
+        "subaccount_uid": "448811",
+        "code": {
+          "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
+          "entry": "strategy:Strategy"
+        },
+        "settings_hash": "0dd0b1aef4095ac1453b14e69950db3e5c42b6b646642fa6b332bdeb140b6062",
+        "risk": {
+          "name": "risk.yaml",
+          "hash": "abababababababababababababababababababababababababababababababab"
+        },
+        "keys": [
+          {
+            "slot": "main-trade",
+            "venue": "okx",
+            "permission": "trade"
+          },
+          {
+            "slot": "main-read",
+            "venue": "okx",
+            "permission": "read"
+          }
+        ],
+        "limits": {
+          "instruments": ["BTC-USD-"],
+          "max_size": "5",
+          "price_band": "0.05",
+          "max_orders_per_day": 5,
+          "max_open_contracts": "20",
+          "max_notional": "2"
+        },
+        "hosts": ["www.okx.com"],
+        "previous": null
+      },
+      "binding": {
+        "id": "f30c73da57fddd3adcc92a05e4ce61b33145cbe42d787ad2bd60254bf4af7c48",
+        "body": {
+          "version": 1,
+          "type": "key_binding",
+          "strategy": "SmaStrike-002",
+          "subaccount": "sub-btc-01",
+          "subaccount_uid": "448811",
+          "manifest": "abababababababababababababababababababababababababababababababab",
+          "keys": {
+            "main-trade": "1bd7ab77b93bd55093133ae45a8df9447e3e0ae8e5073ddf57a79a7b0375928f",
+            "main-read": "3ae51df61f2d8650d83590b5a6c307fce7db54a35546ddfb20543b50ff301618"
+          },
+          "nonce": "00112233445566778899aabbccddeeff",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      },
+      "problem": "manifest: not the approved manifest"
+    },
+    {
+      "name": "another strategy",
+      "by": "held",
+      "manifest": {
+        "version": 1,
+        "type": "strategy_manifest",
+        "id": "SmaStrike-002",
+        "title": "Sell two-week BTC puts at the 30-day average",
+        "description": "Sells one put about 14 days out, struck at the 30-day moving average.",
+        "mode": "hosted",
+        "subaccount": "sub-btc-01",
+        "subaccount_uid": "448811",
+        "code": {
+          "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
+          "entry": "strategy:Strategy"
+        },
+        "settings_hash": "0dd0b1aef4095ac1453b14e69950db3e5c42b6b646642fa6b332bdeb140b6062",
+        "risk": {
+          "name": "risk.yaml",
+          "hash": "abababababababababababababababababababababababababababababababab"
+        },
+        "keys": [
+          {
+            "slot": "main-trade",
+            "venue": "okx",
+            "permission": "trade"
+          },
+          {
+            "slot": "main-read",
+            "venue": "okx",
+            "permission": "read"
+          }
+        ],
+        "limits": {
+          "instruments": ["BTC-USD-"],
+          "max_size": "5",
+          "price_band": "0.05",
+          "max_orders_per_day": 5,
+          "max_open_contracts": "20",
+          "max_notional": "2"
+        },
+        "hosts": ["www.okx.com"],
+        "previous": null
+      },
+      "binding": {
+        "id": "7500574e11cc4425cbd83aac67d57c2e3cb6323ae7e6e0fbd6310772397b492d",
+        "body": {
+          "version": 1,
+          "type": "key_binding",
+          "strategy": "Other-001",
+          "subaccount": "sub-btc-01",
+          "subaccount_uid": "448811",
+          "manifest": "1bd85243d319b63bbb9c2635c868fc82e32c005d830a1006077b9ddee1e7ca56",
+          "keys": {
+            "main-trade": "1bd7ab77b93bd55093133ae45a8df9447e3e0ae8e5073ddf57a79a7b0375928f",
+            "main-read": "3ae51df61f2d8650d83590b5a6c307fce7db54a35546ddfb20543b50ff301618"
+          },
+          "nonce": "00112233445566778899aabbccddeeff",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      },
+      "problem": "strategy: not the manifest's"
+    },
+    {
+      "name": "another subaccount",
+      "by": "held",
+      "manifest": {
+        "version": 1,
+        "type": "strategy_manifest",
+        "id": "SmaStrike-002",
+        "title": "Sell two-week BTC puts at the 30-day average",
+        "description": "Sells one put about 14 days out, struck at the 30-day moving average.",
+        "mode": "hosted",
+        "subaccount": "sub-btc-01",
+        "subaccount_uid": "448811",
+        "code": {
+          "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
+          "entry": "strategy:Strategy"
+        },
+        "settings_hash": "0dd0b1aef4095ac1453b14e69950db3e5c42b6b646642fa6b332bdeb140b6062",
+        "risk": {
+          "name": "risk.yaml",
+          "hash": "abababababababababababababababababababababababababababababababab"
+        },
+        "keys": [
+          {
+            "slot": "main-trade",
+            "venue": "okx",
+            "permission": "trade"
+          },
+          {
+            "slot": "main-read",
+            "venue": "okx",
+            "permission": "read"
+          }
+        ],
+        "limits": {
+          "instruments": ["BTC-USD-"],
+          "max_size": "5",
+          "price_band": "0.05",
+          "max_orders_per_day": 5,
+          "max_open_contracts": "20",
+          "max_notional": "2"
+        },
+        "hosts": ["www.okx.com"],
+        "previous": null
+      },
+      "binding": {
+        "id": "839c687ddd5c4e037bb147ca3357ca6744ce62c9f1e1c827e63d9244b3f8ef23",
+        "body": {
+          "version": 1,
+          "type": "key_binding",
+          "strategy": "SmaStrike-002",
+          "subaccount": "other",
+          "subaccount_uid": "448811",
+          "manifest": "1bd85243d319b63bbb9c2635c868fc82e32c005d830a1006077b9ddee1e7ca56",
+          "keys": {
+            "main-trade": "1bd7ab77b93bd55093133ae45a8df9447e3e0ae8e5073ddf57a79a7b0375928f",
+            "main-read": "3ae51df61f2d8650d83590b5a6c307fce7db54a35546ddfb20543b50ff301618"
+          },
+          "nonce": "00112233445566778899aabbccddeeff",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      },
+      "problem": "subaccount: not the manifest's"
+    },
+    {
+      "name": "another subaccount uid",
+      "by": "held",
+      "manifest": {
+        "version": 1,
+        "type": "strategy_manifest",
+        "id": "SmaStrike-002",
+        "title": "Sell two-week BTC puts at the 30-day average",
+        "description": "Sells one put about 14 days out, struck at the 30-day moving average.",
+        "mode": "hosted",
+        "subaccount": "sub-btc-01",
+        "subaccount_uid": "448811",
+        "code": {
+          "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
+          "entry": "strategy:Strategy"
+        },
+        "settings_hash": "0dd0b1aef4095ac1453b14e69950db3e5c42b6b646642fa6b332bdeb140b6062",
+        "risk": {
+          "name": "risk.yaml",
+          "hash": "abababababababababababababababababababababababababababababababab"
+        },
+        "keys": [
+          {
+            "slot": "main-trade",
+            "venue": "okx",
+            "permission": "trade"
+          },
+          {
+            "slot": "main-read",
+            "venue": "okx",
+            "permission": "read"
+          }
+        ],
+        "limits": {
+          "instruments": ["BTC-USD-"],
+          "max_size": "5",
+          "price_band": "0.05",
+          "max_orders_per_day": 5,
+          "max_open_contracts": "20",
+          "max_notional": "2"
+        },
+        "hosts": ["www.okx.com"],
+        "previous": null
+      },
+      "binding": {
+        "id": "44807b2f757551b7008dd9a58eacaaeaf9364fc877f8931b183b74c482c6e856",
+        "body": {
+          "version": 1,
+          "type": "key_binding",
+          "strategy": "SmaStrike-002",
+          "subaccount": "sub-btc-01",
+          "subaccount_uid": "448899",
+          "manifest": "1bd85243d319b63bbb9c2635c868fc82e32c005d830a1006077b9ddee1e7ca56",
+          "keys": {
+            "main-trade": "1bd7ab77b93bd55093133ae45a8df9447e3e0ae8e5073ddf57a79a7b0375928f",
+            "main-read": "3ae51df61f2d8650d83590b5a6c307fce7db54a35546ddfb20543b50ff301618"
+          },
+          "nonce": "00112233445566778899aabbccddeeff",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      },
+      "problem": "subaccount_uid: not the manifest's"
+    },
+    {
+      "name": "a slot the manifest does not have",
+      "by": "held",
+      "manifest": {
+        "version": 1,
+        "type": "strategy_manifest",
+        "id": "SmaStrike-002",
+        "title": "Sell two-week BTC puts at the 30-day average",
+        "description": "Sells one put about 14 days out, struck at the 30-day moving average.",
+        "mode": "hosted",
+        "subaccount": "sub-btc-01",
+        "subaccount_uid": "448811",
+        "code": {
+          "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
+          "entry": "strategy:Strategy"
+        },
+        "settings_hash": "0dd0b1aef4095ac1453b14e69950db3e5c42b6b646642fa6b332bdeb140b6062",
+        "risk": {
+          "name": "risk.yaml",
+          "hash": "abababababababababababababababababababababababababababababababab"
+        },
+        "keys": [
+          {
+            "slot": "main-trade",
+            "venue": "okx",
+            "permission": "trade"
+          },
+          {
+            "slot": "main-read",
+            "venue": "okx",
+            "permission": "read"
+          }
+        ],
+        "limits": {
+          "instruments": ["BTC-USD-"],
+          "max_size": "5",
+          "price_band": "0.05",
+          "max_orders_per_day": 5,
+          "max_open_contracts": "20",
+          "max_notional": "2"
+        },
+        "hosts": ["www.okx.com"],
+        "previous": null
+      },
+      "binding": {
+        "id": "1b18584d3e4310712416e9fdc10afba90a495b109f7eb91318e9143b8d02cd1f",
+        "body": {
+          "version": 1,
+          "type": "key_binding",
+          "strategy": "SmaStrike-002",
+          "subaccount": "sub-btc-01",
+          "subaccount_uid": "448811",
+          "manifest": "1bd85243d319b63bbb9c2635c868fc82e32c005d830a1006077b9ddee1e7ca56",
+          "keys": {
+            "main-trade": "1bd7ab77b93bd55093133ae45a8df9447e3e0ae8e5073ddf57a79a7b0375928f",
+            "main-read": "3ae51df61f2d8650d83590b5a6c307fce7db54a35546ddfb20543b50ff301618",
+            "spare-read": "1de2c06637bc118e5a8503d52eed9ea37d5a1867ac0566178040aadcb5db4bed"
+          },
+          "nonce": "00112233445566778899aabbccddeeff",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      },
+      "problem": "keys: spare-read is not a slot of the manifest"
+    }
+  ]
+}
