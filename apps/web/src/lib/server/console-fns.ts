@@ -1,6 +1,7 @@
 // The human's pages' server functions. Each needs the signed-in session; what a page writes
 // (an approval, a registration, a key request) is a passkey's assertion the signing machine or
-// the supervisor verifies itself, so the session alone moves nothing.
+// the supervisor verifies itself, so the session alone moves nothing. A rejection is the one
+// write the session alone makes: it only takes something off the list, and no holder reads it.
 import { createServerFn } from "@tanstack/react-start";
 import { getRequestHeaders } from "@tanstack/react-start/server";
 import { identityNames } from "./agents.ts";
@@ -72,6 +73,22 @@ export const submitApproval = createServerFn({ method: "POST" })
     await shown(() => consoleService().approve(data));
   });
 
+/** The human refuses an order waiting for approval, with an optional reason for its agent. */
+export const rejectPending = createServerFn({ method: "POST" })
+  .validator((input: { item: string; reason?: string }) => input)
+  .handler(async ({ data }) => {
+    const user = await requireHuman();
+    await shown(() => consoleService().rejectItem(user, data));
+  });
+
+/** The human refuses a version an agent asked to have enabled. */
+export const rejectManifest = createServerFn({ method: "POST" })
+  .validator((input: { manifest: string; reason?: string }) => input)
+  .handler(async ({ data }) => {
+    const user = await requireHuman();
+    await shown(() => consoleService().rejectManifest(user, data));
+  });
+
 /** For the sign-in page, before anyone is signed in: whether a passkey is registered yet. */
 export const consoleInitialized = createServerFn({ method: "GET" }).handler(() => initialized());
 
@@ -123,10 +140,14 @@ export const getReview = createServerFn({ method: "GET" })
   .handler(async ({ data }) => {
     await signedIn();
     return shown(async () => {
-      const input = await gatherReview(humanReads(), data);
+      const reads = humanReads();
+      const input = await gatherReview(reads, data);
       if (input === null) return null;
       const by = input.manifest.submittedBy;
-      return { input, agentName: (await identityNames())[by] ?? null };
+      // Whether an agent's request for this version is on the approvals list: only then may
+      // the human reject it.
+      const waiting = (await reads.enableRequests()).some((r) => r.manifest === data && !r.live);
+      return { input, agentName: (await identityNames())[by] ?? null, waiting };
     });
   });
 
