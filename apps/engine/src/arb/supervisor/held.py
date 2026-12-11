@@ -22,6 +22,7 @@ from typing import Any, Protocol
 import psycopg
 from psycopg import sql
 
+from arb.obs import zh
 from arb.supervisor import passkey
 
 log = logging.getLogger(__name__)
@@ -104,6 +105,8 @@ class PgUndos:
 class _Held:
     row: SignedRow
     until: datetime
+    # Why carrying it out failed last, while it is tried again each tick.
+    failed: str | None = None
 
 
 class HeldRequests(ABC):
@@ -111,6 +114,8 @@ class HeldRequests(ABC):
 
     # How the log names one request, such as "close request".
     what = "request"
+    # How the notices name what it does, such as "平仓".
+    words = "请求"
 
     def __init__(
         self,
@@ -182,8 +187,18 @@ class HeldRequests(ABC):
         for request_id, held in list(self._held.items()):
             if held.until > now:
                 continue
+            try:
+                carried = self._release(held, now)
+            except Exception as error:
+                # Kept in the hold and tried again each tick until it expires: a request lost
+                # here would leave the human believing it acts while nothing happens.
+                log.exception(f"{self.what} {request_id[:12]}: could not be carried out")
+                if held.failed is None:
+                    self._alert(zh.request_failing(self.words, strategy_of(held.row.body), error))
+                held.failed = str(error) or type(error).__name__
+                continue
             del self._held[request_id]
-            if self._release(held.row, now):
+            if carried:
                 done.append(held.row)
         return done
 
@@ -223,10 +238,16 @@ class HeldRequests(ABC):
             return "passkey did not verify"
         return None
 
-    def _release(self, row: SignedRow, now: datetime) -> bool:
-        refusal = (
-            "expired in its hold" if expires_at(row.body) <= now else self.release_refusal(row)
-        )
+    def _release(self, held: _Held, now: datetime) -> bool:
+        row = held.row
+        if expires_at(row.body) <= now:
+            refusal: str | None = (
+                "expired in its hold"
+                if held.failed is None
+                else f"could not be carried out before it expired: {held.failed}"
+            )
+        else:
+            refusal = self.release_refusal(row)
         refusal = refusal or self.act(row)
         if refusal is not None:
             self._refuse(row, refusal)

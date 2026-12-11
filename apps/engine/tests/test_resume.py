@@ -24,11 +24,16 @@ HALT = "daily reconciliation: venue short 2, receipts short 1"
 class States:
     def __init__(self) -> None:
         self.rows = {"SmaStrike-002": ("HALTED", HALT), "*": ("ACTIVE", "")}
+        # How many of the next resumes fail to write.
+        self.failing = 0
 
     def get(self, strategy: str) -> tuple[str, str] | None:
         return self.rows.get(strategy)
 
     def resume(self, strategy: str, was: str, seen: str, reason: str) -> bool:
+        if self.failing:
+            self.failing -= 1
+            raise OSError("main database unreachable")
         if self.rows.get(strategy) != (was, seen):
             return False
         self.rows[strategy] = ("ACTIVE", reason)
@@ -234,3 +239,12 @@ def test_a_resume_restarts_the_strategy_so_its_start_check_runs_again() -> None:
     assert to_restart(["SmaStrike-002"], running) == ["SmaStrike-002"]
     assert to_restart(["*"], running) == ["Agent-001", "SmaStrike-002"]
     assert to_restart(["Off-001"], running) == []
+
+
+def test_a_resume_that_fails_to_write_stays_held_and_is_tried_again(e: Engine) -> None:
+    rid = e.sign(e.request())
+    e.states.failing = 1
+    assert e.held_then() == [] and e.resumes.holds(rid)
+    assert "恢复交易未能执行" in e.alerts[-1]
+    assert strategies(e.resumes.tick()) == ["SmaStrike-002"]
+    assert e.states.rows["SmaStrike-002"][0] == "ACTIVE" and not e.resumes.holds(rid)

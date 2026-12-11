@@ -58,6 +58,7 @@ class EnginePauses(HeldRequests):
     """Holds each signed pause or resume once, then writes `strategy_pause`."""
 
     what = "pause request"
+    words = "暂停或恢复开仓"
 
     def __init__(
         self,

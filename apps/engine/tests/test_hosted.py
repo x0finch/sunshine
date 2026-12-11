@@ -1444,6 +1444,36 @@ def test_a_close_request_without_a_signature_names_none(world: FakeWorld) -> Non
     assert p.guard.forced.close_request is None
 
 
+def test_a_telegram_close_in_progress_names_a_signed_request_that_arrives_later(
+    world: FakeWorld,
+) -> None:
+    tables, items = MemoryWardenTables(), MemoryItemTables()
+    p = _process(world, items)
+    beside = _beside(world, p, tables)
+    _filled_open(world, items, p, "open-0001")
+    tables.close_requests.append(CloseAsked("telegram"))
+    beside.round(NOW)
+    first = _actions(items)[-1]
+    assert first["kind"] == "close" and "close_request" not in first
+    own = _ids(items)[-1]
+    items.sign("sent", own)
+    p.broker.refresh()
+    # The signed request lands while that close is still working: no second close starts,
+    # and the running one names the request from its next reprice on.
+    signed = "cd" * 32
+    tables.close_requests.append(CloseAsked("console:passkey", signed))
+    beside.round(NOW + timedelta(seconds=1))
+    assert len(items.items) == 2 and p.guard.forced.close_request == signed
+    _losing(world, "0.0162", NOW + timedelta(seconds=31))
+    p.guard.round(NOW + timedelta(seconds=31))
+    assert _actions(items)[-1] == {
+        "kind": "reprice",
+        "parent": own,
+        "price": "0.0162",
+        "close_request": signed,
+    }
+
+
 def test_a_halt_from_the_main_database_pulls_the_strategys_working_orders(
     world: FakeWorld,
 ) -> None:

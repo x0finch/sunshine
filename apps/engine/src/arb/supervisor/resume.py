@@ -58,6 +58,7 @@ class EngineResumes(HeldRequests):
     """Holds each resume request for the engine once, then writes ACTIVE if nothing changed."""
 
     what = "resume"
+    words = "恢复交易"
 
     def __init__(
         self,

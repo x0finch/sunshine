@@ -54,6 +54,7 @@ class EngineCloses(HeldRequests):
     """Holds each signed close request once, then pauses and closes its strategy."""
 
     what = "close request"
+    words = "平仓"
 
     def __init__(
         self,

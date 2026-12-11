@@ -401,12 +401,20 @@ def run() -> None:
                 del running[name]
             if bot is not None:
                 bot.live(sorted(running))
-            closes.tick()
-            pauses.tick()
         except Exception:
             # The strategy list and key intake are off the order path: report it and keep
             # what runs running.
             log.exception("strategy list or key intake failed")
+        # A human's close and pause each in their own try, so a failure elsewhere in this
+        # round never keeps them waiting.
+        try:
+            closes.tick()
+        except Exception:
+            log.exception("close requests failed")
+        try:
+            pauses.tick()
+        except Exception:
+            log.exception("pause requests failed")
         supervisor.tick()
         stop.wait(TICK_SECS)
     supervisor.stop_all()

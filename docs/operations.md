@@ -197,7 +197,14 @@ without a signature: the console's undo button, or the signer's Telegram button,
 strategy's new positions and writes a `strategy_close_requests` row naming the request; the
 warden closes, and the signer lets those closes through without an approval each. The pause
 stays until a human resumes. Refusals, the hold, an undo and the close are reported in the
-notification chat.
+notification chat. A remote strategy closes the same way: its host runs the same warden round
+(`arb.hosted.remote` calls `follow`, which takes the close requests).
+
+When the supervisor cannot write the pause and the close (the main database unreachable), the
+request stays held and is tried again every round until it expires; the chat hears once that it
+could not be carried out, and again if it expires unwritten. The same holds for a pause and a
+resume. Close and pause requests are read in their own step of the round, so a failure in the
+strategy list or key intake does not hold them up.
 
 The two holds run on their own clocks. An undo that reaches one after its hold ended changes
 nothing there: when the signer lets closes through but the supervisor dropped the request, no

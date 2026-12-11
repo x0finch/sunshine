@@ -38,8 +38,13 @@ class Rows:
 class Closing:
     def __init__(self) -> None:
         self.closed: list[tuple[str, str, str]] = []
+        # How many of the next writes fail, as when the main database is unreachable.
+        self.failing = 0
 
     def close(self, strategy: str, by: str, close_request: str) -> None:
+        if self.failing:
+            self.failing -= 1
+            raise OSError("main database unreachable")
         self.closed.append((strategy, by, close_request))
 
 
@@ -290,3 +295,30 @@ def test_the_hold_comes_from_approval_hold_seconds(
             approval_hold()
     else:
         assert approval_hold() == timedelta(seconds=seconds)
+
+
+def test_a_close_that_fails_to_write_stays_held_and_is_tried_again(w: World) -> None:
+    rid = w.sign()
+    w.closes.tick()
+    w.closing.failing = 2
+    w.later(HOLD)
+    assert w.closes.tick() == [] and w.closes.holds(rid)
+    assert "平仓未能执行" in w.alerts[-1] and "main database unreachable" in w.alerts[-1]
+    alerts = len(w.alerts)
+    assert w.closes.tick() == [] and len(w.alerts) == alerts  # alerted once, not each tick
+    assert strategies(w.closes.tick()) == [STRATEGY]
+    assert w.closing.closed == [(STRATEGY, f"passkey (request {rid[:12]})", rid)]
+    assert not w.closes.holds(rid) and "已暂停开仓并开始平仓" in w.alerts[-1]
+
+
+def test_a_close_that_never_writes_gives_up_at_expiry_and_says_so(w: World) -> None:
+    rid = w.sign()
+    w.closes.tick()
+    w.closing.failing = 1000
+    w.later(HOLD)
+    w.closes.tick()
+    w.later(timedelta(minutes=10))
+    assert w.closes.tick() == [] and not w.closes.holds(rid)
+    assert "平仓请求被拒绝" in w.alerts[-1]
+    assert "could not be carried out before it expired: main database unreachable" in w.alerts[-1]
+    assert w.used.used(rid)

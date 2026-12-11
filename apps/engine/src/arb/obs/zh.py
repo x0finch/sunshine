@@ -592,6 +592,11 @@ def resumed(strategy: str, was: str, seen: str) -> str:
     return f"▶️ 已恢复交易 · {strategy}\n原状态 {was} · {seen}"
 
 
+def request_failing(words: str, strategy: str, error: object) -> str:
+    """A held request whose hold ended could not be carried out; it is tried again each round."""
+    return f"⚠️ {words}未能执行 · {strategy}\n{error}\n每轮重试，直到请求过期"
+
+
 def close_held(strategy: str, code: str, seconds: int) -> str:
     return (
         f"🛑 已收到平仓请求 · {strategy}\n"
