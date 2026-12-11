@@ -279,6 +279,35 @@ export function bindingManifestProblem(body: KeyBindingBody, manifest: Manifest)
   return null;
 }
 
+/** What a holder reports about a library key (library_status.schema.json). */
+export interface LibraryStatus {
+  version: 1;
+  type: "library_status";
+  key_id: string;
+  holder: "signer" | "supervisor";
+  venue: "okx";
+  state: "stored" | "refused" | "venue_refused" | "removed";
+  reason: string | null;
+  checked_at: string;
+  request: string;
+  reported: {
+    uid: string;
+    is_main: boolean;
+    perm: string[];
+    ip: string[];
+    okx_label: string;
+    acct_type: string;
+  } | null;
+  bound: { strategy: string; slot: string } | null;
+}
+
+const isLibraryStatusSchema = validator<LibraryStatus>("library_status");
+
+/** Empty when a holder's report about a library key is well formed; the schema says it all. */
+export function libraryStatusProblems(s: unknown): string[] {
+  return isLibraryStatusSchema(s) ? [] : [errors(isLibraryStatusSchema)];
+}
+
 export function orderRequestProblems(r: unknown): string[] {
   return isOrderRequestSchema(r) ? [] : [errors(isOrderRequestSchema)];
 }

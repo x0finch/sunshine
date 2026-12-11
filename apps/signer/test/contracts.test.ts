@@ -10,6 +10,7 @@ import {
   keyBindingProblems,
   keyId,
   libraryKeyProblems,
+  libraryStatusProblems,
   manifestHash,
   openedKeyProblem,
   manifestProblems,
@@ -257,5 +258,15 @@ describe("key binding", () => {
   )("by the manifest a reader approved: $name", (c) => {
     expect(keyBindingProblems(c.binding)).toEqual([]);
     expect(bindingManifestProblem(c.binding.body, c.manifest)).toBe(c.problem);
+  });
+});
+
+describe("library status", () => {
+  const statuses = read("library_status.json");
+  it.each(statuses.valid as { name: string; status: unknown }[])("accepts $name", (c) => {
+    expect(libraryStatusProblems(c.status)).toEqual([]);
+  });
+  it.each(statuses.invalid as Invalid[])("refuses $name", (c) => {
+    expect(libraryStatusProblems(c.record)).not.toEqual([]);
   });
 });

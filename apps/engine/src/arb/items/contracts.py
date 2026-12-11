@@ -193,6 +193,11 @@ def binding_manifest_problem(body: Mapping[str, Any], manifest: Mapping[str, Any
     return None
 
 
+def library_status_problems(status: Any) -> list[str]:
+    """Empty when a holder's report about a library key is well formed; the schema says it all."""
+    return _schema_problems("library_status", status)
+
+
 def resume_problems(resume: Any) -> list[str]:
     """Empty when the resume request is well formed and its id is its body's hash."""
     problems = _schema_problems("resume", resume)

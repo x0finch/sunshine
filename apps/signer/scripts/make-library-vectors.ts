@@ -1,9 +1,10 @@
-// Writes contracts/vectors/library_key.json and key_binding.json. Library key adds are sealed to
-// the test keys library_key.json already holds (those of key_intake.v2.json when it holds none);
-// an envelope the file already holds for a case is kept while it still opens to that case's
-// key, so a rerun changes only what a schema or a case changed. Bindings name the hosted
-// manifest of manifest.json. Run after scripts/make_manifest_vectors.py in apps/engine, then
-// `pnpm exec vp fmt contracts` from the root; review the diff.
+// Writes contracts/vectors/library_key.json, key_binding.json and library_status.json. Library
+// key adds are sealed to the test keys library_key.json already holds (those of
+// key_intake.v2.json when it holds none); an envelope the file already holds for a case is kept
+// while it still opens to that case's key, so a rerun changes only what a schema or a case
+// changed. Bindings name the hosted manifest of manifest.json. Run after
+// scripts/make_manifest_vectors.py in apps/engine, then `pnpm exec vp fmt contracts` from the
+// root; review the diff.
 import { createPublicKey } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { bodyHash } from "../src/codec.ts";
@@ -282,5 +283,102 @@ write("key_binding.json", {
       { ...binding, keys: { ...binding.keys, "spare-read": keyId(OTHER.apiKey) } },
       "keys: spare-read is not a slot of the manifest",
     ),
+  ],
+});
+
+// What the holders report about those keys. The addresses are from a documentation range.
+const stored = {
+  version: 1,
+  type: "library_status",
+  key_id: keyId(TRADE.apiKey),
+  holder: "signer",
+  venue: "okx",
+  state: "stored",
+  reason: null,
+  checked_at: "2026-12-09T09:01:00Z",
+  request: trade.id,
+  reported: {
+    uid: manifest.subaccount_uid,
+    is_main: false,
+    perm: ["read_only", "trade"],
+    ip: ["203.0.113.7"],
+    okx_label: "sun-trade",
+    acct_type: "1",
+  },
+  bound: { strategy: manifest.id, slot: "main-trade" },
+};
+const readStored = {
+  ...stored,
+  key_id: keyId(READ.apiKey),
+  holder: "supervisor",
+  request: readOnly.id,
+  reported: { ...stored.reported, perm: ["read_only"], ip: [], okx_label: "sun-read" },
+  bound: null,
+};
+const mainKey = {
+  ...stored,
+  state: "refused",
+  reason: "the key is a main account's key",
+  reported: { ...stored.reported, uid: "448800", is_main: true, acct_type: "0" },
+  bound: null,
+};
+const status = (name: string, record: Json) => ({ name, status: record });
+
+write("library_status.json", {
+  description:
+    "What a holder reports about a library key (contracts/schemas/library_status.schema.json), for the keys of library_key.json. Not signed: no id.",
+  valid: [
+    status("a trade key stored at the signer, bound to a slot", stored),
+    status("a read-only key stored at the supervisor, bound to nothing", readStored),
+    status("stored, and the venue did not answer the last check", {
+      ...stored,
+      reason: "OKX did not answer the key check",
+      checked_at: "2026-12-09T10:01:00Z",
+    }),
+    status("refused: a main account's key", mainKey),
+    status("refused before the venue was asked", {
+      ...stored,
+      state: "refused",
+      reason: "envelope: not the hash the body names",
+      reported: null,
+      bound: null,
+    }),
+    status("out of use: a re-check found it can withdraw", {
+      ...stored,
+      state: "venue_refused",
+      reason: "the key can withdraw",
+      checked_at: "2026-12-09T10:01:00Z",
+      reported: { ...stored.reported, perm: ["read_only", "trade", "withdraw"] },
+    }),
+    status("removed", {
+      ...stored,
+      state: "removed",
+      request: rec(remove).id,
+      checked_at: "2026-12-09T09:11:00Z",
+      bound: null,
+    }),
+  ],
+  invalid: [
+    invalid("stored without what the venue reported", { ...stored, reported: null }),
+    invalid("stored, a main account's key", { ...mainKey, state: "stored", reason: null }),
+    invalid("refused without a reason", { ...mainKey, reason: null }),
+    invalid("removed but still bound", { ...stored, state: "removed" }),
+    invalid("refused but bound", { ...mainKey, bound: stored.bound }),
+    invalid("a field holding the secret", { ...stored, secret: TRADE.secret }),
+    invalid("the venue's main uid kept", {
+      ...stored,
+      reported: { ...stored.reported, main_uid: "448800" },
+    }),
+    invalid("a holder other than the signer or the supervisor", { ...stored, holder: "engine" }),
+    invalid("bound to a strategy without a slot", {
+      ...stored,
+      bound: { strategy: manifest.id },
+    }),
+    invalid("permissions as the venue's one string", {
+      ...stored,
+      reported: { ...stored.reported, perm: "read_only,trade" },
+    }),
+    invalid("an unknown state", { ...stored, state: "pending" }),
+    invalid("no key id", without(stored, "key_id")),
   ],
 });

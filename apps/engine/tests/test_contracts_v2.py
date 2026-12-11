@@ -20,6 +20,7 @@ from arb.items.contracts import (
     key_binding_problems,
     key_id,
     library_key_problems,
+    library_status_problems,
     manifest_problems,
     opened_key_problem,
     order_request_problems,
@@ -274,3 +275,17 @@ def test_a_key_binding_is_judged_by_the_manifest_the_reader_approved(
 ) -> None:
     assert key_binding_problems(case["binding"]) == []
     assert binding_manifest_problem(case["binding"]["body"], case["manifest"]) == case["problem"]
+
+
+STATUSES = load("library_status.json")
+
+
+@named(STATUSES["valid"])
+def test_a_holders_report_about_a_library_key_is_accepted(case: dict[str, Any]) -> None:
+    assert library_status_problems(case["status"]) == []
+    assert case["status"]["key_id"] in {c["key_id"] for c in LIBRARY["key_ids"]}
+
+
+@named(STATUSES["invalid"])
+def test_a_malformed_report_about_a_library_key_is_refused(case: dict[str, Any]) -> None:
+    assert library_status_problems(case["record"]) != []
