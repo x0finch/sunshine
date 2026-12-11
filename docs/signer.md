@@ -395,12 +395,21 @@ binding already applied here (late, or delivered twice) is taken away with an al
   key's account refuses it (used up), no answer refuses it (not used up). Every re-check also
   asks again about each key held to query and cancel, and one OKX answers for is no longer
   taken for dead (its status reason says `OKX answers for it again`); it stays refused, and
-  only a new binding puts it back in use. This matters for 50110 and 50101, which describe
+  only a new binding puts it back in use. A revived key that OKX later refuses with such a code
+  again is taken for dead again (the re-check records the new reason), so a swap is possible
+  once more. This matters for 50110 and 50101, which describe
   the signer's side (its egress IP, demo or live) more than the key: they still end the
   binding, but allow a swap only while OKX still answers so. When the swap goes on, the old
-  key is kept beside the new one (`VenueBook.replaceKeeping`): a query the new key cannot
-  answer is asked with the old key, every cancel is sent with both, and the old key is
-  dropped once the slot has no order out. Its hold message adds
+  key is kept beside the new one (`VenueBook.setBeside`) and recorded on the new binding's row
+  (`bindings.beside_key`), so a restart restores it. While it is there, a query the new key
+  answers "no such order" (51603) or cannot answer is asked with the old key, and the order
+  counts as absent only when both say so; otherwise the query counts as failed, never absent,
+  so an order whose send was not answered (or was being sent at a restart) is not sent again.
+  If the old key is no longer held after a restart, every such query counts as failed. Every
+  cancel is sent with both keys. Once the slot has no order out the old key is dropped and the
+  row's `beside_key` cleared. While a slot keeps an old key beside, another binding of a
+  different key to the slot is refused (`still keeps key <fingerprint> for orders it placed`),
+  and that key cannot be removed from the library. Its hold message adds
   `交易所上有 N 笔订单是用旧密钥 <fingerprint> 下的，将改用新密钥查询和撤销（OKX 是否允许尚未验证）`.
   Whether OKX lets the new key query and cancel them is not verified. If it does not, those
   orders stay counted at the venue (the slot keeps refusing another swap, removals stay
@@ -438,6 +447,12 @@ binding already applied here (late, or delivered twice) is taken away with an al
 - **Renamed subaccount.** A new manifest version may keep the uid and rename the subaccount.
   The signer remembers the name each bound key was put in use under; at the next tick the key
   moves to the new name, and the old name keeps it only to query and cancel what is out there.
+  Only a key in use for placing moves; a key held only to query and cancel never becomes one
+  by a rename, and a key in use is not put over a held key of another binding whose slot still
+  has orders (that is refused with an alert). The old name is kept in memory only: after a
+  restart its orders have no key, so the signer neither queries nor cancels them; they stay
+  counted at the venue and alert after three unanswered queries, and a human cancels them on
+  OKX.
 - **Applied, then late.** Every binding applied is recorded by id (`applied_bindings`, insert
   only). A late or repeated row of one, also after a newer binding replaced it, is taken away
   with an alert and no receipt.

@@ -307,7 +307,8 @@ to query and cancel any order of its slot still at the exchange (your cancels an
 included) and drops it once none is left. A revoked key cannot do even that, so the slot can
 then be bound to another key of the same subaccount while those orders are out, as long as OKX
 still says the old key cannot be used when the hold ends; the hold's Telegram message says how
-many orders the new key will query and cancel, and the old key stays beside it for them. OKX has not been
+many orders the new key will query and cancel, and the old key stays beside it for them (also
+across a restart; until those orders are settled the slot cannot be swapped again). OKX has not been
 shown to allow that (design assumption 2): if it does not, the orders stay listed as at the
 exchange and keep the slot from another swap, the signer alerts after three unanswered
 queries, and you check them on OKX yourself; there is no way yet to tell the signer they are

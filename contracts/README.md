@@ -243,16 +243,22 @@ supervisor (each with its own refusals and alerts):
   a slot whose last key OKX says cannot be used (a code above), asked again when the binding is
   applied: that key cannot manage its orders either, so the new binding of another key is
   accepted, its hold message says how many orders it will query and cancel, the old key is
-  kept beside the new one for those orders until none is left, and an order the venue keeps
-  not answering about stays counted at the venue with an alert. A key OKX answers for again
-  (an egress IP that changed back, say) is no longer taken for dead, though it stays refused;
+  kept beside the new one for those orders until none is left (recorded on the binding, so
+  also across a restart), the new key's "no such order" counts only when the old key says so
+  too, and an order the venue keeps not answering about stays counted at the venue with an
+  alert. While a slot keeps such an old key, another swap of the slot is refused. A key OKX
+  answers for again (an egress IP that changed back, say) is no longer taken for dead, though
+  it stays refused, and is taken for dead again if OKX later refuses it with a code above;
 - a re-check (each holder, once an hour and at start) that finds a definite refusal (a code
   above, the add's checks, the `uid` changed since the add, or not the bound slot's
   `subaccount_uid`, each judged on the venue's raw answer) marks the key `venue_refused`, ends
   its binding at once and takes it out of use; only a new add or binding, each signed with a
   passkey, puts it back. At the signer a refused trade key places nothing more but still
   queries and cancels (the strategy's cancels, a take-off, a halt) while its slot has an order
-  at the venue, and is dropped once none is left. A venue that does not answer changes only
+  at the venue, and is dropped once none is left (an ended binding is recorded, so this holds
+  across a restart; when the strategy's subaccount was renamed meanwhile, a restart keeps the
+  key only under the new name, and the old name's orders are then neither queried nor
+  cancelled by the signer: they stay counted with an alert). A venue that does not answer changes only
   `checked_at` and `reason`, and the key stays in use; a key the signer could not check at its
   start is asked again after 30 seconds, doubling up to the hour;
 - a binding in force ends when the approved manifest no longer has its slot (at the signer,
