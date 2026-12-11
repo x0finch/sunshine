@@ -704,7 +704,8 @@ export class PgConsoleTables implements ConsoleTables {
         .where(
           and(
             eq(resumes.target, "engine"),
-            sql`${resumes.body}->>'strategy' = ${strategy}`,
+            // A resume of every strategy (`*`) shows on each strategy's page too.
+            sql`${resumes.body}->>'strategy' IN (${strategy}, '*')`,
             gte(resumes.submittedAt, since),
           ),
         ),

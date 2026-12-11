@@ -4,6 +4,7 @@ import { cn } from "@sunshine/ui/lib/utils";
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { Badge } from "@/components/badge";
 import { OrderList } from "@/components/order-list";
+import { RunControls } from "@/components/run-controls";
 import { RunTabs } from "@/components/run-tabs";
 import { Figure } from "@/components/figure";
 import { Instrument } from "@/components/instrument";
@@ -22,7 +23,12 @@ import {
   type Trading,
 } from "@/lib/run-board";
 import { axisLabel, isRange, RANGES, stamp, TODAY_NOTE, type Range } from "@/lib/run-history";
-import { getRunBoard, getRunHistory, listRecentOrders } from "@/lib/server/console-fns";
+import {
+  getControls,
+  getRunBoard,
+  getRunHistory,
+  listRecentOrders,
+} from "@/lib/server/console-fns";
 import { head } from "@/lib/titles";
 import { useRefresh } from "@/lib/use-refresh";
 
@@ -32,12 +38,13 @@ export const Route = createFileRoute("/_authed/run/$id")({
     isRange(q.range) && q.range !== "7d" ? { range: q.range } : {},
   loaderDeps: ({ search }) => ({ range: search.range ?? "7d" }),
   loader: async ({ params, deps }) => {
-    const [facts, recent, history] = await Promise.all([
+    const [facts, recent, history, controls] = await Promise.all([
       getRunBoard(),
       listRecentOrders({ data: params.id }),
       getRunHistory({ data: { id: params.id, range: deps.range } }),
+      getControls({ data: params.id }),
     ]);
-    return { facts, recent, history };
+    return { facts, recent, history, controls };
   },
   head,
   component: Run,
@@ -53,13 +60,14 @@ const STATE_TONE: Record<Trading, "success" | "warning" | "danger"> = {
 
 /** One live strategy: what it holds, how near its limits it is, whether its host is alive. */
 function Run() {
-  const { facts, recent, history } = Route.useLoaderData();
+  const { facts, recent, history, controls } = Route.useLoaderData();
   const { id } = Route.useParams();
   const navigate = useNavigate();
   useRefresh();
   // The server's clock at the read, so the server's markup and the browser's agree.
   const now = Date.parse(facts.now);
-  const r = runBoard({ ...facts, now }).rows.find((row) => row.id === id);
+  const board = runBoard({ ...facts, now });
+  const r = board.rows.find((row) => row.id === id);
   if (r === undefined)
     return (
       <>
@@ -77,6 +85,22 @@ function Run() {
         back={BACK}
         title={<span className="font-mono">{id}</span>}
         badge={<Badge tone={state.tone}>{state.word}</Badge>}
+        action={
+          <RunControls
+            strategy={id}
+            trading={r.trading}
+            reason={r.reason}
+            resumeOf={
+              board.global !== null &&
+              board.global.state === r.trading &&
+              board.global.reason === r.reason
+                ? "*"
+                : id
+            }
+            positions={r.positions}
+            controls={controls}
+          />
+        }
       />
       <RunTabs id={id} current="run" />
 
@@ -196,11 +220,6 @@ function Run() {
               <Row label="下一次决策">—</Row>
               {r.reason !== null && <Row label="原因">{r.reason}</Row>}
             </Rows>
-            {r.trading !== "ACTIVE" && (
-              <Link to="/strategies" className="text-sm underline">
-                去策略页恢复交易
-              </Link>
-            )}
           </Section>
 
           <Section title="状态变化">
@@ -240,6 +259,8 @@ function Run() {
           全部订单和回执
         </Link>
       </Section>
+      {/* Room for the two pills a phone keeps above its navigation. */}
+      <div aria-hidden className="h-16 md:hidden" />
     </>
   );
 }
