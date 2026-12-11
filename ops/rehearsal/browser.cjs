@@ -428,6 +428,119 @@ async function runBoard(page, strategy, shot) {
   log("agent orders approved:", approved);
   await runBoard(page, "Agent-Remote-001", "11b");
 
+  // ---- A strategy's own pills (#72): pause, resume, undo in the hold, close now. --------
+  // Each is signed with the passkey once and held, by the console's estimate, for the hold;
+  // the pill counts it down, then waits until the signer and the engine say what became of it.
+  const mainSql = (q) =>
+    execFileSync("psql", ["-tAc", q, `${process.env.REHEARSAL_PG}/mainsim`], { encoding: "utf8" }).trim();
+  const itemSql = (q) =>
+    execFileSync("psql", ["-tAc", q, `${process.env.REHEARSAL_PG}/itemsim`], { encoding: "utf8" }).trim();
+  const isPaused = (s) => mainSql(`SELECT count(*) FROM strategy_pause WHERE strategy = '${s}'`) !== "0";
+  const outcome = () => page.locator('[data-testid="request-outcome"]:visible').first();
+  const pillButton = (name) => page.getByRole("button", { name, exact: true });
+  // The countdown pill: "<n> s" and 撤销.
+  const countdown = () => page.getByRole("button", { name: /撤销/ });
+  // Signs one of the pills, with screenshots of its dialog and its countdown named `shot`.
+  const signPill = async (pill, sign, shot) => {
+    await pillButton(pill).click();
+    const dialog = page.getByRole("dialog");
+    const button = dialog.getByRole("button", { name: sign });
+    await button.waitFor({ timeout: 15000 });
+    await pause(page, 1500);
+    await page.screenshot({ path: `${dir}/${shot}-dialog.png` });
+    await button.click();
+    await countdown().waitFor({ timeout: 20000 });
+    log(`${pill}: the pill counts down:`, (await countdown().innerText()).replace(/\s+/g, " "));
+    await page.screenshot({ path: `${dir}/${shot}-countdown.png` });
+  };
+  // What the line under the pills says once it starts with `start` and no writer is left waiting.
+  const settled = async (start, secs = 90) => {
+    let line = "";
+    for (let i = 0; i < secs; i++) {
+      line = (await outcome().innerText().catch(() => "")).trim();
+      if (line.startsWith(start) && !line.includes("等待中")) return line;
+      await page.waitForTimeout(1000);
+    }
+    throw new Error(`the run page never settled "${start}": it says "${line}"`);
+  };
+
+  const pausing = "Agent-Hosted-001";
+  await go(page, `${base}/run/${pausing}`, "11c. Pause new positions from the strategy's own page");
+  await signPill("暂停开仓", "用通行密钥暂停开仓", "11c-pause");
+  await say(page, "The pill counts the hold down; undo needs no signature");
+  let line = await settled("暂停开仓");
+  await pillButton("恢复开仓").waitFor({ timeout: 30000 });
+  log(`${pausing} paused from its page: ${line}; strategy_pause row: ${isPaused(pausing)}`);
+  await page.screenshot({ path: `${dir}/11c-paused.png`, fullPage: true });
+
+  // The resume, the same way, at phone size: the pills sit above the navigation.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload();
+  await pillButton("恢复开仓").waitFor({ timeout: 15000 });
+  await signPill("恢复开仓", "用通行密钥恢复开仓", "11c-resume-phone");
+  line = await settled("恢复开仓");
+  await pillButton("暂停开仓").waitFor({ timeout: 30000 });
+  log(`${pausing} resumed from its page: ${line}; strategy_pause row: ${isPaused(pausing)}`);
+  await page.screenshot({ path: `${dir}/11c-resumed-phone.png`, fullPage: true });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.reload();
+
+  // A pause undone in its hold: nothing changes.
+  await pillButton("暂停开仓").waitFor({ timeout: 15000 });
+  await signPill("暂停开仓", "用通行密钥暂停开仓", "11d-undo");
+  await countdown().click();
+  await say(page, "Undone in its hold: the engine never pauses it");
+  line = await settled("暂停开仓");
+  await pillButton("暂停开仓").waitFor({ timeout: 30000 });
+  log(`${pausing} pause undone in its hold: ${line}; strategy_pause row: ${isPaused(pausing)}`);
+  await page.screenshot({ path: `${dir}/11d-undone.png`, fullPage: true });
+
+  // Close now, with a position open: after the hold the signer lets the close through with no
+  // approval tapped, and the strategy is paused until a human resumes it.
+  const closing = "Agent-Remote-001";
+  const venueCloses = () =>
+    fs.readFileSync(`${dir}/okx.log`, "utf8").split("\n").filter((l) => / placed .* buy .* on agentremote$/.test(l));
+  const before = venueCloses().length;
+  const approvalsBefore = itemSql(`SELECT count(*) FROM approvals`);
+  await go(page, `${base}/run/${closing}`, "11e. Close now: every position, then no new ones");
+  for (let i = 0; i < 30 && !(await pillButton("立刻平仓").isEnabled()); i++) {
+    await page.waitForTimeout(3000);
+    await page.reload();
+  }
+  await signPill("立刻平仓", "用通行密钥立刻平仓", "11e-close");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: `${dir}/11e-close-countdown-phone.png` });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  line = await settled("平仓", 150);
+  const request = itemSql(`SELECT id FROM close_requests WHERE strategy = '${closing}' ORDER BY pos DESC LIMIT 1`);
+  let placed = [];
+  for (let i = 0; i < 90 && placed.length === 0; i++) {
+    placed = venueCloses().slice(before);
+    if (placed.length === 0) await page.waitForTimeout(1000);
+  }
+  const letThrough = itemSql(
+    `SELECT count(*) FROM receipts WHERE body->>'status' = 'accepted' AND body->>'detail' = 'close request ${request}'`,
+  );
+  log(
+    `${closing} closed from its page: ${line}; closes at the venue: ${placed.length}; ` +
+      `receipts letting it through: ${letThrough}; approvals tapped: ${Number(itemSql("SELECT count(*) FROM approvals")) - Number(approvalsBefore)}; ` +
+      `strategy_pause row: ${isPaused(closing)}`,
+  );
+  await page.reload();
+  await pillButton("恢复开仓").waitFor({ timeout: 30000 });
+  await page.screenshot({ path: `${dir}/11e-closed.png`, fullPage: true });
+  await page.getByRole("link", { name: "全部订单和回执", exact: true }).click();
+  await page.waitForURL(`${base}/run/${closing}/orders`);
+  await page.getByText("平仓请求放行", { exact: true }).first().waitFor({ timeout: 30000 });
+  log(`${closing}'s orders page shows the close let through`);
+  await page.screenshot({ path: `${dir}/11e-orders.png`, fullPage: true });
+  await card(page, "Closed by a human's request", [
+    ["Fake OKX", logLines("okx.log", /on agentremote/, 6)],
+    ["Signer", logLines("signer.log", /close request/, 6)],
+    ["Supervisor", logLines("supervisor.log", /close|pause/i, 6)],
+  ], 6000);
+
   await go(page, `${base}/strategies`, "12. Take the seller off: one passkey approval");
   const off = await rowAction(page, "SmaStrike-001", "下线");
   await off.getByRole("button", { name: "用通行密钥下线" }).click();

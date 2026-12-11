@@ -151,9 +151,10 @@ docker logs sim-sup > $S/supervisor.log 2>&1; docker logs sim-signer > $S/signer
   echo "  the seller's decision, kept by its warden (main database): $(psql $PG/mainsim -tAc "SELECT string_agg(strategy || ' ' || key || '=' || value, ', ') FROM strategy_state")"
   echo "  hosted orders (item store: strategy | kind | instrument | side | size | price): $(psql $PG/itemsim -tAc "SELECT string_agg(strategy || ' ' || (body->'action'->>'kind') || ' ' || (body->'action'->'order'->>'instrument') || ' ' || (body->'action'->'order'->>'side') || ' ' || (body->'action'->'order'->>'size') || ' ' || (body->'action'->'order'->>'price'), '; ' ORDER BY pos) FROM items WHERE strategy IN ('SmaStrike-001', 'Agent-Hosted-001')")"
   # A warden publishes its account every sample_interval_secs (60): wait for the one after
-  # every fill rather than read an older one.
+  # every fill rather than read an older one. The remote strategy holds none once the human
+  # closed it from its run page (11e).
   for i in $(seq 90); do
-    [ "$(psql $PG/mainsim -tAc "SELECT count(*) FROM strategy_accounts WHERE positions <> '[]'")" = 3 ] && break; sleep 1
+    [ "$(psql $PG/mainsim -tAc "SELECT count(*) FROM strategy_accounts WHERE positions <> '[]'")" = 2 ] && break; sleep 1
   done
   echo "  accounts published by the wardens: $(psql $PG/mainsim -tAc "SELECT string_agg(strategy || ' ' || equity || ' ' || positions::text, '; ') FROM strategy_accounts")"
   echo "  equity snapshots per strategy (#72): $(psql $PG/mainsim -tAc "SELECT coalesce(string_agg(strategy || ' ' || n, '; ' ORDER BY strategy), 'none') FROM (SELECT strategy, count(*) AS n FROM equity_snapshots GROUP BY strategy) s")"
@@ -174,6 +175,8 @@ docker logs sim-sup > $S/supervisor.log 2>&1; docker logs sim-signer > $S/signer
   again=$(env $OWNERS bash $R/ops/db/migrate.sh $S/db-urls-again.txt 2>&1 | grep "^roles given a login")
   same=$([ "$(passwords)" = "$before" ] && echo unchanged || echo CHANGED)
   echo "migrations run again (#50): $again; component passwords: $same; console schema owner can log in: $(psql $PG/mainsim -tAc "SELECT rolcanlogin FROM pg_roles WHERE rolname = 'console_owner'")"
+  echo "pills on a run page (#72):"
+  grep -oE "(Agent-[A-Za-z]+-001 (paused from its page|resumed from its page|pause undone in its hold|closed from its page):.*|Agent-Remote-001's orders page shows the close let through)" $S/human.log | sed 's/^/  /'
   echo "resume with a passkey (#48 A4): $(grep -o "Agent-Hosted-001 after the passkey resume: [A-Z]*" $S/human.log | tail -1); supervisor: $(docker logs sim-sup 2>&1 | grep -c "Agent-Hosted-001 ACTIVE") resumes"
   echo "  strategies in the list (id | kind | enabled | approved): $(psql $PG/mainsim -tAc "SELECT string_agg(id || ' | ' || kind || ' | ' || enabled || ' | ' || (approved_hash IS NOT NULL), '; ' ORDER BY id) FROM strategies")"
   echo "  version 1 registrations and items: $(psql $PG/itemsim -tAc "SELECT (SELECT count(*) FROM registrations WHERE (body->>'version')::int = 1) || ' registrations, ' || (SELECT count(*) FROM items WHERE (body->>'version')::int = 1) || ' items'")"

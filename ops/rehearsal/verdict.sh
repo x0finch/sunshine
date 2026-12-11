@@ -33,4 +33,14 @@ has 'equity snapshots per strategy \(#72\): .*SmaStrike-001 [1-9]' \
   "the seller's host wrote no equity snapshot for the run board"
 has 'resume with a passkey \(#48 A4\): Agent-Hosted-001 after the passkey resume: ACTIVE' \
   "a halted strategy did not come back with the human's passkey"
+has '^  Agent-Hosted-001 paused from its page: 暂停开仓 · 引擎：已生效; strategy_pause row: true$' \
+  "a pause from the run page did not pause the strategy"
+has '^  Agent-Hosted-001 resumed from its page: 恢复开仓 · 引擎：已生效; strategy_pause row: false$' \
+  "a resume from the run page did not resume the strategy"
+has '^  Agent-Hosted-001 pause undone in its hold: 暂停开仓 · 引擎：已撤销; strategy_pause row: false$' \
+  "a pause undone in its hold changed something"
+has '^  Agent-Remote-001 closed from its page: 平仓 · 签名机：已生效 · 引擎：已生效; closes at the venue: [1-9][0-9]*; receipts letting it through: [1-9][0-9]*; approvals tapped: 0; strategy_pause row: true$' \
+  "close now did not reach the venue without an approval, or did not pause the strategy"
+has "^  Agent-Remote-001's orders page shows the close let through$" \
+  "the orders page does not show the close as let through"
 exit $bad
