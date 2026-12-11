@@ -1,34 +1,30 @@
-import { Button, buttonVariants } from "@sunshine/ui/components/motion/button";
+import { StatefulButton, buttonVariants } from "@sunshine/ui/components/motion/button";
+import { Fingerprint } from "@sunshine/ui/icons";
 import { Link, createFileRoute, useRouter } from "@tanstack/react-router";
-import { Fragment, useEffect, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useState } from "react";
+import { Badge, STATE_TONE } from "@/components/badge";
 import { Code, Diff } from "@/components/code";
-import { Row, Rows, Title } from "@/components/rows";
+import { ActionBar, DetailHead, Section } from "@/components/page";
+import { Row, Rows } from "@/components/rows";
 import { SignerLine } from "@/components/signer-line";
 import type { FileDiff } from "@/lib/code-diff";
 import { agentLabel } from "@/lib/enable-row";
-import { errorText } from "@/lib/error-text";
 import { MODE, limitLines, slotLines, type Change } from "@/lib/manifest";
-import { assertOver } from "@/lib/passkey-assert";
 import { buildEnableV2 } from "@/lib/registration-v2";
 import { review, type Review } from "@/lib/review";
 import { getReview, submitRegistration, type Json } from "@/lib/server/console-fns";
 import { shortCode } from "@/lib/short-code";
-import { stateText } from "@/lib/strategy-state";
+import { LABEL, stateText } from "@/lib/strategy-state";
+import { passkeyOver, useAction } from "@/lib/use-action";
+import { head } from "@/lib/titles";
 
 export const Route = createFileRoute("/_authed/manifest/$hash")({
   loader: ({ params }) => getReview({ data: params.hash }),
-  head: () => ({ meta: [{ title: "审核策略 · Sunshine" }] }),
+  head,
   component: ManifestReview,
 });
 
-function Section(props: { title: string; children: ReactNode }) {
-  return (
-    <section className="flex flex-col gap-4 border-t border-border pt-12">
-      <Title>{props.title}</Title>
-      {props.children}
-    </section>
-  );
-}
+const BACK = { to: "/", label: "审批", here: "策略描述" } as const;
 
 const FILE_STATE: Record<FileDiff["state"], string> = {
   added: "新增",
@@ -84,8 +80,7 @@ function ManifestReview() {
   const router = useRouter();
   // Kept with the hash it was computed for, so another version's result is never shown.
   const [checked, setChecked] = useState<{ hash: string; r: Review | null } | null>(null);
-  const [status, setStatus] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const action = useAction();
   // The registration the signer holds: its code is in the signer's message during the hold.
   const [sent, setSent] = useState<string | null>(null);
 
@@ -96,40 +91,67 @@ function ManifestReview() {
         .catch(() => setChecked({ hash, r: null }));
   }, [loaded, hash]);
 
-  if (!loaded) return <p className="text-muted-foreground">没有这个哈希的策略描述</p>;
-  if (checked?.hash !== hash) return <p className="text-muted-foreground">正在核对哈希…</p>;
+  const title = loaded?.input.manifest.strategy ?? "策略描述";
+  if (!loaded)
+    return (
+      <>
+        <DetailHead back={BACK} title={title} />
+        <p className="text-muted-foreground">没有这个哈希的策略描述</p>
+      </>
+    );
+  if (checked?.hash !== hash)
+    return (
+      <>
+        <DetailHead back={BACK} title={title} />
+        <p className="text-muted-foreground">正在核对哈希…</p>
+      </>
+    );
   const r = checked.r;
   if (r === null)
-    return <p className="text-sm text-destructive">本页无法完整显示这份策略描述，不可签署。</p>;
+    return (
+      <>
+        <DetailHead back={BACK} title={title} badge={<Badge tone="danger">不可签署</Badge>} />
+        <p className="text-sm text-destructive">本页无法完整显示这份策略描述，不可签署。</p>
+      </>
+    );
 
   const m = r.manifest;
   const strategy = loaded.input.strategy;
   const first = strategy.approvedManifest === null;
 
-  const sign = async () => {
-    setBusy(true);
-    setStatus(null);
-    try {
-      const registration = await buildEnableV2(m, strategy.itemPublicKey);
-      const assertion = await assertOver(registration.id);
-      await submitRegistration({
-        data: { registration: registration as unknown as { [key: string]: Json }, assertion },
-      });
-      setSent(shortCode(registration.id));
-      await router.invalidate();
-    } catch (e) {
-      setStatus(errorText(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+  const sign = () =>
+    action.run(
+      "sign",
+      async (step) => {
+        const registration = await buildEnableV2(m, strategy.itemPublicKey);
+        const assertion = await passkeyOver(step, registration.id);
+        await submitRegistration({
+          data: { registration: registration as unknown as { [key: string]: Json }, assertion },
+        });
+        setSent(shortCode(registration.id));
+        await router.invalidate();
+      },
+      "connecting",
+    );
 
   const codes: [string, string][] = [["策略描述", r.codes.manifest]];
   if (r.codes.code !== null) codes.push(["代码", r.codes.code]);
   const risk = loaded.input.risk;
 
+  const state = strategy.state.state;
   return (
     <>
+      <DetailHead
+        back={BACK}
+        title={m.title}
+        badge={
+          r.blocked.length > 0 ? (
+            <Badge tone="danger">不可签署</Badge>
+          ) : (
+            <Badge tone={STATE_TONE[state]}>{LABEL[state]}</Badge>
+          )
+        }
+      />
       {sent === null ? (
         <SignerLine
           line={r.codes.manifest}
@@ -149,8 +171,7 @@ function ManifestReview() {
           </Link>
         </>
       )}
-      <div className="flex flex-col gap-4">
-        <Title as="h1">{m.title}</Title>
+      <div className="flex flex-col gap-6">
         {m.description !== "" && <p className="text-sm whitespace-pre-wrap">{m.description}</p>}
         <Rows>
           <Row label="策略">{m.id}</Row>
@@ -284,20 +305,24 @@ function ManifestReview() {
         </Section>
       )}
 
-      <section className="flex flex-col gap-4 border-t border-border pt-12">
+      <ActionBar error={action.error}>
         {r.blocked.length > 0 ? (
-          <ul className="flex flex-col gap-3 text-sm text-destructive">
+          <ul className="mr-auto flex flex-col gap-3 text-sm text-destructive">
             {r.blocked.map((reason) => (
               <li key={reason}>{reason}</li>
             ))}
           </ul>
         ) : (
-          <Button onClick={() => void sign()} disabled={busy || sent !== null}>
+          <StatefulButton
+            {...action.button("sign")}
+            disabled={action.busy || sent !== null}
+            icon={<Fingerprint />}
+            onClick={() => void sign()}
+          >
             用通行密钥批准并上线
-          </Button>
+          </StatefulButton>
         )}
-        {status && <p className="text-sm text-destructive">{status}</p>}
-      </section>
+      </ActionBar>
     </>
   );
 }

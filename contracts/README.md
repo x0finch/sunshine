@@ -236,7 +236,7 @@ supervisor (each with its own refusals and alerts):
 
 The supervisor (`apps/engine/src/arb/supervisor/library.py`) takes a `library_key` record
 addressed to `supervisor` from the item store's `key_requests`, routed on the body's `type`
-whatever the row's `role`. It keeps its keys and their status in the main database: `library_keys` holds each key sealed under its master key with the key id bound in,
+whatever the row's `role` (the table's route check lets none through to the supervisor yet). It keeps its keys and their status in the main database: `library_keys` holds each key sealed under its master key with the key id bound in,
 which only `arb_supervisor` reaches; `library_status` holds the status rows, which
 `arb_console` may only read. A record that does not match the contract or is addressed to the
 signer is refused with an alert and no status row. Any other refusal is a `refused` row for a

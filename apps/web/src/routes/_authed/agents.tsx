@@ -1,17 +1,25 @@
-import { Button } from "@sunshine/ui/components/motion/button";
+import { Button, StatefulButton } from "@sunshine/ui/components/motion/button";
 import { Checkbox } from "@sunshine/ui/components/motion/checkbox";
 import { CopyButton } from "@sunshine/ui/components/motion/copy-button";
-import { Field } from "@/components/field";
+import { Plus } from "@sunshine/ui/icons";
 import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { useState } from "react";
-import { Entry, Row, Rows, Title } from "@/components/rows";
-import { errorText } from "@/lib/error-text";
+import { Badge, type Tone } from "@/components/badge";
+import { Dialog, DialogView } from "@/components/dialog";
+import { Field } from "@/components/field";
+import { Empty, PageHead } from "@/components/page";
+import { MenuItem, MenuSeparator, RowMenu } from "@/components/row-menu";
+import { Row, Rows } from "@/components/rows";
+import { ABOVE, Muted, PHONE, Table, Td, Tr } from "@/components/table";
+import { ago } from "@/lib/ago";
 import { createAgent, listAgents, renewAgent, revokeAgent } from "@/lib/server/agent-fns";
 import type { Identity } from "@/lib/server/agents";
+import { useAction } from "@/lib/use-action";
+import { head } from "@/lib/titles";
 
 export const Route = createFileRoute("/_authed/agents")({
   loader: () => listAgents(),
-  head: () => ({ meta: [{ title: "Agents · Sunshine" }] }),
+  head,
   component: Agents,
 });
 
@@ -25,162 +33,276 @@ const SCOPES = [
 const DEFAULT_SCOPES = ["read", "propose"];
 
 const day = (iso: string) => iso.slice(0, 10);
-const minute = (iso: string) => `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
 
 // A scope this page has no word for is shown as written.
 const scopeWords = (scopes: string[]) =>
   scopes.map((id) => SCOPES.find((s) => s.id === id)?.label ?? id).join(" / ") || "—";
 
-function stateOf(a: Identity, now: number): string {
-  if (a.revokedAt !== null) return "已吊销";
-  if (a.expiresAt === null || Date.parse(a.expiresAt) <= now) return "已到期";
-  return "有效";
+function stateOf(a: Identity, now: number): [string, Tone] {
+  if (a.revokedAt !== null) return ["已吊销", "neutral"];
+  if (a.expiresAt === null || Date.parse(a.expiresAt) <= now) return ["已到期", "warning"];
+  return ["有效", "success"];
 }
 
-/** A token, on screen until the page is left; the server keeps only its hash. */
-function Token(props: { name: string; token: string; endpoint: string }) {
+const until = (a: Identity) => (a.expiresAt === null ? "—" : day(a.expiresAt));
+
+/** What the dialog shows. */
+type Open =
+  | { view: "create" }
+  | { view: "renew"; a: Identity }
+  | { view: "revoke"; a: Identity }
+  | { view: "token"; name: string; token: string };
+
+/** A token, on screen until the dialog closes; the server keeps only its hash. */
+function TokenView(props: { name: string; token: string; onDone: () => void }) {
+  const endpoint = `${location.origin}/api/mcp`;
   return (
-    <section className="flex flex-col gap-4">
-      <Title state="仅显示一次">{`${props.name} 的令牌`}</Title>
-      {[props.token, props.endpoint].map((value, i) => (
-        <div key={value} className="flex items-start justify-between gap-4">
-          <p className="font-mono text-sm break-all" data-testid={i === 0 ? "token" : undefined}>
-            {value}
-          </p>
-          <CopyButton value={value} />
-        </div>
-      ))}
-    </section>
+    <DialogView
+      title={`${props.name} 的令牌`}
+      badge={<Badge tone="warning">仅显示一次</Badge>}
+      actions={<Button onClick={props.onDone}>完成</Button>}
+    >
+      <div className="flex flex-col gap-4">
+        {[
+          ["令牌", props.token],
+          ["MCP 地址", endpoint],
+        ].map(([label, value], i) => (
+          <div key={label} className="flex flex-col gap-2">
+            <span className="text-sm text-muted-foreground">{label}</span>
+            <div className="flex items-start justify-between gap-3">
+              <p
+                className="min-w-0 font-mono text-sm break-all"
+                data-testid={i === 0 ? "token" : undefined}
+              >
+                {value}
+              </p>
+              <CopyButton value={value} />
+            </div>
+          </div>
+        ))}
+      </div>
+    </DialogView>
   );
 }
 
 function Agents() {
   const rows = Route.useLoaderData();
   const router = useRouter();
+  const [open, setOpen] = useState<Open | null>(null);
   const [name, setName] = useState("");
   const [days, setDays] = useState("30");
   const [scopes, setScopes] = useState(DEFAULT_SCOPES);
-  const [issued, setIssued] = useState<{ name: string; token: string } | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const action = useAction();
   // Fixed while the page is open, so the server's markup and the browser's agree.
   const [now] = useState(() => Date.now());
 
-  const act = async (work: () => Promise<{ name: string; token: string } | null>) => {
-    setBusy(true);
-    setError(null);
-    setIssued(null);
-    try {
-      setIssued(await work());
-      await router.invalidate();
-    } catch (e) {
-      setError(errorText(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+  const close = () => setOpen(null);
 
   const create = () =>
-    act(async () => {
-      const made = await createAgent({ data: { name, scopes, days: Number(days) } });
-      setName("");
-      // The next identity starts without trade again; it is ticked on purpose each time.
-      setScopes(DEFAULT_SCOPES);
-      return { name, token: made.token };
-    });
+    action.run(
+      "create",
+      async () => {
+        const made = await createAgent({ data: { name, scopes, days: Number(days) } });
+        setOpen({ view: "token", name, token: made.token });
+        setName("");
+        // The next identity starts without trade again; it is ticked on purpose each time.
+        setScopes(DEFAULT_SCOPES);
+        await router.invalidate();
+      },
+      "sending",
+    );
+
+  const renew = (a: Identity) =>
+    action.run(
+      `renew:${a.id}`,
+      async () => {
+        const { token } = await renewAgent({ data: a.id });
+        setOpen({ view: "token", name: a.name, token });
+        await router.invalidate();
+      },
+      "sending",
+    );
+
+  const revoke = (a: Identity) =>
+    action.run(
+      `revoke:${a.id}`,
+      async () => {
+        await revokeAgent({ data: a.id });
+        setOpen(null);
+        await router.invalidate();
+      },
+      "sending",
+    );
+
+  const facts = (a: Identity) => (
+    <Rows narrow>
+      <Row label="Agent ID" mono>
+        {a.id}
+      </Row>
+      <Row label="权限">{scopeWords(a.scopes)}</Row>
+      <Row label="到期">{until(a)}</Row>
+    </Rows>
+  );
 
   return (
     <>
-      <Title as="h1">Agents</Title>
+      <PageHead
+        title="Agents"
+        action={
+          <Button onClick={() => setOpen({ view: "create" })}>
+            <Plus />
+            新建 Agent
+          </Button>
+        }
+      />
       {rows.length === 0 ? (
-        <p className="text-muted-foreground">暂无 Agent</p>
+        <Empty>暂无 Agent</Empty>
       ) : (
-        <ul className="flex flex-col gap-12">
+        <Table
+          label="Agents"
+          cols="minmax(0,1fr) minmax(0,1.2fr) 7rem 6rem 6rem 4.5rem 2rem"
+          head={["名称", "Agent ID", "权限", "到期", "最近使用", "状态", ""]}
+          phoneCols="minmax(0,1fr) auto auto"
+        >
           {rows.map((a) => {
+            const [state, tone] = stateOf(a, now);
             return (
-              <Entry
-                key={a.id}
-                name={a.name}
-                state={stateOf(a, now)}
-                actions={
-                  a.revokedAt !== null ? undefined : (
-                    <>
-                      <Button
-                        variant="secondary"
-                        disabled={busy}
-                        onClick={() =>
-                          void act(async () => ({
-                            name: a.name,
-                            token: (await renewAgent({ data: a.id })).token,
-                          }))
-                        }
-                      >
-                        换发令牌
-                      </Button>
-                      <Button
-                        variant="secondary"
-                        disabled={busy}
-                        onClick={() =>
-                          void act(async () => {
-                            await revokeAgent({ data: a.id });
-                            return null;
-                          })
-                        }
-                      >
+              <Tr key={a.id}>
+                <Td className={PHONE.title}>
+                  <span className="truncate font-medium max-lg:text-base">{a.name}</span>
+                </Td>
+                <Td className={PHONE.hidden}>
+                  <Muted mono>
+                    <span title={a.id}>{a.id}</span>
+                  </Muted>
+                </Td>
+                <Td className={PHONE.hidden}>
+                  <Muted>{scopeWords(a.scopes)}</Muted>
+                </Td>
+                <Td className={PHONE.hidden}>
+                  <Muted className="tabular-nums">{until(a)}</Muted>
+                </Td>
+                <Td className={PHONE.hidden}>
+                  <Muted>
+                    <span suppressHydrationWarning>
+                      {a.lastUsedAt === null ? "从未" : ago(a.lastUsedAt, now)}
+                    </span>
+                  </Muted>
+                </Td>
+                <Td className={`${PHONE.meta} ${PHONE.only}`}>
+                  <Muted>{`${scopeWords(a.scopes)} · ${until(a)}`}</Muted>
+                </Td>
+                <Td className={PHONE.side}>
+                  <Badge tone={tone}>{state}</Badge>
+                </Td>
+                <Td className={`${PHONE.end} ${ABOVE} justify-end`}>
+                  {a.revokedAt === null && (
+                    <RowMenu label={`${a.name} 的操作`}>
+                      <MenuItem onSelect={() => setOpen({ view: "renew", a })}>换发令牌</MenuItem>
+                      <MenuSeparator />
+                      <MenuItem tone="destructive" onSelect={() => setOpen({ view: "revoke", a })}>
                         吊销
-                      </Button>
-                    </>
-                  )
-                }
-              >
-                <Rows>
-                  <Row label="Agent ID" mono>
-                    {a.id}
-                  </Row>
-                  <Row label="权限">{scopeWords(a.scopes)}</Row>
-                  <Row label={a.revokedAt === null ? "到期" : "吊销于"}>
-                    {day(a.revokedAt ?? a.expiresAt ?? "") || "—"}
-                  </Row>
-                  <Row label="最近使用">
-                    {a.lastUsedAt === null ? "从未" : minute(a.lastUsedAt)}
-                  </Row>
-                </Rows>
-              </Entry>
+                      </MenuItem>
+                    </RowMenu>
+                  )}
+                </Td>
+              </Tr>
             );
           })}
-        </ul>
+        </Table>
       )}
-      {issued && (
-        <Token name={issued.name} token={issued.token} endpoint={`${location.origin}/api/mcp`} />
-      )}
-      {error && <p className="text-sm text-destructive">{error}</p>}
-      <form
-        className="flex flex-col gap-4"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void create();
-        }}
-      >
-        <Title>添加 Agent</Title>
-        <Field label="名称" value={name} onChange={setName} placeholder="research-agent" />
-        <Field label="令牌有效天数" value={days} onChange={setDays} inputMode="numeric" />
-        <fieldset className="flex flex-col gap-4">
-          <legend className="pb-4 text-sm font-medium">权限</legend>
-          {SCOPES.map((s) => (
-            <Checkbox
-              key={s.id}
-              label={s.label}
-              checked={scopes.includes(s.id)}
-              onCheckedChange={(on) =>
-                setScopes(on ? [...scopes, s.id] : scopes.filter((x) => x !== s.id))
+
+      <Dialog view={open?.view ?? null} onClose={close} busy={action.busy}>
+        {open?.view === "create" && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void create();
+            }}
+          >
+            <DialogView
+              title="新建 Agent"
+              error={action.errorOf("create")}
+              actions={
+                <>
+                  <Button type="button" variant="ghost" disabled={action.busy} onClick={close}>
+                    取消
+                  </Button>
+                  <StatefulButton
+                    type="submit"
+                    {...action.button("create")}
+                    disabled={action.busy || name.trim() === "" || scopes.length === 0}
+                  >
+                    创建并显示令牌
+                  </StatefulButton>
+                </>
               }
-            />
-          ))}
-        </fieldset>
-        <Button type="submit" disabled={busy || name.trim() === "" || scopes.length === 0}>
-          创建并显示令牌
-        </Button>
-      </form>
+            >
+              <div className="flex flex-col gap-4">
+                <Field label="名称" value={name} onChange={setName} placeholder="research-agent" />
+                <Field label="令牌有效天数" value={days} onChange={setDays} inputMode="numeric" />
+                <fieldset className="flex flex-col gap-3">
+                  <legend className="pb-3 text-sm font-medium">权限</legend>
+                  {SCOPES.map((s) => (
+                    <Checkbox
+                      key={s.id}
+                      label={s.label}
+                      checked={scopes.includes(s.id)}
+                      onCheckedChange={(on) =>
+                        setScopes(on ? [...scopes, s.id] : scopes.filter((x) => x !== s.id))
+                      }
+                    />
+                  ))}
+                </fieldset>
+              </div>
+            </DialogView>
+          </form>
+        )}
+        {open?.view === "renew" && (
+          <DialogView
+            title={`换发 ${open.a.name} 的令牌`}
+            error={action.errorOf(`renew:${open.a.id}`)}
+            actions={
+              <>
+                <Button variant="ghost" disabled={action.busy} onClick={close}>
+                  取消
+                </Button>
+                <StatefulButton
+                  {...action.button(`renew:${open.a.id}`)}
+                  onClick={() => void renew(open.a)}
+                >
+                  换发令牌
+                </StatefulButton>
+              </>
+            }
+          >
+            {facts(open.a)}
+          </DialogView>
+        )}
+        {open?.view === "revoke" && (
+          <DialogView
+            title={`吊销 ${open.a.name}`}
+            error={action.errorOf(`revoke:${open.a.id}`)}
+            actions={
+              <>
+                <Button variant="ghost" disabled={action.busy} onClick={close}>
+                  取消
+                </Button>
+                <StatefulButton
+                  variant="destructive"
+                  {...action.button(`revoke:${open.a.id}`)}
+                  onClick={() => void revoke(open.a)}
+                >
+                  吊销
+                </StatefulButton>
+              </>
+            }
+          >
+            {facts(open.a)}
+          </DialogView>
+        )}
+        {open?.view === "token" && <TokenView name={open.name} token={open.token} onDone={close} />}
+      </Dialog>
     </>
   );
 }
