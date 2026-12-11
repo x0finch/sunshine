@@ -106,6 +106,10 @@ export interface KeyRequestStore {
 export const isLibraryRequest = (r: StoredKeyRequest): boolean =>
   (r.body as { type?: unknown } | null)?.type === "library_key";
 
+/** A key binding (key_binding.schema.json): one row per slot it names, sharing its id. */
+export const isBindingRequest = (r: StoredKeyRequest): boolean =>
+  (r.body as { type?: unknown } | null)?.type === "key_binding";
+
 /**
  * Where the signer reports each key library key it was sent (library_status), one row per key
  * id. Written by the signer alone; it never reads it back.

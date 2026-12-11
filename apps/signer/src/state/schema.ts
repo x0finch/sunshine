@@ -10,6 +10,7 @@ import {
   smallint,
   text,
   timestamp,
+  uniqueIndex,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 
@@ -110,7 +111,8 @@ export const vaultUsed = pgTable("vault_used", {
 // `vault_keys`, with `library/<key id>` as associated data; kept apart from it because every
 // `vault_keys` row is put in use for its slot at start, and a library key is used by nothing
 // until a binding names it. A removed key keeps its row without the sealed key, so what the
-// signer reports about it survives a restart.
+// signer reports about it survives a restart. A key the venue refused on a re-check keeps its
+// sealed copy but is used by nothing until a new add or binding.
 export const libraryKeys = pgTable(
   "library_keys",
   {
@@ -120,15 +122,44 @@ export const libraryKeys = pgTable(
     ct: text("ct"),
     /** The add that stored it, or the remove that took it out. */
     request: char("request", { length: 64 }).notNull(),
-    /** What OKX reported for the key when it was added (library_status.schema.json `reported`). */
+    /** What OKX last reported for the key (library_status.schema.json `reported`). */
     reported: jsonb("reported").notNull(),
     checkedAt: timestamp("checked_at", { withTimezone: true }).notNull(),
+    /** Why the venue refused it, or what the last re-check could not tell; null otherwise. */
+    reason: text("reason"),
   },
   (t) => [
-    check("library_keys_state", sql`${t.state} IN ('stored', 'removed')`),
+    check("library_keys_state", sql`${t.state} IN ('stored', 'venue_refused', 'removed')`),
     check(
       "library_keys_sealed",
-      sql`(${t.state} = 'stored') = (${t.iv} IS NOT NULL AND ${t.ct} IS NOT NULL) AND (${t.iv} IS NULL) = (${t.ct} IS NULL)`,
+      sql`(${t.state} <> 'removed') = (${t.iv} IS NOT NULL AND ${t.ct} IS NOT NULL) AND (${t.iv} IS NULL) = (${t.ct} IS NULL)`,
     ),
+    check("library_keys_reason", sql`${t.state} <> 'venue_refused' OR ${t.reason} IS NOT NULL`),
+  ],
+);
+
+// Which library key fills each trade slot, by a human's passkey-signed binding
+// (contracts/schemas/key_binding.schema.json). A binding that ended keeps its row: a slot that
+// was ever bound never falls back to a key stored by key request version 2. One key fills one
+// slot while bound.
+export const bindings = pgTable(
+  "bindings",
+  {
+    strategy: text("strategy").notNull(),
+    slot: text("slot").notNull(),
+    keyId: char("key_id", { length: 64 }).notNull(),
+    /** The binding's id: its receipts, and the unbind's, name it. */
+    request: char("request", { length: 64 }).notNull(),
+    boundAt: timestamp("bound_at", { withTimezone: true }).notNull(),
+    endedAt: timestamp("ended_at", { withTimezone: true }),
+    /** Why it ended: the unbind receipt's detail. */
+    ended: text("ended"),
+  },
+  (t) => [
+    primaryKey({ columns: [t.strategy, t.slot] }),
+    check("bindings_ended", sql`(${t.endedAt} IS NULL) = (${t.ended} IS NULL)`),
+    uniqueIndex("bindings_one_slot_per_key")
+      .on(t.keyId)
+      .where(sql`${t.endedAt} IS NULL`),
   ],
 );

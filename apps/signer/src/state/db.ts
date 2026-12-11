@@ -9,6 +9,7 @@ import type { Manifest } from "../contracts.ts";
 import type { Sealed } from "../codec.ts";
 import type { ReceiptBody } from "../types.ts";
 import {
+  bindings,
   items,
   libraryKeys,
   meta,
@@ -77,19 +78,40 @@ export interface Change {
   vault?: { put?: VaultPut[]; used?: { request: string; expiresAt: string }[] };
   /** Key library entries stored or removed, committed with their request marked used. */
   library?: LibraryEntry[];
+  /** Bindings made or ended, with the receipts that say so. */
+  bindings?: BindingRow[];
+}
+
+/**
+ * Which library key fills a trade slot. One whose `endedAt` is set no longer does, and its row
+ * stays: the slot never falls back to a key stored by key request version 2.
+ */
+export interface BindingRow {
+  strategy: string;
+  slot: string;
+  keyId: string;
+  /** The binding's id, which its receipts and its unbind's name. */
+  request: string;
+  boundAt: Date;
+  endedAt: Date | null;
+  /** The unbind receipt's detail, once it ended. */
+  ended: string | null;
 }
 
 /**
  * A key library entry: a trade key sealed under its key id, or a removed key's row without it.
- * `reported` is what OKX said of the key when it was added.
+ * `reported` is what OKX said of the key when it was last asked.
  */
 export interface LibraryEntry {
   keyId: string;
-  state: "stored" | "removed";
+  /** venue_refused: held, but a re-check found the venue no longer allows it; out of use. */
+  state: "stored" | "venue_refused" | "removed";
   sealed: { iv: string; ct: string } | null;
   request: string;
   reported: unknown;
   checkedAt: Date;
+  /** Why the venue refused it, or what the last re-check could not tell; null otherwise. */
+  reason?: string | null;
 }
 
 /** A sealed trade key ready to store: its request is marked used in the same transaction. */
@@ -217,11 +239,26 @@ export class StateDb {
     const rows = await this.db.select().from(libraryKeys).orderBy(asc(libraryKeys.keyId));
     return rows.map((r) => ({
       keyId: r.keyId,
-      state: r.state === "stored" ? "stored" : "removed",
+      state: r.state === "stored" || r.state === "venue_refused" ? r.state : "removed",
       sealed: r.iv === null || r.ct === null ? null : { iv: r.iv, ct: r.ct },
       request: r.request,
       reported: r.reported,
       checkedAt: r.checkedAt,
+      reason: r.reason,
+    }));
+  }
+
+  /** Every binding, ended ones included. */
+  async bindings(): Promise<BindingRow[]> {
+    const rows = await this.db.select().from(bindings).orderBy(asc(bindings.boundAt));
+    return rows.map((r) => ({
+      strategy: r.strategy,
+      slot: r.slot,
+      keyId: r.keyId,
+      request: r.request,
+      boundAt: r.boundAt,
+      endedAt: r.endedAt,
+      ended: r.ended,
     }));
   }
 
@@ -287,11 +324,29 @@ async function write(tx: StateDatabase, change: Change): Promise<void> {
       request: e.request,
       reported: e.reported,
       checkedAt: e.checkedAt,
+      reason: e.reason ?? null,
     };
     await tx
       .insert(libraryKeys)
       .values({ keyId: e.keyId, ...v })
       .onConflictDoUpdate({ target: libraryKeys.keyId, set: v });
+  }
+  // Ended first: a key moved from one slot to another is never in two at once.
+  const ordered = [...(change.bindings ?? [])].sort(
+    (a, b) => Number(a.endedAt === null) - Number(b.endedAt === null),
+  );
+  for (const b of ordered) {
+    const v = {
+      keyId: b.keyId,
+      request: b.request,
+      boundAt: b.boundAt,
+      endedAt: b.endedAt,
+      ended: b.ended,
+    };
+    await tx
+      .insert(bindings)
+      .values({ strategy: b.strategy, slot: b.slot, ...v })
+      .onConflictDoUpdate({ target: [bindings.strategy, bindings.slot], set: v });
   }
   if (change.meta !== undefined) {
     const set: Partial<typeof meta.$inferInsert> = {};

@@ -318,6 +318,11 @@ export class VenueBook implements Venue {
     this.venues.set(name, venue);
   }
 
+  /** Takes the key of `name` out of use: its orders are refused, queried and canceled by none. */
+  delete(name: string): void {
+    this.venues.delete(name);
+  }
+
   has(name: string): boolean {
     return this.venues.has(name);
   }

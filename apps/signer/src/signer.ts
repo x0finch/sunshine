@@ -1285,6 +1285,34 @@ export class Signer {
     await this.deliver([r]);
   }
 
+  /**
+   * Decisions about one request that names several slots (a key binding): one receipt per slot,
+   * chained in order and committed in one transaction with `also`.
+   */
+  async recordAll(fields: DecisionFields[], also: Change = {}): Promise<void> {
+    if (this.halted !== null) throw new Error(`signer halted: ${this.halted}`);
+    const receipts: Sealed<ReceiptBody>[] = [];
+    let head = this.state.head;
+    for (const f of fields) {
+      const r = this.seal(f, head);
+      receipts.push(r);
+      head = { seq: r.body.seq, id: r.id };
+    }
+    await this.save({ ...also, receipts, meta: { ...also.meta, head } });
+    await this.deliver(receipts);
+  }
+
+  /**
+   * Whether any order of the strategy is at the venue or may be: being sent, uncertain, working,
+   * being canceled or stuck. Such an order is queried and canceled with the key that placed it.
+   */
+  ordersAtVenue(strategy: string): boolean {
+    for (const t of this.byId.values()) {
+      if (t.item?.body.strategy === strategy && t.state.matches("atVenue")) return true;
+    }
+    return false;
+  }
+
   /** When the hold of `id` ends, as a receipt states it. */
   private holdEnds(id: string): string {
     return isoSeconds(new Date(this.holds.ends(id) ?? this.deps.now().getTime()));
