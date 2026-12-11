@@ -88,6 +88,26 @@ async function type(locator, text) {
   else await locator.fill(text);
 }
 
+// The keys page's dialog: one tab per slot, the three fields of the slot on show.
+async function fillKeys(page, account) {
+  await page.getByRole("button", { name: "录入密钥", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  for (const [slot, prefix] of [["main-trade", "sim-trade"], ["main-read", "sim-read"]]) {
+    await dialog.getByRole("tab", { name: new RegExp(`^${slot} · `) }).click();
+    await type(dialog.getByLabel("API Key", { exact: true }), `${prefix}-${account}`);
+    await type(dialog.getByLabel("Secret Key", { exact: true }), `${prefix}-${account}-secret`);
+    await type(dialog.getByLabel("Passphrase（口令）", { exact: true }), `${prefix}-${account}-pass`);
+  }
+  return dialog;
+}
+
+// A row's secondary actions are in its "⋯" menu; a destructive one asks again in a dialog.
+async function rowAction(page, row, item) {
+  await page.getByRole("button", { name: `${row} 的操作`, exact: true }).click();
+  await page.getByRole("menuitem", { name: item, exact: true }).click();
+  return page.getByRole("dialog");
+}
+
 (async () => {
   const browser = await chromium.launch(video ? { slowMo: 120 } : {});
   const context = await browser.newContext({
@@ -185,6 +205,7 @@ async function type(locator, text) {
   // subaccount that holds its funds, as a submission of its own.
   const hour = `${String(new Date().getUTCHours()).padStart(2, "0")}:00`;
   await go(page, `${base}/strategies`, "3. Start the option seller from its template: no deploy, no agent");
+  await page.getByRole("button", { name: "新建策略", exact: true }).click();
   await type(page.getByLabel("策略 ID", { exact: true }), "SmaStrike-001");
   await type(page.getByLabel("子账户", { exact: true }), "sma");
   // As OKX shows it for the subaccount (fake-okx.mjs).
@@ -210,14 +231,10 @@ async function type(locator, text) {
   await page.waitForTimeout(3000);
 
   await go(page, `${base}/keys/SmaStrike-001`, "5. Enter the seller's two OKX keys, one per slot");
-  for (const [slot, prefix] of [["main-trade", "sim-trade"], ["main-read", "sim-read"]]) {
-    await type(page.getByLabel(`${slot} · API Key`, { exact: true }), `${prefix}-sma`);
-    await type(page.getByLabel(`${slot} · Secret Key`, { exact: true }), `${prefix}-sma-secret`);
-    await type(page.getByLabel(`${slot} · Passphrase（口令）`, { exact: true }), `${prefix}-sma-pass`);
-  }
+  const sellerKeys = await fillKeys(page, "sma");
   await page.screenshot({ path: `${dir}/2-keys-filled.png` });
   await say(page, "Encrypted in this browser: trade key to the signer, read-only key to the supervisor");
-  await page.getByRole("button", { name: "加密并用通行密钥批准" }).click();
+  await sellerKeys.getByRole("button", { name: "加密并用通行密钥批准" }).click();
   await answer(page).waitFor({ timeout: 15000 });
   await page.screenshot({ path: `${dir}/3-keys-sent.png` });
   log("seller keys page says:", await answer(page).innerText());
@@ -317,11 +334,13 @@ async function type(locator, text) {
   };
 
   await go(page, `${base}/agents`, "8. Issue a token for an outside agent: read, propose, trade");
+  await page.getByRole("button", { name: "新建 Agent", exact: true }).click();
   await type(page.getByLabel("名称", { exact: true }), "rehearsal-agent");
   await page.getByRole("checkbox", { name: "下单" }).click();
   await page.getByRole("button", { name: "创建并显示令牌" }).click();
   const token = (await page.getByTestId("token").innerText()).trim();
   await page.screenshot({ path: `${dir}/8-agent-token.png` });
+  await page.getByRole("button", { name: "完成", exact: true }).click();
   fs.writeFileSync(`${dir}/agent-token.txt`, token);
   log("agent token issued");
 
@@ -351,13 +370,8 @@ async function type(locator, text) {
 
     const id = strategies[kind];
     await go(page, `${base}/keys/${id}`, `10. Enter the ${kind} strategy's keys, one per slot`);
-    const account = `agent${kind}`;
-    for (const [slot, prefix] of [["main-trade", "sim-trade"], ["main-read", "sim-read"]]) {
-      await type(page.getByLabel(`${slot} · API Key`, { exact: true }), `${prefix}-${account}`);
-      await type(page.getByLabel(`${slot} · Secret Key`, { exact: true }), `${prefix}-${account}-secret`);
-      await type(page.getByLabel(`${slot} · Passphrase（口令）`, { exact: true }), `${prefix}-${account}-pass`);
-    }
-    await page.getByRole("button", { name: "加密并用通行密钥批准" }).click();
+    const keys = await fillKeys(page, `agent${kind}`);
+    await keys.getByRole("button", { name: "加密并用通行密钥批准" }).click();
     await answer(page).waitFor({ timeout: 15000 });
     log(`${kind} keys page says:`, await answer(page).innerText());
   }
@@ -367,9 +381,8 @@ async function type(locator, text) {
   log("agent orders approved:", approved);
 
   await go(page, `${base}/strategies`, "12. Take the seller off: one passkey approval");
-  const seller = page.locator("li", { has: page.getByText("SmaStrike-001", { exact: true }) });
-  await seller.hover();
-  await seller.getByRole("button", { name: "用通行密钥下线" }).click();
+  const off = await rowAction(page, "SmaStrike-001", "下线");
+  await off.getByRole("button", { name: "用通行密钥下线" }).click();
   await answer(page).waitFor({ timeout: 15000 });
   await say(page, "The signer revokes its key and cancels its orders; the supervisor stops it");
   await page.waitForTimeout(3000);
@@ -389,12 +402,16 @@ async function type(locator, text) {
       "ON CONFLICT (strategy) DO UPDATE SET state = EXCLUDED.state, reason = EXCLUDED.reason",
   );
   await go(page, `${base}/strategies`, "13. A halted strategy comes back only with a passkey");
-  const tightened = page.locator("section", { has: page.getByRole("heading", { name: "交易状态" }) });
-  const row = tightened.locator("li", { has: page.getByText(halted, { exact: true }) });
-  await row.waitFor({ timeout: 15000 });
+  // The tightened states are one stack: focus fans it out, a second activation lists them.
+  const stack = page.getByRole("button", { name: /^交易状态/ });
+  await stack.getByText(halted, { exact: true }).first().waitFor({ state: "attached", timeout: 15000 });
   await page.screenshot({ path: `${dir}/13-halted.png`, fullPage: true });
-  await row.hover();
-  await row.getByRole("button", { name: "用通行密钥恢复交易" }).click();
+  await stack.focus();
+  await stack.press("Enter");
+  const tightened = page.getByRole("dialog");
+  const row = tightened.getByRole("listitem").filter({ has: page.getByText(halted, { exact: true }) });
+  await row.getByRole("button", { name: "恢复交易", exact: true }).click();
+  await tightened.getByRole("button", { name: "用通行密钥恢复交易" }).click();
   await answer(page).waitFor({ timeout: 15000 });
   log("resume page says:", await answer(page).innerText());
   await page.screenshot({ path: `${dir}/13-resume-sent.png`, fullPage: true });
@@ -407,7 +424,9 @@ async function type(locator, text) {
   await card(page, "Resumed", [["Supervisor", logLines("supervisor.log", /resume/)]], 5000);
 
   await go(page, `${base}/agents`, "14. Revoke the agent's token");
-  await page.getByRole("button", { name: "吊销" }).first().click();
+  const revoke = await rowAction(page, "rehearsal-agent", "吊销");
+  await revoke.getByRole("button", { name: "吊销", exact: true }).click();
+  await page.getByText("已吊销", { exact: true }).first().waitFor();
   await page.waitForTimeout(2000);
   fs.writeFileSync(`${dir}/token-revoked`, "yes");
   log("agent token revoked");

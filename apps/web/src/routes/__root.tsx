@@ -25,6 +25,18 @@ const BEUI_ZH: LocaleMessages = {
   CopyButton: { copy: "复制", copied: "已复制" },
   tabs: { scrollLeft: "向左滚动", scrollRight: "向右滚动" },
   checkbox: { checked: "已选", indeterminate: "部分选中" },
+  drawer: { close: "关闭" },
+  morphingModal: { close: "关闭" },
+  animatedSidebar: { label: "主导航", toggle: "切换侧栏", close: "关闭侧栏" },
+  notificationStack: {
+    collapsedLabel: "通知",
+    expandedLabel: "查看全部",
+    emptyLabel: "暂无",
+    collapsedAria: "通知：{count} 条，展开",
+    expandedAria: "通知：{count} 条，{label}",
+  },
+  breadcrumb: { label: "位置", showHidden: "显示隐藏的路径" },
+  loader: { label: "正在加载", scramble: "正在加载" },
 };
 
 // No title of its own: each page's comes from `lib/titles.ts`, also while its data is on the way

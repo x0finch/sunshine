@@ -1,5 +1,3 @@
-import { StatefulButton } from "@sunshine/ui/components/motion/button";
-import { Tabs, TabsList, TabsTrigger } from "@sunshine/ui/components/motion/tabs";
 import {
   Outlet,
   createFileRoute,
@@ -8,65 +6,53 @@ import {
   useRouter,
   useRouterState,
 } from "@tanstack/react-router";
+import {
+  AnimatedSidebarInset,
+  AnimatedSidebarProvider,
+} from "@sunshine/ui/components/motion/animated-sidebar";
 import { useEffect, useState } from "react";
+import { BottomBar, Sidebar, sectionOf, type ShellData } from "@/components/shell";
 import { authClient } from "@/lib/auth-client";
-import { currentUser } from "@/lib/server/console-fns";
+import { healthLines } from "@/lib/health";
+import {
+  currentUser,
+  listEnableRequests,
+  listPending,
+  listResumable,
+} from "@/lib/server/console-fns";
 import { signedIn } from "@/lib/session";
+import { waitingCount } from "@/lib/waiting";
 
-const NAV = [
-  ["/", "审批"],
-  ["/strategies", "策略"],
-  ["/keys", "密钥"],
-  ["/agents", "Agents"],
-  ["/passkey", "通行密钥"],
-] as const;
+/**
+ * What the navigation shows besides its links. Never awaited by the loader: the page does not
+ * wait for it, and when it cannot be read the navigation shows no count and no health lines.
+ */
+async function shellData(): Promise<ShellData | null> {
+  try {
+    const [orders, requests, resumable] = await Promise.all([
+      listPending(),
+      listEnableRequests(),
+      listResumable(),
+    ]);
+    return { waiting: waitingCount(orders, requests), health: healthLines(resumable) };
+  } catch {
+    return null;
+  }
+}
 
-type Section = (typeof NAV)[number][0];
-
-/** An order or a strategy version under review is reached from the approvals list. */
-const sectionOf = (pathname: string): Section =>
-  NAV.find(([to]) => to !== "/" && (pathname === to || pathname.startsWith(`${to}/`)))?.[0] ?? "/";
-
-function Nav() {
-  const pathname = useRouterState({ select: (s) => s.location.pathname });
-  const navigate = useNavigate();
-  const [leaving, setLeaving] = useState(false);
-  const signOut = async () => {
-    setLeaving(true);
-    try {
-      await authClient.signOut();
-      await navigate({ to: "/login" });
-    } finally {
-      setLeaving(false);
-    }
-  };
-  return (
-    <nav aria-label="主导航" className="-mx-1 flex items-center justify-between gap-4">
-      <Tabs
-        className="min-w-0"
-        value={sectionOf(pathname)}
-        onValueChange={(to) => void navigate({ to: to as Section })}
-      >
-        <TabsList>
-          {NAV.map(([to, label]) => (
-            <TabsTrigger key={to} value={to}>
-              {label}
-            </TabsTrigger>
-          ))}
-        </TabsList>
-      </Tabs>
-      <StatefulButton
-        variant="ghost"
-        size="sm"
-        className="shrink-0"
-        state={leaving ? "loading" : "idle"}
-        loadingText="正在登出"
-        onClick={() => void signOut()}
-      >
-        登出
-      </StatefulButton>
-    </nav>
-  );
+/** The navigation's data, kept from the last read until the next one is in: no flicker. */
+function useShell(promise: Promise<ShellData | null>): ShellData | null {
+  const [data, setData] = useState<ShellData | null>(null);
+  useEffect(() => {
+    let live = true;
+    void promise.then((d) => {
+      if (live && d !== null) setData(d);
+    });
+    return () => {
+      live = false;
+    };
+  }, [promise]);
+  return data;
 }
 
 // Back from the background after this long, a page's data is read again: the list it shows may
@@ -102,13 +88,35 @@ function Layout() {
   // function.
   useEffect(() => signedIn.remember(), []);
   useFreshOnReturn();
+  const shell = useShell(Route.useLoaderData().shell);
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const navigate = useNavigate();
+  const [leaving, setLeaving] = useState(false);
+  const signOut = async () => {
+    setLeaving(true);
+    try {
+      await authClient.signOut();
+      await navigate({ to: "/login" });
+    } finally {
+      setLeaving(false);
+    }
+  };
+  const nav = {
+    current: sectionOf(pathname),
+    shell,
+    leaving,
+    onSignOut: () => void signOut(),
+  };
   return (
-    <div className="mx-auto flex min-h-dvh max-w-2xl flex-col gap-12 px-6 py-12">
-      <Nav />
-      <main className="flex flex-col gap-12">
-        <Outlet />
-      </main>
-    </div>
+    <AnimatedSidebarProvider>
+      <Sidebar {...nav} />
+      <AnimatedSidebarInset>
+        <div className="mx-auto flex w-full max-w-4xl flex-col gap-10 px-5 pt-8 pb-[calc(8rem+env(safe-area-inset-bottom))] md:px-12 md:py-10">
+          <Outlet />
+        </div>
+      </AnimatedSidebarInset>
+      <BottomBar {...nav} />
+    </AnimatedSidebarProvider>
   );
 }
 
@@ -121,5 +129,6 @@ export const Route = createFileRoute("/_authed")({
     if (!(await currentUser())) throw redirect({ to: "/login" });
     signedIn.remember();
   },
+  loader: () => ({ shell: shellData() }),
   component: Layout,
 });
