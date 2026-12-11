@@ -242,14 +242,19 @@ export class OkxVenue implements Venue {
 
   /** The same question, telling a definite "this key cannot be used" from no answer. */
   async keyCheck(): Promise<KeyAnswer> {
-    let r: Envelope<Partial<KeyConfig>>;
+    let r: unknown;
     try {
       r = await this.call<Partial<KeyConfig>>("GET", "/api/v5/account/config");
     } catch {
       return { kind: "none" };
     }
-    const row = r.data?.[0];
-    if (r.code === "0" && row !== undefined) {
+    // Any body that is not OKX's envelope (null, a list, a proxy's page) is no answer.
+    if (typeof r !== "object" || r === null || Array.isArray(r)) return { kind: "none" };
+    const { code, data } = r as { code?: unknown; data?: unknown };
+    const first: unknown = Array.isArray(data) ? data[0] : undefined;
+    const row =
+      typeof first === "object" && first !== null ? (first as Partial<KeyConfig>) : undefined;
+    if (code === "0" && row !== undefined) {
       return {
         kind: "config",
         config: {
@@ -262,7 +267,7 @@ export class OkxVenue implements Venue {
         },
       };
     }
-    const dead = DEAD_KEY_CODES.get(String(r.code));
+    const dead = typeof code === "string" ? DEAD_KEY_CODES.get(code) : undefined;
     return dead === undefined ? { kind: "none" } : { kind: "dead", reason: dead };
   }
 }
@@ -345,6 +350,11 @@ export function instrumentType(instrument: string): "OPTION" | "SWAP" | "FUTURES
  */
 export class VenueBook implements Venue {
   private readonly venues = new Map<string, OkxVenue>();
+  /**
+   * A slot's previous key, kept beside the one now in use while orders it placed may be out:
+   * asked when the key in use cannot tell about an order, and sent every cancel too.
+   */
+  private readonly beside = new Map<string, OkxVenue>();
   /** Keys kept only to query and cancel what they placed: nothing new goes out with them. */
   private readonly cancelOnly = new Set<string>();
   private readonly publicVenue: OkxVenue;
@@ -369,6 +379,29 @@ export class VenueBook implements Venue {
   delete(name: string): void {
     this.venues.delete(name);
     this.cancelOnly.delete(name);
+    this.beside.delete(name);
+  }
+
+  /** The key in use for `name`, placing or not. */
+  get(name: string): OkxVenue | undefined {
+    return this.venues.get(name);
+  }
+
+  /** Puts `venue` in use for `name` and keeps the key it replaces beside it (see `beside`). */
+  replaceKeeping(name: string, venue: OkxVenue): void {
+    const old = this.venues.get(name);
+    if (old !== undefined && old !== venue) this.beside.set(name, old);
+    this.set(name, venue);
+  }
+
+  /** Drops the key kept beside `name`'s. */
+  dropBeside(name: string): void {
+    this.beside.delete(name);
+  }
+
+  /** Whether a previous key is kept beside `name`'s. */
+  hasBeside(name: string): boolean {
+    return this.beside.has(name);
   }
 
   /** The key of `name` places nothing more; it still queries and cancels what is out. */
@@ -396,12 +429,21 @@ export class VenueBook implements Venue {
   }
 
   async query(ref: OrderRef): Promise<QueryResult> {
-    const v = this.venues.get(keyName(ref.subaccount, ref.slot));
-    return v ? v.query(ref) : { kind: "failed" };
+    const name = keyName(ref.subaccount, ref.slot);
+    const v = this.venues.get(name);
+    const q: QueryResult = v ? await v.query(ref) : { kind: "failed" };
+    const old = this.beside.get(name);
+    // The key in use may not reach an order the previous key placed (not verified at OKX):
+    // then the previous key's own answer counts, if it gives one.
+    if (old === undefined || q.kind === "live" || q.kind === "done") return q;
+    const o = await old.query(ref);
+    return o.kind === "failed" ? q : o;
   }
 
   async cancel(ref: OrderRef): Promise<void> {
-    await this.venues.get(keyName(ref.subaccount, ref.slot))?.cancel(ref);
+    const name = keyName(ref.subaccount, ref.slot);
+    await this.beside.get(name)?.cancel(ref);
+    await this.venues.get(name)?.cancel(ref);
   }
 
   mark(instrument: string): Promise<string | null> {

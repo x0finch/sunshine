@@ -30,6 +30,7 @@ const TABLES = [
   "vault_used",
   "library_keys",
   "bindings",
+  "applied_bindings",
 ];
 
 describe("the signer's own database", () => {
@@ -78,11 +79,22 @@ describe("the signer's own database", () => {
   });
 
   it("lets the signer's role delete no binding and no library key: both keep their rows", async () => {
-    for (const t of ["bindings", "library_keys"]) {
+    for (const t of ["bindings", "library_keys", "applied_bindings"]) {
       await expect(asRole(own.url, "signer_state", `DELETE FROM ${t}`)).rejects.toThrow(
         /permission denied/,
       );
     }
+  });
+
+  it("lets the signer's role record an applied binding once, never change it", async () => {
+    const insert = "INSERT INTO applied_bindings (request, applied_at) VALUES ($1, now())";
+    await asRole(own.url, "signer_state", insert, ["a".repeat(64)]);
+    await expect(asRole(own.url, "signer_state", insert, ["a".repeat(64)])).rejects.toThrow(
+      /applied_bindings_pkey/,
+    );
+    await expect(
+      asRole(own.url, "signer_state", "UPDATE applied_bindings SET applied_at = now()"),
+    ).rejects.toThrow(/permission denied/);
   });
 
   it("lets no role but the signer's connect", async () => {

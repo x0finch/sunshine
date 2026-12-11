@@ -124,6 +124,8 @@ interface Kept {
   strategy: string;
   slot: string;
   keyId: string;
+  /** Kept beside a newer key of the slot (VenueBook.replaceKeeping), not in its own right. */
+  beside?: boolean;
 }
 
 /** A bound key OKX did not answer about at the start, asked again at `at`. */
@@ -139,7 +141,7 @@ interface Retry {
 interface Ready {
   rows: BindingRow[];
   entries: LibraryEntry[];
-  venues: { name: string; venue: OkxVenue }[];
+  venues: { name: string; venue: OkxVenue; strategy: string; slot: string; keyId: string }[];
   /** Keys that filled these slots before and fill none now. */
   replaced: string[];
 }
@@ -171,6 +173,11 @@ export class KeyBindings {
   private readonly unanswered = new Set<string>();
   /** Cancel-and-query-only keys by venue name, dropped once their slot has no order out. */
   private readonly kept = new Map<string, Kept>();
+  /**
+   * The venue name each binding in force put its key in use under, by `strategy/slot`: a new
+   * manifest may rename the subaccount, and the key must not stay in use under the old name.
+   */
+  private readonly usedAs = new Map<string, string>();
   /** Bound keys the start got no answer for, by `strategy/slot`. */
   private readonly retries = new Map<string, Retry>();
   /** Definite refusals found at the start, recorded at the first tick (receipts need the
@@ -279,7 +286,7 @@ export class KeyBindings {
       const venue = this.venueOf(entry);
       const judged = await this.judge(venue, entry, manifest);
       if (judged.kind === "fits") {
-        this.deps.venues.set(name, venue);
+        this.use(b, name, venue);
         continue;
       }
       this.keep(name, b, venue);
@@ -338,6 +345,7 @@ export class KeyBindings {
       if (this.stateOf(g.id).matches(HOLD) && this.clock.ended(g.id)) await this.release(g);
     }
     await this.dropSlotsGone();
+    await this.followRenames();
     await this.recheck();
     this.releaseKept();
   }
@@ -360,14 +368,47 @@ export class KeyBindings {
       ],
       { ...also, bindings: [...(also.bindings ?? []), ended] },
     );
-    this.book.set(slotKey(b.strategy, b.slot), ended);
-    this.retries.delete(slotKey(b.strategy, b.slot));
+    const where = slotKey(b.strategy, b.slot);
+    this.book.set(where, ended);
+    this.retries.delete(where);
     const manifest = (await this.deps.approved())[b.strategy];
-    if (manifest !== undefined) this.retire(keyName(manifest.subaccount, b.slot), b);
+    const names = new Set<string>();
+    const was = this.usedAs.get(where);
+    if (was !== undefined) names.add(was);
+    if (manifest !== undefined) names.add(keyName(manifest.subaccount, b.slot));
+    this.usedAs.delete(where);
+    for (const name of names) this.retire(name, b);
     this.tell(zh.unbound(b.strategy, b.slot, fp(b.keyId), detail));
   }
 
   // Keys kept to query and cancel ----------------------------------------------------------
+
+  /** Puts the binding's key in use for `name`, the venue name of its slot. */
+  private use(b: BindingRow, name: string, venue: OkxVenue): void {
+    this.deps.venues.set(name, venue);
+    this.kept.delete(name);
+    this.usedAs.set(slotKey(b.strategy, b.slot), name);
+  }
+
+  /**
+   * A binding in force whose approved manifest now names another subaccount: its key moves to
+   * the new name, and the old name keeps it only to query and cancel what is out there.
+   */
+  private async followRenames(): Promise<void> {
+    if (this.usedAs.size === 0) return;
+    const approved = await this.deps.approved();
+    for (const [where, was] of [...this.usedAs]) {
+      const b = this.book.get(where);
+      const manifest = b === undefined ? undefined : approved[b.strategy];
+      if (b === undefined || b.endedAt !== null || manifest === undefined) continue;
+      const name = keyName(manifest.subaccount, b.slot);
+      if (name === was) continue;
+      const venue = this.deps.venues.get(was);
+      this.retire(was, b);
+      if (venue !== undefined) this.use(b, name, venue);
+      else this.usedAs.delete(where);
+    }
+  }
 
   /** The key places nothing more for `name`, and still queries and cancels there. */
   private keep(name: string, b: BindingRow, venue: OkxVenue): void {
@@ -396,6 +437,13 @@ export class KeyBindings {
     for (const [name, k] of [...this.kept]) {
       if (this.deps.ordersAtVenue(k.strategy, k.slot) > 0) continue;
       this.kept.delete(name);
+      if (k.beside === true) {
+        this.deps.venues.dropBeside(name);
+        this.deps.alerts.alert(
+          `trade key ${fp(k.keyId)} of ${slotKey(k.strategy, k.slot)}: no order of it is at the venue any more; it is out of use`,
+        );
+        continue;
+      }
       if (!this.deps.venues.restricted(name)) continue;
       this.deps.venues.delete(name);
       if (this.active(k.strategy, k.slot)?.keyId !== k.keyId) {
@@ -459,8 +507,7 @@ export class KeyBindings {
       const judged = await this.judge(venue, entry, manifest);
       if (judged.kind === "fits") {
         this.retries.delete(where);
-        this.deps.venues.set(name, venue);
-        this.kept.delete(name);
+        this.use(b, name, venue);
         this.deps.alerts.alert(`bound trade key ${fp(r.keyId)} for ${where} enabled: OKX answered`);
       } else if (judged.kind === "refused") {
         this.retries.delete(where);
@@ -494,8 +541,8 @@ export class KeyBindings {
    * bound, so it is not refused with a receipt saying otherwise; it is only taken away.
    */
   private async alreadyApplied(g: Group): Promise<boolean> {
-    if (![...this.book.values()].some((b) => b.request === g.id)) return false;
-    if (!(await this.deps.db.vaultUsed(g.id))) return false;
+    // Any binding applied here, also one a newer binding has since replaced in its slot.
+    if (!(await this.deps.db.bindingApplied(g.id))) return false;
     for (const r of g.rows) await this.deps.store.deleteKeyRequest(r.pos);
     this.pending.delete(g.id);
     this.deps.alerts.alert(`key binding ${fp(g.id)}: delivered again after it applied; ignored`);
@@ -654,8 +701,18 @@ export class KeyBindings {
     if (ready === undefined) return;
     for (const b of ready.rows) this.book.set(slotKey(b.strategy, b.slot), b);
     for (const v of ready.venues) {
-      this.deps.venues.set(v.name, v.venue);
-      this.kept.delete(v.name);
+      const old = this.kept.get(v.name);
+      const b = this.active(v.strategy, v.slot);
+      if (b === null) continue;
+      if (old !== undefined && old.keyId !== v.keyId && this.ordersKnown) {
+        // The escape (swapRefusal): the old key stays beside the new one until its slot has
+        // no order out, so its orders are still asked about with the key that placed them.
+        this.deps.venues.replaceKeeping(v.name, v.venue);
+        this.usedAs.set(slotKey(v.strategy, v.slot), v.name);
+        this.kept.set(v.name, { ...old, beside: true });
+      } else {
+        this.use(b, v.name, v.venue);
+      }
     }
     const entries = await this.deps.db.libraryEntries();
     for (const keyId of [...ready.entries.map((e) => e.keyId), ...ready.replaced]) {
@@ -809,6 +866,50 @@ export class KeyBindings {
     return null;
   }
 
+  /**
+   * The escape is decided on a fresh answer: when the binding would replace a slot's old key
+   * while orders are out, OKX is asked about that key again now. Only a dead answer lets the
+   * swap go on; one that shows the key (it may be usable again: an egress IP that changed
+   * back, say) refuses it, and so does no answer, without using the binding up.
+   */
+  private async escapeRefusal(
+    strategy: string,
+    slot: string,
+    slots: { slot: string; entry: LibraryEntry }[],
+  ): Promise<{ reason: string; used: boolean } | null> {
+    if (this.deps.ordersAtVenue(strategy, slot) === 0) return null;
+    const last = this.book.get(slotKey(strategy, slot));
+    const keyId = slots.find((x) => x.slot === slot)?.entry.keyId;
+    if (last === undefined || last.keyId === keyId) return null;
+    const keeps = `an order of ${strategy} is at the venue: slot ${slot} keeps its key until none is`;
+    const held = (await this.deps.db.libraryEntries()).find(
+      (e) => e.keyId === last.keyId && e.sealed !== null,
+    );
+    if (held === undefined) return { reason: keeps, used: true };
+    const answer = await this.venueOf(held).keyCheck();
+    if (answer.kind === "dead") return null;
+    if (answer.kind === "config") {
+      await this.revived(held, this.deps.now());
+      return { reason: keeps, used: true };
+    }
+    return { reason: `${keeps} (OKX did not answer about the old key)`, used: false };
+  }
+
+  /**
+   * OKX answers for a key it had said cannot be used: it is no longer dead for the escape. It
+   * stays refused and its binding ended: only a new binding puts it back in use.
+   */
+  private async revived(entry: LibraryEntry, now: Date): Promise<void> {
+    if (entry.reason == null || !DEAD_REASONS.has(entry.reason)) return;
+    const again: LibraryEntry = {
+      ...entry,
+      reason: `refused earlier (${entry.reason}); OKX answers for it again`.slice(0, 500),
+      checkedAt: now,
+    };
+    await this.deps.db.commit({ library: [again] });
+    await this.publish(again);
+  }
+
   /** After the hold: every check again, then each key with the venue, all or none. */
   private async apply(g: Group): Promise<{ ok: boolean; message: string }> {
     const verdict = await this.verify(g);
@@ -817,6 +918,13 @@ export class KeyBindings {
     const body = g.rows[0]?.body as KeyBindingBody;
     const now = this.deps.now();
     const ready: Ready = { rows: [], entries: [], venues: [], replaced: [] };
+    for (const { slot } of slots) {
+      const stale = await this.escapeRefusal(body.strategy, slot, slots);
+      if (stale === null) continue;
+      if (stale.used) this.signed.add(g.id);
+      else this.signed.delete(g.id);
+      return { ok: false, message: `refused: ${stale.reason}` };
+    }
     for (const { slot, entry } of slots) {
       const venue = this.venueOf(entry);
       const judged = await this.judge(venue, entry, manifest);
@@ -845,7 +953,13 @@ export class KeyBindings {
         checkedAt: now,
         reason: null,
       });
-      ready.venues.push({ name: keyName(manifest.subaccount, slot), venue });
+      ready.venues.push({
+        name: keyName(manifest.subaccount, slot),
+        venue,
+        strategy: body.strategy,
+        slot,
+        keyId: entry.keyId,
+      });
     }
     this.ready.set(g.id, ready);
     const names = slots.map((s) => `${s.slot} (${fp(s.entry.keyId)})`).join(", ");
@@ -925,7 +1039,15 @@ export class KeyBindings {
     if (this.lastRecheck !== null && now.getTime() - this.lastRecheck < every) return;
     this.lastRecheck = now.getTime();
     const approved = await this.deps.approved();
+    const keptIds = new Set([...this.kept.values()].map((k) => k.keyId));
     for (const entry of await this.deps.db.libraryEntries()) {
+      if (entry.state === "venue_refused" && entry.sealed !== null && keptIds.has(entry.keyId)) {
+        // Still held to query and cancel: whether it is dead is asked again, never whether
+        // it may place again.
+        const answer = await this.venueOf(entry).keyCheck();
+        if (answer.kind === "config") await this.revived(entry, now);
+        continue;
+      }
       if (entry.state !== "stored" || entry.sealed === null) continue;
       const bound = this.boundTo(entry.keyId);
       const manifest = bound === null ? undefined : approved[bound.strategy];
@@ -966,8 +1088,7 @@ export class KeyBindings {
       await this.deps.db.commit({ library: [fine] });
       // Bound and checked: in use, also when the start could not check it.
       if (name !== null && bound !== null && !this.deps.venues.has(name)) {
-        this.deps.venues.set(name, venue);
-        this.kept.delete(name);
+        this.use(bound, name, venue);
         this.retries.delete(slotKey(bound.strategy, bound.slot));
       }
       await this.publish(fine);

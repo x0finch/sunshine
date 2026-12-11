@@ -73,13 +73,19 @@ async function setup(over: Partial<LibraryIntakeDeps> = {}, db?: StateDb) {
   const store = new Store();
   const alerts: string[] = [];
   const calls: string[] = [];
-  // An account; an OKX error code; or null: OKX does not answer (an HTTP 503).
-  const venue: { answer: Account | string | null } = { answer: { ...SUBACCOUNT } };
+  // An account; an OKX error code; null: OKX does not answer (an HTTP 503); or a raw body.
+  const venue: { answer: Account | string | null | { raw: string; status: number } } = {
+    answer: { ...SUBACCOUNT },
+  };
   const venues = new VenueBook({
     demo: true,
     fetch: (async (url: string) => {
       calls.push(new URL(url).pathname);
       if (venue.answer === null) return new Response("", { status: 503 });
+      if ("raw" in Object(venue.answer)) {
+        const { raw, status } = venue.answer as { raw: string; status: number };
+        return new Response(raw, { status });
+      }
       const body =
         typeof venue.answer === "string"
           ? { code: venue.answer, msg: "", data: [] }
@@ -307,6 +313,20 @@ describe("the key library at the signer: an add", () => {
       reason: "request already used",
     });
   });
+
+  it.each(["null", "[]", '"x"', '{"code":"0","data":[null]}', '{"code":"0","data":null}'])(
+    "takes a body that is not OKX's envelope (%s) as no answer",
+    async (raw) => {
+      const t = await setup();
+      t.venue.answer = { raw, status: 401 };
+      const row = t.add();
+      await refused(t, "OKX did not answer the key check");
+      t.venue.answer = { ...SUBACCOUNT };
+      t.store.rows.push(row);
+      await t.library.tick();
+      expect(t.store.status.get(ID)?.state).toBe("stored");
+    },
+  );
 
   it("takes any other OKX error code as no answer: the request is not used up", async () => {
     const t = await setup();

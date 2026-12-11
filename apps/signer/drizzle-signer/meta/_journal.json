@@ -64,6 +64,13 @@
       "when": 1796958508661,
       "tag": "0008_bindings",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796964284981,
+      "tag": "0009_applied_bindings",
+      "breakpoints": true
     }
   ]
 }

@@ -163,3 +163,10 @@ export const bindings = pgTable(
       .where(sql`${t.endedAt} IS NULL`),
   ],
 );
+
+// Every binding this signer applied, by id, kept after a newer binding replaces it in its slot:
+// a late row of an older binding is then recognised as applied, not refused.
+export const appliedBindings = pgTable("applied_bindings", {
+  request: char("request", { length: 64 }).primaryKey(),
+  appliedAt: timestamp("applied_at", { withTimezone: true }).notNull(),
+});

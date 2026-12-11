@@ -9,6 +9,7 @@ import type { Manifest } from "../contracts.ts";
 import type { Sealed } from "../codec.ts";
 import type { ReceiptBody } from "../types.ts";
 import {
+  appliedBindings,
   bindings,
   items,
   libraryKeys,
@@ -248,6 +249,15 @@ export class StateDb {
     }));
   }
 
+  /** Whether this signer ever applied the binding with this id. */
+  async bindingApplied(request: string): Promise<boolean> {
+    const rows = await this.db
+      .select()
+      .from(appliedBindings)
+      .where(eq(appliedBindings.request, request));
+    return rows.length > 0;
+  }
+
   /** Every binding, ended ones included. */
   async bindings(): Promise<BindingRow[]> {
     const rows = await this.db.select().from(bindings).orderBy(asc(bindings.boundAt));
@@ -335,6 +345,10 @@ async function write(tx: StateDatabase, change: Change): Promise<void> {
   const ordered = [...(change.bindings ?? [])].sort(
     (a, b) => Number(a.endedAt === null) - Number(b.endedAt === null),
   );
+  for (const request of new Set(ordered.filter((b) => b.endedAt === null).map((b) => b.request))) {
+    const at = ordered.find((b) => b.request === request)?.boundAt ?? new Date();
+    await tx.insert(appliedBindings).values({ request, appliedAt: at }).onConflictDoNothing();
+  }
   for (const b of ordered) {
     const v = {
       keyId: b.keyId,

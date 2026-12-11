@@ -1010,6 +1010,108 @@ describe("a refused trade key whose order is at the venue", () => {
     );
     expect(s.ordersAtVenue("SmaStrike-001")).toBe(1);
   });
+
+  /** A's egress IP is not admitted for a while (50110): A is refused, its order still out. */
+  async function ipFlipped(): Promise<{ working: string }> {
+    const { working } = await workingWithA();
+    okx.accounts.set(A.apiKey, "50110");
+    later(HOUR);
+    await tick();
+    expect(requests.status.get(ID_A)).toMatchObject({
+      state: "venue_refused",
+      reason: "the key's IP whitelist does not admit this machine",
+    });
+    // The IP comes back.
+    okx.accounts.set(A.apiKey, { ...SUB });
+    addKey(B);
+    await tick();
+    return { working };
+  }
+
+  it("a key OKX refused only for a while is asked again when a swap would replace it: the swap is refused", async () => {
+    const { working } = await ipFlipped();
+    const next = bind({ "main-trade": ID_B });
+    await afterHold();
+    expect(decisions(next).at(-1)).toEqual([
+      "refused",
+      "main-trade",
+      "refused: an order of SmaStrike-001 is at the venue: slot main-trade keeps its key until none is",
+    ]);
+    // A, the key known to reach the order, still cancels it; it never places again.
+    expect(requests.status.get(ID_A)?.reason).toBe(
+      "refused earlier (the key's IP whitelist does not admit this machine); OKX answers for it again",
+    );
+    expect(await orderWith("main-trade", true)).toBe(NO_KEY);
+    disable();
+    await tick();
+    expect(okx.canceled).toContainEqual({ key: A.apiKey, clOrdId: clientOrderId(working) });
+  });
+
+  it("a key OKX answers for again at the next re-check is no longer taken for dead", async () => {
+    await ipFlipped();
+    later(HOUR);
+    await tick();
+    expect(requests.status.get(ID_A)).toMatchObject({ state: "venue_refused", bound: null });
+    expect(requests.status.get(ID_A)?.reason).toMatch("OKX answers for it again");
+    const next = bind({ "main-trade": ID_B });
+    await afterHold();
+    expect(decisions(next).at(-1)?.[2]).toBe(
+      "an order of SmaStrike-001 is at the venue: slot main-trade keeps its key until none is",
+    );
+    expect(await inHold(next)).toBe(false);
+    // Kept out of use all along: only a new binding of A puts it back.
+    expect(await orderWith("main-trade", true)).toBe(NO_KEY);
+  });
+
+  it("dead at the swap, the old key stays beside the new one, and answers for its order if it comes back", async () => {
+    okx.crossKey = false;
+    const { working } = await revokedThenB();
+    expect(venues.hasBeside(NAME)).toBe(true);
+    // A answers again: the order it placed is reached through it, though B cannot reach it.
+    okx.accounts.set(A.apiKey, { ...SUB });
+    disable();
+    await tick();
+    expect(okx.canceled).toContainEqual({ key: A.apiKey, clOrdId: clientOrderId(working) });
+    await tick();
+    expect(s.ordersAtVenue("SmaStrike-001")).toBe(0);
+    await tick();
+    expect(venues.hasBeside(NAME)).toBe(false);
+  });
+});
+
+describe("a late row of a binding the signer applied", () => {
+  it("is taken away without a refused receipt, also after a newer binding replaced it", async () => {
+    await enabledWithA();
+    const first = bind({ "main-trade": ID_A });
+    const row = requests.rows.find((r) => r.id === first) as StoredKeyRequest;
+    await afterHold();
+    addKey(B);
+    await tick();
+    const second = bind({ "main-trade": ID_B });
+    await afterHold();
+    expect(decisions(second).at(-1)?.[0]).toBe("applied");
+    requests.rows.push({ ...row, pos: ++pos });
+    await tick();
+    expect(decisions(first).map((d) => d[0])).toEqual(["held", "applied"]);
+    expect(requests.rows).toEqual([]);
+    expect(w.alerts.at(-1)).toMatch(
+      `key binding ${first.slice(0, 12)}: delivered again after it applied`,
+    );
+    expect(await orderWith()).toBe(B.apiKey);
+  });
+});
+
+describe("a new manifest version that renames the subaccount (same uid)", () => {
+  it("moves the bound key to the new name and leaves none in use under the old one", async () => {
+    await enabledWithA();
+    bind({ "main-trade": ID_A });
+    await afterHold();
+    enable({ ...MANIFEST, subaccount: "sma2" });
+    await tick();
+    await tick();
+    expect(venues.has(keyName("sma", "main-trade"))).toBe(false);
+    expect(venues.has(keyName("sma2", "main-trade"))).toBe(true);
+  });
 });
 
 describe("a restart at which OKX does not answer about a bound key", () => {
