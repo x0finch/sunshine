@@ -61,7 +61,7 @@ export function DialogView(props: {
       {props.children}
       {props.error && <p className="text-sm text-destructive">{props.error}</p>}
       {/* A phone stacks the actions full width, the primary one on top (#72 phone 5). */}
-      <div className="flex flex-wrap justify-end gap-3 max-md:flex-col-reverse max-md:[&>*]:w-full">
+      <div className="flex flex-wrap justify-end gap-3 max-lg:flex-col-reverse max-lg:[&>*]:w-full">
         {props.actions}
       </div>
     </div>

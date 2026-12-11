@@ -10,7 +10,10 @@ import {
   type MouseEvent,
   type ReactNode,
 } from "react";
+import { BottomSheet } from "@sunshine/ui/components/motion/bottom-sheet";
 import { Badge } from "@/components/badge";
+import { useWide } from "@/components/dialog";
+import { OrderApproval, type PendingItem } from "@/components/order-approval";
 import { Empty, PageHead, Section } from "@/components/page";
 import { useServerNow } from "@/components/run-controls";
 import { ago } from "@/lib/ago";
@@ -18,7 +21,15 @@ import { agentLabel, enableRow, type EnableRow } from "@/lib/enable-row";
 import { MODE } from "@/lib/manifest";
 import { pendingRow } from "@/lib/pending-row";
 import { approvalStage, waitingWord } from "@/lib/requests";
-import { listEnableRequests, listHeld, listPending, undoApproval } from "@/lib/server/console-fns";
+import type { ApprovalContext } from "@/lib/approval-context";
+import {
+  getPending,
+  getPendingContext,
+  listEnableRequests,
+  listHeld,
+  listPending,
+  undoApproval,
+} from "@/lib/server/console-fns";
 import type { HeldItem } from "@/lib/server/tables";
 import { useAction } from "@/lib/use-action";
 import { head } from "@/lib/titles";
@@ -105,10 +116,29 @@ function Pending() {
   }, [requests]);
   // Fixed while the page is open, so the server's markup and the browser's agree.
   const [now] = useState(() => Date.now());
+  const wide = useWide();
+  const router = useRouter();
+  const [sheet, setSheet] = useState<string | null>(null);
 
   return (
     <>
       <PageHead title="审批" />
+      <BottomSheet
+        open={sheet !== null}
+        onOpenChange={(o) => !o && setSheet(null)}
+        snapPoints={["auto"]}
+        labels={{ label: "订单", close: "关闭" }}
+      >
+        {sheet !== null && (
+          <SheetOrder
+            id={sheet}
+            onDone={async () => {
+              setSheet(null);
+              await router.invalidate();
+            }}
+          />
+        )}
+      </BottomSheet>
       {items.length + requests.length === 0 ? (
         <Empty>暂无待审批</Empty>
       ) : (
@@ -123,7 +153,17 @@ function Pending() {
                   meta={line === null ? "无法读取" : <span className="font-mono">{line}</span>}
                   when={ago(item.submittedAt, now)}
                   review={
-                    <Link to="/approve/$id" params={{ id: item.id }} className={REVIEW}>
+                    <Link
+                      to="/approve/$id"
+                      params={{ id: item.id }}
+                      className={REVIEW}
+                      onClick={(e) => {
+                        // A phone reviews the order in a sheet over this list (#72 phone 3).
+                        if (wide) return;
+                        e.preventDefault();
+                        setSheet(item.id);
+                      }}
+                    >
                       审核
                     </Link>
                   }
@@ -244,5 +284,37 @@ function Held(props: { items: HeldItem[]; holdSecs: number; now: string }) {
       </ul>
       {action.error !== null && <p className="text-sm text-destructive">{action.error}</p>}
     </Section>
+  );
+}
+
+/** One pending order read for the phone's sheet; it reads the same server functions as its page. */
+function SheetOrder(props: { id: string; onDone: () => Promise<void> }) {
+  const [data, setData] = useState<{
+    item: PendingItem | null;
+    context: ApprovalContext | null;
+  } | null>(null);
+  useEffect(() => {
+    let live = true;
+    void Promise.all([
+      getPending({ data: props.id }),
+      getPendingContext({ data: props.id }).catch(() => null),
+    ]).then(([item, context]) => live && setData({ item, context }));
+    return () => {
+      live = false;
+    };
+  }, [props.id]);
+  if (data === null) return <div className="h-96" />;
+  if (data.item === null)
+    return <p className="py-10 text-center text-muted-foreground">该订单已不在待审批中</p>;
+  return (
+    <div className="px-4 pt-4 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
+      <OrderApproval
+        named
+        id={props.id}
+        item={data.item}
+        context={data.context}
+        onApproved={props.onDone}
+      />
+    </div>
   );
 }
