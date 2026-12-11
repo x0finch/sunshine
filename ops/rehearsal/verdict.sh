@@ -29,6 +29,8 @@ has 'take-back after a partial staging \(#50\): staged arb_console can log in: t
   "a failed staging took back a login an app had received, or kept one it had not"
 has 'server log \(#50\): ALTER ROLE statements logged: [1-9][0-9]*; generated passwords in it: 0 of [1-9]' \
   "a generated password reached the database server, or its log could not be read"
+has 'equity snapshots per strategy \(#72\): .*SmaStrike-001 [1-9]' \
+  "the seller's host wrote no equity snapshot for the run board"
 has 'resume with a passkey \(#48 A4\): Agent-Hosted-001 after the passkey resume: ACTIVE' \
   "a halted strategy did not come back with the human's passkey"
 exit $bad

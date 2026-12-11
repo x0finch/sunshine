@@ -112,6 +112,21 @@ async function rowAction(page, row, item) {
 async function runBoard(page, strategy, shot) {
   await go(page, `${base}/`, "The run board: what runs, what it holds, how near its limits, its heartbeat");
   await page.getByRole("table", { name: "策略" }).waitFor({ timeout: 15000 });
+  // 今日权益变化 comes from the hosts' equity snapshots: wait for the first to reach the board,
+  // so the shot shows that a host's samples get there end to end.
+  const today = page
+    .getByText("今日权益变化", { exact: true })
+    .first()
+    .locator("xpath=following-sibling::span[1]");
+  let change = (await today.innerText()).trim();
+  for (let i = 0; i < 24 && change === "—"; i++) {
+    await page.waitForTimeout(5000);
+    await page.reload();
+    await page.getByRole("table", { name: "策略" }).waitFor({ timeout: 15000 });
+    change = (await today.innerText()).trim();
+  }
+  log(`run board (${shot}) says 今日权益变化 ${change}`);
+  if (change === "—") throw new Error("the run board shows no equity change: no snapshot reached it");
   await page.screenshot({ path: `${dir}/${shot}-run-board.png`, fullPage: true });
   await page.getByRole("button", { name: strategy, exact: true }).first().click();
   await page.waitForURL(`${base}/run/${strategy}`);

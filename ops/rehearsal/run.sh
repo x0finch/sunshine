@@ -156,6 +156,7 @@ docker logs sim-sup > $S/supervisor.log 2>&1; docker logs sim-signer > $S/signer
     [ "$(psql $PG/mainsim -tAc "SELECT count(*) FROM strategy_accounts WHERE positions <> '[]'")" = 3 ] && break; sleep 1
   done
   echo "  accounts published by the wardens: $(psql $PG/mainsim -tAc "SELECT string_agg(strategy || ' ' || equity || ' ' || positions::text, '; ') FROM strategy_accounts")"
+  echo "  equity snapshots per strategy (#72): $(psql $PG/mainsim -tAc "SELECT coalesce(string_agg(strategy || ' ' || n, '; ' ORDER BY strategy), 'none') FROM (SELECT strategy, count(*) AS n FROM equity_snapshots GROUP BY strategy) s")"
   echo "  strategies held back by an unexplained subaccount: $(docker logs sim-sup 2>&1 | grep -c "does not start: its subaccount") lines"
   echo "  remote host: $(docker logs sim-sup 2>&1 | grep -m1 -o "remote hosts[^\"]*")"
   echo "the console and the engine hand over through the databases only:"
