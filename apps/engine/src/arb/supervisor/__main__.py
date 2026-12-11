@@ -46,6 +46,7 @@ from arb.supervisor.held import PgSignedRows, PgUndos, strategy_of
 from arb.supervisor.hosted import HostedLauncher, read_key_env
 from arb.supervisor.intake import PgKeyRequestTables, PgRefusals, ReadKeyIntake
 from arb.supervisor.library import LibraryIntake, PgLibraryTables
+from arb.supervisor.pauses import EnginePauses, PgPausing
 from arb.supervisor.procs import Supervisor, child_env
 from arb.supervisor.remote import RemoteLauncher
 from arb.supervisor.resume import EngineResumes, PgTradingStates, to_restart
@@ -361,6 +362,18 @@ def run() -> None:
         now,
         outbox.message,
     )
+    # A human's signed pause or resume of new positions: held, then strategy_pause.
+    pauses = EnginePauses(
+        PgSignedRows(item_store, "pause_requests"),
+        undos,
+        PgPausing(main_dsn),
+        tables,
+        approval_passkey,
+        hold,
+        lambda strategy: strategy in running,
+        now,
+        outbox.message,
+    )
     bot = operator_bot(main_dsn, now)
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
@@ -399,6 +412,7 @@ def run() -> None:
             if bot is not None:
                 bot.live(sorted(running))
             closes.tick()
+            pauses.tick()
         except Exception:
             # The strategy list and key intake are off the order path: report it and keep
             # what runs running.

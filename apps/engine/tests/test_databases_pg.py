@@ -813,3 +813,35 @@ def test_the_supervisor_reads_close_requests_and_undos_and_alone_pauses_and_clos
             psycopg.connect(_as(main_db, "arb_console")) as conn,
         ):
             conn.execute(sql)
+
+
+def test_the_supervisor_alone_pauses_and_resumes_new_positions_for_a_signed_request(
+    item_store: str, main_db: str
+) -> None:
+    from arb.supervisor.held import PgSignedRows
+    from arb.supervisor.pauses import PgPausing
+
+    body = {"type": "pause_request", "strategy": "SmaStrike-002", "action": "pause"}
+    with psycopg.connect(_as(item_store, "item_console"), autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO pause_requests (id, strategy, body, credential_id, "
+            "authenticator_data, client_data_json, signature) "
+            "VALUES (%s, 'SmaStrike-002', %s, 'c', 'a', 'd', 's')",
+            ("a" * 64, psycopg.types.json.Jsonb(body)),
+        )
+    rows = PgSignedRows(_as(item_store, "item_supervisor"), "pause_requests").after(0)
+    assert [(r.id, r.body["action"]) for r in rows] == [("a" * 64, "pause")]
+
+    migrate(main_db)
+    pausing = PgPausing(_as(main_db, "arb_supervisor"))
+    assert not pausing.paused("SmaStrike-002")
+    assert pausing.set_paused("SmaStrike-002", True)
+    assert not pausing.set_paused("SmaStrike-002", True)
+    assert pausing.paused("SmaStrike-002")
+    assert pausing.set_paused("SmaStrike-002", False)
+    assert not pausing.set_paused("SmaStrike-002", False)
+    with (
+        pytest.raises(psycopg.errors.InsufficientPrivilege),
+        psycopg.connect(_as(main_db, "arb_console")) as conn,
+    ):
+        conn.execute("DELETE FROM strategy_pause")

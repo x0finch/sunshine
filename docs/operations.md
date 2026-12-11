@@ -167,6 +167,15 @@ Rules:
   notification chat.
 - Every applied command is written to the `control_log` table.
 
+### Pause new positions from the console (#72)
+
+"暂停开仓" and "恢复开仓" on a strategy's page ask for the passkey once over a pause request
+(`contracts/schemas/pause_request.schema.json`), appended to the item store's
+`pause_requests`. The supervisor verifies the passkey itself, holds the request for the approval
+hold, during which it can be undone without a signature (`request_undos`), and then adds or
+removes the strategy's row in `strategy_pause`. A pause is refused when the strategy is paused
+already and a resume when it is not, before and after the hold.
+
 ### Close now from the console (#72)
 
 The console's close button asks for the passkey once over a close request
