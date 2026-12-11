@@ -270,10 +270,13 @@ subaccount gets new keys, never those entered for an earlier one. Then:
 **Key library and bindings (not on the console yet).** The supervisor also takes
 passkey-signed adds and removes of read-only keys that belong to no strategy
 (`contracts/README.md`, "Key library"). For an add it checks the record, that it is addressed
-to the supervisor, not expired, not used before and signed by your passkey, opens the key,
-checks that the key id is the hash of the API key inside, and asks OKX: a key of the main
-account, or one that can trade or withdraw, is refused, and so is one OKX does not answer
-for. It logs `library key <fingerprint> stored` and writes the key's status (with the UID,
+to the supervisor, not expired, expiring at most 15 minutes ahead (the console gives 10), not
+used before and signed by your passkey, opens the key, checks that the key id is the hash of
+the API key inside, and asks OKX: a key of the main account, or one that can trade or
+withdraw, is refused, and so is one OKX answers with an error code saying the key cannot be
+used (`contracts/okx_key_errors.json`: unknown, deleted, frozen, IP not allowed, wrong
+passphrase and the like) or does not answer for. Once your passkey verified, a refusal uses
+the signed request up, except when OKX did not answer: enter that one again. It logs `library key <fingerprint> stored` and writes the key's status (with the UID,
 permissions, bound IPs, OKX note and account type OKX reported) to `library_status` in the
 main database, which the console may read; a refusal is a `refused` status row with its
 reason and the alert 密钥库只读密钥被拒绝. A remove takes the sealed key away and writes
@@ -291,10 +294,23 @@ which is handed only the keys bound to its own slots. A slot once bound never us
 a key request again, and a key request for it is refused; a strategy whose read slot has no key
 in use waits. Removing a key bound to an enabled strategy is refused: bind the slot to another
 key, or take the strategy off, first. Once an hour (and at start) it asks OKX about every held
-key: one that can trade or withdraw, is no longer read-only, is a main account's, or changed
-UID becomes `venue_refused`, its binding ends (只读密钥已解除绑定) and the strategy's process stops
-until a new binding; one OKX does not answer for stays in use, with the alert
-密钥库只读密钥复查时交易所无应答.
+key: one OKX answers with one of those error codes (revoked at OKX, say), or that can trade or
+withdraw, is no longer read-only, is a main account's, or changed UID becomes
+`venue_refused`, its binding ends (只读密钥已解除绑定) and the strategy's process stops until a new
+binding; one OKX does not answer for stays in use, with the alert 密钥库只读密钥复查时交易所无应答.
+A binding row the console sent to the wrong holder (a trade slot to the supervisor, a read slot
+to the signer) is ignored with an alert and does not use the binding up.
+
+Revoking a trade key at OKX, or changing its IP list, is the emergency stop for it: at the next
+re-check the signer marks it `venue_refused` and places nothing more with it, but keeps using it
+to query and cancel any order of its slot still at the exchange (your cancels and 下线
+included) and drops it once none is left. A revoked key cannot do even that, so the slot can
+then be bound to another key of the same subaccount while those orders are out; the hold's
+Telegram message says how many orders the new key will query and cancel. OKX has not been
+shown to allow that (design assumption 2): if it does not, the orders stay listed as at the
+exchange and keep the slot from another swap, the signer alerts after three unanswered
+queries, and you check them on OKX yourself; there is no way yet to tell the signer they are
+gone.
 
 **下线** (take off), in the strategy's **⋯** menu on **策略**, asks for confirmation in a dialog;
 its **用通行密钥下线** (take off with passkey) revokes the item key at the

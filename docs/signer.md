@@ -315,13 +315,24 @@ not carried over; a slot once bound never uses its version 2 key again.
   them, one at a time, every tick. While the signer is halted, none is
   decided.
 - **Checks, in order.** The record (`libraryKeyProblems`: schema, id, envelope hash and
-  recipient), addressed to the signer, not expired, its id not used before (`vault_used`),
+  recipient), addressed to the signer, not expired, expiring at most 15 minutes ahead
+  (`MAX_LIFETIME_MS`, as for a registration; the console gives 10), its id not used before
+  (`vault_used`),
   the passkey over the id. For an add then: the signer's egress IPs are configured, the
   envelope opens, the SHA-256 of its API key is the `key_id` (`openedKeyProblem`), and OKX
   (`GET /api/v5/account/config`, with the key) answers. The key is refused when it is a main
   account's key (`uid` empty or equal to `mainUid`), can withdraw, cannot trade, is bound to
   no IP, or its bound IPs, as a set, are not exactly the signer's egress IPs. A read-only key
   sealed to the signer is refused as one that cannot trade.
+- **Definite OKX errors.** `OkxVenue.keyCheck` tells three answers apart: the key's account;
+  an error code listed in `contracts/okx_key_errors.json` (quoted from OKX's API documentation,
+  "Error Code > REST API > Public": the key unknown or deleted, frozen, for the other
+  environment, its passphrase or secret wrong, its IP whitelist not admitting the signer, its
+  account blocked or gone), which is a definite refusal with the reason given there; and no
+  answer (no connection, a timeout, an HTTP 5xx, a rate limit, any other code). Codes that can
+  be the signer's own fault (its clock, 50102 and 50112) or a venue-wide restriction are not
+  listed. Which code OKX gives a key expired after long disuse is not documented; both 50111
+  and 50119 are listed.
 - **Egress IPs.** `SIGNER_EGRESS_IPS` (comma-separated; `egress_ips` in a config file) names
   the addresses the signer reaches OKX from. A value that is not an IP address stops the
   start. While it is not set, every add is refused ("the signer's egress IPs are not
@@ -346,8 +357,9 @@ not carried over; a slot once bound never uses its version 2 key again.
   stored, nor takes the key away. A request whose `key_id` is not a key id is not reported,
   only alerted.
 - **Used up.** A request's id is used up once it is stored or removed, and once its passkey
-  verified and it was refused anyway, except when OKX did not answer (a venue error code
-  included): the same request may then be entered again before it expires.
+  verified and it was refused anyway, except when OKX did not answer (an error code not in
+  `okx_key_errors.json` included): the same request may then be entered again before it
+  expires.
 - **Restart.** At start the signer writes the status of every key in `library_keys` again
   from its own database, so a status write lost before a restart is made good.
 - **Messages.** A stored or removed key is a Telegram message (`交易密钥 <code>`, the
@@ -360,18 +372,29 @@ A key binding (`contracts/schemas/key_binding.schema.json`) points slots of a st
 approved manifest at library keys. The console writes one `key_requests` row per slot it names,
 `role` the slot, addressed to the holder of the slot's permission, with no envelope (the item
 store's route check). The signer decides the rows of one binding together, for every trade
-slot the body names.
+slot the body names. A row for a slot the approved manifest gives read permission is taken
+away with an alert and decides nothing: it neither refuses nor uses up the binding. A row of a
+binding already applied here (late, or delivered twice) is taken away with an alert, without a
+`refused` receipt.
 
 - **Checks, in order** (before the hold and again when it ends): each row is a well-formed
-  binding (`keyBindingProblems`) with no envelope, for a slot the body names; not expired; its
-  id not used (`vault_used`); the passkey over the id; the strategy is live here and its
-  approved manifest is the one the binding names (`bindingManifestProblem`); every row is a
-  trade slot (a read slot's row sent here is refused, not ignored); each trade slot's key is in
-  the library (not `removed`) and fills no other slot, of this strategy or another. While an
-  order of the strategy is at the venue (being sent, uncertain, working, canceling or stuck), a
-  slot keeps the key it was last bound to, and a slot never bound is not bound at all: that an
-  order placed with one key of a subaccount can be queried and canceled with another is not
-  verified (design assumption 2), so a binding that would change the key is refused.
+  binding (`keyBindingProblems`) with no envelope, for a slot the body names; not expired and
+  expiring at most 15 minutes ahead; its id not used (`vault_used`); the passkey over the id;
+  the strategy is live here and its approved manifest is the one the binding names
+  (`bindingManifestProblem`); every row is a trade slot; each trade slot's key is in the
+  library (not `removed`) and fills no other slot, of this strategy or another. While an order
+  of a slot is at the venue (being sent, uncertain, working, canceling or stuck), the slot keeps
+  the key it was last bound to, and a slot never bound is not bound at all: that an order
+  placed with one key of a subaccount can be queried and canceled with another is not verified
+  (design assumption 2), so a binding that would change the key is refused.
+- **A dead key's orders.** The one exception: when OKX last said the slot's old key cannot be
+  used at all (an error code in `okx_key_errors.json`), that key cannot query or cancel its
+  orders either, and a new binding of another key is accepted. Its hold message adds
+  `交易所上有 N 笔订单是用旧密钥 <fingerprint> 下的，将改用新密钥查询和撤销（OKX 是否允许尚未验证）`.
+  Whether OKX lets the new key query and cancel them is not verified. If it does not, those
+  orders stay counted at the venue (the slot keeps refusing another swap, removals stay
+  refused) and are asked about every tick; after three queries in a row without an answer
+  (`QUERY_FAILURES_TOLD`) a human is alerted once per order. They are never forgotten.
 - **Hold.** A binding that passes is held like a key request: the Telegram message
   `绑定交易密钥 <short code>` shows the strategy, subaccount and UID, and for each slot the key's
   fingerprint, the UID and OKX note OKX reported, and which key it replaces (the version 2 key
@@ -392,21 +415,33 @@ slot the body names.
   keys are kept, not deleted.
 - **Ends.** A binding ends, with an `undone` receipt naming it and the slot and a detail that
   starts with `unbound`, when its key is removed, when the approved manifest no longer has the
-  slot as a trade slot (once no order of the strategy is at the venue), or when a re-check finds
-  the venue no longer allows the key. Its slot then has no key, and Telegram says
+  slot as a trade slot (once no order of the slot is at the venue), or when a re-check finds
+  the venue no longer allows the key. Its slot then places nothing, and Telegram says
   `密钥槽 <strategy>/<slot> 已解除绑定`.
+- **Cancel and query only.** An ended binding's key is not dropped while its slot has an order
+  at the venue or possibly there: it places nothing more (an open or a reprice for the slot is
+  refused, `VenueBook.restrict`), but the strategy's cancels, a take-off and a halt's cancels
+  still go out with it, and its orders are still queried. Once the slot has no order left the
+  key is dropped (alert: `no order of it is at the venue any more; it is out of use`). Such a
+  key cannot be removed from the library meanwhile.
 - **Re-check.** Every `stored` library key is asked about once an hour (`recheckMs`; the first
-  tick after a start asks at once). A key that can withdraw, is a main account's, cannot trade,
-  is not bound to exactly the egress IPs, whose `uid` changed since it was added, or (bound)
-  is not of its slot's `subaccount_uid`, becomes `venue_refused`: its binding ends and its slot
-  stops at once. It is used again only through a new passkey-signed binding (or a new add). A
-  venue that does not answer (an OKX error code included) changes nothing but the status's
-  check time and reason ("OKX did not answer the last re-check"), alerting once; the key stays
-  in use. While the egress IPs are not configured, bound keys are out of use but not refused.
+  tick after a start asks at once). A key OKX answers with an error code of
+  `okx_key_errors.json` (revoked at OKX, say), or that can withdraw, is a main account's,
+  cannot trade, is not bound to exactly the egress IPs, whose `uid` changed since it was added,
+  or (bound) is not of its slot's `subaccount_uid`, becomes `venue_refused`: at once its
+  binding ends, its status says so, an alert goes out and its slot places nothing more (it
+  keeps cancelling and querying, above). It is used again only through a new passkey-signed
+  binding (or a new add). A venue that does not answer changes nothing but the status's check
+  time and reason ("OKX did not answer the last re-check"), alerting once; the key stays in
+  use. While the egress IPs are not configured, bound keys place nothing but are not refused.
 - **Restart.** Bindings are read from the signer's own database before key intake starts. Each
   binding in force is put in use only once OKX answers that the key still fits its slot (as
-  version 2 keys are since PR #65); one that does not is left without a venue, with an alert,
-  until a re-check finds it fits, or refuses it.
+  version 2 keys are since PR #65). Since the signer's orders are not loaded yet, a key that
+  does not fit, a key OKX did not answer about, and the key of an ended binding are held to
+  cancel and query only until the first tick knows whether their slot has an order out. A
+  definite refusal is recorded at the first tick (`undone` receipt, `venue_refused`). A key OKX
+  did not answer about is asked again after 30 seconds (`START_RETRY_MS`), then twice as long
+  each time up to the re-check interval, and put in use once OKX answers that it fits.
 
 ## When its database or the item store is unreachable
 
