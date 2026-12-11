@@ -108,6 +108,17 @@ async function rowAction(page, row, item) {
   return page.getByRole("dialog");
 }
 
+// The run board, then one strategy's run page from its row (#72).
+async function runBoard(page, strategy, shot) {
+  await go(page, `${base}/`, "The run board: what runs, what it holds, how near its limits, its heartbeat");
+  await page.getByRole("table", { name: "策略" }).waitFor({ timeout: 15000 });
+  await page.screenshot({ path: `${dir}/${shot}-run-board.png`, fullPage: true });
+  await page.getByRole("button", { name: strategy, exact: true }).first().click();
+  await page.waitForURL(`${base}/run/${strategy}`);
+  await say(page, `${strategy}: positions, limits, health and its latest receipts`);
+  await page.screenshot({ path: `${dir}/${shot}-run-page.png`, fullPage: true });
+}
+
 (async () => {
   const browser = await chromium.launch(video ? { slowMo: 120 } : {});
   const context = await browser.newContext({
@@ -176,7 +187,8 @@ async function rowAction(page, row, item) {
   }
   await page.getByRole("button", { name: "用通行密钥登录" }).click();
   await page.waitForURL(`${base}/`);
-  await say(page, "Signed in: no approvals waiting yet");
+  await say(page, "Signed in: the console opens on the run board, nothing live yet");
+  await page.screenshot({ path: `${dir}/1c-run-board-empty.png` });
   log("signed in again");
   log("passkey config written; waiting for the signer config");
   for (let i = 0; i < 120 && !fs.existsSync(`${dir}/signer.json`); i++) await page.waitForTimeout(500);
@@ -248,7 +260,7 @@ async function rowAction(page, row, item) {
   let link = null;
   caption = "6. The seller's order waits for a human";
   for (let i = 0; i < 150 && !link; i++) {
-    await page.goto(`${base}/`);
+    await page.goto(`${base}/approvals`);
     await page.waitForTimeout(2000);
     const a = page.locator('a[href^="/approve/"]');
     if ((await a.count()) > 0) link = await a.first().getAttribute("href");
@@ -273,7 +285,7 @@ async function rowAction(page, row, item) {
   await page.screenshot({ path: `${dir}/5-approve.png` });
   caption = "Approved: the item left the list";
   await approve.click();
-  await page.waitForURL(`${base}/`);
+  await page.waitForURL(`${base}/approvals`);
   await page.waitForTimeout(1500);
   await showCaption(page);
   await pause(page, 2000);
@@ -283,7 +295,7 @@ async function rowAction(page, row, item) {
   const sellerDone = new Set([link]);
   for (let i = 0; i < 60; i++) {
     if (/filled .* on sma\b/.test(fs.readFileSync(`${dir}/okx.log`, "utf8"))) break;
-    await page.goto(`${base}/`);
+    await page.goto(`${base}/approvals`);
     await page.waitForTimeout(1500);
     const hrefs = await page.locator('a[href^="/approve/"]').evaluateAll((as) => as.map((a) => a.getAttribute("href")));
     const next = hrefs.find((h) => !sellerDone.has(h));
@@ -294,13 +306,14 @@ async function rowAction(page, row, item) {
     await again.waitFor();
     for (let j = 0; j < 20 && !(await again.isEnabled()); j++) await page.waitForTimeout(250);
     await again.click();
-    await page.waitForURL(`${base}/`);
+    await page.waitForURL(`${base}/approvals`);
     log("approved the seller's new price", next);
   }
   await card(page, "The order went out and came back as receipts", [
     ["Fake OKX", logLines("okx.log", /placed|filled/)],
     ["Supervisor (the seller's warden)", logLines("supervisor.log", /SmaStrike/)],
   ], 6000);
+  await runBoard(page, "SmaStrike-001", "6b");
 
   // ---- Agent strategies: an outside agent proposes over MCP, the human decides. ----------
   const waitFile = async (name, secs = 600) => {
@@ -314,7 +327,7 @@ async function rowAction(page, row, item) {
     // An approved order stays on the list during its hold; it is approved once.
     const done = new Set();
     for (let i = 0; i < secs / 2 && !fs.existsSync(`${dir}/${doneFile}`); i++) {
-      await page.goto(`${base}/`);
+      await page.goto(`${base}/approvals`);
       await page.waitForTimeout(1500);
       const hrefs = await page.locator('a[href^="/approve/"]').evaluateAll((as) => as.map((a) => a.getAttribute("href")));
       const href = hrefs.find((h) => !done.has(h));
@@ -326,7 +339,7 @@ async function rowAction(page, row, item) {
       for (let j = 0; j < 20 && !(await approve.isEnabled()); j++) await page.waitForTimeout(250);
       if (approved === 0) await page.screenshot({ path: `${dir}/10-agent-order.png` });
       await approve.click();
-      await page.waitForURL(`${base}/`);
+      await page.waitForURL(`${base}/approvals`);
       approved += 1;
       log("approved agent order", href);
     }
@@ -379,6 +392,7 @@ async function rowAction(page, row, item) {
   caption = "11. The agent strategies' orders wait for a human";
   const approved = await approveOrders("agent-orders-done");
   log("agent orders approved:", approved);
+  await runBoard(page, "Agent-Remote-001", "11b");
 
   await go(page, `${base}/strategies`, "12. Take the seller off: one passkey approval");
   const off = await rowAction(page, "SmaStrike-001", "下线");
@@ -406,6 +420,13 @@ async function rowAction(page, row, item) {
   const stack = page.getByRole("button", { name: /^交易状态/ });
   await stack.getByText(halted, { exact: true }).first().waitFor({ state: "attached", timeout: 15000 });
   await page.screenshot({ path: `${dir}/13-halted.png`, fullPage: true });
+  await go(page, `${base}/`, "The run board puts the halted strategy first and asks for the human");
+  await page.getByText(`${halted} 已停止交易`).first().waitFor({ timeout: 15000 });
+  await pause(page, 1500);
+  await page.screenshot({ path: `${dir}/13-run-board-halted.png`, fullPage: true });
+  await page.getByText(`${halted} 已停止交易`).first().click();
+  await page.waitForURL(`${base}/strategies`);
+  await stack.getByText(halted, { exact: true }).first().waitFor({ state: "attached", timeout: 15000 });
   await stack.focus();
   await stack.press("Enter");
   const tightened = page.getByRole("dialog");
