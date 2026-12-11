@@ -208,7 +208,14 @@ export class OkxVenue implements Venue {
       const r = await this.call<Partial<KeyConfig>>("GET", "/api/v5/account/config");
       const row = r.data[0];
       return r.code === "0" && row !== undefined
-        ? { perm: row.perm ?? "", ip: row.ip ?? "", uid: row.uid ?? "", mainUid: row.mainUid ?? "" }
+        ? {
+            perm: row.perm ?? "",
+            ip: row.ip ?? "",
+            uid: row.uid ?? "",
+            mainUid: row.mainUid ?? "",
+            label: row.label ?? "",
+            type: row.type ?? "",
+          }
         : null;
     } catch {
       return null;
@@ -222,6 +229,10 @@ export interface KeyConfig {
   ip: string;
   uid: string;
   mainUid: string;
+  /** The note the human gave the key at OKX; shown, never checked. */
+  label?: string;
+  /** OKX's account type: 0 main account, 1 standard subaccount, others managed or custody. */
+  type?: string;
 }
 
 /**
@@ -241,6 +252,40 @@ export function tradeKeyRefusal(config: KeyConfig | null, subaccountUid?: string
   if (!perms.includes("trade")) return "the key cannot trade";
   if (config.ip.trim() === "") return "the key is not bound to an IP";
   if (subaccountUid !== undefined) return accountRefusal(config, subaccountUid);
+  return null;
+}
+
+/** A comma-separated list as OKX writes `perm` and `ip`: trimmed, no empty entries, no repeats. */
+export const listOf = (text: string): string[] => [
+  ...new Set(
+    text
+      .split(",")
+      .map((p) => p.trim())
+      .filter((p) => p !== ""),
+  ),
+];
+
+/**
+ * Why a key sealed to the signer must not enter the key library, or null. It must be a
+ * subaccount's, trade, never withdraw, and be bound to exactly the IPs the signer leaves from:
+ * a key also bound elsewhere could trade from there. Nothing of the key, nor any value the venue
+ * reported, is in the reason.
+ */
+export function libraryKeyRefusal(
+  config: KeyConfig | null,
+  egressIps: readonly string[],
+): string | null {
+  if (config === null) return "OKX did not answer the key check";
+  if (config.uid === "" || config.uid === config.mainUid) return "the key is a main account's key";
+  const perms = listOf(config.perm);
+  if (perms.includes("withdraw")) return "the key can withdraw";
+  if (!perms.includes("trade")) return "the key cannot trade";
+  const bound = listOf(config.ip.toLowerCase());
+  if (bound.length === 0) return "the key is not bound to an IP";
+  const egress = new Set(egressIps.map((ip) => ip.toLowerCase()));
+  if (bound.length !== egress.size || !bound.every((ip) => egress.has(ip))) {
+    return "the key's bound IPs are not the signer's egress IPs";
+  }
   return null;
 }
 

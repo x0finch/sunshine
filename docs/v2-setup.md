@@ -193,7 +193,13 @@ rather than deleting it, or browsers keep the old one.
    database as `signer_state`), both staged by **Release**; `SIGNER_MASTER_KEY`,
    `SIGNER_INTAKE_KEY`, `SIGNER_RECEIPT_KEY_SEED`, optionally `SIGNER_HEARTBEAT_URL`.
 3. Give the signer a static egress IP (Fly's documentation on egress IPs) so the trade
-   key can be bound to it. **Release** deploys it (section 2); the command in `apps/signer/fly.toml` deploys it by hand.
+   key can be bound to it. Then set `SIGNER_EGRESS_IPS` on the signer to that address (more
+   than one: comma-separated), for example `flyctl secrets set -a sunshine-signer
+   SIGNER_EGRESS_IPS=203.0.113.7`. It is not a secret; a Fly secret is simply where the
+   signer's other settings already are. A trade key added to the key library must be bound at
+   OKX to exactly these addresses, no more and no fewer, or the signer refuses it; while the
+   value is not set, the signer refuses every key library add (`docs/signer.md`, "The key
+   library"). Change it, and rebind the keys at OKX, whenever the egress IP changes. **Release** deploys it (section 2); the command in `apps/signer/fly.toml` deploys it by hand.
 4. The signer's own Telegram bot (`docs/signer.md`, "Telegram"). In Telegram, ask
    @BotFather for a new bot (`/newbot`); it is the signer's alone, never the engine's.
    Create a private group or use a direct chat with the bot, send it one message, and read

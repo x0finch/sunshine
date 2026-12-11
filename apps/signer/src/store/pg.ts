@@ -3,9 +3,11 @@ import { drizzle } from "drizzle-orm/node-postgres";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import pg from "pg";
 import type { Sealed } from "../codec.ts";
+import type { LibraryStatus } from "../contracts.ts";
 import type {
   ItemStore,
   KeyRequestStore,
+  LibraryStatusStore,
   StoredApproval,
   StoredItem,
   StoredKeyRequest,
@@ -17,6 +19,7 @@ import {
   approvals,
   items,
   keyRequests,
+  libraryStatus,
   receipts,
   registrations,
   resumes,
@@ -24,7 +27,7 @@ import {
   signerStatus,
 } from "./schema.ts";
 
-export class PgItemStore implements ItemStore, KeyRequestStore, ResumeStore {
+export class PgItemStore implements ItemStore, KeyRequestStore, ResumeStore, LibraryStatusStore {
   /** The signer's resumes: row-level security shows it only those for the signer. */
   async resumes(): Promise<StoredResume[]> {
     const rows = await this.db.select().from(resumes).orderBy(asc(resumes.pos));
@@ -49,6 +52,29 @@ export class PgItemStore implements ItemStore, KeyRequestStore, ResumeStore {
         target: signerPasskey.one,
         set: { credentialId, updatedAt: new Date() },
       });
+  }
+
+  async publishLibraryStatus(s: LibraryStatus): Promise<void> {
+    const v = {
+      holder: s.holder,
+      venue: s.venue,
+      state: s.state,
+      reason: s.reason,
+      checkedAt: new Date(s.checked_at),
+      request: s.request,
+      uid: s.reported?.uid ?? null,
+      isMain: s.reported?.is_main ?? null,
+      perm: s.reported?.perm ?? null,
+      ip: s.reported?.ip ?? null,
+      okxLabel: s.reported?.okx_label ?? null,
+      acctType: s.reported?.acct_type ?? null,
+      boundStrategy: s.bound?.strategy ?? null,
+      boundSlot: s.bound?.slot ?? null,
+    };
+    await this.db
+      .insert(libraryStatus)
+      .values({ keyId: s.key_id, ...v })
+      .onConflictDoUpdate({ target: libraryStatus.keyId, set: v });
   }
 
   async publishStatus(state: string, reason: string): Promise<void> {
