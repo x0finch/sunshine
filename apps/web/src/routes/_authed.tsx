@@ -116,7 +116,7 @@ function Layout() {
           className={cn(
             "mx-auto flex w-full flex-col gap-10 px-5 pt-8 pb-[calc(8rem+env(safe-area-inset-bottom))] md:px-12 md:py-10",
             // The run board and a strategy's run page have two columns on a wide screen (#72).
-            pathname === "/" || pathname.startsWith("/run/") ? "max-w-6xl" : "max-w-4xl",
+            pathname === "/" || pathname.startsWith("/run/") ? "max-w-7xl" : "max-w-4xl",
           )}
         >
           <Outlet />

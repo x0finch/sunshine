@@ -86,11 +86,12 @@ function RunBoard() {
   return (
     <>
       <PageHead title="运行" />
-      {/* Wide: the board on the left, what needs you and what happened in a right rail. Narrower,
-          what needs you comes first, then the board, then what happened. */}
-      <div className="grid gap-10 xl:grid-cols-[minmax(0,1fr)_17.5rem] xl:gap-x-12">
+      {/* Wide (2xl): the board on the left, what needs you and what happened in a right rail.
+          Below 2xl the rail would leave the table's two flexible columns no width beside the
+          sidebar, so what needs you comes first, then the board, then what happened. */}
+      <div className="grid gap-10 2xl:grid-cols-[minmax(0,1fr)_17.5rem] 2xl:gap-x-12">
         {waiting.length > 0 && (
-          <div className="flex min-w-0 flex-col gap-10 xl:col-start-2 xl:row-start-1">
+          <div className="flex min-w-0 flex-col gap-10 2xl:col-start-2 2xl:row-start-1">
             <Section title="需要你处理">
               <RailList
                 label="需要你处理"
@@ -106,7 +107,7 @@ function RunBoard() {
             </Section>
           </div>
         )}
-        <div className="flex min-w-0 flex-col gap-10 xl:col-start-1 xl:row-span-2 xl:row-start-1">
+        <div className="flex min-w-0 flex-col gap-10 2xl:col-start-1 2xl:row-span-2 2xl:row-start-1">
           <div className="grid grid-cols-2 gap-x-6 gap-y-8 md:grid-cols-3">
             <Figure label="权益" value={btc(f.equity)} />
             <Figure label="今日权益变化" value={signedBtc(f.today)} tone={changeTone(f.today)} />
@@ -125,7 +126,7 @@ function RunBoard() {
             ) : (
               <Table
                 label="策略"
-                cols="minmax(0,1.2fr) 6rem minmax(0,1.4fr) 7.5rem 5rem 6rem 5rem"
+                cols="minmax(0,1.2fr) 5rem minmax(0,1.4fr) 6.5rem 4.5rem 5rem 4.5rem"
                 head={["策略", "状态", "持仓", "今日", "7 天", "用量", "心跳"]}
               >
                 {board.rows.map((r) => {
@@ -189,7 +190,7 @@ function RunBoard() {
           </Section>
         </div>
 
-        <div className="flex min-w-0 flex-col gap-10 xl:col-start-2 xl:row-start-2">
+        <div className="flex min-w-0 flex-col gap-10 2xl:col-start-2 2xl:row-start-2">
           <Section title="最近">
             {recent.length === 0 ? (
               <Empty>暂无订单</Empty>

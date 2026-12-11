@@ -80,7 +80,7 @@ function Run() {
       <RunTabs id={id} current="run" />
 
       {/* Wide: equity and positions on the left; limits, health and history on the right. */}
-      <div className="grid gap-10 xl:grid-cols-2 xl:gap-x-12">
+      <div className="grid gap-10 2xl:grid-cols-2 2xl:gap-x-12">
         <div className="flex min-w-0 flex-col gap-10">
           <Section title="权益">
             <div className="grid grid-cols-2 gap-x-6 gap-y-8">
