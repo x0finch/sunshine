@@ -122,8 +122,8 @@ function RunBoard() {
             ) : (
               <Table
                 label="策略"
-                cols="minmax(0,1fr) 5rem minmax(13rem,1.4fr) 6.5rem 4.5rem 5rem 4.5rem"
-                midCols="minmax(0,1fr) 5rem minmax(13rem,1.4fr) 6.5rem 4.5rem"
+                cols="minmax(0,1fr) 5rem minmax(13rem,1.4fr) 6rem 4.5rem 7rem 4.5rem"
+                midCols="minmax(0,1fr) 5rem minmax(13rem,1.4fr) 6rem 4.5rem"
                 wideOnly={[4, 5]}
                 head={["策略", "状态", "持仓", "今日", "7 天", "用量", "心跳"]}
               >
@@ -177,8 +177,16 @@ function RunBoard() {
                         {use === null ? (
                           <Muted>—</Muted>
                         ) : (
-                          <span className={cn("truncate tabular-nums", use.near && "text-warn")}>
-                            {`${use.label} ${use.used}/${use.cap}`}
+                          <span className="flex min-w-0 items-baseline gap-1.5">
+                            <span
+                              className={cn(
+                                "shrink-0 font-mono tabular-nums",
+                                use.near && "text-warn",
+                              )}
+                            >
+                              {`${use.used}/${use.cap}`}
+                            </span>
+                            <Muted className="text-xs">{use.label}</Muted>
                           </span>
                         )}
                       </Td>
