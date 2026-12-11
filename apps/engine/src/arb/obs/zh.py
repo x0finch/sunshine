@@ -574,6 +574,16 @@ def read_key_refused(strategy: str, slot: str, reason: str) -> str:
     return f"🔑 只读密钥被拒绝 · {strategy} · {slot}\n{reason}"
 
 
+def resume_held(strategy: str, code: str, seconds: int) -> str:
+    return (
+        f"▶️ 已收到恢复交易请求 · {strategy}\n请求 {code} · {seconds} 秒后生效，之前可在控制台撤销"
+    )
+
+
+def resume_undone(strategy: str, code: str) -> str:
+    return f"↩️ 恢复交易请求已撤销 · {strategy}\n请求 {code} · 状态没有改变"
+
+
 def resume_refused(strategy: str, refusal: str) -> str:
     return f"▶️ 恢复交易被拒绝 · {strategy}\n{refusal}"
 

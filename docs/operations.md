@@ -211,8 +211,10 @@ Recovery is manual, after the cause is understood, and needs a human's passkey (
 open the console's strategies page, where "交易状态" lists each halted or reducing strategy
 with its reason, and press "用通行密钥恢复交易". The console writes the signed request to the
 item store; the process manager verifies the passkey, checks the state and reason are still
-the ones signed for, writes ACTIVE and restarts that strategy's processes, so the start check
-runs again before any order. `python -m arb.cli state` still shows the state;
+the ones signed for, and holds the request for the approval hold (`APPROVAL_HOLD_SECONDS`, #72),
+during which it can be undone without a signature. When the hold ends it checks the state again,
+writes ACTIVE and restarts that strategy's processes, so the start check runs again before any
+order. `python -m arb.cli state` still shows the state;
 `python -m arb.cli resume` no longer writes and says where to resume.
 
 The signing machine's own tighten-only is resumed the same way ("恢复签名机"), through its

@@ -470,8 +470,8 @@ def test_a_remote_host_is_woken_by_the_consoles_request(item_store: str) -> None
 
 def test_a_resume_never_overwrites_a_state_that_tightened_after_its_check(main_db: str) -> None:
     # Review of batch 2 (#48 A4): the check and the write are one statement.
-    from arb.supervisor.resume import EngineResumes, PgTradingStates
-    from tests.test_resume import HALT, Rows
+    from arb.supervisor.resume import PgTradingStates
+    from tests.test_resume import HALT, Rows, resumes, strategies
     from tests.test_strategies import Used
     from tests.test_supervisor import NOW as SUPERVISOR_NOW
     from tests.test_supervisor import SoftPasskey
@@ -486,14 +486,18 @@ def test_a_resume_never_overwrites_a_state_that_tightened_after_its_check(main_d
     supervisor = _as(main_db, "arb_supervisor")
 
     class TightenedAfterTheCheck(PgTradingStates):
+        checks = 0
+
         def get(self, strategy: str) -> tuple[str, str] | None:
             seen = super().get(strategy)
-            # The strategy's warden halts it between the check and the write.
-            with psycopg.connect(main_db, autocommit=True) as conn:
-                conn.execute(
-                    "UPDATE trading_state SET state = 'HALTED', "
-                    "reason = 'daily loss 0.1000 > 0.08' WHERE strategy = 'SmaStrike-002'"
-                )
+            self.checks += 1
+            if self.checks == 2:
+                # The strategy's warden halts it between the last check and the write.
+                with psycopg.connect(main_db, autocommit=True) as conn:
+                    conn.execute(
+                        "UPDATE trading_state SET state = 'HALTED', "
+                        "reason = 'daily loss 0.1000 > 0.08' WHERE strategy = 'SmaStrike-002'"
+                    )
             return seen
 
     rows, passkey, alerts = Rows(), SoftPasskey(), []
@@ -508,39 +512,42 @@ def test_a_resume_never_overwrites_a_state_that_tightened_after_its_check(main_d
         "expires_at": (SUPERVISOR_NOW + timedelta(minutes=10)).isoformat().replace("+00:00", "Z"),
     }
     from arb.items.codec import body_hash
-    from arb.supervisor.resume import ResumeRow
+    from arb.supervisor.held import SignedRow
 
     rid = body_hash(body)
-    rows.rows.append(ResumeRow(1, rid, body, passkey.approve(rid)))
-    resumes = EngineResumes(
+    rows.rows.append(SignedRow(1, rid, body, passkey.approve(rid)))
+    # With no hold, the check before the hold and the one after it run in the same tick.
+    raced = resumes(
         rows,
         TightenedAfterTheCheck(supervisor),
         Used(),
         passkey.config,
         lambda: SUPERVISOR_NOW,
         alerts.append,
+        hold=timedelta(0),
     )
-    assert resumes.tick() == []
+    assert raced.tick() == []
     with psycopg.connect(main_db) as conn:
         state = conn.execute(
             "SELECT state, reason FROM trading_state WHERE strategy = 'SmaStrike-002'"
         ).fetchone()
     assert state == ("HALTED", "daily loss 0.1000 > 0.08")
-    assert len(alerts) == 1 and "the state changed after it was checked" in alerts[0]
+    assert len(alerts) == 2 and "the state changed after it was checked" in alerts[-1]
     # Without the race, the same kind of request applies.
     rows.rows.clear()
     again = {**body, "from": "HALTED", "seen": "daily loss 0.1000 > 0.08", "nonce": "01" * 16}
     rid = body_hash(again)
-    rows.rows.append(ResumeRow(2, rid, again, passkey.approve(rid)))
-    plain = EngineResumes(
+    rows.rows.append(SignedRow(2, rid, again, passkey.approve(rid)))
+    plain = resumes(
         rows,
         PgTradingStates(supervisor),
         Used(),
         passkey.config,
         lambda: SUPERVISOR_NOW,
         alerts.append,
+        hold=timedelta(0),
     )
-    assert plain.tick() == ["SmaStrike-002"]
+    assert strategies(plain.tick()) == ["SmaStrike-002"]
 
 
 def test_every_change_of_a_trading_state_is_kept_whoever_writes_it(main_db: str) -> None:
@@ -684,7 +691,7 @@ def test_key_bindings_survive_a_restart_and_the_console_only_reads_them(main_db:
 
     migrate(main_db)
     tables = PgLibraryTables(_as(main_db, "arb_supervisor"))
-    s = Supervisor(tables, MemorySecrets(), SoftPasskey(), Venue(), Strategies(), Clock())  # type: ignore[arg-type]
+    s = Supervisor(tables, MemorySecrets(), SoftPasskey(), Venue(), Strategies(), Clock())
     kid, other = s.add(READ_API), s.add(OTHER_KEY)
     assert s.bind(s.binding({"main-read": kid})) == [SID]
     restarted = s.restart()
@@ -757,7 +764,8 @@ def test_the_supervisor_reads_close_requests_and_undos_and_alone_pauses_and_clos
 ) -> None:
     # #72 phase 3: the console appends the request and its undo; only the supervisor writes
     # the pause and the warden's close request, naming the signed request.
-    from arb.supervisor.closes import PgCloseTables, PgClosing
+    from arb.supervisor.closes import PgClosing
+    from arb.supervisor.held import PgSignedRows, PgUndos
 
     rid, other = "a" * 64, "b" * 64
     body = {"type": "close_request", "strategy": "SmaStrike-002", "expires_at": "x"}
@@ -772,15 +780,16 @@ def test_the_supervisor_reads_close_requests_and_undos_and_alone_pauses_and_clos
         conn.execute(
             "INSERT INTO request_undos (request, undone_by) VALUES (%s, 'console:alice')", (other,)
         )
-    tables = PgCloseTables(_as(item_store, "item_supervisor"))
+    tables = PgSignedRows(_as(item_store, "item_supervisor"), "close_requests")
+    undos = PgUndos(_as(item_store, "item_supervisor"))
     rows = tables.after(0)
     assert [(r.id, r.body["strategy"], r.assertion["credentialId"]) for r in rows] == [
         (rid, "SmaStrike-002", "c"),
         (other, "SmaStrike-002", "c"),
     ]
     assert tables.after(rows[-1].pos) == []
-    assert tables.undone([]) == set()
-    assert tables.undone([rid, other]) == {other}
+    assert undos.undone([]) == set()
+    assert undos.undone([rid, other]) == {other}
 
     migrate(main_db)
     PgClosing(_as(main_db, "arb_supervisor")).close(

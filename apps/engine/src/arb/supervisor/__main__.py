@@ -40,14 +40,15 @@ from arb.supervisor.agents import (
 )
 from arb.supervisor.bindings import KeyBindings, ReadKeys
 from arb.supervisor.cgroups import Cgroups
-from arb.supervisor.closes import EngineCloses, PgCloseTables, PgClosing
+from arb.supervisor.closes import EngineCloses, PgClosing
 from arb.supervisor.envelope import intake_key
+from arb.supervisor.held import PgSignedRows, PgUndos, strategy_of
 from arb.supervisor.hosted import HostedLauncher, read_key_env
 from arb.supervisor.intake import PgKeyRequestTables, PgRefusals, ReadKeyIntake
 from arb.supervisor.library import LibraryIntake, PgLibraryTables
 from arb.supervisor.procs import Supervisor, child_env
 from arb.supervisor.remote import RemoteLauncher
-from arb.supervisor.resume import EngineResumes, PgResumeTables, PgTradingStates, to_restart
+from arb.supervisor.resume import EngineResumes, PgTradingStates, to_restart
 from arb.supervisor.secrets import PgSecretTables, SecretStore
 from arb.supervisor.strategies import (
     Decisions,
@@ -335,21 +336,27 @@ def run() -> None:
             },
         )
 
+    # Every passkey-signed operator action is held, and can be undone, before it acts (#72).
+    hold = approval_hold()
+    undos = PgUndos(item_store)
     resumes = EngineResumes(
-        PgResumeTables(item_store),
+        PgSignedRows(item_store, "resumes"),
+        undos,
         PgTradingStates(main_dsn),
         tables,
         approval_passkey,
+        hold,
         now,
         outbox.message,
     )
-    # A human's signed close request: held, undoable, then a pause and the warden's close.
+    # A human's signed close request: held, then a pause and the warden's close.
     closes = EngineCloses(
-        PgCloseTables(item_store),
+        PgSignedRows(item_store, "close_requests"),
+        undos,
         PgClosing(main_dsn),
         tables,
         approval_passkey,
-        approval_hold(),
+        hold,
         lambda strategy: strategy in running,
         now,
         outbox.message,
@@ -381,7 +388,9 @@ def run() -> None:
             # A resumed state, or a read slot bound, unbound or refused by the venue, is read
             # when a process starts: stop them, the next pass starts them again, through the
             # same start check as any start; a slot without a key then waits.
-            for name in to_restart([*resumes.tick(), *bindings.tick()], running):
+            for name in to_restart(
+                [*(strategy_of(r.body) for r in resumes.tick()), *bindings.tick()], running
+            ):
                 launcher.stop(name)
                 remotes.stop(name)
                 ports.pop(name, None)

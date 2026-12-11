@@ -1,0 +1,262 @@
+"""Passkey-signed requests the supervisor carries out after the approval hold (#72 phase 3).
+
+Every operator action from the console follows one pattern: the console stores a request signed
+with the passkey in the item store; the supervisor checks it in full and verifies the passkey
+itself, holds it for the approval hold, during which a human may undo it without a signature
+(`request_undos`), and only then acts. Each request acts once, whether it was carried out,
+refused or undone; a human asks again with a new one.
+
+Holds are kept in memory: after a restart a request still unused and unexpired is held again in
+full. One request per strategy is held at a time for each kind of request.
+"""
+
+from __future__ import annotations
+
+import logging
+from abc import ABC, abstractmethod
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Any, Protocol
+
+import psycopg
+from psycopg import sql
+
+from arb.supervisor import passkey
+
+log = logging.getLogger(__name__)
+
+# The longest a request may stay usable, as for registrations.
+MAX_LIFETIME = timedelta(minutes=15)
+_NEVER = datetime(9999, 12, 31, 23, 59, 59, tzinfo=UTC)
+_LONG_AGO = datetime.min.replace(tzinfo=UTC)
+
+
+@dataclass(frozen=True)
+class SignedRow:
+    pos: int
+    id: str
+    body: dict[str, Any]
+    assertion: dict[str, str]
+
+
+class SignedRows(Protocol):
+    def after(self, pos: int) -> list[SignedRow]: ...
+
+
+class Undos(Protocol):
+    def undone(self, ids: list[str]) -> set[str]:
+        """Which of these requests a human undid."""
+        ...
+
+
+class Used(Protocol):
+    def used(self, request_id: str) -> bool: ...
+    def mark_used(self, request_id: str, expires_at: datetime) -> None: ...
+
+
+class PgSignedRows:
+    """One table of signed requests in the item store, read as `item_supervisor`."""
+
+    def __init__(self, dsn: str, table: str) -> None:
+        self._dsn = dsn
+        self._query = sql.SQL(
+            "SELECT pos, id, body, credential_id, authenticator_data, client_data_json, "
+            "signature FROM {} WHERE pos > %s ORDER BY pos"
+        ).format(sql.Identifier(table))
+
+    def after(self, pos: int) -> list[SignedRow]:
+        with psycopg.connect(self._dsn) as conn:
+            rows = conn.execute(self._query, (pos,)).fetchall()
+        return [
+            SignedRow(
+                r[0],
+                r[1],
+                r[2],
+                {
+                    "credentialId": r[3],
+                    "authenticatorData": r[4],
+                    "clientDataJson": r[5],
+                    "signature": r[6],
+                },
+            )
+            for r in rows
+        ]
+
+
+class PgUndos:
+    """`request_undos` in the item store, read as `item_supervisor`."""
+
+    def __init__(self, dsn: str) -> None:
+        self._dsn = dsn
+
+    def undone(self, ids: list[str]) -> set[str]:
+        if not ids:
+            return set()
+        with psycopg.connect(self._dsn) as conn:
+            rows = conn.execute(
+                "SELECT request FROM request_undos WHERE request = ANY(%s)", (ids,)
+            ).fetchall()
+        return {r[0] for r in rows}
+
+
+@dataclass
+class _Held:
+    row: SignedRow
+    until: datetime
+
+
+class HeldRequests(ABC):
+    """Takes signed requests into the hold, drops undone ones and acts on the rest once."""
+
+    # How the log names one request, such as "close request".
+    what = "request"
+
+    def __init__(
+        self,
+        rows: SignedRows,
+        undos: Undos,
+        used: Used,
+        config: passkey.PasskeyConfig | None,
+        hold: timedelta,
+        now: Callable[[], datetime],
+        alert: Callable[[str], None],
+    ) -> None:
+        self._rows = rows
+        self._undos = undos
+        self._used = used
+        self._config = config
+        self._hold = hold
+        self._now = now
+        self._alert = alert
+        self._pos = 0
+        self._held: dict[str, _Held] = {}
+
+    # What each kind of request adds.
+
+    @abstractmethod
+    def problems(self, row: SignedRow) -> list[str]:
+        """The contract's problems with the request, its id as its body's hash included."""
+
+    @abstractmethod
+    def refusal(self, row: SignedRow) -> str | None:
+        """Why the request may not be held, beyond the contract, expiry, use and passkey."""
+
+    def release_refusal(self, row: SignedRow) -> str | None:
+        """Why the request may not act now that its hold ended; by default the same checks."""
+        return self.refusal(row)
+
+    @abstractmethod
+    def act(self, row: SignedRow) -> str | None:
+        """Carries the request out; why it could not, or None."""
+
+    @abstractmethod
+    def held_text(self, row: SignedRow, seconds: int) -> str: ...
+    @abstractmethod
+    def refused_text(self, row: SignedRow, refusal: str) -> str: ...
+    @abstractmethod
+    def undone_text(self, row: SignedRow) -> str: ...
+    @abstractmethod
+    def done_text(self, row: SignedRow) -> str: ...
+
+    # The pattern.
+
+    def holds(self, request_id: str) -> bool:
+        return request_id in self._held
+
+    def tick(self) -> list[SignedRow]:
+        """Takes new requests into the hold, drops the undone ones and carries out those whose
+        hold ended; returns the requests carried out."""
+        for row in self._rows.after(self._pos):
+            self._pos = row.pos
+            self._take(row)
+        if self._held:
+            for request_id in sorted(self._undos.undone(list(self._held))):
+                held = self._held.pop(request_id, None)
+                if held is not None:
+                    self._done(held.row)
+                    log.warning(f"{self.what} {request_id[:12]}: undone")
+                    self._alert(self.undone_text(held.row))
+        done: list[SignedRow] = []
+        now = self._now()
+        for request_id, held in list(self._held.items()):
+            if held.until > now:
+                continue
+            del self._held[request_id]
+            if self._release(held.row, now):
+                done.append(held.row)
+        return done
+
+    def _take(self, row: SignedRow) -> None:
+        if row.id in self._held or self._used.used(row.id):
+            return
+        if expires_at(row.body, never=True) <= self._now():
+            # Old rows read again after a restart, once their used marks were pruned:
+            # nobody is waiting on them, so they are not alerted again.
+            log.info(f"{self.what} {row.id[:12]}: expired before it was looked at")
+            return
+        refusal = self._refusal(row)
+        if refusal is not None:
+            self._refuse(row, refusal)
+            return
+        self._held[row.id] = _Held(row, self._now() + self._hold)
+        log.warning(f"{self.what} {row.id[:12]}: held")
+        self._alert(self.held_text(row, int(self._hold.total_seconds())))
+
+    def _refusal(self, row: SignedRow) -> str | None:
+        problems = self.problems(row)
+        if problems:
+            return f"does not match the contract ({problems[0]})"
+        now = self._now()
+        expires = expires_at(row.body)
+        if expires <= now:
+            return "expired"
+        if expires - now > MAX_LIFETIME:
+            return "expires too late"
+        strategy = strategy_of(row.body)
+        if any(strategy_of(h.row.body) == strategy for h in self._held.values()):
+            return f"another {self.what} for {strategy} is in its hold"
+        refusal = self.refusal(row)
+        if refusal is not None:
+            return refusal
+        if not passkey.verify(row.id, row.assertion, self._config):
+            return "passkey did not verify"
+        return None
+
+    def _release(self, row: SignedRow, now: datetime) -> bool:
+        refusal = (
+            "expired in its hold" if expires_at(row.body) <= now else self.release_refusal(row)
+        )
+        refusal = refusal or self.act(row)
+        if refusal is not None:
+            self._refuse(row, refusal)
+            return False
+        self._done(row)
+        log.warning(f"{self.what} {row.id[:12]}: carried out")
+        self._alert(self.done_text(row))
+        return True
+
+    def _refuse(self, row: SignedRow, refusal: str) -> None:
+        # A refused request is never retried: the human asks again with a new one.
+        self._done(row)
+        log.warning(f"{self.what} {row.id[:12]}: refused: {refusal}")
+        self._alert(self.refused_text(row, refusal))
+
+    def _done(self, row: SignedRow) -> None:
+        self._used.mark_used(row.id, expires_at(row.body, never=True))
+
+
+def expires_at(body: Any, never: bool = False) -> datetime:
+    """When the request expires; an unreadable expiry counts as past, or as never for its mark."""
+    at = body.get("expires_at") if isinstance(body, Mapping) else None
+    try:
+        if isinstance(at, str):
+            return datetime.fromisoformat(at.replace("Z", "+00:00"))
+    except ValueError:
+        pass
+    return _NEVER if never else _LONG_AGO
+
+
+def strategy_of(body: Any) -> str:
+    value = body.get("strategy") if isinstance(body, Mapping) else None
+    return value if isinstance(value, str) else "?"

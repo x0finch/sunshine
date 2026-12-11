@@ -14,7 +14,8 @@ from typing import Any
 import pytest
 
 from arb.items.codec import body_hash
-from arb.supervisor.closes import CloseRow, EngineCloses
+from arb.supervisor.closes import EngineCloses
+from arb.supervisor.held import SignedRow
 from tests.test_strategies import Used
 from tests.test_supervisor import NOW, SoftPasskey
 
@@ -24,10 +25,10 @@ STRATEGY = "SmaStrike-002"
 
 class Rows:
     def __init__(self) -> None:
-        self.rows: list[CloseRow] = []
+        self.rows: list[SignedRow] = []
         self.undos: set[str] = set()
 
-    def after(self, pos: int) -> list[CloseRow]:
+    def after(self, pos: int) -> list[SignedRow]:
         return [r for r in self.rows if r.pos > pos]
 
     def undone(self, ids: list[str]) -> set[str]:
@@ -55,6 +56,7 @@ class World:
 
     def make(self) -> EngineCloses:
         return EngineCloses(
+            self.rows,
             self.rows,
             self.closing,
             self.used,
@@ -85,8 +87,12 @@ class World:
         body = body or self.body()
         rid = body_hash(body)
         assertion = self.passkey.approve(signed_id or rid)
-        self.rows.rows.append(CloseRow(len(self.rows.rows) + 1, rid, body, assertion))
+        self.rows.rows.append(SignedRow(len(self.rows.rows) + 1, rid, body, assertion))
         return rid
+
+
+def strategies(rows: list[SignedRow]) -> list[str]:
+    return [r.body["strategy"] for r in rows]
 
 
 def _at(t: datetime) -> str:
@@ -109,7 +115,7 @@ def test_a_signed_close_request_pauses_and_closes_once_its_hold_ends(w: World) -
     w.later(HOLD - timedelta(seconds=1))
     assert w.closes.tick() == []
     w.later(timedelta(seconds=1))
-    assert w.closes.tick() == [STRATEGY]
+    assert strategies(w.closes.tick()) == [STRATEGY]
     assert w.closing.closed == [(STRATEGY, f"passkey (request {rid[:12]})", rid)]
     assert "已暂停开仓并开始平仓" in w.alerts[-1]
     # Each id acts once: read again, here or after a restart, it closes nothing more.
@@ -140,7 +146,7 @@ def test_an_undo_after_the_hold_ended_changes_nothing(w: World) -> None:
     rid = w.sign()
     w.closes.tick()
     w.later(HOLD)
-    assert w.closes.tick() == [STRATEGY]
+    assert strategies(w.closes.tick()) == [STRATEGY]
     w.rows.undos.add(rid)
     assert w.closes.tick() == []
     assert len(w.closing.closed) == 1
@@ -157,7 +163,7 @@ def test_after_a_restart_a_held_request_is_held_again_in_full_and_its_undo_still
     w.later(timedelta(seconds=1))
     assert restarted.tick() == []
     w.later(HOLD)
-    assert restarted.tick() == [STRATEGY]
+    assert strategies(restarted.tick()) == [STRATEGY]
 
     other = w.sign()
     w.rows.undos.add(other)
@@ -214,7 +220,15 @@ def test_a_request_that_is_not_exactly_the_signed_one_closes_nothing(w: World, c
 def test_before_a_passkey_is_configured_nothing_is_closed(w: World) -> None:
     w.sign()
     unconfigured = EngineCloses(
-        w.rows, w.closing, w.used, None, HOLD, lambda s: True, lambda: w.clock[0], w.alerts.append
+        w.rows,
+        w.rows,
+        w.closing,
+        w.used,
+        None,
+        HOLD,
+        lambda s: True,
+        lambda: w.clock[0],
+        w.alerts.append,
     )
     unconfigured.tick()
     w.later(HOLD)
@@ -230,7 +244,7 @@ def test_one_request_per_strategy_is_held_at_a_time(w: World) -> None:
     assert w.closes.holds(first) and not w.closes.holds(second)
     assert "another close request for SmaStrike-002 is in its hold" in w.alerts[-1]
     w.later(HOLD)
-    assert w.closes.tick() == [STRATEGY]
+    assert strategies(w.closes.tick()) == [STRATEGY]
     assert [c[2] for c in w.closing.closed] == [first]
 
 
