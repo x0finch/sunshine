@@ -1,7 +1,9 @@
 // Each page's browser-tab title, by path. The route's `head` and the placeholder a page shows
 // before its data arrives both read it, so the title changes the moment the address does.
 const PAGES: [RegExp, string][] = [
-  [/^\/$/, "审批"],
+  [/^\/$/, "运行"],
+  [/^\/run\//, "策略运行"],
+  [/^\/approvals\/?$/, "审批"],
   [/^\/approve\//, "审批订单"],
   [/^\/manifest\//, "审核策略"],
   [/^\/strategies\/?$/, "策略"],

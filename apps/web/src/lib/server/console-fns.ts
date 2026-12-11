@@ -180,3 +180,17 @@ export const submitResume = createServerFn({ method: "POST" })
     await signedIn();
     await shown(() => consoleService().resume(data));
   });
+
+/** The run board's facts; the page puts them together (lib/run-board.ts). */
+export const getRunBoard = createServerFn({ method: "GET" }).handler(async () => {
+  await signedIn();
+  return shown(() => consoleService().runBoard());
+});
+
+/** The latest receipts, of every strategy or of the one named. */
+export const listRecentReceipts = createServerFn({ method: "GET" })
+  .validator((strategy: string | undefined) => strategy)
+  .handler(async ({ data }) => {
+    await signedIn();
+    return shown(() => consoleService().recentReceipts(data));
+  });

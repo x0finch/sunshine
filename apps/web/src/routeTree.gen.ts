@@ -13,6 +13,7 @@ import { Route as AuthedRouteImport } from './routes/_authed'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as AuthedIndexRouteImport } from './routes/_authed/index'
 import { Route as AuthedAgentsRouteImport } from './routes/_authed/agents'
+import { Route as AuthedApprovalsRouteImport } from './routes/_authed/approvals'
 import { Route as AuthedKeysRouteImport } from './routes/_authed/keys'
 import { Route as AuthedPasskeyRouteImport } from './routes/_authed/passkey'
 import { Route as AuthedStrategiesRouteImport } from './routes/_authed/strategies'
@@ -20,6 +21,7 @@ import { Route as ApiMcpRouteImport } from './routes/api/mcp'
 import { Route as AuthedApproveIdRouteImport } from './routes/_authed/approve.$id'
 import { Route as AuthedKeysStrategyRouteImport } from './routes/_authed/keys_.$strategy'
 import { Route as AuthedManifestHashRouteImport } from './routes/_authed/manifest.$hash'
+import { Route as AuthedRunIdRouteImport } from './routes/_authed/run.$id'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
 
 const AuthedRoute = AuthedRouteImport.update({
@@ -39,6 +41,11 @@ const AuthedIndexRoute = AuthedIndexRouteImport.update({
 const AuthedAgentsRoute = AuthedAgentsRouteImport.update({
   id: '/agents',
   path: '/agents',
+  getParentRoute: () => AuthedRoute,
+} as any)
+const AuthedApprovalsRoute = AuthedApprovalsRouteImport.update({
+  id: '/approvals',
+  path: '/approvals',
   getParentRoute: () => AuthedRoute,
 } as any)
 const AuthedKeysRoute = AuthedKeysRouteImport.update({
@@ -76,6 +83,11 @@ const AuthedManifestHashRoute = AuthedManifestHashRouteImport.update({
   path: '/manifest/$hash',
   getParentRoute: () => AuthedRoute,
 } as any)
+const AuthedRunIdRoute = AuthedRunIdRouteImport.update({
+  id: '/run/$id',
+  path: '/run/$id',
+  getParentRoute: () => AuthedRoute,
+} as any)
 const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
   id: '/api/auth/$',
   path: '/api/auth/$',
@@ -86,6 +98,7 @@ export interface FileRoutesByFullPath {
   '/': typeof AuthedIndexRoute
   '/login': typeof LoginRoute
   '/agents': typeof AuthedAgentsRoute
+  '/approvals': typeof AuthedApprovalsRoute
   '/keys': typeof AuthedKeysRoute
   '/passkey': typeof AuthedPasskeyRoute
   '/strategies': typeof AuthedStrategiesRoute
@@ -93,11 +106,13 @@ export interface FileRoutesByFullPath {
   '/approve/$id': typeof AuthedApproveIdRoute
   '/keys/$strategy': typeof AuthedKeysStrategyRoute
   '/manifest/$hash': typeof AuthedManifestHashRoute
+  '/run/$id': typeof AuthedRunIdRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
 }
 export interface FileRoutesByTo {
   '/login': typeof LoginRoute
   '/agents': typeof AuthedAgentsRoute
+  '/approvals': typeof AuthedApprovalsRoute
   '/keys': typeof AuthedKeysRoute
   '/passkey': typeof AuthedPasskeyRoute
   '/strategies': typeof AuthedStrategiesRoute
@@ -106,6 +121,7 @@ export interface FileRoutesByTo {
   '/approve/$id': typeof AuthedApproveIdRoute
   '/keys/$strategy': typeof AuthedKeysStrategyRoute
   '/manifest/$hash': typeof AuthedManifestHashRoute
+  '/run/$id': typeof AuthedRunIdRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
 }
 export interface FileRoutesById {
@@ -113,6 +129,7 @@ export interface FileRoutesById {
   '/_authed': typeof AuthedRouteWithChildren
   '/login': typeof LoginRoute
   '/_authed/agents': typeof AuthedAgentsRoute
+  '/_authed/approvals': typeof AuthedApprovalsRoute
   '/_authed/keys': typeof AuthedKeysRoute
   '/_authed/passkey': typeof AuthedPasskeyRoute
   '/_authed/strategies': typeof AuthedStrategiesRoute
@@ -121,6 +138,7 @@ export interface FileRoutesById {
   '/_authed/approve/$id': typeof AuthedApproveIdRoute
   '/_authed/keys_/$strategy': typeof AuthedKeysStrategyRoute
   '/_authed/manifest/$hash': typeof AuthedManifestHashRoute
+  '/_authed/run/$id': typeof AuthedRunIdRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
 }
 export interface FileRouteTypes {
@@ -129,6 +147,7 @@ export interface FileRouteTypes {
     | '/'
     | '/login'
     | '/agents'
+    | '/approvals'
     | '/keys'
     | '/passkey'
     | '/strategies'
@@ -136,11 +155,13 @@ export interface FileRouteTypes {
     | '/approve/$id'
     | '/keys/$strategy'
     | '/manifest/$hash'
+    | '/run/$id'
     | '/api/auth/$'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/login'
     | '/agents'
+    | '/approvals'
     | '/keys'
     | '/passkey'
     | '/strategies'
@@ -149,12 +170,14 @@ export interface FileRouteTypes {
     | '/approve/$id'
     | '/keys/$strategy'
     | '/manifest/$hash'
+    | '/run/$id'
     | '/api/auth/$'
   id:
     | '__root__'
     | '/_authed'
     | '/login'
     | '/_authed/agents'
+    | '/_authed/approvals'
     | '/_authed/keys'
     | '/_authed/passkey'
     | '/_authed/strategies'
@@ -163,6 +186,7 @@ export interface FileRouteTypes {
     | '/_authed/approve/$id'
     | '/_authed/keys_/$strategy'
     | '/_authed/manifest/$hash'
+    | '/_authed/run/$id'
     | '/api/auth/$'
   fileRoutesById: FileRoutesById
 }
@@ -201,6 +225,13 @@ declare module '@tanstack/react-router' {
       path: '/agents'
       fullPath: '/agents'
       preLoaderRoute: typeof AuthedAgentsRouteImport
+      parentRoute: typeof AuthedRoute
+    }
+    '/_authed/approvals': {
+      id: '/_authed/approvals'
+      path: '/approvals'
+      fullPath: '/approvals'
+      preLoaderRoute: typeof AuthedApprovalsRouteImport
       parentRoute: typeof AuthedRoute
     }
     '/_authed/keys': {
@@ -252,6 +283,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthedManifestHashRouteImport
       parentRoute: typeof AuthedRoute
     }
+    '/_authed/run/$id': {
+      id: '/_authed/run/$id'
+      path: '/run/$id'
+      fullPath: '/run/$id'
+      preLoaderRoute: typeof AuthedRunIdRouteImport
+      parentRoute: typeof AuthedRoute
+    }
     '/api/auth/$': {
       id: '/api/auth/$'
       path: '/api/auth/$'
@@ -264,6 +302,7 @@ declare module '@tanstack/react-router' {
 
 interface AuthedRouteChildren {
   AuthedAgentsRoute: typeof AuthedAgentsRoute
+  AuthedApprovalsRoute: typeof AuthedApprovalsRoute
   AuthedKeysRoute: typeof AuthedKeysRoute
   AuthedPasskeyRoute: typeof AuthedPasskeyRoute
   AuthedStrategiesRoute: typeof AuthedStrategiesRoute
@@ -271,10 +310,12 @@ interface AuthedRouteChildren {
   AuthedApproveIdRoute: typeof AuthedApproveIdRoute
   AuthedKeysStrategyRoute: typeof AuthedKeysStrategyRoute
   AuthedManifestHashRoute: typeof AuthedManifestHashRoute
+  AuthedRunIdRoute: typeof AuthedRunIdRoute
 }
 
 const AuthedRouteChildren: AuthedRouteChildren = {
   AuthedAgentsRoute: AuthedAgentsRoute,
+  AuthedApprovalsRoute: AuthedApprovalsRoute,
   AuthedKeysRoute: AuthedKeysRoute,
   AuthedPasskeyRoute: AuthedPasskeyRoute,
   AuthedStrategiesRoute: AuthedStrategiesRoute,
@@ -282,6 +323,7 @@ const AuthedRouteChildren: AuthedRouteChildren = {
   AuthedApproveIdRoute: AuthedApproveIdRoute,
   AuthedKeysStrategyRoute: AuthedKeysStrategyRoute,
   AuthedManifestHashRoute: AuthedManifestHashRoute,
+  AuthedRunIdRoute: AuthedRunIdRoute,
 }
 
 const AuthedRouteWithChildren =

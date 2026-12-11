@@ -16,6 +16,7 @@ import {
   signerStatus,
 } from "@sunshine/signer/store/schema";
 import type { Json } from "../json.ts";
+import type { AccountRow } from "../run-board.ts";
 import type { KeyReceipt } from "../strategy-state.ts";
 import type { ItemStore } from "./db.ts";
 
@@ -79,6 +80,17 @@ export interface OrderRequestRow {
   decidedAt: string | null;
   /** Waited longer than the item store lets a request wait: it is never placed now. */
   late: boolean;
+}
+
+/** A receipt with the strategy and the kind of order its item is, newest first. */
+export interface RecentReceipt {
+  item: string;
+  strategy: string;
+  kind: string;
+  status: string;
+  ts: string;
+  detail: string | null;
+  fill: { size: string; avg_price: string } | null;
 }
 
 export interface ReceiptRow {
@@ -191,6 +203,17 @@ export interface ConsoleTables {
   itemByRequest(strategy: string, requestId: string): Promise<WrittenItem | null>;
   itemsOf(strategy: string, limit: number): Promise<WrittenItem[]>;
   receiptsOf(itemIds: string[]): Promise<ReceiptRow[]>;
+
+  /** Each strategy's account as its host last published it. */
+  accounts(): Promise<AccountRow[]>;
+  /**
+   * The opens the signer accepted on a UTC day (`YYYY-MM-DD`), by strategy: an `accepted`
+   * receipt, on its own day, of an item whose order is an open or a reprice of one. The
+   * signer's own count for the orders-per-day cap (`Signer.count`).
+   */
+  opensAcceptedOn(day: string): Promise<Record<string, number>>;
+  /** The latest receipts naming an item, of one strategy or of all. */
+  recentReceipts(limit: number, strategy?: string): Promise<RecentReceipt[]>;
 }
 
 const iso = (t: Date | string | null): string =>
@@ -738,5 +761,73 @@ export class PgConsoleTables implements ConsoleTables {
         fill: b.fill ?? null,
       };
     });
+  }
+
+  // The run board ---------------------------------------------------------------------------
+
+  async accounts(): Promise<AccountRow[]> {
+    const rows = await this.rows<{
+      strategy: string;
+      ts: Date;
+      equity: string | null;
+      margin_ratio: string | null;
+      positions: { instrument: string; contracts: string }[];
+    }>(
+      "SELECT strategy, ts, equity::text AS equity, margin_ratio::text AS margin_ratio, positions " +
+        "FROM strategy_accounts ORDER BY strategy",
+    );
+    return rows.map((r) => ({
+      strategy: r.strategy,
+      ts: iso(r.ts),
+      equity: r.equity,
+      marginRatio: r.margin_ratio,
+      positions: Array.isArray(r.positions) ? r.positions : [],
+    }));
+  }
+
+  async opensAcceptedOn(day: string): Promise<Record<string, number>> {
+    // A reprice names its parent; the chain ends at the order it reprices. Bounded, so a
+    // malformed chain cannot loop.
+    const result = await this.store.execute(sql`
+      WITH RECURSIVE accepted AS (
+        SELECT body ->> 'item' AS item FROM receipts
+        WHERE body ->> 'status' = 'accepted' AND left(body ->> 'ts', 10) = ${day}
+      ), chain AS (
+        SELECT i.strategy, i.body -> 'action' AS action, 0 AS depth
+        FROM accepted a JOIN items i ON i.id = a.item
+        UNION ALL
+        SELECT c.strategy, p.body -> 'action', c.depth + 1
+        FROM chain c JOIN items p ON p.id = c.action ->> 'parent'
+        WHERE c.action ->> 'kind' = 'reprice' AND c.depth < 100
+      )
+      SELECT strategy, count(*)::int AS n FROM chain
+      WHERE action ->> 'kind' = 'open' GROUP BY strategy`);
+    const rows = result.rows as { strategy: string; n: number }[];
+    return Object.fromEntries(rows.map((r) => [r.strategy, r.n]));
+  }
+
+  async recentReceipts(limit: number, strategy?: string): Promise<RecentReceipt[]> {
+    const only = strategy === undefined ? sql`` : sql`WHERE i.strategy = ${strategy}`;
+    const result = await this.store.execute(sql`
+      SELECT r.body, i.strategy, i.body -> 'action' ->> 'kind' AS kind
+      FROM receipts r JOIN items i ON i.id = r.body ->> 'item'
+      ${only}
+      ORDER BY r.seq DESC LIMIT ${limit}`);
+    type Body = {
+      item: string;
+      status: string;
+      ts: string;
+      detail?: string;
+      fill?: { size: string; avg_price: string };
+    };
+    return (result.rows as { body: Body; strategy: string; kind: string }[]).map((r) => ({
+      item: r.body.item,
+      strategy: r.strategy,
+      kind: r.kind,
+      status: r.body.status,
+      ts: r.body.ts,
+      detail: r.body.detail ?? null,
+      fill: r.body.fill ?? null,
+    }));
   }
 }

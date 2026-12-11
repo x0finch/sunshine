@@ -1345,6 +1345,67 @@ describe("the passkey page", () => {
   });
 });
 
+describe("the run board (#72)", () => {
+  test("reads each live strategy's account, its version's limits and the opens the signer accepted today", async () => {
+    const strategy = id("Run");
+    const m = remote({ id: strategy, ...account() });
+    await agentStrategy(store.mainAdmin, {
+      id: strategy,
+      agent: "agent-run",
+      subaccount: m.subaccount,
+      manifest: { hash: hashOf(m), body: m },
+    });
+    await main(
+      "INSERT INTO strategy_accounts (strategy, ts, equity, margin_ratio, positions) " +
+        "VALUES ($1, '2026-12-09T11:59:00Z', 1000.5, 0.12, $2)",
+      [strategy, JSON.stringify([{ instrument: "BTC-USD-PERP", contracts: "-2" }])],
+    );
+    const order = { instrument: "BTC-USD-PERP", side: "buy", size: "1", price: "100" };
+    const open = await host.place(strategy, "o1", { kind: "open", order });
+    const reprice = await host.place(strategy, "o2", {
+      kind: "reprice",
+      parent: open,
+      price: "99",
+    });
+    const close = await host.place(strategy, "o3", { kind: "close", parent: open, order });
+    const yesterday = await host.place(strategy, "o4", { kind: "open", order });
+    await host.receipt(open, "accepted", { ts: "2026-12-09T01:00:00Z" });
+    await host.receipt(open, "filled", {
+      ts: "2026-12-09T01:00:05Z",
+      fill: { size: "1", avg_price: "100" },
+    });
+    await host.receipt(reprice, "accepted", { ts: "2026-12-09T02:00:00Z" });
+    await host.receipt(close, "accepted", { ts: "2026-12-09T03:00:00Z" });
+    await host.receipt(yesterday, "accepted", { ts: "2026-12-08T23:59:59Z" });
+
+    const facts = await console_.runBoard(new Date("2026-12-09T12:00:00Z"));
+    // An open and a reprice of it; not the close, not yesterday's open.
+    expect(facts.ordersToday[strategy]).toBe(2);
+    expect(facts.strategies.find((s) => s.id === strategy)).toMatchObject({
+      limits: { maxOrdersPerDay: 5, maxOpenContracts: "2" },
+      publishSecs: 60,
+    });
+    expect(facts.accounts.find((a) => a.strategy === strategy)).toEqual({
+      strategy,
+      ts: "2026-12-09T11:59:00.000Z",
+      equity: "1000.5",
+      marginRatio: "0.12",
+      positions: [{ instrument: "BTC-USD-PERP", contracts: "-2" }],
+    });
+
+    const recent = await console_.recentReceipts(strategy);
+    expect(recent.map((r) => [r.kind, r.status])).toEqual([
+      ["open", "accepted"],
+      ["close", "accepted"],
+      ["reprice", "accepted"],
+      ["open", "filled"],
+      ["open", "accepted"],
+    ]);
+    expect(recent[3].fill).toEqual({ size: "1", avg_price: "100" });
+    expect((await refusal(console_.recentReceipts("not a name")))[0]).toBe(404);
+  });
+});
+
 describe("the console shutting down", () => {
   test("holds no connection to either database once it has closed them", async () => {
     // Every connection both pools can hold, so closing has some to end.

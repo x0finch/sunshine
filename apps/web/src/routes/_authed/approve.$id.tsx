@@ -23,7 +23,7 @@ export const Route = createFileRoute("/_authed/approve/$id")({
 const utc = (iso: string) =>
   iso.endsWith("Z") ? `${iso.replace("T", " ").slice(0, -1)} UTC` : iso;
 
-const BACK = { to: "/", label: "审批", here: "订单" } as const;
+const BACK = { to: "/approvals", label: "审批", here: "订单" } as const;
 
 function Approve() {
   const item = Route.useLoaderData();
@@ -57,7 +57,7 @@ function Approve() {
       async (step) => {
         const assertion = await passkeyOver(step, hash);
         await submitApproval({ data: { item: hash, assertion } });
-        await navigate({ to: "/" });
+        await navigate({ to: "/approvals" });
       },
       "connecting",
     );

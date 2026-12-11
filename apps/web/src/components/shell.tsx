@@ -11,6 +11,7 @@ import { Dock, DockItem } from "@sunshine/ui/components/motion/dock";
 import {
   BarChart3,
   Fingerprint,
+  Home,
   Key,
   ListChecks,
   LogOut,
@@ -24,18 +25,23 @@ import type { HealthLine } from "@/lib/health";
 
 // public/sw.js draws the same navigation while the server wakes: keep the two in step.
 export const NAV: readonly (readonly [to: Section, label: string, icon: Icon])[] = [
-  ["/", "审批", ListChecks],
+  ["/", "运行", Home],
+  ["/approvals", "审批", ListChecks],
   ["/strategies", "策略", BarChart3],
   ["/keys", "密钥", Key],
   ["/agents", "Agents", SquareTerminal],
   ["/passkey", "通行密钥", Fingerprint],
 ];
 
-export type Section = "/" | "/strategies" | "/keys" | "/agents" | "/passkey";
+export type Section = "/" | "/approvals" | "/strategies" | "/keys" | "/agents" | "/passkey";
 
-/** An order or a strategy version under review is reached from the approvals list. */
+/**
+ * An order or a strategy version under review is reached from the approvals list; a strategy's
+ * run page from the run board.
+ */
 export const sectionOf = (pathname: string): Section =>
-  NAV.find(([to]) => to !== "/" && (pathname === to || pathname.startsWith(`${to}/`)))?.[0] ?? "/";
+  NAV.find(([to]) => to !== "/" && (pathname === to || pathname.startsWith(`${to}/`)))?.[0] ??
+  (/^\/(approve|manifest)\//.test(pathname) ? "/approvals" : "/");
 
 export interface ShellData {
   /** What waits on the approvals page (lib/waiting.ts). */
@@ -86,7 +92,7 @@ export function Sidebar(props: NavProps) {
                 isActive={to === props.current}
                 icon={<Glyph />}
                 badge={
-                  to === "/" && waiting > 0 ? (
+                  to === "/approvals" && waiting > 0 ? (
                     <>
                       <span className="sr-only">待审批 </span>
                       {waiting}
@@ -139,7 +145,7 @@ export function BottomBar(props: NavProps) {
     >
       <Dock>
         {NAV.map(([to, label, Glyph]) => {
-          const count = to === "/" && waiting > 0 ? waiting : null;
+          const count = to === "/approvals" && waiting > 0 ? waiting : null;
           return (
             <DockItem key={to} active={to === props.current}>
               <Link

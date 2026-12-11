@@ -1,0 +1,309 @@
+// The run board: how each live strategy is doing, from facts already in the databases. The
+// account is what the strategy's host last published (`strategy_accounts`), the trading state
+// is the engine's (`trading_state`, where `*` is every strategy), today's orders are the
+// signer's own measure. Nothing here decides anything an order depends on: the gate and the
+// signer check every order themselves.
+import { parse } from "yaml";
+
+export type Trading = "ACTIVE" | "REDUCING" | "HALTED";
+
+export interface AccountRow {
+  strategy: string;
+  /** When the host last published, ISO. */
+  ts: string;
+  equity: string | null;
+  marginRatio: string | null;
+  positions: { instrument: string; contracts: string }[];
+}
+
+export interface TightenedRow {
+  strategy: string;
+  state: "HALTED" | "REDUCING";
+  reason: string;
+}
+
+/** A strategy put live, with what its approved version allows. */
+export interface LiveStrategy {
+  id: string;
+  /** Whether the supervisor runs it now (contracts/strategy_states.json `runs`). */
+  running: boolean;
+  /** The strategy's state word, for one that does not run yet. */
+  waiting: string | null;
+  /** The approved version's limits; null when the console cannot read the version. */
+  limits: { maxOrdersPerDay: number; maxOpenContracts: string } | null;
+  /** How often its host publishes the account (`sample_interval_secs` of its risk file). */
+  publishSecs: number | null;
+}
+
+export interface Usage {
+  label: "今日开单" | "持仓张数";
+  used: number;
+  cap: number;
+  /** At or past `WARN_AT` of the cap. */
+  near: boolean;
+}
+
+export interface Heartbeat {
+  /** Seconds since the host last published; null when it never has. */
+  ageSecs: number | null;
+  /** Two publish intervals without a word: the host has stopped. */
+  lost: boolean;
+}
+
+export interface RunRow {
+  id: string;
+  trading: Trading;
+  /** The engine's reason for a tightened state. */
+  reason: string | null;
+  running: boolean;
+  waiting: string | null;
+  positions: { instrument: string; contracts: string }[];
+  /** Contracts held, counted without sign, across instruments. */
+  contracts: number;
+  equity: string | null;
+  marginRatio: string | null;
+  heartbeat: Heartbeat;
+  usage: Usage[];
+}
+
+export interface Board {
+  /** The global state: every strategy at once. Null while it is ACTIVE. */
+  global: TightenedRow | null;
+  figures: {
+    /** Sum of the equity published; null when no strategy has published any. */
+    equity: number | null;
+    running: number;
+    total: number;
+    contracts: number;
+    /** Strategies not ACTIVE, the global state included. */
+    notActive: number;
+  };
+  rows: RunRow[];
+}
+
+export const WARN_AT = 0.8;
+
+const ORDER: Record<Trading, number> = { HALTED: 0, REDUCING: 1, ACTIVE: 3 };
+
+/** The tighter of the strategy's own state and the global one. */
+function tradingOf(
+  own: TightenedRow | undefined,
+  global: TightenedRow | null,
+): TightenedRow | null {
+  const rank = (t: TightenedRow | null | undefined) => (t ? ORDER[t.state] : ORDER.ACTIVE);
+  return rank(global) < rank(own) ? global : (own ?? null);
+}
+
+export function heartbeat(
+  account: AccountRow | undefined,
+  publishSecs: number | null,
+  now: number,
+) {
+  if (account === undefined) return { ageSecs: null, lost: false };
+  const ageSecs = Math.max(0, Math.floor((now - Date.parse(account.ts)) / 1000));
+  return { ageSecs, lost: publishSecs !== null && ageSecs > 2 * publishSecs };
+}
+
+export const heldContracts = (positions: { contracts: string }[]) =>
+  positions.reduce((sum, p) => sum + Math.abs(Number(p.contracts) || 0), 0);
+
+function usageOf(limits: LiveStrategy["limits"], ordersToday: number, contracts: number): Usage[] {
+  if (limits === null) return [];
+  const rows: Usage[] = [];
+  const add = (label: Usage["label"], used: number, cap: number) => {
+    if (!Number.isFinite(cap) || cap <= 0) return;
+    rows.push({ label, used, cap, near: used >= cap * WARN_AT });
+  };
+  add("今日开单", ordersToday, limits.maxOrdersPerDay);
+  add("持仓张数", contracts, Number(limits.maxOpenContracts));
+  return rows;
+}
+
+/** The usage nearest its cap, for a row that shows one. */
+export const fullest = (u: Usage[]): Usage | null =>
+  u.reduce<Usage | null>((a, b) => (a === null || b.used / b.cap > a.used / a.cap ? b : a), null);
+
+export function runBoard(input: {
+  strategies: LiveStrategy[];
+  accounts: AccountRow[];
+  tightened: TightenedRow[];
+  /** Opens the signer accepted on the current UTC day, by strategy. */
+  ordersToday: Record<string, number>;
+  now: number;
+}): Board {
+  const global = input.tightened.find((t) => t.strategy === "*") ?? null;
+  const accounts = new Map(input.accounts.map((a) => [a.strategy, a]));
+  const own = new Map(input.tightened.map((t) => [t.strategy, t]));
+  const rows = input.strategies.map((s): RunRow => {
+    const account = accounts.get(s.id);
+    const positions = account?.positions ?? [];
+    const contracts = heldContracts(positions);
+    const t = tradingOf(own.get(s.id), global);
+    return {
+      id: s.id,
+      trading: t?.state ?? "ACTIVE",
+      reason: t?.reason ?? null,
+      running: s.running,
+      waiting: s.waiting,
+      positions,
+      contracts,
+      equity: account?.equity ?? null,
+      marginRatio: account?.marginRatio ?? null,
+      heartbeat: s.running
+        ? heartbeat(account, s.publishSecs, input.now)
+        : heartbeat(undefined, null, 0),
+      usage: usageOf(s.limits, input.ordersToday[s.id] ?? 0, contracts),
+    };
+  });
+  // What needs the human first: halted, reducing, a host that stopped; then by name.
+  const rank = (r: RunRow) =>
+    r.trading !== "ACTIVE" ? ORDER[r.trading] : r.heartbeat.lost ? 2 : 3;
+  rows.sort((a, b) => rank(a) - rank(b) || a.id.localeCompare(b.id));
+  const equities = rows.map((r) => r.equity).filter((e): e is string => e !== null);
+  return {
+    global,
+    figures: {
+      equity: equities.length === 0 ? null : equities.reduce((s, e) => s + Number(e), 0),
+      running: rows.filter((r) => r.running && !r.heartbeat.lost).length,
+      total: rows.length,
+      contracts: rows.reduce((s, r) => s + r.contracts, 0),
+      notActive: rows.filter((r) => r.trading !== "ACTIVE").length,
+    },
+    rows,
+  };
+}
+
+/** One thing on the run board that waits for the human, most pressing first. */
+export interface Need {
+  key: string;
+  tone: "bad" | "warn";
+  title: string;
+  /** Where the human handles it. */
+  to:
+    | { kind: "approve"; id: string }
+    | { kind: "approvals" }
+    | { kind: "strategies" }
+    | { kind: "run"; id: string };
+  at: string | null;
+}
+
+export const TRADING_WORD: Record<Trading, string> = {
+  ACTIVE: "正常",
+  REDUCING: "只减仓",
+  HALTED: "已停止交易",
+};
+
+export function needs(
+  board: Board,
+  waiting: { orders: { id: string; title: string; at: string }[]; versions: number },
+): Need[] {
+  const out: Need[] = [];
+  if (board.global !== null) {
+    out.push({
+      key: "global",
+      tone: board.global.state === "HALTED" ? "bad" : "warn",
+      title: `全部策略${TRADING_WORD[board.global.state]} · ${board.global.reason}`,
+      to: { kind: "strategies" },
+      at: null,
+    });
+  }
+  for (const r of board.rows) {
+    if (r.trading !== "ACTIVE" && board.global === null) {
+      out.push({
+        key: `state:${r.id}`,
+        tone: r.trading === "HALTED" ? "bad" : "warn",
+        title: `${r.id} ${TRADING_WORD[r.trading]}${r.reason ? ` · ${r.reason}` : ""}`,
+        to: { kind: "strategies" },
+        at: null,
+      });
+    } else if (r.heartbeat.lost) {
+      out.push({
+        key: `beat:${r.id}`,
+        tone: "bad",
+        title: `${r.id} 心跳中断`,
+        to: { kind: "run", id: r.id },
+        at: null,
+      });
+    }
+  }
+  for (const o of waiting.orders) {
+    out.push({
+      key: `order:${o.id}`,
+      tone: "warn",
+      title: o.title,
+      to: { kind: "approve", id: o.id },
+      at: o.at,
+    });
+  }
+  if (waiting.versions > 0) {
+    out.push({
+      key: "versions",
+      tone: "warn",
+      title: `${waiting.versions} 个策略版本待审核`,
+      to: { kind: "approvals" },
+      at: null,
+    });
+  }
+  return out;
+}
+
+/** `sample_interval_secs` of a risk file's text: how often its host publishes the account. */
+export function publishSecsOf(riskText: string | null): number | null {
+  if (riskText === null) return null;
+  let n: unknown;
+  try {
+    n = (parse(riskText) as { sample_interval_secs?: unknown } | null)?.sample_interval_secs;
+  } catch {
+    return null;
+  }
+  return typeof n === "number" && Number.isInteger(n) && n > 0 ? n : null;
+}
+
+/** What an item's order does, as the run pages name it. */
+export const KIND_WORD: Record<string, string> = {
+  open: "开仓",
+  close: "平仓",
+  reprice: "改价",
+  cancel: "撤单",
+};
+
+/** A signer receipt's status, as the run pages name it. */
+export const RECEIPT_WORD: Record<string, string> = {
+  accepted: "已签名",
+  rejected: "被拒",
+  sent: "已发送",
+  working: "挂单中",
+  filled: "已成交",
+  canceled: "已撤单",
+  expired: "已过期",
+  voided: "已撤回",
+  held: "暂缓",
+  applied: "已生效",
+  undone: "已撤销",
+  refused: "被拒",
+  chain_head: "链头",
+};
+
+/** A heartbeat in words: how long ago the host last published. */
+export function beatText(h: Heartbeat): string {
+  if (h.ageSecs === null) return "—";
+  if (h.ageSecs < 60) return `${h.ageSecs} 秒前`;
+  if (h.ageSecs < 3600) return `${Math.floor(h.ageSecs / 60)} 分钟前`;
+  return `${Math.floor(h.ageSecs / 3600)} 小时前`;
+}
+
+/** A strategy's state on the board: the engine's first, then whether its host is alive. */
+export function runState(r: RunRow): {
+  tone: "danger" | "warning" | "neutral" | "success";
+  word: string;
+} {
+  if (r.trading !== "ACTIVE")
+    return { tone: r.trading === "HALTED" ? "danger" : "warning", word: TRADING_WORD[r.trading] };
+  if (!r.running) return { tone: "neutral", word: r.waiting ?? "未运行" };
+  if (r.heartbeat.lost) return { tone: "danger", word: "心跳中断" };
+  return { tone: "success", word: "运行中" };
+}
+
+/** A strategy's positions on one line. */
+export const positionsText = (r: RunRow): string =>
+  r.positions.map((p) => `${p.instrument} ${p.contracts}`).join(" · ");

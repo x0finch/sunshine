@@ -23,8 +23,10 @@ import {
 } from "@sunshine/signer/contracts";
 import { errors, validator } from "@sunshine/signer/schema";
 import type { Json } from "../json.ts";
+import { publishSecsOf, type LiveStrategy } from "../run-board.ts";
 import {
   deriveState,
+  stateText,
   readKeyInUse,
   runs,
   tradeKeyInUse,
@@ -37,6 +39,7 @@ import type {
   ConsoleTables,
   OrderRequestRow,
   PendingItem,
+  RecentReceipt,
   ReceiptRow,
   RegistrationRow,
   Rejection,
@@ -668,6 +671,50 @@ export class ConsoleService {
         clean,
       );
     }
+  }
+
+  // The run board ---------------------------------------------------------------------------
+
+  /** A strategy put live, with its approved version's limits and its host's publish interval. */
+  private async live(s: StrategyRow): Promise<LiveStrategy> {
+    const facts = await this.factsOf(s);
+    const running = facts !== null && runs(facts);
+    const manifest = await this.approvedManifest(s);
+    const risk = manifest === null ? null : await this.t.riskFile(manifest.risk.name);
+    return {
+      id: s.id,
+      running,
+      waiting: running ? null : stateText(stateFrom(facts)),
+      limits:
+        manifest === null
+          ? null
+          : {
+              maxOrdersPerDay: manifest.limits.max_orders_per_day,
+              maxOpenContracts: manifest.limits.max_open_contracts,
+            },
+      publishSecs: publishSecsOf(risk?.text ?? null),
+    };
+  }
+
+  /**
+   * What the run board is made of, read at one instant: the strategies put live, their accounts,
+   * the engine's tightened states and the opens the signer accepted today (UTC, its own day).
+   */
+  async runBoard(now: Date = new Date()) {
+    const put = (await this.t.strategies()).filter((s) => s.kind === "agent" && s.enabled);
+    const [strategies, accounts, tightened, ordersToday] = await Promise.all([
+      Promise.all(put.map((s) => this.live(s))),
+      this.t.accounts(),
+      this.t.tightened(),
+      this.t.opensAcceptedOn(now.toISOString().slice(0, 10)),
+    ]);
+    return { strategies, accounts, tightened, ordersToday, now: now.toISOString() };
+  }
+
+  /** The latest receipts of every strategy, or of one, for the run pages. */
+  async recentReceipts(strategy?: string): Promise<RecentReceipt[]> {
+    if (strategy !== undefined && !STRATEGY_ID.test(strategy)) throw notFound(strategy);
+    return this.t.recentReceipts(strategy === undefined ? 10 : 20, strategy);
   }
 
   async humanOrders(id: string): Promise<OrderView[]> {

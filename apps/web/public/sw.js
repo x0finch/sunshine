@@ -92,7 +92,7 @@ main{max-width:56rem;margin:0 auto;padding:32px 20px calc(128px + env(safe-area-
 <body>
 <aside><div class="mark">Sunshine</div>
 <nav class="nav" aria-label="主导航">
-<span data-to="/">审批</span><span data-to="/strategies">策略</span><span data-to="/keys">密钥</span><span data-to="/agents">Agents</span><span data-to="/passkey">通行密钥</span>
+<span data-to="/">运行</span><span data-to="/approvals">审批</span><span data-to="/strategies">策略</span><span data-to="/keys">密钥</span><span data-to="/agents">Agents</span><span data-to="/passkey">通行密钥</span>
 </nav></aside>
 <div class="page">
 <main>
@@ -100,7 +100,7 @@ main{max-width:56rem;margin:0 auto;padding:32px 20px calc(128px + env(safe-area-
 <div><div class="row"><div class="bar" style="width:66%"></div><div class="bar badge"></div></div><div class="row"><div class="bar" style="width:50%"></div><div class="bar badge"></div></div><div class="row"><div class="bar" style="width:60%"></div><div class="bar badge"></div></div></div>
 </main>
 </div>
-<div class="bottom" aria-hidden="true"><span data-to="/"></span><span data-to="/strategies"></span><span data-to="/keys"></span><span data-to="/agents"></span><span data-to="/passkey"></span><span></span></div>
+<div class="bottom" aria-hidden="true"><span data-to="/"></span><span data-to="/approvals"></span><span data-to="/strategies"></span><span data-to="/keys"></span><span data-to="/agents"></span><span data-to="/passkey"></span><span></span></div>
 <script>
 (() => {
   const path = location.pathname;
@@ -111,7 +111,8 @@ main{max-width:56rem;margin:0 auto;padding:32px 20px calc(128px + env(safe-area-
     document.title = "登录 · Sunshine";
   } else {
     const tabs = [...document.querySelectorAll(".nav span")];
-    const on = tabs.find((t) => t.dataset.to !== "/" && (path === t.dataset.to || path.startsWith(t.dataset.to + "/"))) || tabs[0];
+    const under = path.startsWith("/approve/") || path.startsWith("/manifest/") ? "/approvals" : "/";
+    const on = tabs.find((t) => t.dataset.to !== "/" && (path === t.dataset.to || path.startsWith(t.dataset.to + "/"))) || tabs.find((t) => t.dataset.to === under);
     on.classList.add("on");
     document.querySelector('.bottom span[data-to="' + on.dataset.to + '"]').classList.add("on");
     document.title = on.textContent + " · Sunshine";
