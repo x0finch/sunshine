@@ -44,6 +44,7 @@ import type {
   Assertion,
   ConsoleTables,
   OrderRequestRow,
+  HeldItem,
   PendingItem,
   RecentOrder,
   ReceiptRow,
@@ -550,6 +551,34 @@ export class ConsoleService {
     );
     const gone = new Set(refused.map((r) => r.target));
     return waiting.filter((p) => !gone.has(p.id));
+  }
+
+  /**
+   * Orders the human approved that the signer still holds (#72), with the hold as this console
+   * estimates it and the server's clock, for the approvals page to count down and undo.
+   */
+  async held(
+    now: Date = new Date(),
+  ): Promise<{ holdSecs: number; now: string; items: HeldItem[] }> {
+    return {
+      holdSecs: approvalHoldSecs(),
+      now: now.toISOString(),
+      items: await this.t.heldItems(),
+    };
+  }
+
+  /**
+   * An undo of an order's approval in its hold, by the human named (#72): recorded in
+   * request_undos under the item's id, with no signature, and the signer voids the order if it
+   * still holds it. Only an order the signer still holds can be undone here.
+   */
+  async undoApproval(item: unknown, by: string): Promise<void> {
+    if (typeof item !== "string" || !HASH.test(item)) throw bad("bad item id");
+    if (by.trim() === "") throw bad("an undo names who undid it");
+    if (!(await this.t.heldItems()).some((h) => h.id === item)) {
+      throw bad("this order is no longer in its hold");
+    }
+    await this.t.insertUndo(item, by);
   }
 
   /** An item waiting for approval, or one the human rejected; null for anything else. */

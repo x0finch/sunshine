@@ -131,6 +131,27 @@ export function holdLeft(at: string, holdSecs: number, now: number): number {
   return Math.max(0, Math.ceil((Date.parse(at) + holdSecs * 1000 - now) / 1000));
 }
 
+/**
+ * Where an order the human approved stands on the approvals page (#72). Held: this console's
+ * estimate of the signer's hold has not run out, and its row counts down and undoes it. Undone:
+ * the human undid it and the signer has not voided it yet. Waiting: the estimate ran out and the
+ * signer has not placed it yet. Once the signer writes its next receipt the order leaves the list.
+ */
+export type ApprovalStage =
+  | { kind: "held"; left: number }
+  | { kind: "undone" }
+  | { kind: "waiting" };
+
+export function approvalStage(
+  a: { approvedAt: string; undone: boolean },
+  holdSecs: number,
+  now: number,
+): ApprovalStage {
+  if (a.undone) return { kind: "undone" };
+  const left = holdLeft(a.approvedAt, holdSecs, now);
+  return left > 0 ? { kind: "held", left } : { kind: "waiting" };
+}
+
 /** Who holds each request: a close both, a limit change the signer, the rest the supervisor. */
 export const WRITERS: Record<HeldRequest["kind"], Writer[]> = {
   close: ["signer", "supervisor"],

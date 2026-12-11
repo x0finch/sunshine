@@ -1,21 +1,36 @@
-import { buttonVariants } from "@sunshine/ui/components/motion/button";
+import { Button, buttonVariants, StatefulButton } from "@sunshine/ui/components/motion/button";
 import { SharedLayoutBg } from "@sunshine/ui/components/motion/shared-layout-bg";
 import { cn } from "@sunshine/ui/lib/utils";
-import { Link, createFileRoute } from "@tanstack/react-router";
-import { useEffect, useState, type FocusEvent, type MouseEvent, type ReactNode } from "react";
+import { Link, createFileRoute, useRouter } from "@tanstack/react-router";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FocusEvent,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 import { Badge } from "@/components/badge";
-import { Empty, PageHead } from "@/components/page";
+import { Empty, PageHead, Section } from "@/components/page";
+import { useServerNow } from "@/components/run-controls";
 import { ago } from "@/lib/ago";
 import { agentLabel, enableRow, type EnableRow } from "@/lib/enable-row";
 import { MODE } from "@/lib/manifest";
 import { pendingRow } from "@/lib/pending-row";
-import { listEnableRequests, listPending } from "@/lib/server/console-fns";
+import { approvalStage, waitingWord } from "@/lib/requests";
+import { listEnableRequests, listHeld, listPending, undoApproval } from "@/lib/server/console-fns";
+import type { HeldItem } from "@/lib/server/tables";
+import { useAction } from "@/lib/use-action";
 import { head } from "@/lib/titles";
 
 export const Route = createFileRoute("/_authed/approvals")({
   loader: async () => {
-    const [items, requests] = await Promise.all([listPending(), listEnableRequests()]);
-    return { items, requests };
+    const [items, requests, held] = await Promise.all([
+      listPending(),
+      listEnableRequests(),
+      listHeld(),
+    ]);
+    return { items, requests, held };
   },
   head,
   component: Pending,
@@ -80,7 +95,7 @@ const REVIEW = buttonVariants({
 });
 
 function Pending() {
-  const { items, requests } = Route.useLoaderData();
+  const { items, requests, held } = Route.useLoaderData();
   // Hashed in the browser; until then a request's row shows no code.
   const [rows, setRows] = useState<Map<string, EnableRow>>(new Map());
   useEffect(() => {
@@ -149,6 +164,85 @@ function Pending() {
           })}
         </SharedLayoutBg>
       )}
+      {held.items.length > 0 && <Held items={held.items} holdSecs={held.holdSecs} now={held.now} />}
     </>
+  );
+}
+
+/**
+ * Orders the human approved that the signer still holds (#72): each counts the hold down and can
+ * be undone with no signature, as in Telegram. The countdown is this console's estimate from the
+ * signer's `accepted` receipt; the signer's own clock decides. An order leaves the list once the
+ * signer places it or voids it.
+ */
+function Held(props: { items: HeldItem[]; holdSecs: number; now: string }) {
+  const router = useRouter();
+  const action = useAction();
+  const now = useServerNow(props.now);
+  const stages = props.items.map((item) => ({ item, s: approvalStage(item, props.holdSecs, now) }));
+
+  // When a hold ends, read again; while an order waits for the signer, read again every few
+  // seconds until it leaves the list.
+  const holding = stages.filter((x) => x.s.kind === "held").length;
+  const waiting = stages.some((x) => x.s.kind !== "held");
+  const was = useRef(holding);
+  useEffect(() => {
+    if (holding < was.current) void router.invalidate();
+    was.current = holding;
+  }, [holding, router]);
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setInterval(() => void router.invalidate(), 3000);
+    return () => clearInterval(timer);
+  }, [waiting, router]);
+
+  const undo = (id: string) =>
+    action.run(
+      `undo:${id}`,
+      async () => {
+        await undoApproval({ data: id });
+        await router.invalidate();
+      },
+      "sending",
+    );
+
+  return (
+    <Section title="已批准，等待下单" aside={`批准后 ${props.holdSecs} 秒内可撤销`}>
+      <ul aria-label="已批准，等待下单" className="-mx-3 flex flex-col lg:-mx-4">
+        {stages.map(({ item, s }) => {
+          const { text, line } = pendingRow(item);
+          return (
+            <li key={item.id} data-testid="held-approval" className="px-3 py-4 lg:px-4">
+              <div className="flex items-center gap-4">
+                <Item
+                  kind={<Badge>订单</Badge>}
+                  title={text}
+                  meta={line === null ? "无法读取" : <span className="font-mono">{line}</span>}
+                  when={ago(item.approvedAt, now)}
+                  review={
+                    s.kind === "held" ? (
+                      <StatefulButton
+                        variant="secondary"
+                        className="shrink-0"
+                        {...action.button(`undo:${item.id}`)}
+                        onClick={() => void undo(item.id)}
+                      >
+                        撤销
+                        <span className="font-mono tabular-nums text-muted-foreground">{`· ${s.left} s`}</span>
+                      </StatefulButton>
+                    ) : (
+                      <Button variant="secondary" className="shrink-0" disabled>
+                        {s.kind === "undone" ? "已撤销" : waitingWord(["signer"])}
+                      </Button>
+                    )
+                  }
+                />
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      {action.error !== null && <p className="text-sm text-destructive">{action.error}</p>}
+    </Section>
   );
 }

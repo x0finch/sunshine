@@ -1401,6 +1401,52 @@ describe("pause, close and undo from the run page (#72)", () => {
     ]);
   });
 
+  test("lists the orders the signer holds after approval, and undoes only one it still holds", async () => {
+    const strategy = id("Remote");
+    const expires_at = new Date(Date.now() + 60_000).toISOString();
+    const ts = new Date().toISOString();
+    const held = await host.place(strategy, "req-00000011", { kind: "open" }, { expires_at });
+    const placed = await host.place(strategy, "req-00000012", { kind: "open" }, { expires_at });
+    const letThrough = await host.place(strategy, "req-00000013", { kind: "open" }, { expires_at });
+    const waiting = await host.place(strategy, "req-00000014", { kind: "open" }, { expires_at });
+    await host.receipt(held, "accepted", { ts });
+    await host.receipt(placed, "accepted", { ts });
+    await host.receipt(placed, "sent", { ts });
+    await host.receipt(letThrough, "accepted", { ts, detail: "let through under close request" });
+
+    const mine = (list: { id: string }[]) =>
+      list.map((h) => h.id).filter((x) => [held, placed, letThrough, waiting].includes(x));
+    const before = await console_.held();
+    expect(mine(before.items)).toEqual([held]);
+    expect(before.items.find((h) => h.id === held)).toEqual(
+      expect.objectContaining({ approvedAt: ts, undone: false }),
+    );
+    expect(before.holdSecs).toBeGreaterThan(0);
+
+    for (const other of [placed, letThrough, waiting]) {
+      expect(await refusal(console_.undoApproval(other, "console:user-1"))).toEqual([
+        400,
+        "this order is no longer in its hold",
+      ]);
+    }
+    expect(await refusal(console_.undoApproval("not-an-id", "console:user-1"))).toEqual([
+      400,
+      "bad item id",
+    ]);
+    await console_.undoApproval(held, "console:user-1");
+    await console_.undoApproval(held, "console:user-2");
+    expect(
+      await items("SELECT request, undone_by FROM request_undos WHERE request = ANY($1)", [
+        [held, placed, letThrough, waiting],
+      ]),
+    ).toEqual([{ request: held, undone_by: "console:user-1" }]);
+    expect((await console_.held()).items.find((h) => h.id === held)?.undone).toBe(true);
+
+    // Once the signer voids it, it leaves the list.
+    await host.receipt(held, "voided", { ts, detail: "approval undone" });
+    expect(mine((await console_.held()).items)).toEqual([]);
+  });
+
   test("shows what the signer and the supervisor each said became of a request", async () => {
     const strategy = await live();
     const close = await buildCloseRequest(strategy, position);

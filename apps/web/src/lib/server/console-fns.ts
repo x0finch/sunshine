@@ -239,6 +239,20 @@ export const undoRequest = createServerFn({ method: "POST" })
     await shown(() => consoleService().undoRequest(data, `console:${user}`));
   });
 
+/** Orders the human approved that the signer still holds, to count down and undo (#72). */
+export const listHeld = createServerFn({ method: "GET" }).handler(async () => {
+  await signedIn();
+  return shown(() => consoleService().held());
+});
+
+/** No passkey: undoing an order's approval in its hold keeps it off the venue (#72). */
+export const undoApproval = createServerFn({ method: "POST" })
+  .validator((id: string) => id)
+  .handler(async ({ data }) => {
+    const user = await requireHuman();
+    await shown(() => consoleService().undoApproval(data, `console:${user}`));
+  });
+
 /** The run board's facts; the page puts them together (lib/run-board.ts). */
 export const getRunBoard = createServerFn({ method: "GET" }).handler(async () => {
   await signedIn();

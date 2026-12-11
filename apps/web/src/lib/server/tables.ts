@@ -131,6 +131,14 @@ export interface StateChange {
   act: "pause" | "resume" | "close" | null;
 }
 
+/** An order the human approved that the signer still holds before placing it (#72). */
+export interface HeldItem extends PendingItem {
+  /** When the signer wrote its `accepted` receipt, by the signer's clock. */
+  approvedAt: string;
+  /** Whether a human undid the approval (request_undos). */
+  undone: boolean;
+}
+
 export interface ReceiptRow {
   item: string;
   status: string;
@@ -194,6 +202,12 @@ export interface ConsoleTables {
   riskFile(name: string): Promise<{ name: string; hash: string; text: string } | null>;
 
   pending(): Promise<PendingItem[]>;
+  /**
+   * Orders approved in the last 15 minutes whose only receipt is the signer's `accepted`, written
+   * at approval: what it still holds before placing them, oldest first. A close let through under
+   * a close request (an `accepted` with a detail) and a cancel go out at once and are left out.
+   */
+  heldItems(): Promise<HeldItem[]>;
   /** One item as the item store has it, whatever became of it since. */
   item(id: string): Promise<PendingItem | null>;
   /** Whether an approval names the item: the signer acts on it whatever the console says. */
@@ -582,6 +596,34 @@ export class PgConsoleTables implements ConsoleTables {
       id: r.id,
       body: r.body as { [key: string]: Json },
       submittedAt: iso(r.submittedAt),
+    }));
+  }
+
+  async heldItems(): Promise<HeldItem[]> {
+    const result = await this.store.execute(sql`
+      SELECT i.id, i.body, i.submitted_at, r.body ->> 'ts' AS approved_at,
+        EXISTS (SELECT 1 FROM request_undos u WHERE u.request = i.id) AS undone
+      FROM receipts r JOIN items i ON i.id = r.body ->> 'item'
+      WHERE r.body ->> 'status' = 'accepted' AND NOT r.body ? 'detail'
+        AND i.body -> 'action' ->> 'kind' <> 'cancel'
+        AND r.written_at > now() - interval '15 minutes'
+        AND NOT EXISTS (
+          SELECT 1 FROM receipts later
+          WHERE later.body ->> 'item' = i.id AND later.seq > r.seq)
+      ORDER BY r.seq`);
+    type Row = {
+      id: string;
+      body: { [key: string]: Json };
+      submitted_at: Date | string;
+      approved_at: string;
+      undone: boolean;
+    };
+    return (result.rows as Row[]).map((r) => ({
+      id: r.id,
+      body: r.body,
+      submittedAt: iso(r.submitted_at),
+      approvedAt: r.approved_at,
+      undone: r.undone,
     }));
   }
 

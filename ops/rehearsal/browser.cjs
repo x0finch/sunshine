@@ -374,6 +374,13 @@ async function darkPass(page, name, shot, ready) {
   caption = "Approved: the item left the list";
   await approve.click();
   await page.waitForURL(`${base}/approvals`);
+  // The signer holds it now: the list shows it under 已批准，等待下单 with 撤销 until it is placed.
+  // The rehearsal's hold is 2 s, so the row may be gone already; it is shown, not checked.
+  const heldRow = page.getByTestId("held-approval").first();
+  if (await heldRow.waitFor({ timeout: 3000 }).then(() => true, () => false)) {
+    log("held approval on the approvals page:", (await heldRow.innerText()).replace(/\s+/g, " ").trim());
+    await page.screenshot({ path: `${dir}/6a-held.png` });
+  }
   await page.waitForTimeout(1500);
   await showCaption(page);
   await pause(page, 2000);
