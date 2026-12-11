@@ -117,6 +117,11 @@ async function runBoard(page, strategy, shot) {
   await page.waitForURL(`${base}/run/${strategy}`);
   await say(page, `${strategy}: positions, limits, health and its latest receipts`);
   await page.screenshot({ path: `${dir}/${shot}-run-page.png`, fullPage: true });
+  await page.getByRole("link", { name: "全部订单和回执", exact: true }).click();
+  await page.waitForURL(`${base}/run/${strategy}/orders`);
+  await say(page, `${strategy}: every order and each step it went through`);
+  await page.screenshot({ path: `${dir}/${shot}-orders.png`, fullPage: true });
+  await page.goto(`${base}/run/${strategy}`);
   // The same two pages at phone size, then back to the desktop window.
   await page.setViewportSize({ width: 390, height: 844 });
   await page.reload();
