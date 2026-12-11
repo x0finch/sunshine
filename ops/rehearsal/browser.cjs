@@ -117,6 +117,15 @@ async function runBoard(page, strategy, shot) {
   await page.waitForURL(`${base}/run/${strategy}`);
   await say(page, `${strategy}: positions, limits, health and its latest receipts`);
   await page.screenshot({ path: `${dir}/${shot}-run-page.png`, fullPage: true });
+  // The same two pages at phone size, then back to the desktop window.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload();
+  await page.getByText("最近订单", { exact: true }).first().waitFor({ timeout: 15000 });
+  await page.screenshot({ path: `${dir}/${shot}-run-page-phone.png`, fullPage: true });
+  await page.goto(`${base}/`);
+  await page.getByRole("table", { name: "策略" }).waitFor({ timeout: 15000 });
+  await page.screenshot({ path: `${dir}/${shot}-run-board-phone.png`, fullPage: true });
+  await page.setViewportSize({ width: 1280, height: 800 });
 }
 
 (async () => {
