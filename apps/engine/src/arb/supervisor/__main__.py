@@ -42,6 +42,7 @@ from arb.supervisor.cgroups import Cgroups
 from arb.supervisor.envelope import intake_key
 from arb.supervisor.hosted import HostedLauncher
 from arb.supervisor.intake import PgKeyRequestTables, PgRefusals, ReadKeyIntake
+from arb.supervisor.library import LibraryIntake, PgLibraryTables
 from arb.supervisor.procs import Supervisor, child_env
 from arb.supervisor.remote import RemoteLauncher
 from arb.supervisor.resume import EngineResumes, PgResumeTables, PgTradingStates, to_restart
@@ -190,22 +191,41 @@ def run() -> None:
         ),
     )
     demo = os.environ.get("ARB_ENV", "demo").lower() != "live"
+    supervisor_intake_key = intake_key(_required("SUPERVISOR_INTAKE_KEY"))
+    check_key = lambda key: key_config(key.api_key, key.secret, key.passphrase, demo)  # noqa: E731
+    # Library keys are held and reported only: no strategy process receives one yet.
+    library = LibraryIntake(
+        PgLibraryTables(main_dsn),
+        secrets,
+        supervisor_intake_key,
+        approval_passkey,
+        now,
+        check_key,
+        lambda text: outbox.message(text),
+    )
     intake = ReadKeyIntake(
         PgKeyRequestTables(item_store),
         secrets,
         tables,
-        intake_key(_required("SUPERVISOR_INTAKE_KEY")),
+        supervisor_intake_key,
         approval_passkey,
         book.approved_manifest,
         now,
-        lambda key: key_config(key.api_key, key.secret, key.passphrase, demo),
+        check_key,
         PgRefusals(main_dsn),
         lambda text: outbox.message(text),
+        library,
     )
     engine_item_store = _required("ITEM_STORE_ENGINE_URL")
     # Root only to start children: every child drops to an unprivileged uid first.
     outbox = Outbox(os.environ.get("TELEGRAM_BOT_TOKEN"), os.environ.get("TELEGRAM_CHAT_ID"))
     outbox.start()
+    try:
+        held = [s for s in library.start() if s.state == "stored"]
+        log.info(f"key library: {len(held)} read-only keys held")
+    except Exception:
+        # Off the order path: no library key is in use yet.
+        log.exception("the key library could not be read")
     supervisor = Supervisor(PgHalts(main_dsn), now, sandbox.unprivileged_spawn, outbox.message)
     metrics_port = int(os.environ.get("METRICS_PORT", "9091"))
     ports: dict[str, int] = {}
