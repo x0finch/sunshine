@@ -23,6 +23,7 @@ import { Route as AuthedKeysStrategyRouteImport } from './routes/_authed/keys_.$
 import { Route as AuthedManifestHashRouteImport } from './routes/_authed/manifest.$hash'
 import { Route as AuthedRunIdRouteImport } from './routes/_authed/run.$id'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
+import { Route as AuthedRunIdOrdersRouteImport } from './routes/_authed/run.$id_.orders'
 
 const AuthedRoute = AuthedRouteImport.update({
   id: '/_authed',
@@ -93,6 +94,11 @@ const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
   path: '/api/auth/$',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AuthedRunIdOrdersRoute = AuthedRunIdOrdersRouteImport.update({
+  id: '/run/$id_/orders',
+  path: '/run/$id/orders',
+  getParentRoute: () => AuthedRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof AuthedIndexRoute
@@ -108,6 +114,7 @@ export interface FileRoutesByFullPath {
   '/manifest/$hash': typeof AuthedManifestHashRoute
   '/run/$id': typeof AuthedRunIdRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/run/$id/orders': typeof AuthedRunIdOrdersRoute
 }
 export interface FileRoutesByTo {
   '/login': typeof LoginRoute
@@ -123,6 +130,7 @@ export interface FileRoutesByTo {
   '/manifest/$hash': typeof AuthedManifestHashRoute
   '/run/$id': typeof AuthedRunIdRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/run/$id/orders': typeof AuthedRunIdOrdersRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -140,6 +148,7 @@ export interface FileRoutesById {
   '/_authed/manifest/$hash': typeof AuthedManifestHashRoute
   '/_authed/run/$id': typeof AuthedRunIdRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/_authed/run/$id_/orders': typeof AuthedRunIdOrdersRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -157,6 +166,7 @@ export interface FileRouteTypes {
     | '/manifest/$hash'
     | '/run/$id'
     | '/api/auth/$'
+    | '/run/$id/orders'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/login'
@@ -172,6 +182,7 @@ export interface FileRouteTypes {
     | '/manifest/$hash'
     | '/run/$id'
     | '/api/auth/$'
+    | '/run/$id/orders'
   id:
     | '__root__'
     | '/_authed'
@@ -188,6 +199,7 @@ export interface FileRouteTypes {
     | '/_authed/manifest/$hash'
     | '/_authed/run/$id'
     | '/api/auth/$'
+    | '/_authed/run/$id_/orders'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -297,6 +309,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiAuthSplatRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/_authed/run/$id_/orders': {
+      id: '/_authed/run/$id_/orders'
+      path: '/run/$id/orders'
+      fullPath: '/run/$id/orders'
+      preLoaderRoute: typeof AuthedRunIdOrdersRouteImport
+      parentRoute: typeof AuthedRoute
+    }
   }
 }
 
@@ -311,6 +330,7 @@ interface AuthedRouteChildren {
   AuthedKeysStrategyRoute: typeof AuthedKeysStrategyRoute
   AuthedManifestHashRoute: typeof AuthedManifestHashRoute
   AuthedRunIdRoute: typeof AuthedRunIdRoute
+  AuthedRunIdOrdersRoute: typeof AuthedRunIdOrdersRoute
 }
 
 const AuthedRouteChildren: AuthedRouteChildren = {
@@ -324,6 +344,7 @@ const AuthedRouteChildren: AuthedRouteChildren = {
   AuthedKeysStrategyRoute: AuthedKeysStrategyRoute,
   AuthedManifestHashRoute: AuthedManifestHashRoute,
   AuthedRunIdRoute: AuthedRunIdRoute,
+  AuthedRunIdOrdersRoute: AuthedRunIdOrdersRoute,
 }
 
 const AuthedRouteWithChildren =

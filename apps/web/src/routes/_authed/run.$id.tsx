@@ -1,22 +1,41 @@
+import { LineChart } from "@sunshine/ui/components/charts/line-chart";
+import { Tabs, TabsList, TabsTrigger } from "@sunshine/ui/components/motion/tabs";
 import { cn } from "@sunshine/ui/lib/utils";
-import { Link, createFileRoute } from "@tanstack/react-router";
+import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { Badge } from "@/components/badge";
 import { OrderList } from "@/components/order-list";
 import { DetailHead, Empty, Section } from "@/components/page";
 import { Row, Rows } from "@/components/rows";
 import { Muted, PHONE, Table, Td, Tr } from "@/components/table";
-import { beatText, btc, runBoard, runState } from "@/lib/run-board";
-import { getRunBoard, listRecentOrders } from "@/lib/server/console-fns";
+import { ago } from "@/lib/ago";
+import {
+  beatText,
+  btc,
+  change,
+  changeTone,
+  runBoard,
+  runState,
+  signedBtc,
+  TRADING_WORD,
+  type Trading,
+} from "@/lib/run-board";
+import { axisLabel, isRange, RANGES, type Range } from "@/lib/run-history";
+import { getRunBoard, getRunHistory, listRecentOrders } from "@/lib/server/console-fns";
 import { head } from "@/lib/titles";
 import { useRefresh } from "@/lib/use-refresh";
 
 export const Route = createFileRoute("/_authed/run/$id")({
-  loader: async ({ params }) => {
-    const [facts, recent] = await Promise.all([
+  // The curve's range is in the address, so a reload and a shared link keep it.
+  validateSearch: (q: Record<string, unknown>): { range?: Range } =>
+    isRange(q.range) && q.range !== "7d" ? { range: q.range } : {},
+  loaderDeps: ({ search }) => ({ range: search.range ?? "7d" }),
+  loader: async ({ params, deps }) => {
+    const [facts, recent, history] = await Promise.all([
       getRunBoard(),
       listRecentOrders({ data: params.id }),
+      getRunHistory({ data: { id: params.id, range: deps.range } }),
     ]);
-    return { facts, recent };
+    return { facts, recent, history };
   },
   head,
   component: Run,
@@ -24,10 +43,17 @@ export const Route = createFileRoute("/_authed/run/$id")({
 
 const BACK = { to: "/", label: "运行" } as const;
 
+const STATE_TONE: Record<Trading, "success" | "warning" | "danger"> = {
+  ACTIVE: "success",
+  REDUCING: "warning",
+  HALTED: "danger",
+};
+
 /** One live strategy: what it holds, how near its limits it is, whether its host is alive. */
 function Run() {
-  const { facts, recent } = Route.useLoaderData();
+  const { facts, recent, history } = Route.useLoaderData();
   const { id } = Route.useParams();
+  const navigate = useNavigate();
   useRefresh();
   // The server's clock at the read, so the server's markup and the browser's agree.
   const now = Date.parse(facts.now);
@@ -40,6 +66,8 @@ function Run() {
       </>
     );
   const state = runState(r);
+  const today = change(r.equity, history.opening ?? undefined);
+  const range = history.range;
 
   return (
     <>
@@ -48,6 +76,66 @@ function Run() {
         title={<span className="font-mono">{id}</span>}
         badge={<Badge tone={state.tone}>{state.word}</Badge>}
       />
+
+      <Section title="权益">
+        <div className="grid grid-cols-2 gap-x-6 gap-y-8">
+          <div className="flex min-w-0 flex-col gap-1">
+            <span className="text-sm text-muted-foreground">权益</span>
+            <span className="truncate font-mono text-2xl font-semibold tabular-nums">
+              {btc(r.equity)}
+            </span>
+          </div>
+          <div className="flex min-w-0 flex-col gap-1">
+            <span className="text-sm text-muted-foreground">今日权益变化</span>
+            <span
+              className={cn(
+                "truncate font-mono text-2xl font-semibold tabular-nums",
+                changeTone(today),
+              )}
+            >
+              {signedBtc(today)}
+            </span>
+          </div>
+        </div>
+        <Tabs
+          value={range}
+          onValueChange={(v) =>
+            void navigate({
+              to: "/run/$id",
+              params: { id },
+              search: v === "7d" ? {} : { range: v as Range },
+              replace: true,
+            })
+          }
+        >
+          <TabsList>
+            {(Object.keys(RANGES) as Range[]).map((k) => (
+              <TabsTrigger key={k} value={k}>
+                {RANGES[k].label}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </Tabs>
+        {history.curve.length < 2 ? (
+          <Empty>还没有足够的权益记录</Empty>
+        ) : (
+          <LineChart
+            label="权益曲线"
+            variant="area"
+            categories={history.curve.map((p) => axisLabel(p.ts, range))}
+            series={[
+              {
+                id: "equity",
+                name: "权益",
+                color: "var(--chart-1)",
+                values: history.curve.map((p) => p.equity),
+              },
+            ]}
+            formatValue={(v) => btc(v)}
+            formatTick={(v) => v.toFixed(4)}
+          />
+        )}
+      </Section>
 
       <Section title="持仓">
         {r.positions.length === 0 ? (
@@ -101,9 +189,6 @@ function Run() {
               {r.running && !r.heartbeat.reported ? "未上报" : beatText(r.heartbeat)}
             </span>
           </Row>
-          <Row label="权益" mono>
-            {btc(r.equity)}
-          </Row>
           <Row label="保证金率" mono>
             {r.marginRatio ?? "—"}
           </Row>
@@ -117,8 +202,37 @@ function Run() {
         )}
       </Section>
 
+      <Section title="状态变化">
+        {history.states.length === 0 ? (
+          <Empty>没有状态记录</Empty>
+        ) : (
+          <Table label="状态变化" cols="7rem minmax(0,1fr) 7rem" phoneCols="minmax(0,1fr) auto">
+            {history.states.map((c) => (
+              <Tr key={`${c.ts}-${c.state}`}>
+                <Td className={PHONE.side}>
+                  <Badge tone={STATE_TONE[c.state as Trading] ?? "neutral"}>
+                    {TRADING_WORD[c.state as Trading] ?? c.state}
+                  </Badge>
+                </Td>
+                <Td className={PHONE.title}>
+                  <span className="min-w-0 break-words">{c.reason === "" ? "—" : c.reason}</span>
+                </Td>
+                <Td className={cn(PHONE.meta, "lg:justify-end")}>
+                  <span suppressHydrationWarning className="text-xs text-muted-foreground">
+                    {ago(c.ts, now)}
+                  </span>
+                </Td>
+              </Tr>
+            ))}
+          </Table>
+        )}
+      </Section>
+
       <Section title="最近订单">
         <OrderList label="最近订单" orders={recent} now={now} />
+        <Link to="/run/$id/orders" params={{ id }} className="text-sm underline">
+          全部订单和回执
+        </Link>
       </Section>
     </>
   );
