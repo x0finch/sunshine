@@ -111,7 +111,7 @@ function Layout() {
     <AnimatedSidebarProvider>
       <Sidebar {...nav} />
       <AnimatedSidebarInset>
-        <div className="mx-auto flex w-full max-w-4xl flex-col gap-10 px-5 pt-8 pb-32 md:px-12 md:py-10">
+        <div className="mx-auto flex w-full max-w-4xl flex-col gap-10 px-5 pt-8 pb-[calc(8rem+env(safe-area-inset-bottom))] md:px-12 md:py-10">
           <Outlet />
         </div>
       </AnimatedSidebarInset>
