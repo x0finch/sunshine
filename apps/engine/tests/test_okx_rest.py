@@ -7,7 +7,8 @@ from decimal import Decimal
 import httpx
 import pytest
 
-from arb.runtime.okx_rest import OkxError, OkxRest
+from arb.runtime import okx_rest
+from arb.runtime.okx_rest import DeadKey, OkxError, OkxRest, key_config
 from arb.runtime.poller import VenuePoller
 
 H = 3_600_000
@@ -172,3 +173,47 @@ def test_an_instrument_id_the_venue_does_not_list_is_unknown_not_an_outage() -> 
     assert rest.instrument("BTC-USD-261223-90000-P.OKX", "BTC-USD") is None
     with pytest.raises(OkxError):
         rest.instrument("BTC-USD-261223-90000-P", "BTC-USD")
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "answer"),
+    [
+        (
+            200,
+            {"code": "0", "msg": "", "data": [{"uid": "448811", "perm": "read_only"}]},
+            {"uid": "448811", "perm": "read_only"},
+        ),
+        (
+            401,
+            {"code": "50111", "msg": "Invalid OK-ACCESS-KEY", "data": []},
+            DeadKey("OKX does not know the key"),
+        ),
+        (
+            401,
+            {"code": "50110", "msg": "", "data": []},
+            DeadKey("the key's IP whitelist does not admit this machine"),
+        ),
+        (200, {"code": "50119", "msg": "", "data": []}, DeadKey("OKX says the key does not exist")),
+        # Our own clock, a rate limit, a busy venue: no answer about the key.
+        (401, {"code": "50102", "msg": "Timestamp request expired", "data": []}, None),
+        (429, {"code": "50011", "msg": "Rate limit reached", "data": []}, None),
+        (503, {"code": "50001", "msg": "", "data": []}, None),
+    ],
+)
+def test_a_key_check_tells_a_key_okx_refuses_from_no_answer(
+    monkeypatch: pytest.MonkeyPatch, status: int, body: dict, answer: object
+) -> None:
+    def get(url: str, **_: object) -> httpx.Response:
+        assert url.endswith("/api/v5/account/config")
+        return httpx.Response(status, json=body)
+
+    monkeypatch.setattr(okx_rest.httpx, "get", get)
+    assert key_config("k", "s", "p", demo=True) == answer
+
+
+def test_a_key_check_without_a_connection_is_no_answer(monkeypatch: pytest.MonkeyPatch) -> None:
+    def get(url: str, **_: object) -> httpx.Response:
+        raise httpx.ConnectError("down")
+
+    monkeypatch.setattr(okx_rest.httpx, "get", get)
+    assert key_config("k", "s", "p", demo=True) is None

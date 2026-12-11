@@ -21,6 +21,7 @@ import pytest
 
 from arb.items.codec import body_hash
 from arb.items.contracts import key_id, library_status_problems, manifest_hash
+from arb.runtime.okx_rest import DeadKey
 from arb.supervisor.agents import prepare
 from arb.supervisor.bindings import KeyBindings, ReadKeys
 from arb.supervisor.envelope import ApiKey, intake_key
@@ -60,20 +61,23 @@ def other_manifest(**over: Any) -> dict[str, Any]:
 
 class Venue:
     """What OKX says of each key (`/api/v5/account/config`), by API key; a key in `silent`
-    gets no answer."""
+    gets no answer, one in `dead` an error code saying it cannot be used."""
 
     def __init__(self) -> None:
         self.answers: dict[str, dict[str, str]] = {}
         self.silent: set[str] = set()
+        self.dead: dict[str, str] = {}
         self.asked: list[str] = []
 
     def says(self, api_key: str, **over: str) -> None:
         self.answers[api_key] = {**self.answers.get(api_key, {}), **over}
 
-    def config(self, key: ApiKey) -> dict[str, str] | None:
+    def config(self, key: ApiKey) -> dict[str, str] | DeadKey | None:
         self.asked.append(key.api_key)
         if key.api_key in self.silent:
             return None
+        if key.api_key in self.dead:
+            return DeadKey(self.dead[key.api_key])
         return {
             "perm": "read_only",
             "ip": "",
@@ -316,7 +320,7 @@ REFUSALS = [
     "a bad passkey",
     "expired",
     "replayed",
-    "a trade slot sent to the supervisor",
+    "expires too late",
     "a strategy that is not live",
     "a key the venue says can withdraw",
 ]
@@ -352,9 +356,9 @@ def test_a_binding_that_does_not_hold_leaves_the_slot_as_it_was(s: Supervisor, c
         s.bind(s.binding({"main-read": first}, nonce="3"))
         assert s.handed() == READ_API
         before = s.alerts[:]
-    if case == "a trade slot sent to the supervisor":
-        binding = s.binding({"main-read": second, "main-trade": key_id("test-trade")})
-        rows = ["main-trade", "main-read"]
+    if case == "expires too late":
+        # Held back by the console: one that expires more than 15 minutes ahead.
+        binding = s.binding({"main-read": second}, expires_at="2026-12-09T09:15:01Z")
     if case == "a strategy that is not live":
         s.strategies.enabled.discard(SID)
     if case == "a key the venue says can withdraw":
@@ -550,3 +554,92 @@ def test_a_version_2_key_for_a_slot_once_bound_is_refused(s: Supervisor) -> None
         )
     ]
     assert s.handed() == READ_API
+
+
+def test_a_trade_slot_row_sent_to_the_supervisor_is_ignored_and_does_not_use_the_binding_up(
+    s: Supervisor,
+) -> None:
+    kid = s.add(READ_API)
+    binding = s.binding({"main-read": kid, "main-trade": key_id("test-trade")})
+    assert s.bind(binding, ["main-trade"]) == []
+    assert s.requests.items == []
+    assert "交易密钥槽发到了监管进程" in s.alerts[-1]
+    assert s.handed() is None
+    # The same signed binding's read row still decides.
+    assert s.bind(binding, ["main-read"]) == [SID]
+    assert s.handed() == READ_API
+
+
+def test_a_trade_slot_row_next_to_the_read_slots_leaves_only_the_read_slot_to_decide(
+    s: Supervisor,
+) -> None:
+    kid = s.add(READ_API)
+    binding = s.binding({"main-read": kid, "main-trade": key_id("test-trade")})
+    assert s.bind(binding, ["main-trade", "main-read"]) == [SID]
+    assert s.handed() == READ_API
+    assert not any("只读密钥绑定被拒绝" in a for a in s.alerts)
+
+
+def test_a_binding_delivered_again_after_it_applied_is_not_refused(s: Supervisor) -> None:
+    kid = s.add(READ_API)
+    binding = s.binding({"main-read": kid})
+    s.bind(binding)
+    before = s.alerts[:]
+    assert s.bind(binding) == []
+    assert s.requests.items == []
+    assert s.alerts == before
+    assert s.handed() == READ_API
+
+
+def test_a_key_revoked_at_okx_stops_the_process_at_the_next_recheck(s: Supervisor) -> None:
+    kid = s.add(READ_API)
+    s.bind(s.binding({"main-read": kid}))
+    s.venue.dead[READ_API] = "OKX does not know the key"
+    s.clock.at = NOW + HOUR
+    assert s.tick() == [SID]
+    status = s.status(kid)
+    assert status is not None and library_status_problems(status) == []
+    assert (status["state"], status["reason"], status["bound"]) == (
+        "venue_refused",
+        "OKX does not know the key",
+        None,
+    )
+    assert s.handed() is None and s.waits() == "waits for read keys: main-read"
+
+
+def test_an_answer_the_status_cannot_show_is_still_checked(s: Supervisor) -> None:
+    kid = s.add(READ_API)
+    s.bind(s.binding({"main-read": kid}))
+    # An account type the status contract does not take: every check passes, the key stays.
+    s.venue.says(READ_API, type="custody")
+    s.clock.at = NOW + HOUR
+    assert s.tick() == []
+    assert s.handed() == READ_API
+    assert s.status(kid)["reason"] == (  # type: ignore[index]
+        "OKX's answer about the key does not fit the status contract"
+    )
+    # The same answer showing the key can trade refuses it.
+    s.venue.says(READ_API, perm="read_only,trade")
+    s.clock.at = NOW + 2 * HOUR
+    assert s.tick() == [SID]
+    assert s.status(kid)["state"] == "venue_refused"  # type: ignore[index]
+    assert s.status(kid)["reason"] == "the key can trade"  # type: ignore[index]
+    assert s.handed() is None
+
+
+def test_a_refused_remove_of_a_bound_key_cannot_be_replayed_after_the_take_off(
+    s: Supervisor,
+) -> None:
+    kid = s.add(READ_API)
+    s.bind(s.binding({"main-read": kid}))
+    remove = remove_request(kid)
+    s.ask(remove)
+    s.tick()
+    assert "of an enabled strategy" in s.alerts[-1]
+    s.strategies.enabled.discard(SID)
+    # The console delivers the same signed remove again once the strategy is off.
+    s.ask(remove)
+    assert s.tick() == []
+    assert "request already used" in s.alerts[-1]
+    assert s.status(kid)["state"] == "stored"  # type: ignore[index]
+    assert s.read_keys.read_key(SID, "main-read") is not None

@@ -18,6 +18,7 @@ from referencing import Registry, Resource
 
 from arb.items.contracts import manifest_hash, read_slots
 from arb.obs import zh
+from arb.runtime.okx_rest import DeadKey
 from arb.supervisor import passkey
 from arb.supervisor.envelope import ApiKey, check_request, open_envelope
 from arb.supervisor.secrets import SecretStore, SecretTables
@@ -104,24 +105,26 @@ class PgRefusals:
             )
 
 
-KeyCheck = Callable[[ApiKey], Mapping[str, Any] | None]
+# The venue's answer about a key: its account, a definite "cannot be used", or None.
+KeyAnswer = Mapping[str, Any] | DeadKey | None
+KeyCheck = Callable[[ApiKey], KeyAnswer]
 
 
-def read_key_refusal(config: Mapping[str, Any] | None, subaccount_uid: str) -> str | None:
+def read_key_refusal(config: KeyAnswer, subaccount_uid: str) -> str | None:
     """Why the venue's answer about a key rules it out of a read slot (docs/findings.md).
 
     `uid` is the account the key belongs to and `mainUid` its main account; the reason names
     which check failed and nothing the venue reported.
     """
     refusal = library_read_key_refusal(config)
-    if refusal is not None or config is None:
+    if refusal is not None or not isinstance(config, Mapping):
         return refusal
     if str(config.get("uid", "")) != subaccount_uid:
         return "the key is not of the manifest's subaccount (uid)"
     return None
 
 
-def library_read_key_refusal(config: Mapping[str, Any] | None) -> str | None:
+def library_read_key_refusal(config: KeyAnswer) -> str | None:
     """Why the venue's answer rules a key out of the supervisor's library, before any binding.
 
     A key sealed to the supervisor is read-only and a subaccount's; which subaccount is
@@ -129,6 +132,8 @@ def library_read_key_refusal(config: Mapping[str, Any] | None) -> str | None:
     """
     if config is None:
         return "OKX did not answer the key check"
+    if isinstance(config, DeadKey):
+        return config.reason
     perms = {p.strip() for p in str(config.get("perm", "")).split(",")}
     if "withdraw" in perms:
         return "the key can withdraw"

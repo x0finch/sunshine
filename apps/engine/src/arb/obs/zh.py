@@ -602,6 +602,14 @@ def library_key_not_answered(fingerprint: str) -> str:
     return f"🔑 密钥库只读密钥复查时交易所无应答，继续使用 · {fingerprint}"
 
 
+def library_key_unreportable(fingerprint: str) -> str:
+    return f"🔑 密钥库只读密钥复查通过，但交易所的应答无法显示，继续使用 · {fingerprint}"
+
+
+def read_key_binding_foreign_row(strategy: str, slot: str) -> str:
+    return f"🔑 密钥绑定中的交易密钥槽发到了监管进程，已忽略（由签名机决定） · {strategy} · {slot}"
+
+
 def read_key_bound(strategy: str, slot: str, fingerprint: str) -> str:
     return f"🔑 只读密钥已绑定 · {strategy} · {slot}\n指纹 {fingerprint}"
 

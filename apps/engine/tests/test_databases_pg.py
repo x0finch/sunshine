@@ -539,6 +539,13 @@ def test_the_key_library_is_held_across_a_restart_and_the_console_reads_only_its
     first = supervisor(tables=tables, p=p)
     first.ask(READ_ADD["request"])
     first.intake.tick()
+    with psycopg.connect(main_db) as conn:
+        # Read now: a later request's mark prunes used ids already expired by the database's
+        # clock, and the vector's expiry is in the past.
+        used = conn.execute(
+            "SELECT count(*) FROM key_requests_used WHERE id = %s", (READ_ADD["request"]["id"],)
+        ).fetchone()
+    assert used == (1,)
     # A request that does not verify leaves the held key's row as it is.
     first.ask(add_request("test-library-swapped-key", named_id=READ_KEY_ID))
     first.intake.tick()
@@ -551,11 +558,7 @@ def test_the_key_library_is_held_across_a_restart_and_the_console_reads_only_its
     held = restarted.held_key()
     assert held is not None and held.secret == READ_ADD["opened"]["secret"]
     with psycopg.connect(main_db) as conn:
-        used = conn.execute(
-            "SELECT count(*) FROM key_requests_used WHERE id = %s", (READ_ADD["request"]["id"],)
-        ).fetchone()
         sealed = conn.execute("SELECT sealed FROM library_keys").fetchone()
-    assert used == (1,)
     assert sealed is not None and READ_ADD["opened"]["secret"] not in sealed[0]
     # A key the venue says can trade is refused, and only its status is written.
     restarted.venue.perm = "read_only,trade"

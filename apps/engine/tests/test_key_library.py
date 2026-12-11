@@ -25,6 +25,7 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 from arb.items.codec import body_hash
 from arb.items.contracts import key_id, library_status_problems
+from arb.runtime.okx_rest import DeadKey
 from arb.supervisor.envelope import ApiKey, envelope_hash, intake_key
 from arb.supervisor.intake import KeyRequestRow, ReadKeyIntake
 from arb.supervisor.library import Binding, LibraryIntake, LibraryTables, Status
@@ -44,15 +45,19 @@ MASTER = "22" * 32
 
 
 class Venue:
-    """What OKX says of a key (`/api/v5/account/config`); None when it does not answer."""
+    """What OKX says of a key (`/api/v5/account/config`); None when it does not answer, and
+    `dead` when it answers with an error code saying the key cannot be used."""
 
     def __init__(self, perm: str | None = "read_only", uid: str = "448811") -> None:
         self.perm = perm
         self.uid = uid
+        self.dead: DeadKey | None = None
         self.asked: list[str] = []
 
-    def config(self, key: ApiKey) -> dict[str, str] | None:
+    def config(self, key: ApiKey) -> dict[str, str] | DeadKey | None:
         self.asked.append(key.fingerprint())
+        if self.dead is not None:
+            return self.dead
         if self.perm is None:
             return None
         return {
@@ -250,7 +255,8 @@ def remove_request(kid: str = READ_KEY_ID, nonce: str = "f" * 32) -> dict[str, A
         "key_id": kid,
         "recipient": "supervisor",
         "nonce": nonce,
-        "expires_at": "2026-12-09T09:20:00Z",
+        # Within the holders' 15 minutes, as the console's 10.
+        "expires_at": "2026-12-09T09:10:00Z",
     }
     return {"id": body_hash(body), "body": body}
 
@@ -464,3 +470,51 @@ def test_a_venue_answer_the_status_cannot_show_is_refused() -> None:
     assert status is not None and library_status_problems(status) == []
     assert status["reason"] == "OKX's answer about the key does not fit the status contract"
     assert status["reported"] is None
+
+
+def test_a_key_okx_says_cannot_be_used_is_refused_and_the_add_is_used_up() -> None:
+    s = supervisor()
+    s.venue.dead = DeadKey("OKX does not know the key")
+    s.ask(READ_ADD["request"])
+    s.intake.tick()
+    assert s.held_key() is None
+    assert s.status()["reason"] == "OKX does not know the key"  # type: ignore[index]
+    # Answered again with the key fixed, the same signed add does not pass.
+    s.venue.dead = None
+    s.ask(READ_ADD["request"])
+    s.intake.tick()
+    assert s.held_key() is None
+    assert s.status()["reason"] == "request already used"  # type: ignore[index]
+
+
+def test_an_add_okx_did_not_answer_for_is_not_used_up() -> None:
+    s = supervisor(Venue(None))
+    s.ask(READ_ADD["request"])
+    s.intake.tick()
+    assert s.held_key() is None
+    s.venue.perm = "read_only"
+    s.ask(READ_ADD["request"])
+    s.intake.tick()
+    assert s.status()["state"] == "stored"  # type: ignore[index]
+
+
+def test_an_add_or_remove_that_expires_more_than_15_minutes_ahead_is_refused() -> None:
+    s = supervisor()
+    far = add_request(READ_ADD["opened"]["apiKey"], nonce="3" * 32)
+    far["body"]["expires_at"] = "2026-12-09T09:15:01Z"
+    far["id"] = body_hash(far["body"])
+    s.ask(far)
+    s.intake.tick()
+    assert s.held_key() is None
+    assert s.status()["reason"] == "expires too late"  # type: ignore[index]
+    assert s.venue.asked == []
+    s.ask(READ_ADD["request"])
+    s.intake.tick()
+    assert s.held_key() is not None
+    late = remove_request(nonce="4" * 32)
+    late["body"]["expires_at"] = "2026-12-09T09:15:01Z"
+    late["id"] = body_hash(late["body"])
+    s.ask(late)
+    s.intake.tick()
+    assert s.held_key() is not None
+    assert "expires too late" in s.alerts[-1]

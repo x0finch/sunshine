@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, Protocol
 
 import psycopg
@@ -21,13 +21,18 @@ from arb.items.contracts import library_key_problems, library_status_problems, o
 from arb.obs import zh
 from arb.supervisor import passkey
 from arb.supervisor.envelope import open_envelope
-from arb.supervisor.intake import KeyCheck, KeyRequestRow, library_read_key_refusal
+from arb.supervisor.intake import KeyAnswer, KeyCheck, KeyRequestRow, library_read_key_refusal
 from arb.supervisor.secrets import SecretStore
 
 if TYPE_CHECKING:
     from arb.supervisor.bindings import KeyBindings
 
 log = logging.getLogger(__name__)
+
+# The longest a library add, remove or binding may stay usable, as for registrations and
+# resumes (strategies.py, resume.py): one the console held back is not acted on much later.
+MAX_LIFETIME = timedelta(minutes=15)
+NO_ANSWER = "OKX did not answer the key check"
 
 STATUS_COLUMNS = (
     "key_id, state, reason, checked_at, request, uid, is_main, perm, ip, okx_label, acct_type, "
@@ -91,10 +96,10 @@ def _split(value: Any) -> tuple[str, ...]:
     return tuple(dict.fromkeys(p.strip() for p in str(value or "").split(",") if p.strip()))
 
 
-def reported(config: Mapping[str, Any] | None) -> Reported | None:
-    """The venue's answer as labels; None when it did not answer or its answer does not fit
-    the status contract."""
-    if config is None:
+def reported(config: KeyAnswer) -> Reported | None:
+    """The venue's answer as labels; None when it did not answer, said the key cannot be used,
+    or its answer does not fit the status contract."""
+    if not isinstance(config, Mapping):
         return None
     uid = str(config.get("uid", ""))
     labels = Reported(
@@ -350,10 +355,14 @@ class LibraryIntake:
         expires = datetime.fromisoformat(body["expires_at"].replace("Z", "+00:00"))
         if expires <= self._now():
             return self._refused(row, key_id, "expired")
+        if expires - self._now() > MAX_LIFETIME:
+            return self._refused(row, key_id, "expires too late")
         if self._tables.used(row.id):
             return self._refused(row, key_id, "request already used")
         if not passkey.verify(row.id, row.assertion, self._passkey):
             return self._refused(row, key_id, "passkey did not verify")
+        # The human signed it: from here a refusal uses the request up, unless OKX did not
+        # answer, as at the signer.
         if body["action"] == "remove":
             return self._remove(row, key_id, expires)
         if row.envelope is None:
@@ -366,18 +375,20 @@ class LibraryIntake:
         try:
             key = open_envelope(envelope, self._key, "supervisor")
         except Exception:
-            return self._refused(row, key_id, "envelope did not open")
+            return self._refused(row, key_id, "envelope did not open", used=expires)
         problem = opened_key_problem(row.body, key.api_key)
         if problem is not None:
-            return self._refused(row, key_id, problem)
+            return self._refused(row, key_id, problem, used=expires)
         config = self._check_key(key)
+        if config is None:
+            # Not used up: the venue not answering may pass on a later attempt.
+            return self._refused(row, key_id, NO_ANSWER)
         labels = reported(config)
         refusal = library_read_key_refusal(config)
         if refusal is None and labels is None:
             refusal = "OKX's answer about the key does not fit the status contract"
         if refusal is not None:
-            # Not marked used: the venue not answering may pass on a later attempt.
-            return self._refused(row, key_id, refusal, labels)
+            return self._refused(row, key_id, refusal, labels, used=expires)
         bound = None if self.bindings is None else self.bindings.active_for(key_id)
         status = Status(
             key_id,
@@ -400,7 +411,9 @@ class LibraryIntake:
     def _remove(self, row: KeyRequestRow, key_id: str, expires: datetime) -> str:
         refusal = self._bound_refusal(key_id)
         if refusal is not None:
-            return self._refused(row, key_id, refusal)
+            # Used up: replayed after the strategy is taken off, it would remove the key
+            # without a fresh signature.
+            return self._refused(row, key_id, refusal, used=expires)
         held = key_id in self._tables.sealed()
         reason = None if held else "the key was not in the library"
         bound = None if self.bindings is None else self.bindings.active_for(key_id)
@@ -424,10 +437,14 @@ class LibraryIntake:
         key_id: str | None,
         reason: str,
         labels: Reported | None = None,
+        used: datetime | None = None,
     ) -> str:
         """A refusal stores nothing. It is a status row only for a well-formed request to the
         supervisor about a key it does not hold: an unchecked record never changes what a held
-        key's row says."""
+        key's row says. `used`, the request's expiry, uses the request up: given once the
+        passkey verified, it never passes later."""
+        if used is not None:
+            self._tables.mark_used(row.id, used)
         if key_id is not None:
             status = Status(key_id, "refused", reason, self._now(), row.id, labels)
             # Off the key's path: the request is refused whether or not this is recorded.

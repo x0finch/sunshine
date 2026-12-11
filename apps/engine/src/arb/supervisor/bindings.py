@@ -22,7 +22,7 @@ from arb.obs import zh
 from arb.supervisor import passkey
 from arb.supervisor.envelope import ApiKey
 from arb.supervisor.intake import KeyCheck, KeyRequestRow, library_read_key_refusal
-from arb.supervisor.library import Binding, LibraryTables, Status, reported
+from arb.supervisor.library import MAX_LIFETIME, Binding, LibraryTables, Status, reported
 from arb.supervisor.secrets import SecretStore
 
 log = logging.getLogger(__name__)
@@ -32,6 +32,7 @@ DEFAULT_RECHECK = timedelta(hours=1)
 NO_ANSWER = "OKX did not answer the key check"
 NOT_ANSWERED = "OKX did not answer the last re-check"
 OTHER_UID = "the key is not of the manifest's subaccount (uid)"
+UNREPORTABLE = "OKX's answer about the key does not fit the status contract"
 
 
 class Refused(Exception):
@@ -135,6 +136,15 @@ class KeyBindings:
         first = rows[0]
         body = first.body
         strategy = str(body.get("strategy", "")) if isinstance(body, dict) else ""
+        rows = self._own_rows(rows)
+        if not rows:
+            return "ignored: no read slot of the binding reached the supervisor"
+        if any(b.request == first.id for b in self._tables.bindings()) and self._tables.used(
+            first.id
+        ):
+            # Delivered again after it applied: its slots were bound, so it is not refused.
+            log.warning(f"key binding {first.id[:12]}: delivered again after it applied")
+            return "ignored: the binding already applied"
         try:
             outcome = self._bind(rows)
         except Refused as r:
@@ -145,6 +155,31 @@ class KeyBindings:
             return f"refused: {r.reason}"
         self._changed.add(strategy)
         return outcome
+
+    def _own_rows(self, rows: list[KeyRequestRow]) -> list[KeyRequestRow]:
+        """The rows for read slots, or for slots this holder cannot place. A row for a slot the
+        strategy's manifest gives trade permission is the signer's to decide: it is left out
+        with an alert, and neither refuses nor uses up the binding here."""
+        own: list[KeyRequestRow] = []
+        for r in rows:
+            body = r.body if isinstance(r.body, dict) else {}
+            strategy = body.get("strategy")
+            keys = body.get("keys")
+            manifest = (
+                None
+                if not isinstance(strategy, str)
+                else (self._live(strategy) or self._approved(strategy))
+            )
+            permission = (
+                None
+                if manifest is None
+                else next((k["permission"] for k in manifest["keys"] if k["slot"] == r.role), None)
+            )
+            if isinstance(keys, dict) and r.role in keys and permission == "trade":
+                self._alert(zh.read_key_binding_foreign_row(str(strategy), r.role))
+                continue
+            own.append(r)
+        return own
 
     def _bind(self, rows: list[KeyRequestRow]) -> str:
         first = rows[0]
@@ -158,6 +193,8 @@ class KeyBindings:
         expires = datetime.fromisoformat(body["expires_at"].replace("Z", "+00:00"))
         if expires <= self._now():
             raise Refused("expired", False)
+        if expires - self._now() > MAX_LIFETIME:
+            raise Refused("expires too late", False)
         if self._tables.used(first.id):
             raise Refused("request already used", False)
         if not passkey.verify(first.id, first.assertion, self._passkey):
@@ -196,7 +233,11 @@ class KeyBindings:
                 # Not used up: the venue not answering may pass on a later attempt.
                 raise Refused(f"read key {kid[:12]} refused: {NO_ANSWER}", False)
             refusal = library_read_key_refusal(config)
-            if refusal is None and str(config.get("uid", "")) != manifest["subaccount_uid"]:
+            if (
+                refusal is None
+                and isinstance(config, Mapping)
+                and str(config.get("uid", "")) != manifest["subaccount_uid"]
+            ):
                 refusal = OTHER_UID
             labels = reported(config)
             if refusal is None and labels is None:
@@ -251,10 +292,12 @@ class KeyBindings:
 
     def _recheck(self) -> None:
         """Asks the venue about every held key, once per interval. A definite refusal takes
-        the key out of use: it can withdraw or trade, is not read-only, is a main account's,
-        is of another account than when it was added or than its slot's subaccount. Its
-        binding ends, and only a new binding puts it back. A venue that does not answer
-        changes nothing but the status's check time and reason."""
+        the key out of use: OKX says it cannot be used (contracts/okx_key_errors.json), it can
+        withdraw or trade, is not read-only, is a main account's, is of another account than
+        when it was added or than its slot's subaccount. Its binding ends, and only a new
+        binding puts it back. These are judged on the venue's raw answer, also one the status
+        cannot show. A venue that does not answer changes nothing but the status's check time
+        and reason."""
         now = self._now()
         if self._last_check is not None and now - self._last_check < self._every:
             return
@@ -270,33 +313,48 @@ class KeyBindings:
                 # Reported at start (`LibraryIntake.start`); it fills no slot.
                 continue
             config = self._check_key(key)
-            labels = reported(config)
-            if config is None or labels is None:
-                self._tables.update([replace(status, checked_at=now, reason=NOT_ANSWERED)], [])
-                if kid not in self._unanswered:
-                    self._unanswered.add(kid)
-                    self._alert(zh.library_key_not_answered(kid[:12]))
+            if config is None:
+                self._not_answered(status, now, NOT_ANSWERED)
                 continue
             self._unanswered.discard(kid)
             bound = self.active_for(kid)
             manifest = None if bound is None else self._approved(bound.strategy)
-            before = None if status.reported is None else status.reported.uid
+            labels = reported(config)
             refusal = library_read_key_refusal(config)
-            if refusal is None and before is not None and labels.uid != before:
-                refusal = "the key's account (uid) changed"
-            uid = None if manifest is None else manifest["subaccount_uid"]
-            if refusal is None and uid is not None and labels.uid != uid:
-                refusal = OTHER_UID
+            if refusal is None and isinstance(config, Mapping):
+                uid = str(config.get("uid", ""))
+                before = None if status.reported is None else status.reported.uid
+                if before is not None and uid != before:
+                    refusal = "the key's account (uid) changed"
+                elif manifest is not None and uid != manifest["subaccount_uid"]:
+                    refusal = OTHER_UID
+            if refusal is None and labels is None:
+                # Every check passed on an answer the status cannot show: kept, and said so.
+                self._not_answered(status, now, UNREPORTABLE)
+                continue
             if refusal is None:
                 fine = replace(status, checked_at=now, reason=None, reported=labels)
                 self._tables.update([fine], [])
                 continue
-            out = Status(kid, "venue_refused", refusal, now, status.request, labels, None)
+            out = Status(
+                kid, "venue_refused", refusal, now, status.request, labels or status.reported, None
+            )
             self._alert(zh.library_key_venue_refused(kid[:12], refusal))
             if bound is None:
                 self._tables.update([out], [])
             else:
                 self._end(bound, f"unbound: the venue refused the key: {refusal}", [out])
+
+    def _not_answered(self, status: Status, now: datetime, reason: str) -> None:
+        self._tables.update([replace(status, checked_at=now, reason=reason)], [])
+        if status.key_id not in self._unanswered:
+            self._unanswered.add(status.key_id)
+            fp = status.key_id[:12]
+            self._alert(
+                zh.library_key_not_answered(fp)
+                if reason == NOT_ANSWERED
+                else zh.library_key_unreportable(fp)
+            )
 
 
 class ReadKeys:
