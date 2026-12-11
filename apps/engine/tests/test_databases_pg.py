@@ -214,7 +214,7 @@ def test_the_console_role_reads_and_appends_what_it_shows_and_the_control_api_ro
         conn.execute("SELECT state, reason FROM trading_state")
         # It shows how equity and the trading state changed (#72 phase 2).
         conn.execute("SELECT count(*) FROM equity_snapshots")
-        conn.execute("SELECT count(*) FROM risk_events")
+        conn.execute("SELECT count(*) FROM trading_state_history")
         refused = []
         for statement in (
             "SELECT sealed FROM strategy_secrets",
@@ -527,6 +527,44 @@ def test_a_resume_never_overwrites_a_state_that_tightened_after_its_check(main_d
         alerts.append,
     )
     assert plain.tick() == ["SmaStrike-002"]
+
+
+def test_every_change_of_a_trading_state_is_kept_whoever_writes_it(main_db: str) -> None:
+    # Review of #72 phase 2: a monitor's tightening and a passkey resume alike, and no one edits it.
+    migrate(main_db)
+    store = PostgresStore(_as(main_db, "arb_strategy"), "Agent-001")
+    store.set_trading_state(TradingState.REDUCING, "drawdown")
+    store.set_trading_state(TradingState.REDUCING, "drawdown")  # the same again is no change
+    store.set_trading_state(TradingState.HALTED, "daily loss")
+    with psycopg.connect(_as(main_db, "arb_supervisor"), autocommit=True) as conn:
+        conn.execute(
+            "UPDATE trading_state SET state = 'ACTIVE', reason = 'resumed', updated_at = now() "
+            "WHERE strategy = 'Agent-001'"
+        )
+    with psycopg.connect(_as(main_db, "arb_console"), autocommit=True) as conn:
+        rows = conn.execute(
+            "SELECT strategy, state, reason FROM trading_state_history ORDER BY pos"
+        ).fetchall()
+    # The history starts with each state as the migration found it.
+    assert sorted(rows[:2]) == [("*", "ACTIVE", ""), ("SmaStrike-001", "ACTIVE", "")]
+    assert rows[2:] == [
+        ("Agent-001", "REDUCING", "drawdown"),
+        ("Agent-001", "HALTED", "daily loss"),
+        ("Agent-001", "ACTIVE", "resumed"),
+    ]
+    for role in ("arb_console", "arb_strategy", "arb_supervisor"):
+        for statement in (
+            "DELETE FROM trading_state_history",
+            "INSERT INTO trading_state_history (strategy, state, reason, changed_at) "
+            "VALUES ('Agent-001', 'ACTIVE', '', now())",
+        ):
+            with (
+                psycopg.connect(_as(main_db, role)) as conn,
+                pytest.raises(psycopg.errors.InsufficientPrivilege),
+            ):
+                conn.execute(statement)
+    with psycopg.connect(main_db) as conn, pytest.raises(psycopg.errors.RaiseException):
+        conn.execute("DELETE FROM trading_state_history")
 
 
 def test_the_key_library_is_held_across_a_restart_and_the_console_reads_only_its_status(

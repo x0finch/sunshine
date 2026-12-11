@@ -1,10 +1,13 @@
-// How a strategy's equity and trading state changed over time (#72 phase 2), from what its
-// host's risk monitor already records: `equity_snapshots` on each sample, `risk_events` on each
-// tightening. Nothing here is stored by the console.
-import type { EquityPoint, StateChange } from "./server/tables.ts";
+// How a strategy's equity and trading state changed over time (#72 phase 2): `equity_snapshots`,
+// which its host's risk monitor writes on each sample, and `trading_state_history`, which a
+// trigger writes on each change of `trading_state`. Nothing here is stored by the console.
+import type { EquityPoint } from "./server/tables.ts";
 
 /** The time zone the engine's Telegram messages use (`arb/obs/zh.py`); "today" starts there. */
 export const DISPLAY_TZ = "America/Vancouver";
+
+/** Says which midnight "today" counts from, beside a figure for today. */
+export const TODAY_NOTE = "自温哥华时间 0 点起";
 
 export const RANGES = {
   "1d": { label: "1 天", secs: 86_400, step: 300 },
@@ -74,16 +77,9 @@ export function axisLabel(ts: string, range: Range, tz: string = DISPLAY_TZ): st
   return range === "1d" ? time : `${two(w.mo)}-${two(w.d)} ${time}`;
 }
 
-/**
- * Each change of the strategy's trading state, newest first. Tightenings come from its risk
- * monitor's records. A resume is not recorded there, so the row as it is now is shown too when
- * it changed after the last tightening: that is the latest resume, or the state the strategy
- * started in.
- */
-export function stateHistory(tightenings: StateChange[], now: StateChange | null): StateChange[] {
-  if (now === null) return tightenings;
-  const last = tightenings[0];
-  // The monitor writes the row and its record within the same moment; a later write is news.
-  const newer = last === undefined || Date.parse(now.ts) - Date.parse(last.ts) > 5_000;
-  return newer ? [now, ...tightenings] : tightenings;
+/** An instant to the second on the wall clock of `tz`, for a history row: "06-15 03:00:05". */
+export function stamp(ts: string, tz: string = DISPLAY_TZ): string {
+  const w = wall(Date.parse(ts), tz);
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `${two(w.mo)}-${two(w.d)} ${two(w.h)}:${two(w.mi)}:${two(w.s)}`;
 }

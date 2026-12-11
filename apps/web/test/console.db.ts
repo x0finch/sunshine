@@ -1431,18 +1431,22 @@ describe("the run board (#72)", () => {
         [strategy, ts, equity],
       );
     }
-    await main(
-      "INSERT INTO risk_events (strategy, ts, rule, detail, outcome) VALUES " +
-        "($1, '2026-06-15T08:00:00Z', 'trading_state', 'loss', 'REDUCING'), " +
-        "($1, '2026-06-15T09:00:00Z', 'trading_state', 'margin', 'HALTED'), " +
-        "($1, '2026-06-15T09:30:00Z', 'leverage', 'too high', 'rejected')",
-      [strategy],
-    );
-    await main(
-      "INSERT INTO trading_state (strategy, state, reason, updated_at) " +
-        "VALUES ($1, 'ACTIVE', 'resumed', '2026-06-15T10:00:00Z')",
-      [strategy],
-    );
+    // As the writers of `trading_state` change it: the risk monitor tightens, the same state is
+    // written again (no change), the operator halts every strategy and lets them go, a passkey
+    // resumes this one. The trigger records each change.
+    const set = (who: string, state: string, reason: string, at: string) =>
+      main(
+        "INSERT INTO trading_state (strategy, state, reason, updated_at) VALUES ($1, $2, $3, $4) " +
+          "ON CONFLICT (strategy) DO UPDATE SET state = EXCLUDED.state, " +
+          "reason = EXCLUDED.reason, updated_at = EXCLUDED.updated_at",
+        [who, state, reason, at],
+      );
+    await set(strategy, "REDUCING", "loss", "2026-06-15T08:00:00Z");
+    await set(strategy, "HALTED", "margin", "2026-06-15T09:00:00Z");
+    await set(strategy, "HALTED", "margin", "2026-06-15T09:10:00Z");
+    await set("*", "HALTED", "operator: halt", "2026-06-15T09:20:00Z");
+    await set("*", "ACTIVE", "", "2026-06-15T09:40:00Z");
+    await set(strategy, "ACTIVE", "resumed", "2026-06-15T10:00:00Z");
 
     const now = new Date("2026-06-15T12:00:00Z");
     const history = await console_.runHistory(strategy, "1d", now);
@@ -1451,12 +1455,15 @@ describe("the run board (#72)", () => {
     expect(history.curve.map((p) => p.equity)).toEqual([1.0, 1.1, 1.2, 1.3, 1.25]);
     // Midnight in Vancouver (UTC-7 in June) was 07:00 UTC.
     expect(history.opening).toBe("1.2");
-    // The resume, then the tightenings newest first; not the rejected order.
-    expect(history.states.map((c) => [c.state, c.reason])).toEqual([
-      ["ACTIVE", "resumed"],
-      ["HALTED", "margin"],
-      ["REDUCING", "loss"],
+    // Every change newest first, those of '*' marked; the repeated write is not a change.
+    expect(history.states.slice(0, 5).map((c) => [c.state, c.reason, c.all, c.ts])).toEqual([
+      ["ACTIVE", "resumed", false, "2026-06-15T10:00:00.000Z"],
+      ["ACTIVE", "", true, "2026-06-15T09:40:00.000Z"],
+      ["HALTED", "operator: halt", true, "2026-06-15T09:20:00.000Z"],
+      ["HALTED", "margin", false, "2026-06-15T09:00:00.000Z"],
+      ["REDUCING", "loss", false, "2026-06-15T08:00:00.000Z"],
     ]);
+    expect(history.states.filter((c) => !c.all)).toHaveLength(3);
     // An hour a point over the week; an unknown range reads as a week.
     const week = await console_.runHistory(strategy, "1y", now);
     expect(week.range).toBe("7d");
@@ -1465,16 +1472,31 @@ describe("the run board (#72)", () => {
 
     const facts = await console_.runBoard(now);
     expect(facts.opening[strategy]).toBe("1.2");
-    expect(facts.trend.filter((p) => p.strategy === strategy).map((p) => p.equity)).toEqual([
+    const trend = (f: typeof facts) =>
+      f.trend.filter((p) => p.strategy === strategy).map((p) => p.equity);
+    expect(trend(facts)).toEqual(["1.0", "1.1", "1.3", "1.25"]);
+
+    // The week's trend is read at most once in five minutes, not on each 15 s refresh.
+    await main(
+      "INSERT INTO equity_snapshots (strategy, ts, equity, margin_ratio) VALUES ($1, $2, '1.4', 0.1)",
+      [strategy, "2026-06-15T11:59:00Z"],
+    );
+    expect(trend(await console_.runBoard(new Date("2026-06-15T12:04:00Z")))).toEqual([
       "1.0",
       "1.1",
       "1.3",
       "1.25",
     ]);
+    expect(trend(await console_.runBoard(new Date("2026-06-15T12:05:00Z")))).toEqual([
+      "1.0",
+      "1.1",
+      "1.3",
+      "1.4",
+    ]);
   });
 
   test("the console reads the history and never writes it", async () => {
-    for (const table of ["equity_snapshots", "risk_events"]) {
+    for (const table of ["equity_snapshots", "trading_state_history"]) {
       await asRole(store.mainAdmin, "arb_console", `SELECT count(*) FROM ${table}`);
       await expect(
         asRole(store.mainAdmin, "arb_console", `DELETE FROM ${table}`),

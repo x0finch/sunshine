@@ -1,7 +1,7 @@
 // The history of a strategy's state and returns (#72 phase 2), from what its host's risk
 // monitor records.
 import { describe, expect, test } from "vite-plus/test";
-import { axisLabel, curveOf, isRange, midnight, stateHistory } from "@/lib/run-history";
+import { axisLabel, curveOf, isRange, midnight, stamp } from "@/lib/run-history";
 import { titleOf } from "@/lib/titles";
 
 describe("today", () => {
@@ -53,25 +53,15 @@ describe("the equity curve", () => {
   });
 });
 
-describe("the state history", () => {
-  const halted = { ts: "2026-12-11T09:00:00.000Z", state: "HALTED", reason: "margin" };
-  const reducing = { ts: "2026-12-11T08:00:00.000Z", state: "REDUCING", reason: "loss" };
-
-  test("lists the tightenings newest first", () => {
-    expect(stateHistory([halted, reducing], { ...halted, ts: "2026-12-11T09:00:01.000Z" })).toEqual(
-      [halted, reducing],
-    );
+describe("a history row's time", () => {
+  test("is the date and time to the second on Vancouver's clock", () => {
+    // June: Vancouver is UTC-7.
+    expect(stamp("2026-06-15T10:00:05Z")).toBe("06-15 03:00:05");
+    expect(stamp("2026-06-15T06:59:59Z")).toBe("06-14 23:59:59");
   });
 
-  test("adds the row as it is now when it changed after the last tightening: a resume", () => {
-    const resumed = { ts: "2026-12-11T10:00:00.000Z", state: "ACTIVE", reason: "resumed by hz" };
-    expect(stateHistory([halted, reducing], resumed)).toEqual([resumed, halted, reducing]);
-  });
-
-  test("shows the row alone when nothing was ever tightened", () => {
-    const start = { ts: "2026-12-01T00:00:00.000Z", state: "ACTIVE", reason: "" };
-    expect(stateHistory([], start)).toEqual([start]);
-    expect(stateHistory([], null)).toEqual([]);
+  test("follows the zone it is given", () => {
+    expect(stamp("2026-01-15T17:04:00Z", "America/New_York")).toBe("01-15 12:04:00");
   });
 });
 

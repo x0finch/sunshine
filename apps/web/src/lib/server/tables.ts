@@ -108,11 +108,13 @@ export interface EquityPoint {
   equity: string;
 }
 
-/** One change of a strategy's trading state: a tightening its risk monitor recorded, or the row now. */
+/** One change of a trading state, as `trading_state_history` recorded it. */
 export interface StateChange {
   ts: string;
   state: string;
   reason: string;
+  /** A change of the row '*', which holds every strategy. */
+  all: boolean;
 }
 
 export interface ReceiptRow {
@@ -243,10 +245,8 @@ export interface ConsoleTables {
   equitySince(since: string, stepSecs: number, strategy?: string): Promise<EquityPoint[]>;
   /** Each strategy's first equity sample at or after an instant. */
   equityAt(since: string): Promise<Record<string, string>>;
-  /** The tightenings the strategy's risk monitor recorded, newest first. */
-  tightenings(strategy: string, limit: number): Promise<StateChange[]>;
-  /** The strategy's trading-state row as it is now; null when it has none. */
-  stateNow(strategy: string): Promise<StateChange | null>;
+  /** Each change of the strategy's trading state and of the row '*', newest first. */
+  stateChanges(strategy: string, limit: number): Promise<StateChange[]>;
 }
 
 const iso = (t: Date | string | null): string =>
@@ -908,20 +908,17 @@ export class PgConsoleTables implements ConsoleTables {
     return Object.fromEntries(rows.map((r) => [r.strategy, r.equity]));
   }
 
-  async tightenings(strategy: string, limit: number): Promise<StateChange[]> {
-    const rows = await this.rows<{ ts: Date; state: string; reason: string }>(
-      "SELECT ts, outcome AS state, detail AS reason FROM risk_events " +
-        "WHERE strategy = $1 AND rule = 'trading_state' ORDER BY ts DESC, id DESC LIMIT $2",
+  async stateChanges(strategy: string, limit: number): Promise<StateChange[]> {
+    const rows = await this.rows<{ strategy: string; ts: Date; state: string; reason: string }>(
+      "SELECT strategy, changed_at AS ts, state, reason FROM trading_state_history " +
+        "WHERE strategy IN ($1, '*') ORDER BY pos DESC LIMIT $2",
       [strategy, limit],
     );
-    return rows.map((r) => ({ ts: iso(r.ts), state: r.state, reason: r.reason }));
-  }
-
-  async stateNow(strategy: string): Promise<StateChange | null> {
-    const [row] = await this.rows<{ ts: Date; state: string; reason: string }>(
-      "SELECT updated_at AS ts, state, reason FROM trading_state WHERE strategy = $1",
-      [strategy],
-    );
-    return row === undefined ? null : { ts: iso(row.ts), state: row.state, reason: row.reason };
+    return rows.map((r) => ({
+      ts: iso(r.ts),
+      state: r.state,
+      reason: r.reason,
+      all: r.strategy === "*",
+    }));
   }
 }

@@ -24,7 +24,7 @@ import {
 import { errors, validator } from "@sunshine/signer/schema";
 import type { Json } from "../json.ts";
 import { publishSecsOf, type LiveStrategy } from "../run-board.ts";
-import { curveOf, isRange, midnight, RANGES, stateHistory } from "../run-history.ts";
+import { curveOf, isRange, midnight, RANGES } from "../run-history.ts";
 import {
   deriveState,
   stateText,
@@ -82,6 +82,12 @@ const RECIPIENT = { trade: "signer", read: "supervisor" } as const;
 const RECENT = 100;
 /** How many changes of trading state a run page lists. */
 const STATE_HISTORY = 20;
+/**
+ * How long the equity history read for the run pages is kept before it is read again: the
+ * trend has a point an hour and the curve's finest step is five minutes, so the 15 s refresh
+ * of the pages reads only what changes that fast (accounts, states, orders).
+ */
+const HISTORY_KEPT_MS = 5 * 60_000;
 // An order request's answer waits this long for its host; then the agent reads it later.
 const ANSWER_WAIT_MS = 5000;
 const ANSWER_POLL_MS = 200;
@@ -319,6 +325,8 @@ export class ConsoleService {
   private readonly t: ConsoleTables;
   private readonly limits: Limits;
   private readonly sleep: (ms: number) => Promise<void>;
+  /** Slow reads kept for `HISTORY_KEPT_MS`, by what they read. */
+  private readonly kept = new Map<string, { at: number; value: Promise<unknown> }>();
 
   constructor(
     tables: ConsoleTables,
@@ -328,6 +336,19 @@ export class ConsoleService {
     this.t = tables;
     this.limits = limits;
     this.sleep = sleep;
+  }
+
+  /** `read()` once per `HISTORY_KEPT_MS` for the same `key`. A failed read is not kept. */
+  private keep<T>(key: string, now: Date, read: () => Promise<T>): Promise<T> {
+    const t = now.getTime();
+    for (const [k, v] of this.kept)
+      if (t - v.at >= HISTORY_KEPT_MS || t < v.at) this.kept.delete(k);
+    const hit = this.kept.get(key);
+    if (hit !== undefined) return hit.value as Promise<T>;
+    const value = read();
+    this.kept.set(key, { at: t, value });
+    value.catch(() => this.kept.delete(key));
+    return value;
   }
 
   // What any reader of a strategy needs ----------------------------------------------------
@@ -708,13 +729,14 @@ export class ConsoleService {
   async runBoard(now: Date = new Date()) {
     const put = (await this.t.strategies()).filter((s) => s.kind === "agent" && s.enabled);
     const week = new Date(now.getTime() - RANGES["7d"].secs * 1000).toISOString();
+    const day = midnight(now.getTime());
     const [strategies, accounts, tightened, ordersToday, opening, trend] = await Promise.all([
       Promise.all(put.map((s) => this.live(s))),
       this.t.accounts(),
       this.t.tightened(),
       this.t.opensAcceptedOn(now.toISOString().slice(0, 10)),
-      this.t.equityAt(midnight(now.getTime())),
-      this.t.equitySince(week, RANGES["7d"].step),
+      this.keep(`opening ${day}`, now, () => this.t.equityAt(day)),
+      this.keep("trend", now, () => this.t.equitySince(week, RANGES["7d"].step)),
     ]);
     return {
       strategies,
@@ -729,25 +751,21 @@ export class ConsoleService {
 
   /**
    * How one strategy's equity and trading state changed: its equity over the range, the first
-   * sample since local midnight, and each change of its trading state.
+   * sample since local midnight (both read at most once per `HISTORY_KEPT_MS`), and each
+   * change of its trading state and of the row '*'.
    */
   async runHistory(id: string, range: unknown, now: Date = new Date()) {
     const s = STRATEGY_ID.test(id) ? await this.strategy(id) : null;
     if (s === null) throw notFound(id);
     const r = isRange(range) ? range : "7d";
     const since = new Date(now.getTime() - RANGES[r].secs * 1000).toISOString();
-    const [points, opening, tightenings, current] = await Promise.all([
-      this.t.equitySince(since, RANGES[r].step, s.id),
-      this.t.equityAt(midnight(now.getTime())),
-      this.t.tightenings(s.id, STATE_HISTORY),
-      this.t.stateNow(s.id),
+    const day = midnight(now.getTime());
+    const [points, opening, states] = await Promise.all([
+      this.keep(`curve ${s.id} ${r}`, now, () => this.t.equitySince(since, RANGES[r].step, s.id)),
+      this.keep(`opening ${day}`, now, () => this.t.equityAt(day)),
+      this.t.stateChanges(s.id, STATE_HISTORY),
     ]);
-    return {
-      range: r,
-      curve: curveOf(points),
-      opening: opening[s.id] ?? null,
-      states: stateHistory(tightenings, current),
-    };
+    return { range: r, curve: curveOf(points), opening: opening[s.id] ?? null, states };
   }
 
   /** The latest orders of every strategy, or of one, for the run pages. */
