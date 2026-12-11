@@ -5,12 +5,14 @@ import { sectionOf } from "@/components/shell";
 import {
   beatText,
   btc,
+  change,
   fullest,
   needs,
   positionsText,
   publishSecsOf,
   runBoard,
   runState,
+  signedBtc,
   type AccountRow,
   type LiveStrategy,
 } from "@/lib/run-board";
@@ -151,6 +153,44 @@ describe("the run board", () => {
     expect(btc("1000.5")).toBe("1,000.5000 BTC");
     expect(btc(0.12345)).toBe("0.1235 BTC");
     expect(btc(null)).toBe("—");
+  });
+
+  test("today's change is equity now less the first sample since midnight; losses first", () => {
+    const board = runBoard({
+      strategies: [live("a"), live("b"), live("c")],
+      accounts: [
+        account("a", 10, { equity: "1.5" }),
+        account("b", 10, { equity: "0.9" }),
+        account("c", 10, { equity: "2" }),
+      ],
+      tightened: [],
+      ordersToday: {},
+      opening: { a: "1", b: "1" },
+      trend: [
+        { strategy: "a", equity: "0.8" },
+        { strategy: "a", equity: "1.5" },
+      ],
+      now: NOW,
+    });
+    // b lost today, a gained, c has no sample since midnight.
+    expect(board.rows.map((r) => [r.id, r.today])).toEqual([
+      ["b", -0.09999999999999998],
+      ["a", 0.5],
+      ["c", null],
+    ]);
+    expect(board.figures.today).toBeCloseTo(0.4);
+    expect(board.rows.find((r) => r.id === "a")?.trend).toEqual([0.8, 1.5]);
+    expect(board.rows.find((r) => r.id === "c")?.trend).toEqual([]);
+  });
+
+  test("a change is signed, in BTC to 4 decimals", () => {
+    expect(change("1.5", "1")).toBe(0.5);
+    expect(change(null, "1")).toBeNull();
+    expect(change("1", undefined)).toBeNull();
+    expect(signedBtc(0.5)).toBe("+0.5000 BTC");
+    expect(signedBtc(-0.00004)).toBe("-0.0000 BTC");
+    expect(signedBtc(0)).toBe("0.0000 BTC");
+    expect(signedBtc(null)).toBe("—");
   });
 
   test("lists what waits for the human: states, silent hosts, orders, then versions", () => {

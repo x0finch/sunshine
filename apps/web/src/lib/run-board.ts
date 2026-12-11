@@ -69,6 +69,10 @@ export interface RunRow {
   marginRatio: string | null;
   heartbeat: Heartbeat;
   usage: Usage[];
+  /** Equity now less the first sample since local midnight; null without both. */
+  today: number | null;
+  /** Hourly equity over the last 7 days, oldest first. */
+  trend: number[];
 }
 
 export interface Board {
@@ -77,6 +81,8 @@ export interface Board {
   figures: {
     /** Sum of the equity published; null when no strategy has published any. */
     equity: number | null;
+    /** Sum of each strategy's change today; null when none has one. */
+    today: number | null;
     running: number;
     total: number;
     contracts: number;
@@ -134,11 +140,21 @@ export function runBoard(input: {
   tightened: TightenedRow[];
   /** Opens the signer accepted on the current UTC day, by strategy. */
   ordersToday: Record<string, number>;
+  /** Each strategy's first equity sample since local midnight. */
+  opening?: Record<string, string>;
+  /** Equity samples of the last 7 days, one an hour, oldest first. */
+  trend?: { strategy: string; equity: string }[];
   now: number;
 }): Board {
   const global = input.tightened.find((t) => t.strategy === "*") ?? null;
   const accounts = new Map(input.accounts.map((a) => [a.strategy, a]));
   const own = new Map(input.tightened.map((t) => [t.strategy, t]));
+  const trends = new Map<string, number[]>();
+  for (const p of input.trend ?? []) {
+    const line = trends.get(p.strategy) ?? [];
+    line.push(Number(p.equity));
+    trends.set(p.strategy, line);
+  }
   const rows = input.strategies.map((s): RunRow => {
     const account = accounts.get(s.id);
     const positions = account?.positions ?? [];
@@ -159,17 +175,28 @@ export function runBoard(input: {
         ? heartbeat(account, s.publishSecs, input.now)
         : heartbeat(undefined, null, 0),
       usage: usageOf(s.limits, input.ordersToday[s.id] ?? 0, contracts),
+      today: change(account?.equity ?? null, input.opening?.[s.id]),
+      trend: trends.get(s.id) ?? [],
     };
   });
-  // What needs the human first: halted, reducing, a host that stopped; then by name.
+  // What needs the human first: halted, reducing, a host that stopped; then the biggest loss
+  // today, then by name.
   const rank = (r: RunRow) =>
     r.trading !== "ACTIVE" ? ORDER[r.trading] : r.heartbeat.lost ? 2 : 3;
-  rows.sort((a, b) => rank(a) - rank(b) || a.id.localeCompare(b.id));
+  const loss = (r: RunRow) => r.today ?? Number.POSITIVE_INFINITY;
+  rows.sort(
+    (a, b) =>
+      rank(a) - rank(b) ||
+      (loss(a) === loss(b) ? 0 : loss(a) < loss(b) ? -1 : 1) ||
+      a.id.localeCompare(b.id),
+  );
+  const changes = rows.map((r) => r.today).filter((c): c is number => c !== null);
   const equities = rows.map((r) => r.equity).filter((e): e is string => e !== null);
   return {
     global,
     figures: {
       equity: equities.length === 0 ? null : equities.reduce((s, e) => s + Number(e), 0),
+      today: changes.length === 0 ? null : changes.reduce((s, c) => s + c, 0),
       // Running and heard from: a host that never reported, or went silent, does not count.
       running: rows.filter((r) => r.running && r.heartbeat.reported && !r.heartbeat.lost).length,
       total: rows.length,
@@ -298,6 +325,10 @@ export const RECEIPT_WORD: Record<string, string> = {
   undone: "已撤销",
   refused: "被拒",
   chain_head: "链头",
+  // Steps before the signer's receipts, in an order's timeline.
+  requested: "已请求",
+  submitted: "已提交",
+  rejected_by_human: "你已拒绝",
 };
 
 /** A heartbeat in words: how long ago the host last published. */
@@ -333,5 +364,27 @@ export function btc(amount: number | string | null): string {
   const n = typeof amount === "number" ? amount : Number(amount);
   return Number.isFinite(n) ? `${BTC.format(n)} BTC` : "—";
 }
+
+/** Equity now less an earlier sample, as numbers; null when either is missing. */
+export function change(now: string | null, then: string | undefined): number | null {
+  if (now === null || then === undefined) return null;
+  const d = Number(now) - Number(then);
+  return Number.isFinite(d) ? d : null;
+}
+
+/** A change in BTC with its sign, to 4 decimals; "—" when there is none. */
+export function signedBtc(amount: number | null): string {
+  if (amount === null || !Number.isFinite(amount)) return "—";
+  const text = btc(Math.abs(amount));
+  return amount > 0 ? `+${text}` : amount < 0 ? `-${text}` : text;
+}
+
+/** The colour of a change: gain, loss, or none for zero and missing. */
+export const changeTone = (amount: number | null): string | undefined =>
+  amount === null || amount === 0
+    ? "text-muted-foreground"
+    : amount > 0
+      ? "text-success"
+      : "text-destructive";
 
 export const SIDE_WORD: Record<string, string> = { buy: "买入", sell: "卖出" };

@@ -1,3 +1,4 @@
+import { Sparkline } from "@sunshine/ui/components/charts/sparkline";
 import { cn } from "@sunshine/ui/lib/utils";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { Badge, type Tone } from "@/components/badge";
@@ -9,11 +10,13 @@ import { pendingRow } from "@/lib/pending-row";
 import {
   beatText,
   btc,
+  changeTone,
   fullest,
   needs,
   positionsText,
   runBoard,
   runState,
+  signedBtc,
   type Need,
 } from "@/lib/run-board";
 import {
@@ -42,16 +45,11 @@ export const Route = createFileRoute("/_authed/")({
 
 const NUMBER = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
 
-function Figure(props: { label: string; value: string; tone?: "warn" }) {
+function Figure(props: { label: string; value: string; tone?: string }) {
   return (
     <div className="flex min-w-0 flex-col gap-1">
       <span className="text-sm text-muted-foreground">{props.label}</span>
-      <span
-        className={cn(
-          "truncate font-mono text-2xl font-semibold tabular-nums",
-          props.tone === "warn" && "text-warn",
-        )}
-      >
+      <span className={cn("truncate font-mono text-2xl font-semibold tabular-nums", props.tone)}>
         {props.value}
       </span>
     </div>
@@ -87,14 +85,15 @@ function RunBoard() {
   return (
     <>
       <PageHead title="运行" />
-      <div className="grid grid-cols-2 gap-x-6 gap-y-8 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-x-6 gap-y-8 lg:grid-cols-5">
         <Figure label="权益" value={btc(f.equity)} />
+        <Figure label="今日权益变化" value={signedBtc(f.today)} tone={changeTone(f.today)} />
         <Figure label="运行中" value={`${f.running}/${f.total}`} />
         <Figure label="持仓张数" value={NUMBER.format(f.contracts)} />
         <Figure
           label="非正常"
           value={String(f.notActive)}
-          tone={f.notActive > 0 ? "warn" : undefined}
+          tone={f.notActive > 0 ? "text-warn" : undefined}
         />
       </div>
 
@@ -128,8 +127,8 @@ function RunBoard() {
         ) : (
           <Table
             label="策略"
-            cols="minmax(0,1.2fr) 7rem minmax(0,1.4fr) 8rem 6rem"
-            head={["策略", "状态", "持仓", "用量", "心跳"]}
+            cols="minmax(0,1.2fr) 7rem minmax(0,1.4fr) 8rem 6rem 8rem 6rem"
+            head={["策略", "状态", "持仓", "今日", "7 天", "用量", "心跳"]}
           >
             {board.rows.map((r) => {
               const state = runState(r);
@@ -149,6 +148,23 @@ function RunBoard() {
                       <Muted>无持仓</Muted>
                     ) : (
                       <span className="min-w-0 font-mono break-all">{positionsText(r)}</span>
+                    )}
+                  </Td>
+                  <Td className={PHONE.hidden}>
+                    <span className={cn("truncate font-mono tabular-nums", changeTone(r.today))}>
+                      {signedBtc(r.today)}
+                    </span>
+                  </Td>
+                  <Td className={PHONE.hidden}>
+                    {r.trend.length < 2 ? (
+                      <Muted>—</Muted>
+                    ) : (
+                      <Sparkline
+                        className="w-full"
+                        data={r.trend}
+                        label={`${r.id} 7 天权益`}
+                        height={24}
+                      />
                     )}
                   </Td>
                   <Td className={PHONE.hidden}>
