@@ -495,6 +495,59 @@ async function runBoard(page, strategy, shot) {
   log(`${pausing} pause undone in its hold: ${line}; strategy_pause row: ${isPaused(pausing)}`);
   await page.screenshot({ path: `${dir}/11d-undone.png`, fullPage: true });
 
+  // ---- Tunables (#72): a limit lowered at once, then raised back with the passkey. --------
+  // The parameters tab shows each limit's cap and the value in force as the signer reports it.
+  // A value below the one in force is stored without a signature and applies at once; raising
+  // it back is signed, held by the signer with undo, and never goes over the manifest's value.
+  const inForceOf = (s, limit) =>
+    itemSql(`SELECT value || ' ' || set_by FROM limits_in_force WHERE strategy = '${s}' AND "limit" = '${limit}'`);
+  const limitOutcome = () => page.locator('[data-testid="limit-outcome"]').first();
+  const limitSettled = async (start, secs = 90) => {
+    let line = "";
+    for (let i = 0; i < secs; i++) {
+      line = (await limitOutcome().innerText().catch(() => "")).trim();
+      if (line.startsWith(start) && !line.includes("等待中")) return line;
+      await page.waitForTimeout(1000);
+    }
+    throw new Error(`the parameters page never settled "${start}": it says "${line}"`);
+  };
+  const band = "限价偏离标记价上限";
+  const openLimit = async () => {
+    await page.getByRole("button", { name: band, exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("textbox").waitFor({ timeout: 15000 });
+    return dialog;
+  };
+  for (let i = 0; i < 30 && inForceOf(pausing, "price_band") === ""; i++) await page.waitForTimeout(1000);
+  await go(page, `${base}/run/${pausing}/limits`, "11f. Lower a limit: it applies at once, no signature");
+  let dialog = await openLimit();
+  await dialog.getByRole("textbox").fill("4");
+  await pause(page, 1500);
+  await page.screenshot({ path: `${dir}/11f-lower-dialog.png` });
+  await dialog.getByRole("button", { name: "下调", exact: true }).click();
+  let tuned = await limitSettled(`${band} → 4%`);
+  await page.reload();
+  log(`${pausing} price band lowered from its page: ${tuned}; in force: ${inForceOf(pausing, "price_band")}`);
+  await page.screenshot({ path: `${dir}/11f-lowered.png`, fullPage: true });
+
+  await say(page, "Raising it back is signed and held, and never goes over the approved version");
+  dialog = await openLimit();
+  await dialog.getByRole("textbox").fill("5");
+  await pause(page, 1500);
+  await page.screenshot({ path: `${dir}/11g-raise-dialog.png` });
+  await dialog.getByRole("button", { name: "用通行密钥上调" }).click();
+  await countdown().waitFor({ timeout: 20000 });
+  log(`${band}: the row counts down:`, (await countdown().innerText()).replace(/\s+/g, " "));
+  await page.screenshot({ path: `${dir}/11g-countdown.png` });
+  tuned = await limitSettled(`${band} → 5%`);
+  await page.reload();
+  log(`${pausing} price band raised back with the passkey: ${tuned}; in force: ${inForceOf(pausing, "price_band")}`);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload();
+  await page.getByRole("button", { name: band, exact: true }).waitFor({ timeout: 15000 });
+  await page.screenshot({ path: `${dir}/11g-raised-phone.png`, fullPage: true });
+  await page.setViewportSize({ width: 1280, height: 800 });
+
   // Close now, with a position open: after the hold the signer lets the close through with no
   // approval tapped, and the strategy is paused until a human resumes it.
   const closing = "Agent-Remote-001";

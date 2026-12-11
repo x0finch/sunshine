@@ -176,7 +176,7 @@ docker logs sim-sup > $S/supervisor.log 2>&1; docker logs sim-signer > $S/signer
   same=$([ "$(passwords)" = "$before" ] && echo unchanged || echo CHANGED)
   echo "migrations run again (#50): $again; component passwords: $same; console schema owner can log in: $(psql $PG/mainsim -tAc "SELECT rolcanlogin FROM pg_roles WHERE rolname = 'console_owner'")"
   echo "pills on a run page (#72):"
-  grep -oE "(Agent-[A-Za-z]+-001 (paused from its page|resumed from its page|pause undone in its hold|closed from its page):.*|Agent-Remote-001's orders page shows the close let through)" $S/human.log | sed 's/^/  /'
+  grep -oE "(Agent-[A-Za-z]+-001 (paused from its page|resumed from its page|pause undone in its hold|closed from its page|price band lowered from its page|price band raised back with the passkey):.*|Agent-Remote-001's orders page shows the close let through)" $S/human.log | sed 's/^/  /'
   echo "resume with a passkey (#48 A4): $(grep -o "Agent-Hosted-001 after the passkey resume: [A-Z]*" $S/human.log | tail -1); supervisor: $(docker logs sim-sup 2>&1 | grep -c "Agent-Hosted-001 ACTIVE") resumes"
   echo "  strategies in the list (id | kind | enabled | approved): $(psql $PG/mainsim -tAc "SELECT string_agg(id || ' | ' || kind || ' | ' || enabled || ' | ' || (approved_hash IS NOT NULL), '; ' ORDER BY id) FROM strategies")"
   echo "  version 1 registrations and items: $(psql $PG/itemsim -tAc "SELECT (SELECT count(*) FROM registrations WHERE (body->>'version')::int = 1) || ' registrations, ' || (SELECT count(*) FROM items WHERE (body->>'version')::int = 1) || ' items'")"
