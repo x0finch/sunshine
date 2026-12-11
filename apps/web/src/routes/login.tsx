@@ -1,8 +1,9 @@
 import { Button, StatefulButton } from "@sunshine/ui/components/motion/button";
+import { Fingerprint } from "@sunshine/ui/icons";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { ApprovalValue } from "@/components/approval-value";
-import { Title } from "@/components/rows";
+import { Badge } from "@/components/badge";
 import { authClient } from "@/lib/auth-client";
 import { consoleInitialized } from "@/lib/server/console-fns";
 import { signedIn } from "@/lib/session";
@@ -65,26 +66,31 @@ function Login() {
     );
 
   return (
-    <main className="mx-auto flex min-h-dvh max-w-2xl flex-col justify-center gap-12 px-6 py-12">
-      <Title as="h1" state={ready || made ? undefined : "未初始化"}>
-        Sunshine
-      </Title>
+    <main
+      className={`mx-auto flex min-h-dvh flex-col justify-center gap-10 px-5 py-12 ${made ? "max-w-2xl" : "max-w-sm"}`}
+    >
+      <div className="flex items-center justify-between gap-4">
+        <h1 className="text-lg font-semibold">Sunshine</h1>
+        {!ready && !made && <Badge tone="warning">未初始化</Badge>}
+        {made && <Badge tone="success">已创建</Badge>}
+      </div>
       {made ? (
         <>
           <ApprovalValue {...made} />
-          <div>
+          <div className="flex justify-end">
             <Button onClick={() => void navigate({ to: "/" })}>进入控制台</Button>
           </div>
         </>
       ) : (
-        <div>
-          <StatefulButton
-            {...action.button(ready ? "sign-in" : "create")}
-            onClick={() => void (ready ? signIn() : create())}
-          >
-            {ready ? "用通行密钥登录" : "创建通行密钥"}
-          </StatefulButton>
-        </div>
+        <StatefulButton
+          size="lg"
+          className="w-full"
+          {...action.button(ready ? "sign-in" : "create")}
+          icon={<Fingerprint />}
+          onClick={() => void (ready ? signIn() : create())}
+        >
+          {ready ? "用通行密钥登录" : "创建通行密钥"}
+        </StatefulButton>
       )}
       {action.error && <p className="text-sm text-destructive">{action.error}</p>}
     </main>
