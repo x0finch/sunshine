@@ -11,6 +11,7 @@ const PAGES: [RegExp, string][] = [
   [/^\/keys(\/|$)/, "密钥"],
   [/^\/agents\/?$/, "Agents"],
   [/^\/passkey\/?$/, "通行密钥"],
+  [/^\/me\/?$/, "我"],
   [/^\/login\/?$/, "登录"],
 ];
 

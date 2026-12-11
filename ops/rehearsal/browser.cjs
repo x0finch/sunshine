@@ -145,6 +145,11 @@ async function runBoard(page, strategy, shot) {
   await page.goto(`${base}/`);
   await page.getByRole("table", { name: "策略" }).waitFor({ timeout: 15000 });
   await page.screenshot({ path: `${dir}/${shot}-run-board-phone.png`, fullPage: true });
+  // The phone's bar has three labelled tabs; the other sections and sign-out are under 我.
+  await page.getByRole("link", { name: "我", exact: true }).click();
+  await page.waitForURL(`${base}/me`);
+  await page.getByRole("button", { name: "登出" }).waitFor({ timeout: 15000 });
+  await page.screenshot({ path: `${dir}/${shot}-me-phone.png`, fullPage: true });
   await page.setViewportSize({ width: 1280, height: 800 });
 }
 

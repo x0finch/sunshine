@@ -1,7 +1,8 @@
 // The run board (#72): how each live strategy is doing, put together from what the databases
 // hold, and what on it waits for the human.
 import { describe, expect, test } from "vite-plus/test";
-import { sectionOf } from "@/components/shell";
+import { capped, RAIL_CAP } from "@/components/rail-list";
+import { sectionOf, tabOf } from "@/components/shell";
 import {
   beatText,
   btc,
@@ -239,5 +240,27 @@ describe("where the run board sits", () => {
     expect(titleOf("/")).toBe("运行 · Sunshine");
     expect(titleOf("/approvals")).toBe("审批 · Sunshine");
     expect(titleOf("/run/a")).toBe("策略运行 · Sunshine");
+  });
+  test("a phone's bar has 运行, 审批 and 我; every other section is under 我", () => {
+    expect(tabOf("/")).toBe("/");
+    expect(tabOf("/run/a/orders")).toBe("/");
+    expect(tabOf("/approve/abc")).toBe("/approvals");
+    expect(tabOf("/manifest/abc")).toBe("/approvals");
+    for (const path of ["/me", "/strategies", "/keys", "/keys/a", "/agents", "/passkey"])
+      expect(tabOf(path)).toBe("/me");
+    expect(titleOf("/me")).toBe("我 · Sunshine");
+  });
+});
+
+describe("the run board's rail", () => {
+  const items = Array.from({ length: 8 }, (_, i) => i);
+
+  test(`shows ${RAIL_CAP} items and counts the rest`, () => {
+    expect(capped(items, false)).toEqual({ shown: [0, 1, 2, 3, 4], more: 3 });
+    expect(capped(items.slice(0, RAIL_CAP), false)).toEqual({ shown: [0, 1, 2, 3, 4], more: 0 });
+  });
+
+  test("shows them all once asked", () => {
+    expect(capped(items, true)).toEqual({ shown: items, more: 0 });
   });
 });

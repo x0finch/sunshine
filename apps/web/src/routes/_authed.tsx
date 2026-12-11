@@ -12,7 +12,14 @@ import {
   AnimatedSidebarProvider,
 } from "@sunshine/ui/components/motion/animated-sidebar";
 import { useEffect, useState } from "react";
-import { BottomBar, Sidebar, sectionOf, type ShellData } from "@/components/shell";
+import {
+  BottomBar,
+  NavContext,
+  Sidebar,
+  sectionOf,
+  tabOf,
+  type ShellData,
+} from "@/components/shell";
 import { authClient } from "@/lib/auth-client";
 import { healthLines } from "@/lib/health";
 import {
@@ -104,6 +111,7 @@ function Layout() {
   };
   const nav = {
     current: sectionOf(pathname),
+    tab: tabOf(pathname),
     shell,
     leaving,
     onSignOut: () => void signOut(),
@@ -119,7 +127,9 @@ function Layout() {
             pathname === "/" || pathname.startsWith("/run/") ? "max-w-7xl" : "max-w-4xl",
           )}
         >
-          <Outlet />
+          <NavContext.Provider value={nav}>
+            <Outlet />
+          </NavContext.Provider>
         </div>
       </AnimatedSidebarInset>
       <BottomBar {...nav} />

@@ -70,10 +70,11 @@ aside{position:fixed;inset:0 auto 0 0;width:16rem;display:none;flex-direction:co
 .mark{padding:32px 24px 24px;font-size:18px;line-height:28px;font-weight:600}
 .nav{display:flex;flex-direction:column;gap:2px;padding:8px 20px}
 .nav span{display:flex;align-items:center;gap:10px;min-height:36px;padding:0 12px;border-radius:9999px;font-size:14px;font-weight:500;color:var(--muted-foreground)}
-.nav span::before,.bottom span::before{content:"";width:16px;height:16px;margin:2px;border-radius:5px;background:currentColor;opacity:.25}
+.nav span::before,.bottom span::before{content:"";width:16px;height:16px;margin:2px;border-radius:5px;background:currentColor;opacity:.25;flex:none}
 .nav span.on{background:var(--muted);color:var(--foreground)}
 .bottom{position:fixed;left:50%;transform:translateX(-50%);bottom:max(16px,env(safe-area-inset-bottom));display:flex;gap:6px;padding:4px 8px;border-radius:16px;border:1px solid var(--border);background:var(--card)}
-.bottom span{display:flex;align-items:center;justify-content:center;width:44px;height:44px;border-radius:12px;color:var(--muted-foreground)}
+.bottom{gap:12px;padding:4px 12px}
+.bottom span{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;width:64px;height:64px;border-radius:12px;font-size:11px;font-weight:500;line-height:1;color:var(--muted-foreground)}
 .bottom span.on{background:var(--muted);color:var(--foreground)}
 .page{min-height:100dvh}
 main{max-width:56rem;margin:0 auto;padding:32px 20px calc(128px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:40px}
@@ -100,7 +101,7 @@ main{max-width:56rem;margin:0 auto;padding:32px 20px calc(128px + env(safe-area-
 <div><div class="row"><div class="bar" style="width:66%"></div><div class="bar badge"></div></div><div class="row"><div class="bar" style="width:50%"></div><div class="bar badge"></div></div><div class="row"><div class="bar" style="width:60%"></div><div class="bar badge"></div></div></div>
 </main>
 </div>
-<div class="bottom" aria-hidden="true"><span data-to="/"></span><span data-to="/approvals"></span><span data-to="/strategies"></span><span data-to="/keys"></span><span data-to="/agents"></span><span data-to="/passkey"></span><span></span></div>
+<div class="bottom" aria-hidden="true"><span data-to="/">运行</span><span data-to="/approvals">审批</span><span data-to="/me">我</span></div>
 <script>
 (() => {
   const path = location.pathname;
@@ -113,9 +114,12 @@ main{max-width:56rem;margin:0 auto;padding:32px 20px calc(128px + env(safe-area-
     const tabs = [...document.querySelectorAll(".nav span")];
     const under = path.startsWith("/approve/") || path.startsWith("/manifest/") ? "/approvals" : "/";
     const on = tabs.find((t) => t.dataset.to !== "/" && (path === t.dataset.to || path.startsWith(t.dataset.to + "/"))) || tabs.find((t) => t.dataset.to === under);
-    on.classList.add("on");
-    document.querySelector('.bottom span[data-to="' + on.dataset.to + '"]').classList.add("on");
-    document.title = on.textContent + " · Sunshine";
+    const me = path === "/me" || path === "/me/";
+    if (!me) on.classList.add("on");
+    // The phone's bar has 运行, 审批 and 我; every other section is under 我.
+    const tab = me || (on.dataset.to !== "/" && on.dataset.to !== "/approvals") ? "/me" : on.dataset.to;
+    document.querySelector('.bottom span[data-to="' + tab + '"]').classList.add("on");
+    document.title = (me ? "我" : on.textContent) + " · Sunshine";
   }
   // The first answer from the server means it is up: the real page is loaded in place of this.
   const probe = async () => {
