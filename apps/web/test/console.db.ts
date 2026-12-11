@@ -1493,6 +1493,29 @@ describe("the run board (#72)", () => {
       "1.3",
       "1.4",
     ]);
+
+    // A host's first samples show at once: a kept read that lacks a host which has reported
+    // since is read again, so an empty first read is never what the board shows.
+    const fresh = id("Fresh");
+    const fm = remote({ id: fresh, ...account() });
+    await agentStrategy(store.mainAdmin, {
+      id: fresh,
+      agent: "agent-fresh",
+      subaccount: fm.subaccount,
+      manifest: { hash: hashOf(fm), body: fm },
+    });
+    await main(
+      "INSERT INTO strategy_accounts (strategy, ts, equity, margin_ratio, positions) " +
+        "VALUES ($1, '2026-06-15T12:06:00Z', 2.0, 0.1, '[]')",
+      [fresh],
+    );
+    await main(
+      "INSERT INTO equity_snapshots (strategy, ts, equity, margin_ratio) VALUES ($1, $2, '2.0', 0.1)",
+      [fresh, "2026-06-15T12:06:00Z"],
+    );
+    const later = await console_.runBoard(new Date("2026-06-15T12:07:00Z"));
+    expect(later.opening[fresh]).toBe("2.0");
+    expect(later.trend.filter((p) => p.strategy === fresh).map((p) => p.equity)).toEqual(["2.0"]);
   });
 
   test("the console reads the history and never writes it", async () => {

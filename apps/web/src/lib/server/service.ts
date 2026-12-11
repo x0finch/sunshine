@@ -338,17 +338,37 @@ export class ConsoleService {
     this.sleep = sleep;
   }
 
-  /** `read()` once per `HISTORY_KEPT_MS` for the same `key`. A failed read is not kept. */
-  private keep<T>(key: string, now: Date, read: () => Promise<T>): Promise<T> {
+  /**
+   * `read()` at most once per `HISTORY_KEPT_MS` for the same `key`, as long as what was read is
+   * `complete`. `complete` is asked again on each use, so a kept read that lacks a host which has
+   * reported since (its first samples) is read again at once. A failed read is not kept.
+   */
+  private async keep<T>(
+    key: string,
+    now: Date,
+    read: () => Promise<T>,
+    complete: (value: T) => boolean,
+  ): Promise<T> {
     const t = now.getTime();
-    for (const [k, v] of this.kept)
+    for (const [k, v] of this.kept) {
       if (t - v.at >= HISTORY_KEPT_MS || t < v.at) this.kept.delete(k);
+    }
     const hit = this.kept.get(key);
-    if (hit !== undefined) return hit.value as Promise<T>;
-    const value = read();
-    this.kept.set(key, { at: t, value });
-    value.catch(() => this.kept.delete(key));
-    return value;
+    if (hit !== undefined) {
+      const seen = await (hit.value as Promise<T>).then(
+        (v) => ({ v }),
+        () => null,
+      );
+      if (seen !== null && complete(seen.v)) return seen.v;
+    }
+    const entry = { at: t, value: read() };
+    this.kept.set(key, entry);
+    try {
+      return (await entry.value) as T;
+    } catch (e) {
+      if (this.kept.get(key) === entry) this.kept.delete(key);
+      throw e;
+    }
   }
 
   // What any reader of a strategy needs ----------------------------------------------------
@@ -730,13 +750,32 @@ export class ConsoleService {
     const put = (await this.t.strategies()).filter((s) => s.kind === "agent" && s.enabled);
     const week = new Date(now.getTime() - RANGES["7d"].secs * 1000).toISOString();
     const day = midnight(now.getTime());
-    const [strategies, accounts, tightened, ordersToday, opening, trend] = await Promise.all([
+    const accounts = await this.t.accounts();
+    // A host that published an account since `since` samples its equity at the same time, so a
+    // read of the slow history without it is missing a sample, and is read again next time.
+    const has = (since: string, sampled: (strategy: string) => boolean) =>
+      accounts.every(
+        (a) =>
+          Date.parse(a.ts) < Date.parse(since) ||
+          Date.parse(a.ts) > now.getTime() ||
+          sampled(a.strategy),
+      );
+    const [strategies, tightened, ordersToday, opening, trend] = await Promise.all([
       Promise.all(put.map((s) => this.live(s))),
-      this.t.accounts(),
       this.t.tightened(),
       this.t.opensAcceptedOn(now.toISOString().slice(0, 10)),
-      this.keep(`opening ${day}`, now, () => this.t.equityAt(day)),
-      this.keep("trend", now, () => this.t.equitySince(week, RANGES["7d"].step)),
+      this.keep(
+        `opening ${day}`,
+        now,
+        () => this.t.equityAt(day),
+        (o) => has(day, (id) => id in o),
+      ),
+      this.keep(
+        "trend",
+        now,
+        () => this.t.equitySince(week, RANGES["7d"].step),
+        (points) => has(week, (id) => points.some((p) => p.strategy === id)),
+      ),
     ]);
     return {
       strategies,
@@ -761,8 +800,18 @@ export class ConsoleService {
     const since = new Date(now.getTime() - RANGES[r].secs * 1000).toISOString();
     const day = midnight(now.getTime());
     const [points, opening, states] = await Promise.all([
-      this.keep(`curve ${s.id} ${r}`, now, () => this.t.equitySince(since, RANGES[r].step, s.id)),
-      this.keep(`opening ${day}`, now, () => this.t.equityAt(day)),
+      this.keep(
+        `curve ${s.id} ${r}`,
+        now,
+        () => this.t.equitySince(since, RANGES[r].step, s.id),
+        (points) => points.length >= 2,
+      ),
+      this.keep(
+        `opening ${day} ${s.id}`,
+        now,
+        () => this.t.equityAt(day),
+        (o) => s.id in o,
+      ),
       this.t.stateChanges(s.id, STATE_HISTORY),
     ]);
     return { range: r, curve: curveOf(points), opening: opening[s.id] ?? null, states };
