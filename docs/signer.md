@@ -301,6 +301,58 @@ are in `v2-setup.md`.
 - The Telegram confirmation of a version 2 enable shows the mode, the manifest's short
   code, for a hosted strategy the code bundle's short code, the trade slots and every limit.
 
+## The key library: trade keys (`src/library.ts`)
+
+The signer's share of the key library (`contracts/README.md`, "Key library"). Nothing uses a
+library key for an order yet: a slot gets one only through a passkey-signed binding, which is
+a later step. Key request version 2 and the keys it stored (`vault_keys`, `subaccount/slot`)
+are unchanged and not carried over.
+
+- **Requests.** A `library_key` add or remove (`contracts/schemas/library_key.schema.json`)
+  is one `key_requests` row with `role = 'library'`, addressed to the signer; a remove has no
+  envelope. The item store's route check takes only those to the signer for now; the
+  supervisor does not take library requests yet. Key intake (`keys.ts`) passes them over and
+  `library.ts` decides them, one at a time, every tick. While the signer is halted, none is
+  decided.
+- **Checks, in order.** The record (`libraryKeyProblems`: schema, id, envelope hash and
+  recipient), addressed to the signer, not expired, its id not used before (`vault_used`),
+  the passkey over the id. For an add then: the signer's egress IPs are configured, the
+  envelope opens, the SHA-256 of its API key is the `key_id` (`openedKeyProblem`), and OKX
+  (`GET /api/v5/account/config`, with the key) answers. The key is refused when it is a main
+  account's key (`uid` empty or equal to `mainUid`), can withdraw, cannot trade, is bound to
+  no IP, or its bound IPs, as a set, are not exactly the signer's egress IPs. A read-only key
+  sealed to the signer is refused as one that cannot trade.
+- **Egress IPs.** `SIGNER_EGRESS_IPS` (comma-separated; `egress_ips` in a config file) names
+  the addresses the signer reaches OKX from. A value that is not an IP address stops the
+  start. While it is not set, every add is refused ("the signer's egress IPs are not
+  configured") without opening the envelope or asking OKX, and the start says so on standard
+  error. Key request version 2 does not use it.
+- **No hold.** A library add is not held in Telegram: it puts the key in no slot. The binding
+  that will is to be held, like a key request today.
+- **Stored.** An add that passes is sealed with AES-256-GCM under `SIGNER_MASTER_KEY`, with
+  `library/<key id>` as associated data, in the signer's own table `library_keys`, in one
+  transaction with its request marked used. The same key added again replaces its sealed
+  copy. A remove signed with the passkey takes the sealed key out of the row (the row stays,
+  marked `removed`, with what OKX last said of the key). There are no bindings yet, so a
+  remove has no bound key to refuse; the check is a named seam (`boundKeyRefusal`).
+- **Status.** Every outcome is a row of the item store's `library_status`
+  (`contracts/schemas/library_status.schema.json`), one per key id: `stored`, `removed` or
+  `refused` with its reason, OKX's labels (`uid`, main account or not, `perm`, bound IPs, the
+  OKX key note, account type) when OKX answered, and the request it follows from. A reason
+  names the check and nothing of the key or of what OKX reported. Only `item_signer` writes
+  it; `item_console` reads it. A refused request never changes the row of a key that is
+  stored, nor takes the key away. A request whose `key_id` is not a key id is not reported,
+  only alerted.
+- **Used up.** A request's id is used up once it is stored or removed, and once its passkey
+  verified and it was refused anyway, except when OKX did not answer (a venue error code
+  included): the same request may then be entered again before it expires.
+- **Restart.** At start the signer writes the status of every key in `library_keys` again
+  from its own database, so a status write lost before a restart is made good. It does not
+  ask OKX again at start; the periodic re-check (`venue_refused`) is a later step.
+- **Messages.** A stored or removed key is a Telegram message (`交易密钥 <code>`, the
+  fingerprint, the UID and the OKX note, then 已加入密钥库 or 已从密钥库移除); a refusal is an
+  alert, as a key request refused before its hold is.
+
 ## When its database or the item store is unreachable
 
 - `src/runner.ts` keeps the signer process alive. If opening the signer or a tick fails
