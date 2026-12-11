@@ -1,167 +1,106 @@
-import { StatefulButton, buttonVariants } from "@sunshine/ui/components/motion/button";
-import { Link, createFileRoute, useRouter } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
-import { EMPTY, KeyFields, complete } from "@/components/key-fields";
-import { Heading, Row, Rows, Title } from "@/components/rows";
-import { SignerLine } from "@/components/signer-line";
-import { itemHash } from "@/lib/item-hash";
-import { buildRequestV2, type ApiKey } from "@/lib/key-intake";
-import { ACCESS, readManifest, type Manifest } from "@/lib/manifest";
-import { getAgentStrategy, intakeKeys, submitKeys, type Json } from "@/lib/server/console-fns";
+import { Button } from "@sunshine/ui/components/motion/button";
+import { Plus } from "@sunshine/ui/icons";
+import { Link, createFileRoute } from "@tanstack/react-router";
+import { useState } from "react";
+import { Badge, STATE_TONE } from "@/components/badge";
+import { KeyDialog, SlotTable, slotsOf, useApproved } from "@/components/key-slots";
+import { DetailHead } from "@/components/page";
+import { Row, Rows } from "@/components/rows";
+import type { Manifest } from "@/lib/manifest";
+import { getAgentStrategy } from "@/lib/server/console-fns";
+import type { AgentStrategy } from "@/lib/server/manifests";
 import { shortCode } from "@/lib/short-code";
-import { slotStatus } from "@/lib/slots";
-import { stateText } from "@/lib/strategy-state";
-import { passkeyOver, useAction } from "@/lib/use-action";
+import { LABEL, stateText } from "@/lib/strategy-state";
 import { head } from "@/lib/titles";
 
 export const Route = createFileRoute("/_authed/keys_/$strategy")({
-  loader: async ({ params }) => {
-    const [recipients, found] = await Promise.all([
-      intakeKeys(),
-      getAgentStrategy({ data: params.strategy }),
-    ]);
-    return { recipients, found };
-  },
+  loader: async ({ params }) => ({ found: await getAgentStrategy({ data: params.strategy }) }),
   head,
   component: SlotKeys,
 });
 
+const BACK = { to: "/keys", label: "密钥" } as const;
+
+/** One strategy's key slots, reached from its row on the strategies page. */
 function SlotKeys() {
-  const { recipients, found } = Route.useLoaderData();
+  const { found } = Route.useLoaderData();
   const { strategy: id } = Route.useParams();
-  const router = useRouter();
-  // The approved manifest, once this browser has hashed it to the hash the engine names.
-  const [checked, setChecked] = useState<{ id: string; manifest: Manifest | null } | null>(null);
-  const [keys, setKeys] = useState<Record<string, ApiKey>>({});
-  // The request the signer holds: its code is in the signer's message during the hold.
-  const [sent, setSent] = useState<{ code: string; trade: string[] } | null>(null);
-  const action = useAction();
+  const manifest = useApproved(found);
+  const [entering, setEntering] = useState<{
+    a: AgentStrategy;
+    manifest: Manifest;
+    slot: string;
+  } | null>(null);
 
-  const approvedHash = found?.strategy.approvedManifest ?? null;
-  useEffect(() => {
-    const manifest = found?.approved ? readManifest(found.approved.body) : null;
-    void (manifest === null ? Promise.resolve(null) : itemHash(manifest)).then((h) =>
-      setChecked({
-        id,
-        manifest: manifest !== null && h === approvedHash && manifest.id === id ? manifest : null,
-      }),
-    );
-  }, [found, approvedHash, id]);
-
-  if (!found) return <p className="text-muted-foreground">没有这个名称的 Agent 策略</p>;
-  if (approvedHash === null)
+  if (!found)
     return (
       <>
-        <Title as="h1" state="未批准">{`${id} 的密钥`}</Title>
-        <Link to="/" className={buttonVariants({ variant: "secondary", className: "self-start" })}>
+        <DetailHead back={BACK} title={id} />
+        <p className="text-muted-foreground">没有这个名称的 Agent 策略</p>
+      </>
+    );
+  const s = found.strategy;
+  const badge = <Badge tone={STATE_TONE[s.state.state]}>{LABEL[s.state.state]}</Badge>;
+  if (s.approvedManifest === null)
+    return (
+      <>
+        <DetailHead back={BACK} title={`${id} 的密钥`} badge={<Badge>未批准</Badge>} />
+        <Link to="/" className="text-sm underline">
           审批
         </Link>
       </>
     );
-  if (checked?.id !== id) return <p className="text-muted-foreground">正在核对策略描述…</p>;
-  const manifest = checked.manifest;
-  if (manifest === null)
-    return (
-      <p className="text-sm text-destructive">
-        已批准的策略描述与引擎给出的哈希不符，不可录入密钥。
-      </p>
-    );
-
-  const slots = slotStatus(
-    manifest,
-    found.strategy.readKeys,
-    found.strategy.tradeKeys,
-    found.strategy.readKeyRefusals,
-  );
-  const entered = Object.entries(keys).filter(([, k]) => Object.values(k).some(Boolean));
-  const ready = entered.length > 0 && entered.every(([, k]) => complete(k));
-
-  const send = () =>
-    action.run(
-      "send",
-      async (step) => {
-        setSent(null);
-        const request = await buildRequestV2(
-          manifest,
-          approvedHash,
-          Object.fromEntries(entered),
-          recipients,
-        );
-        const assertion = await passkeyOver(step, request.id);
-        await submitKeys({
-          data: { request: request as unknown as { [key: string]: Json }, assertion },
-        });
-        setKeys({});
-        setSent({
-          code: shortCode(request.id),
-          trade: slots
-            .filter((s) => s.permission === "trade" && s.slot in request.envelopes)
-            .map((s) => s.slot),
-        });
-        await router.invalidate();
-      },
-      "connecting",
-    );
-
+  const slots = manifest ? slotsOf(found, manifest) : [];
+  const first = slots.find((k) => k.state !== "已录入") ?? slots[0];
   return (
     <>
-      <div className="flex flex-col gap-4">
-        <Title as="h1">{`${id} 的密钥`}</Title>
-        <Rows>
-          <Row label="状态">{stateText(found.strategy.state)}</Row>
-          <Row label="子账户">{manifest.subaccount}</Row>
-          <Row label="策略描述">
-            <Link
-              to="/manifest/$hash"
-              params={{ hash: approvedHash }}
-              className="font-mono underline"
-            >
-              {shortCode(approvedHash)}
-            </Link>
-          </Row>
-        </Rows>
-      </div>
-      <form
-        className="flex flex-col gap-12"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void send();
-        }}
-      >
-        {slots.map((s) => (
-          <div key={s.slot} className="flex flex-col gap-4">
-            <Heading mono state={s.state}>
-              {s.slot}
-            </Heading>
-            <Rows>
-              <Row label="权限">{ACCESS[s.permission]}</Row>
-              <Row label="保管方">{s.holder}</Row>
-              {s.refusal !== null && <Row label="拒绝原因">{s.refusal}</Row>}
-              {s.print !== null && (
-                <Row label="已录入密钥指纹" mono>
-                  {s.print}
-                </Row>
-              )}
-            </Rows>
-            <KeyFields
-              title={s.slot}
-              value={keys[s.slot] ?? EMPTY}
-              onChange={(v) => setKeys({ ...keys, [s.slot]: v })}
-            />
-          </div>
-        ))}
-        <StatefulButton type="submit" {...action.button("send")} disabled={!ready || action.busy}>
-          加密并用通行密钥批准
-        </StatefulButton>
-      </form>
-      {sent && (
-        <SignerLine
-          line={sent.code}
-          state="已发送"
-          rows={sent.trade.length === 0 ? undefined : [["密钥槽", sent.trade.join(", ")]]}
-        />
+      <DetailHead
+        back={BACK}
+        title={`${id} 的密钥`}
+        badge={badge}
+        action={
+          manifest && first ? (
+            <Button onClick={() => setEntering({ a: found, manifest, slot: first.slot })}>
+              <Plus />
+              录入密钥
+            </Button>
+          ) : undefined
+        }
+      />
+      {manifest === undefined ? (
+        <p className="text-muted-foreground">正在核对策略描述…</p>
+      ) : manifest === null ? (
+        <p className="text-sm text-destructive">
+          已批准的策略描述与引擎给出的哈希不符，不可录入密钥。
+        </p>
+      ) : (
+        <>
+          <Rows>
+            {stateText(s.state) !== LABEL[s.state.state] && (
+              <Row label="状态">{stateText(s.state)}</Row>
+            )}
+            <Row label="子账户">{manifest.subaccount}</Row>
+            <Row label="子账户 UID" mono>
+              {manifest.subaccount_uid}
+            </Row>
+            <Row label="策略描述">
+              <Link
+                to="/manifest/$hash"
+                params={{ hash: s.approvedManifest }}
+                className="font-mono underline"
+              >
+                {shortCode(s.approvedManifest)}
+              </Link>
+            </Row>
+          </Rows>
+          <SlotTable
+            strategy={id}
+            slots={slots}
+            onEnter={(slot) => setEntering({ a: found, manifest, slot })}
+          />
+        </>
       )}
-      {action.error && <p className="text-sm text-destructive">{action.error}</p>}
+      <KeyDialog open={entering} onClose={() => setEntering(null)} />
     </>
   );
 }

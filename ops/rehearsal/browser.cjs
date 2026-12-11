@@ -88,6 +88,19 @@ async function type(locator, text) {
   else await locator.fill(text);
 }
 
+// The keys page's dialog: one tab per slot, the three fields of the slot on show.
+async function fillKeys(page, account) {
+  await page.getByRole("button", { name: "录入密钥", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  for (const [slot, prefix] of [["main-trade", "sim-trade"], ["main-read", "sim-read"]]) {
+    await dialog.getByRole("tab", { name: new RegExp(`^${slot} · `) }).click();
+    await type(dialog.getByLabel("API Key", { exact: true }), `${prefix}-${account}`);
+    await type(dialog.getByLabel("Secret Key", { exact: true }), `${prefix}-${account}-secret`);
+    await type(dialog.getByLabel("Passphrase（口令）", { exact: true }), `${prefix}-${account}-pass`);
+  }
+  return dialog;
+}
+
 // A row's secondary actions are in its "⋯" menu; a destructive one asks again in a dialog.
 async function rowAction(page, row, item) {
   await page.getByRole("button", { name: `${row} 的操作`, exact: true }).click();
@@ -218,14 +231,10 @@ async function rowAction(page, row, item) {
   await page.waitForTimeout(3000);
 
   await go(page, `${base}/keys/SmaStrike-001`, "5. Enter the seller's two OKX keys, one per slot");
-  for (const [slot, prefix] of [["main-trade", "sim-trade"], ["main-read", "sim-read"]]) {
-    await type(page.getByLabel(`${slot} · API Key`, { exact: true }), `${prefix}-sma`);
-    await type(page.getByLabel(`${slot} · Secret Key`, { exact: true }), `${prefix}-sma-secret`);
-    await type(page.getByLabel(`${slot} · Passphrase（口令）`, { exact: true }), `${prefix}-sma-pass`);
-  }
+  const sellerKeys = await fillKeys(page, "sma");
   await page.screenshot({ path: `${dir}/2-keys-filled.png` });
   await say(page, "Encrypted in this browser: trade key to the signer, read-only key to the supervisor");
-  await page.getByRole("button", { name: "加密并用通行密钥批准" }).click();
+  await sellerKeys.getByRole("button", { name: "加密并用通行密钥批准" }).click();
   await answer(page).waitFor({ timeout: 15000 });
   await page.screenshot({ path: `${dir}/3-keys-sent.png` });
   log("seller keys page says:", await answer(page).innerText());
@@ -359,13 +368,8 @@ async function rowAction(page, row, item) {
 
     const id = strategies[kind];
     await go(page, `${base}/keys/${id}`, `10. Enter the ${kind} strategy's keys, one per slot`);
-    const account = `agent${kind}`;
-    for (const [slot, prefix] of [["main-trade", "sim-trade"], ["main-read", "sim-read"]]) {
-      await type(page.getByLabel(`${slot} · API Key`, { exact: true }), `${prefix}-${account}`);
-      await type(page.getByLabel(`${slot} · Secret Key`, { exact: true }), `${prefix}-${account}-secret`);
-      await type(page.getByLabel(`${slot} · Passphrase（口令）`, { exact: true }), `${prefix}-${account}-pass`);
-    }
-    await page.getByRole("button", { name: "加密并用通行密钥批准" }).click();
+    const keys = await fillKeys(page, `agent${kind}`);
+    await keys.getByRole("button", { name: "加密并用通行密钥批准" }).click();
     await answer(page).waitFor({ timeout: 15000 });
     log(`${kind} keys page says:`, await answer(page).innerText());
   }
