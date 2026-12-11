@@ -246,6 +246,20 @@ subaccount gets new keys, never those entered for an earlier one. Then:
 - the supervisor logs `read key <fingerprint> stored`, and starts the strategy once every
   read slot has its key.
 
+**Key library (supervisor only, not on the console yet).** The supervisor also takes
+passkey-signed adds and removes of read-only keys that belong to no strategy
+(`contracts/README.md`, "Key library"). For an add it checks the record, that it is addressed
+to the supervisor, not expired, not used before and signed by your passkey, opens the key,
+checks that the key id is the hash of the API key inside, and asks OKX: a key of the main
+account, or one that can trade or withdraw, is refused, and so is one OKX does not answer
+for. It logs `library key <fingerprint> stored` and writes the key's status (with the UID,
+permissions, bound IPs, OKX note and account type OKX reported) to `library_status` in the
+main database, which the console may read; a refusal is a `refused` status row with its
+reason and the alert 密钥库只读密钥被拒绝. A remove takes the sealed key away and writes
+`removed`. At start it logs how many library keys it holds and alerts for any sealed copy
+that no longer opens under its id. Nothing uses a library key yet: a strategy's read key
+still comes from its key request above, and binding a library key to a slot is a later step.
+
 **用通行密钥下线** (take off with passkey), on the strategy's row, revokes the item key at the
 signer, which cancels the strategy's working orders, and stops it. Open positions stay as
 they are. Nothing is redeployed.
