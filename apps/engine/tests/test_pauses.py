@@ -229,3 +229,25 @@ def test_a_request_acts_the_same_when_its_outcome_cannot_be_recorded(w: World) -
     w.later()
     assert [r.body["action"] for r in p.tick()] == ["pause"]
     assert w.pausing.rows == {STRATEGY}
+
+
+def test_a_request_that_cannot_be_taken_is_read_again_and_the_human_told_once(w: World) -> None:
+    p = w.make()
+    rid = w.sign("pause")
+    real = w.pausing.paused
+
+    def unreachable(strategy: str) -> bool:
+        raise ConnectionError("main database unreachable")
+
+    w.pausing.paused = unreachable  # type: ignore[method-assign]
+    p.tick()
+    p.tick()
+    assert not p.holds(rid)
+    failing = [a for a in w.alerts if "未能执行" in a]
+    assert len(failing) == 1 and "main database unreachable" in failing[0]
+    w.pausing.paused = real  # type: ignore[method-assign]
+    p.tick()
+    assert p.holds(rid)
+    w.later()
+    p.tick()
+    assert w.pausing.rows == {STRATEGY}

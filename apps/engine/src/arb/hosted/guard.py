@@ -133,10 +133,15 @@ class ForcedClose:
         """Called on every sample while the condition holds; one close runs at a time.
 
         A human's signed close request, given, is named by every close and reprice from then
-        on, also those of a close already running.
+        on, also the reprices of a close already running, which the signer lets through under
+        it. A human asking now tries again at once even if a close gave up a moment ago, and
+        is told again if it gives up.
         """
         if close_request is not None:
             self.close_request = close_request
+            if not self.active and self._gave_up_at is not None:
+                self._gave_up_at = None
+                self._said.pop("give-up", None)
         if self.active:
             return
         if self._gave_up_at is not None and now - self._gave_up_at < REMIND_EVERY:

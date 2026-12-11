@@ -162,6 +162,8 @@ class HeldRequests(ABC):
         self._now = now
         self._alert = alert
         self._pos = 0
+        # Rows that could not be taken, alerted once each.
+        self._failing: set[str] = set()
         self._held: dict[str, _Held] = {}
 
     # What each kind of request adds.
@@ -200,8 +202,18 @@ class HeldRequests(ABC):
         """Takes new requests into the hold, drops the undone ones and carries out those whose
         hold ended; returns the requests carried out."""
         for row in self._rows.after(self._pos):
+            try:
+                self._take(row)
+            except Exception as error:
+                # The position stays before the row, so it is read again next tick: a request
+                # skipped here would leave the human waiting on something nobody holds.
+                log.exception(f"{self.what} {row.id[:12]}: could not be taken")
+                if row.id not in self._failing:
+                    self._failing.add(row.id)
+                    self._alert(zh.request_failing(self.words, strategy_of(row.body), error))
+                break
+            self._failing.discard(row.id)
             self._pos = row.pos
-            self._take(row)
         if self._held:
             for request_id in sorted(self._undos.undone(list(self._held))):
                 held = self._held.pop(request_id, None)

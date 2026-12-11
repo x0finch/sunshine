@@ -1328,6 +1328,13 @@ def test_a_short_opened_on_the_earlier_path_is_reconciled_and_left_to_a_human_sa
     p.guard.round(later + timedelta(minutes=16))
     assert [a for a in p.events.alerts if "earlier path" in a][-1].startswith("still: ")
     assert [a["kind"] for a in _actions(tables)] == ["open"]
+    # A human's signed close request tries again at once and says so again, and is not
+    # left to name a later close of the warden's own.
+    p.guard.forced.start("operator request", later + timedelta(minutes=17), "ab" * 32)
+    said = [a for a in p.events.alerts if "earlier path" in a]
+    assert len(said) == 3 and not said[-1].startswith("still: ")
+    assert p.guard.forced.close_request is None
+    assert [a["kind"] for a in _actions(tables)] == ["open"]
 
 
 def test_the_strategy_cannot_send_a_request_under_the_wardens_own_ids(world: FakeWorld) -> None:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import re
 import secrets
 import threading
@@ -11,6 +12,8 @@ from html import escape
 
 from arb.control.tunables import InvalidValue, Tunable, effective
 from arb.control.types import Action, Button, ControlStore, Keyboard, Reply, Section, Status
+
+log = logging.getLogger(__name__)
 
 CONFIRM_TTL = timedelta(seconds=60)
 STATE_NAMES = {"ACTIVE": "正常", "REDUCING": "只许平仓", "HALTED": "停机"}
@@ -378,7 +381,16 @@ class ControlService:
             entry = self._held.actions.pop(token, None)
         if entry is None:
             return
-        self._notify(f"✅ {self._apply(entry[0])}")
+        action = entry[0]
+        try:
+            text = self._apply(action)
+        except Exception as error:
+            # The timer's thread has nobody to show the failure to: the operator is told here.
+            log.exception(f"telegram {action.verb} {action.strategy}: could not be carried out")
+            words = _HELD_WORDS[action.verb]
+            self._notify(f"⚠️ {escape(action.title)}：{words}未能执行：{escape(str(error))}")
+            return
+        self._notify(f"✅ {text}")
 
     def _apply(self, action: _HeldAction) -> str:
         name, title = action.strategy, escape(action.title)

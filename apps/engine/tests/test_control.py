@@ -458,6 +458,19 @@ def test_with_a_hold_pause_waits_and_then_takes_effect() -> None:
     assert late.alert and late.notice == "已生效或已撤销" and rig.service.is_paused("sma_strike")
 
 
+def test_a_held_action_that_fails_when_its_hold_ends_is_told_to_the_operator() -> None:
+    rig = Rig(hold=timedelta(seconds=10))
+    rig.cmd("/pause")
+
+    def unreachable(name: str, paused: bool) -> None:
+        raise ConnectionError("strategy_pause unreachable")
+
+    rig.store.set_paused = unreachable  # type: ignore[method-assign]
+    rig.elapse()
+    assert rig.notices == ["⚠️ 均线期权：暂停开仓未能执行：strategy_pause unreachable"]
+    assert [c[2:] for c in rig.store.control_log] == [("pause sma_strike", "held")]
+
+
 def test_an_undo_in_the_hold_cancels_the_action_and_is_recorded() -> None:
     rig = Rig(hold=timedelta(seconds=10))
     rig.cmd("/pause")
