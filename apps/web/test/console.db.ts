@@ -10,6 +10,7 @@ import { manifestHash, type Manifest } from "@sunshine/signer/contracts";
 import { closeDatabases, itemStore, mainPool } from "@/lib/server/db";
 import { buildEnableV2 } from "@/lib/registration-v2";
 import { buildCloseRequest, buildPauseRequest } from "@/lib/requests";
+import { buildLimitChange } from "@/lib/limits";
 import { buildEngineResume, buildSignerResume } from "@/lib/resume";
 import { startFromTemplateAs } from "@/lib/server/template-start";
 import { humanSubmitter, type TemplateForm } from "@/lib/template";
@@ -1484,6 +1485,169 @@ describe("pause, close and undo from the run page (#72)", () => {
     expect((await console_.controls(strategy)).requests.map((r) => r.id)).toEqual(
       ids.slice(1).reverse(),
     );
+  });
+});
+
+describe("tunables from the parameters page (#72)", () => {
+  const live = async (enabled = true) => {
+    const strategy = id("Tuned");
+    const body = { ...vector("manifest.json").valid[0].manifest, id: strategy, ...account() };
+    const hash = manifestHash(body);
+    await agentStrategy(store.mainAdmin, {
+      id: strategy,
+      agent: "agent-a",
+      subaccount: body.subaccount,
+      manifest: { hash, body },
+      enabled,
+    });
+    return { strategy, hash };
+  };
+  /** The signer's report of a value in force (only item_signer writes limits_in_force). */
+  const report = (strategy: string, manifest: string, limit: string, value: string) =>
+    asAdmin(
+      as(store.itemsAdmin, "item_signer"),
+      'INSERT INTO limits_in_force (strategy, "limit", manifest, value, set_by) ' +
+        "VALUES ($1, $2, $3, $4, 'manifest') ON CONFLICT (strategy, \"limit\") " +
+        "DO UPDATE SET manifest = EXCLUDED.manifest, value = EXCLUDED.value",
+      [strategy, limit, manifest, value],
+    );
+
+  test("shows each limit's cap, and the value in force only as the signer reports it for the version approved", async () => {
+    const { strategy, hash } = await live();
+    const first = await console_.tunables(strategy);
+    expect(first.manifest).toBe(hash);
+    expect(first.rows.map((r) => [r.limit, r.cap, r.inForce])).toEqual([
+      ["max_size", "5", null],
+      ["price_band", "0.05", null],
+      ["max_orders_per_day", "5", null],
+      ["max_open_contracts", "20", null],
+      ["max_notional", "2", null],
+    ]);
+    // A report for another version is not this version's value in force.
+    await report(strategy, "ab".repeat(32), "max_size", "3");
+    expect((await console_.tunables(strategy)).rows[0].inForce).toBeNull();
+    await report(strategy, hash, "max_size", "3");
+    expect((await console_.tunables(strategy)).rows[0]).toEqual({
+      limit: "max_size",
+      cap: "5",
+      inForce: "3",
+      setBy: "manifest",
+      setAt: null,
+    });
+
+    // A strategy that is not live has no value in force and nothing to change.
+    const off = await live(false);
+    await report(off.strategy, off.hash, "max_size", "3");
+    const shown = await console_.tunables(off.strategy);
+    expect(shown.manifest).toBeNull();
+    expect(shown.rows[0]).toEqual(expect.objectContaining({ cap: "5", inForce: null }));
+  });
+
+  test("stores a lowering unsigned, and anything else only with the passkey, never over the cap", async () => {
+    const { strategy, hash } = await live();
+    const change = (limit: "max_size" | "max_orders_per_day", value: string) =>
+      buildLimitChange(strategy, hash, limit, value);
+
+    // Until the signer reports a value in force, nothing is known to lower it.
+    const early = await change("max_size", "3");
+    expect(await refusal(console_.limitChange({ request: early, assertion: null }))).toEqual([
+      400,
+      "a raise needs the passkey: max_size is not reported in force",
+    ]);
+    await report(strategy, hash, "max_size", "4");
+    const lower = await change("max_size", "3");
+    await console_.limitChange({ request: lower, assertion: null });
+    expect(
+      await items("SELECT id, strategy, credential_id FROM limit_changes WHERE id = $1", [
+        lower.id,
+      ]),
+    ).toEqual([{ id: lower.id, strategy, credential_id: null }]);
+
+    // An unsigned change that does not lower is refused here, as the signer would.
+    for (const [value, message] of [
+      ["4", "max_size is 4 in force already"],
+      ["5", "a raise needs the passkey: max_size is 4 in force"],
+    ]) {
+      const r = await change("max_size", value);
+      expect(await refusal(console_.limitChange({ request: r, assertion: null }))).toEqual([
+        400,
+        message,
+      ]);
+    }
+    const raise = await change("max_size", "5");
+    await console_.limitChange({ request: raise, assertion: ASSERTION });
+    expect(
+      await items("SELECT credential_id FROM limit_changes WHERE id = $1", [raise.id]),
+    ).toEqual([{ credential_id: "cred" }]);
+
+    const over = await change("max_size", "6");
+    expect(await refusal(console_.limitChange({ request: over, assertion: ASSERTION }))).toEqual([
+      400,
+      "max_size is over the approved 5",
+    ]);
+    const elsewhere = await buildLimitChange(strategy, "cd".repeat(32), "max_size", "1");
+    expect(
+      await refusal(console_.limitChange({ request: elsewhere, assertion: ASSERTION })),
+    ).toEqual([400, "a limit change is for the version approved"]);
+    const fraction = await change("max_orders_per_day", "1.5");
+    expect(
+      (await refusal(console_.limitChange({ request: fraction, assertion: ASSERTION })))[1],
+    ).toMatch(/not a limit change/);
+    const forged = { ...(await change("max_size", "1")), id: "ab".repeat(32) };
+    expect((await refusal(console_.limitChange({ request: forged, assertion: null })))[1]).toMatch(
+      /not a limit change/,
+    );
+    const off = await live(false);
+    const notLive = await buildLimitChange(off.strategy, off.hash, "max_size", "1");
+    expect(await refusal(console_.limitChange({ request: notLive, assertion: ASSERTION }))).toEqual(
+      [400, `${off.strategy} is not a live strategy`],
+    );
+  });
+
+  test("shows the latest changes with their undo and what the signer said, and only reads the signer's rows", async () => {
+    const { strategy, hash } = await live();
+    await report(strategy, hash, "max_size", "5");
+    const lower = await buildLimitChange(strategy, hash, "max_size", "2");
+    await console_.limitChange({ request: lower, assertion: null });
+    const raise = await buildLimitChange(strategy, hash, "max_size", "4");
+    await console_.limitChange({ request: raise, assertion: ASSERTION });
+    await console_.undoRequest(raise.id, "console:user-1");
+    await asAdmin(
+      as(store.itemsAdmin, "item_signer"),
+      "INSERT INTO request_outcomes (request, strategy, writer, outcome, reason) VALUES ($1, $2, 'signer', 'applied', NULL)",
+      [lower.id, strategy],
+    );
+    expect((await console_.tunables(strategy)).changes).toEqual([
+      expect.objectContaining({
+        id: raise.id,
+        kind: "limit",
+        limit: "max_size",
+        value: "4",
+        signed: true,
+        undone: true,
+        outcomes: {},
+      }),
+      expect.objectContaining({
+        id: lower.id,
+        kind: "limit",
+        value: "2",
+        signed: false,
+        undone: false,
+        outcomes: { signer: { outcome: "applied", reason: null, at: expect.any(String) } },
+      }),
+    ]);
+
+    // The console appends changes; it never changes one, nor the values in force.
+    for (const statement of [
+      `UPDATE limit_changes SET body = body WHERE strategy = '${strategy}'`,
+      `DELETE FROM limit_changes WHERE strategy = '${strategy}'`,
+      `UPDATE limits_in_force SET value = '5' WHERE strategy = '${strategy}'`,
+      `INSERT INTO limits_in_force (strategy, "limit", manifest, value, set_by) VALUES ('${strategy}', 'price_band', '${hash}', '0.01', 'manifest')`,
+    ]) {
+      await expect(asRole(store.itemsAdmin, "item_console", statement)).rejects.toThrow(
+        /permission denied|append-only/,
+      );
+    }
   });
 });
 

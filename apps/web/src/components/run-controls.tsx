@@ -58,8 +58,8 @@ const PILL: Record<Ask, string> = {
   trade: "恢复交易",
   close: "立刻平仓",
 };
-/** Which pill a held request counts down on. */
-const SLOT: Record<HeldRequest["kind"], "left" | "close"> = {
+/** Which pill a held request counts down on; a limit change has none (the parameters tab). */
+const SLOT: Partial<Record<HeldRequest["kind"], "left" | "close">> = {
   pause: "left",
   resume: "left",
   engine_resume: "left",

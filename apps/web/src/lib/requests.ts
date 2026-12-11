@@ -116,7 +116,8 @@ export interface Outcome {
 /** A request the console has stored, its hold and what became of it, as the run page shows it. */
 export interface HeldRequest {
   id: string;
-  kind: "close" | "pause" | "resume" | "engine_resume";
+  /** limit: a change to a tunable limit (lib/limits.ts), held by the signer alone. */
+  kind: "close" | "pause" | "resume" | "engine_resume" | "limit";
   /** When the console stored it. */
   at: string;
   /** Whether a human undid it here or in Telegram (request_undos). */
@@ -130,12 +131,13 @@ export function holdLeft(at: string, holdSecs: number, now: number): number {
   return Math.max(0, Math.ceil((Date.parse(at) + holdSecs * 1000 - now) / 1000));
 }
 
-/** Who holds each kind of request: a close both, the others the supervisor only. */
+/** Who holds each request: a close both, a limit change the signer, the rest the supervisor. */
 export const WRITERS: Record<HeldRequest["kind"], Writer[]> = {
   close: ["signer", "supervisor"],
   pause: ["supervisor"],
   resume: ["supervisor"],
   engine_resume: ["supervisor"],
+  limit: ["signer"],
 };
 
 /** How long a request may stay usable (as the signer and the supervisor take it). */
@@ -173,6 +175,7 @@ export const REQUEST_WORD: Record<HeldRequest["kind"], string> = {
   pause: "暂停开仓",
   resume: "恢复开仓",
   engine_resume: "恢复交易",
+  limit: "调整限额",
 };
 
 /** "等待签名机" / "等待引擎" / "等待签名机和引擎": what a request waits for once its hold is over. */

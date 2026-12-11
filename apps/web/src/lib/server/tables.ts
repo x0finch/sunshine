@@ -10,6 +10,8 @@ import {
   closeRequests,
   items,
   keyRequests,
+  limitChanges,
+  limitsInForce,
   orderRequests,
   pauseRequests,
   receipts,
@@ -22,6 +24,7 @@ import {
 } from "@sunshine/signer/store/schema";
 import type { Json } from "../json.ts";
 import type { HeldRequest, Outcome } from "../requests.ts";
+import type { LimitChange, LimitRow, Tunable } from "../limits.ts";
 import type { AccountRow } from "../run-board.ts";
 import type { KeyReceipt } from "../strategy-state.ts";
 import type { ItemStore } from "./db.ts";
@@ -232,6 +235,12 @@ export interface ConsoleTables {
    * with what the signer and the supervisor said became of it (request_outcomes).
    */
   latestRequests(strategy: string, limit: number): Promise<HeldRequest[]>;
+  /** A change to a tunable limit (#72); `a` is null for an unsigned lowering. */
+  insertLimitChange(id: string, strategy: string, body: Json, a: Assertion | null): Promise<void>;
+  /** The values in force the signer reports for the strategy, with the manifest each is for. */
+  limitsInForce(strategy: string): Promise<(Omit<LimitRow, "cap"> & { manifest: string })[]>;
+  /** The strategy's latest limit changes, newest first, with what the signer said of each. */
+  latestLimitChanges(strategy: string, limit: number): Promise<LimitChange[]>;
   /** The strategy's latest registration, with the signer's latest receipt about it. */
   latestRegistration(strategy: string): Promise<RegistrationRow | null>;
   /** The signer's latest receipt naming a registration; null before it decided anything. */
@@ -747,6 +756,13 @@ export class PgConsoleTables implements ConsoleTables {
       })),
     ];
     const latest = held.sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).slice(0, limit);
+    return this.withOutcomes(latest);
+  }
+
+  /** What the signer and the supervisor each reported became of these requests. */
+  private async withOutcomes<R extends { id: string }>(
+    latest: R[],
+  ): Promise<(R & Pick<HeldRequest, "outcomes">)[]> {
     const said =
       latest.length === 0
         ? []
@@ -777,6 +793,59 @@ export class PgConsoleTables implements ConsoleTables {
       }
       return { ...r, outcomes };
     });
+  }
+
+  /**
+   * A human's change to one tunable limit (#72): unsigned for a lowering, which the signer
+   * applies at once, or with the passkey's assertion for a raise, which it verifies and holds.
+   */
+  async insertLimitChange(id: string, strategy: string, body: Json, a: Assertion | null) {
+    await this.store.insert(limitChanges).values({ id, strategy, body, ...(a ?? {}) });
+  }
+
+  /** The values in force of one strategy's tunable limits, as the signer last reported them. */
+  async limitsInForce(strategy: string): Promise<(Omit<LimitRow, "cap"> & { manifest: string })[]> {
+    const rows = await this.store
+      .select()
+      .from(limitsInForce)
+      .where(eq(limitsInForce.strategy, strategy));
+    return rows.map((r) => ({
+      limit: r.limit as Tunable,
+      manifest: r.manifest,
+      inForce: r.value,
+      setBy: r.setBy as LimitRow["setBy"],
+      setAt: r.setAt?.toISOString() ?? null,
+    }));
+  }
+
+  /** One strategy's latest limit changes, newest first, with what the signer said of each. */
+  async latestLimitChanges(strategy: string, limit: number): Promise<LimitChange[]> {
+    const rows = await this.store
+      .select({
+        id: limitChanges.id,
+        at: limitChanges.submittedAt,
+        body: limitChanges.body,
+        signed: sql<boolean>`${limitChanges.signature} IS NOT NULL`,
+        undone: sql<boolean>`EXISTS (SELECT 1 FROM ${requestUndos} WHERE ${requestUndos.request} = ${limitChanges.id})`,
+      })
+      .from(limitChanges)
+      .where(eq(limitChanges.strategy, strategy))
+      .orderBy(desc(limitChanges.pos))
+      .limit(limit);
+    return this.withOutcomes(
+      rows.map((r) => {
+        const body = r.body as { limit: Tunable; value: string };
+        return {
+          id: r.id,
+          kind: "limit" as const,
+          at: r.at.toISOString(),
+          undone: r.undone,
+          limit: body.limit,
+          value: body.value,
+          signed: r.signed,
+        };
+      }),
+    );
   }
 
   async insertRegistration(id: string, strategy: string, body: Json, a: Assertion) {

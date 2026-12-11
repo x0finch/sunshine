@@ -10,6 +10,7 @@ import {
   bundleHash,
   bundleProblems,
   closeRequestProblems,
+  limitChangeProblems,
   manifestHash,
   manifestProblems,
   orderRequestProblems,
@@ -25,6 +26,7 @@ import {
 } from "@sunshine/signer/contracts";
 import { errors, validator } from "@sunshine/signer/schema";
 import type { Json } from "../json.ts";
+import { compareDecimal, TUNABLE, type LimitChangeBody, type LimitsPage } from "../limits.ts";
 import { publishSecsOf, receiptStatus, type LiveStrategy } from "../run-board.ts";
 import { curveOf, isRange, midnight, RANGES } from "../run-history.ts";
 import {
@@ -751,6 +753,86 @@ export class ConsoleService {
     }
     if (by.trim() === "") throw bad("an undo names who undid it");
     await this.t.insertUndo(request, by);
+  }
+
+  // Tunables (#72) ------------------------------------------------------------------------------
+
+  /**
+   * One strategy's tunable limits as its parameters page shows them: the cap from the approved
+   * manifest, and the value in force and who set it as the signer reports them for that version
+   * (limits_in_force). Nothing here works out a value in force: until the signer reports one for
+   * the live version, it is null.
+   */
+  async tunables(strategy: string, now: Date = new Date()): Promise<LimitsPage> {
+    const s = await this.strategy(strategy);
+    if (s === null || s.kind !== "agent") throw notFound(strategy);
+    const manifest = await this.approvedManifest(s);
+    const hash = manifest === null ? null : manifestHash(manifest);
+    const [reported, changes] = await Promise.all([
+      this.t.limitsInForce(strategy),
+      this.t.latestLimitChanges(strategy, 6),
+    ]);
+    const rows =
+      manifest === null
+        ? []
+        : TUNABLE.map((limit) => {
+            const r = s.enabled
+              ? reported.find((x) => x.limit === limit && x.manifest === hash)
+              : undefined;
+            return {
+              limit,
+              cap: String(manifest.limits[limit]),
+              inForce: r?.inForce ?? null,
+              setBy: r?.setBy ?? null,
+              setAt: r?.setAt ?? null,
+            };
+          });
+    return {
+      strategy,
+      manifest: s.enabled ? hash : null,
+      rows,
+      changes,
+      holdSecs: approvalHoldSecs(),
+      now: now.toISOString(),
+    };
+  }
+
+  /**
+   * A human's change to one tunable limit of a live strategy, stored for the signer, which
+   * decides. A lowering of the value in force the signer reports is stored unsigned and applies
+   * there at once; anything else needs the passkey, and the signer verifies and holds it. The
+   * console refuses here only what the signer would refuse anyway, so the human hears it now.
+   */
+  async limitChange(payload: unknown): Promise<void> {
+    if (!object(payload)) throw bad("expected an object");
+    const problems = limitChangeProblems(payload.request);
+    if (problems.length > 0) throw bad(`not a limit change: ${problems[0]}`);
+    const r = payload.request as { id: string; body: LimitChangeBody };
+    const b = r.body;
+    await this.liveStrategy(b.strategy);
+    const s = (await this.strategy(b.strategy)) as StrategyRow;
+    const manifest = await this.approvedManifest(s);
+    if (manifest === null || manifestHash(manifest) !== b.manifest) {
+      throw bad("a limit change is for the version approved");
+    }
+    const cap = String(manifest.limits[b.limit]);
+    if (compareDecimal(b.value, cap) > 0) throw bad(`${b.limit} is over the approved ${cap}`);
+    let signed: Assertion | null = null;
+    if (payload.assertion === undefined || payload.assertion === null) {
+      const reported = (await this.t.limitsInForce(b.strategy)).find(
+        (x) => x.limit === b.limit && x.manifest === b.manifest,
+      );
+      const inForce = reported?.inForce ?? null;
+      if (inForce !== null && compareDecimal(b.value, inForce) === 0) {
+        throw bad(`${b.limit} is ${inForce} in force already`);
+      }
+      if (inForce === null || compareDecimal(b.value, inForce) > 0) {
+        throw bad(`a raise needs the passkey: ${b.limit} is ${inForce ?? "not reported"} in force`);
+      }
+    } else {
+      signed = assertion(payload.assertion);
+    }
+    await this.t.insertLimitChange(r.id, b.strategy, b as unknown as Json, signed);
   }
 
   private async liveStrategy(id: string): Promise<void> {
