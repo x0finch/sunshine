@@ -582,6 +582,25 @@ def resumed(strategy: str, was: str, seen: str) -> str:
     return f"▶️ 已恢复交易 · {strategy}\n原状态 {was} · {seen}"
 
 
+def close_held(strategy: str, code: str, seconds: int) -> str:
+    return (
+        f"🛑 已收到平仓请求 · {strategy}\n"
+        f"请求 {code} · {seconds} 秒后暂停开仓并开始平仓，之前可在控制台撤销"
+    )
+
+
+def close_refused(strategy: str, refusal: str) -> str:
+    return f"🛑 平仓请求被拒绝 · {strategy}\n{refusal}"
+
+
+def close_undone(strategy: str, code: str) -> str:
+    return f"↩️ 平仓请求已撤销 · {strategy}\n请求 {code} · 没有暂停，也没有平仓"
+
+
+def closing(strategy: str, code: str) -> str:
+    return f"🛑 已暂停开仓并开始平仓 · {strategy}\n请求 {code} · 恢复开仓需人工操作"
+
+
 def receipts_broken(why: str) -> str:
     return f"⛔ 签名机回执链校验失败，所有策略已停止 · {why}\n需人工核查后重启进程管理器"
 

@@ -750,3 +750,57 @@ def test_key_bindings_survive_a_restart_and_the_console_only_reads_them(main_db:
                 "INSERT INTO key_bindings (strategy, slot, key_id, request, bound_at) "
                 f"VALUES ('Other-001', 'alt-read', '{'ef' * 32}', '{'cd' * 32}', now())"
             )
+
+
+def test_the_supervisor_reads_close_requests_and_undos_and_alone_pauses_and_closes(
+    item_store: str, main_db: str
+) -> None:
+    # #72 phase 3: the console appends the request and its undo; only the supervisor writes
+    # the pause and the warden's close request, naming the signed request.
+    from arb.supervisor.closes import PgCloseTables, PgClosing
+
+    rid, other = "a" * 64, "b" * 64
+    body = {"type": "close_request", "strategy": "SmaStrike-002", "expires_at": "x"}
+    with psycopg.connect(_as(item_store, "item_console"), autocommit=True) as conn:
+        for request in (rid, other):
+            conn.execute(
+                "INSERT INTO close_requests (id, strategy, body, credential_id, "
+                "authenticator_data, client_data_json, signature) "
+                "VALUES (%s, 'SmaStrike-002', %s, 'c', 'a', 'd', 's')",
+                (request, psycopg.types.json.Jsonb(body)),
+            )
+        conn.execute(
+            "INSERT INTO request_undos (request, undone_by) VALUES (%s, 'console:alice')", (other,)
+        )
+    tables = PgCloseTables(_as(item_store, "item_supervisor"))
+    rows = tables.after(0)
+    assert [(r.id, r.body["strategy"], r.assertion["credentialId"]) for r in rows] == [
+        (rid, "SmaStrike-002", "c"),
+        (other, "SmaStrike-002", "c"),
+    ]
+    assert tables.after(rows[-1].pos) == []
+    assert tables.undone([]) == set()
+    assert tables.undone([rid, other]) == {other}
+
+    migrate(main_db)
+    PgClosing(_as(main_db, "arb_supervisor")).close(
+        "SmaStrike-002", f"passkey (request {rid[:12]})", rid
+    )
+    with psycopg.connect(main_db) as conn:
+        assert conn.execute("SELECT strategy FROM strategy_pause").fetchall() == [
+            ("SmaStrike-002",)
+        ]
+        assert conn.execute(
+            "SELECT strategy, requested_by, close_request FROM strategy_close_requests"
+        ).fetchall() == [("SmaStrike-002", f"passkey (request {rid[:12]})", rid)]
+    # Paused already: a second close keeps the one pause and asks the warden again.
+    PgClosing(_as(main_db, "arb_supervisor")).close("SmaStrike-002", "passkey", rid)
+    for sql in (
+        "INSERT INTO strategy_pause (strategy) VALUES ('x')",
+        "INSERT INTO strategy_close_requests (strategy, requested_by) VALUES ('x', 'y')",
+    ):
+        with (
+            pytest.raises(psycopg.errors.InsufficientPrivilege),
+            psycopg.connect(_as(main_db, "arb_console")) as conn,
+        ):
+            conn.execute(sql)

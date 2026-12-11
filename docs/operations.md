@@ -167,6 +167,26 @@ Rules:
   notification chat.
 - Every applied command is written to the `control_log` table.
 
+### Close now from the console (#72)
+
+The console's close button asks for the passkey once over a close request
+(`contracts/schemas/close_request.schema.json`) and appends it to the item store's
+`close_requests`; the console has no write grant on `strategy_pause` or
+`strategy_close_requests`. The signer and the supervisor each verify the passkey over the
+request themselves and hold it for the approval hold (`APPROVAL_HOLD_SECONDS` on the engine,
+10 by default, as the signer's `approval_hold_seconds`). During the hold a human can undo it
+without a signature: the console's undo button, or the signer's Telegram button, records it in
+`request_undos`, and both drop the request. When its hold ends the supervisor pauses the
+strategy's new positions and writes a `strategy_close_requests` row naming the request; the
+warden closes, and the signer lets those closes through without an approval each. The pause
+stays until a human resumes. Refusals, the hold, an undo and the close are reported in the
+notification chat.
+
+The two holds run on their own clocks. An undo that reaches one after its hold ended changes
+nothing there: when the signer lets closes through but the supervisor dropped the request, no
+close is asked for; when the supervisor asked to close but the signer dropped it, each close
+waits for an approval of its own.
+
 A strategy page shows two sets of values: what the open position was opened with
 (recorded at each open) and what the next open will use. A parameter whose set value
 differs from the one in use is marked until the next open picks it up; the decision

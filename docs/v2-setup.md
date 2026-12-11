@@ -180,7 +180,9 @@ rather than deleting it, or browsers keep the old one.
    `item_supervisor`), `ITEM_STORE_ENGINE_URL` (as `item_engine`), `SUPERVISOR_MASTER_KEY`,
    `SUPERVISOR_INTAKE_KEY`, `APPROVAL_PASSKEY` (JSON: `credentialId`, `publicKeySpki`,
    `rpId` = the console's host name, `origin` = its URL),
-   `SIGNER_RECEIPT_PUBLIC_KEY`, plus the existing Telegram and heartbeat values.
+   `SIGNER_RECEIPT_PUBLIC_KEY`, plus the existing Telegram and heartbeat values. Optional:
+   `APPROVAL_HOLD_SECONDS`, how long the supervisor holds a passkey-approved close before it
+   acts (10 by default; keep it equal to the signer's `approval_hold_seconds`).
 2. **Release** deploys it (section 2); the command in `apps/engine/fly.v2.toml` deploys it by hand. It starts with no strategy running.
 
 ## 5. Signer (`sunshine-signer`)

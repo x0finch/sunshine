@@ -12,12 +12,13 @@ import functools
 import itertools
 import json
 import logging
+import math
 import os
 import signal
 import sys
 import threading
 from collections.abc import Callable, Mapping
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import psycopg
@@ -39,6 +40,7 @@ from arb.supervisor.agents import (
 )
 from arb.supervisor.bindings import KeyBindings, ReadKeys
 from arb.supervisor.cgroups import Cgroups
+from arb.supervisor.closes import EngineCloses, PgCloseTables, PgClosing
 from arb.supervisor.envelope import intake_key
 from arb.supervisor.hosted import HostedLauncher, read_key_env
 from arb.supervisor.intake import PgKeyRequestTables, PgRefusals, ReadKeyIntake
@@ -103,6 +105,19 @@ class PgHalts:
                 "updated_at=now()",
                 (strategy, f"supervisor: {reason}"),
             )
+
+
+def approval_hold() -> timedelta:
+    """How long the supervisor holds a passkey-approved act it carries out, before it acts:
+    `APPROVAL_HOLD_SECONDS`, 10 by default, as the signer's `approval_hold_seconds`."""
+    raw = os.environ.get("APPROVAL_HOLD_SECONDS", "10")
+    try:
+        seconds = float(raw)
+    except ValueError:
+        seconds = -1
+    if not math.isfinite(seconds) or seconds < 0:
+        raise SystemExit(f"APPROVAL_HOLD_SECONDS must be a number of seconds, not {raw!r}")
+    return timedelta(seconds=seconds)
 
 
 def operator_bot(main_dsn: str, now: Callable[[], datetime]) -> OperatorBot | None:
@@ -328,6 +343,17 @@ def run() -> None:
         now,
         outbox.message,
     )
+    # A human's signed close request: held, undoable, then a pause and the warden's close.
+    closes = EngineCloses(
+        PgCloseTables(item_store),
+        PgClosing(main_dsn),
+        tables,
+        approval_passkey,
+        approval_hold(),
+        lambda strategy: strategy in running,
+        now,
+        outbox.message,
+    )
     bot = operator_bot(main_dsn, now)
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
@@ -363,6 +389,7 @@ def run() -> None:
                 del running[name]
             if bot is not None:
                 bot.live(sorted(running))
+            closes.tick()
         except Exception:
             # The strategy list and key intake are off the order path: report it and keep
             # what runs running.
