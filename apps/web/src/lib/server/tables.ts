@@ -16,6 +16,7 @@ import {
   signerStatus,
 } from "@sunshine/signer/store/schema";
 import type { Json } from "../json.ts";
+import type { KeyReceipt } from "../strategy-state.ts";
 import type { ItemStore } from "./db.ts";
 
 export interface StrategyRow {
@@ -154,8 +155,10 @@ export interface ConsoleTables {
   latestRegistration(strategy: string): Promise<RegistrationRow | null>;
   /** The signer's latest receipt naming a registration; null before it decided anything. */
   decisionOn(registration: string): Promise<RegistrationRow["decision"]>;
-  /** The trade slots with an `applied` key receipt naming the strategy. */
-  tradeKeys(strategy: string): Promise<string[]>;
+  /** The signer's key receipts naming the strategy (key requests and bindings), oldest first. */
+  keyReceipts(strategy: string): Promise<KeyReceipt[]>;
+  /** Each read slot ever bound to a library key: whether its binding is in force with a stored key. */
+  readBindings(strategy: string): Promise<Record<string, boolean>>;
   /** Writes the request unless one is there under the same strategy and request id. */
   insertOrderRequest(strategy: string, requestId: string, agent: string, body: Json): Promise<void>;
   orderRequest(strategy: string, requestId: string): Promise<OrderRequestRow | null>;
@@ -395,18 +398,35 @@ export class PgConsoleTables implements ConsoleTables {
         };
   }
 
-  async tradeKeys(strategy: string): Promise<string[]> {
+  async keyReceipts(strategy: string): Promise<KeyReceipt[]> {
     const rows = await this.store
-      .selectDistinct({ slot: sql<string>`${receipts.body} ->> 'slot'` })
+      .select({ body: receipts.body })
       .from(receipts)
       .where(
         and(
           eq(sql`${receipts.body} ->> 'strategy'`, strategy),
-          eq(sql`${receipts.body} ->> 'status'`, "applied"),
           sql`${receipts.body} ? 'key_request'`,
         ),
-      );
-    return rows.map((r) => r.slot);
+      )
+      .orderBy(asc(receipts.seq));
+    return rows.map((r) => {
+      const b = r.body as { slot: string; status: KeyReceipt["status"]; detail?: string };
+      return {
+        slot: b.slot,
+        status: b.status,
+        ...(b.detail === undefined ? {} : { detail: b.detail }),
+      };
+    });
+  }
+
+  async readBindings(strategy: string): Promise<Record<string, boolean>> {
+    const rows = await this.rows<{ slot: string; in_use: boolean }>(
+      `SELECT b.slot, (b.ended_at IS NULL AND s.state = 'stored') AS in_use
+         FROM key_bindings b JOIN library_status s ON s.key_id = b.key_id
+        WHERE b.strategy = $1`,
+      [strategy],
+    );
+    return Object.fromEntries(rows.map((r) => [r.slot, r.in_use]));
   }
 
   async storedBy(agent: string): Promise<number> {

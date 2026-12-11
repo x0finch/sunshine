@@ -8,6 +8,7 @@ import {
   runs,
   stateText,
   type Decision,
+  type KeyReceipt,
   type StateFacts,
   type StateId,
 } from "../src/lib/strategy-state";
@@ -36,8 +37,9 @@ interface Case {
     approval: Decision | null;
     read_slots: string[];
     read_keys: string[];
+    read_bindings: Record<string, boolean>;
     trade_slots: string[];
-    trade_keys: string[];
+    trade_receipts: KeyReceipt[];
   };
 }
 const cases: Case[] = read("vectors/strategy_state.json").cases;
@@ -65,8 +67,9 @@ describe("a strategy's state", () => {
       approval: f.approval,
       readSlots: f.read_slots,
       readKeys: f.read_keys,
+      readBindings: f.read_bindings,
       tradeSlots: f.trade_slots,
-      tradeKeys: f.trade_keys,
+      tradeReceipts: f.trade_receipts,
     };
     const { name: _name, facts: _facts, runs: run, ...want } = c;
     expect(deriveState(facts)).toEqual(want);
@@ -77,7 +80,7 @@ describe("a strategy's state", () => {
     for (const s of definition.states) expect(LABEL[s.id as StateId]).toBe(s.label);
     expect(new Set(cases.map((c) => c.state))).toEqual(new Set(Object.keys(LABEL)));
     expect(stateText({ state: "waiting_for_keys", slots: ["main-read", "main-trade"] })).toBe(
-      "已批准 · 待录入密钥：main-read, main-trade",
+      "已批准 · 待绑定密钥：main-read, main-trade",
     );
     expect(stateText({ state: "held", slots: [], hold_ends: "2026-12-08T09:00:10Z" })).toBe(
       "已批准 · 持有期内：至 2026-12-08 09:00:10 UTC",

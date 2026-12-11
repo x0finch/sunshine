@@ -46,9 +46,40 @@ export interface StateFacts {
   /** The signer's word on the registration the supervisor applied for the approved manifest. */
   approval: Decision | null;
   readSlots: string[];
+  /** Read slots with a key request version 2 key; they count only for a slot never bound. */
   readKeys: string[];
+  /** Each read slot ever bound to a library key: whether that binding is in force. */
+  readBindings: Record<string, boolean>;
   tradeSlots: string[];
-  tradeKeys: string[];
+  /** The signer's key receipts naming the strategy, oldest first. */
+  tradeReceipts: KeyReceipt[];
+}
+
+/** A receipt the signer wrote about a key request or key binding for one trade slot. */
+export interface KeyReceipt {
+  slot: string;
+  status: "held" | "applied" | "undone" | "refused";
+  detail?: string;
+}
+
+/** A slot once bound uses only its binding; one never bound, its version 2 key. */
+export function readKeyInUse(f: Pick<StateFacts, "readKeys" | "readBindings">, slot: string) {
+  const bound = f.readBindings[slot];
+  return bound === undefined ? f.readKeys.includes(slot) : bound;
+}
+
+/**
+ * Whether the latest receipt that applied a key to the slot or ended its binding applied one;
+ * a hold, a refusal or an undo in the hold changes nothing.
+ */
+export function tradeKeyInUse(receipts: KeyReceipt[], slot: string): boolean {
+  let last: string | null = null;
+  for (const r of receipts) {
+    if (r.slot !== slot) continue;
+    if (r.status === "applied" || (r.status === "undone" && (r.detail ?? "").startsWith("unbound")))
+      last = r.status;
+  }
+  return last === "applied";
 }
 
 const at = (iso: string) => Date.parse(iso);
@@ -71,8 +102,8 @@ export function deriveState(f: StateFacts): StrategyState {
     if (f.approval?.status === "undone") return { state: "taken_off", slots: [] };
     if (f.approval?.status === "refused") return refused(f.approval);
     const missing = [
-      ...f.readSlots.filter((s) => !f.readKeys.includes(s)),
-      ...f.tradeSlots.filter((s) => !f.tradeKeys.includes(s)),
+      ...f.readSlots.filter((s) => !readKeyInUse(f, s)),
+      ...f.tradeSlots.filter((s) => !tradeKeyInUse(f.tradeReceipts, s)),
     ];
     if (missing.length > 0) return { state: "waiting_for_keys", slots: missing };
     return { state: open.length > 0 ? "new_version" : "running", slots: [] };

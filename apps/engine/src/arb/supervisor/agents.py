@@ -278,8 +278,13 @@ def prepare(
     subaccount: str,
     store: ManifestStore,
     read_key_held: Callable[[str], bool],
+    read_binding: Callable[[str], bool | None] = lambda slot: None,
 ) -> AgentRun | str:
-    """The run of an approved manifest, or why it cannot start yet."""
+    """The run of an approved manifest, or why it cannot start yet.
+
+    `read_key_held` says whether a read slot has a key request version 2 key, `read_binding`
+    whether its library binding is in force (None for a slot never bound); `derive` decides.
+    """
     manifest = stored_manifest(store, approved_hash)
     if manifest is None:
         return f"approved manifest {approved_hash[:12]} is not stored"
@@ -293,6 +298,9 @@ def prepare(
             approved=approved_hash,
             read_slots=slots,
             read_keys=frozenset(slot for slot in slots if read_key_held(slot)),
+            read_bindings={
+                slot: bound for slot in slots if (bound := read_binding(slot)) is not None
+            },
         )
     )
     if state.state == "waiting_for_keys":

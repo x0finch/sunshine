@@ -246,7 +246,8 @@ class Supervisor:
             manifest_hash(m),
             m["subaccount"],
             Manifests({manifest_hash(m): m}),
-            lambda slot: self.read_keys.has_read_key(sid, slot),
+            lambda slot: self.read_keys.version_2(sid, slot),
+            lambda slot: self.read_keys.binding(sid, slot),
         )
         return run if isinstance(run, str) and run.startswith("waits") else None
 

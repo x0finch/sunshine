@@ -25,7 +25,9 @@ import { errors, validator } from "@sunshine/signer/schema";
 import type { Json } from "../json.ts";
 import {
   deriveState,
+  readKeyInUse,
   runs,
+  tradeKeyInUse,
   type Decision,
   type StateFacts,
   type StrategyState,
@@ -300,11 +302,14 @@ export class ConsoleService {
   private async detail(s: StrategyRow, agent: string | null) {
     const manifest = await this.approvedManifest(s);
     const keys = await this.t.readKeys(s.id);
+    const bindings = await this.t.readBindings(s.id);
+    const v2 = Object.keys(keys).map((kind) => kind.replace(/^okx_read:/, ""));
     const slots: Record<string, string | boolean | null> = {};
     for (const slot of manifest === null ? [] : readSlots(manifest)) {
       const held = keys[`okx_read:${slot}`] ?? null;
       // A fingerprint is for the human; an agent only learns whether a slot waits.
-      slots[slot] = agent === null ? held : held !== null;
+      slots[slot] =
+        agent === null ? held : readKeyInUse({ readKeys: v2, readBindings: bindings }, slot);
     }
     const versions = (await this.t.manifestsOf(s.id)).map((m) => {
       const body = m.body as unknown as Manifest;
@@ -320,13 +325,13 @@ export class ConsoleService {
     const facts = await this.factsOf(s);
     const state = stateFrom(facts);
     const trade = manifest === null ? [] : tradeSlots(manifest);
-    const tradeKeys = trade.length === 0 ? [] : await this.t.tradeKeys(s.id);
+    const receipts = trade.length === 0 ? [] : await this.t.keyReceipts(s.id);
     return {
       ...strategyJson(s, state, facts !== null && runs(facts)),
       state,
       versions,
       readKeys: slots,
-      tradeKeys: trade.filter((slot) => tradeKeys.includes(slot)),
+      tradeKeys: trade.filter((slot) => tradeKeyInUse(receipts, slot)),
       // For the human's key page only; an agent learns whether a slot waits.
       ...(agent === null ? { readKeyRefusals: await this.t.readKeyRefusals(s.id) } : {}),
     };
@@ -372,8 +377,9 @@ export class ConsoleService {
       ),
       readSlots: slots,
       readKeys: slots.filter((slot) => keys[`okx_read:${slot}`] !== undefined),
+      readBindings: slots.length === 0 ? {} : await this.t.readBindings(s.id),
       tradeSlots: trade,
-      tradeKeys: trade.length === 0 ? [] : await this.t.tradeKeys(s.id),
+      tradeReceipts: trade.length === 0 ? [] : await this.t.keyReceipts(s.id),
     };
   }
 

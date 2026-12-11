@@ -295,7 +295,8 @@ def run() -> None:
             strategy.approved_hash,
             strategy.subaccount,
             manifests,
-            lambda slot: read_keys.has_read_key(strategy.id, slot),
+            lambda slot: read_keys.version_2(strategy.id, slot),
+            lambda slot: read_keys.binding(strategy.id, slot),
         )
         if not isinstance(run, AgentRun):
             if waiting.get(strategy.id) != run:

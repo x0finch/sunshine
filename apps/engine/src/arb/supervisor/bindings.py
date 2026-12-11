@@ -316,10 +316,6 @@ class ReadKeys:
     def version_2(self, strategy: str, slot: str) -> bool:
         return self._secrets.has_read_key(strategy, slot)
 
-    def has_read_key(self, strategy: str, slot: str) -> bool:
-        bound = self.binding(strategy, slot)
-        return self.version_2(strategy, slot) if bound is None else bound
-
     def read_key(self, strategy: str, slot: str) -> ApiKey | None:
         if self._bindings is None or self._bindings.last(strategy, slot) is None:
             return self._secrets.read_key(strategy, slot)

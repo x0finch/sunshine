@@ -195,7 +195,8 @@ class HostedLauncher:
             strategy.approved_hash,
             strategy.subaccount,
             self._manifests,
-            lambda slot: self._read_keys.has_read_key(strategy.id, slot),
+            lambda slot: self._read_keys.version_2(strategy.id, slot),
+            lambda slot: self._read_keys.binding(strategy.id, slot),
         )
         if isinstance(run, str):
             self._say(strategy.id, run)

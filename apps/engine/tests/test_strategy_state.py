@@ -9,7 +9,15 @@ from typing import Any
 
 import pytest
 
-from arb.supervisor.state import Decision, Facts, Registration, Request, derive, runs
+from arb.supervisor.state import (
+    Decision,
+    Facts,
+    KeyReceipt,
+    Registration,
+    Request,
+    derive,
+    runs,
+)
 
 CONTRACTS = Path(__file__).resolve().parents[3] / "contracts"
 DEFINITION = json.loads((CONTRACTS / "strategy_states.json").read_text())
@@ -46,8 +54,11 @@ def _facts(f: dict[str, Any]) -> Facts:
         ),
         read_slots=f["read_slots"],
         read_keys=frozenset(f["read_keys"]),
+        read_bindings=f["read_bindings"],
         trade_slots=f["trade_slots"],
-        trade_keys=frozenset(f["trade_keys"]),
+        trade_receipts=[
+            KeyReceipt(r["slot"], r["status"], r.get("detail")) for r in f["trade_receipts"]
+        ],
     )
 
 
