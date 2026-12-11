@@ -334,11 +334,13 @@ async function rowAction(page, row, item) {
   };
 
   await go(page, `${base}/agents`, "8. Issue a token for an outside agent: read, propose, trade");
+  await page.getByRole("button", { name: "新建 Agent", exact: true }).click();
   await type(page.getByLabel("名称", { exact: true }), "rehearsal-agent");
   await page.getByRole("checkbox", { name: "下单" }).click();
   await page.getByRole("button", { name: "创建并显示令牌" }).click();
   const token = (await page.getByTestId("token").innerText()).trim();
   await page.screenshot({ path: `${dir}/8-agent-token.png` });
+  await page.getByRole("button", { name: "完成", exact: true }).click();
   fs.writeFileSync(`${dir}/agent-token.txt`, token);
   log("agent token issued");
 
@@ -418,7 +420,9 @@ async function rowAction(page, row, item) {
   await card(page, "Resumed", [["Supervisor", logLines("supervisor.log", /resume/)]], 5000);
 
   await go(page, `${base}/agents`, "14. Revoke the agent's token");
-  await page.getByRole("button", { name: "吊销" }).first().click();
+  const revoke = await rowAction(page, "rehearsal-agent", "吊销");
+  await revoke.getByRole("button", { name: "吊销", exact: true }).click();
+  await page.getByText("已吊销", { exact: true }).first().waitFor();
   await page.waitForTimeout(2000);
   fs.writeFileSync(`${dir}/token-revoked`, "yes");
   log("agent token revoked");
