@@ -1,5 +1,5 @@
 import { StatefulButton } from "@sunshine/ui/components/motion/button";
-import { TextShimmer } from "@sunshine/ui/components/motion/text-shimmer";
+import { Loader } from "@sunshine/ui/components/motion/loader";
 import { Skeleton } from "@sunshine/ui/components/skeleton";
 import { useRouter, useRouterState, type ErrorComponentProps } from "@tanstack/react-router";
 import { useState } from "react";
@@ -14,11 +14,11 @@ export function Pending() {
   // The page's own head is only read once its data is in: until then this is its title.
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   return (
-    <div role="status" className="flex flex-col gap-10">
+    <div className="flex flex-col gap-10">
       <title>{titleOf(pathname)}</title>
       <div className="flex min-h-10 items-center justify-between gap-6">
         <Skeleton className="h-6 w-24 rounded-full" />
-        <TextShimmer className="text-sm text-muted-foreground">正在加载</TextShimmer>
+        <Loader variant="dots" size={20} className="text-muted-foreground" />
       </div>
       <div className="flex flex-col">
         {["w-2/3", "w-1/2", "w-3/5"].map((w) => (

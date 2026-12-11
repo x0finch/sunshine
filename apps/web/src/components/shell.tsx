@@ -1,4 +1,14 @@
 import {
+  AnimatedSidebar,
+  AnimatedSidebarContent,
+  AnimatedSidebarFooter,
+  AnimatedSidebarHeader,
+  AnimatedSidebarMenu,
+  AnimatedSidebarMenuButton,
+  AnimatedSidebarMenuItem,
+} from "@sunshine/ui/components/motion/animated-sidebar";
+import { Dock, DockItem } from "@sunshine/ui/components/motion/dock";
+import {
   BarChart3,
   Fingerprint,
   Key,
@@ -8,7 +18,8 @@ import {
   type Icon,
 } from "@sunshine/ui/icons";
 import { cn } from "@sunshine/ui/lib/utils";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
+import type { MouseEvent } from "react";
 import type { HealthLine } from "@/lib/health";
 
 // public/sw.js draws the same navigation while the server wakes: keep the two in step.
@@ -45,45 +56,51 @@ interface NavProps {
   onSignOut: () => void;
 }
 
-/** The navigation on a wide screen: a sidebar, fixed on the left. */
+/**
+ * The navigation from a tablet up: beUI's sidebar. Its items are plain links; a plain click is
+ * handed to the router, so moving between sections keeps the page's state and loads only data.
+ */
 export function Sidebar(props: NavProps) {
+  const navigate = useNavigate();
   const waiting = props.shell?.waiting ?? 0;
+  const route = (event: MouseEvent<HTMLElement>) => {
+    const a = (event.target as HTMLElement).closest("a");
+    if (a === null || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey)
+      return;
+    const to = NAV.find(([path]) => path === a.getAttribute("href"))?.[0];
+    if (to === undefined) return;
+    event.preventDefault();
+    void navigate({ to });
+  };
   return (
-    <aside className="fixed inset-y-0 left-0 z-30 hidden w-60 flex-col gap-8 overflow-y-auto bg-card px-4 py-8 lg:flex">
-      <div className="px-3 text-lg font-semibold">Sunshine</div>
-      <nav aria-label="主导航" className="flex flex-col gap-1">
-        {NAV.map(([to, label, Glyph]) => {
-          const on = to === props.current;
-          return (
-            <Link
-              key={to}
-              to={to}
-              aria-current={on ? "page" : undefined}
-              className={cn(
-                "flex h-10 items-center gap-3 rounded-full px-3 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring",
-                on
-                  ? "bg-primary text-primary-foreground"
-                  : "text-muted-foreground hover:bg-muted hover:text-foreground",
-              )}
-            >
-              <Glyph />
-              <span className="flex-1">{label}</span>
-              {to === "/" && waiting > 0 && (
-                <span
-                  className={cn(
-                    "min-w-6 rounded-full px-2 text-center text-xs leading-6 tabular-nums",
-                    on ? "bg-primary-foreground/20" : "bg-muted text-foreground",
-                  )}
-                >
-                  <span className="sr-only">待审批 </span>
-                  {waiting}
-                </span>
-              )}
-            </Link>
-          );
-        })}
-      </nav>
-      <div className="mt-auto flex flex-col gap-3 px-3 text-sm">
+    <AnimatedSidebar ariaLabel="主导航" collapsible="none">
+      <AnimatedSidebarHeader className="px-6 pt-8 pb-6">
+        <span className="text-lg font-semibold">Sunshine</span>
+      </AnimatedSidebarHeader>
+      <AnimatedSidebarContent className="px-3">
+        <AnimatedSidebarMenu onClickCapture={route}>
+          {NAV.map(([to, label, Glyph]) => (
+            <AnimatedSidebarMenuItem key={to}>
+              <AnimatedSidebarMenuButton
+                href={to}
+                isActive={to === props.current}
+                icon={<Glyph />}
+                badge={
+                  to === "/" && waiting > 0 ? (
+                    <>
+                      <span className="sr-only">待审批 </span>
+                      {waiting}
+                    </>
+                  ) : undefined
+                }
+              >
+                {label}
+              </AnimatedSidebarMenuButton>
+            </AnimatedSidebarMenuItem>
+          ))}
+        </AnimatedSidebarMenu>
+      </AnimatedSidebarContent>
+      <AnimatedSidebarFooter className="gap-3 px-6 pb-6 text-sm">
         {props.shell?.health.map((h) => (
           <div
             key={h.name}
@@ -96,69 +113,61 @@ export function Sidebar(props: NavProps) {
             </span>
           </div>
         ))}
-        <button
-          type="button"
-          disabled={props.leaving}
-          onClick={props.onSignOut}
-          className={cn(
-            "-mx-3 flex h-10 items-center gap-3 rounded-full px-3 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60",
-            props.shell?.health.length && "mt-3",
-          )}
-        >
-          <LogOut />
-          {props.leaving ? "正在登出" : "登出"}
-        </button>
-      </div>
-    </aside>
+        <AnimatedSidebarMenu className="-mx-3">
+          <AnimatedSidebarMenuItem>
+            <AnimatedSidebarMenuButton
+              icon={<LogOut />}
+              disabled={props.leaving}
+              onSelect={props.onSignOut}
+            >
+              {props.leaving ? "正在登出" : "登出"}
+            </AnimatedSidebarMenuButton>
+          </AnimatedSidebarMenuItem>
+        </AnimatedSidebarMenu>
+      </AnimatedSidebarFooter>
+    </AnimatedSidebar>
   );
 }
 
-/** The navigation on a phone: a bar of icons at the bottom, sign-out last. */
+/** The navigation on a phone: beUI's dock at the bottom, sign-out last. */
 export function BottomBar(props: NavProps) {
   const waiting = props.shell?.waiting ?? 0;
   return (
     <nav
       aria-label="主导航"
-      className="fixed inset-x-4 bottom-[max(1rem,env(safe-area-inset-bottom))] z-30 flex rounded-full bg-card p-1 shadow-sm lg:hidden"
+      className="fixed inset-x-0 bottom-[max(1rem,env(safe-area-inset-bottom))] z-30 flex justify-center md:hidden"
     >
-      {NAV.map(([to, label, Glyph]) => {
-        const on = to === props.current;
-        const count = to === "/" && waiting > 0 ? waiting : null;
-        return (
-          <Link
-            key={to}
-            to={to}
-            aria-label={count === null ? label : `${label}，${count} 项待审批`}
-            aria-current={on ? "page" : undefined}
-            className={cn(
-              "relative flex h-11 min-w-0 flex-1 items-center justify-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-ring",
-              on ? "bg-primary text-primary-foreground" : "text-muted-foreground",
-            )}
-          >
-            <Glyph />
-            {count !== null && (
-              <span
-                aria-hidden
+      <Dock>
+        {NAV.map(([to, label, Glyph]) => {
+          const count = to === "/" && waiting > 0 ? waiting : null;
+          return (
+            <DockItem key={to} active={to === props.current}>
+              <Link
+                to={to}
+                aria-label={count === null ? label : `${label}，${count} 项待审批`}
+                aria-current={to === props.current ? "page" : undefined}
                 className={cn(
-                  "absolute top-1 left-1/2 ml-1 min-w-4 rounded-full px-1 text-center text-[10px] leading-4 font-medium tabular-nums",
-                  on ? "bg-primary-foreground text-primary" : "bg-primary text-primary-foreground",
+                  "flex size-full items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  to === props.current ? "text-foreground" : "text-muted-foreground",
                 )}
               >
-                {count}
-              </span>
-            )}
-          </Link>
-        );
-      })}
-      <button
-        type="button"
-        aria-label={props.leaving ? "正在登出" : "登出"}
-        disabled={props.leaving}
-        onClick={props.onSignOut}
-        className="flex h-11 min-w-0 flex-1 items-center justify-center rounded-full text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60"
-      >
-        <LogOut />
-      </button>
+                <Glyph />
+              </Link>
+              {count !== null && (
+                <span
+                  aria-hidden
+                  className="pointer-events-none absolute top-0.5 right-0.5 min-w-4 rounded-full bg-primary px-1 text-center text-[10px] leading-4 font-medium text-primary-foreground tabular-nums"
+                >
+                  {count}
+                </span>
+              )}
+            </DockItem>
+          );
+        })}
+        <DockItem aria-label={props.leaving ? "正在登出" : "登出"} onClick={props.onSignOut}>
+          <LogOut className="text-muted-foreground" />
+        </DockItem>
+      </Dock>
     </nav>
   );
 }

@@ -6,6 +6,10 @@ import {
   useRouter,
   useRouterState,
 } from "@tanstack/react-router";
+import {
+  AnimatedSidebarInset,
+  AnimatedSidebarProvider,
+} from "@sunshine/ui/components/motion/animated-sidebar";
 import { useEffect, useState } from "react";
 import { BottomBar, Sidebar, sectionOf, type ShellData } from "@/components/shell";
 import { authClient } from "@/lib/auth-client";
@@ -104,13 +108,15 @@ function Layout() {
     onSignOut: () => void signOut(),
   };
   return (
-    <div className="min-h-dvh lg:pl-60">
+    <AnimatedSidebarProvider>
       <Sidebar {...nav} />
-      <main className="mx-auto flex w-full max-w-4xl flex-col gap-10 px-5 pt-8 pb-32 lg:px-12 lg:py-10">
-        <Outlet />
-      </main>
+      <AnimatedSidebarInset>
+        <div className="mx-auto flex w-full max-w-4xl flex-col gap-10 px-5 pt-8 pb-32 md:px-12 md:py-10">
+          <Outlet />
+        </div>
+      </AnimatedSidebarInset>
       <BottomBar {...nav} />
-    </div>
+    </AnimatedSidebarProvider>
   );
 }
 

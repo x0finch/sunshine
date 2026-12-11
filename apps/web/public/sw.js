@@ -53,7 +53,7 @@ async function navigate(request) {
 
 // The navigation's outline and the waking state, in the console's own tokens
 // (packages/ui/src/styles/globals.css) and layout (src/components/shell.tsx, src/routes/_authed.tsx):
-// a sidebar on a wide screen, a bar at the bottom on a phone. The icons are outlines only.
+// beUI's sidebar from a tablet up, beUI's dock at the bottom on a phone. The icons are outlines only.
 const SHELL = `<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -62,22 +62,23 @@ const SHELL = `<!doctype html>
 <meta name="color-scheme" content="light dark">
 <title>Sunshine</title>
 <style>
-:root{--background:lab(98.84% 0 0);--foreground:#181818;--card:lab(96.52% 0 0);--muted:lab(93% 0 0);--muted-foreground:#6a6a6a;--primary:#181818;--primary-foreground:lab(98.84% 0 0)}
-@media (prefers-color-scheme:dark){:root{--background:#151515;--foreground:#f2f2f2;--card:#1c1c1c;--muted:oklch(0.269 0 0);--muted-foreground:#a0a0a0;--primary:#f2f2f2;--primary-foreground:#151515}}
+:root{--background:lab(98.84% 0 0);--foreground:#181818;--card:lab(96.52% 0 0);--muted:lab(93% 0 0);--muted-foreground:#6a6a6a;--primary:#181818;--primary-foreground:lab(98.84% 0 0);--border:lab(3.04863% 0 0 / 0.10)}
+@media (prefers-color-scheme:dark){:root{--background:#151515;--foreground:#f2f2f2;--card:#1c1c1c;--muted:oklch(0.269 0 0);--muted-foreground:#a0a0a0;--primary:#f2f2f2;--primary-foreground:#151515;--border:#ffffff1a}}
 *{box-sizing:border-box;margin:0}
 body{background:var(--background);color:var(--foreground);font-family:"Geist Variable",ui-sans-serif,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
-aside{position:fixed;inset:0 auto 0 0;width:240px;display:none;flex-direction:column;gap:32px;padding:32px 16px;background:var(--card)}
-.mark{padding:0 12px;font-size:18px;line-height:28px;font-weight:600}
-.nav{display:flex;flex-direction:column;gap:4px}
-.nav span{display:flex;align-items:center;gap:12px;height:40px;padding:0 12px;border-radius:9999px;font-size:14px;font-weight:500;color:var(--muted-foreground)}
-.nav span::before,.bottom span::before{content:"";width:18px;height:18px;margin:3px;border-radius:6px;background:currentColor;opacity:.25}
-.nav span.on,.bottom span.on{background:var(--primary);color:var(--primary-foreground)}
-.bottom{position:fixed;left:16px;right:16px;bottom:max(16px,env(safe-area-inset-bottom));display:flex;padding:4px;border-radius:9999px;background:var(--card)}
-.bottom span{flex:1;display:flex;align-items:center;justify-content:center;height:44px;border-radius:9999px;color:var(--muted-foreground)}
+aside{position:fixed;inset:0 auto 0 0;width:16rem;display:none;flex-direction:column;background:var(--background);border-right:1px solid var(--border)}
+.mark{padding:32px 24px 24px;font-size:18px;line-height:28px;font-weight:600}
+.nav{display:flex;flex-direction:column;gap:2px;padding:8px 20px}
+.nav span{display:flex;align-items:center;gap:10px;min-height:36px;padding:0 12px;border-radius:9999px;font-size:14px;font-weight:500;color:var(--muted-foreground)}
+.nav span::before,.bottom span::before{content:"";width:16px;height:16px;margin:2px;border-radius:5px;background:currentColor;opacity:.25}
+.nav span.on{background:var(--muted);color:var(--foreground)}
+.bottom{position:fixed;left:50%;transform:translateX(-50%);bottom:max(16px,env(safe-area-inset-bottom));display:flex;gap:6px;padding:4px 8px;border-radius:16px;border:1px solid var(--border);background:var(--card)}
+.bottom span{display:flex;align-items:center;justify-content:center;width:44px;height:44px;border-radius:12px;color:var(--muted-foreground)}
+.bottom span.on{background:var(--muted);color:var(--foreground)}
 .page{min-height:100dvh}
 main{max-width:56rem;margin:0 auto;padding:32px 20px 128px;display:flex;flex-direction:column;gap:40px}
 .bare main{min-height:100dvh;max-width:24rem;justify-content:center;padding:32px 20px}
-@media (min-width:1024px){aside{display:flex}.bottom{display:none}.page{padding-left:240px}main{padding:40px 48px}.bare .page{padding-left:0}}
+@media (min-width:768px){aside{display:flex}.bottom{display:none}.page{padding-left:16rem}main{padding:40px 48px}.bare .page{padding-left:0}}
 .head{display:flex;align-items:center;justify-content:space-between;gap:24px;min-height:40px}
 .state{font-size:14px;color:var(--muted-foreground)}
 .row{display:flex;align-items:center;gap:24px;min-height:56px;padding:12px 0}
