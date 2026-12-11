@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sunshine.local/contracts/limit_change.schema.json",
+  "title": "A human's change to one limit of one live strategy, below its approved manifest's value",
+  "description": "The tunables of #72. The approved manifest's limits are the caps; a change sets one of them lower, or back up to at most the cap, for the live version the manifest's hash names. The body's id (SHA-256 of its RFC 8785 encoding) is the passkey challenge. A change that lowers the limit in force needs no signature: the console appends it and the signer applies it at once, since tightening only reduces risk. Anything that would leave the limit higher than the value in force is a raise: only a passkey-signed change raises, never above the manifest's value; the signer verifies the passkey itself and holds it like every other passkey-approved act, with undo, before it applies. A raise must reach the signer before `expires_at`, at most 15 minutes after it was made; a lowering applies whenever it is read. A lowered limit binds new positions only: closes, reprices of closes and cancels are checked against the manifest's value. A new live version starts from its manifest's values. Each id acts once.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "body"],
+  "properties": {
+    "id": { "$ref": "defs.schema.json#/$defs/hash" },
+    "body": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "type",
+        "strategy",
+        "manifest",
+        "limit",
+        "value",
+        "nonce",
+        "expires_at"
+      ],
+      "properties": {
+        "version": { "const": 1 },
+        "type": { "const": "limit_change" },
+        "strategy": { "$ref": "defs.schema.json#/$defs/strategy" },
+        "manifest": {
+          "description": "The hash of the approved manifest whose live version this changes; a change for another version is refused.",
+          "$ref": "defs.schema.json#/$defs/hash"
+        },
+        "limit": {
+          "description": "One of the manifest's numeric limits (manifest.schema.json $defs/limits).",
+          "enum": [
+            "max_size",
+            "price_band",
+            "max_orders_per_day",
+            "max_open_contracts",
+            "max_notional"
+          ]
+        },
+        "value": {
+          "description": "The new value, of the limit's own type: a decimal, or a whole number for max_orders_per_day. Zero allows no new positions.",
+          "$ref": "defs.schema.json#/$defs/decimal",
+          "type": "string",
+          "maxLength": 40
+        },
+        "nonce": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+        "expires_at": { "$ref": "defs.schema.json#/$defs/timestamp" }
+      },
+      "if": { "properties": { "limit": { "const": "max_orders_per_day" } } },
+      "then": {
+        "properties": { "value": { "type": "string", "pattern": "^(0|[1-9][0-9]{0,15})$" } }
+      }
+    }
+  }
+}

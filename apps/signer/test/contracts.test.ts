@@ -9,6 +9,7 @@ import {
   bundleProblems,
   closeRequestProblems,
   pauseRequestProblems,
+  limitChangeProblems,
   keyBindingProblems,
   keyId,
   libraryKeyProblems,
@@ -122,6 +123,17 @@ describe("pause request", () => {
   it.each(requests.invalid as Invalid[])("refuses $name", (c) => {
     expect(pauseRequestProblems(c.record)).not.toEqual([]);
     expect(schemaAccepts.pause_request(c.record)).toBe(c.by === "code");
+  });
+});
+
+describe("limit change", () => {
+  const changes = read("limit_change.json");
+  it.each(changes.valid as { name: string; limit_change: unknown }[])("accepts $name", (c) => {
+    expect(limitChangeProblems(c.limit_change)).toEqual([]);
+  });
+  it.each(changes.invalid as Invalid[])("refuses $name", (c) => {
+    expect(limitChangeProblems(c.record)).not.toEqual([]);
+    expect(schemaAccepts.limit_change(c.record)).toBe(c.by === "code");
   });
 });
 

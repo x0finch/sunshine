@@ -1,6 +1,7 @@
 """Write the version 2 contract vectors to /contracts/vectors.
 
-manifest.json, code_bundle.json, registration.v2.json, item.v2.json and order_request.json.
+manifest.json, code_bundle.json, registration.v2.json, item.v2.json, order_request.json,
+resume.json, close_request.json, pause_request.json and limit_change.json.
 Run after a change to one of their schemas, then `node scripts/make-intake-vector.ts` in
 apps/signer (the version 2 key request names a manifest hash from here); review the diff.
 Every implementation validates each valid case, reproduces its hash and refuses each invalid
@@ -417,6 +418,62 @@ def pause_requests() -> dict[str, Any]:
     }
 
 
+def limit_changes() -> dict[str, Any]:
+    body = {
+        "version": 1,
+        "type": "limit_change",
+        "strategy": "SmaStrike-002",
+        "manifest": body_hash(hosted()),
+        "limit": "max_size",
+        "value": "2.5",
+        "nonce": "00112233445566778899aabbccddeeff",
+        "expires_at": "2026-12-09T09:10:00Z",
+    }
+    orders = body | {"limit": "max_orders_per_day", "value": "3"}
+
+    def rec(b: dict[str, Any]) -> dict[str, Any]:
+        return {"id": body_hash(b), "body": b}
+
+    return {
+        "description": (
+            "Limit changes (contracts/schemas/limit_change.schema.json): one numeric limit of the "
+            "live version the manifest hash names; the passkey signs the id of a raise. The value "
+            "is a decimal of the limit's own type: a whole number for max_orders_per_day."
+        ),
+        "valid": [
+            {"name": "a smaller order size", "limit_change": rec(body)},
+            {"name": "fewer orders a day", "limit_change": rec(orders)},
+            {"name": "no new positions", "limit_change": rec(body | {"value": "0"})},
+            {
+                "name": "a narrower price band",
+                "limit_change": rec(body | {"limit": "price_band", "value": "0.01"}),
+            },
+            {
+                "name": "fewer contracts open",
+                "limit_change": rec(body | {"limit": "max_open_contracts", "value": "10"}),
+            },
+            {
+                "name": "less notional open",
+                "limit_change": rec(body | {"limit": "max_notional", "value": "1.25"}),
+            },
+        ],
+        "invalid": [
+            invalid("a negative value", rec(body | {"value": "-1"})),
+            invalid("a value as a number", rec(body | {"value": 2})),
+            invalid("a value with a trailing zero", rec(body | {"value": "2.50"})),
+            invalid("an exponent", rec(body | {"value": "1e3"})),
+            invalid("a value too long", rec(body | {"value": "1" * 41})),
+            invalid("a fraction of an order", rec(orders | {"value": "2.5"})),
+            invalid("the instruments", rec(body | {"limit": "instruments", "value": "1"})),
+            invalid("no manifest", rec(changed(body, "manifest", ...))),
+            invalid("every strategy", rec(body | {"strategy": "*"})),
+            invalid("no expiry", rec(changed(body, "expires_at", ...))),
+            invalid("a nonce too short", rec(body | {"nonce": "0011"})),
+            invalid("an id that is not the body's hash", {"id": "0" * 64, "body": body}, "code"),
+        ],
+    }
+
+
 def items(key: Ed25519PrivateKey) -> dict[str, Any]:
     open_item = {
         "version": 2,
@@ -576,6 +633,7 @@ def main() -> None:
     write("resume.json", resumes())
     write("close_request.json", close_requests())
     write("pause_request.json", pause_requests())
+    write("limit_change.json", limit_changes())
     print(f"wrote version 2 vectors to {OUT}")
 
 

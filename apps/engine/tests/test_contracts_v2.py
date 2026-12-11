@@ -22,6 +22,7 @@ from arb.items.contracts import (
     key_id,
     library_key_problems,
     library_status_problems,
+    limit_change_problems,
     manifest_problems,
     opened_key_problem,
     order_request_problems,
@@ -123,6 +124,20 @@ def test_a_valid_pause_request_is_accepted(case: dict[str, Any]) -> None:
 def test_an_invalid_pause_request_is_refused(case: dict[str, Any]) -> None:
     assert pause_request_problems(case["record"]) != []
     assert validator("pause_request").is_valid(case["record"]) == (case["by"] == "code")
+
+
+LIMIT_CHANGES = load("limit_change.json")
+
+
+@named(LIMIT_CHANGES["valid"])
+def test_a_valid_limit_change_is_accepted(case: dict[str, Any]) -> None:
+    assert limit_change_problems(case["limit_change"]) == []
+
+
+@named(LIMIT_CHANGES["invalid"])
+def test_an_invalid_limit_change_is_refused(case: dict[str, Any]) -> None:
+    assert limit_change_problems(case["record"]) != []
+    assert validator("limit_change").is_valid(case["record"]) == (case["by"] == "code")
 
 
 RESUMES = load("resume.json")

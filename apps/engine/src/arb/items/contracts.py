@@ -234,6 +234,14 @@ def close_request_problems(request: Any) -> list[str]:
     return []
 
 
+def limit_change_problems(change: Any) -> list[str]:
+    """Empty when the limit change is well formed and its id is its body's hash."""
+    problems = _schema_problems("limit_change", change)
+    if not problems and body_hash(change["body"]) != change["id"]:
+        problems.append("id: not the hash of the body")
+    return problems
+
+
 def pause_request_problems(request: Any) -> list[str]:
     """Empty when the pause request is well formed and its id is its body's hash."""
     problems = _schema_problems("pause_request", request)

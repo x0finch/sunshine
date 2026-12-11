@@ -149,6 +149,35 @@ export function pauseRequestProblems(r: unknown): string[] {
   return bodyHash({ ...r.body }) === r.id ? [] : ["id: not the hash of the body"];
 }
 
+/** The manifest's numeric limits, the ones a human may tune below the approved value (#72). */
+export const TUNABLE = [
+  "max_size",
+  "price_band",
+  "max_orders_per_day",
+  "max_open_contracts",
+  "max_notional",
+] as const;
+export type Tunable = (typeof TUNABLE)[number];
+
+/** A human's change to one limit of one live strategy (limit_change.schema.json). */
+export interface LimitChangeBody {
+  version: 1;
+  type: "limit_change";
+  strategy: string;
+  manifest: string;
+  limit: Tunable;
+  value: string;
+  nonce: string;
+  expires_at: string;
+}
+const isLimitChangeSchema = validator<{ id: string; body: LimitChangeBody }>("limit_change");
+
+/** Empty when the limit change is well formed and its id is its body's hash. */
+export function limitChangeProblems(r: unknown): string[] {
+  if (!isLimitChangeSchema(r)) return [errors(isLimitChangeSchema)];
+  return bodyHash({ ...r.body }) === r.id ? [] : ["id: not the hash of the body"];
+}
+
 export const manifestHash = (m: Manifest): string => bodyHash({ ...m });
 export const bundleHash = (b: CodeBundle): string => bodyHash({ ...b });
 
@@ -363,6 +392,7 @@ export const schemaAccepts = {
   resume: (r: unknown) => isResumeSchema(r),
   close_request: (r: unknown) => isCloseRequestSchema(r),
   pause_request: (r: unknown) => isPauseRequestSchema(r),
+  limit_change: (r: unknown) => isLimitChangeSchema(r),
   library_key: (r: unknown) => isLibraryKeySchema(r),
   key_binding: (b: unknown) => isKeyBindingSchema(b),
 };
