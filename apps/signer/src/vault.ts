@@ -43,6 +43,25 @@ function openKey(master: Buffer, e: { iv: string; ct: string }, subaccount: stri
   return JSON.parse(text.toString("utf8")) as ApiKey;
 }
 
+/**
+ * A library key's associated data: its key id, under a prefix no `vault_keys` name can carry (a
+ * slot name is at most 32 characters, a key id 64), so a sealed key opens only as the key its
+ * row names.
+ */
+const libraryAad = (keyId: string): string => `library/${keyId}`;
+
+export function sealLibraryKey(master: Buffer, key: ApiKey, keyId: string) {
+  return sealKey(master, key, libraryAad(keyId));
+}
+
+export function openLibraryKey(
+  master: Buffer,
+  sealed: { iv: string; ct: string },
+  keyId: string,
+): ApiKey {
+  return openKey(master, sealed, libraryAad(keyId));
+}
+
 export class DbVault implements Vault {
   private readonly db: StateDb;
   private readonly master: Buffer;
