@@ -5,6 +5,7 @@
 const { chromium } = require("playwright");
 const fs = require("node:fs");
 const { execFileSync } = require("node:child_process");
+const crypto = require("node:crypto");
 const dir = __dirname;
 const base = "http://localhost:3210";
 const video = process.env.REHEARSAL_VIDEO;
@@ -529,6 +530,40 @@ async function runBoard(page, strategy, shot) {
   await page.reload();
   log(`${pausing} price band lowered from its page: ${tuned}; in force: ${inForceOf(pausing, "price_band")}`);
   await page.screenshot({ path: `${dir}/11f-lowered.png`, fullPage: true });
+
+  // An unsigned raise, as a console that skipped its own check would store it: the signer
+  // refuses it, and the value in force stays where the lowering put it.
+  const manifestOf = itemSql(
+    `SELECT manifest FROM limits_in_force WHERE strategy = '${pausing}' AND "limit" = 'price_band'`,
+  );
+  const unsignedBody = {
+    expires_at: new Date(Date.now() + 10 * 60_000).toISOString().replace(/\.\d+Z$/, "Z"),
+    limit: "price_band",
+    manifest: manifestOf,
+    nonce: crypto.randomBytes(16).toString("hex"),
+    strategy: pausing,
+    type: "limit_change",
+    value: "0.05",
+    version: 1,
+  };
+  // Keys in order and no spaces: the canonical form the id is the hash of (RFC 8785).
+  const unsignedText = JSON.stringify(unsignedBody);
+  const unsignedId = crypto.createHash("sha256").update(unsignedText).digest("hex");
+  itemSql(
+    "SET ROLE item_console; INSERT INTO limit_changes (id, strategy, body) " +
+      `VALUES ('${unsignedId}', '${pausing}', '${unsignedText}'::jsonb)`,
+  );
+  await say(page, "A raise stored without a signature: the signer refuses it");
+  tuned = await limitSettled(`${band} → 5% · 签名机：已拒绝`);
+  await page.reload();
+  log(`${pausing} unsigned price band raise: ${tuned}; in force: ${inForceOf(pausing, "price_band")}`);
+  await page.screenshot({ path: `${dir}/11f-unsigned-refused.png`, fullPage: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload();
+  await page.getByRole("button", { name: band, exact: true }).waitFor({ timeout: 15000 });
+  await page.screenshot({ path: `${dir}/11f-unsigned-refused-phone.png`, fullPage: true });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.reload();
 
   await say(page, "Raising it back is signed and held, and never goes over the approved version");
   dialog = await openLimit();

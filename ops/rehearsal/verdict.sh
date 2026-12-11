@@ -41,6 +41,8 @@ has '^  Agent-Hosted-001 pause undone in its hold: 暂停开仓 · 引擎：已�
   "a pause undone in its hold changed something"
 has '^  Agent-Hosted-001 price band lowered from its page: 限价偏离标记价上限 → 4% · 签名机：已生效; in force: 0.04 console$' \
   "a limit lowered from the parameters page did not apply at once at the signer"
+has '^  Agent-Hosted-001 unsigned price band raise: 限价偏离标记价上限 → 5% · 签名机：已拒绝（a raise needs the passkey: price_band is 0.04 in force）; in force: 0.04 console$' \
+  "an unsigned raise was not refused by the signer, or changed the value in force"
 has '^  Agent-Hosted-001 price band raised back with the passkey: 限价偏离标记价上限 → 5% · 签名机：已生效; in force: 0.05 passkey$' \
   "a limit raised with the passkey did not apply at the signer after its hold"
 has '^  Agent-Remote-001 closed from its page: 平仓 · 签名机：已生效 · 引擎：已生效; closes at the venue: [1-9][0-9]*; receipts letting it through: [1-9][0-9]*; approvals tapped: 0; strategy_pause row: true$' \
