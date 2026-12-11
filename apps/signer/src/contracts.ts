@@ -106,6 +106,32 @@ export function resumeProblems(r: unknown): string[] {
   return bodyHash({ ...r.body }) === r.id ? [] : ["id: not the hash of the body"];
 }
 
+/** A human's passkey-signed request to close one strategy's positions now (close_request.schema.json). */
+export interface CloseRequestBody {
+  version: 1;
+  type: "close_request";
+  strategy: string;
+  positions: { instrument: string; side: "long" | "short"; contracts: string }[];
+  nonce: string;
+  expires_at: string;
+}
+const isCloseRequestSchema = validator<{ id: string; body: CloseRequestBody }>("close_request");
+
+/**
+ * Empty when the close request is well formed and its id is its body's hash. Beyond the schema:
+ * each instrument once, and no position of zero contracts.
+ */
+export function closeRequestProblems(r: unknown): string[] {
+  if (!isCloseRequestSchema(r)) return [errors(isCloseRequestSchema)];
+  if (bodyHash({ ...r.body }) !== r.id) return ["id: not the hash of the body"];
+  const instruments = r.body.positions.map((p) => p.instrument);
+  if (new Set(instruments).size !== instruments.length) return ["positions: an instrument repeats"];
+  if (r.body.positions.some((p) => /^0(\.0*)?$/.test(p.contracts))) {
+    return ["positions: zero contracts"];
+  }
+  return [];
+}
+
 export const manifestHash = (m: Manifest): string => bodyHash({ ...m });
 export const bundleHash = (b: CodeBundle): string => bodyHash({ ...b });
 
@@ -318,6 +344,7 @@ export const schemaAccepts = {
   code_bundle: (b: unknown) => isBundleSchema(b),
   "registration.v2": (r: unknown) => isRegistrationV2Schema(r),
   resume: (r: unknown) => isResumeSchema(r),
+  close_request: (r: unknown) => isCloseRequestSchema(r),
   library_key: (r: unknown) => isLibraryKeySchema(r),
   key_binding: (b: unknown) => isKeyBindingSchema(b),
 };

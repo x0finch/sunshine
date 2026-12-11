@@ -17,6 +17,7 @@ from arb.items.codec import body_hash, client_order_id, seal
 from arb.items.contracts import (
     binding_manifest_problem,
     bundle_problems,
+    close_request_problems,
     key_binding_problems,
     key_id,
     library_key_problems,
@@ -93,6 +94,20 @@ def test_an_invalid_bundle_is_refused(case: dict[str, Any]) -> None:
     bundle = built(case)
     assert bundle_problems(bundle) != []
     assert validator("code_bundle").is_valid(bundle) == (case["by"] == "code")
+
+
+CLOSE_REQUESTS = load("close_request.json")
+
+
+@named(CLOSE_REQUESTS["valid"])
+def test_a_valid_close_request_is_accepted(case: dict[str, Any]) -> None:
+    assert close_request_problems(case["close_request"]) == []
+
+
+@named(CLOSE_REQUESTS["invalid"])
+def test_an_invalid_close_request_is_refused(case: dict[str, Any]) -> None:
+    assert close_request_problems(case["record"]) != []
+    assert validator("close_request").is_valid(case["record"]) == (case["by"] == "code")
 
 
 RESUMES = load("resume.json")

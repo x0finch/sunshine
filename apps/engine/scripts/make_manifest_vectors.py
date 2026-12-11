@@ -336,6 +336,54 @@ def resumes() -> dict[str, Any]:
     }
 
 
+def close_requests() -> dict[str, Any]:
+    short = {"instrument": "BTC-USD-261225-90000-P", "side": "short", "contracts": "2"}
+    body = {
+        "version": 1,
+        "type": "close_request",
+        "strategy": "SmaStrike-002",
+        "positions": [short],
+        "nonce": "00112233445566778899aabbccddeeff",
+        "expires_at": "2026-12-09T09:10:00Z",
+    }
+    two = body | {
+        "positions": [
+            short,
+            {"instrument": "BTC-USD-261225-88000-P", "side": "long", "contracts": "1.5"},
+        ]
+    }
+
+    def rec(b: dict[str, Any]) -> dict[str, Any]:
+        return {"id": body_hash(b), "body": b}
+
+    return {
+        "description": (
+            "Close requests (contracts/schemas/close_request.schema.json): the passkey signs the "
+            "id. `positions` is what the human saw; each instrument once, never zero contracts."
+        ),
+        "valid": [
+            {"name": "one short", "close_request": rec(body)},
+            {"name": "a short and a long", "close_request": rec(two)},
+        ],
+        "invalid": [
+            invalid("no positions", rec(body | {"positions": []})),
+            invalid("no strategy", rec(changed(body, "strategy", ...))),
+            invalid("every strategy", rec(body | {"strategy": "*"})),
+            invalid("signed contracts", rec(body | {"positions": [short | {"contracts": "-2"}]})),
+            invalid(
+                "a side other than long or short",
+                rec(body | {"positions": [short | {"side": "sell"}]}),
+            ),
+            invalid("a nonce too short", rec(body | {"nonce": "0011"})),
+            invalid("an id that is not the body's hash", {"id": "0" * 64, "body": body}, "code"),
+            invalid(
+                "zero contracts", rec(body | {"positions": [short | {"contracts": "0"}]}), "code"
+            ),
+            invalid("an instrument twice", rec(body | {"positions": [short, short]}), "code"),
+        ],
+    }
+
+
 def items(key: Ed25519PrivateKey) -> dict[str, Any]:
     open_item = {
         "version": 2,
@@ -360,8 +408,39 @@ def items(key: Ed25519PrivateKey) -> dict[str, Any]:
     cancel = changed(open_item, "action", {"kind": "cancel", "parent": body_hash(open_item)})
     # A request of its own: the request_id names the cancel, not the open it withdraws.
     cancel |= {"nonce": 2, "request_id": "req-0002"}
+    request = "ab" * 32
+    close = changed(
+        open_item,
+        "action",
+        {
+            "kind": "close",
+            "parent": body_hash(open_item),
+            "order": {
+                "instrument": "BTC-USD-261225-90000-P",
+                "side": "buy",
+                "size": "2",
+                "price": "0.017",
+            },
+            "close_request": request,
+        },
+    ) | {"nonce": 3, "request_id": "req-0003"}
+    reprice = changed(
+        open_item,
+        "action",
+        {
+            "kind": "reprice",
+            "parent": body_hash(close),
+            "price": "0.018",
+            "close_request": request,
+        },
+    ) | {"nonce": 4, "request_id": "req-0004"}
     cases = []
-    for name, body in (("open with a slot", open_item), ("cancel it", cancel)):
+    for name, body in (
+        ("open with a slot", open_item),
+        ("cancel it", cancel),
+        ("a close under a close request", close),
+        ("its reprice under the same request", reprice),
+    ):
         sealed = seal(body, key)
         cases.append(sealed | {"name": name, "client_order_id": client_order_id(sealed["id"])})
     return {
@@ -391,6 +470,14 @@ def items(key: Ed25519PrivateKey) -> dict[str, Any]:
             ),
             invalid("a slot name in capitals", seal(changed(open_item, "slot", "Main"), key)),
             invalid("version 1 with a slot", seal(changed(open_item, "version", 1), key)),
+            invalid(
+                "an open naming a close request",
+                seal(changed(open_item, "action/close_request", request), key),
+            ),
+            invalid(
+                "a cancel naming a close request",
+                seal(changed(cancel, "action/close_request", request), key),
+            ),
         ],
     }
 
@@ -454,6 +541,7 @@ def main() -> None:
     write("item.v2.json", items(key))
     write("order_request.json", order_requests())
     write("resume.json", resumes())
+    write("close_request.json", close_requests())
     print(f"wrote version 2 vectors to {OUT}")
 
 

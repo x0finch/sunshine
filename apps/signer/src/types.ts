@@ -12,8 +12,8 @@ export interface Order {
 
 export type Action =
   | { kind: "open"; order: Order }
-  | { kind: "reprice"; parent: string; price: string }
-  | { kind: "close"; parent: string; order: Order }
+  | { kind: "reprice"; parent: string; price: string; close_request?: string }
+  | { kind: "close"; parent: string; order: Order; close_request?: string }
   | { kind: "cancel"; parent: string };
 
 export interface ItemBody {

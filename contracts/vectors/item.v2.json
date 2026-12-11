@@ -47,6 +47,57 @@
       "signature": "AHqJLBTbQSYdRWC4fD2tA4iJw28IcuWuNu2gfwKx-syT4Kd70ME3JRlYANVqf4eeh3c4yzqhAn8w-85aWqhfDw",
       "name": "cancel it",
       "client_order_id": "e75ebc206eb656bab5c0947e8e117822"
+    },
+    {
+      "id": "3941d0d8f9a0dcb6f2c8b79ad6ed3824a71a93a3ef59690395a3b5f43155cf37",
+      "body": {
+        "version": 2,
+        "type": "item",
+        "strategy": "SmaStrike-002",
+        "slot": "main-trade",
+        "request_id": "req-0003",
+        "nonce": 3,
+        "expires_at": "2026-12-09T09:15:00Z",
+        "env": "preview",
+        "subaccount": "sub-btc-01",
+        "action": {
+          "kind": "close",
+          "parent": "d86fae3a32147a70579f2451671040c320151d3d97c7cfd656d37d17216898c7",
+          "order": {
+            "instrument": "BTC-USD-261225-90000-P",
+            "side": "buy",
+            "size": "2",
+            "price": "0.017"
+          },
+          "close_request": "abababababababababababababababababababababababababababababababab"
+        }
+      },
+      "signature": "YygsO6wfcTswQ97h4mdtcNkr-6ZPBMwd8UHBkohUNzMqfhg01zbV-MRcjzNdsarI93InvrvINzKB52H11y0jDw",
+      "name": "a close under a close request",
+      "client_order_id": "3941d0d8f9a0dcb6f2c8b79ad6ed3824"
+    },
+    {
+      "id": "f1bf677c0293fdfbebbf9902b682e805ccea94964d65940883709e2d1873e542",
+      "body": {
+        "version": 2,
+        "type": "item",
+        "strategy": "SmaStrike-002",
+        "slot": "main-trade",
+        "request_id": "req-0004",
+        "nonce": 4,
+        "expires_at": "2026-12-09T09:15:00Z",
+        "env": "preview",
+        "subaccount": "sub-btc-01",
+        "action": {
+          "kind": "reprice",
+          "parent": "3941d0d8f9a0dcb6f2c8b79ad6ed3824a71a93a3ef59690395a3b5f43155cf37",
+          "price": "0.018",
+          "close_request": "abababababababababababababababababababababababababababababababab"
+        }
+      },
+      "signature": "90uyYCNqw5UNtNu91UPicMFsHCWno3E0BALefCe6lO-L5WZXVLkO7RNwYWvRbFIbj1g3P-eXRChVutPR_A_dDw",
+      "name": "its reprice under the same request",
+      "client_order_id": "f1bf677c0293fdfbebbf9902b682e805"
     }
   ],
   "invalid": [
@@ -269,6 +320,59 @@
           }
         },
         "signature": "NjBB5DkgF2ifp1RV6ooAeLSlmMZQYR1U0YRuKgMdVx4VuW8AUG-23GNDf0WgNbF9ww9fQHENYOKIyKBTOVWFBQ"
+      }
+    },
+    {
+      "name": "an open naming a close request",
+      "by": "schema",
+      "record": {
+        "id": "638b2637dfb94c26f0e5c9293caeebcbcf58257daee4e566643733fd6d5d3165",
+        "body": {
+          "version": 2,
+          "type": "item",
+          "strategy": "SmaStrike-002",
+          "slot": "main-trade",
+          "request_id": "req-0001",
+          "nonce": 1,
+          "expires_at": "2026-12-09T09:15:00Z",
+          "env": "preview",
+          "subaccount": "sub-btc-01",
+          "action": {
+            "kind": "open",
+            "order": {
+              "instrument": "BTC-USD-261225-90000-P",
+              "side": "sell",
+              "size": "2",
+              "price": "0.0155"
+            },
+            "close_request": "abababababababababababababababababababababababababababababababab"
+          }
+        },
+        "signature": "9TXgETeGGKt8iT9XHJcX3TnatEVES6rphcgFgdqelp86myLFgFULZlIU4U8zdAGl_atR9XPCOMRpp5dqeBOMCg"
+      }
+    },
+    {
+      "name": "a cancel naming a close request",
+      "by": "schema",
+      "record": {
+        "id": "46df808efbe6c31233475b40618c93099d2fa7d6784e4930632a7583d44e9b1d",
+        "body": {
+          "version": 2,
+          "type": "item",
+          "strategy": "SmaStrike-002",
+          "slot": "main-trade",
+          "request_id": "req-0002",
+          "nonce": 2,
+          "expires_at": "2026-12-09T09:15:00Z",
+          "env": "preview",
+          "subaccount": "sub-btc-01",
+          "action": {
+            "kind": "cancel",
+            "parent": "d86fae3a32147a70579f2451671040c320151d3d97c7cfd656d37d17216898c7",
+            "close_request": "abababababababababababababababababababababababababababababababab"
+          }
+        },
+        "signature": "37A_UesCfOcjDzxUCUMMZDddzhPw_8OBYwPWg9ykqKq4Hym00GCPtYlUjf4e76VjRgl1iyNlB3743cozhkzNAw"
       }
     }
   ]
