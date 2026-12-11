@@ -4,7 +4,9 @@
 // Telegram. Once in effect, the signer places that strategy's closes, and reprices of them, that
 // name the request, without an approval for each: only orders that reduce, and per instrument
 // no more than the position the signer's own books hold (signer.ts). It ends when the strategy
-// is flat in those books, or after one hour. Opening orders still need an approval each.
+// is flat in those books, when the strategy stops being live or its live version changes, or
+// after one hour. Opening orders of the strategy are refused meanwhile. The signer also asks the
+// venue for the position before each order it lets through, since its books can be wrong.
 //
 // What the request lists is what the human saw: a check only. When the signer's books do not
 // show the same, at arrival or when the hold ends, the request is refused. The request must
@@ -41,10 +43,12 @@ export interface BookPosition {
 /** What a close request needs of the signer. */
 export interface Closable {
   readonly halted: string | null;
-  /** Whether the strategy is registered and live at the signer. */
-  live(strategy: string): boolean;
-  /** The strategy's positions in the signer's own books, by instrument. */
-  books(strategy: string): BookPosition[];
+  /** Why the signer only tightens (its own records were lost or broken), or null. */
+  readonly tightenOnly: string | null;
+  /** The strategy's live version at the signer (its manifest's hash), or null when not live. */
+  version(strategy: string): string | null;
+  /** The strategy's positions in the signer's own books, by instrument, unexpired. */
+  books(strategy: string): Promise<BookPosition[]>;
 }
 
 export interface CloseRequestDeps {
@@ -71,6 +75,8 @@ type Signed = { id: string; body: CloseRequestBody };
 interface Effect {
   id: string;
   until: number;
+  /** The strategy's live version when the request came into effect. */
+  version: string | null;
 }
 
 const sameBooks = (seen: CloseRequestBody["positions"], books: BookPosition[]): boolean => {
@@ -104,12 +110,23 @@ export class SignerCloses {
 
   /**
    * Whether this request is in effect for this strategy now: the signer places the strategy's
-   * closes that name it without an approval each. An effect that has run its hour, or whose
-   * strategy is flat in the signer's books, ends here too.
+   * closes that name it without an approval each. Past its hour, or once the strategy is no
+   * longer live in the same version, it is not, even before the next tick ends it.
    */
   inEffect(id: string, strategy: string): boolean {
-    this.settle(strategy);
-    return this.effects.get(strategy)?.id === id;
+    return this.effects.get(strategy)?.id === id && this.current(strategy);
+  }
+
+  /** Whether any close request is in effect for this strategy: its opens are refused. */
+  closing(strategy: string): boolean {
+    return this.effects.has(strategy) && this.current(strategy);
+  }
+
+  private current(strategy: string): boolean {
+    const e = this.effects.get(strategy);
+    if (e === undefined) return false;
+    const v = this.deps.signer.version(strategy);
+    return this.deps.now().getTime() < e.until && v !== null && v === e.version;
   }
 
   async tick(): Promise<void> {
@@ -146,7 +163,7 @@ export class SignerCloses {
       else this.deps.alerts.alert(text);
     }
     for (const r of [...this.held.values()]) if (this.clock.ended(r.id)) await this.release(r);
-    for (const strategy of [...this.effects.keys()]) this.settle(strategy);
+    for (const strategy of [...this.effects.keys()]) await this.settle(strategy);
   }
 
   /** The hold ended or apply now was tapped: in effect if nothing changed meanwhile. */
@@ -156,12 +173,13 @@ export class SignerCloses {
       await this.done(r, "refused", "expired");
       return;
     }
-    const why = this.stateRefusal(r.body);
+    const why = await this.stateRefusal(r.body);
     if (why !== null) {
       await this.done(r, "refused", why);
       return;
     }
-    this.effects.set(r.body.strategy, { id: r.id, until: now + IN_EFFECT_MS });
+    const version = this.deps.signer.version(r.body.strategy);
+    this.effects.set(r.body.strategy, { id: r.id, until: now + IN_EFFECT_MS, version });
     await this.done(r, "applied", `${r.body.strategy}: closes go without an approval each`);
   }
 
@@ -175,16 +193,22 @@ export class SignerCloses {
     else this.deps.alerts.alert(`close request ${r.id.slice(0, 12)}: ${kind}: ${detail}`);
   }
 
-  /** Ends the strategy's effect when its hour has passed or it is flat in the signer's books. */
-  private settle(strategy: string): void {
+  /**
+   * Ends the strategy's effect when its hour has passed, the strategy is no longer live in the
+   * version it was, or it is flat in the signer's books.
+   */
+  private async settle(strategy: string): Promise<void> {
     const e = this.effects.get(strategy);
     if (e === undefined) return;
+    const version = this.deps.signer.version(strategy);
     const why =
       this.deps.now().getTime() >= e.until
         ? "hour"
-        : this.deps.signer.books(strategy).length === 0
-          ? "flat"
-          : null;
+        : version === null || version !== e.version
+          ? "stopped"
+          : (await this.deps.signer.books(strategy)).length === 0
+            ? "flat"
+            : null;
     if (why === null) return;
     this.effects.delete(strategy);
     const text = zh.closeEnded(shortCode(e.id), why);
@@ -193,15 +217,17 @@ export class SignerCloses {
   }
 
   /** What in the signer's state refuses the request now, or null. */
-  private stateRefusal(body: CloseRequestBody): string | null {
+  private async stateRefusal(body: CloseRequestBody): Promise<string | null> {
     const s = this.deps.signer;
     if (s.halted !== null) return `the signer is halted (${s.halted}); see docs/signer.md`;
-    if (!s.live(body.strategy)) return `${body.strategy} is not live at the signer`;
-    this.settle(body.strategy);
+    // After its own records were lost, the books come from records it could not verify.
+    if (s.tightenOnly !== null) return `the signer is tighten-only (${s.tightenOnly})`;
+    if (s.version(body.strategy) === null) return `${body.strategy} is not live at the signer`;
+    await this.settle(body.strategy);
     if (this.effects.has(body.strategy)) {
       return `a close request is already in effect for ${body.strategy}`;
     }
-    if (!sameBooks(body.positions, s.books(body.strategy))) {
+    if (!sameBooks(body.positions, await s.books(body.strategy))) {
       return "the positions shown are not those in the signer's books";
     }
     return null;
@@ -221,7 +247,7 @@ export class SignerCloses {
         return `another close request for ${body.strategy} is in its hold`;
       }
     }
-    const why = this.stateRefusal(body);
+    const why = await this.stateRefusal(body);
     if (why !== null) return why;
     if (!(await verifyApproval(row.id, row.assertion, this.deps.passkey))) {
       return "passkey did not verify";

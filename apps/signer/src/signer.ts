@@ -102,7 +102,11 @@ export interface SignerDeps {
    * Whether a human's close request is in effect for a strategy (close-request.ts, #72). Absent:
    * none is, and every close waits for an approval of its own.
    */
-  closeRequests?: { inEffect(id: string, strategy: string): boolean } | null;
+  closeRequests?: {
+    inEffect(id: string, strategy: string): boolean;
+    /** Whether any close request is in effect for the strategy: its opens are refused. */
+    closing(strategy: string): boolean;
+  } | null;
 }
 
 export const DEFAULT_HOLD_MS = 10_000;
@@ -156,6 +160,12 @@ export class Signer {
   private heldRegistration: Registration | null = null;
   /** Approvals that arrived for an item not checked yet: applied once it waits for one. */
   private readonly early = new Map<string, StoredApproval>();
+  /** Closes named under a close request whose digest waits: sent if they come to wait (#72). */
+  private readonly digestHeld = new Set<string>();
+  /** The books of each strategy, computed once a tick (#72). */
+  private booksThisTick = new Map<string, Promise<BookPosition[]>>();
+  /** Closes refused against the venue's position, alerted once each (#72). */
+  private readonly venueShort = new Set<string>();
   /** Queries in a row the venue did not answer, by item id. */
   private readonly queryFailures = new Map<string, number>();
   /** Set when the receipt chain does not match: the signer then acts on nothing. */
@@ -536,7 +546,39 @@ export class Signer {
    * less what closes of them filled, short for a sold open and long for a bought one. Only
    * positions that are not flat; an instrument held both ways is netted.
    */
-  books(strategy: string): BookPosition[] {
+  /** The strategy's live version: its manifest's hash, or null when it is not live (#72). */
+  version(strategy: string): string | null {
+    if (!this.live(strategy)) return null;
+    const m = this.manifest(strategy);
+    return m === null ? "live" : manifestHash(m);
+  }
+
+  /**
+   * The strategy's books with instruments past the expiry in their venue definition left out,
+   * as the exposure limits leave them out; computed once a tick. An instrument whose terms the
+   * venue does not give stays in.
+   */
+  books(strategy: string): Promise<BookPosition[]> {
+    let b = this.booksThisTick.get(strategy);
+    if (b === undefined) {
+      b = this.unexpired(this.ledger(strategy));
+      this.booksThisTick.set(strategy, b);
+    }
+    return b;
+  }
+
+  private async unexpired(books: BookPosition[]): Promise<BookPosition[]> {
+    const now = this.deps.now().getTime();
+    const out: BookPosition[] = [];
+    for (const p of books) {
+      const terms = await this.deps.venue.contractTerms(p.instrument);
+      if (terms?.expiresAt != null && terms.expiresAt.getTime() <= now) continue;
+      out.push(p);
+    }
+    return out;
+  }
+
+  private ledger(strategy: string): BookPosition[] {
     const sides = new Map<string, { long: string; short: string }>();
     for (const [instrument, side, held] of this.heldOpens(strategy)) {
       const was = sides.get(instrument) ?? { long: "0", short: "0" };
@@ -595,15 +637,22 @@ export class Signer {
 
   /**
    * Why a close, or a reprice of one, naming a close request may not go without an approval of
-   * its own, or null when it may (#72). The request must be in effect for the item's strategy;
-   * the item must reduce: a close, or a reprice of a close that names the same request; and on
-   * its instrument, what it and the strategy's other working closes may still fill must not pass
-   * the position the signer's own books hold. Anything else waits for an approval as before.
+   * its own, or null when it may (#72). The signer must not be tighten-only; the item must not
+   * have expired; the request must be in effect for the item's strategy; the item must reduce: a
+   * close, or a reprice of a close that names the same request; on its instrument it must trade
+   * against the side the signer's books hold; and what it and the strategy's other working closes
+   * may still fill must pass neither those books nor the position the venue reports. The books
+   * are the signer's own record and can be wrong (a position closed by hand at the venue,
+   * liquidated or settled), so a close the venue's position does not cover would open the other
+   * way: it waits, and an unanswered query waits too. Anything else waits for an approval.
    */
-  private letThroughRefusal(t: Tracked): string | null {
+  private async letThroughRefusal(t: Tracked): Promise<string | null> {
     const item = t.item;
     const action = item?.body.action;
     if (item == null || t.order === null || action === undefined) return "no order";
+    // After its own records were lost, the books come from records it could not verify.
+    if (this.state.tightenOnly !== null) return `tighten-only: ${this.state.tightenOnly}`;
+    if (Date.parse(item.body.expires_at) <= this.deps.now().getTime()) return "expired";
     if (action.kind !== "close" && action.kind !== "reprice") return "not a close";
     const request = action.close_request;
     if (request === undefined) return "names no close request";
@@ -615,7 +664,7 @@ export class Signer {
     if (root?.kind !== "close") return "does not reduce";
     if (root.close_request !== request) return "its close names another close request";
     const instrument = t.order.instrument;
-    const book = this.books(strategy).find((p) => p.instrument === instrument);
+    const book = (await this.books(strategy)).find((p) => p.instrument === instrument);
     if (book === undefined) return `no position in ${instrument} in the signer's books`;
     // A sold open is closed by buying, a bought one by selling: the order must trade against it.
     if ((book.side === "short") !== (t.order.side === "buy")) return "would not reduce";
@@ -630,7 +679,38 @@ export class Signer {
     if (compareDecimal(working, book.contracts) > 0) {
       return `closes of ${working} would pass the ${book.contracts} held in ${instrument}`;
     }
+    const { subaccount, slot } = item.body;
+    const held = await this.deps.venue.position({
+      subaccount,
+      ...(slot === undefined ? {} : { slot }),
+      instrument,
+    });
+    if (held === null) return `the venue did not say its position in ${instrument}`;
+    const short = held.startsWith("-");
+    const size = short ? held.slice(1) : held;
+    if (compareDecimal(size, "0") === 0 || short !== (book.side === "short")) {
+      return this.venueRefusal(
+        t,
+        `the venue holds ${held} in ${instrument}, not the books' ${book.side} ${book.contracts}`,
+      );
+    }
+    if (compareDecimal(working, size) > 0) {
+      return this.venueRefusal(
+        t,
+        `closes of ${working} would pass the ${size} the venue holds in ${instrument}`,
+      );
+    }
     return null;
+  }
+
+  /** A close the venue's position does not cover: it waits, and the human is told once. */
+  private venueRefusal(t: Tracked, reason: string): string {
+    const id = t.id ?? "";
+    if (!this.venueShort.has(id)) {
+      this.venueShort.add(id);
+      this.deps.alerts.alert(`close ${shortCode(id)} waits for an approval: ${reason}`);
+    }
+    return reason;
   }
 
   /** What a close may still fill: its size less what it filled. */
@@ -640,24 +720,52 @@ export class Signer {
     return subtract(t.order.size, minimum(filled, t.order.size));
   }
 
+  /** Whether an item names a close request now in effect: its digest waits to see if it goes. */
+  private namesRequestInEffect(t: Tracked): boolean {
+    const a = t.item?.body.action;
+    if (a === undefined || (a.kind !== "close" && a.kind !== "reprice")) return false;
+    const request = a.close_request;
+    const strategy = t.item?.body.strategy ?? "";
+    return request !== undefined && this.deps.closeRequests?.inEffect(request, strategy) === true;
+  }
+
   /**
    * A close waiting for approval that names a close request in effect goes at once, after the
-   * rules (#72). One that may not waits for an approval of its own, as before.
+   * rules (#72), and the human reads that it went. One that may not waits for an approval of its
+   * own, as before, and the human reads the digest that asks for one.
    */
   private async letThrough(t: Tracked): Promise<void> {
     if (!t.state.matches("awaitingApproval") || t.id === null || t.item === null) return;
     const a = t.item.body.action;
     if ((a.kind !== "close" && a.kind !== "reprice") || a.close_request === undefined) return;
-    if (this.letThroughRefusal(t) !== null) return;
+    if ((await this.letThroughRefusal(t)) !== null) {
+      this.releaseDigest(t);
+      return;
+    }
     const refusal = await this.refusal(t);
     if (refusal !== null) {
+      this.digestHeld.delete(t.id);
       await this.dispatch(t, { type: "DECLINE", reason: refusal });
       return;
     }
-    await this.dispatch(t, {
-      type: "LET_THROUGH",
-      detail: `close request ${shortCode(a.close_request)}`,
-    });
+    this.digestHeld.delete(t.id);
+    const request = shortCode(a.close_request);
+    await this.dispatch(t, { type: "LET_THROUGH", detail: `close request ${request}` });
+    const bot = this.deps.telegram;
+    if (bot != null && t.order !== null) {
+      const parent = shortCode(a.parent);
+      bot.send(zh.letThrough(shortCode(t.id), t.item.body, t.order, parent, request));
+    }
+  }
+
+  /** Sends a digest held back for a close that, after all, waits for an approval. */
+  private releaseDigest(t: Tracked): void {
+    if (t.id === null || !this.digestHeld.delete(t.id)) return;
+    const bot = this.deps.telegram;
+    const a = t.item?.body.action;
+    if (bot == null || t.item == null || t.order === null || a === undefined) return;
+    const parent = a.kind === "open" ? undefined : shortCode(a.parent);
+    bot.send(zh.digest(shortCode(t.id), t.item.body, t.order, parent));
   }
 
   /** The approved manifest of a strategy that is live by version 2, or null. */
@@ -838,6 +946,16 @@ export class Signer {
   }
 
   async tick(): Promise<void> {
+    this.booksThisTick = new Map();
+    try {
+      await this.tickOnce();
+    } finally {
+      // Fills read this tick change the books: whoever asks next reads them anew.
+      this.booksThisTick = new Map();
+    }
+  }
+
+  private async tickOnce(): Promise<void> {
     if (this.halted !== null) {
       this.answerHalted();
       return;
@@ -1011,6 +1129,11 @@ export class Signer {
     }
     if (kind === "cancel") return null;
     if (t.order === null || t.item === null) return "parent order is unknown";
+    // While a close request is in effect the strategy only closes (#72); the supervisor's pause
+    // is what lasts beyond it.
+    if (kind === "open" && this.deps.closeRequests?.closing(t.item.body.strategy) === true) {
+      return `a close request is in effect for ${t.item.body.strategy}: no new positions`;
+    }
     const over = this.overClose(t);
     if (over !== null) return over;
     const { strategy, subaccount, slot } = t.item.body;
@@ -1236,6 +1359,11 @@ export class Signer {
     switch (kind) {
       case "digest": {
         if (t.order === null) return;
+        // A close named under a close request in effect is told once it goes or comes to wait.
+        if (this.namesRequestInEffect(t)) {
+          this.digestHeld.add(t.id);
+          return;
+        }
         const a = body.action;
         const parent = a.kind === "open" ? undefined : shortCode(a.parent);
         bot.send(zh.digest(code, body, t.order, parent));

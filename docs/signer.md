@@ -486,22 +486,36 @@ append-only.
 The signer reads each new row and refuses it, with the reason in Telegram, when:
 the body breaks the contract; it has expired or expires more than 15 minutes
 ahead; another request for the strategy is in its hold or in effect; the signer
-is halted or the strategy is not live; the positions do not match the signer's
-own books (filled opens less filled closes, netted per instrument); or the
-passkey does not verify against the request's id. Otherwise it holds the request
-like an order (undo, or apply now), and each id acts once.
+is halted or tighten-only, or the strategy is not live; the positions do not
+match the signer's own books (filled opens less filled closes, netted per
+instrument, instruments past their expiry left out); or the passkey does not
+verify against the request's id. Otherwise it holds the request like an order
+(undo, or apply now), and each id acts once.
 
-Once released, the request is in effect until the strategy is flat or one hour
-has passed, whichever comes first. While it is, a `close`, or a `reprice` of such
-a close, that names the request in `close_request` goes to the venue without its
-own approval or hold, and its accepted receipt says so. The signer lets one
-through only when its whole chain is a close naming the request, it trades
-against the side the books hold, and the unfilled closes on that instrument stay
-within the books. Every other check still applies. Opening orders, and anything
-naming a request not in effect, wait for approval as before.
+Once released, the request is in effect until the strategy is flat in the books,
+stops being live or changes its live version, or one hour has passed, whichever
+comes first. While it is, the strategy's opens are refused, and a `close`, or a
+`reprice` of such a close, that names the request in `close_request` goes to the
+venue without its own approval or hold. Telegram says it went under the request;
+there is nothing to approve. The signer lets one through only when:
+
+- it is not tighten-only, and the item has not expired;
+- the item's whole chain is a close naming the request;
+- it trades against the side the books hold;
+- the unfilled closes on that instrument stay within the books; and
+- they stay within the position the venue reports for the item's account
+  (`GET /api/v5/account/positions`), on the same side. The books are the
+  signer's own record: a position closed by hand at OKX, liquidated or settled
+  would otherwise be closed again, which opens it the other way. A smaller
+  position is alerted; an unanswered query waits.
+
+Every other check still applies. Anything that may not go waits for an approval
+of its own, and the human then gets the usual digest. The signer sends no
+`reduceOnly`: it was not confirmed in OKX's documentation that it applies to
+options in this account mode, so the venue check above does that job.
 
 The effect lives in the signer's memory only: a restart ends it, and closes then
-wait for approval again.
+wait for approval again. A request in its hold at a restart is held again in full.
 
 ## When its database or the item store is unreachable
 

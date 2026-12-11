@@ -25,6 +25,19 @@ export function digest(code: string, body: ItemBody, order: Order, parentCode?: 
   ].join("\n");
 }
 
+/** A close let through under a close request in effect (#72): already sent, nothing to approve. */
+export function letThrough(
+  code: string,
+  body: ItemBody,
+  order: Order,
+  parentCode: string | undefined,
+  requestCode: string,
+): string {
+  const lines = digest(code, body, order, parentCode).split("\n");
+  lines[1] = `已按平仓请求 ${requestCode} 下单，无需逐笔批准 · ${body.strategy}`;
+  return lines.join("\n");
+}
+
 export const confirm = (first: string, holdSeconds: number, restarted: boolean) =>
   `${first}\n${restarted ? "签名机重启，等待期重新开始。" : "已批准。"}${holdSeconds} 秒后下单，可撤销或立即下单。`;
 
@@ -199,8 +212,10 @@ export const closeConfirm = (
   ].join("\n");
 
 /** A close request in effect ended: the strategy is flat, or its hour passed. */
-export const closeEnded = (code: string, why: "flat" | "hour") =>
-  `${code}\n平仓请求已结束：${why === "flat" ? "已无持仓" : "已满一小时"}`;
+const ENDED = { flat: "已无持仓", hour: "已满一小时", stopped: "策略已停用或版本已变" } as const;
+
+export const closeEnded = (code: string, why: keyof typeof ENDED) =>
+  `${code}\n平仓请求已结束：${ENDED[why]}`;
 
 const REQUEST = { applied: "已生效", undone: "已撤销，未生效", refused: "已拒绝" } as const;
 

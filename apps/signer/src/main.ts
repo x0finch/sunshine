@@ -135,7 +135,10 @@ async function open() {
     tradeKeyPending: (strategy, slot) =>
       k.pendingFor(strategy, slot) || b.pendingFor(strategy, slot),
     // Read at each close, after `c` below is made.
-    closeRequests: { inEffect: (id, strategy) => c.inEffect(id, strategy) },
+    closeRequests: {
+      inEffect: (id, strategy) => c.inEffect(id, strategy),
+      closing: (strategy) => c.closing(strategy),
+    },
   });
   const r = new SignerResumes({
     store,

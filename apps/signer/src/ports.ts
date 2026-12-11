@@ -43,6 +43,17 @@ export interface Venue {
    * refuse rather than guess.
    */
   contractTerms(instrument: string): Promise<ContractTerms | null>;
+  /**
+   * The position the venue holds on one instrument for the account that `ref` trades from, in
+   * contracts: negative when short, "0" when none, null when the venue did not answer (#72).
+   */
+  position(ref: PositionRef): Promise<string | null>;
+}
+
+export interface PositionRef {
+  subaccount: string;
+  slot?: string;
+  instrument: string;
 }
 
 export interface ContractTerms {

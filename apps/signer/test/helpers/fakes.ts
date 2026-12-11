@@ -11,6 +11,7 @@ import type {
   VenueOrder,
 } from "../../src/ports.ts";
 import type { Assertion } from "../../src/passkey.ts";
+import { signedSum } from "../../src/okx.ts";
 import type { ReceiptBody } from "../../src/types.ts";
 
 export class MemoryStore implements ItemStore {
@@ -102,6 +103,17 @@ export class FakeVenue implements Venue {
     if (!o) throw new Error(`no order ${clOrdId}`);
     o.filled = filled;
     if (done) o.live = false;
+  }
+  /** Positions the venue reports, by instrument, over what the fills here make. */
+  positions = new Map<string, string | null>();
+  async position(ref: { instrument: string }): Promise<string | null> {
+    this.calls.push(`position ${ref.instrument}`);
+    if (this.positions.has(ref.instrument)) return this.positions.get(ref.instrument) ?? null;
+    return signedSum(
+      [...this.orders.values()]
+        .filter((o) => o.instrument === ref.instrument && o.filled !== "0")
+        .map((o) => (o.side === "sell" ? `-${o.filled}` : o.filled)),
+    );
   }
   placed(): string[] {
     return this.calls.filter((c) => c.startsWith("place"));

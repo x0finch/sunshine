@@ -2,6 +2,7 @@
 // verified and held by the signer itself, lets that strategy's closes that name it through
 // without an approval each. Only orders that reduce, per instrument no more than the signer's
 // own books hold, and only while the request is in effect: until flat, one hour at most.
+import { createPublicKey, generateKeyPairSync } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 import { bodyHash, clientOrderId } from "../src/codec.ts";
 import {
@@ -13,7 +14,9 @@ import {
 import type { Signer } from "../src/signer.ts";
 import type { Order } from "../src/types.ts";
 import { DbVault } from "../src/vault.ts";
-import { INSTRUMENT, order, passkey, world, type World } from "./helpers/world.ts";
+import { shortCode } from "../src/shortcode.ts";
+import { freshStateDb } from "./helpers/state.ts";
+import { INSTRUMENT, order, passkey, strategyKey, world, type World } from "./helpers/world.ts";
 
 const HOLD_MS = 10_000;
 
@@ -88,12 +91,21 @@ const close = (size: string, closeRequest?: string, over: Partial<Order> = {}) =
     ...(closeRequest === undefined ? {} : { close_request: closeRequest }),
   });
 
-const placed = (id: string) => w.venue.placed().includes(clientOrderId(id));
+/** Whether the venue was asked to place this item's order. */
+const placed = (id: string) =>
+  w.venue.placed().some((c) => c.startsWith(`place ${clientOrderId(id)} `));
+
+const deps = () => ({
+  closeRequests: {
+    inEffect: (id: string, strategy: string) => closes.inEffect(id, strategy),
+    closing: (strategy: string) => closes.closing(strategy),
+  },
+});
 
 beforeEach(async () => {
   w = await world();
   store = new Requests();
-  s = w.signer({ closeRequests: { inEffect: (id, strategy) => closes.inEffect(id, strategy) } });
+  s = w.signer(deps());
   closes = make();
   await s.start();
   parent = w.open();
@@ -105,7 +117,7 @@ beforeEach(async () => {
 
 describe("the signer's books", () => {
   it("hold what the opens filled, less what closes of them filled", async () => {
-    expect(s.books("SmaStrike-001")).toEqual([
+    expect(await s.books("SmaStrike-001")).toEqual([
       { instrument: INSTRUMENT, side: "short", contracts: "12" },
     ]);
     const c = close("5");
@@ -113,7 +125,7 @@ describe("the signer's books", () => {
     await s.tick();
     w.venue.fill(clientOrderId(c), "5", true);
     await s.tick();
-    expect(s.books("SmaStrike-001")).toEqual([
+    expect(await s.books("SmaStrike-001")).toEqual([
       { instrument: INSTRUMENT, side: "short", contracts: "7" },
     ]);
   });
@@ -212,7 +224,7 @@ describe("a close request", () => {
     await s.tick();
     w.venue.fill(clientOrderId(c), "12", true);
     await s.tick();
-    expect(s.books("SmaStrike-001")).toEqual([]);
+    expect(await s.books("SmaStrike-001")).toEqual([]);
     await closes.tick();
     expect(closes.inEffect(id, "SmaStrike-001")).toBe(false);
   });
@@ -240,26 +252,29 @@ describe("a close request", () => {
   });
 
   it("lets through a reprice of a close that names it, but never one of an open", async () => {
+    // An open working at the venue from before the request.
+    const open = w.open({ size: "1" });
+    w.approve(open);
+    await s.tick();
+    expect(placed(open)).toBe(true);
     const id = await inEffect();
     const c = close("6", id);
     await s.tick();
     const reprice = w.submit({ kind: "reprice", parent: c, price: "0.018", close_request: id });
     await s.tick();
     expect(w.statuses(reprice)).toEqual(["accepted", "sent"]);
-    const open = w.open({ size: "1" });
-    w.approve(open);
-    await s.tick();
-    w.venue.fill(clientOrderId(open), "0", false);
     const ofOpen = w.submit({ kind: "reprice", parent: open, price: "0.016", close_request: id });
     await s.tick();
-    expect(w.statuses(ofOpen)).not.toContain("accepted");
+    expect(await w.waiting(ofOpen)).toBe(true);
+    expect(placed(ofOpen)).toBe(false);
   });
 
-  it("leaves opens to an approval each while it is in effect", async () => {
+  it("refuses the strategy's opens while it is in effect", async () => {
     await inEffect();
     const open = w.open({ size: "1" });
     await s.tick();
-    expect(await w.waiting(open)).toBe(true);
+    expect(w.statuses(open)).toEqual(["rejected"]);
+    expect(placed(open)).toBe(false);
   });
 
   it("is refused for a halted signer, and a halted signer lets nothing through", async () => {
@@ -267,5 +282,218 @@ describe("a close request", () => {
     request();
     await closes.tick();
     expect(w.alerts.at(-1)).toMatch(/halted/);
+  });
+});
+
+describe("a close under a close request", () => {
+  it("is bounded by the books when an opposite open nets the position", async () => {
+    const bought = w.open({ side: "buy", size: "5", price: "0.016" });
+    w.approve(bought);
+    await s.tick();
+    w.venue.fill(clientOrderId(bought), "5", true);
+    await s.tick();
+    expect(await s.books("SmaStrike-001")).toEqual([
+      { instrument: INSTRUMENT, side: "short", contracts: "7" },
+    ]);
+    // The venue says more: only the signer's books stop a close of 12.
+    w.venue.positions.set(INSTRUMENT, "-12");
+    const id = await inEffect({
+      positions: [{ instrument: INSTRUMENT, side: "short", contracts: "7" }],
+    });
+    const c = close("12", id);
+    await s.tick();
+    expect(await w.waiting(c)).toBe(true);
+    expect(placed(c)).toBe(false);
+  });
+
+  it("must trade against the side the books hold", async () => {
+    const bought = w.open({ side: "buy", size: "20", price: "0.016" });
+    w.approve(bought);
+    await s.tick();
+    w.venue.fill(clientOrderId(bought), "20", true);
+    await s.tick();
+    const id = await inEffect({
+      positions: [{ instrument: INSTRUMENT, side: "long", contracts: "8" }],
+    });
+    // A buy closes the sold open, but the strategy is long: it would add to the position.
+    const c = close("5", id);
+    await s.tick();
+    expect(await w.waiting(c)).toBe(true);
+    expect(placed(c)).toBe(false);
+  });
+
+  it("still meets every other rule: outside the price band it is rejected", async () => {
+    const id = await inEffect();
+    const c = close("5", id, { price: "0.02" });
+    await s.tick();
+    expect(w.statuses(c)).toEqual(["rejected"]);
+    expect(placed(c)).toBe(false);
+  });
+
+  it("is not let through once it has expired", async () => {
+    const id = request();
+    await closes.tick();
+    const c = w.submit(
+      {
+        kind: "close",
+        parent,
+        order: order({ side: "buy", price: "0.017", size: "5" }),
+        close_request: id,
+      },
+      { expires_at: new Date(w.clock.now.getTime() + 5_000).toISOString().replace(/\.\d+Z$/, "Z") },
+    );
+    await s.tick();
+    later(HOLD_MS);
+    await closes.tick();
+    expect(closes.inEffect(id, "SmaStrike-001")).toBe(true);
+    await s.tick();
+    expect(placed(c)).toBe(false);
+    expect(w.statuses(c)).toEqual(["expired"]);
+  });
+
+  it("waits when the venue no longer holds the position, and the human is told", async () => {
+    const id = await inEffect();
+    // Closed by hand at the venue: the books still say short 12.
+    w.venue.positions.set(INSTRUMENT, "0");
+    const c = close("12", id);
+    await s.tick();
+    expect(placed(c)).toBe(false);
+    expect(await w.waiting(c)).toBe(true);
+    expect(w.alerts.at(-1)).toMatch(/waits for an approval: the venue holds 0/);
+  });
+
+  it("waits when the venue holds less than the closes would buy back", async () => {
+    const id = await inEffect();
+    w.venue.positions.set(INSTRUMENT, "-4");
+    const c = close("5", id);
+    await s.tick();
+    expect(placed(c)).toBe(false);
+    expect(w.alerts.at(-1)).toMatch(/would pass the 4 the venue holds/);
+  });
+
+  it("waits when the venue does not answer", async () => {
+    const id = await inEffect();
+    w.venue.positions.set(INSTRUMENT, null);
+    const c = close("5", id);
+    await s.tick();
+    expect(placed(c)).toBe(false);
+    w.venue.positions.delete(INSTRUMENT);
+    await s.tick();
+    expect(w.statuses(c)).toEqual(["accepted", "sent"]);
+  });
+
+  it("is told in Telegram as let through, not as waiting for an approval", async () => {
+    const id = await inEffect();
+    const c = close("5", id);
+    await s.tick();
+    await w.bot.idle();
+    const sent = w.telegram.sent().filter((t) => t.includes(shortCode(c)));
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatch(/已按平仓请求 .* 下单，无需逐笔批准/);
+  });
+
+  it("goes nowhere while the signer is tighten-only", async () => {
+    const id = await inEffect();
+    w.db = await freshStateDb();
+    s = w.signer(deps());
+    await s.start();
+    expect(s.tightenOnly).toMatch(/lost/);
+    const c = close("5", id);
+    await s.tick();
+    expect(placed(c)).toBe(false);
+  });
+
+  it("does not name a request of another strategy", async () => {
+    const other = generateKeyPairSync("ed25519").privateKey;
+    s = w.signer({
+      ...deps(),
+      strategies: new Map([
+        [
+          "SmaStrike-001",
+          { publicKey: createPublicKey(strategyKey), subaccount: "sma", slots: ["main-trade"] },
+        ],
+        [
+          "Other-001",
+          { publicKey: createPublicKey(other), subaccount: "oth", slots: ["main-trade"] },
+        ],
+      ]),
+    });
+    await s.start();
+    const id = await inEffect();
+    const theirs = { strategy: "Other-001", subaccount: "oth" };
+    const opened = w.submit({ kind: "open", order: order() }, { ...theirs, nonce: 0 }, other);
+    w.approve(opened);
+    await s.tick();
+    w.venue.fill(clientOrderId(opened), "12", true);
+    await s.tick();
+    const c = w.submit(
+      {
+        kind: "close",
+        parent: opened,
+        order: order({ side: "buy", price: "0.017", size: "5" }),
+        close_request: id,
+      },
+      { ...theirs, nonce: 1 },
+      other,
+    );
+    await s.tick();
+    expect(await w.waiting(c)).toBe(true);
+    expect(placed(c)).toBe(false);
+  });
+});
+
+describe("a close request's effect", () => {
+  it("ends with a restart: closes wait for an approval again", async () => {
+    const id = await inEffect();
+    closes = make();
+    s = w.signer(deps());
+    await s.start();
+    const c = close("5", id);
+    await s.tick();
+    expect(await w.waiting(c)).toBe(true);
+  });
+
+  it("is held again in full after a restart in its hold", async () => {
+    const id = request();
+    await closes.tick();
+    later(HOLD_MS - 1_000);
+    closes = make();
+    await closes.tick();
+    expect(closes.holds(id)).toBe(true);
+    later(HOLD_MS - 1_000);
+    await closes.tick();
+    expect(closes.inEffect(id, "SmaStrike-001")).toBe(false);
+    later(1_000);
+    await closes.tick();
+    expect(closes.inEffect(id, "SmaStrike-001")).toBe(true);
+  });
+
+  it("refuses a second request while one is in effect", async () => {
+    await inEffect();
+    const second = request({
+      positions: [{ instrument: INSTRUMENT, side: "short", contracts: "12" }],
+    });
+    await closes.tick();
+    expect(closes.holds(second)).toBe(false);
+    expect(w.alerts.at(-1)).toMatch(/already in effect/);
+  });
+
+  it("is refused while the signer is tighten-only", async () => {
+    w.db = await freshStateDb();
+    s = w.signer(deps());
+    await s.start();
+    request();
+    await closes.tick();
+    expect(w.alerts.at(-1)).toMatch(/tighten-only/);
+  });
+
+  it("ends when the strategy stops being live", async () => {
+    const id = await inEffect();
+    w.register("enable");
+    await s.tick();
+    expect(closes.inEffect(id, "SmaStrike-001")).toBe(false);
+    await closes.tick();
+    await w.bot.idle();
+    expect(w.telegram.sent().at(-1)).toMatch(/平仓请求已结束：策略已停用或版本已变/);
   });
 });

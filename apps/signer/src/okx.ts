@@ -10,6 +10,7 @@ import type {
   ContractTerms,
   OrderRef,
   PlaceResult,
+  PositionRef,
   QueryResult,
   Venue,
   VenueOrder,
@@ -99,6 +100,24 @@ export function decimal(text: string): string | null {
   const w = whole.replace(/^0+(?=\d)/, "");
   const f = frac.replace(/0+$/, "");
   return f === "" ? w : `${w}.${f}`;
+}
+
+/** The sum of signed decimal strings, exactly; "-0" never comes out. */
+export function signedSum(values: string[]): string {
+  const parts = values.map((v) => {
+    const negative = v.startsWith("-");
+    const [i = "0", f = ""] = (negative ? v.slice(1) : v).split(".");
+    return { n: BigInt(i + f) * (negative ? -1n : 1n), scale: f.length };
+  });
+  const scale = Math.max(0, ...parts.map((p) => p.scale));
+  let total = 0n;
+  for (const p of parts) total += p.n * 10n ** BigInt(scale - p.scale);
+  const negative = total < 0n;
+  const digits = (negative ? -total : total).toString().padStart(scale + 1, "0");
+  const whole = digits.slice(0, digits.length - scale);
+  const frac = digits.slice(digits.length - scale).replace(/0+$/, "");
+  const text = frac === "" ? whole : `${whole}.${frac}`;
+  return negative ? `-${text}` : text;
 }
 
 export class OkxVenue implements Venue {
@@ -209,6 +228,41 @@ export class OkxVenue implements Venue {
       return { kind: "done", filled, avgPrice };
     }
     return { kind: "failed" };
+  }
+
+  /**
+   * What the account holds on one instrument (#72): the sum of its position rows, short as
+   * negative. A row in long/short mode gives its size unsigned with `posSide`. Null when the
+   * venue did not answer or answered something unreadable: the caller then waits.
+   */
+  position(ref: PositionRef): Promise<string | null> {
+    return this.positionOf(ref.instrument);
+  }
+
+  async positionOf(instrument: string): Promise<string | null> {
+    const q = new URLSearchParams({ instId: instrument });
+    let r: unknown;
+    try {
+      r = await this.call("GET", `/api/v5/account/positions?${q.toString()}`);
+    } catch {
+      return null;
+    }
+    const e = envelopeOf<unknown>(r);
+    const rows = (r as { data?: unknown } | null)?.data;
+    if (e.code !== "0" || !Array.isArray(rows)) return null;
+    const sizes: string[] = [];
+    try {
+      for (const row of rows as { instId?: unknown; pos?: unknown; posSide?: unknown }[]) {
+        if (row?.instId !== instrument) continue;
+        const text = typeof row.pos === "string" ? row.pos : "";
+        const negative = text.startsWith("-");
+        const size = decimal(negative ? text.slice(1) : text) ?? "0";
+        sizes.push(negative !== (row.posSide === "short") ? `-${size}` : size);
+      }
+    } catch {
+      return null;
+    }
+    return signedSum(sizes);
   }
 
   async cancel(ref: OrderRef): Promise<void> {
@@ -491,5 +545,12 @@ export class VenueBook implements Venue {
 
   contractTerms(instrument: string): Promise<ContractTerms | null> {
     return this.publicVenue.contractTerms(instrument);
+  }
+
+  /** Read with the slot's own key; any key of the subaccount sees its positions. */
+  async position(ref: PositionRef): Promise<string | null> {
+    const name = keyName(ref.subaccount, ref.slot);
+    const v = this.venues.get(name) ?? this.beside.get(name) ?? null;
+    return v === null ? null : v.positionOf(ref.instrument);
   }
 }
