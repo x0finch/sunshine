@@ -11,6 +11,7 @@ import {
   index,
   jsonb,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   unique,
@@ -176,6 +177,60 @@ export const requestOutcomes = pgTable(
     at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [unique("request_outcomes_request_writer").on(t.request, t.writer)],
+);
+
+/**
+ * A human's change to one limit of one live strategy (limit_change.schema.json, #72). The
+ * console appends it; only the signer reads it. A change that lowers the limit in force comes
+ * without a passkey assertion and applies at once; a raise carries one, and the signer verifies
+ * it and holds it with undo. The signer refuses an unsigned change that would raise.
+ */
+export const limitChanges = pgTable(
+  "limit_changes",
+  {
+    pos: bigserial("pos", { mode: "number" }).primaryKey(),
+    id: char("id", { length: 64 }).notNull().unique(),
+    strategy: text("strategy").notNull(),
+    body: jsonb("body").notNull(),
+    credentialId: text("credential_id"),
+    authenticatorData: text("authenticator_data"),
+    clientDataJson: text("client_data_json"),
+    signature: text("signature"),
+    submittedAt: timestamp("submitted_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check(
+      "limit_changes_shape",
+      sql`${t.body}->>'type' = 'limit_change' AND ${t.strategy} = ${t.body}->>'strategy' AND num_nulls(${t.credentialId}, ${t.authenticatorData}, ${t.clientDataJson}, ${t.signature}) IN (0, 4)`,
+    ),
+  ],
+);
+
+/**
+ * The value in force of each tunable limit of each live strategy, as the signer reports it
+ * (#72): written by the signer only, at start and on every change, and read by the console,
+ * which shows it and never works it out itself. `manifest` names the live version it belongs
+ * to; `request` the change that set it and `set_at` when, both null while the manifest's own
+ * value is in force.
+ */
+export const limitsInForce = pgTable(
+  "limits_in_force",
+  {
+    strategy: text("strategy").notNull(),
+    limit: text("limit").notNull(),
+    manifest: char("manifest", { length: 64 }).notNull(),
+    value: text("value").notNull(),
+    setBy: text("set_by").notNull(),
+    request: char("request", { length: 64 }),
+    setAt: timestamp("set_at", { withTimezone: true }),
+  },
+  (t) => [
+    primaryKey({ columns: [t.strategy, t.limit] }),
+    check(
+      "limits_in_force_shape",
+      sql`${t.limit} IN ('max_size', 'price_band', 'max_orders_per_day', 'max_open_contracts', 'max_notional') AND ${t.setBy} IN ('manifest', 'console', 'passkey') AND (${t.setBy} = 'manifest') = (${t.request} IS NULL) AND (${t.setBy} = 'manifest') = (${t.setAt} IS NULL)`,
+    ),
+  ],
 );
 
 /**

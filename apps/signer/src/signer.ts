@@ -28,14 +28,22 @@ import type {
   Venue,
 } from "./ports.ts";
 import { manifestHash, subaccountUidProblem } from "./contracts.ts";
-import type { Manifest } from "./contracts.ts";
+import type { Manifest, ManifestLimits, Tunable } from "./contracts.ts";
 import { checkRegistration, registrationMachine, slotsOf } from "./registration.ts";
 import type { Decision, RegistrationEvent } from "./registration.ts";
 import { checkOrder, dailyCap, tighter } from "./rules.ts";
 import type { Limits, Rules } from "./rules.ts";
 import { isItem } from "./schema.ts";
 import { shortCode } from "./shortcode.ts";
-import type { Change, ItemRow, Rebuild, RegistryEntry, StateDb, UsedRequest } from "./state/db.ts";
+import type {
+  Change,
+  ItemRow,
+  Rebuild,
+  RegistryEntry,
+  StateDb,
+  TunedRow,
+  UsedRequest,
+} from "./state/db.ts";
 import type { Bot, Tap } from "./telegram.ts";
 import type { DecisionFields, DecisionStatus, Env, ItemBody, Order, ReceiptBody } from "./types.ts";
 import * as zh from "./zh.ts";
@@ -65,6 +73,10 @@ interface Memory {
   /** The manifest last approved for each strategy, live or taken off. */
   approved: Record<string, Manifest>;
   registrationPos: number;
+  /** The last limit change settled (limits.ts). */
+  limitPos: number;
+  /** Limits set by a limit change, by strategy and limit, each for the version it names. */
+  tuned: Record<string, Partial<Record<Tunable, TunedRow>>>;
 }
 
 export interface StrategyConfig {
@@ -139,6 +151,8 @@ const emptyMemory = (): Memory => ({
   registry: {},
   approved: {},
   registrationPos: 0,
+  limitPos: 0,
+  tuned: {},
 });
 
 export class Signer {
@@ -220,7 +234,10 @@ export class Signer {
         registry: loaded.registry,
         approved: loaded.approved,
         registrationPos: meta.registrationPos,
+        limitPos: meta.limitPos,
+        tuned: {},
       };
+      for (const row of loaded.tuned) this.keepTuned(row);
       rebuild = meta.rebuild;
       for (const r of loaded.requests) this.requests.set(requestKey(r), r.item);
       if (rebuild === null) for (const row of loaded.items) this.load(row);
@@ -253,8 +270,8 @@ export class Signer {
   }
 
   private metaOf() {
-    const { head, tightenOnly, registrationPos } = this.state;
-    return { head, tightenOnly, registrationPos };
+    const { head, tightenOnly, registrationPos, limitPos } = this.state;
+    return { head, tightenOnly, registrationPos, limitPos };
   }
 
   /**
@@ -883,7 +900,11 @@ export class Signer {
     const change: Change = {};
     if (next.status === "done") change.meta = { registrationPos: reg.pos };
     const applying = d !== null && actions.some((a) => a.type === "apply");
-    if (applying) change.registry = registryChange(d);
+    if (applying) {
+      change.registry = registryChange(d);
+      // A new live version starts from its manifest's values (#72).
+      change.untune = [d.strategy];
+    }
     const receipt = actions.find((a) => a.type === "receipt");
     const strategy = d?.strategy ?? reg.claimed;
     if (receipt !== undefined && strategy !== null) {
@@ -1140,7 +1161,9 @@ export class Signer {
     if (slot !== undefined && this.deps.tradeKeyHeld?.(subaccount, slot) === false) {
       return `no trade key for slot ${slot} yet`;
     }
-    const limits = this.limitsOf(strategy);
+    // A limit a human lowered binds new positions only: an item that reduces, a close or a
+    // reprice of one, is checked against the manifest's own values (#72).
+    const limits = this.counts(t) ? this.limitsInForce(strategy) : this.limitsOf(strategy);
     const cap = dailyCap(this.deps.rules, limits);
     // A held item was counted when it was approved.
     if (cap !== null && this.counts(t) && this.acceptedToday(strategy) - (held ? 1 : 0) >= cap) {
@@ -1246,6 +1269,54 @@ export class Signer {
   private limitsOf(strategy: string): Limits | null {
     const r = this.state.registry;
     return Object.hasOwn(r, strategy) ? (r[strategy]?.limits ?? null) : null;
+  }
+
+  /** The strategy's limits with those a human tuned for its live version in their place. */
+  private limitsInForce(strategy: string): Limits | null {
+    const limits = this.limitsOf(strategy);
+    if (limits === null) return null;
+    const out: Limits = { ...limits };
+    for (const [limit, row] of Object.entries(this.tuned(strategy))) {
+      if (row === undefined) continue;
+      if (limit === "max_orders_per_day") out.max_orders_per_day = Number(row.value);
+      else out[limit as Exclude<Tunable, "max_orders_per_day">] = row.value;
+    }
+    return out;
+  }
+
+  /** The approved manifest's limits of a strategy live by version 2, or null (#72). */
+  caps(strategy: string): ManifestLimits | null {
+    return this.live(strategy) ? (this.manifest(strategy)?.limits ?? null) : null;
+  }
+
+  /** The strategies live by version 2, whose limits a human may tune. */
+  tunable(): string[] {
+    return Object.keys(this.state.registry).filter((name) => this.caps(name) !== null);
+  }
+
+  /** The limits a human tuned for the strategy's live version; another version's never apply. */
+  tuned(strategy: string): Partial<Record<Tunable, TunedRow>> {
+    const version = this.version(strategy);
+    const rows = this.state.tuned[strategy] ?? {};
+    return Object.fromEntries(
+      Object.entries(rows).filter(([, row]) => row !== undefined && row.manifest === version),
+    );
+  }
+
+  get limitPos(): number {
+    return this.state.limitPos;
+  }
+
+  /** Commits tuned limits, and the last limit change settled with them when given. */
+  async tune(rows: TunedRow[], limitPos?: number): Promise<void> {
+    await this.save({
+      tuned: rows,
+      ...(limitPos === undefined ? {} : { meta: { limitPos } }),
+    });
+  }
+
+  private keepTuned(row: TunedRow): void {
+    (this.state.tuned[row.strategy] ??= {})[row.limit] = row;
   }
 
   private acceptedToday(strategy: string): number {
@@ -1394,7 +1465,10 @@ export class Signer {
       if (m.head !== undefined) this.state.head = m.head;
       if (m.tightenOnly !== undefined) this.state.tightenOnly = m.tightenOnly;
       if (m.registrationPos !== undefined) this.state.registrationPos = m.registrationPos;
+      if (m.limitPos !== undefined) this.state.limitPos = m.limitPos;
     }
+    for (const strategy of change.untune ?? []) delete this.state.tuned[strategy];
+    for (const row of change.tuned ?? []) this.keepTuned(row);
     Object.assign(this.state.nonces, change.nonces);
     for (const r of change.requests ?? []) this.requests.set(requestKey(r), r.item);
     Object.assign(this.state.registry, change.registry);

@@ -211,6 +211,39 @@ export const closeConfirm = (
     holdLine(holdSeconds),
   ].join("\n");
 
+/** The manifest's numeric limits, as the console names them (apps/web/src/lib/manifest.ts). */
+const LIMIT = {
+  max_size: "单笔最大张数",
+  price_band: "限价偏离标记价上限",
+  max_orders_per_day: "每日新开单数",
+  max_open_contracts: "最大持仓张数",
+  max_notional: "最大持仓币量",
+} as const;
+
+/** A raise of a limit in its hold (#72): from what, to what, then the hold. */
+export const limitConfirm = (
+  code: string,
+  strategy: string,
+  limit: keyof typeof LIMIT,
+  from: string,
+  to: string,
+  holdSeconds: number,
+) =>
+  [
+    `调高限额 ${code}`,
+    `${oneLine(strategy, 64)}：${LIMIT[limit]} ${oneLine(from, 40)} → ${oneLine(to, 40)}`,
+    "只影响新开仓；不超过已批准清单的值",
+    holdLine(holdSeconds),
+  ].join("\n");
+
+/** A limit set lower, or to no more than in force, applied at once (#72). */
+export const limitLowered = (
+  code: string,
+  strategy: string,
+  limit: keyof typeof LIMIT,
+  to: string,
+) => `${code}\n${oneLine(strategy, 64)}：${LIMIT[limit]} 已调为 ${oneLine(to, 40)}，只影响新开仓`;
+
 /** A close request in effect ended: the strategy is flat, or its hour passed. */
 const ENDED = { flat: "已无持仓", hour: "已满一小时", stopped: "策略已停用或版本已变" } as const;
 

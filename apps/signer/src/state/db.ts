@@ -1,11 +1,11 @@
 // The signer's own database (state/schema.ts). It is on the order path: every write that must
 // land before the venue is called is one transaction here, and a failure stops the signer
 // instead of falling back to memory or a file.
-import { asc, eq, lt } from "drizzle-orm";
+import { asc, eq, inArray, lt } from "drizzle-orm";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import type { ChainHead } from "../chain.ts";
 import type { Limits } from "../rules.ts";
-import type { Manifest } from "../contracts.ts";
+import type { Manifest, Tunable } from "../contracts.ts";
 import type { Sealed } from "../codec.ts";
 import type { ReceiptBody } from "../types.ts";
 import {
@@ -18,6 +18,7 @@ import {
   outbox,
   registry,
   requestIds,
+  tunedLimits,
   vaultKeys,
   vaultUsed,
 } from "./schema.ts";
@@ -37,6 +38,20 @@ export interface Meta {
   tightenOnly: string | null;
   registrationPos: number;
   rebuild: Rebuild | null;
+  /** The last limit change settled (#72); 0 for none, as after this database is lost. */
+  limitPos: number;
+}
+
+/** A limit a human set by a limit change, for one live version (#72; tuned_limits). */
+export interface TunedRow {
+  strategy: string;
+  limit: Tunable;
+  /** The hash of the approved manifest it belongs to. */
+  manifest: string;
+  value: string;
+  setBy: "console" | "passkey";
+  request: string;
+  setAt: Date;
 }
 
 export type RegistryEntry = {
@@ -81,6 +96,10 @@ export interface Change {
   library?: LibraryEntry[];
   /** Bindings made or ended, with the receipts that say so. */
   bindings?: BindingRow[];
+  /** Strategies whose tuned limits are dropped (a new enable or a disable), before `tuned`. */
+  untune?: string[];
+  /** Tuned limits set, each replacing the strategy's row for that limit. */
+  tuned?: TunedRow[];
 }
 
 /**
@@ -134,6 +153,7 @@ export interface Loaded {
   approved: Record<string, Manifest>;
   items: ItemRow[];
   outbox: Sealed<ReceiptBody>[];
+  tuned: TunedRow[];
 }
 
 export interface VaultEntry {
@@ -166,12 +186,14 @@ export class StateDb {
     const r = await this.db.select().from(registry);
     const i = await this.db.select().from(items).orderBy(asc(items.pos));
     const o = await this.db.select().from(outbox).orderBy(asc(outbox.seq));
+    const t = await this.db.select().from(tunedLimits);
     return {
       meta: {
         head: m.headSeq === null || m.headId === null ? null : { seq: m.headSeq, id: m.headId },
         tightenOnly: m.tightenOnly,
         registrationPos: m.registrationPos,
         rebuild: (m.rebuild as Rebuild | null) ?? null,
+        limitPos: m.limitPos,
       },
       nonces: Object.fromEntries(n.map((x) => [x.strategy, x.next])),
       requests: q.map((x) => ({ strategy: x.strategy, requestId: x.requestId, item: x.item })),
@@ -200,6 +222,15 @@ export class StateDb {
         order: x.order,
       })),
       outbox: o.map((x) => ({ id: x.id, body: x.body as ReceiptBody, signature: x.signature })),
+      tuned: t.map((x) => ({
+        strategy: x.strategy,
+        limit: x.limit as Tunable,
+        manifest: x.manifest,
+        value: x.value,
+        setBy: x.setBy === "passkey" ? "passkey" : "console",
+        request: x.request,
+        setAt: x.setAt,
+      })),
     };
   }
 
@@ -376,6 +407,7 @@ async function write(tx: StateDatabase, change: Change): Promise<void> {
     if ("tightenOnly" in m) set.tightenOnly = m.tightenOnly ?? null;
     if (m.registrationPos !== undefined) set.registrationPos = m.registrationPos;
     if ("rebuild" in m) set.rebuild = m.rebuild ?? null;
+    if (m.limitPos !== undefined) set.limitPos = m.limitPos;
     await tx
       .insert(meta)
       .values({ id: 1, ...set })
@@ -400,6 +432,19 @@ async function write(tx: StateDatabase, change: Change): Promise<void> {
       .insert(registry)
       .values({ strategy, ...v, manifest: entry?.manifest ?? null })
       .onConflictDoUpdate({ target: registry.strategy, set });
+  }
+  if ((change.untune ?? []).length > 0) {
+    await tx.delete(tunedLimits).where(inArray(tunedLimits.strategy, change.untune ?? []));
+  }
+  for (const row of change.tuned ?? []) {
+    const { manifest, value, setBy, request, setAt } = row;
+    await tx
+      .insert(tunedLimits)
+      .values(row)
+      .onConflictDoUpdate({
+        target: [tunedLimits.strategy, tunedLimits.limit],
+        set: { manifest, value, setBy, request, setAt },
+      });
   }
   for (const row of change.items ?? []) {
     await tx

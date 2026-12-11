@@ -1,4 +1,4 @@
-import { asc, eq, gt, inArray } from "drizzle-orm";
+import { asc, eq, gt, inArray, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import pg from "pg";
@@ -15,6 +15,7 @@ import type {
 } from "../ports.ts";
 import type { ReceiptBody } from "../types.ts";
 import type { CloseRequestStore, RequestOutcome, StoredCloseRequest } from "../close-request.ts";
+import type { InForce, LimitChangeStore, StoredLimitChange } from "../limits.ts";
 import type { ResumeStore, StoredResume } from "../resume.ts";
 import {
   approvals,
@@ -24,6 +25,8 @@ import {
   receipts,
   registrations,
   closeRequests,
+  limitChanges,
+  limitsInForce,
   requestOutcomes,
   requestUndos,
   resumes,
@@ -32,8 +35,58 @@ import {
 } from "./schema.ts";
 
 export class PgItemStore
-  implements ItemStore, KeyRequestStore, ResumeStore, LibraryStatusStore, CloseRequestStore
+  implements
+    ItemStore,
+    KeyRequestStore,
+    ResumeStore,
+    LibraryStatusStore,
+    CloseRequestStore,
+    LimitChangeStore
 {
+  /** Limit changes after `pos`, oldest first (#72); a lowering has no assertion. */
+  async limitChangesAfter(pos: number): Promise<StoredLimitChange[]> {
+    const rows = await this.db
+      .select()
+      .from(limitChanges)
+      .where(gt(limitChanges.pos, pos))
+      .orderBy(asc(limitChanges.pos));
+    return rows.map((r) => ({
+      pos: r.pos,
+      id: r.id,
+      body: r.body,
+      assertion:
+        r.credentialId === null ||
+        r.authenticatorData === null ||
+        r.clientDataJson === null ||
+        r.signature === null
+          ? null
+          : {
+              credentialId: r.credentialId,
+              authenticatorData: r.authenticatorData,
+              clientDataJson: r.clientDataJson,
+              signature: r.signature,
+            },
+    }));
+  }
+
+  /** Reports the values in force for the console, replacing the signer's earlier rows. */
+  async publishLimits(rows: InForce[]): Promise<void> {
+    if (rows.length === 0) return;
+    await this.db
+      .insert(limitsInForce)
+      .values(rows)
+      .onConflictDoUpdate({
+        target: [limitsInForce.strategy, limitsInForce.limit],
+        set: {
+          manifest: sql`excluded.manifest`,
+          value: sql`excluded.value`,
+          setBy: sql`excluded.set_by`,
+          request: sql`excluded.request`,
+          setAt: sql`excluded.set_at`,
+        },
+      });
+  }
+
   /** Close requests after `pos`, oldest first (#72). */
   async closeRequestsAfter(pos: number): Promise<StoredCloseRequest[]> {
     const rows = await this.db

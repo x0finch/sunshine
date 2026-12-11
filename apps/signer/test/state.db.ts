@@ -31,6 +31,7 @@ const TABLES = [
   "library_keys",
   "bindings",
   "applied_bindings",
+  "tuned_limits",
 ];
 
 describe("the signer's own database", () => {
@@ -95,6 +96,21 @@ describe("the signer's own database", () => {
     await expect(
       asRole(own.url, "signer_state", "UPDATE applied_bindings SET applied_at = now()"),
     ).rejects.toThrow(/permission denied/);
+  });
+
+  it("keeps a tuned limit only as set by a lowering or by the passkey", async () => {
+    const tune = (by: string) =>
+      asRole(
+        own.url,
+        "signer_state",
+        'INSERT INTO tuned_limits (strategy, "limit", manifest, value, set_by, request, set_at) ' +
+          "VALUES ('S', 'max_size', $1, '5', $2, $3, now())",
+        ["a".repeat(64), by, "b".repeat(64)],
+      );
+    await expect(tune("manifest")).rejects.toThrow(/tuned_limits_set_by/);
+    await tune("console");
+    await expect(tune("passkey")).rejects.toThrow(/tuned_limits_strategy_limit_pk/);
+    await asRole(own.url, "signer_state", "DELETE FROM tuned_limits");
   });
 
   it("lets no role but the signer's connect", async () => {

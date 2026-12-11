@@ -7,6 +7,7 @@ import { privateKeyFromSeedHex } from "./codec.ts";
 import { configFromEnv, loadConfig } from "./config.ts";
 import { intakeKeyFromBase64 } from "./intake.ts";
 import { SignerCloses } from "./close-request.ts";
+import { SignerLimits } from "./limits.ts";
 import { SignerResumes } from "./resume.ts";
 import { KeyBindings } from "./bindings.ts";
 import { KeyIntake } from "./keys.ts";
@@ -130,7 +131,7 @@ async function open() {
     now: () => new Date(),
     telegram: bot,
     holdMs: config.holdMs,
-    heldElsewhere: (id) => k.holds(id) || r.holds(id) || c.holds(id) || b.holds(id),
+    heldElsewhere: (id) => k.holds(id) || r.holds(id) || c.holds(id) || t.holds(id) || b.holds(id),
     tradeKeyHeld: (subaccount, slot) => venues.has(keyName(subaccount, slot)),
     tradeKeyPending: (strategy, slot) =>
       k.pendingFor(strategy, slot) || b.pendingFor(strategy, slot),
@@ -152,6 +153,17 @@ async function open() {
   });
   // "One signature closes" (#72): a human's close request, verified and held here.
   const c = new SignerCloses({
+    store,
+    signer: s,
+    vault: new DbVault(db, masterKey),
+    passkey: config.passkey,
+    alerts,
+    now: () => new Date(),
+    telegram: bot,
+    holdMs: config.holdMs,
+  });
+  // Tunables (#72): a human's limit changes, lowerings at once and raises held here.
+  const t = new SignerLimits({
     store,
     signer: s,
     vault: new DbVault(db, masterKey),
@@ -198,6 +210,7 @@ async function open() {
       await b.tick();
       await r.tick();
       await c.tick();
+      await t.tick();
       await s.tick();
     },
   };

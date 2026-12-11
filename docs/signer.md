@@ -536,6 +536,59 @@ options in this account mode, so the venue check above does that job.
 The effect lives in the signer's memory only: a restart ends it, and closes then
 wait for approval again. A request in its hold at a restart is held again in full.
 
+## Tunables: a human's limits below the manifest (#72)
+
+`src/limits.ts`. The approved manifest's numeric limits (`max_size`, `price_band`,
+`max_orders_per_day`, `max_open_contracts`, `max_notional`) are the caps. A
+human may set one of them lower for the live version, or back up to the cap,
+with a limit change (`contracts/schemas/limit_change.schema.json`): the
+strategy, the hash of the manifest it changes, the limit, the new value (a
+decimal of the limit's own type, a whole number for `max_orders_per_day`, never
+negative), a nonce and an expiry. The console appends it to `limit_changes`,
+which only the console appends to and only the signer reads; the database
+checks the limit's name and the value's form as well.
+
+- **Lower.** A change that sets the value at or below the one in force needs no
+  signature and applies at once, whenever it is read: tightening only reduces
+  risk. It applies while the signer is tighten-only too.
+- **Raise.** Anything that would leave the value higher than the one in force is
+  a raise, whatever the row says: an unsigned row above it is refused ("a raise
+  needs the passkey"), and undoing a lowering, or deleting its row, raises
+  nothing, since a lowering is never held and the signer keeps the value in its
+  own database. Only a passkey-signed change raises: the signer verifies the
+  passkey over its id, refuses it above the cap, when it expired or expires more
+  than 15 minutes ahead, or while the signer is halted or tighten-only, then
+  holds it like every other passkey-approved act (undo in the console through
+  `request_undos`, or in Telegram; apply now in Telegram). At the end of the hold
+  it checks the version and the cap again and applies it. Each signed id acts
+  once.
+- **New positions only.** The value in force binds opens and reprices of opens:
+  their size and price band, the orders-per-day cap, and the contracts and
+  notional open. A close, a reprice of a close and a cancel are checked against
+  the manifest's own values, so a lowered limit never stops a reducing order.
+- **One version.** A change names the manifest hash of the live version; one for
+  another version is refused, at arrival and at the end of a raise's hold. The
+  signer keeps the values in its own database (`tuned_limits`), each with the
+  hash it belongs to, and drops a strategy's values when a new enable or a
+  disable is applied: a new live version starts from its manifest's values, even
+  one that carries the same manifest again.
+- **Order and restarts.** Changes are read in order from a position kept in the
+  signer's database (`meta.limit_pos`). A raise still in its hold keeps the
+  position before it, so after a restart it is held again in full, and the
+  changes after it are read again; a lowering read again sets the same value.
+- **Lost records.** When the signer's database is lost the position starts again
+  from the first change: the lowerings apply again, and the raises are refused
+  while the signer is tighten-only (or passed over once expired), so an applied
+  raise is never applied again from the item store. A lowering that only a raise
+  had passed before is then refused as a raise: the value comes back lower than
+  it was, never higher.
+- **What the console shows.** The signer reports, for every strategy live by a
+  manifest, each limit's value in force, the hash of its version, and who set it
+  (`manifest`, `console` for an unsigned lowering, `passkey`) and when, in the
+  item store's `limits_in_force`, at start and after every change. The console
+  only reads it and never works the value out itself. What became of each change
+  goes to `request_outcomes`, as for close requests.
+
 ## When its database or the item store is unreachable
 
 - `src/runner.ts` keeps the signer process alive. If opening the signer or a tick fails
