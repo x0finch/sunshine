@@ -1,0 +1,442 @@
+{
+  "description": "Library key requests (contracts/schemas/library_key.schema.json): the passkey signs the id. An add's key_id is the SHA-256 of the API key in its envelope; `opened` is what the recipient's test key opens the envelope to.",
+  "note": "Test keys only: these private keys open the envelopes, and no venue knows the API keys in them.",
+  "private_keys_pkcs8": {
+    "signer": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgRzcNWB1NmSRFzUmwlSF9QR8Azi3yt7nft/vJsNYKvbKhRANCAASDR6BEp3EoV1tCiW+Okjr42Gl8QSlS2OVu/CinGjJ/YjTn2reBf+aQL+xEZ73DHLsVBqVxO6SEB6URzNlwylzr",
+    "supervisor": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgRfyx5WhlhWOC0ekSMoJcAh2WfYON5YBt7JOrBrxE0SehRANCAASxX5m9MVwkJ3n8eM5cuahiB3ms5Ny9oa5OS4Z+ZnoLtSXZ/Dw2EFBWJEEW7Vkwqj5nPQMwl4s3SdkyowVuwUr2"
+  },
+  "key_ids": [
+    {
+      "api_key": "test-library-trade-key",
+      "key_id": "1bd7ab77b93bd55093133ae45a8df9447e3e0ae8e5073ddf57a79a7b0375928f"
+    },
+    {
+      "api_key": "test-library-read-key",
+      "key_id": "3ae51df61f2d8650d83590b5a6c307fce7db54a35546ddfb20543b50ff301618"
+    }
+  ],
+  "valid": [
+    {
+      "name": "add a trade key, sealed to the signer",
+      "request": {
+        "id": "f2c3f8457856f8c737e0265859fd7e9a09858357e18510355f42b2801b2049bf",
+        "body": {
+          "version": 1,
+          "type": "library_key",
+          "action": "add",
+          "venue": "okx",
+          "key_id": "1bd7ab77b93bd55093133ae45a8df9447e3e0ae8e5073ddf57a79a7b0375928f",
+          "recipient": "signer",
+          "envelope": "0f7ca7e2fee2f107fde81c0e2be8ed635c0044bbf4a570a676721ac5e1ed301a",
+          "nonce": "0123456789abcdef0123456789abcdef",
+          "expires_at": "2026-12-09T09:10:00Z"
+        },
+        "envelope": {
+          "recipient": "signer",
+          "epk": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEwAsi3+RA8wYNBSFdsWTF/qcSQjnQV1VBI500Pl9pDW1zaIlm0XlLy8qKFGYD33fYEqZRIDjN2PORh95DSxD5HA==",
+          "iv": "WpoYlINU3HjIygG0",
+          "ct": "jMcCFMKTPFAGApXxDsxq2k8Ir3bWyhyOD0XvwvkpODtYqjqklErfuazpOfD1ys5l93d6ETmp3Y5BJQ1Dww8tAukN+wYgrqieg6/6TEaMoXestDTbajZirmbZul91+u7VWeWGb33smu1HnYiLXIo6nvmgZg=="
+        }
+      },
+      "opened": {
+        "apiKey": "test-library-trade-key",
+        "secret": "test-library-trade-secret",
+        "passphrase": "test-pass-1"
+      }
+    },
+    {
+      "name": "add a read-only key, sealed to the supervisor",
+      "request": {
+        "id": "8085d45f545fb6909cfb761da69b0596e9a745c5764ee76c99758c5e9f0b4c55",
+        "body": {
+          "version": 1,
+          "type": "library_key",
+          "action": "add",
+          "venue": "okx",
+          "key_id": "3ae51df61f2d8650d83590b5a6c307fce7db54a35546ddfb20543b50ff301618",
+          "recipient": "supervisor",
+          "envelope": "9605f0ba8311afad030d50e195beac629dadd06ae7f4540aa68bddcb756089b7",
+          "nonce": "0123456789abcdef0123456789abcdef",
+          "expires_at": "2026-12-09T09:10:00Z"
+        },
+        "envelope": {
+          "recipient": "supervisor",
+          "epk": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE4eVRnpeSpFEn2Vmo733k209FsnR4wot9sVsKZY5ZXLWQG4GOPkgDt4XlO6JxPr6FiWbQXcDCus3X804v5XbzwQ==",
+          "iv": "D1XgKBIcBIhBG1we",
+          "ct": "kSLLq8aJFCXPRtJgYJGNhU4OZDKYLXC5ZpWS6cOz0X6PQ2OOCZ6fqz0hlxSa1GJu6neej6bu1t5P28aN8CGdKNFTIR2HYohE0e39h6qRQt0O3yN0NNmHFhthfeSSm8cAg43r3eOSPBHJOAapAAGPDOM="
+        }
+      },
+      "opened": {
+        "apiKey": "test-library-read-key",
+        "secret": "test-library-read-secret",
+        "passphrase": "test-pass-2"
+      }
+    },
+    {
+      "name": "remove the trade key from the signer",
+      "request": {
+        "id": "e9b75e97e77baa87ce9fdf27fb57f7145270560faa81d667b977dafa744b0336",
+        "body": {
+          "version": 1,
+          "type": "library_key",
+          "action": "remove",
+          "key_id": "1bd7ab77b93bd55093133ae45a8df9447e3e0ae8e5073ddf57a79a7b0375928f",
+          "recipient": "signer",
+          "nonce": "fedcba9876543210fedcba9876543210",
+          "expires_at": "2026-12-09T09:20:00Z"
+        }
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "a recipient other than the signer or the supervisor",
+      "by": "schema",
+      "record": {
+        "id": "62dd3181fc29164b8b2d18fad9111b1944a8c453c2dd0e6c1716bdc9c424b879",
+        "body": {
+          "version": 1,
+          "type": "library_key",
+          "action": "add",
+          "venue": "okx",
+          "key_id": "1bd7ab77b93bd55093133ae45a8df9447e3e0ae8e5073ddf57a79a7b0375928f",
+          "recipient": "engine",
+          "envelope": "0f7ca7e2fee2f107fde81c0e2be8ed635c0044bbf4a570a676721ac5e1ed301a",
+          "nonce": "0123456789abcdef0123456789abcdef",
+          "expires_at": "2026-12-09T09:10:00Z"
+        },
+        "envelope": {
+          "recipient": "signer",
+          "epk": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEwAsi3+RA8wYNBSFdsWTF/qcSQjnQV1VBI500Pl9pDW1zaIlm0XlLy8qKFGYD33fYEqZRIDjN2PORh95DSxD5HA==",
+          "iv": "WpoYlINU3HjIygG0",
+          "ct": "jMcCFMKTPFAGApXxDsxq2k8Ir3bWyhyOD0XvwvkpODtYqjqklErfuazpOfD1ys5l93d6ETmp3Y5BJQ1Dww8tAukN+wYgrqieg6/6TEaMoXestDTbajZirmbZul91+u7VWeWGb33smu1HnYiLXIo6nvmgZg=="
+        }
+      }
+    },
+    {
+      "name": "an add without its envelope",
+      "by": "schema",
+      "record": {
+        "id": "f2c3f8457856f8c737e0265859fd7e9a09858357e18510355f42b2801b2049bf",
+        "body": {
+          "version": 1,
+          "type": "library_key",
+          "action": "add",
+          "venue": "okx",
+          "key_id": "1bd7ab77b93bd55093133ae45a8df9447e3e0ae8e5073ddf57a79a7b0375928f",
+          "recipient": "signer",
+          "envelope": "0f7ca7e2fee2f107fde81c0e2be8ed635c0044bbf4a570a676721ac5e1ed301a",
+          "nonce": "0123456789abcdef0123456789abcdef",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    },
+    {
+      "name": "a remove carrying an envelope",
+      "by": "schema",
+      "record": {
+        "id": "e9b75e97e77baa87ce9fdf27fb57f7145270560faa81d667b977dafa744b0336",
+        "body": {
+          "version": 1,
+          "type": "library_key",
+          "action": "remove",
+          "key_id": "1bd7ab77b93bd55093133ae45a8df9447e3e0ae8e5073ddf57a79a7b0375928f",
+          "recipient": "signer",
+          "nonce": "fedcba9876543210fedcba9876543210",
+          "expires_at": "2026-12-09T09:20:00Z"
+        },
+        "envelope": {
+          "recipient": "signer",
+          "epk": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEwAsi3+RA8wYNBSFdsWTF/qcSQjnQV1VBI500Pl9pDW1zaIlm0XlLy8qKFGYD33fYEqZRIDjN2PORh95DSxD5HA==",
+          "iv": "WpoYlINU3HjIygG0",
+          "ct": "jMcCFMKTPFAGApXxDsxq2k8Ir3bWyhyOD0XvwvkpODtYqjqklErfuazpOfD1ys5l93d6ETmp3Y5BJQ1Dww8tAukN+wYgrqieg6/6TEaMoXestDTbajZirmbZul91+u7VWeWGb33smu1HnYiLXIo6nvmgZg=="
+        }
+      }
+    },
+    {
+      "name": "an add naming a strategy: a library key belongs to none",
+      "by": "schema",
+      "record": {
+        "id": "24526bdd1b8dc30fa9dabbfa84467b9d1237b22d25116aa733f5ba03731bf4d0",
+        "body": {
+          "version": 1,
+          "type": "library_key",
+          "action": "add",
+          "venue": "okx",
+          "key_id": "1bd7ab77b93bd55093133ae45a8df9447e3e0ae8e5073ddf57a79a7b0375928f",
+          "recipient": "signer",
+          "envelope": "0f7ca7e2fee2f107fde81c0e2be8ed635c0044bbf4a570a676721ac5e1ed301a",
+          "nonce": "0123456789abcdef0123456789abcdef",
+          "expires_at": "2026-12-09T09:10:00Z",
+          "strategy": "SmaStrike-002"
+        },
+        "envelope": {
+          "recipient": "signer",
+          "epk": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEwAsi3+RA8wYNBSFdsWTF/qcSQjnQV1VBI500Pl9pDW1zaIlm0XlLy8qKFGYD33fYEqZRIDjN2PORh95DSxD5HA==",
+          "iv": "WpoYlINU3HjIygG0",
+          "ct": "jMcCFMKTPFAGApXxDsxq2k8Ir3bWyhyOD0XvwvkpODtYqjqklErfuazpOfD1ys5l93d6ETmp3Y5BJQ1Dww8tAukN+wYgrqieg6/6TEaMoXestDTbajZirmbZul91+u7VWeWGb33smu1HnYiLXIo6nvmgZg=="
+        }
+      }
+    },
+    {
+      "name": "an add naming a slot",
+      "by": "schema",
+      "record": {
+        "id": "fde968ac3e6c65b82d745af1df0ce6bbc66b65ce84ef6b2db0db156fec833128",
+        "body": {
+          "version": 1,
+          "type": "library_key",
+          "action": "add",
+          "venue": "okx",
+          "key_id": "1bd7ab77b93bd55093133ae45a8df9447e3e0ae8e5073ddf57a79a7b0375928f",
+          "recipient": "signer",
+          "envelope": "0f7ca7e2fee2f107fde81c0e2be8ed635c0044bbf4a570a676721ac5e1ed301a",
+          "nonce": "0123456789abcdef0123456789abcdef",
+          "expires_at": "2026-12-09T09:10:00Z",
+          "slot": "main-trade"
+        },
+        "envelope": {
+          "recipient": "signer",
+          "epk": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEwAsi3+RA8wYNBSFdsWTF/qcSQjnQV1VBI500Pl9pDW1zaIlm0XlLy8qKFGYD33fYEqZRIDjN2PORh95DSxD5HA==",
+          "iv": "WpoYlINU3HjIygG0",
+          "ct": "jMcCFMKTPFAGApXxDsxq2k8Ir3bWyhyOD0XvwvkpODtYqjqklErfuazpOfD1ys5l93d6ETmp3Y5BJQ1Dww8tAukN+wYgrqieg6/6TEaMoXestDTbajZirmbZul91+u7VWeWGb33smu1HnYiLXIo6nvmgZg=="
+        }
+      }
+    },
+    {
+      "name": "the key in clear beside the envelope",
+      "by": "schema",
+      "record": {
+        "id": "f2c3f8457856f8c737e0265859fd7e9a09858357e18510355f42b2801b2049bf",
+        "body": {
+          "version": 1,
+          "type": "library_key",
+          "action": "add",
+          "venue": "okx",
+          "key_id": "1bd7ab77b93bd55093133ae45a8df9447e3e0ae8e5073ddf57a79a7b0375928f",
+          "recipient": "signer",
+          "envelope": "0f7ca7e2fee2f107fde81c0e2be8ed635c0044bbf4a570a676721ac5e1ed301a",
+          "nonce": "0123456789abcdef0123456789abcdef",
+          "expires_at": "2026-12-09T09:10:00Z"
+        },
+        "envelope": {
+          "recipient": "signer",
+          "epk": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEwAsi3+RA8wYNBSFdsWTF/qcSQjnQV1VBI500Pl9pDW1zaIlm0XlLy8qKFGYD33fYEqZRIDjN2PORh95DSxD5HA==",
+          "iv": "WpoYlINU3HjIygG0",
+          "ct": "jMcCFMKTPFAGApXxDsxq2k8Ir3bWyhyOD0XvwvkpODtYqjqklErfuazpOfD1ys5l93d6ETmp3Y5BJQ1Dww8tAukN+wYgrqieg6/6TEaMoXestDTbajZirmbZul91+u7VWeWGb33smu1HnYiLXIo6nvmgZg=="
+        },
+        "plaintext": {
+          "apiKey": "test-library-trade-key",
+          "secret": "test-library-trade-secret",
+          "passphrase": "test-pass-1"
+        }
+      }
+    },
+    {
+      "name": "a key id in capitals",
+      "by": "schema",
+      "record": {
+        "id": "b650ee3cae00d0c9edbe3839557706a804dbcb5ba9d8e5e4b50574b74c4506d8",
+        "body": {
+          "version": 1,
+          "type": "library_key",
+          "action": "add",
+          "venue": "okx",
+          "key_id": "1BD7AB77B93BD55093133AE45A8DF9447E3E0AE8E5073DDF57A79A7B0375928F",
+          "recipient": "signer",
+          "envelope": "0f7ca7e2fee2f107fde81c0e2be8ed635c0044bbf4a570a676721ac5e1ed301a",
+          "nonce": "0123456789abcdef0123456789abcdef",
+          "expires_at": "2026-12-09T09:10:00Z"
+        },
+        "envelope": {
+          "recipient": "signer",
+          "epk": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEwAsi3+RA8wYNBSFdsWTF/qcSQjnQV1VBI500Pl9pDW1zaIlm0XlLy8qKFGYD33fYEqZRIDjN2PORh95DSxD5HA==",
+          "iv": "WpoYlINU3HjIygG0",
+          "ct": "jMcCFMKTPFAGApXxDsxq2k8Ir3bWyhyOD0XvwvkpODtYqjqklErfuazpOfD1ys5l93d6ETmp3Y5BJQ1Dww8tAukN+wYgrqieg6/6TEaMoXestDTbajZirmbZul91+u7VWeWGb33smu1HnYiLXIo6nvmgZg=="
+        }
+      }
+    },
+    {
+      "name": "a venue other than okx",
+      "by": "schema",
+      "record": {
+        "id": "800e29a7cfd2dda0ad74ff9a9bf537faedc81abdfa8ee8dfd12e0a9f0f70d143",
+        "body": {
+          "version": 1,
+          "type": "library_key",
+          "action": "add",
+          "venue": "binance",
+          "key_id": "1bd7ab77b93bd55093133ae45a8df9447e3e0ae8e5073ddf57a79a7b0375928f",
+          "recipient": "signer",
+          "envelope": "0f7ca7e2fee2f107fde81c0e2be8ed635c0044bbf4a570a676721ac5e1ed301a",
+          "nonce": "0123456789abcdef0123456789abcdef",
+          "expires_at": "2026-12-09T09:10:00Z"
+        },
+        "envelope": {
+          "recipient": "signer",
+          "epk": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEwAsi3+RA8wYNBSFdsWTF/qcSQjnQV1VBI500Pl9pDW1zaIlm0XlLy8qKFGYD33fYEqZRIDjN2PORh95DSxD5HA==",
+          "iv": "WpoYlINU3HjIygG0",
+          "ct": "jMcCFMKTPFAGApXxDsxq2k8Ir3bWyhyOD0XvwvkpODtYqjqklErfuazpOfD1ys5l93d6ETmp3Y5BJQ1Dww8tAukN+wYgrqieg6/6TEaMoXestDTbajZirmbZul91+u7VWeWGb33smu1HnYiLXIo6nvmgZg=="
+        }
+      }
+    },
+    {
+      "name": "an add without a key id",
+      "by": "schema",
+      "record": {
+        "id": "cd6f426d13bc122c0e8455884b538f44749c925ed7f94f0a18fd1f03f846455c",
+        "body": {
+          "version": 1,
+          "type": "library_key",
+          "action": "add",
+          "venue": "okx",
+          "recipient": "signer",
+          "envelope": "0f7ca7e2fee2f107fde81c0e2be8ed635c0044bbf4a570a676721ac5e1ed301a",
+          "nonce": "0123456789abcdef0123456789abcdef",
+          "expires_at": "2026-12-09T09:10:00Z"
+        },
+        "envelope": {
+          "recipient": "signer",
+          "epk": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEwAsi3+RA8wYNBSFdsWTF/qcSQjnQV1VBI500Pl9pDW1zaIlm0XlLy8qKFGYD33fYEqZRIDjN2PORh95DSxD5HA==",
+          "iv": "WpoYlINU3HjIygG0",
+          "ct": "jMcCFMKTPFAGApXxDsxq2k8Ir3bWyhyOD0XvwvkpODtYqjqklErfuazpOfD1ys5l93d6ETmp3Y5BJQ1Dww8tAukN+wYgrqieg6/6TEaMoXestDTbajZirmbZul91+u7VWeWGb33smu1HnYiLXIo6nvmgZg=="
+        }
+      }
+    },
+    {
+      "name": "a remove without its recipient",
+      "by": "schema",
+      "record": {
+        "id": "2b9e00dde0ee0c4e8cb5f62f723e62d5f5f7cc9e0bad618ad05c2cfafb7aef41",
+        "body": {
+          "version": 1,
+          "type": "library_key",
+          "action": "remove",
+          "key_id": "1bd7ab77b93bd55093133ae45a8df9447e3e0ae8e5073ddf57a79a7b0375928f",
+          "nonce": "fedcba9876543210fedcba9876543210",
+          "expires_at": "2026-12-09T09:20:00Z"
+        }
+      }
+    },
+    {
+      "name": "version 2",
+      "by": "schema",
+      "record": {
+        "id": "9e216d92d5bd09108815f0dd9856f666f7ee03db9ca561ff399386648d4463fd",
+        "body": {
+          "version": 2,
+          "type": "library_key",
+          "action": "remove",
+          "key_id": "1bd7ab77b93bd55093133ae45a8df9447e3e0ae8e5073ddf57a79a7b0375928f",
+          "recipient": "signer",
+          "nonce": "fedcba9876543210fedcba9876543210",
+          "expires_at": "2026-12-09T09:20:00Z"
+        }
+      }
+    },
+    {
+      "name": "an id that is not the body's hash",
+      "by": "code",
+      "record": {
+        "id": "0000000000000000000000000000000000000000000000000000000000000000",
+        "body": {
+          "version": 1,
+          "type": "library_key",
+          "action": "add",
+          "venue": "okx",
+          "key_id": "1bd7ab77b93bd55093133ae45a8df9447e3e0ae8e5073ddf57a79a7b0375928f",
+          "recipient": "signer",
+          "envelope": "0f7ca7e2fee2f107fde81c0e2be8ed635c0044bbf4a570a676721ac5e1ed301a",
+          "nonce": "0123456789abcdef0123456789abcdef",
+          "expires_at": "2026-12-09T09:10:00Z"
+        },
+        "envelope": {
+          "recipient": "signer",
+          "epk": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEwAsi3+RA8wYNBSFdsWTF/qcSQjnQV1VBI500Pl9pDW1zaIlm0XlLy8qKFGYD33fYEqZRIDjN2PORh95DSxD5HA==",
+          "iv": "WpoYlINU3HjIygG0",
+          "ct": "jMcCFMKTPFAGApXxDsxq2k8Ir3bWyhyOD0XvwvkpODtYqjqklErfuazpOfD1ys5l93d6ETmp3Y5BJQ1Dww8tAukN+wYgrqieg6/6TEaMoXestDTbajZirmbZul91+u7VWeWGb33smu1HnYiLXIo6nvmgZg=="
+        }
+      }
+    },
+    {
+      "name": "an envelope other than the one the body names",
+      "by": "code",
+      "record": {
+        "id": "f2c3f8457856f8c737e0265859fd7e9a09858357e18510355f42b2801b2049bf",
+        "body": {
+          "version": 1,
+          "type": "library_key",
+          "action": "add",
+          "venue": "okx",
+          "key_id": "1bd7ab77b93bd55093133ae45a8df9447e3e0ae8e5073ddf57a79a7b0375928f",
+          "recipient": "signer",
+          "envelope": "0f7ca7e2fee2f107fde81c0e2be8ed635c0044bbf4a570a676721ac5e1ed301a",
+          "nonce": "0123456789abcdef0123456789abcdef",
+          "expires_at": "2026-12-09T09:10:00Z"
+        },
+        "envelope": {
+          "recipient": "signer",
+          "epk": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEb6AZ/pNOoQsVNFrntQKuBI+cOICJ7GsbTiLpdoivS9QwvnzA3puBWHAO0vt4VLrKdv9ETh5D0kDWhrVisf5f+A==",
+          "iv": "UGIU+NLiqSQOA61R",
+          "ct": "KCod64u0uzK3haqcqU3FaMfsSq2Yg/WZYaDQpIXYKid4gDxxGNNUfcFSnCG/ynAOHP4+evka+VOjetMHMcmxBkBT9Crc2YS3YMs6aq7rBEak7gquzSgJh9g+nlW+3/nxDOG6WI6DHcf8WPZBuYHV2haMJA=="
+        }
+      }
+    },
+    {
+      "name": "addressed to the signer, sealed to the supervisor",
+      "by": "code",
+      "record": {
+        "id": "0837b33dda4c7b20f87bdab3d7d1a680f8ca0b419f94c723d4226228c45c1fe0",
+        "body": {
+          "version": 1,
+          "type": "library_key",
+          "action": "add",
+          "venue": "okx",
+          "key_id": "1bd7ab77b93bd55093133ae45a8df9447e3e0ae8e5073ddf57a79a7b0375928f",
+          "recipient": "signer",
+          "envelope": "9605f0ba8311afad030d50e195beac629dadd06ae7f4540aa68bddcb756089b7",
+          "nonce": "0123456789abcdef0123456789abcdef",
+          "expires_at": "2026-12-09T09:10:00Z"
+        },
+        "envelope": {
+          "recipient": "supervisor",
+          "epk": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE4eVRnpeSpFEn2Vmo733k209FsnR4wot9sVsKZY5ZXLWQG4GOPkgDt4XlO6JxPr6FiWbQXcDCus3X804v5XbzwQ==",
+          "iv": "D1XgKBIcBIhBG1we",
+          "ct": "kSLLq8aJFCXPRtJgYJGNhU4OZDKYLXC5ZpWS6cOz0X6PQ2OOCZ6fqz0hlxSa1GJu6neej6bu1t5P28aN8CGdKNFTIR2HYohE0e39h6qRQt0O3yN0NNmHFhthfeSSm8cAg43r3eOSPBHJOAapAAGPDOM="
+        }
+      }
+    }
+  ],
+  "opened": [
+    {
+      "name": "an envelope holding another API key than the id names",
+      "by": "opened",
+      "request": {
+        "id": "0b822676e84fe1273bc771b0d801320599263df2fc2e4accb3ac9ceea7efd875",
+        "body": {
+          "version": 1,
+          "type": "library_key",
+          "action": "add",
+          "venue": "okx",
+          "key_id": "1bd7ab77b93bd55093133ae45a8df9447e3e0ae8e5073ddf57a79a7b0375928f",
+          "recipient": "signer",
+          "envelope": "4f50045d987d9e27bd1d24933401f616c29fda53578365bf048265ab5e0d41e1",
+          "nonce": "0123456789abcdef0123456789abcdef",
+          "expires_at": "2026-12-09T09:10:00Z"
+        },
+        "envelope": {
+          "recipient": "signer",
+          "epk": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEFvafrx2iqxJ9I84rQIkRkRZleZSC5CduhhryWAh0Pd0sOBEn1btzFNXeBotH9LyAqJXuKdg1swl0+XyL6iIYDw==",
+          "iv": "SfnNHbwBT+b5YO25",
+          "ct": "FP/FxTY1KAdlUAwYQL7aKB/ltBydO1rTQYm0evukwyOsVwsfJVtEERnu3DGnAopq4s/baMP0TJgtoN6APX9KIOOoifCzCRmqD6Y1VYLL2s/VfYsri8+sRuPqrvSP5HwVFPiwM5cct3OYmU49qJ3OkrfHbQ=="
+        }
+      },
+      "opened": {
+        "apiKey": "test-library-other-key",
+        "secret": "test-library-other-secret",
+        "passphrase": "test-pass-3"
+      },
+      "problem": "key_id: not the hash of the API key in the envelope"
+    }
+  ]
+}

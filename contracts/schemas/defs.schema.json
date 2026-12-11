@@ -37,6 +37,11 @@
       "description": "A key slot name of a manifest.",
       "type": "string",
       "pattern": "^[a-z][a-z0-9-]{0,31}$"
+    },
+    "key_id": {
+      "description": "A library key's id: lower-case hex SHA-256 of its API key string (UTF-8). Its first 12 digits are the key's fingerprint.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
     }
   }
 }

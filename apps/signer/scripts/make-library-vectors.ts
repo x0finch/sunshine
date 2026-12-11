@@ -1,0 +1,188 @@
+// Writes contracts/vectors/library_key.json: library key adds and removes, sealed to the test
+// keys that file already holds (those of key_intake.v2.json when it holds none). An envelope the
+// file already holds for a case is kept when it still opens to that case's key, so a rerun
+// changes only what a schema or a case changed. Run after scripts/make_manifest_vectors.py in
+// apps/engine, then `pnpm exec vp fmt contracts` from the root; review the diff.
+import { createPublicKey } from "node:crypto";
+import { readFileSync, writeFileSync } from "node:fs";
+import { bodyHash } from "../src/codec.ts";
+import { keyId } from "../src/contracts.ts";
+import {
+  envelopeHash,
+  intakeKeyFromBase64,
+  openEnvelope,
+  sealEnvelope,
+  type ApiKey,
+  type Envelope,
+  type Recipient,
+} from "../src/intake.ts";
+
+type Json = Record<string, any>;
+
+const dir = new URL("../../../contracts/vectors/", import.meta.url);
+const read = (name: string): Json | null => {
+  try {
+    return JSON.parse(readFileSync(new URL(name, dir), "utf8"));
+  } catch {
+    return null;
+  }
+};
+const write = (name: string, doc: Json) =>
+  writeFileSync(new URL(name, dir), `${JSON.stringify(doc, null, 2)}\n`);
+
+const held = read("library_key.json");
+const privateKeys: Record<Recipient, string> = (held ?? read("key_intake.v2.json")!)
+  .private_keys_pkcs8;
+const spki = (r: Recipient) =>
+  createPublicKey(intakeKeyFromBase64(privateKeys[r]))
+    .export({ format: "der", type: "spki" })
+    .toString("base64");
+
+// Test values only: no venue knows these keys.
+const TRADE: ApiKey = {
+  apiKey: "test-library-trade-key",
+  secret: "test-library-trade-secret",
+  passphrase: "test-pass-1",
+};
+const READ: ApiKey = {
+  apiKey: "test-library-read-key",
+  secret: "test-library-read-secret",
+  passphrase: "test-pass-2",
+};
+const OTHER: ApiKey = {
+  apiKey: "test-library-other-key",
+  secret: "test-library-other-secret",
+  passphrase: "test-pass-3",
+};
+
+const heldEnvelopes = new Map<string, Envelope>();
+for (const c of [...(held?.valid ?? []), ...(held?.invalid ?? []), ...(held?.opened ?? [])]) {
+  const e = (c.request ?? c.record)?.envelope;
+  if (e) heldEnvelopes.set(c.name, e);
+}
+
+/** The envelope the file holds for this case if it opens to `key`, else a fresh one. */
+function envelope(name: string, key: ApiKey, recipient: Recipient): Envelope {
+  const old = heldEnvelopes.get(name);
+  if (old?.recipient === recipient) {
+    try {
+      const opened = openEnvelope(old, intakeKeyFromBase64(privateKeys[recipient]), recipient);
+      if (bodyHash({ ...opened }) === bodyHash({ ...key })) return old;
+    } catch {
+      // Sealed to a key the file no longer holds: seal again.
+    }
+  }
+  return sealEnvelope(key, recipient, spki(recipient));
+}
+
+function add(name: string, key: ApiKey, recipient: Recipient, named: ApiKey = key) {
+  const e = envelope(name, key, recipient);
+  const body = {
+    version: 1,
+    type: "library_key",
+    action: "add",
+    venue: "okx",
+    key_id: keyId(named.apiKey),
+    recipient,
+    envelope: envelopeHash(e),
+    nonce: "0123456789abcdef0123456789abcdef",
+    expires_at: "2026-12-09T09:10:00Z",
+  };
+  return { id: bodyHash(body), body, envelope: e };
+}
+
+const rec = (body: Json, extra: Json = {}) => ({ id: bodyHash(body), body, ...extra });
+const without = (o: Json, k: string) =>
+  Object.fromEntries(Object.entries(o).filter(([n]) => n !== k));
+const invalid = (name: string, record: unknown, by: "schema" | "code" = "schema") => ({
+  name,
+  by,
+  record,
+});
+
+const trade = add("add a trade key, sealed to the signer", TRADE, "signer");
+const readOnly = add("add a read-only key, sealed to the supervisor", READ, "supervisor");
+const remove = {
+  version: 1,
+  type: "library_key",
+  action: "remove",
+  key_id: keyId(TRADE.apiKey),
+  recipient: "signer",
+  nonce: "fedcba9876543210fedcba9876543210",
+  expires_at: "2026-12-09T09:20:00Z",
+};
+const otherEnvelope = envelope("an envelope other than the one the body names", OTHER, "signer");
+const mismatch = add(
+  "an envelope holding another API key than the id names",
+  OTHER,
+  "signer",
+  TRADE,
+);
+
+write("library_key.json", {
+  description:
+    "Library key requests (contracts/schemas/library_key.schema.json): the passkey signs the id. An add's key_id is the SHA-256 of the API key in its envelope; `opened` is what the recipient's test key opens the envelope to.",
+  note: "Test keys only: these private keys open the envelopes, and no venue knows the API keys in them.",
+  private_keys_pkcs8: privateKeys,
+  key_ids: [TRADE, READ].map((k) => ({ api_key: k.apiKey, key_id: keyId(k.apiKey) })),
+  valid: [
+    { name: "add a trade key, sealed to the signer", request: trade, opened: TRADE },
+    { name: "add a read-only key, sealed to the supervisor", request: readOnly, opened: READ },
+    { name: "remove the trade key from the signer", request: rec(remove) },
+  ],
+  invalid: [
+    invalid(
+      "a recipient other than the signer or the supervisor",
+      rec({ ...trade.body, recipient: "engine" }, { envelope: trade.envelope }),
+    ),
+    invalid("an add without its envelope", rec(trade.body)),
+    invalid("a remove carrying an envelope", rec(remove, { envelope: trade.envelope })),
+    invalid(
+      "an add naming a strategy: a library key belongs to none",
+      rec({ ...trade.body, strategy: "SmaStrike-002" }, { envelope: trade.envelope }),
+    ),
+    invalid(
+      "an add naming a slot",
+      rec({ ...trade.body, slot: "main-trade" }, { envelope: trade.envelope }),
+    ),
+    invalid("the key in clear beside the envelope", { ...trade, plaintext: TRADE }),
+    invalid(
+      "a key id in capitals",
+      rec({ ...trade.body, key_id: trade.body.key_id.toUpperCase() }, { envelope: trade.envelope }),
+    ),
+    invalid(
+      "a venue other than okx",
+      rec({ ...trade.body, venue: "binance" }, { envelope: trade.envelope }),
+    ),
+    invalid(
+      "an add without a key id",
+      rec(without(trade.body, "key_id"), { envelope: trade.envelope }),
+    ),
+    invalid("a remove without its recipient", rec(without(remove, "recipient"))),
+    invalid("version 2", rec({ ...remove, version: 2 })),
+    invalid("an id that is not the body's hash", { ...trade, id: "00".repeat(32) }, "code"),
+    invalid(
+      "an envelope other than the one the body names",
+      { ...trade, envelope: otherEnvelope },
+      "code",
+    ),
+    invalid(
+      "addressed to the signer, sealed to the supervisor",
+      rec(
+        { ...trade.body, envelope: envelopeHash(readOnly.envelope) },
+        { envelope: readOnly.envelope },
+      ),
+      "code",
+    ),
+  ],
+  // Well formed as a record; refused by the recipient once the envelope is open.
+  opened: [
+    {
+      name: "an envelope holding another API key than the id names",
+      by: "opened",
+      request: mismatch,
+      opened: OTHER,
+      problem: "key_id: not the hash of the API key in the envelope",
+    },
+  ],
+});

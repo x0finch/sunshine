@@ -1,4 +1,5 @@
-"""Checks for the version 2 contract records: manifest, code bundle, registration, order request.
+"""Checks for the contract records: manifest, code bundle, registration, order request, resume,
+and the key library's records.
 
 Each check is the schema plus the rules a schema cannot express. The signer and the console
 run the same rules in TypeScript; /contracts/vectors keeps the three in step.
@@ -7,6 +8,7 @@ run the same rules in TypeScript; /contracts/vectors keeps the three in step.
 from __future__ import annotations
 
 import functools
+import hashlib
 import json
 import os
 import pathlib
@@ -122,6 +124,38 @@ def subaccount_uid_problem(
 
 def order_request_problems(request: Any) -> list[str]:
     return _schema_problems("order_request", request)
+
+
+def key_id(api_key: str) -> str:
+    """A library key's id; its first 12 digits are the fingerprint both holders show."""
+    return hashlib.sha256(api_key.encode()).hexdigest()
+
+
+def library_key_problems(request: Any) -> list[str]:
+    """Empty when the add or remove is well formed as far as the record goes.
+
+    What only the recipient can check comes after: the passkey over the id, expiry, the id
+    not used before, and, for an add, `opened_key_problem` once the envelope is open.
+    """
+    problems = _schema_problems("library_key", request)
+    if problems:
+        return problems
+    body = request["body"]
+    if body_hash(body) != request["id"]:
+        problems.append("id: not the hash of the body")
+    if body["action"] == "add":
+        if body_hash(request["envelope"]) != body["envelope"]:
+            problems.append("envelope: not the hash the body names")
+        if request["envelope"]["recipient"] != body["recipient"]:
+            problems.append("envelope: sealed to another recipient than the body names")
+    return problems
+
+
+def opened_key_problem(body: Mapping[str, Any], api_key: str) -> str | None:
+    """Why an opened add is not the key the human signed for, or None."""
+    if key_id(api_key) != body["key_id"]:
+        return "key_id: not the hash of the API key in the envelope"
+    return None
 
 
 def resume_problems(resume: Any) -> list[str]:

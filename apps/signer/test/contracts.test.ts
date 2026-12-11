@@ -6,7 +6,10 @@ import { bodyHash, clientOrderId, privateKeyFromSeedHex, seal } from "../src/cod
 import {
   bundleHash,
   bundleProblems,
+  keyId,
+  libraryKeyProblems,
   manifestHash,
+  openedKeyProblem,
   manifestProblems,
   orderRequestProblems,
   registrationV2Problems,
@@ -14,6 +17,7 @@ import {
   schemaAccepts,
   subaccountUidProblem,
   type CodeBundle,
+  type LibraryKeyAdd,
   type Manifest,
 } from "../src/contracts.ts";
 import { envelopeHash, intakeKeyFromBase64, openEnvelope, type Envelope } from "../src/intake.ts";
@@ -172,4 +176,52 @@ describe("key request, version 2", () => {
       expect(openEnvelope(e, own, recipient)).toEqual(intake.plaintext);
     }
   });
+});
+
+describe("library key", () => {
+  const library = read("library_key.json");
+  type Request = { id: string; body: any; envelope?: Envelope };
+  const open = (r: Request, recipient = r.envelope!.recipient) =>
+    openEnvelope(
+      r.envelope!,
+      intakeKeyFromBase64(library.private_keys_pkcs8[recipient]),
+      recipient,
+    );
+
+  it("reproduces each key id from its API key", () => {
+    for (const c of library.key_ids as { api_key: string; key_id: string }[]) {
+      expect(keyId(c.api_key)).toBe(c.key_id);
+    }
+  });
+  it.each(library.valid as { name: string; request: Request; opened?: unknown }[])(
+    "accepts $name",
+    (c) => {
+      expect(libraryKeyProblems(c.request)).toEqual([]);
+      if (c.request.body.action !== "add") return;
+      const key = open(c.request);
+      expect(key).toEqual(c.opened);
+      expect(openedKeyProblem(c.request.body as LibraryKeyAdd, key.apiKey)).toBeNull();
+      const other = c.request.body.recipient === "signer" ? "supervisor" : "signer";
+      expect(() =>
+        openEnvelope(
+          { ...c.request.envelope!, recipient: other },
+          intakeKeyFromBase64(library.private_keys_pkcs8[other]),
+          other,
+        ),
+      ).toThrow("unable to authenticate data");
+    },
+  );
+  it.each(library.invalid as Invalid[])("refuses $name", (c) => {
+    expect(libraryKeyProblems(c.record)).not.toEqual([]);
+    expect(schemaAccepts.library_key(c.record)).toBe(c.by === "code");
+  });
+  it.each(library.opened as { name: string; request: Request; opened: unknown; problem: string }[])(
+    "refuses once open: $name",
+    (c) => {
+      expect(libraryKeyProblems(c.request)).toEqual([]);
+      const key = open(c.request);
+      expect(key).toEqual(c.opened);
+      expect(openedKeyProblem(c.request.body as LibraryKeyAdd, key.apiKey)).toBe(c.problem);
+    },
+  );
 });

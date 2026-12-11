@@ -1,6 +1,7 @@
-// Checks for the version 2 contract records: each is the schema plus the rules a schema cannot
-// express. Must refuse exactly what apps/engine/src/arb/items/contracts.py refuses;
-// contracts/vectors keeps the two in step.
+// Checks for the contract records: each is the schema plus the rules a schema cannot express.
+// Must refuse exactly what apps/engine/src/arb/items/contracts.py refuses; contracts/vectors
+// keeps the two in step.
+import { createHash } from "node:crypto";
 import { bodyHash } from "./codec.ts";
 import { errors, validator } from "./schema.ts";
 
@@ -164,6 +165,73 @@ export function subaccountUidProblem(
   return null;
 }
 
+/** An envelope as library_key.schema.json defines it (the format of key request version 2). */
+export interface LibraryEnvelope {
+  recipient: "signer" | "supervisor";
+  epk: string;
+  iv: string;
+  ct: string;
+}
+
+export interface LibraryKeyAdd {
+  version: 1;
+  type: "library_key";
+  action: "add";
+  venue: "okx";
+  key_id: string;
+  recipient: "signer" | "supervisor";
+  envelope: string;
+  nonce: string;
+  expires_at: string;
+}
+
+export interface LibraryKeyRemove {
+  version: 1;
+  type: "library_key";
+  action: "remove";
+  key_id: string;
+  recipient: "signer" | "supervisor";
+  nonce: string;
+  expires_at: string;
+}
+
+export type LibraryKeyRequest =
+  | { id: string; body: LibraryKeyAdd; envelope: LibraryEnvelope }
+  | { id: string; body: LibraryKeyRemove };
+
+const isLibraryKeySchema = validator<LibraryKeyRequest>("library_key");
+
+/** A library key's id; its first 12 digits are the fingerprint both holders show. */
+export const keyId = (apiKey: string): string =>
+  createHash("sha256").update(apiKey, "utf8").digest("hex");
+
+/**
+ * Empty when the add or remove is well formed as far as the record goes. What only the
+ * recipient can check comes after: the passkey over the id, expiry, the id not used before,
+ * and, for an add, `openedKeyProblem` once the envelope is open.
+ */
+export function libraryKeyProblems(r: unknown): string[] {
+  if (!isLibraryKeySchema(r)) return [errors(isLibraryKeySchema)];
+  const problems: string[] = [];
+  if (bodyHash({ ...r.body }) !== r.id) problems.push("id: not the hash of the body");
+  if ("envelope" in r && r.body.action === "add") {
+    if (bodyHash({ ...r.envelope }) !== r.body.envelope) {
+      problems.push("envelope: not the hash the body names");
+    }
+    if (r.envelope.recipient !== r.body.recipient) {
+      problems.push("envelope: sealed to another recipient than the body names");
+    }
+  }
+  return problems;
+}
+
+/** Why an opened add is not the key the human signed for, or null. */
+export function openedKeyProblem(body: LibraryKeyAdd, apiKey: string): string | null {
+  return keyId(apiKey) === body.key_id
+    ? null
+    : "key_id: not the hash of the API key in the envelope";
+}
+
 export function orderRequestProblems(r: unknown): string[] {
   return isOrderRequestSchema(r) ? [] : [errors(isOrderRequestSchema)];
 }
@@ -174,4 +242,5 @@ export const schemaAccepts = {
   code_bundle: (b: unknown) => isBundleSchema(b),
   "registration.v2": (r: unknown) => isRegistrationV2Schema(r),
   resume: (r: unknown) => isResumeSchema(r),
+  library_key: (r: unknown) => isLibraryKeySchema(r),
 };

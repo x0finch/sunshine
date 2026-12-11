@@ -16,14 +16,17 @@ from cryptography.hazmat.primitives.serialization import load_der_private_key
 from arb.items.codec import body_hash, client_order_id, seal
 from arb.items.contracts import (
     bundle_problems,
+    key_id,
+    library_key_problems,
     manifest_problems,
+    opened_key_problem,
     order_request_problems,
     registration_v2_problems,
     resume_problems,
     subaccount_uid_problem,
     validator,
 )
-from arb.supervisor.envelope import open_envelope
+from arb.supervisor.envelope import intake_key, open_envelope
 
 VECTORS = pathlib.Path(__file__).resolve().parents[3] / "contracts" / "vectors"
 
@@ -195,3 +198,50 @@ def test_a_version_1_key_request_or_registration_is_refused() -> None:
     v1 = {k: v for k, v in enable.items() if k != "manifest"}
     v1 = {**v1, "version": 1, "subaccount": "sub-btc-01", "config_hash": "cd" * 32}
     assert not validator("registration.v2").is_valid({"id": body_hash(v1), "body": v1})
+
+
+LIBRARY = load("library_key.json")
+
+
+def test_a_key_id_is_the_hash_of_its_api_key() -> None:
+    for case in LIBRARY["key_ids"]:
+        assert key_id(case["api_key"]) == case["key_id"]
+
+
+def opened(request: dict[str, Any]) -> Any:
+    recipient = request["envelope"]["recipient"]
+    own = intake_key(LIBRARY["private_keys_pkcs8"][recipient])
+    return open_envelope(request["envelope"], own, recipient)
+
+
+@named(LIBRARY["valid"])
+def test_a_valid_library_request_is_accepted(case: dict[str, Any]) -> None:
+    request = case["request"]
+    assert library_key_problems(request) == []
+    if request["body"]["action"] == "add":
+        key = opened(request)
+        assert (key.api_key, key.secret, key.passphrase) == tuple(
+            case["opened"][f] for f in ("apiKey", "secret", "passphrase")
+        )
+        assert opened_key_problem(request["body"], key.api_key) is None
+        other = "supervisor" if request["body"]["recipient"] == "signer" else "signer"
+        with pytest.raises(ValueError):
+            open_envelope(
+                request["envelope"], intake_key(LIBRARY["private_keys_pkcs8"][other]), other
+            )
+
+
+@named(LIBRARY["invalid"])
+def test_an_invalid_library_request_is_refused(case: dict[str, Any]) -> None:
+    assert library_key_problems(case["record"]) != []
+    assert validator("library_key").is_valid(case["record"]) == (case["by"] == "code")
+
+
+@named(LIBRARY["opened"])
+def test_an_add_is_refused_once_open_when_its_key_is_not_the_one_named(
+    case: dict[str, Any],
+) -> None:
+    assert library_key_problems(case["request"]) == []
+    key = opened(case["request"])
+    assert key.api_key == case["opened"]["apiKey"]
+    assert opened_key_problem(case["request"]["body"], key.api_key) == case["problem"]
