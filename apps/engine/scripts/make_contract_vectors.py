@@ -125,6 +125,19 @@ def bodies() -> list[tuple[str, str, dict]]:
         "slot": "main-trade",
         "detail": "trade key 1a2b3c4d refused: withdrawal permission",
     }
+    # An unbind undoes a key binding: it names the binding as the key request it decides on.
+    unbound = {
+        "version": 1,
+        "type": "receipt",
+        "seq": 6,
+        "prev": body_hash(key_refused),
+        "ts": "2026-12-08T09:06:00Z",
+        "status": "undone",
+        "key_request": "b1" * 32,
+        "strategy": "SmaStrike-001",
+        "slot": "main-trade",
+        "detail": "unbound: key 1a2b3c4d5e6f removed",
+    }
     return [
         ("item.v2", "open a short put", open_item),
         ("item.v2", "reprice the order above", reprice),
@@ -134,6 +147,7 @@ def bodies() -> list[tuple[str, str, dict]]:
         ("receipt", "the registration applied", applied),
         ("receipt", "a trade key request held, naming its slot", key_held),
         ("receipt", "the trade key refused, with the reason", key_refused),
+        ("receipt", "a key binding's slot unbound", unbound),
     ]
 
 

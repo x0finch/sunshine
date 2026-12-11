@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://sunshine.local/contracts/receipt.schema.json",
   "title": "Receipt",
-  "description": "What the signing machine did. Receipts form one chain: each names the hash of the one before. Most are about an item; a decision about a strategy registration or a trade key request names that instead, with its strategy (and slot), never anything of a key.",
+  "description": "What the signing machine did. Receipts form one chain: each names the hash of the one before. Most are about an item; a decision about a strategy registration, a trade key request or a key binding names that instead, with its strategy (and slot), never anything of a key.",
   "type": "object",
   "additionalProperties": false,
   "required": ["id", "body", "signature"],
@@ -81,7 +81,7 @@
           "$ref": "defs.schema.json#/$defs/hash"
         },
         "key_request": {
-          "description": "The id of the trade key request this decision is about.",
+          "description": "The id of the trade key request or key binding this decision is about. An unbind is an `undone` decision naming the binding, with a detail that starts with `unbound`.",
           "$ref": "defs.schema.json#/$defs/hash"
         },
         "strategy": {
