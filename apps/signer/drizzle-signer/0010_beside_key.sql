@@ -1,0 +1,1 @@
+ALTER TABLE "bindings" ADD COLUMN "beside_key" char(64);

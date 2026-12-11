@@ -71,6 +71,13 @@
       "when": 1796964284981,
       "tag": "0009_applied_bindings",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796965349402,
+      "tag": "0010_beside_key",
+      "breakpoints": true
     }
   ]
 }

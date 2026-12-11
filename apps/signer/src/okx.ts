@@ -37,6 +37,29 @@ interface Envelope<T> {
 
 // The venue's word for "no order with this id".
 const ORDER_DOES_NOT_EXIST = "51603";
+// OKX's General Class codes for "the service did not finish": an order sent and answered so
+// may or may not exist.
+const NOT_FINISHED = new Set(["50001", "50004", "50013", "50026"]);
+
+/**
+ * OKX's envelope read defensively: `code` when it is a string, and the first data row when it
+ * is an object. Anything else (null, a list, a proxy's page, a row that is not an object) reads
+ * as nothing, never as a throw.
+ */
+function envelopeOf<T>(r: unknown): { code: string | null; msg: string; row: Partial<T> | null } {
+  if (typeof r !== "object" || r === null || Array.isArray(r))
+    return { code: null, msg: "", row: null };
+  const { code, msg, data } = r as { code?: unknown; msg?: unknown; data?: unknown };
+  const first: unknown = Array.isArray(data) ? data[0] : undefined;
+  return {
+    code: typeof code === "string" ? code : null,
+    msg: typeof msg === "string" ? msg : "",
+    row:
+      typeof first === "object" && first !== null && !Array.isArray(first)
+        ? (first as Partial<T>)
+        : null,
+  };
+}
 
 // In the repository the contracts sit beside apps/; an image names their directory in
 // CONTRACTS_DIR (as schema.ts reads them).
@@ -130,7 +153,7 @@ export class OkxVenue implements Venue {
   }
 
   async place(o: VenueOrder): Promise<PlaceResult> {
-    let r: Envelope<{ ordId: string; sCode: string; sMsg: string }>;
+    let r: unknown;
     try {
       r = await this.call("POST", "/api/v5/trade/order", {
         instId: o.instrument,
@@ -145,27 +168,40 @@ export class OkxVenue implements Venue {
       // No answer: the order may or may not exist.
       return { kind: "unknown" };
     }
-    const row = r.data[0];
-    if (r.code === "0" && row !== undefined && row.sCode === "0") {
+    const e = envelopeOf<{ ordId: string; sCode: string; sMsg: string }>(r);
+    const row = e.row;
+    if (e.code === "0" && row !== null && row.sCode === "0" && typeof row.ordId === "string") {
       return { kind: "sent", venueOrderId: row.ordId };
     }
-    const code = row?.sCode && row.sCode !== "0" ? row.sCode : r.code;
-    return { kind: "refused", reason: `${code} ${row?.sMsg || r.msg}`.trim() };
+    if (row !== null && typeof row.sCode === "string" && row.sCode !== "0") {
+      return { kind: "refused", reason: `${row.sCode} ${row.sMsg ?? e.msg}`.trim() };
+    }
+    // An answer that does not say the order was refused (unreadable, "0" without a row, or the
+    // service did not finish) leaves it possibly placed: asked about, never sent again blind.
+    if (e.code === null || e.code === "0" || NOT_FINISHED.has(e.code)) return { kind: "unknown" };
+    return { kind: "refused", reason: `${e.code} ${e.msg}`.trim() };
   }
 
   async query(ref: OrderRef): Promise<QueryResult> {
     const q = new URLSearchParams({ instId: ref.instrument, clOrdId: ref.clOrdId });
-    let r: Envelope<{ ordId: string; state: string; accFillSz: string; avgPx: string }>;
+    let r: unknown;
     try {
       r = await this.call("GET", `/api/v5/trade/order?${q.toString()}`);
     } catch {
       return { kind: "failed" };
     }
-    if (r.code === ORDER_DOES_NOT_EXIST) return { kind: "absent" };
-    const row = r.data[0];
-    if (r.code !== "0" || row === undefined) return { kind: "failed" };
-    const filled = decimal(row.accFillSz) ?? "0";
-    const avgPrice = decimal(row.avgPx);
+    const e = envelopeOf<{ ordId: string; state: string; accFillSz: string; avgPx: string }>(r);
+    if (e.code === ORDER_DOES_NOT_EXIST) return { kind: "absent" };
+    const row = e.row;
+    if (e.code !== "0" || row === null || typeof row.ordId !== "string") return { kind: "failed" };
+    let filled: string;
+    let avgPrice: string | null;
+    try {
+      filled = decimal(String(row.accFillSz ?? "")) ?? "0";
+      avgPrice = decimal(String(row.avgPx ?? ""));
+    } catch {
+      return { kind: "failed" };
+    }
     if (row.state === "live" || row.state === "partially_filled") {
       return { kind: "live", venueOrderId: row.ordId, filled, avgPrice };
     }
@@ -354,7 +390,7 @@ export class VenueBook implements Venue {
    * A slot's previous key, kept beside the one now in use while orders it placed may be out:
    * asked when the key in use cannot tell about an order, and sent every cancel too.
    */
-  private readonly beside = new Map<string, OkxVenue>();
+  private readonly beside = new Map<string, OkxVenue | null>();
   /** Keys kept only to query and cancel what they placed: nothing new goes out with them. */
   private readonly cancelOnly = new Set<string>();
   private readonly publicVenue: OkxVenue;
@@ -387,11 +423,12 @@ export class VenueBook implements Venue {
     return this.venues.get(name);
   }
 
-  /** Puts `venue` in use for `name` and keeps the key it replaces beside it (see `beside`). */
-  replaceKeeping(name: string, venue: OkxVenue): void {
-    const old = this.venues.get(name);
-    if (old !== undefined && old !== venue) this.beside.set(name, old);
-    this.set(name, venue);
+  /**
+   * Marks `name`'s orders as possibly placed with an earlier key: `venue` when that key is
+   * held, null when it is not (then only its absence of an answer is known).
+   */
+  setBeside(name: string, venue: OkxVenue | null): void {
+    this.beside.set(name, venue);
   }
 
   /** Drops the key kept beside `name`'s. */
@@ -432,12 +469,14 @@ export class VenueBook implements Venue {
     const name = keyName(ref.subaccount, ref.slot);
     const v = this.venues.get(name);
     const q: QueryResult = v ? await v.query(ref) : { kind: "failed" };
+    if (!this.beside.has(name) || q.kind === "live" || q.kind === "done") return q;
+    // The key in use may not reach an order the previous key placed (not verified at OKX), so
+    // its "absent" does not count on its own: only when the previous key says so too. Taken
+    // for absent, an order being sent would be sent again: two live orders.
     const old = this.beside.get(name);
-    // The key in use may not reach an order the previous key placed (not verified at OKX):
-    // then the previous key's own answer counts, if it gives one.
-    if (old === undefined || q.kind === "live" || q.kind === "done") return q;
-    const o = await old.query(ref);
-    return o.kind === "failed" ? q : o;
+    const o: QueryResult = old ? await old.query(ref) : { kind: "failed" };
+    if (o.kind === "live" || o.kind === "done") return o;
+    return o.kind === "absent" && q.kind === "absent" ? q : { kind: "failed" };
   }
 
   async cancel(ref: OrderRef): Promise<void> {

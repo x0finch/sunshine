@@ -124,8 +124,6 @@ interface Kept {
   strategy: string;
   slot: string;
   keyId: string;
-  /** Kept beside a newer key of the slot (VenueBook.replaceKeeping), not in its own right. */
-  beside?: boolean;
 }
 
 /** A bound key OKX did not answer about at the start, asked again at `at`. */
@@ -173,6 +171,12 @@ export class KeyBindings {
   private readonly unanswered = new Set<string>();
   /** Cancel-and-query-only keys by venue name, dropped once their slot has no order out. */
   private readonly kept = new Map<string, Kept>();
+  /**
+   * Keys a dead-key swap replaced while their orders were out, by venue name: kept beside the
+   * key in use (VenueBook.setBeside) until the slot has no order. Recorded on the binding
+   * (`besideKey`), so a restart keeps the rule that the new key's "absent" alone does not count.
+   */
+  private readonly besides = new Map<string, Kept>();
   /**
    * The venue name each binding in force put its key in use under, by `strategy/slot`: a new
    * manifest may rename the subaccount, and the key must not stay in use under the old name.
@@ -235,6 +239,11 @@ export class KeyBindings {
    * while an order of the strategy is at the venue, only this key may query and cancel it.
    */
   removalRefusal(keyId: string): string | null {
+    for (const b of this.book.values()) {
+      if (b.besideKey === keyId) {
+        return `the key still queries and cancels orders of ${slotKey(b.strategy, b.slot)} at the venue`;
+      }
+    }
     for (const k of this.kept.values()) {
       if (k.keyId === keyId) {
         return `the key still queries and cancels orders of ${slotKey(k.strategy, k.slot)} at the venue`;
@@ -268,6 +277,16 @@ export class KeyBindings {
     for (const b of this.book.values()) {
       const where = slotKey(b.strategy, b.slot);
       const manifest = approved[b.strategy];
+      if (b.besideKey != null && manifest !== undefined) {
+        // A dead-key swap's orders may still be out: the new key's "absent" alone does not
+        // count for them, whether or not the old key is still held to ask.
+        const name = keyName(manifest.subaccount, b.slot);
+        const old = entries.find(
+          (e) => e.keyId === b.besideKey && e.state !== "removed" && e.sealed !== null,
+        );
+        this.deps.venues.setBeside(name, old === undefined ? null : this.venueOf(old));
+        this.besides.set(name, { strategy: b.strategy, slot: b.slot, keyId: b.besideKey });
+      }
       if (b.endedAt !== null) {
         const held = entries.find(
           (e) => e.keyId === b.keyId && e.state !== "removed" && e.sealed !== null,
@@ -347,7 +366,7 @@ export class KeyBindings {
     await this.dropSlotsGone();
     await this.followRenames();
     await this.recheck();
-    this.releaseKept();
+    await this.releaseKept();
   }
 
   /**
@@ -383,11 +402,27 @@ export class KeyBindings {
 
   // Keys kept to query and cancel ----------------------------------------------------------
 
-  /** Puts the binding's key in use for `name`, the venue name of its slot. */
-  private use(b: BindingRow, name: string, venue: OkxVenue): void {
+  /**
+   * Puts the binding's key in use for `name`, the venue name of its slot. Never over another
+   * key held there to query and cancel orders still out: that slot then stays without a
+   * placing key, and a human is told.
+   */
+  private use(b: BindingRow, name: string, venue: OkxVenue): boolean {
+    const other = this.kept.get(name);
+    if (
+      other !== undefined &&
+      other.keyId !== b.keyId &&
+      this.deps.ordersAtVenue(other.strategy, other.slot) > 0
+    ) {
+      this.deps.alerts.alert(
+        `trade key ${fp(b.keyId)} not put in use for ${name}: key ${fp(other.keyId)} still manages orders there`,
+      );
+      return false;
+    }
     this.deps.venues.set(name, venue);
     this.kept.delete(name);
     this.usedAs.set(slotKey(b.strategy, b.slot), name);
+    return true;
   }
 
   /**
@@ -403,10 +438,11 @@ export class KeyBindings {
       if (b === undefined || b.endedAt !== null || manifest === undefined) continue;
       const name = keyName(manifest.subaccount, b.slot);
       if (name === was) continue;
-      const venue = this.deps.venues.get(was);
+      // Only a placing key moves: one held to query and cancel (or beside) never becomes one.
+      const venue = this.deps.venues.has(was) ? this.deps.venues.get(was) : undefined;
       this.retire(was, b);
+      this.usedAs.delete(where);
       if (venue !== undefined) this.use(b, name, venue);
-      else this.usedAs.delete(where);
     }
   }
 
@@ -433,17 +469,24 @@ export class KeyBindings {
   }
 
   /** Drops every kept key whose slot has no order at the venue any more. */
-  private releaseKept(): void {
+  private async releaseKept(): Promise<void> {
+    for (const [name, k] of [...this.besides]) {
+      if (this.deps.ordersAtVenue(k.strategy, k.slot) > 0) continue;
+      this.besides.delete(name);
+      this.deps.venues.dropBeside(name);
+      const row = this.book.get(slotKey(k.strategy, k.slot));
+      if (row !== undefined && row.besideKey != null) {
+        const cleared = { ...row, besideKey: null };
+        await this.deps.db.commit({ bindings: [cleared] });
+        this.book.set(slotKey(k.strategy, k.slot), cleared);
+      }
+      this.deps.alerts.alert(
+        `trade key ${fp(k.keyId)} of ${slotKey(k.strategy, k.slot)}: no order of it is at the venue any more; it is out of use`,
+      );
+    }
     for (const [name, k] of [...this.kept]) {
       if (this.deps.ordersAtVenue(k.strategy, k.slot) > 0) continue;
       this.kept.delete(name);
-      if (k.beside === true) {
-        this.deps.venues.dropBeside(name);
-        this.deps.alerts.alert(
-          `trade key ${fp(k.keyId)} of ${slotKey(k.strategy, k.slot)}: no order of it is at the venue any more; it is out of use`,
-        );
-        continue;
-      }
       if (!this.deps.venues.restricted(name)) continue;
       this.deps.venues.delete(name);
       if (this.active(k.strategy, k.slot)?.keyId !== k.keyId) {
@@ -701,15 +744,17 @@ export class KeyBindings {
     if (ready === undefined) return;
     for (const b of ready.rows) this.book.set(slotKey(b.strategy, b.slot), b);
     for (const v of ready.venues) {
-      const old = this.kept.get(v.name);
       const b = this.active(v.strategy, v.slot);
       if (b === null) continue;
-      if (old !== undefined && old.keyId !== v.keyId && this.ordersKnown) {
+      if (b.besideKey != null) {
         // The escape (swapRefusal): the old key stays beside the new one until its slot has
         // no order out, so its orders are still asked about with the key that placed them.
-        this.deps.venues.replaceKeeping(v.name, v.venue);
+        const prev = this.deps.venues.get(v.name);
+        this.deps.venues.set(v.name, v.venue);
+        this.deps.venues.setBeside(v.name, prev !== undefined && prev !== v.venue ? prev : null);
+        this.kept.delete(v.name);
         this.usedAs.set(slotKey(v.strategy, v.slot), v.name);
-        this.kept.set(v.name, { ...old, beside: true });
+        this.besides.set(v.name, { strategy: v.strategy, slot: v.slot, keyId: b.besideKey });
       } else {
         this.use(b, v.name, v.venue);
       }
@@ -860,6 +905,10 @@ export class KeyBindings {
       if (this.deps.ordersAtVenue(strategy, slot) === 0) continue;
       const last = this.book.get(slotKey(strategy, slot));
       if (last !== undefined && last.keyId === entry.keyId) continue;
+      // One earlier key kept beside at a time: a second swap waits until its orders are gone.
+      if (last?.besideKey != null) {
+        return `slot ${slot} still keeps key ${fp(last.besideKey)} for orders it placed: no other key until none is at the venue`;
+      }
       if (last !== undefined && last.endedAt !== null && (await this.dead(last.keyId))) continue;
       return `an order of ${strategy} is at the venue: slot ${slot} keeps its key until none is`;
     }
@@ -936,6 +985,15 @@ export class KeyBindings {
       const config = judged.config;
       const before = this.active(body.strategy, slot);
       if (before !== null && before.keyId !== entry.keyId) ready.replaced.push(before.keyId);
+      const last = this.book.get(slotKey(body.strategy, slot));
+      const besideKey =
+        last === undefined
+          ? null
+          : last.keyId === entry.keyId
+            ? (last.besideKey ?? null)
+            : this.deps.ordersAtVenue(body.strategy, slot) > 0
+              ? last.keyId
+              : null;
       ready.rows.push({
         strategy: body.strategy,
         slot,
@@ -944,6 +1002,7 @@ export class KeyBindings {
         boundAt: now,
         endedAt: null,
         ended: null,
+        besideKey,
       });
       // A key the venue refused before is back in use only by this, a new binding.
       ready.entries.push({
@@ -1046,6 +1105,12 @@ export class KeyBindings {
         // it may place again.
         const answer = await this.venueOf(entry).keyCheck();
         if (answer.kind === "config") await this.revived(entry, now);
+        if (answer.kind === "dead" && entry.reason !== answer.reason) {
+          // Dead again (or dead now for another reason): recorded, so a swap may go on.
+          const dead: LibraryEntry = { ...entry, reason: answer.reason, checkedAt: now };
+          await this.deps.db.commit({ library: [dead] });
+          await this.publish(dead);
+        }
         continue;
       }
       if (entry.state !== "stored" || entry.sealed === null) continue;

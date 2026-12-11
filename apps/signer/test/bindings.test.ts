@@ -92,6 +92,10 @@ class FakeOkx {
    * at OKX (the design's assumption 2): tests take both answers.
    */
   crossKey = true;
+  /** Whether OKX answers "no such order" (51603) to a key asking about another key's order. */
+  otherKeyAbsent = false;
+  /** Whether a send is taken but never answered (the process stops while it waits). */
+  hangPlace = false;
 
   readonly fetch = (async (url: string, init?: RequestInit) => {
     const u = new URL(url);
@@ -110,10 +114,12 @@ class FakeOkx {
       const body = JSON.parse(init.body as string) as { clOrdId: string };
       this.orders.set(body.clOrdId, { key, live: true });
       this.placed.push({ key, clOrdId: body.clOrdId });
+      if (this.hangPlace) return new Promise<Response>(() => {});
       return ok([{ ordId: String(this.placed.length), sCode: "0", sMsg: "" }]);
     }
     if (u.pathname === "/api/v5/trade/order") {
       const o = this.orders.get(u.searchParams.get("clOrdId") ?? "");
+      if (other(o) && this.otherKeyAbsent) return code("51603");
       if (other(o) && !this.crossKey) return code("50000");
       if (o === undefined) return new Response(JSON.stringify({ code: "51603", data: [] }));
       return ok([{ ordId: "1", state: o.live ? "live" : "canceled", accFillSz: "0", avgPx: "" }]);
@@ -1063,6 +1069,39 @@ describe("a refused trade key whose order is at the venue", () => {
     expect(await orderWith("main-trade", true)).toBe(NO_KEY);
   });
 
+  it("a key revived and then revoked at OKX is dead again: a new binding of another key applies", async () => {
+    await ipFlipped();
+    later(HOUR);
+    await tick();
+    expect(requests.status.get(ID_A)?.reason).toMatch("OKX answers for it again");
+    okx.accounts.set(A.apiKey, "50111");
+    later(HOUR);
+    await tick();
+    expect(requests.status.get(ID_A)?.reason).toBe("OKX does not know the key");
+    const next = bind({ "main-trade": ID_B });
+    await tick();
+    expect(await inHold(next)).toBe(true);
+    later(HOLD);
+    await tick();
+    expect(decisions(next).at(-1)?.[0]).toBe("applied");
+  });
+
+  it("a second swap waits while the slot still keeps an earlier key beside its own", async () => {
+    await revokedThenB();
+    const C: ApiKey = { apiKey: "ak-bind-c", secret: "sk-bind-c", passphrase: "pp-bind-c" };
+    okx.accounts.set(C.apiKey, { ...SUB });
+    addKey(C);
+    await tick();
+    okx.accounts.set(B.apiKey, "50111");
+    later(HOUR);
+    await tick();
+    const third = bind({ "main-trade": keyId(C.apiKey) });
+    await afterHold();
+    expect(decisions(third).at(-1)?.[2]).toBe(
+      `slot main-trade still keeps key ${ID_A.slice(0, 12)} for orders it placed: no other key until none is at the venue`,
+    );
+  });
+
   it("dead at the swap, the old key stays beside the new one, and answers for its order if it comes back", async () => {
     okx.crossKey = false;
     const { working } = await revokedThenB();
@@ -1076,6 +1115,48 @@ describe("a refused trade key whose order is at the venue", () => {
     expect(s.ordersAtVenue("SmaStrike-001")).toBe(0);
     await tick();
     expect(venues.hasBeside(NAME)).toBe(false);
+  });
+});
+
+describe("an order the old key was sending when a dead-key swap replaced it", () => {
+  it("is not sent again when the new key says absent and the old one cannot answer, also after a restart", async () => {
+    await enabledWithA();
+    bind({ "main-trade": ID_A });
+    await afterHold();
+    // The process stops while A's send waits for its answer: the order is out, its row says
+    // it is being sent.
+    okx.hangPlace = true;
+    const sending = w.submit(
+      { kind: "open", order: order() },
+      { slot: "main-trade", expires_at: inTen() },
+    );
+    w.approve(sending);
+    void tick();
+    while (!okx.placed.some((p) => p.clOrdId === clientOrderId(sending))) {
+      await new Promise((r) => setImmediate(r));
+    }
+    okx.hangPlace = false;
+    // Meanwhile A is revoked, and B takes the slot by a new binding.
+    okx.accounts.set(A.apiKey, "50111");
+    later(HOUR);
+    await b.tick();
+    addKey(B);
+    await l.tick();
+    const next = bind({ "main-trade": ID_B });
+    await b.tick();
+    later(HOLD);
+    await b.tick();
+    expect(decisions(next).at(-1)?.[0]).toBe("applied");
+    // B cannot see A's order (51603); A cannot answer.
+    okx.otherKeyAbsent = true;
+    const placed = okx.placed.length;
+    await restart();
+    for (let i = 0; i < 4; i += 1) await tick();
+    expect(okx.placed.length).toBe(placed);
+    expect(s.ordersAtVenue("SmaStrike-001")).toBe(1);
+    expect(w.alerts.join("\n")).toMatch(
+      `order ${sending.slice(0, 12)} of SmaStrike-001: the venue has not answered about it 3 times`,
+    );
   });
 });
 

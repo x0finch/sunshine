@@ -154,6 +154,11 @@ export const bindings = pgTable(
     endedAt: timestamp("ended_at", { withTimezone: true }),
     /** Why it ended: the unbind receipt's detail. */
     ended: text("ended"),
+    /**
+     * The key this binding replaced while orders it placed were at the venue (a dead key's
+     * swap), until the slot has none: an "absent" for them from this key alone does not count.
+     */
+    besideKey: char("beside_key", { length: 64 }),
   },
   (t) => [
     primaryKey({ columns: [t.strategy, t.slot] }),

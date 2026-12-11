@@ -97,6 +97,8 @@ export interface BindingRow {
   endedAt: Date | null;
   /** The unbind receipt's detail, once it ended. */
   ended: string | null;
+  /** The key replaced while its orders were out, until the slot has none (bindings.ts). */
+  besideKey?: string | null;
 }
 
 /**
@@ -269,6 +271,7 @@ export class StateDb {
       boundAt: r.boundAt,
       endedAt: r.endedAt,
       ended: r.ended,
+      besideKey: r.besideKey,
     }));
   }
 
@@ -356,6 +359,7 @@ async function write(tx: StateDatabase, change: Change): Promise<void> {
       boundAt: b.boundAt,
       endedAt: b.endedAt,
       ended: b.ended,
+      besideKey: b.besideKey ?? null,
     };
     await tx
       .insert(bindings)
