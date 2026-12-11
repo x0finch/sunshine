@@ -238,6 +238,12 @@ are in `v2-setup.md`.
   taken off since (it may still hold positions). A strategy put live by version 1 holds no
   subaccount: it can never trade again (below), and the engine's start check refuses a new
   strategy whose venue state its own items do not explain.
+- The same holds for the manifest's `subaccount_uid`, the account every key check compares
+  with: an enable is refused when another strategy's last approved manifest names the same
+  uid, whatever either subaccount's name ("subaccount uid … belongs to …"), and when the
+  strategy's own last approved manifest names another uid ("… trades in subaccount uid …; a
+  new subaccount is a new strategy"). Only a manifest names a uid, so a strategy from the
+  deploy config or version 1 holds none.
 - Items of such a strategy are version 2 (`item.v2`): `slot` must be one of the manifest's
   trade slots, and a reprice, close or cancel uses its parent's slot.
 - **One item per request (#40 D11).** A version 2 item carries its strategy's `request_id`.
@@ -277,8 +283,13 @@ are in `v2-setup.md`.
   manifest live here, naming that manifest's hash, in its subaccount; the key is stored
   under `subaccount/slot` and used only for that slot's orders. Until a slot holds a key the
   signer refuses that slot's items ("no trade key for slot …"), so the order a human follows
-  is: approve the manifest, enter its keys, then orders. The human need not wait between the
-  steps:
+  is: approve the manifest, enter its keys, then orders. Before storing a key the signer asks
+  OKX for its permissions and account, and refuses a key whose `uid` is not the manifest's
+  `subaccount_uid` or is its main account. At start it asks again for every stored key; a key
+  whose `uid` is no longer its strategy's (by the manifest last approved that names its
+  `subaccount/slot`) is left without a venue, with the alert "trade key … not enabled: …",
+  and its slot's items are refused until a new key is entered. The human need not wait
+  between the steps:
   - a key request for a strategy whose enable is stored but not yet applied (in its hold, or
     behind another registration's) waits for it, instead of being refused as "no approved
     manifest here";

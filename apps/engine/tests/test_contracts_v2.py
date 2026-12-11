@@ -20,6 +20,7 @@ from arb.items.contracts import (
     order_request_problems,
     registration_v2_problems,
     resume_problems,
+    subaccount_uid_problem,
     validator,
 )
 from arb.supervisor.envelope import open_envelope
@@ -116,6 +117,13 @@ def test_a_valid_registration_is_accepted(case: dict[str, Any]) -> None:
 def test_an_invalid_registration_is_refused(case: dict[str, Any]) -> None:
     assert registration_v2_problems(case["record"]) != []
     assert validator("registration.v2").is_valid(case["record"]) == (case["by"] == "code")
+
+
+@named(REGISTRATIONS["held"])
+def test_a_registration_is_judged_by_what_the_reader_holds(case: dict[str, Any]) -> None:
+    assert registration_v2_problems(case["registration"]) == []
+    manifest = case["registration"]["body"]["manifest"]
+    assert subaccount_uid_problem(manifest, case["held"]) == case["problem"]
 
 
 @named(ITEMS["valid"])

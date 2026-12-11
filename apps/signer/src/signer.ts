@@ -26,7 +26,7 @@ import type {
   StoredItem,
   Venue,
 } from "./ports.ts";
-import { manifestHash } from "./contracts.ts";
+import { manifestHash, subaccountUidProblem } from "./contracts.ts";
 import type { Manifest } from "./contracts.ts";
 import { checkRegistration, registrationMachine, slotsOf } from "./registration.ts";
 import type { Decision, RegistrationEvent } from "./registration.ts";
@@ -534,6 +534,10 @@ export class Signer {
     }
     const owner = this.subaccountOwner(d.subaccount, d.strategy);
     if (owner !== null) return `subaccount ${d.subaccount} belongs to ${owner}`;
+    // The uid as well as the name: every key check compares the uid. Only a manifest names
+    // one, so a strategy registered by the retired version 1 holds none.
+    const uid = subaccountUidProblem(d.manifest, this.state.approved);
+    if (uid !== null) return uid;
     const last = this.state.approved[d.strategy];
     const lastHash = last === undefined ? null : manifestHash(last);
     if (d.manifestHash === lastHash || d.manifest.previous === lastHash) return null;

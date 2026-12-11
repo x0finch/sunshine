@@ -119,6 +119,8 @@ export interface ConsoleTables {
   insertManifest(hash: string, strategy: string, body: Json, agent: string): Promise<void>;
   manifest(hash: string): Promise<StoredManifest | null>;
   manifestsOf(strategy: string): Promise<StoredManifest[]>;
+  /** Each strategy with the `subaccount_uid` of each of its stored manifests, once per pair. */
+  subaccountUids(): Promise<{ strategy: string; uid: string }[]>;
   insertContent(kind: ContentKind, hash: string, body: Json, agent: string): Promise<void>;
   content(kind: ContentKind, hash: string): Promise<Json | null>;
   submitted(kind: ContentKind, hash: string, agent: string): Promise<boolean>;
@@ -263,6 +265,13 @@ export class PgConsoleTables implements ConsoleTables {
       [strategy],
     );
     return rows.map((r) => PgConsoleTables.stored(r));
+  }
+
+  async subaccountUids(): Promise<{ strategy: string; uid: string }[]> {
+    return this.rows<{ strategy: string; uid: string }>(
+      "SELECT DISTINCT strategy, body->>'subaccount_uid' AS uid FROM manifests " +
+        "WHERE body ? 'subaccount_uid'",
+    );
   }
 
   async insertContent(kind: ContentKind, hash: string, body: Json, agent: string): Promise<void> {

@@ -83,6 +83,8 @@ async function open() {
     intakeKey,
     passkey: config.passkey,
     manifestOf: (name) => s.manifest(name),
+    // The signer loads its state only after the keys start: read the manifests directly.
+    approved: () => db.approved(),
     registering: (name) => s.registering(name),
     alerts,
     now: () => new Date(),

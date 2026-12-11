@@ -162,6 +162,16 @@ export class StateDb {
     };
   }
 
+  /** The manifest last approved for each strategy, as `load` reads it, and nothing else. */
+  async approved(): Promise<Record<string, Manifest>> {
+    const r = await this.db
+      .select({ strategy: registry.strategy, manifest: registry.manifest })
+      .from(registry);
+    return Object.fromEntries(
+      r.filter((x) => x.manifest !== null).map((x) => [x.strategy, x.manifest as Manifest]),
+    );
+  }
+
   async commit(change: Change): Promise<void> {
     await this.db.transaction((tx) => write(tx, change));
   }

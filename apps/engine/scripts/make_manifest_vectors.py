@@ -5,7 +5,8 @@ Run after a change to one of their schemas, then `node scripts/make-intake-vecto
 apps/signer (the version 2 key request names a manifest hash from here); review the diff.
 Every implementation validates each valid case, reproduces its hash and refuses each invalid
 case. A case marked "by": "code" passes the schema and is refused by the rules each reader
-adds to it (arb.items.contracts and its TypeScript twins).
+adds to it (arb.items.contracts and its TypeScript twins). A case marked "by": "held" is
+judged by what a reader holds: the uid rule's answer given the manifests approved before.
 """
 
 from __future__ import annotations
@@ -224,6 +225,9 @@ def registrations(key: Ed25519PrivateKey) -> dict[str, Any]:
         return {"id": body_hash(body), "body": body}
 
     other = changed(enable, "strategy", "SmaStrike-003")
+    # Another strategy, under another subaccount name, approved on the same uid.
+    elsewhere = h | {"id": "Other-001", "subaccount": "other", "previous": None}
+    moved = h | {"subaccount_uid": "448899"}
     return {
         "description": (
             "Version 2 registrations (contracts/schemas/registration.v2.schema.json). An "
@@ -250,6 +254,33 @@ def registrations(key: Ed25519PrivateKey) -> dict[str, Any]:
             invalid("an enable without an item key", reg(changed(enable, "item_public_key", ...))),
             invalid("a disable carrying a manifest", reg(disable | {"manifest": h})),
             invalid("version 1's clear fields", reg(enable | {"config_hash": "ab" * 32})),
+        ],
+        # Refused by what a reader holds ("by": "held"): the manifest last approved for each
+        # strategy. `problem` is what subaccount_uid_problem answers, null when it accepts.
+        "held": [
+            {
+                "name": "a uid held by another strategy under another name",
+                "by": "held",
+                "held": {"Other-001": elsewhere},
+                "registration": reg(enable),
+                "problem": f"subaccount uid {h['subaccount_uid']} belongs to Other-001",
+            },
+            {
+                "name": "a new version that changes the uid",
+                "by": "held",
+                "held": {h["id"]: moved},
+                "registration": reg(enable),
+                "problem": (
+                    f"{h['id']} trades in subaccount uid 448899; a new subaccount is a new strategy"
+                ),
+            },
+            {
+                "name": "its own uid, with another strategy on another uid",
+                "by": "held",
+                "held": {h["id"]: h, "Other-001": elsewhere | {"subaccount_uid": "448899"}},
+                "registration": reg(enable),
+                "problem": None,
+            },
         ],
     }
 
