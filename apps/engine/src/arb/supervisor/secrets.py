@@ -75,6 +75,12 @@ class PgSecretTables:
         return {r[0]: r[1] for r in rows}
 
 
+def _plain(key: ApiKey) -> bytes:
+    return json.dumps(
+        {"apiKey": key.api_key, "secret": key.secret, "passphrase": key.passphrase}
+    ).encode()
+
+
 def read_kind(slot: str) -> str:
     return f"okx_read:{slot}"
 
@@ -110,11 +116,16 @@ class SecretStore:
 
     def put_read_key(self, strategy: str, key: ApiKey, request_id: str, slot: str) -> None:
         kind = read_kind(slot)
-        plain = json.dumps(
-            {"apiKey": key.api_key, "secret": key.secret, "passphrase": key.passphrase}
-        ).encode()
-        row = Row(self._seal(plain, f"{strategy}/{kind}"), key.fingerprint())
+        row = Row(self._seal(_plain(key), f"{strategy}/{kind}"), key.fingerprint())
         self._tables.put(strategy, kind, row, request_id)
+
+    def seal_library_key(self, key_id: str, key: ApiKey) -> str:
+        """A library key sealed under its id: a sealed copy moved to another id does not open."""
+        return self._seal(_plain(key), f"library/{key_id}")
+
+    def open_library_key(self, key_id: str, sealed: str) -> ApiKey:
+        d = json.loads(self._open(sealed, f"library/{key_id}"))
+        return ApiKey(d["apiKey"], d["secret"], d["passphrase"])
 
     def item_key_seed(self, strategy: str) -> tuple[str, bool]:
         """The strategy's item signing seed, made on first use; True when just made."""
