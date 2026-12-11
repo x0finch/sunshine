@@ -305,8 +305,9 @@ Revoking a trade key at OKX, or changing its IP list, is the emergency stop for 
 re-check the signer marks it `venue_refused` and places nothing more with it, but keeps using it
 to query and cancel any order of its slot still at the exchange (your cancels and 下线
 included) and drops it once none is left. A revoked key cannot do even that, so the slot can
-then be bound to another key of the same subaccount while those orders are out; the hold's
-Telegram message says how many orders the new key will query and cancel. OKX has not been
+then be bound to another key of the same subaccount while those orders are out, as long as OKX
+still says the old key cannot be used when the hold ends; the hold's Telegram message says how
+many orders the new key will query and cancel, and the old key stays beside it for them. OKX has not been
 shown to allow that (design assumption 2): if it does not, the orders stay listed as at the
 exchange and keep the slot from another swap, the signer alerts after three unanswered
 queries, and you check them on OKX yourself; there is no way yet to tell the signer they are

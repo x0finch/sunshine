@@ -240,10 +240,12 @@ supervisor (each with its own refusals and alerts):
   checks plus the key's `uid` equal to the manifest's `subaccount_uid`. At the signer, while an
   order of a trade slot is at the venue, the slot keeps the key it was last bound to (that
   another key of the subaccount can query and cancel it is not verified). The one exception is
-  a slot whose last key OKX said cannot be used (a code above): that key cannot manage its
-  orders either, so a new binding of another key is accepted, its hold message says how many
-  orders it will query and cancel, and an order the venue keeps not answering about stays
-  counted at the venue with an alert;
+  a slot whose last key OKX says cannot be used (a code above), asked again when the binding is
+  applied: that key cannot manage its orders either, so the new binding of another key is
+  accepted, its hold message says how many orders it will query and cancel, the old key is
+  kept beside the new one for those orders until none is left, and an order the venue keeps
+  not answering about stays counted at the venue with an alert. A key OKX answers for again
+  (an egress IP that changed back, say) is no longer taken for dead, though it stays refused;
 - a re-check (each holder, once an hour and at start) that finds a definite refusal (a code
   above, the add's checks, the `uid` changed since the add, or not the bound slot's
   `subaccount_uid`, each judged on the venue's raw answer) marks the key `venue_refused`, ends

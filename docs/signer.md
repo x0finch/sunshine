@@ -387,9 +387,20 @@ binding already applied here (late, or delivered twice) is taken away with an al
   the key it was last bound to, and a slot never bound is not bound at all: that an order
   placed with one key of a subaccount can be queried and canceled with another is not verified
   (design assumption 2), so a binding that would change the key is refused.
-- **A dead key's orders.** The one exception: when OKX last said the slot's old key cannot be
-  used at all (an error code in `okx_key_errors.json`), that key cannot query or cancel its
-  orders either, and a new binding of another key is accepted. Its hold message adds
+- **A dead key's orders.** The one exception: when OKX says the slot's old key cannot be used
+  at all (an error code in `okx_key_errors.json`), that key cannot query or cancel its orders
+  either, and a new binding of another key is accepted. The verdict is taken fresh: the hold
+  starts only if the old key's last answer was such a code, and when the hold ends OKX is
+  asked about the old key again. Only that code again lets the swap go on; an answer with the
+  key's account refuses it (used up), no answer refuses it (not used up). Every re-check also
+  asks again about each key held to query and cancel, and one OKX answers for is no longer
+  taken for dead (its status reason says `OKX answers for it again`); it stays refused, and
+  only a new binding puts it back in use. This matters for 50110 and 50101, which describe
+  the signer's side (its egress IP, demo or live) more than the key: they still end the
+  binding, but allow a swap only while OKX still answers so. When the swap goes on, the old
+  key is kept beside the new one (`VenueBook.replaceKeeping`): a query the new key cannot
+  answer is asked with the old key, every cancel is sent with both, and the old key is
+  dropped once the slot has no order out. Its hold message adds
   `交易所上有 N 笔订单是用旧密钥 <fingerprint> 下的，将改用新密钥查询和撤销（OKX 是否允许尚未验证）`.
   Whether OKX lets the new key query and cancel them is not verified. If it does not, those
   orders stay counted at the venue (the slot keeps refusing another swap, removals stay
@@ -424,6 +435,12 @@ binding already applied here (late, or delivered twice) is taken away with an al
   still go out with it, and its orders are still queried. Once the slot has no order left the
   key is dropped (alert: `no order of it is at the venue any more; it is out of use`). Such a
   key cannot be removed from the library meanwhile.
+- **Renamed subaccount.** A new manifest version may keep the uid and rename the subaccount.
+  The signer remembers the name each bound key was put in use under; at the next tick the key
+  moves to the new name, and the old name keeps it only to query and cancel what is out there.
+- **Applied, then late.** Every binding applied is recorded by id (`applied_bindings`, insert
+  only). A late or repeated row of one, also after a newer binding replaced it, is taken away
+  with an alert and no receipt.
 - **Re-check.** Every `stored` library key is asked about once an hour (`recheckMs`; the first
   tick after a start asks at once). A key OKX answers with an error code of
   `okx_key_errors.json` (revoked at OKX, say), or that can withdraw, is a main account's,
