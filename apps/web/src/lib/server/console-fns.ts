@@ -204,7 +204,6 @@ export const submitPauseRequest = createServerFn({ method: "POST" })
     await shown(() => consoleService().pauseRequest(data));
   });
 
-/** No passkey: an undo in the hold only keeps things as they were. Recorded with who did it. */
 /** One strategy's tunable limits: cap, value in force and who set it, and the latest changes. */
 export const getTunables = createServerFn({ method: "GET" })
   .validator((strategy: string) => strategy)
@@ -221,6 +220,7 @@ export const submitLimitChange = createServerFn({ method: "POST" })
     await shown(() => consoleService().limitChange(data));
   });
 
+/** No passkey: an undo in the hold only keeps things as they were. Recorded with who did it. */
 export const undoRequest = createServerFn({ method: "POST" })
   .validator((id: string) => id)
   .handler(async ({ data }) => {

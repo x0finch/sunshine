@@ -252,6 +252,14 @@ export const closeEnded = (code: string, why: keyof typeof ENDED) =>
 
 const REQUEST = { applied: "已生效", undone: "已撤销，未生效", refused: "已拒绝" } as const;
 
+/**
+ * A close request undone at the signer. The supervisor holds it on its own clock and may have
+ * paused the strategy and started closing already; the signer cannot undo that, only its own
+ * letting through, so the human is told so rather than that nothing happened.
+ */
+export const closeUndone = (code: string, where: string) =>
+  `${code}\n已撤销（${where}）：签名机不再放行平仓单。若引擎已暂停开仓并开始平仓，平仓单逐单等待批准，见控制台`;
+
 export const requestOutcome = (code: string, kind: keyof typeof REQUEST, detail?: string) =>
   `${code}\n${REQUEST[kind]}${detail === undefined ? "" : `：${detail}`}`;
 

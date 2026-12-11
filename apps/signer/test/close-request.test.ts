@@ -204,6 +204,9 @@ describe("a close request", () => {
     await closes.tick();
     // Recorded, so that the supervisor's hold of the same request ends too.
     expect(store.undos.get(id)).toBe("telegram");
+    // The signer undoes only its own letting through; the human is told the engine's side may
+    // have started already on its own clock.
+    expect(w.telegram.edits().at(-1)?.text).toMatch(/已撤销（Telegram）：签名机不再放行平仓单。/);
     later(HOLD_MS);
     await closes.tick();
     expect(closes.inEffect(id, "SmaStrike-001")).toBe(false);

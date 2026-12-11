@@ -227,7 +227,11 @@ export class SignerCloses {
     this.clock.follow(r.id, false);
     await this.deps.vault.markUsed(r.id, r.body.expires_at);
     // Telegram's words for an expired request are those of a refused one.
-    const text = zh.requestOutcome(shortCode(r.id), kind === "expired" ? "refused" : kind, detail);
+    const code = shortCode(r.id);
+    const text =
+      kind === "undone"
+        ? zh.closeUndone(code, detail === "undone in Telegram" ? "Telegram" : "控制台")
+        : zh.requestOutcome(code, kind === "expired" ? "refused" : kind, detail);
     const bot = this.deps.telegram;
     if (bot != null && bot.confirmed(r.id)) bot.settle(r.id, text);
     else this.deps.alerts.alert(`close request ${r.id.slice(0, 12)}: ${kind}: ${detail}`);

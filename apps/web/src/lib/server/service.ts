@@ -696,14 +696,10 @@ export class ConsoleService {
   // Pause, close and undo (#72) ----------------------------------------------------------------
 
   /**
-   * What the run page offers one live strategy: whether its new positions are paused, and its
-   * requests still in the hold. The hold is the console's estimate: the signer and the
-   * supervisor each start theirs when they read the request, within a round of this.
-   */
-  /**
    * What a run page's buttons need: whether new positions are paused, the latest requests with
    * what became of each, and the hold as this console estimates it (`APPROVAL_HOLD_SECONDS`, as
-   * the engine's): the page counts it down, then waits for the signer and the engine to say.
+   * the engine's): the page counts it down, then waits for the signer and the engine to say. The
+   * signer and the supervisor each start their own hold when they read the request.
    */
   async controls(strategy: string, now: Date = new Date()) {
     const holdSecs = approvalHoldSecs();
