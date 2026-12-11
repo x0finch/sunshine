@@ -545,4 +545,21 @@ describe("after the signer's database is lost", () => {
       true,
     );
   });
+
+  it("applies a signed lowering read again after it expired: it never comes back looser", async () => {
+    // Signed because the console had no value in force to compare with yet.
+    const id = change("max_size", "2", { signed: true });
+    await limits.tick();
+    expect(inForce("max_size")).toMatchObject({ value: "2", setBy: "passkey" });
+    later(60 * 60_000);
+    w.db = await freshStateDb();
+    s = w.signer();
+    await s.start();
+    w.register("enable", { limits: { max_size: "10", max_orders_per_day: 5 } });
+    await s.tick();
+    limits = make();
+    await limits.tick();
+    expect(inForce("max_size")).toMatchObject({ value: "2", setBy: "console" });
+    expect(outcome(id)?.outcome).toBe("applied");
+  });
 });

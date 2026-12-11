@@ -558,11 +558,6 @@ export class Signer {
     return this.registration(strategy) !== undefined;
   }
 
-  /**
-   * The strategy's positions in the signer's own books, by instrument: what its opens filled,
-   * less what closes of them filled, short for a sold open and long for a bought one. Only
-   * positions that are not flat; an instrument held both ways is netted.
-   */
   /** The strategy's live version: its manifest's hash, or null when it is not live (#72). */
   version(strategy: string): string | null {
     if (!this.live(strategy)) return null;
@@ -595,6 +590,11 @@ export class Signer {
     return out;
   }
 
+  /**
+   * The strategy's positions in the signer's own books, by instrument: what its opens filled,
+   * less what closes of them filled, short for a sold open and long for a bought one. Only
+   * positions that are not flat; an instrument held both ways is netted.
+   */
   private ledger(strategy: string): BookPosition[] {
     const sides = new Map<string, { long: string; short: string }>();
     for (const [instrument, side, held] of this.heldOpens(strategy)) {
@@ -679,7 +679,11 @@ export class Signer {
     }
     const root = this.root(t);
     if (root?.kind !== "close") return "does not reduce";
-    if (root.close_request !== request) return "its close names another close request";
+    // A close running from before the request names none; its reprices, which name the
+    // request, go through under it like the closes made after it.
+    if (root.close_request !== undefined && root.close_request !== request) {
+      return "its close names another close request";
+    }
     const instrument = t.order.instrument;
     const book = (await this.books(strategy)).find((p) => p.instrument === instrument);
     if (book === undefined) return `no position in ${instrument} in the signer's books`;
@@ -1150,9 +1154,9 @@ export class Signer {
     }
     if (kind === "cancel") return null;
     if (t.order === null || t.item === null) return "parent order is unknown";
-    // While a close request is in effect the strategy only closes (#72); the supervisor's pause
-    // is what lasts beyond it.
-    if (kind === "open" && this.deps.closeRequests?.closing(t.item.body.strategy) === true) {
+    // While a close request is in effect the strategy only closes (#72): no open, nor a reprice
+    // that would put an open back at the venue. The supervisor's pause is what lasts beyond it.
+    if (this.counts(t) && this.deps.closeRequests?.closing(t.item.body.strategy) === true) {
       return `a close request is in effect for ${t.item.body.strategy}: no new positions`;
     }
     const over = this.overClose(t);

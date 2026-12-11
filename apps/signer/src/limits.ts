@@ -216,16 +216,24 @@ export class SignerLimits {
     }
     const current = this.current(b.strategy, b.limit);
     const raises = compareDecimal(b.value, current) > 0;
-    if (row.assertion === null) {
-      if (raises) {
-        await this.refuse(row, `a raise needs the passkey: ${b.limit} is ${current} in force`);
-        return;
-      }
-      await this.apply(c, "console");
-      return;
-    }
     const expires = Date.parse(b.expires_at);
     const now = this.deps.now().getTime();
+    if (!raises) {
+      // A lowering applies whenever it is read, signed or not, late or after the database is
+      // lost: only a raise waits on its signature. A valid signature only names who set it.
+      const signed =
+        row.assertion !== null &&
+        expires > now &&
+        expires - now <= MAX_LIFETIME_MS &&
+        (await verifyApproval(row.id, row.assertion, this.deps.passkey));
+      if (signed) await this.deps.vault.markUsed(row.id, b.expires_at);
+      await this.apply(c, signed ? "passkey" : "console");
+      return;
+    }
+    if (row.assertion === null) {
+      await this.refuse(row, `a raise needs the passkey: ${b.limit} is ${current} in force`);
+      return;
+    }
     if (expires <= now) {
       // Read again after a restart, or late: nobody waits on it any more.
       await this.deps.vault.markUsed(row.id, b.expires_at);
@@ -238,11 +246,6 @@ export class SignerLimits {
     }
     if (!(await verifyApproval(row.id, row.assertion, this.deps.passkey))) {
       await this.refuse(row, "passkey did not verify");
-      return;
-    }
-    if (!raises) {
-      await this.deps.vault.markUsed(row.id, b.expires_at);
-      await this.apply(c, "passkey");
       return;
     }
     const refusal = this.raiseRefusal(b);

@@ -339,7 +339,7 @@ describe("a close request", () => {
     expect(placed(second)).toBe(false);
   });
 
-  it("lets through a reprice of a close that names it, but never one of an open", async () => {
+  it("lets through a reprice of a close that names it, but refuses one of an open", async () => {
     // An open working at the venue from before the request.
     const open = w.open({ size: "1" });
     w.approve(open);
@@ -353,8 +353,42 @@ describe("a close request", () => {
     expect(w.statuses(reprice)).toEqual(["accepted", "sent"]);
     const ofOpen = w.submit({ kind: "reprice", parent: open, price: "0.016", close_request: id });
     await s.tick();
-    expect(await w.waiting(ofOpen)).toBe(true);
+    expect(w.statuses(ofOpen)).toEqual(["rejected"]);
     expect(placed(ofOpen)).toBe(false);
+  });
+
+  it("lets through a reprice naming it of a close placed before it, within the books", async () => {
+    const before = close("6");
+    w.approve(before);
+    await s.tick();
+    expect(placed(before)).toBe(true);
+    const id = await inEffect();
+    const reprice = w.submit({
+      kind: "reprice",
+      parent: before,
+      price: "0.018",
+      close_request: id,
+    });
+    await s.tick();
+    expect(w.statuses(reprice)).toEqual(["accepted", "sent"]);
+    // Without the request's name it still waits for an approval.
+    const unnamed = w.submit({ kind: "reprice", parent: reprice, price: "0.0185" });
+    await s.tick();
+    expect(await w.waiting(unnamed)).toBe(true);
+  });
+
+  it("refuses a reprice of a working open while it is in effect, with or without its name", async () => {
+    const open = w.open({ size: "1" });
+    w.approve(open);
+    await s.tick();
+    expect(placed(open)).toBe(true);
+    await inEffect();
+    const reprice = w.submit({ kind: "reprice", parent: open, price: "0.016" });
+    await s.tick();
+    expect(w.statuses(reprice)).toEqual(["rejected"]);
+    const rejected = w.store.receiptRows.find((r) => r.body.item === reprice);
+    expect(rejected?.body.detail).toMatch(/a close request is in effect/);
+    expect(placed(reprice)).toBe(false);
   });
 
   it("refuses the strategy's opens while it is in effect", async () => {
