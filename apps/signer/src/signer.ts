@@ -1427,6 +1427,11 @@ export class Signer {
     });
     t.state = next;
     if (t.id !== null) this.holds.follow(t.id, next.matches(HOLD));
+    if (t.id !== null && !next.matches("awaitingApproval")) {
+      // Both are about a close waiting for its approval; one that no longer waits is done here.
+      this.digestHeld.delete(t.id);
+      this.venueShort.delete(t.id);
+    }
     await this.deliver(receipts);
     this.count(receipts);
     for (const action of actions) {

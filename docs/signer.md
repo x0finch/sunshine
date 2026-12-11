@@ -507,7 +507,10 @@ there is nothing to approve. The signer lets one through only when:
   (`GET /api/v5/account/positions`), on the same side. The books are the
   signer's own record: a position closed by hand at OKX, liquidated or settled
   would otherwise be closed again, which opens it the other way. A smaller
-  position is alerted; an unanswered query waits.
+  position is alerted; an unanswered query waits. Between that read and the
+  order reaching the venue there is a moment the signer cannot close: a position
+  closed by hand at OKX in that instant is not seen, and the price band is what
+  bounds the cost of such an order.
 
 Every other check still applies. Anything that may not go waits for an approval
 of its own, and the human then gets the usual digest. The signer sends no
