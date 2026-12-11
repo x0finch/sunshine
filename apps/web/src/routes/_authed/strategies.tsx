@@ -1,13 +1,11 @@
-import { Button } from "@sunshine/ui/components/motion/button";
+import { StatefulButton } from "@sunshine/ui/components/motion/button";
 import { Field } from "@/components/field";
 import { Link, createFileRoute, useNavigate, useRouter } from "@tanstack/react-router";
 import { useState } from "react";
 import { Entry, Row, Rows, Title } from "@/components/rows";
 import { SignerLine } from "@/components/signer-line";
 import { agentLabel } from "@/lib/enable-row";
-import { errorText } from "@/lib/error-text";
 import { MODE, readManifest } from "@/lib/manifest";
-import { assertOver } from "@/lib/passkey-assert";
 import { buildDisableV2 } from "@/lib/registration-v2";
 import { buildEngineResume, buildSignerResume, type Resume } from "@/lib/resume";
 import {
@@ -23,6 +21,8 @@ import { shortCode } from "@/lib/short-code";
 import { TEMPLATES, formProblem, type TemplateForm } from "@/lib/template";
 import { startFromTemplate } from "@/lib/server/template-fns";
 import { stateText } from "@/lib/strategy-state";
+import { passkeyOver, useAction } from "@/lib/use-action";
+import { head } from "@/lib/titles";
 
 export const Route = createFileRoute("/_authed/strategies")({
   loader: async () => {
@@ -35,7 +35,7 @@ export const Route = createFileRoute("/_authed/strategies")({
     const retired = all.filter((s) => s.kind === "rule") as unknown as RetiredRow[];
     return { retired, agents, resumable };
   },
-  head: () => ({ meta: [{ title: "策略 · Sunshine" }] }),
+  head,
   component: Strategies,
 });
 
@@ -45,7 +45,10 @@ interface RetiredRow {
   config: Record<string, unknown>;
 }
 
-function FromTemplate() {
+type Action = ReturnType<typeof useAction>;
+
+function FromTemplate(props: { action: Action }) {
+  const { action } = props;
   const navigate = useNavigate();
   const [form, setForm] = useState<TemplateForm>({
     template: "sma_strike",
@@ -62,28 +65,27 @@ function FromTemplate() {
     maxOpenContracts: "1",
     maxNotional: "1",
   });
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
   const set = (key: keyof TemplateForm) => (value: string) => setForm({ ...form, [key]: value });
-  const submit = async () => {
-    setError(formProblem(form));
+  const submit = () => {
+    setProblem(formProblem(form));
     if (formProblem(form) !== null) return;
-    setBusy(true);
-    try {
-      const { hash } = await startFromTemplate({ data: form });
-      await navigate({ to: "/manifest/$hash", params: { hash } });
-    } catch (e) {
-      setError(errorText(e));
-    } finally {
-      setBusy(false);
-    }
+    void action.run(
+      "template",
+      async () => {
+        const { hash } = await startFromTemplate({ data: form });
+        await navigate({ to: "/manifest/$hash", params: { hash } });
+      },
+      "sending",
+    );
   };
+  const error = problem ?? action.errorOf("template");
   return (
     <form
       className="flex flex-col gap-4 border-t border-border pt-12"
       onSubmit={(e) => {
         e.preventDefault();
-        void submit();
+        submit();
       }}
     >
       <Title>从模板新建 · {TEMPLATES[form.template].title}</Title>
@@ -109,9 +111,13 @@ function FromTemplate() {
       />
       <Field label="名义价值上限（BTC）" value={form.maxNotional} onChange={set("maxNotional")} />
       <div className="flex">
-        <Button type="submit" disabled={busy || form.id === "" || form.subaccount === ""}>
+        <StatefulButton
+          type="submit"
+          {...action.button("template")}
+          disabled={action.busy || form.id === "" || form.subaccount === ""}
+        >
           提交审核
-        </Button>
+        </StatefulButton>
       </div>
       {error && <p className="text-sm text-destructive">{error}</p>}
     </form>
@@ -131,9 +137,10 @@ const TIGHTENED: Record<string, string> = {
  */
 function Tightened(props: {
   resumable: Awaited<ReturnType<typeof listResumable>>;
-  busy: boolean;
-  onResume: (build: () => Promise<Resume>) => void;
+  action: Action;
+  onResume: (key: string, build: () => Promise<Resume>) => void;
 }) {
+  const { action } = props;
   const { engine, signer } = props.resumable;
   const signerTight = signer?.state === "tighten_only" ? signer : null;
   if (engine.length === 0 && signerTight === null && signer?.state !== "halted") return null;
@@ -146,16 +153,19 @@ function Tightened(props: {
             key={t.strategy}
             name={t.strategy === "*" ? "全部策略" : t.strategy}
             state={TIGHTENED[t.state] ?? t.state}
+            busy={action.active(`resume:${t.strategy}`)}
             actions={
-              <Button
+              <StatefulButton
                 variant="secondary"
-                disabled={props.busy}
+                {...action.button(`resume:${t.strategy}`)}
                 onClick={() =>
-                  props.onResume(() => buildEngineResume(t.strategy, t.state, t.reason))
+                  props.onResume(`resume:${t.strategy}`, () =>
+                    buildEngineResume(t.strategy, t.state, t.reason),
+                  )
                 }
               >
                 用通行密钥恢复交易
-              </Button>
+              </StatefulButton>
             }
           >
             <Rows>
@@ -167,14 +177,17 @@ function Tightened(props: {
           <Entry
             name="签名机"
             state={TIGHTENED.tighten_only}
+            busy={action.active("resume-signer")}
             actions={
-              <Button
+              <StatefulButton
                 variant="secondary"
-                disabled={props.busy}
-                onClick={() => props.onResume(() => buildSignerResume(signerTight.reason))}
+                {...action.button("resume-signer")}
+                onClick={() =>
+                  props.onResume("resume-signer", () => buildSignerResume(signerTight.reason))
+                }
               >
                 恢复签名机
-              </Button>
+              </StatefulButton>
             }
           >
             <Rows>
@@ -197,9 +210,10 @@ function Tightened(props: {
 
 function AgentStrategies(props: {
   agents: AgentStrategy[];
-  busy: boolean;
+  action: Action;
   onTakeOff: (a: AgentStrategy) => void;
 }) {
+  const { action } = props;
   return (
     <section className="flex flex-col gap-6">
       <Title as="h1">策略</Title>
@@ -213,15 +227,16 @@ function AgentStrategies(props: {
               key={s.id}
               name={s.id}
               state={stateText(s.state)}
+              busy={action.active(`off:${s.id}`)}
               actions={
                 s.enabled && s.approvedManifest !== null ? (
-                  <Button
+                  <StatefulButton
                     variant="secondary"
-                    disabled={props.busy}
+                    {...action.button(`off:${s.id}`)}
                     onClick={() => props.onTakeOff(a)}
                   >
                     用通行密钥下线
-                  </Button>
+                  </StatefulButton>
                 ) : undefined
               }
             >
@@ -272,64 +287,64 @@ function AgentStrategies(props: {
 function Strategies() {
   const { retired, agents, resumable } = Route.useLoaderData();
   const router = useRouter();
-  const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
-  const [busy, setBusy] = useState(false);
+  const action = useAction();
   // The registration the signer holds: its codes are in the signer's message during the hold.
   const [sent, setSent] = useState<{ code: string; manifest: string | null } | null>(null);
 
-  const takeOff = async (a: AgentStrategy) => {
-    setBusy(true);
-    setStatus(null);
-    setSent(null);
-    try {
-      const manifest = a.approved === null ? null : readManifest(a.approved.body);
-      if (manifest === null) throw new Error("无法读取已上线的策略描述");
-      const registration = await buildDisableV2(manifest, a.strategy.approvedManifest);
-      const assertion = await assertOver(registration.id);
-      await submitRegistration({
-        data: { registration: registration as unknown as { [key: string]: Json }, assertion },
-      });
-      setSent({
-        code: shortCode(registration.id),
-        manifest: shortCode(registration.body.manifest_hash),
-      });
-      await router.invalidate();
-    } catch (e) {
-      setStatus({ ok: false, text: errorText(e) });
-    } finally {
-      setBusy(false);
-    }
-  };
+  const takeOff = (a: AgentStrategy) =>
+    action.run(
+      `off:${a.strategy.id}`,
+      async (step) => {
+        setSent(null);
+        const manifest = a.approved === null ? null : readManifest(a.approved.body);
+        if (manifest === null) throw new Error("无法读取已上线的策略描述");
+        const registration = await buildDisableV2(manifest, a.strategy.approvedManifest);
+        const assertion = await passkeyOver(step, registration.id);
+        await submitRegistration({
+          data: { registration: registration as unknown as { [key: string]: Json }, assertion },
+        });
+        setSent({
+          code: shortCode(registration.id),
+          manifest: shortCode(registration.body.manifest_hash),
+        });
+        await router.invalidate();
+      },
+      "connecting",
+    );
 
-  const resume = async (build: () => Promise<Resume>) => {
-    setBusy(true);
-    setStatus(null);
-    setSent(null);
-    try {
-      const r = await build();
-      const assertion = await assertOver(r.id);
-      await submitResume({
-        data: { resume: r as unknown as { [key: string]: Json }, assertion },
-      });
-      setSent({ code: shortCode(r.id), manifest: null });
-      await router.invalidate();
-    } catch (e) {
-      setStatus({ ok: false, text: errorText(e) });
-    } finally {
-      setBusy(false);
-    }
-  };
+  const resume = (key: string, build: () => Promise<Resume>) =>
+    action.run(
+      key,
+      async (step) => {
+        setSent(null);
+        const r = await build();
+        const assertion = await passkeyOver(step, r.id);
+        await submitResume({
+          data: { resume: r as unknown as { [key: string]: Json }, assertion },
+        });
+        setSent({ code: shortCode(r.id), manifest: null });
+        await router.invalidate();
+      },
+      "connecting",
+    );
+
+  // The template form shows its own failures.
+  const failed = action.errorOf("template") === null ? action.error : null;
 
   return (
     <>
-      <Tightened resumable={resumable} busy={busy} onResume={(b) => void resume(b)} />
+      <Tightened
+        resumable={resumable}
+        action={action}
+        onResume={(key, build) => void resume(key, build)}
+      />
       {agents.length === 0 ? (
         <>
           <Title as="h1">策略</Title>
           <p className="text-muted-foreground">暂无策略</p>
         </>
       ) : (
-        <AgentStrategies agents={agents} busy={busy} onTakeOff={(a) => void takeOff(a)} />
+        <AgentStrategies agents={agents} action={action} onTakeOff={(a) => void takeOff(a)} />
       )}
       {sent && (
         <SignerLine
@@ -338,12 +353,8 @@ function Strategies() {
           rows={sent.manifest === null ? [] : [["策略描述", sent.manifest]]}
         />
       )}
-      {status && (
-        <p className={status.ok ? "text-sm text-muted-foreground" : "text-sm text-destructive"}>
-          {status.text}
-        </p>
-      )}
-      <FromTemplate />
+      {failed && <p className="text-sm text-destructive">{failed}</p>}
+      <FromTemplate action={action} />
       {retired.length > 0 && (
         <section className="flex flex-col gap-6 border-t border-border pt-12">
           <Title>已停用（旧版）</Title>

@@ -2,10 +2,11 @@ import { Link, createFileRoute } from "@tanstack/react-router";
 import { Title } from "@/components/rows";
 import { listAgentStrategies } from "@/lib/server/console-fns";
 import { stateText } from "@/lib/strategy-state";
+import { head } from "@/lib/titles";
 
 export const Route = createFileRoute("/_authed/keys")({
   loader: async () => ({ strategies: (await listAgentStrategies()).map((a) => a.strategy) }),
-  head: () => ({ meta: [{ title: "密钥 · Sunshine" }] }),
+  head,
   component: Keys,
 });
 
