@@ -154,6 +154,58 @@ async function runBoard(page, strategy, shot) {
   await page.setViewportSize({ width: 1280, height: 800 });
 }
 
+// Dark mode (#72): the console follows the system's setting. A page is shown dark at desktop and
+// phone size, and must switch: the dark class on, its background darker than in light mode, and
+// its body text readable on that background (WCAG AA, 4.5:1).
+async function darkPass(page, name, shot, ready) {
+  const colours = () =>
+    page.evaluate(() => {
+      const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+      const rgba = (c) => {
+        ctx.clearRect(0, 0, 1, 1);
+        ctx.fillStyle = c;
+        ctx.fillRect(0, 0, 1, 1);
+        return [...ctx.getImageData(0, 0, 1, 1).data];
+      };
+      const lum = ([r, g, b]) => {
+        const f = (v) => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+        return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+      };
+      const style = getComputedStyle(document.body);
+      const bg = rgba(style.backgroundColor);
+      const fg = lum(rgba(style.color));
+      const back = lum(bg);
+      return {
+        dark: document.documentElement.classList.contains("dark"),
+        opaque: bg[3] === 255,
+        bg: back,
+        ratio: (Math.max(back, fg) + 0.05) / (Math.min(back, fg) + 0.05),
+      };
+    });
+  const light = await colours();
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.waitForFunction(() => document.documentElement.classList.contains("dark"), null, { timeout: 5000 }).catch(() => {});
+  const desk = await colours();
+  await page.screenshot({ path: `${dir}/${shot}-dark.png`, fullPage: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload();
+  await ready();
+  const phone = await colours();
+  await page.screenshot({ path: `${dir}/${shot}-dark-phone.png`, fullPage: true });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.reload();
+  await ready();
+  const on = desk.dark && phone.dark;
+  const darker = desk.opaque && phone.opaque && desk.bg < light.bg && phone.bg < light.bg;
+  const ratio = Math.min(desk.ratio, phone.ratio);
+  const readable = on && darker && ratio >= 4.5;
+  log(
+    `dark mode (#72) ${name}: dark class ${on ? "on" : "OFF"}; background darker: ${darker ? "yes" : "NO"}; ` +
+      `text contrast ${ratio.toFixed(1)}:1; readable: ${readable ? "yes" : "NO"}`,
+  );
+}
+
 (async () => {
   const browser = await chromium.launch(video ? { slowMo: 120 } : {});
   const context = await browser.newContext({
@@ -314,6 +366,7 @@ async function runBoard(page, strategy, shot) {
   log("approving the seller's open", Math.round((Date.now() - appeared) / 1000), "s after it appeared");
   await go(page, `${base}${link}`, "7. Check what is being signed");
   const approve = page.getByRole("button", { name: "用通行密钥批准" });
+  await darkPass(page, "approval page", "5-approve", () => approve.waitFor());
   await approve.waitFor();
   for (let i = 0; i < 20 && !(await approve.isEnabled()); i++) await page.waitForTimeout(250);
   await say(page, "The browser recomputed the order's hash; it matches, so the button is enabled");
@@ -681,6 +734,20 @@ async function runBoard(page, strategy, shot) {
   }
   log(`${halted} after the passkey resume:`, state);
   await card(page, "Resumed", [["Supervisor", logLines("supervisor.log", /resume/)]], 5000);
+
+  // The run board, a run page and its parameters, dark; the approval page was shown dark at step 7.
+  await go(page, `${base}/`, "The console in dark mode follows the system's setting");
+  const board = () => page.getByRole("table", { name: "策略" }).waitFor({ timeout: 15000 });
+  await board();
+  await darkPass(page, "run board", "15-run-board", board);
+  await page.goto(`${base}/run/${halted}`);
+  const runPage = () => page.getByText("最近订单", { exact: true }).first().waitFor({ timeout: 15000 });
+  await runPage();
+  await darkPass(page, "run page", "15-run-page", runPage);
+  await page.goto(`${base}/run/${halted}/limits`);
+  const limits = () => page.getByRole("button", { name: band, exact: true }).waitFor({ timeout: 15000 });
+  await limits();
+  await darkPass(page, "parameters page", "15-limits", limits);
 
   await go(page, `${base}/agents`, "14. Revoke the agent's token");
   const revoke = await rowAction(page, "rehearsal-agent", "吊销");

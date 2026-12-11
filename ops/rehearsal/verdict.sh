@@ -49,4 +49,12 @@ has '^  Agent-Remote-001 closed from its page: 平仓 · 签名机：已生效 �
   "close now did not reach the venue without an approval, or did not pause the strategy"
 has "^  Agent-Remote-001's orders page shows the close let through$" \
   "the orders page does not show the close as let through"
+has '^  dark mode \(#72\) approval page: .*readable: yes$' \
+  "the approval page is not readable in dark mode, or did not switch to it"
+has '^  dark mode \(#72\) run board: .*readable: yes$' \
+  "the run board is not readable in dark mode, or did not switch to it"
+has '^  dark mode \(#72\) run page: .*readable: yes$' \
+  "the run page is not readable in dark mode, or did not switch to it"
+has '^  dark mode \(#72\) parameters page: .*readable: yes$' \
+  "the parameters page is not readable in dark mode, or did not switch to it"
 exit $bad
