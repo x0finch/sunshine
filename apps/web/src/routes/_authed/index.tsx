@@ -1,11 +1,11 @@
 import { Sparkline } from "@sunshine/ui/components/charts/sparkline";
 import { cn } from "@sunshine/ui/lib/utils";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { Badge, type Tone } from "@/components/badge";
-import { OrderList } from "@/components/order-list";
+import { Badge } from "@/components/badge";
+import { trade } from "@/components/order-list";
+import { RailList } from "@/components/rail-list";
 import { Empty, PageHead, Section } from "@/components/page";
 import { Muted, PHONE, RowOpen, Table, Td, Tr } from "@/components/table";
-import { ago } from "@/lib/ago";
 import { pendingRow } from "@/lib/pending-row";
 import {
   beatText,
@@ -13,6 +13,7 @@ import {
   changeTone,
   fullest,
   needs,
+  RECEIPT_WORD,
   positionsText,
   runBoard,
   runState,
@@ -56,7 +57,7 @@ function Figure(props: { label: string; value: string; tone?: string }) {
   );
 }
 
-const NEED_TONE: Record<Need["tone"], Tone> = { bad: "danger", warn: "warning" };
+const REFUSED = new Set(["rejected", "refused"]);
 
 function RunBoard() {
   const { facts, items, requests, recent } = Route.useLoaderData();
@@ -85,112 +86,135 @@ function RunBoard() {
   return (
     <>
       <PageHead title="运行" />
-      <div className="grid grid-cols-2 gap-x-6 gap-y-8 lg:grid-cols-5">
-        <Figure label="权益" value={btc(f.equity)} />
-        <Figure label="今日权益变化" value={signedBtc(f.today)} tone={changeTone(f.today)} />
-        <Figure label="运行中" value={`${f.running}/${f.total}`} />
-        <Figure label="持仓张数" value={NUMBER.format(f.contracts)} />
-        <Figure
-          label="非正常"
-          value={String(f.notActive)}
-          tone={f.notActive > 0 ? "text-warn" : undefined}
-        />
-      </div>
-
-      {waiting.length > 0 && (
-        <Section title="需要你处理">
-          <Table label="需要你处理" cols="6rem minmax(0,1fr) 7rem">
-            {waiting.map((n) => (
-              <Tr key={n.key}>
-                <Td className={PHONE.meta}>
-                  <Badge tone={NEED_TONE[n.tone]}>{n.tone === "bad" ? "紧急" : "待处理"}</Badge>
-                </Td>
-                <Td className={PHONE.title}>
-                  <RowOpen onOpen={() => open(n.to)}>{n.title}</RowOpen>
-                </Td>
-                <Td className={cn(PHONE.side, "lg:justify-end")}>
-                  {n.at !== null && (
-                    <span suppressHydrationWarning className="text-xs text-muted-foreground">
-                      {ago(n.at, now)}
-                    </span>
-                  )}
-                </Td>
-              </Tr>
-            ))}
-          </Table>
-        </Section>
-      )}
-
-      <Section title="策略">
-        {board.rows.length === 0 ? (
-          <Empty>暂无上线的策略</Empty>
-        ) : (
-          <Table
-            label="策略"
-            cols="minmax(0,1.2fr) 7rem minmax(0,1.4fr) 8rem 6rem 8rem 6rem"
-            head={["策略", "状态", "持仓", "今日", "7 天", "用量", "心跳"]}
-          >
-            {board.rows.map((r) => {
-              const state = runState(r);
-              const use = fullest(r.usage);
-              return (
-                <Tr key={r.id}>
-                  <Td className={PHONE.title}>
-                    <RowOpen mono onOpen={() => open({ kind: "run", id: r.id })}>
-                      {r.id}
-                    </RowOpen>
-                  </Td>
-                  <Td className={PHONE.side}>
-                    <Badge tone={state.tone}>{state.word}</Badge>
-                  </Td>
-                  <Td className={PHONE.meta}>
-                    {r.positions.length === 0 ? (
-                      <Muted>无持仓</Muted>
-                    ) : (
-                      <span className="min-w-0 font-mono break-all">{positionsText(r)}</span>
-                    )}
-                  </Td>
-                  <Td className={PHONE.hidden}>
-                    <span className={cn("truncate font-mono tabular-nums", changeTone(r.today))}>
-                      {signedBtc(r.today)}
-                    </span>
-                  </Td>
-                  <Td className={PHONE.hidden}>
-                    {r.trend.length < 2 ? (
-                      <Muted>—</Muted>
-                    ) : (
-                      <Sparkline
-                        className="w-full"
-                        data={r.trend}
-                        label={`${r.id} 7 天权益`}
-                        height={24}
-                      />
-                    )}
-                  </Td>
-                  <Td className={PHONE.hidden}>
-                    {use === null ? (
-                      <Muted>—</Muted>
-                    ) : (
-                      <span className={cn("truncate tabular-nums", use.near && "text-warn")}>
-                        {`${use.label} ${use.used}/${use.cap}`}
-                      </span>
-                    )}
-                  </Td>
-                  <Td className={PHONE.hidden}>
-                    <Muted className={r.heartbeat.lost ? "text-destructive" : undefined}>
-                      {beatText(r.heartbeat)}
-                    </Muted>
-                  </Td>
-                </Tr>
-              );
-            })}
-          </Table>
+      {/* Wide: the board on the left, what needs you and what happened in a right rail. Narrower,
+          what needs you comes first, then the board, then what happened. */}
+      <div className="grid gap-10 xl:grid-cols-[minmax(0,1fr)_17.5rem] xl:gap-x-12">
+        {waiting.length > 0 && (
+          <div className="flex min-w-0 flex-col gap-10 xl:col-start-2 xl:row-start-1">
+            <Section title="需要你处理">
+              <RailList
+                label="需要你处理"
+                now={now}
+                items={waiting.map((n) => ({
+                  key: n.key,
+                  dot: n.tone,
+                  title: n.title,
+                  at: n.at,
+                  onOpen: () => open(n.to),
+                }))}
+              />
+            </Section>
+          </div>
         )}
-      </Section>
+        <div className="flex min-w-0 flex-col gap-10 xl:col-start-1 xl:row-span-2 xl:row-start-1">
+          <div className="grid grid-cols-2 gap-x-6 gap-y-8 md:grid-cols-3">
+            <Figure label="权益" value={btc(f.equity)} />
+            <Figure label="今日权益变化" value={signedBtc(f.today)} tone={changeTone(f.today)} />
+            <Figure label="运行中" value={`${f.running}/${f.total}`} />
+            <Figure label="持仓张数" value={NUMBER.format(f.contracts)} />
+            <Figure
+              label="非正常"
+              value={String(f.notActive)}
+              tone={f.notActive > 0 ? "text-warn" : undefined}
+            />
+          </div>
 
-      <Section title="最近">
-        <OrderList label="最近" orders={recent} now={now} strategies />
-      </Section>
+          <Section title="策略">
+            {board.rows.length === 0 ? (
+              <Empty>暂无上线的策略</Empty>
+            ) : (
+              <Table
+                label="策略"
+                cols="minmax(0,1.2fr) 6rem minmax(0,1.4fr) 7.5rem 5rem 6rem 5rem"
+                head={["策略", "状态", "持仓", "今日", "7 天", "用量", "心跳"]}
+              >
+                {board.rows.map((r) => {
+                  const state = runState(r);
+                  const use = fullest(r.usage);
+                  return (
+                    <Tr key={r.id}>
+                      <Td className={PHONE.title}>
+                        <RowOpen mono onOpen={() => open({ kind: "run", id: r.id })}>
+                          {r.id}
+                        </RowOpen>
+                      </Td>
+                      <Td className={PHONE.side}>
+                        <Badge tone={state.tone}>{state.word}</Badge>
+                      </Td>
+                      <Td className={PHONE.meta}>
+                        {r.positions.length === 0 ? (
+                          <Muted>无持仓</Muted>
+                        ) : (
+                          <span className="min-w-0 font-mono break-all">{positionsText(r)}</span>
+                        )}
+                      </Td>
+                      <Td className={PHONE.hidden}>
+                        <span
+                          className={cn("truncate font-mono tabular-nums", changeTone(r.today))}
+                        >
+                          {signedBtc(r.today)}
+                        </span>
+                      </Td>
+                      <Td className={PHONE.hidden}>
+                        {r.trend.length < 2 ? (
+                          <Muted>—</Muted>
+                        ) : (
+                          <Sparkline
+                            className="w-full"
+                            data={r.trend}
+                            label={`${r.id} 7 天权益`}
+                            height={24}
+                          />
+                        )}
+                      </Td>
+                      <Td className={PHONE.hidden}>
+                        {use === null ? (
+                          <Muted>—</Muted>
+                        ) : (
+                          <span className={cn("truncate tabular-nums", use.near && "text-warn")}>
+                            {`${use.label} ${use.used}/${use.cap}`}
+                          </span>
+                        )}
+                      </Td>
+                      <Td className={PHONE.hidden}>
+                        <Muted className={r.heartbeat.lost ? "text-destructive" : undefined}>
+                          {beatText(r.heartbeat)}
+                        </Muted>
+                      </Td>
+                    </Tr>
+                  );
+                })}
+              </Table>
+            )}
+          </Section>
+        </div>
+
+        <div className="flex min-w-0 flex-col gap-10 xl:col-start-2 xl:row-start-2">
+          <Section title="最近">
+            {recent.length === 0 ? (
+              <Empty>暂无订单</Empty>
+            ) : (
+              <RailList
+                label="最近"
+                now={now}
+                items={recent.map((o) => ({
+                  key: o.item,
+                  dot: REFUSED.has(o.status) ? "bad" : "none",
+                  title: (
+                    <>
+                      <span className="font-mono break-all">{o.instrument ?? o.strategy}</span>
+                      {` ${trade(o)} · ${RECEIPT_WORD[o.status] ?? o.status}`}
+                      {o.fill !== null && ` · 成交 ${o.fill.size} @ ${o.fill.avg_price}`}
+                    </>
+                  ),
+                  at: o.ts,
+                  onOpen: () => open({ kind: "run", id: o.strategy }),
+                }))}
+              />
+            )}
+          </Section>
+        </div>
+      </div>
     </>
   );
 }

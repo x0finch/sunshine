@@ -4,6 +4,7 @@ import { cn } from "@sunshine/ui/lib/utils";
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { Badge } from "@/components/badge";
 import { OrderList } from "@/components/order-list";
+import { RunTabs } from "@/components/run-tabs";
 import { DetailHead, Empty, Section } from "@/components/page";
 import { Row, Rows } from "@/components/rows";
 import { Muted, PHONE, Table, Td, Tr } from "@/components/table";
@@ -76,164 +77,175 @@ function Run() {
         title={<span className="font-mono">{id}</span>}
         badge={<Badge tone={state.tone}>{state.word}</Badge>}
       />
+      <RunTabs id={id} current="run" />
 
-      <Section title="权益">
-        <div className="grid grid-cols-2 gap-x-6 gap-y-8">
-          <div className="flex min-w-0 flex-col gap-1">
-            <span className="text-sm text-muted-foreground">权益</span>
-            <span className="truncate font-mono text-2xl font-semibold tabular-nums">
-              {btc(r.equity)}
-            </span>
-          </div>
-          <div className="flex min-w-0 flex-col gap-1">
-            <span className="text-sm text-muted-foreground">今日权益变化</span>
-            <span
-              className={cn(
-                "truncate font-mono text-2xl font-semibold tabular-nums",
-                changeTone(today),
-              )}
+      {/* Wide: equity and positions on the left; limits, health and history on the right. */}
+      <div className="grid gap-10 xl:grid-cols-2 xl:gap-x-12">
+        <div className="flex min-w-0 flex-col gap-10">
+          <Section title="权益">
+            <div className="grid grid-cols-2 gap-x-6 gap-y-8">
+              <div className="flex min-w-0 flex-col gap-1">
+                <span className="text-sm text-muted-foreground">权益</span>
+                <span className="truncate font-mono text-2xl font-semibold tabular-nums">
+                  {btc(r.equity)}
+                </span>
+              </div>
+              <div className="flex min-w-0 flex-col gap-1">
+                <span className="text-sm text-muted-foreground">今日权益变化</span>
+                <span
+                  className={cn(
+                    "truncate font-mono text-2xl font-semibold tabular-nums",
+                    changeTone(today),
+                  )}
+                >
+                  {signedBtc(today)}
+                </span>
+              </div>
+            </div>
+            <Tabs
+              value={range}
+              onValueChange={(v) =>
+                void navigate({
+                  to: "/run/$id",
+                  params: { id },
+                  search: v === "7d" ? {} : { range: v as Range },
+                  replace: true,
+                })
+              }
             >
-              {signedBtc(today)}
-            </span>
-          </div>
+              <TabsList>
+                {(Object.keys(RANGES) as Range[]).map((k) => (
+                  <TabsTrigger key={k} value={k}>
+                    {RANGES[k].label}
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+            </Tabs>
+            {history.curve.length < 2 ? (
+              <Empty>还没有足够的权益记录</Empty>
+            ) : (
+              <LineChart
+                label="权益曲线"
+                variant="area"
+                categories={history.curve.map((p) => axisLabel(p.ts, range))}
+                series={[
+                  {
+                    id: "equity",
+                    name: "权益",
+                    color: "var(--chart-1)",
+                    values: history.curve.map((p) => p.equity),
+                  },
+                ]}
+                formatValue={(v) => btc(v)}
+                formatTick={(v) => v.toFixed(4)}
+              />
+            )}
+          </Section>
+
+          <Section title="持仓">
+            {r.positions.length === 0 ? (
+              <Empty>无持仓</Empty>
+            ) : (
+              <Table
+                label="持仓"
+                cols="minmax(0,1fr) 6rem 6rem 6rem"
+                head={["合约", "张数", "均价", "浮动盈亏"]}
+              >
+                {r.positions.map((p) => (
+                  <Tr key={p.instrument}>
+                    <Td className={PHONE.title}>
+                      <span className="min-w-0 font-mono font-medium break-all">
+                        {p.instrument}
+                      </span>
+                    </Td>
+                    <Td className={PHONE.side}>
+                      <span className="font-mono tabular-nums">{p.contracts}</span>
+                    </Td>
+                    <Td className={PHONE.hidden}>
+                      <Muted>—</Muted>
+                    </Td>
+                    <Td className={PHONE.hidden}>
+                      <Muted>—</Muted>
+                    </Td>
+                  </Tr>
+                ))}
+              </Table>
+            )}
+          </Section>
         </div>
-        <Tabs
-          value={range}
-          onValueChange={(v) =>
-            void navigate({
-              to: "/run/$id",
-              params: { id },
-              search: v === "7d" ? {} : { range: v as Range },
-              replace: true,
-            })
-          }
-        >
-          <TabsList>
-            {(Object.keys(RANGES) as Range[]).map((k) => (
-              <TabsTrigger key={k} value={k}>
-                {RANGES[k].label}
-              </TabsTrigger>
-            ))}
-          </TabsList>
-        </Tabs>
-        {history.curve.length < 2 ? (
-          <Empty>还没有足够的权益记录</Empty>
-        ) : (
-          <LineChart
-            label="权益曲线"
-            variant="area"
-            categories={history.curve.map((p) => axisLabel(p.ts, range))}
-            series={[
-              {
-                id: "equity",
-                name: "权益",
-                color: "var(--chart-1)",
-                values: history.curve.map((p) => p.equity),
-              },
-            ]}
-            formatValue={(v) => btc(v)}
-            formatTick={(v) => v.toFixed(4)}
-          />
-        )}
-      </Section>
+        <div className="flex min-w-0 flex-col gap-10">
+          <Section title="限额">
+            <Rows>
+              {r.usage.length === 0 ? (
+                <Row label="版本限额">—</Row>
+              ) : (
+                r.usage.map((u) => (
+                  <Row key={u.label} label={u.label}>
+                    <span className={cn("font-mono tabular-nums", u.near && "text-warn")}>
+                      {`${u.used} / ${u.cap}`}
+                    </span>
+                  </Row>
+                ))
+              )}
+            </Rows>
+          </Section>
 
-      <Section title="持仓">
-        {r.positions.length === 0 ? (
-          <Empty>无持仓</Empty>
-        ) : (
-          <Table
-            label="持仓"
-            cols="minmax(0,1fr) 6rem 6rem 6rem"
-            head={["合约", "张数", "均价", "浮动盈亏"]}
-          >
-            {r.positions.map((p) => (
-              <Tr key={p.instrument}>
-                <Td className={PHONE.title}>
-                  <span className="min-w-0 font-mono font-medium break-all">{p.instrument}</span>
-                </Td>
-                <Td className={PHONE.side}>
-                  <span className="font-mono tabular-nums">{p.contracts}</span>
-                </Td>
-                <Td className={PHONE.hidden}>
-                  <Muted>—</Muted>
-                </Td>
-                <Td className={PHONE.hidden}>
-                  <Muted>—</Muted>
-                </Td>
-              </Tr>
-            ))}
-          </Table>
-        )}
-      </Section>
-
-      <Section title="限额">
-        <Rows>
-          {r.usage.length === 0 ? (
-            <Row label="版本限额">—</Row>
-          ) : (
-            r.usage.map((u) => (
-              <Row key={u.label} label={u.label}>
-                <span className={cn("font-mono tabular-nums", u.near && "text-warn")}>
-                  {`${u.used} / ${u.cap}`}
+          <Section title="健康">
+            <Rows>
+              <Row label="心跳">
+                <span className={r.heartbeat.lost ? "text-destructive" : undefined}>
+                  {r.running && !r.heartbeat.reported ? "未上报" : beatText(r.heartbeat)}
                 </span>
               </Row>
-            ))
-          )}
-        </Rows>
-      </Section>
+              <Row label="保证金率" mono>
+                {r.marginRatio ?? "—"}
+              </Row>
+              <Row label="下一次决策">—</Row>
+              {r.reason !== null && <Row label="原因">{r.reason}</Row>}
+            </Rows>
+            {r.trading !== "ACTIVE" && (
+              <Link to="/strategies" className="text-sm underline">
+                去策略页恢复交易
+              </Link>
+            )}
+          </Section>
 
-      <Section title="健康">
-        <Rows>
-          <Row label="心跳">
-            <span className={r.heartbeat.lost ? "text-destructive" : undefined}>
-              {r.running && !r.heartbeat.reported ? "未上报" : beatText(r.heartbeat)}
-            </span>
-          </Row>
-          <Row label="保证金率" mono>
-            {r.marginRatio ?? "—"}
-          </Row>
-          <Row label="下一次决策">—</Row>
-          {r.reason !== null && <Row label="原因">{r.reason}</Row>}
-        </Rows>
-        {r.trading !== "ACTIVE" && (
-          <Link to="/strategies" className="text-sm underline">
-            去策略页恢复交易
-          </Link>
-        )}
-      </Section>
+          <Section title="状态变化">
+            {history.states.length === 0 ? (
+              <Empty>没有状态记录</Empty>
+            ) : (
+              <Table label="状态变化" cols="7rem minmax(0,1fr) 7rem" phoneCols="minmax(0,1fr) auto">
+                {history.states.map((c) => (
+                  <Tr key={`${c.ts}-${c.state}`}>
+                    <Td className={PHONE.side}>
+                      <Badge tone={STATE_TONE[c.state as Trading] ?? "neutral"}>
+                        {TRADING_WORD[c.state as Trading] ?? c.state}
+                      </Badge>
+                    </Td>
+                    <Td className={PHONE.title}>
+                      <span className="min-w-0 break-words">
+                        {c.reason === "" ? "—" : c.reason}
+                      </span>
+                    </Td>
+                    <Td className={cn(PHONE.meta, "lg:justify-end")}>
+                      <span suppressHydrationWarning className="text-xs text-muted-foreground">
+                        {ago(c.ts, now)}
+                      </span>
+                    </Td>
+                  </Tr>
+                ))}
+              </Table>
+            )}
+          </Section>
 
-      <Section title="状态变化">
-        {history.states.length === 0 ? (
-          <Empty>没有状态记录</Empty>
-        ) : (
-          <Table label="状态变化" cols="7rem minmax(0,1fr) 7rem" phoneCols="minmax(0,1fr) auto">
-            {history.states.map((c) => (
-              <Tr key={`${c.ts}-${c.state}`}>
-                <Td className={PHONE.side}>
-                  <Badge tone={STATE_TONE[c.state as Trading] ?? "neutral"}>
-                    {TRADING_WORD[c.state as Trading] ?? c.state}
-                  </Badge>
-                </Td>
-                <Td className={PHONE.title}>
-                  <span className="min-w-0 break-words">{c.reason === "" ? "—" : c.reason}</span>
-                </Td>
-                <Td className={cn(PHONE.meta, "lg:justify-end")}>
-                  <span suppressHydrationWarning className="text-xs text-muted-foreground">
-                    {ago(c.ts, now)}
-                  </span>
-                </Td>
-              </Tr>
-            ))}
-          </Table>
-        )}
-      </Section>
-
-      <Section title="最近订单">
-        <OrderList label="最近订单" orders={recent} now={now} />
-        <Link to="/run/$id/orders" params={{ id }} className="text-sm underline">
-          全部订单和回执
-        </Link>
-      </Section>
+          <Section title="最近订单">
+            <OrderList label="最近订单" orders={recent} now={now} />
+            <Link to="/run/$id/orders" params={{ id }} className="text-sm underline">
+              全部订单和回执
+            </Link>
+          </Section>
+        </div>
+      </div>
     </>
   );
 }
