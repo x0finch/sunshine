@@ -11,7 +11,12 @@ PORT = "3000"
 [http_service]
 internal_port = 3000
 force_https = true
-auto_stop_machines = "stop"
+# Suspended, not stopped, when idle: a request resumes it with its memory in well under a second
+# instead of a cold start of several. Suspend needs at most 2 GB of memory, no swap and no
+# schedule (docs.fly.io/reference/suspend-resume); the [[vm]] below has none of those. A deploy
+# discards the snapshot, so the first request after one is a cold start. Pooled database
+# connections a resume finds dead cost a read one retry (src/lib/server/db.ts).
+auto_stop_machines = "suspend"
 auto_start_machines = true
 min_machines_running = 0
 

@@ -1,12 +1,18 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, isRedirect } from "@tanstack/react-router";
 import { Row, Rows, Title } from "@/components/rows";
 import { passkeyState, reportText } from "@/lib/approval-passkey";
 import { getApprovalPasskeys } from "@/lib/server/console-fns";
+import { head } from "@/lib/titles";
 
 export const Route = createFileRoute("/_authed/passkey")({
-  head: () => ({ meta: [{ title: "通行密钥 · Sunshine" }] }),
-  // Display only: when it cannot be read, the page says it does not know.
-  loader: () => getApprovalPasskeys().catch(() => ({ engine: null, signer: null })),
+  head,
+  // Display only: when it cannot be read, the page says it does not know. An ended session
+  // still goes to sign-in.
+  loader: () =>
+    getApprovalPasskeys().catch((e: unknown) => {
+      if (isRedirect(e)) throw e;
+      return { engine: null, signer: null };
+    }),
   component: Passkey,
 });
 

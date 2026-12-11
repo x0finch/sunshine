@@ -16,14 +16,14 @@ import {
   type Reads,
 } from "./manifests.ts";
 import { Refusal } from "./service.ts";
+import { requireHuman } from "./session.ts";
 import type { Assertion, PendingItem } from "./tables.ts";
 
 export type { Json } from "../json.ts";
 export type { Assertion, PendingItem } from "./tables.ts";
 
 async function signedIn(): Promise<void> {
-  const session = await auth().api.getSession({ headers: getRequestHeaders() });
-  if (!session) throw new Error("登录已失效，请重新登录");
+  await requireHuman();
 }
 
 /** A refusal's reason goes to the page; anything else stays in the server's log. */

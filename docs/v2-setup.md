@@ -159,6 +159,18 @@ from the email sign-in of earlier versions can no longer sign in.
 Optional settings: `MCP_REQUESTS_PER_MINUTE` (60) and `MCP_ORDER_REQUESTS_PER_MINUTE` (6),
 the most one agent may send over MCP; see "Connecting an agent" below.
 
+**When the console sleeps.** `apps/web/fly.toml` lets Fly suspend the console's machine after a
+few idle minutes (`auto_stop_machines = "suspend"`) and resume it on the next request, which
+takes well under a second. Suspend needs a machine of at most 2 GB with no swap and no
+schedule, and one updated since June 2024; a machine made before that is brought up to date
+with `fly machine update <id> --yes`. A deploy discards the suspended state, so the first
+request after one waits for a full start of several seconds. A browser that has opened the
+console before shows the page outline and 正在唤醒服务器 (waking the server) during such a
+start, and the page itself once the server answers; this comes from a small service worker
+(`apps/web/public/sw.js`) that handles page loads only, keeps nothing, and leaves `/api/`
+alone. To retire it, replace `sw.js` with one that calls `self.registration.unregister()`
+rather than deleting it, or browsers keep the old one.
+
 ## 4. Engine (`sunshine-engine`)
 
 1. Secrets: `SUPERVISOR_DATABASE_URL` (main database as `arb_supervisor`),
@@ -301,6 +313,15 @@ navigation is at the top of every page: **审批** (approvals), **策略** (stra
 - **Buttons that appear when you point.** Second-rank actions (**用通行密钥下线**,
   **换发令牌**, **吊销**) stay out of view until the pointer is over their row or the
   keyboard focus is inside it (Tab reaches them). On a touch screen they are always shown.
+- **Waiting.** A tab switches at once; until its data arrives the page shows its outline
+  and 正在加载. A button that calls the server shows what it is waiting for (正在连接,
+  等待通行密钥, 正在提交) and takes no second click. A passkey prompt appears only once the
+  server has answered, so a sleeping console is woken before you are asked. When the server
+  fails or does not answer (20 seconds for a page, 60 for sending), the page says so and
+  offers **重试** (retry).
+- **Fresh data.** Coming back to the console's tab after a few seconds away reads the page's
+  data again. A session that has ended takes you to the sign-in page at your next page or
+  action.
 - **Light and dark** follow your system setting.
 
 ### Strategies an agent proposes

@@ -136,6 +136,19 @@ describe("signing in", () => {
     expect(await stranger.user()).toBe(null);
   });
 
+  test("ends the session on sign-out, even for a copy of the old cookie", async () => {
+    const b = browser();
+    expect((await b.signIn(human)).status).toBe(200);
+    const old = b.cookie();
+    expect((await b.call("/sign-out", { method: "POST", body: {} })).status).toBe(200);
+    expect(await b.user()).toBe(null);
+
+    const replay = await fetch(`${served.url}/api/auth/get-session`, {
+      headers: { origin: ORIGIN, cookie: old },
+    });
+    expect(await replay.json()).toBe(null);
+  });
+
   test("has no email and password way in", async () => {
     const b = browser();
     const r = await b.call("/sign-up/email", {

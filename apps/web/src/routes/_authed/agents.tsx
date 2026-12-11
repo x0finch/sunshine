@@ -1,17 +1,18 @@
-import { Button } from "@sunshine/ui/components/motion/button";
+import { StatefulButton } from "@sunshine/ui/components/motion/button";
 import { Checkbox } from "@sunshine/ui/components/motion/checkbox";
 import { CopyButton } from "@sunshine/ui/components/motion/copy-button";
 import { Field } from "@/components/field";
 import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { useState } from "react";
 import { Entry, Row, Rows, Title } from "@/components/rows";
-import { errorText } from "@/lib/error-text";
 import { createAgent, listAgents, renewAgent, revokeAgent } from "@/lib/server/agent-fns";
 import type { Identity } from "@/lib/server/agents";
+import { useAction } from "@/lib/use-action";
+import { head } from "@/lib/titles";
 
 export const Route = createFileRoute("/_authed/agents")({
   loader: () => listAgents(),
-  head: () => ({ meta: [{ title: "Agents · Sunshine" }] }),
+  head,
   component: Agents,
 });
 
@@ -61,27 +62,23 @@ function Agents() {
   const [days, setDays] = useState("30");
   const [scopes, setScopes] = useState(DEFAULT_SCOPES);
   const [issued, setIssued] = useState<{ name: string; token: string } | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const action = useAction();
   // Fixed while the page is open, so the server's markup and the browser's agree.
   const [now] = useState(() => Date.now());
 
-  const act = async (work: () => Promise<{ name: string; token: string } | null>) => {
-    setBusy(true);
-    setError(null);
-    setIssued(null);
-    try {
-      setIssued(await work());
-      await router.invalidate();
-    } catch (e) {
-      setError(errorText(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+  const act = (key: string, work: () => Promise<{ name: string; token: string } | null>) =>
+    action.run(
+      key,
+      async () => {
+        setIssued(null);
+        setIssued(await work());
+        await router.invalidate();
+      },
+      "sending",
+    );
 
   const create = () =>
-    act(async () => {
+    act("create", async () => {
       const made = await createAgent({ data: { name, scopes, days: Number(days) } });
       setName("");
       // The next identity starts without trade again; it is ticked on purpose each time.
@@ -102,33 +99,34 @@ function Agents() {
                 key={a.id}
                 name={a.name}
                 state={stateOf(a, now)}
+                busy={action.active(`renew:${a.id}`) || action.active(`revoke:${a.id}`)}
                 actions={
                   a.revokedAt !== null ? undefined : (
                     <>
-                      <Button
+                      <StatefulButton
                         variant="secondary"
-                        disabled={busy}
+                        {...action.button(`renew:${a.id}`)}
                         onClick={() =>
-                          void act(async () => ({
+                          void act(`renew:${a.id}`, async () => ({
                             name: a.name,
                             token: (await renewAgent({ data: a.id })).token,
                           }))
                         }
                       >
                         换发令牌
-                      </Button>
-                      <Button
+                      </StatefulButton>
+                      <StatefulButton
                         variant="secondary"
-                        disabled={busy}
+                        {...action.button(`revoke:${a.id}`)}
                         onClick={() =>
-                          void act(async () => {
+                          void act(`revoke:${a.id}`, async () => {
                             await revokeAgent({ data: a.id });
                             return null;
                           })
                         }
                       >
                         吊销
-                      </Button>
+                      </StatefulButton>
                     </>
                   )
                 }
@@ -153,7 +151,7 @@ function Agents() {
       {issued && (
         <Token name={issued.name} token={issued.token} endpoint={`${location.origin}/api/mcp`} />
       )}
-      {error && <p className="text-sm text-destructive">{error}</p>}
+      {action.error && <p className="text-sm text-destructive">{action.error}</p>}
       <form
         className="flex flex-col gap-4"
         onSubmit={(e) => {
@@ -177,9 +175,13 @@ function Agents() {
             />
           ))}
         </fieldset>
-        <Button type="submit" disabled={busy || name.trim() === "" || scopes.length === 0}>
+        <StatefulButton
+          type="submit"
+          {...action.button("create")}
+          disabled={action.busy || name.trim() === "" || scopes.length === 0}
+        >
           创建并显示令牌
-        </Button>
+        </StatefulButton>
       </form>
     </>
   );
