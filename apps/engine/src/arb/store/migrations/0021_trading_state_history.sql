@@ -17,14 +17,20 @@ CREATE TRIGGER trading_state_history_append_only
 
 -- Runs as the owner, so the writers of `trading_state` need no grant on the history. A write
 -- that changes neither the state nor the reason (an upsert that repeats them) is not a change.
+-- The record never stands in the way of the change: a halt must always be written, so when the
+-- history cannot take a row the state is still changed and the database logs a warning.
 CREATE OR REPLACE FUNCTION arb_record_trading_state() RETURNS trigger
     LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public AS $$
 BEGIN
   IF TG_OP = 'UPDATE' AND NEW.state = OLD.state AND NEW.reason = OLD.reason THEN
     RETURN NEW;
   END IF;
-  INSERT INTO trading_state_history (strategy, state, reason, changed_at)
-      VALUES (NEW.strategy, NEW.state, NEW.reason, NEW.updated_at);
+  BEGIN
+    INSERT INTO trading_state_history (strategy, state, reason, changed_at)
+        VALUES (NEW.strategy, NEW.state, NEW.reason, NEW.updated_at);
+  EXCEPTION WHEN OTHERS THEN
+    RAISE WARNING 'trading_state_history: % % not recorded: %', NEW.strategy, NEW.state, SQLERRM;
+  END;
   RETURN NEW;
 END
 $$;

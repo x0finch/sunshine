@@ -566,6 +566,22 @@ def test_every_change_of_a_trading_state_is_kept_whoever_writes_it(main_db: str)
     with psycopg.connect(main_db) as conn, pytest.raises(psycopg.errors.RaiseException):
         conn.execute("DELETE FROM trading_state_history")
 
+    # A history that cannot take a row never stops the state from tightening.
+    with psycopg.connect(main_db, autocommit=True) as conn:
+        conn.execute(
+            "ALTER TABLE trading_state_history ADD CONSTRAINT refuse_all CHECK (false) NOT VALID"
+        )
+    store.set_trading_state(TradingState.HALTED, "margin")
+    with psycopg.connect(main_db, autocommit=True) as conn:
+        state = conn.execute(
+            "SELECT state, reason FROM trading_state WHERE strategy = 'Agent-001'"
+        ).fetchone()
+        recorded = conn.execute(
+            "SELECT count(*) FROM trading_state_history WHERE reason = 'margin'"
+        ).fetchone()
+        conn.execute("ALTER TABLE trading_state_history DROP CONSTRAINT refuse_all")
+    assert (state, recorded) == (("HALTED", "margin"), (0,))
+
 
 def test_the_key_library_is_held_across_a_restart_and_the_console_reads_only_its_status(
     main_db: str,
