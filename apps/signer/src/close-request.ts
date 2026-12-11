@@ -12,6 +12,10 @@
 // show the same, at arrival or when the hold ends, the request is refused. The request must
 // arrive before it expires, at most 15 minutes after it was made. Each id acts once. An effect
 // is kept in memory only: a restart ends it, and the closes then wait for an approval each.
+//
+// An undo needs no signature. The console's undo button records one in request_undos, and so
+// does the Telegram button here, so that the supervisor, which holds the same request on its
+// own, drops it too.
 import { closeRequestProblems, type CloseRequestBody } from "./contracts.ts";
 import { HoldClock, tapped } from "./hold.ts";
 import { verifyApproval, type Assertion, type PasskeyConfig } from "./passkey.ts";
@@ -31,6 +35,10 @@ export interface StoredCloseRequest {
 /** The signer's share of the item store's close requests. */
 export interface CloseRequestStore {
   closeRequestsAfter(pos: number): Promise<StoredCloseRequest[]>;
+  /** Which of these requests a human undid (request_undos): no signature, recorded. */
+  undone(ids: string[]): Promise<Set<string>>;
+  /** Records an undo; a request undone already keeps its first record. */
+  recordUndo(id: string, by: string): Promise<void>;
 }
 
 /** One position as the signer's own books hold it: filled opens less filled closes. */
@@ -139,6 +147,14 @@ export class SignerCloses {
         await this.release(r);
       } else {
         bot?.answer(tap.callbackId, zh.TAP.undone);
+        try {
+          await this.deps.store.recordUndo(r.id, "telegram");
+        } catch (e) {
+          // Undone here all the same; the supervisor then holds it on until its own hold ends.
+          this.deps.alerts.alert(
+            `close request ${r.id.slice(0, 12)}: undo not recorded: ${e instanceof Error ? e.message : String(e)}`,
+          );
+        }
         await this.done(r, "undone", "undone in Telegram");
       }
     }
@@ -161,6 +177,13 @@ export class SignerCloses {
       const text = zh.closeConfirm(shortCode(row.id), b.strategy, b.positions, this.clock.seconds);
       if (bot != null) bot.confirm(row.id, text, zh.REQUEST_BUTTONS);
       else this.deps.alerts.alert(text);
+    }
+    if (this.held.size > 0) {
+      const undone = await this.deps.store.undone([...this.held.keys()]);
+      for (const id of undone) {
+        const r = this.held.get(id);
+        if (r !== undefined) await this.done(r, "undone", "undone in the console");
+      }
     }
     for (const r of [...this.held.values()]) if (this.clock.ended(r.id)) await this.release(r);
     for (const strategy of [...this.effects.keys()]) await this.settle(strategy);

@@ -22,8 +22,15 @@ const HOLD_MS = 10_000;
 
 class Requests implements CloseRequestStore {
   rows: StoredCloseRequest[] = [];
+  undos = new Map<string, string>();
   async closeRequestsAfter(pos: number) {
     return structuredClone(this.rows.filter((r) => r.pos > pos));
+  }
+  async undone(ids: string[]) {
+    return new Set(ids.filter((id) => this.undos.has(id)));
+  }
+  async recordUndo(id: string, by: string) {
+    if (!this.undos.has(id)) this.undos.set(id, by);
   }
 }
 
@@ -190,6 +197,8 @@ describe("a close request", () => {
     await closes.tick();
     await w.tap("undo", id);
     await closes.tick();
+    // Recorded, so that the supervisor's hold of the same request ends too.
+    expect(store.undos.get(id)).toBe("telegram");
     later(HOLD_MS);
     await closes.tick();
     expect(closes.inEffect(id, "SmaStrike-001")).toBe(false);
@@ -198,6 +207,45 @@ describe("a close request", () => {
     later(HOLD_MS);
     await closes.tick();
     expect(closes.inEffect(id, "SmaStrike-001")).toBe(false);
+  });
+
+  it("is undone in Telegram even when the undo cannot be recorded", async () => {
+    const id = request();
+    await closes.tick();
+    store.recordUndo = () => Promise.reject(new Error("item store down"));
+    await w.tap("undo", id);
+    await closes.tick();
+    expect(closes.holds(id)).toBe(false);
+    expect(w.alerts.some((a) => /undo not recorded: item store down/.test(a))).toBe(true);
+    later(HOLD_MS);
+    await closes.tick();
+    expect(closes.inEffect(id, "SmaStrike-001")).toBe(false);
+  });
+
+  it("can be undone from the console in its hold, also after a restart", async () => {
+    const id = request();
+    await closes.tick();
+    store.undos.set(id, "console:alice");
+    await closes.tick();
+    expect(closes.holds(id)).toBe(false);
+    later(HOLD_MS);
+    await closes.tick();
+    expect(closes.inEffect(id, "SmaStrike-001")).toBe(false);
+
+    const again = request();
+    store.undos.set(again, "console:alice");
+    closes = make();
+    await closes.tick();
+    later(HOLD_MS);
+    await closes.tick();
+    expect(closes.inEffect(again, "SmaStrike-001")).toBe(false);
+  });
+
+  it("an undo recorded after the hold ended changes nothing", async () => {
+    const id = await inEffect();
+    store.undos.set(id, "console:alice");
+    await closes.tick();
+    expect(closes.inEffect(id, "SmaStrike-001")).toBe(true);
   });
 
   it("lasts one hour at most; a close after that waits for an approval", async () => {

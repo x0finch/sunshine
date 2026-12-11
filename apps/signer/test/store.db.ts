@@ -505,6 +505,61 @@ describe("close requests (#72)", () => {
   });
 });
 
+describe("request undos (#72)", () => {
+  const insert = "INSERT INTO request_undos (request, undone_by) VALUES ($1, $2)";
+
+  it("lets the console and the signer record one per request, and the supervisor read them", async () => {
+    await asRole(store.url, "item_console", insert, ["a".repeat(64), "console:alice"]);
+    await expect(
+      asRole(store.url, "item_signer", insert, ["a".repeat(64), "telegram"]),
+    ).rejects.toThrow(/request_undos_request_unique/);
+    await asRole(store.url, "item_signer", insert, ["b".repeat(64), "telegram"]);
+    await expect(asRole(store.url, "item_console", insert, ["not hex", "x"])).rejects.toThrow(
+      /request_undos_shape/,
+    );
+    await expect(asRole(store.url, "item_console", insert, ["c".repeat(64), ""])).rejects.toThrow(
+      /request_undos_shape/,
+    );
+    const r = await asRole(
+      store.url,
+      "item_supervisor",
+      "SELECT request, undone_by FROM request_undos ORDER BY pos",
+    );
+    expect(r.rows).toEqual([
+      { request: "a".repeat(64), undone_by: "console:alice" },
+      { request: "b".repeat(64), undone_by: "telegram" },
+    ]);
+    await expect(
+      asRole(store.url, "item_supervisor", insert, ["d".repeat(64), "x"]),
+    ).rejects.toThrow(/permission denied/);
+    await expect(asRole(store.url, "item_engine", "SELECT * FROM request_undos")).rejects.toThrow(
+      /permission denied/,
+    );
+    await expect(asRole(store.url, "postgres", "DELETE FROM request_undos")).rejects.toThrow(
+      /append-only/,
+    );
+  });
+
+  it("are read and recorded by the signer", async () => {
+    const pool = new pg.Pool({ connectionString: store.url, max: 1 });
+    try {
+      const signer = new PgItemStore(pool);
+      expect(await signer.undone([])).toEqual(new Set());
+      await signer.recordUndo("e".repeat(64), "telegram");
+      await signer.recordUndo("a".repeat(64), "telegram");
+      expect(await signer.undone(["a".repeat(64), "e".repeat(64), "f".repeat(64)])).toEqual(
+        new Set(["a".repeat(64), "e".repeat(64)]),
+      );
+      const kept = await pool.query("SELECT undone_by FROM request_undos WHERE request = $1", [
+        "a".repeat(64),
+      ]);
+      expect(kept.rows).toEqual([{ undone_by: "console:alice" }]);
+    } finally {
+      await pool.end();
+    }
+  });
+});
+
 describe("the key library", () => {
   const insert =
     "INSERT INTO key_requests (id, recipient, role, body, envelope, credential_id, " +

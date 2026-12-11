@@ -130,6 +130,18 @@ export const closeRequests = pgTable("close_requests", {
 });
 
 /**
+ * A human's undo of a request still in its hold (#72): no signature, recorded. The console
+ * appends one from its undo button and the signer one from its Telegram button; the signer and
+ * the supervisor each drop the request from their hold when they see it. One row per request.
+ */
+export const requestUndos = pgTable("request_undos", {
+  pos: bigserial("pos", { mode: "number" }).primaryKey(),
+  request: char("request", { length: 64 }).notNull().unique(),
+  undoneBy: text("undone_by").notNull(),
+  undoneAt: timestamp("undone_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/**
  * Whether the signer is in tighten-only, and why: written by the signer for the console to know
  * what to offer. The signer never reads it back.
  */

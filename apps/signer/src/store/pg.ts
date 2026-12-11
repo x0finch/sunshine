@@ -1,4 +1,4 @@
-import { asc, eq, gt } from "drizzle-orm";
+import { asc, eq, gt, inArray } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import pg from "pg";
@@ -24,6 +24,7 @@ import {
   receipts,
   registrations,
   closeRequests,
+  requestUndos,
   resumes,
   signerPasskey,
   signerStatus,
@@ -50,6 +51,21 @@ export class PgItemStore
         signature: r.signature,
       },
     }));
+  }
+
+  /** Which of these requests a human undid (#72). */
+  async undone(ids: string[]): Promise<Set<string>> {
+    if (ids.length === 0) return new Set();
+    const rows = await this.db
+      .select({ request: requestUndos.request })
+      .from(requestUndos)
+      .where(inArray(requestUndos.request, ids));
+    return new Set(rows.map((r) => r.request));
+  }
+
+  /** Records an undo from the signer's Telegram button; the first record of a request stays. */
+  async recordUndo(id: string, by: string): Promise<void> {
+    await this.db.insert(requestUndos).values({ request: id, undoneBy: by }).onConflictDoNothing();
   }
 
   /** The signer's resumes: row-level security shows it only those for the signer. */

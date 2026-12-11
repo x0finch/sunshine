@@ -492,6 +492,12 @@ instrument, instruments past their expiry left out); or the passkey does not
 verify against the request's id. Otherwise it holds the request like an order
 (undo, or apply now), and each id acts once.
 
+An undo needs no signature and is recorded in `request_undos`, one row per
+request: the console's undo button appends one (`item_console`), and so does the
+Telegram undo button here (`item_signer`). The signer drops a held request when
+it sees its row, and so does the supervisor, which holds the same request on its
+own clock. An undo that arrives after the hold ended changes nothing.
+
 Once released, the request is in effect until the strategy is flat in the books,
 stops being live or changes its live version, or one hour has passed, whichever
 comes first. While it is, the strategy's opens are refused, and a `close`, or a
