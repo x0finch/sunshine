@@ -330,8 +330,8 @@ are. The console's text is Chinese; labels are quoted here as the pages show the
 - **Agents** lists the identities with their id, scopes, expiry, last use and state;
   **换发令牌** and **吊销** are in the row's **⋯** menu, each behind a confirmation.
 - **Review pages** (an order, a manifest) and **通行密钥** are full pages: a path at the top
-  (**审批 › 订单**) leads back, the title and state badge follow, and the passkey button is
-  top right where the page offers one.
+  (**审批 › 订单**) leads back, the title and state badge follow, and the passkey button, where
+  the page offers one, comes after everything it signs.
 - **The short code.** Whenever you sign something (an order approval, a registration, a key
   request), the page shows its short code in large type, with "已发送" beside it once it has
   gone. The signer's Telegram message shows the same code. Compare the two during the hold
