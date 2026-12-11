@@ -22,6 +22,7 @@ import {
   TRADING_WORD,
   type Trading,
 } from "@/lib/run-board";
+import { REQUEST_WORD } from "@/lib/requests";
 import { axisLabel, isRange, RANGES, stamp, TODAY_NOTE, type Range } from "@/lib/run-history";
 import {
   getControls,
@@ -98,6 +99,11 @@ function Run() {
                 : id
             }
             positions={r.positions}
+            reportedAt={
+              r.heartbeat.ageSecs === null
+                ? null
+                : new Date(Date.parse(controls.now) - r.heartbeat.ageSecs * 1000).toISOString()
+            }
             controls={controls}
           />
         }
@@ -228,11 +234,15 @@ function Run() {
             ) : (
               <Table label="状态变化" cols="7rem minmax(0,1fr) 9rem" phoneCols="minmax(0,1fr) auto">
                 {history.states.map((c) => (
-                  <Tr key={`${c.ts}-${c.state}-${c.all}`}>
+                  <Tr key={`${c.ts}-${c.state}-${c.all}-${c.act}`}>
                     <Td className={PHONE.side}>
-                      <Badge tone={STATE_TONE[c.state as Trading] ?? "neutral"}>
-                        {TRADING_WORD[c.state as Trading] ?? c.state}
-                      </Badge>
+                      {c.act !== null ? (
+                        <Badge tone="neutral">{REQUEST_WORD[c.act]}</Badge>
+                      ) : (
+                        <Badge tone={STATE_TONE[c.state as Trading] ?? "neutral"}>
+                          {TRADING_WORD[c.state as Trading] ?? c.state}
+                        </Badge>
+                      )}
                     </Td>
                     <Td className={PHONE.title}>
                       <span className="min-w-0 break-words">

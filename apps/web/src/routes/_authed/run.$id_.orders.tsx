@@ -61,10 +61,9 @@ function Orders() {
               o.events.map((e, i) => (
                 <Tr key={`${o.order_id ?? o.request_id}-${i}`}>
                   <Td className={PHONE.title}>
-                    {i === 0 ? (
+                    {/* An order's later steps leave its first column empty. */}
+                    {i === 0 && (
                       <span className="min-w-0 font-mono break-words">{trade(o.action)}</span>
-                    ) : (
-                      <Muted>·</Muted>
                     )}
                   </Td>
                   <Td className={PHONE.side}>

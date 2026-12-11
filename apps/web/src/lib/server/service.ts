@@ -873,7 +873,8 @@ export class ConsoleService {
   /**
    * How one strategy's equity and trading state changed: its equity over the range, the first
    * sample since local midnight (both read at most once per `HISTORY_KEPT_MS`), and each
-   * change of its trading state and of the row '*'.
+   * change of its trading state and of the row '*', with the pauses, resumes and closes the
+   * supervisor carried out for a human (#72), newest first.
    */
   async runHistory(id: string, range: unknown, now: Date = new Date()) {
     const s = STRATEGY_ID.test(id) ? await this.strategy(id) : null;
@@ -881,7 +882,7 @@ export class ConsoleService {
     const r = isRange(range) ? range : "7d";
     const since = new Date(now.getTime() - RANGES[r].secs * 1000).toISOString();
     const day = midnight(now.getTime());
-    const [points, opening, states] = await Promise.all([
+    const [points, opening, changes, requests] = await Promise.all([
       this.keep(
         `curve ${s.id} ${r}`,
         now,
@@ -895,7 +896,12 @@ export class ConsoleService {
         (o) => s.id in o,
       ),
       this.t.stateChanges(s.id, STATE_HISTORY),
+      this.t.requestChanges(s.id, STATE_HISTORY),
     ]);
+    // The trading state's changes and the human's pauses, resumes and closes, in one list.
+    const states = [...changes, ...requests]
+      .sort((a, b) => Date.parse(b.ts) - Date.parse(a.ts))
+      .slice(0, STATE_HISTORY);
     return { range: r, curve: curveOf(points), opening: opening[s.id] ?? null, states };
   }
 

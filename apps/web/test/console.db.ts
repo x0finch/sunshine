@@ -1444,6 +1444,35 @@ describe("pause, close and undo from the run page (#72)", () => {
     ).rejects.toThrow(/permission denied/);
   });
 
+  test("lists the pauses, resumes and closes the supervisor carried out among the state changes", async () => {
+    const strategy = await live();
+    const close = await buildCloseRequest(strategy, position);
+    await console_.closeRequest({ request: close, assertion: ASSERTION });
+    const pause = await buildPauseRequest(strategy, "pause");
+    await console_.pauseRequest({ request: pause, assertion: ASSERTION });
+    const insert =
+      "INSERT INTO request_outcomes (request, strategy, writer, outcome, reason) VALUES ($1, $2, $3, $4, $5)";
+    const say = (id: string, writer: string, outcome: string) =>
+      asAdmin(as(store.itemsAdmin, `item_${writer}`), insert, [
+        id,
+        strategy,
+        writer,
+        outcome,
+        null,
+      ]);
+    await say(pause.id, "supervisor", "applied");
+    // The signer's word alone is not a change of the strategy: listed once, as the supervisor's.
+    await say(close.id, "signer", "applied");
+    await say(close.id, "supervisor", "applied");
+    const history = await console_.runHistory(strategy, "1d");
+    // Among the trading state's changes (the strategy's own, and those of '*').
+    const acts = history.states.filter((c) => c.act !== null);
+    expect(acts.map((c) => [c.act, c.reason])).toEqual([
+      ["close", "通行密钥"],
+      ["pause", "通行密钥"],
+    ]);
+  });
+
   test("keeps the latest four requests, newest first", async () => {
     const strategy = await live();
     const ids: string[] = [];
@@ -1607,7 +1636,10 @@ describe("the run board (#72)", () => {
     // Midnight in Vancouver (UTC-7 in June) was 07:00 UTC.
     expect(history.opening).toBe("1.2");
     // Every change newest first, those of '*' marked; the repeated write is not a change.
-    expect(history.states.slice(0, 5).map((c) => [c.state, c.reason, c.all, c.ts])).toEqual([
+    // Sorted by time: '*' rows other tests wrote at today's time come first, so only this
+    // day's are compared.
+    const ours = history.states.filter((c) => c.ts.startsWith("2026-06-15"));
+    expect(ours.map((c) => [c.state, c.reason, c.all, c.ts])).toEqual([
       ["ACTIVE", "resumed", false, "2026-06-15T10:00:00.000Z"],
       ["ACTIVE", "", true, "2026-06-15T09:40:00.000Z"],
       ["HALTED", "operator: halt", true, "2026-06-15T09:20:00.000Z"],
@@ -1615,6 +1647,7 @@ describe("the run board (#72)", () => {
       ["REDUCING", "loss", false, "2026-06-15T08:00:00.000Z"],
     ]);
     expect(history.states.filter((c) => !c.all)).toHaveLength(3);
+    expect(history.states.every((c) => c.act === null)).toBe(true);
     // An hour a point over the week; an unknown range reads as a week.
     const week = await console_.runHistory(strategy, "1y", now);
     expect(week.range).toBe("7d");

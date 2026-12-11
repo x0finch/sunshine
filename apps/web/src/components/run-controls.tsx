@@ -18,6 +18,7 @@ import {
   buildCloseRequest,
   buildPauseRequest,
   closePositions,
+  closing,
   type HeldRequest,
   outcomeLine,
   REQUEST_WORD,
@@ -91,6 +92,8 @@ export function RunControls(props: {
   /** What a resume of trading names: the strategy, or `*` when the global state tightened it. */
   resumeOf: string;
   positions: { instrument: string; contracts: string }[];
+  /** When the host last reported the positions shown, as an ISO time; null if never. */
+  reportedAt: string | null;
   controls: Controls;
 }) {
   const { strategy, trading, controls } = props;
@@ -110,6 +113,25 @@ export function RunControls(props: {
   const left: Ask = trading !== "ACTIVE" ? "trade" : controls.paused ? "resume" : "pause";
   const positions = closePositions(props.positions);
   const last = controls.requests[0] ?? null;
+  const reportedAt = props.reportedAt === null ? null : Date.parse(props.reportedAt);
+  const closeUnderWay = closing(slots.close?.r ?? null, reportedAt, now);
+
+  // On a phone the strip is fixed above the navigation: the page pads its bottom by the strip's
+  // height (--phone-strip, read in _authed.tsx), so its last row scrolls clear of it.
+  const strip = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = strip.current;
+    if (el === null) return;
+    const root = document.documentElement;
+    const set = () => root.style.setProperty("--phone-strip", `${el.offsetHeight}px`);
+    set();
+    const seen = new ResizeObserver(set);
+    seen.observe(el);
+    return () => {
+      seen.disconnect();
+      root.style.removeProperty("--phone-strip");
+    };
+  }, []);
 
   // When a hold ends, read again; while a request waits for its outcome, read again every few
   // seconds, until the signer and the supervisor have said what became of it.
@@ -175,14 +197,20 @@ export function RunControls(props: {
           {...action.button(`undo:${h.r.id}`)}
           onClick={() => void undo(h.r)}
         >
-          <span className="font-mono tabular-nums text-muted-foreground">{`${h.s.left} s`}</span>
           撤销
+          <span className="font-mono tabular-nums text-muted-foreground">{`· ${h.s.left} s`}</span>
         </StatefulButton>
       );
     if (h?.s.kind === "waiting")
       return (
         <Button variant="secondary" disabled>
           {waitingWord(h.s.on)}
+        </Button>
+      );
+    if (slot === "close" && closeUnderWay)
+      return (
+        <Button variant="secondary" disabled>
+          平仓中
         </Button>
       );
     return (
@@ -217,7 +245,10 @@ export function RunControls(props: {
         <div className="flex items-center gap-3">{pills}</div>
         {outcome}
       </div>
-      <div className="fixed inset-x-0 bottom-[calc(max(1rem,env(safe-area-inset-bottom))+5rem)] z-20 flex flex-col items-center gap-2 px-4 text-center md:hidden">
+      <div
+        ref={strip}
+        className="fixed inset-x-0 bottom-[calc(max(1rem,env(safe-area-inset-bottom))+4.5rem)] z-20 flex flex-col items-center gap-2 border-t border-border bg-background px-4 py-3 text-center md:hidden"
+      >
         <div className="flex justify-center gap-3">{pills}</div>
         {outcome}
       </div>

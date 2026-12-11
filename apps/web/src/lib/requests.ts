@@ -200,3 +200,19 @@ export function outcomeLine(r: HeldRequest, now: number): string {
     })
     .join(" · ");
 }
+
+/** How long a close request stays in effect at the signer once released (close-request.ts). */
+const IN_EFFECT_MS = 60 * 60 * 1000;
+
+/**
+ * Whether a close is under way that the positions shown do not reflect yet: the newest close
+ * request was carried out by the supervisor after the host last reported (`reportedAt`, or never),
+ * within the hour it stays in effect. The page then says 平仓中 instead of offering it again.
+ */
+export function closing(r: HeldRequest | null, reportedAt: number | null, now: number): boolean {
+  if (r === null || r.kind !== "close" || r.undone) return false;
+  const done = r.outcomes.supervisor;
+  if (done === undefined || done.outcome !== "applied") return false;
+  const at = Date.parse(done.at);
+  return now - at < IN_EFFECT_MS && (reportedAt === null || reportedAt < at);
+}

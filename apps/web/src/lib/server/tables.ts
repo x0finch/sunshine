@@ -121,6 +121,11 @@ export interface StateChange {
   reason: string;
   /** A change of the row '*', which holds every strategy. */
   all: boolean;
+  /**
+   * A human's request the supervisor carried out (request_outcomes): a pause or resume of new
+   * positions, or a close. Null for a change of the trading state.
+   */
+  act: "pause" | "resume" | "close" | null;
 }
 
 export interface ReceiptRow {
@@ -264,6 +269,8 @@ export interface ConsoleTables {
   equityAt(since: string): Promise<Record<string, string>>;
   /** Each change of the strategy's trading state and of the row '*', newest first. */
   stateChanges(strategy: string, limit: number): Promise<StateChange[]>;
+  /** The strategy's pauses, resumes and closes the supervisor carried out, newest first. */
+  requestChanges(strategy: string, limit: number): Promise<StateChange[]>;
 }
 
 const iso = (t: Date | string | null): string =>
@@ -1048,6 +1055,38 @@ export class PgConsoleTables implements ConsoleTables {
       state: r.state,
       reason: r.reason,
       all: r.strategy === "*",
+      act: null,
+    }));
+  }
+
+  async requestChanges(strategy: string, limit: number): Promise<StateChange[]> {
+    // An engine resume is left out: the trading state's own change already records it.
+    const rows = await this.store
+      .select({
+        at: requestOutcomes.at,
+        close: closeRequests.id,
+        action: sql<string | null>`${pauseRequests.body}->>'action'`,
+      })
+      .from(requestOutcomes)
+      .leftJoin(closeRequests, eq(closeRequests.id, requestOutcomes.request))
+      .leftJoin(pauseRequests, eq(pauseRequests.id, requestOutcomes.request))
+      .where(
+        and(
+          eq(requestOutcomes.strategy, strategy),
+          eq(requestOutcomes.writer, "supervisor"),
+          eq(requestOutcomes.outcome, "applied"),
+          sql`(${closeRequests.id} IS NOT NULL OR ${pauseRequests.id} IS NOT NULL)`,
+        ),
+      )
+      .orderBy(desc(requestOutcomes.pos))
+      .limit(limit);
+    return rows.map((r) => ({
+      ts: r.at.toISOString(),
+      state: "",
+      // Every request the console stores is signed with the human's passkey.
+      reason: "通行密钥",
+      all: false,
+      act: r.close !== null ? "close" : r.action === "resume" ? "resume" : "pause",
     }));
   }
 }

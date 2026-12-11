@@ -7,6 +7,7 @@ import {
   buildCloseRequest,
   buildPauseRequest,
   closePositions,
+  closing,
   holdLeft,
   outcomeLine,
   signerDecimal,
@@ -97,6 +98,34 @@ describe("what became of a request", () => {
     ...over,
   });
   const applied = { outcome: "applied" as const, reason: null, at: stored };
+
+  test("a close carried out after the last report is under way until the host reports again", () => {
+    const at = "2026-12-11T10:00:12.000Z";
+    const done = close({
+      outcomes: { signer: applied, supervisor: { outcome: "applied", reason: null, at } },
+    });
+    const carried = Date.parse(at);
+    expect(closing(done, carried - 30_000, carried + 5_000)).toBe(true);
+    expect(closing(done, null, carried + 5_000)).toBe(true);
+    // Reported after it was carried out: the positions shown are the new ones.
+    expect(closing(done, carried + 1_000, carried + 5_000)).toBe(false);
+    // In effect for an hour at most.
+    expect(closing(done, carried - 30_000, carried + 60 * 60_000)).toBe(false);
+  });
+
+  test("no close is under way unless the supervisor carried one out", () => {
+    const refused = { outcome: "refused" as const, reason: "no", at: stored };
+    expect(closing(null, null, t)).toBe(false);
+    expect(closing(close(), null, t)).toBe(false);
+    expect(closing(close({ outcomes: { signer: applied } }), null, t)).toBe(false);
+    expect(closing(close({ outcomes: { supervisor: refused } }), null, t)).toBe(false);
+    expect(closing(close({ kind: "pause", outcomes: { supervisor: applied } }), null, t)).toBe(
+      false,
+    );
+    expect(closing(close({ undone: true, outcomes: { supervisor: applied } }), null, t)).toBe(
+      false,
+    );
+  });
 
   test("is held while the hold lasts, then waits for whoever has not said", () => {
     expect(stage(close(), 10, t + 1_000)).toEqual({ kind: "held", left: 9 });
