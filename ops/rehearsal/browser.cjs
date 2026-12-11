@@ -88,6 +88,13 @@ async function type(locator, text) {
   else await locator.fill(text);
 }
 
+// A row's secondary actions are in its "⋯" menu; a destructive one asks again in a dialog.
+async function rowAction(page, row, item) {
+  await page.getByRole("button", { name: `${row} 的操作`, exact: true }).click();
+  await page.getByRole("menuitem", { name: item, exact: true }).click();
+  return page.getByRole("dialog");
+}
+
 (async () => {
   const browser = await chromium.launch(video ? { slowMo: 120 } : {});
   const context = await browser.newContext({
@@ -185,6 +192,7 @@ async function type(locator, text) {
   // subaccount that holds its funds, as a submission of its own.
   const hour = `${String(new Date().getUTCHours()).padStart(2, "0")}:00`;
   await go(page, `${base}/strategies`, "3. Start the option seller from its template: no deploy, no agent");
+  await page.getByRole("button", { name: "新建策略", exact: true }).click();
   await type(page.getByLabel("策略 ID", { exact: true }), "SmaStrike-001");
   await type(page.getByLabel("子账户", { exact: true }), "sma");
   // As OKX shows it for the subaccount (fake-okx.mjs).
@@ -367,9 +375,8 @@ async function type(locator, text) {
   log("agent orders approved:", approved);
 
   await go(page, `${base}/strategies`, "12. Take the seller off: one passkey approval");
-  const seller = page.locator("li", { has: page.getByText("SmaStrike-001", { exact: true }) });
-  await seller.hover();
-  await seller.getByRole("button", { name: "用通行密钥下线" }).click();
+  const off = await rowAction(page, "SmaStrike-001", "下线");
+  await off.getByRole("button", { name: "用通行密钥下线" }).click();
   await answer(page).waitFor({ timeout: 15000 });
   await say(page, "The signer revokes its key and cancels its orders; the supervisor stops it");
   await page.waitForTimeout(3000);
@@ -393,8 +400,8 @@ async function type(locator, text) {
   const row = tightened.locator("li", { has: page.getByText(halted, { exact: true }) });
   await row.waitFor({ timeout: 15000 });
   await page.screenshot({ path: `${dir}/13-halted.png`, fullPage: true });
-  await row.hover();
-  await row.getByRole("button", { name: "用通行密钥恢复交易" }).click();
+  await row.getByRole("button", { name: "恢复交易", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "用通行密钥恢复交易" }).click();
   await answer(page).waitFor({ timeout: 15000 });
   log("resume page says:", await answer(page).innerText());
   await page.screenshot({ path: `${dir}/13-resume-sent.png`, fullPage: true });
