@@ -765,7 +765,7 @@ def test_the_supervisor_reads_close_requests_and_undos_and_alone_pauses_and_clos
     # #72 phase 3: the console appends the request and its undo; only the supervisor writes
     # the pause and the warden's close request, naming the signed request.
     from arb.supervisor.closes import PgClosing
-    from arb.supervisor.held import PgSignedRows, PgUndos
+    from arb.supervisor.held import PgOutcomes, PgSignedRows, PgUndos
 
     rid, other = "a" * 64, "b" * 64
     body = {"type": "close_request", "strategy": "SmaStrike-002", "expires_at": "x"}
@@ -790,6 +790,15 @@ def test_the_supervisor_reads_close_requests_and_undos_and_alone_pauses_and_clos
     assert tables.after(rows[-1].pos) == []
     assert undos.undone([]) == set()
     assert undos.undone([rid, other]) == {other}
+    # What became of a request, for the console: the supervisor appends its own, once each.
+    outcomes = PgOutcomes(_as(item_store, "item_supervisor"))
+    outcomes.record(rid, "SmaStrike-002", "refused", "x" * 600)
+    outcomes.record(rid, "SmaStrike-002", "applied", None)
+    with psycopg.connect(_as(item_store, "item_console")) as conn:
+        assert conn.execute(
+            "SELECT writer, outcome, length(reason) FROM request_outcomes WHERE request = %s",
+            (rid,),
+        ).fetchall() == [("supervisor", "refused", 500)]
 
     migrate(main_db)
     PgClosing(_as(main_db, "arb_supervisor")).close(

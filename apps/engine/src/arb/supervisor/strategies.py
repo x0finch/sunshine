@@ -330,6 +330,12 @@ class StrategyBook:
         approval = None if rid is None or self._decisions is None else self._decisions.of(rid)
         return runs(Facts(enabled=s.enabled, approved=s.approved_hash, approval=approval))
 
+    def put_live(self, strategy: str) -> bool:
+        """Whether this is an agent strategy put live, running or not."""
+        return any(
+            s.id == strategy and s.kind == "agent" and s.enabled for s in self._strategies.rows()
+        )
+
     def live_manifest(self, strategy: str) -> dict[str, Any] | None:
         """The approved manifest of an enabled agent strategy; None when it is off."""
         if self._manifests is None:

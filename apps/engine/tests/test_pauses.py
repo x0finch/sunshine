@@ -15,7 +15,7 @@ import pytest
 from arb.items.codec import body_hash
 from arb.supervisor.held import SignedRow
 from arb.supervisor.pauses import EnginePauses
-from tests.test_closes import HOLD, Rows, _at
+from tests.test_closes import HOLD, Outcomes, Rows, _at
 from tests.test_strategies import Used
 from tests.test_supervisor import NOW, SoftPasskey
 
@@ -49,6 +49,8 @@ class World:
     alerts: list[str]
     running: set[str]
     clock: list[datetime]
+    put_live: set[str] = dataclasses.field(default_factory=lambda: {STRATEGY})
+    outcomes: Outcomes = dataclasses.field(default_factory=lambda: Outcomes())
 
     def make(self, config: Any = ...) -> EnginePauses:
         return EnginePauses(
@@ -61,6 +63,8 @@ class World:
             lambda s: s in self.running,
             lambda: self.clock[0],
             self.alerts.append,
+            self.outcomes,
+            lambda s: s in self.put_live,
         )
 
     def later(self, by: timedelta = HOLD) -> None:
@@ -127,7 +131,15 @@ def test_an_undo_in_the_hold_leaves_the_pause_as_it_was(w: World) -> None:
 
 @pytest.mark.parametrize(
     "change",
-    ["unsigned", "paused already", "not paused", "not running", "no passkey", "every strategy"],
+    [
+        "unsigned",
+        "paused already",
+        "not paused",
+        "not put live",
+        "resume not running",
+        "no passkey",
+        "every strategy",
+    ],
 )
 def test_a_request_that_does_not_fit_changes_nothing(w: World, change: str) -> None:
     config: Any = ...
@@ -138,9 +150,14 @@ def test_a_request_that_does_not_fit_changes_nothing(w: World, change: str) -> N
         w.sign("pause")
     elif change == "not paused":
         w.sign("resume")
-    elif change == "not running":
+    elif change == "not put live":
         w.running.clear()
+        w.put_live.clear()
         w.sign("pause")
+    elif change == "resume not running":
+        w.pausing.rows.add(STRATEGY)
+        w.running.clear()
+        w.sign("resume")
     elif change == "no passkey":
         config = None
         w.sign("pause")
@@ -166,3 +183,49 @@ def test_a_pause_that_someone_else_made_during_the_hold_is_refused_at_its_end(w:
     assert p.tick() == []
     assert "paused already" in w.alerts[-1]
     assert w.pausing.writes == 0
+
+
+def test_a_pause_is_taken_for_a_strategy_put_live_that_is_not_running(w: World) -> None:
+    # Crashed, backing off or waiting for a key: a pause only tightens, and its warden reads it
+    # when it starts.
+    w.running.clear()
+    p = w.make()
+    w.sign("pause")
+    p.tick()
+    w.later()
+    assert [r.body["action"] for r in p.tick()] == ["pause"]
+    assert w.pausing.rows == {STRATEGY}
+
+
+def test_what_became_of_each_request_is_recorded_for_the_console(w: World) -> None:
+    p = w.make()
+    applied = w.sign("pause")
+    p.tick()
+    w.later()
+    p.tick()
+    refused = w.sign("pause")
+    p.tick()
+    undone = w.sign("resume")
+    p.tick()
+    w.rows.undos.add(undone)
+    p.tick()
+    expired = w.sign("resume", expires_at=_at(w.clock[0] + timedelta(seconds=5)))
+    p.tick()
+    w.later()
+    p.tick()
+    assert w.outcomes.rows == [
+        (applied, STRATEGY, "applied", None),
+        (refused, STRATEGY, "refused", f"{STRATEGY} is paused already"),
+        (undone, STRATEGY, "undone", None),
+        (expired, STRATEGY, "expired", None),
+    ]
+
+
+def test_a_request_acts_the_same_when_its_outcome_cannot_be_recorded(w: World) -> None:
+    w.outcomes.down = True
+    p = w.make()
+    w.sign("pause")
+    p.tick()
+    w.later()
+    assert [r.body["action"] for r in p.tick()] == ["pause"]
+    assert w.pausing.rows == {STRATEGY}

@@ -22,7 +22,15 @@ import psycopg
 from arb.items.contracts import close_request_problems
 from arb.obs import zh
 from arb.supervisor import passkey
-from arb.supervisor.held import HeldRequests, SignedRow, SignedRows, Undos, Used, strategy_of
+from arb.supervisor.held import (
+    HeldRequests,
+    Outcomes,
+    SignedRow,
+    SignedRows,
+    Undos,
+    Used,
+    strategy_of,
+)
 
 
 class Closing(Protocol):
@@ -67,8 +75,9 @@ class EngineCloses(HeldRequests):
         known: Callable[[str], bool],
         now: Callable[[], datetime],
         alert: Callable[[str], None],
+        outcomes: Outcomes | None = None,
     ) -> None:
-        super().__init__(rows, undos, used, config, hold, now, alert)
+        super().__init__(rows, undos, used, config, hold, now, alert, outcomes)
         self._closing = closing
         self._known = known
 

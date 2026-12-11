@@ -41,7 +41,7 @@ from arb.supervisor.bindings import KeyBindings, ReadKeys
 from arb.supervisor.cgroups import Cgroups
 from arb.supervisor.closes import EngineCloses, PgClosing
 from arb.supervisor.envelope import intake_key
-from arb.supervisor.held import PgSignedRows, PgUndos, strategy_of
+from arb.supervisor.held import PgOutcomes, PgSignedRows, PgUndos, strategy_of
 from arb.supervisor.hosted import HostedLauncher, read_key_env
 from arb.supervisor.intake import PgKeyRequestTables, PgRefusals, ReadKeyIntake
 from arb.supervisor.library import LibraryIntake, PgLibraryTables
@@ -330,6 +330,8 @@ def run() -> None:
     # Every passkey-signed operator action is held, and can be undone, before it acts (#72).
     hold = approval_hold()
     undos = PgUndos(item_store)
+    # What became of each request, for the console's run page; display only.
+    outcomes = PgOutcomes(item_store)
     resumes = EngineResumes(
         PgSignedRows(item_store, "resumes"),
         undos,
@@ -339,6 +341,7 @@ def run() -> None:
         hold,
         now,
         outbox.message,
+        outcomes,
     )
     # A human's signed close request: held, then a pause and the warden's close.
     closes = EngineCloses(
@@ -351,6 +354,7 @@ def run() -> None:
         lambda strategy: strategy in running,
         now,
         outbox.message,
+        outcomes,
     )
     # A human's signed pause or resume of new positions: held, then strategy_pause.
     pauses = EnginePauses(
@@ -363,6 +367,8 @@ def run() -> None:
         lambda strategy: strategy in running,
         now,
         outbox.message,
+        outcomes,
+        book.put_live,
     )
     bot = operator_bot(main_dsn, now, outbox.message)
     stop = threading.Event()

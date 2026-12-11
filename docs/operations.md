@@ -182,7 +182,9 @@ Rules:
 `pause_requests`. The supervisor verifies the passkey itself, holds the request for the approval
 hold, during which it can be undone without a signature (`request_undos`), and then adds or
 removes the strategy's row in `strategy_pause`. A pause is refused when the strategy is paused
-already and a resume when it is not, before and after the hold.
+already and a resume when it is not, before and after the hold. A pause only tightens, so it is
+taken for any strategy put live, running or not (crashed, backing off, waiting for a key); its
+warden reads it when it starts. A resume needs the strategy running.
 
 ### Close now from the console (#72)
 
@@ -210,6 +212,11 @@ The two holds run on their own clocks. An undo that reaches one after its hold e
 nothing there: when the signer lets closes through but the supervisor dropped the request, no
 close is asked for; when the supervisor asked to close but the signer dropped it, each close
 waits for an approval of its own.
+
+Each of the two appends what became of a request it held to the item store's
+`request_outcomes`: `applied`, `refused` with the reason, `undone` or `expired`. The strategy's
+run page shows the latest request's outcome from each under its buttons. It is display only:
+nothing reads it to decide anything, and a row that cannot be written changes nothing.
 
 A strategy page shows two sets of values: what the open position was opened with
 (recorded at each open) and what the next open will use. A parameter whose set value

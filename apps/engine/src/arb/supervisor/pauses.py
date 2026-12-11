@@ -5,6 +5,8 @@ The console stores the request (pause_request.schema.json) in the item store's
 the hold ends adds or removes the strategy's row in `strategy_pause`, which its warden reads.
 The console has no write grant on `strategy_pause`. A pause is refused when the strategy is
 paused already, and a resume when it is not, at either check: the request says what the human saw.
+A pause only tightens, so it is taken for any strategy put live, running or not (crashed, backing
+off, waiting for a key): its warden reads the pause when it starts. A resume needs it running.
 """
 
 from __future__ import annotations
@@ -18,7 +20,15 @@ import psycopg
 from arb.items.contracts import pause_request_problems
 from arb.obs import zh
 from arb.supervisor import passkey
-from arb.supervisor.held import HeldRequests, SignedRow, SignedRows, Undos, Used, strategy_of
+from arb.supervisor.held import (
+    HeldRequests,
+    Outcomes,
+    SignedRow,
+    SignedRows,
+    Undos,
+    Used,
+    strategy_of,
+)
 
 
 class Pausing(Protocol):
@@ -71,17 +81,24 @@ class EnginePauses(HeldRequests):
         known: Callable[[str], bool],
         now: Callable[[], datetime],
         alert: Callable[[str], None],
+        outcomes: Outcomes | None = None,
+        put_live: Callable[[str], bool] | None = None,
     ) -> None:
-        super().__init__(rows, undos, used, config, hold, now, alert)
+        super().__init__(rows, undos, used, config, hold, now, alert, outcomes)
         self._pausing = pausing
         self._known = known
+        # Put live, whether running or not; without it, only the running ones.
+        self._put_live = put_live or known
 
     def problems(self, row: SignedRow) -> list[str]:
         return pause_request_problems({"id": row.id, "body": row.body})
 
     def refusal(self, row: SignedRow) -> str | None:
         strategy = strategy_of(row.body)
-        if not self._known(strategy):
+        if row.body["action"] == "pause":
+            if not self._put_live(strategy):
+                return f"{strategy} is not a strategy put live"
+        elif not self._known(strategy):
             return f"{strategy} is not a running strategy"
         paused = self._pausing.paused(strategy)
         if row.body["action"] == "pause" and paused:

@@ -1845,6 +1845,48 @@ def test_no_order_is_taken_through_the_process_entry_while_the_start_check_holds
     assert said[-1] == "Agent-001 starts: its subaccount is now explained"
 
 
+def test_the_remote_hosts_loop_closes_a_strategy_naming_the_humans_signed_request(
+    world: FakeWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # #72: a remote strategy closes through the same round as a hosted one. A remote host that
+    # silently closed nothing is the failure the human could not see.
+    tables, items = MemoryWardenTables(), MemoryItemTables()
+    p = _process(world, items)
+    _filled_open(world, items, p, "open-0001")
+    t = Trusted(p.desk, p.broker, False, lambda: {}, p.guard, beside=_beside(world, p, tables))
+    signed = "cd" * 32
+    rounds: list[str] = []
+
+    def take_up(*_: object) -> None:
+        # The supervisor writes the request while the host runs, after its start check.
+        if not rounds:
+            tables.close_requests.append(CloseAsked("console:passkey", signed))
+        if len(rounds) == 3:
+            raise _Stopped
+        rounds.append("orders taken")
+
+    def follow(trusted: Trusted) -> None:
+        warden.follow(trusted)
+        if len(rounds) == 2:
+            raise _Stopped
+
+    monkeypatch.setattr(warden, "datetime", _AtNow)
+    monkeypatch.setenv("ARB_STRATEGY_ID", "Agent-001")
+    monkeypatch.delenv("REMOTE_NET_DIR", raising=False)
+    monkeypatch.setenv("REMOTE_MANIFEST", "{}")
+    monkeypatch.setenv("ITEM_STORE_URL", "postgresql://item-store")
+    monkeypatch.setattr(remote, "trusted", lambda *_: t)
+    monkeypatch.setattr(remote, "PgRequests", _NoRequests)
+    monkeypatch.setattr(remote, "take_up", take_up)
+    monkeypatch.setattr(remote, "follow", follow)
+    monkeypatch.setattr(remote, "POLL_SECS", 0)
+    with pytest.raises(_Stopped):
+        remote.main()
+    close = _actions(items)[-1]
+    assert close["kind"] == "close" and close["close_request"] == signed
+    assert p.guard.forced.close_request == signed
+
+
 def test_a_strategy_restarts_on_a_subaccount_its_own_orders_explain(world: FakeWorld) -> None:
     tables = MemoryItemTables()
     p = _process(world, tables)

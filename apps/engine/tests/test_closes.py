@@ -23,6 +23,20 @@ HOLD = timedelta(seconds=10)
 STRATEGY = "SmaStrike-002"
 
 
+class Outcomes:
+    """`request_outcomes` as the supervisor appends it: the first record of a request stays."""
+
+    def __init__(self) -> None:
+        self.rows: list[tuple[str, str, str, str | None]] = []
+        self.down = False
+
+    def record(self, request_id: str, strategy: str, outcome: str, reason: str | None) -> None:
+        if self.down:
+            raise RuntimeError("item store down")
+        if all(r[0] != request_id for r in self.rows):
+            self.rows.append((request_id, strategy, outcome, reason))
+
+
 class Rows:
     def __init__(self) -> None:
         self.rows: list[SignedRow] = []
