@@ -179,11 +179,11 @@ function RunBoard() {
               className="max-md:col-span-2"
               label="总权益 · BTC"
               value={amount(f.equity)}
-              change={
-                f.today === null
-                  ? undefined
-                  : { text: signedAmount(f.today), tone: changeTone(f.today), title: TODAY_NOTE }
-              }
+              change={{
+                text: f.today === null ? "—" : signedAmount(f.today),
+                tone: f.today === null ? "text-muted-foreground" : changeTone(f.today),
+                title: TODAY_NOTE,
+              }}
             />
             <Figure className="max-md:hidden" label="运行中" value={`${f.running}/${f.total}`} />
             <Figure className="max-md:hidden" label="持仓张数" value={NUMBER.format(f.contracts)} />

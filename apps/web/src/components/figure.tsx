@@ -28,6 +28,7 @@ export function Figure(props: {
         {props.change !== undefined && (
           <span
             title={props.change.title}
+            data-figure-change=""
             className={cn("shrink-0 font-mono text-sm tabular-nums", props.change.tone)}
           >
             {props.change.text}

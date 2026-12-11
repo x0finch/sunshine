@@ -113,12 +113,9 @@ async function rowAction(page, row, item) {
 async function runBoard(page, strategy, shot) {
   await go(page, `${base}/`, "The run board: what runs, what it holds, how near its limits, its heartbeat");
   await page.getByRole("table", { name: "策略" }).waitFor({ timeout: 15000 });
-  // 今日权益变化 comes from the hosts' equity snapshots: wait for the first to reach the board,
-  // so the shot shows that a host's samples get there end to end.
-  const today = page
-    .getByText("今日权益变化", { exact: true })
-    .first()
-    .locator("xpath=following-sibling::span[1]");
+  // Today's change beside 总权益 comes from the hosts' equity snapshots: wait for the first to
+  // reach the board, so the shot shows that a host's samples get there end to end.
+  const today = page.locator("[data-figure-change]").first();
   let change = (await today.innerText()).trim();
   for (let i = 0; i < 24 && change === "—"; i++) {
     await page.waitForTimeout(5000);
@@ -126,14 +123,14 @@ async function runBoard(page, strategy, shot) {
     await page.getByRole("table", { name: "策略" }).waitFor({ timeout: 15000 });
     change = (await today.innerText()).trim();
   }
-  log(`run board (${shot}) says 今日权益变化 ${change}`);
+  log(`run board (${shot}) says today's equity change ${change}`);
   if (change === "—") throw new Error("the run board shows no equity change: no snapshot reached it");
   await page.screenshot({ path: `${dir}/${shot}-run-board.png`, fullPage: true });
   await page.getByRole("button", { name: strategy, exact: true }).first().click();
   await page.waitForURL(`${base}/run/${strategy}`);
   await say(page, `${strategy}: positions, limits, health and its latest receipts`);
   await page.screenshot({ path: `${dir}/${shot}-run-page.png`, fullPage: true });
-  await page.getByRole("link", { name: "全部订单和回执", exact: true }).click();
+  await page.getByRole("link", { name: "全部", exact: true }).click();
   await page.waitForURL(`${base}/run/${strategy}/orders`);
   await say(page, `${strategy}: every order and each step it went through`);
   await page.screenshot({ path: `${dir}/${shot}-orders.png`, fullPage: true });
@@ -681,7 +678,7 @@ async function darkPass(page, name, shot, ready) {
   await page.reload();
   await pillButton("恢复开仓").waitFor({ timeout: 30000 });
   await page.screenshot({ path: `${dir}/11e-closed.png`, fullPage: true });
-  await page.getByRole("link", { name: "全部订单和回执", exact: true }).click();
+  await page.getByRole("link", { name: "全部", exact: true }).click();
   await page.waitForURL(`${base}/run/${closing}/orders`);
   await page.getByText("平仓请求放行", { exact: true }).first().waitFor({ timeout: 30000 });
   log(`${closing}'s orders page shows the close let through`);
