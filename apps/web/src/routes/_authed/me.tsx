@@ -1,7 +1,6 @@
-import { AnimatedSidebarMenu } from "@sunshine/ui/components/motion/animated-sidebar";
 import { createFileRoute } from "@tanstack/react-router";
 import { PageHead, Section } from "@/components/page";
-import { HealthLines, MeMenu, SignOutItem, useNav } from "@/components/shell";
+import { HealthLines, MeMenu, SignOutRow, useNav } from "@/components/shell";
 import { head } from "@/lib/titles";
 
 export const Route = createFileRoute("/_authed/me")({
@@ -25,11 +24,7 @@ function Me() {
           </div>
         </Section>
       )}
-      {nav !== null && (
-        <AnimatedSidebarMenu>
-          <SignOutItem leaving={nav.leaving} onSignOut={nav.onSignOut} />
-        </AnimatedSidebarMenu>
-      )}
+      {nav !== null && <SignOutRow leaving={nav.leaving} onSignOut={nav.onSignOut} />}
     </>
   );
 }

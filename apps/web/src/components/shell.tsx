@@ -135,19 +135,38 @@ export function SignOutItem(props: { leaving: boolean; onSignOut: () => void }) 
   );
 }
 
-/** 我's page on a phone (#72): the sections the bar leaves out, as the sidebar lists them. */
+/** 我's page on a phone (#72): the sections the bar leaves out, and sign-out. beUI's sidebar
+ * buttons only work inside its sidebar, which a phone shows as a drawer, so these are plain rows
+ * in the sidebar's look. */
+const ROW =
+  "flex min-h-11 w-full items-center gap-2.5 rounded-full px-3 text-left text-sm font-medium " +
+  "text-muted-foreground transition-colors hover:text-foreground focus-visible:bg-muted/70 " +
+  "focus-visible:ring-2 focus-visible:ring-ring outline-none disabled:opacity-40";
+
 export function MeMenu() {
-  const route = useRouteClick();
   return (
-    <AnimatedSidebarMenu aria-label="更多页面" onClickCapture={route}>
-      {UNDER_ME.map(([to, label, Glyph]) => (
-        <AnimatedSidebarMenuItem key={to}>
-          <AnimatedSidebarMenuButton href={to} icon={<Glyph />}>
-            {label}
-          </AnimatedSidebarMenuButton>
-        </AnimatedSidebarMenuItem>
-      ))}
-    </AnimatedSidebarMenu>
+    <nav aria-label="更多页面">
+      <ul className="flex flex-col gap-1">
+        {UNDER_ME.map(([to, label, Glyph]) => (
+          <li key={to}>
+            <Link to={to} className={ROW}>
+              <Glyph aria-hidden className="size-5 shrink-0" />
+              {label}
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </nav>
+  );
+}
+
+/** Sign-out on 我's page. */
+export function SignOutRow(props: { leaving: boolean; onSignOut: () => void }) {
+  return (
+    <button type="button" className={ROW} disabled={props.leaving} onClick={props.onSignOut}>
+      <LogOut aria-hidden className="size-5 shrink-0" />
+      {props.leaving ? "正在登出" : "登出"}
+    </button>
   );
 }
 
