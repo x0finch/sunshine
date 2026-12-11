@@ -22,7 +22,7 @@ export const Route = createFileRoute("/_authed/approve/$id")({
 const utc = (iso: string) =>
   iso.endsWith("Z") ? `${iso.replace("T", " ").slice(0, -1)} UTC` : iso;
 
-const BACK = { to: "/", label: "审批" } as const;
+const BACK = { to: "/", label: "审批", here: "订单" } as const;
 
 function Approve() {
   const item = Route.useLoaderData();

@@ -1,10 +1,12 @@
+import { SharedLayoutBg } from "@sunshine/ui/components/motion/shared-layout-bg";
 import { cn } from "@sunshine/ui/lib/utils";
-import type { CSSProperties, ReactNode } from "react";
+import type { CSSProperties, FocusEvent, MouseEvent, ReactNode } from "react";
 
 /**
- * Rows of a list as a table without lines: a quiet column header, then rows on a rounded hover
- * surface. On a wide screen the cells sit in the columns `cols`; on a phone a row is two lines,
- * and each cell says where it goes there with the `PHONE` classes.
+ * Rows of a list as a table without lines: a quiet column header, then rows under beUI's shared
+ * layout background, one surface that moves to the row under the pointer or the keyboard focus.
+ * On a wide screen the cells sit in the columns `cols`; on a phone a row is two lines, and each
+ * cell says where it goes there with the `PHONE` classes.
  */
 export function Table(props: {
   label: string;
@@ -40,19 +42,32 @@ export function Table(props: {
           </div>
         </div>
       )}
-      <div role="rowgroup" className="flex flex-col">
+      <SharedLayoutBg role="rowgroup" inset={0}>
         {props.children}
-      </div>
+      </SharedLayoutBg>
     </div>
   );
 }
 
-export function Tr(props: { children: ReactNode; className?: string }) {
+/**
+ * One row. The shared background puts its surface and then one element holding the row's
+ * content into the row; that element is the grid of cells.
+ */
+export function Tr(props: {
+  children: ReactNode;
+  className?: string;
+  onMouseEnter?: (event: MouseEvent<HTMLElement>) => void;
+  onFocus?: (event: FocusEvent<HTMLElement>) => void;
+}) {
   return (
     <div
       role="row"
+      onMouseEnter={props.onMouseEnter}
+      onFocus={props.onFocus}
       className={cn(
-        "relative grid min-h-14 items-center gap-x-3 gap-y-1 rounded-2xl px-3 py-3 text-sm transition-colors [grid-template-columns:var(--phone-cols)] hover:bg-muted/60 has-[[data-row-open]:focus-visible]:bg-muted/60 lg:gap-x-6 lg:px-4 lg:[grid-template-columns:var(--cols)]",
+        "min-h-14 px-3 py-3 text-sm lg:px-4",
+        "[&>:last-child]:grid [&>:last-child]:min-h-8 [&>:last-child]:items-center [&>:last-child]:gap-x-3 [&>:last-child]:gap-y-1 [&>:last-child]:[grid-template-columns:var(--phone-cols)]",
+        "lg:[&>:last-child]:gap-x-6 lg:[&>:last-child]:[grid-template-columns:var(--cols)]",
         props.className,
       )}
     >
@@ -80,7 +95,7 @@ export function RowOpen(props: { children: ReactNode; onOpen: () => void; mono?:
       data-row-open=""
       onClick={props.onOpen}
       className={cn(
-        "block max-w-full truncate text-left font-medium outline-none after:absolute after:inset-0 after:rounded-2xl focus-visible:after:outline-2 focus-visible:after:outline-ring max-lg:text-base",
+        "block max-w-full truncate text-left font-medium outline-none after:absolute after:-inset-x-3 after:-inset-y-3 after:rounded-2xl focus-visible:after:outline-2 focus-visible:after:outline-ring max-lg:text-base lg:after:-inset-x-4",
         props.mono && "font-mono",
       )}
     >

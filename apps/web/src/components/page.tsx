@@ -1,4 +1,11 @@
-import { ArrowLeft } from "@sunshine/ui/icons";
+import {
+  Breadcrumb,
+  BreadcrumbItem,
+  BreadcrumbLink,
+  BreadcrumbList,
+  BreadcrumbPage,
+  BreadcrumbSeparator,
+} from "@sunshine/ui/components/motion/breadcrumb";
 import { Link, type LinkProps } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 
@@ -20,20 +27,29 @@ export function PageHead(props: { title: string; action?: ReactNode; children?: 
  * primary action is at its end, in `ActionBar`, after everything it acts on.
  */
 export function DetailHead(props: {
-  back: { to: LinkProps["to"]; label: string };
+  /** The list it belongs to, and what this page is called in the breadcrumb. */
+  back: { to: LinkProps["to"]; label: string; here?: string };
   title: ReactNode;
   badge?: ReactNode;
   action?: ReactNode;
 }) {
   return (
     <div className="flex flex-col gap-4">
-      <Link
-        to={props.back.to}
-        className="-ml-1 flex w-fit items-center gap-1 rounded-full pr-2 text-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
-      >
-        <ArrowLeft />
-        {props.back.label}
-      </Link>
+      <Breadcrumb>
+        <BreadcrumbList className="-ml-3">
+          <BreadcrumbItem key="list">
+            <BreadcrumbLink render={(p) => <Link {...p} to={props.back.to} />}>
+              {props.back.label}
+            </BreadcrumbLink>
+          </BreadcrumbItem>
+          <BreadcrumbItem key="here" className="min-w-0">
+            <BreadcrumbSeparator />
+            <BreadcrumbPage className="truncate">
+              {props.back.here ?? (typeof props.title === "string" ? props.title : "")}
+            </BreadcrumbPage>
+          </BreadcrumbItem>
+        </BreadcrumbList>
+      </Breadcrumb>
       <div className="flex min-h-10 flex-wrap items-center justify-between gap-x-6 gap-y-3">
         <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
           <h1 className="min-w-0 text-lg font-semibold break-words">{props.title}</h1>

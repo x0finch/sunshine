@@ -1,6 +1,8 @@
 import { buttonVariants } from "@sunshine/ui/components/motion/button";
+import { SharedLayoutBg } from "@sunshine/ui/components/motion/shared-layout-bg";
+import { cn } from "@sunshine/ui/lib/utils";
 import { Link, createFileRoute } from "@tanstack/react-router";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type FocusEvent, type MouseEvent, type ReactNode } from "react";
 import { Badge } from "@/components/badge";
 import { Empty, PageHead } from "@/components/page";
 import { ago } from "@/lib/ago";
@@ -23,6 +25,28 @@ export const Route = createFileRoute("/_authed/")({
  * One thing waiting for the human: what it is, what it does, and the way to its review page.
  * The 审核 link covers the row, so a press anywhere on it opens the review.
  */
+// The shared background puts its surface and one element holding the item's content into the
+// item; that element lays the content out.
+function Li(props: {
+  children: ReactNode;
+  className?: string;
+  onMouseEnter?: (event: MouseEvent<HTMLElement>) => void;
+  onFocus?: (event: FocusEvent<HTMLElement>) => void;
+}) {
+  return (
+    <li
+      onMouseEnter={props.onMouseEnter}
+      onFocus={props.onFocus}
+      className={cn(
+        "px-3 py-4 lg:px-4 [&>:last-child]:flex [&>:last-child]:items-center [&>:last-child]:gap-4",
+        props.className,
+      )}
+    >
+      {props.children}
+    </li>
+  );
+}
+
 function Item(props: {
   kind: ReactNode;
   title: string;
@@ -31,7 +55,7 @@ function Item(props: {
   review: ReactNode;
 }) {
   return (
-    <li className="relative flex items-center gap-4 rounded-2xl px-3 py-4 transition-colors hover:bg-muted/60 has-[a:focus-visible]:bg-muted/60 lg:px-4">
+    <>
       <span className="shrink-0">{props.kind}</span>
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <span className="truncate text-base font-medium">{props.title}</span>
@@ -44,7 +68,7 @@ function Item(props: {
         {props.when}
       </span>
       {props.review}
-    </li>
+    </>
   );
 }
 
@@ -52,7 +76,7 @@ const REVIEW = buttonVariants({
   variant: "secondary",
   size: "sm",
   className:
-    "shrink-0 after:absolute after:inset-0 after:rounded-2xl focus-visible:outline-2 focus-visible:outline-ring",
+    "shrink-0 after:absolute after:-inset-x-3 after:-inset-y-4 after:rounded-2xl focus-visible:outline-2 focus-visible:outline-ring lg:after:-inset-x-4",
 });
 
 function Pending() {
@@ -73,22 +97,23 @@ function Pending() {
       {items.length + requests.length === 0 ? (
         <Empty>暂无待审批</Empty>
       ) : (
-        <ul aria-label="待审批" className="-mx-3 flex flex-col lg:-mx-4">
+        <SharedLayoutBg as="ul" aria-label="待审批" inset={0} className="-mx-3 w-auto lg:-mx-4">
           {items.map((item) => {
             const { text, line } = pendingRow(item);
             return (
-              <Item
-                key={item.id}
-                kind={<Badge tone="warning">订单</Badge>}
-                title={text}
-                meta={line === null ? "无法读取" : <span className="font-mono">{line}</span>}
-                when={ago(item.submittedAt, now)}
-                review={
-                  <Link to="/approve/$id" params={{ id: item.id }} className={REVIEW}>
-                    审核
-                  </Link>
-                }
-              />
+              <Li key={item.id}>
+                <Item
+                  kind={<Badge tone="warning">订单</Badge>}
+                  title={text}
+                  meta={line === null ? "无法读取" : <span className="font-mono">{line}</span>}
+                  when={ago(item.submittedAt, now)}
+                  review={
+                    <Link to="/approve/$id" params={{ id: item.id }} className={REVIEW}>
+                      审核
+                    </Link>
+                  }
+                />
+              </Li>
             );
           })}
           {requests.map((r) => {
@@ -107,21 +132,22 @@ function Pending() {
               </>
             );
             return (
-              <Item
-                key={r.manifest}
-                kind={<Badge>策略</Badge>}
-                title={r.strategy}
-                meta={meta}
-                when={ago(r.requestedAt, now)}
-                review={
-                  <Link to="/manifest/$hash" params={{ hash: r.manifest }} className={REVIEW}>
-                    审核
-                  </Link>
-                }
-              />
+              <Li key={r.manifest}>
+                <Item
+                  kind={<Badge>策略</Badge>}
+                  title={r.strategy}
+                  meta={meta}
+                  when={ago(r.requestedAt, now)}
+                  review={
+                    <Link to="/manifest/$hash" params={{ hash: r.manifest }} className={REVIEW}>
+                      审核
+                    </Link>
+                  }
+                />
+              </Li>
             );
           })}
-        </ul>
+        </SharedLayoutBg>
       )}
     </>
   );

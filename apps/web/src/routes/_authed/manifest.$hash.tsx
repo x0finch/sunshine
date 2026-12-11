@@ -24,7 +24,7 @@ export const Route = createFileRoute("/_authed/manifest/$hash")({
   component: ManifestReview,
 });
 
-const BACK = { to: "/", label: "审批" } as const;
+const BACK = { to: "/", label: "审批", here: "策略描述" } as const;
 
 const FILE_STATE: Record<FileDiff["state"], string> = {
   added: "新增",

@@ -1,3 +1,11 @@
+import {
+  Alert,
+  AlertAction,
+  AlertContent,
+  AlertDescription,
+  AlertIcon,
+  AlertTitle,
+} from "@sunshine/ui/components/motion/alert";
 import { Button, StatefulButton, buttonVariants } from "@sunshine/ui/components/motion/button";
 import { Tabs, TabsList, TabsTrigger } from "@sunshine/ui/components/motion/tabs";
 import { Fingerprint, Plus } from "@sunshine/ui/icons";
@@ -159,24 +167,26 @@ function Tightened(props: { resumable: Resumable; onResume: (o: Open) => void })
       <h2 id="trading-state" className="text-base font-medium">
         交易状态
       </h2>
-      <ul className="-mx-3 flex flex-col lg:-mx-4">
+      <ul className="flex flex-col gap-3">
         {rows.map((r) => (
-          <li
-            key={r.key}
-            className="flex min-h-14 flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl px-3 py-3 lg:px-4"
-          >
-            <div className="flex min-w-0 flex-1 flex-col gap-1">
-              <span className="flex min-w-0 items-center gap-3">
-                <span className="truncate text-base font-medium">{r.name}</span>
-                <Badge tone={r.tone}>{r.word}</Badge>
-              </span>
-              <span className="text-sm break-words text-muted-foreground">{r.reason}</span>
-            </div>
-            {r.open !== null && (
-              <Button variant="secondary" size="sm" onClick={() => props.onResume(r.open)}>
-                {r.button}
-              </Button>
-            )}
+          <li key={r.key}>
+            <Alert variant={r.tone === "danger" ? "destructive" : "warning"}>
+              <AlertIcon />
+              <AlertContent>
+                <AlertTitle className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+                  <span className="truncate">{r.name}</span>
+                  <Badge tone={r.tone}>{r.word}</Badge>
+                </AlertTitle>
+                <AlertDescription className="break-words">{r.reason}</AlertDescription>
+                {r.open !== null && (
+                  <AlertAction>
+                    <Button variant="secondary" size="sm" onClick={() => props.onResume(r.open)}>
+                      {r.button}
+                    </Button>
+                  </AlertAction>
+                )}
+              </AlertContent>
+            </Alert>
           </li>
         ))}
       </ul>
@@ -224,9 +234,14 @@ function StrategyTable(props: {
               <Muted>{agentLabel(a.agentName)}</Muted>
             </Td>
             <Td className={`${PHONE.meta} ${PHONE.only}`}>
-              <Muted mono>
-                {m === null ? agentLabel(a.agentName) : `${MODE[m.mode]} · ${m.subaccount_uid}`}
-              </Muted>
+              {m === null ? (
+                <Muted>{agentLabel(a.agentName)}</Muted>
+              ) : (
+                <Muted>
+                  {`${MODE[m.mode]} · `}
+                  <span className="font-mono">{m.subaccount_uid}</span>
+                </Muted>
+              )}
             </Td>
             <Td className={PHONE.side}>
               <Badge tone={STATE_TONE[s.state.state]}>{LABEL[s.state.state]}</Badge>
