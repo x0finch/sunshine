@@ -2,7 +2,7 @@
 // passkey-signed add or remove of a trade key. An add is opened, checked with OKX and stored
 // sealed under its key id; a remove takes the sealed key away. Every outcome is reported in the
 // item store's `library_status`. Nothing here puts a key in use: a library key fills no slot
-// until a passkey-signed binding names it, which is a later step.
+// until a passkey-signed binding names it (bindings.ts).
 import type { KeyObject } from "node:crypto";
 import {
   libraryKeyProblems,
@@ -22,8 +22,10 @@ import {
   type LibraryStatusStore,
   type StoredKeyRequest,
 } from "./ports.ts";
+import { MAX_LIFETIME_MS } from "./registration.ts";
 import { shortCode } from "./shortcode.ts";
-import type { LibraryEntry, StateDb } from "./state/db.ts";
+import type { KeyBindings } from "./bindings.ts";
+import type { BindingRow, LibraryEntry, StateDb } from "./state/db.ts";
 import type { Bot } from "./telegram.ts";
 import { masterKey, sealLibraryKey } from "./vault.ts";
 import * as zh from "./zh.ts";
@@ -47,12 +49,24 @@ export interface LibraryIntakeDeps {
   telegram?: Bot | null;
   /** Why the signer acts on nothing, or null: then no library request is decided either. */
   halted?: () => string | null;
+  /**
+   * The trade slots library keys fill. Without it no key is bound, as before bindings: a
+   * remove is never refused for a binding, and every status reports none.
+   */
+  bindings?: KeyBindings;
 }
 
 type Reported = NonNullable<LibraryStatus["reported"]>;
 
 type Outcome =
-  | { kind: "stored" | "removed"; entry: LibraryEntry; status: LibraryStatus }
+  | { kind: "stored"; entry: LibraryEntry; status: LibraryStatus }
+  | {
+      kind: "removed";
+      entry: LibraryEntry;
+      status: LibraryStatus;
+      /** The binding of a strategy that is off, which the removal ends. */
+      unbinds: BindingRow | null;
+    }
   | {
       kind: "refused";
       reason: string;
@@ -68,8 +82,10 @@ const NO_ANSWER = "OKX did not answer the key check";
 /** UTC, whole seconds, as every timestamp of the contracts. */
 const stamp = (d: Date): string => d.toISOString().replace(/\.\d{3}Z$/, "Z");
 
+type Bound = NonNullable<LibraryStatus["bound"]>;
+
 /** What OKX reported of a key, as the status shows it. Nothing a key can be rebuilt from. */
-function reportedOf(c: KeyConfig): Reported {
+export function reportedOf(c: KeyConfig): Reported {
   return {
     uid: c.uid,
     is_main: c.uid === "" || c.uid === c.mainUid,
@@ -79,6 +95,43 @@ function reportedOf(c: KeyConfig): Reported {
     acct_type: c.type ?? "",
   };
 }
+
+/**
+ * The status of a signer-held key as library_status.schema.json defines it, or null if it would
+ * not be valid. A refusal's labels are dropped rather than the refusal left unreported.
+ */
+export function libraryStatus(
+  keyId: string,
+  state: LibraryStatus["state"],
+  reason: string | null,
+  request: string,
+  reported: unknown,
+  checkedAt: Date,
+  bound: Bound | null = null,
+): LibraryStatus | null {
+  const make = (labels: unknown): LibraryStatus => ({
+    version: 1,
+    type: "library_status",
+    key_id: keyId,
+    holder: "signer",
+    venue: "okx",
+    state,
+    reason: reason === null ? null : reason.slice(0, 500),
+    checked_at: stamp(checkedAt),
+    request,
+    reported: labels as Reported | null,
+    bound: state === "refused" || state === "removed" ? null : bound,
+  });
+  const full = make(reported);
+  if (libraryStatusProblems(full).length === 0) return full;
+  if (state !== "refused") return null;
+  const bare = make(null);
+  return libraryStatusProblems(bare).length === 0 ? bare : null;
+}
+
+/** The status of an entry of the signer's own table, with the slot it fills. */
+export const entryStatus = (e: LibraryEntry, bound: Bound | null): LibraryStatus | null =>
+  libraryStatus(e.keyId, e.state, e.reason ?? null, e.request, e.reported, e.checkedAt, bound);
 
 export class LibraryIntake {
   private readonly deps: LibraryIntakeDeps;
@@ -95,7 +148,7 @@ export class LibraryIntake {
    */
   async start(): Promise<void> {
     for (const e of await this.deps.db.libraryEntries()) {
-      const status = this.status(e.keyId, e.state, null, e.request, e.reported, e.checkedAt);
+      const status = entryStatus(e, this.boundOf(e.keyId));
       if (status !== null) await this.deps.store.publishLibraryStatus(status);
       else this.deps.alerts.alert(`library key ${e.keyId.slice(0, 12)}: its status is not valid`);
     }
@@ -128,10 +181,17 @@ export class LibraryIntake {
       this.deps.alerts.alert(`library key request ${id}: refused: ${o.reason}`);
       return;
     }
-    await this.deps.db.commit({
+    const change = {
       vault: { used: [{ request: r.id, expiresAt: expiresAt() }] },
       library: [o.entry],
-    });
+    };
+    const bindings = this.deps.bindings;
+    if (o.kind === "removed" && o.unbinds !== null && bindings !== undefined) {
+      // The removal, its request used and the unbind's receipt, in one transaction.
+      await bindings.unbind(o.unbinds, "unbound: the key was removed from the library", change);
+    } else {
+      await this.deps.db.commit(change);
+    }
     await this.deps.store.publishLibraryStatus(o.status);
     await this.deps.store.deleteKeyRequest(r.pos);
     const fp = o.entry.keyId.slice(0, 12);
@@ -149,7 +209,13 @@ export class LibraryIntake {
    */
   private async holds(keyId: string): Promise<boolean> {
     const entries = await this.deps.db.libraryEntries();
-    return entries.some((e) => e.keyId === keyId && e.state === "stored");
+    return entries.some((e) => e.keyId === keyId && e.state !== "removed");
+  }
+
+  /** The slot the key fills, or null. */
+  private boundOf(keyId: string): Bound | null {
+    const b = this.deps.bindings?.boundTo(keyId) ?? null;
+    return b === null ? null : { strategy: b.strategy, slot: b.slot };
   }
 
   private async decide(r: StoredKeyRequest): Promise<Outcome> {
@@ -164,7 +230,7 @@ export class LibraryIntake {
       const status =
         keyId === null || !HASH.test(r.id)
           ? null
-          : this.status(keyId, "refused", reason, r.id, reported, now);
+          : libraryStatus(keyId, "refused", reason, r.id, reported, now);
       return { kind: "refused", reason, status, markUsed };
     };
 
@@ -175,6 +241,11 @@ export class LibraryIntake {
     const valid = body as LibraryKeyAdd | LibraryKeyRemove;
     if (valid.recipient !== "signer") return refuse(`addressed to the ${valid.recipient}`);
     if (Date.parse(valid.expires_at) <= now.getTime()) return refuse("expired");
+    // As for a registration: a signed record held back by the console and delivered much later
+    // is not acted on.
+    if (Date.parse(valid.expires_at) - now.getTime() > MAX_LIFETIME_MS) {
+      return refuse("expires too late");
+    }
     if (await this.deps.db.vaultUsed(r.id)) return refuse("request already used");
     if (!(await verifyApproval(r.id, r.assertion, this.deps.passkey))) {
       return refuse("passkey did not verify");
@@ -191,12 +262,12 @@ export class LibraryIntake {
     refuse: (reason: string, markUsed?: boolean) => Outcome,
   ): Promise<Outcome> {
     const held = (await this.deps.db.libraryEntries()).find(
-      (e) => e.keyId === body.key_id && e.state === "stored",
+      (e) => e.keyId === body.key_id && e.state !== "removed",
     );
     if (held === undefined) return refuse("the key is not in the library", true);
     const bound = this.boundKeyRefusal(body.key_id);
     if (bound !== null) return refuse(bound, true);
-    const status = this.status(body.key_id, "removed", null, request, held.reported, now);
+    const status = libraryStatus(body.key_id, "removed", null, request, held.reported, now);
     if (status === null) return refuse("the key's status is not valid", true);
     const entry: LibraryEntry = {
       keyId: body.key_id,
@@ -206,17 +277,22 @@ export class LibraryIntake {
       reported: held.reported,
       checkedAt: now,
     };
-    return { kind: "removed", entry, status };
+    return {
+      kind: "removed",
+      entry,
+      status,
+      unbinds: this.deps.bindings?.boundTo(body.key_id) ?? null,
+    };
   }
 
   /**
-   * Why a key may not be removed because a strategy's slot uses it, or null. There are no
-   * bindings yet (a later step), so no library key fills a slot and none is refused here. With
-   * bindings, a key bound to a slot of an enabled strategy is refused, and one bound to a
-   * strategy that is off is unbound with an `undone` receipt (contracts/README.md).
+   * Why a key may not be removed because a strategy's slot uses it, or null. A key bound to a
+   * slot of an enabled strategy stays: the human binds the slot to another key or takes the
+   * strategy off first. One bound to a strategy that is off is unbound with the removal, unless
+   * an order of that strategy is still at the venue, which only this key may query and cancel.
    */
-  private boundKeyRefusal(_keyId: string): string | null {
-    return null;
+  private boundKeyRefusal(keyId: string): string | null {
+    return this.deps.bindings?.removalRefusal(keyId) ?? null;
   }
 
   private async add(
@@ -239,12 +315,23 @@ export class LibraryIntake {
     }
     const opened = openedKeyProblem(body, key.apiKey);
     if (opened !== null) return refuse(opened, true);
-    const config = await this.deps.venues.venueFor(key).accountConfig();
-    if (config === null) return refuse(NO_ANSWER);
+    const answer = await this.deps.venues.venueFor(key).keyCheck();
+    if (answer.kind === "none") return refuse(NO_ANSWER);
+    // OKX said the key cannot be used: as definite as any other refusal.
+    if (answer.kind === "dead") return refuse(answer.reason, true);
+    const config = answer.config;
     const reported = reportedOf(config);
     const refusal = libraryKeyRefusal(config, egress);
     if (refusal !== null) return refuse(refusal, true, reported);
-    const status = this.status(body.key_id, "stored", null, request, reported, now);
+    const status = libraryStatus(
+      body.key_id,
+      "stored",
+      null,
+      request,
+      reported,
+      now,
+      this.boundOf(body.key_id),
+    );
     if (status === null) {
       return refuse("OKX's answer about the key is not one the library can report", true);
     }
@@ -257,37 +344,5 @@ export class LibraryIntake {
       checkedAt: now,
     };
     return { kind: "stored", entry, status };
-  }
-
-  /**
-   * The status of a key as library_status.schema.json defines it, or null if it would not be
-   * valid. A refusal's labels are dropped rather than the refusal left unreported.
-   */
-  private status(
-    keyId: string,
-    state: LibraryStatus["state"],
-    reason: string | null,
-    request: string,
-    reported: unknown,
-    checkedAt: Date,
-  ): LibraryStatus | null {
-    const make = (labels: unknown): LibraryStatus => ({
-      version: 1,
-      type: "library_status",
-      key_id: keyId,
-      holder: "signer",
-      venue: "okx",
-      state,
-      reason: reason === null ? null : reason.slice(0, 500),
-      checked_at: stamp(checkedAt),
-      request,
-      reported: labels as Reported | null,
-      bound: null,
-    });
-    const full = make(reported);
-    if (libraryStatusProblems(full).length === 0) return full;
-    if (state !== "refused") return null;
-    const bare = make(null);
-    return libraryStatusProblems(bare).length === 0 ? bare : null;
   }
 }

@@ -98,6 +98,42 @@ describe("OKX client", () => {
     });
   });
 
+  it.each([
+    ["null", "null"],
+    ["a list", "[]"],
+    ["code 0 without data", '{"code":"0","msg":""}'],
+    ["data an object", '{"code":"0","data":{"ordId":"1"}}'],
+    ["a row that is a string", '{"code":"0","data":["x"]}'],
+    ["the service did not finish", '{"code":"50004","msg":"timeout"}'],
+  ])("takes a send answered with %s as possibly placed, never as refused", async (_, raw) => {
+    const { v } = venue(() => new Response(raw, { status: 400 }));
+    expect(await v.place({ ...ref, side: "sell", size: "1", price: "1" })).toEqual({
+      kind: "unknown",
+    });
+  });
+
+  it("takes a send refused with a code and no data as refused", async () => {
+    const { v } = venue(() => json({ code: "50113", msg: "Invalid Sign" }, 401));
+    expect(await v.place({ ...ref, side: "sell", size: "1", price: "1" })).toEqual({
+      kind: "refused",
+      reason: "50113 Invalid Sign",
+    });
+  });
+
+  it.each([
+    ["null", "null"],
+    ["code 0 without data", '{"code":"0","msg":""}'],
+    ["data an object", '{"code":"0","data":{"ordId":"1"}}'],
+    ["a row that is a list", '{"code":"0","data":[["live"]]}'],
+    [
+      "a fill that is not a decimal",
+      '{"code":"0","data":[{"ordId":"1","state":"live","accFillSz":"x","avgPx":""}]}',
+    ],
+  ])("takes a query answered with %s as failed", async (_, raw) => {
+    const { v } = venue(() => new Response(raw, { status: 400 }));
+    expect(await v.query(ref)).toEqual({ kind: "failed" });
+  });
+
   it("reads order states", async () => {
     const row = (state: string, accFillSz: string, avgPx: string) =>
       venue(() => json({ code: "0", msg: "", data: [{ ordId: "7", state, accFillSz, avgPx }] })).v;

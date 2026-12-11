@@ -126,6 +126,58 @@ export const keyConfirm = (
     holdLine(holdSeconds),
   ].join("\n");
 
+/** One slot of a key binding as the human checks it during the hold. */
+export interface BoundSlot {
+  slot: string;
+  fingerprint: string;
+  /** The account OKX reported for the key, and the note the human gave it there. */
+  uid: string;
+  okxLabel: string;
+  /** The key the slot used until now: a fingerprint, "v2" for one entered by key request, or null. */
+  replaces: string | null;
+  /** Orders at the venue placed with the slot's last key, which this key will manage. */
+  orphans?: number;
+  /** That last key's fingerprint. */
+  oldFingerprint?: string;
+}
+
+/**
+ * A key binding: the strategy and its subaccount, then each slot with the fingerprint, UID and
+ * OKX note the signer itself holds for the key, never key material.
+ */
+export function bindingConfirm(
+  code: string,
+  body: { strategy: string; subaccount: string; subaccount_uid: string },
+  slots: BoundSlot[],
+  holdSeconds: number,
+): string {
+  const lines = [
+    `绑定交易密钥 ${code}`,
+    `策略 ${body.strategy} · 子账户 ${body.subaccount}（UID ${body.subaccount_uid}）`,
+  ];
+  for (const s of slots) {
+    const label = s.okxLabel === "" ? "" : ` · OKX 备注 ${oneLine(s.okxLabel, 100)}`;
+    const replaces =
+      s.replaces === null
+        ? ""
+        : s.replaces === "v2"
+          ? " · 替换原录入的密钥"
+          : ` · 替换 ${s.replaces}`;
+    lines.push(`密钥槽 ${s.slot}：指纹 ${s.fingerprint} · UID ${s.uid}${label}${replaces}`);
+    if ((s.orphans ?? 0) > 0) {
+      lines.push(
+        `交易所上有 ${s.orphans} 笔订单是用旧密钥 ${s.oldFingerprint ?? ""} 下的，将改用新密钥查询和撤销（OKX 是否允许尚未验证）`,
+      );
+    }
+  }
+  lines.push(holdLine(holdSeconds));
+  return lines.join("\n");
+}
+
+/** A binding ended: the slot waits for a new one. */
+export const unbound = (strategy: string, slot: string, fingerprint: string, why: string) =>
+  `密钥槽 ${strategy}/${slot} 已解除绑定（指纹 ${fingerprint}），需重新绑定：${oneLine(why)}`;
+
 export const resumeConfirm = (code: string, seen: string, holdSeconds: number) =>
   [`恢复签名机 ${code}`, `解除只减仓状态：${seen}`, holdLine(holdSeconds)].join("\n");
 

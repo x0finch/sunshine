@@ -511,6 +511,24 @@ describe("the key library", () => {
     expect(signer.rows).toEqual([{ id: "7".repeat(64) }, { id: "8".repeat(64) }]);
   });
 
+  it("routes a library request addressed to the supervisor to the supervisor alone", async () => {
+    await asRole(store.url, "item_console", insert, [
+      "6".repeat(64),
+      "supervisor",
+      "library",
+      { ...add, recipient: "supervisor" },
+      { ...envelope, recipient: "supervisor" },
+    ]);
+    const seen = async (role: string) =>
+      (await asRole(store.url, role, "SELECT id FROM key_requests WHERE id = $1", ["6".repeat(64)]))
+        .rows;
+    expect(await seen("item_supervisor")).toEqual([{ id: "6".repeat(64) }]);
+    expect(await seen("item_signer")).toEqual([]);
+    await asRole(store.url, "item_supervisor", "DELETE FROM key_requests WHERE id = $1", [
+      "6".repeat(64),
+    ]);
+  });
+
   it.each([
     ["an add without its envelope", "signer", "library", add, null],
     ["a remove with an envelope", "signer", "library", remove, envelope],
@@ -521,19 +539,47 @@ describe("the key library", () => {
       { ...add, recipient: "supervisor" },
       envelope,
     ],
-    [
-      "a library row to the supervisor, which does not take them yet",
-      "supervisor",
-      "library",
-      { ...add, recipient: "supervisor" },
-      envelope,
-    ],
     ["a library request under a slot's role", "signer", "main-trade", add, envelope],
     ["a version 2 key request without an envelope", "signer", "main-trade", { version: 2 }, null],
     ["a version 1 key request without an envelope", "signer", "trade", {}, null],
   ])("refuses %s", async (_, recipient, role, body, env) => {
     await expect(
       asRole(store.url, "item_console", insert, ["9".repeat(64), recipient, role, body, env]),
+    ).rejects.toThrow(/key_requests_route/);
+  });
+
+  const binding = {
+    type: "key_binding",
+    keys: { "main-trade": "a".repeat(64), "main-read": "b".repeat(64) },
+  };
+
+  it("routes a binding's rows, one per slot it names, each to its holder, without an envelope", async () => {
+    const id = "5".repeat(64);
+    await asRole(store.url, "item_console", insert, [id, "signer", "main-trade", binding, null]);
+    await asRole(store.url, "item_console", insert, [id, "supervisor", "main-read", binding, null]);
+    const roles = async (role: string) =>
+      (await asRole(store.url, role, "SELECT role FROM key_requests WHERE id = $1", [id])).rows;
+    expect(await roles("item_signer")).toEqual([{ role: "main-trade" }]);
+    expect(await roles("item_supervisor")).toEqual([{ role: "main-read" }]);
+    await asRole(store.url, "item_signer", "DELETE FROM key_requests WHERE id = $1", [id]);
+    await asRole(store.url, "item_supervisor", "DELETE FROM key_requests WHERE id = $1", [id]);
+  });
+
+  it.each([
+    ["a binding with an envelope", "signer", "main-trade", binding, envelope],
+    ["a binding row for a slot it does not name", "signer", "other-trade", binding, null],
+    ["a binding row under the library's role", "signer", "library", binding, null],
+    ["a binding to no holder", "engine", "main-trade", binding, null],
+    [
+      "a binding whose keys are not an object",
+      "signer",
+      "main-trade",
+      { ...binding, keys: ["main-trade"] },
+      null,
+    ],
+  ])("refuses %s", async (_, recipient, role, body, env) => {
+    await expect(
+      asRole(store.url, "item_console", insert, ["4".repeat(64), recipient, role, body, env]),
     ).rejects.toThrow(/key_requests_route/);
   });
 

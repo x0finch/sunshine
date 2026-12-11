@@ -1,17 +1,18 @@
 """The supervisor's key library: read-only keys a human adds and removes with the passkey.
 
-A library key belongs to no strategy; nothing here hands one to a strategy process. Each
-add or remove is a `library_key` record (contracts/README.md, "Key library") in the item
-store's `key_requests`, and every outcome is a status row the console reads.
+A library key belongs to no strategy until a key binding points a read slot at it
+(`arb.supervisor.bindings`). Each add or remove is a `library_key` record (contracts/README.md,
+"Key library") in the item store's `key_requests`, and every outcome is a status row the
+console reads.
 """
 
 from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
-from datetime import datetime
-from typing import Any, Protocol
+from dataclasses import dataclass, replace
+from datetime import datetime, timedelta
+from typing import TYPE_CHECKING, Any, Protocol
 
 import psycopg
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -20,13 +21,22 @@ from arb.items.contracts import library_key_problems, library_status_problems, o
 from arb.obs import zh
 from arb.supervisor import passkey
 from arb.supervisor.envelope import open_envelope
-from arb.supervisor.intake import KeyCheck, KeyRequestRow, library_read_key_refusal
+from arb.supervisor.intake import KeyAnswer, KeyCheck, KeyRequestRow, library_read_key_refusal
 from arb.supervisor.secrets import SecretStore
+
+if TYPE_CHECKING:
+    from arb.supervisor.bindings import KeyBindings
 
 log = logging.getLogger(__name__)
 
+# The longest a library add, remove or binding may stay usable, as for registrations and
+# resumes (strategies.py, resume.py): one the console held back is not acted on much later.
+MAX_LIFETIME = timedelta(minutes=15)
+NO_ANSWER = "OKX did not answer the key check"
+
 STATUS_COLUMNS = (
-    "key_id, state, reason, checked_at, request, uid, is_main, perm, ip, okx_label, acct_type"
+    "key_id, state, reason, checked_at, request, uid, is_main, perm, ip, okx_label, acct_type, "
+    "bound_strategy, bound_slot"
 )
 
 
@@ -50,6 +60,8 @@ class Status:
     checked_at: datetime
     request: str
     reported: Reported | None
+    # The strategy and read slot the key fills; only a stored key fills one.
+    bound: tuple[str, str] | None = None
 
     def record(self) -> dict[str, Any]:
         """The status as contracts/schemas/library_status.schema.json writes it."""
@@ -74,8 +86,9 @@ class Status:
                 "okx_label": r.okx_label,
                 "acct_type": r.acct_type,
             },
-            # Bindings are a later step: no library key fills a slot yet.
-            "bound": None,
+            "bound": None
+            if self.bound is None or self.state != "stored"
+            else {"strategy": self.bound[0], "slot": self.bound[1]},
         }
 
 
@@ -83,10 +96,10 @@ def _split(value: Any) -> tuple[str, ...]:
     return tuple(dict.fromkeys(p.strip() for p in str(value or "").split(",") if p.strip()))
 
 
-def reported(config: Mapping[str, Any] | None) -> Reported | None:
-    """The venue's answer as labels; None when it did not answer or its answer does not fit
-    the status contract."""
-    if config is None:
+def reported(config: KeyAnswer) -> Reported | None:
+    """The venue's answer as labels; None when it did not answer, said the key cannot be used,
+    or its answer does not fit the status contract."""
+    if not isinstance(config, Mapping):
         return None
     uid = str(config.get("uid", ""))
     labels = Reported(
@@ -102,20 +115,55 @@ def reported(config: Mapping[str, Any] | None) -> Reported | None:
     return labels if not library_status_problems(probe.record()) else None
 
 
+@dataclass(frozen=True)
+class Binding:
+    """A read slot of a strategy filled by a library key; ended ones are kept."""
+
+    strategy: str
+    slot: str
+    key_id: str
+    # The key binding that made it.
+    request: str
+    bound_at: datetime
+    ended_at: datetime | None = None
+    ended: str | None = None
+
+
 class LibraryTables(Protocol):
     def used(self, request_id: str) -> bool: ...
+    def mark_used(self, request_id: str, expires_at: datetime) -> None: ...
     def sealed(self) -> dict[str, str]: ...
     def statuses(self) -> list[Status]: ...
+    def bindings(self) -> list[Binding]:
+        """Every binding, ended ones included."""
+        ...
+
+    def applied(self, request_id: str) -> bool:
+        """Whether a binding with this id was ever applied here."""
+        ...
+
     def store(self, sealed: str, status: Status, expires_at: datetime) -> None:
         """Hold the sealed key, mark the request used and write its status, all or nothing."""
         ...
 
-    def remove(self, status: Status, expires_at: datetime) -> None:
-        """Drop the sealed key, mark the request used and write its status, all or nothing."""
+    def remove(self, status: Status, expires_at: datetime, ended: Binding | None = None) -> None:
+        """Drop the sealed key, mark the request used, write its status and end the binding
+        it filled, all or nothing."""
         ...
 
     def report(self, status: Status) -> None:
         """Write a status for a key that is not held; a held key's row stays as it is."""
+        ...
+
+    def bind(
+        self, rows: list[Binding], statuses: list[Status], request_id: str, expires_at: datetime
+    ) -> None:
+        """Write the bindings (one per slot, replacing the slot's last) and the held keys'
+        statuses, and mark the request used, all or nothing."""
+        ...
+
+    def update(self, statuses: list[Status], ended: list[Binding]) -> None:
+        """Write held keys' statuses and end bindings, all or nothing."""
         ...
 
 
@@ -126,12 +174,13 @@ def _status_row(s: Status) -> tuple[Any, ...]:
         if r is None
         else (r.uid, r.is_main, list(r.perm), list(r.ip), r.okx_label, r.acct_type)
     )
-    return (s.key_id, s.state, s.reason, s.checked_at, s.request, *labels)
+    bound = (None, None) if s.bound is None or s.state != "stored" else s.bound
+    return (s.key_id, s.state, s.reason, s.checked_at, s.request, *labels, *bound)
 
 
 _UPSERT_STATUS = (
     f"INSERT INTO library_status ({STATUS_COLUMNS}) "
-    "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (key_id) DO UPDATE SET "
+    "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (key_id) DO UPDATE SET "
     + ", ".join(f"{c}=EXCLUDED.{c}" for c in STATUS_COLUMNS.split(", ")[1:])
 )
 
@@ -165,9 +214,35 @@ class PgLibraryTables:
                     None
                     if r[5] is None
                     else Reported(r[5], r[6], tuple(r[7]), tuple(r[8]), r[9], r[10]),
+                    None if r[11] is None else (r[11], r[12]),
                 )
                 for r in rows.fetchall()
             ]
+
+    def mark_used(self, request_id: str, expires_at: datetime) -> None:
+        with psycopg.connect(self._dsn) as conn:
+            self._mark_used(conn, request_id, expires_at)
+
+    def applied(self, request_id: str) -> bool:
+        with psycopg.connect(self._dsn) as conn:
+            r = conn.execute("SELECT 1 FROM key_bindings_applied WHERE request=%s", (request_id,))
+            return r.fetchone() is not None
+
+    def bindings(self) -> list[Binding]:
+        with psycopg.connect(self._dsn) as conn:
+            rows = conn.execute(
+                "SELECT strategy, slot, key_id, request, bound_at, ended_at, ended "
+                "FROM key_bindings ORDER BY 1, 2"
+            ).fetchall()
+        return [Binding(*r) for r in rows]
+
+    @staticmethod
+    def _end(conn: psycopg.Connection[Any], b: Binding) -> None:
+        conn.execute(
+            "UPDATE key_bindings SET ended_at=%s, ended=%s "
+            "WHERE strategy=%s AND slot=%s AND request=%s AND ended_at IS NULL",
+            (b.ended_at, b.ended, b.strategy, b.slot, b.request),
+        )
 
     @staticmethod
     def _mark_used(conn: psycopg.Connection[Any], request_id: str, expires_at: datetime) -> None:
@@ -188,8 +263,10 @@ class PgLibraryTables:
             )
             self._mark_used(conn, status.request, expires_at)
 
-    def remove(self, status: Status, expires_at: datetime) -> None:
+    def remove(self, status: Status, expires_at: datetime, ended: Binding | None = None) -> None:
         with psycopg.connect(self._dsn) as conn:
+            if ended is not None:
+                self._end(conn, ended)
             conn.execute("DELETE FROM library_keys WHERE key_id=%s", (status.key_id,))
             conn.execute(_UPSERT_STATUS, _status_row(status))
             self._mark_used(conn, status.request, expires_at)
@@ -204,6 +281,35 @@ class PgLibraryTables:
             if held is None:
                 conn.execute(_UPSERT_STATUS, _status_row(status))
 
+    def bind(
+        self, rows: list[Binding], statuses: list[Status], request_id: str, expires_at: datetime
+    ) -> None:
+        with psycopg.connect(self._dsn) as conn:
+            for s in statuses:
+                conn.execute(_UPSERT_STATUS, _status_row(s))
+            for b in rows:
+                conn.execute(
+                    "INSERT INTO key_bindings (strategy, slot, key_id, request, bound_at) "
+                    "VALUES (%s,%s,%s,%s,%s) ON CONFLICT (strategy, slot) DO UPDATE SET "
+                    "key_id=EXCLUDED.key_id, request=EXCLUDED.request, "
+                    "bound_at=EXCLUDED.bound_at, ended_at=NULL, ended=NULL",
+                    (b.strategy, b.slot, b.key_id, b.request, b.bound_at),
+                )
+            if rows:
+                conn.execute(
+                    "INSERT INTO key_bindings_applied (request, applied_at) VALUES (%s,%s) "
+                    "ON CONFLICT DO NOTHING",
+                    (request_id, rows[0].bound_at),
+                )
+            self._mark_used(conn, request_id, expires_at)
+
+    def update(self, statuses: list[Status], ended: list[Binding]) -> None:
+        with psycopg.connect(self._dsn) as conn:
+            for b in ended:
+                self._end(conn, b)
+            for s in statuses:
+                conn.execute(_UPSERT_STATUS, _status_row(s))
+
 
 class LibraryIntake:
     """Adds and removes read-only keys addressed to the supervisor, each signed by the human."""
@@ -217,6 +323,7 @@ class LibraryIntake:
         now: Callable[[], datetime],
         check_key: KeyCheck,
         alert: Callable[[str], None],
+        bindings: KeyBindings | None = None,
     ) -> None:
         self._tables = tables
         self._secrets = secrets
@@ -226,6 +333,8 @@ class LibraryIntake:
         # The venue's own word on a key, asked before it is stored.
         self._check_key = check_key
         self._alert = alert
+        # The slots library keys fill; None before bindings are wired in.
+        self.bindings = bindings
 
     @staticmethod
     def is_library(row: KeyRequestRow) -> bool:
@@ -261,10 +370,14 @@ class LibraryIntake:
         expires = datetime.fromisoformat(body["expires_at"].replace("Z", "+00:00"))
         if expires <= self._now():
             return self._refused(row, key_id, "expired")
+        if expires - self._now() > MAX_LIFETIME:
+            return self._refused(row, key_id, "expires too late")
         if self._tables.used(row.id):
             return self._refused(row, key_id, "request already used")
         if not passkey.verify(row.id, row.assertion, self._passkey):
             return self._refused(row, key_id, "passkey did not verify")
+        # The human signed it: from here a refusal uses the request up, unless OKX did not
+        # answer, as at the signer.
         if body["action"] == "remove":
             return self._remove(row, key_id, expires)
         if row.envelope is None:
@@ -277,37 +390,60 @@ class LibraryIntake:
         try:
             key = open_envelope(envelope, self._key, "supervisor")
         except Exception:
-            return self._refused(row, key_id, "envelope did not open")
+            return self._refused(row, key_id, "envelope did not open", used=expires)
         problem = opened_key_problem(row.body, key.api_key)
         if problem is not None:
-            return self._refused(row, key_id, problem)
+            return self._refused(row, key_id, problem, used=expires)
         config = self._check_key(key)
+        if config is None:
+            # Not used up: the venue not answering may pass on a later attempt.
+            return self._refused(row, key_id, NO_ANSWER)
         labels = reported(config)
         refusal = library_read_key_refusal(config)
         if refusal is None and labels is None:
             refusal = "OKX's answer about the key does not fit the status contract"
         if refusal is not None:
-            # Not marked used: the venue not answering may pass on a later attempt.
-            return self._refused(row, key_id, refusal, labels)
-        status = Status(key_id, "stored", None, self._now(), row.id, labels)
+            return self._refused(row, key_id, refusal, labels, used=expires)
+        bound = None if self.bindings is None else self.bindings.active_for(key_id)
+        status = Status(
+            key_id,
+            "stored",
+            None,
+            self._now(),
+            row.id,
+            labels,
+            None if bound is None else (bound.strategy, bound.slot),
+        )
         self._tables.store(self._secrets.seal_library_key(key_id, key), status, expires)
         return f"library key {key.fingerprint()} stored"
 
     def _bound_refusal(self, key_id: str) -> str | None:
-        """Why the key may not be removed while a slot uses it, or None.
-
-        No library key is bound to a slot yet (bindings are a later step), so there is nothing
-        to refuse here; that step refuses removing a key bound to an enabled strategy's slot.
-        """
-        return None
+        """Why the key may not be removed while a slot uses it, or None: a key filling a slot
+        of an enabled strategy stays until the human binds that slot to another key or takes
+        the strategy off."""
+        return None if self.bindings is None else self.bindings.removal_refusal(key_id)
 
     def _remove(self, row: KeyRequestRow, key_id: str, expires: datetime) -> str:
         refusal = self._bound_refusal(key_id)
         if refusal is not None:
-            return self._refused(row, key_id, refusal)
+            # Used up: replayed after the strategy is taken off, it would remove the key
+            # without a fresh signature.
+            return self._refused(row, key_id, refusal, used=expires)
         held = key_id in self._tables.sealed()
         reason = None if held else "the key was not in the library"
-        self._tables.remove(Status(key_id, "removed", reason, self._now(), row.id, None), expires)
+        bound = None if self.bindings is None else self.bindings.active_for(key_id)
+        ended = (
+            None
+            if bound is None
+            else replace(
+                bound, ended_at=self._now(), ended="unbound: the key was removed from the library"
+            )
+        )
+        self._tables.remove(
+            Status(key_id, "removed", reason, self._now(), row.id, None), expires, ended
+        )
+        if ended is not None and self.bindings is not None:
+            self.bindings.ended(ended)
         return f"library key {key_id[:12]} " + ("removed" if held else f"not removed: {reason}")
 
     def _refused(
@@ -316,10 +452,14 @@ class LibraryIntake:
         key_id: str | None,
         reason: str,
         labels: Reported | None = None,
+        used: datetime | None = None,
     ) -> str:
         """A refusal stores nothing. It is a status row only for a well-formed request to the
         supervisor about a key it does not hold: an unchecked record never changes what a held
-        key's row says."""
+        key's row says. `used`, the request's expiry, uses the request up: given once the
+        passkey verified, it never passes later."""
+        if used is not None:
+            self._tables.mark_used(row.id, used)
         if key_id is not None:
             status = Status(key_id, "refused", reason, self._now(), row.id, labels)
             # Off the key's path: the request is refused whether or not this is recorded.

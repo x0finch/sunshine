@@ -1028,6 +1028,62 @@ describe("a strategy's state, as the human and its agent read it", () => {
     expect(await s.humanStrategy(m.id)).toMatchObject({ running: false });
   });
 
+  test("a slot whose library binding ended waits again, its version 2 key unused", async () => {
+    const s = service();
+    const m = await submitted();
+    const h = manifestHash(m);
+    await console_.requestEnable("agent-a", { strategy: m.id, manifest: h });
+    const first = await buildEnableV2(m, ITEM_KEY);
+    await console_.register({ registration: first, assertion: ASSERTION });
+    await host.decision("applied", { strategy: m.id, registration: first.id });
+    await supervisor(m.id, true, h, first.id);
+    await main(
+      "INSERT INTO strategy_secrets (strategy, kind, sealed, public_info) VALUES ($1, 'okx_read:main-read', 'SEALED', 'fp0123456789')",
+      [m.id],
+    );
+    // The trade slot bound to a library key at the signer: applied, then unbound.
+    const trade = { strategy: m.id, key_request: "7d".repeat(32), slot: "main-trade" };
+    await host.decision("held", trade, { hold_ends: "2026-12-09T00:20:00Z" });
+    await host.decision("applied", trade, { detail: "trade key 1bd7ab77b93b bound to main-trade" });
+    expect(await stateOf(s, m.id)).toEqual({ state: "running", slots: [] });
+    await host.decision("undone", trade, {
+      detail: "unbound: the venue refused the key: the key can withdraw",
+    });
+    expect(await stateOf(s, m.id)).toEqual({ state: "waiting_for_keys", slots: ["main-trade"] });
+    await host.decision("applied", { ...trade, key_request: "7e".repeat(32) }, { detail: "x" });
+    expect(await stateOf(s, m.id)).toEqual({ state: "running", slots: [] });
+
+    // The read slot bound at the supervisor: in use while its key is stored, then never the
+    // version 2 key again once the binding ended.
+    const key = "3a".repeat(32);
+    await main(
+      "INSERT INTO library_status (key_id, state, checked_at, request, uid, is_main, perm, ip, okx_label, acct_type) VALUES ($1, 'stored', now(), $1, '448811', false, '{read_only}', '{}', 'sun-read', '1')",
+      [key],
+    );
+    await main(
+      "INSERT INTO key_bindings (strategy, slot, key_id, request, bound_at) VALUES ($1, 'main-read', $2, $2, now())",
+      [m.id, key],
+    );
+    expect(await stateOf(s, m.id)).toEqual({ state: "running", slots: [] });
+    expect((await console_.agentStrategy("agent-a", m.id)).readKeys).toEqual({ "main-read": true });
+    await main(
+      "UPDATE library_status SET state = 'venue_refused', reason = 'x' WHERE key_id = $1",
+      [key],
+    );
+    expect(await stateOf(s, m.id)).toEqual({ state: "waiting_for_keys", slots: ["main-read"] });
+    await main("UPDATE library_status SET state = 'stored', reason = NULL WHERE key_id = $1", [
+      key,
+    ]);
+    await main(
+      "UPDATE key_bindings SET ended_at = now(), ended = 'unbound: removed' WHERE key_id = $1",
+      [key],
+    );
+    expect(await stateOf(s, m.id)).toEqual({ state: "waiting_for_keys", slots: ["main-read"] });
+    expect((await console_.agentStrategy("agent-a", m.id)).readKeys).toEqual({
+      "main-read": false,
+    });
+  });
+
   test("a second version goes from new_version to held through the console, the first still running (#48 B7)", async () => {
     const s = service();
     const m = await submitted();

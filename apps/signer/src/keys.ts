@@ -15,6 +15,7 @@ import type { OkxVenue, VenueBook } from "./okx.ts";
 import { tradeKeyRefusal } from "./okx.ts";
 import { verifyApproval, type PasskeyConfig } from "./passkey.ts";
 import {
+  isBindingRequest,
   isLibraryRequest,
   keyName,
   type Alerts,
@@ -63,6 +64,11 @@ export interface KeyIntakeDeps {
   record?: (fields: DecisionFields, also: Change) => Promise<void>;
   /** Why the signer acts on nothing, or null: then no key is decided either. */
   halted?: () => string | null;
+  /**
+   * Whether a strategy's slot was ever bound to a key of the key library (bindings.ts). Such a
+   * slot never takes or uses a key of this version again: its binding replaced it.
+   */
+  everBound?: (strategy: string, slot: string) => boolean;
 }
 
 const isKeyRequestV2 = validator("key_request.v2");
@@ -211,6 +217,20 @@ function uidsByKeyName(manifests: Manifest[]): Map<string, string> {
   return uids;
 }
 
+/** The key names of slots a binding of the key library took over: never used from the vault. */
+function boundNames(
+  manifests: Manifest[],
+  everBound: ((strategy: string, slot: string) => boolean) | undefined,
+): Set<string> {
+  const names = new Set<string>();
+  for (const m of manifests) {
+    for (const k of m.keys) {
+      if (everBound?.(m.id, k.slot) === true) names.add(keyName(m.subaccount, k.slot));
+    }
+  }
+  return names;
+}
+
 /** A request names its version; version 1 is retired. */
 const isV2 = (r: StoredKeyRequest) => (r.body as { version?: unknown } | null)?.version === 2;
 
@@ -245,8 +265,11 @@ export class KeyIntake {
     // waits again, instead of being refused for want of it.
     await this.readPending();
     const { vault, venues, alerts } = this.deps;
-    const uids = uidsByKeyName(Object.values((await this.deps.approved?.()) ?? {}));
+    const manifests = Object.values((await this.deps.approved?.()) ?? {});
+    const uids = uidsByKeyName(manifests);
+    const bound = boundNames(manifests, this.deps.everBound);
     for (const [name, fp] of Object.entries(await vault.fingerprints())) {
+      if (bound.has(name)) continue;
       const key = await vault.get(name);
       if (key === null) continue;
       const venue = venues.venueFor(key);
@@ -284,8 +307,9 @@ export class KeyIntake {
       }
     }
     for (const r of await this.deps.store.keyRequests()) {
-      // Key library adds and removes share the table; library.ts decides them.
-      if (isLibraryRequest(r)) continue;
+      // Key library adds, removes and bindings share the table; library.ts and bindings.ts
+      // decide them.
+      if (isLibraryRequest(r) || isBindingRequest(r)) continue;
       const state = this.stateOf(r);
       if (state.matches("received") || state.matches("waitingForRegistration")) {
         if (await this.waitsForRegistration(r)) {
@@ -466,6 +490,9 @@ export class KeyIntake {
     const slot = manifest.keys.find((k) => k.slot === r.role);
     if (slot === undefined) return `slot ${r.role} is not in the approved manifest`;
     if (slot.permission !== "trade") return `slot ${r.role} is not a trade slot`;
+    if (this.deps.everBound?.(body.strategy, r.role) === true) {
+      return `slot ${r.role} is bound to the key library: bind a library key to it instead`;
+    }
     const check = checkRequestV2(r.id, body, slot, r.envelope as Envelope, this.deps.now());
     return check.ok ? null : check.reason;
   }

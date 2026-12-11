@@ -14,6 +14,7 @@ import httpx
 
 from arb.core.quote_board import Snapshot
 from arb.core.types import DailyPrice, OptionContract, OptionKind, OptionQuote
+from arb.items.contracts import okx_dead_key_codes
 
 BASE_URL = "https://www.okx.com"
 HTTP_TIMEOUT_SECS = 10.0
@@ -96,8 +97,20 @@ def auth_headers(api_key: str, secret: str, passphrase: str, request_path: str) 
     }
 
 
-def key_config(api_key: str, secret: str, passphrase: str, demo: bool) -> dict[str, Any] | None:
-    """What the venue says of a key it is given (`/api/v5/account/config`); None without an answer.
+@dataclass(frozen=True)
+class DeadKey:
+    """OKX's definite word that a key cannot be used: revoked, unknown, frozen, its IP list not
+    admitting this machine (contracts/okx_key_errors.json). `reason` names which."""
+
+    reason: str
+
+
+def key_config(
+    api_key: str, secret: str, passphrase: str, demo: bool
+) -> dict[str, Any] | DeadKey | None:
+    """What the venue says of a key it is given (`/api/v5/account/config`): its account, a
+    `DeadKey`, or None without an answer (no connection, a timeout, an HTTP 5xx, or any error
+    code not in contracts/okx_key_errors.json, such as a rate limit).
 
     Used before a key is stored, so the key is passed in and kept nowhere.
     """
@@ -114,10 +127,19 @@ def key_config(api_key: str, secret: str, passphrase: str, demo: bool) -> dict[s
         body = response.json()
     except (httpx.HTTPError, ValueError):
         return None
-    if response.status_code != 200 or body.get("code") != "0" or not body.get("data"):
+    if response.status_code >= 500 or not isinstance(body, dict):
         return None
-    row: dict[str, Any] = body["data"][0]
-    return row
+    code = str(body.get("code"))
+    if response.status_code == 200 and code == "0":
+        data = body.get("data")
+        # A body of another shape says nothing about the key.
+        if isinstance(data, list) and data and isinstance(data[0], dict):
+            row: dict[str, Any] = data[0]
+            return row
+        return None
+    # OKX answers a refused key with an HTTP 401 and its code in the body.
+    dead = okx_dead_key_codes().get(code)
+    return None if dead is None else DeadKey(dead)
 
 
 class OkxRest:

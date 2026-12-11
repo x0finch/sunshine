@@ -73,14 +73,22 @@ async function setup(over: Partial<LibraryIntakeDeps> = {}, db?: StateDb) {
   const store = new Store();
   const alerts: string[] = [];
   const calls: string[] = [];
-  const venue: { answer: Account | null } = { answer: { ...SUBACCOUNT } };
+  // An account; an OKX error code; null: OKX does not answer (an HTTP 503); or a raw body.
+  const venue: { answer: Account | string | null | { raw: string; status: number } } = {
+    answer: { ...SUBACCOUNT },
+  };
   const venues = new VenueBook({
     demo: true,
     fetch: (async (url: string) => {
       calls.push(new URL(url).pathname);
+      if (venue.answer === null) return new Response("", { status: 503 });
+      if ("raw" in Object(venue.answer)) {
+        const { raw, status } = venue.answer as { raw: string; status: number };
+        return new Response(raw, { status });
+      }
       const body =
-        venue.answer === null
-          ? { code: "50111", msg: "Invalid OK-ACCESS-KEY", data: [] }
+        typeof venue.answer === "string"
+          ? { code: venue.answer, msg: "", data: [] }
           : { code: "0", msg: "", data: [venue.answer] };
       return new Response(JSON.stringify(body));
     }) as typeof fetch,
@@ -280,15 +288,75 @@ describe("the key library at the signer: an add", () => {
     ],
   ])("refuses %s, with OKX's labels in its status", async (_, answer, why) => {
     const t = await setup();
-    Object.assign(t.venue.answer!, answer);
+    const account = { ...SUBACCOUNT, ...answer };
+    t.venue.answer = account;
     t.add();
     const status = await refused(t, why);
-    expect(status.reported?.uid).toBe(t.venue.answer!.uid);
+    expect(status.reported?.uid).toBe(account.uid);
+  });
+
+  it.each([
+    ["50111", "OKX does not know the key"],
+    ["50119", "OKX says the key does not exist"],
+    ["50110", "the key's IP whitelist does not admit this machine"],
+    ["50105", "OKX says the key's passphrase is wrong"],
+  ])("refuses a key OKX answers with %s, and the request is used up", async (code, why) => {
+    const t = await setup();
+    t.venue.answer = code;
+    const row = t.add();
+    await refused(t, why);
+    t.venue.answer = { ...SUBACCOUNT };
+    t.store.rows.push(row);
+    await t.library.tick();
+    expect(t.store.status.get(ID)).toMatchObject({
+      state: "refused",
+      reason: "request already used",
+    });
+  });
+
+  it.each(["null", "[]", '"x"', '{"code":"0","data":[null]}', '{"code":"0","data":null}'])(
+    "takes a body that is not OKX's envelope (%s) as no answer",
+    async (raw) => {
+      const t = await setup();
+      t.venue.answer = { raw, status: 401 };
+      const row = t.add();
+      await refused(t, "OKX did not answer the key check");
+      t.venue.answer = { ...SUBACCOUNT };
+      t.store.rows.push(row);
+      await t.library.tick();
+      expect(t.store.status.get(ID)?.state).toBe("stored");
+    },
+  );
+
+  it("takes any other OKX error code as no answer: the request is not used up", async () => {
+    const t = await setup();
+    // 50011: rate limit reached.
+    t.venue.answer = "50011";
+    const row = t.add();
+    await refused(t, "OKX did not answer the key check");
+    t.venue.answer = { ...SUBACCOUNT };
+    t.store.rows.push(row);
+    await t.library.tick();
+    expect(t.store.status.get(ID)?.state).toBe("stored");
+  });
+
+  it("refuses an add or remove that expires more than 15 minutes ahead, before asking OKX", async () => {
+    const t = await setup();
+    t.add({ expires_at: "2026-12-11T09:15:01Z" });
+    await refused(t, "expires too late");
+    t.add({ expires_at: "2026-12-11T09:15:00Z", nonce: "34".repeat(16) });
+    await t.library.tick();
+    expect(t.store.status.get(ID)?.state).toBe("stored");
+    t.remove({ expires_at: "2026-12-12T09:00:00Z" });
+    await t.library.tick();
+    expect(t.alerts.at(-1)).toMatch("expires too late");
+    expect(t.store.status.get(ID)?.state).toBe("stored");
+    expect(t.calls).toEqual(["/api/v5/account/config"]);
   });
 
   it("takes a key bound to every egress IP, in any order", async () => {
     const t = await setup({ egressIps: [EGRESS, "2001:db8::1"] });
-    t.venue.answer!.ip = `2001:DB8::1, ${EGRESS}`;
+    t.venue.answer = { ...SUBACCOUNT, ip: `2001:DB8::1, ${EGRESS}` };
     t.add();
     await t.library.tick();
     expect(t.store.status.get(ID)?.state).toBe("stored");

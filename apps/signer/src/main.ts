@@ -7,6 +7,7 @@ import { privateKeyFromSeedHex } from "./codec.ts";
 import { configFromEnv, loadConfig } from "./config.ts";
 import { intakeKeyFromBase64 } from "./intake.ts";
 import { SignerResumes } from "./resume.ts";
+import { KeyBindings } from "./bindings.ts";
 import { KeyIntake } from "./keys.ts";
 import { LibraryIntake } from "./library.ts";
 import { keyName } from "./ports.ts";
@@ -77,6 +78,26 @@ async function open() {
     vault: process.env.SIGNER_VAULT_PATH,
   });
   if (imported !== null) console.log(`signer state: ${imported}`);
+  // Which library key fills each trade slot, by a human's passkey-signed binding.
+  const b = new KeyBindings({
+    store,
+    db,
+    masterKey,
+    venues,
+    passkey: config.passkey,
+    egressIps: config.egressIps,
+    liveManifest: (name) => s.manifest(name),
+    approved: () => db.approved(),
+    registering: (name) => s.registering(name),
+    ordersAtVenue: (name, slot) => s.ordersAtVenue(name, slot),
+    record: (fields, also) => s.recordAll(fields, also),
+    alerts,
+    now: () => new Date(),
+    telegram: bot,
+    holdMs: config.holdMs,
+    halted: () => s.halted,
+  });
+  await b.load();
   const k = new KeyIntake({
     store,
     vault: new DbVault(db, masterKey),
@@ -93,6 +114,7 @@ async function open() {
     holdMs: config.holdMs,
     record: (fields, also) => s.record(fields, also),
     halted: () => s.halted,
+    everBound: (name, slot) => b.everBound(name, slot),
   });
   const s: Signer = new Signer({
     store,
@@ -107,9 +129,10 @@ async function open() {
     now: () => new Date(),
     telegram: bot,
     holdMs: config.holdMs,
-    heldElsewhere: (id) => k.holds(id) || r.holds(id),
+    heldElsewhere: (id) => k.holds(id) || r.holds(id) || b.holds(id),
     tradeKeyHeld: (subaccount, slot) => venues.has(keyName(subaccount, slot)),
-    tradeKeyPending: (strategy, slot) => k.pendingFor(strategy, slot),
+    tradeKeyPending: (strategy, slot) =>
+      k.pendingFor(strategy, slot) || b.pendingFor(strategy, slot),
   });
   const r = new SignerResumes({
     store,
@@ -121,7 +144,7 @@ async function open() {
     telegram: bot,
     holdMs: config.holdMs,
   });
-  // The key library: adds and removes of trade keys. No library key is used for orders yet.
+  // The key library: adds and removes of trade keys; a key is used only once bound to a slot.
   const l = new LibraryIntake({
     store,
     db,
@@ -134,8 +157,11 @@ async function open() {
     now: () => new Date(),
     telegram: bot,
     halted: () => s.halted,
+    bindings: b,
   });
+  // The keys first, so an item that waited for its slot's key finds it in use.
   await k.start();
+  await b.start();
   await s.start();
   await l.start();
   signer = s;
@@ -152,6 +178,7 @@ async function open() {
     tick: async () => {
       await k.tick();
       await l.tick();
+      await b.tick();
       await r.tick();
       await s.tick();
     },

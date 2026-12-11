@@ -7,8 +7,10 @@
 - `<id>`: the hosted code, confined (`sandbox.confine`): its own uid, no network but the two
   sockets, its code read-only at the approved hash, its read-only key and nothing else.
 
-None starts until the manifest's every read slot holds a key, and the code does not start
-until the warden and the proxy are listening.
+None starts until the manifest's every read slot has a key in use (`ReadKeys`: the library key
+bound to it, or for a slot never bound the key request version 2 key), and the code does not
+start until the warden and the proxy are listening. Only the strategy's own slots' keys reach
+its processes.
 """
 
 from __future__ import annotations
@@ -20,6 +22,7 @@ import shutil
 import sys
 from collections.abc import Callable, Mapping
 from pathlib import Path
+from typing import Any
 
 from arb.config import CONFIG_DIR
 from arb.hosted.fake_okx import WS_URL
@@ -27,6 +30,7 @@ from arb.items.contracts import read_slots
 from arb.rehearsal import REHEARSAL, refuse_outside_rehearsal
 from arb.supervisor import sandbox
 from arb.supervisor.agents import AgentRun, ManifestStore, prepare, stored_manifest
+from arb.supervisor.bindings import ReadKeys
 from arb.supervisor.cgroups import Cgroups, Group
 from arb.supervisor.procs import Supervisor, child_env
 from arb.supervisor.secrets import SecretStore
@@ -49,8 +53,10 @@ class HostedLauncher:
         python: str = sys.executable,
         limits: sandbox.Limits | None = None,
         metrics_port: Callable[[str], int] | None = None,
+        read_keys: ReadKeys | None = None,
     ) -> None:
         self._supervisor = supervisor
+        self._read_keys = read_keys or ReadKeys(secrets, None)
         # The warden's metrics port, one per strategy; None serves no metrics.
         self._metrics_port = metrics_port
         self._manifests = manifests
@@ -189,7 +195,8 @@ class HostedLauncher:
             strategy.approved_hash,
             strategy.subaccount,
             self._manifests,
-            lambda slot: self._secrets.has_read_key(strategy.id, slot),
+            lambda slot: self._read_keys.version_2(strategy.id, slot),
+            lambda slot: self._read_keys.binding(strategy.id, slot),
         )
         if isinstance(run, str):
             self._say(strategy.id, run)
@@ -204,16 +211,7 @@ class HostedLauncher:
         return run
 
     def _read_key(self, strategy: str, run: AgentRun) -> dict[str, str]:
-        # The first read slot's key, for the gate's own reads and the code's market data.
-        slot = read_slots(run.manifest)[0]
-        key = self._secrets.read_key(strategy, slot)
-        if key is None:
-            return {}
-        return {
-            "OKX_API_KEY": key.api_key,
-            "OKX_API_SECRET": key.secret,
-            "OKX_API_PASSPHRASE": key.passphrase,
-        }
+        return read_key_env(self._read_keys, strategy, run.manifest)
 
     def stop(self, strategy: str) -> None:
         # The code first, its warden next, the proxy last: a warden stopped under running
@@ -239,6 +237,20 @@ class HostedLauncher:
         """After a key change: the code and the warden start again with the new key."""
         for name in self._supervisor.of(strategy):
             self._supervisor.restart(name)
+
+
+def read_key_env(read_keys: ReadKeys, strategy: str, manifest: Mapping[str, Any]) -> dict[str, str]:
+    """What a strategy's process is handed of its keys: its first read slot's key, for the
+    gate's own reads and the code's market data; nothing while that slot has none."""
+    slot = read_slots(manifest)[0]
+    key = read_keys.read_key(strategy, slot)
+    if key is None:
+        return {}
+    return {
+        "OKX_API_KEY": key.api_key,
+        "OKX_API_SECRET": key.secret,
+        "OKX_API_PASSPHRASE": key.passphrase,
+    }
 
 
 CA = "venue-ca.pem"

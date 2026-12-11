@@ -57,6 +57,27 @@
       "when": 1796956957540,
       "tag": "0007_library_keys",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796958508661,
+      "tag": "0008_bindings",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796964284981,
+      "tag": "0009_applied_bindings",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796965349402,
+      "tag": "0010_beside_key",
+      "breakpoints": true
     }
   ]
 }

@@ -40,6 +40,15 @@ def validator(name: str) -> jsonschema.Draft202012Validator:
     return jsonschema.Draft202012Validator(root, registry=registry)
 
 
+@functools.cache
+def okx_dead_key_codes() -> dict[str, str]:
+    """OKX's error codes that say a key cannot be used, each with the reason a holder gives
+    (contracts/okx_key_errors.json, quoted from OKX's API documentation). The signer reads the
+    same file."""
+    data = json.loads((CONTRACTS / "okx_key_errors.json").read_text())
+    return {code: c["reason"] for code, c in data["codes"].items()}
+
+
 def _schema_problems(name: str, record: Any) -> list[str]:
     return [
         f"{'/'.join(str(p) for p in e.absolute_path) or '.'}: {e.message}"

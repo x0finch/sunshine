@@ -18,11 +18,13 @@ from referencing import Registry, Resource
 
 from arb.items.contracts import manifest_hash, read_slots
 from arb.obs import zh
+from arb.runtime.okx_rest import DeadKey
 from arb.supervisor import passkey
 from arb.supervisor.envelope import ApiKey, check_request, open_envelope
 from arb.supervisor.secrets import SecretStore, SecretTables
 
 if TYPE_CHECKING:
+    from arb.supervisor.bindings import KeyBindings
     from arb.supervisor.library import LibraryIntake
 
 log = logging.getLogger(__name__)
@@ -103,24 +105,26 @@ class PgRefusals:
             )
 
 
-KeyCheck = Callable[[ApiKey], Mapping[str, Any] | None]
+# The venue's answer about a key: its account, a definite "cannot be used", or None.
+KeyAnswer = Mapping[str, Any] | DeadKey | None
+KeyCheck = Callable[[ApiKey], KeyAnswer]
 
 
-def read_key_refusal(config: Mapping[str, Any] | None, subaccount_uid: str) -> str | None:
+def read_key_refusal(config: KeyAnswer, subaccount_uid: str) -> str | None:
     """Why the venue's answer about a key rules it out of a read slot (docs/findings.md).
 
     `uid` is the account the key belongs to and `mainUid` its main account; the reason names
     which check failed and nothing the venue reported.
     """
     refusal = library_read_key_refusal(config)
-    if refusal is not None or config is None:
+    if refusal is not None or not isinstance(config, Mapping):
         return refusal
     if str(config.get("uid", "")) != subaccount_uid:
         return "the key is not of the manifest's subaccount (uid)"
     return None
 
 
-def library_read_key_refusal(config: Mapping[str, Any] | None) -> str | None:
+def library_read_key_refusal(config: KeyAnswer) -> str | None:
     """Why the venue's answer rules a key out of the supervisor's library, before any binding.
 
     A key sealed to the supervisor is read-only and a subaccount's; which subaccount is
@@ -128,6 +132,8 @@ def library_read_key_refusal(config: Mapping[str, Any] | None) -> str | None:
     """
     if config is None:
         return "OKX did not answer the key check"
+    if isinstance(config, DeadKey):
+        return config.reason
     perms = {p.strip() for p in str(config.get("perm", "")).split(",")}
     if "withdraw" in perms:
         return "the key can withdraw"
@@ -152,6 +158,11 @@ def contract_validator(name: str) -> jsonschema.Draft202012Validator:
     return jsonschema.Draft202012Validator(root, registry=registry)
 
 
+def is_binding(row: KeyRequestRow) -> bool:
+    """A key binding (key_binding.schema.json): one row per slot it names, sharing its id."""
+    return isinstance(row.body, dict) and row.body.get("type") == "key_binding"
+
+
 class ReadKeyIntake:
     def __init__(
         self,
@@ -166,6 +177,7 @@ class ReadKeyIntake:
         refusals: Refusals,
         alert: Callable[[str], None],
         library: LibraryIntake | None = None,
+        bindings: KeyBindings | None = None,
     ) -> None:
         self._requests = requests
         self._secrets = secrets
@@ -182,11 +194,26 @@ class ReadKeyIntake:
         self._alert = alert
         # Library adds and removes come through the same table; they change no strategy.
         self._library = library
+        # Key bindings too; the strategies they change are told by `KeyBindings.tick`.
+        self._bindings = bindings
 
     def tick(self) -> list[str]:
         """Handle every waiting request; returns the strategies whose read key changed."""
         changed: list[str] = []
-        for row in self._requests.rows():
+        rows = self._requests.rows()
+        decided: set[str] = set()
+        for row in rows:
+            if self._bindings is not None and is_binding(row):
+                if row.id in decided:
+                    continue
+                decided.add(row.id)
+                # One binding, every row of it that reached the supervisor, decided at once.
+                group = [r for r in rows if r.id == row.id and is_binding(r)]
+                outcome = self._bindings.handle(group)
+                for r in group:
+                    self._requests.delete(r.pos)
+                log.warning(f"key binding {row.id[:12]}: {outcome}")
+                continue
             if self._library is not None and self._library.is_library(row):
                 # Handled either way, like a key request: a refused request is not retried.
                 outcome = self._library.handle(row)
@@ -236,6 +263,11 @@ class ReadKeyIntake:
             return f"refused: {body['subaccount']} is not the manifest's subaccount", None
         if slot not in read_slots(manifest):
             return f"refused: slot {slot} is not a read slot of the approved manifest", None
+        if self._bindings is not None and self._bindings.last(strategy, slot) is not None:
+            return (
+                f"refused: slot {slot} is bound to the key library: bind a library key to it "
+                "instead"
+            ), None
         reason = check_request(row.id, body, slot, envelope, self._now(), "supervisor")
         if reason is not None:
             return f"refused: {reason}", None

@@ -2,6 +2,8 @@
 // here rather than taken from okx-api, which brings axios and ws into the one process that
 // holds a trade key.
 import { createHmac } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
 import { multiplyDecimal } from "./checks.ts";
 import { keyName } from "./ports.ts";
 import type {
@@ -35,6 +37,59 @@ interface Envelope<T> {
 
 // The venue's word for "no order with this id".
 const ORDER_DOES_NOT_EXIST = "51603";
+// OKX's General Class codes for "the service did not finish": an order sent and answered so
+// may or may not exist.
+const NOT_FINISHED = new Set(["50001", "50004", "50013", "50026"]);
+
+/**
+ * OKX's envelope read defensively: `code` when it is a string, and the first data row when it
+ * is an object. Anything else (null, a list, a proxy's page, a row that is not an object) reads
+ * as nothing, never as a throw.
+ */
+function envelopeOf<T>(r: unknown): { code: string | null; msg: string; row: Partial<T> | null } {
+  if (typeof r !== "object" || r === null || Array.isArray(r))
+    return { code: null, msg: "", row: null };
+  const { code, msg, data } = r as { code?: unknown; msg?: unknown; data?: unknown };
+  const first: unknown = Array.isArray(data) ? data[0] : undefined;
+  return {
+    code: typeof code === "string" ? code : null,
+    msg: typeof msg === "string" ? msg : "",
+    row:
+      typeof first === "object" && first !== null && !Array.isArray(first)
+        ? (first as Partial<T>)
+        : null,
+  };
+}
+
+// In the repository the contracts sit beside apps/; an image names their directory in
+// CONTRACTS_DIR (as schema.ts reads them).
+const CONTRACTS = process.env.CONTRACTS_DIR
+  ? pathToFileURL(`${process.env.CONTRACTS_DIR.replace(/\/$/, "")}/`)
+  : new URL(["..", "..", "..", "contracts", ""].join("/"), import.meta.url);
+
+/**
+ * OKX's error codes that say a key cannot be used (contracts/okx_key_errors.json, quoted from
+ * https://www.okx.com/docs-v5/en/#error-code-rest-api-public, "API Class" and "General
+ * Class"), each with the reason given. Any other code is no answer.
+ */
+export const DEAD_KEY_CODES: ReadonlyMap<string, string> = new Map(
+  Object.entries(
+    (
+      JSON.parse(readFileSync(new URL("okx_key_errors.json", CONTRACTS), "utf8")) as {
+        codes: Record<string, { reason: string }>;
+      }
+    ).codes,
+  ).map(([code, c]) => [code, c.reason]),
+);
+
+/**
+ * What OKX said of a key: its account and permissions, a definite word that the key cannot be
+ * used (`dead`), or nothing (no answer, a timeout, an HTTP 5xx, any other error code).
+ */
+export type KeyAnswer =
+  | { kind: "config"; config: KeyConfig }
+  | { kind: "dead"; reason: string }
+  | { kind: "none" };
 
 /** OKX writes "12", "12.0" or "" for an unset average; the contracts want "12" or null. */
 export function decimal(text: string): string | null {
@@ -98,7 +153,7 @@ export class OkxVenue implements Venue {
   }
 
   async place(o: VenueOrder): Promise<PlaceResult> {
-    let r: Envelope<{ ordId: string; sCode: string; sMsg: string }>;
+    let r: unknown;
     try {
       r = await this.call("POST", "/api/v5/trade/order", {
         instId: o.instrument,
@@ -113,27 +168,40 @@ export class OkxVenue implements Venue {
       // No answer: the order may or may not exist.
       return { kind: "unknown" };
     }
-    const row = r.data[0];
-    if (r.code === "0" && row !== undefined && row.sCode === "0") {
+    const e = envelopeOf<{ ordId: string; sCode: string; sMsg: string }>(r);
+    const row = e.row;
+    if (e.code === "0" && row !== null && row.sCode === "0" && typeof row.ordId === "string") {
       return { kind: "sent", venueOrderId: row.ordId };
     }
-    const code = row?.sCode && row.sCode !== "0" ? row.sCode : r.code;
-    return { kind: "refused", reason: `${code} ${row?.sMsg || r.msg}`.trim() };
+    if (row !== null && typeof row.sCode === "string" && row.sCode !== "0") {
+      return { kind: "refused", reason: `${row.sCode} ${row.sMsg ?? e.msg}`.trim() };
+    }
+    // An answer that does not say the order was refused (unreadable, "0" without a row, or the
+    // service did not finish) leaves it possibly placed: asked about, never sent again blind.
+    if (e.code === null || e.code === "0" || NOT_FINISHED.has(e.code)) return { kind: "unknown" };
+    return { kind: "refused", reason: `${e.code} ${e.msg}`.trim() };
   }
 
   async query(ref: OrderRef): Promise<QueryResult> {
     const q = new URLSearchParams({ instId: ref.instrument, clOrdId: ref.clOrdId });
-    let r: Envelope<{ ordId: string; state: string; accFillSz: string; avgPx: string }>;
+    let r: unknown;
     try {
       r = await this.call("GET", `/api/v5/trade/order?${q.toString()}`);
     } catch {
       return { kind: "failed" };
     }
-    if (r.code === ORDER_DOES_NOT_EXIST) return { kind: "absent" };
-    const row = r.data[0];
-    if (r.code !== "0" || row === undefined) return { kind: "failed" };
-    const filled = decimal(row.accFillSz) ?? "0";
-    const avgPrice = decimal(row.avgPx);
+    const e = envelopeOf<{ ordId: string; state: string; accFillSz: string; avgPx: string }>(r);
+    if (e.code === ORDER_DOES_NOT_EXIST) return { kind: "absent" };
+    const row = e.row;
+    if (e.code !== "0" || row === null || typeof row.ordId !== "string") return { kind: "failed" };
+    let filled: string;
+    let avgPrice: string | null;
+    try {
+      filled = decimal(String(row.accFillSz ?? "")) ?? "0";
+      avgPrice = decimal(String(row.avgPx ?? ""));
+    } catch {
+      return { kind: "failed" };
+    }
     if (row.state === "live" || row.state === "partially_filled") {
       return { kind: "live", venueOrderId: row.ordId, filled, avgPrice };
     }
@@ -204,22 +272,39 @@ export class OkxVenue implements Venue {
    * the key belongs to, `mainUid` its main account. Null if unreadable.
    */
   async accountConfig(): Promise<KeyConfig | null> {
+    const a = await this.keyCheck();
+    return a.kind === "config" ? a.config : null;
+  }
+
+  /** The same question, telling a definite "this key cannot be used" from no answer. */
+  async keyCheck(): Promise<KeyAnswer> {
+    let r: unknown;
     try {
-      const r = await this.call<Partial<KeyConfig>>("GET", "/api/v5/account/config");
-      const row = r.data[0];
-      return r.code === "0" && row !== undefined
-        ? {
-            perm: row.perm ?? "",
-            ip: row.ip ?? "",
-            uid: row.uid ?? "",
-            mainUid: row.mainUid ?? "",
-            label: row.label ?? "",
-            type: row.type ?? "",
-          }
-        : null;
+      r = await this.call<Partial<KeyConfig>>("GET", "/api/v5/account/config");
     } catch {
-      return null;
+      return { kind: "none" };
     }
+    // Any body that is not OKX's envelope (null, a list, a proxy's page) is no answer.
+    if (typeof r !== "object" || r === null || Array.isArray(r)) return { kind: "none" };
+    const { code, data } = r as { code?: unknown; data?: unknown };
+    const first: unknown = Array.isArray(data) ? data[0] : undefined;
+    const row =
+      typeof first === "object" && first !== null ? (first as Partial<KeyConfig>) : undefined;
+    if (code === "0" && row !== undefined) {
+      return {
+        kind: "config",
+        config: {
+          perm: row.perm ?? "",
+          ip: row.ip ?? "",
+          uid: row.uid ?? "",
+          mainUid: row.mainUid ?? "",
+          label: row.label ?? "",
+          type: row.type ?? "",
+        },
+      };
+    }
+    const dead = typeof code === "string" ? DEAD_KEY_CODES.get(code) : undefined;
+    return dead === undefined ? { kind: "none" } : { kind: "dead", reason: dead };
   }
 }
 
@@ -301,6 +386,13 @@ export function instrumentType(instrument: string): "OPTION" | "SWAP" | "FUTURES
  */
 export class VenueBook implements Venue {
   private readonly venues = new Map<string, OkxVenue>();
+  /**
+   * A slot's previous key, kept beside the one now in use while orders it placed may be out:
+   * asked when the key in use cannot tell about an order, and sent every cancel too.
+   */
+  private readonly beside = new Map<string, OkxVenue | null>();
+  /** Keys kept only to query and cancel what they placed: nothing new goes out with them. */
+  private readonly cancelOnly = new Set<string>();
   private readonly publicVenue: OkxVenue;
   private readonly opts: OkxOptions;
 
@@ -316,25 +408,81 @@ export class VenueBook implements Venue {
   /** `name` is a key name: a subaccount, or `keyName(subaccount, slot)`. */
   set(name: string, venue: OkxVenue): void {
     this.venues.set(name, venue);
+    this.cancelOnly.delete(name);
   }
 
+  /** Takes the key of `name` out of use: its orders are refused, queried and canceled by none. */
+  delete(name: string): void {
+    this.venues.delete(name);
+    this.cancelOnly.delete(name);
+    this.beside.delete(name);
+  }
+
+  /** The key in use for `name`, placing or not. */
+  get(name: string): OkxVenue | undefined {
+    return this.venues.get(name);
+  }
+
+  /**
+   * Marks `name`'s orders as possibly placed with an earlier key: `venue` when that key is
+   * held, null when it is not (then only its absence of an answer is known).
+   */
+  setBeside(name: string, venue: OkxVenue | null): void {
+    this.beside.set(name, venue);
+  }
+
+  /** Drops the key kept beside `name`'s. */
+  dropBeside(name: string): void {
+    this.beside.delete(name);
+  }
+
+  /** Whether a previous key is kept beside `name`'s. */
+  hasBeside(name: string): boolean {
+    return this.beside.has(name);
+  }
+
+  /** The key of `name` places nothing more; it still queries and cancels what is out. */
+  restrict(name: string): void {
+    if (this.venues.has(name)) this.cancelOnly.add(name);
+  }
+
+  /** Whether `name` has a key that may place an order. */
   has(name: string): boolean {
-    return this.venues.has(name);
+    return this.venues.has(name) && !this.cancelOnly.has(name);
+  }
+
+  /** Whether `name` has a key that only queries and cancels. */
+  restricted(name: string): boolean {
+    return this.cancelOnly.has(name);
   }
 
   async place(o: VenueOrder): Promise<PlaceResult> {
     const name = keyName(o.subaccount, o.slot);
     const v = this.venues.get(name);
+    if (v !== undefined && this.cancelOnly.has(name)) {
+      return { kind: "refused", reason: `the trade key for ${name} may only query and cancel` };
+    }
     return v ? v.place(o) : { kind: "refused", reason: `no trade key for ${name}` };
   }
 
   async query(ref: OrderRef): Promise<QueryResult> {
-    const v = this.venues.get(keyName(ref.subaccount, ref.slot));
-    return v ? v.query(ref) : { kind: "failed" };
+    const name = keyName(ref.subaccount, ref.slot);
+    const v = this.venues.get(name);
+    const q: QueryResult = v ? await v.query(ref) : { kind: "failed" };
+    if (!this.beside.has(name) || q.kind === "live" || q.kind === "done") return q;
+    // The key in use may not reach an order the previous key placed (not verified at OKX), so
+    // its "absent" does not count on its own: only when the previous key says so too. Taken
+    // for absent, an order being sent would be sent again: two live orders.
+    const old = this.beside.get(name);
+    const o: QueryResult = old ? await old.query(ref) : { kind: "failed" };
+    if (o.kind === "live" || o.kind === "done") return o;
+    return o.kind === "absent" && q.kind === "absent" ? q : { kind: "failed" };
   }
 
   async cancel(ref: OrderRef): Promise<void> {
-    await this.venues.get(keyName(ref.subaccount, ref.slot))?.cancel(ref);
+    const name = keyName(ref.subaccount, ref.slot);
+    await this.beside.get(name)?.cancel(ref);
+    await this.venues.get(name)?.cancel(ref);
   }
 
   mark(instrument: string): Promise<string | null> {
