@@ -1725,6 +1725,18 @@ describe("the run board (#72)", () => {
     const facts = await console_.runBoard(new Date("2026-12-09T12:00:00Z"));
     // An open and a reprice of it; not the close, not yesterday's open.
     expect(facts.ordersToday[strategy]).toBe(2);
+    // Beside an order waiting for approval: the position it moves, as the host reported it,
+    // and the opens today against the cap.
+    const waiting = await host.place(
+      strategy,
+      "o5",
+      { kind: "close", parent: open, order },
+      { expires_at: new Date(Date.now() + 60_000).toISOString() },
+    );
+    expect(await console_.pendingContext(waiting, new Date("2026-12-09T12:00:00Z"))).toEqual({
+      position: { before: "-2", after: "-1" },
+      today: { used: 2, cap: 5 },
+    });
     expect(facts.strategies.find((s) => s.id === strategy)).toMatchObject({
       limits: { maxOrdersPerDay: 5, maxOpenContracts: "2" },
       publishSecs: 60,

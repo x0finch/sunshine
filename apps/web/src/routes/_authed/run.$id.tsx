@@ -16,6 +16,7 @@ import {
   btc,
   change,
   changeTone,
+  readKeyText,
   runBoard,
   runState,
   signedBtc,
@@ -222,6 +223,19 @@ function Run() {
               </Row>
               <Row label="保证金率" mono>
                 {r.marginRatio ?? "—"}
+              </Row>
+              <Row label="读取密钥">
+                {readKeyText(r.readKeys).missing ? (
+                  <Link
+                    to="/keys/$strategy"
+                    params={{ strategy: r.id }}
+                    className="text-warn underline-offset-4 hover:underline"
+                  >
+                    {readKeyText(r.readKeys).text}
+                  </Link>
+                ) : (
+                  readKeyText(r.readKeys).text
+                )}
               </Row>
               <Row label="下一次决策">—</Row>
               {r.reason !== null && <Row label="原因">{r.reason}</Row>}

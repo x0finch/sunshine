@@ -26,6 +26,7 @@ import {
 } from "@sunshine/signer/contracts";
 import { errors, validator } from "@sunshine/signer/schema";
 import type { Json } from "../json.ts";
+import { positionChange, type ApprovalContext } from "../approval-context.ts";
 import { compareDecimal, TUNABLE, type LimitChangeBody, type LimitsPage } from "../limits.ts";
 import { publishSecsOf, receiptStatus, type LiveStrategy } from "../run-board.ts";
 import { curveOf, isRange, midnight, RANGES } from "../run-history.ts";
@@ -563,6 +564,30 @@ export class ConsoleService {
     return found === undefined ? null : { ...found, rejected: null };
   }
 
+  /**
+   * What the approval page shows beside a pending order: the position it moves, as the
+   * strategy's host last reported it, and its opens today against the cap in force.
+   */
+  async pendingContext(item: string, now: Date = new Date()): Promise<ApprovalContext> {
+    const found = await this.getPending(item);
+    if (found === null) throw notFound(item);
+    const body = found.body as {
+      strategy?: unknown;
+      action?: { order?: { instrument: string; side: string; size: string } };
+    };
+    const id = typeof body.strategy === "string" ? body.strategy : null;
+    const order = body.action?.order;
+    const account =
+      id === null ? undefined : (await this.t.accounts()).find((a) => a.strategy === id);
+    const position = order === undefined ? null : positionChange(account?.positions ?? [], order);
+    const s = id === null ? null : await this.strategy(id);
+    if (s === null || s.kind !== "agent" || !s.enabled) return { position, today: null };
+    const limits = (await this.live(s)).limits;
+    if (limits === null) return { position, today: null };
+    const opens = await this.t.opensAcceptedOn(now.toISOString().slice(0, 10));
+    return { position, today: { used: opens[s.id] ?? 0, cap: limits.maxOrdersPerDay } };
+  }
+
   async approve(payload: unknown): Promise<void> {
     if (!object(payload)) throw bad("expected an object");
     const item = payload.item;
@@ -900,6 +925,10 @@ export class ConsoleService {
       running,
       waiting: running ? null : stateText(state),
       waitingForKeys: !running && state.state === "waiting_for_keys",
+      readKeys: {
+        slots: facts?.readSlots.length ?? 0,
+        inUse: facts?.readSlots.filter((slot) => readKeyInUse(facts, slot)).length ?? 0,
+      },
       limits:
         manifest === null
           ? null

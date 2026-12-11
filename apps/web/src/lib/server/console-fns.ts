@@ -67,6 +67,17 @@ export const getPending = createServerFn({ method: "GET" })
     return shown(() => consoleService().getPending(data));
   });
 
+/** The position a pending order moves and its strategy's opens today, beside the order. */
+export const getPendingContext = createServerFn({ method: "GET" })
+  .validator((id: string) => {
+    if (!/^[0-9a-f]{64}$/.test(id)) throw new Error("订单 ID 格式不对");
+    return id;
+  })
+  .handler(async ({ data }) => {
+    await signedIn();
+    return shown(() => consoleService().pendingContext(data));
+  });
+
 export const submitApproval = createServerFn({ method: "POST" })
   .validator((input: { item: string; assertion: Assertion }) => input)
   .handler(async ({ data }) => {

@@ -14,6 +14,7 @@ import {
   RECEIPT_WORD,
   receiptStatus,
   runBoard,
+  readKeyText,
   runState,
   signedBtc,
   type AccountRow,
@@ -29,6 +30,7 @@ const live = (id: string, over: Partial<LiveStrategy> = {}): LiveStrategy => ({
   running: true,
   waiting: null,
   waitingForKeys: false,
+  readKeys: { slots: 1, inUse: 1 },
   limits: LIMITS,
   publishSecs: 60,
   ...over,
@@ -67,6 +69,12 @@ describe("the run board", () => {
       "运行中",
     ]);
     expect(board.figures).toMatchObject({ running: 3, total: 4, notActive: 2, equity: 400 });
+  });
+
+  test("a version's read keys: bound, missing some, or none to read", () => {
+    expect(readKeyText({ slots: 2, inUse: 2 })).toEqual({ text: "已绑定", missing: false });
+    expect(readKeyText({ slots: 2, inUse: 1 })).toEqual({ text: "缺 1 个", missing: true });
+    expect(readKeyText({ slots: 0, inUse: 0 })).toEqual({ text: "—", missing: false });
   });
 
   test("a host is silent after two publish intervals without a word", () => {

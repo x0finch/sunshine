@@ -9,12 +9,25 @@ import { Row, Rows } from "@/components/rows";
 import { SignerLine } from "@/components/signer-line";
 import { compare, type Comparison } from "@/lib/compare";
 import { describe } from "@/lib/describe";
-import { getPending, rejectPending, submitApproval } from "@/lib/server/console-fns";
+import { WARN_AT } from "@/lib/run-board";
+import {
+  getPending,
+  getPendingContext,
+  rejectPending,
+  submitApproval,
+} from "@/lib/server/console-fns";
 import { passkeyOver, useAction } from "@/lib/use-action";
 import { head } from "@/lib/titles";
 
 export const Route = createFileRoute("/_authed/approve/$id")({
-  loader: ({ params }) => getPending({ data: params.id }),
+  loader: async ({ params }) => {
+    const [item, context] = await Promise.all([
+      getPending({ data: params.id }),
+      // Beside the order only: without it the order is still shown and can be approved.
+      getPendingContext({ data: params.id }).catch(() => null),
+    ]);
+    return { item, context };
+  },
   head,
   component: Approve,
 });
@@ -26,7 +39,7 @@ const utc = (iso: string) =>
 const BACK = { to: "/approvals", label: "审批", here: "订单" } as const;
 
 function Approve() {
-  const item = Route.useLoaderData();
+  const { item, context } = Route.useLoaderData();
   const { id } = Route.useParams();
   const navigate = useNavigate();
   const router = useRouter();
@@ -91,6 +104,20 @@ function Approve() {
         />
       )}
       <Rows>
+        {rejected === null && context?.position != null && (
+          <Row label="持仓变化" mono>
+            {`${context.position.before} → ${context.position.after}`}
+          </Row>
+        )}
+        {rejected === null && context?.today != null && (
+          <Row label="今日开单（UTC）" mono>
+            <span
+              className={
+                context.today.used >= context.today.cap * WARN_AT ? "text-warn" : undefined
+              }
+            >{`${context.today.used}/${context.today.cap}`}</span>
+          </Row>
+        )}
         <Row label="环境">{body.env}</Row>
         <Row label="子账户">{body.subaccount}</Row>
         <Row label="有效至">{utc(body.expires_at)}</Row>

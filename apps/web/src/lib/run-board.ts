@@ -31,10 +31,17 @@ export interface LiveStrategy {
   waiting: string | null;
   /** Approved, but a key slot has no key in use: the human enters it on the keys page. */
   waitingForKeys: boolean;
+  /** Its version's read key slots, and how many have a key in use. */
+  readKeys: ReadKeys;
   /** The approved version's limits; null when the console cannot read the version. */
   limits: { maxOrdersPerDay: number; maxOpenContracts: string } | null;
   /** How often its host publishes the account (`sample_interval_secs` of its risk file). */
   publishSecs: number | null;
+}
+
+export interface ReadKeys {
+  slots: number;
+  inUse: number;
 }
 
 export interface Usage {
@@ -62,6 +69,7 @@ export interface RunRow {
   running: boolean;
   waiting: string | null;
   waitingForKeys: boolean;
+  readKeys: ReadKeys;
   positions: { instrument: string; contracts: string }[];
   /** Contracts held, counted without sign, across instruments. */
   contracts: number;
@@ -167,6 +175,7 @@ export function runBoard(input: {
       running: s.running,
       waiting: s.waiting,
       waitingForKeys: s.waitingForKeys,
+      readKeys: s.readKeys,
       positions,
       contracts,
       equity: account?.equity ?? null,
@@ -353,6 +362,13 @@ export function beatText(h: Heartbeat): string {
   if (h.ageSecs < 60) return `${h.ageSecs} 秒前`;
   if (h.ageSecs < 3600) return `${Math.floor(h.ageSecs / 60)} 分钟前`;
   return `${Math.floor(h.ageSecs / 3600)} 小时前`;
+}
+
+/** Its read keys in words, and whether one is missing: "—" for a version that reads none. */
+export function readKeyText(k: ReadKeys): { text: string; missing: boolean } {
+  if (k.slots === 0) return { text: "—", missing: false };
+  if (k.inUse === k.slots) return { text: "已绑定", missing: false };
+  return { text: `缺 ${k.slots - k.inUse} 个`, missing: true };
 }
 
 /** A strategy's state on the board: the engine's first, then whether its host is alive. */
