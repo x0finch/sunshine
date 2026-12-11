@@ -500,6 +500,14 @@ Telegram undo button here (`item_signer`). The signer drops a held request when
 it sees its row, and so does the supervisor, which holds the same request on its
 own clock. An undo that arrives after the hold ended changes nothing.
 
+What became of each request is appended to `request_outcomes`, one row per
+request for each of the signer and the supervisor: `applied`, `refused` with
+the reason, `undone` or `expired`. The console reads it to show the human the
+outcome under the run page's buttons. It is display only: nothing reads it to
+decide anything, and a row that cannot be written is alerted and changes
+nothing. A trigger lets `item_signer` write only the signer's rows and
+`item_supervisor` only the supervisor's.
+
 Once released, the request is in effect until the strategy is flat in the books,
 stops being live or changes its live version, or one hour has passed, whichever
 comes first. While it is, the strategy's opens are refused, and a `close`, or a

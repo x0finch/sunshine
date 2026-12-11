@@ -14,7 +14,7 @@ import type {
   StoredRegistration,
 } from "../ports.ts";
 import type { ReceiptBody } from "../types.ts";
-import type { CloseRequestStore, StoredCloseRequest } from "../close-request.ts";
+import type { CloseRequestStore, RequestOutcome, StoredCloseRequest } from "../close-request.ts";
 import type { ResumeStore, StoredResume } from "../resume.ts";
 import {
   approvals,
@@ -24,6 +24,7 @@ import {
   receipts,
   registrations,
   closeRequests,
+  requestOutcomes,
   requestUndos,
   resumes,
   signerPasskey,
@@ -66,6 +67,14 @@ export class PgItemStore
   /** Records an undo from the signer's Telegram button; the first record of a request stays. */
   async recordUndo(id: string, by: string): Promise<void> {
     await this.db.insert(requestUndos).values({ request: id, undoneBy: by }).onConflictDoNothing();
+  }
+
+  /** What became of a request held here, for the console (#72); the first record stays. */
+  async recordOutcome(o: RequestOutcome): Promise<void> {
+    await this.db
+      .insert(requestOutcomes)
+      .values({ ...o, writer: "signer" })
+      .onConflictDoNothing();
   }
 
   /** The signer's resumes: row-level security shows it only those for the signer. */

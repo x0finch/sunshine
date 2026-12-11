@@ -9,6 +9,7 @@ import {
   IN_EFFECT_MS,
   SignerCloses,
   type CloseRequestStore,
+  type RequestOutcome,
   type StoredCloseRequest,
 } from "../src/close-request.ts";
 import type { Signer } from "../src/signer.ts";
@@ -31,6 +32,10 @@ class Requests implements CloseRequestStore {
   }
   async recordUndo(id: string, by: string) {
     if (!this.undos.has(id)) this.undos.set(id, by);
+  }
+  outcomes: RequestOutcome[] = [];
+  async recordOutcome(o: RequestOutcome) {
+    if (!this.outcomes.some((k) => k.request === o.request)) this.outcomes.push(o);
   }
 }
 
@@ -239,6 +244,41 @@ describe("a close request", () => {
     later(HOLD_MS);
     await closes.tick();
     expect(closes.inEffect(again, "SmaStrike-001")).toBe(false);
+  });
+
+  it("records what became of each request for the console: applied, refused, undone, expired", async () => {
+    const applied = await inEffect();
+    const refused = request({
+      positions: [{ instrument: INSTRUMENT, side: "short", contracts: "11" }],
+    });
+    await closes.tick();
+    closes = make();
+    const undone = request();
+    await closes.tick();
+    store.undos.set(undone, "console:alice");
+    await closes.tick();
+    const expired = request({ expires_at: inMinutes(0.1) });
+    await closes.tick();
+    later(HOLD_MS);
+    await closes.tick();
+    expect(store.outcomes).toEqual([
+      { request: applied, strategy: "SmaStrike-001", outcome: "applied", reason: null },
+      {
+        request: refused,
+        strategy: "SmaStrike-001",
+        outcome: "refused",
+        reason: "a close request is already in effect for SmaStrike-001",
+      },
+      { request: undone, strategy: "SmaStrike-001", outcome: "undone", reason: null },
+      { request: expired, strategy: "SmaStrike-001", outcome: "expired", reason: null },
+    ]);
+  });
+
+  it("acts the same when its outcome cannot be recorded, and says so", async () => {
+    store.recordOutcome = () => Promise.reject(new Error("item store down"));
+    const id = await inEffect();
+    expect(closes.inEffect(id, "SmaStrike-001")).toBe(true);
+    expect(w.alerts.some((a) => /outcome not recorded: item store down/.test(a))).toBe(true);
   });
 
   it("an undo recorded after the hold ended changes nothing", async () => {

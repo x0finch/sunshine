@@ -13,6 +13,7 @@ import {
   pgTable,
   text,
   timestamp,
+  unique,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
@@ -157,6 +158,25 @@ export const requestUndos = pgTable("request_undos", {
   undoneBy: text("undone_by").notNull(),
   undoneAt: timestamp("undone_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+/**
+ * What became of each passkey-signed request (#72), for the console's run page to show: the
+ * signer and the supervisor each append the outcome of a request they held, once each.
+ * Display only: nothing reads it to decide anything. `reason` says why it was refused.
+ */
+export const requestOutcomes = pgTable(
+  "request_outcomes",
+  {
+    pos: bigserial("pos", { mode: "number" }).primaryKey(),
+    request: char("request", { length: 64 }).notNull(),
+    strategy: text("strategy").notNull(),
+    writer: text("writer").notNull(),
+    outcome: text("outcome").notNull(),
+    reason: text("reason"),
+    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [unique("request_outcomes_request_writer").on(t.request, t.writer)],
+);
 
 /**
  * Whether the signer is in tighten-only, and why: written by the signer for the console to know

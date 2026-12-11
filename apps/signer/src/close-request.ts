@@ -39,6 +39,16 @@ export interface CloseRequestStore {
   undone(ids: string[]): Promise<Set<string>>;
   /** Records an undo; a request undone already keeps its first record. */
   recordUndo(id: string, by: string): Promise<void>;
+  /** Appends what became of a request here, for the console to show; the first record stays. */
+  recordOutcome(outcome: RequestOutcome): Promise<void>;
+}
+
+/** What became of a request at the signer (request_outcomes), shown in the console only. */
+export interface RequestOutcome {
+  request: string;
+  strategy: string;
+  outcome: "applied" | "refused" | "undone" | "expired";
+  reason: string | null;
 }
 
 /** One position as the signer's own books hold it: filled opens less filled closes. */
@@ -86,6 +96,11 @@ interface Effect {
   /** The strategy's live version when the request came into effect. */
   version: string | null;
 }
+
+const strategyOf = (body: unknown): string => {
+  const s = (body as { strategy?: unknown } | null)?.strategy;
+  return typeof s === "string" ? s : "?";
+};
 
 const sameBooks = (seen: CloseRequestBody["positions"], books: BookPosition[]): boolean => {
   const key = (p: BookPosition) => `${p.instrument}\n${p.side}\n${p.contracts}`;
@@ -168,6 +183,7 @@ export class SignerCloses {
         // Marked used: a refused request is never retried; the human asks again with a new one.
         await this.deps.vault.markUsed(row.id, this.expiry(row));
         this.deps.alerts.alert(`close request ${row.id.slice(0, 12)}: refused: ${refusal}`);
+        await this.record(row.id, strategyOf(row.body), "refused", refusal);
         continue;
       }
       const signed = row as unknown as Signed;
@@ -193,7 +209,7 @@ export class SignerCloses {
   private async release(r: Signed): Promise<void> {
     const now = this.deps.now().getTime();
     if (Date.parse(r.body.expires_at) <= now) {
-      await this.done(r, "refused", "expired");
+      await this.done(r, "expired", "expired in its hold");
       return;
     }
     const why = await this.stateRefusal(r.body);
@@ -206,14 +222,37 @@ export class SignerCloses {
     await this.done(r, "applied", `${r.body.strategy}: closes go without an approval each`);
   }
 
-  private async done(r: Signed, kind: "applied" | "undone" | "refused", detail: string) {
+  private async done(r: Signed, kind: RequestOutcome["outcome"], detail: string) {
     this.held.delete(r.id);
     this.clock.follow(r.id, false);
     await this.deps.vault.markUsed(r.id, r.body.expires_at);
-    const text = zh.requestOutcome(shortCode(r.id), kind, detail);
+    // Telegram's words for an expired request are those of a refused one.
+    const text = zh.requestOutcome(shortCode(r.id), kind === "expired" ? "refused" : kind, detail);
     const bot = this.deps.telegram;
     if (bot != null && bot.confirmed(r.id)) bot.settle(r.id, text);
     else this.deps.alerts.alert(`close request ${r.id.slice(0, 12)}: ${kind}: ${detail}`);
+    await this.record(r.id, r.body.strategy, kind, kind === "refused" ? detail : null);
+  }
+
+  /** Display only: a record that cannot be written is alerted and changes nothing here. */
+  private async record(
+    request: string,
+    strategy: string,
+    outcome: RequestOutcome["outcome"],
+    reason: string | null,
+  ): Promise<void> {
+    try {
+      await this.deps.store.recordOutcome({
+        request,
+        strategy,
+        outcome,
+        reason: reason === null ? null : reason.slice(0, 500),
+      });
+    } catch (e) {
+      this.deps.alerts.alert(
+        `close request ${request.slice(0, 12)}: outcome not recorded: ${e instanceof Error ? e.message : String(e)}`,
+      );
+    }
   }
 
   /**
