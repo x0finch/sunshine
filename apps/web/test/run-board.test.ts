@@ -10,6 +10,7 @@ import {
   fullest,
   needs,
   instrumentName,
+  shortInstrument,
   publishSecsOf,
   RECEIPT_WORD,
   receiptStatus,
@@ -20,6 +21,7 @@ import {
   type AccountRow,
   type LiveStrategy,
 } from "@/lib/run-board";
+import { refusalText } from "@/lib/refusal";
 import { titleOf } from "@/lib/titles";
 
 const NOW = Date.parse("2026-12-11T12:00:00Z");
@@ -237,6 +239,27 @@ describe("an instrument as the console shows it", () => {
     expect(instrumentName("BTC-USD-261225-90000-P.OKX")).toBe("BTC-USD-261225-90000-P");
     expect(instrumentName("BTC-USD-261225-90000-P")).toBe("BTC-USD-261225-90000-P");
     expect(instrumentName("BTC-USD-PERP")).toBe("BTC-USD-PERP");
+  });
+});
+
+describe("an instrument in a narrow place (#72)", () => {
+  test("drops the venue and the underlying every strategy here shares", () => {
+    expect(shortInstrument("BTC-USD-261225-90000-P.OKX")).toBe("261225-90000-P");
+    expect(shortInstrument("BTC-USD-PERP")).toBe("PERP");
+  });
+});
+
+describe("why the signer refused an order, in Chinese", () => {
+  test("names a known reason with its figures", () => {
+    expect(refusalText("buy at 0.0163 is too far above the mark 0.0150")).toEqual({
+      text: "买价 0.0163 高于标记价 0.0150 太多",
+    });
+    expect(refusalText("size 7 exceeds 5")).toEqual({ text: "数量 7 超过上限 5" });
+    expect(refusalText("expired")).toEqual({ text: "已过期" });
+  });
+  test("keeps an unknown reason's own words for a tooltip, never shows English", () => {
+    expect(refusalText("something new")).toEqual({ text: "签名机拒绝", original: "something new" });
+    expect(refusalText(null)).toEqual({ text: "—" });
   });
 });
 

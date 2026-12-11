@@ -83,3 +83,20 @@ export function stamp(ts: string, tz: string = DISPLAY_TZ): string {
   const two = (n: number) => String(n).padStart(2, "0");
   return `${two(w.mo)}-${two(w.d)} ${two(w.h)}:${two(w.mi)}:${two(w.s)}`;
 }
+
+/**
+ * When something happened, as the run pages show it (#72 common): within the hour "N 分钟前",
+ * earlier today "09:42", another day "12-10 09:42", on the console's wall clock.
+ */
+export function when(ts: string, now: number, tz: string = DISPLAY_TZ): string {
+  const t = Date.parse(ts);
+  if (!Number.isFinite(t)) return "";
+  const d = Math.max(0, now - t);
+  if (d < 60_000) return "刚刚";
+  if (d < 3_600_000) return `${Math.floor(d / 60_000)} 分钟前`;
+  const w = wall(t, tz);
+  const n = wall(now, tz);
+  const two = (x: number) => String(x).padStart(2, "0");
+  const clock = `${two(w.h)}:${two(w.mi)}`;
+  return w.y === n.y && w.mo === n.mo && w.d === n.d ? clock : `${two(w.mo)}-${two(w.d)} ${clock}`;
+}

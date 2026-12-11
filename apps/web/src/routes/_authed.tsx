@@ -117,12 +117,13 @@ function Layout() {
     onSignOut: () => void signOut(),
   };
   return (
-    <AnimatedSidebarProvider>
+    // 200 px, as #72 lays the run pages out at 1280 px: sidebar, main, right rail.
+    <AnimatedSidebarProvider style={{ "--sidebar-width": "12.5rem" }}>
       <Sidebar {...nav} />
       <AnimatedSidebarInset>
         <div
           className={cn(
-            "mx-auto flex w-full flex-col gap-10 px-5 pt-8 pb-[calc(8rem+env(safe-area-inset-bottom)+var(--phone-strip,0px))] md:px-12 md:py-10",
+            "mx-auto flex w-full flex-col gap-10 px-5 pt-8 pb-[calc(8rem+env(safe-area-inset-bottom)+var(--phone-strip,0px))] md:px-12 md:py-10 xl:px-10",
             // --phone-strip: the height of a run page's fixed strip of controls on a phone
             // (run-controls.tsx), so the last row scrolls clear of it.
             // The run board and a strategy's run page have two columns on a wide screen (#72).

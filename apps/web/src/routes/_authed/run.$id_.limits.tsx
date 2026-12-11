@@ -9,10 +9,10 @@ import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { Dialog, DialogView } from "@/components/dialog";
 import { Field } from "@/components/field";
-import { DetailHead, Empty, Section } from "@/components/page";
+import { Empty, Section } from "@/components/page";
 import { Row, Rows } from "@/components/rows";
 import { useServerNow } from "@/components/run-controls";
-import { RunTabs } from "@/components/run-tabs";
+import { RunHead } from "@/components/run-tabs";
 import { ABOVE, Muted, PHONE, RowOpen, Table, Td, Tr } from "@/components/table";
 import type { Json } from "@/lib/json";
 import {
@@ -113,11 +113,7 @@ function Limits() {
 
   return (
     <>
-      <DetailHead
-        back={{ to: "/", label: "运行", here: "参数" }}
-        title={<span className="font-mono">{id}</span>}
-      />
-      <RunTabs id={id} current="limits" />
+      <RunHead id={id} current="limits" />
       <Section title="限额">
         {limits.rows.length === 0 ? (
           <Empty>没有已批准的版本</Empty>

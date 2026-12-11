@@ -14,13 +14,15 @@ export function Table(props: {
   label: string;
   cols: string;
   /** Column names; none for a table whose cells name themselves. */
-  head?: string[];
+  head?: ReactNode[];
   /** Grid columns of a row on a phone. */
   phoneCols?: string;
   /** Grid columns from `lg` to below `xl`; `cols` when not given. */
   midCols?: string;
   /** Indexes into `head` of the columns shown only from `xl`. */
   wideOnly?: number[];
+  /** Narrower gaps between columns, for a table of many beside a rail; its rows use `TIGHT`. */
+  tight?: boolean;
   children: ReactNode;
 }) {
   const style = {
@@ -39,7 +41,10 @@ export function Table(props: {
         <div role="rowgroup" className="max-lg:hidden">
           <div
             role="row"
-            className="grid items-center gap-6 px-4 pb-3 text-xs text-muted-foreground [grid-template-columns:var(--mid-cols)] xl:[grid-template-columns:var(--cols)]"
+            className={cn(
+              "grid items-center px-4 pb-3 text-xs text-muted-foreground [grid-template-columns:var(--mid-cols)] xl:[grid-template-columns:var(--cols)]",
+              props.tight ? "gap-3" : "gap-6",
+            )}
           >
             {props.head.map((h, i) => (
               <span
@@ -131,6 +136,9 @@ export const PHONE = {
   /** Only in a phone's row. */
   only: "lg:hidden",
 };
+
+/** A row of a `tight` table. */
+export const TIGHT = "lg:[&>:last-child]:gap-x-3";
 
 /** A control in a row that `RowOpen` covers: above it, so it takes its own presses. */
 export const ABOVE = "relative z-10";

@@ -1,16 +1,39 @@
 import { cn } from "@sunshine/ui/lib/utils";
 
-/** One large figure of a run page: what it is, its value, and a note on what it counts from. */
-export function Figure(props: { label: string; value: string; tone?: string; note?: string }) {
+/**
+ * One key figure of a run page (#72): what it is, then its value large in Geist Mono, with a
+ * change beside it when it has one. `size` "hero" is the page's lead figure.
+ */
+export function Figure(props: {
+  label: string;
+  value: string;
+  tone?: string;
+  change?: { text: string; tone?: string; title?: string };
+  size?: "hero" | "large";
+  className?: string;
+}) {
   return (
-    <div className="flex min-w-0 flex-col gap-1">
+    <div className={cn("flex min-w-0 flex-col gap-2", props.className)}>
       <span className="text-sm text-muted-foreground">{props.label}</span>
-      <span className={cn("truncate font-mono text-2xl font-semibold tabular-nums", props.tone)}>
-        {props.value}
+      <span className="flex min-w-0 items-baseline gap-3">
+        <span
+          className={cn(
+            "truncate font-mono font-semibold tabular-nums",
+            props.size === "hero" ? "text-5xl" : "text-4xl",
+            props.tone,
+          )}
+        >
+          {props.value}
+        </span>
+        {props.change !== undefined && (
+          <span
+            title={props.change.title}
+            className={cn("shrink-0 font-mono text-sm tabular-nums", props.change.tone)}
+          >
+            {props.change.text}
+          </span>
+        )}
       </span>
-      {props.note !== undefined && (
-        <span className="text-xs text-muted-foreground">{props.note}</span>
-      )}
     </div>
   );
 }

@@ -139,7 +139,7 @@ export function SignOutItem(props: { leaving: boolean; onSignOut: () => void }) 
  * buttons only work inside its sidebar, which a phone shows as a drawer, so these are plain rows
  * in the sidebar's look. */
 const ROW =
-  "flex min-h-11 w-full items-center gap-2.5 rounded-full px-3 text-left text-sm font-medium " +
+  "flex min-h-12 w-full items-center gap-2.5 rounded-full px-3 text-left text-sm font-medium " +
   "text-muted-foreground transition-colors hover:text-foreground focus-visible:bg-muted/70 " +
   "focus-visible:ring-2 focus-visible:ring-ring outline-none disabled:opacity-40";
 

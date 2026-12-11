@@ -1,7 +1,7 @@
 // The history of a strategy's state and returns (#72 phase 2), from what its host's risk
 // monitor records.
 import { describe, expect, test } from "vite-plus/test";
-import { axisLabel, curveOf, isRange, midnight, stamp } from "@/lib/run-history";
+import { axisLabel, curveOf, isRange, midnight, stamp, when } from "@/lib/run-history";
 import { titleOf } from "@/lib/titles";
 
 describe("today", () => {
@@ -71,4 +71,15 @@ describe("the order timeline", () => {
     expect(titleOf("/run/a/limits")).toBe("参数 · Sunshine");
     expect(titleOf("/run/a")).toBe("策略运行 · Sunshine");
   });
+});
+
+describe("when something happened, on the run pages (#72 common)", () => {
+  // 18:00 UTC on 06-15 is 11:00 in Vancouver (UTC-7).
+  const now = Date.parse("2026-06-15T18:00:00Z");
+  test.each([
+    ["2026-06-15T17:59:30Z", "刚刚"],
+    ["2026-06-15T17:18:00Z", "42 分钟前"],
+    ["2026-06-15T16:42:00Z", "09:42"],
+    ["2026-06-15T06:30:00Z", "06-14 23:30"],
+  ])("%s reads %s", (iso, words) => expect(when(iso, now)).toBe(words));
 });

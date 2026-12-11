@@ -1,11 +1,12 @@
 import { cn } from "@sunshine/ui/lib/utils";
 import { createFileRoute } from "@tanstack/react-router";
 import { Badge } from "@/components/badge";
-import { RunTabs } from "@/components/run-tabs";
-import { DetailHead, Empty, Section } from "@/components/page";
+import { RunHead } from "@/components/run-tabs";
+import { Empty, Section } from "@/components/page";
 import { Muted, PHONE, Table, Td, Tr } from "@/components/table";
 import { instrumentName, KIND_WORD, RECEIPT_WORD, SIDE_WORD } from "@/lib/run-board";
 import { stamp } from "@/lib/run-history";
+import { refusalText } from "@/lib/refusal";
 import { listOrderTimeline } from "@/lib/server/console-fns";
 import { head } from "@/lib/titles";
 import { useRefresh } from "@/lib/use-refresh";
@@ -42,11 +43,7 @@ function Orders() {
   useRefresh();
   return (
     <>
-      <DetailHead
-        back={{ to: "/", label: "运行", here: "订单和回执" }}
-        title={<span className="font-mono">{id}</span>}
-      />
-      <RunTabs id={id} current="orders" />
+      <RunHead id={id} current="orders" />
       <Section title="订单">
         {orders.length === 0 ? (
           <Empty>暂无订单</Empty>
@@ -72,7 +69,11 @@ function Orders() {
                     </Badge>
                   </Td>
                   <Td className={PHONE.hidden}>
-                    <Muted className="break-words">{e.detail ?? "—"}</Muted>
+                    <Muted className="break-words">
+                      <span title={refusalText(e.detail).original}>
+                        {REFUSED.has(e.status) ? refusalText(e.detail).text : "—"}
+                      </span>
+                    </Muted>
                   </Td>
                   <Td className={cn(PHONE.meta, "lg:justify-end")}>
                     <span className="font-mono text-xs text-muted-foreground tabular-nums">

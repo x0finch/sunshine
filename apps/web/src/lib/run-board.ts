@@ -37,6 +37,10 @@ export interface LiveStrategy {
   limits: { maxOrdersPerDay: number; maxOpenContracts: string } | null;
   /** How often its host publishes the account (`sample_interval_secs` of its risk file). */
   publishSecs: number | null;
+  /** The approved version's hash, for its review page; null without one. */
+  version?: string | null;
+  /** Not live yet: a human is asked to put it live, or has and the signer holds it. */
+  asked?: boolean;
 }
 
 export interface ReadKeys {
@@ -70,6 +74,7 @@ export interface RunRow {
   waiting: string | null;
   waitingForKeys: boolean;
   readKeys: ReadKeys;
+  version: string | null;
   positions: { instrument: string; contracts: string }[];
   /** Contracts held, counted without sign, across instruments. */
   contracts: number;
@@ -176,6 +181,7 @@ export function runBoard(input: {
       waiting: s.waiting,
       waitingForKeys: s.waitingForKeys,
       readKeys: s.readKeys,
+      version: s.version ?? null,
       positions,
       contracts,
       equity: account?.equity ?? null,
@@ -405,6 +411,27 @@ export function change(now: string | null, then: string | undefined): number | n
   const d = Number(now) - Number(then);
   return Number.isFinite(d) ? d : null;
 }
+
+/** An amount to 4 decimals without its unit, for a column or figure that names it. */
+export function amount(value: number | string | null): string {
+  if (value === null) return "—";
+  const n = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(n) ? BTC.format(n) : "—";
+}
+
+/** A change to 4 decimals with its sign and without its unit; "—" when there is none. */
+export function signedAmount(value: number | null): string {
+  if (value === null || !Number.isFinite(value)) return "—";
+  const text = BTC.format(Math.abs(value));
+  return value > 0 ? `+${text}` : value < 0 ? `-${text}` : text;
+}
+
+/**
+ * An instrument as a narrow place shows it (#72): without the venue suffix and without the
+ * underlying, which every strategy here shares (`261225-90000-P`).
+ */
+export const shortInstrument = (name: string): string =>
+  instrumentName(name).replace(/^[A-Z]+-[A-Z]+-/, "");
 
 /** A change in BTC with its sign, to 4 decimals; "—" when there is none. */
 export function signedBtc(amount: number | null): string {
