@@ -267,12 +267,12 @@ export function RunControls(props: {
                   取消
                 </Button>
                 <StatefulButton
-                  variant={ask === "close" ? "destructive" : "primary"}
+                  variant="primary"
                   {...action.button(ask)}
                   icon={<Fingerprint />}
                   onClick={() => void sign(ask)}
                 >
-                  {`用通行密钥${PILL[ask]}`}
+                  {ask === "close" ? "用通行密钥确认" : `用通行密钥${PILL[ask]}`}
                 </StatefulButton>
               </>
             }
@@ -286,7 +286,6 @@ export function RunControls(props: {
                       {`${p.side === "short" ? "-" : ""}${p.contracts}`}
                     </Row>
                   ))}
-                  <Row label="之后">暂停开仓，直到你恢复</Row>
                 </Rows>
               </>
             ) : (

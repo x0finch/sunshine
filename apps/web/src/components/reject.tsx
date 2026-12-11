@@ -1,3 +1,4 @@
+import { cn } from "@sunshine/ui/lib/utils";
 import { Button, StatefulButton } from "@sunshine/ui/components/motion/button";
 import { useState } from "react";
 import { Dialog, DialogView } from "@/components/dialog";
@@ -18,6 +19,7 @@ export function Reject(props: {
   title: string;
   action: ReturnType<typeof useAction>;
   disabled?: boolean;
+  className?: string;
   send: (reason: string) => Promise<void>;
 }) {
   const { action } = props;
@@ -39,7 +41,7 @@ export function Reject(props: {
     <>
       <Button
         variant="secondary"
-        className="text-destructive"
+        className={cn("text-destructive", props.className)}
         disabled={action.busy || props.disabled}
         onClick={() => setOpen(true)}
       >

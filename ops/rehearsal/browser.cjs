@@ -652,7 +652,7 @@ async function darkPass(page, name, shot, ready) {
     await page.waitForTimeout(3000);
     await page.reload();
   }
-  await signPill("立刻平仓", "用通行密钥立刻平仓", "11e-close");
+  await signPill("立刻平仓", "用通行密钥确认", "11e-close");
   await page.setViewportSize({ width: 390, height: 844 });
   await page.waitForTimeout(500);
   await page.screenshot({ path: `${dir}/11e-close-countdown-phone.png` });
