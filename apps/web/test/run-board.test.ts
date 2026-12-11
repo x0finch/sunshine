@@ -4,6 +4,7 @@ import { describe, expect, test } from "vite-plus/test";
 import { sectionOf } from "@/components/shell";
 import {
   beatText,
+  btc,
   fullest,
   needs,
   positionsText,
@@ -22,6 +23,7 @@ const live = (id: string, over: Partial<LiveStrategy> = {}): LiveStrategy => ({
   id,
   running: true,
   waiting: null,
+  waitingForKeys: false,
   limits: LIMITS,
   publishSecs: 60,
   ...over,
@@ -71,8 +73,8 @@ describe("the run board", () => {
         ordersToday: {},
         now: NOW,
       }).rows[0].heartbeat;
-    expect(at(120)).toEqual({ ageSecs: 120, lost: false });
-    expect(at(121)).toEqual({ ageSecs: 121, lost: true });
+    expect(at(120)).toEqual({ ageSecs: 120, lost: false, reported: true });
+    expect(at(121)).toEqual({ ageSecs: 121, lost: true, reported: true });
     expect(beatText(at(121))).toBe("2 分钟前");
   });
 
@@ -127,14 +129,33 @@ describe("the run board", () => {
       ordersToday: {},
       now: NOW,
     });
-    expect(board.rows[0].heartbeat).toEqual({ ageSecs: null, lost: false });
+    expect(board.rows[0].heartbeat).toEqual({ ageSecs: null, lost: false, reported: false });
     expect(runState(board.rows[0]).word).toBe("等待密钥");
     expect(board.figures.running).toBe(0);
   });
 
-  test("lists what waits for the human: states, silent hosts, orders, then versions", () => {
+  test("a running strategy whose host never reported is not counted as running", () => {
     const board = runBoard({
       strategies: [live("a"), live("b")],
+      accounts: [account("b", 1)],
+      tightened: [],
+      ordersToday: {},
+      now: NOW,
+    });
+    const a = board.rows.find((r) => r.id === "a")!;
+    expect(runState(a)).toEqual({ tone: "warning", word: "未上报" });
+    expect(board.figures.running).toBe(1);
+  });
+
+  test("equity is shown in BTC to 4 decimals", () => {
+    expect(btc("1000.5")).toBe("1,000.5000 BTC");
+    expect(btc(0.12345)).toBe("0.1235 BTC");
+    expect(btc(null)).toBe("—");
+  });
+
+  test("lists what waits for the human: states, silent hosts, orders, then versions", () => {
+    const board = runBoard({
+      strategies: [live("a"), live("b"), live("c", { running: false, waitingForKeys: true })],
       accounts: [account("b", 500)],
       tightened: [{ strategy: "a", state: "REDUCING", reason: "margin" }],
       ordersToday: {},
@@ -147,6 +168,7 @@ describe("the run board", () => {
     expect(list.map((n) => [n.title, n.to.kind])).toEqual([
       ["a 只减仓 · margin", "strategies"],
       ["b 心跳中断", "run"],
+      ["c 等待录入密钥", "keys"],
       ["买入 1 张", "approve"],
       ["2 个策略版本待审核", "approvals"],
     ]);

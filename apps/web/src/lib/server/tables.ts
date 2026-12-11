@@ -82,14 +82,22 @@ export interface OrderRequestRow {
   late: boolean;
 }
 
-/** A receipt with the strategy and the kind of order its item is, newest first. */
-export interface RecentReceipt {
+/**
+ * One order as an exchange's order history shows it: what it trades, and the latest receipt the
+ * signer wrote about it. A reprice or a cancel shows the order it acts on.
+ */
+export interface RecentOrder {
   item: string;
   strategy: string;
   kind: string;
+  instrument: string | null;
+  side: string | null;
+  size: string | null;
+  price: string | null;
   status: string;
   ts: string;
   detail: string | null;
+  /** The latest fill the signer reported for this item, if any. */
   fill: { size: string; avg_price: string } | null;
 }
 
@@ -212,8 +220,8 @@ export interface ConsoleTables {
    * signer's own count for the orders-per-day cap (`Signer.count`).
    */
   opensAcceptedOn(day: string): Promise<Record<string, number>>;
-  /** The latest receipts naming an item, of one strategy or of all. */
-  recentReceipts(limit: number, strategy?: string): Promise<RecentReceipt[]>;
+  /** The latest orders, one row each with its latest receipt, of one strategy or of all. */
+  recentOrders(limit: number, strategy?: string): Promise<RecentOrder[]>;
 }
 
 const iso = (t: Date | string | null): string =>
@@ -806,28 +814,50 @@ export class PgConsoleTables implements ConsoleTables {
     return Object.fromEntries(rows.map((r) => [r.strategy, r.n]));
   }
 
-  async recentReceipts(limit: number, strategy?: string): Promise<RecentReceipt[]> {
+  async recentOrders(limit: number, strategy?: string): Promise<RecentOrder[]> {
     const only = strategy === undefined ? sql`` : sql`WHERE i.strategy = ${strategy}`;
+    // The latest receipt of each item, newest items first; then the item's order (or, for a
+    // reprice or a cancel, its parent's) and its latest fill.
     const result = await this.store.execute(sql`
-      SELECT r.body, i.strategy, i.body -> 'action' ->> 'kind' AS kind
-      FROM receipts r JOIN items i ON i.id = r.body ->> 'item'
-      ${only}
-      ORDER BY r.seq DESC LIMIT ${limit}`);
-    type Body = {
-      item: string;
-      status: string;
-      ts: string;
-      detail?: string;
-      fill?: { size: string; avg_price: string };
+      SELECT l.body AS receipt, i.strategy, i.body -> 'action' AS action,
+        p.body -> 'action' -> 'order' AS parent_order,
+        (SELECT f.body -> 'fill' FROM receipts f
+          WHERE f.body ->> 'item' = i.id AND f.body ? 'fill'
+          ORDER BY f.seq DESC LIMIT 1) AS fill
+      FROM (
+        SELECT * FROM (
+          SELECT DISTINCT ON (r.body ->> 'item') r.body, r.seq
+          FROM receipts r JOIN items i ON i.id = r.body ->> 'item'
+          ${only}
+          ORDER BY r.body ->> 'item', r.seq DESC
+        ) latest ORDER BY seq DESC LIMIT ${limit}
+      ) l
+      JOIN items i ON i.id = l.body ->> 'item'
+      LEFT JOIN items p ON p.id = i.body -> 'action' ->> 'parent'
+      ORDER BY l.seq DESC`);
+    type Order = { instrument: string; side: string; size: string; price: string };
+    type Row = {
+      receipt: { item: string; status: string; ts: string; detail?: string };
+      strategy: string;
+      action: { kind: string; order?: Order; price?: string };
+      parent_order: Order | null;
+      fill: { size: string; avg_price: string } | null;
     };
-    return (result.rows as { body: Body; strategy: string; kind: string }[]).map((r) => ({
-      item: r.body.item,
-      strategy: r.strategy,
-      kind: r.kind,
-      status: r.body.status,
-      ts: r.body.ts,
-      detail: r.body.detail ?? null,
-      fill: r.body.fill ?? null,
-    }));
+    return (result.rows as Row[]).map((r) => {
+      const order = r.action.order ?? r.parent_order;
+      return {
+        item: r.receipt.item,
+        strategy: r.strategy,
+        kind: r.action.kind,
+        instrument: order?.instrument ?? null,
+        side: order?.side ?? null,
+        size: order?.size ?? null,
+        price: r.action.price ?? order?.price ?? null,
+        status: r.receipt.status,
+        ts: r.receipt.ts,
+        detail: r.receipt.detail ?? null,
+        fill: r.fill ?? null,
+      };
+    });
   }
 }

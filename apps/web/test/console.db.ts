@@ -1393,16 +1393,20 @@ describe("the run board (#72)", () => {
       positions: [{ instrument: "BTC-USD-PERP", contracts: "-2" }],
     });
 
-    const recent = await console_.recentReceipts(strategy);
-    expect(recent.map((r) => [r.kind, r.status])).toEqual([
-      ["open", "accepted"],
-      ["close", "accepted"],
-      ["reprice", "accepted"],
-      ["open", "filled"],
-      ["open", "accepted"],
+    // One row per order, newest first, with its latest receipt; a reprice shows its parent's
+    // order at its own price.
+    const recent = await console_.recentOrders(strategy);
+    expect(recent.map((r) => [r.kind, r.status, r.side, r.size, r.price])).toEqual([
+      ["open", "accepted", "buy", "1", "100"],
+      ["close", "accepted", "buy", "1", "100"],
+      ["reprice", "accepted", "buy", "1", "99"],
+      ["open", "filled", "buy", "1", "100"],
     ]);
-    expect(recent[3].fill).toEqual({ size: "1", avg_price: "100" });
-    expect((await refusal(console_.recentReceipts("not a name")))[0]).toBe(404);
+    expect(recent[3]).toMatchObject({
+      instrument: "BTC-USD-PERP",
+      fill: { size: "1", avg_price: "100" },
+    });
+    expect((await refusal(console_.recentOrders("not a name")))[0]).toBe(404);
   });
 });
 

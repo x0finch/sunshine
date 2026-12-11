@@ -29,6 +29,8 @@ export interface LiveStrategy {
   running: boolean;
   /** The strategy's state word, for one that does not run yet. */
   waiting: string | null;
+  /** Approved, but a key slot has no key in use: the human enters it on the keys page. */
+  waitingForKeys: boolean;
   /** The approved version's limits; null when the console cannot read the version. */
   limits: { maxOrdersPerDay: number; maxOpenContracts: string } | null;
   /** How often its host publishes the account (`sample_interval_secs` of its risk file). */
@@ -48,6 +50,8 @@ export interface Heartbeat {
   ageSecs: number | null;
   /** Two publish intervals without a word: the host has stopped. */
   lost: boolean;
+  /** Whether the host has published an account at all. */
+  reported: boolean;
 }
 
 export interface RunRow {
@@ -57,6 +61,7 @@ export interface RunRow {
   reason: string | null;
   running: boolean;
   waiting: string | null;
+  waitingForKeys: boolean;
   positions: { instrument: string; contracts: string }[];
   /** Contracts held, counted without sign, across instruments. */
   contracts: number;
@@ -98,10 +103,10 @@ export function heartbeat(
   account: AccountRow | undefined,
   publishSecs: number | null,
   now: number,
-) {
-  if (account === undefined) return { ageSecs: null, lost: false };
+): Heartbeat {
+  if (account === undefined) return { ageSecs: null, lost: false, reported: false };
   const ageSecs = Math.max(0, Math.floor((now - Date.parse(account.ts)) / 1000));
-  return { ageSecs, lost: publishSecs !== null && ageSecs > 2 * publishSecs };
+  return { ageSecs, lost: publishSecs !== null && ageSecs > 2 * publishSecs, reported: true };
 }
 
 export const heldContracts = (positions: { contracts: string }[]) =>
@@ -145,6 +150,7 @@ export function runBoard(input: {
       reason: t?.reason ?? null,
       running: s.running,
       waiting: s.waiting,
+      waitingForKeys: s.waitingForKeys,
       positions,
       contracts,
       equity: account?.equity ?? null,
@@ -164,7 +170,8 @@ export function runBoard(input: {
     global,
     figures: {
       equity: equities.length === 0 ? null : equities.reduce((s, e) => s + Number(e), 0),
-      running: rows.filter((r) => r.running && !r.heartbeat.lost).length,
+      // Running and heard from: a host that never reported, or went silent, does not count.
+      running: rows.filter((r) => r.running && r.heartbeat.reported && !r.heartbeat.lost).length,
       total: rows.length,
       contracts: rows.reduce((s, r) => s + r.contracts, 0),
       notActive: rows.filter((r) => r.trading !== "ACTIVE").length,
@@ -183,7 +190,8 @@ export interface Need {
     | { kind: "approve"; id: string }
     | { kind: "approvals" }
     | { kind: "strategies" }
-    | { kind: "run"; id: string };
+    | { kind: "run"; id: string }
+    | { kind: "keys"; id: string };
   at: string | null;
 }
 
@@ -222,6 +230,14 @@ export function needs(
         tone: "bad",
         title: `${r.id} 心跳中断`,
         to: { kind: "run", id: r.id },
+        at: null,
+      });
+    } else if (r.waitingForKeys) {
+      out.push({
+        key: `keys:${r.id}`,
+        tone: "warn",
+        title: `${r.id} 等待录入密钥`,
+        to: { kind: "keys", id: r.id },
         at: null,
       });
     }
@@ -300,6 +316,7 @@ export function runState(r: RunRow): {
   if (r.trading !== "ACTIVE")
     return { tone: r.trading === "HALTED" ? "danger" : "warning", word: TRADING_WORD[r.trading] };
   if (!r.running) return { tone: "neutral", word: r.waiting ?? "未运行" };
+  if (!r.heartbeat.reported) return { tone: "warning", word: "未上报" };
   if (r.heartbeat.lost) return { tone: "danger", word: "心跳中断" };
   return { tone: "success", word: "运行中" };
 }
@@ -307,3 +324,14 @@ export function runState(r: RunRow): {
 /** A strategy's positions on one line. */
 export const positionsText = (r: RunRow): string =>
   r.positions.map((p) => `${p.instrument} ${p.contracts}`).join(" · ");
+
+const BTC = new Intl.NumberFormat("en-US", { minimumFractionDigits: 4, maximumFractionDigits: 4 });
+
+/** An amount in BTC, to 4 decimals, as the issue's number rules ask; "—" when there is none. */
+export function btc(amount: number | string | null): string {
+  if (amount === null) return "—";
+  const n = typeof amount === "number" ? amount : Number(amount);
+  return Number.isFinite(n) ? `${BTC.format(n)} BTC` : "—";
+}
+
+export const SIDE_WORD: Record<string, string> = { buy: "买入", sell: "卖出" };

@@ -1,15 +1,14 @@
 import { cn } from "@sunshine/ui/lib/utils";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
 import { Badge, type Tone } from "@/components/badge";
+import { OrderList } from "@/components/order-list";
 import { Empty, PageHead, Section } from "@/components/page";
 import { Muted, PHONE, RowOpen, Table, Td, Tr } from "@/components/table";
 import { ago } from "@/lib/ago";
 import { pendingRow } from "@/lib/pending-row";
 import {
-  KIND_WORD,
-  RECEIPT_WORD,
   beatText,
+  btc,
   fullest,
   needs,
   positionsText,
@@ -21,9 +20,10 @@ import {
   getRunBoard,
   listEnableRequests,
   listPending,
-  listRecentReceipts,
+  listRecentOrders,
 } from "@/lib/server/console-fns";
 import { head } from "@/lib/titles";
+import { useRefresh } from "@/lib/use-refresh";
 import { overtaken } from "@/lib/waiting";
 
 export const Route = createFileRoute("/_authed/")({
@@ -32,7 +32,7 @@ export const Route = createFileRoute("/_authed/")({
       getRunBoard(),
       listPending(),
       listEnableRequests(),
-      listRecentReceipts({ data: undefined }),
+      listRecentOrders({ data: undefined }),
     ]);
     return { facts, items, requests, recent };
   },
@@ -63,8 +63,9 @@ const NEED_TONE: Record<Need["tone"], Tone> = { bad: "danger", warn: "warning" }
 function RunBoard() {
   const { facts, items, requests, recent } = Route.useLoaderData();
   const navigate = useNavigate();
-  // Fixed while the page is open, so the server's markup and the browser's agree.
-  const [now] = useState(() => Date.parse(facts.now));
+  useRefresh();
+  // The server's clock at the read, so the server's markup and the browser's agree.
+  const now = Date.parse(facts.now);
   const board = runBoard({ ...facts, now });
   const waiting = needs(board, {
     orders: items.map((item) => ({
@@ -77,6 +78,8 @@ function RunBoard() {
   const open = (to: Need["to"]) => {
     if (to.kind === "approve") void navigate({ to: "/approve/$id", params: { id: to.id } });
     else if (to.kind === "run") void navigate({ to: "/run/$id", params: { id: to.id } });
+    else if (to.kind === "keys")
+      void navigate({ to: "/keys/$strategy", params: { strategy: to.id } });
     else void navigate({ to: to.kind === "approvals" ? "/approvals" : "/strategies" });
   };
   const f = board.figures;
@@ -85,7 +88,7 @@ function RunBoard() {
     <>
       <PageHead title="运行" />
       <div className="grid grid-cols-2 gap-x-6 gap-y-8 lg:grid-cols-4">
-        <Figure label="权益" value={f.equity === null ? "—" : NUMBER.format(f.equity)} />
+        <Figure label="权益" value={btc(f.equity)} />
         <Figure label="运行中" value={`${f.running}/${f.total}`} />
         <Figure label="持仓张数" value={NUMBER.format(f.contracts)} />
         <Figure
@@ -145,7 +148,7 @@ function RunBoard() {
                     {r.positions.length === 0 ? (
                       <Muted>无持仓</Muted>
                     ) : (
-                      <span className="truncate font-mono">{positionsText(r)}</span>
+                      <span className="min-w-0 font-mono break-all">{positionsText(r)}</span>
                     )}
                   </Td>
                   <Td className={PHONE.hidden}>
@@ -170,40 +173,7 @@ function RunBoard() {
       </Section>
 
       <Section title="最近">
-        {recent.length === 0 ? (
-          <Empty>暂无订单</Empty>
-        ) : (
-          <Table
-            label="最近"
-            cols="minmax(0,1fr) 5rem 6rem 7rem"
-            head={["策略", "动作", "状态", "时间"]}
-          >
-            {recent.map((x) => (
-              <Tr key={`${x.item}:${x.status}:${x.ts}`}>
-                <Td className={PHONE.title}>
-                  <RowOpen mono onOpen={() => open({ kind: "run", id: x.strategy })}>
-                    {x.strategy}
-                  </RowOpen>
-                </Td>
-                <Td className={PHONE.meta}>
-                  <Muted>{KIND_WORD[x.kind] ?? x.kind}</Muted>
-                </Td>
-                <Td className={PHONE.side}>
-                  <Badge
-                    tone={x.status === "rejected" || x.status === "refused" ? "danger" : "neutral"}
-                  >
-                    {RECEIPT_WORD[x.status] ?? x.status}
-                  </Badge>
-                </Td>
-                <Td className={PHONE.hidden}>
-                  <span suppressHydrationWarning className="text-xs text-muted-foreground">
-                    {ago(x.ts, now)}
-                  </span>
-                </Td>
-              </Tr>
-            ))}
-          </Table>
-        )}
+        <OrderList label="最近" orders={recent} now={now} strategies />
       </Section>
     </>
   );

@@ -39,7 +39,7 @@ import type {
   ConsoleTables,
   OrderRequestRow,
   PendingItem,
-  RecentReceipt,
+  RecentOrder,
   ReceiptRow,
   RegistrationRow,
   Rejection,
@@ -679,12 +679,14 @@ export class ConsoleService {
   private async live(s: StrategyRow): Promise<LiveStrategy> {
     const facts = await this.factsOf(s);
     const running = facts !== null && runs(facts);
+    const state = stateFrom(facts);
     const manifest = await this.approvedManifest(s);
     const risk = manifest === null ? null : await this.t.riskFile(manifest.risk.name);
     return {
       id: s.id,
       running,
-      waiting: running ? null : stateText(stateFrom(facts)),
+      waiting: running ? null : stateText(state),
+      waitingForKeys: !running && state.state === "waiting_for_keys",
       limits:
         manifest === null
           ? null
@@ -711,10 +713,10 @@ export class ConsoleService {
     return { strategies, accounts, tightened, ordersToday, now: now.toISOString() };
   }
 
-  /** The latest receipts of every strategy, or of one, for the run pages. */
-  async recentReceipts(strategy?: string): Promise<RecentReceipt[]> {
+  /** The latest orders of every strategy, or of one, for the run pages. */
+  async recentOrders(strategy?: string): Promise<RecentOrder[]> {
     if (strategy !== undefined && !STRATEGY_ID.test(strategy)) throw notFound(strategy);
-    return this.t.recentReceipts(strategy === undefined ? 10 : 20, strategy);
+    return this.t.recentOrders(strategy === undefined ? 10 : 20, strategy);
   }
 
   async humanOrders(id: string): Promise<OrderView[]> {
