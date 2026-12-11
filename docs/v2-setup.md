@@ -214,7 +214,8 @@ rather than deleting it, or browsers keep the old one.
 The option seller is started from its template; any other strategy is proposed by an agent
 (below). Both are manifests, approved the same way.
 
-On the console's **策略** (strategies) page, **从模板新建** (new from template) takes the
+On the console's **策略** (strategies) page, **新建策略** (new strategy) opens the template form
+in a dialog (**从模板新建**, new from template). It takes the
 strategy's id, its OKX subaccount, the subaccount's **UID** (子账户 UID), its settings file
 and check time (empty keeps the file's time), the risk file and the manifest's limits.
 
@@ -242,8 +243,10 @@ account other than the manifest's subaccount UID. A refused read key is shown on
 **密钥** page with the reason (拒绝原因) and sent as an alert; a refused trade key is the
 signer's receipt and Telegram message. Start with demo-trading keys (`ARB_ENV=demo`, signer `env: preview`).
 
-On the console's **密钥** (keys) page, open the strategy, fill in one key per slot of its
-manifest, and approve with your passkey. The keys are encrypted in your browser before they
+On the console's **密钥** (keys) page, find the strategy's subaccount and choose **录入密钥**
+in a slot's **⋯** menu (or open the strategy and press **录入密钥**). The dialog has one tab
+per slot of the manifest; fill in one key per slot and approve with your passkey
+(**加密并用通行密钥批准**). The keys are encrypted in your browser before they
 leave it, each trade slot's key to the signer and each read slot's key to the supervisor,
 and neither is ever shown again. A strategy's keys are its own: a new strategy on a
 subaccount gets new keys, never those entered for an earlier one. Then:
@@ -256,12 +259,13 @@ subaccount gets new keys, never those entered for an earlier one. Then:
 - the supervisor logs `read key <fingerprint> stored`, and starts the strategy once every
   read slot has its key.
 
-**用通行密钥下线** (take off with passkey), on the strategy's row, revokes the item key at the
+**下线** (take off), in the strategy's **⋯** menu on **策略**, asks for confirmation in a dialog;
+its **用通行密钥下线** (take off with passkey) revokes the item key at the
 signer, which cancels the strategy's working orders, and stops it. Open positions stay as
 they are. Nothing is redeployed.
 
 **Switching the option seller to the template.** Strategies the console of version 1 added
-are listed under **已停用（旧版）**: they can no longer run, by any path, and they hold no
+are listed on the **旧版** tab of **策略**, marked **已停用（旧版）**: they can no longer run, by any path, and they hold no
 subaccount, so the seller started from its template may use the same subaccount (`sma`),
 with keys of its own.
 
@@ -281,7 +285,7 @@ To move the money strategy onto the template:
    cancel by hand whatever is left (above).
 4. Set `ARB_ENV=live` on the engine (`apps/engine/fly.v2.toml`, `[env]`, then a deploy you
    approve), so the supervisor and the strategy read OKX's live endpoints, not the demo ones.
-5. On the console's **策略** page, **从模板新建** with id, subaccount `sma`, the settings and
+5. On the console's **策略** page, **新建策略** with id, subaccount `sma`, the settings and
    limits; **提交审核**, read the review page and **用通行密钥批准并上线**. The signer holds
    the registration, then applies it.
 6. On the **密钥** page enter the subaccount's new trade and read keys (made as above, live
@@ -292,10 +296,42 @@ To move the money strategy onto the template:
 ### Reading the console
 
 The pages carry data and state only, no instructions; this section is where the instructions
-are. The console's text is Chinese; labels are quoted here as the pages show them. The same
-navigation is at the top of every page: **审批** (approvals), **策略** (strategies), **密钥**
-(keys), **Agents** and **通行密钥** (passkey).
+are. The console's text is Chinese; labels are quoted here as the pages show them.
 
+- **Navigation.** On a wide screen a sidebar on the left lists **审批** (approvals, with the
+  number waiting: orders plus strategy versions), **策略** (strategies), **密钥** (keys),
+  **Agents** and **通行密钥** (passkey). Under them are two lines: **签名机** (the signer's last
+  published state, shown once it has published one) and **引擎** (正常, 只减仓 or 已停止交易
+  for all strategies, or how many strategies are tightened), and **登出** (sign out). Both
+  lines are the last state the signer and the engine wrote to the database, not a live
+  check that they are up. On a phone the same
+  pages are icons in a bar at the bottom, with 登出 last; the two lines are not shown there.
+- **Lists.** Every list is rows with a quiet column header; a state is a small badge. A row's
+  primary action is a button on the row (**审核** on 审批); the others are in its **⋯** menu,
+  which opens by click, tap or keyboard (Enter or Space, then the arrow keys). On **策略** a row
+  opens a panel on the right with the strategy's details and the same actions. A page's one
+  primary action is the button top right (**新建策略**, **新建 Agent**).
+- **Dialogs.** Creating something, entering keys and every step that needs your passkey open a
+  dialog (rising from the bottom on a phone). A dialog that takes something off or revokes
+  first says what it will do and asks you to confirm; Escape or 关闭 closes it without
+  sending anything.
+- **审批** lists what waits for you: **订单** (an order an agent or strategy asks
+  you to approve) and **策略** (a version an agent asked you to review), with the agent, the
+  mode and the short code. **审核** opens the review page.
+- **策略** has three tabs, kept in the address so a reload or a shared link keeps them:
+  **运行中** (running), **已保存** (saved) and, when there are any, **旧版** (version 1
+  strategies). When a strategy or the signer has been tightened, **交易状态** (trading state)
+  is at the top of the page, one tinted panel each with the state, the reason and
+  **恢复交易** or **恢复签名机**, which asks for your passkey in a dialog.
+- **密钥** shows one group per strategy with an approved version: the subaccount's name, its
+  UID under it, and the strategy on the right. Each slot is a row: its name, **交易** or
+  **只读**, where it is held (签名机 or 引擎), **待录入** or **已录入** with the key's
+  fingerprint, and a refusal reason if the supervisor refused it.
+- **Agents** lists the identities with their id, scopes, expiry, last use and state;
+  **换发令牌** and **吊销** are in the row's **⋯** menu, each behind a confirmation.
+- **Review pages** (an order, a manifest) and **通行密钥** are full pages: a path at the top
+  (**审批 › 订单**) leads back, the title and state badge follow, and the passkey button is
+  top right where the page offers one.
 - **The short code.** Whenever you sign something (an order approval, a registration, a key
   request), the page shows its short code in large type, with "已发送" beside it once it has
   gone. The signer's Telegram message shows the same code. Compare the two during the hold
@@ -308,11 +344,8 @@ navigation is at the top of every page: **审批** (approvals), **策略** (stra
 - **A red line** is a reason the page offers no passkey button, one line per reason. "不可签署"
   beside a manifest's code means such reasons are listed at the end of that page. Do not
   work around one.
-- **Buttons that appear when you point.** Second-rank actions (**用通行密钥下线**,
-  **换发令牌**, **吊销**) stay out of view until the pointer is over their row or the
-  keyboard focus is inside it (Tab reaches them). On a touch screen they are always shown.
 - **Waiting.** A tab switches at once; until its data arrives the page shows its outline
-  and 正在加载. A button that calls the server shows what it is waiting for (正在连接,
+  and a loading mark. A button that calls the server shows what it is waiting for (正在连接,
   等待通行密钥, 正在提交) and takes no second click. A passkey prompt appears only once the
   server has answered, so a sleeping console is woken before you are asked. When the server
   fails or does not answer (20 seconds for a page, 60 for sending), the page says so and
@@ -353,7 +386,7 @@ does the strategy start. You can enter the keys as soon as the approval is sent:
 keeps a key request until the approval has left its hold, and a strategy's first order
 until its trade key has left its own (`docs/signer.md`).
 
-1. **审批** lists, under "Agent 申请上线的策略", each version an agent asked
+1. **审批** lists, as rows marked **策略**, each version an agent asked
    you to look at: the agent's name, the strategy, hosted (托管) or remote (远程), and the manifest's short
    code. "已过期" means the version does not replace the one approved now; it cannot be signed
    and the agent must submit it again.
@@ -442,12 +475,12 @@ The block under the rows is the file itself, comments included.
 An outside agent works through the console's MCP endpoint, `https://<console>/api/mcp`
 (Streamable HTTP; MCP revision 2026-07-28, and the 2025 revisions for older clients).
 
-1. Open **Agents** in the console. Give the agent a name, a token lifetime in days (1 to
+1. Open **Agents** in the console and press **新建 Agent**. In the dialog give the agent a name, a token lifetime in days (1 to
    365) and its scopes: **读取** (read: its own strategies, versions and order outcomes),
    **提交** (propose: submit code and manifests, ask for enabling), **下单** (trade: send order
    requests for an approved remote strategy). Tick only what it needs; 下单 is off until you
    tick it.
-2. The page shows the token once ("仅显示一次"), and under it the address the agent sends
+2. The dialog shows the token once ("仅显示一次") with a copy button, and under it the address the agent sends
    it to as a bearer token. Hand it to the agent's operator over a channel you trust;
    the console keeps only its hash and cannot show it again.
 3. The agent's MCP client connects to the address above and sends the token on every request
