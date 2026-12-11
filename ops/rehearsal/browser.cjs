@@ -519,8 +519,11 @@ async function runBoard(page, strategy, shot) {
     placed = venueCloses().slice(before);
     if (placed.length === 0) await page.waitForTimeout(1000);
   }
+  // The signer's receipt names the request by its short code; the item names it in full.
   const letThrough = itemSql(
-    `SELECT count(*) FROM receipts WHERE body->>'status' = 'accepted' AND body->>'detail' = 'close request ${request}'`,
+    "SELECT count(*) FROM receipts r JOIN items i ON i.id = r.body->>'item' " +
+      "WHERE r.body->>'status' = 'accepted' AND r.body->>'detail' LIKE 'close request %' " +
+      `AND i.body->'action'->>'close_request' = '${request}'`,
   );
   log(
     `${closing} closed from its page: ${line}; closes at the venue: ${placed.length}; ` +

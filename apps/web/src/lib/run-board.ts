@@ -313,10 +313,13 @@ export const KIND_WORD: Record<string, string> = {
 /**
  * The status an order's timeline shows for a signer receipt. A close the signer let through
  * without an approval, under a human's close request (#72), is accepted with the detail
- * `close request <id>`: it shows as let through, not as signed after an approval.
+ * `close request <short code>` (the request's id in base58, 8 characters, as the signer's
+ * `shortCode` writes it): it shows as let through, not as signed after an approval.
  */
 export function receiptStatus(status: string, detail: string | null): string {
-  return status === "accepted" && detail !== null && /^close request [0-9a-f]{64}$/.test(detail)
+  return status === "accepted" &&
+    detail !== null &&
+    /^close request [1-9A-HJ-NP-Za-km-z]{8}$/.test(detail)
     ? LET_THROUGH
     : status;
 }

@@ -268,7 +268,9 @@ describe("the run board's rail", () => {
 });
 
 describe("receiptStatus (#72)", () => {
-  const request = "ab".repeat(32);
+  // As the signer's receipt names it: shortCode, the id in base58, 8 characters (from the
+  // rehearsal's receipt).
+  const request = "5tkNmT8f";
 
   test("a close let through under a close request shows as let through", () => {
     const status = receiptStatus("accepted", `close request ${request}`);
@@ -278,7 +280,8 @@ describe("receiptStatus (#72)", () => {
 
   test("any other receipt keeps its status", () => {
     expect(receiptStatus("accepted", null)).toBe("accepted");
-    expect(receiptStatus("accepted", "close request not-a-hash")).toBe("accepted");
+    expect(receiptStatus("accepted", "close request not-a-code")).toBe("accepted");
+    expect(receiptStatus("accepted", `close request ${"ab".repeat(32)}`)).toBe("accepted");
     expect(receiptStatus("rejected", `close request ${request}`)).toBe("rejected");
     expect(receiptStatus("sent", null)).toBe("sent");
   });
