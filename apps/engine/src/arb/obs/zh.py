@@ -592,3 +592,26 @@ def library_key_refused(fingerprint: str, reason: str) -> str:
 
 def library_key_unusable(fingerprint: str, problem: str) -> str:
     return f"🔑 密钥库只读密钥无法使用 · {fingerprint}\n{problem}"
+
+
+def library_key_venue_refused(fingerprint: str, reason: str) -> str:
+    return f"🔑 密钥库只读密钥复查未通过，已停用 · {fingerprint}\n{reason}"
+
+
+def library_key_not_answered(fingerprint: str) -> str:
+    return f"🔑 密钥库只读密钥复查时交易所无应答，继续使用 · {fingerprint}"
+
+
+def read_key_bound(strategy: str, slot: str, fingerprint: str) -> str:
+    return f"🔑 只读密钥已绑定 · {strategy} · {slot}\n指纹 {fingerprint}"
+
+
+def read_key_unbound(strategy: str, slot: str, fingerprint: str, why: str) -> str:
+    return (
+        f"🔑 只读密钥已解除绑定 · {strategy} · {slot}\n"
+        f"指纹 {fingerprint} · {why}\n该密钥槽需重新绑定"
+    )
+
+
+def read_key_binding_refused(strategy: str, reason: str) -> str:
+    return f"🔑 只读密钥绑定被拒绝 · {strategy or '未知'}\n{reason}"

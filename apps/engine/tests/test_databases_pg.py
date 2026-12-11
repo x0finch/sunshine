@@ -591,3 +591,78 @@ def test_the_key_library_is_held_across_a_restart_and_the_console_reads_only_its
     )
     assert reason == ("the key can trade",)
     assert len(refused) == 7
+
+
+def test_key_bindings_survive_a_restart_and_the_console_only_reads_them(main_db: str) -> None:
+    from arb.supervisor.library import PgLibraryTables
+    from tests.test_key_bindings import (
+        MANIFEST,
+        OTHER_KEY,
+        READ_API,
+        SID,
+        Clock,
+        Strategies,
+        Supervisor,
+        Venue,
+    )
+    from tests.test_key_library import remove_request
+    from tests.test_supervisor import MemorySecrets, SoftPasskey
+
+    migrate(main_db)
+    tables = PgLibraryTables(_as(main_db, "arb_supervisor"))
+    s = Supervisor(tables, MemorySecrets(), SoftPasskey(), Venue(), Strategies(), Clock())  # type: ignore[arg-type]
+    kid, other = s.add(READ_API), s.add(OTHER_KEY)
+    assert s.bind(s.binding({"main-read": kid})) == [SID]
+    restarted = s.restart()
+    assert restarted.handed() == READ_API
+    # Rebinding the slot moves it to the other key in one transaction.
+    restarted.bind(restarted.binding({"main-read": other}))
+    assert restarted.handed() == OTHER_KEY
+    assert restarted.status(kid)["bound"] is None  # type: ignore[index]
+    # Taken off and removed: the binding ends and stays recorded.
+    s.strategies.enabled.discard(SID)
+    restarted.ask(remove_request(other))
+    assert restarted.tick() == [SID]
+    assert restarted.handed() is None
+    with psycopg.connect(_as(main_db, "arb_console"), autocommit=True) as conn:
+        rows = conn.execute(
+            "SELECT strategy, slot, key_id, ended FROM key_bindings ORDER BY 1, 2"
+        ).fetchall()
+        bound = conn.execute(
+            "SELECT bound_strategy FROM library_status WHERE bound_strategy IS NOT NULL"
+        ).fetchall()
+        for statement in (
+            "UPDATE key_bindings SET ended_at = NULL, ended = NULL",
+            "DELETE FROM key_bindings",
+            "INSERT INTO key_bindings (strategy, slot, key_id, request, bound_at) "
+            f"VALUES ('{SID}', 'alt-read', '{kid}', '{'ab' * 32}', now())",
+            "UPDATE library_status SET bound_strategy = 'x', bound_slot = 'y'",
+        ):
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                conn.execute(statement)
+    assert rows == [(SID, "main-read", other, "unbound: the key was removed from the library")]
+    assert bound == []
+    assert MANIFEST["id"] == SID
+    with psycopg.connect(_as(main_db, "arb_supervisor"), autocommit=True) as conn:
+        # One key fills one slot, a row is never deleted, and only a stored key fills one.
+        conn.execute(
+            "INSERT INTO key_bindings (strategy, slot, key_id, request, bound_at) "
+            f"VALUES ('{SID}', 'alt-read', '{kid}', '{'ab' * 32}', now())"
+        )
+        with pytest.raises(psycopg.errors.UniqueViolation):
+            conn.execute(
+                "INSERT INTO key_bindings (strategy, slot, key_id, request, bound_at) "
+                f"VALUES ('Other-001', 'main-read', '{kid}', '{'cd' * 32}', now())"
+            )
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute("DELETE FROM key_bindings")
+        with pytest.raises(psycopg.errors.CheckViolation):
+            conn.execute(
+                "UPDATE library_status SET bound_strategy = 'x', bound_slot = 'y' "
+                "WHERE state = 'removed'"
+            )
+        with pytest.raises(psycopg.errors.ForeignKeyViolation):
+            conn.execute(
+                "INSERT INTO key_bindings (strategy, slot, key_id, request, bound_at) "
+                f"VALUES ('Other-001', 'alt-read', '{'ef' * 32}', '{'cd' * 32}', now())"
+            )

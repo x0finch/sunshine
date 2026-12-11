@@ -330,6 +330,15 @@ class StrategyBook:
         approval = None if rid is None or self._decisions is None else self._decisions.of(rid)
         return runs(Facts(enabled=s.enabled, approved=s.approved_hash, approval=approval))
 
+    def live_manifest(self, strategy: str) -> dict[str, Any] | None:
+        """The approved manifest of an enabled agent strategy; None when it is off."""
+        if self._manifests is None:
+            return None
+        for s in self._strategies.rows():
+            if s.id == strategy and s.kind == "agent" and s.enabled and s.approved_hash:
+                return stored_manifest(self._manifests, s.approved_hash)
+        return None
+
     def approved_manifest(self, strategy: str) -> dict[str, Any] | None:
         """The manifest last approved for an agent strategy, as stored under its hash."""
         if self._manifests is None:

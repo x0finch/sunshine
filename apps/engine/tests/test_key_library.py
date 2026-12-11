@@ -27,7 +27,7 @@ from arb.items.codec import body_hash
 from arb.items.contracts import key_id, library_status_problems
 from arb.supervisor.envelope import ApiKey, envelope_hash, intake_key
 from arb.supervisor.intake import KeyRequestRow, ReadKeyIntake
-from arb.supervisor.library import LibraryIntake, LibraryTables, Status
+from arb.supervisor.library import Binding, LibraryIntake, LibraryTables, Status
 from arb.supervisor.secrets import SecretStore
 from tests.test_supervisor import MemoryRequests, MemorySecrets, SoftPasskey
 
@@ -73,9 +73,36 @@ class MemoryLibrary:
         self.keys: dict[str, str] = {}
         self.status: dict[str, Status] = {}
         self.used_ids: set[str] = set()
+        self.slots: dict[tuple[str, str], Binding] = {}
 
     def used(self, request_id: str) -> bool:
         return request_id in self.used_ids
+
+    def mark_used(self, request_id: str, expires_at: datetime) -> None:
+        self.used_ids.add(request_id)
+
+    def bindings(self) -> list[Binding]:
+        return [self.slots[k] for k in sorted(self.slots)]
+
+    def bind(
+        self, rows: list[Binding], statuses: list[Status], request_id: str, expires_at: datetime
+    ) -> None:
+        for st in statuses:
+            self.status[st.key_id] = st
+        for b in rows:
+            self.slots[(b.strategy, b.slot)] = b
+        self.used_ids.add(request_id)
+
+    def _end(self, b: Binding) -> None:
+        now = self.slots.get((b.strategy, b.slot))
+        if now is not None and now.request == b.request and now.ended_at is None:
+            self.slots[(b.strategy, b.slot)] = b
+
+    def update(self, statuses: list[Status], ended: list[Binding]) -> None:
+        for b in ended:
+            self._end(b)
+        for st in statuses:
+            self.status[st.key_id] = st
 
     def sealed(self) -> dict[str, str]:
         return dict(self.keys)
@@ -88,7 +115,9 @@ class MemoryLibrary:
         self.keys[status.key_id] = sealed
         self.used_ids.add(status.request)
 
-    def remove(self, status: Status, expires_at: datetime) -> None:
+    def remove(self, status: Status, expires_at: datetime, ended: Binding | None = None) -> None:
+        if ended is not None:
+            self._end(ended)
         self.keys.pop(status.key_id, None)
         self.status[status.key_id] = status
         self.used_ids.add(status.request)
