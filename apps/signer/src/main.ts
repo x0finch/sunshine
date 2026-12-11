@@ -89,7 +89,7 @@ async function open() {
     liveManifest: (name) => s.manifest(name),
     approved: () => db.approved(),
     registering: (name) => s.registering(name),
-    ordersAtVenue: (name) => s.ordersAtVenue(name),
+    ordersAtVenue: (name, slot) => s.ordersAtVenue(name, slot),
     record: (fields, also) => s.recordAll(fields, also),
     alerts,
     now: () => new Date(),

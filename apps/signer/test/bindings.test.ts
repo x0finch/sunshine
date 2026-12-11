@@ -4,7 +4,7 @@
 // venue, the clock and Telegram are fakes.
 import { generateKeyPairSync } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
-import { KeyBindings } from "../src/bindings.ts";
+import { KeyBindings, START_RETRY_MS } from "../src/bindings.ts";
 import { bodyHash, clientOrderId } from "../src/codec.ts";
 import {
   keyId,
@@ -78,23 +78,34 @@ const SUB: Account = {
 
 /** OKX as the signer's keys meet it: each key's account, and every order with the key that sent it. */
 class FakeOkx {
-  /** What account/config answers for each API key; null: an error code, as for a revoked key. */
-  accounts = new Map<string, Account | null>();
+  /**
+   * What OKX answers each API key: its account; an error code (a revoked key: every call
+   * with it gets the code); or null: no answer at all (HTTP 503) to its account check.
+   */
+  accounts = new Map<string, Account | string | null>();
   orders = new Map<string, { key: string; live: boolean }>();
   placed: { key: string; clOrdId: string }[] = [];
+  canceled: { key: string; clOrdId: string }[] = [];
   asked: string[] = [];
+  /**
+   * Whether another key of the same subaccount may query and cancel an order. Not verified
+   * at OKX (the design's assumption 2): tests take both answers.
+   */
+  crossKey = true;
 
   readonly fetch = (async (url: string, init?: RequestInit) => {
     const u = new URL(url);
     const key = (init?.headers as Record<string, string> | undefined)?.["OK-ACCESS-KEY"] ?? "";
     const ok = (data: unknown[]) => new Response(JSON.stringify({ code: "0", msg: "", data }));
+    const code = (c: string) => new Response(JSON.stringify({ code: c, msg: "", data: [] }));
+    const a = this.accounts.get(key);
     if (u.pathname === "/api/v5/account/config") {
       this.asked.push(key);
-      const a = this.accounts.get(key);
-      return a == null
-        ? new Response(JSON.stringify({ code: "50111", msg: "Invalid OK-ACCESS-KEY", data: [] }))
-        : ok([a]);
+      if (a === null) return new Response("", { status: 503 });
+      return typeof a === "string" ? code(a) : ok([a]);
     }
+    if (typeof a === "string") return code(a);
+    const other = (o: { key: string } | undefined) => o !== undefined && o.key !== key;
     if (u.pathname === "/api/v5/trade/order" && init?.method === "POST") {
       const body = JSON.parse(init.body as string) as { clOrdId: string };
       this.orders.set(body.clOrdId, { key, live: true });
@@ -103,12 +114,15 @@ class FakeOkx {
     }
     if (u.pathname === "/api/v5/trade/order") {
       const o = this.orders.get(u.searchParams.get("clOrdId") ?? "");
+      if (other(o) && !this.crossKey) return code("50000");
       if (o === undefined) return new Response(JSON.stringify({ code: "51603", data: [] }));
       return ok([{ ordId: "1", state: o.live ? "live" : "canceled", accFillSz: "0", avgPx: "" }]);
     }
     if (u.pathname === "/api/v5/trade/cancel-order") {
       const body = JSON.parse(init?.body as string) as { clOrdId: string };
       const o = this.orders.get(body.clOrdId);
+      if (other(o) && !this.crossKey) return code("50000");
+      this.canceled.push({ key, clOrdId: body.clOrdId });
       if (o !== undefined) o.live = false;
       return ok([{ sCode: "0" }]);
     }
@@ -172,7 +186,7 @@ function open(): void {
     liveManifest: (name) => s.manifest(name),
     approved: () => w.db.approved(),
     registering: (name) => s.registering(name),
-    ordersAtVenue: (name) => s.ordersAtVenue(name),
+    ordersAtVenue: (name, slot) => s.ordersAtVenue(name, slot),
     record: (fields, also) => s.recordAll(fields, also),
     alerts: alert,
     now: () => w.clock.now,
@@ -559,10 +573,9 @@ describe("a binding the signer refuses leaves the slot as it was", () => {
       "expired",
     ],
     [
-      "a read slot sent to the signer",
-      () =>
-        bind({ "main-trade": ID_A, "main-read": ID_B }, {}, { rows: ["main-trade", "main-read"] }),
-      "slot main-read is not a trade slot",
+      "one that expires more than 15 minutes ahead (held back by the console)",
+      () => bind({ "main-trade": ID_A }, { expires_at: "2026-12-08T10:00:00Z" }),
+      "expires too late",
     ],
   ])("naming %s", async (_, attempt, reason) => {
     await boundToA();
@@ -578,19 +591,32 @@ describe("a binding the signer refuses leaves the slot as it was", () => {
     expect(requests.status.get(ID_A)?.bound).toEqual(before?.bound);
   });
 
-  it("replayed after it applied", async () => {
+  it("replayed after it applied: taken away with an alert, no receipt says it was refused", async () => {
     await enabledWithA();
     const id = bind({ "main-trade": ID_A });
     const row = requests.rows.find((r) => r.id === id) as StoredKeyRequest;
     await afterHold();
     requests.rows.push({ ...row, pos: ++pos });
     await tick();
-    expect(
-      decisions(id)
-        .map((d) => [d[0], d[2]])
-        .at(-1),
-    ).toEqual(["refused", "request already used"]);
+    expect(decisions(id).map((d) => d[0])).toEqual(["held", "applied"]);
+    expect(requests.rows).toEqual([]);
+    expect(w.alerts.at(-1)).toMatch(
+      `key binding ${id.slice(0, 12)}: delivered again after it applied`,
+    );
     expect(await orderWith()).toBe(A.apiKey);
+  });
+
+  it("replayed after it was refused, still refused", async () => {
+    await enabledWithA();
+    const id = bind({ "main-trade": ID_B });
+    const row = requests.rows.find((r) => r.id === id) as StoredKeyRequest;
+    await afterHold();
+    requests.rows.push({ ...row, pos: ++pos });
+    await tick();
+    expect(decisions(id).map((d) => d[2])).toEqual([
+      `key ${ID_B.slice(0, 12)} is not in the library`,
+      "request already used",
+    ]);
   });
 
   it("to a key that already fills another slot, or one key for two slots", async () => {
@@ -622,6 +648,44 @@ describe("a binding the signer refuses leaves the slot as it was", () => {
     expect(decisions(id)).toEqual([
       ["refused", "main-trade", "SmaStrike-001 has no approved manifest here"],
     ]);
+  });
+});
+
+describe("a binding row for a read slot sent to the signer", () => {
+  it("is ignored with an alert and does not use the binding up: its trade slot is still bound", async () => {
+    await enabledWithA();
+    const id = bind({ "main-trade": ID_A, "main-read": ID_B }, {}, { rows: ["main-read"] });
+    const readRow = requests.rows.find((r) => r.id === id) as StoredKeyRequest;
+    await afterHold();
+    expect(decisions(id)).toEqual([]);
+    expect(requests.rows).toEqual([]);
+    expect(w.alerts.join("\n")).toMatch(
+      `key binding ${id.slice(0, 12)}: slot main-read of SmaStrike-001 is a read slot, the supervisor's; its row here is ignored`,
+    );
+    expect(await orderWith()).toBe(NO_KEY);
+    // The same signed binding's trade row, delivered now, still decides.
+    requests.rows.push({ ...readRow, pos: ++pos, role: "main-trade" });
+    await afterHold();
+    expect(decisions(id).map((d) => [d[0], d[1]])).toEqual([
+      ["held", "main-trade"],
+      ["applied", "main-trade"],
+    ]);
+    expect(await orderWith()).toBe(A.apiKey);
+  });
+
+  it("next to the trade slot's row, leaves only the trade slot to decide", async () => {
+    await enabledWithA();
+    const id = bind(
+      { "main-trade": ID_A, "main-read": ID_B },
+      {},
+      { rows: ["main-trade", "main-read"] },
+    );
+    await afterHold();
+    expect(decisions(id).map((d) => [d[0], d[1]])).toEqual([
+      ["held", "main-trade"],
+      ["applied", "main-trade"],
+    ]);
+    expect(await orderWith()).toBe(A.apiKey);
   });
 });
 
@@ -761,6 +825,219 @@ describe("a bound key the venue no longer allows", () => {
     });
     okx.accounts.set(A.apiKey, { ...SUB });
     expect(await orderWith()).toBe(A.apiKey);
+  });
+
+  it("stays in use when OKX answers with a code that does not say the key is unusable", async () => {
+    await enabledWithA();
+    bind({ "main-trade": ID_A });
+    await afterHold();
+    // 50011: rate limit reached.
+    okx.accounts.set(A.apiKey, "50011");
+    later(HOUR);
+    await tick();
+    expect(requests.status.get(ID_A)).toMatchObject({
+      state: "stored",
+      reason: "OKX did not answer the last re-check",
+    });
+    okx.accounts.set(A.apiKey, { ...SUB });
+    expect(await orderWith()).toBe(A.apiKey);
+  });
+
+  it.each([
+    ["50111", "OKX does not know the key"],
+    ["50119", "OKX says the key does not exist"],
+    ["50110", "the key's IP whitelist does not admit this machine"],
+    ["50100", "OKX froze the key"],
+  ])(
+    "is refused when OKX answers %s: revoking it at OKX takes it out of use",
+    async (code, reason) => {
+      await enabledWithA();
+      bind({ "main-trade": ID_A });
+      await afterHold();
+      okx.accounts.set(A.apiKey, code);
+      later(HOUR);
+      await tick();
+      expect(requests.status.get(ID_A)).toMatchObject({
+        state: "venue_refused",
+        reason,
+        bound: null,
+      });
+      okx.accounts.set(A.apiKey, { ...SUB });
+      expect(await orderWith()).toBe(NO_KEY);
+    },
+  );
+});
+
+describe("a refused trade key whose order is at the venue", () => {
+  const NAME = keyName("sma", "main-trade");
+
+  /** Key A bound to main-trade, with one order of it working at the venue; its id. */
+  async function workingWithA(): Promise<{ working: string; binding: string }> {
+    await enabledWithA();
+    const binding = bind({ "main-trade": ID_A });
+    await afterHold();
+    const working = w.submit(
+      { kind: "open", order: order() },
+      { slot: "main-trade", expires_at: inTen() },
+    );
+    w.approve(working);
+    await tick();
+    expect(okx.placed.at(-1)).toEqual({ key: A.apiKey, clOrdId: clientOrderId(working) });
+    return { working, binding };
+  }
+
+  /** The strategy's cancel of `parent`, as it would send it. */
+  const cancel = (parent: string) =>
+    w.submit({ kind: "cancel", parent }, { slot: "main-trade", expires_at: inTen() });
+
+  it("places nothing more, still cancels its order, and is dropped once none is left", async () => {
+    const { working, binding } = await workingWithA();
+    okx.accounts.set(A.apiKey, { ...SUB, ip: `${EGRESS},198.51.100.9` });
+    later(HOUR);
+    await tick();
+    // At once: the binding ends, the status says so, a human is told.
+    const reason = "the key's bound IPs are not the signer's egress IPs";
+    expect(requests.status.get(ID_A)).toMatchObject({
+      state: "venue_refused",
+      reason,
+      bound: null,
+    });
+    expect(decisions(binding).at(-1)?.[2]).toBe(`unbound: the venue refused the key: ${reason}`);
+    expect(w.alerts.join("\n")).toMatch(`library key ${ID_A.slice(0, 12)} refused by the venue`);
+    const placed = okx.placed.length;
+    expect(await orderWith("main-trade", true)).toBe(NO_KEY);
+    expect(okx.placed.length).toBe(placed);
+    // Neither removed nor replaced while it is the one key known to reach its order.
+    removeKey(A);
+    await tick();
+    expect(w.alerts.join("\n")).toMatch(
+      "refused: the key still queries and cancels orders of SmaStrike-001/main-trade at the venue",
+    );
+    addKey(B);
+    await tick();
+    const early = bind({ "main-trade": ID_B });
+    await afterHold();
+    expect(decisions(early).at(-1)?.[2]).toBe(
+      "an order of SmaStrike-001 is at the venue: slot main-trade keeps its key until none is",
+    );
+    // The strategy's cancel goes out with it.
+    cancel(working);
+    await tick();
+    expect(okx.canceled).toContainEqual({ key: A.apiKey, clOrdId: clientOrderId(working) });
+    expect(s.ordersAtVenue("SmaStrike-001")).toBe(0);
+    await tick();
+    expect(venues.restricted(NAME)).toBe(false);
+    expect(w.alerts.join("\n")).toMatch(
+      "no order of it is at the venue any more; it is out of use",
+    );
+    // Then another key, by a new signed binding.
+    const next = bind({ "main-trade": ID_B });
+    await afterHold();
+    expect(decisions(next).at(-1)?.[0]).toBe("applied");
+    expect(await orderWith()).toBe(B.apiKey);
+  });
+
+  it("is still used by the take-off to cancel its order", async () => {
+    const { working } = await workingWithA();
+    okx.accounts.set(A.apiKey, { ...SUB, perm: "read_only,trade,withdraw" });
+    later(HOUR);
+    await tick();
+    expect(requests.status.get(ID_A)?.state).toBe("venue_refused");
+    disable();
+    await tick();
+    expect(okx.canceled).toContainEqual({ key: A.apiKey, clOrdId: clientOrderId(working) });
+    await tick();
+    expect(s.ordersAtVenue("SmaStrike-001")).toBe(0);
+    expect(venues.restricted(NAME)).toBe(false);
+  });
+
+  it("at a restart, a bound key OKX now refuses is kept to cancel the order it placed", async () => {
+    const { working } = await workingWithA();
+    okx.accounts.set(A.apiKey, { ...SUB, uid: "448899" });
+    await restart();
+    expect(venues.has(NAME)).toBe(false);
+    expect(venues.restricted(NAME)).toBe(true);
+    await tick();
+    expect(requests.status.get(ID_A)).toMatchObject({
+      state: "venue_refused",
+      reason: "the key's account (uid) changed",
+    });
+    expect(await orderWith("main-trade", true)).toBe(NO_KEY);
+    disable();
+    await tick();
+    expect(okx.canceled).toContainEqual({ key: A.apiKey, clOrdId: clientOrderId(working) });
+  });
+
+  /** A revoked at OKX, its order still working; B then bound in its place. */
+  async function revokedThenB(): Promise<{ working: string; next: string }> {
+    const { working } = await workingWithA();
+    okx.accounts.set(A.apiKey, "50111");
+    later(HOUR);
+    await tick();
+    expect(requests.status.get(ID_A)).toMatchObject({
+      state: "venue_refused",
+      reason: "OKX does not know the key",
+    });
+    addKey(B);
+    await tick();
+    const next = bind({ "main-trade": ID_B });
+    await tick();
+    await w.bot.idle();
+    expect(w.telegram.sent().join("\n")).toMatch(
+      `交易所上有 1 笔订单是用旧密钥 ${ID_A.slice(0, 12)} 下的，将改用新密钥查询和撤销（OKX 是否允许尚未验证）`,
+    );
+    later(HOLD);
+    await tick();
+    expect(decisions(next).at(-1)?.[0]).toBe("applied");
+    return { working, next };
+  }
+
+  it("revoked at OKX, lets another key take the slot by a new binding, and its order with it", async () => {
+    const { working } = await revokedThenB();
+    disable();
+    await tick();
+    expect(okx.canceled).toContainEqual({ key: B.apiKey, clOrdId: clientOrderId(working) });
+    await tick();
+    expect(s.ordersAtVenue("SmaStrike-001")).toBe(0);
+  });
+
+  it("revoked at OKX, its order stays at the venue with an alert when the new key cannot reach it", async () => {
+    okx.crossKey = false;
+    const { working } = await revokedThenB();
+    for (let i = 0; i < 3; i += 1) await tick();
+    expect(w.alerts.join("\n")).toMatch(
+      `order ${working.slice(0, 12)} of SmaStrike-001: the venue has not answered about it 3 times`,
+    );
+    expect(s.ordersAtVenue("SmaStrike-001")).toBe(1);
+  });
+});
+
+describe("a restart at which OKX does not answer about a bound key", () => {
+  it("asks again soon, with a growing pause, and puts the key in use once OKX answers", async () => {
+    await enabledWithA();
+    bind({ "main-trade": ID_A });
+    await afterHold();
+    okx.accounts.set(A.apiKey, null);
+    await restart();
+    await tick();
+    expect(await orderWith()).toBe(NO_KEY);
+    const asked = () => okx.asked.filter((x) => x === A.apiKey).length;
+    const n = asked();
+    later(START_RETRY_MS);
+    await tick();
+    expect(asked()).toBe(n + 1);
+    // The pause doubled.
+    later(START_RETRY_MS);
+    await tick();
+    expect(asked()).toBe(n + 1);
+    okx.accounts.set(A.apiKey, { ...SUB });
+    later(START_RETRY_MS);
+    await tick();
+    expect(asked()).toBe(n + 2);
+    expect(await orderWith()).toBe(A.apiKey);
+    expect(w.alerts.join("\n")).toMatch(
+      `bound trade key ${ID_A.slice(0, 12)} for SmaStrike-001/main-trade enabled: OKX answered`,
+    );
   });
 });
 

@@ -2,6 +2,8 @@
 // here rather than taken from okx-api, which brings axios and ws into the one process that
 // holds a trade key.
 import { createHmac } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
 import { multiplyDecimal } from "./checks.ts";
 import { keyName } from "./ports.ts";
 import type {
@@ -35,6 +37,36 @@ interface Envelope<T> {
 
 // The venue's word for "no order with this id".
 const ORDER_DOES_NOT_EXIST = "51603";
+
+// In the repository the contracts sit beside apps/; an image names their directory in
+// CONTRACTS_DIR (as schema.ts reads them).
+const CONTRACTS = process.env.CONTRACTS_DIR
+  ? pathToFileURL(`${process.env.CONTRACTS_DIR.replace(/\/$/, "")}/`)
+  : new URL(["..", "..", "..", "contracts", ""].join("/"), import.meta.url);
+
+/**
+ * OKX's error codes that say a key cannot be used (contracts/okx_key_errors.json, quoted from
+ * https://www.okx.com/docs-v5/en/#error-code-rest-api-public, "API Class" and "General
+ * Class"), each with the reason given. Any other code is no answer.
+ */
+export const DEAD_KEY_CODES: ReadonlyMap<string, string> = new Map(
+  Object.entries(
+    (
+      JSON.parse(readFileSync(new URL("okx_key_errors.json", CONTRACTS), "utf8")) as {
+        codes: Record<string, { reason: string }>;
+      }
+    ).codes,
+  ).map(([code, c]) => [code, c.reason]),
+);
+
+/**
+ * What OKX said of a key: its account and permissions, a definite word that the key cannot be
+ * used (`dead`), or nothing (no answer, a timeout, an HTTP 5xx, any other error code).
+ */
+export type KeyAnswer =
+  | { kind: "config"; config: KeyConfig }
+  | { kind: "dead"; reason: string }
+  | { kind: "none" };
 
 /** OKX writes "12", "12.0" or "" for an unset average; the contracts want "12" or null. */
 export function decimal(text: string): string | null {
@@ -204,22 +236,34 @@ export class OkxVenue implements Venue {
    * the key belongs to, `mainUid` its main account. Null if unreadable.
    */
   async accountConfig(): Promise<KeyConfig | null> {
+    const a = await this.keyCheck();
+    return a.kind === "config" ? a.config : null;
+  }
+
+  /** The same question, telling a definite "this key cannot be used" from no answer. */
+  async keyCheck(): Promise<KeyAnswer> {
+    let r: Envelope<Partial<KeyConfig>>;
     try {
-      const r = await this.call<Partial<KeyConfig>>("GET", "/api/v5/account/config");
-      const row = r.data[0];
-      return r.code === "0" && row !== undefined
-        ? {
-            perm: row.perm ?? "",
-            ip: row.ip ?? "",
-            uid: row.uid ?? "",
-            mainUid: row.mainUid ?? "",
-            label: row.label ?? "",
-            type: row.type ?? "",
-          }
-        : null;
+      r = await this.call<Partial<KeyConfig>>("GET", "/api/v5/account/config");
     } catch {
-      return null;
+      return { kind: "none" };
     }
+    const row = r.data?.[0];
+    if (r.code === "0" && row !== undefined) {
+      return {
+        kind: "config",
+        config: {
+          perm: row.perm ?? "",
+          ip: row.ip ?? "",
+          uid: row.uid ?? "",
+          mainUid: row.mainUid ?? "",
+          label: row.label ?? "",
+          type: row.type ?? "",
+        },
+      };
+    }
+    const dead = DEAD_KEY_CODES.get(String(r.code));
+    return dead === undefined ? { kind: "none" } : { kind: "dead", reason: dead };
   }
 }
 
@@ -301,6 +345,8 @@ export function instrumentType(instrument: string): "OPTION" | "SWAP" | "FUTURES
  */
 export class VenueBook implements Venue {
   private readonly venues = new Map<string, OkxVenue>();
+  /** Keys kept only to query and cancel what they placed: nothing new goes out with them. */
+  private readonly cancelOnly = new Set<string>();
   private readonly publicVenue: OkxVenue;
   private readonly opts: OkxOptions;
 
@@ -316,20 +362,36 @@ export class VenueBook implements Venue {
   /** `name` is a key name: a subaccount, or `keyName(subaccount, slot)`. */
   set(name: string, venue: OkxVenue): void {
     this.venues.set(name, venue);
+    this.cancelOnly.delete(name);
   }
 
   /** Takes the key of `name` out of use: its orders are refused, queried and canceled by none. */
   delete(name: string): void {
     this.venues.delete(name);
+    this.cancelOnly.delete(name);
   }
 
+  /** The key of `name` places nothing more; it still queries and cancels what is out. */
+  restrict(name: string): void {
+    if (this.venues.has(name)) this.cancelOnly.add(name);
+  }
+
+  /** Whether `name` has a key that may place an order. */
   has(name: string): boolean {
-    return this.venues.has(name);
+    return this.venues.has(name) && !this.cancelOnly.has(name);
+  }
+
+  /** Whether `name` has a key that only queries and cancels. */
+  restricted(name: string): boolean {
+    return this.cancelOnly.has(name);
   }
 
   async place(o: VenueOrder): Promise<PlaceResult> {
     const name = keyName(o.subaccount, o.slot);
     const v = this.venues.get(name);
+    if (v !== undefined && this.cancelOnly.has(name)) {
+      return { kind: "refused", reason: `the trade key for ${name} may only query and cancel` };
+    }
     return v ? v.place(o) : { kind: "refused", reason: `no trade key for ${name}` };
   }
 

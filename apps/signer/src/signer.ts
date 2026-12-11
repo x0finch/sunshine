@@ -117,6 +117,8 @@ const ACTIVE = ["awaitingApproval", "holding", "atVenue"] as const;
 
 /** Larger records are kept only as their size: a flood of them cannot fill the database. */
 export const MAX_RECORD_BYTES = 16 * 1024;
+/** After this many queries in a row the venue did not answer, a human is told about the order. */
+export const QUERY_FAILURES_TOLD = 3;
 
 const isoSeconds = (d: Date) => d.toISOString().replace(/\.\d{3}Z$/, "Z");
 
@@ -148,6 +150,8 @@ export class Signer {
   private heldRegistration: Registration | null = null;
   /** Approvals that arrived for an item not checked yet: applied once it waits for one. */
   private readonly early = new Map<string, StoredApproval>();
+  /** Queries in a row the venue did not answer, by item id. */
+  private readonly queryFailures = new Map<string, number>();
   /** Set when the receipt chain does not match: the signer then acts on nothing. */
   halted: string | null = null;
 
@@ -1236,6 +1240,7 @@ export class Signer {
 
   private async query(t: Tracked): Promise<void> {
     const q: QueryResult = await this.deps.venue.query(this.ref(t));
+    this.unanswered(t, q.kind === "failed");
     switch (q.kind) {
       case "live":
         if (t.state.matches({ atVenue: "working" })) {
@@ -1259,6 +1264,27 @@ export class Signer {
       case "failed":
         await this.dispatch(t, { type: "QUERY_FAILED" });
         break;
+    }
+  }
+
+  /**
+   * An order the venue keeps not answering about stays at the venue as far as the signer
+   * knows (it still counts, and is asked again every tick), and a human is told once: the key
+   * that placed it may be dead at OKX, or a key bound since may not reach it.
+   */
+  private unanswered(t: Tracked, failed: boolean): void {
+    const id = t.id ?? "";
+    if (!failed) {
+      this.queryFailures.delete(id);
+      return;
+    }
+    const n = (this.queryFailures.get(id) ?? 0) + 1;
+    this.queryFailures.set(id, n);
+    if (n === QUERY_FAILURES_TOLD && t.state.matches("atVenue")) {
+      this.deps.alerts.alert(
+        `order ${id.slice(0, 12)} of ${t.item?.body.strategy ?? "?"}: the venue has not ` +
+          `answered about it ${n} times; it stays at the venue as far as the signer knows`,
+      );
     }
   }
 
@@ -1306,11 +1332,14 @@ export class Signer {
    * Whether any order of the strategy is at the venue or may be: being sent, uncertain, working,
    * being canceled or stuck. Such an order is queried and canceled with the key that placed it.
    */
-  ordersAtVenue(strategy: string): boolean {
+  ordersAtVenue(strategy: string, slot?: string): number {
+    let n = 0;
     for (const t of this.byId.values()) {
-      if (t.item?.body.strategy === strategy && t.state.matches("atVenue")) return true;
+      const body = t.item?.body;
+      if (body?.strategy !== strategy || !t.state.matches("atVenue")) continue;
+      if (slot === undefined || body.slot === slot) n += 1;
     }
-    return false;
+    return n;
   }
 
   /** When the hold of `id` ends, as a receipt states it. */

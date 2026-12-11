@@ -135,6 +135,10 @@ export interface BoundSlot {
   okxLabel: string;
   /** The key the slot used until now: a fingerprint, "v2" for one entered by key request, or null. */
   replaces: string | null;
+  /** Orders at the venue placed with the slot's last key, which this key will manage. */
+  orphans?: number;
+  /** That last key's fingerprint. */
+  oldFingerprint?: string;
 }
 
 /**
@@ -160,6 +164,11 @@ export function bindingConfirm(
           ? " · 替换原录入的密钥"
           : ` · 替换 ${s.replaces}`;
     lines.push(`密钥槽 ${s.slot}：指纹 ${s.fingerprint} · UID ${s.uid}${label}${replaces}`);
+    if ((s.orphans ?? 0) > 0) {
+      lines.push(
+        `交易所上有 ${s.orphans} 笔订单是用旧密钥 ${s.oldFingerprint ?? ""} 下的，将改用新密钥查询和撤销（OKX 是否允许尚未验证）`,
+      );
+    }
   }
   lines.push(holdLine(holdSeconds));
   return lines.join("\n");

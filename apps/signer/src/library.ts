@@ -22,6 +22,7 @@ import {
   type LibraryStatusStore,
   type StoredKeyRequest,
 } from "./ports.ts";
+import { MAX_LIFETIME_MS } from "./registration.ts";
 import { shortCode } from "./shortcode.ts";
 import type { KeyBindings } from "./bindings.ts";
 import type { BindingRow, LibraryEntry, StateDb } from "./state/db.ts";
@@ -240,6 +241,11 @@ export class LibraryIntake {
     const valid = body as LibraryKeyAdd | LibraryKeyRemove;
     if (valid.recipient !== "signer") return refuse(`addressed to the ${valid.recipient}`);
     if (Date.parse(valid.expires_at) <= now.getTime()) return refuse("expired");
+    // As for a registration: a signed record held back by the console and delivered much later
+    // is not acted on.
+    if (Date.parse(valid.expires_at) - now.getTime() > MAX_LIFETIME_MS) {
+      return refuse("expires too late");
+    }
     if (await this.deps.db.vaultUsed(r.id)) return refuse("request already used");
     if (!(await verifyApproval(r.id, r.assertion, this.deps.passkey))) {
       return refuse("passkey did not verify");
@@ -309,8 +315,11 @@ export class LibraryIntake {
     }
     const opened = openedKeyProblem(body, key.apiKey);
     if (opened !== null) return refuse(opened, true);
-    const config = await this.deps.venues.venueFor(key).accountConfig();
-    if (config === null) return refuse(NO_ANSWER);
+    const answer = await this.deps.venues.venueFor(key).keyCheck();
+    if (answer.kind === "none") return refuse(NO_ANSWER);
+    // OKX said the key cannot be used: as definite as any other refusal.
+    if (answer.kind === "dead") return refuse(answer.reason, true);
+    const config = answer.config;
     const reported = reportedOf(config);
     const refusal = libraryKeyRefusal(config, egress);
     if (refusal !== null) return refuse(refusal, true, reported);

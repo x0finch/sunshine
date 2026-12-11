@@ -5,6 +5,9 @@
 // removed, when the approved manifest drops the slot, or when a re-check finds the venue no
 // longer allows the key; each end is an `undone` receipt and the slot waits for a new binding.
 //
+// An ended binding's key places nothing more, but while an order it may have placed is at the
+// venue it still queries and cancels it: taking that away would leave the order unmanaged.
+//
 // A slot that was ever bound never uses a key stored by key request version 2 again: the
 // binding replaced it, and an ended binding leaves the slot without a key.
 import { transition } from "xstate";
@@ -22,6 +25,7 @@ import { keyMachine, type KeyEvent, type KeyNotice } from "./keys.ts";
 import { entryStatus, reportedOf } from "./library.ts";
 import {
   accountRefusal,
+  DEAD_KEY_CODES,
   libraryKeyRefusal,
   type KeyConfig,
   type OkxVenue,
@@ -36,6 +40,7 @@ import {
   type LibraryStatusStore,
   type StoredKeyRequest,
 } from "./ports.ts";
+import { MAX_LIFETIME_MS } from "./registration.ts";
 import { shortCode } from "./shortcode.ts";
 import { DEFAULT_HOLD_MS } from "./signer.ts";
 import type { BindingRow, Change, LibraryEntry, StateDb } from "./state/db.ts";
@@ -46,6 +51,11 @@ import * as zh from "./zh.ts";
 
 /** How often every library key is asked about again; the design's default, an hour. */
 export const DEFAULT_RECHECK_MS = 60 * 60 * 1000;
+/**
+ * After a start at which OKX did not answer about a bound key, it is asked again this soon,
+ * then twice as long each time, up to the re-check interval.
+ */
+export const START_RETRY_MS = 30 * 1000;
 
 export interface KeyBindingsDeps {
   /** The signer's key requests (bindings share the table) and its status table. */
@@ -65,8 +75,11 @@ export interface KeyBindingsDeps {
   approved: () => Promise<Record<string, Manifest>>;
   /** Whether a registration of the strategy is stored but not applied yet. */
   registering?: (strategy: string) => Promise<boolean>;
-  /** Whether an order of the strategy is at the venue or may be (Signer.ordersAtVenue). */
-  ordersAtVenue: (strategy: string) => boolean;
+  /**
+   * How many orders of the strategy (of one slot, if named) are at the venue or may be
+   * (Signer.ordersAtVenue). Known only once the signer has started.
+   */
+  ordersAtVenue: (strategy: string, slot?: string) => number;
   /** One receipt per slot, committed in one transaction with what they record. */
   record: (fields: DecisionFields[], also: Change) => Promise<void>;
   alerts: Alerts;
@@ -96,6 +109,32 @@ interface Verified {
 
 type Verdict = { ok: true; v: Verified } | { ok: false; reason: string; signed: boolean };
 
+/** What OKX's answer about a key means for the slot it fills. */
+type Judged =
+  | { kind: "fits"; config: KeyConfig }
+  /** OKX did not answer: nothing changes. */
+  | { kind: "none"; reason: string }
+  /** The signer cannot check it (no egress IPs): out of use, not the key's fault. */
+  | { kind: "unchecked"; reason: string }
+  /** A definite answer that the key may not fill the slot; `config` when OKX gave one. */
+  | { kind: "refused"; reason: string; config: KeyConfig | null };
+
+/** A key that only queries and cancels the orders its slot may still have at the venue. */
+interface Kept {
+  strategy: string;
+  slot: string;
+  keyId: string;
+}
+
+/** A bound key OKX did not answer about at the start, asked again at `at`. */
+interface Retry {
+  strategy: string;
+  slot: string;
+  keyId: string;
+  at: number;
+  delay: number;
+}
+
 /** What applying a binding writes, ready once every key passed the venue's check again. */
 interface Ready {
   rows: BindingRow[];
@@ -108,6 +147,7 @@ interface Ready {
 const STRATEGY = /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/;
 const SLOT = /^[a-z][a-z0-9-]{0,31}$/;
 const NO_ANSWER = "OKX did not answer the key check";
+const DEAD_REASONS = new Set(DEAD_KEY_CODES.values());
 const fp = (keyId: string) => keyId.slice(0, 12);
 const slotKey = (strategy: string, slot: string) => `${strategy}/${slot}`;
 
@@ -129,6 +169,15 @@ export class KeyBindings {
   private lastRecheck: number | null = null;
   /** Keys the last re-check got no answer for: alerted once until the venue answers again. */
   private readonly unanswered = new Set<string>();
+  /** Cancel-and-query-only keys by venue name, dropped once their slot has no order out. */
+  private readonly kept = new Map<string, Kept>();
+  /** Bound keys the start got no answer for, by `strategy/slot`. */
+  private readonly retries = new Map<string, Retry>();
+  /** Definite refusals found at the start, recorded at the first tick (receipts need the
+   * signer started), by `strategy/slot`. */
+  private readonly refusedAtStart = new Map<string, { reason: string; entry: LibraryEntry }>();
+  /** Whether the signer's orders are loaded, so ordersAtVenue can be trusted. */
+  private ordersKnown = false;
 
   constructor(deps: KeyBindingsDeps) {
     this.deps = deps;
@@ -179,13 +228,18 @@ export class KeyBindings {
    * while an order of the strategy is at the venue, only this key may query and cancel it.
    */
   removalRefusal(keyId: string): string | null {
+    for (const k of this.kept.values()) {
+      if (k.keyId === keyId) {
+        return `the key still queries and cancels orders of ${slotKey(k.strategy, k.slot)} at the venue`;
+      }
+    }
     const b = this.boundTo(keyId);
     if (b === null) return null;
     const where = slotKey(b.strategy, b.slot);
     if (this.deps.liveManifest(b.strategy) !== null) {
       return `the key fills ${where} of an enabled strategy: bind the slot to another key or take the strategy off first`;
     }
-    if (this.deps.ordersAtVenue(b.strategy)) {
+    if (this.deps.ordersAtVenue(b.strategy, b.slot) > 0) {
       return `the key fills ${where}, and an order of ${b.strategy} is still at the venue`;
     }
     return null;
@@ -194,37 +248,61 @@ export class KeyBindings {
   /**
    * Puts every bound key in use for its slot, once OKX reports it still fits: a trade key of
    * the slot's strategy's subaccount (uid), bound to exactly the egress IPs, never withdraw.
-   * One that does not is left without a venue; the first re-check records a definite refusal.
+   * Orders placed before the restart may be at the venue, and the signer's orders are not loaded
+   * yet: so a key that does not fit, or that OKX did not answer about, and the key of an ended
+   * binding are held to query and cancel only, until the first tick finds whether its slot has
+   * an order out. A definite refusal is recorded at the first tick; no answer is asked again
+   * soon (START_RETRY_MS, doubling).
    */
   async start(): Promise<void> {
     await this.readPending();
     const approved = await this.deps.approved();
     const entries = await this.deps.db.libraryEntries();
     for (const b of this.book.values()) {
-      if (b.endedAt !== null) continue;
       const where = slotKey(b.strategy, b.slot);
       const manifest = approved[b.strategy];
+      if (b.endedAt !== null) {
+        const held = entries.find(
+          (e) => e.keyId === b.keyId && e.state !== "removed" && e.sealed !== null,
+        );
+        if (manifest !== undefined && held !== undefined) {
+          this.keep(keyName(manifest.subaccount, b.slot), b, this.venueOf(held));
+        }
+        continue;
+      }
       const entry = entries.find((e) => e.keyId === b.keyId && e.state === "stored");
       if (manifest === undefined || entry?.sealed == null) {
         this.deps.alerts.alert(`bound trade key ${fp(b.keyId)} for ${where} not enabled: not held`);
         continue;
       }
-      const key = this.open(entry);
-      const venue = this.deps.venues.venueFor(key);
-      const refusal = this.fits(await venue.accountConfig(), manifest);
-      if (refusal !== null) {
-        this.deps.alerts.alert(
-          `bound trade key ${fp(b.keyId)} for ${where} not enabled: ${refusal}`,
-        );
+      const name = keyName(manifest.subaccount, b.slot);
+      const venue = this.venueOf(entry);
+      const judged = await this.judge(venue, entry, manifest);
+      if (judged.kind === "fits") {
+        this.deps.venues.set(name, venue);
         continue;
       }
-      this.deps.venues.set(keyName(manifest.subaccount, b.slot), venue);
+      this.keep(name, b, venue);
+      this.deps.alerts.alert(
+        `bound trade key ${fp(b.keyId)} for ${where} not enabled: ${judged.reason}`,
+      );
+      if (judged.kind === "refused") {
+        this.refusedAtStart.set(where, {
+          reason: judged.reason,
+          entry: this.refusedEntry(entry, judged, this.deps.now()),
+        });
+      } else {
+        this.retryLater(b, START_RETRY_MS);
+      }
     }
   }
 
   async tick(): Promise<void> {
     const groups = await this.readPending();
     if (this.deps.halted?.() != null) return;
+    this.ordersKnown = true;
+    await this.recordStartRefusals();
+    await this.retryStart();
     const taps = this.deps.telegram?.takeTaps((id) => this.clock.holds(id)) ?? [];
     for (const tap of taps) {
       const g = groups.find((x) => x.id === tap.id);
@@ -242,6 +320,7 @@ export class KeyBindings {
     for (const g of taps.length > 0 ? await this.readPending() : groups) {
       const state = this.stateOf(g.id);
       if (state.matches("received") || state.matches("waitingForRegistration")) {
+        if (await this.alreadyApplied(g)) continue;
         if (await this.waitsForRegistration(g)) {
           if (state.matches("received")) await this.step(g, { type: "WAIT_FOR_REGISTRATION" });
           continue;
@@ -260,6 +339,7 @@ export class KeyBindings {
     }
     await this.dropSlotsGone();
     await this.recheck();
+    this.releaseKept();
   }
 
   /**
@@ -281,9 +361,145 @@ export class KeyBindings {
       { ...also, bindings: [...(also.bindings ?? []), ended] },
     );
     this.book.set(slotKey(b.strategy, b.slot), ended);
+    this.retries.delete(slotKey(b.strategy, b.slot));
     const manifest = (await this.deps.approved())[b.strategy];
-    if (manifest !== undefined) this.deps.venues.delete(keyName(manifest.subaccount, b.slot));
+    if (manifest !== undefined) this.retire(keyName(manifest.subaccount, b.slot), b);
     this.tell(zh.unbound(b.strategy, b.slot, fp(b.keyId), detail));
+  }
+
+  // Keys kept to query and cancel ----------------------------------------------------------
+
+  /** The key places nothing more for `name`, and still queries and cancels there. */
+  private keep(name: string, b: BindingRow, venue: OkxVenue): void {
+    this.deps.venues.set(name, venue);
+    this.deps.venues.restrict(name);
+    this.kept.set(name, { strategy: b.strategy, slot: b.slot, keyId: b.keyId });
+  }
+
+  /**
+   * Takes the key of `name` out of use for new orders: dropped at once when its slot has no
+   * order at the venue, else kept to query and cancel until it has none (releaseKept).
+   */
+  private retire(name: string, b: BindingRow): void {
+    const held = this.deps.venues.has(name) || this.deps.venues.restricted(name);
+    if (held && (!this.ordersKnown || this.deps.ordersAtVenue(b.strategy, b.slot) > 0)) {
+      this.deps.venues.restrict(name);
+      this.kept.set(name, { strategy: b.strategy, slot: b.slot, keyId: b.keyId });
+      return;
+    }
+    this.deps.venues.delete(name);
+    this.kept.delete(name);
+  }
+
+  /** Drops every kept key whose slot has no order at the venue any more. */
+  private releaseKept(): void {
+    for (const [name, k] of [...this.kept]) {
+      if (this.deps.ordersAtVenue(k.strategy, k.slot) > 0) continue;
+      this.kept.delete(name);
+      if (!this.deps.venues.restricted(name)) continue;
+      this.deps.venues.delete(name);
+      if (this.active(k.strategy, k.slot)?.keyId !== k.keyId) {
+        this.deps.alerts.alert(
+          `trade key ${fp(k.keyId)} of ${slotKey(k.strategy, k.slot)}: no order of it is at the venue any more; it is out of use`,
+        );
+      }
+    }
+  }
+
+  /** Whether OKX last said the key cannot be used at all: it cannot manage its orders either. */
+  private async dead(keyId: string): Promise<boolean> {
+    const e = (await this.deps.db.libraryEntries()).find((x) => x.keyId === keyId);
+    return e?.state === "venue_refused" && e.reason != null && DEAD_REASONS.has(e.reason);
+  }
+
+  // The start's checks, finished once the signer runs ------------------------------------
+
+  private async recordStartRefusals(): Promise<void> {
+    for (const [where, r] of [...this.refusedAtStart]) {
+      this.refusedAtStart.delete(where);
+      const b = this.book.get(where);
+      if (b === undefined || b.endedAt !== null || b.keyId !== r.entry.keyId) continue;
+      await this.refuseKey(b, r.entry, r.reason);
+    }
+  }
+
+  private retryLater(b: BindingRow, delay: number): void {
+    const at = this.deps.now().getTime() + delay;
+    this.retries.set(slotKey(b.strategy, b.slot), {
+      strategy: b.strategy,
+      slot: b.slot,
+      keyId: b.keyId,
+      at,
+      delay,
+    });
+  }
+
+  /** Asks OKX again about a bound key it did not answer about at the start, when due. */
+  private async retryStart(): Promise<void> {
+    if (this.retries.size === 0) return;
+    const now = this.deps.now();
+    const approved = await this.deps.approved();
+    for (const [where, r] of [...this.retries]) {
+      if (now.getTime() < r.at) continue;
+      const b = this.active(r.strategy, r.slot);
+      const manifest = approved[r.strategy];
+      const entry = (await this.deps.db.libraryEntries()).find(
+        (e) => e.keyId === r.keyId && e.state === "stored" && e.sealed !== null,
+      );
+      if (b === null || b.keyId !== r.keyId || manifest === undefined || entry === undefined) {
+        this.retries.delete(where);
+        continue;
+      }
+      const name = keyName(manifest.subaccount, r.slot);
+      if (this.deps.venues.has(name)) {
+        this.retries.delete(where);
+        continue;
+      }
+      const venue = this.venueOf(entry);
+      const judged = await this.judge(venue, entry, manifest);
+      if (judged.kind === "fits") {
+        this.retries.delete(where);
+        this.deps.venues.set(name, venue);
+        this.kept.delete(name);
+        this.deps.alerts.alert(`bound trade key ${fp(r.keyId)} for ${where} enabled: OKX answered`);
+      } else if (judged.kind === "refused") {
+        this.retries.delete(where);
+        await this.refuseKey(b, this.refusedEntry(entry, judged, now), judged.reason);
+      } else {
+        const every = this.deps.recheckMs ?? DEFAULT_RECHECK_MS;
+        this.retryLater(b, Math.min(r.delay * 2, every));
+      }
+    }
+  }
+
+  /** A definite refusal of a bound key: its binding ends at once, the status and alert too. */
+  private async refuseKey(b: BindingRow, refused: LibraryEntry, reason: string): Promise<void> {
+    await this.unbind(b, `unbound: the venue refused the key: ${reason}`, { library: [refused] });
+    this.deps.alerts.alert(`library key ${fp(b.keyId)} refused by the venue: ${reason}`);
+    await this.publish(refused);
+  }
+
+  private refusedEntry(
+    entry: LibraryEntry,
+    judged: Extract<Judged, { kind: "refused" }>,
+    now: Date,
+  ): LibraryEntry {
+    const { config, reason } = judged;
+    const reported = config === null ? entry.reported : reportedOf(config);
+    return { ...entry, state: "venue_refused", reason, reported, checkedAt: now };
+  }
+
+  /**
+   * A row of a binding this signer already applied (late, or delivered twice): its slots were
+   * bound, so it is not refused with a receipt saying otherwise; it is only taken away.
+   */
+  private async alreadyApplied(g: Group): Promise<boolean> {
+    if (![...this.book.values()].some((b) => b.request === g.id)) return false;
+    if (!(await this.deps.db.vaultUsed(g.id))) return false;
+    for (const r of g.rows) await this.deps.store.deleteKeyRequest(r.pos);
+    this.pending.delete(g.id);
+    this.deps.alerts.alert(`key binding ${fp(g.id)}: delivered again after it applied; ignored`);
+    return true;
   }
 
   // The hold ------------------------------------------------------------------------------
@@ -295,7 +511,7 @@ export class KeyBindings {
   }
 
   private async readPending(): Promise<Group[]> {
-    const rows = (await this.deps.store.keyRequests()).filter(isBindingRequest);
+    const rows = await this.ownRows((await this.deps.store.keyRequests()).filter(isBindingRequest));
     const groups = new Map<string, Group>();
     for (const r of rows) {
       const g = groups.get(r.id) ?? { id: r.id, rows: [] };
@@ -313,6 +529,34 @@ export class KeyBindings {
       );
     }
     return [...groups.values()];
+  }
+
+  /**
+   * Leaves out, and takes away, each row for a slot the strategy's approved manifest gives read
+   * permission: that slot is the supervisor's to decide, so the row neither refuses nor uses up
+   * the binding here (the console sent it to the wrong holder). Only this holder's slots decide.
+   */
+  private async ownRows(rows: StoredKeyRequest[]): Promise<StoredKeyRequest[]> {
+    if (rows.length === 0) return rows;
+    const approved = await this.deps.approved();
+    const own: StoredKeyRequest[] = [];
+    for (const r of rows) {
+      const body = r.body as Partial<KeyBindingBody> | null;
+      const strategy = typeof body?.strategy === "string" ? body.strategy : null;
+      const named = typeof body?.keys === "object" && body.keys !== null && r.role in body.keys;
+      const manifest =
+        strategy === null ? null : (this.deps.liveManifest(strategy) ?? approved[strategy] ?? null);
+      const permission = manifest?.keys.find((k) => k.slot === r.role)?.permission;
+      if (!named || permission !== "read") {
+        own.push(r);
+        continue;
+      }
+      await this.deps.store.deleteKeyRequest(r.pos);
+      this.deps.alerts.alert(
+        `key binding ${fp(r.id)}: slot ${r.role} of ${strategy ?? "?"} is a read slot, the supervisor's; its row here is ignored`,
+      );
+    }
+    return own;
   }
 
   private stateOf(id: string): Snapshot {
@@ -409,7 +653,10 @@ export class KeyBindings {
     }
     if (ready === undefined) return;
     for (const b of ready.rows) this.book.set(slotKey(b.strategy, b.slot), b);
-    for (const v of ready.venues) this.deps.venues.set(v.name, v.venue);
+    for (const v of ready.venues) {
+      this.deps.venues.set(v.name, v.venue);
+      this.kept.delete(v.name);
+    }
     const entries = await this.deps.db.libraryEntries();
     for (const keyId of [...ready.entries.map((e) => e.keyId), ...ready.replaced]) {
       const e = entries.find((x) => x.keyId === keyId);
@@ -445,7 +692,7 @@ export class KeyBindings {
     const about = this.about.get(g.id);
     const entries = await this.deps.db.libraryEntries();
     const subaccount = this.deps.liveManifest(body.strategy)?.subaccount ?? body.subaccount;
-    const slots = (about?.slots ?? []).map((slot) => {
+    const slots = (about?.slots ?? []).map((slot): zh.BoundSlot => {
       const keyId = body.keys[slot] ?? "";
       const reported = entries.find((e) => e.keyId === keyId)?.reported as {
         uid?: string;
@@ -460,12 +707,20 @@ export class KeyBindings {
           : this.deps.venues.has(keyName(subaccount, slot))
             ? "v2"
             : null;
+      // Orders the slot's old key placed that this key will query and cancel (swapRefusal).
+      const last = this.book.get(slotKey(body.strategy, slot));
+      const orphans =
+        last !== undefined && last.keyId !== keyId
+          ? this.deps.ordersAtVenue(body.strategy, slot)
+          : 0;
       return {
         slot,
         fingerprint: fp(keyId),
         uid: reported?.uid ?? "",
         okxLabel: reported?.okx_label ?? "",
         replaces,
+        orphans,
+        ...(last === undefined ? {} : { oldFingerprint: fp(last.keyId) }),
       };
     });
     return zh.bindingConfirm(code, body, slots, this.clock.seconds);
@@ -491,7 +746,11 @@ export class KeyBindings {
     for (const r of g.rows) {
       if (body.keys[r.role] === undefined) return no(`slot ${r.role} is not named by the binding`);
     }
-    if (Date.parse(body.expires_at) <= this.deps.now().getTime()) return no("expired");
+    const expires = Date.parse(body.expires_at);
+    if (expires <= this.deps.now().getTime()) return no("expired");
+    // As for a registration: a signed binding held back by the console and delivered much
+    // later (after a newer one, say) is not acted on.
+    if (expires - this.deps.now().getTime() > MAX_LIFETIME_MS) return no("expires too late");
     if (await this.deps.db.vaultUsed(g.id)) return no("request already used");
     if (!(await verifyApproval(g.id, first.assertion, this.deps.passkey))) {
       return no("passkey did not verify");
@@ -523,24 +782,29 @@ export class KeyBindings {
       }
       verified.slots.push({ slot, entry });
     }
-    const swap = this.swapRefusal(body.strategy, verified.slots);
+    const swap = await this.swapRefusal(body.strategy, verified.slots);
     if (swap !== null) return no(swap, true);
     return { ok: true, v: verified };
   }
 
   /**
    * Orders at the venue are queried and canceled with the key that placed them: that another
-   * key of the same subaccount can do so is not verified. So while an order of the strategy is
-   * at the venue, a slot keeps the key it was last bound to, and one never bound (its key, if
-   * any, came by key request version 2) is not bound at all.
+   * key of the same subaccount can do so is not verified (the design's assumption 2). So while
+   * an order of a slot is at the venue, the slot keeps the key it was last bound to, and one
+   * never bound (its key, if any, came by key request version 2) is not bound at all. The one
+   * exception: when OKX said the old key cannot be used at all, it cannot manage those orders
+   * either, and a human may bind another key, told in the hold that it will try to.
    */
-  private swapRefusal(strategy: string, slots: { slot: string; entry: LibraryEntry }[]) {
-    if (!this.deps.ordersAtVenue(strategy)) return null;
+  private async swapRefusal(
+    strategy: string,
+    slots: { slot: string; entry: LibraryEntry }[],
+  ): Promise<string | null> {
     for (const { slot, entry } of slots) {
+      if (this.deps.ordersAtVenue(strategy, slot) === 0) continue;
       const last = this.book.get(slotKey(strategy, slot));
-      if (last === undefined || last.keyId !== entry.keyId) {
-        return `an order of ${strategy} is at the venue: slot ${slot} keeps its key until none is`;
-      }
+      if (last !== undefined && last.keyId === entry.keyId) continue;
+      if (last !== undefined && last.endedAt !== null && (await this.dead(last.keyId))) continue;
+      return `an order of ${strategy} is at the venue: slot ${slot} keeps its key until none is`;
     }
     return null;
   }
@@ -554,17 +818,14 @@ export class KeyBindings {
     const now = this.deps.now();
     const ready: Ready = { rows: [], entries: [], venues: [], replaced: [] };
     for (const { slot, entry } of slots) {
-      const key = this.open(entry);
-      const venue = this.deps.venues.venueFor(key);
-      const config = await venue.accountConfig();
-      const refusal = this.fits(config, manifest);
-      if (refusal !== null || config === null) {
-        if (refusal === NO_ANSWER) this.signed.delete(g.id);
-        return {
-          ok: false,
-          message: `trade key ${fp(entry.keyId)} refused: ${refusal ?? NO_ANSWER}`,
-        };
+      const venue = this.venueOf(entry);
+      const judged = await this.judge(venue, entry, manifest);
+      if (judged.kind !== "fits") {
+        // No answer leaves the binding unused; any other answer is definite and uses it up.
+        if (judged.kind === "none") this.signed.delete(g.id);
+        return { ok: false, message: `trade key ${fp(entry.keyId)} refused: ${judged.reason}` };
       }
+      const config = judged.config;
       const before = this.active(body.strategy, slot);
       if (before !== null && before.keyId !== entry.keyId) ready.replaced.push(before.keyId);
       ready.rows.push({
@@ -591,12 +852,38 @@ export class KeyBindings {
     return { ok: true, message: `bound ${names} of ${body.strategy}` };
   }
 
-  /** Why the venue's answer rules the key out of a slot of `manifest`, or null. */
-  private fits(config: KeyConfig | null, manifest: Manifest): string | null {
-    if (config === null) return NO_ANSWER;
+  /**
+   * Asks OKX about the key and judges the answer for a slot of `manifest` (any slot, when
+   * undefined): a trade key, never withdraw, not a main account's, bound to exactly the egress
+   * IPs, of the same account as when it was last checked and of the slot's subaccount (uid).
+   */
+  private async judge(
+    venue: OkxVenue,
+    entry: LibraryEntry,
+    manifest: Manifest | undefined,
+  ): Promise<Judged> {
+    const answer = await venue.keyCheck();
+    if (answer.kind === "none") return { kind: "none", reason: NO_ANSWER };
+    if (answer.kind === "dead") return { kind: "refused", reason: answer.reason, config: null };
+    const config = answer.config;
     const egress = this.deps.egressIps;
-    if (egress === null || egress.length === 0) return "the signer's egress IPs are not configured";
-    return libraryKeyRefusal(config, egress) ?? accountRefusal(config, manifest.subaccount_uid);
+    if (egress === null || egress.length === 0) {
+      return { kind: "unchecked", reason: "the signer's egress IPs are not configured" };
+    }
+    const before = (entry.reported as { uid?: unknown } | null)?.uid;
+    const refusal =
+      libraryKeyRefusal(config, egress) ??
+      (typeof before === "string" && before !== config.uid
+        ? "the key's account (uid) changed"
+        : null) ??
+      (manifest === undefined ? null : accountRefusal(config, manifest.subaccount_uid));
+    return refusal === null
+      ? { kind: "fits", config }
+      : { kind: "refused", reason: refusal, config };
+  }
+
+  private venueOf(entry: LibraryEntry): OkxVenue {
+    return this.deps.venues.venueFor(this.open(entry));
   }
 
   private open(entry: LibraryEntry): ApiKey {
@@ -617,7 +904,7 @@ export class KeyBindings {
       if (b.endedAt !== null) continue;
       const slot = approved[b.strategy]?.keys.find((k) => k.slot === b.slot);
       if (slot?.permission === "trade") continue;
-      if (this.deps.ordersAtVenue(b.strategy)) continue;
+      if (this.deps.ordersAtVenue(b.strategy, b.slot) > 0) continue;
       await this.unbind(b, "unbound: the approved manifest no longer has the slot");
       await this.publishKey(b.keyId);
     }
@@ -625,10 +912,12 @@ export class KeyBindings {
 
   /**
    * Asks the venue about every key held, once per interval. A definite refusal takes the key
-   * out of use: it can withdraw, is a main account's, is of another account than before or than
-   * its slot's subaccount, cannot trade, or is not bound to exactly the egress IPs. Its binding
-   * ends and only a new binding (after a new add, if removed) puts it back. A venue that does
-   * not answer changes nothing but the status's check time and reason.
+   * out of use for new orders: OKX says it cannot be used (contracts/okx_key_errors.json), it
+   * can withdraw, is a main account's, is of another account than before or than its slot's
+   * subaccount, cannot trade, or is not bound to exactly the egress IPs. Its binding ends at
+   * once, and only a new binding (after a new add, if removed) puts it back; while its slot has
+   * an order at the venue it still queries and cancels it. A venue that does not answer
+   * changes nothing but the status's check time and reason.
    */
   private async recheck(): Promise<void> {
     const now = this.deps.now();
@@ -640,47 +929,47 @@ export class KeyBindings {
       if (entry.state !== "stored" || entry.sealed === null) continue;
       const bound = this.boundTo(entry.keyId);
       const manifest = bound === null ? undefined : approved[bound.strategy];
-      const key = this.open(entry);
-      const venue = this.deps.venues.venueFor(key);
-      const config = await venue.accountConfig();
-      const name = manifest === undefined ? null : keyName(manifest.subaccount, bound?.slot);
-      if (config === null) {
+      const venue = this.venueOf(entry);
+      const judged = await this.judge(venue, entry, manifest);
+      const name =
+        manifest === undefined || bound === null ? null : keyName(manifest.subaccount, bound.slot);
+      if (judged.kind === "none") {
         await this.note(entry, "OKX did not answer the last re-check", now);
         continue;
       }
       this.unanswered.delete(entry.keyId);
-      const egress = this.deps.egressIps;
-      if (egress === null || egress.length === 0) {
+      if (judged.kind === "unchecked") {
         // Not the key's fault: out of use while the signer cannot check it, not refused.
-        if (name !== null) this.deps.venues.delete(name);
-        await this.note(entry, "the signer's egress IPs are not configured", now);
+        if (name !== null && bound !== null) this.retire(name, bound);
+        await this.note(entry, judged.reason, now);
         continue;
       }
-      const before = (entry.reported as { uid?: unknown } | null)?.uid;
-      const refusal =
-        libraryKeyRefusal(config, egress) ??
-        (typeof before === "string" && before !== config.uid
-          ? "the key's account (uid) changed"
-          : null) ??
-        (manifest === undefined ? null : accountRefusal(config, manifest.subaccount_uid));
-      const checked: LibraryEntry = { ...entry, reported: reportedOf(config), checkedAt: now };
-      if (refusal !== null) {
-        const refused: LibraryEntry = { ...checked, state: "venue_refused", reason: refusal };
+      if (judged.kind === "refused") {
+        const refused = this.refusedEntry(entry, judged, now);
         if (bound !== null) {
-          await this.unbind(bound, `unbound: the venue refused the key: ${refusal}`, {
-            library: [refused],
-          });
+          await this.refuseKey(bound, refused, judged.reason);
         } else {
           await this.deps.db.commit({ library: [refused] });
+          this.deps.alerts.alert(
+            `library key ${fp(entry.keyId)} refused by the venue: ${judged.reason}`,
+          );
+          await this.publish(refused);
         }
-        this.deps.alerts.alert(`library key ${fp(entry.keyId)} refused by the venue: ${refusal}`);
-        await this.publish(refused);
         continue;
       }
-      const fine: LibraryEntry = { ...checked, reason: null };
+      const fine: LibraryEntry = {
+        ...entry,
+        reported: reportedOf(judged.config),
+        checkedAt: now,
+        reason: null,
+      };
       await this.deps.db.commit({ library: [fine] });
       // Bound and checked: in use, also when the start could not check it.
-      if (name !== null && !this.deps.venues.has(name)) this.deps.venues.set(name, venue);
+      if (name !== null && bound !== null && !this.deps.venues.has(name)) {
+        this.deps.venues.set(name, venue);
+        this.kept.delete(name);
+        this.retries.delete(slotKey(bound.strategy, bound.slot));
+      }
       await this.publish(fine);
     }
   }
