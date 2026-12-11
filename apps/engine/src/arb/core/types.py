@@ -91,6 +91,10 @@ class OrderIntent:
     request_id: str = field(default_factory=new_request_id)
     # The order a close buys back. None: the broker names the open it has for the instrument.
     parent: str | None = None
+    # A human's close request, signed once with the passkey, that this close or its reprice
+    # names (#72): the signer lets it through without an approval of its own while the request
+    # is in effect there. None: it waits for an approval as before.
+    close_request: str | None = None
 
     @property
     def side(self) -> Side:

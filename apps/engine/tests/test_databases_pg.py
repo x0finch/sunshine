@@ -39,7 +39,7 @@ from arb.items.client import DuplicateRequest, ItemClient, PgItemTables
 from arb.items.codec import ChainHead
 from arb.items.contracts import validator
 from arb.store.postgres import PostgresStore, migrate, pending_migrations
-from arb.store.warden_tables import PgWardenTables
+from arb.store.warden_tables import CloseAsked, PgWardenTables
 from arb.supervisor.agents import publish_risk_files
 from tests.fakes import RECEIPT_KEY
 
@@ -275,8 +275,22 @@ def test_a_wardens_rows_are_its_strategys_own_and_the_operator_bot_reaches_only_
     )
     assert (mine.paused(), other.paused()) == (True, False)
     assert other.take_close_requests() == []
-    assert mine.take_close_requests() == ["operator:alice"]
+    assert mine.take_close_requests() == [CloseAsked("operator:alice")]
     assert mine.take_close_requests() == []
+    # A close the human signed once (#72) carries the request's id; only a hash is taken.
+    signed = "ab" * 32
+    with psycopg.connect(_as(main_db, "arb_supervisor"), autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO strategy_close_requests (strategy, requested_by, close_request) "
+            "VALUES ('Agent-001', 'console:passkey', %s)",
+            (signed,),
+        )
+        with pytest.raises(psycopg.errors.CheckViolation):
+            conn.execute(
+                "INSERT INTO strategy_close_requests (strategy, requested_by, close_request) "
+                "VALUES ('Agent-001', 'console:passkey', 'not a hash')"
+            )
+    assert mine.take_close_requests() == [CloseAsked("console:passkey", signed)]
 
 
 def test_the_operator_bot_reaches_each_warden_only_through_rows_it_may_write(main_db: str) -> None:
@@ -299,7 +313,7 @@ def test_the_operator_bot_reaches_each_warden_only_through_rows_it_may_write(mai
         return bot.handle_button(7, "alice", data)
 
     press(press(page, "立刻平仓"), "确认")
-    assert (warden.paused(), warden.take_close_requests()) == (True, ["telegram"])
+    assert (warden.paused(), warden.take_close_requests()) == (True, [CloseAsked("telegram")])
     press(press(page, "全部停机"), "确认")
     state, reason = PostgresStore(main_db, "Agent-001").get_trading_state()
     assert (state, reason) == (TradingState.HALTED, "all strategies: operator: halt from Telegram")

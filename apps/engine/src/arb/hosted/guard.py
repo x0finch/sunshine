@@ -122,13 +122,21 @@ class ForcedClose:
         self._ended_at: datetime | None = None
         self._gave_up_at: datetime | None = None
         self._said: dict[str, datetime] = {}
+        # The human's signed close request its closes name, if one asked for this close (#72).
+        self.close_request: str | None = None
 
     @property
     def active(self) -> bool:
         return self.reason is not None
 
-    def start(self, reason: str, now: datetime) -> None:
-        """Called on every sample while the condition holds; one close runs at a time."""
+    def start(self, reason: str, now: datetime, close_request: str | None = None) -> None:
+        """Called on every sample while the condition holds; one close runs at a time.
+
+        A human's signed close request, given, is named by every close and reprice from then
+        on, also those of a close already running.
+        """
+        if close_request is not None:
+            self.close_request = close_request
         if self.active:
             return
         if self._gave_up_at is not None and now - self._gave_up_at < REMIND_EVERY:
@@ -157,6 +165,7 @@ class ForcedClose:
         if not shorts:
             self._events.alert(f"forced close done: {self.reason}")
             self.reason, self._ended_at, self._said = None, None, {}
+            self.close_request = None
             return
         position = shorts[0]
         price = self._price(position.contract)
@@ -176,6 +185,7 @@ class ForcedClose:
             )
             self._say("give-up", f"forced close cannot close {symbol}: {why}; a human must", now)
             self.reason, self._gave_up_at = None, now
+            self.close_request = None
             return
         contracts = min(-position.contracts, opened[0].left)
         intent = self._intent(position.contract, contracts, price, opened[0].item)
@@ -243,7 +253,15 @@ class ForcedClose:
     ) -> OrderIntent:
         rid = f"{OWN_PREFIX}close-{new_request_id()}"
         return OrderIntent(
-            f"{OWN_PREFIX}close", Intent.BUY_CLOSE, contract, contracts, price, True, rid, parent
+            f"{OWN_PREFIX}close",
+            Intent.BUY_CLOSE,
+            contract,
+            contracts,
+            price,
+            True,
+            rid,
+            parent,
+            self.close_request,
         )
 
 
