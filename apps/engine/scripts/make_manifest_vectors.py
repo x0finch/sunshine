@@ -207,6 +207,7 @@ def registrations(key: Ed25519PrivateKey) -> dict[str, Any]:
         "type": "strategy_registration",
         "action": "enable",
         "strategy": h["id"],
+        "env": "demo",
         "manifest": h,
         "item_public_key": public,
         "nonce": "0123456789abcdef0123456789abcdef",
@@ -238,6 +239,11 @@ def registrations(key: Ed25519PrivateKey) -> dict[str, Any]:
         "valid": [
             {"name": "enable", "registration": reg(enable), "manifest_hash": body_hash(h)},
             {"name": "disable", "registration": reg(disable), "manifest_hash": body_hash(h)},
+            {
+                "name": "enable for live",
+                "registration": reg(enable | {"env": "live"}),
+                "manifest_hash": body_hash(h),
+            },
         ],
         "invalid": [
             invalid("a strategy other than the manifest's id", reg(other), by="code"),
@@ -253,6 +259,9 @@ def registrations(key: Ed25519PrivateKey) -> dict[str, Any]:
                 reg(enable | {"manifest_hash": body_hash(h)}),
             ),
             invalid("an enable without an item key", reg(changed(enable, "item_public_key", ...))),
+            invalid("an enable without an environment", reg(changed(enable, "env", ...))),
+            invalid("an enable for a legacy environment name", reg(enable | {"env": "release"})),
+            invalid("a disable naming an environment", reg(disable | {"env": "demo"})),
             invalid("a disable carrying a manifest", reg(disable | {"manifest": h})),
             invalid("version 1's clear fields", reg(enable | {"config_hash": "ab" * 32})),
         ],
@@ -483,7 +492,7 @@ def items(key: Ed25519PrivateKey) -> dict[str, Any]:
         "request_id": "req-0001",
         "nonce": 1,
         "expires_at": "2026-12-09T09:15:00Z",
-        "env": "preview",
+        "env": "demo",
         "subaccount": "sub-btc-01",
         "action": {
             "kind": "open",

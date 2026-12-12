@@ -19,6 +19,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 
 from arb.items.contracts import library_key_problems, library_status_problems, opened_key_problem
 from arb.obs import zh
+from arb.runtime.okx_rest import answered_env
 from arb.supervisor import passkey
 from arb.supervisor.envelope import open_envelope
 from arb.supervisor.intake import KeyAnswer, KeyCheck, KeyRequestRow, library_read_key_refusal
@@ -36,7 +37,7 @@ NO_ANSWER = "OKX did not answer the key check"
 
 STATUS_COLUMNS = (
     "key_id, state, reason, checked_at, request, uid, is_main, perm, ip, okx_label, acct_type, "
-    "bound_strategy, bound_slot"
+    "bound_strategy, bound_slot, env"
 )
 
 
@@ -50,6 +51,8 @@ class Reported:
     ip: tuple[str, ...]
     okx_label: str
     acct_type: str
+    # The OKX environment whose endpoint answered; None in a status written before it was asked.
+    env: str | None = None
 
 
 @dataclass(frozen=True)
@@ -85,6 +88,7 @@ class Status:
                 "ip": list(r.ip),
                 "okx_label": r.okx_label,
                 "acct_type": r.acct_type,
+                **({} if r.env is None else {"env": r.env}),
             },
             "bound": None
             if self.bound is None or self.state != "stored"
@@ -110,6 +114,7 @@ def reported(config: KeyAnswer) -> Reported | None:
         # The status contract keeps 100 characters of the note: a longer one is cut, not refused.
         okx_label=str(config.get("label", ""))[:100],
         acct_type=str(config.get("type", "")),
+        env=answered_env(config),
     )
     probe = Status("0" * 64, "refused", "probe", datetime(2000, 1, 1), "0" * 64, labels)
     return labels if not library_status_problems(probe.record()) else None
@@ -175,12 +180,13 @@ def _status_row(s: Status) -> tuple[Any, ...]:
         else (r.uid, r.is_main, list(r.perm), list(r.ip), r.okx_label, r.acct_type)
     )
     bound = (None, None) if s.bound is None or s.state != "stored" else s.bound
-    return (s.key_id, s.state, s.reason, s.checked_at, s.request, *labels, *bound)
+    env = None if r is None else r.env
+    return (s.key_id, s.state, s.reason, s.checked_at, s.request, *labels, *bound, env)
 
 
 _UPSERT_STATUS = (
     f"INSERT INTO library_status ({STATUS_COLUMNS}) "
-    "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (key_id) DO UPDATE SET "
+    "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (key_id) DO UPDATE SET "
     + ", ".join(f"{c}=EXCLUDED.{c}" for c in STATUS_COLUMNS.split(", ")[1:])
 )
 
@@ -213,7 +219,7 @@ class PgLibraryTables:
                     r[4],
                     None
                     if r[5] is None
-                    else Reported(r[5], r[6], tuple(r[7]), tuple(r[8]), r[9], r[10]),
+                    else Reported(r[5], r[6], tuple(r[7]), tuple(r[8]), r[9], r[10], r[13]),
                     None if r[11] is None else (r[11], r[12]),
                 )
                 for r in rows.fetchall()

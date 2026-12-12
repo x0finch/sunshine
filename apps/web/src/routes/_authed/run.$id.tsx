@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 import { trade } from "@/components/order-list";
 import { RunPending } from "@/components/route-states";
 import { RunControls } from "@/components/run-controls";
+import { useStrategyActions } from "@/components/strategy-actions";
 import { Unread } from "@/components/unread";
 import { RunHead } from "@/components/run-tabs";
 import { Figure } from "@/components/figure";
@@ -31,7 +32,9 @@ import {
 import { REQUEST_WORD } from "@/lib/requests";
 import { axisLabel, isRange, RANGES, TODAY_NOTE, when, type Range } from "@/lib/run-history";
 import {
+  getAgentStrategy,
   getControls,
+  getLibrary,
   getRunBoard,
   getRunHistory,
   listRecentOrders,
@@ -47,13 +50,15 @@ export const Route = createFileRoute("/_authed/run/$id")({
   loaderDeps: ({ search }) => ({ range: search.range ?? "7d" }),
   loader: async ({ params, deps }) => {
     // The board's facts are the page; the rest are blocks that may fail on their own.
-    const [facts, recent, history, controls] = await Promise.all([
+    const [facts, recent, history, controls, agent, library] = await Promise.all([
       getRunBoard(),
       soft(listRecentOrders({ data: params.id })),
       soft(getRunHistory({ data: { id: params.id, range: deps.range } })),
       soft(getControls({ data: params.id })),
+      soft(getAgentStrategy({ data: params.id })),
+      soft(getLibrary()),
     ]);
-    return { facts, recent, history, controls };
+    return { facts, recent, history, controls, agent, library: library?.keys ?? null };
   },
   head,
   pendingComponent: RunPending,
@@ -106,7 +111,7 @@ function around(values: number[]): [number, number] {
 
 /** One live strategy: what it holds, how near its limits it is, whether its host is alive. */
 function Run() {
-  const { facts, recent, history, controls } = Route.useLoaderData();
+  const { facts, recent, history, controls, agent, library } = Route.useLoaderData();
   const { id } = Route.useParams();
   const search = Route.useSearch();
   const navigate = useNavigate();
@@ -115,6 +120,7 @@ function Run() {
   const now = Date.parse(facts.now);
   const board = runBoard({ ...facts, now });
   const r = board.rows.find((row) => row.id === id);
+  const own = useStrategyActions({ a: agent, env: r?.env ?? "demo", library });
   if (r === undefined)
     return (
       <>
@@ -134,31 +140,37 @@ function Run() {
       <RunHead
         id={id}
         current="run"
+        env={r.env}
         version={r.version}
         state={<StateWord tone={state.tone}>{state.word}</StateWord>}
         actions={
           controls === null ? (
             <Unread />
           ) : (
-            <RunControls
-              strategy={id}
-              trading={r.trading}
-              reason={r.reason}
-              resumeOf={
-                board.global !== null &&
-                board.global.state === r.trading &&
-                board.global.reason === r.reason
-                  ? "*"
-                  : id
-              }
-              positions={r.positions}
-              reportedAt={
-                r.heartbeat.ageSecs === null
-                  ? null
-                  : new Date(Date.parse(controls.now) - r.heartbeat.ageSecs * 1000).toISOString()
-              }
-              controls={controls}
-            />
+            <>
+              {/* A phone keeps the strip above its navigation to two pills: these go here. */}
+              <div className="flex gap-3 md:hidden">{own.pills}</div>
+              <RunControls
+                strategy={id}
+                trading={r.trading}
+                reason={r.reason}
+                resumeOf={
+                  board.global !== null &&
+                  board.global.state === r.trading &&
+                  board.global.reason === r.reason
+                    ? "*"
+                    : id
+                }
+                positions={r.positions}
+                reportedAt={
+                  r.heartbeat.ageSecs === null
+                    ? null
+                    : new Date(Date.parse(controls.now) - r.heartbeat.ageSecs * 1000).toISOString()
+                }
+                controls={controls}
+                more={own.pills}
+              />
+            </>
           )
         }
       />
@@ -413,6 +425,7 @@ function Run() {
       </div>
       {/* Room for the two pills a phone keeps above its navigation. */}
       <div aria-hidden className="h-16 md:hidden" />
+      {own.dialog}
     </>
   );
 }

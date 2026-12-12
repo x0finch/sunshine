@@ -2,7 +2,9 @@
 // any other instrument id as OKX does, fills each order on its second query,
 // and answers the reads a strategy's gate makes (contract terms, book, mark, delta, index,
 // equity, positions). Each throwaway key names an account: `sim-trade-<x>` trades on account
-// <x>, `sim-read-<x>` reads it, so every strategy in the run has a book of its own.
+// <x>, `sim-read-<x>` reads it, so every strategy in the run has a book of its own. A `sim-`
+// key is a demo trading key and a `live-` key a live one: as OKX does, each answers only on its
+// own environment (the demo header or none) and gets 50101 on the other.
 import http from "node:http";
 
 const orders = new Map(); // clOrdId -> order
@@ -43,8 +45,14 @@ const option = (instId) => ({
 const UIDS = { sma: "448801", agenthosted: "448802", agentremote: "448803" };
 const MAIN_UID = "448800";
 
-const accountOf = (key, kind) =>
-  typeof key === "string" && key.startsWith(`sim-${kind}-`) ? key.slice(`sim-${kind}-`.length) : null;
+const accountOf = (key, kind) => {
+  if (typeof key !== "string") return null;
+  for (const env of ["sim", "live"]) {
+    if (key.startsWith(`${env}-${kind}-`)) return key.slice(`${env}-${kind}-`.length);
+  }
+  return null;
+};
+const demoKey = (key) => typeof key === "string" && key.startsWith("sim-");
 
 http
   .createServer(async (req, res) => {
@@ -87,10 +95,10 @@ http
     for (const h of ["ok-access-key", "ok-access-sign", "ok-access-timestamp", "ok-access-passphrase"]) {
       if (!req.headers[h]) return send({ code: "50113", msg: `missing ${h}`, data: [] });
     }
-    if (req.headers["x-simulated-trading"] !== "1") {
-      return send({ code: "50101", msg: "not a demo request", data: [] });
-    }
     const key = req.headers["ok-access-key"];
+    if ((req.headers["x-simulated-trading"] === "1") !== demoKey(key)) {
+      return send({ code: "50101", msg: "APIKey does not match current environment.", data: [] });
+    }
     if (url.pathname === "/api/v5/account/config") {
       // Test keys: the trade key may trade from a bound IP, the read key may only read.
       const perm = accountOf(key, "trade") ? "read_only,trade" : accountOf(key, "read") ? "read_only" : "";
@@ -130,7 +138,7 @@ http
         return send({ code: "1", msg: "", data: [{ sCode: UNKNOWN.code, sMsg: UNKNOWN.msg }] });
       }
       orders.set(o.clOrdId, { ...o, ordId, account, state: "live", queries: 0 });
-      log("placed", o.clOrdId, o.side, o.sz, "@", o.px, o.instId, "on", account);
+      log("placed", o.clOrdId, o.side, o.sz, "@", o.px, o.instId, "on", account, demoKey(key) ? "demo" : "live");
       return ok([{ ordId, sCode: "0", sMsg: "" }]);
     }
     if (url.pathname === "/api/v5/trade/order" && req.method === "GET") {

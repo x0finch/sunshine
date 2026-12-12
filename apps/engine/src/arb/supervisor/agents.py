@@ -194,6 +194,8 @@ class Candidate:
     # The manifest last approved for each strategy, this one included, by what the supervisor
     # itself holds; None where the stored manifest of that hash cannot be read.
     held: Mapping[str, Mapping[str, Any] | None] = field(default_factory=dict)
+    # The environment it is enabled for now; None while it is taken off.
+    live_env: str | None = None
 
 
 def check_registration_v2(
@@ -220,6 +222,12 @@ def check_registration_v2(
     if strategy.kind != "agent":
         return f"{body['strategy']} is registered without a manifest (version 1)"
     if body["action"] == "enable":
+        # One environment at a time, as at the signer: a move is a disable, then an enable.
+        if strategy.live_env is not None and strategy.live_env != body["env"]:
+            return (
+                f"{body['strategy']} is live for {strategy.live_env}: take it off before "
+                f"enabling it for {body['env']}"
+            )
         if body["item_public_key"] != strategy.item_public_key:
             return "item key does not match the strategy's"
         manifest = body["manifest"]

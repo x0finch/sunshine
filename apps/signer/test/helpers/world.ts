@@ -135,11 +135,15 @@ export async function world(): Promise<World> {
         db: w.db,
         alerts: { alert: (m) => alerts.push(m) },
         receiptKey,
-        env: "preview",
         strategies: new Map([
           [
             "SmaStrike-001",
-            { publicKey: createPublicKey(strategyKey), subaccount: "sma", slots: ["main-trade"] },
+            {
+              publicKey: createPublicKey(strategyKey),
+              subaccount: "sma",
+              slots: ["main-trade"],
+              env: "demo",
+            },
           ],
         ]),
         passkey: passkey.config,
@@ -162,7 +166,7 @@ export async function world(): Promise<World> {
         request_id: `item-${String(n).padStart(4, "0")}`,
         nonce: n,
         expires_at: "2026-12-08T09:30:00Z",
-        env: "preview",
+        env: "demo",
         subaccount: "sma",
         action,
         ...over,
@@ -185,7 +189,7 @@ export async function world(): Promise<World> {
         if (same(enabled)) manifest = enabled as Manifest;
         else if (enabled !== null) manifest = { ...manifest, previous: manifestHash(enabled) };
         enabled = manifest;
-        carried = { item_public_key: rawHex(strategyKey), manifest };
+        carried = { env: "demo", item_public_key: rawHex(strategyKey), manifest };
       } else {
         carried = { manifest_hash: manifestHash(enabled ?? MANIFEST) };
       }

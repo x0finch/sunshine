@@ -1,3 +1,4 @@
+import { demoKeys } from "./helpers/fakes.ts";
 // Key bindings at the signer, wired as main.ts wires them: key request version 2, the key
 // library, the bindings and the signer, over one item store, one signer database and a fake
 // OKX that answers each key by its API key and records which key placed which order. Only the
@@ -171,7 +172,7 @@ let enabled: Manifest | null = null;
 
 /** The signer process and its intakes, as main.ts opens them; call again to restart. */
 function open(): void {
-  venues = new VenueBook({ demo: true, fetch: okx.fetch });
+  venues = new VenueBook(demoKeys({ demo: true, fetch: okx.fetch }));
   const alert = { alert: (m: string) => w.alerts.push(m) };
   // The signer first: each process has its own bot, which the intakes share.
   s = w.signer({
@@ -190,6 +191,7 @@ function open(): void {
     passkey: passkey.config,
     egressIps: [EGRESS],
     liveManifest: (name) => s.manifest(name),
+    envOf: (name) => s.registration(name)?.env ?? null,
     approved: () => w.db.approved(),
     registering: (name) => s.registering(name),
     ordersAtVenue: (name, slot) => s.ordersAtVenue(name, slot),
@@ -257,13 +259,13 @@ const inTen = () =>
   new Date(w.clock.now.getTime() + 10 * 60_000).toISOString().replace(/\.\d{3}Z$/, "Z");
 
 /** A human's passkey-signed enable of `manifest` for SmaStrike-001; applied in the next tick. */
-function enable(manifest: Manifest = MANIFEST): string {
+function enable(manifest: Manifest = MANIFEST, env: "demo" | "live" = "demo"): string {
   const m =
     enabled === null || manifestHash(enabled) === manifestHash(manifest)
       ? manifest
       : { ...manifest, previous: manifestHash(enabled) };
   enabled = m;
-  return register({ action: "enable", item_public_key: rawHex(strategyKey), manifest: m });
+  return register({ action: "enable", env, item_public_key: rawHex(strategyKey), manifest: m });
 }
 
 function disable(): string {
@@ -534,6 +536,23 @@ describe("a binding the signer refuses leaves the slot as it was", () => {
     await afterHold();
     expect(await orderWith()).toBe(A.apiKey);
   }
+
+  it("to a demo key for a strategy enabled for live, refused once the hold ends", async () => {
+    enable(MANIFEST, "live");
+    addKey(A);
+    await tick();
+    expect(requests.status.get(ID_A)?.reported?.env).toBe("demo");
+    const id = bind({ "main-trade": ID_A });
+    await afterHold();
+    expect(decisions(id).map((d) => [d[0], d[2]])).toEqual([
+      ["held", undefined],
+      [
+        "refused",
+        `trade key ${ID_A.slice(0, 12)} refused: the key is a demo key, SmaStrike-001 trades live`,
+      ],
+    ]);
+    expect(requests.status.get(ID_A)?.bound).toBeNull();
+  });
 
   it("to a key whose venue-reported account is another uid, refused once the hold ends", async () => {
     await boundToA();

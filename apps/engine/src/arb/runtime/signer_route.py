@@ -19,9 +19,6 @@ from arb.items.client import ItemClient, PgItemTables
 
 log = logging.getLogger(__name__)
 
-# Items name the platform environment, not the venue's: preview runs on OKX demo.
-ITEM_ENVS = {"demo": "preview", "sandbox": "preview", "rehearsal": "preview", "live": "release"}
-
 
 def _required(name: str) -> str:
     value = os.environ.get(name)
@@ -33,6 +30,10 @@ def _required(name: str) -> str:
 def signer_from_env(
     strategy: str, environment: str, main_dsn: str | None, slot: str
 ) -> SignerBroker | None:
+    """`environment` is the strategy's own, demo or live: the signer refuses an item naming
+    another than the one its registration chose."""
+    if environment not in ("demo", "live"):
+        raise ValueError(f"an item names demo or live, not {environment!r}")
     item_store = os.environ.get("ITEM_STORE_URL")
     if not item_store:
         return None
@@ -45,7 +46,7 @@ def signer_from_env(
         strategy=strategy,
         key=key,
         receipt_key=receipt_key,
-        env=ITEM_ENVS[environment],
+        env=environment,
         subaccount=_required("ARB_SUBACCOUNT"),
         slot=slot,
     )

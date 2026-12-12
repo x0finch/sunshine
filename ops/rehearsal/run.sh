@@ -103,7 +103,9 @@ node -e '
 const [, passkeyPath, out] = process.argv;
 const passkey = JSON.parse(require("fs").readFileSync(passkeyPath, "utf8"));
 require("fs").writeFileSync(out, JSON.stringify({
-  env: "preview", passkey,
+  passkey,
+  // The address the fake OKX reports every key bound to: a library key must be bound to it.
+  egress_ips: ["127.0.0.1"],
   // 2 s instead of 10: nothing here acts during a hold, and every approval waits one out.
   approval_hold_seconds: 2,
   rules: { instruments: ["BTC-USD-"], maxSize: "1", priceBand: 0.2 },
@@ -130,11 +132,11 @@ docker logs sim-sup > $S/supervisor.log 2>&1; docker logs sim-signer > $S/signer
   psql $PG/mainsim -tAc "SELECT id, enabled, left(item_public_key,16), approved_hash IS NOT NULL FROM strategies" | sed 's/^/  /'
   echo "registrations (action | strategy): $(psql $PG/itemsim -tAc "SELECT string_agg(body->>'action' || ' ' || strategy, ', ' ORDER BY pos) FROM registrations")"
   echo "the seller's open filled at the venue: $(grep -cE 'filled .* on sma\b' $S/okx.log) times; its own cancels: $(psql $PG/itemsim -tAc "SELECT count(*) FROM items WHERE strategy = 'SmaStrike-001' AND body->'action'->>'kind' = 'cancel'")"
-  echo "the seller stopped once taken off: $(docker logs sim-sup 2>&1 | grep -c "stopped SmaStrike-001") times"
+  echo "the flat remote strategy stopped once taken off: $(docker logs sim-sup 2>&1 | grep -c "stopped Agent-Remote-001") times"
   echo "key requests left in the item store: $(psql $PG/itemsim -tAc 'SELECT count(*) FROM key_requests')"
   echo "strategy_secrets (strategy | kind | shown | sealed, first 16 chars):"
   psql $PG/mainsim -tAc "SELECT strategy, kind, left(public_info,16), left(sealed,16) FROM strategy_secrets ORDER BY kind" | sed 's/^/  /'
-  echo "signer rows holding a plaintext secret: $(psql $PG/signersim -tAc "SELECT count(*) FROM vault_keys v WHERE v::text LIKE '%sim-trade-secret%'")"
+  echo "signer rows holding a plaintext secret: $(psql $PG/signersim -tAc "SELECT count(*) FROM vault_keys v WHERE v::text LIKE '%-trade-%secret%'") (vault), $(psql $PG/signersim -tAc "SELECT count(*) FROM library_keys l WHERE l::text LIKE '%-trade-%secret%'") (key library)"
   echo "trade keys in the signer's database (subaccount | fingerprint): $(psql $PG/signersim -tAc "SELECT string_agg(subaccount || ' ' || fingerprint, ', ') FROM vault_keys")"
   echo "item store role reading the signer's database: $(psql "$(url item_signer | sed "s#/itemsim#/signersim#")" -tAc 'SELECT count(*) FROM vault_keys' 2>&1 | head -1)"
   echo "rows holding a plaintext secret: $(psql $PG/mainsim -tAc "SELECT count(*) FROM strategy_secrets WHERE sealed LIKE '%sim-%'") (main), $(psql $PG/itemsim -tAc "SELECT count(*) FROM receipts WHERE body::text LIKE '%sim-%secret%'") (item store)"
@@ -143,7 +145,9 @@ docker logs sim-sup > $S/supervisor.log 2>&1; docker logs sim-signer > $S/signer
   echo "strategy processes' role (wardens, remote hosts) reading sealed keys: $(psql "$(url arb_strategy)" -tAc 'SELECT count(*) FROM strategy_secrets' 2>&1 | head -1)"
   echo "fills recorded (strategy | side | contracts | fee): $(psql $PG/mainsim -tAc "SELECT string_agg(strategy || ' ' || side || ' ' || contracts || ' ' || coalesce(fee::text, 'none'), '; ') FROM fills")"
   suffixed=$(psql $PG/itemsim -tAc "SELECT body->'action'->'order'->>'instrument' FROM items WHERE strategy = 'Agent-Remote-001' ORDER BY pos LIMIT 1").OKX
-  echo "the venue, for an order on $suffixed: $(curl -s --noproxy '*' -X POST http://localhost:4200/api/v5/trade/order -H 'ok-access-key: sim-trade-agentremote' -H 'ok-access-sign: x' -H 'ok-access-timestamp: x' -H 'ok-access-passphrase: x' -H 'x-simulated-trading: 1' -d "{\"instId\":\"$suffixed\",\"clOrdId\":\"suffixcheck\",\"side\":\"sell\",\"sz\":\"1\",\"px\":\"0.015\",\"ordType\":\"limit\",\"tdMode\":\"isolated\"}")"
+  echo "the venue, for an order on $suffixed: $(curl -s --noproxy '*' -X POST http://localhost:4200/api/v5/trade/order -H 'ok-access-key: live-trade-agentremote' -H 'ok-access-sign: x' -H 'ok-access-timestamp: x' -H 'ok-access-passphrase: x' -d "{\"instId\":\"$suffixed\",\"clOrdId\":\"suffixcheck\",\"side\":\"sell\",\"sz\":\"1\",\"px\":\"0.015\",\"ordType\":\"limit\",\"tdMode\":\"isolated\"}")"
+  echo "orders placed per account and environment (#74): $(grep -o 'placed .* on [a-z]* \(demo\|live\)$' $S/okx.log | awk '{print $(NF-1)"/"$NF}' | sort | uniq -c | awk '{print $2"="$1}' | tr '\n' ' ')"
+  echo "strategy environments (#74): $(psql $PG/mainsim -tAc "SELECT string_agg(id || ' ' || env, ', ' ORDER BY id) FROM strategies")"
   echo "outside agent, over MCP:"
   sed 's/^/  /' $S/agent.log
   echo "  hosted code that ran: $(docker logs sim-sup 2>&1 | grep -o "Agent-Hosted-001: code [0-9a-f]* laid out" | sort -u | tr '\n' ' ')"
@@ -179,6 +183,7 @@ docker logs sim-sup > $S/supervisor.log 2>&1; docker logs sim-signer > $S/signer
   grep -oE "(Agent-[A-Za-z]+-001 (paused from its page|resumed from its page|pause undone in its hold|closed from its page|price band lowered from its page|unsigned price band raise|price band raised back with the passkey):.*|Agent-Remote-001's orders page shows the close let through)" $S/human.log | sed 's/^/  /'
   echo "dark mode (#72):"
   grep -oE "dark mode \(#72\) .*" $S/human.log | sed 's/^/  /'
+  grep -oE "(the seller holds a position: its 下线 is .*|Agent-Remote-001 taken off once flat)" $S/human.log | sed 's/^/  /'
   echo "resume with a passkey (#48 A4): $(grep -o "Agent-Hosted-001 after the passkey resume: [A-Z]*" $S/human.log | tail -1); supervisor: $(docker logs sim-sup 2>&1 | grep -c "Agent-Hosted-001 ACTIVE") resumes"
   echo "  strategies in the list (id | kind | enabled | approved): $(psql $PG/mainsim -tAc "SELECT string_agg(id || ' | ' || kind || ' | ' || enabled || ' | ' || (approved_hash IS NOT NULL), '; ' ORDER BY id) FROM strategies")"
   echo "  version 1 registrations and items: $(psql $PG/itemsim -tAc "SELECT (SELECT count(*) FROM registrations WHERE (body->>'version')::int = 1) || ' registrations, ' || (SELECT count(*) FROM items WHERE (body->>'version')::int = 1) || ' items'")"

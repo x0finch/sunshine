@@ -13,16 +13,15 @@ import { Row, Rows } from "@/components/rows";
 import { SidePanel } from "@/components/side-panel";
 import { SignerLine } from "@/components/signer-line";
 import { ABOVE, Muted, PHONE, RowOpen, Table, Td, Tr } from "@/components/table";
+import { TakeOffView, approvedOf, canTakeOff, holds, sendTakeOff } from "@/components/take-off";
 import { TemplateFormView } from "@/components/template-form";
 import { agentLabel } from "@/lib/enable-row";
-import { ACCESS, MODE, limitLines, readManifest, type Manifest } from "@/lib/manifest";
-import { buildDisableV2 } from "@/lib/registration-v2";
+import { ACCESS, MODE, limitLines } from "@/lib/manifest";
 import { buildEngineResume, buildSignerResume, type Resume } from "@/lib/resume";
 import {
   listAgentStrategies,
   listResumable,
   listStrategies,
-  submitRegistration,
   submitResume,
   type Json,
 } from "@/lib/server/console-fns";
@@ -61,7 +60,6 @@ interface RetiredRow {
   config: Record<string, unknown>;
 }
 
-type Action = ReturnType<typeof useAction>;
 type Resumable = Awaited<ReturnType<typeof listResumable>>;
 
 /** What the dialog shows. */
@@ -97,12 +95,6 @@ const TIGHTENED: Record<string, [string, Tone]> = {
   REDUCING: ["只减仓", "warning"],
   tighten_only: ["只减仓", "warning"],
 };
-
-/** The manifest the strategy list says is approved; the review page checks its hash. */
-const approvedOf = (a: AgentStrategy): Manifest | null =>
-  a.approved === null ? null : readManifest(a.approved.body);
-
-const canTakeOff = (a: AgentStrategy) => a.strategy.enabled && a.strategy.approvedManifest !== null;
 
 /**
  * What the engine and the signer have tightened, with the reason they gave. Only a human's
@@ -334,7 +326,11 @@ function StrategyTable(props: {
                   {canTakeOff(a) && (
                     <>
                       <MenuSeparator />
-                      <MenuItem tone="destructive" onSelect={() => props.onTakeOff(a)}>
+                      <MenuItem
+                        tone="destructive"
+                        disabled={holds(a)}
+                        onSelect={() => props.onTakeOff(a)}
+                      >
                         下线
                       </MenuItem>
                     </>
@@ -407,7 +403,7 @@ function StrategyPanel(props: {
               查看策略描述
             </Link>
             {canTakeOff(a) && (
-              <Button variant="destructive" onClick={() => props.onTakeOff(a)}>
+              <Button variant="destructive" disabled={holds(a)} onClick={() => props.onTakeOff(a)}>
                 下线
               </Button>
             )}
@@ -500,13 +496,7 @@ function Strategies() {
     action.run(
       `off:${a.strategy.id}`,
       async (step) => {
-        const manifest = approvedOf(a);
-        if (manifest === null) throw new Error("无法读取已上线的策略描述");
-        const registration = await buildDisableV2(manifest, a.strategy.approvedManifest);
-        const assertion = await passkeyOver(step, registration.id);
-        await submitRegistration({
-          data: { registration: registration as unknown as { [key: string]: Json }, assertion },
-        });
+        const registration = await sendTakeOff(step, a);
         setOpen({
           view: "sent",
           title: `下线 ${a.strategy.id}`,
@@ -635,51 +625,5 @@ function Strategies() {
         )}
       </Dialog>
     </>
-  );
-}
-
-function TakeOffView(props: {
-  a: AgentStrategy;
-  action: Action;
-  onCancel: () => void;
-  onTakeOff: (a: AgentStrategy) => Promise<void>;
-}) {
-  const { a, action } = props;
-  const m = approvedOf(a);
-  const key = `off:${a.strategy.id}`;
-  return (
-    <DialogView
-      title={`下线 ${a.strategy.id}`}
-      error={action.errorOf(key)}
-      actions={
-        <>
-          <Button variant="ghost" disabled={action.busy} onClick={props.onCancel}>
-            取消
-          </Button>
-          <StatefulButton
-            variant="destructive"
-            {...action.button(key)}
-            icon={<Fingerprint />}
-            onClick={() => void props.onTakeOff(a)}
-          >
-            用通行密钥下线
-          </StatefulButton>
-        </>
-      }
-    >
-      <Rows narrow>
-        <Row label="子账户">{a.strategy.subaccount}</Row>
-        {m !== null && (
-          <Row label="子账户 UID" mono>
-            {m.subaccount_uid}
-          </Row>
-        )}
-        {a.strategy.approvedManifest !== null && (
-          <Row label="策略描述" mono>
-            {shortCode(a.strategy.approvedManifest)}
-          </Row>
-        )}
-      </Rows>
-    </DialogView>
   );
 }

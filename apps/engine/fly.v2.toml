@@ -7,7 +7,6 @@ kill_signal = "SIGTERM"
 kill_timeout = 90
 
 [env]
-  ARB_ENV = "demo"
   METRICS_PORT = "9091"
 
 # No service at all: the console hands over to the engine through the databases only.

@@ -1,0 +1,82 @@
+import { Button, StatefulButton } from "@sunshine/ui/components/motion/button";
+import { Fingerprint } from "@sunshine/ui/icons";
+import { DialogView } from "@/components/dialog";
+import { Row, Rows } from "@/components/rows";
+import { readManifest, type Manifest } from "@/lib/manifest";
+import { buildDisableV2, type DisableV2 } from "@/lib/registration-v2";
+import { submitRegistration, type Json } from "@/lib/server/console-fns";
+import type { AgentStrategy } from "@/lib/server/manifests";
+import { shortCode } from "@/lib/short-code";
+import { passkeyOver, type Step, type useAction } from "@/lib/use-action";
+
+/** The manifest the strategy list says is approved; the review page checks its hash. */
+export const approvedOf = (a: AgentStrategy): Manifest | null =>
+  a.approved === null ? null : readManifest(a.approved.body);
+
+export const canTakeOff = (a: AgentStrategy) =>
+  a.strategy.enabled && a.strategy.approvedManifest !== null;
+
+/**
+ * A strategy runs on one environment at a time: to move it, the human takes it off and enables
+ * it again. While its host reports a position it stays on, so nothing is left without its
+ * strategy.
+ */
+export const holds = (a: AgentStrategy) => a.strategy.holds === true;
+
+/** Signs and sends the disable of the live manifest. */
+export async function sendTakeOff(step: (s: Step) => void, a: AgentStrategy): Promise<DisableV2> {
+  const manifest = approvedOf(a);
+  if (manifest === null) throw new Error("无法读取已上线的策略描述");
+  const registration = await buildDisableV2(manifest, a.strategy.approvedManifest);
+  const assertion = await passkeyOver(step, registration.id);
+  await submitRegistration({
+    data: { registration: registration as unknown as { [key: string]: Json }, assertion },
+  });
+  return registration;
+}
+
+export function TakeOffView(props: {
+  a: AgentStrategy;
+  action: ReturnType<typeof useAction>;
+  onCancel: () => void;
+  onTakeOff: (a: AgentStrategy) => Promise<void>;
+}) {
+  const { a, action } = props;
+  const m = approvedOf(a);
+  const key = `off:${a.strategy.id}`;
+  return (
+    <DialogView
+      title={`下线 ${a.strategy.id}`}
+      error={action.errorOf(key)}
+      actions={
+        <>
+          <Button variant="ghost" disabled={action.busy} onClick={props.onCancel}>
+            取消
+          </Button>
+          <StatefulButton
+            variant="destructive"
+            {...action.button(key)}
+            icon={<Fingerprint />}
+            onClick={() => void props.onTakeOff(a)}
+          >
+            用通行密钥下线
+          </StatefulButton>
+        </>
+      }
+    >
+      <Rows narrow>
+        <Row label="子账户">{a.strategy.subaccount}</Row>
+        {m !== null && (
+          <Row label="子账户 UID" mono>
+            {m.subaccount_uid}
+          </Row>
+        )}
+        {a.strategy.approvedManifest !== null && (
+          <Row label="策略描述" mono>
+            {shortCode(a.strategy.approvedManifest)}
+          </Row>
+        )}
+      </Rows>
+    </DialogView>
+  );
+}

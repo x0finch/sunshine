@@ -1,0 +1,2 @@
+ALTER TABLE "library_status" ADD COLUMN "env" text;--> statement-breakpoint
+ALTER TABLE "library_status" ADD CONSTRAINT "library_status_env" CHECK ("library_status"."env" IS NULL OR "library_status"."env" IN ('demo', 'live'));

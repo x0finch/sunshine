@@ -32,11 +32,15 @@ function signer(config: { passkey?: typeof passkey.config | null } = {}): Signer
     db,
     alerts: { alert: (m) => alerts.push(m) },
     receiptKey,
-    env: "preview",
     strategies: new Map([
       [
         "SmaStrike-001",
-        { publicKey: createPublicKey(strategyKey), subaccount: "sma", slots: ["main-trade"] },
+        {
+          publicKey: createPublicKey(strategyKey),
+          subaccount: "sma",
+          slots: ["main-trade"],
+          env: "demo",
+        },
       ],
     ]),
     passkey: config.passkey === undefined ? passkey.config : config.passkey,
@@ -61,7 +65,7 @@ function submit(
     request_id: `item-${String(n).padStart(4, "0")}`,
     nonce: n,
     expires_at: "2026-12-08T09:30:00Z",
-    env: "preview",
+    env: "demo",
     subaccount: "sma",
     action,
     ...over,
@@ -157,7 +161,7 @@ describe("signer", () => {
     const first = open();
     nonce = 0;
     const replay = open({ price: "0.016" });
-    const other = submit({ kind: "open", order: order() }, strategyKey, { env: "release" });
+    const other = submit({ kind: "open", order: order() }, strategyKey, { env: "live" });
     store.addItem(store.items[1]!.record);
     await s.tick();
     expect(store.statuses(forged)).toEqual(["rejected"]);
@@ -338,7 +342,7 @@ describe("strategy registration", () => {
       action,
       strategy,
       ...(action === "enable"
-        ? { item_public_key: rawHex(newKey), manifest: manifestOf(strategy) }
+        ? { env: "demo", item_public_key: rawHex(newKey), manifest: manifestOf(strategy) }
         : { manifest_hash: manifestHash(manifestOf(strategy)) }),
       nonce: "0f".repeat(16),
       expires_at: "2026-12-08T09:10:00Z",

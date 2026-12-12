@@ -85,6 +85,13 @@
       "when": 1796992384125,
       "tag": "0011_tuned_limits",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1797052289371,
+      "tag": "0012_registry_env",
+      "breakpoints": true
     }
   ]
 }

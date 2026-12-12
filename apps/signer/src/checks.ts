@@ -14,6 +14,8 @@ export interface Registration {
   nextNonce: number;
   /** The trade slots of its approved manifest; null for one registered by the retired version 1. */
   slots: string[] | null;
+  /** The environment the human enabled it for: its items must name it. */
+  env: Env;
 }
 
 export interface Parent {
@@ -35,7 +37,6 @@ export interface Parent {
 }
 
 export interface CheckContext {
-  env: Env;
   now: Date;
   registration(strategy: string): Registration | undefined;
   parent(id: string): Parent | undefined;
@@ -73,7 +74,9 @@ export function checkItem(raw: unknown, ctx: CheckContext): CheckResult {
       return spend(`request id ${body.request_id} was used before, by item ${first}`);
     }
   }
-  if (body.env !== ctx.env) return spend(`item is for ${body.env}, this signer is ${ctx.env}`);
+  if (body.env !== reg.env) {
+    return spend(`item is for ${body.env}, ${body.strategy} is enabled for ${reg.env}`);
+  }
   // Registered by the retired version 1, before it had a manifest: it trades no more.
   if (reg.slots === null) return spend(RETIRED);
   if (!reg.slots.includes(body.slot ?? "")) {

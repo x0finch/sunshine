@@ -192,3 +192,28 @@ export const passkey = web.table(
     index("passkey_credential_id_idx").on(t.credentialID),
   ],
 );
+
+/**
+ * The name the signed-in human gave a key they added to the library, with the holder it was
+ * sealed to and the add's id. Only a label on this console's own pages: no holder reads it, and
+ * the key itself never reaches this server. A later add of the same key renames it.
+ */
+export const libraryKeyName = web.table(
+  "library_key_name",
+  {
+    keyId: text("key_id").primaryKey(),
+    name: text("name").notNull(),
+    recipient: text("recipient", { enum: ["signer", "supervisor"] }).notNull(),
+    request: text("request").notNull(),
+    namedBy: text("named_by")
+      .notNull()
+      .references(() => user.id),
+    namedAt: timestamp("named_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check("library_key_name_key_id", sql`${t.keyId} ~ '^[0-9a-f]{64}$'`),
+    check("library_key_name_request", sql`${t.request} ~ '^[0-9a-f]{64}$'`),
+    check("library_key_name_recipient", sql`${t.recipient} IN ('signer', 'supervisor')`),
+    check("library_key_name_name", sql`char_length(${t.name}) BETWEEN 1 AND 64`),
+  ],
+);

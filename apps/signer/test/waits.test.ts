@@ -1,3 +1,4 @@
+import { demoKeys } from "./helpers/fakes.ts";
 // What waits for what at the signer, with the signer and its key intake wired as in main.ts:
 // a trade key waits for its strategy's registration, and an item waits for its strategy's
 // enable and for its slot's trade key. Each pair: the wait, a restart inside it, and an undo
@@ -129,22 +130,24 @@ const detail = (id: string) =>
 beforeEach(async () => {
   w = await world();
   requests = new Requests();
-  venues = new VenueBook({
-    demo: true,
-    fetch: (async (url: string) => {
-      const data = url.includes("account/config")
-        ? [
-            {
-              perm: "read_only,trade",
-              ip: "203.0.113.7",
-              uid: MANIFEST.subaccount_uid,
-              mainUid: "448800",
-            },
-          ]
-        : [{ ordId: "1", sCode: "0", sMsg: "" }];
-      return new Response(JSON.stringify({ code: "0", msg: "", data }));
-    }) as typeof fetch,
-  });
+  venues = new VenueBook(
+    demoKeys({
+      demo: true,
+      fetch: (async (url: string) => {
+        const data = url.includes("account/config")
+          ? [
+              {
+                perm: "read_only,trade",
+                ip: "203.0.113.7",
+                uid: MANIFEST.subaccount_uid,
+                mainUid: "448800",
+              },
+            ]
+          : [{ ordId: "1", sCode: "0", sMsg: "" }];
+        return new Response(JSON.stringify({ code: "0", msg: "", data }));
+      }) as typeof fetch,
+    }),
+  );
   vault = new DbVault(w.db, "11".repeat(32), () => w.clock.now);
   await restart();
 });

@@ -125,6 +125,13 @@ export const submitKeys = createServerFn({ method: "POST" })
     await shown(() => consoleService().submitKeys(data));
   });
 
+export const submitKeyBinding = createServerFn({ method: "POST" })
+  .validator((input: { request: { [key: string]: Json }; assertion: Assertion }) => input)
+  .handler(async ({ data }) => {
+    await signedIn();
+    await shown(() => consoleService().bindKeys(data));
+  });
+
 export const listStrategies = createServerFn({ method: "GET" }).handler(async () => {
   await signedIn();
   return shown(() => consoleService().listStrategies());
@@ -281,4 +288,20 @@ export const listOrderTimeline = createServerFn({ method: "GET" })
   .handler(async ({ data }) => {
     await signedIn();
     return shown(() => consoleService().humanOrders(data));
+  });
+
+/** The key library: what each key's holder reported, by key, with the names given here. */
+export const getLibrary = createServerFn({ method: "GET" }).handler(async () => {
+  await signedIn();
+  return shown(() => consoleService().library());
+});
+
+/** One key added to the library: only its envelope, sealed in the browser, reaches here. */
+export const submitLibraryKey = createServerFn({ method: "POST" })
+  .validator(
+    (input: { request: { [key: string]: Json }; assertion: Assertion; name: string }) => input,
+  )
+  .handler(async ({ data }) => {
+    const user = await requireHuman();
+    await shown(() => consoleService().addLibraryKey(user, data));
   });

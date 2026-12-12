@@ -74,25 +74,29 @@ async function setup(over: Partial<LibraryIntakeDeps> = {}, db?: StateDb) {
   const alerts: string[] = [];
   const calls: string[] = [];
   // An account; an OKX error code; null: OKX does not answer (an HTTP 503); or a raw body.
-  const venue: { answer: Account | string | null | { raw: string; status: number } } = {
-    answer: { ...SUBACCOUNT },
-  };
-  const venues = new VenueBook({
-    demo: true,
-    fetch: (async (url: string) => {
-      calls.push(new URL(url).pathname);
-      if (venue.answer === null) return new Response("", { status: 503 });
-      if ("raw" in Object(venue.answer)) {
-        const { raw, status } = venue.answer as { raw: string; status: number };
-        return new Response(raw, { status });
-      }
-      const body =
-        typeof venue.answer === "string"
-          ? { code: venue.answer, msg: "", data: [] }
-          : { code: "0", msg: "", data: [venue.answer] };
-      return new Response(JSON.stringify(body));
-    }) as typeof fetch,
-  });
+  // `live`: the key is a live key; otherwise a demo key, as OKX treats each (50101 elsewhere).
+  const venue: {
+    answer: Account | string | null | { raw: string; status: number };
+    live?: boolean;
+  } = { answer: { ...SUBACCOUNT } };
+  const okx = (async (url: string, init?: RequestInit) => {
+    const demo = (init?.headers as Record<string, string> | undefined)?.["x-simulated-trading"];
+    if ((demo === "1") === (venue.live === true)) {
+      return new Response(JSON.stringify({ code: "50101", msg: "", data: [] }));
+    }
+    calls.push(new URL(url).pathname);
+    if (venue.answer === null) return new Response("", { status: 503 });
+    if ("raw" in Object(venue.answer)) {
+      const { raw, status } = venue.answer as { raw: string; status: number };
+      return new Response(raw, { status });
+    }
+    const body =
+      typeof venue.answer === "string"
+        ? { code: venue.answer, msg: "", data: [] }
+        : { code: "0", msg: "", data: [venue.answer] };
+    return new Response(JSON.stringify(body));
+  }) as typeof fetch;
+  const venues = new VenueBook({ fetch: okx });
   const state = db ?? (await freshStateDb());
   const clock = { now: NOW };
   const deps: LibraryIntakeDeps = {
@@ -203,6 +207,7 @@ describe("the key library at the signer: an add", () => {
         ip: [EGRESS],
         okx_label: "sun-trade",
         acct_type: "1",
+        env: "demo",
       },
       bound: null,
     });
@@ -218,6 +223,24 @@ describe("the key library at the signer: an add", () => {
     expect(t.venues.has(ID)).toBe(false);
     expect(await new DbVault(t.db, MASTER).fingerprints()).toEqual({});
     expect(t.alerts).toEqual([expect.stringMatching(`trade key ${ID.slice(0, 12)} stored`)]);
+  });
+
+  it("asks live first and demo only after 50101, and reports the environment that answered", async () => {
+    const live = await setup();
+    live.venue.live = true;
+    live.add();
+    await live.library.tick();
+    expect(live.store.status.get(ID)?.reported?.env).toBe("live");
+    const demo = await setup();
+    demo.add();
+    await demo.library.tick();
+    expect(demo.store.status.get(ID)?.reported?.env).toBe("demo");
+    // Refused on both: neither environment knows it, and nothing is held.
+    const neither = await setup();
+    neither.venue.answer = "50111";
+    neither.add();
+    await neither.library.tick();
+    expect(neither.store.status.get(ID)?.state).toBe("refused");
   });
 
   it("tells the human in Telegram what OKX said of the key, never the key", async () => {

@@ -278,6 +278,8 @@ export const libraryStatus = pgTable(
     ip: text("ip").array(),
     okxLabel: text("okx_label"),
     acctType: text("acct_type"),
+    // The environment whose endpoint answered; null for a row written before 2026-12-12.
+    env: text("env"),
     boundStrategy: text("bound_strategy"),
     boundSlot: text("bound_slot"),
   },
@@ -291,6 +293,7 @@ export const libraryStatus = pgTable(
       "library_status_reported",
       sql`num_nulls(${t.uid}, ${t.isMain}, ${t.perm}, ${t.ip}, ${t.okxLabel}, ${t.acctType}) IN (0, 6)`,
     ),
+    check("library_status_env", sql`${t.env} IS NULL OR ${t.env} IN ('demo', 'live')`),
     check(
       "library_status_stored",
       sql`${t.state} <> 'stored' OR ${t.isMain} IS NOT DISTINCT FROM false`,

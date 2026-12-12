@@ -84,6 +84,8 @@ export interface StrategyConfig {
   subaccount: string;
   /** Trade slots of its approved manifest; null for one registered by the retired version 1. */
   slots: string[] | null;
+  /** The environment the human enabled it for. */
+  env: Env;
 }
 
 export interface SignerDeps {
@@ -92,7 +94,6 @@ export interface SignerDeps {
   db: StateDb;
   alerts: Alerts;
   receiptKey: KeyObject;
-  env: Env;
   strategies: ReadonlyMap<string, StrategyConfig>;
   passkey: PasskeyConfig | null;
   rules: Rules;
@@ -550,7 +551,18 @@ export class Signer {
           publicKey: publicKeyFromHex(r.publicKey),
           subaccount: r.subaccount,
           slots: slotsOf(r.manifest),
+          // Registered before 2026-12-12, when the whole signer was demo.
+          env: r.env ?? "demo",
         };
+  }
+
+  /**
+   * The environment whose public data the strategy's checks read: its registration's. A
+   * strategy taken off keeps only books, whose expiry OKX defines alike in both environments.
+   * An order is checked against the registration itself.
+   */
+  envOf(strategy: string): Env {
+    return this.registration(strategy)?.env ?? "demo";
   }
 
   /** Whether the strategy is registered at the signer and not taken off. */
@@ -573,17 +585,17 @@ export class Signer {
   books(strategy: string): Promise<BookPosition[]> {
     let b = this.booksThisTick.get(strategy);
     if (b === undefined) {
-      b = this.unexpired(this.ledger(strategy));
+      b = this.unexpired(this.ledger(strategy), this.envOf(strategy));
       this.booksThisTick.set(strategy, b);
     }
     return b;
   }
 
-  private async unexpired(books: BookPosition[]): Promise<BookPosition[]> {
+  private async unexpired(books: BookPosition[], env: Env): Promise<BookPosition[]> {
     const now = this.deps.now().getTime();
     const out: BookPosition[] = [];
     for (const p of books) {
-      const terms = await this.deps.venue.contractTerms(p.instrument);
+      const terms = await this.deps.venue.contractTerms(p.instrument, env);
       if (terms?.expiresAt != null && terms.expiresAt.getTime() <= now) continue;
       out.push(p);
     }
@@ -804,6 +816,11 @@ export class Signer {
       const live = this.state.registry[d.strategy]?.manifest ?? null;
       const liveHash = live === null ? null : manifestHash(live);
       return liveHash === d.manifestHash ? null : "names a manifest that is not the live one";
+    }
+    const now = this.state.registry[d.strategy];
+    // One environment at a time: a move is a disable, then an enable for the other one.
+    if (now != null && (now.env ?? "demo") !== d.env) {
+      return `${d.strategy} is live for ${now.env ?? "demo"}: take it off before enabling it for ${d.env}`;
     }
     const owner = this.subaccountOwner(d.subaccount, d.strategy);
     if (owner !== null) return `subaccount ${d.subaccount} belongs to ${owner}`;
@@ -1106,7 +1123,6 @@ export class Signer {
       return;
     }
     const result = checkItem(t.record, {
-      env: this.deps.env,
       now: this.deps.now(),
       registration: (name) => {
         const c = this.registration(name);
@@ -1186,7 +1202,7 @@ export class Signer {
     if (cap !== null && this.counts(t) && this.acceptedToday(strategy) - (held ? 1 : 0) >= cap) {
       return `${strategy} has reached ${cap} orders today (UTC)`;
     }
-    const mark = await this.deps.venue.mark(t.order.instrument);
+    const mark = await this.deps.venue.mark(t.order.instrument, this.envOf(strategy));
     const refused = checkOrder(t.order, mark, this.deps.rules, limits);
     if (refused !== null || !this.counts(t)) return refused;
     return this.exposureRefusal(t, limits);
@@ -1207,7 +1223,7 @@ export class Signer {
     let total = "0";
     let notional = "0";
     for (const [instrument, contracts] of this.openContracts(strategy, t)) {
-      const terms = await this.deps.venue.contractTerms(instrument);
+      const terms = await this.deps.venue.contractTerms(instrument, this.envOf(strategy));
       if (terms === null) return `no contract terms for ${instrument} from the venue`;
       if (terms.expiresAt !== null && terms.expiresAt.getTime() <= now) continue;
       total = add(total, contracts);
@@ -1594,8 +1610,11 @@ export class Signer {
     }
     if (t.order === null) throw new Error(`record ${t.pos} has no order`);
     // The row is in atVenue.sending in the database already: a restart asks before resending.
+    const env = t.item?.body.env;
     const r = await this.deps.venue.place({
       ...this.ref(t),
+      // Checked against the strategy's registration: a key of the other environment refuses it.
+      ...(env === "demo" || env === "live" ? { env } : {}),
       side: t.order.side,
       size: t.order.size,
       price: t.order.price,
@@ -1783,6 +1802,7 @@ function registryChange(d: Decision): Record<string, RegistryEntry> {
             subaccount: d.subaccount,
             limits: d.limits,
             manifest: d.manifest,
+            env: d.env,
           }
         : null,
   };

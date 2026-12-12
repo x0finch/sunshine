@@ -89,17 +89,55 @@ async function type(locator, text) {
   else await locator.fill(text);
 }
 
-// The keys page's dialog: one tab per slot, the three fields of the slot on show.
-async function fillKeys(page, account) {
-  await page.getByRole("button", { name: "录入密钥", exact: true }).click();
+// The key library (#74): one key at a time, trade or read-only. `env` is `sim` for a demo
+// trading key or `live` for a live one (fake-okx.mjs); nobody types which: the key's holder
+// asks OKX and the page shows what it found. Waits until the holder says the key is usable.
+async function addLibraryKey(page, name, role, env, account) {
+  await go(page, `${base}/keys`, `Add the ${name} key to the key library`);
+  await page.getByRole("button", { name: "添加密钥" }).click();
   const dialog = page.getByRole("dialog");
-  for (const [slot, prefix] of [["main-trade", "sim-trade"], ["main-read", "sim-read"]]) {
-    await dialog.getByRole("tab", { name: new RegExp(`^${slot} · `) }).click();
-    await type(dialog.getByLabel("API Key", { exact: true }), `${prefix}-${account}`);
-    await type(dialog.getByLabel("Secret Key", { exact: true }), `${prefix}-${account}-secret`);
-    await type(dialog.getByLabel("Passphrase（口令）", { exact: true }), `${prefix}-${account}-pass`);
+  await dialog.getByRole("tab", { name: role === "trade" ? "交易" : "只读", exact: true }).click();
+  const prefix = `${env}-${role}-${account}`;
+  await type(dialog.getByLabel("名称", { exact: true }), name);
+  await type(dialog.getByLabel("API Key", { exact: true }), prefix);
+  await type(dialog.getByLabel("Secret Key", { exact: true }), `${prefix}-secret`);
+  await type(dialog.getByLabel("Passphrase（口令）", { exact: true }), `${prefix}-pass`);
+  await dialog.getByRole("button", { name: "用通行密钥保存" }).click();
+  await dialog.waitFor({ state: "hidden", timeout: 15000 });
+  for (let i = 0; i < 45; i++) {
+    await page.reload({ waitUntil: "networkidle" });
+    const row = page.getByRole("row").filter({ hasText: name }).first();
+    if ((await row.count()) > 0 && /可用/.test(await row.innerText())) {
+      log(`library key ${name}:`, (await row.innerText()).replace(/\s+/g, " "));
+      return;
+    }
+    await page.waitForTimeout(2000);
   }
-  return dialog;
+  await page.screenshot({ path: `${dir}/keys-${account}-${role}-failed.png`, fullPage: true });
+  throw new Error(`library key ${name} never became usable`);
+}
+
+// On a reviewed manifest: 启用, the environment chosen, then the slots bound to the library
+// keys the dialog shows, each step signed with the passkey.
+async function enableWithKeys(page, env) {
+  const open = page.getByRole("button", { name: "启用", exact: true });
+  for (let i = 0; i < 30 && !(await open.isVisible()); i++) {
+    await page.waitForTimeout(2000);
+    await page.reload({ waitUntil: "networkidle" });
+  }
+  await open.click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("tab", { name: env === "live" ? "实盘" : "模拟盘", exact: true }).click();
+  const sign = dialog.getByRole("button", {
+    name: env === "live" ? "用通行密钥启用实盘" : "用通行密钥启用",
+  });
+  await page.screenshot({ path: `${dir}/enable-${env}-${Date.now()}.png` });
+  await sign.click();
+  const bind = dialog.getByRole("button", { name: "用通行密钥绑定密钥" });
+  await bind.waitFor({ timeout: 15000 });
+  await bind.click();
+  await dialog.waitFor({ state: "hidden", timeout: 15000 });
+  log(`enabled for ${env} and bound`);
 }
 
 // A row's secondary actions are in its "⋯" menu; a destructive one asks again in a dialog.
@@ -315,29 +353,15 @@ async function darkPass(page, name, shot, ready) {
   await page.waitForURL(/\/manifest\//, { timeout: 15000 });
   log("template submitted:", page.url());
 
-  caption = "4. Review the seller's manifest and approve it";
-  const sign = page.getByRole("button", { name: "用通行密钥批准并上线" });
-  // The supervisor makes the strategy's item key within a few seconds of the submission.
-  for (let i = 0; i < 30 && !(await sign.isVisible()); i++) {
-    await page.waitForTimeout(2000);
-    await page.reload({ waitUntil: "networkidle" });
-  }
-  await say(page, "4. Review the seller's manifest and approve it");
+  const manifestUrl = page.url();
+  caption = "4. Add the seller's two demo keys to the key library, one at a time";
+  await addLibraryKey(page, "sma 交易", "trade", "sim", "sma");
+  await addLibraryKey(page, "sma 只读", "read", "sim", "sma");
+  await page.screenshot({ path: `${dir}/3-keys-sent.png`, fullPage: true });
+  await go(page, manifestUrl, "5. Review the seller's manifest, enable it for demo and bind its keys");
   await page.screenshot({ path: `${dir}/2-seller-manifest.png`, fullPage: true });
-  await sign.click();
-  await answer(page).waitFor({ timeout: 15000 });
-  log("seller manifest page says:", await answer(page).innerText());
-  await page.waitForTimeout(3000);
-
-  await go(page, `${base}/keys/SmaStrike-001`, "5. Enter the seller's two OKX keys, one per slot");
-  const sellerKeys = await fillKeys(page, "sma");
-  await page.screenshot({ path: `${dir}/2-keys-filled.png` });
-  await say(page, "Encrypted in this browser: trade key to the signer, read-only key to the supervisor");
-  await sellerKeys.getByRole("button", { name: "加密并用通行密钥批准" }).click();
-  await answer(page).waitFor({ timeout: 15000 });
-  await page.screenshot({ path: `${dir}/3-keys-sent.png` });
-  log("seller keys page says:", await answer(page).innerText());
-  await page.waitForTimeout(video ? 4000 : 2000);
+  await enableWithKeys(page, "demo");
+  await page.waitForTimeout(video ? 4000 : 3000);
   await card(page, "Each recipient checked its own key", [
     ["Fake OKX (key permission checks)", logLines("okx.log", /account\/config/)],
     ["Signer", logLines("signer.log", /ALERT|registration/)],
@@ -454,34 +478,25 @@ async function darkPass(page, name, shot, ready) {
 
   const proposed = JSON.parse(await waitFile("agent-proposed.json"));
   log("agent proposed", JSON.stringify(proposed));
-  const strategies = { hosted: "Agent-Hosted-001", remote: "Agent-Remote-001" };
+  // One deployment runs both: the hosted agent strategy on demo, the remote one on live
+  // (against the fake OKX, which tells a live key from a demo one as OKX does).
+  const envs = { hosted: "demo", remote: "live" };
   for (const kind of ["hosted", "remote"]) {
-    await go(page, `${base}/manifest/${proposed[kind]}`, `9. Review the ${kind} strategy and approve it`);
-    const sign = page.getByRole("button", { name: "用通行密钥批准并上线" });
-    // The supervisor makes the strategy's item key within a few seconds of the proposal.
-    for (let i = 0; i < 30 && !(await sign.isVisible()); i++) {
-      await page.waitForTimeout(2000);
-      await page.reload({ waitUntil: "networkidle" });
-    }
+    const env = envs[kind];
+    const prefix = env === "live" ? "live" : "sim";
+    caption = `9. Add the ${kind} strategy's ${env} keys to the key library`;
+    await addLibraryKey(page, `agent${kind} 交易`, "trade", prefix, `agent${kind}`);
+    await addLibraryKey(page, `agent${kind} 只读`, "read", prefix, `agent${kind}`);
+    await go(page, `${base}/manifest/${proposed[kind]}`, `10. Review the ${kind} strategy, enable it for ${env}`);
+    if (kind === "hosted") await page.screenshot({ path: `${dir}/9-manifest.png`, fullPage: true });
     try {
-      await sign.waitFor({ timeout: 10000 });
+      await enableWithKeys(page, env);
     } catch (e) {
       await page.screenshot({ path: `${dir}/9-manifest-${kind}-failed.png`, fullPage: true });
-      log(`${kind} manifest page without its button:`, (await page.locator("main").innerText()).slice(-1200));
+      log(`${kind} manifest page:`, (await page.locator("main").innerText()).slice(-1200));
       throw e;
     }
-    if (kind === "hosted") await page.screenshot({ path: `${dir}/9-manifest.png`, fullPage: true });
-    await sign.click();
-    await answer(page).waitFor({ timeout: 15000 });
-    log(`${kind} manifest page says:`, await answer(page).innerText());
     await page.waitForTimeout(3000);
-
-    const id = strategies[kind];
-    await go(page, `${base}/keys/${id}`, `10. Enter the ${kind} strategy's keys, one per slot`);
-    const keys = await fillKeys(page, `agent${kind}`);
-    await keys.getByRole("button", { name: "加密并用通行密钥批准" }).click();
-    await answer(page).waitFor({ timeout: 15000 });
-    log(`${kind} keys page says:`, await answer(page).innerText());
   }
 
   caption = "11. The agent strategies' orders wait for a human";
@@ -647,7 +662,7 @@ async function darkPass(page, name, shot, ready) {
   // approval tapped, and the strategy is paused until a human resumes it.
   const closing = "Agent-Remote-001";
   const venueCloses = () =>
-    fs.readFileSync(`${dir}/okx.log`, "utf8").split("\n").filter((l) => / placed .* buy .* on agentremote$/.test(l));
+    fs.readFileSync(`${dir}/okx.log`, "utf8").split("\n").filter((l) => / placed .* buy .* on agentremote (demo|live)$/.test(l));
   const before = venueCloses().length;
   const approvalsBefore = itemSql(`SELECT count(*) FROM approvals`);
   await go(page, `${base}/run/${closing}`, "11e. Close now: every position, then no new ones");
@@ -692,17 +707,38 @@ async function darkPass(page, name, shot, ready) {
     ["Supervisor", logLines("supervisor.log", /close|pause/i, 6)],
   ], 6000);
 
-  await go(page, `${base}/strategies`, "12. Take the seller off: one passkey approval");
-  const off = await rowAction(page, "SmaStrike-001", "下线");
+  // A strategy that still holds a position cannot be taken off (#74): the seller holds its sold
+  // put, so its 下线 is disabled; the remote strategy, flat since its close, is taken off.
+  await go(page, `${base}/strategies`, "12. Taking off needs a flat strategy: one passkey approval");
+  await page.getByRole("button", { name: "SmaStrike-001 的操作", exact: true }).click();
+  const sellerOff = page.getByRole("menuitem", { name: "下线", exact: true });
+  await sellerOff.waitFor({ timeout: 15000 });
+  log(`the seller holds a position: its 下线 is ${(await sellerOff.isEnabled()) ? "enabled" : "disabled"}`);
+  await page.screenshot({ path: `${dir}/7-off-held.png` });
+  await page.keyboard.press("Escape");
+  const flat = "Agent-Remote-001";
+  let offItem;
+  for (let i = 0; i < 40; i++) {
+    await page.getByRole("button", { name: `${flat} 的操作`, exact: true }).click();
+    offItem = page.getByRole("menuitem", { name: "下线", exact: true });
+    await offItem.waitFor({ timeout: 15000 });
+    if (await offItem.isEnabled()) break;
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(3000);
+    await page.reload({ waitUntil: "networkidle" });
+  }
+  await offItem.click();
+  const off = page.getByRole("dialog");
   await off.getByRole("button", { name: "用通行密钥下线" }).click();
   await answer(page).waitFor({ timeout: 15000 });
   await say(page, "The signer revokes its key and cancels its orders; the supervisor stops it");
   await page.waitForTimeout(3000);
   await page.reload({ waitUntil: "networkidle" });
   await page.screenshot({ path: `${dir}/7-off.png`, fullPage: true });
+  log(`${flat} taken off once flat`);
   await card(page, "Taken off", [
     ["Signer", logLines("signer.log", /registration/)],
-    ["Supervisor", logLines("supervisor.log", /registration|stopped SmaStrike/)],
+    ["Supervisor", logLines("supervisor.log", new RegExp(`registration|stopped ${flat}`))],
   ], 6000);
 
   // An operator halts a running strategy; only a human's passkey brings it back (#48 A4).
