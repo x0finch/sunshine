@@ -662,7 +662,7 @@ async function darkPass(page, name, shot, ready) {
   // approval tapped, and the strategy is paused until a human resumes it.
   const closing = "Agent-Remote-001";
   const venueCloses = () =>
-    fs.readFileSync(`${dir}/okx.log`, "utf8").split("\n").filter((l) => / placed .* buy .* on agentremote$/.test(l));
+    fs.readFileSync(`${dir}/okx.log`, "utf8").split("\n").filter((l) => / placed .* buy .* on agentremote (demo|live)$/.test(l));
   const before = venueCloses().length;
   const approvalsBefore = itemSql(`SELECT count(*) FROM approvals`);
   await go(page, `${base}/run/${closing}`, "11e. Close now: every position, then no new ones");
@@ -707,17 +707,38 @@ async function darkPass(page, name, shot, ready) {
     ["Supervisor", logLines("supervisor.log", /close|pause/i, 6)],
   ], 6000);
 
-  await go(page, `${base}/strategies`, "12. Take the seller off: one passkey approval");
-  const off = await rowAction(page, "SmaStrike-001", "下线");
+  // A strategy that still holds a position cannot be taken off (#74): the seller holds its sold
+  // put, so its 下线 is disabled; the remote strategy, flat since its close, is taken off.
+  await go(page, `${base}/strategies`, "12. Taking off needs a flat strategy: one passkey approval");
+  await page.getByRole("button", { name: "SmaStrike-001 的操作", exact: true }).click();
+  const sellerOff = page.getByRole("menuitem", { name: "下线", exact: true });
+  await sellerOff.waitFor({ timeout: 15000 });
+  log(`the seller holds a position: its 下线 is ${(await sellerOff.isEnabled()) ? "enabled" : "disabled"}`);
+  await page.screenshot({ path: `${dir}/7-off-held.png` });
+  await page.keyboard.press("Escape");
+  const flat = "Agent-Remote-001";
+  let offItem;
+  for (let i = 0; i < 40; i++) {
+    await page.getByRole("button", { name: `${flat} 的操作`, exact: true }).click();
+    offItem = page.getByRole("menuitem", { name: "下线", exact: true });
+    await offItem.waitFor({ timeout: 15000 });
+    if (await offItem.isEnabled()) break;
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(3000);
+    await page.reload({ waitUntil: "networkidle" });
+  }
+  await offItem.click();
+  const off = page.getByRole("dialog");
   await off.getByRole("button", { name: "用通行密钥下线" }).click();
   await answer(page).waitFor({ timeout: 15000 });
   await say(page, "The signer revokes its key and cancels its orders; the supervisor stops it");
   await page.waitForTimeout(3000);
   await page.reload({ waitUntil: "networkidle" });
   await page.screenshot({ path: `${dir}/7-off.png`, fullPage: true });
+  log(`${flat} taken off once flat`);
   await card(page, "Taken off", [
     ["Signer", logLines("signer.log", /registration/)],
-    ["Supervisor", logLines("supervisor.log", /registration|stopped SmaStrike/)],
+    ["Supervisor", logLines("supervisor.log", new RegExp(`registration|stopped ${flat}`))],
   ], 6000);
 
   // An operator halts a running strategy; only a human's passkey brings it back (#48 A4).

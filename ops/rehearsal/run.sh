@@ -132,7 +132,7 @@ docker logs sim-sup > $S/supervisor.log 2>&1; docker logs sim-signer > $S/signer
   psql $PG/mainsim -tAc "SELECT id, enabled, left(item_public_key,16), approved_hash IS NOT NULL FROM strategies" | sed 's/^/  /'
   echo "registrations (action | strategy): $(psql $PG/itemsim -tAc "SELECT string_agg(body->>'action' || ' ' || strategy, ', ' ORDER BY pos) FROM registrations")"
   echo "the seller's open filled at the venue: $(grep -cE 'filled .* on sma\b' $S/okx.log) times; its own cancels: $(psql $PG/itemsim -tAc "SELECT count(*) FROM items WHERE strategy = 'SmaStrike-001' AND body->'action'->>'kind' = 'cancel'")"
-  echo "the seller stopped once taken off: $(docker logs sim-sup 2>&1 | grep -c "stopped SmaStrike-001") times"
+  echo "the flat remote strategy stopped once taken off: $(docker logs sim-sup 2>&1 | grep -c "stopped Agent-Remote-001") times"
   echo "key requests left in the item store: $(psql $PG/itemsim -tAc 'SELECT count(*) FROM key_requests')"
   echo "strategy_secrets (strategy | kind | shown | sealed, first 16 chars):"
   psql $PG/mainsim -tAc "SELECT strategy, kind, left(public_info,16), left(sealed,16) FROM strategy_secrets ORDER BY kind" | sed 's/^/  /'

@@ -53,6 +53,9 @@ has '^  Agent-Remote-001 closed from its page: 平仓 · 签名机：已生效 �
   "close now did not reach the venue without an approval, or did not pause the strategy"
 has "^  Agent-Remote-001's orders page shows the close let through$" \
   "the orders page does not show the close as let through"
+has '^  the seller holds a position: its 下线 is disabled$' \
+  "a strategy holding a position could be taken off"
+has '^  Agent-Remote-001 taken off once flat$' "the flat strategy was not taken off"
 has '^  dark mode \(#72\) approval page: .*readable: yes$' \
   "the approval page is not readable in dark mode, or did not switch to it"
 has '^  dark mode \(#72\) run board: .*readable: yes$' \
