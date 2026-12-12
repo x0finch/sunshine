@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://sunshine.local/contracts/registration.v2.schema.json",
   "title": "A human's decision to put a strategy's manifest live or take it off, version 2",
-  "description": "The body's id (SHA-256 of its RFC 8785 encoding) is the passkey challenge. An enable carries the whole manifest, so each reader computes its hash itself instead of trusting a hash beside clear fields; its strategy must equal the manifest's id. The signer registers the item public key and keeps the manifest's subaccount, trade slots and limits; the supervisor starts the strategy only with the manifest whose hash it computed. A disable names the manifest hash it takes off.",
+  "description": "The body's id (SHA-256 of its RFC 8785 encoding) is the passkey challenge. An enable carries the whole manifest, so each reader computes its hash itself instead of trusting a hash beside clear fields; its strategy must equal the manifest's id. The signer registers the item public key and keeps the manifest's subaccount, trade slots and limits, and the environment the human chose; the supervisor starts the strategy only with the manifest whose hash it computed. A disable names the manifest hash it takes off.",
   "type": "object",
   "additionalProperties": false,
   "required": ["id", "body"],
@@ -19,6 +19,7 @@
         "type",
         "action",
         "strategy",
+        "env",
         "manifest",
         "item_public_key",
         "nonce",
@@ -29,6 +30,10 @@
         "type": { "const": "strategy_registration" },
         "action": { "const": "enable" },
         "strategy": { "$ref": "defs.schema.json#/$defs/strategy" },
+        "env": {
+          "description": "Where the strategy trades, chosen by the human who signs the enable, never by the manifest or an agent: demo on OKX demo trading, live with real funds. The signer sends its orders to this environment and refuses an item naming another; the supervisor runs its process against it; a key bound to one of its slots must be a key of this environment. To move a strategy to the other environment the human takes it off and enables it again.",
+          "enum": ["demo", "live"]
+        },
         "manifest": { "$ref": "manifest.schema.json" },
         "item_public_key": {
           "description": "The strategy's Ed25519 item key, raw 32 bytes as hex, made by the supervisor.",

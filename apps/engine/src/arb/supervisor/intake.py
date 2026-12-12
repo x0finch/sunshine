@@ -18,7 +18,7 @@ from referencing import Registry, Resource
 
 from arb.items.contracts import manifest_hash, read_slots
 from arb.obs import zh
-from arb.runtime.okx_rest import DeadKey
+from arb.runtime.okx_rest import DeadKey, answered_env
 from arb.supervisor import passkey
 from arb.supervisor.envelope import ApiKey, check_request, open_envelope
 from arb.supervisor.secrets import SecretStore, SecretTables
@@ -28,6 +28,10 @@ if TYPE_CHECKING:
     from arb.supervisor.library import LibraryIntake
 
 log = logging.getLogger(__name__)
+
+# What a key binding's outcome starts with when it is left for a later pass
+# (`arb.supervisor.bindings.Waits`).
+WAITS = "waits"
 
 # In the repository the contracts sit beside apps/; the image copies them to CONTRACTS_DIR.
 SCHEMAS = (
@@ -124,6 +128,21 @@ def read_key_refusal(config: KeyAnswer, subaccount_uid: str) -> str | None:
     return None
 
 
+def env_refusal(config: KeyAnswer, strategy_env: str | None) -> str | None:
+    """Why a key the venue answered about may not fill a slot of a strategy enabled for
+    `strategy_env`, or None. OKX keeps demo and live keys apart, so a demo key would read
+    another account's positions than the one a live strategy trades, and the other way round.
+    """
+    if strategy_env is None or not isinstance(config, Mapping):
+        return None
+    key_env = answered_env(config)
+    if key_env is None:
+        return "OKX's answer does not say which environment the key is for"
+    if key_env != strategy_env:
+        return f"the key is a {key_env} key and the strategy is enabled for {strategy_env}"
+    return None
+
+
 def library_read_key_refusal(config: KeyAnswer) -> str | None:
     """Why the venue's answer rules a key out of the supervisor's library, before any binding.
 
@@ -178,8 +197,11 @@ class ReadKeyIntake:
         alert: Callable[[str], None],
         library: LibraryIntake | None = None,
         bindings: KeyBindings | None = None,
+        strategy_env: Callable[[str], str | None] = lambda _: None,
     ) -> None:
         self._requests = requests
+        # The environment each strategy is enabled for; None where it is not known.
+        self._strategy_env = strategy_env
         self._secrets = secrets
         self._tables = tables
         self._key = intake_key
@@ -210,6 +232,9 @@ class ReadKeyIntake:
                 # One binding, every row of it that reached the supervisor, decided at once.
                 group = [r for r in rows if r.id == row.id and is_binding(r)]
                 outcome = self._bindings.handle(group)
+                if outcome.startswith(WAITS):
+                    # Left in place: decided in a later pass, once its registration is.
+                    continue
                 for r in group:
                     self._requests.delete(r.pos)
                 log.warning(f"key binding {row.id[:12]}: {outcome}")
@@ -289,11 +314,14 @@ class ReadKeyIntake:
             key = open_envelope(envelope, self._key, "supervisor")
         except Exception:
             return "refused: envelope did not open", None
-        refusal = read_key_refusal(self._check_key(key), subaccount_uid)
+        config = self._check_key(key)
+        refusal = read_key_refusal(config, subaccount_uid) or env_refusal(
+            config, self._strategy_env(strategy)
+        )
         if refusal is not None:
             # Not marked used: the venue not answering may pass on a later attempt.
             return f"refused: {refusal}", None
         expires = datetime.fromisoformat(row.body["expires_at"].replace("Z", "+00:00"))
         self._tables.mark_used(row.id, expires)
-        self._secrets.put_read_key(strategy, key, row.id, slot)
+        self._secrets.put_read_key(strategy, key, row.id, slot, answered_env(config))
         return f"read key {key.fingerprint()} stored for {strategy} slot {slot}", strategy

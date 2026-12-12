@@ -3,6 +3,7 @@ import { Sparkline } from "@sunshine/ui/components/charts/sparkline";
 import { cn } from "@sunshine/ui/lib/utils";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
+import { EnvBadge } from "@/components/badge";
 import { Figure } from "@/components/figure";
 import { LimitBar } from "@/components/limit-bar";
 import { trade } from "@/components/order-list";
@@ -225,12 +226,13 @@ function RunBoard() {
                 <div className="max-md:hidden">
                   <Table
                     label="策略"
-                    cols="minmax(7.5rem,1fr) 4rem minmax(9.5rem,1.2fr) 4.5rem 3rem 5.5rem 4rem"
-                    midCols="minmax(7.5rem,1fr) 4rem minmax(9.5rem,1.2fr) 4.5rem 4rem"
-                    wideOnly={[4, 5]}
+                    cols="minmax(7.5rem,1fr) 3.5rem 4rem minmax(7.5rem,1.2fr) 4.5rem 3rem 5.5rem 4rem"
+                    midCols="minmax(7.5rem,1fr) 3.5rem 4rem minmax(7.5rem,1.2fr) 4.5rem 4rem"
+                    wideOnly={[5, 6]}
                     tight
                     head={[
                       by("name", "策略"),
+                      "盘别",
                       "状态",
                       "持仓",
                       by("today", "今日"),
@@ -246,6 +248,9 @@ function RunBoard() {
                         <Tr key={r.id} className={cn("lg:min-h-16", TIGHT)}>
                           <Td className={PHONE.title}>
                             <RowOpen onOpen={() => open({ kind: "run", id: r.id })}>{r.id}</RowOpen>
+                          </Td>
+                          <Td className={PHONE.hidden}>
+                            <EnvBadge env={r.env} />
                           </Td>
                           <Td className={PHONE.side}>
                             <StateWord tone={state.tone}>{state.word}</StateWord>
@@ -441,14 +446,17 @@ function PhoneRow(props: { row: RunRow; onOpen: () => void }) {
   return (
     <li className="relative flex items-start justify-between gap-6">
       <div className="flex min-w-0 flex-col gap-1">
-        <button
-          type="button"
-          data-row-open=""
-          onClick={props.onOpen}
-          className="truncate text-left text-base font-semibold outline-none after:absolute after:-inset-3 after:rounded-2xl focus-visible:after:outline-2 focus-visible:after:outline-ring"
-        >
-          {r.id}
-        </button>
+        <div className="flex min-w-0 items-center gap-2">
+          <button
+            type="button"
+            data-row-open=""
+            onClick={props.onOpen}
+            className="truncate text-left text-base font-semibold outline-none after:absolute after:-inset-3 after:rounded-2xl focus-visible:after:outline-2 focus-visible:after:outline-ring"
+          >
+            {r.id}
+          </button>
+          <EnvBadge env={r.env} />
+        </div>
         <StateWord tone={state.tone} className="text-sm">
           {state.word}
         </StateWord>

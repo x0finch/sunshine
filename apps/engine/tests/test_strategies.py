@@ -46,7 +46,12 @@ class Tables:
         self.by_id[sid] = dataclasses.replace(self.by_id[sid], item_public_key=public_key)
 
     def set_enabled(
-        self, sid: str, enabled: bool, approved_hash: str | None, registration: str | None
+        self,
+        sid: str,
+        enabled: bool,
+        approved_hash: str | None,
+        registration: str | None,
+        env: str | None = None,
     ) -> None:
         current = self.by_id[sid]
         self.by_id[sid] = dataclasses.replace(
@@ -54,6 +59,7 @@ class Tables:
             enabled=enabled,
             approved_hash=approved_hash,
             approved_registration=registration or current.approved_registration,
+            env=env or current.env,
         )
 
 
@@ -113,4 +119,7 @@ def test_plan_restarts_a_child_whose_approved_manifest_changed() -> None:
     stops, starts = plan({"A-1": a, "B-1": b}, {"A-1": "old", "Gone-1": "x"})
     assert stops == ["A-1", "Gone-1"]
     assert [s.id for s in starts] == ["A-1", "B-1"]
-    assert plan({"A-1": a}, {"A-1": "01" * 32}) == ([], [])
+    assert plan({"A-1": a}, {"A-1": a.run_hash()}) == ([], [])
+    # The same manifest enabled again for the other environment restarts it too.
+    live = dataclasses.replace(a, env="live")
+    assert plan({"A-1": live}, {"A-1": a.run_hash()}) == (["A-1"], [live])

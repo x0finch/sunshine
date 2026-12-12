@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vite-plus/test";
-import { OkxVenue, decimal, signedSum } from "../src/okx.ts";
+import { OkxVenue, VenueBook, decimal, signedSum } from "../src/okx.ts";
 
 interface Call {
   url: string;
@@ -252,5 +252,67 @@ describe("signed sums", () => {
     expect(signedSum(["-12", "12"])).toBe("0");
     expect(signedSum(["0.1", "-0.35", "1"])).toBe("0.75");
     expect(signedSum(["-0.5"])).toBe("-0.5");
+  });
+});
+
+describe("one book for demo and live strategies", () => {
+  /** OKX as it treats each key: a demo key answers only with the demo header, a live one only without. */
+  function venue() {
+    const sent: { key: string; demo: boolean; path: string }[] = [];
+    const fake = (async (url: string, init?: RequestInit) => {
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      const key = headers["OK-ACCESS-KEY"] ?? "";
+      const demo = headers["x-simulated-trading"] === "1";
+      const path = new URL(url).pathname;
+      if (key.startsWith("demo-") !== demo) {
+        return new Response(JSON.stringify({ code: "50101", msg: "", data: [] }));
+      }
+      sent.push({ key, demo, path });
+      const data = path.endsWith("/account/config")
+        ? [{ perm: "read_only,trade", ip: "203.0.113.7", uid: "1", mainUid: "2" }]
+        : [{ ordId: "9", sCode: "0", sMsg: "" }];
+      return new Response(JSON.stringify({ code: "0", msg: "", data }));
+    }) as typeof fetch;
+    return { book: new VenueBook({ fetch: fake }), sent };
+  }
+  const creds = (apiKey: string) => ({ apiKey, secret: "s", passphrase: "p" });
+  const order = (subaccount: string, env: "demo" | "live") => ({
+    clOrdId: `c${subaccount}`,
+    subaccount,
+    slot: "main-trade",
+    env,
+    instrument: "BTC-USD-261218-100000-P",
+    side: "sell" as const,
+    size: "1",
+    price: "0.01",
+  });
+
+  it("finds each key's environment, live first, and sends each order to it", async () => {
+    const { book, sent } = venue();
+    const demo = await book.detect(creds("demo-a"));
+    const live = await book.detect(creds("live-b"));
+    expect([demo.venue.env, live.venue.env]).toEqual(["demo", "live"]);
+    expect(demo.answer.kind === "config" && demo.answer.config.env).toBe("demo");
+    book.set("a/main-trade", demo.venue);
+    book.set("b/main-trade", live.venue);
+    sent.length = 0;
+    expect((await book.place(order("a", "demo"))).kind).toBe("sent");
+    expect((await book.place(order("b", "live"))).kind).toBe("sent");
+    expect(sent.map((x) => [x.key, x.demo])).toEqual([
+      ["demo-a", true],
+      ["live-b", false],
+    ]);
+  });
+
+  it("refuses an order for the other environment than its key's, sending nothing", async () => {
+    const { book, sent } = venue();
+    book.set("a/main-trade", (await book.detect(creds("demo-a"))).venue);
+    sent.length = 0;
+    const r = await book.place(order("a", "live"));
+    expect(r).toEqual({
+      kind: "refused",
+      reason: "the trade key for a/main-trade is a demo key, the order is for live",
+    });
+    expect(sent).toEqual([]);
   });
 });

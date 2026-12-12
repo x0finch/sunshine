@@ -677,5 +677,12 @@ def read_key_unbound(strategy: str, slot: str, fingerprint: str, why: str) -> st
     )
 
 
+def read_key_wrong_env(strategy: str, slot: str, fingerprint: str, why: str) -> str:
+    return (
+        f"🔑 只读密钥环境不符，暂不使用 · {strategy} · {slot}\n"
+        f"指纹 {fingerprint} · {why}\n请绑定与策略环境一致的密钥"
+    )
+
+
 def read_key_binding_refused(strategy: str, reason: str) -> str:
     return f"🔑 只读密钥绑定被拒绝 · {strategy or '未知'}\n{reason}"

@@ -200,3 +200,27 @@ export class FakeTelegram {
     });
   }
 }
+
+/**
+ * A test's fake OKX as OKX treats demo trading keys: a private call without the demo header
+ * gets 50101 ("APIKey does not match current environment"). The signer asks live first, so its
+ * keys come out as demo keys, as every key was before strategies chose their environment.
+ */
+export function demoKeys(opts: { demo?: boolean; fetch?: typeof fetch; baseUrl?: string }): {
+  fetch?: typeof fetch;
+  baseUrl?: string;
+} {
+  const { demo: _ignored, fetch: inner, ...rest } = opts;
+  if (inner === undefined) return rest;
+  const wrapped = (async (url: string | URL | Request, init?: RequestInit) => {
+    const path = new URL(url instanceof Request ? url.url : url).pathname;
+    const headers = (init?.headers ?? {}) as Record<string, string>;
+    const open = path.startsWith("/api/v5/public/") || path.startsWith("/api/v5/market/");
+    if (!open && headers["x-simulated-trading"] !== "1") {
+      const body = { code: "50101", msg: "APIKey does not match current environment.", data: [] };
+      return new Response(JSON.stringify(body));
+    }
+    return inner(url, init);
+  }) as typeof fetch;
+  return { ...rest, fetch: wrapped };
+}

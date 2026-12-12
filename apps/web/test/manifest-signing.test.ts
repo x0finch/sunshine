@@ -41,7 +41,7 @@ beforeAll(() => {
 describe("the version 2 registration", () => {
   test("for an enable is the shared vector, byte for byte, given its clock and nonce", async () => {
     const manifest = readManifest(ENABLE.body.manifest)!;
-    const built = await buildEnableV2(manifest, ENABLE.body.item_public_key, {
+    const built = await buildEnableV2(manifest, ENABLE.body.item_public_key, ENABLE.body.env, {
       now: at(ENABLE.body.expires_at),
       nonce: ENABLE.body.nonce,
     });
@@ -69,8 +69,8 @@ describe("the version 2 registration", () => {
     const manifest = readManifest(hosted())!;
     const now = new Date("2026-12-09T09:00:00.500Z");
     const [a, b] = await Promise.all([
-      buildEnableV2(manifest, ITEM_KEY, { now }),
-      buildEnableV2(manifest, ITEM_KEY, { now }),
+      buildEnableV2(manifest, ITEM_KEY, "demo", { now }),
+      buildEnableV2(manifest, ITEM_KEY, "demo", { now }),
     ]);
     expect(a.body.nonce).not.toBe(b.body.nonce);
     expect(a.id).not.toBe(b.id);
@@ -84,7 +84,7 @@ describe("the version 2 registration", () => {
     const hash = e.propose(m);
     const r = await review(hash, (await gatherReview(e.reads, hash))!);
     expect(r?.blocked).toEqual([]);
-    const registration = await buildEnableV2(r!.manifest, ITEM_KEY);
+    const registration = await buildEnableV2(r!.manifest, ITEM_KEY, "demo");
     // The passkey's challenge is the registration id; the signer and the supervisor hash
     // the carried manifest themselves and must arrive at the hash the human saw.
     expect(registration.id).toBe(hashOf(registration.body));

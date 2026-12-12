@@ -6,8 +6,11 @@ import { readdirSync, readFileSync } from "node:fs";
 import canonicalize from "canonicalize";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, test } from "vite-plus/test";
-import { manifestHash, type Manifest } from "@sunshine/signer/contracts";
+import { keyBindingProblems, manifestHash, type Manifest } from "@sunshine/signer/contracts";
 import { closeDatabases, itemStore, mainPool } from "@/lib/server/db";
+import { createPrivateKey, createPublicKey } from "node:crypto";
+import { itemHash } from "@/lib/item-hash";
+import { buildKeyBinding, buildLibraryAdd, enableSlots } from "@/lib/library";
 import { buildEnableV2 } from "@/lib/registration-v2";
 import { buildCloseRequest, buildPauseRequest } from "@/lib/requests";
 import { buildLimitChange } from "@/lib/limits";
@@ -276,7 +279,7 @@ describe("a human", () => {
 
   test("registers exactly the version reviewed, under no agent's identity", async () => {
     const m = await reviewed();
-    const registration = await buildEnableV2(m, ITEM_KEY);
+    const registration = await buildEnableV2(m, ITEM_KEY, "demo");
 
     await console_.register({ registration, assertion: ASSERTION });
 
@@ -289,8 +292,8 @@ describe("a human", () => {
 
   test("cannot register a version that is not the one stored, or with another item key", async () => {
     const m = await reviewed();
-    const changed = await buildEnableV2({ ...m, title: "not what was stored" }, ITEM_KEY);
-    const otherKey = await buildEnableV2(m, "A".repeat(43));
+    const changed = await buildEnableV2({ ...m, title: "not what was stored" }, ITEM_KEY, "demo");
+    const otherKey = await buildEnableV2(m, "A".repeat(43), "demo");
     const v1 = { registration: { id: "x", body: { version: 1 } }, assertion: ASSERTION };
 
     expect(
@@ -688,7 +691,7 @@ describe("a human rejecting what waits on the approvals page", () => {
         rejected: { at: expect.any(String), reason: "reaches too many hosts" },
       }),
     ]);
-    const registration = await buildEnableV2(m, ITEM_KEY);
+    const registration = await buildEnableV2(m, ITEM_KEY, "demo");
     expect(await refusal(console_.register({ registration, assertion: ASSERTION }))).toEqual([
       403,
       "a human rejected this version",
@@ -711,7 +714,7 @@ describe("a human rejecting what waits on the approvals page", () => {
 
   test("a next version rejected leaves the approved one running", async () => {
     const { m, hash: h } = await askedVersion();
-    const first = await buildEnableV2(m, ITEM_KEY);
+    const first = await buildEnableV2(m, ITEM_KEY, "demo");
     await console_.register({ registration: first, assertion: ASSERTION });
     await host.decision("applied", { strategy: m.id, registration: first.id });
     await main(
@@ -739,7 +742,7 @@ describe("a human rejecting what waits on the approvals page", () => {
 
   test("a version approved with a passkey, live, or never asked for is not rejected", async () => {
     const signed = await askedVersion();
-    const registration = await buildEnableV2(signed.m, ITEM_KEY);
+    const registration = await buildEnableV2(signed.m, ITEM_KEY, "demo");
     await console_.register({ registration, assertion: ASSERTION });
     const quiet = hosted({ id: id("Agent"), ...account() });
     const unasked = await console_.submitManifest("agent-a", {
@@ -978,7 +981,7 @@ describe("a strategy's state, as the human and its agent read it", () => {
     expect(await stateOf(s, m.id)).toEqual({ state: "enable_requested", slots: [] });
 
     // Signed, and not decided by the signer yet: still waiting for approval as far as anything shows.
-    const signed = await buildEnableV2(m, ITEM_KEY);
+    const signed = await buildEnableV2(m, ITEM_KEY, "demo");
     await console_.register({ registration: signed, assertion: ASSERTION });
     expect(await stateOf(s, m.id)).toEqual({ state: "enable_requested", slots: [] });
 
@@ -1035,7 +1038,7 @@ describe("a strategy's state, as the human and its agent read it", () => {
     const m = await submitted();
     const h = manifestHash(m);
     await console_.requestEnable("agent-a", { strategy: m.id, manifest: h });
-    const first = await buildEnableV2(m, ITEM_KEY);
+    const first = await buildEnableV2(m, ITEM_KEY, "demo");
     await console_.register({ registration: first, assertion: ASSERTION });
     await host.decision("applied", { strategy: m.id, registration: first.id });
     await supervisor(m.id, true, h, first.id);
@@ -1091,7 +1094,7 @@ describe("a strategy's state, as the human and its agent read it", () => {
     const m = await submitted();
     const h = manifestHash(m);
     await console_.requestEnable("agent-a", { strategy: m.id, manifest: h });
-    const first = await buildEnableV2(m, ITEM_KEY);
+    const first = await buildEnableV2(m, ITEM_KEY, "demo");
     await console_.register({ registration: first, assertion: ASSERTION });
     await host.decision("applied", { strategy: m.id, registration: first.id });
     await supervisor(m.id, true, h, first.id);
@@ -1110,7 +1113,7 @@ describe("a strategy's state, as the human and its agent read it", () => {
     expect(await stateOf(s, m.id)).toEqual({ state: "new_version", slots: [] });
 
     // The human signs the second version on the console; the signer holds it.
-    const second = await buildEnableV2(next, ITEM_KEY);
+    const second = await buildEnableV2(next, ITEM_KEY, "demo");
     await console_.register({ registration: second, assertion: ASSERTION });
     await host.decision(
       "held",
@@ -1142,7 +1145,7 @@ describe("a strategy's state, as the human and its agent read it", () => {
 
     const other = await submitted();
     await console_.requestEnable("agent-a", { strategy: other.id, manifest: manifestHash(other) });
-    const signed = await buildEnableV2(other, ITEM_KEY);
+    const signed = await buildEnableV2(other, ITEM_KEY, "demo");
     await console_.register({ registration: signed, assertion: ASSERTION });
     await host.decision(
       "refused",
@@ -1157,7 +1160,7 @@ describe("a strategy's state, as the human and its agent read it", () => {
     const third = await submitted();
     const h3 = manifestHash(third);
     await console_.requestEnable("agent-a", { strategy: third.id, manifest: h3 });
-    const undone = await buildEnableV2(third, ITEM_KEY);
+    const undone = await buildEnableV2(third, ITEM_KEY, "demo");
     await console_.register({ registration: undone, assertion: ASSERTION });
     const about = { strategy: third.id, registration: undone.id };
     await host.decision("held", about, { hold_ends: "2026-12-09T00:40:00Z" });
@@ -1965,6 +1968,176 @@ describe("the run board (#72)", () => {
         asRole(store.mainAdmin, "arb_console", `DELETE FROM ${table}`),
       ).rejects.toThrow();
     }
+  });
+});
+
+describe("where a strategy trades, and the key library (2026-12-12)", () => {
+  const HUMAN = "human-library";
+  const LIBRARY = vector("library_key.json") as {
+    private_keys_pkcs8: Record<"signer" | "supervisor", string>;
+  };
+  const spki = (pkcs8: string) =>
+    createPublicKey(
+      createPrivateKey({ key: Buffer.from(pkcs8, "base64"), format: "der", type: "pkcs8" }),
+    )
+      .export({ format: "der", type: "spki" })
+      .toString("base64");
+  const recipients = {
+    signer: spki(LIBRARY.private_keys_pkcs8.signer),
+    supervisor: spki(LIBRARY.private_keys_pkcs8.supervisor),
+  };
+  const hex = (c: string) => c.repeat(64);
+
+  beforeAll(async () => {
+    await main("INSERT INTO web.user (id, name, email) VALUES ($1, 'Human', 'lib@example.com')", [
+      HUMAN,
+    ]);
+    // The environment each holder reports (library_status.schema.json `reported.env`), as the
+    // holders' own migrations add it; the console reads it whether or not they have yet.
+    await main("ALTER TABLE library_status ADD COLUMN IF NOT EXISTS env text");
+    await items("ALTER TABLE library_status ADD COLUMN IF NOT EXISTS env text");
+  });
+
+  /** A key its holder reported as stored, for `uid`, on `env`. */
+  async function reported(
+    holder: "signer" | "supervisor",
+    keyId: string,
+    uid: string,
+    env: string,
+  ) {
+    const columns =
+      "key_id, state, checked_at, request, uid, is_main, perm, ip, okx_label, acct_type, env";
+    const values = [keyId, hex("e"), uid, holder === "signer" ? "{trade}" : "{read_only}", env];
+    const row = "$1, 'stored', now(), $2, $3, false, $4, '{}', 'note', '1', $5";
+    if (holder === "signer")
+      await items(
+        `INSERT INTO library_status (holder, venue, ${columns}) VALUES ('signer', 'okx', ${row})`,
+        values,
+      );
+    else await main(`INSERT INTO library_status (${columns}) VALUES (${row})`, values);
+  }
+
+  test("the human chooses where a strategy trades; an agent asking to enable it cannot", async () => {
+    const m = hosted({ id: id("Env"), ...account() }) as unknown as Manifest;
+    await console_.submitBundle("agent-env", { bundle: BUNDLE });
+    const { hash } = await console_.submitManifest("agent-env", {
+      manifest: m,
+      settings: SETTINGS,
+    });
+    await main("UPDATE strategies SET item_public_key = $2 WHERE id = $1", [m.id, ITEM_KEY]);
+
+    await console_.requestEnable("agent-env", { strategy: m.id, manifest: hash, env: "live" });
+    const enable = await buildEnableV2(m, ITEM_KEY, "demo");
+    await console_.register({ registration: enable, assertion: ASSERTION });
+    const { env: _, ...body } = enable.body;
+    const unnamed = { id: await itemHash(body), body };
+
+    const asked = await main("SELECT * FROM enable_requests WHERE strategy = $1", [m.id]);
+    expect(asked).toHaveLength(1);
+    expect(JSON.stringify(asked[0])).not.toContain("live");
+    const stored = await items("SELECT body FROM registrations WHERE strategy = $1", [m.id]);
+    expect(stored.map((r) => r.body.env)).toEqual(["demo"]);
+    expect(
+      (await refusal(console_.register({ registration: unnamed, assertion: ASSERTION })))[1],
+    ).toMatch(/^not a registration/);
+  });
+
+  test("offers for each slot only the keys its holder reported for the environment chosen", async () => {
+    const m = hosted({ id: id("Env"), ...account() }) as unknown as Manifest;
+    await reported("supervisor", hex("1"), m.subaccount_uid, "demo");
+    await reported("signer", hex("2"), m.subaccount_uid, "demo");
+    await reported("supervisor", hex("3"), m.subaccount_uid, "live");
+
+    const { keys } = await console_.library();
+    const offered = (env: "demo" | "live") =>
+      enableSlots(m, env, keys).map((s) => s.missing ?? [s.key?.holder, s.key?.keyId]);
+
+    expect(offered("demo")).toEqual([
+      ["signer", hex("2")],
+      ["supervisor", hex("1")],
+    ]);
+    expect(offered("live")).toEqual(["没有实盘交易密钥", ["supervisor", hex("3")]]);
+  });
+
+  test("binds the keys the enable showed, one row per slot for its holder, while the enable waits", async () => {
+    const m = hosted({ id: id("Env"), ...account() }) as unknown as Manifest;
+    await console_.submitBundle("agent-env", { bundle: BUNDLE });
+    const { hash } = await console_.submitManifest("agent-env", {
+      manifest: m,
+      settings: SETTINGS,
+    });
+    await main("UPDATE strategies SET item_public_key = $2 WHERE id = $1", [m.id, ITEM_KEY]);
+    await reported("supervisor", hex("4"), m.subaccount_uid, "demo");
+    await reported("signer", hex("5"), m.subaccount_uid, "demo");
+    const shown = enableSlots(m, "demo", (await console_.library()).keys);
+    await console_.register({
+      registration: await buildEnableV2(m, ITEM_KEY, "demo"),
+      assertion: ASSERTION,
+    });
+
+    // The enable is still in its hold: nothing is approved yet, and the binding is taken.
+    const binding = await buildKeyBinding(m, shown);
+    await console_.bindKeys({ request: binding, assertion: ASSERTION });
+    const rows = await items(
+      "SELECT role, recipient, body, envelope FROM key_requests WHERE id = $1 ORDER BY role",
+      [binding.id],
+    );
+
+    expect(keyBindingProblems(binding)).toEqual([]);
+    expect(binding.body.manifest).toBe(hash);
+    expect(rows.map((r) => [r.role, r.recipient, r.envelope])).toEqual([
+      ["main-read", "supervisor", null],
+      ["main-trade", "signer", null],
+    ]);
+    for (const r of rows)
+      expect(r.body.keys).toEqual(Object.fromEntries(shown.map((s) => [s.slot, s.key?.keyId])));
+    expect(rows[0].body.keys).toEqual({ "main-read": hex("4"), "main-trade": hex("5") });
+
+    const other = await buildKeyBinding(hosted({ id: m.id, ...account() }) as never, shown);
+    expect((await refusal(console_.bindKeys({ request: other, assertion: ASSERTION })))[0]).toBe(
+      400,
+    );
+  });
+
+  test("adds a key as one request for its holder, sealed, with nothing of the key in the clear", async () => {
+    const KEY = { apiKey: "fake-api-key-1", secret: "fake-secret-1", passphrase: "fake-pass-1" };
+    const trade = await buildLibraryAdd("trade", KEY, recipients);
+    const read = await buildLibraryAdd("read", { ...KEY, apiKey: "fake-api-key-2" }, recipients);
+
+    await console_.addLibraryKey(HUMAN, { request: trade, assertion: ASSERTION, name: " 主交易 " });
+    await console_.addLibraryKey(HUMAN, { request: read, assertion: ASSERTION, name: "主只读" });
+    const rows = await items(
+      "SELECT id, role, recipient, body, envelope FROM key_requests WHERE id = ANY($1) ORDER BY pos",
+      [[trade.id, read.id]],
+    );
+    const { keys } = await console_.library();
+    const listed = keys.filter((k) => [trade.body.key_id, read.body.key_id].includes(k.keyId));
+
+    expect(rows.map((r) => [r.role, r.recipient, r.envelope.recipient])).toEqual([
+      ["library", "signer", "signer"],
+      ["library", "supervisor", "supervisor"],
+    ]);
+    for (const part of [...Object.values(KEY), "fake-api-key-2"])
+      expect(JSON.stringify(rows)).not.toContain(part);
+    expect(listed.map((k) => [k.name, k.holder, k.state])).toEqual([
+      ["主交易", "signer", "pending"],
+      ["主只读", "supervisor", "pending"],
+    ]);
+    expect(
+      (
+        await refusal(
+          console_.addLibraryKey(HUMAN, { request: trade, assertion: ASSERTION, name: "" }),
+        )
+      )[0],
+    ).toBe(400);
+    const swapped = { ...trade, body: { ...trade.body, recipient: "supervisor" } };
+    expect(
+      (
+        await refusal(
+          console_.addLibraryKey(HUMAN, { request: swapped, assertion: ASSERTION, name: "x" }),
+        )
+      )[0],
+    ).toBe(400);
   });
 });
 

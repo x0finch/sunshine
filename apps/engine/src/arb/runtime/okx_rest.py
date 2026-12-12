@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import os
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -103,6 +104,15 @@ class DeadKey:
     admitting this machine (contracts/okx_key_errors.json). `reason` names which."""
 
     reason: str
+    # OKX's code; compared by `reason` alone.
+    code: str | None = field(default=None, compare=False)
+
+
+# OKX's code for a key asked at the other environment's endpoint (contracts/okx_key_errors.json).
+OTHER_ENVIRONMENT = "50101"
+# Where a holder's key check puts the environment whose endpoint answered; OKX's own answer
+# has no field of this name.
+ANSWERED_ENV = "answered_env"
 
 
 def key_config(
@@ -139,7 +149,34 @@ def key_config(
         return None
     # OKX answers a refused key with an HTTP 401 and its code in the body.
     dead = okx_dead_key_codes().get(code)
-    return None if dead is None else DeadKey(dead)
+    return None if dead is None else DeadKey(dead, code)
+
+
+def key_config_either_env(
+    api_key: str, secret: str, passphrase: str
+) -> dict[str, Any] | DeadKey | None:
+    """`key_config` at the live endpoint, and at the demo one only when live says the key is
+    not for it (50101); the answer carries the environment that answered as `ANSWERED_ENV`.
+
+    A key is either a live key or a demo key at OKX, so the environment is learnt from the key
+    and never chosen for it. Live is asked first: a live key is never sent to the demo endpoint.
+    """
+    answer = key_config(api_key, secret, passphrase, demo=False)
+    env = "live"
+    if isinstance(answer, DeadKey) and answer.code == OTHER_ENVIRONMENT:
+        answer = key_config(api_key, secret, passphrase, demo=True)
+        env = "demo"
+    if isinstance(answer, dict):
+        return {**answer, ANSWERED_ENV: env}
+    return answer
+
+
+def answered_env(config: Any) -> str | None:
+    """The environment a key check found the key in, or None when it does not say."""
+    if not isinstance(config, Mapping):
+        return None
+    env = config.get(ANSWERED_ENV)
+    return env if env in ("demo", "live") else None
 
 
 class OkxRest:

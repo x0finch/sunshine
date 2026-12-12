@@ -30,7 +30,7 @@ describe("the approval digest", () => {
         `#0 ${shortCode(id)}`,
         "待批准 · SmaStrike-001",
         "开仓 卖出 12 张 BTC-USD-261218-92000-P @ 0.0155",
-        "环境 preview · 子账户 sma",
+        "环境 模拟盘 · 子账户 sma",
         "有效至 2026-12-08 09:30:00 UTC",
       ].join("\n"),
     ]);
@@ -47,7 +47,7 @@ describe("the approval digest", () => {
         `#1 ${shortCode(reprice)}`,
         "待批准 · SmaStrike-001",
         `改价（原单 ${shortCode(open)}） 卖出 12 张 BTC-USD-261218-92000-P @ 0.0156`,
-        "环境 preview · 子账户 sma",
+        "环境 模拟盘 · 子账户 sma",
         "有效至 2026-12-08 09:30:00 UTC",
       ].join("\n"),
     );

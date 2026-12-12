@@ -1,6 +1,8 @@
 import { Tabs, TabsList, TabsTrigger } from "@sunshine/ui/components/motion/tabs";
 import { useNavigate } from "@tanstack/react-router";
 import type { ReactNode } from "react";
+import { EnvBadge } from "@/components/badge";
+import type { Env } from "@/lib/env";
 
 type Tab = "run" | "orders" | "limits" | "keys";
 
@@ -47,6 +49,8 @@ export function RunTabs(props: { id: string; current: Tab; version?: string | nu
 export function RunHead(props: {
   id: string;
   current: Tab;
+  /** Where it trades; shown beside its name. */
+  env?: Env;
   state?: ReactNode;
   actions?: ReactNode;
   version?: string | null;
@@ -54,8 +58,9 @@ export function RunHead(props: {
   return (
     <div className="flex flex-col gap-8">
       <div className="flex min-h-10 flex-wrap items-center justify-between gap-x-6 gap-y-3">
-        <div className="flex min-w-0 items-baseline gap-4">
+        <div className="flex min-w-0 items-center gap-4">
           <h1 className="min-w-0 truncate font-mono text-lg font-semibold">{props.id}</h1>
+          {props.env !== undefined && <EnvBadge env={props.env} />}
           {props.state}
         </div>
         {props.actions !== undefined && <div className="shrink-0">{props.actions}</div>}

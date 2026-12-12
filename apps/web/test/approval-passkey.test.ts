@@ -15,7 +15,7 @@ const passkey = {
 // The value the passkey page offers to copy, set as APPROVAL_PASSKEY, is the passkey to the
 // signer.
 test("the value the page offers is accepted by the signer as that passkey", () => {
-  const env = { SIGNER_ENV: "release", APPROVAL_PASSKEY: approvalPasskeyValue(passkey) };
+  const env = { SIGNER_ENV: "live", APPROVAL_PASSKEY: approvalPasskeyValue(passkey) };
   const accepted = configFromEnv(env).passkey;
   expect(accepted).toMatchObject({
     credentialId: passkey.credentialId,

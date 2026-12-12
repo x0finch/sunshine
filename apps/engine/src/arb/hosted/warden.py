@@ -251,7 +251,10 @@ class Trusted:
 
 def trusted(strategy: str, manifest: Mapping[str, Any]) -> Trusted:
     """Gate, router and item key of one agent strategy, from the environment."""
-    environment = os.environ.get("ARB_ENV", "demo").lower()
+    # Set by the supervisor to the environment the human enabled the strategy for.
+    environment = os.environ.get("OKX_ENV", "")
+    if environment not in ("demo", "live"):
+        raise SystemExit(f"{strategy}: OKX_ENV must be demo or live, got {environment!r}")
     problem = risk_file_problem(manifest["risk"])
     if problem is not None:
         raise SystemExit(f"{strategy}: {problem}")

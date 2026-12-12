@@ -1,5 +1,6 @@
 import { AnimatedBadge } from "@sunshine/ui/components/motion/animated-badge";
 import type { ReactNode } from "react";
+import { ENV_LABEL, type Env } from "@/lib/env";
 import type { StateId } from "@/lib/strategy-state";
 
 export type Tone = "neutral" | "success" | "warning" | "danger" | "info";
@@ -29,3 +30,8 @@ export const STATE_TONE: Record<StateId, Tone> = {
   taken_off: "neutral",
   refused: "danger",
 };
+
+/** Where a strategy or a key trades: real funds in the loss colour, demo trading neutral. */
+export function EnvBadge(props: { env: Env }) {
+  return <Badge tone={props.env === "live" ? "danger" : "neutral"}>{ENV_LABEL[props.env]}</Badge>;
+}

@@ -38,6 +38,10 @@ from arb.supervisor.strategies import Strategy
 
 log = logging.getLogger(__name__)
 
+# The OKX environment a strategy's warden or remote host reads the venue in and names in its
+# items: the one its enable chose (`arb.hosted.warden`).
+OKX_ENV = "OKX_ENV"
+
 
 class HostedLauncher:
     def __init__(
@@ -122,6 +126,7 @@ class HostedLauncher:
                     "ARB_SUBACCOUNT": strategy.subaccount,
                     "ITEM_STORE_URL": self._item_store,
                     "ARB_ITEM_KEY_SEED": self._secrets.item_key_seed(strategy.id)[0],
+                    OKX_ENV: strategy.env,
                     "METRICS_PORT": (
                         "" if self._metrics_port is None else str(self._metrics_port(strategy.id))
                     ),
@@ -145,7 +150,8 @@ class HostedLauncher:
                 "HOSTED_RISK_FILE": run.manifest["risk"]["name"],
                 # The code starts in its own directory, not the image's.
                 "ARB_CONFIG_DIR": str(CONFIG_DIR.resolve()),
-                "ARB_ENV": self._base_env.get("ARB_ENV", "demo"),
+                # The name hosted code has always read its environment under.
+                "ARB_ENV": strategy.env,
                 **self._read_key(strategy.id, run),
                 **(
                     {

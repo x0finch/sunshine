@@ -24,7 +24,7 @@ import {
 } from "./ports.ts";
 import { HOLD, HoldClock, holding, tapped, type HoldEvent } from "./hold.ts";
 import type { Change, VaultPut } from "./state/db.ts";
-import type { DecisionFields, DecisionStatus } from "./types.ts";
+import type { DecisionFields, DecisionStatus, Env } from "./types.ts";
 import { errors, validator } from "./schema.ts";
 import { shortCode } from "./shortcode.ts";
 import { DEFAULT_HOLD_MS } from "./signer.ts";
@@ -40,6 +40,8 @@ export interface KeyIntakeDeps {
   passkey: PasskeyConfig | null;
   /** The approved manifest of a strategy live by version 2: the only slots a v2 key may fill. */
   manifestOf?: (strategy: string) => Manifest | null;
+  /** The environment a strategy is enabled for, or null when it is not live. */
+  envOf?: (strategy: string) => Env | null;
   /**
    * The manifest last approved for each strategy, live or taken off, read before the signer
    * starts: at start a stored key is held to its strategy's `subaccount_uid` again.
@@ -209,6 +211,25 @@ function aboutOf(r: StoredKeyRequest): { strategy: string; slot: string } | null
  * no manifest gives, such as one stored by the retired version 1 under the subaccount alone,
  * has none: it is checked as before, and no item of the retired version can use it.
  */
+/** The strategy whose slot each key name is. */
+function ownersByKeyName(manifests: Manifest[]): Map<string, string> {
+  const owners = new Map<string, string>();
+  for (const m of manifests)
+    for (const k of m.keys) owners.set(keyName(m.subaccount, k.slot), m.id);
+  return owners;
+}
+
+/** Why a key of one environment may not fill a slot of a strategy enabled for the other. */
+export function envRefusal(
+  key: Env,
+  strategy: Env | null,
+  name: string | undefined,
+): string | null {
+  return strategy === null || key === strategy
+    ? null
+    : `the key is a ${key} key, ${name} trades ${strategy}`;
+}
+
 function uidsByKeyName(manifests: Manifest[]): Map<string, string> {
   const uids = new Map<string, string>();
   for (const m of manifests) {
@@ -267,13 +288,21 @@ export class KeyIntake {
     const { vault, venues, alerts } = this.deps;
     const manifests = Object.values((await this.deps.approved?.()) ?? {});
     const uids = uidsByKeyName(manifests);
+    const owners = ownersByKeyName(manifests);
     const bound = boundNames(manifests, this.deps.everBound);
     for (const [name, fp] of Object.entries(await vault.fingerprints())) {
       if (bound.has(name)) continue;
       const key = await vault.get(name);
       if (key === null) continue;
-      const venue = venues.venueFor(key);
-      const refusal = tradeKeyRefusal(await venue.accountConfig(), uids.get(name));
+      const { venue, answer } = await venues.detect(key);
+      const owner = owners.get(name);
+      const refusal =
+        tradeKeyRefusal(answer.kind === "config" ? answer.config : null, uids.get(name)) ??
+        envRefusal(
+          venue.env,
+          owner === undefined ? null : (this.deps.envOf?.(owner) ?? null),
+          owner,
+        );
       if (refusal !== null) {
         alerts.alert(`trade key ${fp} for ${name} not enabled: ${refusal}`);
         continue;
@@ -511,10 +540,12 @@ export class KeyIntake {
       return { ok: false, message: "refused: envelope did not open" };
     }
     const fp = fingerprint(key.apiKey);
-    const venue: OkxVenue = venues.venueFor(key);
+    const { venue, answer } = await venues.detect(key);
     // The manifest was found by verify() just above; its uid binds the key to the subaccount.
     const uid = this.deps.manifestOf?.(body.strategy)?.subaccount_uid ?? "";
-    const venueRefusal = tradeKeyRefusal(await venue.accountConfig(), uid);
+    const venueRefusal =
+      tradeKeyRefusal(answer.kind === "config" ? answer.config : null, uid) ??
+      envRefusal(venue.env, this.deps.envOf?.(body.strategy) ?? null, body.strategy);
     if (venueRefusal !== null)
       return { ok: false, message: `trade key ${fp} refused: ${venueRefusal}` };
     this.ready.set(r.id, { put: vault.sealed(name, key, r.id, body.expires_at), name, venue });

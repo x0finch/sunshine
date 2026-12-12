@@ -2,7 +2,7 @@
   "description": "Version 2 items (contracts/schemas/item.v2.schema.json), signed with the RFC 8032 test key of vectors.json. Every implementation reproduces id and signature.",
   "valid": [
     {
-      "id": "d86fae3a32147a70579f2451671040c320151d3d97c7cfd656d37d17216898c7",
+      "id": "3b39752e9c953731fa5f22cf123419f856729d72f0cb6a8695e1db389e109683",
       "body": {
         "version": 2,
         "type": "item",
@@ -11,7 +11,7 @@
         "request_id": "req-0001",
         "nonce": 1,
         "expires_at": "2026-12-09T09:15:00Z",
-        "env": "preview",
+        "env": "demo",
         "subaccount": "sub-btc-01",
         "action": {
           "kind": "open",
@@ -23,12 +23,12 @@
           }
         }
       },
-      "signature": "QkRdAvads8rVUgxQ9qDnB-eooZgWJxPIkjkcqrvVCxl2cm51kgpnhFTXJHOgKw9SGH4mf3pfoaZ8JVDSOVQqAA",
+      "signature": "NcR94hoHGe2qDiKqcxrzntzgSOjDtYNPX9FvOgbe5cug_cphejpQ3MHBoRukdERr7MuvOT_wWDaQpgNkOLNLCA",
       "name": "open with a slot",
-      "client_order_id": "d86fae3a32147a70579f2451671040c3"
+      "client_order_id": "3b39752e9c953731fa5f22cf123419f8"
     },
     {
-      "id": "e75ebc206eb656bab5c0947e8e11782224690ac25db8ae9b4a347fedd542733b",
+      "id": "99fe5214aebfb424b3664ef8967006272720e5755f178d5ce44d6c2892342cbd",
       "body": {
         "version": 2,
         "type": "item",
@@ -37,19 +37,19 @@
         "request_id": "req-0002",
         "nonce": 2,
         "expires_at": "2026-12-09T09:15:00Z",
-        "env": "preview",
+        "env": "demo",
         "subaccount": "sub-btc-01",
         "action": {
           "kind": "cancel",
-          "parent": "d86fae3a32147a70579f2451671040c320151d3d97c7cfd656d37d17216898c7"
+          "parent": "3b39752e9c953731fa5f22cf123419f856729d72f0cb6a8695e1db389e109683"
         }
       },
-      "signature": "AHqJLBTbQSYdRWC4fD2tA4iJw28IcuWuNu2gfwKx-syT4Kd70ME3JRlYANVqf4eeh3c4yzqhAn8w-85aWqhfDw",
+      "signature": "JPgSX5qqEkdlGWYg901UcZpKPdYIjejgaZVr4tgRpa2VuFqHC1keInMxKoyGIEMcuybrDB0jpFPJ02KsE68ZDw",
       "name": "cancel it",
-      "client_order_id": "e75ebc206eb656bab5c0947e8e117822"
+      "client_order_id": "99fe5214aebfb424b3664ef896700627"
     },
     {
-      "id": "3941d0d8f9a0dcb6f2c8b79ad6ed3824a71a93a3ef59690395a3b5f43155cf37",
+      "id": "b64352031a03b810ab54cb9855e90cedff0e3fcdea090e373b1913310e40fca1",
       "body": {
         "version": 2,
         "type": "item",
@@ -58,11 +58,11 @@
         "request_id": "req-0003",
         "nonce": 3,
         "expires_at": "2026-12-09T09:15:00Z",
-        "env": "preview",
+        "env": "demo",
         "subaccount": "sub-btc-01",
         "action": {
           "kind": "close",
-          "parent": "d86fae3a32147a70579f2451671040c320151d3d97c7cfd656d37d17216898c7",
+          "parent": "3b39752e9c953731fa5f22cf123419f856729d72f0cb6a8695e1db389e109683",
           "order": {
             "instrument": "BTC-USD-261225-90000-P",
             "side": "buy",
@@ -72,12 +72,12 @@
           "close_request": "abababababababababababababababababababababababababababababababab"
         }
       },
-      "signature": "YygsO6wfcTswQ97h4mdtcNkr-6ZPBMwd8UHBkohUNzMqfhg01zbV-MRcjzNdsarI93InvrvINzKB52H11y0jDw",
+      "signature": "uZNtdQ4pA9-qgHN-0YVOEP-xWxgqPvMJHKgXupi_dajl4lvLKRHrfHGLPhqppo1QivOu7Qrh1L6yxjdXIhKjAQ",
       "name": "a close under a close request",
-      "client_order_id": "3941d0d8f9a0dcb6f2c8b79ad6ed3824"
+      "client_order_id": "b64352031a03b810ab54cb9855e90ced"
     },
     {
-      "id": "f1bf677c0293fdfbebbf9902b682e805ccea94964d65940883709e2d1873e542",
+      "id": "ec5f0d1cf6993574a1d8062a462e5b6ad623b6ca4580635b7cd61d671813ef7a",
       "body": {
         "version": 2,
         "type": "item",
@@ -86,18 +86,18 @@
         "request_id": "req-0004",
         "nonce": 4,
         "expires_at": "2026-12-09T09:15:00Z",
-        "env": "preview",
+        "env": "demo",
         "subaccount": "sub-btc-01",
         "action": {
           "kind": "reprice",
-          "parent": "3941d0d8f9a0dcb6f2c8b79ad6ed3824a71a93a3ef59690395a3b5f43155cf37",
+          "parent": "b64352031a03b810ab54cb9855e90cedff0e3fcdea090e373b1913310e40fca1",
           "price": "0.018",
           "close_request": "abababababababababababababababababababababababababababababababab"
         }
       },
-      "signature": "90uyYCNqw5UNtNu91UPicMFsHCWno3E0BALefCe6lO-L5WZXVLkO7RNwYWvRbFIbj1g3P-eXRChVutPR_A_dDw",
+      "signature": "l9WNaUNAOMUyv2blO_aSXbcQIHCoXHpzxcJFathlp55bC3Tylv1OsfjMbV-yhPXYG5OQZyALoUOxpHtYSazXBQ",
       "name": "its reprice under the same request",
-      "client_order_id": "f1bf677c0293fdfbebbf9902b682e805"
+      "client_order_id": "ec5f0d1cf6993574a1d8062a462e5b6a"
     }
   ],
   "invalid": [
@@ -105,7 +105,7 @@
       "name": "no slot",
       "by": "schema",
       "record": {
-        "id": "b287a429c88770a633ca4fc19439c0cf8711426cf9983f87628a91af9c844435",
+        "id": "96f454bb79a500e46ed49f46bb96b4c584ce78f3b65d0c5a7504d6d898e58ee8",
         "body": {
           "version": 2,
           "type": "item",
@@ -113,7 +113,7 @@
           "request_id": "req-0001",
           "nonce": 1,
           "expires_at": "2026-12-09T09:15:00Z",
-          "env": "preview",
+          "env": "demo",
           "subaccount": "sub-btc-01",
           "action": {
             "kind": "open",
@@ -125,14 +125,14 @@
             }
           }
         },
-        "signature": "jxtQxDP8WupVaU7FNs3c1lxQIhV27ahrpNScTV0kwuAnqc_jPi0cOjvI0mcdtebXFmZj1fTLaxQbS36BpMTsBg"
+        "signature": "Xap8cSWJTixkAkY6LwPfuqGBE8hKuIo32xM_q4NLgDAH8dFoPUFdvFRiMjPAuV-cZvRewiL7NvwEW78AVBXwDg"
       }
     },
     {
       "name": "no request id",
       "by": "schema",
       "record": {
-        "id": "0aca9ecdd07649ee5d813dbbf6aee7cc349c2f2527e7bffa35b39db713842399",
+        "id": "6f5e3f0e6b276580c9c6c82ddd2e298a896cb223ff3e4ce639ecd38c97eb1cbe",
         "body": {
           "version": 2,
           "type": "item",
@@ -140,7 +140,7 @@
           "slot": "main-trade",
           "nonce": 1,
           "expires_at": "2026-12-09T09:15:00Z",
-          "env": "preview",
+          "env": "demo",
           "subaccount": "sub-btc-01",
           "action": {
             "kind": "open",
@@ -152,14 +152,14 @@
             }
           }
         },
-        "signature": "Q0AmNphSNwwNZMxkP-OT9GzNj2vn-3JZIsR1TAA9yzExUq_56RQhn-VSJiuST1gVpnKKtkf1YDRQqaB-hNDiDA"
+        "signature": "eSrSYwZ3joqOhFEF8CSn6e9ggYtwSKWewqB4qDXefK1w1AHBy4By-pqfCJ5391bV330Y-zPpSdz3l7Z7gnCjDw"
       }
     },
     {
       "name": "a request id too short to be unique",
       "by": "schema",
       "record": {
-        "id": "1d7913e584b6d4609b3b432aeed7787e26c4bf1613c925b43f5b29773abb3759",
+        "id": "0820f79a19d02c710922629508159f8fd240bdce29990b652f2f268d0affa9ec",
         "body": {
           "version": 2,
           "type": "item",
@@ -168,7 +168,7 @@
           "request_id": "r1",
           "nonce": 1,
           "expires_at": "2026-12-09T09:15:00Z",
-          "env": "preview",
+          "env": "demo",
           "subaccount": "sub-btc-01",
           "action": {
             "kind": "open",
@@ -180,14 +180,14 @@
             }
           }
         },
-        "signature": "QnGHOObflVNuEDp4H3GWz9i4ylZ9aNdp6EqFSKWC4b26wU7LYrCd5IH-43b9_ju94qIbEEtQfwt02msccwn_DA"
+        "signature": "T8YEK7UTfbVcxy21rSrge1lrfy-vSX3MIqUcgI6oiMzmTAH73xBsmiP8EhOCHJLZBcj4VEwP17VuE_d8bHFEDg"
       }
     },
     {
       "name": "a request id with a space",
       "by": "schema",
       "record": {
-        "id": "3fb941cd5c4a4fd7674e10f6f63d0078febefe17264a2fd7d6977f51e5e1566f",
+        "id": "0cc08d13a6b349c7f36c907ebf178e717e0995bda4ca731d3ce54c65d40dcc52",
         "body": {
           "version": 2,
           "type": "item",
@@ -196,7 +196,7 @@
           "request_id": "req 0001",
           "nonce": 1,
           "expires_at": "2026-12-09T09:15:00Z",
-          "env": "preview",
+          "env": "demo",
           "subaccount": "sub-btc-01",
           "action": {
             "kind": "open",
@@ -208,14 +208,14 @@
             }
           }
         },
-        "signature": "gNGTh9NVu1OpF4FMkGAQcyYgkSr-Fs1hehyO0zxdy7wjc0V2pJMtj2n8pqrhSv2zUZWCu_LAW5mqbfKmfcQICg"
+        "signature": "kF86j4e0JuoeMSp52EeWDVCldoJaEEq0BYnmu9ChzyaA2LGuaAXL43ILD6WgsXSDS_i-d1IMh7qOH3SFKU2xCQ"
       }
     },
     {
       "name": "a request id over 64 characters",
       "by": "schema",
       "record": {
-        "id": "1b64cfce6ef65925c8acf3c6acdb6513dea81dc5f15441f8e97fae16d402426a",
+        "id": "f7fa4b6b294183981af67fe1f0f6cedfb81e5e0b068293bfc0ad6418dfafe5de",
         "body": {
           "version": 2,
           "type": "item",
@@ -224,7 +224,7 @@
           "request_id": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr",
           "nonce": 1,
           "expires_at": "2026-12-09T09:15:00Z",
-          "env": "preview",
+          "env": "demo",
           "subaccount": "sub-btc-01",
           "action": {
             "kind": "open",
@@ -236,14 +236,14 @@
             }
           }
         },
-        "signature": "Pwh9MBDjGzt-ay0ackjnwUFWFpf-DwUlUgLbKh42Wdrnm4_eaH0MqLcWAtlI8DaDwGd2JD1-p96MUirLJPQsBQ"
+        "signature": "rR_qWwvq6brOz51jcyLo8jrzSu_RZmOTzJmMHwbEoUI1pTSYtW_bZhjZI8_T_oZn4dSU3zuYcHe7TNlf-uuWBQ"
       }
     },
     {
       "name": "version 1 with a request id",
       "by": "schema",
       "record": {
-        "id": "be4a21a7e9c2df78d6eb4ee19aa91456f631ce4e8a259fac476f5f0efd1ea978",
+        "id": "5bda373d731d5f2e0ddea1babdcd1565490bccb4b00b8f55523bbfda970f6efb",
         "body": {
           "version": 1,
           "type": "item",
@@ -251,7 +251,7 @@
           "request_id": "req-0001",
           "nonce": 1,
           "expires_at": "2026-12-09T09:15:00Z",
-          "env": "preview",
+          "env": "demo",
           "subaccount": "sub-btc-01",
           "action": {
             "kind": "open",
@@ -263,14 +263,14 @@
             }
           }
         },
-        "signature": "Lrw7gVJoyYi-9nq7LpVJxMKnYbTGRsz7A9l8N_RCf4D8Qjy5Ukqi1acQh4KA3RrrVtZnePxaM-HaFcuS56cSAQ"
+        "signature": "HgwYjpCeIO7KIbRUPIKvifyt2dNniLYJm9NO_nzoVamnJnHsY4FhkIED4SzlANF02PrCqldFZ8hODxiisVO2DA"
       }
     },
     {
       "name": "a slot name in capitals",
       "by": "schema",
       "record": {
-        "id": "2e123a428e479cc8a2f0e036afd3fbc48328673f9651a50df432fdbe1c3819ab",
+        "id": "1bbe4ae53dc25c9dd327d2ade0e01e1047daf1d006fe57172b41ae32a5fe8d18",
         "body": {
           "version": 2,
           "type": "item",
@@ -279,7 +279,7 @@
           "request_id": "req-0001",
           "nonce": 1,
           "expires_at": "2026-12-09T09:15:00Z",
-          "env": "preview",
+          "env": "demo",
           "subaccount": "sub-btc-01",
           "action": {
             "kind": "open",
@@ -291,14 +291,14 @@
             }
           }
         },
-        "signature": "VRyVIPVLLYo1ZeDgfaX7b3wHZOwh_h_zkMNdlnnCczzFV331C4hr4CwCCeNH8zFaHOr4cd6DUIzLQB7KYodxBA"
+        "signature": "taXdlKhVwDuUMddefe5BopzhNdECcJPViZVPCYh69NKezQQzABnkvsaCz1sHhVkSyC_lFUVFPIF57zvDvvqaAw"
       }
     },
     {
       "name": "version 1 with a slot",
       "by": "schema",
       "record": {
-        "id": "0b04ab4c0413f10aa0207044cd5fd16d6385b9297427144d5d6caead84688d33",
+        "id": "c6ec443ec0af29e3860b634bea658a13dc3e48b39f144ae95ed6eeb49b954f5e",
         "body": {
           "version": 1,
           "type": "item",
@@ -307,7 +307,7 @@
           "request_id": "req-0001",
           "nonce": 1,
           "expires_at": "2026-12-09T09:15:00Z",
-          "env": "preview",
+          "env": "demo",
           "subaccount": "sub-btc-01",
           "action": {
             "kind": "open",
@@ -319,14 +319,14 @@
             }
           }
         },
-        "signature": "NjBB5DkgF2ifp1RV6ooAeLSlmMZQYR1U0YRuKgMdVx4VuW8AUG-23GNDf0WgNbF9ww9fQHENYOKIyKBTOVWFBQ"
+        "signature": "opx2Wr25NGC5ndDU1N95ldSGA5XRf79ufc-lKY2dRoecbzKD9DFOiFWb2IZkLJk6x80thWQrNDJ5DBMUq3zwAg"
       }
     },
     {
       "name": "an open naming a close request",
       "by": "schema",
       "record": {
-        "id": "638b2637dfb94c26f0e5c9293caeebcbcf58257daee4e566643733fd6d5d3165",
+        "id": "d4fc5051f808d2d76e268ce29001181d4fd3f18b4ee557822c4e40dc6145c422",
         "body": {
           "version": 2,
           "type": "item",
@@ -335,7 +335,7 @@
           "request_id": "req-0001",
           "nonce": 1,
           "expires_at": "2026-12-09T09:15:00Z",
-          "env": "preview",
+          "env": "demo",
           "subaccount": "sub-btc-01",
           "action": {
             "kind": "open",
@@ -348,14 +348,14 @@
             "close_request": "abababababababababababababababababababababababababababababababab"
           }
         },
-        "signature": "9TXgETeGGKt8iT9XHJcX3TnatEVES6rphcgFgdqelp86myLFgFULZlIU4U8zdAGl_atR9XPCOMRpp5dqeBOMCg"
+        "signature": "D_1WTYBvY5RXpct065wte756tZi1r5rMIXzDXj_QGyy3-K1KwKvgZRQMQGJq9W1TBPiw-Tm3h6YBfpi2k7p7Dg"
       }
     },
     {
       "name": "a cancel naming a close request",
       "by": "schema",
       "record": {
-        "id": "46df808efbe6c31233475b40618c93099d2fa7d6784e4930632a7583d44e9b1d",
+        "id": "a1bfd8fe19757017b39f2f38d310ed38e68090257154c532b165764f2006a55a",
         "body": {
           "version": 2,
           "type": "item",
@@ -364,15 +364,15 @@
           "request_id": "req-0002",
           "nonce": 2,
           "expires_at": "2026-12-09T09:15:00Z",
-          "env": "preview",
+          "env": "demo",
           "subaccount": "sub-btc-01",
           "action": {
             "kind": "cancel",
-            "parent": "d86fae3a32147a70579f2451671040c320151d3d97c7cfd656d37d17216898c7",
+            "parent": "3b39752e9c953731fa5f22cf123419f856729d72f0cb6a8695e1db389e109683",
             "close_request": "abababababababababababababababababababababababababababababababab"
           }
         },
-        "signature": "37A_UesCfOcjDzxUCUMMZDddzhPw_8OBYwPWg9ykqKq4Hym00GCPtYlUjf4e76VjRgl1iyNlB3743cozhkzNAw"
+        "signature": "afi4dgEfk14bx-ZzVk6BEfoMJ2rVh9fgHPo6ZnUS-TwjQQz51oKDDiPtVBrLOFOMUgVNHIOWo0i5koJGIiwcCg"
       }
     }
   ]

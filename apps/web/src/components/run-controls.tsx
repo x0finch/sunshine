@@ -9,7 +9,7 @@ import { Button, StatefulButton } from "@sunshine/ui/components/motion/button";
 import { cn } from "@sunshine/ui/lib/utils";
 import { Fingerprint } from "@sunshine/ui/icons";
 import { useRouter } from "@tanstack/react-router";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Dialog, DialogView } from "@/components/dialog";
 import { Instrument } from "@/components/instrument";
 import { Row, Rows } from "@/components/rows";
@@ -95,6 +95,8 @@ export function RunControls(props: {
   /** When the host last reported the positions shown, as an ISO time; null if never. */
   reportedAt: string | null;
   controls: Controls;
+  /** The strategy's own pills (bind keys, take off), after these on a wide screen. */
+  more?: ReactNode;
 }) {
   const { strategy, trading, controls } = props;
   const router = useRouter();
@@ -242,7 +244,10 @@ export function RunControls(props: {
     <>
       {/* Wide: in the header, on the right. Phone: two pills fixed above the navigation. */}
       <div className="hidden flex-col items-end gap-2 md:flex">
-        <div className="flex items-center gap-3">{pills}</div>
+        <div className="flex items-center gap-3">
+          {pills}
+          {props.more}
+        </div>
         {outcome}
       </div>
       <div

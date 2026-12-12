@@ -13,7 +13,7 @@
         "request_id": "req-0007",
         "nonce": 7,
         "expires_at": "2026-12-08T09:15:00Z",
-        "env": "preview",
+        "env": "demo",
         "subaccount": "sma-strike",
         "action": {
           "kind": "open",
@@ -25,10 +25,10 @@
           }
         }
       },
-      "canonical": "{\"action\":{\"kind\":\"open\",\"order\":{\"instrument\":\"BTC-USD-261218-92000-P\",\"price\":\"0.0155\",\"side\":\"sell\",\"size\":\"12\"}},\"env\":\"preview\",\"expires_at\":\"2026-12-08T09:15:00Z\",\"nonce\":7,\"request_id\":\"req-0007\",\"slot\":\"main-trade\",\"strategy\":\"SmaStrike-001\",\"subaccount\":\"sma-strike\",\"type\":\"item\",\"version\":2}",
-      "id": "e5032e44990caca808d65fcfd0175b6661c95262cd89ff4b3e3ad36271030820",
-      "signature": "IvoNr_uInrOKdURWfvJ4_AF7gB5woT66JSe-2nZ6VzNDx5pDwIB39idB1XsG7IQkDZjETLpuZBdAv9HC546ACQ",
-      "client_order_id": "e5032e44990caca808d65fcfd0175b66"
+      "canonical": "{\"action\":{\"kind\":\"open\",\"order\":{\"instrument\":\"BTC-USD-261218-92000-P\",\"price\":\"0.0155\",\"side\":\"sell\",\"size\":\"12\"}},\"env\":\"demo\",\"expires_at\":\"2026-12-08T09:15:00Z\",\"nonce\":7,\"request_id\":\"req-0007\",\"slot\":\"main-trade\",\"strategy\":\"SmaStrike-001\",\"subaccount\":\"sma-strike\",\"type\":\"item\",\"version\":2}",
+      "id": "6ae0eaab51cfcea9ce52005a7190198628e8f382dff99418f827e1b63507e7d1",
+      "signature": "XKKa6Y9uyInvU-b9hEhzP9gk813EQAKEX4S_-OzlXh9hbADaOKZTgOnitv4wcfymUoJ54c7mj7DykARj-LbgDQ",
+      "client_order_id": "6ae0eaab51cfcea9ce52005a71901986"
     },
     {
       "name": "reprice the order above",
@@ -36,7 +36,7 @@
       "body": {
         "action": {
           "price": "0.015",
-          "parent": "e5032e44990caca808d65fcfd0175b6661c95262cd89ff4b3e3ad36271030820",
+          "parent": "6ae0eaab51cfcea9ce52005a7190198628e8f382dff99418f827e1b63507e7d1",
           "kind": "reprice"
         },
         "type": "item",
@@ -46,13 +46,13 @@
         "subaccount": "sma-strike",
         "strategy": "SmaStrike-001",
         "nonce": 8,
-        "env": "preview",
+        "env": "demo",
         "expires_at": "2026-12-08T09:20:00Z"
       },
-      "canonical": "{\"action\":{\"kind\":\"reprice\",\"parent\":\"e5032e44990caca808d65fcfd0175b6661c95262cd89ff4b3e3ad36271030820\",\"price\":\"0.015\"},\"env\":\"preview\",\"expires_at\":\"2026-12-08T09:20:00Z\",\"nonce\":8,\"request_id\":\"req-0008\",\"slot\":\"main-trade\",\"strategy\":\"SmaStrike-001\",\"subaccount\":\"sma-strike\",\"type\":\"item\",\"version\":2}",
-      "id": "fe5eb1c56777024626f34f111b6a0029c0230aea321006f17bf6ca7f60a53926",
-      "signature": "E1FUFHl1rLkmmZ_3hhqzOReCqarvmgdAlm6bQjjgRyCIect-SDBs4jbE7QpT4i8Kev_kRqhpu_UBYLZa8JAaBQ",
-      "client_order_id": "fe5eb1c56777024626f34f111b6a0029"
+      "canonical": "{\"action\":{\"kind\":\"reprice\",\"parent\":\"6ae0eaab51cfcea9ce52005a7190198628e8f382dff99418f827e1b63507e7d1\",\"price\":\"0.015\"},\"env\":\"demo\",\"expires_at\":\"2026-12-08T09:20:00Z\",\"nonce\":8,\"request_id\":\"req-0008\",\"slot\":\"main-trade\",\"strategy\":\"SmaStrike-001\",\"subaccount\":\"sma-strike\",\"type\":\"item\",\"version\":2}",
+      "id": "1a98f3931845df03558b791c15a8b424eb9a29c14fdc798f51b7c3eb33d1f050",
+      "signature": "dcYdr5DpZ5PUvQXIhExlLuKjsu-uuNg3BVzkBqEBQg6SrV5VykoXrZyGfNgA25fyojpPh6nLq5lnZ2VkY90JAA",
+      "client_order_id": "1a98f3931845df03558b791c15a8b424"
     },
     {
       "name": "first receipt of the chain",
@@ -64,12 +64,12 @@
         "prev": "0000000000000000000000000000000000000000000000000000000000000000",
         "ts": "2026-12-08T09:00:05Z",
         "status": "accepted",
-        "item": "e5032e44990caca808d65fcfd0175b6661c95262cd89ff4b3e3ad36271030820",
+        "item": "6ae0eaab51cfcea9ce52005a7190198628e8f382dff99418f827e1b63507e7d1",
         "detail": "通过, 价格在范围内"
       },
-      "canonical": "{\"detail\":\"通过, 价格在范围内\",\"item\":\"e5032e44990caca808d65fcfd0175b6661c95262cd89ff4b3e3ad36271030820\",\"prev\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"seq\":0,\"status\":\"accepted\",\"ts\":\"2026-12-08T09:00:05Z\",\"type\":\"receipt\",\"version\":1}",
-      "id": "d4d3bdae3d48c28ca1539c5a3ab74860139e00beb9b877176aa1853595d61b40",
-      "signature": "ID7s0-OZb_pujHLDUfJyvDRNfaUpmosMnQg-QJ2gpDs9-0MEbwERjzHbQpPR3MgkkT0DPjysvv7B0IMNgvh_AA"
+      "canonical": "{\"detail\":\"通过, 价格在范围内\",\"item\":\"6ae0eaab51cfcea9ce52005a7190198628e8f382dff99418f827e1b63507e7d1\",\"prev\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"seq\":0,\"status\":\"accepted\",\"ts\":\"2026-12-08T09:00:05Z\",\"type\":\"receipt\",\"version\":1}",
+      "id": "a36564b366dfd1606d0bdfeefd6be3a75d4b4cd6a9d762bdbeba3ba03e419041",
+      "signature": "jro4LjvFUYMhI8GhXf-0M0ltlDZ8pQYk3nu0ZcCHmvHEHxtNSx7NA0kJfhgQhmNh5XLxNWhvJQVl_Kd2P9nIBA"
     },
     {
       "name": "second receipt, chained to the first",
@@ -78,18 +78,18 @@
         "version": 1,
         "type": "receipt",
         "seq": 1,
-        "prev": "d4d3bdae3d48c28ca1539c5a3ab74860139e00beb9b877176aa1853595d61b40",
+        "prev": "a36564b366dfd1606d0bdfeefd6be3a75d4b4cd6a9d762bdbeba3ba03e419041",
         "ts": "2026-12-08T09:03:41Z",
         "status": "filled",
-        "item": "e5032e44990caca808d65fcfd0175b6661c95262cd89ff4b3e3ad36271030820",
+        "item": "6ae0eaab51cfcea9ce52005a7190198628e8f382dff99418f827e1b63507e7d1",
         "fill": {
           "size": "12",
           "avg_price": "0.0155"
         }
       },
-      "canonical": "{\"fill\":{\"avg_price\":\"0.0155\",\"size\":\"12\"},\"item\":\"e5032e44990caca808d65fcfd0175b6661c95262cd89ff4b3e3ad36271030820\",\"prev\":\"d4d3bdae3d48c28ca1539c5a3ab74860139e00beb9b877176aa1853595d61b40\",\"seq\":1,\"status\":\"filled\",\"ts\":\"2026-12-08T09:03:41Z\",\"type\":\"receipt\",\"version\":1}",
-      "id": "88e998d5a63c938eb5651afeecfc34fcc9d4b692e2df1cdd93551e525c4ae6d8",
-      "signature": "dmxhvoSvRYZDchB9TiwggzdQVM_jgjymIsfJWpCatW_mTNRRYFzpMG1M3MOSq91EEGRYfnKzRS3jyGbmbH1MAg"
+      "canonical": "{\"fill\":{\"avg_price\":\"0.0155\",\"size\":\"12\"},\"item\":\"6ae0eaab51cfcea9ce52005a7190198628e8f382dff99418f827e1b63507e7d1\",\"prev\":\"a36564b366dfd1606d0bdfeefd6be3a75d4b4cd6a9d762bdbeba3ba03e419041\",\"seq\":1,\"status\":\"filled\",\"ts\":\"2026-12-08T09:03:41Z\",\"type\":\"receipt\",\"version\":1}",
+      "id": "c7887eb9921dba90bcf699476c297c11a99b94da3d5aad8ac9fdb4580cd10699",
+      "signature": "eCnbUu-MqAhISq5sqbDnDLaHUgriTeiilC1a3eLf2ZKu9pIRaTmF_cPjVbdRenH3vr5ihu--8n91za0AbdN6Ag"
     },
     {
       "name": "a registration held, with the end of its hold",
@@ -98,16 +98,16 @@
         "version": 1,
         "type": "receipt",
         "seq": 2,
-        "prev": "88e998d5a63c938eb5651afeecfc34fcc9d4b692e2df1cdd93551e525c4ae6d8",
+        "prev": "c7887eb9921dba90bcf699476c297c11a99b94da3d5aad8ac9fdb4580cd10699",
         "ts": "2026-12-08T09:04:00Z",
         "status": "held",
         "registration": "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e",
         "strategy": "SmaStrike-001",
         "hold_ends": "2026-12-08T09:04:10Z"
       },
-      "canonical": "{\"hold_ends\":\"2026-12-08T09:04:10Z\",\"prev\":\"88e998d5a63c938eb5651afeecfc34fcc9d4b692e2df1cdd93551e525c4ae6d8\",\"registration\":\"5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e\",\"seq\":2,\"status\":\"held\",\"strategy\":\"SmaStrike-001\",\"ts\":\"2026-12-08T09:04:00Z\",\"type\":\"receipt\",\"version\":1}",
-      "id": "f9a7497c0d5c576281c69ecb06af12c3375664dc074864cadd0adb2310ace86e",
-      "signature": "wh_T9Tymk2unng1LXd_a78yGrsphD9eTIyMhcoGrgkEmmX0MNZpN4pLaH4FweZLD3gN1-e1PDUmj53346QFTCw"
+      "canonical": "{\"hold_ends\":\"2026-12-08T09:04:10Z\",\"prev\":\"c7887eb9921dba90bcf699476c297c11a99b94da3d5aad8ac9fdb4580cd10699\",\"registration\":\"5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e\",\"seq\":2,\"status\":\"held\",\"strategy\":\"SmaStrike-001\",\"ts\":\"2026-12-08T09:04:00Z\",\"type\":\"receipt\",\"version\":1}",
+      "id": "027784e777dab2c1ad483cd9929b877428f417a8f45279a66c1d7b47cec546d2",
+      "signature": "L5GuvNwzXa2wJ09qRkUB86BD0yz-dhFQ8L_aejEQX7XEt_QPf2nROb7wh1tli6ARJHBliEtzFmZamAwAlrpuAg"
     },
     {
       "name": "the registration applied",
@@ -116,16 +116,16 @@
         "version": 1,
         "type": "receipt",
         "seq": 3,
-        "prev": "f9a7497c0d5c576281c69ecb06af12c3375664dc074864cadd0adb2310ace86e",
+        "prev": "027784e777dab2c1ad483cd9929b877428f417a8f45279a66c1d7b47cec546d2",
         "ts": "2026-12-08T09:04:10Z",
         "status": "applied",
         "registration": "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e",
         "strategy": "SmaStrike-001",
         "detail": "SmaStrike-001 is live on sma-strike"
       },
-      "canonical": "{\"detail\":\"SmaStrike-001 is live on sma-strike\",\"prev\":\"f9a7497c0d5c576281c69ecb06af12c3375664dc074864cadd0adb2310ace86e\",\"registration\":\"5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e\",\"seq\":3,\"status\":\"applied\",\"strategy\":\"SmaStrike-001\",\"ts\":\"2026-12-08T09:04:10Z\",\"type\":\"receipt\",\"version\":1}",
-      "id": "e275ee26e4fa1743fb625daa80001ef0ad91b866b5a13dd7633b49876b16eb11",
-      "signature": "f2d-Q5zZCAGDHv14iF8Bs1MiiUMw06HWUrDWnVxieZ4pn_4ta3KqDUBk3r-cKIJAtDEE9g4oWZWvD9FEt7JcAw"
+      "canonical": "{\"detail\":\"SmaStrike-001 is live on sma-strike\",\"prev\":\"027784e777dab2c1ad483cd9929b877428f417a8f45279a66c1d7b47cec546d2\",\"registration\":\"5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e\",\"seq\":3,\"status\":\"applied\",\"strategy\":\"SmaStrike-001\",\"ts\":\"2026-12-08T09:04:10Z\",\"type\":\"receipt\",\"version\":1}",
+      "id": "a9230641256c12ca6a47f70b70fac0b415ceb84d5ffcc0952bcbf997e77fdd5f",
+      "signature": "otqX7sairfJpmEH7-UQnQlYWxcDavFdtmz8wgjJhexWQp4J-T_PkiMbt4qjkk_nnnm5Ms4W06_m8GlybandfCw"
     },
     {
       "name": "a trade key request held, naming its slot",
@@ -134,7 +134,7 @@
         "version": 1,
         "type": "receipt",
         "seq": 4,
-        "prev": "e275ee26e4fa1743fb625daa80001ef0ad91b866b5a13dd7633b49876b16eb11",
+        "prev": "a9230641256c12ca6a47f70b70fac0b415ceb84d5ffcc0952bcbf997e77fdd5f",
         "ts": "2026-12-08T09:05:00Z",
         "status": "held",
         "key_request": "7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c",
@@ -142,9 +142,9 @@
         "slot": "main-trade",
         "hold_ends": "2026-12-08T09:05:10Z"
       },
-      "canonical": "{\"hold_ends\":\"2026-12-08T09:05:10Z\",\"key_request\":\"7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c\",\"prev\":\"e275ee26e4fa1743fb625daa80001ef0ad91b866b5a13dd7633b49876b16eb11\",\"seq\":4,\"slot\":\"main-trade\",\"status\":\"held\",\"strategy\":\"SmaStrike-001\",\"ts\":\"2026-12-08T09:05:00Z\",\"type\":\"receipt\",\"version\":1}",
-      "id": "0815b8f97e1637e4c31d1c56426a42535fef63a4715cdfc1413002f8e41e3c68",
-      "signature": "BmxgZbFbR2F5p2It5uLnxKq-sMVF1yY2EafAwSH5JWVDyRyfyEo5zhMZ2uKtvuqIUvLiUo4YBJHVCFlzcNN_AQ"
+      "canonical": "{\"hold_ends\":\"2026-12-08T09:05:10Z\",\"key_request\":\"7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c\",\"prev\":\"a9230641256c12ca6a47f70b70fac0b415ceb84d5ffcc0952bcbf997e77fdd5f\",\"seq\":4,\"slot\":\"main-trade\",\"status\":\"held\",\"strategy\":\"SmaStrike-001\",\"ts\":\"2026-12-08T09:05:00Z\",\"type\":\"receipt\",\"version\":1}",
+      "id": "285d2908c0bb94a2d9c497f3e75cb46bccf38019d1f5762e2d74f4a16f2b8800",
+      "signature": "bfLLneR0ZC9eARLU6ckE9wm6kBrCPD9VIsK6TCxB-HabWvbYOc0HUpIcD4lX395Uh0EX-Egitf0RXMmLijI9Bg"
     },
     {
       "name": "the trade key refused, with the reason",
@@ -153,7 +153,7 @@
         "version": 1,
         "type": "receipt",
         "seq": 5,
-        "prev": "0815b8f97e1637e4c31d1c56426a42535fef63a4715cdfc1413002f8e41e3c68",
+        "prev": "285d2908c0bb94a2d9c497f3e75cb46bccf38019d1f5762e2d74f4a16f2b8800",
         "ts": "2026-12-08T09:05:10Z",
         "status": "refused",
         "key_request": "7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c",
@@ -161,9 +161,9 @@
         "slot": "main-trade",
         "detail": "trade key 1a2b3c4d refused: withdrawal permission"
       },
-      "canonical": "{\"detail\":\"trade key 1a2b3c4d refused: withdrawal permission\",\"key_request\":\"7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c\",\"prev\":\"0815b8f97e1637e4c31d1c56426a42535fef63a4715cdfc1413002f8e41e3c68\",\"seq\":5,\"slot\":\"main-trade\",\"status\":\"refused\",\"strategy\":\"SmaStrike-001\",\"ts\":\"2026-12-08T09:05:10Z\",\"type\":\"receipt\",\"version\":1}",
-      "id": "ca617ddae1305e48fee8ad53a993d852cfc9863b6ecfd08afad7d3953232e896",
-      "signature": "ezvbvpiaYbP4avbrGuS1VoxH8jrZcjxjXGFH4mgyV62jYYnsiy9bGLruchv6nNs2eoFgwdzexsShTDV_sDM1DA"
+      "canonical": "{\"detail\":\"trade key 1a2b3c4d refused: withdrawal permission\",\"key_request\":\"7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c\",\"prev\":\"285d2908c0bb94a2d9c497f3e75cb46bccf38019d1f5762e2d74f4a16f2b8800\",\"seq\":5,\"slot\":\"main-trade\",\"status\":\"refused\",\"strategy\":\"SmaStrike-001\",\"ts\":\"2026-12-08T09:05:10Z\",\"type\":\"receipt\",\"version\":1}",
+      "id": "fbb874eb9679fa06c99e2e1889c6f08431ac431fe67ba5cb5480739ad38548f8",
+      "signature": "yAZ6_9F4ZlfZBNrsPq9qrKpA-W9XdJH3dapElHSxbn93Os6D7t7I4ggSj9uolBieMVNUU0H22kqHoaCrOtsjAg"
     },
     {
       "name": "a key binding's slot unbound",
@@ -172,7 +172,7 @@
         "version": 1,
         "type": "receipt",
         "seq": 6,
-        "prev": "ca617ddae1305e48fee8ad53a993d852cfc9863b6ecfd08afad7d3953232e896",
+        "prev": "fbb874eb9679fa06c99e2e1889c6f08431ac431fe67ba5cb5480739ad38548f8",
         "ts": "2026-12-08T09:06:00Z",
         "status": "undone",
         "key_request": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
@@ -180,9 +180,9 @@
         "slot": "main-trade",
         "detail": "unbound: key 1a2b3c4d5e6f removed"
       },
-      "canonical": "{\"detail\":\"unbound: key 1a2b3c4d5e6f removed\",\"key_request\":\"b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1\",\"prev\":\"ca617ddae1305e48fee8ad53a993d852cfc9863b6ecfd08afad7d3953232e896\",\"seq\":6,\"slot\":\"main-trade\",\"status\":\"undone\",\"strategy\":\"SmaStrike-001\",\"ts\":\"2026-12-08T09:06:00Z\",\"type\":\"receipt\",\"version\":1}",
-      "id": "bdf0beaa075bf36913dafe5347261b0554d60a53cf11b8bbc188891f5c941d4f",
-      "signature": "ULamZMflM8D-TWfyYJknq0DWY_ZJWgLWmOuwwdphu-VOIQNISo-bDENNMaweE5dRlX07hOXyedkm2wIIKL3QDg"
+      "canonical": "{\"detail\":\"unbound: key 1a2b3c4d5e6f removed\",\"key_request\":\"b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1\",\"prev\":\"fbb874eb9679fa06c99e2e1889c6f08431ac431fe67ba5cb5480739ad38548f8\",\"seq\":6,\"slot\":\"main-trade\",\"status\":\"undone\",\"strategy\":\"SmaStrike-001\",\"ts\":\"2026-12-08T09:06:00Z\",\"type\":\"receipt\",\"version\":1}",
+      "id": "0baef9e38ac942fd55a313e7370c1b01cbc3aee6a84838a228dcc9cd67a60b3d",
+      "signature": "HofVB7WFTY10Cwsx6f9krIBAVbePn-fdbASRkQvIUdm2Ao-Cq4dVgbK0lmKDdhZ_mC2s4E8EVR77j-uTDBtlDw"
     }
   ]
 }

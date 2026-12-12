@@ -45,7 +45,7 @@ import { shortCode } from "./shortcode.ts";
 import { DEFAULT_HOLD_MS } from "./signer.ts";
 import type { BindingRow, Change, LibraryEntry, StateDb } from "./state/db.ts";
 import type { Bot } from "./telegram.ts";
-import type { DecisionFields, DecisionStatus } from "./types.ts";
+import type { DecisionFields, DecisionStatus, Env } from "./types.ts";
 import { masterKey, openLibraryKey } from "./vault.ts";
 import * as zh from "./zh.ts";
 
@@ -57,7 +57,18 @@ export const DEFAULT_RECHECK_MS = 60 * 60 * 1000;
  */
 export const START_RETRY_MS = 30 * 1000;
 
+/**
+ * The environment a library key last answered in. Keys checked before 2026-12-12 carry none:
+ * the whole signer was demo then, so every one of them answered on demo.
+ */
+export function envOfEntry(entry: LibraryEntry): Env {
+  const env = (entry.reported as { env?: unknown } | null)?.env;
+  return env === "live" ? "live" : "demo";
+}
+
 export interface KeyBindingsDeps {
+  /** The environment a strategy is enabled for, or null when it is not live. */
+  envOf(strategy: string): Env | null;
   /** The signer's key requests (bindings share the table) and its status table. */
   store: KeyRequestStore & LibraryStatusStore;
   /** The signer's own database: the library keys, the bindings and the used request ids. */
@@ -302,8 +313,7 @@ export class KeyBindings {
         continue;
       }
       const name = keyName(manifest.subaccount, b.slot);
-      const venue = this.venueOf(entry);
-      const judged = await this.judge(venue, entry, manifest);
+      const { venue, judged } = await this.judge(entry, manifest);
       if (judged.kind === "fits") {
         this.use(b, name, venue);
         continue;
@@ -546,8 +556,7 @@ export class KeyBindings {
         this.retries.delete(where);
         continue;
       }
-      const venue = this.venueOf(entry);
-      const judged = await this.judge(venue, entry, manifest);
+      const { venue, judged } = await this.judge(entry, manifest);
       if (judged.kind === "fits") {
         this.retries.delete(where);
         this.use(b, name, venue);
@@ -975,8 +984,7 @@ export class KeyBindings {
       return { ok: false, message: `refused: ${stale.reason}` };
     }
     for (const { slot, entry } of slots) {
-      const venue = this.venueOf(entry);
-      const judged = await this.judge(venue, entry, manifest);
+      const { venue, judged } = await this.judge(entry, manifest);
       if (judged.kind !== "fits") {
         // No answer leaves the binding unused; any other answer is definite and uses it up.
         if (judged.kind === "none") this.signed.delete(g.id);
@@ -1031,32 +1039,40 @@ export class KeyBindings {
    * IPs, of the same account as when it was last checked and of the slot's subaccount (uid).
    */
   private async judge(
-    venue: OkxVenue,
     entry: LibraryEntry,
     manifest: Manifest | undefined,
-  ): Promise<Judged> {
-    const answer = await venue.keyCheck();
-    if (answer.kind === "none") return { kind: "none", reason: NO_ANSWER };
-    if (answer.kind === "dead") return { kind: "refused", reason: answer.reason, config: null };
+  ): Promise<{ venue: OkxVenue; judged: Judged }> {
+    // Asked live first, then demo: the client kept is the one for the environment that answered.
+    const { venue, answer } = await this.deps.venues.detect(this.open(entry));
+    const judged = (j: Judged) => ({ venue, judged: j });
+    if (answer.kind === "none") return judged({ kind: "none", reason: NO_ANSWER });
+    if (answer.kind === "dead") {
+      return judged({ kind: "refused", reason: answer.reason, config: null });
+    }
     const config = answer.config;
     const egress = this.deps.egressIps;
     if (egress === null || egress.length === 0) {
-      return { kind: "unchecked", reason: "the signer's egress IPs are not configured" };
+      return judged({ kind: "unchecked", reason: "the signer's egress IPs are not configured" });
     }
     const before = (entry.reported as { uid?: unknown } | null)?.uid;
+    const strategyEnv = manifest === undefined ? null : this.deps.envOf(manifest.id);
     const refusal =
       libraryKeyRefusal(config, egress) ??
       (typeof before === "string" && before !== config.uid
         ? "the key's account (uid) changed"
         : null) ??
-      (manifest === undefined ? null : accountRefusal(config, manifest.subaccount_uid));
-    return refusal === null
-      ? { kind: "fits", config }
-      : { kind: "refused", reason: refusal, config };
+      (manifest === undefined ? null : accountRefusal(config, manifest.subaccount_uid)) ??
+      (strategyEnv !== null && venue.env !== strategyEnv
+        ? `the key is a ${venue.env} key, ${manifest?.id} trades ${strategyEnv}`
+        : null);
+    return judged(
+      refusal === null ? { kind: "fits", config } : { kind: "refused", reason: refusal, config },
+    );
   }
 
+  /** A client for the environment the key last answered in. */
   private venueOf(entry: LibraryEntry): OkxVenue {
-    return this.deps.venues.venueFor(this.open(entry));
+    return this.deps.venues.venueFor(this.open(entry), envOfEntry(entry));
   }
 
   private open(entry: LibraryEntry): ApiKey {
@@ -1116,8 +1132,7 @@ export class KeyBindings {
       if (entry.state !== "stored" || entry.sealed === null) continue;
       const bound = this.boundTo(entry.keyId);
       const manifest = bound === null ? undefined : approved[bound.strategy];
-      const venue = this.venueOf(entry);
-      const judged = await this.judge(venue, entry, manifest);
+      const { venue, judged } = await this.judge(entry, manifest);
       const name =
         manifest === undefined || bound === null ? null : keyName(manifest.subaccount, bound.slot);
       if (judged.kind === "none") {

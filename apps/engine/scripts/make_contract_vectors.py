@@ -28,7 +28,7 @@ def bodies() -> list[tuple[str, str, dict]]:
         "request_id": "req-0007",
         "nonce": 7,
         "expires_at": "2026-12-08T09:15:00Z",
-        "env": "preview",
+        "env": "demo",
         "subaccount": "sma-strike",
         "action": {
             "kind": "open",
@@ -51,7 +51,7 @@ def bodies() -> list[tuple[str, str, dict]]:
         "subaccount": "sma-strike",
         "strategy": "SmaStrike-001",
         "nonce": 8,
-        "env": "preview",
+        "env": "demo",
         "expires_at": "2026-12-08T09:20:00Z",
     }
     receipt0 = {

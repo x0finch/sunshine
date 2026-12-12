@@ -10,6 +10,7 @@ import {
   bundleHash,
   bundleProblems,
   closeRequestProblems,
+  libraryKeyProblems,
   limitChangeProblems,
   manifestHash,
   manifestProblems,
@@ -19,16 +20,22 @@ import {
   registrationV2Problems,
   resumeProblems,
   tradeSlots,
+  bindingManifestProblem,
+  keyBindingProblems,
   type CodeBundle,
+  type KeyBindingBody,
+  type LibraryKeyRequest,
   type Manifest,
   type RegistrationV2Body,
   type ResumeBody,
 } from "@sunshine/signer/contracts";
 import { errors, validator } from "@sunshine/signer/schema";
+import { envOf } from "../env.ts";
 import type { Json } from "../json.ts";
+import type { LibraryKey } from "../library.ts";
 import { positionChange, type ApprovalContext } from "../approval-context.ts";
 import { compareDecimal, TUNABLE, type LimitChangeBody, type LimitsPage } from "../limits.ts";
-import { publishSecsOf, receiptStatus, type LiveStrategy } from "../run-board.ts";
+import { heldContracts, publishSecsOf, receiptStatus, type LiveStrategy } from "../run-board.ts";
 import { curveOf, isRange, midnight, RANGES } from "../run-history.ts";
 import {
   deriveState,
@@ -191,6 +198,8 @@ export function strategyJson(
       approvedManifest: s.approvedHash,
       itemPublicKey: s.itemPublicKey,
       enabled: s.enabled,
+      // The environment its last enable chose; one enabled before the choice ran on demo.
+      env: envOf(s.env),
       // As the supervisor decides it, from the same facts (contracts/strategy_states.json `runs`).
       running,
       state: { ...state },
@@ -447,10 +456,13 @@ export class ConsoleService {
     const state = stateFrom(facts);
     const trade = manifest === null ? [] : tradeSlots(manifest);
     const receipts = trade.length === 0 ? [] : await this.t.keyReceipts(s.id);
+    const account = (await this.t.accounts()).find((a) => a.strategy === s.id);
     return {
       ...strategyJson(s, state, facts !== null && runs(facts)),
       state,
       versions,
+      // What its host last reported holding: a strategy is taken off only once it holds none.
+      holds: heldContracts(account?.positions ?? []) > 0,
       readKeys: slots,
       tradeKeys: trade.filter((slot) => tradeKeyInUse(receipts, slot)),
       // For the human's key page only; an agent learns whether a slot waits.
@@ -890,6 +902,81 @@ export class ConsoleService {
     if (s === null || s.kind !== "agent" || !s.enabled) throw bad(`${id} is not a live strategy`);
   }
 
+  // The key library --------------------------------------------------------------------------
+
+  /** Every library key its holders reported on, and the sub-account names manifests give. */
+  async library(): Promise<{ keys: LibraryKey[]; accounts: Record<string, string> }> {
+    const [keys, accounts] = await Promise.all([this.t.libraryKeys(), this.t.accountNames()]);
+    return { keys, accounts };
+  }
+
+  /**
+   * A human's passkey-signed add of one key to the library: one `key_requests` row, role
+   * `library`, for the holder the body names, carrying only the envelope sealed to it in the
+   * browser. The holder verifies the passkey, opens the envelope and asks the venue itself; the
+   * name is this console's label for the key and goes nowhere else.
+   */
+  async addLibraryKey(user: string, payload: unknown): Promise<void> {
+    if (!object(payload)) throw bad("expected an object");
+    const clean = assertion(payload.assertion);
+    const name = typeof payload.name === "string" ? payload.name.trim() : "";
+    if (name === "" || name.length > 64) throw bad("a key is named in 1 to 64 characters");
+    const problems = libraryKeyProblems(payload.request);
+    if (problems.length > 0) throw bad(`not a library key request: ${problems[0]}`);
+    const r = payload.request as LibraryKeyRequest;
+    if (r.body.action !== "add" || !("envelope" in r)) throw bad("only an add is taken here");
+    await this.t.insertKeyRequest(
+      r.id,
+      "library",
+      r.body.recipient,
+      r.body as unknown as Json,
+      r.envelope as unknown as Json,
+      clean,
+    );
+    await this.t.nameLibraryKey(r.body.key_id, name, r.body.recipient, r.id, user);
+  }
+
+  /**
+   * A human's passkey-signed binding of a manifest's slots to library keys, delivered as a key
+   * request version 2 is: one `key_requests` row per slot, to the holder the slot's permission
+   * names, with no envelope. The manifest is the approved one, or the one the strategy's latest
+   * enable puts live while that waits in its hold; each holder checks everything again.
+   */
+  async bindKeys(payload: unknown): Promise<void> {
+    if (!object(payload)) throw bad("expected an object");
+    const clean = assertion(payload.assertion);
+    const problems = keyBindingProblems(payload.request);
+    if (problems.length > 0) throw bad(`not a key binding: ${problems[0]}`);
+    const r = payload.request as { id: string; body: KeyBindingBody };
+    const s = await this.strategy(r.body.strategy);
+    if (s === null || s.kind !== "agent") throw notFound(r.body.strategy);
+    const manifest = await this.bindableManifest(s, r.body.manifest);
+    if (manifest === null) throw bad("keys are bound only for the manifest approved");
+    const problem = bindingManifestProblem(r.body, manifest);
+    if (problem !== null) throw bad(problem);
+    const permission = Object.fromEntries(manifest.keys.map((k) => [k.slot, k.permission]));
+    for (const slot of Object.keys(r.body.keys)) {
+      await this.t.insertKeyRequest(
+        r.id,
+        slot,
+        RECIPIENT[permission[slot]],
+        r.body as unknown as Json,
+        null,
+        clean,
+      );
+    }
+  }
+
+  private async bindableManifest(s: StrategyRow, hash: string): Promise<Manifest | null> {
+    const approved = await this.approvedManifest(s);
+    if (approved !== null && manifestHash(approved) === hash) return approved;
+    const latest = (await this.t.latestRegistration(s.id))?.body as
+      | { action?: string; manifest?: Manifest }
+      | undefined;
+    if (latest?.action !== "enable" || latest.manifest === undefined) return null;
+    return manifestHash(latest.manifest) === hash ? latest.manifest : null;
+  }
+
   /** One row per slot, addressed to the recipient the slot's permission names. */
   async submitKeys(payload: unknown): Promise<void> {
     if (!object(payload)) throw bad("expected an object");
@@ -951,6 +1038,7 @@ export class ConsoleService {
       reported.find((r) => r.limit === limit && r.manifest === hash)?.inForce ?? null;
     return {
       id: s.id,
+      env: envOf(s.env),
       running,
       waiting: running ? null : stateText(state),
       waitingForKeys: !running && state.state === "waiting_for_keys",

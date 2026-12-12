@@ -22,7 +22,9 @@ import {
   signerPasskey,
   signerStatus,
 } from "@sunshine/signer/store/schema";
+import { reportedEnv, type Env } from "../env.ts";
 import type { Json } from "../json.ts";
+import type { Holder, LibraryKey } from "../library.ts";
 import type { HeldRequest, Outcome } from "../requests.ts";
 import type { LimitChange, LimitRow, Tunable } from "../limits.ts";
 import type { AccountRow } from "../run-board.ts";
@@ -40,6 +42,8 @@ export interface StrategyRow {
   approvedHash: string | null;
   /** The registration the supervisor applied for `approvedHash` (contracts/strategy_states). */
   approvedRegistration: string | null;
+  /** The environment its last enable chose, as the engine records it; null before it did. */
+  env: Env | null;
 }
 
 export interface StoredManifest {
@@ -263,6 +267,22 @@ export interface ConsoleTables {
   keyReceipts(strategy: string): Promise<KeyReceipt[]>;
   /** Each read slot ever bound to a library key: whether its binding is in force with a stored key. */
   readBindings(strategy: string): Promise<Record<string, boolean>>;
+  /**
+   * Every library key either holder reported on (the signer's trade keys in the item store, the
+   * supervisor's read keys in the main database), and each key added here that neither has yet,
+   * with the name the human gave it.
+   */
+  libraryKeys(): Promise<LibraryKey[]>;
+  /** Each sub-account uid a stored manifest names, with the sub-account name it gives. */
+  accountNames(): Promise<Record<string, string>>;
+  /** Names a key the human added; a later add of the same key renames it. */
+  nameLibraryKey(
+    keyId: string,
+    name: string,
+    recipient: Holder,
+    request: string,
+    user: string,
+  ): Promise<void>;
   /** Writes the request unless one is there under the same strategy and request id. */
   insertOrderRequest(strategy: string, requestId: string, agent: string, body: Json): Promise<void>;
   orderRequest(strategy: string, requestId: string): Promise<OrderRequestRow | null>;
@@ -330,9 +350,12 @@ export class PgConsoleTables implements ConsoleTables {
       enabled: boolean;
       approved_hash: string | null;
       approved_registration: string | null;
+      env: string | null;
     }>(
+      // `env` is read from the row as JSON, so a database the engine has not given the column
+      // yet reads as null rather than failing.
       "SELECT id, subaccount, kind, agent, config, item_public_key, enabled, approved_hash, " +
-        "approved_registration FROM strategies ORDER BY id",
+        "approved_registration, to_jsonb(s) ->> 'env' AS env FROM strategies s ORDER BY id",
     );
     return rows.map((r) => ({
       id: r.id,
@@ -344,6 +367,7 @@ export class PgConsoleTables implements ConsoleTables {
       enabled: r.enabled,
       approvedHash: r.approved_hash,
       approvedRegistration: r.approved_registration,
+      env: reportedEnv(r.env),
     }));
   }
 
@@ -553,6 +577,92 @@ export class PgConsoleTables implements ConsoleTables {
       [strategy],
     );
     return Object.fromEntries(rows.map((r) => [r.slot, r.in_use]));
+  }
+
+  async libraryKeys(): Promise<LibraryKey[]> {
+    type Row = {
+      key_id: string;
+      state: LibraryKey["state"];
+      reason: string | null;
+      uid: string | null;
+      okx_label: string | null;
+      env: string | null;
+      bound_strategy: string | null;
+      bound_slot: string | null;
+    };
+    // `env` as JSON, as in strategies(): a holder that does not report it yet reads as null.
+    const columns =
+      "key_id, state, reason, uid, okx_label, to_jsonb(l) ->> 'env' AS env, " +
+      "bound_strategy, bound_slot FROM library_status l";
+    const [read, trade, names] = await Promise.all([
+      this.rows<Row>(`SELECT ${columns}`),
+      this.store.execute(sql.raw(`SELECT ${columns}`)).then((r) => r.rows as Row[]),
+      this.rows<{ key_id: string; name: string; recipient: Holder }>(
+        "SELECT key_id, name, recipient FROM web.library_key_name",
+      ),
+    ]);
+    const named = new Map(names.map((n) => [`${n.recipient} ${n.key_id}`, n]));
+    const reported =
+      (holder: Holder) =>
+      (r: Row): LibraryKey => {
+        named.delete(`${holder} ${r.key_id}`);
+        return {
+          keyId: r.key_id.trim(),
+          holder,
+          name: null,
+          state: r.state,
+          reason: r.reason,
+          uid: r.uid === "" ? null : r.uid,
+          label: r.okx_label,
+          env: reportedEnv(r.env),
+          bound:
+            r.bound_strategy === null || r.bound_slot === null
+              ? null
+              : { strategy: r.bound_strategy, slot: r.bound_slot },
+        };
+      };
+    const all = new Map(names.map((n) => [`${n.recipient} ${n.key_id}`, n.name]));
+    const keys = [...read.map(reported("supervisor")), ...trade.map(reported("signer"))];
+    const pending = [...named.values()].map((n): LibraryKey => ({
+      keyId: n.key_id,
+      holder: n.recipient,
+      name: null,
+      state: "pending",
+      reason: null,
+      uid: null,
+      label: null,
+      env: null,
+      bound: null,
+    }));
+    return [...keys, ...pending].map((k) => ({
+      ...k,
+      name: all.get(`${k.holder} ${k.keyId}`) ?? null,
+    }));
+  }
+
+  async accountNames(): Promise<Record<string, string>> {
+    const rows = await this.rows<{ uid: string; name: string }>(
+      "SELECT DISTINCT ON (body->>'subaccount_uid') body->>'subaccount_uid' AS uid, " +
+        "body->>'subaccount' AS name FROM manifests WHERE body ? 'subaccount_uid' " +
+        "ORDER BY body->>'subaccount_uid', submitted_at DESC",
+    );
+    return Object.fromEntries(rows.map((r) => [r.uid, r.name]));
+  }
+
+  async nameLibraryKey(
+    keyId: string,
+    name: string,
+    recipient: Holder,
+    request: string,
+    user: string,
+  ): Promise<void> {
+    await this.main.query(
+      "INSERT INTO web.library_key_name (key_id, name, recipient, request, named_by) " +
+        "VALUES ($1, $2, $3, $4, $5) ON CONFLICT (key_id) DO UPDATE SET name = EXCLUDED.name, " +
+        "recipient = EXCLUDED.recipient, request = EXCLUDED.request, " +
+        "named_by = EXCLUDED.named_by, named_at = now()",
+      [keyId, name, recipient, request, user],
+    );
   }
 
   async storedBy(agent: string): Promise<number> {

@@ -66,7 +66,7 @@ def item(nonce: int = 7, **changes: Any) -> dict[str, Any]:
         (("action", "order", "size"), "-1"),
         (("expires_at",), "2026-12-08T09:15:00.5Z"),
         (("expires_at",), "2026-12-08T17:15:00+08:00"),
-        (("env",), "live"),
+        (("env",), "production"),
         (("nonce",), 2**53),
         (("strategy",), "../other"),
     ],

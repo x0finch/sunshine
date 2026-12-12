@@ -16,7 +16,11 @@ has '^  [0-9]+ passed, 0 failed' "the confinement self-test did not pass"
 hasnt '^  FAIL' "a confinement check failed"
 has 'without CAP_SYS_ADMIN: PASS' "hosted code ran without the confinement it needs"
 has 'rows holding a plaintext secret: 0 \(main\), 0 \(item store\)' "a plaintext secret in a database"
-has 'signer rows holding a plaintext secret: 0$' "a plaintext secret in the signer's database"
+has 'signer rows holding a plaintext secret: 0 \(vault\), 0 \(key library\)$' "a plaintext secret in the signer's database"
+has 'orders placed per account and environment \(#74\): .*agentremote/live=[1-9]' "the live strategy placed no order with its live key"
+has 'orders placed per account and environment \(#74\): .*sma/demo=[1-9]' "the demo seller placed no order with its demo key"
+hasnt 'orders placed per account and environment \(#74\): .*(agentremote/demo|sma/live)' "an order went to the other environment"
+has 'strategy environments \(#74\): .*Agent-Remote-001 live' "the remote strategy is not enabled for live"
 has 'engine role reading key requests: .*permission denied' "the engine's role reads key requests"
 has 'supervisor role reading fills: .*permission denied' "the supervisor's role reads fills"
 has "strategy processes' role .* reading sealed keys: .*permission denied" "a strategy's role reads sealed keys"
@@ -49,6 +53,9 @@ has '^  Agent-Remote-001 closed from its page: 平仓 · 签名机：已生效 �
   "close now did not reach the venue without an approval, or did not pause the strategy"
 has "^  Agent-Remote-001's orders page shows the close let through$" \
   "the orders page does not show the close as let through"
+has '^  the seller holds a position: its 下线 is disabled$' \
+  "a strategy holding a position could be taken off"
+has '^  Agent-Remote-001 taken off once flat$' "the flat strategy was not taken off"
 has '^  dark mode \(#72\) approval page: .*readable: yes$' \
   "the approval page is not readable in dark mode, or did not switch to it"
 has '^  dark mode \(#72\) run board: .*readable: yes$' \

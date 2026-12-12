@@ -240,6 +240,7 @@ describe("an agent with a token a human issued", () => {
         approvedManifest: null,
         itemPublicKey: null,
         enabled: false,
+        env: "demo",
         running: false,
         state: { state: "draft", slots: [] },
       },

@@ -89,7 +89,7 @@ def _client(item_store: str, strategy: str = "Agent-001") -> ItemClient:
         strategy,
         KEY,
         RECEIPT_KEY.public_key(),
-        "preview",
+        "demo",
         "agent",
         now=lambda: NOW,
         slot="main-trade",
@@ -763,6 +763,64 @@ def test_key_bindings_survive_a_restart_and_the_console_only_reads_them(main_db:
                 "INSERT INTO key_bindings (strategy, slot, key_id, request, bound_at) "
                 f"VALUES ('Other-001', 'alt-read', '{'ef' * 32}', '{'cd' * 32}', now())"
             )
+
+
+def test_each_strategys_environment_and_its_keys_are_kept_and_only_the_supervisor_sets_them(
+    main_db: str,
+) -> None:
+    from arb.supervisor.envelope import ApiKey
+    from arb.supervisor.library import PgLibraryTables
+    from arb.supervisor.secrets import PgSecretTables, SecretStore
+    from arb.supervisor.strategies import PgStrategyTables
+    from tests.test_key_bindings import READ_API, Clock, Strategies, Supervisor, Venue
+    from tests.test_supervisor import MemorySecrets, SoftPasskey
+
+    migrate(main_db)
+    with psycopg.connect(_as(main_db, "arb_console"), autocommit=True) as conn:
+        for sid in ("Demo-001", "Live-001"):
+            conn.execute(
+                "INSERT INTO strategies (id, subaccount, strategy_path, config_path, config, "
+                "kind, agent) VALUES (%s, %s, 'agent', 'agent', '{}', 'agent', 'agt_1')",
+                (sid, f"sub-{sid}"),
+            )
+    supervisor = PgStrategyTables(_as(main_db, "arb_supervisor"))
+    # A row from before: demo, as everything ran then.
+    assert {s.id: s.env for s in supervisor.rows()} == {"Demo-001": "demo", "Live-001": "demo"}
+    supervisor.set_enabled("Live-001", True, "ab" * 32, "cd" * 32, "live")
+    supervisor.set_enabled("Demo-001", True, "ef" * 32, "12" * 32, "demo")
+    # A disable keeps the environment its enable chose.
+    supervisor.set_enabled("Live-001", False, "ab" * 32, None)
+    rows = {s.id: (s.enabled, s.env) for s in supervisor.rows()}
+    assert rows == {"Demo-001": (True, "demo"), "Live-001": (False, "live")}
+    with (
+        psycopg.connect(_as(main_db, "arb_supervisor"), autocommit=True) as conn,
+        pytest.raises(psycopg.errors.CheckViolation),
+    ):
+        conn.execute("UPDATE strategies SET env = 'release' WHERE id = 'Demo-001'")
+    with psycopg.connect(_as(main_db, "arb_console"), autocommit=True) as conn:
+        shown = conn.execute("SELECT id, env FROM strategies ORDER BY 1").fetchall()
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute("UPDATE strategies SET env = 'live'")
+    assert shown == [("Demo-001", "demo"), ("Live-001", "live")]
+
+    # A version 2 key is held with the environment its check found.
+    store = SecretStore(PgSecretTables(_as(main_db, "arb_supervisor")), "22" * 32)
+    store.put_read_key("Live-001", ApiKey("k", "s", "p"), "ab" * 32, "main-read", "live")
+    assert store.read_key_env("Live-001", "main-read") == "live"
+    # A library key's status shows it, and the console reads it.
+    s = Supervisor(
+        PgLibraryTables(_as(main_db, "arb_supervisor")),
+        MemorySecrets(),
+        SoftPasskey(),
+        Venue(),
+        Strategies(),
+        Clock(),
+    )
+    kid = s.add(READ_API)
+    assert s.restart().status(kid)["reported"]["env"] == "demo"  # type: ignore[index]
+    with psycopg.connect(_as(main_db, "arb_console"), autocommit=True) as conn:
+        env = conn.execute("SELECT env FROM library_status WHERE key_id = %s", (kid,)).fetchone()
+    assert env == ("demo",)
 
 
 def test_the_supervisor_reads_close_requests_and_undos_and_alone_pauses_and_closes(

@@ -117,6 +117,10 @@
           "type": "string",
           "maxLength": 100
         },
+        "env": {
+          "description": "The OKX environment whose endpoint answered: the holder asks live first and demo only when live answers 50101 (the key is not for this environment). A demo key fits only a demo strategy's slot, a live key only a live one's. Absent from a status written before 2026-12-12; the next check fills it.",
+          "enum": ["demo", "live"]
+        },
         "acct_type": {
           "description": "OKX `type`: 0 main account, 1 standard subaccount, other values managed or custody subaccounts.",
           "type": "string",
