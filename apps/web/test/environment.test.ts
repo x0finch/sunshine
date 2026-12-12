@@ -55,6 +55,7 @@ function key(over: Partial<LibraryKey> & Pick<LibraryKey, "keyId" | "holder">): 
     uid: manifest.subaccount_uid,
     label: null,
     env: "demo",
+    ipBound: true,
     bound: null,
     ...over,
   };

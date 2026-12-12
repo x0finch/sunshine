@@ -324,11 +324,12 @@ not carried over; a slot once bound never uses its version 2 key again.
   recipient), addressed to the signer, not expired, expiring at most 15 minutes ahead
   (`MAX_LIFETIME_MS`, as for a registration; the console gives 10), its id not used before
   (`vault_used`),
-  the passkey over the id. For an add then: the signer's egress IPs are configured, the
+  the passkey over the id. For an add then: the
   envelope opens, the SHA-256 of its API key is the `key_id` (`openedKeyProblem`), and OKX
   (`GET /api/v5/account/config`, with the key) answers. The key is refused when it is a main
-  account's key (`uid` empty or equal to `mainUid`), can withdraw, cannot trade, is bound to
-  no IP, or its bound IPs, as a set, are not exactly the signer's egress IPs. A read-only key
+  account's key (`uid` empty or equal to `mainUid`), can withdraw, or cannot trade; and, with
+  the signer's egress IPs configured, when it is bound to no IP or its bound IPs, as a set, are
+  not exactly those, or, without them, when it is bound to any IP. A read-only key
   sealed to the signer is refused as one that cannot trade.
 - **Definite OKX errors.** `OkxVenue.keyCheck` tells three answers apart: the key's account;
   an error code listed in `contracts/okx_key_errors.json` (quoted from OKX's API documentation,
@@ -341,9 +342,13 @@ not carried over; a slot once bound never uses its version 2 key again.
   and 50119 are listed.
 - **Egress IPs.** `SIGNER_EGRESS_IPS` (comma-separated; `egress_ips` in a config file) names
   the addresses the signer reaches OKX from. A value that is not an IP address stops the
-  start. While it is not set, every add is refused ("the signer's egress IPs are not
-  configured") without opening the envelope or asking OKX, and the start says so on standard
-  error. Key request version 2 does not use it.
+  start. Binding a trade key to an IP is the human's choice (maintainer, 2026-12-12): while
+  the value is not set, the signer takes only trade keys bound to no IP (one bound to some IP
+  is refused: "the key is bound to an IP, but the signer's egress IPs are not configured"), the
+  start says so on standard error, and the console shows such a key as 未绑 IP. Set it, and a key
+  bound to no IP is refused at its next re-check. A trade key bound to no IP can be used from
+  anywhere if it leaks, and OKX deletes one after 14 days without use (OKX API FAQ); the
+  hourly re-check calls a private endpoint with it. Key request version 2 does not use it.
 - **No hold.** A library add is not held in Telegram: it puts the key in no slot. The binding
   that does is held, like a key request.
 - **Stored.** An add that passes is sealed with AES-256-GCM under `SIGNER_MASTER_KEY`, with
@@ -428,7 +433,7 @@ binding already applied here (late, or delivered twice) is taken away with an al
   binding as `key_request`. Items for a slot with a binding not settled yet wait.
 - **Applied.** After the hold every check runs again, then OKX is asked about each key: it
   must be a trade key of the manifest's `subaccount_uid`, not a main account's, never
-  withdraw, bound to exactly the egress IPs. All slots or none: one refusal refuses the
+  withdraw, bound to IPs as **Egress IPs** above says. All slots or none: one refusal refuses the
   binding. Then, in one transaction, an `applied` receipt per slot (`trade key <fingerprint>
   bound to <slot>`), the bindings (the signer's own table `bindings`, one row per strategy and
   slot, a key in at most one slot in force), the keys' entries and the used mark; only then do
@@ -465,13 +470,13 @@ binding already applied here (late, or delivered twice) is taken away with an al
 - **Re-check.** Every `stored` library key is asked about once an hour (`recheckMs`; the first
   tick after a start asks at once). A key OKX answers with an error code of
   `okx_key_errors.json` (revoked at OKX, say), or that can withdraw, is a main account's,
-  cannot trade, is not bound to exactly the egress IPs, whose `uid` changed since it was added,
+  cannot trade, is not bound to IPs as **Egress IPs** above says, whose `uid` changed since it was added,
   or (bound) is not of its slot's `subaccount_uid`, becomes `venue_refused`: at once its
   binding ends, its status says so, an alert goes out and its slot places nothing more (it
   keeps cancelling and querying, above). It is used again only through a new passkey-signed
   binding (or a new add). A venue that does not answer changes nothing but the status's check
   time and reason ("OKX did not answer the last re-check"), alerting once; the key stays in
-  use. While the egress IPs are not configured, bound keys place nothing but are not refused.
+  use.
 - **Restart.** Bindings are read from the signer's own database before key intake starts. Each
   binding in force is put in use only once OKX answers that the key still fits its slot (as
   version 2 keys are since PR #65). Since the signer's orders are not loaded yet, a key that

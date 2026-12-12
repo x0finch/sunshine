@@ -12,7 +12,9 @@ funds; `sunshine-sandbox` paper-trades candidate strategies on live market data.
 2. **Never touch secrets.** Do not read, print or commit API keys or passphrases. Each
    strategy has two exchange keys, both entered by a human in the web console and
    encrypted in the browser. The trade key is held and decrypted only by the signing
-   machine and is bound to its egress IP; the read-only key is decrypted by the process
+   machine. Binding it to the signing machine's egress IP is the human's choice: once the
+   signing machine's egress IPs are configured, it takes only trade keys bound to exactly
+   those; until then, only trade keys bound to no IP. The read-only key is decrypted by the process
    manager, which hands each live strategy process its own key only. Master keys arrive
    only through environment variables; `.env` stays in `.gitignore`. Writing or replacing
    a key needs a passkey-signed approval. No other component, the web layer included, ever

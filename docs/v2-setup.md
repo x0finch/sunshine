@@ -203,14 +203,18 @@ rather than deleting it, or browsers keep the old one.
 2. Secrets: `ITEM_STORE_URL` (as `item_signer`, direct address) and `SIGNER_DB_URL` (its own
    database as `signer_state`), both staged by **Release**; `SIGNER_MASTER_KEY`,
    `SIGNER_INTAKE_KEY`, `SIGNER_RECEIPT_KEY_SEED`, optionally `SIGNER_HEARTBEAT_URL`.
-3. Give the signer a static egress IP (Fly's documentation on egress IPs) so the trade
-   key can be bound to it. Then set `SIGNER_EGRESS_IPS` on the signer to that address (more
-   than one: comma-separated), for example `flyctl secrets set -a sunshine-signer
+3. Optional: bind the trade keys to the signer's IP. Without it, add trade keys bound to no IP
+   at OKX; the signer takes them and the console shows them as 未绑 IP. Such a key can be used
+   from anywhere if it leaks, and OKX deletes one after 14 days without use. To bind: give the
+   signer a static egress IP (`fly ips allocate-egress --app sunshine-signer -r sin`, Fly's
+   documentation on egress IPs), then set `SIGNER_EGRESS_IPS` on the signer to its IPv4 address
+   (more than one: comma-separated), for example `flyctl secrets set -a sunshine-signer
    SIGNER_EGRESS_IPS=203.0.113.7`. It is not a secret; a Fly secret is simply where the
-   signer's other settings already are. A trade key added to the key library must be bound at
-   OKX to exactly these addresses, no more and no fewer, or the signer refuses it; while the
-   value is not set, the signer refuses every key library add (`docs/signer.md`, "The key
-   library"). Change it, and rebind the keys at OKX, whenever the egress IP changes. **Release** deploys it (section 2); the command in `apps/signer/fly.toml` deploys it by hand.
+   signer's other settings already are. From then on a trade key must be bound at OKX to
+   exactly these addresses, no more and no fewer, or the signer refuses it, and keys bound to
+   no IP are refused at their next re-check (`docs/signer.md`, "The key library"). Change it,
+   and rebind the keys at OKX, whenever the egress IP changes. **Release** deploys it (section
+   2); the command in `apps/signer/fly.toml` deploys it by hand.
 4. The signer's own Telegram bot (`docs/signer.md`, "Telegram"). In Telegram, ask
    @BotFather for a new bot (`/newbot`); it is the signer's alone, never the engine's.
    Create a private group or use a direct chat with the bot, send it one message, and read

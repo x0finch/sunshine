@@ -41,7 +41,10 @@ export interface LibraryIntakeDeps {
   venues: VenueBook;
   intakeKey: KeyObject;
   passkey: PasskeyConfig | null;
-  /** The configured egress IPs; null when none is configured, and then every add is refused. */
+  /**
+   * The configured egress IPs; null when none is configured, and then only keys bound to no IP
+   * are taken.
+   */
   egressIps: readonly string[] | null;
   alerts: Alerts;
   now: () => Date;
@@ -303,11 +306,7 @@ export class LibraryIntake {
     now: Date,
     refuse: (reason: string, markUsed?: boolean, reported?: Reported | null) => Outcome,
   ): Promise<Outcome> {
-    // Fail closed: without the egress IPs no key's bound IPs can be checked.
     const egress = this.deps.egressIps;
-    if (egress === null || egress.length === 0) {
-      return refuse("the signer's egress IPs are not configured", true);
-    }
     let key: ApiKey;
     try {
       key = openEnvelope(envelope, this.deps.intakeKey, "signer");
