@@ -219,7 +219,7 @@ supervisor (each with its own refusals and alerts):
 - an add is refused unless the venue answers for the key, its `uid` is not empty and is not
   its `mainUid` (no main account's key enters the library), and it cannot withdraw. The signer
   also requires `trade` and that the key's bound IPs are exactly the signer's configured
-  egress IPs; the supervisor requires `read_only` and no `trade`. A refusal is a `refused`
+  egress IPs, or, while none is configured, that it is bound to no IP; the supervisor requires `read_only` and no `trade`. A refusal is a `refused`
   status with its reason, which names the check and nothing of the key;
 - the venue "answers" with the key's account, or with one of the error codes in
   `okx_key_errors.json` (quoted from OKX's API documentation: the key is unknown, deleted,

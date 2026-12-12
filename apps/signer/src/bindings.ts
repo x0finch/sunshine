@@ -78,7 +78,7 @@ export interface KeyBindingsDeps {
   /** Where a bound key is put in use for its slot, keyed `subaccount/slot` as before. */
   venues: VenueBook;
   passkey: PasskeyConfig | null;
-  /** The configured egress IPs; null when none is, and then no bound key is put in use. */
+  /** The configured egress IPs; null when none is, and then only keys bound to no IP are used. */
   egressIps: readonly string[] | null;
   /** The approved manifest of a strategy that is live here, or null: only these are bound. */
   liveManifest: (strategy: string) => Manifest | null;
@@ -125,8 +125,6 @@ type Judged =
   | { kind: "fits"; config: KeyConfig }
   /** OKX did not answer: nothing changes. */
   | { kind: "none"; reason: string }
-  /** The signer cannot check it (no egress IPs): out of use, not the key's fault. */
-  | { kind: "unchecked"; reason: string }
   /** A definite answer that the key may not fill the slot; `config` when OKX gave one. */
   | { kind: "refused"; reason: string; config: KeyConfig | null };
 
@@ -1051,9 +1049,6 @@ export class KeyBindings {
     }
     const config = answer.config;
     const egress = this.deps.egressIps;
-    if (egress === null || egress.length === 0) {
-      return judged({ kind: "unchecked", reason: "the signer's egress IPs are not configured" });
-    }
     const before = (entry.reported as { uid?: unknown } | null)?.uid;
     const strategyEnv = manifest === undefined ? null : this.deps.envOf(manifest.id);
     const refusal =
@@ -1140,12 +1135,6 @@ export class KeyBindings {
         continue;
       }
       this.unanswered.delete(entry.keyId);
-      if (judged.kind === "unchecked") {
-        // Not the key's fault: out of use while the signer cannot check it, not refused.
-        if (name !== null && bound !== null) this.retire(name, bound);
-        await this.note(entry, judged.reason, now);
-        continue;
-      }
       if (judged.kind === "refused") {
         const refused = this.refusedEntry(entry, judged, now);
         if (bound !== null) {
