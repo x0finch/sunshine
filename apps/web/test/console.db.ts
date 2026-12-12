@@ -2057,6 +2057,8 @@ describe("where a strategy trades, and the key library (2026-12-12)", () => {
       ["supervisor", hex("1")],
     ]);
     expect(offered("live")).toEqual(["没有实盘交易密钥", ["supervisor", hex("3")]]);
+    // OKX reported the trade key bound to no IP, which the library page shows (未绑 IP).
+    expect(keys.find((k) => k.keyId === hex("2"))?.ipBound).toBe(false);
   });
 
   test("binds the keys the enable showed, one row per slot for its holder, while the enable waits", async () => {

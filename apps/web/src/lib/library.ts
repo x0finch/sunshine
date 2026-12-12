@@ -30,6 +30,11 @@ export interface LibraryKey {
   /** The note the human gave the key at OKX. */
   label: string | null;
   env: Env | null;
+  /**
+   * Whether OKX reported the key bound to an IP; null until it answered. A trade key may be
+   * bound to none while the signer's egress IPs are not configured.
+   */
+  ipBound: boolean | null;
   bound: { strategy: string; slot: string } | null;
 }
 

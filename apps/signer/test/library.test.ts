@@ -385,11 +385,20 @@ describe("the key library at the signer: an add", () => {
     expect(t.store.status.get(ID)?.state).toBe("stored");
   });
 
-  it("refuses every add while the signer's egress IPs are not configured, before asking OKX", async () => {
+  it("takes a key bound to no IP while the signer's egress IPs are not configured", async () => {
+    const t = await setup({ egressIps: null });
+    t.venue.answer = { ...SUBACCOUNT, ip: "" };
+    t.add();
+    await t.library.tick();
+    expect(t.store.status.get(ID)?.state).toBe("stored");
+    expect(t.store.status.get(ID)?.reported?.ip).toEqual([]);
+  });
+
+  it("refuses a key bound to an IP while the signer's egress IPs are not configured", async () => {
     const t = await setup({ egressIps: null });
     t.add();
-    await refused(t, "the signer's egress IPs are not configured");
-    expect(t.calls).toEqual([]);
+    await refused(t, "the key is bound to an IP, but the signer's egress IPs are not configured");
+    expect(t.calls).toEqual(["/api/v5/account/config"]);
   });
 
   it("refuses an envelope holding another key than the key id names, without asking OKX", async () => {

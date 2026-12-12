@@ -587,12 +587,13 @@ export class PgConsoleTables implements ConsoleTables {
       uid: string | null;
       okx_label: string | null;
       env: string | null;
+      ip: string[] | null;
       bound_strategy: string | null;
       bound_slot: string | null;
     };
     // `env` as JSON, as in strategies(): a holder that does not report it yet reads as null.
     const columns =
-      "key_id, state, reason, uid, okx_label, to_jsonb(l) ->> 'env' AS env, " +
+      "key_id, state, reason, uid, okx_label, to_jsonb(l) ->> 'env' AS env, ip, " +
       "bound_strategy, bound_slot FROM library_status l";
     const [read, trade, names] = await Promise.all([
       this.rows<Row>(`SELECT ${columns}`),
@@ -615,6 +616,7 @@ export class PgConsoleTables implements ConsoleTables {
           uid: r.uid === "" ? null : r.uid,
           label: r.okx_label,
           env: reportedEnv(r.env),
+          ipBound: r.ip === null ? null : r.ip.length > 0,
           bound:
             r.bound_strategy === null || r.bound_slot === null
               ? null
@@ -632,6 +634,7 @@ export class PgConsoleTables implements ConsoleTables {
       uid: null,
       label: null,
       env: null,
+      ipBound: null,
       bound: null,
     }));
     return [...keys, ...pending].map((k) => ({

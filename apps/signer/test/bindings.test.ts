@@ -169,6 +169,8 @@ let b: KeyBindings;
 let pos = 0;
 let registrations = 0;
 let enabled: Manifest | null = null;
+/** The signer's configured egress IPs; null as when SIGNER_EGRESS_IPS is not set. */
+let egressIps: string[] | null = [EGRESS];
 
 /** The signer process and its intakes, as main.ts opens them; call again to restart. */
 function open(): void {
@@ -189,7 +191,7 @@ function open(): void {
     masterKey: MASTER,
     venues,
     passkey: passkey.config,
-    egressIps: [EGRESS],
+    egressIps,
     liveManifest: (name) => s.manifest(name),
     envOf: (name) => s.registration(name)?.env ?? null,
     approved: () => w.db.approved(),
@@ -227,7 +229,7 @@ function open(): void {
     venues,
     intakeKey: intake.privateKey,
     passkey: passkey.config,
-    egressIps: [EGRESS],
+    egressIps,
     alerts: alert,
     now: () => w.clock.now,
     telegram: w.bot,
@@ -445,6 +447,7 @@ beforeEach(async () => {
   pos = 0;
   registrations = 0;
   enabled = null;
+  egressIps = [EGRESS];
   await restart();
 });
 
@@ -457,6 +460,22 @@ async function enabledWithA(manifest: Manifest = MANIFEST): Promise<void> {
 }
 
 describe("a trade slot bound to a library key", () => {
+  it("bound to no IP while the signer's egress IPs are not configured, sends the slot's orders", async () => {
+    egressIps = null;
+    await restart();
+    okx.accounts.set(A.apiKey, { ...SUB, label: "sun-a", ip: "" });
+    await enabledWithA();
+    bind({ "main-trade": ID_A });
+    await tick();
+    later(HOLD);
+    await tick();
+    expect(await orderWith()).toBe(A.apiKey);
+    // The hourly re-check keeps it in use.
+    later(HOUR);
+    await tick();
+    expect(await orderWith()).toBe(A.apiKey);
+  });
+
   it("sends the slot's orders with the library key after the hold, and refuses them before", async () => {
     await enabledWithA();
     expect(await orderWith()).toBe(NO_KEY);

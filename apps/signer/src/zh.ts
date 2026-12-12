@@ -96,9 +96,10 @@ export const ENV: Record<string, string> = {
 };
 const envName = (env: string) => ENV[env] ?? env;
 
-export const started = (holdSeconds: number, passkey = true) =>
+export const started = (holdSeconds: number, passkey = true, egress = true) =>
   `签名机已启动，批准后等待 ${holdSeconds} 秒再下单。` +
-  (passkey ? "" : "\n尚未配置通行密钥：所有批准一律拒绝。配置后重启签名机。");
+  (passkey ? "" : "\n尚未配置通行密钥：所有批准一律拒绝。配置后重启签名机。") +
+  (egress ? "" : "\n未配置出口 IP：只收未绑 IP 的交易密钥。");
 
 const holdLine = (holdSeconds: number) => `已验证。${holdSeconds} 秒后生效，可撤销或立即生效。`;
 

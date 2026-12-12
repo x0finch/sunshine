@@ -61,6 +61,7 @@ function Group(props: { group: KeyGroup }) {
                 title={k.reason ?? undefined}
               >
                 {STATE_WORD[k.state]}
+                {k.holder === "signer" && k.ipBound === false && " · 未绑 IP"}
               </span>
             </Td>
             <Td className={cn(PHONE.meta, "lg:justify-end")}>

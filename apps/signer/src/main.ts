@@ -199,7 +199,9 @@ async function open() {
   console.log(`signer started; halted=${s.halted ?? "no"}`);
   if (config.passkey === null) console.log("no passkey configured: every approval is refused");
   if (config.egressIps === null) {
-    console.log("no egress IPs configured (SIGNER_EGRESS_IPS): every key library add is refused");
+    console.log(
+      "no egress IPs configured (SIGNER_EGRESS_IPS): only trade keys bound to no IP are taken",
+    );
   }
   // For the console's passkey page only; nothing reads it back.
   store
@@ -259,7 +261,7 @@ async function run(): Promise<void> {
   }
 }
 
-bot?.send(started(config.holdMs / 1000, config.passkey !== null));
+bot?.send(started(config.holdMs / 1000, config.passkey !== null, config.egressIps !== null));
 await run();
 await store
   .listen(() => void run())

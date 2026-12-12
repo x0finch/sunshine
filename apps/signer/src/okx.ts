@@ -420,13 +420,15 @@ export const listOf = (text: string): string[] => [
 
 /**
  * Why a key sealed to the signer must not enter the key library, or null. It must be a
- * subaccount's, trade, never withdraw, and be bound to exactly the IPs the signer leaves from:
- * a key also bound elsewhere could trade from there. Nothing of the key, nor any value the venue
- * reported, is in the reason.
+ * subaccount's, trade, never withdraw. With the signer's egress IPs configured it must be bound
+ * to exactly those: a key also bound elsewhere could trade from there. Without them the IP
+ * binding is the human's choice (maintainer, 2026-12-12): a key bound to no IP is taken, and one
+ * bound to some IP is refused, since the signer cannot tell that it would be let through. Nothing
+ * of the key, nor any value the venue reported, is in the reason.
  */
 export function libraryKeyRefusal(
   config: KeyConfig | null,
-  egressIps: readonly string[],
+  egressIps: readonly string[] | null,
 ): string | null {
   if (config === null) return "OKX did not answer the key check";
   if (config.uid === "" || config.uid === config.mainUid) return "the key is a main account's key";
@@ -434,6 +436,11 @@ export function libraryKeyRefusal(
   if (perms.includes("withdraw")) return "the key can withdraw";
   if (!perms.includes("trade")) return "the key cannot trade";
   const bound = listOf(config.ip.toLowerCase());
+  if (egressIps === null || egressIps.length === 0) {
+    return bound.length === 0
+      ? null
+      : "the key is bound to an IP, but the signer's egress IPs are not configured";
+  }
   if (bound.length === 0) return "the key is not bound to an IP";
   const egress = new Set(egressIps.map((ip) => ip.toLowerCase()));
   if (bound.length !== egress.size || !bound.every((ip) => egress.has(ip))) {
