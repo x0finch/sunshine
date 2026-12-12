@@ -8,9 +8,6 @@ primary_region = "sin"
 kill_signal = "SIGTERM"
 kill_timeout = 30
 
-[env]
-SIGNER_ENV = "demo"
-
 [[restart]]
 policy = "always"
 

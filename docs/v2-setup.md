@@ -195,8 +195,9 @@ rather than deleting it, or browsers keep the old one.
 
 ## 5. Signer (`sunshine-signer`)
 
-1. The signer has no volume and no config file. `fly.toml` sets `SIGNER_ENV`. Once you have
-   a passkey (step 3), set the secret `APPROVAL_PASSKEY` to the same JSON as on the engine;
+1. The signer has no volume and no config file, and no environment of its own: each
+   strategy is demo or live as you choose when you enable it, and one signer serves both.
+   Once you have a passkey (step 3), set the secret `APPROVAL_PASSKEY` to the same JSON as on the engine;
    until then the signer runs and refuses every approval. It has no limits of its own: each
    strategy's limits come from its passkey-approved manifest, and the signer enforces them.
 2. Secrets: `ITEM_STORE_URL` (as `item_signer`, direct address) and `SIGNER_DB_URL` (its own
@@ -259,7 +260,10 @@ bound to the engine's egress IP. The console's key pages do not repeat this; the
 the supervisor check it and refuse a key that is anything else, or that belongs to an
 account other than the manifest's subaccount UID. A refused read key is shown on the
 **密钥** page with the reason (拒绝原因) and sent as an alert; a refused trade key is the
-signer's receipt and Telegram message. Start with demo-trading keys (`ARB_ENV=demo`, signer `SIGNER_ENV=demo`).
+signer's receipt and Telegram message. A key's environment is not entered: its holder asks
+OKX's live endpoint first and the demo one when live answers 50101, and shows the result
+(模拟盘 or 实盘) beside the key. A slot of a strategy enabled for demo takes only a demo key,
+one enabled for live only a live key. Start with demo-trading keys and a demo enable.
 
 On the console's **密钥** (keys) page, find the strategy's subaccount and choose **录入密钥**
 in a slot's **⋯** menu (or open the strategy and press **录入密钥**). The dialog has one tab
@@ -348,10 +352,9 @@ To move the money strategy onto the template:
    it places nothing more.
 3. Make the subaccount flat: in OKX, `sma` holds no position and no working order. Close or
    cancel by hand whatever is left (above).
-4. Set `ARB_ENV=live` on the engine (`apps/engine/fly.v2.toml`, `[env]`, then a deploy you
-   approve), so the supervisor and the strategy read OKX's live endpoints, not the demo ones.
+4. Nothing to set on the engine or the signer: the environment is the strategy's own.
 5. On the console's **策略** page, **新建策略** with id, subaccount `sma`, the settings and
-   limits; **提交审核**, read the review page and **用通行密钥批准并上线**. The signer holds
+   limits; **提交审核**, read the review page, choose **实盘** and **用通行密钥启用实盘**. The signer holds
    the registration, then applies it.
 6. On the **密钥** page enter the subaccount's new trade and read keys (made as above, live
    keys this time) and approve them with your passkey. The strategy starts once its read
@@ -888,8 +891,8 @@ it to its node with `ImportableStrategyConfig`, as the built-in strategies are l
   (`decision`); when that memory cannot be read it does not decide. Its decisions and its
   own alerts reach the chat through `notify`. After a restart it cancels every order still
   working in its node (an open may still wait for its approval) and decides only once the
-  warden has confirmed each. It reads OKX's demo endpoints unless `ARB_ENV=live`; the live
-  app's supervisor must set `ARB_ENV=live`, which it passes on to the strategy.
+  warden has confirmed each. It reads the endpoints of the environment its enable chose
+  (demo or live), which the supervisor passes on to the strategy.
   Its chaser steps, and spends its patience (`open_timeout_secs`), only while its order is
   at the venue, as the signer's receipts tell it; a new price is a reprice of the same open
   (`modify_order`), which waits for your approval like any item, so while every order needs

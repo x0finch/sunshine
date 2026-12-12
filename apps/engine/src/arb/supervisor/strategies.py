@@ -45,10 +45,18 @@ class Strategy:
     agent: str | None = None
     # The registration the supervisor applied for `approved_hash`; kept after a disable too.
     approved_registration: str | None = None
+    # The OKX environment its applied enable chose; kept after a disable, replaced by the next
+    # enable. What it trades in only while it is enabled.
+    env: str = "demo"
+
+    def live_env(self) -> str | None:
+        """The environment it is enabled for, or None while it is taken off."""
+        return self.env if self.enabled else None
 
     def run_hash(self) -> str:
-        """What a running child was started with: a change restarts it."""
-        return self.approved_hash or ""
+        """What a running child was started with: a change restarts it. The environment too:
+        a take-off and an enable for the other environment, applied in one pass, keep the hash."""
+        return f"{self.approved_hash or ''}@{self.env}"
 
     def runnable(self) -> bool:
         # A `rule` row belongs to the retired version 1 path: nothing runs it. Otherwise it
@@ -58,7 +66,7 @@ class Strategy:
 
 _COLUMNS = (
     "id, subaccount, strategy_path, config_path, config, item_public_key, enabled, approved_hash, "
-    "kind, agent, approved_registration"
+    "kind, agent, approved_registration, env"
 )
 
 
@@ -72,7 +80,12 @@ class StrategyTables(Protocol):
     def rows(self) -> list[Strategy]: ...
     def set_public_key(self, strategy: str, public_key: str) -> None: ...
     def set_enabled(
-        self, strategy: str, enabled: bool, approved_hash: str | None, registration: str | None
+        self,
+        strategy: str,
+        enabled: bool,
+        approved_hash: str | None,
+        registration: str | None,
+        env: str | None = None,
     ) -> None: ...
 
 
@@ -94,15 +107,21 @@ class PgStrategyTables:
             )
 
     def set_enabled(
-        self, strategy: str, enabled: bool, approved_hash: str | None, registration: str | None
+        self,
+        strategy: str,
+        enabled: bool,
+        approved_hash: str | None,
+        registration: str | None,
+        env: str | None = None,
     ) -> None:
-        """`registration` names an applied enable; None (a disable) keeps the one recorded."""
+        """`registration` and `env` come with an applied enable; None (a disable) keeps those
+        recorded."""
         with psycopg.connect(self._dsn) as conn:
             conn.execute(
                 "UPDATE strategies SET enabled=%s, approved_hash=%s, "
-                "approved_registration=COALESCE(%s, approved_registration), updated_at=now() "
-                "WHERE id=%s",
-                (enabled, approved_hash, registration, strategy),
+                "approved_registration=COALESCE(%s, approved_registration), "
+                "env=COALESCE(%s, env), updated_at=now() WHERE id=%s",
+                (enabled, approved_hash, registration, env, strategy),
             )
 
 
@@ -299,6 +318,7 @@ class StrategyBook:
                         strategy.approved_hash,
                         subaccount_owner(strategy, current.values()),
                         held_manifests(current.values(), self._manifests),
+                        strategy.live_env(),
                     )
                 reason = check_registration_v2(
                     row.id,
@@ -320,8 +340,17 @@ class StrategyBook:
             # The manifest last approved stays named after a disable: the next version must
             # replace it, and an older approval cannot come back.
             approved = manifest_hash(row.body["manifest"]) if enable else strategy.approved_hash
-            self._strategies.set_enabled(strategy.id, enable, approved, row.id if enable else None)
-            log.warning(f"registration {row.id[:12]}: {strategy.id} {'live' if enable else 'off'}")
+            self._strategies.set_enabled(
+                strategy.id,
+                enable,
+                approved,
+                row.id if enable else None,
+                row.body["env"] if enable else None,
+            )
+            log.warning(
+                f"registration {row.id[:12]}: {strategy.id} "
+                + (f"enabled for {row.body['env']}" if enable else "off")
+            )
         return {s.id: s for s in self._strategies.rows() if s.runnable() and self._runs(s)}
 
     def _runs(self, s: Strategy) -> bool:
@@ -329,6 +358,21 @@ class StrategyBook:
         rid = s.approved_registration
         approval = None if rid is None or self._decisions is None else self._decisions.of(rid)
         return runs(Facts(enabled=s.enabled, approved=s.approved_hash, approval=approval))
+
+    def registration_pending(self, strategy: str) -> bool:
+        """Whether the item store holds a registration for the strategy that no pass has
+        decided yet: one stored after the last `tick` read the registrations."""
+        return any(
+            isinstance(r.body, dict) and r.body.get("strategy") == strategy
+            for r in self._registrations.after(self._pos)
+        )
+
+    def env_of(self, strategy: str) -> str | None:
+        """The OKX environment an enabled agent strategy trades in; None while it is off."""
+        for s in self._strategies.rows():
+            if s.id == strategy and s.kind == "agent":
+                return s.live_env()
+        return None
 
     def put_live(self, strategy: str) -> bool:
         """Whether this is an agent strategy put live, running or not."""
@@ -358,7 +402,7 @@ class StrategyBook:
 def plan(
     wanted: Mapping[str, Strategy], running: Mapping[str, str]
 ) -> tuple[list[str], list[Strategy]]:
-    """Which children to stop and which to start; `running` maps each to its approved hash."""
+    """Which children to stop and which to start; `running` maps each to its `run_hash`."""
     stops = [
         name
         for name, approved in running.items()

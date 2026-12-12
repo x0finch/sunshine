@@ -1,9 +1,12 @@
-import { StatefulButton, buttonVariants } from "@sunshine/ui/components/motion/button";
+import { Button, buttonVariants } from "@sunshine/ui/components/motion/button";
 import { Fingerprint } from "@sunshine/ui/icons";
 import { Link, createFileRoute, useRouter } from "@tanstack/react-router";
 import { Fragment, useEffect, useState } from "react";
 import { Badge, STATE_TONE } from "@/components/badge";
 import { Code, Diff } from "@/components/code";
+import { Dialog } from "@/components/dialog";
+import { BindView, sendBinding } from "@/components/bind-keys";
+import { EnableView } from "@/components/enable-view";
 import { ActionBar, DetailHead, Section } from "@/components/page";
 import { Reject, RejectedRows } from "@/components/reject";
 import { Row, Rows } from "@/components/rows";
@@ -13,14 +16,29 @@ import { agentLabel } from "@/lib/enable-row";
 import { MODE, limitLines, slotLines, type Change } from "@/lib/manifest";
 import { buildEnableV2 } from "@/lib/registration-v2";
 import { review, type Review } from "@/lib/review";
-import { getReview, rejectManifest, submitRegistration, type Json } from "@/lib/server/console-fns";
+import type { Env } from "@/lib/env";
+import type { EnableSlot, LibraryKey } from "@/lib/library";
+import {
+  getLibrary,
+  getReview,
+  rejectManifest,
+  submitRegistration,
+  type Json,
+} from "@/lib/server/console-fns";
 import { shortCode } from "@/lib/short-code";
 import { LABEL, stateText } from "@/lib/strategy-state";
 import { passkeyOver, useAction } from "@/lib/use-action";
 import { head } from "@/lib/titles";
 
 export const Route = createFileRoute("/_authed/manifest/$hash")({
-  loader: ({ params }) => getReview({ data: params.hash }),
+  loader: async ({ params }) => {
+    const [review, library] = await Promise.all([
+      getReview({ data: params.hash }),
+      // Without the library the version is still shown; only the enable waits for it.
+      getLibrary().catch(() => null),
+    ]);
+    return review === null ? null : { ...review, library: library?.keys ?? null };
+  },
   head,
   component: ManifestReview,
 });
@@ -84,6 +102,13 @@ function ManifestReview() {
   const action = useAction();
   // The registration the signer holds: its code is in the signer's message during the hold.
   const [sent, setSent] = useState<string | null>(null);
+  const [enabling, setEnabling] = useState(false);
+  // Once the enable is sent: the environment and the keys its dialog showed, to bind next.
+  const [binding, setBinding] = useState<{ env: Env; slots: EnableSlot[] } | null>(null);
+  const close = () => {
+    setEnabling(false);
+    setBinding(null);
+  };
 
   useEffect(() => {
     if (loaded)
@@ -143,16 +168,30 @@ function ManifestReview() {
   const m = r.manifest;
   const first = strategy.approvedManifest === null;
 
-  const sign = () =>
+  // The environment is the human's choice in the enable dialog, never the agent's.
+  // The keys shown with the enable are bound in the same dialog right after it is sent.
+  const sign = (env: Env, slots: EnableSlot[]) =>
     action.run(
       "sign",
       async (step) => {
-        const registration = await buildEnableV2(m, strategy.itemPublicKey);
+        const registration = await buildEnableV2(m, strategy.itemPublicKey, env);
         const assertion = await passkeyOver(step, registration.id);
         await submitRegistration({
           data: { registration: registration as unknown as { [key: string]: Json }, assertion },
         });
         setSent(shortCode(registration.id));
+        setBinding({ env, slots });
+        await router.invalidate();
+      },
+      "connecting",
+    );
+
+  const bind = (b: { slots: EnableSlot[] }) =>
+    action.run(
+      "bind",
+      async (step) => {
+        await sendBinding(step, m, b.slots);
+        close();
         await router.invalidate();
       },
       "connecting",
@@ -333,7 +372,7 @@ function ManifestReview() {
       )}
 
       {rejected === null && (
-        <ActionBar error={action.errorOf("sign")}>
+        <ActionBar error={enabling ? null : (action.errorOf("sign") ?? action.errorOf("bind"))}>
           {r.blocked.length > 0 && (
             <ul className="mr-auto flex flex-col gap-3 text-sm text-destructive">
               {r.blocked.map((reason) => (
@@ -346,17 +385,38 @@ function ManifestReview() {
             <Reject title="拒绝该版本" action={action} send={reject} />
           )}
           {r.blocked.length === 0 && (
-            <StatefulButton
-              {...action.button("sign")}
-              disabled={action.busy || sent !== null}
-              icon={<Fingerprint />}
-              onClick={() => void sign()}
-            >
-              用通行密钥批准并上线
-            </StatefulButton>
+            <Button disabled={action.busy || sent !== null} onClick={() => setEnabling(true)}>
+              <Fingerprint />
+              启用
+            </Button>
           )}
         </ActionBar>
       )}
+      <Dialog
+        view={!enabling ? null : binding === null ? "enable" : "bind"}
+        onClose={close}
+        busy={action.busy}
+      >
+        {enabling && binding === null && (
+          <EnableView
+            manifest={m}
+            library={loaded.library as LibraryKey[] | null}
+            action={action}
+            onCancel={close}
+            onEnable={sign}
+          />
+        )}
+        {enabling && binding !== null && (
+          <BindView
+            manifest={m}
+            env={binding.env}
+            slots={binding.slots}
+            action={action}
+            onCancel={close}
+            onBind={() => bind(binding)}
+          />
+        )}
+      </Dialog>
     </>
   );
 }

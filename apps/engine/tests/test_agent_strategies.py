@@ -136,7 +136,12 @@ class MainDb:
         self.by_id[sid] = dataclasses.replace(self.by_id[sid], item_public_key=public_key)
 
     def set_enabled(
-        self, sid: str, enabled: bool, approved_hash: str | None, registration: str | None
+        self,
+        sid: str,
+        enabled: bool,
+        approved_hash: str | None,
+        registration: str | None,
+        env: str | None = None,
     ) -> None:
         current = self.by_id[sid]
         self.by_id[sid] = dataclasses.replace(
@@ -144,6 +149,7 @@ class MainDb:
             enabled=enabled,
             approved_hash=approved_hash,
             approved_registration=registration or current.approved_registration,
+            env=env or current.env,
         )
 
 
@@ -242,6 +248,7 @@ class World:
             "expires_at": (NOW + timedelta(minutes=10)).isoformat().replace("+00:00", "Z"),
         }
         if action == "enable":
+            body["env"] = "demo"
             body["manifest"] = m
             body["item_public_key"] = s.item_public_key
         else:
@@ -289,7 +296,7 @@ def w() -> World:
 def put_read_key(w: World, sid: str, slot: str) -> None:
     from arb.supervisor.envelope import ApiKey
 
-    w.secrets.put_read_key(sid, ApiKey("k", "s", "p"), "rid", slot)
+    w.secrets.put_read_key(sid, ApiKey("k", "s", "p"), "rid", slot, "demo")
 
 
 def test_hosted_code_runs_only_at_the_hash_a_human_approved(w: World) -> None:
@@ -372,7 +379,7 @@ def test_a_new_version_waits_for_approval_while_the_approved_one_keeps_running(w
     h1 = w.propose(v1)
     w.sign(w.registration("enable", v1))
     running = {"Agent-001": w.book.tick()["Agent-001"].run_hash()}
-    assert running == {"Agent-001": h1}
+    assert running == {"Agent-001": f"{h1}@demo"}
     # The agent edits its limits: a new version with a new hash, naming the approved one.
     v2 = manifest(limits={**LIMITS, "max_size": "2"}, previous=h1)
     h2 = w.propose(v2)
@@ -419,7 +426,7 @@ def test_an_enable_the_signer_undid_or_refused_stops_the_strategy_and_its_read_k
     m = manifest()
     h = w.propose(m)
     rid = w.sign(w.registration("enable", m), decision="held")
-    running = {"Agent-001": h}
+    running = {"Agent-001": f"{h}@demo"}
     # In its hold the strategy runs, with its read key.
     assert plan(w.book.tick(), running) == ([], [])
     w.receipts.decide(rid, "Agent-001", decision, detail="undone in Telegram")

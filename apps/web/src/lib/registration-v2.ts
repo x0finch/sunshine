@@ -2,6 +2,7 @@
 // live one off. An enable carries the whole manifest, so the signer and the supervisor each
 // hash it themselves; the manifest hash here is always computed in this browser from the
 // manifest shown. Format: contracts/schemas/registration.v2.schema.json.
+import type { Env } from "./env";
 import { itemHash } from "./item-hash";
 import type { Manifest } from "./manifest";
 
@@ -12,6 +13,7 @@ export interface EnableV2 {
     type: "strategy_registration";
     action: "enable";
     strategy: string;
+    env: Env;
     manifest: Manifest;
     item_public_key: string;
     nonce: string;
@@ -47,9 +49,14 @@ export function freshNonce(): string {
 export const tenMinutesFrom = (now: Date) =>
   new Date(now.getTime() + 10 * 60_000).toISOString().replace(/\.\d{3}Z$/, "Z");
 
+/**
+ * `env` is the human's choice on this page; nothing an agent sent reaches it, and the manifest
+ * has no say in it.
+ */
 export async function buildEnableV2(
   manifest: Manifest,
   itemPublicKey: string | null,
+  env: Env,
   fresh: Fresh = {},
 ): Promise<EnableV2> {
   if (itemPublicKey === null) throw new Error("进程管理器尚未生成该策略的订单签名密钥");
@@ -58,6 +65,7 @@ export async function buildEnableV2(
     type: "strategy_registration",
     action: "enable",
     strategy: manifest.id,
+    env,
     manifest,
     item_public_key: itemPublicKey,
     nonce: fresh.nonce ?? freshNonce(),

@@ -34,6 +34,7 @@ function enable(manifest: Manifest) {
     type: "strategy_registration",
     action: "enable",
     strategy: manifest.id,
+    env: "demo",
     manifest,
     item_public_key: rawHex(itemKey),
     nonce: regs.toString(16).padStart(32, "0"),

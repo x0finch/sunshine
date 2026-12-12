@@ -21,7 +21,7 @@ import pytest
 
 from arb.items.codec import body_hash
 from arb.items.contracts import key_id, library_status_problems, manifest_hash
-from arb.runtime.okx_rest import DeadKey
+from arb.runtime.okx_rest import ANSWERED_ENV, DeadKey
 from arb.supervisor.agents import prepare
 from arb.supervisor.bindings import KeyBindings, ReadKeys
 from arb.supervisor.envelope import ApiKey, intake_key
@@ -61,7 +61,9 @@ def other_manifest(**over: Any) -> dict[str, Any]:
 
 class Venue:
     """What OKX says of each key (`/api/v5/account/config`), by API key; a key in `silent`
-    gets no answer, one in `dead` an error code saying it cannot be used."""
+    gets no answer, one in `dead` an error code saying it cannot be used. Every key is a demo
+    key unless `says` names another environment (`ANSWERED_ENV`), as the supervisor's check
+    reports the endpoint that answered."""
 
     def __init__(self) -> None:
         self.answers: dict[str, dict[str, str]] = {}
@@ -85,6 +87,7 @@ class Venue:
             "mainUid": "448800",
             "label": "sun-read",
             "type": "1",
+            ANSWERED_ENV: "demo",
             **self.answers.get(key.api_key, {}),
         }
 
@@ -95,9 +98,18 @@ class Strategies:
     def __init__(self) -> None:
         self.approved: dict[str, dict[str, Any]] = {SID: MANIFEST}
         self.enabled: set[str] = {SID}
+        # The environment each enable chose; demo unless a test enables one for live.
+        self.envs: dict[str, str] = {}
 
     def live(self, sid: str) -> dict[str, Any] | None:
         return self.approved.get(sid) if sid in self.enabled else None
+
+    def env_of(self, sid: str) -> str | None:
+        return self.envs.get(sid, "demo") if sid in self.enabled else None
+
+    def pending(self, sid: str) -> bool:
+        """Whether a registration for the strategy is stored and not yet decided."""
+        return False
 
 
 class Clock:
@@ -134,6 +146,8 @@ class Supervisor:
             self.alerts.append,
             self.strategies.live,
             self.strategies.approved.get,
+            strategy_env=self.strategies.env_of,
+            registration_pending=self.strategies.pending,
         )
         self.library = LibraryIntake(
             self.library_tables,
@@ -158,8 +172,9 @@ class Supervisor:
             self.alerts.append,
             self.library,
             self.bindings,
+            self.strategies.env_of,
         )
-        self.read_keys = ReadKeys(self.store, self.bindings)
+        self.read_keys = ReadKeys(self.store, self.bindings, self.strategies.env_of)
 
     def restart(self) -> Supervisor:
         return Supervisor(
@@ -515,7 +530,7 @@ def test_a_slot_the_approved_manifest_no_longer_has_is_unbound(s: Supervisor) ->
 
 
 def test_a_slot_once_bound_never_uses_its_version_2_key_again(s: Supervisor) -> None:
-    s.store.put_read_key(SID, ApiKey("v2-read-key", "s", "p"), "ab" * 32, "main-read")
+    s.store.put_read_key(SID, ApiKey("v2-read-key", "s", "p"), "ab" * 32, "main-read", "demo")
     assert s.handed() == "v2-read-key"
     kid = s.add(READ_API)
     s.bind(s.binding({"main-read": kid}))

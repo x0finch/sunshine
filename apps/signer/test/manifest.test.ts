@@ -52,7 +52,13 @@ function register(body: Record<string, unknown>, approver = passkey) {
 
 const enable = (manifest: Manifest = HOSTED, approver = passkey) =>
   register(
-    { action: "enable", manifest, item_public_key: rawHex(itemKey), strategy: manifest.id },
+    {
+      action: "enable",
+      env: "demo",
+      manifest,
+      item_public_key: rawHex(itemKey),
+      strategy: manifest.id,
+    },
     approver,
   );
 
@@ -154,7 +160,8 @@ describe("a version 2 enable", () => {
     const { id } = enable();
     await s.tick();
     await w.bot.idle();
-    const text = w.telegram.sent().find((t) => t.startsWith(`启用策略 ${shortCode(id)}`)) ?? "";
+    const text =
+      w.telegram.sent().find((t) => t.startsWith(`启用策略（模拟盘）${shortCode(id)}`)) ?? "";
     expect(text).toContain("模式 托管");
     expect(text).toContain(`策略描述 ${shortCode(manifestHash(HOSTED))}`);
     expect(text).toContain(`代码 ${shortCode(HOSTED.code!.hash)}`);

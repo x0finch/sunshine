@@ -52,6 +52,8 @@ export interface EnableV2 {
   type: "strategy_registration";
   action: "enable";
   strategy: string;
+  /** Chosen by the human who signs it: where the strategy's orders go. */
+  env: "demo" | "live";
   manifest: Manifest;
   item_public_key: string;
   nonce: string;
@@ -369,6 +371,8 @@ export interface LibraryStatus {
     ip: string[];
     okx_label: string;
     acct_type: string;
+    /** The environment whose endpoint answered; absent before 2026-12-12. */
+    env?: "demo" | "live";
   } | null;
   bound: { strategy: string; slot: string } | null;
 }

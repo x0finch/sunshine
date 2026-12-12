@@ -24,10 +24,10 @@ function context(
     subaccount: "sma-strike",
     nextNonce: 7,
     slots: ["main-trade"],
+    env: "demo",
     ...over,
   };
   return {
-    env: "demo",
     now: NOW,
     registration: (s) => (s === "SmaStrike-001" ? reg : undefined),
     parent: (id) => parents[id],
@@ -75,7 +75,10 @@ describe("checkItem", () => {
     expect(reason(seal(OPEN, KEY), context({ nextNonce: 8 }))).toMatch(/nonce 7, expected 8/);
     expect(reason(seal(OPEN, KEY), context({ nextNonce: 6 }))).toMatch(/nonce/);
     expect(reason(seal({ ...OPEN, env: "live" }, KEY))).toMatch(
-      /item is for live, this signer is demo/,
+      /item is for live, SmaStrike-001 is enabled for demo/,
+    );
+    expect(reason(seal(OPEN, KEY), context({ env: "live" }))).toMatch(
+      /item is for demo, SmaStrike-001 is enabled for live/,
     );
     expect(reason(seal({ ...OPEN, subaccount: "other" }, KEY))).toMatch(/subaccount/);
     expect(reason(seal({ ...OPEN, expires_at: "2026-12-08T09:00:00Z" }, KEY))).toBe("expired");

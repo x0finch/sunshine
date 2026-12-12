@@ -4,6 +4,7 @@
 // signer's own measure. Nothing here decides anything an order depends on: the gate and the
 // signer check every order themselves.
 import { parse } from "yaml";
+import type { Env } from "./env";
 
 export type Trading = "ACTIVE" | "REDUCING" | "HALTED";
 
@@ -25,6 +26,8 @@ export interface TightenedRow {
 /** A strategy put live, with what its approved version allows. */
 export interface LiveStrategy {
   id: string;
+  /** Where it trades, as its last enable chose; demo when the facts do not say. */
+  env?: Env;
   /** Whether the supervisor runs it now (contracts/strategy_states.json `runs`). */
   running: boolean;
   /** The strategy's state word, for one that does not run yet. */
@@ -67,6 +70,7 @@ export interface Heartbeat {
 
 export interface RunRow {
   id: string;
+  env: Env;
   trading: Trading;
   /** The engine's reason for a tightened state. */
   reason: string | null;
@@ -175,6 +179,7 @@ export function runBoard(input: {
     const t = tradingOf(own.get(s.id), global);
     return {
       id: s.id,
+      env: s.env ?? "demo",
       trading: t?.state ?? "ACTIVE",
       reason: t?.reason ?? null,
       running: s.running,

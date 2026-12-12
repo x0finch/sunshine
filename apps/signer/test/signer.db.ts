@@ -12,7 +12,7 @@ import { PgItemStore } from "../src/store/pg.ts";
 import type { ItemBody } from "../src/types.ts";
 import { StateDb } from "../src/state/db.ts";
 import { asRole, freshSignerDb, freshStore } from "./helpers/db.ts";
-import { FakeVenue } from "./helpers/fakes.ts";
+import { FakeVenue, demoKeys } from "./helpers/fakes.ts";
 import { softPasskey } from "./helpers/passkey.ts";
 
 const INSTRUMENT = "BTC-USD-261218-92000-P";
@@ -51,11 +51,15 @@ function build(pool: pg.Pool, venue: FakeVenue, state: StateDb, alerts: string[]
     db: state,
     alerts: { alert: (m) => alerts.push(m) },
     receiptKey,
-    env: "demo",
     strategies: new Map([
       [
         "SmaStrike-001",
-        { publicKey: createPublicKey(strategyKey), subaccount: "sma", slots: ["main-trade"] },
+        {
+          publicKey: createPublicKey(strategyKey),
+          subaccount: "sma",
+          slots: ["main-trade"],
+          env: "demo",
+        },
       ],
     ]),
     passkey: passkey.config,
@@ -173,26 +177,28 @@ describe("the key library on PostgreSQL", () => {
     );
     const pool = new pg.Pool({ connectionString: signerUrl, max: 2 });
     const statePool = new pg.Pool({ connectionString: ownUrl, max: 2 });
-    const venues = new VenueBook({
-      demo: true,
-      fetch: (async () =>
-        new Response(
-          JSON.stringify({
-            code: "0",
-            msg: "",
-            data: [
-              {
-                perm: "read_only,trade",
-                ip: "203.0.113.7",
-                uid: "448811",
-                mainUid: "448800",
-                label: "sun-trade",
-                type: "1",
-              },
-            ],
-          }),
-        )) as typeof fetch,
-    });
+    const venues = new VenueBook(
+      demoKeys({
+        demo: true,
+        fetch: (async () =>
+          new Response(
+            JSON.stringify({
+              code: "0",
+              msg: "",
+              data: [
+                {
+                  perm: "read_only,trade",
+                  ip: "203.0.113.7",
+                  uid: "448811",
+                  mainUid: "448800",
+                  label: "sun-trade",
+                  type: "1",
+                },
+              ],
+            }),
+          )) as typeof fetch,
+      }),
+    );
     const library = new LibraryIntake({
       store: new PgItemStore(pool),
       db: new StateDb(drizzle(statePool)),

@@ -170,6 +170,7 @@ export class PgItemStore
       ip: s.reported?.ip ?? null,
       okxLabel: s.reported?.okx_label ?? null,
       acctType: s.reported?.acct_type ?? null,
+      env: s.reported?.env ?? null,
       boundStrategy: s.bound?.strategy ?? null,
       boundSlot: s.bound?.slot ?? null,
     };

@@ -1,5 +1,4 @@
 {
-  "env": "demo",
   "approval_hold_seconds": 10,
   "passkey": {
     "credentialId": "<credentialId from the console's passkey page>",

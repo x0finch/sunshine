@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { multiplyDecimal } from "./checks.ts";
 import { keyName } from "./ports.ts";
+import type { Env } from "./types.ts";
 import type {
   ContractTerms,
   OrderRef,
@@ -73,6 +74,9 @@ const CONTRACTS = process.env.CONTRACTS_DIR
  * https://www.okx.com/docs-v5/en/#error-code-rest-api-public, "API Class" and "General
  * Class"), each with the reason given. Any other code is no answer.
  */
+/** OKX's answer to a key used on the other environment (contracts/okx_key_errors.json). */
+export const WRONG_ENVIRONMENT = "50101";
+
 export const DEAD_KEY_CODES: ReadonlyMap<string, string> = new Map(
   Object.entries(
     (
@@ -89,7 +93,7 @@ export const DEAD_KEY_CODES: ReadonlyMap<string, string> = new Map(
  */
 export type KeyAnswer =
   | { kind: "config"; config: KeyConfig }
-  | { kind: "dead"; reason: string }
+  | { kind: "dead"; reason: string; code: string }
   | { kind: "none" };
 
 /** OKX writes "12", "12.0" or "" for an unset average; the contracts want "12" or null. */
@@ -137,6 +141,11 @@ export class OkxVenue implements Venue {
     this.fetch = opts.fetch ?? fetch;
     this.now = opts.now ?? (() => new Date());
     this.timeoutMs = opts.timeoutMs ?? 5000;
+  }
+
+  /** The OKX environment this client sends to: demo trading or real funds. */
+  get env(): Env {
+    return this.opts.demo ? "demo" : "live";
   }
 
   /** Base64 HMAC-SHA256 of timestamp + METHOD + path(with query) + body. */
@@ -354,11 +363,14 @@ export class OkxVenue implements Venue {
           mainUid: row.mainUid ?? "",
           label: row.label ?? "",
           type: row.type ?? "",
+          env: this.env,
         },
       };
     }
     const dead = typeof code === "string" ? DEAD_KEY_CODES.get(code) : undefined;
-    return dead === undefined ? { kind: "none" } : { kind: "dead", reason: dead };
+    return dead === undefined
+      ? { kind: "none" }
+      : { kind: "dead", reason: dead, code: code as string };
   }
 }
 
@@ -372,6 +384,8 @@ export interface KeyConfig {
   label?: string;
   /** OKX's account type: 0 main account, 1 standard subaccount, others managed or custody. */
   type?: string;
+  /** The environment whose endpoint gave this answer: the key's own. */
+  env?: Env;
 }
 
 /**
@@ -447,16 +461,34 @@ export class VenueBook implements Venue {
   private readonly beside = new Map<string, OkxVenue | null>();
   /** Keys kept only to query and cancel what they placed: nothing new goes out with them. */
   private readonly cancelOnly = new Set<string>();
-  private readonly publicVenue: OkxVenue;
-  private readonly opts: OkxOptions;
+  private readonly publicVenues: Record<Env, OkxVenue>;
+  private readonly opts: Omit<OkxOptions, "demo">;
 
-  constructor(opts: OkxOptions) {
+  /** One book for both environments: each key's client sends to the environment of its key. */
+  constructor(opts: Omit<OkxOptions, "demo">) {
     this.opts = opts;
-    this.publicVenue = new OkxVenue({ apiKey: "", secret: "", passphrase: "" }, opts);
+    const none = { apiKey: "", secret: "", passphrase: "" };
+    this.publicVenues = {
+      demo: new OkxVenue(none, { ...opts, demo: true }),
+      live: new OkxVenue(none, { ...opts, demo: false }),
+    };
   }
 
-  venueFor(creds: OkxCredentials): OkxVenue {
-    return new OkxVenue(creds, this.opts);
+  venueFor(creds: OkxCredentials, env: Env): OkxVenue {
+    return new OkxVenue(creds, { ...this.opts, demo: env === "demo" });
+  }
+
+  /**
+   * Asks OKX about a key, live first: a demo key there gets 50101 ("APIKey does not match
+   * current environment"), and only then is it asked on demo. The client returned sends to the
+   * environment that answered; on no answer or another refusal it is live's.
+   */
+  async detect(creds: OkxCredentials): Promise<{ venue: OkxVenue; answer: KeyAnswer }> {
+    const live = this.venueFor(creds, "live");
+    const answer = await live.keyCheck();
+    if (answer.kind !== "dead" || answer.code !== WRONG_ENVIRONMENT) return { venue: live, answer };
+    const demo = this.venueFor(creds, "demo");
+    return { venue: demo, answer: await demo.keyCheck() };
   }
 
   /** `name` is a key name: a subaccount, or `keyName(subaccount, slot)`. */
@@ -516,6 +548,12 @@ export class VenueBook implements Venue {
     if (v !== undefined && this.cancelOnly.has(name)) {
       return { kind: "refused", reason: `the trade key for ${name} may only query and cancel` };
     }
+    if (v !== undefined && o.env !== undefined && v.env !== o.env) {
+      return {
+        kind: "refused",
+        reason: `the trade key for ${name} is a ${v.env} key, the order is for ${o.env}`,
+      };
+    }
     return v ? v.place(o) : { kind: "refused", reason: `no trade key for ${name}` };
   }
 
@@ -539,12 +577,17 @@ export class VenueBook implements Venue {
     await this.venues.get(name)?.cancel(ref);
   }
 
-  mark(instrument: string): Promise<string | null> {
-    return this.publicVenue.mark(instrument);
+  mark(instrument: string, env: Env): Promise<string | null> {
+    return this.publicVenues[env].mark(instrument);
   }
 
-  contractTerms(instrument: string): Promise<ContractTerms | null> {
-    return this.publicVenue.contractTerms(instrument);
+  contractTerms(instrument: string, env: Env): Promise<ContractTerms | null> {
+    return this.publicVenues[env].contractTerms(instrument);
+  }
+
+  /** The environment of the key in use for `name`, or null when none is. */
+  envOf(name: string): Env | null {
+    return this.venues.get(name)?.env ?? null;
   }
 
   /** Read with the slot's own key; any key of the subaccount sees its positions. */

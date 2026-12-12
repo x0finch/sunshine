@@ -16,12 +16,15 @@ import { verifyApproval } from "./passkey.ts";
 import type { PasskeyConfig } from "./passkey.ts";
 import type { StoredRegistration } from "./ports.ts";
 import type { Limits } from "./rules.ts";
+import type { Env } from "./types.ts";
 
 /** What the signer takes from a verified registration. */
 export type Decision =
   | {
       action: "enable";
       strategy: string;
+      /** The environment the human chose: where its orders go. */
+      env: Env;
       subaccount: string;
       publicKey: string;
       limits: Limits;
@@ -56,6 +59,7 @@ function decide(body: RegistrationV2Body): Decision {
     return {
       action: "enable",
       strategy: body.strategy,
+      env: body.env,
       subaccount: body.manifest.subaccount,
       publicKey: body.item_public_key,
       limits: manifestLimits(body.manifest),

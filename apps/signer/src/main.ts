@@ -35,9 +35,10 @@ function required(name: string): string {
 const config = process.env.SIGNER_CONFIG
   ? loadConfig(process.env.SIGNER_CONFIG)
   : configFromEnv(process.env);
-// Only for a local rehearsal against a fake venue; a live signer talks to OKX alone.
+// Only for a local rehearsal against a fake venue: on Fly (FLY_APP_NAME set) the signer talks
+// to OKX alone, for demo and live strategies alike.
 const baseUrl = process.env.OKX_BASE_URL;
-if (baseUrl && config.env === "live") throw new Error("OKX_BASE_URL is refused in live");
+if (baseUrl && process.env.FLY_APP_NAME) throw new Error("OKX_BASE_URL is refused on Fly");
 const heartbeat = process.env.SIGNER_HEARTBEAT_URL;
 // The direct (non-pooled) address: LISTEN does not pass through a transaction pooler.
 const pool = new pg.Pool({ connectionString: required("ITEM_STORE_URL"), max: 3 });
@@ -65,7 +66,7 @@ const alerts = bot ?? { alert: (message: string) => console.error(`ALERT ${messa
 const statePool = new pg.Pool({ connectionString: required("SIGNER_DB_URL"), max: 2 });
 const db = new StateDb(drizzle(statePool));
 // Trade keys come only through key intake, each checked with OKX before use.
-const venues = new VenueBook({ demo: config.env === "demo", ...(baseUrl ? { baseUrl } : {}) });
+const venues = new VenueBook(baseUrl ? { baseUrl } : {});
 const masterKey = required("SIGNER_MASTER_KEY");
 const intakeKey = intakeKeyFromBase64(required("SIGNER_INTAKE_KEY"));
 const receiptKey = privateKeyFromSeedHex(required("SIGNER_RECEIPT_KEY_SEED"));
@@ -89,6 +90,7 @@ async function open() {
     passkey: config.passkey,
     egressIps: config.egressIps,
     liveManifest: (name) => s.manifest(name),
+    envOf: (name) => s.registration(name)?.env ?? null,
     approved: () => db.approved(),
     registering: (name) => s.registering(name),
     ordersAtVenue: (name, slot) => s.ordersAtVenue(name, slot),
@@ -107,6 +109,7 @@ async function open() {
     intakeKey,
     passkey: config.passkey,
     manifestOf: (name) => s.manifest(name),
+    envOf: (name) => s.registration(name)?.env ?? null,
     // The signer loads its state only after the keys start: read the manifests directly.
     approved: () => db.approved(),
     registering: (name) => s.registering(name),
@@ -124,7 +127,6 @@ async function open() {
     db,
     alerts,
     receiptKey,
-    env: config.env,
     strategies: config.strategies,
     passkey: config.passkey,
     rules: config.rules,
@@ -194,7 +196,7 @@ async function open() {
   await s.start();
   await l.start();
   signer = s;
-  console.log(`signer started (${config.env}); halted=${s.halted ?? "no"}`);
+  console.log(`signer started; halted=${s.halted ?? "no"}`);
   if (config.passkey === null) console.log("no passkey configured: every approval is refused");
   if (config.egressIps === null) {
     console.log("no egress IPs configured (SIGNER_EGRESS_IPS): every key library add is refused");
@@ -257,7 +259,7 @@ async function run(): Promise<void> {
   }
 }
 
-bot?.send(started(config.env, config.holdMs / 1000, config.passkey !== null));
+bot?.send(started(config.holdMs / 1000, config.passkey !== null));
 await run();
 await store
   .listen(() => void run())

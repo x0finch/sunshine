@@ -28,7 +28,7 @@ from arb.control.operator_bot import OperatorBot, PgOperatorTables
 from arb.control.telegram import TelegramControl
 from arb.obs.outbox import Outbox
 from arb.rehearsal import refuse_outside_rehearsal
-from arb.runtime.okx_rest import key_config
+from arb.runtime.okx_rest import key_config_either_env
 from arb.supervisor import passkey, sandbox
 from arb.supervisor.agents import (
     AgentRun,
@@ -40,10 +40,10 @@ from arb.supervisor.agents import (
 from arb.supervisor.bindings import KeyBindings, ReadKeys
 from arb.supervisor.cgroups import Cgroups
 from arb.supervisor.closes import EngineCloses, PgClosing
-from arb.supervisor.envelope import intake_key
+from arb.supervisor.envelope import ApiKey, intake_key
 from arb.supervisor.held import PgOutcomes, PgSignedRows, PgUndos, strategy_of
-from arb.supervisor.hosted import HostedLauncher, read_key_env
-from arb.supervisor.intake import PgKeyRequestTables, PgRefusals, ReadKeyIntake
+from arb.supervisor.hosted import OKX_ENV, HostedLauncher, read_key_env
+from arb.supervisor.intake import KeyAnswer, PgKeyRequestTables, PgRefusals, ReadKeyIntake
 from arb.supervisor.library import LibraryIntake, PgLibraryTables
 from arb.supervisor.pauses import EnginePauses, PgPausing
 from arb.supervisor.procs import Supervisor, child_env
@@ -197,9 +197,12 @@ def run() -> None:
             lambda text: outbox.message(text),
         ),
     )
-    demo = os.environ.get("ARB_ENV", "demo").lower() != "live"
     supervisor_intake_key = intake_key(_required("SUPERVISOR_INTAKE_KEY"))
-    check_key = lambda key: key_config(key.api_key, key.secret, key.passphrase, demo)  # noqa: E731
+
+    def check_key(key: ApiKey) -> KeyAnswer:
+        """Live first, then demo: the environment that answers is the key's."""
+        return key_config_either_env(key.api_key, key.secret, key.passphrase)
+
     library_tables = PgLibraryTables(main_dsn)
     # A strategy's read slots use the library keys a human bound to them.
     bindings = KeyBindings(
@@ -211,6 +214,8 @@ def run() -> None:
         lambda text: outbox.message(text),
         book.live_manifest,
         book.approved_manifest,
+        strategy_env=book.env_of,
+        registration_pending=book.registration_pending,
     )
     library = LibraryIntake(
         library_tables,
@@ -222,7 +227,7 @@ def run() -> None:
         lambda text: outbox.message(text),
         bindings,
     )
-    read_keys = ReadKeys(secrets, bindings)
+    read_keys = ReadKeys(secrets, bindings, book.env_of)
     intake = ReadKeyIntake(
         PgKeyRequestTables(item_store),
         secrets,
@@ -236,6 +241,7 @@ def run() -> None:
         lambda text: outbox.message(text),
         library,
         bindings,
+        book.env_of,
     )
     engine_item_store = _required("ITEM_STORE_ENGINE_URL")
     # Root only to start children: every child drops to an unprivileged uid first.
@@ -321,6 +327,8 @@ def run() -> None:
                 "ARB_SUBACCOUNT": strategy.subaccount,
                 "ITEM_STORE_URL": engine_item_store,
                 "ARB_ITEM_KEY_SEED": secrets.item_key_seed(strategy.id)[0],
+                # The environment the human enabled it for: its venue reads and its items.
+                OKX_ENV: strategy.env,
                 **key,
                 # Its network reaches only its databases and the venue: nothing to scrape.
                 "METRICS_PORT": "",

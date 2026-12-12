@@ -32,11 +32,15 @@ function signer(config: { passkey?: typeof passkey.config | null } = {}): Signer
     db,
     alerts: { alert: (m) => alerts.push(m) },
     receiptKey,
-    env: "demo",
     strategies: new Map([
       [
         "SmaStrike-001",
-        { publicKey: createPublicKey(strategyKey), subaccount: "sma", slots: ["main-trade"] },
+        {
+          publicKey: createPublicKey(strategyKey),
+          subaccount: "sma",
+          slots: ["main-trade"],
+          env: "demo",
+        },
       ],
     ]),
     passkey: config.passkey === undefined ? passkey.config : config.passkey,
@@ -338,7 +342,7 @@ describe("strategy registration", () => {
       action,
       strategy,
       ...(action === "enable"
-        ? { item_public_key: rawHex(newKey), manifest: manifestOf(strategy) }
+        ? { env: "demo", item_public_key: rawHex(newKey), manifest: manifestOf(strategy) }
         : { manifest_hash: manifestHash(manifestOf(strategy)) }),
       nonce: "0f".repeat(16),
       expires_at: "2026-12-08T09:10:00Z",

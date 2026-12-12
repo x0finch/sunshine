@@ -1,13 +1,15 @@
 import type { Sealed } from "./codec.ts";
 import type { LibraryStatus } from "./contracts.ts";
 import type { Assertion } from "./passkey.ts";
-import type { ReceiptBody, Side } from "./types.ts";
+import type { Env, ReceiptBody, Side } from "./types.ts";
 
 export interface VenueOrder {
   clOrdId: string;
   subaccount: string;
   /** The trade slot whose key places it (version 2 items); absent for version 1. */
   slot?: string;
+  /** The environment the strategy was enabled for: a key of the other one does not place it. */
+  env?: Env;
   instrument: string;
   side: Side;
   size: string;
@@ -37,12 +39,12 @@ export interface Venue {
   place(order: VenueOrder): Promise<PlaceResult>;
   query(ref: OrderRef): Promise<QueryResult>;
   cancel(ref: OrderRef): Promise<void>;
-  mark(instrument: string): Promise<string | null>;
+  mark(instrument: string, env: Env): Promise<string | null>;
   /**
    * The venue's instrument definition, or null if it cannot be read: cumulative limits then
    * refuse rather than guess.
    */
-  contractTerms(instrument: string): Promise<ContractTerms | null>;
+  contractTerms(instrument: string, env: Env): Promise<ContractTerms | null>;
   /**
    * The position the venue holds on one instrument for the account that `ref` trades from, in
    * contracts: negative when short, "0" when none, null when the venue did not answer (#72).

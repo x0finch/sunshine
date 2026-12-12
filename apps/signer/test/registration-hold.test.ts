@@ -14,7 +14,7 @@ const HOLD = 10_000;
 const otherKey = generateKeyPairSync("ed25519").privateKey;
 const OTHER: [string, StrategyConfig] = [
   "Other-1",
-  { publicKey: createPublicKey(otherKey), subaccount: "oth", slots: ["main-trade"] },
+  { publicKey: createPublicKey(otherKey), subaccount: "oth", slots: ["main-trade"], env: "demo" },
 ];
 
 let w: World;
@@ -72,7 +72,7 @@ describe("an enable", () => {
       .map((c) => String(c.params.text));
     expect(confirmations).toEqual([
       [
-        `启用策略 ${shortCode(plain)}`,
+        `启用策略（模拟盘）${shortCode(plain)}`,
         "策略 SmaStrike-001 · 子账户 sma（UID 448801）",
         "模式 远程（订单经 MCP 提交）",
         `策略描述 ${shortCode(manifestHash(MANIFEST))}`,
@@ -84,7 +84,7 @@ describe("an enable", () => {
         "已验证。10 秒后生效，可撤销或立即生效。",
       ].join("\n"),
       [
-        `启用策略 ${shortCode(limited)}`,
+        `启用策略（模拟盘）${shortCode(limited)}`,
         "策略 SmaStrike-001 · 子账户 sma（UID 448801）",
         "模式 远程（订单经 MCP 提交）",
         `策略描述 ${shortCode(manifestHash(narrowed))}`,
@@ -175,6 +175,32 @@ describe("an enable", () => {
     await s.tick();
     await w.tap("now", reg);
     await s.tick();
+    expect(await registered()).toBe(true);
+  });
+});
+
+describe("the environment of an enable", () => {
+  it("is where the strategy's items must go: a demo item of a live strategy is refused", async () => {
+    const reg = w.register("enable", { env: "live" });
+    await s.tick();
+    await w.tap("now", reg);
+    await s.tick();
+    const id = w.open();
+    await s.tick();
+    expect(detail(id)).toMatch(/item is for demo, SmaStrike-001 is enabled for live/);
+  });
+
+  it("cannot change while the strategy is live: it is taken off first", async () => {
+    const reg = w.register("enable");
+    await s.tick();
+    await w.tap("now", reg);
+    await s.tick();
+    w.register("enable", { env: "live" });
+    await s.tick();
+    expect(w.alerts.join("\n")).toMatch(
+      /is live for demo: take it off before enabling it for live/,
+    );
+    // Still live for demo: its demo items are taken.
     expect(await registered()).toBe(true);
   });
 });

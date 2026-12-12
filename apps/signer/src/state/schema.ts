@@ -70,6 +70,8 @@ export const registry = pgTable("registry", {
   limits: jsonb("limits"),
   /** The approved manifest of a version 2 registration; null for version 1. */
   manifest: jsonb("manifest"),
+  /** The environment its enable chose (demo or live); null for one enabled before 2026-12-12. */
+  env: text("env"),
 });
 
 // A limit a human set below the approved manifest's value, or back up to it, by a limit change

@@ -21,7 +21,13 @@ from arb.items.contracts import binding_manifest_problem, key_binding_problems
 from arb.obs import zh
 from arb.supervisor import passkey
 from arb.supervisor.envelope import ApiKey
-from arb.supervisor.intake import KeyCheck, KeyRequestRow, library_read_key_refusal
+from arb.supervisor.intake import (
+    WAITS,
+    KeyCheck,
+    KeyRequestRow,
+    env_refusal,
+    library_read_key_refusal,
+)
 from arb.supervisor.library import MAX_LIFETIME, Binding, LibraryTables, Status, reported
 from arb.supervisor.secrets import SecretStore
 
@@ -33,6 +39,12 @@ NO_ANSWER = "OKX did not answer the key check"
 NOT_ANSWERED = "OKX did not answer the last re-check"
 OTHER_UID = "the key is not of the manifest's subaccount (uid)"
 UNREPORTABLE = "OKX's answer about the key does not fit the status contract"
+
+
+class Waits(Exception):
+    """The binding's strategy has a registration stored that this supervisor has not decided
+    yet: the console signs an enable and then its binding at once, so the binding may arrive
+    first. It is decided once the registration is, and is not used up meanwhile."""
 
 
 class Refused(Exception):
@@ -55,8 +67,18 @@ class KeyBindings:
         live_manifest: Callable[[str], Mapping[str, Any] | None],
         approved_manifest: Callable[[str], Mapping[str, Any] | None],
         recheck_every: timedelta = DEFAULT_RECHECK,
+        strategy_env: Callable[[str], str | None] = lambda _: None,
+        registration_pending: Callable[[str], bool] = lambda _: False,
     ) -> None:
         self._tables = tables
+        # Whether a registration for the strategy is stored and not yet decided here.
+        self._pending = registration_pending
+        # Bindings said to wait, so each is logged once.
+        self._waiting: set[str] = set()
+        # The environment each enabled strategy trades in; None for one taken off.
+        self._strategy_env = strategy_env
+        # The slots whose key is of the wrong environment, already said.
+        self._env_said: set[tuple[str, str, str, str]] = set()
         self._secrets = secrets
         self._passkey = passkey_config
         self._now = now
@@ -105,15 +127,39 @@ class KeyBindings:
         b = self.last(strategy, slot)
         if b is None:
             return None
-        return b.ended_at is None and self._held(b.key_id) is not None
+        return b.ended_at is None and self._held(b.key_id) is not None and self._env_fits(b)
 
     def read_key(self, strategy: str, slot: str) -> ApiKey | None:
         """The library key the slot uses, or None."""
         b = self.last(strategy, slot)
-        if b is None or b.ended_at is not None:
+        if b is None or b.ended_at is not None or not self._env_fits(b):
             return None
         sealed = self._held(b.key_id)
         return None if sealed is None else self._secrets.open_library_key(b.key_id, sealed)
+
+    def _env_fits(self, b: Binding) -> bool:
+        """Whether the bound key is of the environment its strategy is enabled for, by the key's
+        last check. A strategy taken off and enabled again for the other environment keeps its
+        bindings: its process then waits, and says why once, until the human binds a key of
+        that environment."""
+        strategy_env = self._strategy_env(b.strategy)
+        if strategy_env is None:
+            return True
+        status = next((s for s in self._tables.statuses() if s.key_id == b.key_id), None)
+        key_env = None if status is None or status.reported is None else status.reported.env
+        if key_env == strategy_env:
+            return True
+        why = (
+            "its environment is not known yet"
+            if key_env is None
+            else f"it is a {key_env} key and the strategy is enabled for {strategy_env}"
+        )
+        said = (b.strategy, b.slot, b.key_id, why)
+        if said not in self._env_said:
+            self._env_said.add(said)
+            log.warning(f"{b.strategy}/{b.slot}: library key {b.key_id[:12]} not used: {why}")
+            self._alert(zh.read_key_wrong_env(b.strategy, b.slot, b.key_id[:12], why))
+        return False
 
     def _held(self, key_id: str) -> str | None:
         """The key's sealed copy while it is held and stored."""
@@ -146,6 +192,11 @@ class KeyBindings:
             return "ignored: the binding already applied"
         try:
             outcome = self._bind(rows)
+        except Waits:
+            if first.id not in self._waiting:
+                self._waiting.add(first.id)
+                log.warning(f"key binding {first.id[:12]}: waits for {strategy}'s registration")
+            return f"{WAITS}: {strategy} has a registration not yet decided"
         except Refused as r:
             if r.used:
                 expires = datetime.fromisoformat(body["expires_at"].replace("Z", "+00:00"))
@@ -201,6 +252,8 @@ class KeyBindings:
         strategy = body["strategy"]
         manifest = self._live(strategy)
         if manifest is None:
+            if self._pending(strategy):
+                raise Waits
             raise Refused(f"{strategy} is not live", True)
         problem = binding_manifest_problem(body, manifest)
         if problem is not None:
@@ -238,6 +291,7 @@ class KeyBindings:
                 and str(config.get("uid", "")) != manifest["subaccount_uid"]
             ):
                 refusal = OTHER_UID
+            refusal = refusal or env_refusal(config, self._strategy_env(strategy))
             labels = reported(config)
             if refusal is None and labels is None:
                 refusal = "OKX's answer about the key does not fit the status contract"
@@ -363,17 +417,46 @@ class ReadKeys:
     ended; a slot never bound uses the key stored by key request version 2, as before.
     """
 
-    def __init__(self, secrets: SecretStore, bindings: KeyBindings | None) -> None:
+    def __init__(
+        self,
+        secrets: SecretStore,
+        bindings: KeyBindings | None,
+        strategy_env: Callable[[str], str | None] = lambda _: None,
+    ) -> None:
         self._secrets = secrets
         self._bindings = bindings
+        self._strategy_env = strategy_env
+        self._said: set[tuple[str, str, str]] = set()
 
     def binding(self, strategy: str, slot: str) -> bool | None:
         return None if self._bindings is None else self._bindings.in_use(strategy, slot)
 
     def version_2(self, strategy: str, slot: str) -> bool:
-        return self._secrets.has_read_key(strategy, slot)
+        return self._secrets.has_read_key(strategy, slot) and self._version_2_fits(strategy, slot)
 
     def read_key(self, strategy: str, slot: str) -> ApiKey | None:
         if self._bindings is None or self._bindings.last(strategy, slot) is None:
+            if not self._version_2_fits(strategy, slot):
+                return None
             return self._secrets.read_key(strategy, slot)
         return self._bindings.read_key(strategy, slot)
+
+    def _version_2_fits(self, strategy: str, slot: str) -> bool:
+        """Whether the slot's key request version 2 key is of the strategy's environment. One
+        stored before its environment was asked is not used: a new key request stores it again
+        with the environment OKX answers for."""
+        strategy_env = self._strategy_env(strategy)
+        if strategy_env is None:
+            return True
+        key_env = self._secrets.read_key_env(strategy, slot)
+        if key_env == strategy_env:
+            return True
+        why = (
+            "its environment is not known"
+            if key_env is None
+            else f"it is a {key_env} key and the strategy is enabled for {strategy_env}"
+        )
+        if (strategy, slot, why) not in self._said:
+            self._said.add((strategy, slot, why))
+            log.warning(f"{strategy}/{slot}: the key request version 2 key is not used: {why}")
+        return False

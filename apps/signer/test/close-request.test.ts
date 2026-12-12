@@ -535,11 +535,21 @@ describe("a close under a close request", () => {
       strategies: new Map([
         [
           "SmaStrike-001",
-          { publicKey: createPublicKey(strategyKey), subaccount: "sma", slots: ["main-trade"] },
+          {
+            publicKey: createPublicKey(strategyKey),
+            subaccount: "sma",
+            slots: ["main-trade"],
+            env: "demo",
+          },
         ],
         [
           "Other-001",
-          { publicKey: createPublicKey(other), subaccount: "oth", slots: ["main-trade"] },
+          {
+            publicKey: createPublicKey(other),
+            subaccount: "oth",
+            slots: ["main-trade"],
+            env: "demo",
+          },
         ],
       ]),
     });

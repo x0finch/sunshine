@@ -93,6 +93,7 @@ export function reportedOf(c: KeyConfig): Reported {
     ip: listOf(c.ip),
     okx_label: c.label ?? "",
     acct_type: c.type ?? "",
+    ...(c.env === undefined ? {} : { env: c.env }),
   };
 }
 
@@ -315,7 +316,8 @@ export class LibraryIntake {
     }
     const opened = openedKeyProblem(body, key.apiKey);
     if (opened !== null) return refuse(opened, true);
-    const answer = await this.deps.venues.venueFor(key).keyCheck();
+    // Live first, then demo on 50101: the status records the environment that answered.
+    const { answer } = await this.deps.venues.detect(key);
     if (answer.kind === "none") return refuse(NO_ANSWER);
     // OKX said the key cannot be used: as definite as any other refusal.
     if (answer.kind === "dead") return refuse(answer.reason, true);

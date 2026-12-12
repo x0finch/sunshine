@@ -16,7 +16,7 @@ import { manifestHash, type Manifest } from "../src/contracts.ts";
 import { KeyIntake } from "../src/keys.ts";
 import type { KeyIntakeDeps } from "../src/keys.ts";
 import { Bot } from "../src/telegram.ts";
-import { FakeTelegram } from "./helpers/fakes.ts";
+import { FakeTelegram, demoKeys } from "./helpers/fakes.ts";
 import { tradeKeyRefusal, VenueBook } from "../src/okx.ts";
 import { keyName, type KeyRequestStore, type StoredKeyRequest } from "../src/ports.ts";
 import { DbVault } from "../src/vault.ts";
@@ -60,16 +60,18 @@ async function setup(
   const calls: string[] = [];
   // The account OKX says the key belongs to: by default the manifest's subaccount.
   const account = { uid: MANIFEST.subaccount_uid, mainUid: "448800" };
-  const venues = new VenueBook({
-    demo: true,
-    fetch: (async (url: string) => {
-      calls.push(new URL(url).pathname);
-      const data = url.includes("account/config")
-        ? [{ perm, ip, ...account }]
-        : [{ ordId: "1", sCode: "0", sMsg: "" }];
-      return new Response(JSON.stringify({ code: "0", msg: "", data }));
-    }) as typeof fetch,
-  });
+  const venues = new VenueBook(
+    demoKeys({
+      demo: true,
+      fetch: (async (url: string) => {
+        calls.push(new URL(url).pathname);
+        const data = url.includes("account/config")
+          ? [{ perm, ip, ...account }]
+          : [{ ordId: "1", sCode: "0", sMsg: "" }];
+        return new Response(JSON.stringify({ code: "0", msg: "", data }));
+      }) as typeof fetch,
+    }),
+  );
   const db = await freshStateDb();
   const vault = new DbVault(db, "11".repeat(32), () => NOW);
   const keys = new KeyIntake({
@@ -143,17 +145,19 @@ describe("key intake", () => {
     expect(JSON.stringify(rows)).not.toContain("sk-1");
     expect(t.venues.has(NAME)).toBe(true);
     // A fresh signer re-checks and re-enables it from the vault.
-    const again = new VenueBook({
-      demo: true,
-      fetch: (async () =>
-        new Response(
-          JSON.stringify({
-            code: "0",
-            msg: "",
-            data: [{ perm: "read_only,trade", ip: "1.2.3.4" }],
-          }),
-        )) as typeof fetch,
-    });
+    const again = new VenueBook(
+      demoKeys({
+        demo: true,
+        fetch: (async () =>
+          new Response(
+            JSON.stringify({
+              code: "0",
+              msg: "",
+              data: [{ perm: "read_only,trade", ip: "1.2.3.4" }],
+            }),
+          )) as typeof fetch,
+      }),
+    );
     const restarted = new KeyIntake({
       store: new Store(),
       vault: new DbVault(t.db, "11".repeat(32)),
@@ -184,17 +188,19 @@ describe("key intake", () => {
         },
       },
     });
-    const again = new VenueBook({
-      demo: true,
-      fetch: (async () =>
-        new Response(
-          JSON.stringify({
-            code: "0",
-            msg: "",
-            data: [{ perm: "read_only,trade", ip: "1.2.3.4", uid, mainUid: "448800" }],
-          }),
-        )) as typeof fetch,
-    });
+    const again = new VenueBook(
+      demoKeys({
+        demo: true,
+        fetch: (async () =>
+          new Response(
+            JSON.stringify({
+              code: "0",
+              msg: "",
+              data: [{ perm: "read_only,trade", ip: "1.2.3.4", uid, mainUid: "448800" }],
+            }),
+          )) as typeof fetch,
+      }),
+    );
     const alerts: string[] = [];
     const restarted = new KeyIntake({
       store: new Store(),

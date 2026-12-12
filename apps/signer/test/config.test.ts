@@ -19,15 +19,15 @@ describe("signer.json", () => {
   });
 
   it("comes from the environment on Fly: no file, no rules, the passkey once there is one", () => {
-    expect(configFromEnv({ SIGNER_ENV: "live" }).passkey).toBeNull();
-    expect(configFromEnv({ SIGNER_ENV: "live" }).rules).toEqual({});
+    expect(configFromEnv({}).passkey).toBeNull();
+    expect(configFromEnv({}).rules).toEqual({});
     const { credentialId } = softPasskey().config;
     const half = JSON.stringify({ credentialId, rpId: "x", origin: "y" });
-    expect(() => configFromEnv({ SIGNER_ENV: "live", APPROVAL_PASSKEY: half })).toThrow(
+    expect(() => configFromEnv({ APPROVAL_PASSKEY: half })).toThrow(
       "passkey.publicKeySpki is missing",
     );
-    expect(() => configFromEnv({})).toThrow("bad env");
-    expect(() => configFromEnv({ SIGNER_ENV: "preview" })).toThrow("bad env preview: demo or live");
+    // No machine-wide environment: each strategy's enable chooses demo or live.
+    expect(Object.keys(configFromEnv({}))).not.toContain("env");
   });
 
   it("still refuses a passkey with a field missing", () => {
@@ -37,16 +37,16 @@ describe("signer.json", () => {
   });
 
   it("takes the egress IPs a library key must be bound to, and has none unless they are set", () => {
-    expect(configFromEnv({ SIGNER_ENV: "live" }).egressIps).toBeNull();
-    expect(configFromEnv({ SIGNER_ENV: "live", SIGNER_EGRESS_IPS: "" }).egressIps).toBeNull();
-    expect(
-      configFromEnv({ SIGNER_ENV: "live", SIGNER_EGRESS_IPS: "203.0.113.7, 2001:db8::1" })
-        .egressIps,
-    ).toEqual(["203.0.113.7", "2001:db8::1"]);
+    expect(configFromEnv({}).egressIps).toBeNull();
+    expect(configFromEnv({ SIGNER_EGRESS_IPS: "" }).egressIps).toBeNull();
+    expect(configFromEnv({ SIGNER_EGRESS_IPS: "203.0.113.7, 2001:db8::1" }).egressIps).toEqual([
+      "203.0.113.7",
+      "2001:db8::1",
+    ]);
     expect(loadConfig(file({ env: "live", egress_ips: ["203.0.113.7"] })).egressIps).toEqual([
       "203.0.113.7",
     ]);
-    expect(() => configFromEnv({ SIGNER_ENV: "live", SIGNER_EGRESS_IPS: "sin.fly.dev" })).toThrow(
+    expect(() => configFromEnv({ SIGNER_EGRESS_IPS: "sin.fly.dev" })).toThrow(
       "egress_ips: sin.fly.dev is not an IP address",
     );
   });

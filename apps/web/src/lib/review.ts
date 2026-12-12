@@ -3,6 +3,7 @@
 // the hash the manifest (or the address of the page) names. A reason in `blocked` means the
 // page must not offer the passkey.
 import { bundleDiff, settingsText, textDiff, type DiffLine, type FileDiff } from "./code-diff";
+import type { Env } from "./env";
 import { itemHash } from "./item-hash";
 import type { StrategyState } from "./strategy-state";
 import type { Json } from "./json";
@@ -27,6 +28,10 @@ export interface StrategyDetail {
   itemPublicKey: string | null;
   enabled: boolean;
   running: boolean;
+  /** Where it trades, as its last enable chose; demo before any did. */
+  env?: Env;
+  /** Whether its host last reported holding a position. */
+  holds?: boolean;
   /** Derived by the server from the databases (strategy-state.ts). */
   state: StrategyState;
   versions: {
