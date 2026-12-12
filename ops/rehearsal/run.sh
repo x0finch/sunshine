@@ -183,6 +183,7 @@ docker logs sim-sup > $S/supervisor.log 2>&1; docker logs sim-signer > $S/signer
   grep -oE "(Agent-[A-Za-z]+-001 (paused from its page|resumed from its page|pause undone in its hold|closed from its page|price band lowered from its page|unsigned price band raise|price band raised back with the passkey):.*|Agent-Remote-001's orders page shows the close let through)" $S/human.log | sed 's/^/  /'
   echo "dark mode (#72):"
   grep -oE "dark mode \(#72\) .*" $S/human.log | sed 's/^/  /'
+  grep -oE "(the seller holds a position: its 下线 is .*|Agent-Remote-001 taken off once flat)" $S/human.log | sed 's/^/  /'
   echo "resume with a passkey (#48 A4): $(grep -o "Agent-Hosted-001 after the passkey resume: [A-Z]*" $S/human.log | tail -1); supervisor: $(docker logs sim-sup 2>&1 | grep -c "Agent-Hosted-001 ACTIVE") resumes"
   echo "  strategies in the list (id | kind | enabled | approved): $(psql $PG/mainsim -tAc "SELECT string_agg(id || ' | ' || kind || ' | ' || enabled || ' | ' || (approved_hash IS NOT NULL), '; ' ORDER BY id) FROM strategies")"
   echo "  version 1 registrations and items: $(psql $PG/itemsim -tAc "SELECT (SELECT count(*) FROM registrations WHERE (body->>'version')::int = 1) || ' registrations, ' || (SELECT count(*) FROM items WHERE (body->>'version')::int = 1) || ' items'")"
