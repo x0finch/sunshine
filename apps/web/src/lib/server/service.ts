@@ -892,16 +892,35 @@ export class ConsoleService {
 
   // The key library --------------------------------------------------------------------------
 
-  /** Every library key its holders reported on, and the strategies enabled on each uid. */
-  async library(): Promise<{ keys: LibraryKey[]; accounts: Record<string, string> }> {
-    const [keys, strategies] = await Promise.all([this.t.libraryKeys(), this.t.strategies()]);
-    const accounts: Record<string, string> = {};
-    for (const s of strategies) {
-      if (!s.enabled || s.subaccountUid === null) continue;
-      const on = accounts[s.subaccountUid];
-      accounts[s.subaccountUid] = on === undefined ? s.id : `${on}, ${s.id}`;
-    }
-    return { keys, accounts };
+  /** Every library key its holders reported on, and the names given to sub-accounts here. */
+  async library(): Promise<{ keys: LibraryKey[]; subaccounts: Record<string, string> }> {
+    const [keys, subaccounts] = await Promise.all([this.t.libraryKeys(), this.t.subaccountNames()]);
+    return { keys, subaccounts };
+  }
+
+  /** The names given to OKX sub-accounts on this console, by uid. */
+  subaccountNames(): Promise<Record<string, string>> {
+    return this.t.subaccountNames();
+  }
+
+  /**
+   * A key renamed from its row: this console's label only, so no passkey and no holder. An
+   * empty name takes the name away; the key then shows its note at OKX, else its fingerprint.
+   */
+  async renameLibraryKey(user: string, payload: unknown): Promise<void> {
+    if (!object(payload)) throw bad("expected an object");
+    const { keyId, holder } = payload;
+    if (typeof keyId !== "string" || !/^[0-9a-f]{64}$/.test(keyId)) throw bad("not a key id");
+    if (holder !== "signer" && holder !== "supervisor") throw bad("not a holder");
+    await this.t.renameLibraryKey(keyId, holder, labelOf(payload.name), user);
+  }
+
+  /** A sub-account named on the key library page: this console's label only. */
+  async nameSubaccount(user: string, payload: unknown): Promise<void> {
+    if (!object(payload)) throw bad("expected an object");
+    const { uid } = payload;
+    if (typeof uid !== "string" || !/^[0-9]{1,32}$/.test(uid)) throw bad("not a sub-account uid");
+    await this.t.nameSubaccount(uid, labelOf(payload.name), user);
   }
 
   /**
@@ -913,8 +932,7 @@ export class ConsoleService {
   async addLibraryKey(user: string, payload: unknown): Promise<void> {
     if (!object(payload)) throw bad("expected an object");
     const clean = assertion(payload.assertion);
-    const name = typeof payload.name === "string" ? payload.name.trim() : "";
-    if (name === "" || name.length > 64) throw bad("a key is named in 1 to 64 characters");
+    const name = labelOf(payload.name ?? "");
     const problems = libraryKeyProblems(payload.request);
     if (problems.length > 0) throw bad(`not a library key request: ${problems[0]}`);
     const r = payload.request as LibraryKeyRequest;
@@ -1236,4 +1254,12 @@ export class ConsoleService {
       .slice(0, RECENT)
       .map((v) => v.view);
   }
+}
+
+/** A console label: trimmed, at most 64 characters; empty is none. */
+function labelOf(raw: unknown): string | null {
+  if (typeof raw !== "string") throw bad("a name is text");
+  const name = raw.trim();
+  if (name.length > 64) throw bad("a name is at most 64 characters");
+  return name === "" ? null : name;
 }

@@ -6,12 +6,23 @@ import { useState } from "react";
 import { AddKeyDialog } from "@/components/add-key";
 import { Badge, EnvBadge } from "@/components/badge";
 import { Empty, PageHead } from "@/components/page";
+import { RenameDialog } from "@/components/rename-dialog";
+import { MenuItem, RowMenu } from "@/components/row-menu";
 import { Muted, PHONE, Table, Td, Tr } from "@/components/table";
 import { ENV_LABEL } from "@/lib/env";
-import { keyName, libraryGroups, ROLE_OF, STATE_WORD, type KeyGroup } from "@/lib/library";
+import {
+  keyName,
+  libraryGroups,
+  pendingKeys,
+  ROLE_OF,
+  STATE_WORD,
+  type KeyGroup,
+  type LibraryKey,
+} from "@/lib/library";
 import { ACCESS } from "@/lib/manifest";
-import { getLibrary } from "@/lib/server/console-fns";
+import { getLibrary, nameSubaccount, renameLibraryKey } from "@/lib/server/console-fns";
 import { head } from "@/lib/titles";
+import { useRefreshWhile } from "@/lib/use-refresh";
 
 export const Route = createFileRoute("/_authed/keys")({
   loader: () => getLibrary(),
@@ -21,22 +32,37 @@ export const Route = createFileRoute("/_authed/keys")({
 
 const REFUSED = new Set(["refused", "venue_refused"]);
 
+/** What a rename dialog renames: a key, or a sub-account by its uid. */
+type Renaming =
+  | { kind: "key"; key: LibraryKey }
+  | { kind: "subaccount"; uid: string; name: string | null };
+
 /** One OKX sub-account's keys: its name, its uid beside it, then a row per key. */
-function Group(props: { group: KeyGroup }) {
+function Group(props: { group: KeyGroup; onRename: (r: Renaming) => void }) {
   const g = props.group;
-  const title = g.uid === null ? "待核验" : (g.account ?? g.uid);
+  const uid = g.uid;
+  const title = uid === null ? "待核验" : (g.name ?? uid);
   return (
     <section aria-label={title} className="flex flex-col gap-4">
-      <div className="flex min-w-0 items-baseline gap-4">
+      <div className="group/head flex min-w-0 items-center gap-4">
         <h2 className="truncate text-base font-semibold">{title}</h2>
-        {g.uid !== null && g.account !== null && (
-          <span className="truncate font-mono text-sm text-muted-foreground">{g.uid}</span>
+        {uid !== null && g.name !== null && (
+          <span className="truncate font-mono text-sm text-muted-foreground">{uid}</span>
+        )}
+        {uid !== null && (
+          <div className="ml-auto lg:opacity-0 lg:group-hover/head:opacity-100 lg:group-focus-within/head:opacity-100">
+            <RowMenu label={`${title} 的操作`}>
+              <MenuItem onSelect={() => props.onRename({ kind: "subaccount", uid, name: g.name })}>
+                重命名
+              </MenuItem>
+            </RowMenu>
+          </div>
         )}
       </div>
       <Table
         label={`${title} 的密钥`}
-        cols="minmax(0,1.4fr) 4rem 4.5rem minmax(0,1fr) minmax(0,1.2fr)"
-        phoneCols="minmax(0,1fr) auto"
+        cols="minmax(0,1.4fr) 4rem 4.5rem minmax(0,1fr) minmax(0,1.2fr) 2.5rem"
+        phoneCols="minmax(0,1fr) auto auto"
       >
         {g.keys.map((k) => (
           <Tr key={`${k.holder} ${k.keyId}`}>
@@ -76,6 +102,11 @@ function Group(props: { group: KeyGroup }) {
               </Muted>
               <Muted className="max-lg:hidden">{k.bound?.strategy ?? "—"}</Muted>
             </Td>
+            <Td className={`${PHONE.end} justify-end`}>
+              <RowMenu label={`${keyName(k)} 的操作`}>
+                <MenuItem onSelect={() => props.onRename({ kind: "key", key: k })}>重命名</MenuItem>
+              </RowMenu>
+            </Td>
           </Tr>
         ))}
       </Table>
@@ -85,9 +116,20 @@ function Group(props: { group: KeyGroup }) {
 
 /** The key library, by the OKX sub-account each key's holder reported. */
 function Keys() {
-  const { keys, accounts } = Route.useLoaderData();
+  const { keys, subaccounts } = Route.useLoaderData();
   const [adding, setAdding] = useState(false);
-  const groups = libraryGroups(keys, accounts);
+  const [renaming, setRenaming] = useState<Renaming | null>(null);
+  const groups = libraryGroups(keys, subaccounts);
+  useRefreshWhile(pendingKeys(keys));
+  const save = async (name: string) => {
+    if (renaming === null) return;
+    if (renaming.kind === "key") {
+      const k = renaming.key;
+      await renameLibraryKey({ data: { keyId: k.keyId, holder: k.holder, name } });
+    } else {
+      await nameSubaccount({ data: { uid: renaming.uid, name } });
+    }
+  };
   return (
     <>
       <PageHead
@@ -104,11 +146,29 @@ function Keys() {
       ) : (
         <div className="flex flex-col gap-12">
           {groups.map((g) => (
-            <Group key={g.uid ?? ""} group={g} />
+            <Group key={g.uid ?? ""} group={g} onRename={setRenaming} />
           ))}
         </div>
       )}
       <AddKeyDialog open={adding} onClose={() => setAdding(false)} />
+      <RenameDialog
+        title={
+          renaming === null
+            ? null
+            : renaming.kind === "key"
+              ? `重命名密钥 ${keyName(renaming.key)}`
+              : `重命名子账户 ${renaming.uid}`
+        }
+        initial={
+          renaming === null
+            ? ""
+            : renaming.kind === "key"
+              ? (renaming.key.name ?? "")
+              : (renaming.name ?? "")
+        }
+        onClose={() => setRenaming(null)}
+        onSave={save}
+      />
     </>
   );
 }

@@ -12,6 +12,7 @@ import { MenuItem, MenuSeparator, RowMenu } from "@/components/row-menu";
 import { Row, Rows } from "@/components/rows";
 import { SidePanel } from "@/components/side-panel";
 import { SignerLine } from "@/components/signer-line";
+import { Subaccount } from "@/components/subaccount";
 import { ABOVE, Muted, PHONE, RowOpen, Table, Td, Tr } from "@/components/table";
 import { TakeOffView, approvedOf, canTakeOff, holds, sendTakeOff } from "@/components/take-off";
 import { TemplateFormView } from "@/components/template-form";
@@ -22,6 +23,7 @@ import { buildEngineResume, buildSignerResume, type Resume } from "@/lib/resume"
 import {
   listAgentStrategies,
   listResumable,
+  listSubaccountNames,
   listStrategies,
   submitResume,
   type Json,
@@ -41,17 +43,24 @@ export const Route = createFileRoute("/_authed/strategies")({
   validateSearch: (q: Record<string, unknown>): { tab?: Tab } =>
     TABS.includes(q.tab as Tab) && q.tab !== "running" ? { tab: q.tab as Tab } : {},
   loader: async () => {
-    const [all, agents, resumable] = await Promise.all([
+    const [all, agents, resumable, names] = await Promise.all([
       listStrategies(),
       listAgentStrategies(),
       listResumable(),
+      // Names are labels only: without them the uids still show.
+      listSubaccountNames().catch(() => null),
     ]);
     // Rows of the retired version 1 path, and agent strategies registered with a retired
     // manifest format (#77): they can no longer run and are only listed.
     const retired = all.filter(
       (s) => s.kind === "rule" || s.legacy === true,
     ) as unknown as RetiredRow[];
-    return { retired, agents: agents.filter((a) => a.strategy.legacy !== true), resumable };
+    return {
+      retired,
+      agents: agents.filter((a) => a.strategy.legacy !== true),
+      resumable,
+      names,
+    };
   },
   head,
   component: Strategies,
@@ -262,16 +271,13 @@ const COLS = "minmax(0,1.4fr) 3rem minmax(0,1.3fr) minmax(0,1fr) 10rem 2rem";
 function StrategyTable(props: {
   label: string;
   agents: AgentStrategy[];
+  names: Record<string, string> | null;
   onOpen: (id: string) => void;
   onTakeOff: (a: AgentStrategy) => void;
 }) {
   const navigate = useNavigate();
   return (
-    <Table
-      label={props.label}
-      cols={COLS}
-      head={["名称", "模式", "子账户 UID", "提交者", "状态", ""]}
-    >
+    <Table label={props.label} cols={COLS} head={["名称", "模式", "子账户", "提交者", "状态", ""]}>
       {props.agents.map((a) => {
         const s = a.strategy;
         const m = approvedOf(a);
@@ -290,8 +296,8 @@ function StrategyTable(props: {
               {uid === null ? (
                 <Muted>—</Muted>
               ) : (
-                <span className="truncate font-mono" title={uid}>
-                  {uid}
+                <span className="truncate" title={uid}>
+                  <Subaccount uid={uid} names={props.names} />
                 </span>
               )}
             </Td>
@@ -375,6 +381,7 @@ function RetiredTable(props: { rows: RetiredRow[] }) {
 /** One strategy in full, from the right: what it is, where it trades and on which subaccount. */
 function StrategyPanel(props: {
   a: AgentStrategy | null;
+  names: Record<string, string> | null;
   onClose: () => void;
   onTakeOff: (a: AgentStrategy) => void;
 }) {
@@ -417,8 +424,8 @@ function StrategyPanel(props: {
             <Row label="提交者">{agentLabel(a.agentName)}</Row>
             {s.enabled && s.env !== undefined && <Row label="环境">{ENV_LABEL[s.env]}</Row>}
             {s.subaccountUid != null && (
-              <Row label="子账户 UID" mono>
-                {s.subaccountUid}
+              <Row label="子账户">
+                <Subaccount uid={s.subaccountUid} names={props.names} />
               </Row>
             )}
             <Row label="策略描述">
@@ -436,7 +443,7 @@ function StrategyPanel(props: {
 }
 
 function Strategies() {
-  const { retired, agents, resumable } = Route.useLoaderData();
+  const { retired, agents, resumable, names } = Route.useLoaderData();
   const { tab = "running" } = Route.useSearch();
   const navigate = useNavigate();
   const router = useRouter();
@@ -529,6 +536,7 @@ function Strategies() {
           <StrategyTable
             label={shown === "running" ? "运行中" : "已保存"}
             agents={lists[shown]}
+            names={names}
             onOpen={setPanel}
             onTakeOff={askTakeOff}
           />
@@ -537,6 +545,7 @@ function Strategies() {
 
       <StrategyPanel
         a={agents.find((a) => a.strategy.id === panel) ?? null}
+        names={names}
         onClose={() => setPanel(null)}
         onTakeOff={askTakeOff}
       />
@@ -549,7 +558,13 @@ function Strategies() {
       >
         {open?.view === "template" && <TemplateFormView action={action} onCancel={close} />}
         {open?.view === "off" && (
-          <TakeOffView a={open.a} action={action} onCancel={close} onTakeOff={takeOff} />
+          <TakeOffView
+            a={open.a}
+            names={names}
+            action={action}
+            onCancel={close}
+            onTakeOff={takeOff}
+          />
         )}
         {open?.view === "tightened" && (
           <TightenedView rows={open.rows} onResume={setOpen} onClose={close} />

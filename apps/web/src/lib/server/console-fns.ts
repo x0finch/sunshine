@@ -283,3 +283,25 @@ export const submitLibraryKey = createServerFn({ method: "POST" })
     const user = await requireHuman();
     await shown(() => consoleService().addLibraryKey(user, data));
   });
+
+/** A key renamed from its row on the key library page: a label on this console only. */
+export const renameLibraryKey = createServerFn({ method: "POST" })
+  .validator((input: { keyId: string; holder: "signer" | "supervisor"; name: string }) => input)
+  .handler(async ({ data }) => {
+    const user = await requireHuman();
+    await shown(() => consoleService().renameLibraryKey(user, data));
+  });
+
+/** The names given to OKX sub-accounts on this console, by uid. */
+export const listSubaccountNames = createServerFn({ method: "GET" }).handler(async () => {
+  await signedIn();
+  return shown(() => consoleService().subaccountNames());
+});
+
+/** A sub-account named on the key library page: a label on this console only. */
+export const nameSubaccount = createServerFn({ method: "POST" })
+  .validator((input: { uid: string; name: string }) => input)
+  .handler(async ({ data }) => {
+    const user = await requireHuman();
+    await shown(() => consoleService().nameSubaccount(user, data));
+  });

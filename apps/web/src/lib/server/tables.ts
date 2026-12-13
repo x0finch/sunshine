@@ -265,14 +265,20 @@ export interface ConsoleTables {
    * with the name the human gave it.
    */
   libraryKeys(): Promise<LibraryKey[]>;
-  /** Names a key the human added; a later add of the same key renames it. */
+  /** Records a key the human added, with its name if they gave one; a later add renames it. */
   nameLibraryKey(
     keyId: string,
-    name: string,
+    name: string | null,
     recipient: Holder,
     request: string,
     user: string,
   ): Promise<void>;
+  /** Renames a library key on this console only; null takes its name away. */
+  renameLibraryKey(keyId: string, holder: Holder, name: string | null, user: string): Promise<void>;
+  /** The names given to OKX sub-accounts here, by uid. */
+  subaccountNames(): Promise<Record<string, string>>;
+  /** Names a sub-account on this console only; null takes its name away. */
+  nameSubaccount(uid: string, name: string | null, user: string): Promise<void>;
   /** Writes the request unless one is there under the same strategy and request id. */
   insertOrderRequest(strategy: string, requestId: string, agent: string, body: Json): Promise<void>;
   orderRequest(strategy: string, requestId: string): Promise<OrderRequestRow | null>;
@@ -535,7 +541,7 @@ export class PgConsoleTables implements ConsoleTables {
     const [read, trade, names] = await Promise.all([
       this.rows<Row>(`SELECT ${columns}`),
       this.store.execute(sql.raw(`SELECT ${columns}`)).then((r) => r.rows as Row[]),
-      this.rows<{ key_id: string; name: string; recipient: Holder }>(
+      this.rows<{ key_id: string; name: string | null; recipient: Holder }>(
         "SELECT key_id, name, recipient FROM web.library_key_name",
       ),
     ]);
@@ -579,17 +585,53 @@ export class PgConsoleTables implements ConsoleTables {
 
   async nameLibraryKey(
     keyId: string,
-    name: string,
+    name: string | null,
     recipient: Holder,
     request: string,
     user: string,
   ): Promise<void> {
     await this.main.query(
       "INSERT INTO web.library_key_name (key_id, name, recipient, request, named_by) " +
-        "VALUES ($1, $2, $3, $4, $5) ON CONFLICT (key_id) DO UPDATE SET name = EXCLUDED.name, " +
+        "VALUES ($1, $2, $3, $4, $5) ON CONFLICT (key_id) DO UPDATE SET " +
+        // Added again without a name: the name it had stays.
+        "name = COALESCE(EXCLUDED.name, web.library_key_name.name), " +
         "recipient = EXCLUDED.recipient, request = EXCLUDED.request, " +
         "named_by = EXCLUDED.named_by, named_at = now()",
       [keyId, name, recipient, request, user],
+    );
+  }
+
+  async renameLibraryKey(
+    keyId: string,
+    holder: Holder,
+    name: string | null,
+    user: string,
+  ): Promise<void> {
+    await this.main.query(
+      "INSERT INTO web.library_key_name (key_id, name, recipient, named_by) " +
+        "VALUES ($1, $2, $3, $4) ON CONFLICT (key_id) DO UPDATE SET name = EXCLUDED.name, " +
+        "named_by = EXCLUDED.named_by, named_at = now()",
+      [keyId, name, holder, user],
+    );
+  }
+
+  async subaccountNames(): Promise<Record<string, string>> {
+    const rows = await this.rows<{ uid: string; name: string }>(
+      "SELECT uid, name FROM web.subaccount_name",
+    );
+    return Object.fromEntries(rows.map((r) => [r.uid, r.name]));
+  }
+
+  async nameSubaccount(uid: string, name: string | null, user: string): Promise<void> {
+    if (name === null) {
+      await this.main.query("DELETE FROM web.subaccount_name WHERE uid = $1", [uid]);
+      return;
+    }
+    await this.main.query(
+      "INSERT INTO web.subaccount_name (uid, name, named_by) VALUES ($1, $2, $3) " +
+        "ON CONFLICT (uid) DO UPDATE SET name = EXCLUDED.name, named_by = EXCLUDED.named_by, " +
+        "named_at = now()",
+      [uid, name, user],
     );
   }
 

@@ -36,7 +36,9 @@ export const Route = createFileRoute("/_authed/manifest/$hash")({
       // Without the library the version is still shown; only the enable waits for it.
       getLibrary().catch(() => null),
     ]);
-    return review === null ? null : { ...review, library: library?.keys ?? null };
+    return review === null
+      ? null
+      : { ...review, library: library?.keys ?? null, names: library?.subaccounts ?? {} };
   },
   head,
   component: ManifestReview,
@@ -282,6 +284,7 @@ function ManifestReview() {
           <EnableView
             manifest={m}
             library={loaded.library as LibraryKey[] | null}
+            names={loaded.names}
             action={action}
             onCancel={close}
             onEnable={sign}

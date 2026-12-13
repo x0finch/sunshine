@@ -194,17 +194,19 @@ export const passkey = web.table(
 );
 
 /**
- * The name the signed-in human gave a key they added to the library, with the holder it was
- * sealed to and the add's id. Only a label on this console's own pages: no holder reads it, and
- * the key itself never reaches this server. A later add of the same key renames it.
+ * A key added to the library here, with the holder it was sealed to, the add's id and the name
+ * the human gave it, if any (else the page shows its note at OKX, then its fingerprint). Only a
+ * label on this console's own pages: no holder reads it, and the key itself never reaches this
+ * server. A later add of the same key, or a rename from its row, renames it; a rename of a key
+ * added elsewhere has no add's id.
  */
 export const libraryKeyName = web.table(
   "library_key_name",
   {
     keyId: text("key_id").primaryKey(),
-    name: text("name").notNull(),
+    name: text("name"),
     recipient: text("recipient", { enum: ["signer", "supervisor"] }).notNull(),
-    request: text("request").notNull(),
+    request: text("request"),
     namedBy: text("named_by")
       .notNull()
       .references(() => user.id),
@@ -215,5 +217,25 @@ export const libraryKeyName = web.table(
     check("library_key_name_request", sql`${t.request} ~ '^[0-9a-f]{64}$'`),
     check("library_key_name_recipient", sql`${t.recipient} IN ('signer', 'supervisor')`),
     check("library_key_name_name", sql`char_length(${t.name}) BETWEEN 1 AND 64`),
+  ],
+);
+
+/**
+ * The name the human gave an OKX sub-account on the key library page, by its uid. OKX tells a
+ * sub-account's own key its uid but not its name, so the name is only this console's label.
+ */
+export const subaccountName = web.table(
+  "subaccount_name",
+  {
+    uid: text("uid").primaryKey(),
+    name: text("name").notNull(),
+    namedBy: text("named_by")
+      .notNull()
+      .references(() => user.id),
+    namedAt: timestamp("named_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check("subaccount_name_uid", sql`${t.uid} ~ '^[0-9]{1,32}$'`),
+    check("subaccount_name_name", sql`char_length(${t.name}) BETWEEN 1 AND 64`),
   ],
 );

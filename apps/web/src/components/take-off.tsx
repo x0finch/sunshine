@@ -2,6 +2,7 @@ import { Button, StatefulButton } from "@sunshine/ui/components/motion/button";
 import { Fingerprint } from "@sunshine/ui/icons";
 import { DialogView } from "@/components/dialog";
 import { Row, Rows } from "@/components/rows";
+import { Subaccount } from "@/components/subaccount";
 import { readManifest, type Manifest } from "@/lib/manifest";
 import { buildDisable, type Disable } from "@/lib/registration";
 import { submitRegistration, type Json } from "@/lib/server/console-fns";
@@ -37,6 +38,8 @@ export async function sendTakeOff(step: (s: Step) => void, a: AgentStrategy): Pr
 
 export function TakeOffView(props: {
   a: AgentStrategy;
+  /** The key library page's sub-account names; null when they could not be read. */
+  names: Record<string, string> | null;
   action: ReturnType<typeof useAction>;
   onCancel: () => void;
   onTakeOff: (a: AgentStrategy) => Promise<void>;
@@ -65,8 +68,8 @@ export function TakeOffView(props: {
     >
       <Rows narrow>
         {a.strategy.subaccountUid != null && (
-          <Row label="子账户 UID" mono>
-            {a.strategy.subaccountUid}
+          <Row label="子账户">
+            <Subaccount uid={a.strategy.subaccountUid} names={props.names} />
           </Row>
         )}
         {a.strategy.approvedManifest !== null && (

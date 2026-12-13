@@ -1,0 +1,65 @@
+// The key library page: what a key and a sub-account are called, and when the page reads again
+// by itself while a key waits for its holder.
+import { describe, expect, it } from "vite-plus/test";
+import { keyName, libraryGroups, pendingKeys, type LibraryKey } from "../src/lib/library";
+import { PENDING_FOR_MS, pollsNow } from "../src/lib/use-refresh";
+
+const ID = "ab".repeat(32);
+const key = (k: Partial<LibraryKey>): LibraryKey => ({
+  keyId: ID,
+  holder: "supervisor",
+  name: null,
+  state: "stored",
+  reason: null,
+  uid: "448801",
+  label: null,
+  env: "demo",
+  ipBound: null,
+  bound: null,
+  ...k,
+});
+
+describe("a key's name on the page", () => {
+  it("is a short form of its id before its holder has checked it", () => {
+    expect(keyName(key({ state: "pending", uid: null }))).toBe(ID.slice(0, 12));
+  });
+  it("is its note at OKX once its holder has checked it", () => {
+    expect(keyName(key({ label: "sma read" }))).toBe("sma read");
+  });
+  it("is the name the human typed, over the note", () => {
+    expect(keyName(key({ name: "主只读", label: "sma read" }))).toBe("主只读");
+  });
+});
+
+describe("a sub-account's title on the page", () => {
+  it("is the name the human gave it, else none and the uid stands alone", () => {
+    const keys = [key({}), key({ keyId: "cd".repeat(32), uid: "448802" })];
+    const groups = libraryGroups(keys, { "448801": "期权卖方" });
+    expect(groups.map((g) => [g.uid, g.name])).toEqual([
+      ["448801", "期权卖方"],
+      ["448802", null],
+    ]);
+  });
+});
+
+describe("the page reading again by itself", () => {
+  const pending = key({ state: "pending", uid: null });
+
+  it("waits only while a key waits for its holder", () => {
+    expect(pendingKeys([key({})])).toBe("");
+    expect(pendingKeys([key({}), pending])).not.toBe("");
+  });
+  it("starts the wait afresh when another key is added", () => {
+    const more = key({ keyId: "ef".repeat(32), state: "pending", uid: null });
+    expect(pendingKeys([pending, more])).not.toBe(pendingKeys([pending]));
+  });
+  it("reads only while something is pending and the tab is shown", () => {
+    expect(pollsNow(true, true, 0, 3_000)).toBe(true);
+    expect(pollsNow(false, true, 0, 3_000)).toBe(false);
+    expect(pollsNow(true, false, 0, 3_000)).toBe(false);
+  });
+  it("stops after a while, so a holder that never answers lets the console sleep", () => {
+    expect(pollsNow(true, true, 0, PENDING_FOR_MS - 1)).toBe(true);
+    expect(pollsNow(true, true, 0, PENDING_FOR_MS)).toBe(false);
+  });
+});

@@ -14,7 +14,10 @@ type View = "off" | "sent";
  * A live strategy's own pill on its run page: 下线, off while it holds positions. To move to
  * the other environment the human takes it off and enables again.
  */
-export function useStrategyActions(props: { a: AgentStrategy | null }) {
+export function useStrategyActions(props: {
+  a: AgentStrategy | null;
+  names: Record<string, string> | null;
+}) {
   const { a } = props;
   const router = useRouter();
   const action = useAction();
@@ -50,7 +53,15 @@ export function useStrategyActions(props: { a: AgentStrategy | null }) {
 
   const dialog = a !== null && (
     <Dialog view={view} onClose={close} busy={action.busy}>
-      {view === "off" && <TakeOffView a={a} action={action} onCancel={close} onTakeOff={takeOff} />}
+      {view === "off" && (
+        <TakeOffView
+          a={a}
+          names={props.names}
+          action={action}
+          onCancel={close}
+          onTakeOff={takeOff}
+        />
+      )}
       {view === "sent" && (
         <DialogView title={`下线 ${a.strategy.id}`} actions={<Button onClick={close}>完成</Button>}>
           <SignerLine line={code ?? ""} state="已发送" rows={[]} />

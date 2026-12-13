@@ -10,7 +10,13 @@ import { manifestHash, type Manifest } from "@sunshine/signer/contracts";
 import { closeDatabases, itemStore, mainPool } from "@/lib/server/db";
 import { createPrivateKey, createPublicKey } from "node:crypto";
 import { itemHash } from "@/lib/item-hash";
-import { buildLibraryAdd, enableChoice } from "@/lib/library";
+import {
+  buildLibraryAdd,
+  enableChoice,
+  keyName,
+  libraryGroups,
+  subaccountTitle,
+} from "@/lib/library";
 import type { Env } from "@/lib/env";
 import { buildEnable, type EnableKeys } from "@/lib/registration";
 import { buildPauseRequest } from "@/lib/requests";
@@ -1812,7 +1818,11 @@ describe("where a strategy trades, and the key library (2026-12-12)", () => {
     expect(
       (
         await refusal(
-          console_.addLibraryKey(HUMAN, { request: trade, assertion: ASSERTION, name: "" }),
+          console_.addLibraryKey(HUMAN, {
+            request: trade,
+            assertion: ASSERTION,
+            name: "长".repeat(65),
+          }),
         )
       )[0],
     ).toBe(400);
@@ -1824,6 +1834,87 @@ describe("where a strategy trades, and the key library (2026-12-12)", () => {
         )
       )[0],
     ).toBe(400);
+  });
+
+  describe("the names on the key library page", () => {
+    const KEY = { apiKey: "fake-api-key-n", secret: "fake-secret-n", passphrase: "fake-pass-n" };
+    const shown = async (keyId: string) => {
+      const k = (await console_.library()).keys.find((x) => x.keyId === keyId);
+      return k === undefined ? undefined : keyName(k);
+    };
+
+    test("shows a key added without a name by a short id, then by its note at OKX", async () => {
+      const read = await buildLibraryAdd("read", { ...KEY, apiKey: "fake-api-key-n1" }, recipients);
+      const keyId = read.body.key_id;
+
+      await console_.addLibraryKey(HUMAN, { request: read, assertion: ASSERTION, name: "  " });
+      const before = await shown(keyId);
+      await reported("supervisor", keyId, String(448_900_000 + ++n), "demo");
+
+      expect(before).toBe(keyId.slice(0, 12));
+      // The fake holder reports every key with the OKX note "note".
+      expect(await shown(keyId)).toBe("note");
+    });
+
+    test("shows the name the human typed over the key's note at OKX", async () => {
+      const trade = await buildLibraryAdd(
+        "trade",
+        { ...KEY, apiKey: "fake-api-key-n2" },
+        recipients,
+      );
+      const keyId = trade.body.key_id;
+
+      await console_.addLibraryKey(HUMAN, { request: trade, assertion: ASSERTION, name: "主交易" });
+      await reported("signer", keyId, String(448_900_000 + ++n), "demo");
+
+      expect(await shown(keyId)).toBe("主交易");
+    });
+
+    test("keeps a rename, asks no holder for it, and an empty rename falls back to the note", async () => {
+      const keyId = sha256(`renamed ${++n}`);
+      await reported("supervisor", keyId, String(448_900_000 + n), "demo");
+      const asked = async () =>
+        (await items("SELECT count(*)::int AS n FROM key_requests", []))[0].n as number;
+      const requests = await asked();
+
+      await console_.renameLibraryKey(HUMAN, { keyId, holder: "supervisor", name: " 备用只读 " });
+      const renamed = await shown(keyId);
+      await console_.renameLibraryKey(HUMAN, { keyId, holder: "supervisor", name: "" });
+
+      expect(renamed).toBe("备用只读");
+      expect(await shown(keyId)).toBe("note");
+      expect(await asked()).toBe(requests);
+      expect(
+        (
+          await refusal(
+            console_.renameLibraryKey(HUMAN, { keyId: "x", holder: "signer", name: "a" }),
+          )
+        )[0],
+      ).toBe(400);
+    });
+
+    test("titles a sub-account's keys by the name the human gave it, and by its uid without one", async () => {
+      const keys = await libraryPair();
+      const uid = keys.trade.uid ?? "";
+      const title = async () => {
+        const { keys: all, subaccounts } = await console_.library();
+        return libraryGroups(all, subaccounts).find((g) => g.uid === uid)?.name ?? null;
+      };
+
+      const unnamed = await title();
+      await console_.nameSubaccount(HUMAN, { uid, name: "期权卖方" });
+      const named = await title();
+      const names = await console_.subaccountNames();
+      await console_.nameSubaccount(HUMAN, { uid, name: "" });
+
+      expect(unnamed).toBeNull();
+      expect(named).toBe("期权卖方");
+      expect(subaccountTitle(uid, names)).toBe("期权卖方");
+      expect(await title()).toBeNull();
+      expect((await refusal(console_.nameSubaccount(HUMAN, { uid: "12ab", name: "x" })))[0]).toBe(
+        400,
+      );
+    });
   });
 });
 

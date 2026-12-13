@@ -11,6 +11,7 @@ import { Fingerprint } from "@sunshine/ui/icons";
 import { useState } from "react";
 import { DialogView } from "@/components/dialog";
 import { Row, Rows } from "@/components/rows";
+import { Subaccount } from "@/components/subaccount";
 import { ENV_LABEL, ENVS, type Env } from "@/lib/env";
 import { enableChoice, keyName, readKeysFor, type LibraryKey } from "@/lib/library";
 import type { Manifest } from "@/lib/manifest";
@@ -48,6 +49,8 @@ export function EnableView(props: {
   manifest: Manifest;
   /** The key library; null when it could not be read. */
   library: LibraryKey[] | null;
+  /** The key library page's sub-account names. */
+  names: Record<string, string>;
   action: ReturnType<typeof useAction>;
   onCancel: () => void;
   onEnable: (env: Env, keys: EnableKeys) => Promise<void> | void;
@@ -126,9 +129,9 @@ export function EnableView(props: {
               missing="该子账户没有可用的只读密钥"
             />
           </Row>
-          {trade !== null && (
-            <Row label="子账户 UID" mono>
-              {trade.uid}
+          {trade !== null && trade.uid !== null && (
+            <Row label="子账户">
+              <Subaccount uid={trade.uid} names={props.names} />
             </Row>
           )}
         </Rows>

@@ -14,7 +14,7 @@ export type Holder = "signer" | "supervisor";
 export const ROLE_OF: Record<Holder, Role> = { signer: "trade", supervisor: "read" };
 
 /**
- * One library key: what its holder last reported, under the name the human gave it here.
+ * One library key: what its holder last reported, under the name the human gave it here, if any.
  * `pending` is a key the human added that its holder has not reported on yet.
  */
 export interface LibraryKey {
@@ -49,26 +49,41 @@ export const STATE_WORD: Record<LibraryKey["state"], string> = {
 export const keyName = (k: LibraryKey): string =>
   k.name ?? (k.label ? k.label : k.keyId.slice(0, 12));
 
+/**
+ * The keys that wait for their holder, as one string: empty when none does. The page reads again
+ * while it is not empty, and a newly added key starts the wait afresh.
+ */
+export const pendingKeys = (keys: LibraryKey[]): string =>
+  keys
+    .filter((k) => k.state === "pending")
+    .map((k) => `${k.holder}:${k.keyId}`)
+    .sort()
+    .join(" ");
+
 export interface KeyGroup {
   /** The OKX sub-account's uid; null for keys the venue has not answered for yet. */
   uid: string | null;
-  /** The strategies enabled on the sub-account, when any is. */
-  account: string | null;
+  /** The name the human gave the sub-account here; OKX does not tell a sub-account's key. */
+  name: string | null;
   keys: LibraryKey[];
 }
 
+/** A sub-account as the console names it: its name if it has one, else its uid. */
+export const subaccountTitle = (uid: string, names: Record<string, string>): string =>
+  names[uid] ?? uid;
+
 /**
  * Keys by the sub-account their holder reported, in uid order, keys by name within; a removed
- * key is left out. `accounts` maps a uid to the strategies enabled on it.
+ * key is left out. `names` maps a uid to the name given to the sub-account here.
  */
-export function libraryGroups(keys: LibraryKey[], accounts: Record<string, string>): KeyGroup[] {
+export function libraryGroups(keys: LibraryKey[], names: Record<string, string>): KeyGroup[] {
   const groups = new Map<string, KeyGroup>();
   for (const k of keys) {
     if (k.state === "removed") continue;
     const at = k.uid ?? "";
     const g = groups.get(at) ?? {
       uid: k.uid,
-      account: k.uid === null ? null : (accounts[k.uid] ?? null),
+      name: k.uid === null ? null : (names[k.uid] ?? null),
       keys: [],
     };
     g.keys.push(k);

@@ -30,7 +30,7 @@ export function AddKeyDialog(props: { open: boolean; onClose: () => void }) {
     setName("");
     props.onClose();
   };
-  const ready = name.trim() !== "" && complete(key);
+  const ready = complete(key);
 
   const send = () =>
     action.run(
@@ -90,7 +90,7 @@ export function AddKeyDialog(props: { open: boolean; onClose: () => void }) {
             </Tabs>
             <div className="flex flex-col gap-4">
               <Field
-                label="名称"
+                label="名称（可选）"
                 value={name}
                 onChange={setName}
                 maxLength={64}
