@@ -32,7 +32,6 @@ TUNABLE = (
     "max_open_cycles_per_day",
     "max_orders_per_day",
     "max_sell_discount_to_mark",
-    "max_buy_premium_to_mark",
 )
 
 

@@ -18,7 +18,6 @@ export const TUNABLE = [
   "max_open_cycles_per_day",
   "max_orders_per_day",
   "max_sell_discount_to_mark",
-  "max_buy_premium_to_mark",
 ] as const;
 export type Tunable = (typeof TUNABLE)[number];
 
@@ -67,12 +66,11 @@ export interface LimitsPage {
 export const LIMIT_WORD: Record<Tunable, string> = {
   max_leverage: "卖出名义价值上限",
   max_open_cycles_per_day: "每日新开仓次数",
-  max_orders_per_day: "每日下单数",
+  max_orders_per_day: "每日开仓单数",
   max_sell_discount_to_mark: "卖价低于标记价上限",
-  max_buy_premium_to_mark: "买价高于标记价上限",
 };
 
-const PERCENT = new Set<Tunable>(["max_sell_discount_to_mark", "max_buy_premium_to_mark"]);
+const PERCENT = new Set<Tunable>(["max_sell_discount_to_mark"]);
 const WHOLE = new Set<Tunable>(["max_open_cycles_per_day", "max_orders_per_day"]);
 
 /**

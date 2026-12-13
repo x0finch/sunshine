@@ -1323,7 +1323,6 @@ describe("limits from the parameters page (#72, #77)", () => {
       ["max_open_cycles_per_day", "1", null],
       ["max_orders_per_day", "40", null],
       ["max_sell_discount_to_mark", "0.2", null],
-      ["max_buy_premium_to_mark", "0.5", null],
     ]);
     await supervisorSets(strategy, "max_leverage", "1.5");
     expect((await console_.tunables(strategy)).rows[0]).toEqual({

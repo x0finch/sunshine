@@ -60,21 +60,6 @@
           "expires_at": "2026-12-09T09:10:00Z"
         }
       }
-    },
-    {
-      "name": "a narrower buy band",
-      "limit_change": {
-        "id": "da3b491dd073cdcde5b4e85a34c127e4aaeab6e4b9c1e46d945255104d0de93c",
-        "body": {
-          "version": 2,
-          "type": "limit_change",
-          "strategy": "SmaStrike-002",
-          "limit": "max_buy_premium_to_mark",
-          "value": "0.2",
-          "nonce": "00112233445566778899aabbccddeeff",
-          "expires_at": "2026-12-09T09:10:00Z"
-        }
-      }
     }
   ],
   "invalid": [
@@ -185,6 +170,22 @@
           "strategy": "SmaStrike-002",
           "limit": "max_size",
           "value": "1.5",
+          "nonce": "00112233445566778899aabbccddeeff",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    },
+    {
+      "name": "the buy band, which only the risk file sets",
+      "by": "schema",
+      "record": {
+        "id": "da3b491dd073cdcde5b4e85a34c127e4aaeab6e4b9c1e46d945255104d0de93c",
+        "body": {
+          "version": 2,
+          "type": "limit_change",
+          "strategy": "SmaStrike-002",
+          "limit": "max_buy_premium_to_mark",
+          "value": "0.2",
           "nonce": "00112233445566778899aabbccddeeff",
           "expires_at": "2026-12-09T09:10:00Z"
         }

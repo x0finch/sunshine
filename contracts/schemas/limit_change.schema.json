@@ -25,13 +25,12 @@
           "$ref": "defs.schema.json#/$defs/strategy"
         },
         "limit": {
-          "description": "One of the risk gate's limits a human may set below its cap (config/risk.yaml): the most short notional as a multiple of equity, new positions per UTC day, orders per UTC day, how far a sell may sit below the mark and a buy above it.",
+          "description": "One of the risk gate's limits a human may set below its cap (config/risk.yaml): the most short notional as a multiple of equity, new positions per UTC day, opening orders per UTC day, how far a sell may sit below the mark. A buy only closes, and is priced against the risk file's cap alone.",
           "enum": [
             "max_leverage",
             "max_open_cycles_per_day",
             "max_orders_per_day",
-            "max_sell_discount_to_mark",
-            "max_buy_premium_to_mark"
+            "max_sell_discount_to_mark"
           ]
         },
         "value": {

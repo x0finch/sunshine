@@ -681,9 +681,8 @@ def read_key_binding_refused(strategy: str, reason: str) -> str:
 _LIMIT = {
     "max_leverage": "最大杠杆",
     "max_open_cycles_per_day": "每日开仓次数上限",
-    "max_orders_per_day": "每日下单次数上限",
+    "max_orders_per_day": "每日开仓单数上限",
     "max_sell_discount_to_mark": "卖价低于标记价上限",
-    "max_buy_premium_to_mark": "买价高于标记价上限",
 }
 
 

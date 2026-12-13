@@ -373,10 +373,6 @@ def limit_changes() -> dict[str, Any]:
                 "name": "a narrower sell band",
                 "limit_change": rec(body | {"limit": "max_sell_discount_to_mark", "value": "0.01"}),
             },
-            {
-                "name": "a narrower buy band",
-                "limit_change": rec(body | {"limit": "max_buy_premium_to_mark", "value": "0.2"}),
-            },
         ],
         "invalid": [
             invalid("a negative value", rec(body | {"value": "-1"})),
@@ -386,6 +382,10 @@ def limit_changes() -> dict[str, Any]:
             invalid("a value too long", rec(body | {"value": "1" * 41})),
             invalid("a fraction of an order", rec(orders | {"value": "2.5"})),
             invalid("a signer limit of version 1", rec(body | {"limit": "max_size"})),
+            invalid(
+                "the buy band, which only the risk file sets",
+                rec(body | {"limit": "max_buy_premium_to_mark", "value": "0.2"}),
+            ),
             invalid("a manifest, as version 1 had", rec(body | {"manifest": "ab" * 32})),
             invalid("every strategy", rec(body | {"strategy": "*"})),
             invalid("no expiry", rec(changed(body, "expires_at", ...))),

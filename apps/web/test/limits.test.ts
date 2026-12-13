@@ -53,7 +53,7 @@ describe("a typed value", () => {
     ["max_leverage", "", "2", { problem: "请输入不小于 0 的数" }],
     ["max_leverage", "abc", "2", { problem: "请输入不小于 0 的数" }],
     ["max_sell_discount_to_mark", "2", "0.05", { value: "0.02" }],
-    ["max_buy_premium_to_mark", "0.5", "0.05", { value: "0.005" }],
+    ["max_sell_discount_to_mark", "0.5", "0.05", { value: "0.005" }],
     ["max_sell_discount_to_mark", "6", "0.05", { problem: "不能高于风控上限 5%" }],
     ["max_orders_per_day", "3", "5", { value: "3" }],
     ["max_orders_per_day", "2.5", "5", { problem: "请输入整数" }],
@@ -68,7 +68,7 @@ describe("a value as the page shows it", () => {
   test.each([
     ["max_leverage", "1.5", "权益的 1.5 倍"],
     ["max_sell_discount_to_mark", "0.05", "5%"],
-    ["max_buy_premium_to_mark", "0.005", "0.5%"],
+    ["max_sell_discount_to_mark", "0.005", "0.5%"],
     ["max_sell_discount_to_mark", "0", "0%"],
     ["max_orders_per_day", "5", "5 单"],
     ["max_open_cycles_per_day", "1", "1 次"],

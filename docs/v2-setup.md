@@ -279,15 +279,15 @@ starts the strategy with its read-only key.
 
 **Limits.** A running strategy's **参数** (parameters) tab lists the risk gate's limits a human
 may set: 卖出名义价值上限 (`max_leverage`), 每日新开仓次数 (`max_open_cycles_per_day`),
-每日下单数 (`max_orders_per_day`), 卖价低于标记价上限 (`max_sell_discount_to_mark`) and
-买价高于标记价上限 (`max_buy_premium_to_mark`). Each shows its cap, the value of
+每日开仓单数 (`max_orders_per_day`, opening orders only) and 卖价低于标记价上限
+(`max_sell_discount_to_mark`). Each shows its cap, the value of
 `config/risk.yaml` in the release, and the value in force. A lower value applies at once with
 no passkey; raising one, never above its cap, needs your passkey and its hold. The risk gate
 applies the lower of the value in force and the cap. A new enable starts from the caps. No
-value set here can keep a close back, so a lowering never strands a position: 每日下单数
+value set here can keep a close back, so a lowering never strands a position: 每日开仓单数
 counts and limits opening orders only, and a close (the strategy's own or the warden's forced
-close) is priced against the cap of 买价高于标记价上限 in `config/risk.yaml`, never a lower
-value; since every buy is a close, a value set below that cap changes nothing today.
+close) is priced against `max_buy_premium_to_mark` of `config/risk.yaml` alone, which the page
+does not offer.
 
 **下线** (take off), in the strategy's **⋯** menu on **策略**, asks for confirmation in a dialog;
 its **用通行密钥下线** (take off with passkey) revokes the item key at the

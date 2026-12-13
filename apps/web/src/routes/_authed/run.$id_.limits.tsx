@@ -223,8 +223,7 @@ function Limits() {
             </Rows>
             <Field
               label={
-                open.limit === "max_sell_discount_to_mark" ||
-                open.limit === "max_buy_premium_to_mark"
+                open.limit === "max_sell_discount_to_mark"
                   ? "新的值（%）"
                   : open.limit === "max_leverage"
                     ? "新的值（倍）"
