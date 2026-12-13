@@ -7,6 +7,7 @@ Rules for every screen in `apps/web`. Desktop and back-office pages follow all f
 - One hairline (`border-border`) may separate the top-level sections of a long page; nothing finer than that.
 - No slogans, subtitles, secondary labels or explanatory copy.
 - Hierarchy comes from alignment and spacing, never from text that explains the interface.
+- No separator glyphs (`·`, `•`, `|`, `/`) between the parts of a line: parts sit apart by space (`Parts`), and a sentence uses its own punctuation (`，`). A unit goes in brackets: `总权益（BTC）`.
 
 ## 2. Colour and whitespace
 - Minimal, in the manner of apple.com.

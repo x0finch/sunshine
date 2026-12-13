@@ -159,7 +159,7 @@ function Limits() {
                         onClick={() => void undo(h.c)}
                       >
                         撤销
-                        <span className="font-mono tabular-nums text-muted-foreground">{`· ${h.s.left} s`}</span>
+                        <span className="font-mono tabular-nums text-muted-foreground">{`${h.s.left} s`}</span>
                       </StatefulButton>
                     ) : h?.s.kind === "waiting" ? (
                       <Muted>{waitingWord(h.s.on)}</Muted>
@@ -172,7 +172,7 @@ function Limits() {
         )}
         {latest !== null && (
           <p className="text-sm text-muted-foreground" data-testid="limit-outcome">
-            {`${LIMIT_WORD[latest.limit]} → ${shown(latest.limit, latest.value)} · ${outcomeLine(latest, now)}`}
+            {`${LIMIT_WORD[latest.limit]} → ${shown(latest.limit, latest.value)}，${outcomeLine(latest, now)}`}
           </p>
         )}
         {action.error !== null && open === null && (

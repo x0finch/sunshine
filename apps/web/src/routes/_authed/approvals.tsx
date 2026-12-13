@@ -12,6 +12,7 @@ import {
 } from "react";
 import { BottomSheet } from "@sunshine/ui/components/motion/bottom-sheet";
 import { Badge } from "@/components/badge";
+import { Parts } from "@/components/parts";
 import { useWide } from "@/components/dialog";
 import { OrderApproval, type PendingItem } from "@/components/order-approval";
 import { Empty, PageHead, Section } from "@/components/page";
@@ -89,7 +90,9 @@ function Item(props: {
         </span>
         <span className="truncate text-sm text-muted-foreground">
           {props.meta}
-          <span suppressHydrationWarning>{` · ${props.when}`}</span>
+          <span suppressHydrationWarning className="ml-3">
+            {props.when}
+          </span>
         </span>
       </div>
       {props.action}
@@ -175,7 +178,7 @@ function Pending() {
               version,
             ].filter((x) => x !== null);
             if (row !== undefined && row.state !== "待审核") words.push(row.state);
-            const meta = words.join(" · ");
+            const meta = <Parts>{words}</Parts>;
             return (
               <Li key={r.manifest}>
                 <Item
@@ -257,7 +260,7 @@ function Held(props: { items: HeldItem[]; holdSecs: number; now: string }) {
                         onClick={() => void undo(item.id)}
                       >
                         撤销
-                        <span className="font-mono tabular-nums text-muted-foreground">{`· ${s.left} s`}</span>
+                        <span className="font-mono tabular-nums text-muted-foreground">{`${s.left} s`}</span>
                       </StatefulButton>
                     ) : (
                       <Button variant="secondary" className="shrink-0" disabled>

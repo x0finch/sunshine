@@ -11,7 +11,7 @@ const SIDE: Record<string, string> = { buy: "买入", sell: "卖出" };
 export function describe(body: Record<string, unknown>): string {
   const { strategy, doing, where } = describeParts(body);
   if (doing === null) return strategy;
-  return where === null ? `${strategy} · ${doing}` : `${strategy} · ${doing} ${where}`;
+  return where === null ? `${strategy} ${doing}` : `${strategy} ${doing} ${where}`;
 }
 
 /**

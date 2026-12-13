@@ -18,7 +18,7 @@ const PAGES: [RegExp, string][] = [
 
 export function titleOf(pathname: string): string {
   const name = PAGES.find(([path]) => path.test(pathname))?.[1];
-  return name === undefined ? "Sunshine" : `${name} · Sunshine`;
+  return name ?? "Sunshine";
 }
 
 /** A route's `head`: its title, from its path. */

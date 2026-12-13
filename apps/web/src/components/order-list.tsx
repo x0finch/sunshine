@@ -41,7 +41,7 @@ export function OrderList(props: { label: string; orders: RecentOrder[]; now: nu
             <span className="min-w-0 tabular-nums break-words">
               {trade(o)}
               {o.fill !== null && (
-                <span className="lg:hidden">{` · 成交 ${o.fill.size} @ ${o.fill.avg_price}`}</span>
+                <span className="ml-3 lg:hidden">{`成交 ${o.fill.size} @ ${o.fill.avg_price}`}</span>
               )}
             </span>
           </Td>

@@ -188,7 +188,7 @@ export function RunControls(props: {
           onClick={() => void undo(h.r)}
         >
           撤销
-          <span className="font-mono tabular-nums text-muted-foreground">{`· ${h.s.left} s`}</span>
+          <span className="font-mono tabular-nums text-muted-foreground">{`${h.s.left} s`}</span>
         </StatefulButton>
       );
     if (h?.s.kind === "waiting")
@@ -224,7 +224,7 @@ export function RunControls(props: {
   // What the signer and the supervisor said became of the latest request; display only.
   const outcome = last !== null && (
     <p className="text-sm text-muted-foreground" data-testid="request-outcome">
-      {`${REQUEST_WORD[last.kind]} · ${outcomeLine(last, now)}`}
+      {`${REQUEST_WORD[last.kind]}，${outcomeLine(last, now)}`}
     </p>
   );
 
