@@ -12,7 +12,7 @@ import shutil
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -153,6 +153,8 @@ class Seller:
     today: date
     started: datetime
     put: str
+    # The other option the venue lists: the put at the money.
+    other: str = ""
     nodes: list[HostedNode] = field(default_factory=list)
 
     def start(self, settings: dict[str, Any] | None = None) -> HostedNode:
@@ -206,7 +208,7 @@ def seller(tmp_path: Path) -> Iterator[Seller]:
             facilities=Facilities("Agent-001", tables, said.append),
             halted=lambda: warden.halted,
         )
-        s = Seller(directory, okx, warden, tables, said, config, today, now, put)
+        s = Seller(directory, okx, warden, tables, said, config, today, now, put, at_the_money)
         yield s
         for node in s.nodes:
             node.close()
@@ -298,8 +300,65 @@ def test_on_its_first_start_the_seller_takes_the_short_the_venue_holds_as_its_ow
     assert seller.warden.opens() == []
 
 
-def _short(seller: Seller, contracts: str) -> dict[str, str]:
-    return {"instrument": f"{seller.put}.OKX", "contracts": contracts, "avg_price": "0.015"}
+def _short(seller: Seller, contracts: str, symbol: str | None = None) -> dict[str, str]:
+    symbol = symbol or seller.put
+    return {"instrument": f"{symbol}.OKX", "contracts": contracts, "avg_price": "0.015"}
+
+
+def test_the_seller_owns_only_the_short_options_of_its_kind_and_leaves_a_long_alone(
+    seller: Seller,
+) -> None:
+    seller.warden.positions += [_short(seller, "-3"), _short(seller, "2", seller.other)]
+    seller.start()
+    seller.wait(lambda: "book" in seller.tables.state)
+    assert json.loads(seller.tables.state["book"]) == {f"{seller.put}.OKX": "-3"}
+    # It holds its short and decides the day on it: no open beside it, no stall.
+    seller.wait(lambda: any("HOLD" in s for s in seller.said))
+    assert seller.warden.opens() == []
+
+
+def test_with_two_shorts_of_its_kind_the_seller_does_not_decide_and_says_why_once(
+    seller: Seller,
+) -> None:
+    seller.warden.positions += [_short(seller, "-3"), _short(seller, "-1", seller.other)]
+    seller.start()
+    seller.wait(lambda: any("more than one short" in s for s in seller.said))
+    time.sleep(15)
+    assert len([s for s in seller.said if "more than one short" in s]) == 1
+    assert "book" not in seller.tables.state
+    assert seller.warden.requests == []
+    assert not any("HOLD" in s or "OPEN" in s for s in seller.said)
+
+
+def test_a_short_whose_instrument_is_not_loaded_is_said_once_and_nothing_is_decided(
+    seller: Seller,
+) -> None:
+    unlisted = f"BTC-USD-{seller.today + timedelta(days=30):%y%m%d}-50000-P"
+    seller.warden.positions.append(_short(seller, "-1", unlisted))
+    seller.start()
+    seller.wait(lambda: any("is held but not loaded" in s for s in seller.said))
+    time.sleep(15)
+    assert len([s for s in seller.said if "is held but not loaded" in s]) == 1
+    assert "book" not in seller.tables.state
+    assert seller.warden.requests == []
+
+
+def test_a_close_now_while_it_runs_is_in_its_book_at_its_next_decision(seller: Seller) -> None:
+    seller.warden.positions.append(_short(seller, "-3"))
+    seller.start()
+    seller.wait(lambda: any("HOLD" in s for s in seller.said))
+    # 立刻平仓: the warden's own closes buy the short back; none of them is the seller's order.
+    seller.warden.positions.clear()
+    time.sleep(5)
+    assert seller.warden.opens() == []
+    # Its next decision, as on the next day at its check time: no decision kept for the day.
+    del seller.tables.state["decision"]
+    # It reads the venue again before deciding, finds itself flat, and sells the day's put.
+    seller.wait(lambda: seller.warden.opens(), secs=90)
+    assert json.loads(seller.tables.state["book"]) == {}
+    assert any(f"its book said -3 {seller.put}.OKX" in s for s in seller.said)
+    [request] = seller.warden.requests
+    assert request["action"]["order"]["instrument"] == seller.put
 
 
 def test_an_open_filled_while_the_seller_was_down_is_in_its_book_and_never_sold_twice(

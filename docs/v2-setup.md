@@ -322,7 +322,7 @@ run, by any path. Their agent submits a manifest in the current format under the
 you enable it again with its two keys.
 
 **Switching the option seller to the template.** The seller started from its template takes
-over the position the old app holds: on every start it reads the BTC-USD options its
+over the position the old app holds: on every start it reads the BTC-USD short options its
 subaccount holds from the venue and records them as its own (on the first, with empty
 storage, that is the old app's position), then holds
 them to expiry or closes them by its normal rule. Each of its closes is an ordinary order that
@@ -801,12 +801,16 @@ it to its node with `ImportableStrategyConfig`, as the built-in strategies are l
   through its egress proxy; its equity is the one its warden reports. It keeps its book (the
   options it holds) and the day it has decided with `remember` (`book`, `decision`), and
   decides from its own book; when that memory cannot be read it does not decide. On every
-  start, and on every resume after a halt, it first sets its book to the BTC-USD options the
-  venue holds in its subaccount (`account()`), says in the chat when that differs from the
-  book it kept, and decides nothing until such a read succeeds: that is how it takes over a
-  position opened before it ran, and how fills it did not see (while it was down, or of the
-  warden's forced close after 立刻平仓) reach its book. A fill seen before that read waits
-  10 seconds, so the read includes it. Its decisions and its
+  start, on every resume after a halt, before each daily decision and every 30 seconds while
+  it waits for a position to go, it sets its book to the BTC-USD short options the venue holds
+  in its subaccount (`account()`; it only sells to open, so a long is not its own), says in
+  the chat when that differs from the book it kept, and decides nothing until such a read
+  succeeds: that is how it takes over a position opened before it ran, and how fills it did
+  not see (while it was down, or of the warden's forced close after 立刻平仓 or REDUCING) reach
+  its book. A fill seen before the first read waits 10 seconds, so the read includes it. When
+  it cannot tell what it owns (the read failed, a short of its kind is not loaded, or more
+  than one short is held) it says why in the chat once, then every 15 minutes while it
+  lasts. Its decisions and its
   own alerts reach the chat through `notify`. After a restart it cancels every order still
   working in its node (an open may still wait for its approval) and decides only once the
   warden has confirmed each. It reads the endpoints of the environment its enable chose
