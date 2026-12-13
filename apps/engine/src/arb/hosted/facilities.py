@@ -7,7 +7,8 @@
   from the strategy's code, never as one of the platform's own alerts.
 
 On the code's side, `recall`, `remember` and `notify` ask the warden over the code's own
-socket; the warden answers each after its own checks.
+socket; the warden answers each after its own checks. `account` reads what the warden's own
+read of the venue says of the subaccount (the code holds the same read-only key).
 """
 
 from __future__ import annotations
@@ -135,6 +136,19 @@ def remember(key: str, value: str | None) -> None:
 def notify(text: str) -> bool:
     """Send the human a short text, marked as this strategy's; False when refused."""
     return bool(_ask({"op": "notify", "text": text}).get("sent"))
+
+
+class VenueUnread(Exception):
+    """The warden could not read the venue's account just now: nothing is known of it."""
+
+
+def account() -> dict[str, Any]:
+    """The subaccount's equity and positions as the warden read them from the venue just now;
+    raises VenueUnread when that read failed, so an empty list always means flat."""
+    answer = _ask({"op": "account"})
+    if "error" in answer or answer.get("detail") or not isinstance(answer.get("positions"), list):
+        raise VenueUnread(str(answer.get("detail") or answer.get("error") or "no positions"))
+    return answer
 
 
 def items() -> dict[str, dict[str, Any]]:

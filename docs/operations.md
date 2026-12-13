@@ -229,7 +229,7 @@ The service moves itself only towards safety: `ACTIVE → REDUCING → HALTED`.
 | Margin ratio under the halt line | REDUCING, and the position is bought back at once |
 | Position floating loss over the emergency limit | REDUCING, and the position is bought back at once |
 | Daily equity drop over the limit | HALTED |
-| 09:30 UTC reconciliation mismatch | HALTED |
+| 09:30 UTC reconciliation mismatch (the in-process strategies of the current live app only; a hosted strategy keeps its own book and is not reconciled) | HALTED |
 | Unexpected error in a callback | HALTED |
 
 Recovery is manual, after the cause is understood, and needs a human's passkey (#48 A4):
@@ -238,8 +238,9 @@ with its reason, and press "用通行密钥恢复交易". The console writes the
 item store; the process manager verifies the passkey, checks the state and reason are still
 the ones signed for, and holds the request for the approval hold (`APPROVAL_HOLD_SECONDS`, #72),
 during which it can be undone without a signature. When the hold ends it checks the state again,
-writes ACTIVE and restarts that strategy's processes, so the start check runs again before any
-order. `python -m arb.cli state` still shows the state;
+writes ACTIVE and restarts that strategy's warden, which reads the state when it starts; the
+strategy's code, stopped while HALTED, is then resumed in its own process
+(`arb.hosted.lifecycle`) and reconciles its book with the venue before it decides again. `python -m arb.cli state` still shows the state;
 `python -m arb.cli resume` no longer writes and says where to resume.
 
 The signing machine's own tighten-only is resumed the same way ("恢复签名机"), through its

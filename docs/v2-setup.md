@@ -313,7 +313,7 @@ strategy):
 
 A strategy still holding a position after the deploy keeps it at OKX, untouched by the
 platform: close it on OKX by hand, or enable a strategy in the current format on the same keys
-(the option seller takes its kind of positions over on its first start).
+(the option seller takes its kind of positions over when it starts).
 
 **Strategies of earlier versions.** Strategies registered before this version (the version 1
 console's, and agent strategies enabled with a manifest that named a subaccount, key slots
@@ -322,8 +322,9 @@ run, by any path. Their agent submits a manifest in the current format under the
 you enable it again with its two keys.
 
 **Switching the option seller to the template.** The seller started from its template takes
-over the position the old app holds: on its first start, with empty storage, it reads the
-BTC-USD options its subaccount holds from the venue and records them as its own, then holds
+over the position the old app holds: on every start it reads the BTC-USD options its
+subaccount holds from the venue and records them as its own (on the first, with empty
+storage, that is the old app's position), then holds
 them to expiry or closes them by its normal rule. Each of its closes is an ordinary order that
 waits for your approval, and the signer refuses a close larger than the position the venue
 holds.
@@ -765,7 +766,7 @@ it to its node with `ImportableStrategyConfig`, as the built-in strategies are l
   refuses every order of the code's but a cancel. What it cannot fix alone (a refusal) it
   says once and then every 15 minutes while it lasts. A halt written to the main database (by the operator's bot, the supervisor
   or a human) pulls the strategy's working orders too.
-- **Beside its orders**, the warden offers the code two things, through
+- **Beside its orders**, the warden offers the code three things, through
   `arb.hosted.facilities`:
   - `recall(key)` and `remember(key, value)`: the strategy's own storage across restarts,
     where it records the orders it placed and the positions it holds; this strategy's rows
@@ -778,6 +779,9 @@ it to its node with `ImportableStrategyConfig`, as the built-in strategies are l
   - `notify(text)`: a message to the operators' chat, at most 1000 characters and 20 an
     hour, shown under `📝 策略代码的消息 · <strategy>` so it never looks like one of the
     platform's alerts. False when refused.
+  - `account()`: the subaccount's equity and positions as the warden read them from the
+    venue just now. When that read failed it raises `VenueUnread`, so an empty list of
+    positions always means flat.
 - **Its lifecycle** is the framework's: `on_start` when its node starts; `on_stop` when the
   strategy is halted (HALTED in its trading state) or taken off; `on_resume` after your
   passkey-signed resume. A pause stops only its opens, at the warden.
@@ -796,9 +800,13 @@ it to its node with `ImportableStrategyConfig`, as the built-in strategies are l
   It reads the index's daily closes and the option chain from OKX's public REST endpoints
   through its egress proxy; its equity is the one its warden reports. It keeps its book (the
   options it holds) and the day it has decided with `remember` (`book`, `decision`), and
-  decides from its own book; when that memory cannot be read it does not decide. On its
-  first start, with no book yet, it records the BTC-USD options the venue holds in its
-  subaccount as its own: that is how it takes over a position opened before it ran. Its decisions and its
+  decides from its own book; when that memory cannot be read it does not decide. On every
+  start, and on every resume after a halt, it first sets its book to the BTC-USD options the
+  venue holds in its subaccount (`account()`), says in the chat when that differs from the
+  book it kept, and decides nothing until such a read succeeds: that is how it takes over a
+  position opened before it ran, and how fills it did not see (while it was down, or of the
+  warden's forced close after 立刻平仓) reach its book. A fill seen before that read waits
+  10 seconds, so the read includes it. Its decisions and its
   own alerts reach the chat through `notify`. After a restart it cancels every order still
   working in its node (an open may still wait for its approval) and decides only once the
   warden has confirmed each. It reads the endpoints of the environment its enable chose

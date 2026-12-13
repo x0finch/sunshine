@@ -49,6 +49,17 @@ class Warden:
     receipts: dict[str, list[dict[str, str]]] = field(default_factory=dict)
     # What the venue holds on the subaccount, as the warden reads it.
     positions: list[dict[str, str]] = field(default_factory=list)
+    # Why the warden's read of the venue failed, while it fails.
+    unread: str | None = None
+    halted: bool = False
+
+    def fill(self, request_id: str, size: str, price: str = "0.015") -> None:
+        """The signer sent the order and the venue filled it whole."""
+        self.approve(request_id)
+        self.receipts[request_id].append(
+            {"status": "filled", "fill": {"size": size, "avg_price": price}}  # type: ignore[dict-item]
+        )
+        self.working.pop(request_id, None)
 
     def approve(self, request_id: str) -> None:
         self.receipts.setdefault(request_id, []).extend(
@@ -125,6 +136,9 @@ class Warden:
         }
 
     def account(self) -> dict[str, Any]:
+        if self.unread is not None:
+            # As the warden answers when the venue does not: nothing held is known.
+            return {"currency": "BTC", "equity": None, "positions": [], "detail": self.unread}
         return {"currency": "BTC", "equity": self.equity, "positions": self.positions}
 
 
@@ -190,6 +204,7 @@ def seller(tmp_path: Path) -> Iterator[Seller]:
             str(directory / "sock" / "orders.sock"),
             warden.account,
             facilities=Facilities("Agent-001", tables, said.append),
+            halted=lambda: warden.halted,
         )
         s = Seller(directory, okx, warden, tables, said, config, today, now, put)
         yield s
@@ -281,6 +296,81 @@ def test_on_its_first_start_the_seller_takes_the_short_the_venue_holds_as_its_ow
     time.sleep(10)
     assert len([s for s in seller.said if "first start" in s]) == 1
     assert seller.warden.opens() == []
+
+
+def _short(seller: Seller, contracts: str) -> dict[str, str]:
+    return {"instrument": f"{seller.put}.OKX", "contracts": contracts, "avg_price": "0.015"}
+
+
+def test_an_open_filled_while_the_seller_was_down_is_in_its_book_and_never_sold_twice(
+    seller: Seller,
+) -> None:
+    first = seller.start()
+    seller.wait(lambda: seller.warden.working)
+    [opened] = seller.warden.working
+    assert json.loads(seller.tables.state["book"]) == {}
+    first.close()
+    # While no node runs, the human approves the open and the venue fills it.
+    seller.warden.fill(opened, "5")
+    seller.warden.positions.append(_short(seller, "-5"))
+    seller.start()
+    seller.wait(lambda: json.loads(seller.tables.state["book"]) != {})
+    assert json.loads(seller.tables.state["book"]) == {f"{seller.put}.OKX": "-5"}
+    assert any(f"the venue holds -5 {seller.put}.OKX" in s for s in seller.said)
+    time.sleep(10)
+    assert seller.warden.opens() == [opened]
+
+
+def test_a_failed_read_of_the_venue_is_never_taken_as_flat_and_is_tried_again(
+    seller: Seller,
+) -> None:
+    seller.warden.positions.append(_short(seller, "-3"))
+    seller.warden.unread = "the account could not be read (ReadTimeout)"
+    node = seller.start()
+    seller.wait(lambda: "the venue's positions are not known" in node.tail(200))
+    time.sleep(5)
+    assert "book" not in seller.tables.state
+    assert seller.warden.requests == []
+    seller.warden.unread = None
+    seller.wait(lambda: "book" in seller.tables.state)
+    assert json.loads(seller.tables.state["book"]) == {f"{seller.put}.OKX": "-3"}
+    time.sleep(5)
+    assert seller.warden.opens() == []
+
+
+def test_after_a_close_now_its_restart_finds_its_book_flat_as_the_venue_is(
+    seller: Seller,
+) -> None:
+    seller.warden.positions.append(_short(seller, "-3"))
+    first = seller.start()
+    seller.wait(lambda: "book" in seller.tables.state)
+    first.close()
+    # 立刻平仓: the warden's own closes bought the short back; the seller saw none of them.
+    seller.warden.positions.clear()
+    seller.start()
+    seller.wait(lambda: json.loads(seller.tables.state["book"]) == {})
+    assert any(f"its book said -3 {seller.put}.OKX" in s for s in seller.said)
+
+
+def test_after_a_halt_and_a_resume_the_seller_decides_again_on_fresh_reads(
+    seller: Seller,
+) -> None:
+    seller.warden.positions.append(_short(seller, "-3"))
+    node = seller.start()
+    seller.wait(lambda: "book" in seller.tables.state)
+    seller.warden.halted = True
+    seller.wait(lambda: "the strategy is HALTED" in node.tail(200), secs=30)
+    # While it is stopped, the warden's forced close buys the short back.
+    seller.warden.positions.clear()
+    time.sleep(5)
+    assert seller.warden.opens() == []
+    seller.warden.halted = False
+    seller.wait(lambda: "the halt was lifted" in node.tail(200), secs=30)
+    # Resumed, it reads the venue again, finds itself flat, and decides the day: an open.
+    seller.wait(lambda: seller.warden.opens(), secs=90)
+    assert json.loads(seller.tables.state["book"]) == {}
+    [request] = seller.warden.requests
+    assert request["action"]["order"]["instrument"] == seller.put
 
 
 STEP_SECS = 3
