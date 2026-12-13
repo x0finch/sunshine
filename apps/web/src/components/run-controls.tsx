@@ -271,16 +271,13 @@ export function RunControls(props: {
             }
           >
             {ask === "close" ? (
-              <>
-                <p className="text-sm">{`等待 ${controls.holdSecs} 秒后暂停开仓，策略随后发出平仓单，每张都需你用通行密钥批准`}</p>
-                <Rows narrow>
-                  {positions.map((p) => (
-                    <Row key={p.instrument} label={<Instrument name={p.instrument} />} mono>
-                      {p.contracts}
-                    </Row>
-                  ))}
-                </Rows>
-              </>
+              <Rows narrow>
+                {positions.map((p) => (
+                  <Row key={p.instrument} label={<Instrument name={p.instrument} />} mono>
+                    {p.contracts}
+                  </Row>
+                ))}
+              </Rows>
             ) : (
               <Rows narrow>
                 <Row label="策略" mono>
