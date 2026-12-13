@@ -8,6 +8,8 @@ kill_timeout = 90
 
 [env]
   METRICS_PORT = "9091"
+  # The console's public address: the review request on Telegram links to its page.
+  CONSOLE_URL = "https://sunshine-console.fly.dev"
 
 # No service at all: the console hands over to the engine through the databases only.
 [metrics]

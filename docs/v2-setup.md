@@ -191,6 +191,12 @@ rather than deleting it, or browsers keep the old one.
    close, and Telegram's pause, resume or close, before it acts (10 by default; keep it equal
    to the signer's `approval_hold_seconds`). A strategy node that polls the bot itself reads
    the same variable.
+   `CONSOLE_URL`, the console's public address (`https://sunshine-console.fly.dev`, the same
+   as its `BETTER_AUTH_URL`), is set in `apps/engine/fly.v2.toml` `[env]`: it is not a secret.
+   When an agent asks for a strategy version to be reviewed (MCP `request_enable`, or the
+   console's 从模板新建), the supervisor sends one Telegram message naming the strategy, its
+   title and who submitted it, with a link to `<CONSOLE_URL>/manifest/<hash>`. Without it the
+   message goes out without the link, and the supervisor says so once at start.
 2. **Release** deploys it (section 2); the command in `apps/engine/fly.v2.toml` deploys it by hand. It starts with no strategy running.
 
 ## 5. Signer (`sunshine-signer`)
@@ -218,6 +224,10 @@ rather than deleting it, or browsers keep the old one.
    no IP are refused at their next re-check (`docs/signer.md`, "The key library"). Change it,
    and rebind the keys at OKX, whenever the egress IP changes. **Release** deploys it (section
    2); the command in `apps/signer/fly.toml` deploys it by hand.
+   `CONSOLE_URL`, the console's public address, is set in `apps/signer/fly.toml` `[env]` (not a
+   secret): a pending order's Telegram message then ends with a link to
+   `<CONSOLE_URL>/approve/<item id>`, where you approve it with the passkey. Without it the
+   message has no link, and the signer says so once at start on standard error.
 4. The signer's own Telegram bot (`docs/signer.md`, "Telegram"). In Telegram, ask
    @BotFather for a new bot (`/newbot`); it is the signer's alone, never the engine's.
    Create a private group or use a direct chat with the bot, send it one message, and read

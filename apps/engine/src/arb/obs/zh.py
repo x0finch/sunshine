@@ -703,3 +703,22 @@ def limit_undone(strategy: str, code: str) -> str:
 
 def limit_set(strategy: str, limit: str, value: str) -> str:
     return f"📏 风控限额已生效 · {strategy}\n{_LIMIT.get(limit, limit)} = {value}"
+
+
+def review_requested(strategy: str, title: str | None, requested_by: str, link: str | None) -> str:
+    """An agent, or the human from a template, asks for a strategy version to be reviewed.
+
+    The title and the submitter come from rows an agent wrote: escaped, and on one line.
+    """
+    about = " " if title is None else f"（{escape(_one_line(title, 120))}）"
+    if requested_by.startswith("human:"):
+        who = "从模板新建"
+    else:
+        agent = _one_line(requested_by, 64)
+        who = f"由代理 {escape(agent[:8] + '…' if len(agent) > 8 else agent)} 提交"
+    return f"{escape(strategy)}{about}{who}，等你审核" + ("。" if link is None else f"：{link}")
+
+
+def _one_line(text: str, most: int) -> str:
+    flat = re.sub(r"[\x00-\x1f\x7f  ]+", " ", text).strip()
+    return flat if len(flat) <= most else flat[:most] + "…"

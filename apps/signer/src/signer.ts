@@ -104,6 +104,8 @@ export interface SignerDeps {
   heldElsewhere?: (id: string) => boolean;
   /** The trade keys; without them every enable is refused. */
   keys?: Keys | null;
+  /** The console's base URL (`CONSOLE_URL`): the pending-order message links to its approval page. */
+  consoleUrl?: string | null;
 }
 
 export const DEFAULT_HOLD_MS = 10_000;
@@ -967,7 +969,9 @@ export class Signer {
         const a = body.action;
         const parent =
           a.kind === "reprice" || a.kind === "cancel" ? shortCode(a.parent) : undefined;
-        bot.send(zh.digest(code, body, t.order, parent));
+        const base = this.deps.consoleUrl;
+        const link = base == null ? undefined : `${base}/approve/${t.id}`;
+        bot.send(zh.digest(code, body, t.order, parent, link));
         return;
       }
       case "confirm":

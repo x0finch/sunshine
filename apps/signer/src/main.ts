@@ -4,7 +4,7 @@
 import { drizzle } from "drizzle-orm/node-postgres";
 import pg from "pg";
 import { privateKeyFromSeedHex } from "./codec.ts";
-import { configFromEnv, loadConfig } from "./config.ts";
+import { configFromEnv, consoleUrl, loadConfig } from "./config.ts";
 import { intakeKeyFromBase64 } from "./intake.ts";
 import { SignerResumes } from "./resume.ts";
 import { LibraryIntake } from "./library.ts";
@@ -56,6 +56,11 @@ if (token && chatId) {
     "Telegram is off (SIGNER_TELEGRAM_TOKEN or SIGNER_TELEGRAM_CHAT_ID not set): alerts go to standard error only",
   );
 }
+// The console's address, for the link in the pending-order message; without it, no link.
+const consoleBase = consoleUrl(process.env.CONSOLE_URL);
+if (consoleBase === null) {
+  console.error("CONSOLE_URL is not set or not an http(s) URL: pending orders carry no link");
+}
 const alerts = bot ?? { alert: (message: string) => console.error(`ALERT ${message}`) };
 // The signer's own database, reached only with its own role (docs/v2-setup.md).
 const statePool = new pg.Pool({ connectionString: required("SIGNER_DB_URL"), max: 2 });
@@ -94,6 +99,7 @@ async function open() {
     holdMs: config.holdMs,
     heldElsewhere: (id) => r.holds(id),
     keys,
+    consoleUrl: consoleBase,
   });
   const r = new SignerResumes({
     store,
