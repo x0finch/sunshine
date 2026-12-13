@@ -165,6 +165,10 @@ Rules:
   the strategy's code does. Parameters are not offered there yet. The supervisor also
   reports every exit of a strategy's process, and a halt after repeated exits, in the
   notification chat.
+- The supervisor also tells the notification chat once about every request for review of a
+  strategy version (`enable_requests`, written by the console), with a link to its review page
+  when `CONSOLE_URL` is set. How far it has told is kept in `review_notices`, so a restart
+  sends none again.
 - Pause, resume and close wait out the approval hold (`APPROVAL_HOLD_SECONDS`, 10 s by
   default, as for the console's requests) before they take effect (#72). The reply counts
   down with a "↩️ 撤销" button; any operator may press it during the hold, and nothing
