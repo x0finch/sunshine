@@ -5,6 +5,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
 import { AddKeyDialog } from "@/components/add-key";
 import { Badge, EnvBadge } from "@/components/badge";
+import { Parts } from "@/components/parts";
 import { Empty, PageHead } from "@/components/page";
 import { RenameDialog } from "@/components/rename-dialog";
 import { MenuItem, RowMenu } from "@/components/row-menu";
@@ -87,18 +88,20 @@ function Group(props: { group: KeyGroup; onRename: (r: Renaming) => void }) {
                 title={k.reason ?? undefined}
               >
                 {STATE_WORD[k.state]}
-                {k.holder === "signer" && k.ipBound === false && " · 未绑 IP"}
+                {k.holder === "signer" && k.ipBound === false && (
+                  <span className="ml-3">未绑 IP</span>
+                )}
               </span>
             </Td>
             <Td className={cn(PHONE.meta, "lg:justify-end")}>
               <Muted className="lg:hidden">
-                {[
-                  ACCESS[ROLE_OF[k.holder]],
-                  k.env === null ? null : ENV_LABEL[k.env],
-                  k.bound?.strategy,
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
+                <Parts>
+                  {[
+                    ACCESS[ROLE_OF[k.holder]],
+                    k.env === null ? null : ENV_LABEL[k.env],
+                    k.bound?.strategy,
+                  ]}
+                </Parts>
               </Muted>
               <Muted className="max-lg:hidden">{k.bound?.strategy ?? "—"}</Muted>
             </Td>

@@ -1,24 +1,17 @@
-import { Button, buttonVariants, StatefulButton } from "@sunshine/ui/components/motion/button";
-import { SharedLayoutBg } from "@sunshine/ui/components/motion/shared-layout-bg";
-import { cn } from "@sunshine/ui/lib/utils";
-import { Link, createFileRoute, useRouter } from "@tanstack/react-router";
-import {
-  useEffect,
-  useRef,
-  useState,
-  type FocusEvent,
-  type MouseEvent,
-  type ReactNode,
-} from "react";
+import { Button, StatefulButton } from "@sunshine/ui/components/motion/button";
 import { BottomSheet } from "@sunshine/ui/components/motion/bottom-sheet";
-import { Badge } from "@/components/badge";
+import { SharedLayoutBg } from "@sunshine/ui/components/motion/shared-layout-bg";
+import { Tabs, TabsList, TabsTrigger } from "@sunshine/ui/components/motion/tabs";
+import { Circle, CircleAlert, FileText, Receipt } from "@sunshine/ui/icons";
+import { cn } from "@sunshine/ui/lib/utils";
+import { Link, createFileRoute, useNavigate, useRouter } from "@tanstack/react-router";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useWide } from "@/components/dialog";
 import { OrderApproval, type PendingItem } from "@/components/order-approval";
-import { Empty, PageHead, Section } from "@/components/page";
+import { Empty, PageHead } from "@/components/page";
 import { useServerNow } from "@/components/run-controls";
 import { ago } from "@/lib/ago";
 import { agentLabel, enableRow, type EnableRow } from "@/lib/enable-row";
-import { MODE } from "@/lib/manifest";
 import { pendingRow } from "@/lib/pending-row";
 import { approvalStage, waitingWord } from "@/lib/requests";
 import type { ApprovalContext } from "@/lib/approval-context";
@@ -34,7 +27,12 @@ import type { HeldItem } from "@/lib/server/tables";
 import { useAction } from "@/lib/use-action";
 import { head } from "@/lib/titles";
 
+type Tab = "orders" | "strategies";
+
 export const Route = createFileRoute("/_authed/approvals")({
+  // A link that knows what it leads to names the tab; the plain nav link names none.
+  validateSearch: (q: Record<string, unknown>): { tab?: Tab } =>
+    q.tab === "orders" || q.tab === "strategies" ? { tab: q.tab } : {},
   loader: async () => {
     const [items, requests, held] = await Promise.all([
       listPending(),
@@ -48,70 +46,82 @@ export const Route = createFileRoute("/_authed/approvals")({
 });
 
 /**
- * One thing waiting for the human: what it is, what it does, and the way to its review page.
- * The 审核 link covers the row, so a press anywhere on it opens the review.
+ * One thing in the list, laid out as Linear's inbox: an icon for what it is, its number then
+ * its title, a line saying what happened, and on the right its state over how long ago. A row
+ * that no longer needs the human is dimmed, as Linear dims what was read. It is called, not
+ * rendered as a component: the shared background puts its surface into each `li` it is given
+ * directly, and lays the row's content out through the last child.
  */
-// The shared background puts its surface and one element holding the item's content into the
-// item; that element lays the content out.
-function Li(props: {
-  children: ReactNode;
-  className?: string;
-  onMouseEnter?: (event: MouseEvent<HTMLElement>) => void;
-  onFocus?: (event: FocusEvent<HTMLElement>) => void;
-}) {
+function row(
+  key: string,
+  p: {
+    icon: ReactNode;
+    index: string | null;
+    title: ReactNode;
+    line: ReactNode;
+    state?: ReactNode;
+    when: string;
+    dim?: boolean;
+    action?: ReactNode;
+    testId?: string;
+  },
+) {
   return (
     <li
-      onMouseEnter={props.onMouseEnter}
-      onFocus={props.onFocus}
+      key={key}
+      data-testid={p.testId}
       className={cn(
-        "px-3 py-4 lg:px-4 [&>:last-child]:flex [&>:last-child]:items-center [&>:last-child]:gap-4",
-        props.className,
+        "relative px-3 py-3 lg:px-4 [&>:last-child]:flex [&>:last-child]:items-start [&>:last-child]:gap-3",
+        p.dim && "opacity-50",
       )}
     >
-      {props.children}
+      <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground [&_svg]:size-4">
+        {p.icon}
+      </span>
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        {/* The title wraps rather than hide what an order does. */}
+        <span className="text-base font-medium break-words">{p.title}</span>
+        <span className="truncate text-sm text-muted-foreground">{p.line}</span>
+      </div>
+      {p.action ?? (
+        <div className="flex shrink-0 flex-col items-end gap-1">
+          <span className="[&_svg]:size-4">{p.state}</span>
+          <span suppressHydrationWarning className="text-sm text-muted-foreground">
+            {p.when}
+          </span>
+        </div>
+      )}
     </li>
   );
 }
 
-function Item(props: {
-  kind: ReactNode;
-  title: string;
-  meta: ReactNode;
-  when: string;
-  review: ReactNode;
-}) {
+/** The number comes first, as Linear puts an issue's key before its title. */
+function Titled(props: { index: string | null; children: ReactNode }) {
   return (
     <>
-      <span className="shrink-0">{props.kind}</span>
-      <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <span className="truncate text-base font-medium">{props.title}</span>
-        <span className="truncate text-sm text-muted-foreground">{props.meta}</span>
-      </div>
-      <span
-        suppressHydrationWarning
-        className="shrink-0 text-xs text-muted-foreground max-lg:hidden"
-      >
-        {props.when}
-      </span>
-      {props.review}
+      {props.index !== null && <span className="mr-2 text-muted-foreground">{props.index}</span>}
+      {props.children}
     </>
   );
 }
 
-const REVIEW = buttonVariants({
-  variant: "secondary",
-  size: "sm",
-  className:
-    "shrink-0 after:absolute after:-inset-x-3 after:-inset-y-4 after:rounded-2xl focus-visible:outline-2 focus-visible:outline-ring lg:after:-inset-x-4",
-});
+const WAITING = <Circle aria-label="等你处理" className="text-warning" />;
+const OVERTAKEN = <Circle aria-label="已过期" className="text-muted-foreground" />;
+const UNREADABLE = <CircleAlert aria-label="无法读取" className="text-destructive" />;
+
+// The link's box covers the whole row; its outline shows where the keyboard is.
+const ROW_LINK =
+  "after:absolute after:inset-0 after:rounded-2xl focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:outline-ring";
 
 function Pending() {
   const { items, requests, held } = Route.useLoaderData();
-  // Hashed in the browser; until then a request's row shows no code.
+  const { tab: asked } = Route.useSearch();
+  const navigate = useNavigate();
+  // Hashed in the browser; until then a request's row shows the strategy's id.
   const [rows, setRows] = useState<Map<string, EnableRow>>(new Map());
   useEffect(() => {
     void Promise.all(requests.map(enableRow)).then((r) =>
-      setRows(new Map(r.map((row) => [row.hash, row]))),
+      setRows(new Map(r.map((one) => [one.hash, one]))),
     );
   }, [requests]);
   // Fixed while the page is open, so the server's markup and the browser's agree.
@@ -119,7 +129,78 @@ function Pending() {
   const wide = useWide();
   const router = useRouter();
   const [sheet, setSheet] = useState<string | null>(null);
+  const heldRows = useHeldRows(held.items, held.holdSecs, held.now);
 
+  const orderRows = items.map((item) => {
+    const r = pendingRow(item);
+    return row(item.id, {
+      icon: <Receipt />,
+      index: r.index,
+      title: (
+        <Link
+          to="/approve/$id"
+          params={{ id: item.id }}
+          className={ROW_LINK}
+          onClick={(e) => {
+            // A phone reviews the order in a sheet over this list (#72 phone 3).
+            if (wide) return;
+            e.preventDefault();
+            setSheet(item.id);
+          }}
+        >
+          <Titled index={r.index}>{r.what}</Titled>
+        </Link>
+      ),
+      line:
+        r.code === null ? (
+          "无法读取"
+        ) : (
+          <>
+            {`${r.strategy} 等你批准`}
+            <span className="ml-3">{r.code}</span>
+          </>
+        ),
+      state: r.code === null ? UNREADABLE : WAITING,
+      when: ago(item.submittedAt, now),
+    });
+  });
+
+  // What still needs the human comes first; versions a newer one replaced follow, dimmed.
+  const requestRows = requests
+    .map((r) => ({ r, one: rows.get(r.manifest) }))
+    .sort((a, b) => Number(a.one?.state === "已过期") - Number(b.one?.state === "已过期"));
+  const strategyRows = requestRows.map(({ r, one }) => {
+    const version = r.approvedManifest === null ? "首个版本" : "新版本";
+    const agent = one?.agent ?? agentLabel(r.agentName);
+    const state = one?.state;
+    return row(r.manifest, {
+      icon: <FileText />,
+      index: r.strategy,
+      title: (
+        <Link to="/manifest/$hash" params={{ hash: r.manifest }} className={ROW_LINK}>
+          <Titled index={r.strategy}>
+            {one !== undefined && one.title !== r.strategy ? one.title : null}
+          </Titled>
+        </Link>
+      ),
+      line:
+        state === "已过期"
+          ? "已被新版本取代"
+          : state === "无法读取"
+            ? "无法读取"
+            : `${agent} 提交了${version}，等你审核`,
+      state: state === "已过期" ? OVERTAKEN : state === "无法读取" ? UNREADABLE : WAITING,
+      when: ago(r.requestedAt, now),
+      dim: state === "已过期",
+    });
+  });
+  const waitingVersions = requests.filter(
+    (r) => r.latest || r.approvedManifest === r.manifest,
+  ).length;
+  // With no tab named, it opens on what waits: orders first, then versions.
+  const tab: Tab = asked ?? (items.length === 0 && waitingVersions > 0 ? "strategies" : "orders");
+
+  const list = tab === "orders" ? [...orderRows, ...heldRows.rows] : strategyRows;
   return (
     <>
       <PageHead title="审批" />
@@ -139,87 +220,54 @@ function Pending() {
           />
         )}
       </BottomSheet>
-      {items.length + requests.length === 0 ? (
-        <Empty>暂无待审批</Empty>
-      ) : (
-        <SharedLayoutBg as="ul" aria-label="待审批" inset={0} className="-mx-3 w-auto lg:-mx-4">
-          {items.map((item) => {
-            const { text, line } = pendingRow(item);
-            return (
-              <Li key={item.id}>
-                <Item
-                  kind={<Badge tone="warning">订单</Badge>}
-                  title={text}
-                  meta={line === null ? "无法读取" : <span className="font-mono">{line}</span>}
-                  when={ago(item.submittedAt, now)}
-                  review={
-                    <Link
-                      to="/approve/$id"
-                      params={{ id: item.id }}
-                      className={REVIEW}
-                      onClick={(e) => {
-                        // A phone reviews the order in a sheet over this list (#72 phone 3).
-                        if (wide) return;
-                        e.preventDefault();
-                        setSheet(item.id);
-                      }}
-                    >
-                      审核
-                    </Link>
-                  }
-                />
-              </Li>
-            );
-          })}
-          {requests.map((r) => {
-            const row = rows.get(r.manifest);
-            const version = r.approvedManifest === null ? "首个版本" : "新版本";
-            const words = [
-              row?.agent ?? agentLabel(r.agentName),
-              row?.mode ? MODE[row.mode] : null,
-              version,
-            ].filter((x) => x !== null);
-            const meta = (
-              <>
-                {words.join(" · ")}
-                {row?.code && <span className="font-mono">{` ${row.code}`}</span>}
-                {row !== undefined && row.state !== "待审核" && ` · ${row.state}`}
-              </>
-            );
-            return (
-              <Li key={r.manifest}>
-                <Item
-                  kind={<Badge>策略</Badge>}
-                  title={r.strategy}
-                  meta={meta}
-                  when={ago(r.requestedAt, now)}
-                  review={
-                    <Link to="/manifest/$hash" params={{ hash: r.manifest }} className={REVIEW}>
-                      审核
-                    </Link>
-                  }
-                />
-              </Li>
-            );
-          })}
-        </SharedLayoutBg>
-      )}
-      {held.items.length > 0 && <Held items={held.items} holdSecs={held.holdSecs} now={held.now} />}
+      <div className="flex flex-col gap-6">
+        <Tabs
+          value={tab}
+          onValueChange={(t) =>
+            void navigate({
+              to: "/approvals",
+              search: { tab: t as Tab },
+              replace: true,
+            })
+          }
+        >
+          <TabsList>
+            {/* Each count is what still waits for the human, as Linear counts its tabs. */}
+            <TabsTrigger value="orders">{`订单 ${items.length}`}</TabsTrigger>
+            <TabsTrigger value="strategies">{`策略 ${waitingVersions}`}</TabsTrigger>
+          </TabsList>
+        </Tabs>
+        {list.length === 0 ? (
+          <Empty>{tab === "orders" ? "暂无待批准的订单" : "暂无待审核的策略"}</Empty>
+        ) : (
+          <SharedLayoutBg
+            as="ul"
+            aria-label={tab === "orders" ? "订单" : "策略"}
+            inset={0}
+            className="-mx-3 w-auto lg:-mx-4"
+          >
+            {list}
+          </SharedLayoutBg>
+        )}
+        {tab === "orders" && heldRows.error !== null && (
+          <p className="text-sm text-destructive">{heldRows.error}</p>
+        )}
+      </div>
     </>
   );
 }
 
 /**
- * Orders the human approved that the signer still holds (#72): each counts the hold down and can
- * be undone with no signature, as in Telegram. The countdown is this console's estimate from the
- * signer's `accepted` receipt; the signer's own clock decides. An order leaves the list once the
- * signer places it or voids it.
+ * Orders the human approved that the signer still holds (#72), as rows after those waiting:
+ * each counts the hold down and can be undone with no signature, as in Telegram. The countdown
+ * is this console's estimate from the signer's `accepted` receipt; the signer's own clock
+ * decides. An order leaves the list once the signer places it or voids it.
  */
-function Held(props: { items: HeldItem[]; holdSecs: number; now: string }) {
+function useHeldRows(items: HeldItem[], holdSecs: number, serverNow: string) {
   const router = useRouter();
   const action = useAction();
-  const now = useServerNow(props.now);
-  const stages = props.items.map((item) => ({ item, s: approvalStage(item, props.holdSecs, now) }));
+  const now = useServerNow(serverNow);
+  const stages = items.map((item) => ({ item, s: approvalStage(item, holdSecs, now) }));
 
   // When a hold ends, read again; while an order waits for the signer, read again every few
   // seconds until it leaves the list.
@@ -246,45 +294,39 @@ function Held(props: { items: HeldItem[]; holdSecs: number; now: string }) {
       "sending",
     );
 
-  return (
-    <Section title="已批准，等待下单" aside={`批准后 ${props.holdSecs} 秒内可撤销`}>
-      <ul aria-label="已批准，等待下单" className="-mx-3 flex flex-col lg:-mx-4">
-        {stages.map(({ item, s }) => {
-          const { text, line } = pendingRow(item);
-          return (
-            <li key={item.id} data-testid="held-approval" className="px-3 py-4 lg:px-4">
-              <div className="flex items-center gap-4">
-                <Item
-                  kind={<Badge>订单</Badge>}
-                  title={text}
-                  meta={line === null ? "无法读取" : <span className="font-mono">{line}</span>}
-                  when={ago(item.approvedAt, now)}
-                  review={
-                    s.kind === "held" ? (
-                      <StatefulButton
-                        variant="secondary"
-                        className="shrink-0"
-                        {...action.button(`undo:${item.id}`)}
-                        onClick={() => void undo(item.id)}
-                      >
-                        撤销
-                        <span className="font-mono tabular-nums text-muted-foreground">{`· ${s.left} s`}</span>
-                      </StatefulButton>
-                    ) : (
-                      <Button variant="secondary" className="shrink-0" disabled>
-                        {s.kind === "undone" ? "已撤销" : waitingWord(["signer"])}
-                      </Button>
-                    )
-                  }
-                />
-              </div>
-            </li>
-          );
-        })}
-      </ul>
-      {action.error !== null && <p className="text-sm text-destructive">{action.error}</p>}
-    </Section>
-  );
+  const rows = stages.map(({ item, s }) => {
+    const r = pendingRow(item);
+    return row(`held:${item.id}`, {
+      testId: "held-approval",
+      icon: <Receipt />,
+      index: r.index,
+      title: <Titled index={r.index}>{r.what}</Titled>,
+      line: (
+        <>
+          {`${r.strategy} 已批准`}
+          {r.code !== null && <span className="ml-3">{r.code}</span>}
+        </>
+      ),
+      when: ago(item.approvedAt, now),
+      action:
+        s.kind === "held" ? (
+          <StatefulButton
+            variant="secondary"
+            className="shrink-0"
+            {...action.button(`undo:${item.id}`)}
+            onClick={() => void undo(item.id)}
+          >
+            撤销
+            <span className="font-mono tabular-nums text-muted-foreground">{`${s.left} s`}</span>
+          </StatefulButton>
+        ) : (
+          <Button variant="secondary" className="shrink-0" disabled>
+            {s.kind === "undone" ? "已撤销" : waitingWord(["signer"])}
+          </Button>
+        ),
+    });
+  });
+  return { rows, error: action.error };
 }
 
 /** One pending order read for the phone's sheet; it reads the same server functions as its page. */

@@ -2,7 +2,6 @@
 import { beforeAll, expect, test } from "vite-plus/test";
 import { enableRow } from "@/lib/enable-row";
 import { gatherAgentStrategy, gatherEnableRequests } from "@/lib/server/manifests";
-import { shortCode } from "@/lib/short-code";
 import { AGENT, MemoryReads, hashOf, hosted, remote } from "./helpers/agent-reads.ts";
 
 let e: MemoryReads;
@@ -12,7 +11,7 @@ beforeAll(() => {
 
 const NAMES = { [AGENT]: "research-agent" };
 
-test("each request shows its agent, strategy, mode and the manifest's short code", async () => {
+test("each request shows its agent, strategy, mode and the manifest's title", async () => {
   const h = hosted();
   const r = remote();
   const next = remote({ title: "Second" });
@@ -34,7 +33,7 @@ test("each request shows its agent, strategy, mode and the manifest's short code
       hash: hashOf(latest),
       agent: "research-agent",
       mode: "remote",
-      code: shortCode(hashOf(latest)),
+      title: "Third",
       state: "待审核",
     },
     {
@@ -42,7 +41,7 @@ test("each request shows its agent, strategy, mode and the manifest's short code
       hash: hashOf(next),
       agent: "未知 Agent",
       mode: "remote",
-      code: shortCode(hashOf(next)),
+      title: "Second",
       state: "已过期",
     },
     {
@@ -50,13 +49,13 @@ test("each request shows its agent, strategy, mode and the manifest's short code
       hash: hashOf(h),
       agent: "research-agent",
       mode: "hosted",
-      code: shortCode(hashOf(h)),
+      title: h.title,
       state: "待审核",
     },
   ]);
 });
 
-test("a request whose manifest is not the one its hash names shows no code", async () => {
+test("a request whose manifest is not the one its hash names shows its id, not the title", async () => {
   const m = hosted();
   const row = await enableRow({
     strategy: m.id,
@@ -68,7 +67,7 @@ test("a request whose manifest is not the one its hash names shows no code", asy
     approvedManifest: null,
     latest: true,
   });
-  expect(row).toMatchObject({ code: null, mode: null, state: "无法读取" });
+  expect(row).toMatchObject({ title: m.id, mode: null, state: "无法读取" });
 });
 
 test("a built-in strategy is not an agent strategy", async () => {

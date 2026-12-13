@@ -6,6 +6,7 @@ import { AlertTriangle, CircleAlert, Fingerprint, Plus } from "@sunshine/ui/icon
 import { Link, createFileRoute, useNavigate, useRouter } from "@tanstack/react-router";
 import { useState } from "react";
 import { Badge, STATE_TONE, type Tone } from "@/components/badge";
+import { Parts } from "@/components/parts";
 import { Dialog, DialogView } from "@/components/dialog";
 import { Empty, PageHead } from "@/components/page";
 import { MenuItem, MenuSeparator, RowMenu } from "@/components/row-menu";
@@ -167,7 +168,7 @@ function tightenedRows(resumable: Resumable): TightenedRow[] {
             name: "签名机",
             word: "已停机",
             tone: "danger" as Tone,
-            reason: `${signer.reason} · 回执链不一致，不能在此恢复，见 docs/signer.md`,
+            reason: `${signer.reason}，回执链不一致，不能在此恢复，见 docs/signer.md`,
             button: null,
             open: null,
           },
@@ -309,8 +310,14 @@ function StrategyTable(props: {
                 <Muted>{agentLabel(a.agentName)}</Muted>
               ) : (
                 <Muted>
-                  {`${mode} · `}
-                  <span className="font-mono">{uid}</span>
+                  <Parts>
+                    {[
+                      mode,
+                      <span key="uid" className="font-mono">
+                        {uid}
+                      </span>,
+                    ]}
+                  </Parts>
                 </Muted>
               )}
             </Td>

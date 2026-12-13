@@ -67,7 +67,7 @@ describe("a strategy's state", () => {
     for (const s of definition.states) expect(LABEL[s.id as StateId]).toBe(s.label);
     expect(new Set(cases.map((c) => c.state))).toEqual(new Set(Object.keys(LABEL)));
     expect(stateText({ state: "held", hold_ends: "2026-12-08T09:00:10Z" })).toBe(
-      "已批准 · 持有期内：至 2026-12-08 09:00:10 UTC",
+      "已批准，持有期内：至 2026-12-08 09:00:10 UTC",
     );
     expect(stateText({ state: "refused", reason: "expired" })).toBe("已拒绝：expired");
     expect(stateText({ state: "running" })).toBe("已上线");

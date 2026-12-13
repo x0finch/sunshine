@@ -116,7 +116,9 @@ function RunBoard() {
   const open = (to: Need["to"]) => {
     if (to.kind === "approve") void navigate({ to: "/approve/$id", params: { id: to.id } });
     else if (to.kind === "run") void navigate({ to: "/run/$id", params: { id: to.id } });
-    else void navigate({ to: to.kind === "approvals" ? "/approvals" : "/strategies" });
+    else if (to.kind === "approvals")
+      void navigate({ to: "/approvals", search: { tab: "strategies" } });
+    else void navigate({ to: "/strategies" });
   };
   const f = board.figures;
   // The oldest account a figure sums; past STALE_SECS it shows in the secondary colour with
@@ -164,7 +166,7 @@ function RunBoard() {
         {o.instrument !== null && (
           <span className="font-mono">{` ${shortInstrument(o.instrument)}`}</span>
         )}
-        {` · ${RECEIPT_WORD[o.status] ?? o.status}`}
+        {`  ${RECEIPT_WORD[o.status] ?? o.status}`}
         {o.fill !== null && ` ${o.fill.size} @ ${o.fill.avg_price}`}
       </>
     ),
@@ -189,12 +191,12 @@ function RunBoard() {
           <div className="order-2 grid grid-cols-2 gap-x-6 gap-y-8 max-md:order-1 lg:grid-cols-[minmax(0,2fr)_repeat(3,minmax(0,1fr))]">
             <Figure
               className="max-md:col-span-2"
-              label="总权益 · BTC"
+              label="总权益（BTC）"
               value={amount(f.equity)}
               tone={stale(oldest) ? "text-muted-foreground" : undefined}
               change={{
                 text: `${f.today === null ? "—" : signedAmount(f.today)}${
-                  oldest !== null && stale(oldest) ? ` · ${asOf(oldest)}` : ""
+                  oldest !== null && stale(oldest) ? `  ${asOf(oldest)}` : ""
                 }`,
                 tone:
                   f.today === null || stale(oldest) ? "text-muted-foreground" : changeTone(f.today),
