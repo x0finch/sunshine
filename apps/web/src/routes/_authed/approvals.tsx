@@ -1,4 +1,4 @@
-import { Button, buttonVariants, StatefulButton } from "@sunshine/ui/components/motion/button";
+import { Button, StatefulButton } from "@sunshine/ui/components/motion/button";
 import { SharedLayoutBg } from "@sunshine/ui/components/motion/shared-layout-bg";
 import { cn } from "@sunshine/ui/lib/utils";
 import { Link, createFileRoute, useRouter } from "@tanstack/react-router";
@@ -48,8 +48,8 @@ export const Route = createFileRoute("/_authed/approvals")({
 });
 
 /**
- * One thing waiting for the human: what it is, what it does, and the way to its review page.
- * The 审核 link covers the row, so a press anywhere on it opens the review.
+ * One thing waiting for the human: what it is, what it does, and when it came. The title is a
+ * link that covers the row, so a press anywhere on it opens the review, as in a mail list.
  */
 // The shared background puts its surface and one element holding the item's content into the
 // item; that element lays the content out.
@@ -64,7 +64,7 @@ function Li(props: {
       onMouseEnter={props.onMouseEnter}
       onFocus={props.onFocus}
       className={cn(
-        "px-3 py-4 lg:px-4 [&>:last-child]:flex [&>:last-child]:items-center [&>:last-child]:gap-4",
+        "relative px-3 py-4 lg:px-4 [&>:last-child]:flex [&>:last-child]:items-center [&>:last-child]:gap-4",
         props.className,
       )}
     >
@@ -74,36 +74,32 @@ function Li(props: {
 }
 
 function Item(props: {
+  title: ReactNode;
   kind: ReactNode;
-  title: string;
   meta: ReactNode;
   when: string;
-  review: ReactNode;
+  action?: ReactNode;
 }) {
   return (
     <>
-      <span className="shrink-0">{props.kind}</span>
       <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <span className="truncate text-base font-medium">{props.title}</span>
-        <span className="truncate text-sm text-muted-foreground">{props.meta}</span>
+        <span className="flex min-w-0 items-center gap-2">
+          <span className="truncate text-base font-medium">{props.title}</span>
+          <span className="shrink-0">{props.kind}</span>
+        </span>
+        <span className="truncate text-sm text-muted-foreground">
+          {props.meta}
+          <span suppressHydrationWarning>{` · ${props.when}`}</span>
+        </span>
       </div>
-      <span
-        suppressHydrationWarning
-        className="shrink-0 text-xs text-muted-foreground max-lg:hidden"
-      >
-        {props.when}
-      </span>
-      {props.review}
+      {props.action}
     </>
   );
 }
 
-const REVIEW = buttonVariants({
-  variant: "secondary",
-  size: "sm",
-  className:
-    "shrink-0 after:absolute after:-inset-x-3 after:-inset-y-4 after:rounded-2xl focus-visible:outline-2 focus-visible:outline-ring lg:after:-inset-x-4",
-});
+// The link's box covers the whole row; its outline shows where the keyboard is.
+const ROW_LINK =
+  "after:absolute after:inset-0 after:rounded-2xl focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:outline-ring";
 
 function Pending() {
   const { items, requests, held } = Route.useLoaderData();
@@ -149,14 +145,11 @@ function Pending() {
               <Li key={item.id}>
                 <Item
                   kind={<Badge tone="warning">订单</Badge>}
-                  title={text}
-                  meta={line === null ? "无法读取" : <span className="font-mono">{line}</span>}
-                  when={ago(item.submittedAt, now)}
-                  review={
+                  title={
                     <Link
                       to="/approve/$id"
                       params={{ id: item.id }}
-                      className={REVIEW}
+                      className={ROW_LINK}
                       onClick={(e) => {
                         // A phone reviews the order in a sheet over this list (#72 phone 3).
                         if (wide) return;
@@ -164,9 +157,11 @@ function Pending() {
                         setSheet(item.id);
                       }}
                     >
-                      审核
+                      {text}
                     </Link>
                   }
+                  meta={line === null ? "无法读取" : <span className="font-mono">{line}</span>}
+                  when={ago(item.submittedAt, now)}
                 />
               </Li>
             );
@@ -179,25 +174,19 @@ function Pending() {
               row?.mode ? MODE[row.mode] : null,
               version,
             ].filter((x) => x !== null);
-            const meta = (
-              <>
-                {words.join(" · ")}
-                {row?.code && <span className="font-mono">{` ${row.code}`}</span>}
-                {row !== undefined && row.state !== "待审核" && ` · ${row.state}`}
-              </>
-            );
+            if (row !== undefined && row.state !== "待审核") words.push(row.state);
+            const meta = words.join(" · ");
             return (
               <Li key={r.manifest}>
                 <Item
                   kind={<Badge>策略</Badge>}
-                  title={r.strategy}
-                  meta={meta}
-                  when={ago(r.requestedAt, now)}
-                  review={
-                    <Link to="/manifest/$hash" params={{ hash: r.manifest }} className={REVIEW}>
-                      审核
+                  title={
+                    <Link to="/manifest/$hash" params={{ hash: r.manifest }} className={ROW_LINK}>
+                      {row?.title ?? r.strategy}
                     </Link>
                   }
+                  meta={meta}
+                  when={ago(r.requestedAt, now)}
                 />
               </Li>
             );
@@ -259,7 +248,7 @@ function Held(props: { items: HeldItem[]; holdSecs: number; now: string }) {
                   title={text}
                   meta={line === null ? "无法读取" : <span className="font-mono">{line}</span>}
                   when={ago(item.approvedAt, now)}
-                  review={
+                  action={
                     s.kind === "held" ? (
                       <StatefulButton
                         variant="secondary"

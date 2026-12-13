@@ -20,6 +20,8 @@ export interface EnableRequest {
 
 export interface EnableRow {
   strategy: string;
+  /** The manifest's title, as the agent wrote it; the strategy's id while it cannot be read. */
+  title: string;
   hash: string;
   agent: string;
   mode: "hosted" | "remote" | null;
@@ -31,13 +33,19 @@ export interface EnableRow {
 export const agentLabel = (name: string | null) => name ?? "未知 Agent";
 
 export async function enableRow(r: EnableRequest): Promise<EnableRow> {
-  const base = { strategy: r.strategy, hash: r.manifest, agent: agentLabel(r.agentName) };
+  const base = {
+    strategy: r.strategy,
+    title: r.strategy,
+    hash: r.manifest,
+    agent: agentLabel(r.agentName),
+  };
   const manifest = readManifest(r.body);
   if (manifest === null || manifest.id !== r.strategy || (await itemHash(manifest)) !== r.manifest)
     return { ...base, mode: null, code: null, state: "无法读取" };
   const current = r.approvedManifest === r.manifest || r.latest;
   return {
     ...base,
+    title: manifest.title,
     mode: hosted(manifest) ? "hosted" : "remote",
     code: shortCode(r.manifest),
     state: current ? "待审核" : "已过期",
