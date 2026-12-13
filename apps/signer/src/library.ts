@@ -171,13 +171,13 @@ export class LibraryIntake {
       if (o.status !== null && !(await this.holds(o.status.key_id))) {
         await this.deps.store.publishLibraryStatus(o.status);
       }
-      if (o.markUsed) await this.deps.db.vaultMarkUsed(r.id, expiresAt());
+      if (o.markUsed) await this.deps.db.vaultMarkUsed(r.id, expiresAt(), this.deps.now());
       await this.deps.store.deleteKeyRequest(r.pos);
       this.deps.alerts.alert(`library key request ${id}: refused: ${o.reason}`);
       return;
     }
     const change = {
-      vault: { used: [{ request: r.id, expiresAt: expiresAt() }] },
+      vault: { used: [{ request: r.id, expiresAt: expiresAt() }], now: this.deps.now() },
       library: [o.entry],
     };
     await this.deps.db.commit(change);

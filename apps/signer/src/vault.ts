@@ -53,9 +53,11 @@ export function openLibraryKey(
 
 export class DbVault implements Vault {
   private readonly db: StateDb;
+  private readonly now: () => Date;
 
-  constructor(db: StateDb) {
+  constructor(db: StateDb, now: () => Date = () => new Date()) {
     this.db = db;
+    this.now = now;
   }
 
   used(request: string): Promise<boolean> {
@@ -63,6 +65,6 @@ export class DbVault implements Vault {
   }
 
   markUsed(request: string, expiresAt: string): Promise<void> {
-    return this.db.vaultMarkUsed(request, expiresAt);
+    return this.db.vaultMarkUsed(request, expiresAt, this.now());
   }
 }

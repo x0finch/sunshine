@@ -1,7 +1,7 @@
 // The signer's own database (state/schema.ts). It is on the order path: every write that must
 // land before the venue is called is one transaction here, and a failure stops the signer
 // instead of falling back to memory or a file.
-import { asc, eq } from "drizzle-orm";
+import { asc, eq, lt } from "drizzle-orm";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import type { ChainHead } from "../chain.ts";
 import type { Manifest } from "../contracts.ts";
@@ -81,8 +81,8 @@ export interface Change {
   items?: ItemRow[];
   /** Sealed receipts; the head in `meta` must already include them. */
   receipts?: Sealed<ReceiptBody>[];
-  /** Request ids marked used. */
-  vault?: { used?: { request: string; expiresAt: string }[] };
+  /** Request ids marked used; marks that expired before `now` are dropped in the same commit. */
+  vault?: { used?: { request: string; expiresAt: string }[]; now?: Date };
   /** Key library entries stored or removed, committed with their request marked used. */
   library?: LibraryEntry[];
 }
@@ -217,12 +217,17 @@ export class StateDb {
     return rows.length > 0;
   }
 
-  async vaultMarkUsed(request: string, expiresAt: string): Promise<void> {
-    await this.commit({ vault: { used: [{ request, expiresAt }] } });
+  /** Marks a request used, dropping the marks that expired before `now`. */
+  async vaultMarkUsed(request: string, expiresAt: string, now: Date): Promise<void> {
+    await this.commit({ vault: { used: [{ request, expiresAt }], now } });
   }
 }
 
 async function write(tx: StateDatabase, change: Change): Promise<void> {
+  // An expired request is refused by its expiry before its mark is looked up, so the mark can go.
+  if (change.vault?.now !== undefined) {
+    await tx.delete(vaultUsed).where(lt(vaultUsed.expiresAt, change.vault.now));
+  }
   for (const { request, expiresAt } of change.vault?.used ?? []) {
     await tx
       .insert(vaultUsed)
