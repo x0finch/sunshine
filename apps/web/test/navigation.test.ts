@@ -7,7 +7,11 @@ import { healthLines } from "@/lib/health";
 import { waitingCount } from "@/lib/waiting";
 import { AGENT, hashOf, remote } from "./helpers/agent-reads.ts";
 
-const asked = (m: Record<string, any>, approvedManifest: string | null): EnableRequest => ({
+const asked = (
+  m: Record<string, any>,
+  approvedManifest: string | null,
+  latest = true,
+): EnableRequest => ({
   strategy: m.id,
   manifest: hashOf(m),
   body: m,
@@ -15,20 +19,23 @@ const asked = (m: Record<string, any>, approvedManifest: string | null): EnableR
   agentName: "research-agent",
   requestedAt: "2026-12-11T09:00:00Z",
   approvedManifest,
+  latest,
 });
 
 describe("the count beside 审批", () => {
   const first = remote();
-  const next = remote({ title: "Second", previous: hashOf(first) });
-  const overtaken = remote({ title: "Third", previous: hashOf(next) });
+  const next = remote({ title: "Second" });
+  const later = remote({ title: "Third" });
   const order = { id: "a".repeat(64), body: {}, submittedAt: "" };
 
   test("counts every pending order and every version waiting to be enabled", () => {
     expect(waitingCount([order, order], [asked(first, null)])).toBe(3);
   });
 
-  test("leaves out a version a later approval has overtaken", () => {
-    expect(waitingCount([], [asked(next, hashOf(first)), asked(overtaken, hashOf(first))])).toBe(1);
+  test("leaves out a version a later request of the same strategy has overtaken", () => {
+    expect(waitingCount([], [asked(later, hashOf(first)), asked(next, hashOf(first), false)])).toBe(
+      1,
+    );
   });
 
   test("counts a version the page cannot read: the human has to look at it", () => {

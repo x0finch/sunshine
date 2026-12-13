@@ -2,7 +2,7 @@
 // (contracts/schemas/resume.schema.json). It names the state and reason the page showed, so the
 // engine or the signer refuses it once either has changed.
 import { itemHash } from "./item-hash";
-import { freshNonce, tenMinutesFrom, type Fresh } from "./registration-v2";
+import { freshNonce, tenMinutesFrom, type Fresh } from "./registration";
 
 export type ResumeBody =
   | {

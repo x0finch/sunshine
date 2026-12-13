@@ -3,46 +3,46 @@
 // over the rows of `tables.ts`. Nothing here approves, puts live or enters a key: the
 // supervisor and the signing machine verify every passkey over every row themselves, and a
 // remote strategy's host judges every order request with its own gate.
-import { createHash } from "node:crypto";
 import canonicalize from "canonicalize";
-import { bodyHash } from "@sunshine/signer/codec";
+import { parse } from "yaml";
 import {
   bundleHash,
   bundleProblems,
-  closeRequestProblems,
+  isHosted,
   libraryKeyProblems,
   limitChangeProblems,
   manifestHash,
   manifestProblems,
   orderRequestProblems,
   pauseRequestProblems,
-  readSlots,
-  registrationV2Problems,
+  registrationProblems,
   resumeProblems,
-  tradeSlots,
-  bindingManifestProblem,
-  keyBindingProblems,
+  subaccountUidProblem,
   type CodeBundle,
-  type KeyBindingBody,
   type LibraryKeyRequest,
   type Manifest,
-  type RegistrationV2Body,
+  type RegistrationBody,
   type ResumeBody,
 } from "@sunshine/signer/contracts";
-import { errors, validator } from "@sunshine/signer/schema";
 import { envOf } from "../env.ts";
 import type { Json } from "../json.ts";
 import type { LibraryKey } from "../library.ts";
 import { positionChange, type ApprovalContext } from "../approval-context.ts";
-import { compareDecimal, TUNABLE, type LimitChangeBody, type LimitsPage } from "../limits.ts";
-import { heldContracts, publishSecsOf, receiptStatus, type LiveStrategy } from "../run-board.ts";
+import {
+  compareDecimal,
+  TUNABLE,
+  type LimitChangeBody,
+  type LimitRow,
+  type LimitsPage,
+  type Tunable,
+} from "../limits.ts";
+import { heldContracts, publishSecsOf, type LiveStrategy } from "../run-board.ts";
+import { signerDecimal } from "../requests.ts";
 import { curveOf, isRange, midnight, RANGES } from "../run-history.ts";
 import {
   deriveState,
   stateText,
-  readKeyInUse,
   runs,
-  tradeKeyInUse,
   type Decision,
   type StateFacts,
   type StrategyState,
@@ -81,7 +81,6 @@ const notFound = (m: string) => new Refusal(404, `not found: ${m}`);
 const HASH = /^[0-9a-f]{64}$/;
 const STRATEGY_ID = /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/;
 const AGENT_ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/;
-const RISK_FILE = /^risk(\.[a-z0-9_-]{1,48})?\.yaml$/;
 const ASSERTION_FIELDS = [
   "credentialId",
   "authenticatorData",
@@ -90,8 +89,8 @@ const ASSERTION_FIELDS = [
 ] as const;
 const MAX_FIELD = 4096;
 const MAX_REASON = 500;
-const MAX_SETTINGS_BYTES = 64 * 1024;
-const RECIPIENT = { trade: "signer", read: "supervisor" } as const;
+/** The risk file whose values are every strategy's caps (config/risk.yaml). */
+const RISK = "risk.yaml";
 const RECENT = 100;
 /** How many changes of trading state a run page lists. */
 const STATE_HISTORY = 20;
@@ -120,8 +119,6 @@ export function limitsFromEnv(): Limits {
   };
 }
 
-const sha256 = (text: string) => createHash("sha256").update(text, "utf8").digest("hex");
-const jcsHash = (value: unknown) => sha256(canonicalize(value) ?? "");
 const object = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -148,15 +145,6 @@ export function assertion(value: unknown): Assertion {
   return clean;
 }
 
-/** The contract's rule for `previous`: no two versions replace the same one. */
-export function previousProblem(m: Manifest, lastApproved: string | null): string | null {
-  if (manifestHash(m) === lastApproved) return null;
-  if (m.previous === lastApproved) return null;
-  return lastApproved === null
-    ? "names a previous manifest, but none was approved for this strategy"
-    : "does not replace the manifest last approved";
-}
-
 /** The human's optional reason for a rejection: trimmed, and null when there is none. */
 export function rejectionReason(value: unknown): string | null {
   if (value === undefined || value === null) return null;
@@ -175,31 +163,30 @@ export function approvalHoldSecs(): number {
   return Number.isFinite(n) && n >= 0 ? n : 10;
 }
 
-export function settingsProblems(settings: unknown): string[] {
-  if (!object(settings)) return ["settings: not an object"];
-  const size = Buffer.byteLength(canonicalize(settings) ?? "", "utf8");
-  return size > MAX_SETTINGS_BYTES
-    ? [`settings: ${size} bytes, more than ${MAX_SETTINGS_BYTES}`]
-    : [];
-}
-
-/** A strategy as the console lists it; a retired version 1 row is never shown as running. */
+/**
+ * A strategy as the console lists it. A retired version 1 row, and an agent strategy that has
+ * only manifests of the retired format, are listed apart (旧版) and never shown as running.
+ */
 export function strategyJson(
   s: StrategyRow,
   state: StrategyState,
   running = false,
+  legacy = false,
 ): { [key: string]: Json } {
-  if (s.kind === "agent") {
+  if (s.kind === "agent" && !legacy) {
     return {
       id: s.id,
       kind: s.kind,
       agent: s.agent,
-      subaccount: s.subaccount,
       approvedManifest: s.approvedHash,
       itemPublicKey: s.itemPublicKey,
       enabled: s.enabled,
       // The environment its last enable chose; one enabled before the choice ran on demo.
       env: envOf(s.env),
+      // The subaccount its last enable's two keys belong to, and the keys.
+      subaccountUid: s.subaccountUid,
+      keys:
+        s.tradeKey === null || s.readKey === null ? null : { trade: s.tradeKey, read: s.readKey },
       // As the supervisor decides it, from the same facts (contracts/strategy_states.json `runs`).
       running,
       state: { ...state },
@@ -208,6 +195,7 @@ export function strategyJson(
   return {
     id: s.id,
     kind: s.kind,
+    legacy: true,
     subaccount: s.subaccount,
     config: s.config,
     enabled: false,
@@ -215,9 +203,32 @@ export function strategyJson(
   };
 }
 
-/** A retired version 1 row is listed apart and never runs. */
+/** A retired row is listed apart and never runs. */
 function stateFrom(facts: StateFacts | null): StrategyState {
-  return facts === null ? { state: "taken_off", slots: [] } : deriveState(facts);
+  return facts === null ? { state: "taken_off" } : deriveState(facts);
+}
+
+/** The manifest format of #77; older ones are retired. */
+const current = (body: Json): boolean =>
+  typeof body === "object" && body !== null && !Array.isArray(body) && body.version === 2;
+
+/** The caps of the release's risk file, by limit; empty when it cannot be read. */
+export function capsOf(text: string | null): Partial<Record<Tunable, string>> {
+  if (text === null) return {};
+  let doc: unknown;
+  try {
+    doc = parse(text, { version: "1.1" });
+  } catch {
+    return {};
+  }
+  if (!object(doc)) return {};
+  const caps: Partial<Record<Tunable, string>> = {};
+  for (const limit of TUNABLE) {
+    const v = doc[limit];
+    // In the contract's form ("2.0" is "2"), as a change and the supervisor's row write it.
+    if (typeof v === "string" || typeof v === "number") caps[limit] = signerDecimal(String(v));
+  }
+  return caps;
 }
 
 const DECIDED = new Set(["held", "applied", "undone", "refused"]);
@@ -299,7 +310,7 @@ function itemView(
   const own = receipts.filter((r) => r.item === written.id);
   for (const r of own) {
     const event: OrderEvent = {
-      status: receiptStatus(r.status, r.detail),
+      status: r.status,
       at: r.ts,
       orderId: written.id,
     };
@@ -426,47 +437,26 @@ export class ConsoleService {
     return s;
   }
 
-  private async detail(s: StrategyRow, agent: string | null) {
-    const manifest = await this.approvedManifest(s);
-    const keys = await this.t.readKeys(s.id);
-    const bindings = await this.t.readBindings(s.id);
-    const v2 = Object.keys(keys).map((kind) => kind.replace(/^okx_read:/, ""));
-    const slots: Record<string, string | boolean | null> = {};
-    for (const slot of manifest === null ? [] : readSlots(manifest)) {
-      const held = keys[`okx_read:${slot}`] ?? null;
-      // A fingerprint is for the human; an agent only learns whether a slot waits.
-      slots[slot] =
-        agent === null ? held : readKeyInUse({ readKeys: v2, readBindings: bindings }, slot);
-    }
+  private async detail(s: StrategyRow) {
     const stored = await this.t.manifestsOf(s.id);
     const refused = await this.rejectedManifests(stored.map((m) => m.hash));
-    const versions = stored.map((m) => {
-      const body = m.body as unknown as Manifest;
-      return {
-        hash: m.hash,
-        mode: body.mode,
-        previous: body.previous,
-        submittedBy: m.submittedBy,
-        submittedAt: m.submittedAt,
-        approved: m.hash === s.approvedHash,
-        rejected: rejected(refused.get(m.hash)),
-      };
-    });
+    const versions = stored.map((m) => ({
+      hash: m.hash,
+      hosted: object(m.body) && "code" in m.body,
+      submittedBy: m.submittedBy,
+      submittedAt: m.submittedAt,
+      approved: m.hash === s.approvedHash,
+      rejected: rejected(refused.get(m.hash)),
+    }));
     const facts = await this.factsOf(s);
     const state = stateFrom(facts);
-    const trade = manifest === null ? [] : tradeSlots(manifest);
-    const receipts = trade.length === 0 ? [] : await this.t.keyReceipts(s.id);
     const account = (await this.t.accounts()).find((a) => a.strategy === s.id);
     return {
-      ...strategyJson(s, state, facts !== null && runs(facts)),
+      ...strategyJson(s, state, facts !== null && runs(facts), facts === null),
       state,
       versions,
       // What its host last reported holding: a strategy is taken off only once it holds none.
       holds: heldContracts(account?.positions ?? []) > 0,
-      readKeys: slots,
-      tradeKeys: trade.filter((slot) => tradeKeyInUse(receipts, slot)),
-      // For the human's key page only; an agent learns whether a slot waits.
-      ...(agent === null ? { readKeyRefusals: await this.t.readKeyRefusals(s.id) } : {}),
     };
   }
 
@@ -474,34 +464,25 @@ export class ConsoleService {
     return Promise.all(
       rows.map(async (s) => {
         const facts = await this.factsOf(s);
-        return strategyJson(s, stateFrom(facts), facts !== null && runs(facts));
+        return strategyJson(s, stateFrom(facts), facts !== null && runs(facts), facts === null);
       }),
     );
   }
 
-  /** The facts of a strategy's state: the strategy list, its requests, registration and keys;
-   * null for a retired version 1 row. */
+  /**
+   * The facts of a strategy's state: the strategy list, its requests and registration; null for
+   * a retired row, or an agent strategy with only manifests of the retired format.
+   */
   private async factsOf(s: StrategyRow): Promise<StateFacts | null> {
     if (s.kind !== "agent") return null;
-    const manifest = await this.approvedManifest(s);
-    const slots = manifest === null ? [] : readSlots(manifest);
-    const trade = manifest === null ? [] : tradeSlots(manifest);
-    const keys = await this.t.readKeys(s.id);
-    const previous = new Map(
-      (await this.t.manifestsOf(s.id)).map((m) => [
-        m.hash,
-        (m.body as { previous?: Json }).previous,
-      ]),
-    );
-    const refused = await this.rejectedManifests([...previous.keys()]);
+    const stored = await this.t.manifestsOf(s.id);
+    const readable = new Set(stored.filter((m) => current(m.body)).map((m) => m.hash));
+    if (stored.length > 0 && readable.size === 0) return null;
+    const refused = await this.rejectedManifests([...readable]);
     // A version the human rejected is asked no longer (contracts/strategy_states.json `requests`).
     const requests = (await this.t.enableRequests())
-      .filter((r) => r.strategy === s.id && previous.has(r.manifest) && !refused.has(r.manifest))
-      .map((r) => ({
-        manifest: r.manifest,
-        previous: (previous.get(r.manifest) ?? null) as string | null,
-        requestedAt: r.requestedAt,
-      }));
+      .filter((r) => r.strategy === s.id && readable.has(r.manifest) && !refused.has(r.manifest))
+      .map((r) => ({ manifest: r.manifest, requestedAt: r.requestedAt }));
     return {
       enabled: s.enabled,
       approved: s.approvedHash,
@@ -510,11 +491,6 @@ export class ConsoleService {
       approval: decisionFact(
         s.approvedRegistration === null ? null : await this.t.decisionOn(s.approvedRegistration),
       ),
-      readSlots: slots,
-      readKeys: slots.filter((slot) => keys[`okx_read:${slot}`] !== undefined),
-      readBindings: slots.length === 0 ? {} : await this.t.readBindings(s.id),
-      tradeSlots: trade,
-      tradeReceipts: trade.length === 0 ? [] : await this.t.keyReceipts(s.id),
     };
   }
 
@@ -526,32 +502,36 @@ export class ConsoleService {
 
   async humanStrategy(id: string) {
     const s = STRATEGY_ID.test(id) ? await this.strategy(id) : null;
-    return s === null ? null : this.detail(s, null);
+    return s === null ? null : this.detail(s);
   }
 
   async humanManifest(h: string): Promise<StoredManifest | null> {
     return HASH.test(h) ? this.t.manifest(h) : null;
   }
 
-  async humanContent(kind: "code_bundle" | "settings", h: string): Promise<Json | null> {
+  async humanContent(kind: "code_bundle", h: string): Promise<Json | null> {
     return HASH.test(h) ? this.t.content(kind, h) : null;
   }
 
-  /** The risk file a manifest names, as the supervisor wrote it from the release. */
-  async riskFile(name: string) {
-    return RISK_FILE.test(name) ? this.t.riskFile(name) : null;
-  }
-
-  /** The requests waiting for the human: none for a version the human rejected. */
+  /**
+   * The requests waiting for the human: none for a version the human rejected. `latest` marks
+   * each strategy's latest request, the only one still open (contracts/strategy_states.json).
+   */
   async enableRequests() {
     const approved = new Map(
       (await this.t.strategies()).filter((s) => s.enabled).map((s) => [s.id, s.approvedHash]),
     );
     const requests = await this.t.enableRequests();
     const refused = await this.rejectedManifests([...new Set(requests.map((r) => r.manifest))]);
-    return requests
-      .filter((r) => !refused.has(r.manifest))
-      .map((r) => ({ ...r, live: approved.get(r.strategy) === r.manifest }));
+    const kept = requests.filter((r) => !refused.has(r.manifest));
+    // Newest first, as the table reads them: the first of each strategy is its latest.
+    const latest = new Map<string, number>();
+    for (const r of kept) if (!latest.has(r.strategy)) latest.set(r.strategy, r.pos);
+    return kept.map((r) => ({
+      ...r,
+      live: approved.get(r.strategy) === r.manifest,
+      latest: latest.get(r.strategy) === r.pos,
+    }));
   }
 
   /** Items waiting for approval, without those the human rejected. */
@@ -689,19 +669,24 @@ export class ConsoleService {
     }
   }
 
-  /** A human's decision to put a strategy live or take it off; both machines check it again. */
+  /**
+   * A human's decision to put a strategy live or take it off; both machines check it again. An
+   * enable names where it trades and its two library keys, both of one subaccount, which no
+   * other enabled strategy trades on.
+   */
   async register(payload: unknown): Promise<void> {
     if (!object(payload)) throw bad("expected an object");
     const registration = payload.registration;
     const clean = assertion(payload.assertion);
     const body = object(registration) ? registration.body : undefined;
-    if (!object(body) || body.version !== 2) {
-      throw bad("version 1 is retired: a strategy is put live by its manifest");
+    if (!object(body) || body.version !== 3) {
+      throw bad("this version is retired: an enable names the strategy's env and two keys");
     }
-    const problems = registrationV2Problems(registration);
+    const problems = registrationProblems(registration);
     if (problems.length > 0) throw bad(`not a registration: ${problems[0]}`);
-    const r = registration as { id: string; body: RegistrationV2Body };
-    const s = await this.strategy(r.body.strategy);
+    const r = registration as { id: string; body: RegistrationBody };
+    const all = await this.t.strategies();
+    const s = all.find((x) => x.id === r.body.strategy) ?? null;
     if (s === null || s.kind !== "agent") throw notFound(r.body.strategy);
     if (r.body.action === "enable") {
       if (r.body.item_public_key !== s.itemPublicKey) {
@@ -717,8 +702,28 @@ export class ConsoleService {
       ) {
         throw bad("manifest is not the one stored");
       }
-      const reason = previousProblem(r.body.manifest, s.approvedHash);
-      if (reason !== null) throw bad(`previous: ${reason}`);
+      const held = Object.fromEntries(
+        all
+          .filter((x) => x.enabled && x.subaccountUid !== null)
+          .map((x) => [x.id, x.subaccountUid as string]),
+      );
+      const taken = subaccountUidProblem(r.body, held);
+      if (taken !== null) throw bad(taken);
+      const keys = await this.t.libraryKeys();
+      const enable = r.body;
+      for (const [role, holder] of [
+        ["trade", "signer"],
+        ["read", "supervisor"],
+      ] as const) {
+        const k = keys.find((x) => x.holder === holder && x.keyId === enable.keys[role]);
+        if (k === undefined || k.state !== "stored") throw bad(`${role} key: not in the library`);
+        if (k.uid !== r.body.subaccount_uid) {
+          throw bad(`${role} key: not of subaccount uid ${r.body.subaccount_uid}`);
+        }
+        if (k.bound !== null && k.bound.strategy !== s.id) {
+          throw bad(`${role} key: serves ${k.bound.strategy}`);
+        }
+      }
     } else if (r.body.manifest_hash !== s.approvedHash) {
       throw bad("names a manifest that is not the live one");
     }
@@ -777,21 +782,11 @@ export class ConsoleService {
   }
 
   /**
-   * A human's passkey-signed close request for a live strategy, stored for the signer and the
-   * supervisor, which each verify the passkey and hold it. The console never writes
-   * strategy_pause or strategy_close_requests.
+   * A human's passkey-signed pause or resume of a live strategy's new positions, or its close
+   * (立刻平仓): a pause of opening and a request to the strategy to close what it holds, each
+   * close an order the human approves. The console never writes strategy_pause or
+   * strategy_close_requests: the supervisor does, after its own check.
    */
-  async closeRequest(payload: unknown): Promise<void> {
-    if (!object(payload)) throw bad("expected an object");
-    const clean = assertion(payload.assertion);
-    const problems = closeRequestProblems(payload.request);
-    if (problems.length > 0) throw bad(`not a close request: ${problems[0]}`);
-    const r = payload.request as { id: string; body: { strategy: string } };
-    await this.liveStrategy(r.body.strategy);
-    await this.t.insertCloseRequest(r.id, r.body.strategy, r.body as unknown as Json, clean);
-  }
-
-  /** A human's passkey-signed pause or resume of a live strategy's new positions. */
   async pauseRequest(payload: unknown): Promise<void> {
     if (!object(payload)) throw bad("expected an object");
     const clean = assertion(payload.assertion);
@@ -817,41 +812,41 @@ export class ConsoleService {
     await this.t.insertUndo(request, by);
   }
 
-  // Tunables (#72) ------------------------------------------------------------------------------
+  // The parameter page (#77) ----------------------------------------------------------------------
+
+  /** The caps of the release's risk file. */
+  private async caps(): Promise<Partial<Record<Tunable, string>>> {
+    return capsOf((await this.t.riskFile(RISK))?.text ?? null);
+  }
+
+  /** One strategy's limits as its parameter page shows them: the cap and the value set. */
+  private async limitRows(strategy: string): Promise<LimitRow[]> {
+    const [caps, set] = await Promise.all([this.caps(), this.t.limitsSet(strategy)]);
+    return TUNABLE.filter((limit) => caps[limit] !== undefined).map((limit) => {
+      const r = set.find((x) => x.limit === limit);
+      return {
+        limit,
+        cap: caps[limit] as string,
+        inForce: r?.inForce ?? null,
+        setAt: r?.setAt ?? null,
+      };
+    });
+  }
 
   /**
-   * One strategy's tunable limits as its parameters page shows them: the cap from the approved
-   * manifest, and the value in force and who set it as the signer reports them for that version
-   * (limits_in_force). Nothing here works out a value in force: until the signer reports one for
-   * the live version, it is null.
+   * One strategy's limits as its parameter page shows them: the cap from the release's risk
+   * file, and the value set on this page as the supervisor keeps it (strategy_limits).
    */
   async tunables(strategy: string, now: Date = new Date()): Promise<LimitsPage> {
     const s = await this.strategy(strategy);
     if (s === null || s.kind !== "agent") throw notFound(strategy);
-    const manifest = await this.approvedManifest(s);
-    const hash = manifest === null ? null : manifestHash(manifest);
-    const [reported, changes] = await Promise.all([
-      this.t.limitsInForce(strategy),
+    const [rows, changes] = await Promise.all([
+      this.limitRows(strategy),
       this.t.latestLimitChanges(strategy, 6),
     ]);
-    const rows =
-      manifest === null
-        ? []
-        : TUNABLE.map((limit) => {
-            const r = s.enabled
-              ? reported.find((x) => x.limit === limit && x.manifest === hash)
-              : undefined;
-            return {
-              limit,
-              cap: String(manifest.limits[limit]),
-              inForce: r?.inForce ?? null,
-              setBy: r?.setBy ?? null,
-              setAt: r?.setAt ?? null,
-            };
-          });
     return {
       strategy,
-      manifest: s.enabled ? hash : null,
+      live: s.enabled,
       rows,
       changes,
       holdSecs: approvalHoldSecs(),
@@ -860,10 +855,10 @@ export class ConsoleService {
   }
 
   /**
-   * A human's change to one tunable limit of a live strategy, stored for the signer, which
-   * decides. A lowering of the value in force the signer reports is stored unsigned and applies
-   * there at once; anything else needs the passkey, and the signer verifies and holds it. The
-   * console refuses here only what the signer would refuse anyway, so the human hears it now.
+   * A human's change to one limit of a live strategy, stored for the supervisor, which decides.
+   * A lowering of the value in force is stored unsigned and applies at once; anything else
+   * needs the passkey, and the supervisor verifies and holds it. The console refuses here only
+   * what the supervisor would refuse anyway, so the human hears it now.
    */
   async limitChange(payload: unknown): Promise<void> {
     if (!object(payload)) throw bad("expected an object");
@@ -872,24 +867,17 @@ export class ConsoleService {
     const r = payload.request as { id: string; body: LimitChangeBody };
     const b = r.body;
     await this.liveStrategy(b.strategy);
-    const s = (await this.strategy(b.strategy)) as StrategyRow;
-    const manifest = await this.approvedManifest(s);
-    if (manifest === null || manifestHash(manifest) !== b.manifest) {
-      throw bad("a limit change is for the version approved");
-    }
-    const cap = String(manifest.limits[b.limit]);
-    if (compareDecimal(b.value, cap) > 0) throw bad(`${b.limit} is over the approved ${cap}`);
+    const row = (await this.limitRows(b.strategy)).find((x) => x.limit === b.limit);
+    if (row === undefined) throw bad(`${b.limit} has no cap in ${RISK}`);
+    if (compareDecimal(b.value, row.cap) > 0) throw bad(`${b.limit} is over its cap ${row.cap}`);
     let signed: Assertion | null = null;
     if (payload.assertion === undefined || payload.assertion === null) {
-      const reported = (await this.t.limitsInForce(b.strategy)).find(
-        (x) => x.limit === b.limit && x.manifest === b.manifest,
-      );
-      const inForce = reported?.inForce ?? null;
-      if (inForce !== null && compareDecimal(b.value, inForce) === 0) {
+      const inForce = row.inForce ?? row.cap;
+      if (compareDecimal(b.value, inForce) === 0) {
         throw bad(`${b.limit} is ${inForce} in force already`);
       }
-      if (inForce === null || compareDecimal(b.value, inForce) > 0) {
-        throw bad(`a raise needs the passkey: ${b.limit} is ${inForce ?? "not reported"} in force`);
+      if (compareDecimal(b.value, inForce) > 0) {
+        throw bad(`a raise needs the passkey: ${b.limit} is ${inForce} in force`);
       }
     } else {
       signed = assertion(payload.assertion);
@@ -904,9 +892,15 @@ export class ConsoleService {
 
   // The key library --------------------------------------------------------------------------
 
-  /** Every library key its holders reported on, and the sub-account names manifests give. */
+  /** Every library key its holders reported on, and the strategies enabled on each uid. */
   async library(): Promise<{ keys: LibraryKey[]; accounts: Record<string, string> }> {
-    const [keys, accounts] = await Promise.all([this.t.libraryKeys(), this.t.accountNames()]);
+    const [keys, strategies] = await Promise.all([this.t.libraryKeys(), this.t.strategies()]);
+    const accounts: Record<string, string> = {};
+    for (const s of strategies) {
+      if (!s.enabled || s.subaccountUid === null) continue;
+      const on = accounts[s.subaccountUid];
+      accounts[s.subaccountUid] = on === undefined ? s.id : `${on}, ${s.id}`;
+    }
     return { keys, accounts };
   }
 
@@ -936,127 +930,24 @@ export class ConsoleService {
     await this.t.nameLibraryKey(r.body.key_id, name, r.body.recipient, r.id, user);
   }
 
-  /**
-   * A human's passkey-signed binding of a manifest's slots to library keys, delivered as a key
-   * request version 2 is: one `key_requests` row per slot, to the holder the slot's permission
-   * names, with no envelope. The manifest is the approved one, or the one the strategy's latest
-   * enable puts live while that waits in its hold; each holder checks everything again.
-   */
-  async bindKeys(payload: unknown): Promise<void> {
-    if (!object(payload)) throw bad("expected an object");
-    const clean = assertion(payload.assertion);
-    const problems = keyBindingProblems(payload.request);
-    if (problems.length > 0) throw bad(`not a key binding: ${problems[0]}`);
-    const r = payload.request as { id: string; body: KeyBindingBody };
-    const s = await this.strategy(r.body.strategy);
-    if (s === null || s.kind !== "agent") throw notFound(r.body.strategy);
-    const manifest = await this.bindableManifest(s, r.body.manifest);
-    if (manifest === null) throw bad("keys are bound only for the manifest approved");
-    const problem = bindingManifestProblem(r.body, manifest);
-    if (problem !== null) throw bad(problem);
-    const permission = Object.fromEntries(manifest.keys.map((k) => [k.slot, k.permission]));
-    for (const slot of Object.keys(r.body.keys)) {
-      await this.t.insertKeyRequest(
-        r.id,
-        slot,
-        RECIPIENT[permission[slot]],
-        r.body as unknown as Json,
-        null,
-        clean,
-      );
-    }
-  }
-
-  private async bindableManifest(s: StrategyRow, hash: string): Promise<Manifest | null> {
-    const approved = await this.approvedManifest(s);
-    if (approved !== null && manifestHash(approved) === hash) return approved;
-    const latest = (await this.t.latestRegistration(s.id))?.body as
-      | { action?: string; manifest?: Manifest }
-      | undefined;
-    if (latest?.action !== "enable" || latest.manifest === undefined) return null;
-    return manifestHash(latest.manifest) === hash ? latest.manifest : null;
-  }
-
-  /** One row per slot, addressed to the recipient the slot's permission names. */
-  async submitKeys(payload: unknown): Promise<void> {
-    if (!object(payload)) throw bad("expected an object");
-    const request = payload.request;
-    const clean = assertion(payload.assertion);
-    const body = object(request) ? request.body : undefined;
-    if (!object(body) || body.version !== 2) {
-      throw bad("version 1 is retired: a key fills a slot of a manifest");
-    }
-    const problems = keyRequestProblems(request);
-    if (problems.length > 0) throw bad(problems[0]);
-    const r = request as KeyRequest;
-    const s = await this.strategy(r.body.strategy);
-    if (s === null || s.kind !== "agent") throw notFound(r.body.strategy);
-    const manifest = await this.approvedManifest(s);
-    if (manifest === null || manifestHash(manifest) !== r.body.manifest) {
-      throw bad("keys are entered only for the manifest approved");
-    }
-    if (r.body.subaccount !== manifest.subaccount) throw bad("subaccount is not the manifest's");
-    const permission = Object.fromEntries(manifest.keys.map((k) => [k.slot, k.permission]));
-    for (const [slot, envelope] of Object.entries(r.envelopes)) {
-      if (!(slot in permission)) throw bad(`slot ${slot} is not in the manifest`);
-      if (jcsHash(envelope) !== r.body.envelopes[slot]) {
-        throw bad(`${slot} envelope does not match its hash`);
-      }
-      if (envelope.recipient !== RECIPIENT[permission[slot]]) {
-        throw bad(`${slot} envelope is addressed to the wrong recipient`);
-      }
-    }
-    for (const [slot, envelope] of Object.entries(r.envelopes)) {
-      await this.t.insertKeyRequest(
-        r.id,
-        slot,
-        envelope.recipient as string,
-        r.body as unknown as Json,
-        envelope as Json,
-        clean,
-      );
-    }
-  }
-
   // The run board ---------------------------------------------------------------------------
 
-  /**
-   * A strategy put live, with its approved version's limits (as in force at the signer) and its
-   * host's publish interval.
-   */
+  /** A strategy put live, with its limits in force and its host's publish interval. */
   private async live(s: StrategyRow): Promise<LiveStrategy> {
     const facts = await this.factsOf(s);
     const running = facts !== null && runs(facts);
     const state = stateFrom(facts);
-    const manifest = await this.approvedManifest(s);
-    const risk = manifest === null ? null : await this.t.riskFile(manifest.risk.name);
-    // A limit a human lowered (#72) counts against the value in force the signer reports for
-    // this version; until it reports one, against the manifest's own value.
-    const hash = manifest === null ? null : manifestHash(manifest);
-    const reported = hash === null ? [] : await this.t.limitsInForce(s.id);
-    const inForce = (limit: string) =>
-      reported.find((r) => r.limit === limit && r.manifest === hash)?.inForce ?? null;
+    const [risk, rows] = await Promise.all([this.t.riskFile(RISK), this.limitRows(s.id)]);
+    const orders = rows.find((r) => r.limit === "max_orders_per_day");
     return {
       id: s.id,
       env: envOf(s.env),
       running,
       waiting: running ? null : stateText(state),
-      waitingForKeys: !running && state.state === "waiting_for_keys",
-      readKeys: {
-        slots: facts?.readSlots.length ?? 0,
-        inUse: facts?.readSlots.filter((slot) => readKeyInUse(facts, slot)).length ?? 0,
-      },
       limits:
-        manifest === null
-          ? null
-          : {
-              maxOrdersPerDay: Number(
-                inForce("max_orders_per_day") ?? manifest.limits.max_orders_per_day,
-              ),
-              maxOpenContracts: inForce("max_open_contracts") ?? manifest.limits.max_open_contracts,
-            },
+        orders === undefined ? null : { maxOrdersPerDay: Number(orders.inForce ?? orders.cap) },
       publishSecs: publishSecsOf(risk?.text ?? null),
-      version: hash,
+      version: s.approvedHash,
       asked: state.state === "enable_requested" || state.state === "held",
     };
   }
@@ -1167,7 +1058,7 @@ export class ConsoleService {
   }
 
   async agentStrategy(agent: string, id: unknown) {
-    return this.detail(await this.owned(id, agent), agent);
+    return this.detail(await this.owned(id, agent));
   }
 
   async agentManifest(agent: string, h: unknown): Promise<StoredManifest> {
@@ -1177,7 +1068,7 @@ export class ConsoleService {
     return stored;
   }
 
-  async agentContent(agent: string, kind: "code_bundle" | "settings", h: unknown) {
+  async agentContent(agent: string, kind: "code_bundle", h: unknown) {
     const found = (await this.t.submitted(kind, hash(h), agent))
       ? await this.t.content(kind, h as string)
       : null;
@@ -1203,7 +1094,11 @@ export class ConsoleService {
     return { hash: h };
   }
 
-  /** Store a manifest version; with hosted settings, store those too. */
+  /**
+   * Store a manifest version: a strategy's name, title, description and, when it runs on the
+   * service, its code, submitted first. Where it trades and its keys are chosen when a human
+   * enables it.
+   */
   async submitManifest(agent: string, payload: unknown) {
     if (!object(payload)) throw bad("expected an object");
     const problems = manifestProblems(payload.manifest);
@@ -1213,30 +1108,6 @@ export class ConsoleService {
     const existing = all.find((s) => s.id === m.id) ?? null;
     if (existing !== null && (existing.kind !== "agent" || existing.agent !== agent)) {
       throw forbidden(`strategy id ${m.id} is taken`);
-    }
-    if (existing !== null && m.subaccount !== existing.subaccount) {
-      throw bad(`${m.id} trades in ${existing.subaccount}; a new subaccount is a new strategy`);
-    }
-    // A retired `rule` row can never run again, so it holds no subaccount. Not named: it may
-    // be another agent's.
-    if (all.some((s) => s.id !== m.id && s.kind !== "rule" && s.subaccount === m.subaccount)) {
-      throw bad(`subaccount ${m.subaccount} is another strategy's`);
-    }
-    // The uid as well: every key check compares it, whatever the name. Only a manifest names
-    // one, so a `rule` row holds none.
-    const uids = await this.t.subaccountUids();
-    const own = uids.find((u) => u.strategy === m.id && u.uid !== m.subaccount_uid);
-    if (own !== undefined) {
-      throw bad(`${m.id} trades in subaccount uid ${own.uid}; a new subaccount is a new strategy`);
-    }
-    const kinds = new Map(all.map((s) => [s.id, s.kind]));
-    if (
-      uids.some(
-        (u) =>
-          u.strategy !== m.id && kinds.get(u.strategy) !== "rule" && u.uid === m.subaccount_uid,
-      )
-    ) {
-      throw bad(`subaccount uid ${m.subaccount_uid} is another strategy's`);
     }
     if (
       existing === null &&
@@ -1248,48 +1119,17 @@ export class ConsoleService {
     }
     const h = manifestHash(m);
     if ((await this.t.manifest(h)) === null) await this.room(agent);
-    const reason = previousProblem(m, existing?.approvedHash ?? null);
-    if (reason !== null) throw bad(`previous: ${reason}`);
-    const risk = await this.riskProblem(m.risk);
-    if (risk !== null) throw bad(risk);
-    const settings = payload.settings;
-    if (m.mode === "hosted") {
-      if (!(await this.t.submitted("code_bundle", m.code?.hash ?? "", agent))) {
-        throw bad("code: submit the code bundle first");
-      }
-      const settingsHash = m.settings_hash ?? "";
-      if (settings !== undefined && settings !== null) {
-        const wrong = settingsProblems(settings);
-        if (wrong.length > 0) throw bad(wrong[0]);
-        if (bodyHash(settings as never) !== settingsHash) {
-          throw bad("settings: do not hash to settings_hash");
-        }
-        await this.t.insertContent("settings", settingsHash, settings as Json, agent);
-      } else if (!(await this.t.submitted("settings", settingsHash, agent))) {
-        throw bad("settings: send the settings with the manifest");
-      }
-    } else if (settings !== undefined && settings !== null) {
-      throw bad("settings: a remote strategy has none");
+    if (isHosted(m) && !(await this.t.submitted("code_bundle", m.code?.hash ?? "", agent))) {
+      throw bad("code: submit the code bundle first");
     }
     if (existing === null) {
-      await this.t.createAgentStrategy(m.id, m.subaccount, agent);
+      await this.t.createAgentStrategy(m.id, agent);
       const created = await this.strategy(m.id);
       if (created === null || created.agent !== agent)
         throw forbidden(`strategy id ${m.id} is taken`);
     }
     await this.t.insertManifest(h, m.id, m as unknown as Json, agent);
     return { hash: h };
-  }
-
-  /** Why the manifest's risk file is not the one in the release, or null. */
-  private async riskProblem(risk: { name: string; hash: string }): Promise<string | null> {
-    if (!RISK_FILE.test(risk.name)) return `risk file ${risk.name} is not a risk file name`;
-    const found = await this.t.riskFile(risk.name);
-    if (found === null) return `risk file ${risk.name} is not in the release`;
-    if (found.hash !== risk.hash || sha256(found.text) !== risk.hash) {
-      return `risk file ${risk.name} in the release has another hash`;
-    }
-    return null;
   }
 
   /** Ask a human to look at a manifest; this enables nothing. */
@@ -1306,11 +1146,10 @@ export class ConsoleService {
     const s = await this.owned(strategy, agent);
     const stored = await this.t.manifest(hash(manifest));
     if (stored === null || stored.strategy !== s.id) throw notFound(manifest);
+    if (!current(stored.body)) throw bad("this manifest's format is retired; submit a new one");
     if (await this.rejectedManifest(manifest as string)) {
       throw forbidden("a human rejected this version; submit a new one to be reviewed");
     }
-    const reason = previousProblem(stored.body as unknown as Manifest, s.approvedHash);
-    if (reason !== null) throw bad(`previous: ${reason}`);
     await this.t.insertEnableRequest(s.id, manifest, agent);
     return { strategy: s.id, manifest };
   }
@@ -1324,17 +1163,14 @@ export class ConsoleService {
     const request = object(payload) ? payload.request : undefined;
     const problems = orderRequestProblems(request);
     if (problems.length > 0) throw bad(`not an order request: ${problems[0]}`);
-    const r = request as { strategy: string; request_id: string; slot?: string };
+    const r = request as { strategy: string; request_id: string };
     const s = await this.owned(r.strategy, agent);
     const manifest = await this.approvedManifest(s);
     if (!s.enabled || manifest === null) {
       throw forbidden(`${s.id} is not live: a human has not approved it`);
     }
-    if (manifest.mode !== "remote") {
+    if (isHosted(manifest)) {
       throw forbidden(`${s.id} is hosted: its code sends its own orders`);
-    }
-    if (r.slot !== undefined && !tradeSlots(manifest).includes(r.slot)) {
-      throw bad(`slot ${r.slot} is not a trade slot of the approved manifest`);
     }
     const earlier = await this.t.orderRequest(s.id, r.request_id);
     if (earlier === null) {
@@ -1400,30 +1236,4 @@ export class ConsoleService {
       .slice(0, RECENT)
       .map((v) => v.view);
   }
-}
-
-interface KeyRequest {
-  id: string;
-  body: {
-    version: 2;
-    strategy: string;
-    manifest: string;
-    subaccount: string;
-    envelopes: Record<string, string>;
-  };
-  envelopes: Record<string, { recipient?: unknown; [key: string]: unknown }>;
-}
-
-const isKeyRequest = validator<KeyRequest>("key_request.v2");
-
-/** Empty when the key request is well formed, its id hashes its body, and the envelopes are
- * the ones the body names. Opening an envelope is for its recipient only. */
-function keyRequestProblems(request: unknown): string[] {
-  if (!isKeyRequest(request)) return [`not a key request: ${errors(isKeyRequest)}`];
-  if (jcsHash(request.body) !== request.id) return ["id does not match the body"];
-  const named = Object.keys(request.body.envelopes).sort().join(",");
-  if (Object.keys(request.envelopes).sort().join(",") !== named) {
-    return ["envelopes do not match the body"];
-  }
-  return [];
 }

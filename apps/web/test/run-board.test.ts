@@ -12,10 +12,7 @@ import {
   instrumentName,
   shortInstrument,
   publishSecsOf,
-  RECEIPT_WORD,
-  receiptStatus,
   runBoard,
-  readKeyText,
   runState,
   signedBtc,
   type AccountRow,
@@ -25,14 +22,12 @@ import { refusalText } from "@/lib/refusal";
 import { titleOf } from "@/lib/titles";
 
 const NOW = Date.parse("2026-12-11T12:00:00Z");
-const LIMITS = { maxOrdersPerDay: 5, maxOpenContracts: "10" };
+const LIMITS = { maxOrdersPerDay: 5 };
 
 const live = (id: string, over: Partial<LiveStrategy> = {}): LiveStrategy => ({
   id,
   running: true,
   waiting: null,
-  waitingForKeys: false,
-  readKeys: { slots: 1, inUse: 1 },
   limits: LIMITS,
   publishSecs: 60,
   ...over,
@@ -73,12 +68,6 @@ describe("the run board", () => {
     expect(board.figures).toMatchObject({ running: 3, total: 4, notActive: 2, equity: 400 });
   });
 
-  test("a version's read keys: bound, missing some, or none to read", () => {
-    expect(readKeyText({ slots: 2, inUse: 2 })).toEqual({ text: "已绑定", missing: false });
-    expect(readKeyText({ slots: 2, inUse: 1 })).toEqual({ text: "缺 1 个", missing: true });
-    expect(readKeyText({ slots: 0, inUse: 0 })).toEqual({ text: "—", missing: false });
-  });
-
   test("a host is silent after two publish intervals without a word", () => {
     const at = (secs: number) =>
       runBoard({
@@ -111,7 +100,7 @@ describe("the run board", () => {
     ]);
   });
 
-  test("counts today's opens and the contracts held against the version's limits", () => {
+  test("counts today's opens against the limit in force, and the contracts held", () => {
     const board = runBoard({
       strategies: [live("a")],
       accounts: [
@@ -123,16 +112,13 @@ describe("the run board", () => {
         }),
       ],
       tightened: [],
-      ordersToday: { a: 2 },
+      ordersToday: { a: 4 },
       now: NOW,
     });
     const r = board.rows[0];
     expect(r.contracts).toBe(8);
-    expect(r.usage).toEqual([
-      { label: "今日开单", used: 2, cap: 5, near: false },
-      { label: "持仓张数", used: 8, cap: 10, near: true },
-    ]);
-    expect(fullest(r.usage)?.label).toBe("持仓张数");
+    expect(r.usage).toEqual([{ label: "今日开单", used: 4, cap: 5, near: true }]);
+    expect(fullest(r.usage)?.label).toBe("今日开单");
   });
 
   test("a strategy that does not run shows why, and has no heartbeat to lose", () => {
@@ -207,7 +193,7 @@ describe("the run board", () => {
 
   test("lists what waits for the human: states, silent hosts, orders, then versions", () => {
     const board = runBoard({
-      strategies: [live("a"), live("b"), live("c", { running: false, waitingForKeys: true })],
+      strategies: [live("a"), live("b")],
       accounts: [account("b", 500)],
       tightened: [{ strategy: "a", state: "REDUCING", reason: "margin" }],
       ordersToday: {},
@@ -220,7 +206,6 @@ describe("the run board", () => {
     expect(list.map((n) => [n.title, n.to.kind])).toEqual([
       ["a 只减仓 · margin", "strategies"],
       ["b 心跳中断", "run"],
-      ["c 等待录入密钥", "keys"],
       ["买入 1 张", "approve"],
       ["2 个策略版本待审核", "approvals"],
     ]);
@@ -251,10 +236,12 @@ describe("an instrument in a narrow place (#72)", () => {
 
 describe("why the signer refused an order, in Chinese", () => {
   test("names a known reason with its figures", () => {
-    expect(refusalText("buy at 0.0163 is too far above the mark 0.0150")).toEqual({
-      text: "买价 0.0163 高于标记价 0.0150 太多",
+    expect(
+      refusalText("closes of 4 would pass the 3 the venue holds in BTC-USD-261225-90000-P"),
+    ).toEqual({ text: "平仓数量超过持仓" });
+    expect(refusalText("the venue did not say its position in BTC-USD-261225-90000-P")).toEqual({
+      text: "交易所未返回 BTC-USD-261225-90000-P 的持仓",
     });
-    expect(refusalText("size 7 exceeds 5")).toEqual({ text: "数量 7 超过上限 5" });
     expect(refusalText("expired")).toEqual({ text: "已过期" });
   });
   test("keeps an unknown reason's own words for a tooltip, never shows English", () => {
@@ -295,25 +282,5 @@ describe("the run board's rail", () => {
 
   test("shows them all once asked", () => {
     expect(capped(items, true)).toEqual({ shown: items, more: 0 });
-  });
-});
-
-describe("receiptStatus (#72)", () => {
-  // As the signer's receipt names it: shortCode, the id in base58, 8 characters (from the
-  // rehearsal's receipt).
-  const request = "5tkNmT8f";
-
-  test("a close let through under a close request shows as let through", () => {
-    const status = receiptStatus("accepted", `close request ${request}`);
-    expect(status).toBe("let_through");
-    expect(RECEIPT_WORD[status]).toBe("平仓请求放行");
-  });
-
-  test("any other receipt keeps its status", () => {
-    expect(receiptStatus("accepted", null)).toBe("accepted");
-    expect(receiptStatus("accepted", "close request not-a-code")).toBe("accepted");
-    expect(receiptStatus("accepted", `close request ${"ab".repeat(32)}`)).toBe("accepted");
-    expect(receiptStatus("rejected", `close request ${request}`)).toBe("rejected");
-    expect(receiptStatus("sent", null)).toBe("sent");
   });
 });

@@ -8,7 +8,6 @@ import {
   runs,
   stateText,
   type Decision,
-  type KeyReceipt,
   type StateFacts,
   type StateId,
 } from "../src/lib/strategy-state";
@@ -20,14 +19,13 @@ const definition = read("strategy_states.json");
 interface Case {
   name: string;
   state: StateId;
-  slots: string[];
   hold_ends?: string;
   reason?: string;
   runs: boolean;
   facts: {
     enabled: boolean;
     approved: string | null;
-    requests: { manifest: string; previous: string | null; requested_at: string }[];
+    requests: { manifest: string; requested_at: string }[];
     registration: {
       action: "enable" | "disable";
       manifest: string;
@@ -35,11 +33,6 @@ interface Case {
       decision: Decision | null;
     } | null;
     approval: Decision | null;
-    read_slots: string[];
-    read_keys: string[];
-    read_bindings: Record<string, boolean>;
-    trade_slots: string[];
-    trade_receipts: KeyReceipt[];
   };
 }
 const cases: Case[] = read("vectors/strategy_state.json").cases;
@@ -52,7 +45,6 @@ describe("a strategy's state", () => {
       approved: f.approved,
       requests: f.requests.map((r) => ({
         manifest: r.manifest,
-        previous: r.previous,
         requestedAt: r.requested_at,
       })),
       registration:
@@ -65,27 +57,19 @@ describe("a strategy's state", () => {
               decision: f.registration.decision,
             },
       approval: f.approval,
-      readSlots: f.read_slots,
-      readKeys: f.read_keys,
-      readBindings: f.read_bindings,
-      tradeSlots: f.trade_slots,
-      tradeReceipts: f.trade_receipts,
     };
     const { name: _name, facts: _facts, runs: run, ...want } = c;
     expect(deriveState(facts)).toEqual(want);
     expect(runs(facts)).toBe(run);
   });
 
-  it("is shown by the contract's one label, then the slots, the hold's end or the reason", () => {
+  it("is shown by the contract's one label, then the hold's end or the reason", () => {
     for (const s of definition.states) expect(LABEL[s.id as StateId]).toBe(s.label);
     expect(new Set(cases.map((c) => c.state))).toEqual(new Set(Object.keys(LABEL)));
-    expect(stateText({ state: "waiting_for_keys", slots: ["main-read", "main-trade"] })).toBe(
-      "已批准 · 待绑定密钥：main-read, main-trade",
-    );
-    expect(stateText({ state: "held", slots: [], hold_ends: "2026-12-08T09:00:10Z" })).toBe(
+    expect(stateText({ state: "held", hold_ends: "2026-12-08T09:00:10Z" })).toBe(
       "已批准 · 持有期内：至 2026-12-08 09:00:10 UTC",
     );
-    expect(stateText({ state: "refused", slots: [], reason: "expired" })).toBe("已拒绝：expired");
-    expect(stateText({ state: "running", slots: [] })).toBe("已上线");
+    expect(stateText({ state: "refused", reason: "expired" })).toBe("已拒绝：expired");
+    expect(stateText({ state: "running" })).toBe("已上线");
   });
 });

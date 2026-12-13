@@ -1,13 +1,12 @@
-// What the passkey signs for "立刻平仓" and "暂停开仓" / "恢复开仓" (#72): the shared contract's
-// vectors, built the same way in this browser.
+// What the passkey signs for "立刻平仓", "暂停开仓" and "恢复开仓" (#72, #77): the shared
+// contract's vectors, built the same way in this browser, and how the run page tells what became
+// of each.
 import { readFileSync, readdirSync } from "node:fs";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { describe, expect, test } from "vite-plus/test";
 import {
   approvalStage,
-  buildCloseRequest,
   buildPauseRequest,
-  closePositions,
   closing,
   holdLeft,
   outcomeLine,
@@ -28,36 +27,7 @@ const valid = (schema: string, record: unknown) =>
   ajv.errorsText();
 const at = (expires: string) => new Date(Date.parse(expires) - 10 * 60_000);
 
-describe("a close request", () => {
-  const ONE = vector("close_request.json").valid.find(
-    (v: any) => v.name === "one short",
-  ).close_request;
-
-  test("is the vector's, byte for byte, from the position the page shows", async () => {
-    const built = await buildCloseRequest(
-      ONE.body.strategy,
-      [{ instrument: "BTC-USD-261225-90000-P.OKX", contracts: "-2" }],
-      { nonce: ONE.body.nonce, now: at(ONE.body.expires_at) },
-    );
-    expect(built).toEqual(ONE);
-    expect(valid("close_request", built)).toBe(true);
-  });
-
-  test("names each side by its sign and leaves out a flat instrument", () => {
-    expect(
-      closePositions([
-        { instrument: "BTC-USD-261225-90000-P.OKX", contracts: "-2" },
-        { instrument: "BTC-USD-261225-95000-C.OKX", contracts: "1.5" },
-        { instrument: "BTC-USD-261225-80000-P.OKX", contracts: "0" },
-      ]),
-    ).toEqual([
-      { instrument: "BTC-USD-261225-90000-P", side: "short", contracts: "2" },
-      { instrument: "BTC-USD-261225-95000-C", side: "long", contracts: "1.5" },
-    ]);
-  });
-});
-
-describe("a position's size", () => {
+describe("a decimal in the contract's form", () => {
   test.each([
     ["-12", "12"],
     ["-12.0", "12"],
@@ -70,20 +40,13 @@ describe("a position's size", () => {
     ["-1.5e2", "150"],
     ["2.5E-1", "0.25"],
     [" 3 ", "3"],
-  ])("%s is %s in the signer's books", (published, books) => {
+  ])("%s is %s", (published, books) => {
     expect(signerDecimal(published)).toBe(books);
   });
 
   test("anything else is left as it is, for the signer to refuse", () => {
     expect(signerDecimal("abc")).toBe("abc");
     expect(signerDecimal("-")).toBe("-");
-  });
-
-  test("a host's published position becomes the signer's form in the request", () => {
-    // What a warden publishes is str(Decimal) of what the venue said, venue suffix included.
-    expect(
-      closePositions([{ instrument: "BTC-USD-261225-90000-P.OKX", contracts: "-12.0" }]),
-    ).toEqual([{ instrument: "BTC-USD-261225-90000-P", side: "short", contracts: "12" }]);
   });
 });
 
@@ -102,9 +65,7 @@ describe("what became of a request", () => {
 
   test("a close carried out after the last report is under way until the host reports again", () => {
     const at = "2026-12-11T10:00:12.000Z";
-    const done = close({
-      outcomes: { signer: applied, supervisor: { outcome: "applied", reason: null, at } },
-    });
+    const done = close({ outcomes: { supervisor: { outcome: "applied", reason: null, at } } });
     const carried = Date.parse(at);
     expect(closing(done, carried - 30_000, carried + 5_000)).toBe(true);
     expect(closing(done, null, carried + 5_000)).toBe(true);
@@ -118,7 +79,6 @@ describe("what became of a request", () => {
     const refused = { outcome: "refused" as const, reason: "no", at: stored };
     expect(closing(null, null, t)).toBe(false);
     expect(closing(close(), null, t)).toBe(false);
-    expect(closing(close({ outcomes: { signer: applied } }), null, t)).toBe(false);
     expect(closing(close({ outcomes: { supervisor: refused } }), null, t)).toBe(false);
     expect(closing(close({ kind: "pause", outcomes: { supervisor: applied } }), null, t)).toBe(
       false,
@@ -128,66 +88,40 @@ describe("what became of a request", () => {
     );
   });
 
-  test("is held while the hold lasts, then waits for whoever has not said", () => {
-    expect(stage(close(), 10, t + 1_000)).toEqual({ kind: "held", left: 9 });
-    expect(stage(close(), 10, t + 10_000)).toEqual({
-      kind: "waiting",
-      on: ["signer", "supervisor"],
-    });
-    expect(waitingWord(["signer", "supervisor"])).toBe("等待签名机和引擎");
-    const one = close({ outcomes: { supervisor: applied } });
-    expect(stage(one, 10, t + 11_000)).toEqual({ kind: "waiting", on: ["signer"] });
-    expect(waitingWord(["signer"])).toBe("等待签名机");
-    expect(
-      stage(close({ outcomes: { signer: applied, supervisor: applied } }), 10, t + 11_000),
-    ).toEqual({
-      kind: "settled",
-    });
-  });
-
-  test("a pause or a resume waits for the engine only", () => {
-    expect(stage(close({ kind: "pause" }), 10, t + 10_000)).toEqual({
-      kind: "waiting",
-      on: ["supervisor"],
-    });
+  test("every request is held while the hold lasts, then waits for the engine only", () => {
+    for (const kind of ["close", "pause", "resume", "engine_resume", "limit"] as const) {
+      expect(stage(close({ kind }), 10, t + 1_000)).toEqual({ kind: "held", left: 9 });
+      expect(stage(close({ kind }), 10, t + 10_000)).toEqual({
+        kind: "waiting",
+        on: ["supervisor"],
+      });
+      expect(stage(close({ kind, outcomes: { supervisor: applied } }), 10, t)).toEqual({
+        kind: "settled",
+      });
+    }
     expect(waitingWord(["supervisor"])).toBe("等待引擎");
-    expect(
-      stage(close({ kind: "engine_resume", outcomes: { supervisor: applied } }), 10, t),
-    ).toEqual({
-      kind: "settled",
-    });
   });
 
   test("an undo or a refusal ends the countdown at once", () => {
     expect(stage(close({ undone: true }), 10, t + 1_000).kind).toBe("waiting");
-    const refused = { outcome: "refused" as const, reason: "not live", at: stored };
-    expect(stage(close({ outcomes: { signer: refused } }), 10, t + 1_000)).toEqual({
-      kind: "waiting",
-      on: ["supervisor"],
-    });
   });
 
   test("is settled once past its lifetime, whoever said nothing", () => {
     expect(stage(close(), 10, t + 16 * 60_000)).toEqual({ kind: "settled" });
-    expect(outcomeLine(close(), t + 16 * 60_000)).toBe("签名机：没有结果 · 引擎：没有结果");
+    expect(outcomeLine(close(), t + 16 * 60_000)).toBe("引擎：没有结果");
   });
 
   test("is told as one line, the reason of a refusal included", () => {
     const r = close({
       outcomes: {
-        signer: applied,
         supervisor: { outcome: "refused", reason: "Sma-001 is not a running strategy", at: stored },
       },
     });
-    expect(outcomeLine(r, t)).toBe(
-      "签名机：已生效 · 引擎：已拒绝（Sma-001 is not a running strategy）",
-    );
+    expect(outcomeLine(r, t)).toBe("引擎：已拒绝（Sma-001 is not a running strategy）");
     expect(outcomeLine(close({ kind: "pause" }), t)).toBe("引擎：等待中");
+    expect(outcomeLine(close({ outcomes: { supervisor: applied } }), t)).toBe("引擎：已生效");
     const undone = { outcome: "undone" as const, reason: null, at: stored };
-    const expired = { outcome: "expired" as const, reason: null, at: stored };
-    expect(outcomeLine(close({ outcomes: { signer: undone, supervisor: expired } }), t)).toBe(
-      "签名机：已撤销 · 引擎：已过期",
-    );
+    expect(outcomeLine(close({ outcomes: { supervisor: undone } }), t)).toBe("引擎：已撤销");
   });
 });
 

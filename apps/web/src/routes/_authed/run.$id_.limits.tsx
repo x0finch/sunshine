@@ -1,8 +1,8 @@
-// A live strategy's tunable limits (#72, the Parameters tab): for each, the cap its approved
-// manifest gives, the value in force and who set it, as the signer reports them. Pressing a
+// A live strategy's limits (#72, #77, the Parameters tab): for each risk-gate limit, the cap the
+// release's risk file gives and the value set here, as the supervisor keeps them. Pressing a
 // limit opens its change: a value below the one in force is stored at once without a signature;
-// any other value is signed with the passkey, and the signer holds it, with undo, before it
-// applies. The page only stores the change and shows what the signer said.
+// any other value is signed with the passkey, and the supervisor holds it, with undo, before it
+// applies. The page only stores the change and shows what the supervisor said.
 import { StatefulButton, Button } from "@sunshine/ui/components/motion/button";
 import { Fingerprint } from "@sunshine/ui/icons";
 import { createFileRoute, useRouter } from "@tanstack/react-router";
@@ -19,7 +19,6 @@ import {
   buildLimitChange,
   LIMIT_WORD,
   lowers,
-  SET_BY_WORD,
   shown,
   typedValue,
   type LimitChange,
@@ -38,13 +37,8 @@ export const Route = createFileRoute("/_authed/run/$id_/limits")({
   component: Limits,
 });
 
-/** Who set the value in force, and when a change did. */
-const setLine = (r: LimitRow) =>
-  r.setBy === null
-    ? "—"
-    : r.setAt === null
-      ? SET_BY_WORD[r.setBy]
-      : `${SET_BY_WORD[r.setBy]} · ${stamp(r.setAt)}`;
+/** When a change set the value in force; "—" at the cap. */
+const setLine = (r: LimitRow) => (r.setAt === null ? "—" : stamp(r.setAt));
 
 function Limits() {
   const { limits } = Route.useLoaderData();
@@ -80,15 +74,15 @@ function Limits() {
 
   const typed = open === null ? null : typedValue(open.limit, text, open.cap);
   const value = typed !== null && "value" in typed ? typed.value : null;
-  const lower = open !== null && value !== null && lowers(value, open.inForce);
-  const same = open !== null && value !== null && value === open.inForce;
+  const lower = open !== null && value !== null && lowers(value, open);
+  const same = open !== null && value !== null && value === (open.inForce ?? open.cap);
 
   const change = () =>
     action.run(
       "change",
       async (step) => {
-        if (open === null || value === null || limits.manifest === null) return;
-        const r = await buildLimitChange(id, limits.manifest, open.limit, value);
+        if (open === null || value === null || !limits.live) return;
+        const r = await buildLimitChange(id, open.limit, value);
         const assertion = lower ? null : await passkeyOver(step, r.id);
         await submitLimitChange({
           data: { request: r as unknown as { [key: string]: Json }, assertion },
@@ -116,7 +110,7 @@ function Limits() {
       <RunHead id={id} current="limits" />
       <Section title="限额">
         {limits.rows.length === 0 ? (
-          <Empty>没有已批准的版本</Empty>
+          <Empty>没有上线的版本</Empty>
         ) : (
           <Table
             label="限额"
@@ -129,7 +123,7 @@ function Limits() {
               return (
                 <Tr key={r.limit}>
                   <Td className={PHONE.title}>
-                    {limits.manifest === null ? (
+                    {!limits.live ? (
                       <span className="font-medium">{LIMIT_WORD[r.limit]}</span>
                     ) : (
                       <RowOpen
@@ -144,7 +138,7 @@ function Limits() {
                   </Td>
                   <Td className={PHONE.side}>
                     <span className="font-mono tabular-nums">
-                      {r.inForce === null ? "—" : shown(r.limit, r.inForce)}
+                      {shown(r.limit, r.inForce ?? r.cap)}
                     </span>
                   </Td>
                   <Td className={PHONE.meta}>
@@ -221,14 +215,21 @@ function Limits() {
           >
             <Rows narrow>
               <Row label="生效" mono>
-                {open.inForce === null ? "—" : shown(open.limit, open.inForce)}
+                {shown(open.limit, open.inForce ?? open.cap)}
               </Row>
               <Row label="上限" mono>
                 {shown(open.limit, open.cap)}
               </Row>
             </Rows>
             <Field
-              label={open.limit === "price_band" ? "新的值（%）" : "新的值"}
+              label={
+                open.limit === "max_sell_discount_to_mark" ||
+                open.limit === "max_buy_premium_to_mark"
+                  ? "新的值（%）"
+                  : open.limit === "max_leverage"
+                    ? "新的值（倍）"
+                    : "新的值"
+              }
               inputMode="decimal"
               value={text}
               onChange={setText}

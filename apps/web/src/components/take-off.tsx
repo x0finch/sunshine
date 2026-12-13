@@ -3,7 +3,7 @@ import { Fingerprint } from "@sunshine/ui/icons";
 import { DialogView } from "@/components/dialog";
 import { Row, Rows } from "@/components/rows";
 import { readManifest, type Manifest } from "@/lib/manifest";
-import { buildDisableV2, type DisableV2 } from "@/lib/registration-v2";
+import { buildDisable, type Disable } from "@/lib/registration";
 import { submitRegistration, type Json } from "@/lib/server/console-fns";
 import type { AgentStrategy } from "@/lib/server/manifests";
 import { shortCode } from "@/lib/short-code";
@@ -24,10 +24,10 @@ export const canTakeOff = (a: AgentStrategy) =>
 export const holds = (a: AgentStrategy) => a.strategy.holds === true;
 
 /** Signs and sends the disable of the live manifest. */
-export async function sendTakeOff(step: (s: Step) => void, a: AgentStrategy): Promise<DisableV2> {
+export async function sendTakeOff(step: (s: Step) => void, a: AgentStrategy): Promise<Disable> {
   const manifest = approvedOf(a);
   if (manifest === null) throw new Error("无法读取已上线的策略描述");
-  const registration = await buildDisableV2(manifest, a.strategy.approvedManifest);
+  const registration = await buildDisable(manifest, a.strategy.approvedManifest);
   const assertion = await passkeyOver(step, registration.id);
   await submitRegistration({
     data: { registration: registration as unknown as { [key: string]: Json }, assertion },
@@ -42,7 +42,6 @@ export function TakeOffView(props: {
   onTakeOff: (a: AgentStrategy) => Promise<void>;
 }) {
   const { a, action } = props;
-  const m = approvedOf(a);
   const key = `off:${a.strategy.id}`;
   return (
     <DialogView
@@ -65,10 +64,9 @@ export function TakeOffView(props: {
       }
     >
       <Rows narrow>
-        <Row label="子账户">{a.strategy.subaccount}</Row>
-        {m !== null && (
+        {a.strategy.subaccountUid != null && (
           <Row label="子账户 UID" mono>
-            {m.subaccount_uid}
+            {a.strategy.subaccountUid}
           </Row>
         )}
         {a.strategy.approvedManifest !== null && (

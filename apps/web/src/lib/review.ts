@@ -2,13 +2,12 @@
 // server hands over content; each hash is recomputed here from that content and compared with
 // the hash the manifest (or the address of the page) names. A reason in `blocked` means the
 // page must not offer the passkey.
-import { bundleDiff, settingsText, textDiff, type DiffLine, type FileDiff } from "./code-diff";
+import { bundleDiff, type FileDiff } from "./code-diff";
 import type { Env } from "./env";
 import { itemHash } from "./item-hash";
 import type { StrategyState } from "./strategy-state";
 import type { Json } from "./json";
 import { manifestChanges, readManifest, type Change, type Manifest } from "./manifest";
-import { riskLines, textHash, type RiskLine } from "./risk-file";
 import { shortCode } from "./short-code";
 
 export interface StoredManifest {
@@ -23,36 +22,31 @@ export interface StrategyDetail {
   id: string;
   kind: string;
   agent: string | null;
-  subaccount: string;
+  /** A strategy registered with a retired manifest format: listed, never run again. */
+  legacy?: boolean;
   approvedManifest: string | null;
   itemPublicKey: string | null;
   enabled: boolean;
   running: boolean;
   /** Where it trades, as its last enable chose; demo before any did. */
   env?: Env;
+  /** The subaccount its last enable's two keys belong to. */
+  subaccountUid?: string | null;
+  /** The two keys its last enable chose. */
+  keys?: { trade: string; read: string } | null;
   /** Whether its host last reported holding a position. */
   holds?: boolean;
   /** Derived by the server from the databases (strategy-state.ts). */
   state: StrategyState;
   versions: {
     hash: string;
+    /** Whether the version carries code, to run on the service. */
+    hosted?: boolean;
     approved: boolean;
     submittedAt: string;
     /** When the human rejected the version on the approvals page, and why if they said. */
     rejected?: { at: string; reason: string | null } | null;
   }[];
-  /** Read slot to its key's fingerprint, null while the slot waits for a key. */
-  readKeys: Record<string, string | null>;
-  /** Trade slots the signer applied a key for, as its receipts say. */
-  tradeKeys: string[];
-  /** Read slot to why its last key was refused, when it was refused after the stored one. */
-  readKeyRefusals?: Record<string, string>;
-}
-
-export interface RiskFile {
-  name: string;
-  hash: string;
-  text: string;
 }
 
 /** What the server gave for one manifest version; nothing in it is trusted as it comes. */
@@ -61,11 +55,8 @@ export interface ReviewInput {
   strategy: StrategyDetail;
   /** The manifest the engine says was last approved, when it is another version. */
   approved: StoredManifest | null;
-  risk: RiskFile | null;
   bundle: Json;
-  settings: Json;
   approvedBundle: Json;
-  approvedSettings: Json;
 }
 
 export interface Review {
@@ -78,9 +69,7 @@ export interface Review {
   isApproved: boolean;
   /** Null for a strategy's first version or for the approved version itself. */
   changes: Change[] | null;
-  risk: RiskLine[] | null;
   files: FileDiff[] | null;
-  settings: { text: string; diff: DiffLine[] | null } | null;
   codes: { manifest: string; code: string | null };
 }
 
@@ -111,8 +100,7 @@ export async function review(pageHash: string, input: ReviewInput): Promise<Revi
   const s = input.strategy;
   if (s.id !== manifest.id || s.kind !== "agent")
     blocked.push("这份策略描述不属于引擎所指的策略。");
-  if (s.subaccount !== manifest.subaccount)
-    blocked.push("策略描述中的子账户与该策略的子账户不一致。");
+  if (s.legacy === true) blocked.push("该策略使用旧版策略描述，已停用。");
   if (s.itemPublicKey === null) blocked.push("进程管理器尚未生成该策略的订单签名密钥。");
 
   const isApproved = s.approvedManifest === hash;
@@ -124,29 +112,10 @@ export async function review(pageHash: string, input: ReviewInput): Promise<Revi
       blocked.push("已批准版本未通过核对，无法显示差异。");
     }
   }
-  if (!isApproved && manifest.previous !== s.approvedManifest)
-    blocked.push(
-      s.approvedManifest === null
-        ? "已过期：它声明替换某个版本，但尚无已批准版本。"
-        : "已过期：它不是基于当前已批准版本。",
-    );
   if (isApproved && s.enabled) blocked.push("该版本已批准并已上线。");
 
-  let risk: RiskLine[] | null = null;
-  if (
-    input.risk === null ||
-    input.risk.name !== manifest.risk.name ||
-    (await textHash(input.risk.text)) !== manifest.risk.hash
-  )
-    blocked.push(`本次发布中的风控文件 ${manifest.risk.name} 与策略描述指定的不一致。`);
-  else {
-    risk = riskLines(input.risk.text);
-    if (risk === null) blocked.push(`风控文件 ${manifest.risk.name} 无法读取。`);
-  }
-
   let fileDiffs: FileDiff[] | null = null;
-  let settings: Review["settings"] = null;
-  if (manifest.mode === "hosted") {
+  if (manifest.code !== undefined) {
     const now = files(input.bundle);
     if (now === null || (await hashOf(input.bundle)) !== manifest.code?.hash)
       blocked.push("策略代码与策略描述指定的哈希不符。");
@@ -161,19 +130,6 @@ export async function review(pageHash: string, input: ReviewInput): Promise<Revi
       } else if (approved?.code !== undefined) before = now;
       fileDiffs = bundleDiff(now, before);
     }
-    if ((await hashOf(input.settings)) !== manifest.settings_hash)
-      blocked.push("参数与策略描述指定的哈希不符。");
-    else {
-      const text = settingsText(input.settings);
-      let diff: DiffLine[] | null = null;
-      if (approved?.settings_hash !== undefined) {
-        if (approved.settings_hash === manifest.settings_hash) diff = [];
-        else if ((await hashOf(input.approvedSettings)) === approved.settings_hash)
-          diff = textDiff(settingsText(input.approvedSettings), text);
-        else blocked.push("已批准的参数未通过核对，无法显示差异。");
-      }
-      settings = { text, diff };
-    }
   }
 
   return {
@@ -182,9 +138,7 @@ export async function review(pageHash: string, input: ReviewInput): Promise<Revi
     blocked,
     isApproved,
     changes: approved === null ? null : manifestChanges(manifest, approved),
-    risk,
     files: fileDiffs,
-    settings,
     codes: {
       manifest: shortCode(hash),
       code: manifest.code === undefined ? null : shortCode(manifest.code.hash),

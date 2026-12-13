@@ -7,7 +7,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { getRequestHeaders } from "@tanstack/react-start/server";
 import { identityNames } from "./agents.ts";
 import type { Json } from "../json.ts";
-import type { RiskFile, StoredManifest, StrategyDetail } from "../review.ts";
+import type { StoredManifest, StrategyDetail } from "../review.ts";
 import { auth, initialized } from "./auth.ts";
 import { consoleService } from "./console.ts";
 import {
@@ -47,7 +47,6 @@ function humanReads(): Reads {
     strategy: async (id) => (await s.humanStrategy(id)) as StrategyDetail | null,
     manifest: (hash) => s.humanManifest(hash) as Promise<StoredManifest | null>,
     content: (kind, hash) => s.humanContent(kind, hash),
-    riskFile: (name) => s.riskFile(name) as Promise<RiskFile | null>,
     enableRequests: () => s.enableRequests(),
   };
 }
@@ -117,20 +116,6 @@ export const intakeKeys = createServerFn({ method: "GET" }).handler(async () => 
   if (!signer || !supervisor) throw new Error("接收密钥的公钥尚未配置");
   return { signer, supervisor };
 });
-
-export const submitKeys = createServerFn({ method: "POST" })
-  .validator((input: { request: { [key: string]: Json }; assertion: Assertion }) => input)
-  .handler(async ({ data }) => {
-    await signedIn();
-    await shown(() => consoleService().submitKeys(data));
-  });
-
-export const submitKeyBinding = createServerFn({ method: "POST" })
-  .validator((input: { request: { [key: string]: Json }; assertion: Assertion }) => input)
-  .handler(async ({ data }) => {
-    await signedIn();
-    await shown(() => consoleService().bindKeys(data));
-  });
 
 export const listStrategies = createServerFn({ method: "GET" }).handler(async () => {
   await signedIn();
@@ -206,13 +191,6 @@ export const getControls = createServerFn({ method: "GET" })
   .handler(async ({ data }) => {
     await signedIn();
     return shown(() => consoleService().controls(data));
-  });
-
-export const submitCloseRequest = createServerFn({ method: "POST" })
-  .validator((input: { request: { [key: string]: Json }; assertion: Assertion }) => input)
-  .handler(async ({ data }) => {
-    await signedIn();
-    await shown(() => consoleService().closeRequest(data));
   });
 
 export const submitPauseRequest = createServerFn({ method: "POST" })

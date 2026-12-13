@@ -1,4 +1,4 @@
-// What the parameters page builds for a change to a tunable limit (#72): the shared contract's
+// What the parameters page builds for a change to a risk-gate limit (#72, #77): the shared contract's
 // vectors, built the same way in this browser, and how a typed value is read.
 import { readFileSync, readdirSync } from "node:fs";
 import { Ajv2020 } from "ajv/dist/2020.js";
@@ -20,7 +20,7 @@ describe("a limit change", () => {
   test("is each vector's, byte for byte", async () => {
     for (const { limit_change: change } of CHANGES) {
       const b = change.body;
-      const built = await buildLimitChange(b.strategy, b.manifest, b.limit, b.value, {
+      const built = await buildLimitChange(b.strategy, b.limit, b.value, {
         nonce: b.nonce,
         now: at(b.expires_at),
       });
@@ -42,22 +42,23 @@ describe("a limit change", () => {
 
 describe("a typed value", () => {
   test.each([
-    ["max_size", "3", "5", { value: "3" }],
-    ["max_size", " 2.50 ", "5", { value: "2.5" }],
-    ["max_size", "0", "5", { value: "0" }],
-    ["max_size", ".5", "5", { value: "0.5" }],
-    ["max_size", "5", "5", { value: "5" }],
-    ["max_size", "5.1", "5", { problem: "不能高于版本上限 5 张" }],
-    ["max_size", "-1", "5", { problem: "请输入不小于 0 的数" }],
-    ["max_size", "1e1", "50", { problem: "请输入不小于 0 的数" }],
-    ["max_size", "", "5", { problem: "请输入不小于 0 的数" }],
-    ["max_size", "abc", "5", { problem: "请输入不小于 0 的数" }],
-    ["price_band", "2", "0.05", { value: "0.02" }],
-    ["price_band", "0.5", "0.05", { value: "0.005" }],
-    ["price_band", "6", "0.05", { problem: "不能高于版本上限 5%" }],
+    ["max_leverage", "1.5", "2", { value: "1.5" }],
+    ["max_leverage", " 1.50 ", "2", { value: "1.5" }],
+    ["max_leverage", "0", "2", { value: "0" }],
+    ["max_leverage", ".5", "2", { value: "0.5" }],
+    ["max_leverage", "2", "2", { value: "2" }],
+    ["max_leverage", "2.1", "2", { problem: "不能高于风控上限 权益的 2 倍" }],
+    ["max_leverage", "-1", "2", { problem: "请输入不小于 0 的数" }],
+    ["max_leverage", "1e1", "50", { problem: "请输入不小于 0 的数" }],
+    ["max_leverage", "", "2", { problem: "请输入不小于 0 的数" }],
+    ["max_leverage", "abc", "2", { problem: "请输入不小于 0 的数" }],
+    ["max_sell_discount_to_mark", "2", "0.05", { value: "0.02" }],
+    ["max_buy_premium_to_mark", "0.5", "0.05", { value: "0.005" }],
+    ["max_sell_discount_to_mark", "6", "0.05", { problem: "不能高于风控上限 5%" }],
     ["max_orders_per_day", "3", "5", { value: "3" }],
     ["max_orders_per_day", "2.5", "5", { problem: "请输入整数" }],
-    ["max_notional", `0.${"1".repeat(40)}`, "2", { problem: "数字太长" }],
+    ["max_open_cycles_per_day", "0", "1", { value: "0" }],
+    ["max_leverage", `0.${"1".repeat(40)}`, "2", { problem: "数字太长" }],
   ] as const)("%s %j under a cap of %s is %j", (limit, text, cap, read) => {
     expect(typedValue(limit, text, cap)).toEqual(read);
   });
@@ -65,13 +66,12 @@ describe("a typed value", () => {
 
 describe("a value as the page shows it", () => {
   test.each([
-    ["max_size", "2.5", "2.5 张"],
-    ["max_open_contracts", "20", "20 张"],
-    ["price_band", "0.05", "5%"],
-    ["price_band", "0.005", "0.5%"],
-    ["price_band", "0", "0%"],
+    ["max_leverage", "1.5", "权益的 1.5 倍"],
+    ["max_sell_discount_to_mark", "0.05", "5%"],
+    ["max_buy_premium_to_mark", "0.005", "0.5%"],
+    ["max_sell_discount_to_mark", "0", "0%"],
     ["max_orders_per_day", "5", "5 单"],
-    ["max_notional", "0.25", "0.25"],
+    ["max_open_cycles_per_day", "1", "1 次"],
   ] as const)("%s %s is %s", (limit, value, text) => {
     expect(shown(limit, value)).toBe(text);
   });
@@ -85,11 +85,12 @@ describe("whether a change lowers", () => {
     ["0.04", "0.05", true],
     ["10", "9.5", false],
   ])("%s against %s in force: %s", (value, inForce, lower) => {
-    expect(lowers(value, inForce)).toBe(lower);
+    expect(lowers(value, { cap: "100", inForce })).toBe(lower);
   });
 
-  test("is not known before the signer reports a value in force: it is signed", () => {
-    expect(lowers("0", null)).toBe(false);
+  test("against the cap while nothing lower is set", () => {
+    expect(lowers("1", { cap: "2", inForce: null })).toBe(true);
+    expect(lowers("2", { cap: "2", inForce: null })).toBe(false);
   });
 
   test("compares as decimals, not as text", () => {

@@ -116,8 +116,6 @@ function RunBoard() {
   const open = (to: Need["to"]) => {
     if (to.kind === "approve") void navigate({ to: "/approve/$id", params: { id: to.id } });
     else if (to.kind === "run") void navigate({ to: "/run/$id", params: { id: to.id } });
-    else if (to.kind === "keys")
-      void navigate({ to: "/keys/$strategy", params: { strategy: to.id } });
     else void navigate({ to: to.kind === "approvals" ? "/approvals" : "/strategies" });
   };
   const f = board.figures;
