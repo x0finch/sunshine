@@ -1,10 +1,9 @@
-// One line of the list of versions agents asked to have enabled. The code is shown only when
+// One line of the list of versions agents asked to have enabled. The title is shown only when
 // the manifest the server sent hashes, here, to the hash the request names; the review page
 // checks everything again before it offers the passkey.
 import { itemHash } from "./item-hash";
 import type { Json } from "./json";
 import { hosted, readManifest } from "./manifest";
-import { shortCode } from "./short-code";
 
 export interface EnableRequest {
   strategy: string;
@@ -25,8 +24,6 @@ export interface EnableRow {
   hash: string;
   agent: string;
   mode: "hosted" | "remote" | null;
-  /** The manifest's short code, the one the signer shows as 策略描述; null when unreadable. */
-  code: string | null;
   state: "待审核" | "已过期" | "无法读取";
 }
 
@@ -41,13 +38,12 @@ export async function enableRow(r: EnableRequest): Promise<EnableRow> {
   };
   const manifest = readManifest(r.body);
   if (manifest === null || manifest.id !== r.strategy || (await itemHash(manifest)) !== r.manifest)
-    return { ...base, mode: null, code: null, state: "无法读取" };
+    return { ...base, mode: null, state: "无法读取" };
   const current = r.approvedManifest === r.manifest || r.latest;
   return {
     ...base,
     title: manifest.title,
     mode: hosted(manifest) ? "hosted" : "remote",
-    code: shortCode(r.manifest),
     state: current ? "待审核" : "已过期",
   };
 }
