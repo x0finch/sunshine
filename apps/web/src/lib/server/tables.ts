@@ -201,6 +201,7 @@ export interface ConsoleTables {
   enableRequests(): Promise<EnableRequestRow[]>;
   storedBy(agent: string): Promise<number>;
   riskFile(name: string): Promise<{ name: string; hash: string; text: string } | null>;
+  builtinFiles(names: string[]): Promise<{ name: string; text: string }[]>;
 
   pending(): Promise<PendingItem[]>;
   /**
@@ -650,6 +651,14 @@ export class PgConsoleTables implements ConsoleTables {
       [name],
     );
     return r ?? null;
+  }
+
+  async builtinFiles(names: string[]) {
+    if (names.length === 0) return [];
+    return this.rows<{ name: string; text: string }>(
+      "SELECT name, text FROM builtin_files WHERE name = ANY($1)",
+      [names],
+    );
   }
 
   // The item store ------------------------------------------------------------------------

@@ -24,6 +24,7 @@ import {
   type RegistrationBody,
   type ResumeBody,
 } from "@sunshine/signer/contracts";
+import { builtinRefs } from "../builtin-refs.ts";
 import { envOf } from "../env.ts";
 import type { Json } from "../json.ts";
 import type { LibraryKey } from "../library.ts";
@@ -507,6 +508,23 @@ export class ConsoleService {
 
   async humanManifest(h: string): Promise<StoredManifest | null> {
     return HASH.test(h) ? this.t.manifest(h) : null;
+  }
+
+  /**
+   * The engine's files a bundle refers to, in the order named; null text for one the running
+   * release does not have. A module imported as a package is its `__init__.py`.
+   */
+  async builtinsOf(bundle: Json): Promise<{ name: string; text: string | null }[]> {
+    const refs = builtinRefs(bundle);
+    const asked = refs.flatMap((n) => [n, n.replace(/\.py$/, "/__init__.py")]);
+    const rows = await this.t.builtinFiles(asked);
+    const text = new Map(rows.map((r) => [r.name, r.text]));
+    return refs.map((n) => {
+      const pkg = n.replace(/\.py$/, "/__init__.py");
+      if (text.has(n)) return { name: n, text: text.get(n)! };
+      if (n.endsWith(".py") && text.has(pkg)) return { name: pkg, text: text.get(pkg)! };
+      return { name: n, text: null };
+    });
   }
 
   async humanContent(kind: "code_bundle", h: string): Promise<Json | null> {

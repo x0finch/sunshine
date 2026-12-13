@@ -13,6 +13,7 @@ import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any, Protocol
 
 import psycopg
@@ -85,6 +86,10 @@ def bundle_settings(bundle: Mapping[str, Any]) -> dict[str, Any] | None:
     return settings if isinstance(settings, dict) else None
 
 
+# As the main database's check on builtin_files.name allows.
+BUILTIN_FILE = re.compile(r"^(arb/[a-z0-9_/]{1,120}\.py|config/strategy\.[a-z0-9_-]{1,48}\.yaml)$")
+
+
 def risk_file_text(name: str) -> tuple[str, str] | None:
     """A risk file of this release as its hash and text, for a human to read; None when no
     risk file has that name. Read-only: nothing here writes a limit."""
@@ -119,6 +124,43 @@ def publish_risk_files(dsn: str) -> list[str]:
                 (name, text, hash_),
             )
     return list(found)
+
+
+def builtin_files() -> dict[str, tuple[str, str]]:
+    """The engine's own modules and strategy settings files in this release, by the name a
+    strategy's code refers to them with, as their hash and text."""
+    import arb
+
+    package = Path(arb.__file__).parent
+    paths = {f"arb/{p.relative_to(package).as_posix()}": p for p in package.rglob("*.py")}
+    paths |= {f"config/{p.name}": p for p in CONFIG_DIR.glob("strategy.*.yaml")}
+    found = {}
+    for name, path in sorted(paths.items()):
+        if not BUILTIN_FILE.match(name):
+            continue
+        data = path.read_bytes()
+        try:
+            found[name] = (hashlib.sha256(data).hexdigest(), data.decode("utf-8"))
+        except UnicodeDecodeError:
+            continue
+    return found
+
+
+def publish_builtin_files(dsn: str) -> int:
+    """Write this release's built-in files to the main database, for the console to show next
+    to a version that refers to them. Files no longer in the release are removed. Returns how
+    many were written."""
+    found = builtin_files()
+    with psycopg.connect(dsn) as conn:
+        conn.execute("DELETE FROM builtin_files WHERE NOT (name = ANY(%s))", (list(found),))
+        for name, (hash_, text) in found.items():
+            conn.execute(
+                "INSERT INTO builtin_files (name, text, hash) VALUES (%s, %s, %s) "
+                "ON CONFLICT (name) DO UPDATE SET text = EXCLUDED.text, hash = EXCLUDED.hash, "
+                "written_at = now() WHERE builtin_files.hash <> EXCLUDED.hash",
+                (name, text, hash_),
+            )
+    return len(found)
 
 
 def publish_approval_passkey(dsn: str, credential_id: str | None) -> None:

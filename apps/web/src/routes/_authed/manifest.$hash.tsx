@@ -237,6 +237,22 @@ function ManifestReview() {
         </Section>
       )}
 
+      {loaded.builtins.length > 0 && (
+        <Section title="引用的内置内容">
+          <div className="flex flex-col gap-4">
+            {loaded.builtins.map((f) =>
+              f.text === null ? (
+                <p key={f.name} className="text-sm text-destructive">
+                  线上引擎没有 <span className="font-mono">{f.name}</span>
+                </p>
+              ) : (
+                <Code key={f.name} name={f.name} path={f.name} text={f.text} />
+              ),
+            )}
+          </div>
+        </Section>
+      )}
+
       {rejected === null && (
         <ActionBar error={enabling ? null : action.errorOf("sign")}>
           {r.blocked.length > 0 && (

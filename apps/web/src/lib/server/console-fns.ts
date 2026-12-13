@@ -151,7 +151,9 @@ export const getReview = createServerFn({ method: "GET" })
       // Whether an agent's request for this version is on the approvals list: only then may
       // the human reject it.
       const waiting = (await reads.enableRequests()).some((r) => r.manifest === data && !r.live);
-      return { input, agentName: (await identityNames())[by] ?? null, waiting };
+      // What the code refers to, for the human to read; shown, never hashed or signed.
+      const builtins = await consoleService().builtinsOf(input.bundle);
+      return { input, agentName: (await identityNames())[by] ?? null, waiting, builtins };
     });
   });
 
