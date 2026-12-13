@@ -4,8 +4,9 @@ The trading state only tightens by itself. A human moves it back with a resume r
 the console and stored in the item store; the supervisor verifies the passkey over the request
 itself, checks that the state is still the one the human was shown, holds the request for the
 approval hold, during which a human can undo it (#72, `arb.supervisor.held`), then writes ACTIVE
-if the state is still the same and restarts the strategy's processes, which read the state when
-they start. Each request acts once.
+if the state is still the same and restarts the strategy's warden, which reads the state when it
+starts; the strategy's code, stopped while HALTED, then resumes (`arb.hosted.lifecycle`).
+Each request acts once.
 """
 
 from __future__ import annotations

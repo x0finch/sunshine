@@ -17,11 +17,9 @@ import psycopg
 
 
 class CloseAsked(NamedTuple):
-    """A request to close a strategy's positions now: who asked, and the human's signed close
-    request it carries (#72), or None for one without (the Telegram fallback)."""
+    """A request to close a strategy's positions now, and who asked."""
 
     who: str
-    close_request: str | None = None
 
 
 class WardenTables(Protocol):
@@ -34,6 +32,10 @@ class WardenTables(Protocol):
 
     def take_close_requests(self) -> list[CloseAsked]:
         """Each close request not yet taken, oldest first; marks them taken."""
+        ...
+
+    def limits(self) -> dict[str, Decimal]:
+        """The limits a human set on the strategy's parameter page, by name."""
         ...
 
     def publish_account(
@@ -86,14 +88,20 @@ class PgWardenTables:
         rows = self._run("SELECT 1 FROM strategy_pause WHERE strategy = %s", (self._strategy,))
         return bool(rows)
 
+    def limits(self) -> dict[str, Decimal]:
+        rows = self._run(
+            'SELECT "limit", value FROM strategy_limits WHERE strategy = %s', (self._strategy,)
+        )
+        return {str(r[0]): Decimal(r[1]) for r in rows}
+
     def take_close_requests(self) -> list[CloseAsked]:
         rows = self._run(
             "UPDATE strategy_close_requests SET taken_at = now() "
-            "WHERE strategy = %s AND taken_at IS NULL RETURNING id, requested_by, close_request",
+            "WHERE strategy = %s AND taken_at IS NULL RETURNING id, requested_by",
             (self._strategy,),
         )
         rows.sort(key=lambda r: int(r[0]))
-        return [CloseAsked(str(r[1]), None if r[2] is None else str(r[2])) for r in rows]
+        return [CloseAsked(str(r[1])) for r in rows]
 
     def publish_account(
         self,
@@ -122,6 +130,7 @@ class MemoryWardenTables:
         None
     )
     pause: bool = False
+    set_limits: dict[str, Decimal] = field(default_factory=dict)
     down: bool = False
 
     def _check(self) -> None:
@@ -151,6 +160,10 @@ class MemoryWardenTables:
         self._check()
         taken, self.close_requests = self.close_requests, []
         return taken
+
+    def limits(self) -> dict[str, Decimal]:
+        self._check()
+        return dict(self.set_limits)
 
     def publish_account(
         self,

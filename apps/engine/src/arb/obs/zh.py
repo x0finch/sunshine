@@ -597,26 +597,14 @@ def request_failing(words: str, strategy: str, error: object) -> str:
     return f"⚠️ {words}未能执行 · {strategy}\n{error}\n每轮重试，直到请求过期"
 
 
-def close_held(strategy: str, code: str, seconds: int) -> str:
+def closing(strategy: str, code: str) -> str:
     return (
-        f"🛑 已收到平仓请求 · {strategy}\n"
-        f"请求 {code} · {seconds} 秒后暂停开仓并开始平仓，之前可在控制台撤销"
+        f"🛑 已暂停开仓，策略开始平仓 · {strategy}\n"
+        f"请求 {code} · 每笔平仓单仍需逐笔审批 · 恢复开仓需人工操作"
     )
 
 
-def close_refused(strategy: str, refusal: str) -> str:
-    return f"🛑 平仓请求被拒绝 · {strategy}\n{refusal}"
-
-
-def close_undone(strategy: str, code: str) -> str:
-    return f"↩️ 平仓请求已撤销 · {strategy}\n请求 {code} · 没有暂停，也没有平仓"
-
-
-def closing(strategy: str, code: str) -> str:
-    return f"🛑 已暂停开仓并开始平仓 · {strategy}\n请求 {code} · 恢复开仓需人工操作"
-
-
-_PAUSE = {"pause": "暂停开仓", "resume": "恢复开仓"}
+_PAUSE = {"pause": "暂停开仓", "resume": "恢复开仓", "close": "立刻平仓"}
 
 
 def pause_held(strategy: str, action: str, code: str, seconds: int) -> str:
@@ -635,6 +623,8 @@ def pause_undone(strategy: str, action: str, code: str) -> str:
 
 
 def pause_done(strategy: str, action: str, code: str) -> str:
+    if action == "close":
+        return closing(strategy, code)
     return f"⏸️ 已{_PAUSE[action]} · {strategy}\n请求 {code}"
 
 
@@ -686,3 +676,31 @@ def read_key_wrong_env(strategy: str, slot: str, fingerprint: str, why: str) -> 
 
 def read_key_binding_refused(strategy: str, reason: str) -> str:
     return f"🔑 只读密钥绑定被拒绝 · {strategy or '未知'}\n{reason}"
+
+
+_LIMIT = {
+    "max_leverage": "最大杠杆",
+    "max_open_cycles_per_day": "每日开仓次数上限",
+    "max_orders_per_day": "每日下单次数上限",
+    "max_sell_discount_to_mark": "卖价低于标记价上限",
+    "max_buy_premium_to_mark": "买价高于标记价上限",
+}
+
+
+def limit_held(strategy: str, limit: str, value: str, code: str, seconds: int) -> str:
+    return (
+        f"📏 已收到风控限额上调请求 · {strategy}\n{_LIMIT.get(limit, limit)} → {value}\n"
+        f"请求 {code} · {seconds} 秒后生效，之前可在控制台撤销"
+    )
+
+
+def limit_refused(strategy: str, refusal: str) -> str:
+    return f"📏 风控限额修改被拒绝 · {strategy}\n{refusal}"
+
+
+def limit_undone(strategy: str, code: str) -> str:
+    return f"↩️ 风控限额上调已撤销 · {strategy}\n请求 {code} · 没有改变"
+
+
+def limit_set(strategy: str, limit: str, value: str) -> str:
+    return f"📏 风控限额已生效 · {strategy}\n{_LIMIT.get(limit, limit)} = {value}"

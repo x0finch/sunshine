@@ -1,15 +1,15 @@
 """The strategy list in the main database, and the human decisions that put one live.
 
 A strategy is described by its manifest; a passkey-signed registration in the item store
-puts the manifest live or takes it off, and the signing machine verifies the same
-registration itself before trusting the item key in it. Rows of kind `rule` are left from
-the retired version 1 path: they are listed, never run, and hold no subaccount.
+puts the manifest live with its environment and its two keys, or takes it off, and the signing
+machine verifies the same registration itself before trusting the item key in it. Rows of kind
+`rule` are left from the retired version 1 path: they are listed and never run.
 """
 
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Protocol
@@ -21,7 +21,13 @@ from arb.items.codec import GENESIS, verify
 from arb.items.contracts import manifest_hash
 from arb.obs import zh
 from arb.supervisor import passkey
-from arb.supervisor.agents import Candidate, ManifestStore, check_registration_v2, stored_manifest
+from arb.supervisor.agents import (
+    Candidate,
+    ManifestStore,
+    ReadKeyCheck,
+    check_registration,
+    stored_manifest,
+)
 from arb.supervisor.state import Decision, Facts, runs
 
 log = logging.getLogger(__name__)
@@ -33,10 +39,6 @@ MAX_LIFETIME = timedelta(minutes=15)
 @dataclass(frozen=True)
 class Strategy:
     id: str
-    subaccount: str
-    strategy_path: str
-    config_path: str
-    config: dict[str, Any]
     item_public_key: str | None
     enabled: bool
     # The manifest hash last approved, kept after a disable so the next version must name it.
@@ -48,15 +50,20 @@ class Strategy:
     # The OKX environment its applied enable chose; kept after a disable, replaced by the next
     # enable. What it trades in only while it is enabled.
     env: str = "demo"
+    # The library key of its read-only key and the venue uid of its subaccount, from its
+    # applied enable; kept after a disable, replaced by the next enable.
+    read_key: str | None = None
+    subaccount_uid: str | None = None
 
     def live_env(self) -> str | None:
         """The environment it is enabled for, or None while it is taken off."""
         return self.env if self.enabled else None
 
     def run_hash(self) -> str:
-        """What a running child was started with: a change restarts it. The environment too:
-        a take-off and an enable for the other environment, applied in one pass, keep the hash."""
-        return f"{self.approved_hash or ''}@{self.env}"
+        """What a running child was started with: a change restarts it. The environment and the
+        read key too: a take-off and an enable with others, applied in one pass, keep the
+        manifest's hash."""
+        return f"{self.approved_hash or ''}@{self.env}@{self.read_key or ''}"
 
     def runnable(self) -> bool:
         # A `rule` row belongs to the retired version 1 path: nothing runs it. Otherwise it
@@ -65,8 +72,8 @@ class Strategy:
 
 
 _COLUMNS = (
-    "id, subaccount, strategy_path, config_path, config, item_public_key, enabled, approved_hash, "
-    "kind, agent, approved_registration, env"
+    "id, item_public_key, enabled, approved_hash, kind, agent, approved_registration, env, "
+    "read_key, subaccount_uid"
 )
 
 
@@ -79,14 +86,12 @@ def strategy_rows(dsn: str) -> list[Strategy]:
 class StrategyTables(Protocol):
     def rows(self) -> list[Strategy]: ...
     def set_public_key(self, strategy: str, public_key: str) -> None: ...
-    def set_enabled(
-        self,
-        strategy: str,
-        enabled: bool,
-        approved_hash: str | None,
-        registration: str | None,
-        env: str | None = None,
-    ) -> None: ...
+    def enable(self, strategy: str, approved_hash: str, registration: str, body: Any) -> None:
+        """Puts the enable's manifest live with its environment and keys; its limits start
+        from the caps."""
+        ...
+
+    def disable(self, strategy: str) -> None: ...
 
 
 class PgStrategyTables:
@@ -106,22 +111,28 @@ class PgStrategyTables:
                 (public_key, strategy),
             )
 
-    def set_enabled(
-        self,
-        strategy: str,
-        enabled: bool,
-        approved_hash: str | None,
-        registration: str | None,
-        env: str | None = None,
-    ) -> None:
-        """`registration` and `env` come with an applied enable; None (a disable) keeps those
-        recorded."""
+    def enable(self, strategy: str, approved_hash: str, registration: str, body: Any) -> None:
+        with psycopg.connect(self._dsn) as conn, conn.transaction():
+            conn.execute(
+                "UPDATE strategies SET enabled=true, approved_hash=%s, approved_registration=%s, "
+                "env=%s, trade_key=%s, read_key=%s, subaccount_uid=%s, updated_at=now() "
+                "WHERE id=%s",
+                (
+                    approved_hash,
+                    registration,
+                    body["env"],
+                    body["keys"]["trade"],
+                    body["keys"]["read"],
+                    body["subaccount_uid"],
+                    strategy,
+                ),
+            )
+            conn.execute("DELETE FROM strategy_limits WHERE strategy=%s", (strategy,))
+
+    def disable(self, strategy: str) -> None:
         with psycopg.connect(self._dsn) as conn:
             conn.execute(
-                "UPDATE strategies SET enabled=%s, approved_hash=%s, "
-                "approved_registration=COALESCE(%s, approved_registration), "
-                "env=COALESCE(%s, env), updated_at=now() WHERE id=%s",
-                (enabled, approved_hash, registration, env, strategy),
+                "UPDATE strategies SET enabled=false, updated_at=now() WHERE id=%s", (strategy,)
             )
 
 
@@ -235,36 +246,6 @@ class Used(Protocol):
     def mark_used(self, request_id: str, expires_at: datetime) -> None: ...
 
 
-def subaccount_owner(strategy: Strategy, others: Iterable[Strategy]) -> str | None:
-    """Another strategy holding this one's subaccount: one ever approved.
-
-    Two strategies in one subaccount would share positions, so neither's limits would hold.
-    One taken off may still hold positions there; one never approved holds nothing. A
-    retired `rule` row can never run again, so it holds nothing: a strategy started on its
-    subaccount starts only once that holds nothing its own items do not explain.
-    """
-    for other in others:
-        if other.id == strategy.id or other.subaccount != strategy.subaccount:
-            continue
-        if other.kind != "rule" and (other.enabled or other.approved_hash is not None):
-            return other.id
-    return None
-
-
-def held_manifests(
-    strategies: Iterable[Strategy], store: ManifestStore
-) -> dict[str, dict[str, Any] | None]:
-    """The manifest last approved for each strategy, live or taken off, as the uid rule reads it.
-
-    Only a manifest names a uid, so a retired `rule` row holds none, as it holds no subaccount.
-    """
-    return {
-        s.id: stored_manifest(store, s.approved_hash)
-        for s in strategies
-        if s.kind != "rule" and s.approved_hash is not None
-    }
-
-
 class StrategyBook:
     """Keeps the strategy list in step: item keys made, registrations applied."""
 
@@ -278,7 +259,9 @@ class StrategyBook:
         now: Callable[[], datetime],
         manifests: ManifestStore | None = None,
         decisions: Decisions | None = None,
+        read_key_refusal: ReadKeyCheck = lambda *_: "no key library",
     ) -> None:
+        self._read_key_refusal = read_key_refusal
         self._strategies = strategies
         self._decisions = decisions
         # Each strategy's latest registration, whether or not this supervisor applied it.
@@ -302,10 +285,9 @@ class StrategyBook:
                 continue
             current = {s.id: s for s in self._strategies.rows()}
             strategy = current.get(str(row.body.get("strategy")))
-            version_2 = isinstance(row.body, dict) and row.body.get("version") == 2
             reason: str | None
-            if not version_2:
-                reason = "version 1 is retired: a strategy is put live by its manifest"
+            if not isinstance(row.body, dict) or row.body.get("version") != 3:
+                reason = "this version is retired: an enable names the strategy's two keys"
             elif self._manifests is None:
                 reason = "no manifest store"
             else:
@@ -313,14 +295,16 @@ class StrategyBook:
                 if strategy is not None:
                     candidate = Candidate(
                         strategy.kind,
-                        strategy.subaccount,
                         strategy.item_public_key,
-                        strategy.approved_hash,
-                        subaccount_owner(strategy, current.values()),
-                        held_manifests(current.values(), self._manifests),
+                        strategy.approved_hash if strategy.enabled else None,
                         strategy.live_env(),
+                        {
+                            s.id: s.subaccount_uid
+                            for s in current.values()
+                            if s.enabled and s.kind == "agent" and s.subaccount_uid is not None
+                        },
                     )
-                reason = check_registration_v2(
+                reason = check_registration(
                     row.id,
                     row.body,
                     row.assertion,
@@ -329,6 +313,7 @@ class StrategyBook:
                     self._passkey,
                     self._now(),
                     MAX_LIFETIME,
+                    self._read_key_refusal,
                 )
             if reason is not None:
                 log.warning(f"registration {row.id[:12]}: refused: {reason}")
@@ -336,21 +321,16 @@ class StrategyBook:
             assert strategy is not None
             expires = datetime.fromisoformat(row.body["expires_at"].replace("Z", "+00:00"))
             self._used.mark_used(row.id, expires)
-            enable = row.body["action"] == "enable"
-            # The manifest last approved stays named after a disable: the next version must
-            # replace it, and an older approval cannot come back.
-            approved = manifest_hash(row.body["manifest"]) if enable else strategy.approved_hash
-            self._strategies.set_enabled(
-                strategy.id,
-                enable,
-                approved,
-                row.id if enable else None,
-                row.body["env"] if enable else None,
-            )
-            log.warning(
-                f"registration {row.id[:12]}: {strategy.id} "
-                + (f"enabled for {row.body['env']}" if enable else "off")
-            )
+            if row.body["action"] == "enable":
+                approved = manifest_hash(row.body["manifest"])
+                self._strategies.enable(strategy.id, approved, row.id, row.body)
+                log.warning(
+                    f"registration {row.id[:12]}: {strategy.id} enabled for {row.body['env']}"
+                )
+            else:
+                # The manifest last approved stays named after a disable, for the console.
+                self._strategies.disable(strategy.id)
+                log.warning(f"registration {row.id[:12]}: {strategy.id} off")
         return {s.id: s for s in self._strategies.rows() if s.runnable() and self._runs(s)}
 
     def _runs(self, s: Strategy) -> bool:

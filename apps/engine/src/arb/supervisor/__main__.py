@@ -23,7 +23,7 @@ from pathlib import Path
 import psycopg
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-from arb.config import Runtime, approval_hold
+from arb.config import CONFIG_DIR, Runtime, approval_hold, load_risk
 from arb.control.operator_bot import OperatorBot, PgOperatorTables
 from arb.control.telegram import TelegramControl
 from arb.obs.outbox import Outbox
@@ -37,16 +37,16 @@ from arb.supervisor.agents import (
     publish_approval_passkey,
     publish_risk_files,
 )
-from arb.supervisor.bindings import KeyBindings, ReadKeys
 from arb.supervisor.cgroups import Cgroups
-from arb.supervisor.closes import EngineCloses, PgClosing
 from arb.supervisor.envelope import ApiKey, intake_key
 from arb.supervisor.held import PgOutcomes, PgSignedRows, PgUndos, strategy_of
-from arb.supervisor.hosted import OKX_ENV, HostedLauncher, read_key_env
-from arb.supervisor.intake import KeyAnswer, PgKeyRequestTables, PgRefusals, ReadKeyIntake
+from arb.supervisor.hosted import OKX_ENV, RISK_FILE, HostedLauncher, read_key_env
+from arb.supervisor.intake import KeyAnswer, KeyRequests, PgKeyRequestTables
 from arb.supervisor.library import LibraryIntake, PgLibraryTables
+from arb.supervisor.limits import EngineLimits, PgLimitTables
 from arb.supervisor.pauses import EnginePauses, PgPausing
 from arb.supervisor.procs import Supervisor, child_env
+from arb.supervisor.readkeys import ReadKeys
 from arb.supervisor.remote import RemoteLauncher
 from arb.supervisor.resume import EngineResumes, PgTradingStates, to_restart
 from arb.supervisor.secrets import PgSecretTables, SecretStore
@@ -180,9 +180,24 @@ def run() -> None:
         secrets.item_key_seed(strategy)
         return tables.public_infos("item_key")[strategy]
 
+    def check_key(key: ApiKey) -> KeyAnswer:
+        """Live first, then demo: the environment that answers is the key's."""
+        return key_config_either_env(key.api_key, key.secret, key.passphrase)
+
+    strategy_tables = PgStrategyTables(main_dsn)
+    library_tables = PgLibraryTables(main_dsn)
+    # Each strategy reads with the library key its enable names.
+    read_keys = ReadKeys(
+        library_tables,
+        secrets,
+        strategy_tables.rows,
+        now,
+        check_key,
+        lambda text: outbox.message(text),
+    )
     manifests = PgManifestStore(main_dsn)
     book = StrategyBook(
-        PgStrategyTables(main_dsn),
+        strategy_tables,
         PgRegistrationTables(item_store),
         tables,
         make_item_key,
@@ -196,53 +211,19 @@ def run() -> None:
             ),
             lambda text: outbox.message(text),
         ),
-    )
-    supervisor_intake_key = intake_key(_required("SUPERVISOR_INTAKE_KEY"))
-
-    def check_key(key: ApiKey) -> KeyAnswer:
-        """Live first, then demo: the environment that answers is the key's."""
-        return key_config_either_env(key.api_key, key.secret, key.passphrase)
-
-    library_tables = PgLibraryTables(main_dsn)
-    # A strategy's read slots use the library keys a human bound to them.
-    bindings = KeyBindings(
-        library_tables,
-        secrets,
-        approval_passkey,
-        now,
-        check_key,
-        lambda text: outbox.message(text),
-        book.live_manifest,
-        book.approved_manifest,
-        strategy_env=book.env_of,
-        registration_pending=book.registration_pending,
+        read_keys.enable_refusal,
     )
     library = LibraryIntake(
         library_tables,
         secrets,
-        supervisor_intake_key,
+        intake_key(_required("SUPERVISOR_INTAKE_KEY")),
         approval_passkey,
         now,
         check_key,
         lambda text: outbox.message(text),
-        bindings,
+        read_keys,
     )
-    read_keys = ReadKeys(secrets, bindings, book.env_of)
-    intake = ReadKeyIntake(
-        PgKeyRequestTables(item_store),
-        secrets,
-        tables,
-        supervisor_intake_key,
-        approval_passkey,
-        book.approved_manifest,
-        now,
-        check_key,
-        PgRefusals(main_dsn),
-        lambda text: outbox.message(text),
-        library,
-        bindings,
-        book.env_of,
-    )
+    intake = KeyRequests(PgKeyRequestTables(item_store), library)
     engine_item_store = _required("ITEM_STORE_ENGINE_URL")
     # Root only to start children: every child drops to an unprivileged uid first.
     outbox = Outbox(os.environ.get("TELEGRAM_BOT_TOKEN"), os.environ.get("TELEGRAM_CHAT_ID"))
@@ -302,29 +283,22 @@ def run() -> None:
     waiting: dict[str, str] = {}
 
     def remote_env(strategy: Strategy) -> dict[str, str] | None:
-        """A remote strategy's host: its gate, router, item key and first read slot's key."""
+        """A remote strategy's host: its gate, router, item key and read-only key."""
         assert strategy.approved_hash is not None
-        run = prepare(
-            strategy.approved_hash,
-            strategy.subaccount,
-            manifests,
-            lambda slot: read_keys.version_2(strategy.id, slot),
-            lambda slot: read_keys.binding(strategy.id, slot),
-        )
-        if not isinstance(run, AgentRun):
-            if waiting.get(strategy.id) != run:
-                waiting[strategy.id] = run
-                log.warning(f"{strategy.id} manifest {strategy.approved_hash[:12]}: {run}")
+        run = prepare(strategy.approved_hash, manifests)
+        key = read_key_env(read_keys, strategy)
+        why = run if isinstance(run, str) else None if key else "waits for its read-only key"
+        if why is not None:
+            if waiting.get(strategy.id) != why:
+                waiting[strategy.id] = why
+                log.warning(f"{strategy.id} manifest {strategy.approved_hash[:12]}: {why}")
             return None
-        key = read_key_env(read_keys, strategy.id, run.manifest)
-        if not key:
-            return None
+        assert isinstance(run, AgentRun)
         return child_env(
             base,
             {
                 "ARB_STRATEGY_ID": strategy.id,
                 "REMOTE_MANIFEST": json.dumps(run.manifest, sort_keys=True),
-                "ARB_SUBACCOUNT": strategy.subaccount,
                 "ITEM_STORE_URL": engine_item_store,
                 "ARB_ITEM_KEY_SEED": secrets.item_key_seed(strategy.id)[0],
                 # The environment the human enabled it for: its venue reads and its items.
@@ -351,20 +325,21 @@ def run() -> None:
         outbox.message,
         outcomes,
     )
-    # A human's signed close request: held, then a pause and the warden's close.
-    closes = EngineCloses(
-        PgSignedRows(item_store, "close_requests"),
+    # A human's change of a limit on the strategy's parameter page.
+    limits = EngineLimits(
+        PgSignedRows(item_store, "limit_changes"),
         undos,
-        PgClosing(main_dsn),
+        PgLimitTables(main_dsn),
+        load_risk(CONFIG_DIR / RISK_FILE).limits,
         tables,
         approval_passkey,
         hold,
-        lambda strategy: strategy in running,
+        book.put_live,
         now,
         outbox.message,
         outcomes,
     )
-    # A human's signed pause or resume of new positions: held, then strategy_pause.
+    # A human's signed pause, resume or close: held, then strategy_pause (and a close request).
     pauses = EnginePauses(
         PgSignedRows(item_store, "pause_requests"),
         undos,
@@ -400,14 +375,18 @@ def run() -> None:
                     launcher.start(strategy)
                 else:
                     remotes.start(strategy.id, functools.partial(remote_env, strategy))
-            for strategy_id in intake.tick():
-                launcher.restart(strategy_id)
-            # A resumed state, or a read slot bound, unbound or refused by the venue, is read
-            # when a process starts: stop them, the next pass starts them again, through the
-            # same start check as any start; a slot without a key then waits.
-            for name in to_restart(
-                [*(strategy_of(r.body) for r in resumes.tick()), *bindings.tick()], running
-            ):
+            intake.tick()
+            # A resumed state is read when a warden starts: a hosted strategy's warden starts
+            # again and its code, stopped while HALTED, resumes (`arb.hosted.lifecycle`); a
+            # remote strategy's host starts again.
+            for name in to_restart([strategy_of(r.body) for r in resumes.tick()], running):
+                if not launcher.restart_warden(name):
+                    remotes.stop(name)
+                    waiting.pop(name, None)
+                    del running[name]
+            # A read key the venue refused stops every process of its strategy; the next pass
+            # starts them, and they wait until it has a read key in use again.
+            for name in to_restart(read_keys.tick(), running):
                 launcher.stop(name)
                 remotes.stop(name)
                 ports.pop(name, None)
@@ -419,12 +398,12 @@ def run() -> None:
             # The strategy list and key intake are off the order path: report it and keep
             # what runs running.
             log.exception("strategy list or key intake failed")
-        # A human's close and pause each in their own try, so a failure elsewhere in this
+        # A human's limit change and pause each in their own try, so a failure elsewhere in this
         # round never keeps them waiting.
         try:
-            closes.tick()
+            limits.tick()
         except Exception:
-            log.exception("close requests failed")
+            log.exception("limit changes failed")
         try:
             pauses.tick()
         except Exception:

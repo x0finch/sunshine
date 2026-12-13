@@ -1,13 +1,13 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
 
 from arb.core.ports import RiskView, Store, TradingState
 from arb.core.types import Intent, OrderIntent
-from arb.risk.limits import RiskLimits
+from arb.risk.limits import RiskLimits, within_caps
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,9 +27,15 @@ class RiskGate:
         trading_enabled: Callable[[], bool],
     ) -> None:
         self._limits = limits
+        # The risk file's values: what a human sets on the parameter page never passes them.
+        self._caps = limits
         self._view = view
         self._store = store
         self._trading_enabled = trading_enabled
+
+    def set_limits(self, values: Mapping[str, Decimal]) -> None:
+        """The values set on the parameter page; each applies only below its cap."""
+        self._limits = within_caps(self._caps, values)
 
     def check(self, intent: OrderIntent, now: datetime) -> Rejection | None:
         for rule in (

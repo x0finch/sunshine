@@ -1,16 +1,15 @@
 """Starting an approved hosted strategy: three children, each with only what it needs.
 
-- `<id>/egress`: the proxy that is the code's only way out (the manifest's hosts, port 443);
+- `<id>/egress`: the proxy that is the code's only way out (OKX's hosts, port 443);
   unprivileged, no secret at all.
 - `<id>/warden`: the strategy's gate, `OrderRouter` and item key; unprivileged, like a
   built-in strategy's process.
 - `<id>`: the hosted code, confined (`sandbox.confine`): its own uid, no network but the two
   sockets, its code read-only at the approved hash, its read-only key and nothing else.
 
-None starts until the manifest's every read slot has a key in use (`ReadKeys`: the library key
-bound to it, or for a slot never bound the key request version 2 key), and the code does not
-start until the warden and the proxy are listening. Only the strategy's own slots' keys reach
-its processes.
+None starts until the strategy's read-only key is in use (`ReadKeys`), and the code does not
+start until the warden and the proxy are listening. Only the strategy's own read key reaches its
+processes.
 """
 
 from __future__ import annotations
@@ -22,17 +21,16 @@ import shutil
 import sys
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any
 
 from arb.config import CONFIG_DIR
 from arb.hosted.fake_okx import WS_URL
-from arb.items.contracts import read_slots
+from arb.items.contracts import is_hosted
 from arb.rehearsal import REHEARSAL, refuse_outside_rehearsal
 from arb.supervisor import sandbox
 from arb.supervisor.agents import AgentRun, ManifestStore, prepare, stored_manifest
-from arb.supervisor.bindings import ReadKeys
 from arb.supervisor.cgroups import Cgroups, Group
 from arb.supervisor.procs import Supervisor, child_env
+from arb.supervisor.readkeys import ReadKeys
 from arb.supervisor.secrets import SecretStore
 from arb.supervisor.strategies import Strategy
 
@@ -41,6 +39,10 @@ log = logging.getLogger(__name__)
 # The OKX environment a strategy's warden or remote host reads the venue in and names in its
 # items: the one its enable chose (`arb.hosted.warden`).
 OKX_ENV = "OKX_ENV"
+# The only hosts hosted code reaches: OKX's REST and WebSocket endpoints, demo's included.
+OKX_HOSTS = ("www.okx.com", "ws.okx.com", "wspap.okx.com")
+# The risk file every hosted strategy runs under; its parameter page sets limits below it.
+RISK_FILE = "risk.yaml"
 
 
 class HostedLauncher:
@@ -60,7 +62,7 @@ class HostedLauncher:
         read_keys: ReadKeys | None = None,
     ) -> None:
         self._supervisor = supervisor
-        self._read_keys = read_keys or ReadKeys(secrets, None)
+        self._read_keys = read_keys
         # The warden's metrics port, one per strategy; None serves no metrics.
         self._metrics_port = metrics_port
         self._manifests = manifests
@@ -87,7 +89,7 @@ class HostedLauncher:
         if strategy.approved_hash is None:
             return False
         manifest = stored_manifest(self._manifests, strategy.approved_hash)
-        return manifest is not None and manifest["mode"] == "hosted"
+        return manifest is not None and is_hosted(manifest)
 
     def start(self, strategy: Strategy) -> bool:
         """Add the strategy's children; False when hosted mode is refused on this machine."""
@@ -101,7 +103,7 @@ class HostedLauncher:
             return False
         own = self._base / strategy.id
         sock = own / "sock"
-        hosts = ",".join(manifest["hosts"])
+        hosts = ",".join(OKX_HOSTS)
         py = [self._python, "-I", "-B", "-m"]
         # A local rehearsal's venue stand-in (`arb.hosted.egress.stand_in`); never live.
         stand_in = stand_in_venue(self._base_env)
@@ -123,14 +125,13 @@ class HostedLauncher:
                     "ARB_STRATEGY_ID": strategy.id,
                     "HOSTED_DIR": str(own),
                     "HOSTED_MANIFEST": _json(run.manifest),
-                    "ARB_SUBACCOUNT": strategy.subaccount,
                     "ITEM_STORE_URL": self._item_store,
                     "ARB_ITEM_KEY_SEED": self._secrets.item_key_seed(strategy.id)[0],
                     OKX_ENV: strategy.env,
                     "METRICS_PORT": (
                         "" if self._metrics_port is None else str(self._metrics_port(strategy.id))
                     ),
-                    **self._read_key(strategy.id, run),
+                    **self._read_key(strategy),
                 },
             )
 
@@ -147,12 +148,12 @@ class HostedLauncher:
                 "ARB_STRATEGY_ID": strategy.id,
                 "HOSTED_ENTRY": run.manifest["code"]["entry"],
                 # Which families the node loads, and whether its venue is the demo one.
-                "HOSTED_RISK_FILE": run.manifest["risk"]["name"],
+                "HOSTED_RISK_FILE": RISK_FILE,
                 # The code starts in its own directory, not the image's.
                 "ARB_CONFIG_DIR": str(CONFIG_DIR.resolve()),
                 # The name hosted code has always read its environment under.
                 "ARB_ENV": strategy.env,
-                **self._read_key(strategy.id, run),
+                **self._read_key(strategy),
                 **(
                     {
                         "SSL_CERT_FILE": str(sandbox.SANDBOX / "sock" / CA),
@@ -197,15 +198,12 @@ class HostedLauncher:
         if strategy.id in self._runs:
             return self._runs[strategy.id]
         assert strategy.approved_hash is not None
-        run = prepare(
-            strategy.approved_hash,
-            strategy.subaccount,
-            self._manifests,
-            lambda slot: self._read_keys.version_2(strategy.id, slot),
-            lambda slot: self._read_keys.binding(strategy.id, slot),
-        )
+        run = prepare(strategy.approved_hash, self._manifests)
         if isinstance(run, str):
             self._say(strategy.id, run)
+            return None
+        if not self._read_key(strategy):
+            self._say(strategy.id, "waits for its read-only key")
             return None
         assert run.bundle is not None and run.settings is not None
         own = self._base / strategy.id
@@ -216,8 +214,8 @@ class HostedLauncher:
         self._say(strategy.id, f"code {run.manifest['code']['hash'][:12]} laid out; starting")
         return run
 
-    def _read_key(self, strategy: str, run: AgentRun) -> dict[str, str]:
-        return read_key_env(self._read_keys, strategy, run.manifest)
+    def _read_key(self, strategy: Strategy) -> dict[str, str]:
+        return read_key_env(self._read_keys, strategy)
 
     def stop(self, strategy: str) -> None:
         # The code first, its warden next, the proxy last: a warden stopped under running
@@ -239,17 +237,20 @@ class HostedLauncher:
         self._said.pop(strategy, None)
         shutil.rmtree(self._base / strategy, ignore_errors=True)
 
-    def restart(self, strategy: str) -> None:
-        """After a key change: the code and the warden start again with the new key."""
-        for name in self._supervisor.of(strategy):
-            self._supervisor.restart(name)
+    def restart_warden(self, strategy: str) -> bool:
+        """After a resume: the warden starts again and reads the resumed state, while the code
+        keeps running; False when the strategy has no warden here."""
+        name = f"{strategy}/warden"
+        if name not in self._supervisor.of(strategy):
+            return False
+        self._supervisor.restart(name)
+        return True
 
 
-def read_key_env(read_keys: ReadKeys, strategy: str, manifest: Mapping[str, Any]) -> dict[str, str]:
-    """What a strategy's process is handed of its keys: its first read slot's key, for the
-    gate's own reads and the code's market data; nothing while that slot has none."""
-    slot = read_slots(manifest)[0]
-    key = read_keys.read_key(strategy, slot)
+def read_key_env(read_keys: ReadKeys | None, strategy: Strategy) -> dict[str, str]:
+    """What a strategy's process is handed of its keys: its read-only key, for the gate's own
+    reads and the code's market data; nothing while it has none in use."""
+    key = None if read_keys is None else read_keys.read_key(strategy)
     if key is None:
         return {}
     return {

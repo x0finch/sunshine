@@ -33,7 +33,7 @@ from psycopg.conninfo import make_conninfo
 
 from arb.hosted.relay import Relay
 from arb.hosted.requests import PgRequests, take_up
-from arb.hosted.warden import follow, trusted, wait_until_explained
+from arb.hosted.warden import follow, trusted
 
 log = logging.getLogger("arb.hosted.remote")
 POLL_SECS = 1.0
@@ -72,11 +72,11 @@ def main() -> None:
         through_routes(Path(net_dir), os.environ)
     manifest: Mapping[str, Any] = json.loads(os.environ["REMOTE_MANIFEST"])
     t = trusted(strategy, manifest)
-    wait_until_explained(t, POLL_SECS)
+    follow(t)
     requests = PgRequests(os.environ["ITEM_STORE_URL"], strategy)
     woken, stop = threading.Event(), threading.Event()
     threading.Thread(target=requests.listen, args=(woken.set, stop), daemon=True).start()
-    log.info(f"{strategy}: remote host ready; trade slot {t.desk.slot}; dry run {t.dry_run}")
+    log.info(f"{strategy}: remote host ready; dry run {t.dry_run}")
     while True:
         take_up(requests, t.desk.handle)
         follow(t)

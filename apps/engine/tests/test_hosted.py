@@ -15,7 +15,7 @@ import ssl
 import tempfile
 import threading
 from collections.abc import Callable, Iterator
-from datetime import datetime, time, timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -25,7 +25,6 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from arb.core.ports import Store, TradingState
 from arb.core.types import OptionKind, Position
-from arb.hosted import remote, warden
 from arb.hosted.beside import Beside
 from arb.hosted.desk import OrderDesk
 from arb.hosted.egress import Egress, check_request
@@ -37,20 +36,19 @@ from arb.hosted.facilities import (
     remember,
 )
 from arb.hosted.fake_okx import FakeOkx
-from arb.hosted.guard import Guard, Unclosed, unclosed_opens
+from arb.hosted.guard import Guard
+from arb.hosted.lifecycle import Lifecycle
 from arb.hosted.relay import Relay
-from arb.hosted.startcheck import StartCheck
 from arb.hosted.warden import Trusted, VenueIds, follow, serve
 from arb.hosted.wire import Lines
 from arb.items.broker import SignerBroker
 from arb.items.client import ItemClient
-from arb.items.codec import client_order_id, seal
+from arb.items.codec import seal
 from arb.items.contracts import validator
 from arb.obs.metrics import Metrics
 from arb.risk.gate import RiskGate
 from arb.risk.limits import RiskLimits
 from arb.risk.router import OrderRouter
-from arb.runtime.okx_rest import WorkingOrder
 from arb.store.memory import MemoryStore
 from arb.store.mirrored import MirroredStore
 from arb.store.warden_tables import CloseAsked, MemoryWardenTables
@@ -68,17 +66,9 @@ from tests.fakes import (
 from tests.hosted_node import SCRIPTED, HostedNode, temporary_directory
 
 NOW = utc(2026, 11, 2)
-# After NOW, so the first round of a warden built in a test does not reconcile.
-RECONCILE_AT = time(23, 0)
 PUT = contract(utc(2026, 11, 13), 90000, OptionKind.PUT)
 SYMBOL = PUT.instrument_id.removesuffix(".OKX")
-MANIFEST = {
-    "id": "Agent-001",
-    "keys": [
-        {"slot": "main-trade", "venue": "okx", "permission": "trade"},
-        {"slot": "main-read", "venue": "okx", "permission": "read"},
-    ],
-}
+MANIFEST = {"id": "Agent-001"}
 ITEM_KEY = Ed25519PrivateKey.generate()
 OPEN_THRICE = dataclasses.replace(LIMITS, max_open_cycles_per_day=3)
 
@@ -92,6 +82,7 @@ class Process:
     store: MemoryStore
     events: RecordingEvents
     guard: Guard
+    gate: RiskGate
 
 
 def _process(
@@ -102,14 +93,7 @@ def _process(
     risk_state: Store | None = None,
 ) -> Process:
     client = ItemClient(
-        tables,
-        "Agent-001",
-        ITEM_KEY,
-        RECEIPT_KEY.public_key(),
-        "demo",
-        "agent",
-        now=lambda: NOW,
-        slot="main-trade",
+        tables, "Agent-001", ITEM_KEY, RECEIPT_KEY.public_key(), "demo", now=lambda: NOW
     )
     broker = SignerBroker(client)
     store, events = MemoryStore(), RecordingEvents()
@@ -123,15 +107,13 @@ def _process(
         broker,
         state,
         events,
-        lambda symbol: world.contract(f"{symbol}.OKX"),
         timedelta(seconds=60),
-        RECONCILE_AT,
     )
     guard.start()
     desk = OrderDesk(
         MANIFEST, router, _venue_contract(world), "OKX", lambda: NOW, broker, guard.blocked
     )
-    return Process(desk, broker, store, events, guard)
+    return Process(desk, broker, store, events, guard, gate)
 
 
 def _venue_contract(world: FakeWorld):  # type: ignore[no-untyped-def]
@@ -158,7 +140,6 @@ def _account(world: FakeWorld, desk: OrderDesk) -> Callable[[], dict[str, Any]]:
                 }
                 for p in world.held
             ],
-            "opens": desk.opens(),
         }
 
     return read
@@ -199,15 +180,9 @@ class Hosted:
             return answer
 
     def submit(
-        self,
-        request_id: str,
-        action: dict[str, object],
-        slot: str | None = None,
-        strategy: str = "Agent-001",
+        self, request_id: str, action: dict[str, object], strategy: str = "Agent-001"
     ) -> dict[str, Any]:
         request = {**_request(request_id, action), "strategy": strategy}
-        if slot is not None:
-            request["slot"] = slot
         return self.ask({"op": "order", "request": request})
 
     def run(self, *steps: dict[str, str]) -> HostedNode:
@@ -297,8 +272,8 @@ def test_an_order_the_strategy_submits_becomes_one_signed_item_carrying_its_requ
     [order_id] = hosted.items(1)
     [(item, _, _)] = hosted.tables.items
     assert item["body"]["action"] == {"kind": "open", "order": SOLD}
-    # A version 2 item as the signing machine checks it; the request is the order's own id.
-    assert not list(validator("item.v2").iter_errors(item))
+    # A version 3 item as the signing machine checks it; the request is the order's own id.
+    assert not list(validator("item.v3").iter_errors(item))
     assert item["body"]["request_id"] == submitted["id"]
     # Sent again, the request is answered with that order and nothing more is written.
     again = hosted.submit(submitted["id"], sell())
@@ -325,9 +300,9 @@ def test_the_strategy_is_told_what_the_gate_and_the_warden_refuse(hosted: Hosted
     assert node.expect("OrderRejected", order="a")["reason"].startswith("risk gate: price")
     assert "only limit orders" in node.expect("OrderRejected", order="m")["reason"]
     # A buy closes what was sold; with nothing sold there is nothing to close.
-    assert "none was placed" in node.expect("OrderRejected", order="b")["reason"]
+    assert "exceeds short 0" in node.expect("OrderRejected", order="b")["reason"]
     assert hosted.tables.items == []
-    assert [rule for rule, _ in hosted.process.events.rejects] == ["price"]
+    assert [rule for rule, _ in hosted.process.events.rejects] == ["price", "action"]
 
 
 def test_a_buy_closes_what_a_sell_opened_and_a_cancel_withdraws_an_order(hosted: Hosted) -> None:
@@ -347,7 +322,7 @@ def test_a_buy_closes_what_a_sell_opened_and_a_cancel_withdraws_an_order(hosted:
     node.expect("OrderSubmitted", order="b")
     [_, bought] = hosted.items(2)
     close = _actions(hosted.tables)[1]
-    assert (close["kind"], close["parent"]) == ("close", sold)
+    assert close["kind"] == "close"
     assert (close["order"]["side"], close["order"]["price"]) == ("buy", "0.016")
     node.expect("OrderSubmitted", order="c")
     [_, _, second] = hosted.items(3)
@@ -431,7 +406,7 @@ def test_what_an_order_filled_before_its_reprice_reached_the_venue_reaches_the_n
         {"wait": "OrderUpdated"},
         {"wait": "OrderFilled", "times": 2},
         {"do": "report", "name": "a"},
-        {"do": "close", "name": "b", "parent": "a", "price": "0.016"},
+        {"do": "close", "name": "b", "price": "0.016"},
     )
     [first] = hosted.items(1)
     hosted.receipts(first, "accepted", "working")
@@ -455,7 +430,6 @@ def test_what_an_order_filled_before_its_reprice_reached_the_venue_reaches_the_n
     hosted.items(3)
     assert _actions(hosted.tables)[2] == {
         "kind": "close",
-        "parent": replacement,
         "order": {"instrument": SYMBOL, "side": "buy", "size": "5", "price": "0.016"},
     }
 
@@ -692,12 +666,10 @@ def test_a_close_buys_back_what_its_open_sold_and_a_cancel_names_it(hosted: Host
     hosted.world.fill(PUT, Decimal(-1))
     close = {
         "kind": "close",
-        "parent": "open-0004",
         "order": {"instrument": SYMBOL, "side": "buy", "size": "1", "price": "0.016"},
     }
     assert hosted.submit("close-0001", close)["status"] == "submitted"
-    # The request names its parent by request id; the item names the order it became.
-    assert _actions(hosted.tables)[1] == {**close, "parent": opened}
+    assert _actions(hosted.tables)[1] == close
     cancel = hosted.submit("cancel-001", {"kind": "cancel", "parent": "open-0004"})
     assert cancel == {"request_id": "cancel-001", "status": "canceled", "order_id": opened}
     assert _actions(hosted.tables)[2] == {"kind": "cancel", "parent": opened}
@@ -710,29 +682,26 @@ def test_a_close_buys_back_what_its_open_sold_and_a_cancel_names_it(hosted: Host
 
 
 @pytest.mark.parametrize(
-    ("request_id", "action", "slot", "fragment"),
+    ("request_id", "action", "fragment"),
     [
-        ("open-0005", {"kind": "open"}, None, "not an order request"),
-        ("open-0006", sell(), "other-slot", "slot main-trade only"),
-        ("close-0002", {"kind": "cancel", "parent": "never-sent"}, None, "no open request"),
+        ("open-0005", {"kind": "open"}, "not an order request"),
+        ("close-0002", {"kind": "cancel", "parent": "never-sent"}, "no open or close request"),
         (
             "open-0007",
             {**sell(), "order": {**sell()["order"], "instrument": "BTC-USD-X"}},
-            None,
             "not a listed option",
         ),  # type: ignore[dict-item]
         (
             "repr-0001",
             {"kind": "reprice", "parent": "open-0001", "price": "0.016"},
-            None,
-            "no open request",
+            "no open or close request",
         ),
     ],
 )
 def test_the_warden_refuses_requests_it_cannot_turn_into_an_order(
-    hosted: Hosted, request_id: str, action: dict[str, object], slot: str | None, fragment: str
+    hosted: Hosted, request_id: str, action: dict[str, object], fragment: str
 ) -> None:
-    outcome = hosted.submit(request_id, action, slot)
+    outcome = hosted.submit(request_id, action)
     assert outcome["status"] == "refused" and fragment in outcome["detail"]
     assert hosted.tables.items == []
 
@@ -756,7 +725,6 @@ def test_the_code_can_ask_what_became_of_a_request_and_what_its_warden_reads(
         "currency": "BTC",
         "equity": "1",
         "positions": [{"instrument": PUT.instrument_id, "contracts": "-1", "avg_price": "0.015"}],
-        "opens": [{"request_id": "open-0009", "instrument": SYMBOL, "size": "1"}],
     }
     # Asking changes nothing, and anything else on the socket is refused.
     assert hosted.ask({"op": "resume"})["status"] == "refused"
@@ -770,7 +738,7 @@ def test_the_code_can_ask_what_became_of_a_request_and_what_its_warden_reads(
 
 def _request(request_id: str, action: dict[str, object]) -> dict[str, object]:
     return {
-        "version": 1,
+        "version": 2,
         "type": "order_request",
         "strategy": "Agent-001",
         "request_id": request_id,
@@ -778,9 +746,9 @@ def _request(request_id: str, action: dict[str, object]) -> dict[str, object]:
     }
 
 
-def _close(parent: str, price: str = "0.016") -> dict[str, object]:
-    order = {"instrument": SYMBOL, "side": "buy", "size": "1", "price": price}
-    return {"kind": "close", "parent": parent, "order": order}
+def _close(price: str = "0.016", size: str = "1") -> dict[str, object]:
+    order = {"instrument": SYMBOL, "side": "buy", "size": size, "price": price}
+    return {"kind": "close", "order": order}
 
 
 @pytest.fixture
@@ -801,9 +769,9 @@ def test_after_a_restart_a_retried_request_is_answered_as_before_and_a_close_goe
     restarted = _process(world, tables).desk
     assert restarted.handle(_request("open-0001", sell())) == first
     assert len(tables.items) == 1
-    close = restarted.handle(_request("close-0001", _close("open-0001")))
+    close = restarted.handle(_request("close-0001", _close()))
     assert close.status == "submitted"
-    assert _actions(tables)[1]["parent"] == first.order_id
+    assert _actions(tables)[1] == _close()
     cancel = _process(world, tables).desk.handle(
         _request("cancel-001", {"kind": "cancel", "parent": "open-0001"})
     )
@@ -1025,8 +993,6 @@ def test_what_the_signer_does_with_each_order_is_read_from_its_receipts(
         ("open-0007", "voided"),
         ("open-0006", "filled"),
     ]
-    # An order the signer never placed is not one a close can name.
-    assert [o["request_id"] for o in later.desk.opens()] == ["open-0006"]
 
 
 def test_a_cancel_interrupted_after_its_item_was_written_is_reported_canceled(
@@ -1124,9 +1090,9 @@ def test_a_floating_loss_over_the_limit_makes_the_warden_close_the_short_itself(
 ) -> None:
     tables = MemoryItemTables()
     p = _process(world, tables)
-    opened = _filled_open(world, tables, p, "open-0001")
+    _filled_open(world, tables, p, "open-0001")
     # The code's own buy, still working, when the loss passes the line.
-    working = p.desk.handle(_request("close-0001", _close("open-0001"))).order_id
+    working = p.desk.handle(_request("close-0001", _close())).order_id
     world.equity_value, world.floating = Decimal("0.8"), Decimal("-0.2")
     p.guard.round(NOW)
     assert p.store.get_trading_state()[0] is TradingState.REDUCING
@@ -1135,20 +1101,19 @@ def test_a_floating_loss_over_the_limit_makes_the_warden_close_the_short_itself(
     tables.sign("canceled", working)
     p.broker.refresh()
     p.guard.round(NOW + timedelta(seconds=1))
-    # Then the warden's own buy, naming the open, at the ask.
+    # Then the warden's own buy, at the ask.
     actions = _actions(tables)
     assert actions[2:] == [
         {"kind": "cancel", "parent": working},
         {
             "kind": "close",
-            "parent": opened,
             "order": {"instrument": SYMBOL, "side": "buy", "size": "1", "price": "0.016"},
         },
     ]
     [own] = [item for item, _, _ in tables.items][3:]
     assert own["body"]["request_id"].startswith("warden-close-")
     # Meanwhile the code may cancel but not place.
-    refused = p.desk.handle(_request("close-0002", _close("open-0001")))
+    refused = p.desk.handle(_request("close-0002", _close()))
     assert refused.status == "refused" and "the warden is closing" in refused.detail
     # Bought back: the venue is flat and the strategy's orders are taken again (the gate
     # still refuses an open while REDUCING).
@@ -1211,29 +1176,14 @@ def test_a_strategy_restarted_in_reducing_halts_on_a_daily_loss_and_pulls_its_cl
     assert p.guard.start() is TradingState.REDUCING
     reopen = p.desk.handle(_request("open-0002", sell()))
     assert reopen.status == "refused" and "REDUCING" in reopen.detail
-    close = p.desk.handle(_request("close-0001", _close("open-0001"))).order_id
+    close = p.desk.handle(_request("close-0001", _close())).order_id
     assert close is not None
     world.equity_value = Decimal("0.9")
     p.guard.round(NOW + timedelta(seconds=61))
     assert state.get_trading_state() == (TradingState.HALTED, "daily loss 0.1000 > 0.08")
     assert _actions(tables)[-1] == {"kind": "cancel", "parent": close}
-    assert p.desk.handle(_request("close-0002", _close("open-0001"))).status == "refused"
+    assert p.desk.handle(_request("close-0002", _close())).status == "refused"
     assert p.events.states[-1][:2] == (TradingState.REDUCING, TradingState.HALTED)
-
-
-def test_at_the_reconcile_time_a_venue_position_the_orders_do_not_explain_halts(
-    world: FakeWorld,
-) -> None:
-    tables = MemoryItemTables()
-    p = _process(world, tables)
-    _filled_open(world, tables, p, "open-0001")
-    p.guard.round(NOW.replace(hour=23, minute=1))
-    assert p.store.get_trading_state()[0] is TradingState.ACTIVE
-    # Someone sold another contract outside the platform.
-    world.fill(PUT, Decimal(-1))
-    p.guard.round(NOW.replace(hour=23, minute=2) + timedelta(days=1))
-    state, reason = p.store.get_trading_state()
-    assert state is TradingState.HALTED and "reconciliation mismatch" in reason
 
 
 def _losing(world: FakeWorld, ask: str = "0.0160", at: datetime = NOW) -> None:
@@ -1274,67 +1224,21 @@ def test_a_forced_close_reprice_asks_only_for_what_the_close_it_replaces_has_lef
     tables = MemoryItemTables()
     p = _process(world, tables)
     _filled_open(world, tables, p, "open-0001")
-    second = _filled_open(world, tables, p, "open-0002")
+    _filled_open(world, tables, p, "open-0002")
     _losing(world)
     p.guard.round(NOW)
-    # Two contracts short, one from each open: the close names the newest and takes its one.
+    # Two contracts short: the close buys back both.
     close = _actions(tables)[-1]
-    assert close["parent"] == second and close["order"]["size"] == "1"
+    assert close["kind"] == "close" and close["order"]["size"] == "2"
     own = _ids(tables)[-1]
     tables.sign("sent", own)
+    tables.sign("working", own, fill={"size": "1", "avg_price": "0.016"})
     p.broker.refresh()
+    world.fill(PUT, Decimal(1))
     _losing(world, "0.0162", NOW + timedelta(seconds=31))
     p.guard.round(NOW + timedelta(seconds=31))
     assert _actions(tables)[-1] == {"kind": "reprice", "parent": own, "price": "0.0162"}
-    assert [i.contracts for i in p.events.intents[-2:]] == [Decimal(1), Decimal(1)]
-
-
-def test_a_short_opened_on_the_earlier_path_is_reconciled_and_left_to_a_human_said_once(
-    world: FakeWorld,
-) -> None:
-    tables = MemoryItemTables()
-    # The built-in strategy's earlier path signed version 1 items, naming the venue too; the
-    # item store still holds them.
-    order = {"instrument": f"{SYMBOL}.OKX", "side": "sell", "size": "1", "price": "0.0155"}
-    earlier = {
-        "version": 1,
-        "type": "item",
-        "strategy": "Agent-001",
-        "nonce": 0,
-        "expires_at": "2026-12-08T09:15:00Z",
-        "env": "demo",
-        "subaccount": "agent",
-        "action": {"kind": "open", "order": order},
-    }
-    sealed = seal(earlier, ITEM_KEY)
-    tables.insert_item(sealed, "Agent-001", 0)
-    opened = str(sealed["id"])
-    tables.sign("filled", opened, fill={"size": "1", "avg_price": "0.0155"})
-    world.fill(PUT, Decimal(-1))
-    p = _process(world, tables)
-    p.broker.refresh()
-    # The daily reconciliation finds the short explained.
-    p.guard.round(NOW.replace(hour=23, minute=1))
-    assert p.store.get_trading_state()[0] is TradingState.ACTIVE
-    assert unclosed_opens(p.broker, SYMBOL)[0] == [Unclosed(opened, Decimal(1), True)]
-    # A forced close cannot name it (the signer holds a close to its open's slot): it says
-    # so once, then reminds, and places nothing.
-    _losing(world)
-    later = NOW.replace(hour=23, minute=2)
-    for seconds in range(0, 600, 60):
-        p.guard.round(later + timedelta(seconds=seconds))
-    said = [a for a in p.events.alerts if "earlier path" in a]
-    assert len(said) == 1 and said[0].endswith("a human must")
-    p.guard.round(later + timedelta(minutes=16))
-    assert [a for a in p.events.alerts if "earlier path" in a][-1].startswith("still: ")
-    assert [a["kind"] for a in _actions(tables)] == ["open"]
-    # A human's signed close request tries again at once and says so again, and is not
-    # left to name a later close of the warden's own.
-    p.guard.forced.start("operator request", later + timedelta(minutes=17), "ab" * 32)
-    said = [a for a in p.events.alerts if "earlier path" in a]
-    assert len(said) == 3 and not said[-1].startswith("still: ")
-    assert p.guard.forced.close_request is None
-    assert [a["kind"] for a in _actions(tables)] == ["open"]
+    assert [i.contracts for i in p.events.intents[-2:]] == [Decimal(2), Decimal(1)]
 
 
 def test_the_strategy_cannot_send_a_request_under_the_wardens_own_ids(world: FakeWorld) -> None:
@@ -1384,7 +1288,7 @@ def test_an_operators_pause_refuses_the_codes_opens_but_never_its_closes(
     beside.round(NOW)
     refused = p.desk.handle(_request("open-0002", sell()))
     assert refused.status == "refused" and "paused" in refused.detail
-    assert p.desk.handle(_request("close-0001", _close("open-0001"))).status == "submitted"
+    assert p.desk.handle(_request("close-0001", _close())).status == "submitted"
     tables.pause = False
     beside.round(NOW + timedelta(seconds=1))
     assert p.desk.handle(_request("open-0002", sell())).status == "submitted"
@@ -1396,14 +1300,13 @@ def test_an_operators_close_request_becomes_the_wardens_own_close_and_is_taken_o
     tables, items = MemoryWardenTables(), MemoryItemTables()
     p = _process(world, items)
     beside = _beside(world, p, tables)
-    opened = _filled_open(world, items, p, "open-0001")
+    _filled_open(world, items, p, "open-0001")
     tables.close_requests.append(CloseAsked("operator:alice"))
     beside.round(NOW)
     assert tables.close_requests == []
     assert p.events.alerts[-1] == "forced close: operator request by operator:alice"
     assert _actions(items)[-1] == {
         "kind": "close",
-        "parent": opened,
         "order": {"instrument": SYMBOL, "side": "buy", "size": "1", "price": "0.016"},
     }
     refused = p.desk.handle(_request("open-0002", sell()))
@@ -1412,73 +1315,6 @@ def test_an_operators_close_request_becomes_the_wardens_own_close_and_is_taken_o
     beside.round(NOW + timedelta(seconds=1))
     p.guard.round(NOW + timedelta(seconds=1))
     assert len(items.items) == 2
-
-
-def test_a_signed_close_request_is_named_by_the_wardens_closes_and_their_reprices(
-    world: FakeWorld,
-) -> None:
-    tables, items = MemoryWardenTables(), MemoryItemTables()
-    p = _process(world, items)
-    beside = _beside(world, p, tables)
-    opened = _filled_open(world, items, p, "open-0001")
-    signed = "ab" * 32
-    tables.close_requests.append(CloseAsked("console:passkey", signed))
-    beside.round(NOW)
-    close = _actions(items)[-1]
-    assert close["kind"] == "close" and close["parent"] == opened
-    assert close["close_request"] == signed
-    own = _ids(items)[-1]
-    items.sign("sent", own)
-    p.broker.refresh()
-    _losing(world, "0.0162", NOW + timedelta(seconds=31))
-    p.guard.round(NOW + timedelta(seconds=31))
-    assert _actions(items)[-1] == {
-        "kind": "reprice",
-        "parent": own,
-        "price": "0.0162",
-        "close_request": signed,
-    }
-
-
-def test_a_close_request_without_a_signature_names_none(world: FakeWorld) -> None:
-    tables, items = MemoryWardenTables(), MemoryItemTables()
-    p = _process(world, items)
-    beside = _beside(world, p, tables)
-    _filled_open(world, items, p, "open-0001")
-    tables.close_requests.append(CloseAsked("telegram"))
-    beside.round(NOW)
-    assert "close_request" not in _actions(items)[-1]
-    assert p.guard.forced.close_request is None
-
-
-def test_a_telegram_close_in_progress_names_a_signed_request_that_arrives_later(
-    world: FakeWorld,
-) -> None:
-    tables, items = MemoryWardenTables(), MemoryItemTables()
-    p = _process(world, items)
-    beside = _beside(world, p, tables)
-    _filled_open(world, items, p, "open-0001")
-    tables.close_requests.append(CloseAsked("telegram"))
-    beside.round(NOW)
-    first = _actions(items)[-1]
-    assert first["kind"] == "close" and "close_request" not in first
-    own = _ids(items)[-1]
-    items.sign("sent", own)
-    p.broker.refresh()
-    # The signed request lands while that close is still working: no second close starts,
-    # and the running one names the request from its next reprice on.
-    signed = "cd" * 32
-    tables.close_requests.append(CloseAsked("console:passkey", signed))
-    beside.round(NOW + timedelta(seconds=1))
-    assert len(items.items) == 2 and p.guard.forced.close_request == signed
-    _losing(world, "0.0162", NOW + timedelta(seconds=31))
-    p.guard.round(NOW + timedelta(seconds=31))
-    assert _actions(items)[-1] == {
-        "kind": "reprice",
-        "parent": own,
-        "price": "0.0162",
-        "close_request": signed,
-    }
 
 
 def test_a_halt_from_the_main_database_pulls_the_strategys_working_orders(
@@ -1747,159 +1583,58 @@ def test_the_stand_in_venue_refuses_an_instrument_id_it_does_not_list() -> None:
     assert [(r["code"], r["data"]) for r in refused] == [("51001", [])] * 3
 
 
-def _start_check(
-    world: FakeWorld, p: Process, working: list[WorkingOrder], said: list[str]
-) -> StartCheck:
-    return StartCheck(
-        "Agent-001",
-        world.positions,
-        lambda: working,
-        p.broker,
-        lambda symbol: world.contract(f"{symbol}.OKX"),
-        said.append,
-    )
-
-
-def test_a_strategy_does_not_start_on_a_subaccount_holding_what_its_orders_do_not_explain(
+def test_limits_set_on_the_parameter_page_reach_the_gate_and_never_pass_their_caps(
     world: FakeWorld,
 ) -> None:
-    tables = MemoryItemTables()
-    p = _process(world, tables)
-    working: list[WorkingOrder] = []
-    said: list[str] = []
-    check = _start_check(world, p, working, said)
-    assert check.ready(NOW) and said == []
-    # A short sold by hand, or by the app that held the subaccount before.
-    world.fill(PUT, Decimal(-1))
-    working.append(WorkingOrder(SYMBOL, "", "sell", Decimal(2)))
-    assert not check.ready(NOW)
-    assert not check.ready(NOW + timedelta(minutes=5))
-    assert not check.ready(NOW + timedelta(minutes=15))
-    assert len(said) == 2 and said[1].startswith("still: ")
-    assert f"a position of -1 {SYMBOL}; its orders filled 0" in said[0]
-    assert f"a working sell of 2 {SYMBOL} (no client order id)" in said[0]
-    # Bought back and cancelled by the human: it starts, and says so.
-    world.fill(PUT, Decimal(1))
-    working.clear()
-    assert check.ready(NOW + timedelta(minutes=20))
-    assert said[-1] == "Agent-001 starts: its subaccount is now explained"
-
-
-class _Stopped(Exception):
-    """Ends a process entry's endless loop once the test has seen what it came for."""
-
-
-class _AtNow(datetime):
-    """The process entry's clock, at the test's NOW (the fake contract expires later)."""
-
-    @classmethod
-    def now(cls, tz: Any = None) -> _AtNow:
-        return cls.fromtimestamp(NOW.timestamp(), tz)
-
-
-class _NoRequests:
-    def __init__(self, dsn: str, strategy: str) -> None:
-        pass
-
-    def listen(self, woken: Callable[[], None], stop: threading.Event) -> None:
-        pass
-
-
-@pytest.mark.parametrize("entry", ["hosted", "remote"])
-def test_no_order_is_taken_through_the_process_entry_while_the_start_check_holds(
-    world: FakeWorld, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, entry: str
-) -> None:
-    # #48 B3: the warden (hosted) and the remote host run the start check before they open
-    # their socket or take up an order request.
-    tables = MemoryItemTables()
-    p = _process(world, tables)
-    said: list[str] = []
-    t = Trusted(p.desk, p.broker, False, lambda: {}, p.guard, None, None, None)
-    t = dataclasses.replace(t, start_check=_start_check(world, p, [], said))
-    world.fill(PUT, Decimal(-1))
-    seen: list[str] = []
-
-    def sleep(_: float) -> None:
-        seen.append("waited")
-        if seen.count("waited") == 3:
-            world.fill(PUT, Decimal(1))  # the human buys the stray short back
-
-    def opened(*_: object, **__: object) -> None:
-        seen.append("orders taken")
-        raise _Stopped
-
-    monkeypatch.setattr(warden.time, "sleep", sleep)
-    monkeypatch.setattr(warden, "datetime", _AtNow)
-    monkeypatch.setenv("ARB_STRATEGY_ID", "Agent-001")
-    if entry == "hosted":
-        monkeypatch.setenv("HOSTED_DIR", str(tmp_path))
-        monkeypatch.setenv("HOSTED_MANIFEST", "{}")
-        monkeypatch.setattr(warden, "trusted", lambda *_: t)
-        monkeypatch.setattr(warden, "serve", opened)
-        with pytest.raises(_Stopped):
-            warden.main()
-    else:
-        monkeypatch.delenv("REMOTE_NET_DIR", raising=False)
-        monkeypatch.setenv("REMOTE_MANIFEST", "{}")
-        monkeypatch.setenv("ITEM_STORE_URL", "postgresql://item-store")
-        monkeypatch.setattr(remote, "trusted", lambda *_: t)
-        monkeypatch.setattr(remote, "PgRequests", _NoRequests)
-        monkeypatch.setattr(remote, "take_up", opened)
-        with pytest.raises(_Stopped):
-            remote.main()
-    assert seen == ["waited"] * 3 + ["orders taken"]
-    assert said[0].startswith("Agent-001 does not start: its subaccount holds")
-    assert said[-1] == "Agent-001 starts: its subaccount is now explained"
-
-
-def test_the_remote_hosts_loop_closes_a_strategy_naming_the_humans_signed_request(
-    world: FakeWorld, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # #72: a remote strategy closes through the same round as a hosted one. A remote host that
-    # silently closed nothing is the failure the human could not see.
-    tables, items = MemoryWardenTables(), MemoryItemTables()
+    items, tables = MemoryItemTables(), MemoryWardenTables()
     p = _process(world, items)
-    _filled_open(world, items, p, "open-0001")
-    t = Trusted(p.desk, p.broker, False, lambda: {}, p.guard, beside=_beside(world, p, tables))
-    signed = "cd" * 32
-    rounds: list[str] = []
-
-    def take_up(*_: object) -> None:
-        # The supervisor writes the request while the host runs, after its start check.
-        if not rounds:
-            tables.close_requests.append(CloseAsked("console:passkey", signed))
-        if len(rounds) == 3:
-            raise _Stopped
-        rounds.append("orders taken")
-
-    def follow(trusted: Trusted) -> None:
-        warden.follow(trusted)
-        if len(rounds) == 2:
-            raise _Stopped
-
-    monkeypatch.setattr(warden, "datetime", _AtNow)
-    monkeypatch.setenv("ARB_STRATEGY_ID", "Agent-001")
-    monkeypatch.delenv("REMOTE_NET_DIR", raising=False)
-    monkeypatch.setenv("REMOTE_MANIFEST", "{}")
-    monkeypatch.setenv("ITEM_STORE_URL", "postgresql://item-store")
-    monkeypatch.setattr(remote, "trusted", lambda *_: t)
-    monkeypatch.setattr(remote, "PgRequests", _NoRequests)
-    monkeypatch.setattr(remote, "take_up", take_up)
-    monkeypatch.setattr(remote, "follow", follow)
-    monkeypatch.setattr(remote, "POLL_SECS", 0)
-    with pytest.raises(_Stopped):
-        remote.main()
-    close = _actions(items)[-1]
-    assert close["kind"] == "close" and close["close_request"] == signed
-    assert p.guard.forced.close_request == signed
+    t = Trusted(p.desk, p.broker, False, _account(world, p.desk), p.guard, gate=p.gate)
+    t = dataclasses.replace(t, tables=tables)
+    tables.set_limits = {"max_open_cycles_per_day": Decimal(1)}
+    follow(t)
+    assert p.desk.handle(_request("open-0001", sell())).status == "submitted"
+    refused = p.desk.handle(_request("open-0002", sell()))
+    assert refused.status == "refused" and "daily open cap reached" in refused.detail
+    # A value above the risk file's cap applies only up to the cap (three a day here).
+    tables.set_limits = {"max_open_cycles_per_day": Decimal(9)}
+    follow(t)
+    for n in (2, 3):
+        assert p.desk.handle(_request(f"open-000{n}", sell())).status == "submitted"
+    assert p.desk.handle(_request("open-0004", sell())).status == "refused"
 
 
-def test_a_strategy_restarts_on_a_subaccount_its_own_orders_explain(world: FakeWorld) -> None:
-    tables = MemoryItemTables()
-    p = _process(world, tables)
-    _filled_open(world, tables, p, "open-0001")
-    working_id = p.desk.handle(_request("open-0002", sell())).order_id
-    assert working_id is not None
-    said: list[str] = []
-    working = [WorkingOrder(SYMBOL, client_order_id(working_id), "sell", Decimal(1))]
-    assert _start_check(world, p, working, said).ready(NOW) and said == []
+class _Running:
+    """A strategy as the lifecycle actor sees it on the node."""
+
+    def __init__(self) -> None:
+        self.running = True
+        self.calls: list[str] = []
+
+    def is_running(self) -> bool:
+        return self.running
+
+    def is_stopped(self) -> bool:
+        return not self.running
+
+    def stop(self) -> None:
+        self.calls.append("stop")
+        self.running = False
+
+    def resume(self) -> None:
+        self.calls.append("resume")
+        self.running = True
+
+
+def test_a_halt_stops_the_strategy_and_only_the_humans_resume_starts_it_again() -> None:
+    answers: list[bool | None] = [False, True, True, None, False, False]
+    strategy = _Running()
+    actor = Lifecycle(strategy, lambda: answers.pop(0))
+    for _ in range(6):
+        actor.tick()
+    # No answer (the warden restarting after a resume) changes nothing.
+    assert strategy.calls == ["stop", "resume"]
+    # A strategy the node stopped itself is never resumed by the actor.
+    strategy.running = False
+    answers.append(False)
+    actor.tick()
+    assert strategy.calls == ["stop", "resume"]

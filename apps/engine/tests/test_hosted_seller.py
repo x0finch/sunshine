@@ -47,6 +47,8 @@ class Warden:
     canceled: set[str] = field(default_factory=set)
     # The signer's receipts by request id, after the warden's answer.
     receipts: dict[str, list[dict[str, str]]] = field(default_factory=dict)
+    # What the venue holds on the subaccount, as the warden reads it.
+    positions: list[dict[str, str]] = field(default_factory=list)
 
     def approve(self, request_id: str) -> None:
         self.receipts.setdefault(request_id, []).extend(
@@ -123,7 +125,7 @@ class Warden:
         }
 
     def account(self) -> dict[str, Any]:
-        return {"currency": "BTC", "equity": self.equity, "positions": [], "opens": []}
+        return {"currency": "BTC", "equity": self.equity, "positions": self.positions}
 
 
 @dataclass
@@ -256,8 +258,29 @@ def test_a_setting_the_seller_does_not_read_keeps_it_from_starting(seller: Selle
     assert seller.warden.requests == []
 
 
-def test_the_template_names_the_settings_the_seller_reads() -> None:
-    assert frozenset(TEMPLATE["settings"]) == SETTINGS
+def test_the_templates_settings_are_ones_the_seller_reads() -> None:
+    assert frozenset(json.loads(BUNDLE["settings.json"])) <= SETTINGS
+
+
+def test_on_its_first_start_the_seller_takes_the_short_the_venue_holds_as_its_own(
+    seller: Seller,
+) -> None:
+    # The old app sold three of the put before the seller ran on this subaccount.
+    held = {"instrument": f"{seller.put}.OKX", "contracts": "-3", "avg_price": "0.015"}
+    seller.warden.positions.append(held)
+    first = seller.start()
+    seller.wait(lambda: "book" in seller.tables.state)
+    assert json.loads(seller.tables.state["book"]) == {f"{seller.put}.OKX": "-3"}
+    assert any(f"first start: holding -3 {seller.put}.OKX" in s for s in seller.said)
+    # Holding it, it opens nothing beside it.
+    time.sleep(10)
+    assert seller.warden.opens() == []
+    # Restarted, it reads its book from its memory and says nothing of a first start again.
+    first.close()
+    seller.start()
+    time.sleep(10)
+    assert len([s for s in seller.said if "first start" in s]) == 1
+    assert seller.warden.opens() == []
 
 
 STEP_SECS = 3

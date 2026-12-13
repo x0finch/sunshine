@@ -216,9 +216,7 @@ class ItemClient:
         key: Ed25519PrivateKey,
         receipt_key: Ed25519PublicKey,
         env: str,
-        subaccount: str,
         *,
-        slot: str,
         ttl: timedelta = timedelta(minutes=15),
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
@@ -227,11 +225,8 @@ class ItemClient:
         self._key = key
         self._receipt_key = receipt_key
         self._env = env
-        self._subaccount = subaccount
         self._ttl = ttl
         self._now = now
-        # The trade slot of the strategy's approved manifest that each item names.
-        self._slot = slot
         # Read again from the store before the next item whenever a write's fate is unknown.
         self._next_nonce: int | None = None
         self._read_nonce()
@@ -290,15 +285,13 @@ class ItemClient:
         """Sign and write one item; raises DuplicateRequest when `request_id` has one already."""
         nonce = self._read_nonce() if self._next_nonce is None else self._next_nonce
         body: dict[str, Any] = {
-            "version": 2,
+            "version": 3,
             "type": "item",
             "strategy": self._strategy,
-            "slot": self._slot,
             "request_id": request_id,
             "nonce": nonce,
             "expires_at": timestamp(self._now() + self._ttl),
             "env": self._env,
-            "subaccount": self._subaccount,
             "action": dict(action),
         }
         sealed = seal(body, self._key)

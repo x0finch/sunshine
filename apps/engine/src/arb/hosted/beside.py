@@ -71,9 +71,7 @@ class Beside:
     def _operator(self, now: datetime) -> None:
         self._guard.paused = self._tables.paused()
         for asked in self._tables.take_close_requests():
-            self._guard.forced.start(
-                f"operator request by {asked.who}", now, close_request=asked.close_request
-            )
+            self._guard.forced.start(f"operator request by {asked.who}", now, asked=True)
 
     def _publish(self, now: datetime) -> None:
         if self._published_at is not None and now - self._published_at < self._publish_every:

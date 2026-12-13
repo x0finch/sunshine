@@ -203,7 +203,11 @@ def registrations(key: Ed25519PrivateKey) -> dict[str, Any]:
         ],
         "invalid": [
             invalid("a strategy other than the manifest's id", reg(other), by="code"),
-            invalid("one key as both", reg(enable | {"keys": {"trade": "ab" * 32, "read": "ab" * 32}}), by="code"),
+            invalid(
+                "one key as both",
+                reg(enable | {"keys": {"trade": "ab" * 32, "read": "ab" * 32}}),
+                by="code",
+            ),
             invalid(
                 "an id that is not the body's hash", {"id": "00" * 32, "body": enable}, by="code"
             ),
@@ -367,9 +371,7 @@ def limit_changes() -> dict[str, Any]:
             },
             {
                 "name": "a narrower sell band",
-                "limit_change": rec(
-                    body | {"limit": "max_sell_discount_to_mark", "value": "0.01"}
-                ),
+                "limit_change": rec(body | {"limit": "max_sell_discount_to_mark", "value": "0.01"}),
             },
             {
                 "name": "a narrower buy band",

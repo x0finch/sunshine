@@ -12,12 +12,16 @@ What the node can reach is what the confinement leaves:
   order request to the warden. The gate, the `OrderRouter` and the item key are there.
 It has no trading client, no item key, no database and no other network.
 
+Its lifecycle is the platform's (`arb.hosted.lifecycle`): started with the process, stopped
+while it is HALTED and resumed when a human lifts the halt, stopped when the process stops.
+
 A node that cannot connect, and an error in the strategy's `on_start`, end the process; the
 supervisor restarts it with backoff and halts the strategy if it keeps failing.
 """
 
 from __future__ import annotations
 
+import importlib
 import json
 import os
 import sys
@@ -34,10 +38,10 @@ from nautilus_trader.common import CacheConfig, Environment, LogLevel
 from nautilus_trader.config import LoggerConfig
 from nautilus_trader.live import LiveNode
 from nautilus_trader.model import TraderId
-from nautilus_trader.trading import ImportableStrategyConfig
 
 from arb.config import CONFIG_DIR, load_risk
 from arb.hosted.exec_client import CLIENT_NAME, WardenExecConfig, WardenExecutionClientFactory
+from arb.hosted.lifecycle import Lifecycle, asker
 from arb.hosted.relay import Relay
 
 SANDBOX = Path(os.environ.get("HOSTED_SANDBOX", "/sandbox"))
@@ -54,6 +58,14 @@ def config_path(entry: str) -> str:
     `strategy:SellerConfig`.
     """
     return f"{entry}Config"
+
+
+def load_strategy(entry: str, settings: dict[str, Any]) -> Any:
+    """The entry's strategy, configured by its config class from the bundle's settings."""
+    module_name, class_name = entry.split(":")
+    module = importlib.import_module(module_name)
+    config_class = getattr(module, config_path(entry).split(":")[1])
+    return getattr(module, class_name)(config_class(**settings))
 
 
 def build_node(
@@ -112,11 +124,9 @@ def main() -> None:
     )
     # Appended, so the bundle cannot replace a module the runner itself uses.
     sys.path.append(str(SANDBOX / "code"))
-    node.add_strategy_from_config(
-        ImportableStrategyConfig(
-            strategy_path=entry, config_path=config_path(entry), config=settings
-        )
-    )
+    strategy_code = load_strategy(entry, settings)
+    node.add_strategy(strategy_code)
+    node.add_actor(Lifecycle(strategy_code, asker(str(SANDBOX / "sock" / "orders.sock"))))
     try:
         node.run()
     finally:
