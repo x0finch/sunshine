@@ -92,30 +92,42 @@ async function type(locator, text) {
 
 // The key library (#74): one key at a time, trade or read-only. `env` is `sim` for a demo
 // trading key or `live` for a live one (fake-okx.mjs); nobody types which: the key's holder
-// asks OKX and the page shows what it found. Waits until the holder says the key is usable.
+// asks OKX and the page shows what it found. Waits, without reloading, until the page reads
+// again by itself and shows the key usable. A key added with no name (`name` null) is shown
+// under its note at OKX.
 async function addLibraryKey(page, name, role, env, account) {
   await go(page, `${base}/keys`, `Add the ${name} key to the key library`);
   await page.getByRole("button", { name: "添加密钥" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("tab", { name: role === "trade" ? "交易" : "只读", exact: true }).click();
   const prefix = `${env}-${role}-${account}`;
-  await type(dialog.getByLabel("名称", { exact: true }), name);
+  if (name !== null) await type(dialog.getByLabel("名称（可选）", { exact: true }), name);
   await type(dialog.getByLabel("API Key", { exact: true }), prefix);
   await type(dialog.getByLabel("Secret Key", { exact: true }), `${prefix}-secret`);
   await type(dialog.getByLabel("Passphrase（口令）", { exact: true }), `${prefix}-pass`);
   await dialog.getByRole("button", { name: "用通行密钥保存" }).click();
   await dialog.waitFor({ state: "hidden", timeout: 15000 });
+  const shown = name ?? `rehearsal ${account} ${role}`;
   for (let i = 0; i < 45; i++) {
-    await page.reload({ waitUntil: "networkidle" });
-    const row = page.getByRole("row").filter({ hasText: name }).first();
+    const row = page.getByRole("row").filter({ hasText: shown }).first();
     if ((await row.count()) > 0 && /可用/.test(await row.innerText())) {
-      log(`library key ${name}:`, (await row.innerText()).replace(/\s+/g, " "));
+      log(`library key ${shown}:`, (await row.innerText()).replace(/\s+/g, " "));
       return;
     }
     await page.waitForTimeout(2000);
   }
   await page.screenshot({ path: `${dir}/keys-${account}-${role}-failed.png`, fullPage: true });
-  throw new Error(`library key ${name} never became usable`);
+  throw new Error(`library key ${shown} never became usable without a reload`);
+}
+
+// A console-only label, from a ⋯ menu on the key library page: no passkey.
+async function rename(page, menu, name) {
+  await page.getByRole("button", { name: menu }).click();
+  await page.getByRole("menuitem", { name: "重命名" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("名称", { exact: true }).fill(name);
+  await dialog.getByRole("button", { name: "保存" }).click();
+  await dialog.waitFor({ state: "hidden", timeout: 15000 });
 }
 
 // On a reviewed manifest: 启用, the environment and the strategy's two library keys chosen,
@@ -360,7 +372,18 @@ async function darkPass(page, name, shot, ready) {
   const manifestUrl = page.url();
   caption = "4. Add the seller's two demo keys to the key library, one at a time";
   await addLibraryKey(page, "sma 交易", "trade", "sim", "sma");
-  await addLibraryKey(page, "sma 只读", "read", "sim", "sma");
+  // The read-only key with no name: it shows its note at OKX until the human renames it.
+  await addLibraryKey(page, null, "read", "sim", "sma");
+  await rename(page, "rehearsal sma read 的操作", "sma 只读");
+  await page.getByRole("row").filter({ hasText: "sma 只读" }).first().waitFor({ timeout: 15000 });
+  // OKX does not tell a sub-account's own key its name: the human names it here.
+  await rename(page, "448801 的操作", "期权卖方子账户");
+  const heading = page.getByRole("heading", { name: "期权卖方子账户" });
+  await heading.waitFor({ timeout: 15000 });
+  log(
+    "the seller's sub-account named on the key page:",
+    (await heading.locator("..").innerText()).replace(/\s+/g, " "),
+  );
   await page.screenshot({ path: `${dir}/3-keys-sent.png`, fullPage: true });
   await go(page, manifestUrl, "5. Review the seller's manifest, enable it for demo with its two keys");
   await page.screenshot({ path: `${dir}/2-seller-manifest.png`, fullPage: true });

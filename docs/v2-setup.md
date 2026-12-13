@@ -244,15 +244,21 @@ manifests, enabled the same way.
 **Keys first.** In OKX, for each subaccount a strategy will trade on, create two API keys: a
 trade key with Read and Trade only (no Withdraw), bound to the signer's egress IP (or to no
 IP, section 5), and a read-only key with Read only. On the console's **密钥** (keys) page,
-**添加密钥** opens a dialog: choose the permission (权限: trade or read-only), give it a name,
-paste the key and approve with your passkey. The key is encrypted in your browser, a trade key
+**添加密钥** opens a dialog: choose the permission (权限: trade or read-only), optionally give
+it a name, paste the key and approve with your passkey. The key is encrypted in your browser, a trade key
 to the signer and a read-only key to the supervisor, and is never shown again. Each holder
 asks OKX about the key and refuses one of the main account, one that can withdraw, a trade
 key that cannot trade or is not bound as section 5 says, and a read-only key that can trade
-(`contracts/README.md`, "Key library"). The page groups the keys by the subaccount's UID, as
-OKX reported it, and shows each key's environment (模拟盘 or 实盘: its holder asks OKX's live
+(`contracts/README.md`, "Key library"). The page reads again by itself every few seconds while
+a key waits for its holder (for up to three minutes, and only while the tab is shown). A key
+without a name you typed shows its note at OKX once its holder has checked it, before that a
+short form of its id. The page groups the keys by the subaccount's UID, as OKX reported it, and
+shows each key's environment (模拟盘 or 实盘: its holder asks OKX's live
 endpoint first and the demo one when live answers 50101), its state, and the strategy it
-serves. A refusal is shown with its reason. Start with demo-trading keys.
+serves. A refusal is shown with its reason. **重命名** in a key's **⋯** menu, or in a
+group's heading, names the key or the subaccount: a label on this console only, with no
+passkey, that no holder sees. A named subaccount is shown by its name with its UID beside it,
+here and wherever the console shows a strategy's subaccount. Start with demo-trading keys.
 
 **A new strategy.** On the console's **策略** (strategies) page, **新建策略** (new strategy)
 opens the template form in a dialog (**从模板新建**, new from template). It takes the
@@ -268,7 +274,7 @@ review page offers **启用** (enable). Read the page (below), then press it. Th
   enabled strategy;
 - **只读密钥**: a read-only key of the same subaccount (the list offers only those);
 
-and shows the **子账户 UID** both belong to. The subaccount a strategy trades on is the one
+and shows the **子账户** both belong to. The subaccount a strategy trades on is the one
 its keys belong to; one subaccount serves one enabled strategy at a time. **用通行密钥启用**
 (or **用通行密钥启用实盘**) signs the enable with your passkey. The signer and the supervisor
 each verify it, ask OKX again about their key (its permissions, bound IPs and that it is of
@@ -378,7 +384,8 @@ are. The console's text is Chinese; labels are quoted here as the pages show the
   the reason. Pointing at it, focusing it or tapping it fans the cards out over the list; a
   second click, Enter or tap (**查看并恢复**) opens a dialog that lists every tightened state
   with **恢复交易** or **恢复签名机**, which asks again and then for your passkey.
-- **密钥** is the key library: one group per subaccount UID, each key a row with its name,
+- **密钥** is the key library: one group per subaccount (its name, else its UID), each key a
+  row with its name,
   **交易** or **只读**, where it is held (签名机 or 引擎), its environment, its state and
   fingerprint, the strategy it serves, and a refusal reason if its holder refused it.
 - **Agents** lists the identities with their id, scopes, expiry, last use and state;
