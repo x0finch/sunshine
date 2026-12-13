@@ -7,38 +7,14 @@ import { errors, validator } from "./schema.ts";
 
 export const MAX_BUNDLE_BYTES = 1_048_576;
 
-export interface KeySlot {
-  slot: string;
-  venue: "okx";
-  permission: "trade" | "read";
-}
-
-export interface ManifestLimits {
-  instruments: string[];
-  max_size: string;
-  price_band: string;
-  max_orders_per_day: number;
-  max_open_contracts: string;
-  max_notional: string;
-}
-
+/** A strategy's description (manifest.schema.json): with code it is hosted, without remote. */
 export interface Manifest {
-  version: 1;
+  version: 2;
   type: "strategy_manifest";
   id: string;
   title: string;
   description: string;
-  mode: "hosted" | "remote";
-  subaccount: string;
-  /** The venue's uid of that subaccount; a key whose uid differs is refused. */
-  subaccount_uid: string;
   code?: { hash: string; entry: string };
-  settings_hash?: string;
-  risk: { name: string; hash: string };
-  keys: KeySlot[];
-  limits: ManifestLimits;
-  hosts: string[];
-  previous: string | null;
 }
 
 export interface CodeBundle {
@@ -47,21 +23,25 @@ export interface CodeBundle {
   files: Record<string, string>;
 }
 
-export interface EnableV2 {
-  version: 2;
+export interface Enable {
+  version: 3;
   type: "strategy_registration";
   action: "enable";
   strategy: string;
   /** Chosen by the human who signs it: where the strategy's orders go. */
   env: "demo" | "live";
   manifest: Manifest;
+  /** Library key ids: the trade key the signer holds, the read-only key the supervisor holds. */
+  keys: { trade: string; read: string };
+  /** The venue uid of the subaccount both keys belong to. */
+  subaccount_uid: string;
   item_public_key: string;
   nonce: string;
   expires_at: string;
 }
 
-export interface DisableV2 {
-  version: 2;
+export interface Disable {
+  version: 3;
   type: "strategy_registration";
   action: "disable";
   strategy: string;
@@ -70,14 +50,15 @@ export interface DisableV2 {
   expires_at: string;
 }
 
-export type RegistrationV2Body = EnableV2 | DisableV2;
+export type RegistrationBody = Enable | Disable;
 
 const isManifestSchema = validator<Manifest>("manifest");
 const isBundleSchema = validator<CodeBundle>("code_bundle");
-const isRegistrationV2Schema = validator<{ id: string; body: RegistrationV2Body }>(
-  "registration.v2",
-);
+const isRegistrationSchema = validator<{ id: string; body: RegistrationBody }>("registration.v3");
 const isOrderRequestSchema = validator("order_request");
+
+/** Hosted strategies bring code that runs on the service; remote ones send order requests. */
+export const isHosted = (m: Manifest): boolean => m.code !== undefined;
 
 /** A passkey-approved resume of the engine's trading state or of the signer (resume.schema.json). */
 export type ResumeBody =
@@ -108,38 +89,15 @@ export function resumeProblems(r: unknown): string[] {
   return bodyHash({ ...r.body }) === r.id ? [] : ["id: not the hash of the body"];
 }
 
-/** A human's passkey-signed request to close one strategy's positions now (close_request.schema.json). */
-export interface CloseRequestBody {
-  version: 1;
-  type: "close_request";
-  strategy: string;
-  positions: { instrument: string; side: "long" | "short"; contracts: string }[];
-  nonce: string;
-  expires_at: string;
-}
-const isCloseRequestSchema = validator<{ id: string; body: CloseRequestBody }>("close_request");
-
 /**
- * Empty when the close request is well formed and its id is its body's hash. Beyond the schema:
- * each instrument once, and no position of zero contracts.
+ * A human's passkey-signed pause or resume of one strategy's new positions, or a close of all it
+ * holds (pause_request.schema.json).
  */
-export function closeRequestProblems(r: unknown): string[] {
-  if (!isCloseRequestSchema(r)) return [errors(isCloseRequestSchema)];
-  if (bodyHash({ ...r.body }) !== r.id) return ["id: not the hash of the body"];
-  const instruments = r.body.positions.map((p) => p.instrument);
-  if (new Set(instruments).size !== instruments.length) return ["positions: an instrument repeats"];
-  if (r.body.positions.some((p) => /^0(\.0*)?$/.test(p.contracts))) {
-    return ["positions: zero contracts"];
-  }
-  return [];
-}
-
-/** A human's passkey-signed pause or resume of one strategy's new positions (pause_request.schema.json). */
 export interface PauseRequestBody {
   version: 1;
   type: "pause_request";
   strategy: string;
-  action: "pause" | "resume";
+  action: "pause" | "resume" | "close";
   nonce: string;
   expires_at: string;
 }
@@ -151,22 +109,21 @@ export function pauseRequestProblems(r: unknown): string[] {
   return bodyHash({ ...r.body }) === r.id ? [] : ["id: not the hash of the body"];
 }
 
-/** The manifest's numeric limits, the ones a human may tune below the approved value (#72). */
+/** The risk gate's limits a human may set below their caps in config/risk.yaml. */
 export const TUNABLE = [
-  "max_size",
-  "price_band",
+  "max_leverage",
+  "max_open_cycles_per_day",
   "max_orders_per_day",
-  "max_open_contracts",
-  "max_notional",
+  "max_sell_discount_to_mark",
+  "max_buy_premium_to_mark",
 ] as const;
 export type Tunable = (typeof TUNABLE)[number];
 
 /** A human's change to one limit of one live strategy (limit_change.schema.json). */
 export interface LimitChangeBody {
-  version: 1;
+  version: 2;
   type: "limit_change";
   strategy: string;
-  manifest: string;
   limit: Tunable;
   value: string;
   nonce: string;
@@ -183,16 +140,9 @@ export function limitChangeProblems(r: unknown): string[] {
 export const manifestHash = (m: Manifest): string => bodyHash({ ...m });
 export const bundleHash = (b: CodeBundle): string => bodyHash({ ...b });
 
-export const tradeSlots = (m: Manifest): string[] =>
-  m.keys.filter((k) => k.permission === "trade").map((k) => k.slot);
-export const readSlots = (m: Manifest): string[] =>
-  m.keys.filter((k) => k.permission === "read").map((k) => k.slot);
-
 /** Empty when the manifest is approvable as far as its own text goes. */
 export function manifestProblems(m: unknown): string[] {
-  if (!isManifestSchema(m)) return [errors(isManifestSchema)];
-  const slots = m.keys.map((k) => k.slot);
-  return new Set(slots).size === slots.length ? [] : ["keys: slot names repeat"];
+  return isManifestSchema(m) ? [] : [errors(isManifestSchema)];
 }
 
 export function bundleProblems(b: unknown): string[] {
@@ -202,44 +152,37 @@ export function bundleProblems(b: unknown): string[] {
 }
 
 /** Empty when the registration is well formed and its id is its body's hash. */
-export function registrationV2Problems(r: unknown): string[] {
-  if (!isRegistrationV2Schema(r)) return [errors(isRegistrationV2Schema)];
+export function registrationProblems(r: unknown): string[] {
+  if (!isRegistrationSchema(r)) return [errors(isRegistrationSchema)];
   const problems: string[] = [];
   if (bodyHash({ ...r.body }) !== r.id) problems.push("id: not the hash of the body");
   if (r.body.action === "enable") {
-    problems.push(...manifestProblems(r.body.manifest).map((p) => `manifest/${p}`));
     if (r.body.manifest.id !== r.body.strategy) {
       problems.push("strategy: differs from the manifest's id");
     }
+    if (r.body.keys.trade === r.body.keys.read) problems.push("keys: one key as both");
   }
   return problems;
 }
 
 /**
  * Why an enable's `subaccount_uid` is not its strategy's to use, or null. `held` is what the
- * reader itself holds: the manifest last approved for each strategy, live or taken off. A uid is
- * the account every key check compares with, so two strategies on one uid would share keys and
- * positions whatever their subaccount names; a new version keeps the uid its strategy was
- * approved on.
+ * reader itself holds: the uid of each strategy enabled now. A uid is the account the venue
+ * holds positions in, so two strategies on one uid would each see the other's positions.
  */
 export function subaccountUidProblem(
-  manifest: Manifest,
-  held: Readonly<Record<string, Manifest>>,
+  enable: Pick<Enable, "strategy" | "subaccount_uid">,
+  held: Readonly<Record<string, string>>,
 ): string | null {
-  const { subaccount_uid: uid, id: strategy } = manifest;
-  const own = Object.hasOwn(held, strategy) ? held[strategy] : undefined;
-  if (own !== undefined && own.subaccount_uid !== uid) {
-    return `${strategy} trades in subaccount uid ${own.subaccount_uid}; a new subaccount is a new strategy`;
-  }
-  for (const [name, other] of Object.entries(held)) {
-    if (name !== strategy && other.subaccount_uid === uid) {
+  for (const [name, uid] of Object.entries(held)) {
+    if (name !== enable.strategy && uid === enable.subaccount_uid) {
       return `subaccount uid ${uid} belongs to ${name}`;
     }
   }
   return null;
 }
 
-/** An envelope as library_key.schema.json defines it (the format of key request version 2). */
+/** An envelope as library_key.schema.json defines it. */
 export interface LibraryEnvelope {
   recipient: "signer" | "supervisor";
   epk: string;
@@ -306,53 +249,6 @@ export function openedKeyProblem(body: LibraryKeyAdd, apiKey: string): string | 
     : "key_id: not the hash of the API key in the envelope";
 }
 
-export interface KeyBindingBody {
-  version: 1;
-  type: "key_binding";
-  strategy: string;
-  subaccount: string;
-  subaccount_uid: string;
-  /** Hash of the approved manifest whose slots these are. */
-  manifest: string;
-  /** Slot name to library key id. */
-  keys: Record<string, string>;
-  nonce: string;
-  expires_at: string;
-}
-
-const isKeyBindingSchema = validator<{ id: string; body: KeyBindingBody }>("key_binding");
-
-/**
- * Empty when the binding is well formed as far as the record goes. One key fills one slot, so a
- * key is never in use under two names.
- */
-export function keyBindingProblems(b: unknown): string[] {
-  if (!isKeyBindingSchema(b)) return [errors(isKeyBindingSchema)];
-  const problems: string[] = [];
-  if (bodyHash({ ...b.body }) !== b.id) problems.push("id: not the hash of the body");
-  const keys = Object.values(b.body.keys);
-  if (new Set(keys).size !== keys.length) problems.push("keys: one key in two slots");
-  return problems;
-}
-
-/** Why a binding is not for `manifest`, the one the reader holds as approved, or null. */
-export function bindingManifestProblem(body: KeyBindingBody, manifest: Manifest): string | null {
-  if (body.manifest !== manifestHash(manifest)) return "manifest: not the approved manifest";
-  const own = {
-    strategy: manifest.id,
-    subaccount: manifest.subaccount,
-    subaccount_uid: manifest.subaccount_uid,
-  } as const;
-  for (const field of ["strategy", "subaccount", "subaccount_uid"] as const) {
-    if (body[field] !== own[field]) return `${field}: not the manifest's`;
-  }
-  const slots = new Set(manifest.keys.map((k) => k.slot));
-  for (const slot of Object.keys(body.keys).sort()) {
-    if (!slots.has(slot)) return `keys: ${slot} is not a slot of the manifest`;
-  }
-  return null;
-}
-
 /** What a holder reports about a library key (library_status.schema.json). */
 export interface LibraryStatus {
   version: 1;
@@ -374,7 +270,7 @@ export interface LibraryStatus {
     /** The environment whose endpoint answered; absent before 2026-12-12. */
     env?: "demo" | "live";
   } | null;
-  bound: { strategy: string; slot: string } | null;
+  bound: { strategy: string } | null;
 }
 
 const isLibraryStatusSchema = validator<LibraryStatus>("library_status");
@@ -392,11 +288,9 @@ export function orderRequestProblems(r: unknown): string[] {
 export const schemaAccepts = {
   manifest: (m: unknown) => isManifestSchema(m),
   code_bundle: (b: unknown) => isBundleSchema(b),
-  "registration.v2": (r: unknown) => isRegistrationV2Schema(r),
+  "registration.v3": (r: unknown) => isRegistrationSchema(r),
   resume: (r: unknown) => isResumeSchema(r),
-  close_request: (r: unknown) => isCloseRequestSchema(r),
   pause_request: (r: unknown) => isPauseRequestSchema(r),
   limit_change: (r: unknown) => isLimitChangeSchema(r),
   library_key: (r: unknown) => isLibraryKeySchema(r),
-  key_binding: (b: unknown) => isKeyBindingSchema(b),
 };

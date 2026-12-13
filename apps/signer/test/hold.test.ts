@@ -30,6 +30,12 @@ async function held(make = () => w.open()): Promise<string> {
   return id;
 }
 
+/** A close of a short of 12 the venue holds, approved and in its hold. */
+const heldClose = () => {
+  w.venue.positions.set(INSTRUMENT, "-12");
+  return held(() => w.submit({ kind: "close", order: order({ side: "buy", price: "0.017" }) }));
+};
+
 describe("the hold", () => {
   it("sends nothing to the venue before it ends: open, reprice and close alike", async () => {
     const open = await held();
@@ -54,7 +60,7 @@ describe("the hold", () => {
     w.venue.fill(clientOrderId(reprice), "12", true);
     await s.tick();
     const close = await held(() =>
-      w.submit({ kind: "close", parent: reprice, order: order({ side: "buy", price: "0.017" }) }),
+      w.submit({ kind: "close", order: order({ side: "buy", price: "0.017" }) }),
     );
     const placed = w.venue.placed().length;
     later(HOLD - 1000);
@@ -141,9 +147,9 @@ describe("the hold", () => {
     expect(w.telegram.answers()).toEqual(["正在下单"]);
   });
 
-  it("place now gives rejected and calls no venue when the rules fail", async () => {
-    const id = await held();
-    w.venue.marks.set(INSTRUMENT, "0.03");
+  it("place now gives rejected and calls no venue when the venue's position no longer covers it", async () => {
+    const id = await heldClose();
+    w.venue.positions.set(INSTRUMENT, "0");
     await w.tap("now", id);
     await s.tick();
     expect(w.statuses(id)).toEqual(["accepted", "rejected"]);
@@ -186,9 +192,9 @@ describe("the hold", () => {
     expect(w.venue.calls.filter((c) => c.startsWith("cancel"))).toEqual([]);
   });
 
-  it("a rule that fails when it ends gives rejected", async () => {
-    const id = await held();
-    w.venue.marks.set(INSTRUMENT, "0.03");
+  it("a close the venue's position no longer covers when it ends gives rejected", async () => {
+    const id = await heldClose();
+    w.venue.positions.set(INSTRUMENT, "0");
     later(HOLD);
     await s.tick();
     expect(w.statuses(id)).toEqual(["accepted", "rejected"]);

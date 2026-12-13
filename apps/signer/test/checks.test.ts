@@ -10,9 +10,13 @@ const vectors = JSON.parse(
 ) as { test_private_key_seed: string; test_public_key: string; cases: { body: ItemBody }[] };
 const KEY = privateKeyFromSeedHex(vectors.test_private_key_seed);
 const OPEN = vectors.cases[0]!.body;
-// What version 1 sent: no slot and no request id.
-const { slot: _slot, request_id: _request, ...V1_REST } = OPEN;
-const V1_OPEN = { ...V1_REST, version: 1 } as ItemBody;
+// What version 2 sent: a slot and a subaccount.
+const V2_OPEN = {
+  ...OPEN,
+  version: 2,
+  slot: "main-trade",
+  subaccount: "sma",
+} as unknown as ItemBody;
 const NOW = new Date("2026-12-08T09:00:00Z");
 
 function context(
@@ -21,9 +25,7 @@ function context(
 ): CheckContext {
   const reg: Registration = {
     publicKey: publicKeyFromHex(vectors.test_public_key),
-    subaccount: "sma-strike",
     nextNonce: 7,
-    slots: ["main-trade"],
     env: "demo",
     ...over,
   };
@@ -59,19 +61,12 @@ describe("checkItem", () => {
     expect(reason(seal(OPEN, KEY), other)).toMatch(/signature/);
   });
 
-  it("refuses a version 1 item, and every item of a strategy registered by version 1", () => {
-    expect(reason(seal(V1_OPEN, KEY))).toBe(RETIRED);
-    expect(reason(seal(OPEN, KEY), context({ slots: null }))).toBe(RETIRED);
+  it("refuses an item of version 1 or 2", () => {
+    expect(reason(seal(V2_OPEN, KEY))).toBe(RETIRED);
+    expect(reason(seal({ ...V2_OPEN, version: 1 } as unknown as ItemBody, KEY))).toBe(RETIRED);
   });
 
-  it("takes only a trade slot of the strategy's manifest", () => {
-    expect(reason(seal({ ...OPEN, slot: "spare-trade" }, KEY))).toMatch(/not a trade slot/);
-    expect(reason(seal(OPEN, KEY), context({ slots: ["spare-trade"] }))).toMatch(
-      /not a trade slot/,
-    );
-  });
-
-  it("rejects replays, gaps, other environments, other subaccounts and expired items", () => {
+  it("rejects replays, gaps, other environments and expired items", () => {
     expect(reason(seal(OPEN, KEY), context({ nextNonce: 8 }))).toMatch(/nonce 7, expected 8/);
     expect(reason(seal(OPEN, KEY), context({ nextNonce: 6 }))).toMatch(/nonce/);
     expect(reason(seal({ ...OPEN, env: "live" }, KEY))).toMatch(
@@ -80,7 +75,6 @@ describe("checkItem", () => {
     expect(reason(seal(OPEN, KEY), context({ env: "live" }))).toMatch(
       /item is for demo, SmaStrike-001 is enabled for live/,
     );
-    expect(reason(seal({ ...OPEN, subaccount: "other" }, KEY))).toMatch(/subaccount/);
     expect(reason(seal({ ...OPEN, expires_at: "2026-12-08T09:00:00Z" }, KEY))).toBe("expired");
   });
 
@@ -90,11 +84,6 @@ describe("checkItem", () => {
     approved: true,
     live: true,
     waiting: false,
-    filled: "12",
-    side: "sell",
-    instrument: "BTC-USD-261218-92000-P",
-    opens: true,
-    slot: "main-trade",
   };
   const withParent = (p: Partial<Parent> = {}) => context({}, { [parentId]: { ...parent, ...p } });
   const reprice: ItemBody = {
@@ -102,15 +91,14 @@ describe("checkItem", () => {
     request_id: "req-0008",
     action: { kind: "reprice", parent: parentId, price: "0.015" },
   };
-  const close = (size: string, side: "buy" | "sell" = "buy"): ItemBody => ({
+  const close: ItemBody = {
     ...OPEN,
     request_id: "req-0009",
     action: {
       kind: "close",
-      parent: parentId,
-      order: { instrument: "BTC-USD-261218-92000-P", side, size, price: "0.02" },
+      order: { instrument: "BTC-USD-261218-92000-P", side: "buy", size: "12", price: "0.02" },
     },
-  });
+  };
 
   it("ties reprices, cancels and closes to an approved parent of the same strategy", () => {
     expect(reason(seal(reprice, KEY), withParent())).toBe("ok");
@@ -122,10 +110,8 @@ describe("checkItem", () => {
     expect(reason(seal(reprice, KEY), withParent({ live: false }))).toMatch(/no live order/);
   });
 
-  it("lets a close only reduce what the parent filled", () => {
-    expect(reason(seal(close("12"), KEY), withParent({ live: false }))).toBe("ok");
-    expect(reason(seal(close("12.5"), KEY), withParent())).toMatch(/exceeds/);
-    expect(reason(seal(close("1", "sell"), KEY), withParent())).toMatch(/against/);
+  it("takes a close that names no parent: the venue's position bounds it, not an open", () => {
+    expect(reason(seal(close, KEY))).toBe("ok");
   });
 });
 

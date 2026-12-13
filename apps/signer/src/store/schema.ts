@@ -11,7 +11,6 @@ import {
   index,
   jsonb,
   pgTable,
-  primaryKey,
   text,
   timestamp,
   unique,
@@ -115,26 +114,9 @@ export const resumes = pgTable("resumes", {
 });
 
 /**
- * A human's passkey-signed request to close one strategy's positions now
- * (close_request.schema.json), as the console stores it (#72). The signer verifies the passkey
- * itself and holds it; once in effect it places that strategy's closes that name it.
- */
-export const closeRequests = pgTable("close_requests", {
-  pos: bigserial("pos", { mode: "number" }).primaryKey(),
-  id: char("id", { length: 64 }).notNull().unique(),
-  strategy: text("strategy").notNull(),
-  body: jsonb("body").notNull(),
-  credentialId: text("credential_id").notNull(),
-  authenticatorData: text("authenticator_data").notNull(),
-  clientDataJson: text("client_data_json").notNull(),
-  signature: text("signature").notNull(),
-  submittedAt: timestamp("submitted_at", { withTimezone: true }).notNull().defaultNow(),
-});
-
-/**
- * A human's passkey-signed request to pause or resume one strategy's new positions
- * (pause_request.schema.json), as the console stores it (#72). Only the supervisor reads it: it
- * verifies the passkey itself, holds it, and writes strategy_pause in the main database.
+ * A human's passkey-signed request to pause or resume one strategy's new positions, or to close
+ * all it holds (pause_request.schema.json), as the console stores it. Only the supervisor reads
+ * it: it verifies the passkey itself, holds it, and writes strategy_pause in the main database.
  */
 export const pauseRequests = pgTable("pause_requests", {
   pos: bigserial("pos", { mode: "number" }).primaryKey(),
@@ -180,10 +162,10 @@ export const requestOutcomes = pgTable(
 );
 
 /**
- * A human's change to one limit of one live strategy (limit_change.schema.json, #72). The
- * console appends it; only the signer reads it. A change that lowers the limit in force comes
- * without a passkey assertion and applies at once; a raise carries one, and the signer verifies
- * it and holds it with undo. The signer refuses an unsigned change that would raise.
+ * A human's change to one limit of one live strategy's risk gate (limit_change.schema.json). The
+ * console appends it; only the supervisor reads it. A change that lowers the limit in force comes
+ * without a passkey assertion and applies at once; a raise carries one, and the supervisor
+ * verifies it and holds it with undo. It refuses an unsigned change that would raise.
  */
 export const limitChanges = pgTable(
   "limit_changes",
@@ -202,33 +184,6 @@ export const limitChanges = pgTable(
     check(
       "limit_changes_shape",
       sql`${t.body}->>'type' = 'limit_change' AND ${t.strategy} = ${t.body}->>'strategy' AND num_nulls(${t.credentialId}, ${t.authenticatorData}, ${t.clientDataJson}, ${t.signature}) IN (0, 4)`,
-    ),
-  ],
-);
-
-/**
- * The value in force of each tunable limit of each live strategy, as the signer reports it
- * (#72): written by the signer only, at start and on every change, and read by the console,
- * which shows it and never works it out itself. `manifest` names the live version it belongs
- * to; `request` the change that set it and `set_at` when, both null while the manifest's own
- * value is in force.
- */
-export const limitsInForce = pgTable(
-  "limits_in_force",
-  {
-    strategy: text("strategy").notNull(),
-    limit: text("limit").notNull(),
-    manifest: char("manifest", { length: 64 }).notNull(),
-    value: text("value").notNull(),
-    setBy: text("set_by").notNull(),
-    request: char("request", { length: 64 }),
-    setAt: timestamp("set_at", { withTimezone: true }),
-  },
-  (t) => [
-    primaryKey({ columns: [t.strategy, t.limit] }),
-    check(
-      "limits_in_force_shape",
-      sql`${t.limit} IN ('max_size', 'price_band', 'max_orders_per_day', 'max_open_contracts', 'max_notional') AND ${t.setBy} IN ('manifest', 'console', 'passkey') AND (${t.setBy} = 'manifest') = (${t.request} IS NULL) AND (${t.setBy} = 'manifest') = (${t.setAt} IS NULL)`,
     ),
   ],
 );
@@ -280,8 +235,8 @@ export const libraryStatus = pgTable(
     acctType: text("acct_type"),
     // The environment whose endpoint answered; null for a row written before 2026-12-12.
     env: text("env"),
+    // The enabled strategy whose trade key it is.
     boundStrategy: text("bound_strategy"),
-    boundSlot: text("bound_slot"),
   },
   (t) => [
     check("library_status_holder", sql`${t.holder} = 'signer' AND ${t.venue} = 'okx'`),
@@ -304,7 +259,7 @@ export const libraryStatus = pgTable(
     ),
     check(
       "library_status_bound",
-      sql`num_nulls(${t.boundStrategy}, ${t.boundSlot}) IN (0, 2) AND (${t.state} NOT IN ('refused', 'removed') OR ${t.boundStrategy} IS NULL)`,
+      sql`${t.state} NOT IN ('refused', 'removed') OR ${t.boundStrategy} IS NULL`,
     ),
   ],
 );

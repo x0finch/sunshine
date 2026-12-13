@@ -1,22 +1,15 @@
-// Trade keys at rest: AES-256-GCM under the master key, in the signer's own database. The
-// master key never enters the database; the item store and every other component only ever
-// see the browser's envelopes.
+// Trade keys at rest: AES-256-GCM under the master key, in the signer's own database
+// (library_keys). The master key never enters the database; the item store and every other
+// component only ever see the browser's envelopes.
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import type { ApiKey } from "./intake.ts";
-import { fingerprint } from "./intake.ts";
-import type { StateDb, VaultEntry, VaultPut } from "./state/db.ts";
+import type { StateDb } from "./state/db.ts";
 
+/** Passkey-signed request ids already used, until they expire: each request acts once. */
 export interface Vault {
-  get(subaccount: string): Promise<ApiKey | null>;
-  put(subaccount: string, key: ApiKey, request: string, expiresAt: string): Promise<void>;
-  /** The key sealed for storing, to commit with what else the signer writes about it. */
-  sealed(subaccount: string, key: ApiKey, request: string, expiresAt: string): VaultPut;
-  /** Stores a key sealed by `sealed`, alone. */
-  store(put: VaultPut): Promise<void>;
   used(request: string): Promise<boolean>;
-  /** Marks a request used without storing anything: it can never be applied. */
+  /** Marks a request used: it can never be applied again. */
   markUsed(request: string, expiresAt: string): Promise<void>;
-  fingerprints(): Promise<Record<string, string>>;
 }
 
 export function masterKey(hex: string): Buffer {
@@ -25,8 +18,8 @@ export function masterKey(hex: string): Buffer {
   return master;
 }
 
-/** The subaccount is bound in as associated data, so entries cannot be swapped. */
-export function sealKey(master: Buffer, key: ApiKey, subaccount: string) {
+/** The key's name is bound in as associated data, so entries cannot be swapped. */
+function sealKey(master: Buffer, key: ApiKey, subaccount: string) {
   const iv = randomBytes(12);
   const c = createCipheriv("aes-256-gcm", master, iv);
   c.setAAD(Buffer.from(subaccount));
@@ -43,11 +36,7 @@ function openKey(master: Buffer, e: { iv: string; ct: string }, subaccount: stri
   return JSON.parse(text.toString("utf8")) as ApiKey;
 }
 
-/**
- * A library key's associated data: its key id, under a prefix no `vault_keys` name can carry (a
- * slot name is at most 32 characters, a key id 64), so a sealed key opens only as the key its
- * row names.
- */
+/** A library key's associated data: its key id, so a sealed key opens only as the key its row names. */
 const libraryAad = (keyId: string): string => `library/${keyId}`;
 
 export function sealLibraryKey(master: Buffer, key: ApiKey, keyId: string) {
@@ -64,37 +53,9 @@ export function openLibraryKey(
 
 export class DbVault implements Vault {
   private readonly db: StateDb;
-  private readonly master: Buffer;
-  private readonly now: () => Date;
 
-  constructor(db: StateDb, masterHex: string, now: () => Date = () => new Date()) {
+  constructor(db: StateDb) {
     this.db = db;
-    this.master = masterKey(masterHex);
-    this.now = now;
-  }
-
-  async get(subaccount: string): Promise<ApiKey | null> {
-    const e = (await this.db.vaultEntries())[subaccount];
-    return e === undefined ? null : openKey(this.master, e, subaccount);
-  }
-
-  async put(subaccount: string, key: ApiKey, request: string, expiresAt: string): Promise<void> {
-    await this.db.vaultPut(this.sealed(subaccount, key, request, expiresAt));
-  }
-
-  async store(put: VaultPut): Promise<void> {
-    await this.db.vaultPut(put);
-  }
-
-  sealed(subaccount: string, key: ApiKey, request: string, expiresAt: string): VaultPut {
-    const now = this.now();
-    const entry: VaultEntry = {
-      ...sealKey(this.master, key, subaccount),
-      fingerprint: fingerprint(key.apiKey),
-      request,
-      storedAt: now.toISOString(),
-    };
-    return { subaccount, entry, expiresAt, now };
   }
 
   used(request: string): Promise<boolean> {
@@ -103,10 +64,5 @@ export class DbVault implements Vault {
 
   markUsed(request: string, expiresAt: string): Promise<void> {
     return this.db.vaultMarkUsed(request, expiresAt);
-  }
-
-  async fingerprints(): Promise<Record<string, string>> {
-    const entries = await this.db.vaultEntries();
-    return Object.fromEntries(Object.entries(entries).map(([s, e]) => [s, e.fingerprint]));
   }
 }

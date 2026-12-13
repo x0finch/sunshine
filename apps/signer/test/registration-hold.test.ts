@@ -1,27 +1,36 @@
-// B8: a strategy registration (enable or disable) is held like an approved item before the
+// A strategy registration (enable or disable) is held like an approved item before the
 // signer applies it, with the same two buttons. Here the strategy is known only by registration.
-import { createPublicKey, generateKeyPairSync } from "node:crypto";
+import { generateKeyPairSync } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 import { clientOrderId } from "../src/codec.ts";
 import { manifestHash } from "../src/contracts.ts";
 import { shortCode } from "../src/shortcode.ts";
-import type { Signer, StrategyConfig } from "../src/signer.ts";
-import { MANIFEST, order, rawHex, strategyKey, world } from "./helpers/world.ts";
+import type { Signer } from "../src/signer.ts";
+import { MANIFEST, TRADE_KEY, UID, order, rawHex, strategyKey, world } from "./helpers/world.ts";
 import type { World } from "./helpers/world.ts";
 
 const HOLD = 10_000;
-// A second strategy, from the deploy config: its items must not wait for SmaStrike-001's enable.
+// A second strategy, enabled before: its items must not wait for SmaStrike-001's enable.
 const otherKey = generateKeyPairSync("ed25519").privateKey;
-const OTHER: [string, StrategyConfig] = [
-  "Other-1",
-  { publicKey: createPublicKey(otherKey), subaccount: "oth", slots: ["main-trade"], env: "demo" },
-];
 
 let w: World;
 let s: Signer;
 beforeEach(async () => {
   w = await world();
-  s = w.signer({ holdMs: HOLD, strategies: new Map([OTHER]) });
+  // SmaStrike-001 taken off earlier; Other-1 live on a subaccount of its own.
+  await w.db.commit({
+    registry: {
+      "SmaStrike-001": null,
+      "Other-1": {
+        publicKey: rawHex(otherKey),
+        manifest: { ...MANIFEST, id: "Other-1" },
+        env: "demo",
+        tradeKey: "99".repeat(32),
+        uid: "448877",
+      },
+    },
+  });
+  s = w.signer({ holdMs: HOLD });
   await s.start();
 });
 
@@ -40,61 +49,15 @@ async function registered(): Promise<boolean> {
 }
 
 describe("an enable", () => {
-  it("shows what it puts live, limits included, and no key material", async () => {
-    const plain = w.register("enable");
+  it("shows in one sentence what it puts live, and no key material", async () => {
+    const reg = w.register("enable");
     await s.tick();
-    await w.tap("now", plain);
-    await s.tick();
-    const limited = w.register("enable", {
-      limits: {
-        instruments: ["BTC-USD-261218-"],
-        max_size: "5",
-        price_band: "0.05",
-        max_orders_per_day: 3,
-      },
-    });
-    await s.tick();
-    // What the second enable carries: the manifest with those limits, replacing the first.
-    const narrowed = {
-      ...MANIFEST,
-      limits: {
-        ...MANIFEST.limits,
-        instruments: ["BTC-USD-261218-"],
-        max_size: "5",
-        price_band: "0.05",
-        max_orders_per_day: 3,
-      },
-      previous: manifestHash(MANIFEST),
-    };
     await w.bot.idle();
     const confirmations = w.telegram.calls
       .filter((c) => c.params.reply_markup !== undefined)
       .map((c) => String(c.params.text));
     expect(confirmations).toEqual([
-      [
-        `启用策略（模拟盘）${shortCode(plain)}`,
-        "策略 SmaStrike-001 · 子账户 sma（UID 448801）",
-        "模式 远程（订单经 MCP 提交）",
-        `策略描述 ${shortCode(manifestHash(MANIFEST))}`,
-        "交易密钥槽 main-trade",
-        "限额 品种前缀 BTC-USD-",
-        "限额 单笔最大 20 张 · 价格带 0.2",
-        "限额 每日开仓 1000 单（UTC）",
-        "限额 累计持仓 100000 张 · 累计名义 100000（币）",
-        "已验证。10 秒后生效，可撤销或立即生效。",
-      ].join("\n"),
-      [
-        `启用策略（模拟盘）${shortCode(limited)}`,
-        "策略 SmaStrike-001 · 子账户 sma（UID 448801）",
-        "模式 远程（订单经 MCP 提交）",
-        `策略描述 ${shortCode(manifestHash(narrowed))}`,
-        "交易密钥槽 main-trade",
-        "限额 品种前缀 BTC-USD-261218-",
-        "限额 单笔最大 5 张 · 价格带 0.05",
-        "限额 每日开仓 3 单（UTC）",
-        "限额 累计持仓 100000 张 · 累计名义 100000（币）",
-        "已验证。10 秒后生效，可撤销或立即生效。",
-      ].join("\n"),
+      `启用 SmaStrike-001（模拟盘）：策略描述 ${shortCode(manifestHash(MANIFEST))}，远程策略，交易密钥 ${TRADE_KEY.slice(0, 12)}，子账户 UID ${UID}（${shortCode(reg)}），10 秒后生效，可撤销或立即生效。`,
     ]);
     for (const text of confirmations) expect(text).not.toContain(rawHex(strategyKey));
   });
@@ -116,7 +79,7 @@ describe("an enable", () => {
     await w.bot.idle();
     expect(w.telegram.sent().filter((t) => t.includes("待批准"))).toHaveLength(1);
     expect(w.telegram.edits()[0]?.text).toBe(
-      `${shortCode(reg)}\n已生效：SmaStrike-001 is live on sma`,
+      `${shortCode(reg)} 已生效：SmaStrike-001 is live on uid ${UID}`,
     );
   });
 
@@ -130,7 +93,7 @@ describe("an enable", () => {
     expect(w.statuses(id)).toEqual(["rejected"]);
     expect(detail(id)).toBe("strategy SmaStrike-001 is not registered");
     later(HOLD);
-    const again = w.signer({ holdMs: HOLD, strategies: new Map([OTHER]) });
+    const again = w.signer({ holdMs: HOLD });
     await again.start();
     await again.tick();
     s = again;
@@ -144,7 +107,7 @@ describe("an enable", () => {
     await s.tick();
     const other = w.submit(
       { kind: "open", order: order() },
-      { strategy: "Other-1", subaccount: "oth", nonce: 0 },
+      { strategy: "Other-1", nonce: 0 },
       otherKey,
     );
     await s.tick();
@@ -157,7 +120,7 @@ describe("an enable", () => {
     const id = w.open();
     await s.tick();
     later(HOLD - 1000);
-    const again = w.signer({ holdMs: HOLD, strategies: new Map([OTHER]) });
+    const again = w.signer({ holdMs: HOLD });
     await again.start();
     await again.tick();
     s = again;

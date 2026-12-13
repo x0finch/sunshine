@@ -1,8 +1,8 @@
 // The signer's share of the key library (contracts/README.md, "Key library"): a human's
 // passkey-signed add or remove of a trade key. An add is opened, checked with OKX and stored
 // sealed under its key id; a remove takes the sealed key away. Every outcome is reported in the
-// item store's `library_status`. Nothing here puts a key in use: a library key fills no slot
-// until a passkey-signed binding names it (bindings.ts).
+// item store's `library_status`. Nothing here puts a key in use: a library key places nothing
+// until a passkey-signed enable names it (trade-keys.ts).
 import type { KeyObject } from "node:crypto";
 import {
   libraryKeyProblems,
@@ -24,8 +24,8 @@ import {
 } from "./ports.ts";
 import { MAX_LIFETIME_MS } from "./registration.ts";
 import { shortCode } from "./shortcode.ts";
-import type { KeyBindings } from "./bindings.ts";
-import type { BindingRow, LibraryEntry, StateDb } from "./state/db.ts";
+import type { TradeKeys } from "./trade-keys.ts";
+import type { LibraryEntry, StateDb } from "./state/db.ts";
 import type { Bot } from "./telegram.ts";
 import { masterKey, sealLibraryKey } from "./vault.ts";
 import * as zh from "./zh.ts";
@@ -52,24 +52,15 @@ export interface LibraryIntakeDeps {
   telegram?: Bot | null;
   /** Why the signer acts on nothing, or null: then no library request is decided either. */
   halted?: () => string | null;
-  /**
-   * The trade slots library keys fill. Without it no key is bound, as before bindings: a
-   * remove is never refused for a binding, and every status reports none.
-   */
-  bindings?: KeyBindings;
+  /** Which strategy each key serves. Without it no key serves one. */
+  tradeKeys?: TradeKeys;
 }
 
 type Reported = NonNullable<LibraryStatus["reported"]>;
 
 type Outcome =
   | { kind: "stored"; entry: LibraryEntry; status: LibraryStatus }
-  | {
-      kind: "removed";
-      entry: LibraryEntry;
-      status: LibraryStatus;
-      /** The binding of a strategy that is off, which the removal ends. */
-      unbinds: BindingRow | null;
-    }
+  | { kind: "removed"; entry: LibraryEntry; status: LibraryStatus }
   | {
       kind: "refused";
       reason: string;
@@ -133,7 +124,7 @@ export function libraryStatus(
   return libraryStatusProblems(bare).length === 0 ? bare : null;
 }
 
-/** The status of an entry of the signer's own table, with the slot it fills. */
+/** The status of an entry of the signer's own table, with the strategy it serves. */
 export const entryStatus = (e: LibraryEntry, bound: Bound | null): LibraryStatus | null =>
   libraryStatus(e.keyId, e.state, e.reason ?? null, e.request, e.reported, e.checkedAt, bound);
 
@@ -189,13 +180,9 @@ export class LibraryIntake {
       vault: { used: [{ request: r.id, expiresAt: expiresAt() }] },
       library: [o.entry],
     };
-    const bindings = this.deps.bindings;
-    if (o.kind === "removed" && o.unbinds !== null && bindings !== undefined) {
-      // The removal, its request used and the unbind's receipt, in one transaction.
-      await bindings.unbind(o.unbinds, "unbound: the key was removed from the library", change);
-    } else {
-      await this.deps.db.commit(change);
-    }
+    await this.deps.db.commit(change);
+    if (o.kind === "removed") this.deps.tradeKeys?.removed(o.entry.keyId);
+    else await this.deps.tradeKeys?.added(o.entry.keyId);
     await this.deps.store.publishLibraryStatus(o.status);
     await this.deps.store.deleteKeyRequest(r.pos);
     const fp = o.entry.keyId.slice(0, 12);
@@ -216,10 +203,10 @@ export class LibraryIntake {
     return entries.some((e) => e.keyId === keyId && e.state !== "removed");
   }
 
-  /** The slot the key fills, or null. */
+  /** The enabled strategy the key serves, or null. */
   private boundOf(keyId: string): Bound | null {
-    const b = this.deps.bindings?.boundTo(keyId) ?? null;
-    return b === null ? null : { strategy: b.strategy, slot: b.slot };
+    const strategy = this.deps.tradeKeys?.boundTo(keyId) ?? null;
+    return strategy === null ? null : { strategy };
   }
 
   private async decide(r: StoredKeyRequest): Promise<Outcome> {
@@ -281,22 +268,16 @@ export class LibraryIntake {
       reported: held.reported,
       checkedAt: now,
     };
-    return {
-      kind: "removed",
-      entry,
-      status,
-      unbinds: this.deps.bindings?.boundTo(body.key_id) ?? null,
-    };
+    return { kind: "removed", entry, status };
   }
 
   /**
-   * Why a key may not be removed because a strategy's slot uses it, or null. A key bound to a
-   * slot of an enabled strategy stays: the human binds the slot to another key or takes the
-   * strategy off first. One bound to a strategy that is off is unbound with the removal, unless
-   * an order of that strategy is still at the venue, which only this key may query and cancel.
+   * Why a key may not be removed because a strategy uses it, or null: the trade key of an
+   * enabled strategy stays until it is taken off, and one of a strategy taken off while an
+   * order it placed is at the venue, which only this key may query and cancel.
    */
   private boundKeyRefusal(keyId: string): string | null {
-    return this.deps.bindings?.removalRefusal(keyId) ?? null;
+    return this.deps.tradeKeys?.removalRefusal(keyId) ?? null;
   }
 
   private async add(

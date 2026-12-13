@@ -1,5 +1,5 @@
 // Epic #40, D11: the item is the one record of an order, and a request becomes one item at
-// most. A version 2 item carries its strategy's request_id; the signer refuses a second item
+// most. An item carries its strategy's request_id; the signer refuses a second item
 // of the same strategy with the same one, from its own database, whatever the item store let in.
 import { generateKeyPairSync } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -30,12 +30,14 @@ beforeEach(async () => {
 function enable(manifest: Manifest) {
   regs += 1;
   const body = {
-    version: 2,
+    version: 3,
     type: "strategy_registration",
     action: "enable",
     strategy: manifest.id,
     env: "demo",
     manifest,
+    keys: { trade: String(regs).repeat(64).slice(0, 64), read: "ef".repeat(32) },
+    subaccount_uid: `44881${regs}`,
     item_public_key: rawHex(itemKey),
     nonce: regs.toString(16).padStart(32, "0"),
     expires_at: new Date(w.clock.now.getTime() + 10 * 60_000)
@@ -51,15 +53,13 @@ function submit(requestId: string, action: ItemBody["action"], manifest = HOSTED
   const nonce = nonces[manifest.id] ?? 0;
   nonces[manifest.id] = nonce + 1;
   const body: ItemBody = {
-    version: 2,
+    version: 3,
     type: "item",
     strategy: manifest.id,
-    slot: "main-trade",
     request_id: requestId,
     nonce,
     expires_at: "2026-12-08T09:30:00Z",
     env: "demo",
-    subaccount: manifest.subaccount,
     action,
   };
   const sealed = seal(body, itemKey);
@@ -134,11 +134,7 @@ describe("an item's request id", () => {
     expect(again.tightenOnly).toMatch(/lost/);
     await again.tick();
     // A close reduces risk, so tighten-only would let it through: only its request id refuses it.
-    const close = submit("req-0001", {
-      kind: "close",
-      parent: first,
-      order: order({ size: "1", side: "buy" }),
-    });
+    const close = submit("req-0001", { kind: "close", order: order({ size: "1", side: "buy" }) });
     await again.tick();
     expect(w.statuses(close)).toEqual(["rejected"]);
     expect(detail(close)).toBe(`request id req-0001 was used before, by item ${first}`);
@@ -156,27 +152,25 @@ describe("an item's request id", () => {
 
   it("keeps a request id used by an item it refused for another reason", async () => {
     const s = await live(HOSTED);
-    const tooLarge = open("req-0001", { size: "6" });
+    const uncovered = submit("req-0001", { kind: "close", order: order({ side: "buy" }) });
     await s.tick();
-    expect(detail(tooLarge)).toMatch(/size/);
+    expect(detail(uncovered)).toMatch(/a close must reduce a position/);
     const retry = open("req-0001");
     await s.tick();
-    expect(detail(retry)).toBe(`request id req-0001 was used before, by item ${tooLarge}`);
+    expect(detail(retry)).toBe(`request id req-0001 was used before, by item ${uncovered}`);
   });
 
   it("does not let a record that fails its signature use a request id up", async () => {
     const s = await live(HOSTED);
     const forged = seal(
       {
-        version: 2,
+        version: 3,
         type: "item",
         strategy: HOSTED.id,
-        slot: "main-trade",
         request_id: "req-0001",
         nonce: 0,
         expires_at: "2026-12-08T09:30:00Z",
         env: "demo",
-        subaccount: HOSTED.subaccount,
         action: { kind: "open", order: order({ size: "1", price: "0.0156" }) },
       },
       generateKeyPairSync("ed25519").privateKey,
@@ -226,15 +220,13 @@ describe("an item's request id", () => {
   it("refuses a version 2 item without one", async () => {
     const s = await live(HOSTED);
     const { request_id: _, ...body } = {
-      version: 2,
+      version: 3,
       type: "item",
       strategy: HOSTED.id,
-      slot: "main-trade",
       request_id: "",
       nonce: 0,
       expires_at: "2026-12-08T09:30:00Z",
       env: "demo",
-      subaccount: HOSTED.subaccount,
       action: { kind: "open", order: order({ size: "1" }) },
     };
     const sealed = seal(body, itemKey);

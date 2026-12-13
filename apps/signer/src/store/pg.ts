@@ -1,4 +1,4 @@
-import { asc, eq, gt, inArray, sql } from "drizzle-orm";
+import { asc, eq, gt, inArray } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import pg from "pg";
@@ -14,8 +14,6 @@ import type {
   StoredRegistration,
 } from "../ports.ts";
 import type { ReceiptBody } from "../types.ts";
-import type { CloseRequestStore, RequestOutcome, StoredCloseRequest } from "../close-request.ts";
-import type { InForce, LimitChangeStore, StoredLimitChange } from "../limits.ts";
 import type { ResumeStore, StoredResume } from "../resume.ts";
 import {
   approvals,
@@ -24,90 +22,14 @@ import {
   libraryStatus,
   receipts,
   registrations,
-  closeRequests,
-  limitChanges,
-  limitsInForce,
-  requestOutcomes,
   requestUndos,
   resumes,
   signerPasskey,
   signerStatus,
 } from "./schema.ts";
 
-export class PgItemStore
-  implements
-    ItemStore,
-    KeyRequestStore,
-    ResumeStore,
-    LibraryStatusStore,
-    CloseRequestStore,
-    LimitChangeStore
-{
-  /** Limit changes after `pos`, oldest first (#72); a lowering has no assertion. */
-  async limitChangesAfter(pos: number): Promise<StoredLimitChange[]> {
-    const rows = await this.db
-      .select()
-      .from(limitChanges)
-      .where(gt(limitChanges.pos, pos))
-      .orderBy(asc(limitChanges.pos));
-    return rows.map((r) => ({
-      pos: r.pos,
-      id: r.id,
-      body: r.body,
-      assertion:
-        r.credentialId === null ||
-        r.authenticatorData === null ||
-        r.clientDataJson === null ||
-        r.signature === null
-          ? null
-          : {
-              credentialId: r.credentialId,
-              authenticatorData: r.authenticatorData,
-              clientDataJson: r.clientDataJson,
-              signature: r.signature,
-            },
-    }));
-  }
-
-  /** Reports the values in force for the console, replacing the signer's earlier rows. */
-  async publishLimits(rows: InForce[]): Promise<void> {
-    if (rows.length === 0) return;
-    await this.db
-      .insert(limitsInForce)
-      .values(rows)
-      .onConflictDoUpdate({
-        target: [limitsInForce.strategy, limitsInForce.limit],
-        set: {
-          manifest: sql`excluded.manifest`,
-          value: sql`excluded.value`,
-          setBy: sql`excluded.set_by`,
-          request: sql`excluded.request`,
-          setAt: sql`excluded.set_at`,
-        },
-      });
-  }
-
-  /** Close requests after `pos`, oldest first (#72). */
-  async closeRequestsAfter(pos: number): Promise<StoredCloseRequest[]> {
-    const rows = await this.db
-      .select()
-      .from(closeRequests)
-      .where(gt(closeRequests.pos, pos))
-      .orderBy(asc(closeRequests.pos));
-    return rows.map((r) => ({
-      pos: r.pos,
-      id: r.id,
-      body: r.body,
-      assertion: {
-        credentialId: r.credentialId,
-        authenticatorData: r.authenticatorData,
-        clientDataJson: r.clientDataJson,
-        signature: r.signature,
-      },
-    }));
-  }
-
-  /** Which of these requests a human undid (#72). */
+export class PgItemStore implements ItemStore, KeyRequestStore, ResumeStore, LibraryStatusStore {
+  /** Which of these requests a human undid. */
   async undone(ids: string[]): Promise<Set<string>> {
     if (ids.length === 0) return new Set();
     const rows = await this.db
@@ -120,14 +42,6 @@ export class PgItemStore
   /** Records an undo from the signer's Telegram button; the first record of a request stays. */
   async recordUndo(id: string, by: string): Promise<void> {
     await this.db.insert(requestUndos).values({ request: id, undoneBy: by }).onConflictDoNothing();
-  }
-
-  /** What became of a request held here, for the console (#72); the first record stays. */
-  async recordOutcome(o: RequestOutcome): Promise<void> {
-    await this.db
-      .insert(requestOutcomes)
-      .values({ ...o, writer: "signer" })
-      .onConflictDoNothing();
   }
 
   /** The signer's resumes: row-level security shows it only those for the signer. */
@@ -172,7 +86,6 @@ export class PgItemStore
       acctType: s.reported?.acct_type ?? null,
       env: s.reported?.env ?? null,
       boundStrategy: s.bound?.strategy ?? null,
-      boundSlot: s.bound?.slot ?? null,
     };
     await this.db
       .insert(libraryStatus)

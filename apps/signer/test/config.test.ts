@@ -5,8 +5,6 @@ import { describe, expect, it } from "vite-plus/test";
 import { configFromEnv, loadConfig } from "../src/config.ts";
 import { softPasskey } from "./helpers/passkey.ts";
 
-const rules = { instruments: ["BTC-USD-"], maxSize: "20", priceBand: 0.2 };
-
 function file(body: object): string {
   const path = join(mkdtempSync(join(tmpdir(), "signer-config-")), "signer.json");
   writeFileSync(path, JSON.stringify(body));
@@ -15,12 +13,11 @@ function file(body: object): string {
 
 describe("signer.json", () => {
   it("may leave the passkey out on the first deploy, before one exists", () => {
-    expect(loadConfig(file({ env: "live", rules })).passkey).toBeNull();
+    expect(loadConfig(file({ env: "live" })).passkey).toBeNull();
   });
 
-  it("comes from the environment on Fly: no file, no rules, the passkey once there is one", () => {
+  it("comes from the environment on Fly: no file, the passkey once there is one", () => {
     expect(configFromEnv({}).passkey).toBeNull();
-    expect(configFromEnv({}).rules).toEqual({});
     const { credentialId } = softPasskey().config;
     const half = JSON.stringify({ credentialId, rpId: "x", origin: "y" });
     expect(() => configFromEnv({ APPROVAL_PASSKEY: half })).toThrow(
@@ -32,7 +29,7 @@ describe("signer.json", () => {
 
   it("still refuses a passkey with a field missing", () => {
     const { credentialId } = softPasskey().config;
-    const half = { env: "live", rules, passkey: { credentialId, rpId: "x", origin: "y" } };
+    const half = { env: "live", passkey: { credentialId, rpId: "x", origin: "y" } };
     expect(() => loadConfig(file(half))).toThrow("passkey.publicKeySpki is missing");
   });
 

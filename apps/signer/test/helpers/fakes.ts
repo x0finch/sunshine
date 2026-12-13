@@ -45,7 +45,7 @@ export class MemoryStore implements ItemStore {
   async appendReceipt(r: Sealed<ReceiptBody>) {
     this.receiptRows.push(structuredClone(r));
   }
-  /** The console's undo button (#72): one row in request_undos. */
+  /** The console's undo button: one row in request_undos. */
   addUndo(id: string): void {
     this.undos.add(id);
   }
@@ -65,10 +65,6 @@ interface FakeOrder extends VenueOrder {
 
 export class FakeVenue implements Venue {
   orders = new Map<string, FakeOrder>();
-  marks = new Map<string, string>();
-  /** Coin per contract by instrument, as the venue's instrument definition gives it. */
-  sizes = new Map<string, string>();
-  expiries = new Map<string, Date>();
   calls: string[] = [];
   /** How the next place call behaves. */
   nextPlace: "ok" | "refuse" | "lost-after-create" | "lost-before-create" = "ok";
@@ -98,13 +94,6 @@ export class FakeVenue implements Venue {
     this.calls.push(`cancel ${ref.clOrdId}`);
     const o = this.orders.get(ref.clOrdId);
     if (o) o.live = false;
-  }
-  async mark(instrument: string) {
-    return this.marks.get(instrument) ?? null;
-  }
-  async contractTerms(instrument: string) {
-    const size = this.sizes.get(instrument);
-    return size === undefined ? null : { size, expiresAt: this.expiries.get(instrument) ?? null };
   }
   fill(clOrdId: string, filled: string, done: boolean): void {
     const o = this.orders.get(clOrdId);
