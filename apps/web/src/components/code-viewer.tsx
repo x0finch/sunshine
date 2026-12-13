@@ -108,29 +108,36 @@ function Lines(props: { file: FileDiff }) {
   }, [f]);
   const tokens = useAgentCodeTokens(rows.map((r) => r.text).join("\n"), languageOf(f.path));
   const marks = f.state === "changed";
+  const ref = useRef<HTMLPreElement>(null);
+  // A changed file opens at its first change, a few lines above it, as GitHub's diff does.
+  useLayoutEffect(() => {
+    const pre = ref.current;
+    const scroller = pre?.parentElement;
+    const change = pre?.querySelector<HTMLElement>("[data-change]");
+    if (scroller && change) scroller.scrollTop = Math.max(0, change.offsetTop - 60);
+  }, []);
   return (
-    <pre className="m-0 py-3 font-mono text-xs leading-5 text-foreground/85">
+    <pre
+      ref={ref}
+      className="relative m-0 pt-3 pb-6 font-mono text-xs leading-5 text-foreground/85"
+    >
       <code className="grid min-w-max">
         {rows.map((r, i) => (
           <span
             // Rows never reorder for one file: the index is the row's place.
             key={i}
+            data-change={marks && r.kind !== "same" ? "" : undefined}
             className={cn(
-              "grid pr-4",
-              marks ? "grid-cols-[2.5rem_2.5rem_1.25rem_1fr]" : "grid-cols-[3rem_1fr]",
+              "grid pr-6",
+              marks ? "grid-cols-[3rem_1.25rem_1fr]" : "grid-cols-[3rem_1fr]",
               r.kind === "add" && marks && "bg-success/10 shadow-[inset_2px_0_0_var(--success)]",
               r.kind === "remove" &&
                 marks &&
                 "bg-destructive/10 shadow-[inset_2px_0_0_var(--destructive)]",
             )}
           >
-            {marks && (
-              <span className="select-none pr-2 text-right tabular-nums text-muted-foreground/40">
-                {r.old ?? ""}
-              </span>
-            )}
             <span className="select-none pr-3 text-right tabular-nums text-muted-foreground/40">
-              {marks ? (r.now ?? "") : (r.now ?? r.old)}
+              {r.now ?? ""}
             </span>
             {marks && (
               <span
@@ -194,21 +201,25 @@ export function CodeViewer(props: { files: FileDiff[]; first: string; label: str
   return (
     <div
       ref={ref}
-      className="relative flex overflow-hidden rounded-3xl bg-muted/80"
-      style={{ height: HEIGHT }}
+      className="relative flex min-h-80 overflow-hidden rounded-3xl bg-muted/80"
+      style={{ maxHeight: HEIGHT }}
     >
       {open && (
         <nav
           aria-label={props.label}
           className={cn(
-            "w-60 shrink-0 overflow-auto border-r border-border p-2",
-            !wide && "absolute top-12 bottom-0 left-0 z-10 bg-muted",
+            "w-48 shrink-0 overflow-auto border-r border-border p-1.5",
+            !wide && "absolute inset-x-0 top-12 bottom-0 z-10 w-auto bg-muted",
           )}
         >
           <FileTree
             value={file.path}
             onValueChange={pick}
             defaultExpandedIds={folderIds(tree)}
+            // A bundle without folders has no arrows to line up, so their empty column goes.
+            classNames={
+              tree.folders.size === 0 ? { item: "pl-2! [&>span:first-child]:hidden" } : undefined
+            }
             ariaLabel={props.label}
           >
             {branch(tree, props.first)}
@@ -232,8 +243,9 @@ export function CodeViewer(props: { files: FileDiff[]; first: string; label: str
           )}
           {file.state === "changed" && (
             <span className="ml-auto pr-2 font-mono text-xs tabular-nums">
-              <span className="text-success">+{file.added}</span>{" "}
-              <span className="text-destructive">−{file.removed}</span>
+              {file.added > 0 && <span className="text-success">+{file.added}</span>}
+              {file.added > 0 && file.removed > 0 && " "}
+              {file.removed > 0 && <span className="text-destructive">−{file.removed}</span>}
             </span>
           )}
         </div>
