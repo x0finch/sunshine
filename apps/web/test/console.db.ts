@@ -1486,7 +1486,7 @@ describe("the passkey page", () => {
 });
 
 describe("the run board (#72)", () => {
-  test("lists a strategy a human is asked to put live, not one only drafted, and says it waits", async () => {
+  test("lists no strategy that only waits for review or is only drafted", async () => {
     await console_.submitBundle("agent-w", { bundle: BUNDLE });
     const asked = hosted({ id: id("Asked") });
     const { hash } = await console_.submitManifest("agent-w", { manifest: asked });
@@ -1495,10 +1495,10 @@ describe("the run board (#72)", () => {
     await console_.submitManifest("agent-w", { manifest: drafted });
 
     const listed = (await console_.runBoard()).strategies;
-    const row = listed.find((s) => s.id === asked.id);
-    expect(row).toMatchObject({ running: false, asked: true });
-    expect(row?.waiting).toBeTruthy();
+    expect(listed.some((s) => s.id === asked.id)).toBe(false);
     expect(listed.some((s) => s.id === drafted.id)).toBe(false);
+    // It waits for the human under what needs them instead.
+    expect((await console_.enableRequests()).some((r) => r.strategy === asked.id)).toBe(true);
   });
 
   test("reads each live strategy's account, its limits in force and the opens the signer accepted today", async () => {
