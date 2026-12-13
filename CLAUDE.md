@@ -10,14 +10,16 @@ funds; `sunshine-sandbox` paper-trades candidate strategies on live market data.
 1. **Never modify framework source.** NautilusTrader is installed from the package index
    at a pinned version. All extensions live in this repository.
 2. **Never touch secrets.** Do not read, print or commit API keys or passphrases. Each
-   strategy has two exchange keys, both entered by a human in the web console and
-   encrypted in the browser. The trade key is held and decrypted only by the signing
+   strategy has exactly two exchange keys, a trade key and a read-only key of one
+   subaccount: a human adds them to the key library in the web console, encrypted in the
+   browser, and names them when enabling the strategy. The subaccount a strategy trades on
+   is the one its keys belong to. The trade key is held and decrypted only by the signing
    machine. Binding it to the signing machine's egress IP is the human's choice: once the
    signing machine's egress IPs are configured, it takes only trade keys bound to exactly
    those; until then, only trade keys bound to no IP. The read-only key is decrypted by the process
    manager, which hands each live strategy process its own key only. Master keys arrive
-   only through environment variables; `.env` stays in `.gitignore`. Writing or replacing
-   a key needs a passkey-signed approval. No other component, the web layer included, ever
+   only through environment variables; `.env` stays in `.gitignore`. Adding or removing a
+   key, and naming a strategy's keys, needs a passkey-signed approval. No other component, the web layer included, ever
    sees a plaintext key. An agent never enters, reads or replaces a key. Each component
    connects to the database with its own role, granted only the tables it needs.
 3. **Every order goes through the risk layer.** A live strategy never calls a trading
@@ -26,21 +28,23 @@ funds; `sunshine-sandbox` paper-trades candidate strategies on live market data.
    and its orders follow the same path.
 4. **Only humans change risk limits.** The limits in `config/risk*.yaml` are hard caps,
    protected by CODEOWNERS and changed only through a pull request a human approves. The
-   console may set lower values; raising one within its cap needs a passkey-signed
-   approval, and the gate applies the lower of the two. The signing machine's rules are
-   risk limits too, and it verifies the approval itself before loosening one.
-5. **The live app is human-controlled.** Enabling a live strategy, putting a strategy code
-   version live and resuming from HALTED need a human's passkey-signed approval every time.
+   console's parameter page may set lower values; raising one within its cap needs a
+   passkey-signed approval, and the engine's risk gate applies the lower of the two. The
+   signing machine has no limits of its own.
+5. **The live app is human-controlled.** Enabling a strategy (choosing demo or live and its
+   two keys), putting a strategy code version live and resuming from HALTED need a human's
+   passkey-signed approval every time.
    Deploying a release needs a human reviewer's approval of the GitHub environment `release`
    every time (workflow **Release**); whoever can get a run approved there can deploy to
    every app, the signing machine included. Strategy code an agent submits runs on the service
    only after a human has reviewed that exact version; agents test their code outside the
    service, on machines that hold no key. A live strategy trades only through its own
    `OrderRouter`, within limits a human approved. The `OrderRouter` hands every order to
-   the signing machine, the only component that holds a key able to trade, and the signing
-   machine checks it again against its own rules. At first every trade needs a human's
-   passkey approval; automatic approval is widened step by step, and each widening is
-   itself approved.
+   the signing machine, the only component that holds a key able to trade. The signing
+   machine verifies every signature, says in one Telegram sentence what it received, and
+   places every order only after a human's passkey approval, always; there is no automatic
+   approval. It keeps its checks of each key at OKX, HALTED and tighten-only, and one floor:
+   a close never trades more than the position the venue holds.
 6. **Follow the official docs, not memory.** Read the docs for the pinned version first
    (index: https://nautilustrader.io/llms.txt). The installed `.pyi` stubs are the ground
    truth for signatures. The 1.x API (`TradingNode`, `on_quote_tick`, …) does not apply.
@@ -110,6 +114,9 @@ a strategy gets its collaborators through `runtime/shared.py`.
   only for the outside world: venue, network, clock. Do not write a test that only
   restates an internal function or a mock's own wiring.
 - `core/` and `risk/` never import `nautilus_trader`. Only `runtime/` and `strategies/` do.
+- A strategy is independent: it records the orders it placed and the positions it holds in
+  its own storage and decides by itself. The platform calls its lifecycle (start, stop,
+  resume) and does not cross-check its subaccount for it.
 - The risk gate re-reads positions, equity, quotes and contract terms itself. It does not
   trust numbers computed by a strategy.
 - The trading state only tightens automatically (ACTIVE → REDUCING → HALTED). Only a human
@@ -137,7 +144,7 @@ Checked against the installed `2.0.0rc9` stubs. Look here before building anythi
 | Backtests | `backtest.BacktestEngine`, option fee models | yes |
 | Account equity and floating profit, computed | `Portfolio.equity`, `Portfolio.unrealized_pnls` (balance plus positions at mark; not the venue's own figure) | yes |
 | Polymarket historical trades | `adapters.polymarket.PolymarketDataLoader.load_trades` (no keys) | yes |
-| Strategy state across restarts | `on_save` / `on_load` with `with_save_state`; needs a cache database (Redis with TLS, or Postgres without) | yes |
+| Strategy state across restarts | `on_save` / `on_load` with `with_save_state`; needs a cache database (Redis with TLS, or Postgres without), so a confined hosted strategy keeps its book through its warden instead (`docs/findings.md`) | yes |
 
 Undocumented parts of a pre-release may be incomplete: prove them with a small experiment
 before a design depends on them.

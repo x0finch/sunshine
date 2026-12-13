@@ -50,8 +50,8 @@ class MemoryStore:
     def record_order(self, day: date, cycle_id: str, intent: Intent) -> None:
         self.orders.append((day, cycle_id, intent))
 
-    def count_orders(self, day: date) -> int:
-        return sum(1 for d, _, _ in self.orders if d == day)
+    def count_opens(self, day: date) -> int:
+        return sum(1 for d, _, i in self.orders if d == day and i is Intent.SELL_OPEN)
 
     def open_cycles(self, day: date) -> set[str]:
         return {c for d, c, i in self.orders if d == day and i is Intent.SELL_OPEN}

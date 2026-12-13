@@ -44,8 +44,8 @@ def open_action(instrument: str, side: str, size: object, price: object) -> dict
     return {"kind": "open", "order": order}
 
 
-def close_action(parent: str, instrument: str, size: object, price: object) -> dict[str, Any]:
-    return {**open_action(instrument, "buy", size, price), "kind": "close", "parent": parent}
+def close_action(instrument: str, size: object, price: object) -> dict[str, Any]:
+    return {**open_action(instrument, "buy", size, price), "kind": "close"}
 
 
 def reprice_action(parent: str, price: object) -> dict[str, Any]:
@@ -98,7 +98,7 @@ class WardenLink:
     async def order(self, request_id: str, action: dict[str, Any]) -> dict[str, Any]:
         """Hand an order request to the warden; the same `request_id` is never placed twice."""
         request = {
-            "version": 1,
+            "version": 2,
             "type": "order_request",
             "strategy": self._strategy,
             "request_id": request_id,

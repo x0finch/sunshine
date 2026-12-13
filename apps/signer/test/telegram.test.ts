@@ -22,40 +22,37 @@ const sent = async () => {
 };
 
 describe("the approval digest", () => {
-  it("is one message per waiting item: nonce and short code first, then the checked order", async () => {
+  it("is one sentence per waiting item: what the strategy sends, then nonce and short code", async () => {
     const id = w.open();
     await s.tick();
     expect(await sent()).toEqual([
-      [
-        `#0 ${shortCode(id)}`,
-        "待批准 · SmaStrike-001",
-        "开仓 卖出 12 张 BTC-USD-261218-92000-P @ 0.0155",
-        "环境 模拟盘 · 子账户 sma",
-        "有效至 2026-12-08 09:30:00 UTC",
-      ].join("\n"),
+      `SmaStrike-001 卖出 BTC-USD-261218-92000-P 12 张，价格 0.0155（模拟盘 · #0 ${shortCode(id)} · 待批准）`,
     ]);
   });
 
-  it("names the parent of a reprice or close by its short code", async () => {
+  it("says a close is one", async () => {
+    w.venue.positions.set("BTC-USD-261218-92000-P", "-3");
+    const id = w.submit({ kind: "close", order: order({ side: "buy", size: "3", price: "0.02" }) });
+    await s.tick();
+    expect((await sent()).at(-1)).toBe(
+      `SmaStrike-001 平仓，买入 BTC-USD-261218-92000-P 3 张，价格 0.02（模拟盘 · #0 ${shortCode(id)} · 待批准）`,
+    );
+  });
+
+  it("names the parent of a reprice by its short code", async () => {
     const open = w.open();
     w.approve(open);
     await s.tick();
     const reprice = w.submit({ kind: "reprice", parent: open, price: "0.0156" });
     await s.tick();
     expect((await sent()).at(-1)).toBe(
-      [
-        `#1 ${shortCode(reprice)}`,
-        "待批准 · SmaStrike-001",
-        `改价（原单 ${shortCode(open)}） 卖出 12 张 BTC-USD-261218-92000-P @ 0.0156`,
-        "环境 模拟盘 · 子账户 sma",
-        "有效至 2026-12-08 09:30:00 UTC",
-      ].join("\n"),
+      `SmaStrike-001 改价 BTC-USD-261218-92000-P 卖出单至 0.0156，原单 ${shortCode(open)}（模拟盘 · #1 ${shortCode(reprice)} · 待批准）`,
     );
   });
 
   it("is not sent for a refused item or a cancel, and not again after a restart", async () => {
     const waiting = w.open();
-    const refused = w.open({ size: "21" });
+    const refused = w.submit({ kind: "close", order: order({ side: "buy" }) });
     await s.tick();
     w.submit({ kind: "cancel", parent: waiting });
     await s.tick();
@@ -71,9 +68,11 @@ describe("the approval digest", () => {
 
 describe("one line for an item that ends without an approval", () => {
   it("refused at the first check, with the reason and its short code", async () => {
-    const id = w.open({ size: "21" });
+    const id = w.submit({ kind: "close", order: order({ side: "buy" }) });
     await s.tick();
-    expect(await sent()).toEqual([`#0 ${shortCode(id)}\n已拒绝：size 21 exceeds 20`]);
+    expect(await sent()).toEqual([
+      `#0 ${shortCode(id)}\n已拒绝：a close must reduce a position: the venue holds 0 in BTC-USD-261218-92000-P`,
+    ]);
   });
 
   it("refused before its signature was checked: no nonce, only the code of its id", async () => {
@@ -100,14 +99,15 @@ describe("one line for an item that ends without an approval", () => {
     ]);
   });
 
-  it("an approval whose rules fail: refused, with the reason", async () => {
-    const id = w.open();
+  it("an approval the venue's position no longer covers: refused, with the reason", async () => {
+    w.venue.positions.set("BTC-USD-261218-92000-P", "-12");
+    const id = w.submit({ kind: "close", order: order({ side: "buy" }) });
     await s.tick();
-    w.venue.marks.set("BTC-USD-261218-92000-P", "0.03");
+    w.venue.positions.set("BTC-USD-261218-92000-P", "0");
     w.approve(id);
     await s.tick();
     expect((await sent()).at(-1)).toMatch(
-      new RegExp(`^#0 ${shortCode(id)}\\n已拒绝：.*below the mark`),
+      new RegExp(`^#0 ${shortCode(id)}\\n已拒绝：a close must reduce a position`),
     );
   });
 });

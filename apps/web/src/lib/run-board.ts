@@ -32,12 +32,8 @@ export interface LiveStrategy {
   running: boolean;
   /** The strategy's state word, for one that does not run yet. */
   waiting: string | null;
-  /** Approved, but a key slot has no key in use: the human enters it on the keys page. */
-  waitingForKeys: boolean;
-  /** Its version's read key slots, and how many have a key in use. */
-  readKeys: ReadKeys;
-  /** The approved version's limits; null when the console cannot read the version. */
-  limits: { maxOrdersPerDay: number; maxOpenContracts: string } | null;
+  /** The limits in force (set on its parameter page, else the risk file's caps). */
+  limits: { maxOrdersPerDay: number } | null;
   /** How often its host publishes the account (`sample_interval_secs` of its risk file). */
   publishSecs: number | null;
   /** The approved version's hash, for its review page; null without one. */
@@ -46,13 +42,8 @@ export interface LiveStrategy {
   asked?: boolean;
 }
 
-export interface ReadKeys {
-  slots: number;
-  inUse: number;
-}
-
 export interface Usage {
-  label: "今日开单" | "持仓张数";
+  label: "今日开单";
   used: number;
   cap: number;
   /** At or past `WARN_AT` of the cap. */
@@ -76,8 +67,6 @@ export interface RunRow {
   reason: string | null;
   running: boolean;
   waiting: string | null;
-  waitingForKeys: boolean;
-  readKeys: ReadKeys;
   version: string | null;
   positions: { instrument: string; contracts: string }[];
   /** Contracts held, counted without sign, across instruments. */
@@ -135,7 +124,7 @@ export function heartbeat(
 export const heldContracts = (positions: { contracts: string }[]) =>
   positions.reduce((sum, p) => sum + Math.abs(Number(p.contracts) || 0), 0);
 
-function usageOf(limits: LiveStrategy["limits"], ordersToday: number, contracts: number): Usage[] {
+function usageOf(limits: LiveStrategy["limits"], ordersToday: number): Usage[] {
   if (limits === null) return [];
   const rows: Usage[] = [];
   const add = (label: Usage["label"], used: number, cap: number) => {
@@ -143,7 +132,6 @@ function usageOf(limits: LiveStrategy["limits"], ordersToday: number, contracts:
     rows.push({ label, used, cap, near: used >= cap * WARN_AT });
   };
   add("今日开单", ordersToday, limits.maxOrdersPerDay);
-  add("持仓张数", contracts, Number(limits.maxOpenContracts));
   return rows;
 }
 
@@ -184,8 +172,6 @@ export function runBoard(input: {
       reason: t?.reason ?? null,
       running: s.running,
       waiting: s.waiting,
-      waitingForKeys: s.waitingForKeys,
-      readKeys: s.readKeys,
       version: s.version ?? null,
       positions,
       contracts,
@@ -194,7 +180,7 @@ export function runBoard(input: {
       heartbeat: s.running
         ? heartbeat(account, s.publishSecs, input.now)
         : heartbeat(undefined, null, 0),
-      usage: usageOf(s.limits, input.ordersToday[s.id] ?? 0, contracts),
+      usage: usageOf(s.limits, input.ordersToday[s.id] ?? 0),
       today: change(account?.equity ?? null, input.opening?.[s.id]),
       trend: trends.get(s.id) ?? [],
     };
@@ -237,8 +223,7 @@ export interface Need {
     | { kind: "approve"; id: string }
     | { kind: "approvals" }
     | { kind: "strategies" }
-    | { kind: "run"; id: string }
-    | { kind: "keys"; id: string };
+    | { kind: "run"; id: string };
   at: string | null;
 }
 
@@ -277,14 +262,6 @@ export function needs(
         tone: "bad",
         title: `${r.id} 心跳中断`,
         to: { kind: "run", id: r.id },
-        at: null,
-      });
-    } else if (r.waitingForKeys) {
-      out.push({
-        key: `keys:${r.id}`,
-        tone: "warn",
-        title: `${r.id} 等待录入密钥`,
-        to: { kind: "keys", id: r.id },
         at: null,
       });
     }
@@ -330,25 +307,9 @@ export const KIND_WORD: Record<string, string> = {
   cancel: "撤单",
 };
 
-/**
- * The status an order's timeline shows for a signer receipt. A close the signer let through
- * without an approval, under a human's close request (#72), is accepted with the detail
- * `close request <short code>` (the request's id in base58, 8 characters, as the signer's
- * `shortCode` writes it): it shows as let through, not as signed after an approval.
- */
-export function receiptStatus(status: string, detail: string | null): string {
-  return status === "accepted" &&
-    detail !== null &&
-    /^close request [1-9A-HJ-NP-Za-km-z]{8}$/.test(detail)
-    ? LET_THROUGH
-    : status;
-}
-export const LET_THROUGH = "let_through";
-
 /** A signer receipt's status, as the run pages name it. */
 export const RECEIPT_WORD: Record<string, string> = {
   accepted: "已签名",
-  [LET_THROUGH]: "平仓请求放行",
   rejected: "被拒",
   sent: "已发送",
   working: "挂单中",
@@ -373,13 +334,6 @@ export function beatText(h: Heartbeat): string {
   if (h.ageSecs < 60) return `${h.ageSecs} 秒前`;
   if (h.ageSecs < 3600) return `${Math.floor(h.ageSecs / 60)} 分钟前`;
   return `${Math.floor(h.ageSecs / 3600)} 小时前`;
-}
-
-/** Its read keys in words, and whether one is missing: "—" for a version that reads none. */
-export function readKeyText(k: ReadKeys): { text: string; missing: boolean } {
-  if (k.slots === 0) return { text: "—", missing: false };
-  if (k.inUse === k.slots) return { text: "已绑定", missing: false };
-  return { text: `缺 ${k.slots - k.inUse} 个`, missing: true };
 }
 
 /** A strategy's state on the board: the engine's first, then whether its host is alive. */

@@ -1,4 +1,4 @@
-"""Read-only keys and item signing keys at rest, sealed under the supervisor's master key."""
+"""Library keys and item signing keys at rest, sealed under the supervisor's master key."""
 
 from __future__ import annotations
 
@@ -21,9 +21,6 @@ from arb.supervisor.envelope import ApiKey
 class Row:
     sealed: str
     public_info: str
-    # A read key's OKX environment, as its check found it; None for an item key, and for a
-    # read key stored before the environment was asked.
-    env: str | None = None
 
 
 class SecretTables(Protocol):
@@ -41,21 +38,19 @@ class PgSecretTables:
     def get(self, strategy: str, kind: str) -> Row | None:
         with psycopg.connect(self._dsn) as conn:
             r = conn.execute(
-                "SELECT sealed, public_info, env FROM strategy_secrets "
-                "WHERE strategy=%s AND kind=%s",
+                "SELECT sealed, public_info FROM strategy_secrets WHERE strategy=%s AND kind=%s",
                 (strategy, kind),
             ).fetchone()
-        return None if r is None else Row(r[0], r[1], r[2])
+        return None if r is None else Row(r[0], r[1])
 
     def put(self, strategy: str, kind: str, row: Row, request_id: str | None) -> None:
         with psycopg.connect(self._dsn) as conn:
             conn.execute(
-                "INSERT INTO strategy_secrets "
-                "(strategy, kind, sealed, public_info, request_id, env) "
-                "VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT (strategy, kind) DO UPDATE SET "
+                "INSERT INTO strategy_secrets (strategy, kind, sealed, public_info, request_id) "
+                "VALUES (%s,%s,%s,%s,%s) ON CONFLICT (strategy, kind) DO UPDATE SET "
                 "sealed=EXCLUDED.sealed, public_info=EXCLUDED.public_info, "
-                "request_id=EXCLUDED.request_id, env=EXCLUDED.env, updated_at=now()",
-                (strategy, kind, row.sealed, row.public_info, request_id, row.env),
+                "request_id=EXCLUDED.request_id, updated_at=now()",
+                (strategy, kind, row.sealed, row.public_info, request_id),
             )
 
     def used(self, request_id: str) -> bool:
@@ -86,10 +81,6 @@ def _plain(key: ApiKey) -> bytes:
     ).encode()
 
 
-def read_kind(slot: str) -> str:
-    return f"okx_read:{slot}"
-
-
 class SecretStore:
     def __init__(self, tables: SecretTables, master_hex: str) -> None:
         master = bytes.fromhex(master_hex)
@@ -106,30 +97,6 @@ class SecretStore:
         raw = base64.b64decode(sealed)
         # Strategy and kind are bound in, so rows cannot be swapped between strategies.
         return self._aead.decrypt(raw[:12], raw[12:], aad.encode())
-
-    def read_key(self, strategy: str, slot: str) -> ApiKey | None:
-        """The key in a read slot of the strategy's manifest."""
-        kind = read_kind(slot)
-        row = self._tables.get(strategy, kind)
-        if row is None:
-            return None
-        d = json.loads(self._open(row.sealed, f"{strategy}/{kind}"))
-        return ApiKey(d["apiKey"], d["secret"], d["passphrase"])
-
-    def has_read_key(self, strategy: str, slot: str) -> bool:
-        return self._tables.get(strategy, read_kind(slot)) is not None
-
-    def read_key_env(self, strategy: str, slot: str) -> str | None:
-        """The OKX environment the slot's key was found in when it was stored, or None."""
-        row = self._tables.get(strategy, read_kind(slot))
-        return None if row is None else row.env
-
-    def put_read_key(
-        self, strategy: str, key: ApiKey, request_id: str, slot: str, env: str | None = None
-    ) -> None:
-        kind = read_kind(slot)
-        row = Row(self._seal(_plain(key), f"{strategy}/{kind}"), key.fingerprint(), env)
-        self._tables.put(strategy, kind, row, request_id)
 
     def seal_library_key(self, key_id: str, key: ApiKey) -> str:
         """A library key sealed under its id: a sealed copy moved to another id does not open."""

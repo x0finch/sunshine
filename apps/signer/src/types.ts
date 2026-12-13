@@ -2,8 +2,6 @@
 // schema before these types are trusted.
 /** demo: OKX demo trading; live: real funds. */
 export type Env = "demo" | "live";
-/** What an item may name: preview and release only on items written before 2026-12-11. */
-export type ItemEnv = Env | "preview" | "release";
 export type Side = "buy" | "sell";
 
 export interface Order {
@@ -15,23 +13,21 @@ export interface Order {
 
 export type Action =
   | { kind: "open"; order: Order }
-  | { kind: "reprice"; parent: string; price: string; close_request?: string }
-  | { kind: "close"; parent: string; order: Order; close_request?: string }
+  | { kind: "reprice"; parent: string; price: string }
+  | { kind: "close"; order: Order }
   | { kind: "cancel"; parent: string };
 
+/** An item, version 3 (item.v3.schema.json); versions 1 and 2 are retired. */
 export interface ItemBody {
   [key: string]: unknown;
-  /** 2 adds `slot` and `request_id`: a strategy registered by a manifest sends only version 2. */
-  version: 1 | 2;
+  version: 3;
   type: "item";
   strategy: string;
-  slot?: string;
   /** The request this item answers; a strategy uses each once. */
-  request_id?: string;
+  request_id: string;
   nonce: number;
   expires_at: string;
-  env: ItemEnv;
-  subaccount: string;
+  env: Env;
   action: Action;
 }
 
@@ -47,17 +43,18 @@ export type ReceiptStatus =
   | DecisionStatus
   | "chain_head";
 
-/** What the signer decided about a strategy registration or a trade key request. */
+/** What the signer decided about a strategy registration. */
 export type DecisionStatus = "held" | "applied" | "undone" | "refused";
 
 /** A decision receipt's own fields: what it is about, never anything of a key. */
-export type DecisionFields = {
+export interface DecisionFields {
   status: DecisionStatus;
   strategy: string;
+  registration: string;
   detail?: string;
   /** When the hold ends, for `held`. */
   hold_ends?: string;
-} & ({ registration: string } | { key_request: string; slot: string });
+}
 
 export interface ReceiptBody {
   [key: string]: unknown;
@@ -71,6 +68,7 @@ export interface ReceiptBody {
   detail?: string;
   fill?: { size: string; avg_price: string };
   registration?: string;
+  /** Retired: a decision about a trade key request or key binding, kept in old chains. */
   key_request?: string;
   strategy?: string;
   slot?: string;

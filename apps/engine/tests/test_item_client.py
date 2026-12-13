@@ -18,16 +18,9 @@ STRATEGY_KEY = Ed25519PrivateKey.generate()
 NOW = datetime(2026, 12, 8, 9, 0, 0, 123456, tzinfo=UTC)
 
 
-def client(tables: MemoryTables) -> ItemClient:
+def client(tables: MemoryTables, strategy: str = "SmaStrike-001") -> ItemClient:
     return ItemClient(
-        tables,
-        "SmaStrike-001",
-        STRATEGY_KEY,
-        RECEIPT_KEY.public_key(),
-        "demo",
-        "sma",
-        slot="main-trade",
-        now=lambda: NOW,
+        tables, strategy, STRATEGY_KEY, RECEIPT_KEY.public_key(), "demo", now=lambda: NOW
     )
 
 
@@ -97,7 +90,7 @@ def test_a_cut_or_rewritten_chain_is_refused() -> None:
         c.states()
 
 
-def test_broker_opens_closes_against_its_open_and_cancels_live_items() -> None:
+def test_broker_opens_closes_and_cancels_live_items() -> None:
     tables = MemoryTables()
     broker = SignerBroker(client(tables))
     opened = broker.submit_limit(intent(Intent.SELL_OPEN))
@@ -112,19 +105,14 @@ def test_broker_opens_closes_against_its_open_and_cancels_live_items() -> None:
     }
     closed = broker.submit_limit(intent(Intent.BUY_CLOSE, price="0.02"))
     action = tables.items[1][0]["body"]["action"]
-    assert action["kind"] == "close" and action["parent"] == opened
+    # A close names no open: the signer checks it against what the venue holds.
+    assert action["kind"] == "close" and "parent" not in action
     assert action["order"]["side"] == "buy"
     tables.sign("accepted", opened)
     tables.sign("filled", opened, fill={"size": "12", "avg_price": "0.0155"})
     broker.cancel_all()
     cancels = [i[0]["body"]["action"] for i in tables.items[2:]]
     assert cancels == [{"kind": "cancel", "parent": closed}]
-
-
-def test_broker_refuses_a_close_without_a_known_open() -> None:
-    broker = SignerBroker(client(MemoryTables()))
-    with pytest.raises(RuntimeError, match="no open item"):
-        broker.submit_limit(intent(Intent.BUY_CLOSE))
 
 
 def test_broker_counts_unfilled_sell_contracts_still_working() -> None:
@@ -144,26 +132,16 @@ def test_broker_counts_unfilled_sell_contracts_still_working() -> None:
 
 
 def client_v2(tables: MemoryTables) -> ItemClient:
-    """A strategy registered by a manifest: its items are version 2 and name a trade slot."""
-    return ItemClient(
-        tables,
-        "Agent-001",
-        STRATEGY_KEY,
-        RECEIPT_KEY.public_key(),
-        "demo",
-        "agent",
-        now=lambda: NOW,
-        slot="main-trade",
-    )
+    return client(tables, "Agent-001")
 
 
-def test_a_version_2_item_carries_its_request_id_and_is_found_by_it() -> None:
+def test_an_item_carries_its_request_id_and_is_found_by_it() -> None:
     tables = MemoryTables()
     c = client_v2(tables)
     item = c.submit({"kind": "cancel", "parent": "a" * 64}, "cancel-0001")
     [(stored, _, _)] = tables.items
-    assert not list(validator("item.v2").iter_errors(stored))
-    assert (stored["body"]["request_id"], stored["body"]["slot"]) == ("cancel-0001", "main-trade")
+    assert not list(validator("item.v3").iter_errors(stored))
+    assert stored["body"]["request_id"] == "cancel-0001"
     # Any later process of the strategy finds it; another strategy's client does not.
     found = client_v2(tables).find("cancel-0001")
     assert found is not None and (found.id, found.action["kind"]) == (item, "cancel")
@@ -196,7 +174,7 @@ def test_each_cancel_of_a_built_in_strategy_is_an_item_under_a_request_id_of_its
     broker.cancel(opened)
     ids = [i["body"]["request_id"] for i, _, _ in tables.items]
     assert ids[0] == first.request_id and len(set(ids)) == 3
-    assert all(not list(validator("item.v2").iter_errors(i)) for i, _, _ in tables.items)
+    assert all(not list(validator("item.v3").iter_errors(i)) for i, _, _ in tables.items)
 
 
 def decision(tables: MemoryTables, status: str, **about: str) -> None:

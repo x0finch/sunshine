@@ -4,17 +4,12 @@ import { createPrivateKey, createPublicKey, webcrypto } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { describe, expect, test } from "vite-plus/test";
-import {
-  bindingManifestProblem,
-  keyBindingProblems,
-  libraryKeyProblems,
-  registrationV2Problems,
-} from "@sunshine/signer/contracts";
+import { libraryKeyProblems, registrationProblems } from "@sunshine/signer/contracts";
 import { itemHash } from "@/lib/item-hash";
 import type { Envelope } from "@/lib/key-intake";
-import { buildKeyBinding, buildLibraryAdd, enableSlots, type LibraryKey } from "@/lib/library";
+import { buildLibraryAdd, enableChoice, readKeysFor, type LibraryKey } from "@/lib/library";
 import { readManifest } from "@/lib/manifest";
-import { buildEnableV2 } from "@/lib/registration-v2";
+import { buildEnable, type EnableKeys } from "@/lib/registration";
 import { ITEM_KEY, hosted } from "./helpers/agent-reads.ts";
 
 const CONTRACTS = new URL("../../../contracts/", import.meta.url);
@@ -30,29 +25,36 @@ const valid = (schema: string, record: unknown) =>
 const manifest = readManifest(hosted())!;
 
 describe("enabling a strategy", () => {
-  test("signs the environment the human chose, which the contract requires", async () => {
-    const live = await buildEnableV2(manifest, ITEM_KEY, "live");
-    const demo = await buildEnableV2(manifest, ITEM_KEY, "demo");
+  const keys: EnableKeys = {
+    trade: { keyId: "a".repeat(64), uid: "448811" },
+    read: { keyId: "b".repeat(64), uid: "448811" },
+  };
+
+  test("signs the environment and the two keys the human chose, which the contract requires", async () => {
+    const live = await buildEnable(manifest, ITEM_KEY, "live", keys);
+    const demo = await buildEnable(manifest, ITEM_KEY, "demo", keys);
     const { env: _, ...body } = live.body;
     const unnamed = { id: await itemHash(body), body };
 
     expect(live.body.env).toBe("live");
     expect(demo.body.env).toBe("demo");
-    expect(registrationV2Problems(live)).toEqual([]);
-    expect(valid("registration.v2", demo)).toBe(true);
+    expect(live.body.keys).toEqual({ trade: "a".repeat(64), read: "b".repeat(64) });
+    expect(live.body.subaccount_uid).toBe("448811");
+    expect(registrationProblems(live)).toEqual([]);
+    expect(valid("registration.v3", demo)).toBe(true);
     // The id the passkey signs covers the choice: the two enables are different records.
     expect(live.id).not.toBe(demo.id);
-    expect(registrationV2Problems(unnamed)).not.toEqual([]);
+    expect(registrationProblems(unnamed)).not.toEqual([]);
   });
 });
 
-/** A key its holder reported as stored, for the manifest's sub-account, bound to nothing. */
+/** A key its holder reported as stored, of one subaccount, serving no strategy. */
 function key(over: Partial<LibraryKey> & Pick<LibraryKey, "keyId" | "holder">): LibraryKey {
   return {
     name: over.keyId,
     state: "stored",
     reason: null,
-    uid: manifest.subaccount_uid,
+    uid: "448811",
     label: null,
     env: "demo",
     ipBound: true,
@@ -61,89 +63,53 @@ function key(over: Partial<LibraryKey> & Pick<LibraryKey, "keyId" | "holder">): 
   };
 }
 
-describe("the keys offered for each slot", () => {
+describe("the keys offered with an enable", () => {
   const library = [
     key({ keyId: "demo-read", holder: "supervisor" }),
     key({ keyId: "demo-trade", holder: "signer" }),
     key({ keyId: "live-read", holder: "supervisor", env: "live" }),
-    // Not offered: another account, another strategy's slot, refused, not yet reported.
-    key({ keyId: "live-trade-elsewhere", holder: "signer", env: "live", uid: "1" }),
+    key({ keyId: "live-read-other", holder: "supervisor", env: "live", uid: "1" }),
+    // Not offered: another strategy's, refused, not yet reported.
     key({
       keyId: "live-trade-taken",
       holder: "signer",
       env: "live",
-      bound: { strategy: "Other-1", slot: "main-trade" },
+      bound: { strategy: "Other-1" },
     }),
     key({ keyId: "live-trade-refused", holder: "signer", env: "live", state: "venue_refused" }),
     key({ keyId: "live-trade-unknown", holder: "signer", env: null }),
   ];
-  const offered = (env: "demo" | "live") =>
-    Object.fromEntries(
-      enableSlots(manifest, env, library).map((s) => [s.slot, s.missing ?? s.key?.keyId]),
-    );
+  const ids = (keys: LibraryKey[]) => keys.map((k) => k.keyId);
 
   test("are only the library keys of the environment chosen", () => {
-    expect(offered("demo")).toEqual({ "main-read": "demo-read", "main-trade": "demo-trade" });
+    const c = enableChoice(manifest.id, "demo", library);
+    expect(ids(c.trade)).toEqual(["demo-trade"]);
+    expect(ids(c.read)).toEqual(["demo-read"]);
   });
 
-  test("name what is missing when no key of that environment fits", () => {
-    expect(offered("live")).toEqual({
-      "main-read": "live-read",
-      "main-trade": "没有实盘交易密钥",
-    });
+  test("offer no trade key when none of that environment fits", () => {
+    const c = enableChoice(manifest.id, "live", library);
+    expect(ids(c.trade)).toEqual([]);
+    expect(readKeysFor(null, c)).toEqual([]);
   });
 
-  test("keep a key already bound to this strategy, to enable it again", () => {
+  test("offer only the read-only keys of the trade key's subaccount", () => {
+    const free = key({ keyId: "live-trade-free", holder: "signer", env: "live" });
+    const c = enableChoice(manifest.id, "live", [...library, free]);
+    expect(ids(c.read)).toEqual(["live-read", "live-read-other"]);
+    expect(ids(readKeysFor(free, c))).toEqual(["live-read"]);
+  });
+
+  test("put a key already serving this strategy first, to enable it again", () => {
     const own = key({
       keyId: "live-trade-own",
       holder: "signer",
       env: "live",
-      bound: { strategy: manifest.id, slot: "main-trade" },
+      bound: { strategy: manifest.id },
     });
     const free = key({ keyId: "live-trade-a-free", holder: "signer", env: "live" });
-    const slots = enableSlots(manifest, "live", [...library, free, own]);
-    expect(slots.find((s) => s.slot === "main-trade")?.key?.keyId).toBe("live-trade-own");
-  });
-});
-
-describe("binding the keys shown", () => {
-  const hex = (c: string) => c.repeat(64);
-  const library = [
-    key({ keyId: hex("a"), holder: "supervisor", env: "live" }),
-    key({ keyId: hex("b"), holder: "signer", env: "live" }),
-    key({ keyId: hex("c"), holder: "signer", env: "demo" }),
-  ];
-
-  test("names exactly the key shown for each slot, for the manifest shown", async () => {
-    const slots = enableSlots(manifest, "live", library);
-    const binding = await buildKeyBinding(manifest, slots);
-    const shown = Object.fromEntries(slots.map((s) => [s.slot, s.key?.keyId]));
-
-    expect(binding.body.keys).toEqual(shown);
-    expect(binding.body.keys).toEqual({ "main-read": hex("a"), "main-trade": hex("b") });
-    expect(binding.body.manifest).toBe(await itemHash({ ...manifest }));
-    expect(valid("key_binding", binding)).toBe(true);
-    expect(keyBindingProblems(binding)).toEqual([]);
-    expect(bindingManifestProblem(binding.body, manifest as never)).toBeNull();
-    // No environment: the holders check the key's against the strategy's.
-    expect("env" in binding.body).toBe(false);
-  });
-
-  test("is not built while a slot has no key", async () => {
-    const slots = enableSlots(manifest, "live", library.slice(0, 1));
-    await expect(buildKeyBinding(manifest, slots)).rejects.toThrow("没有实盘交易密钥");
-  });
-
-  test("never puts one key in two slots", () => {
-    const two = {
-      ...manifest,
-      keys: [
-        { ...manifest.keys.find((k) => k.permission === "trade")!, slot: "trade-a" },
-        { ...manifest.keys.find((k) => k.permission === "trade")!, slot: "trade-b" },
-      ],
-    };
-    const slots = enableSlots(two, "live", library);
-    expect(slots.map((s) => s.key?.keyId ?? s.missing)).toEqual([hex("b"), "没有实盘交易密钥"]);
+    const c = enableChoice(manifest.id, "live", [...library, free, own]);
+    expect(ids(c.trade)).toEqual(["live-trade-own", "live-trade-a-free"]);
   });
 });
 

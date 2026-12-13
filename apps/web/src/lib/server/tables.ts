@@ -7,11 +7,9 @@ import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import type pg from "pg";
 import {
   approvals,
-  closeRequests,
   items,
   keyRequests,
   limitChanges,
-  limitsInForce,
   orderRequests,
   pauseRequests,
   receipts,
@@ -28,12 +26,12 @@ import type { Holder, LibraryKey } from "../library.ts";
 import type { HeldRequest, Outcome } from "../requests.ts";
 import type { LimitChange, LimitRow, Tunable } from "../limits.ts";
 import type { AccountRow } from "../run-board.ts";
-import type { KeyReceipt } from "../strategy-state.ts";
 import type { ItemStore } from "./db.ts";
 
 export interface StrategyRow {
   id: string;
-  subaccount: string;
+  /** A retired version 1 row's subaccount; an agent strategy's is that of its keys. */
+  subaccount: string | null;
   kind: string;
   agent: string | null;
   config: Json;
@@ -44,6 +42,10 @@ export interface StrategyRow {
   approvedRegistration: string | null;
   /** The environment its last enable chose, as the engine records it; null before it did. */
   env: Env | null;
+  /** The library keys its last enable named, and the subaccount uid both belong to. */
+  tradeKey: string | null;
+  readKey: string | null;
+  subaccountUid: string | null;
 }
 
 export interface StoredManifest {
@@ -174,7 +176,7 @@ export interface SignerStatusRow {
   reason: string;
 }
 
-export type ContentKind = "code_bundle" | "settings";
+export type ContentKind = "code_bundle";
 
 /** What a human may reject: an order waiting for approval, or a strategy version. */
 export type RejectionKind = "item" | "manifest";
@@ -188,28 +190,23 @@ export interface Rejection {
 
 export interface ConsoleTables {
   strategies(): Promise<StrategyRow[]>;
-  createAgentStrategy(id: string, subaccount: string, agent: string): Promise<void>;
+  createAgentStrategy(id: string, agent: string): Promise<void>;
   insertManifest(hash: string, strategy: string, body: Json, agent: string): Promise<void>;
   manifest(hash: string): Promise<StoredManifest | null>;
   manifestsOf(strategy: string): Promise<StoredManifest[]>;
-  /** Each strategy with the `subaccount_uid` of each of its stored manifests, once per pair. */
-  subaccountUids(): Promise<{ strategy: string; uid: string }[]>;
   insertContent(kind: ContentKind, hash: string, body: Json, agent: string): Promise<void>;
   content(kind: ContentKind, hash: string): Promise<Json | null>;
   submitted(kind: ContentKind, hash: string, agent: string): Promise<boolean>;
   insertEnableRequest(strategy: string, manifest: string, agent: string): Promise<void>;
   enableRequests(): Promise<EnableRequestRow[]>;
-  /** Read slot kinds (`okx_read:<slot>`) to the key's fingerprint; never the sealed key. */
-  readKeys(strategy: string): Promise<Record<string, string>>;
-  readKeyRefusals(strategy: string): Promise<Record<string, string>>;
   storedBy(agent: string): Promise<number>;
   riskFile(name: string): Promise<{ name: string; hash: string; text: string } | null>;
 
   pending(): Promise<PendingItem[]>;
   /**
    * Orders approved in the last 15 minutes whose only receipt is the signer's `accepted`, written
-   * at approval: what it still holds before placing them, oldest first. A close let through under
-   * a close request (an `accepted` with a detail) and a cancel go out at once and are left out.
+   * at approval: what it still holds before placing them, oldest first. A cancel goes out at once
+   * and is left out.
    */
   heldItems(): Promise<HeldItem[]>;
   /** One item as the item store has it, whatever became of it since. */
@@ -244,45 +241,44 @@ export interface ConsoleTables {
   insertResume(id: string, target: string, body: Json, a: Assertion): Promise<void>;
   /** Whether the strategy's new positions are paused (the supervisor writes the row, #72). */
   paused(strategy: string): Promise<boolean>;
-  insertCloseRequest(id: string, strategy: string, body: Json, a: Assertion): Promise<void>;
   insertPauseRequest(id: string, strategy: string, body: Json, a: Assertion): Promise<void>;
   /** An undo of a request in its hold; a request undone already keeps its first undo. */
   insertUndo(request: string, by: string): Promise<void>;
   /**
-   * The strategy's latest close, pause and resume requests, newest first, at most `limit`, each
+   * The strategy's latest pause, resume and close requests and engine resumes, newest first, at most `limit`, each
    * with what the signer and the supervisor said became of it (request_outcomes).
    */
   latestRequests(strategy: string, limit: number): Promise<HeldRequest[]>;
   /** A change to a tunable limit (#72); `a` is null for an unsigned lowering. */
   insertLimitChange(id: string, strategy: string, body: Json, a: Assertion | null): Promise<void>;
-  /** The values in force the signer reports for the strategy, with the manifest each is for. */
-  limitsInForce(strategy: string): Promise<(Omit<LimitRow, "cap"> & { manifest: string })[]>;
-  /** The strategy's latest limit changes, newest first, with what the signer said of each. */
+  /** The limits set on the strategy's parameter page, as the supervisor keeps them. */
+  limitsSet(strategy: string): Promise<Omit<LimitRow, "cap">[]>;
+  /** The strategy's latest limit changes, newest first, with what the supervisor said of each. */
   latestLimitChanges(strategy: string, limit: number): Promise<LimitChange[]>;
   /** The strategy's latest registration, with the signer's latest receipt about it. */
   latestRegistration(strategy: string): Promise<RegistrationRow | null>;
   /** The signer's latest receipt naming a registration; null before it decided anything. */
   decisionOn(registration: string): Promise<RegistrationRow["decision"]>;
-  /** The signer's key receipts naming the strategy (key requests and bindings), oldest first. */
-  keyReceipts(strategy: string): Promise<KeyReceipt[]>;
-  /** Each read slot ever bound to a library key: whether its binding is in force with a stored key. */
-  readBindings(strategy: string): Promise<Record<string, boolean>>;
   /**
    * Every library key either holder reported on (the signer's trade keys in the item store, the
    * supervisor's read keys in the main database), and each key added here that neither has yet,
    * with the name the human gave it.
    */
   libraryKeys(): Promise<LibraryKey[]>;
-  /** Each sub-account uid a stored manifest names, with the sub-account name it gives. */
-  accountNames(): Promise<Record<string, string>>;
-  /** Names a key the human added; a later add of the same key renames it. */
+  /** Records a key the human added, with its name if they gave one; a later add renames it. */
   nameLibraryKey(
     keyId: string,
-    name: string,
+    name: string | null,
     recipient: Holder,
     request: string,
     user: string,
   ): Promise<void>;
+  /** Renames a library key on this console only; null takes its name away. */
+  renameLibraryKey(keyId: string, holder: Holder, name: string | null, user: string): Promise<void>;
+  /** The names given to OKX sub-accounts here, by uid. */
+  subaccountNames(): Promise<Record<string, string>>;
+  /** Names a sub-account on this console only; null takes its name away. */
+  nameSubaccount(uid: string, name: string | null, user: string): Promise<void>;
   /** Writes the request unless one is there under the same strategy and request id. */
   insertOrderRequest(strategy: string, requestId: string, agent: string, body: Json): Promise<void>;
   orderRequest(strategy: string, requestId: string): Promise<OrderRequestRow | null>;
@@ -321,7 +317,6 @@ const iso = (t: Date | string | null): string =>
 
 const CONTENT_TABLE: Record<ContentKind, string> = {
   code_bundle: "code_bundles",
-  settings: "strategy_settings",
 };
 
 const late = sql<boolean>`${orderRequests.requestedAt} <= now() - order_request_ttl()`;
@@ -351,11 +346,16 @@ export class PgConsoleTables implements ConsoleTables {
       approved_hash: string | null;
       approved_registration: string | null;
       env: string | null;
+      trade_key: string | null;
+      read_key: string | null;
+      subaccount_uid: string | null;
     }>(
-      // `env` is read from the row as JSON, so a database the engine has not given the column
-      // yet reads as null rather than failing.
+      // The columns an enable sets are read from the row as JSON, so a database the engine has
+      // not given them yet reads as null rather than failing.
       "SELECT id, subaccount, kind, agent, config, item_public_key, enabled, approved_hash, " +
-        "approved_registration, to_jsonb(s) ->> 'env' AS env FROM strategies s ORDER BY id",
+        "approved_registration, to_jsonb(s) ->> 'env' AS env, " +
+        "to_jsonb(s) ->> 'trade_key' AS trade_key, to_jsonb(s) ->> 'read_key' AS read_key, " +
+        "to_jsonb(s) ->> 'subaccount_uid' AS subaccount_uid FROM strategies s ORDER BY id",
     );
     return rows.map((r) => ({
       id: r.id,
@@ -368,14 +368,17 @@ export class PgConsoleTables implements ConsoleTables {
       approvedHash: r.approved_hash,
       approvedRegistration: r.approved_registration,
       env: reportedEnv(r.env),
+      tradeKey: r.trade_key,
+      readKey: r.read_key,
+      subaccountUid: r.subaccount_uid,
     }));
   }
 
-  async createAgentStrategy(id: string, subaccount: string, agent: string): Promise<void> {
+  async createAgentStrategy(id: string, agent: string): Promise<void> {
     await this.main.query(
-      "INSERT INTO strategies (id, subaccount, strategy_path, config_path, config, kind, agent) " +
-        "VALUES ($1, $2, 'agent', 'agent', '{}', 'agent', $3) ON CONFLICT (id) DO NOTHING",
-      [id, subaccount, agent],
+      "INSERT INTO strategies (id, strategy_path, config_path, config, kind, agent) " +
+        "VALUES ($1, 'agent', 'agent', '{}', 'agent', $2) ON CONFLICT (id) DO NOTHING",
+      [id, agent],
     );
   }
 
@@ -418,13 +421,6 @@ export class PgConsoleTables implements ConsoleTables {
       [strategy],
     );
     return rows.map((r) => PgConsoleTables.stored(r));
-  }
-
-  async subaccountUids(): Promise<{ strategy: string; uid: string }[]> {
-    return this.rows<{ strategy: string; uid: string }>(
-      "SELECT DISTINCT strategy, body->>'subaccount_uid' AS uid FROM manifests " +
-        "WHERE body ? 'subaccount_uid'",
-    );
   }
 
   async insertContent(kind: ContentKind, hash: string, body: Json, agent: string): Promise<void> {
@@ -491,27 +487,6 @@ export class PgConsoleTables implements ConsoleTables {
     }));
   }
 
-  async readKeys(strategy: string): Promise<Record<string, string>> {
-    const rows = await this.rows<{ kind: string; public_info: string }>(
-      "SELECT kind, public_info FROM strategy_secrets WHERE strategy = $1 AND kind LIKE 'okx_read%'",
-      [strategy],
-    );
-    return Object.fromEntries(rows.map((r) => [r.kind, r.public_info]));
-  }
-
-  /** The latest refusal of each read slot, unless a key was stored there since. */
-  async readKeyRefusals(strategy: string): Promise<Record<string, string>> {
-    const rows = await this.rows<{ slot: string; reason: string }>(
-      `SELECT DISTINCT ON (r.slot) r.slot, r.reason FROM read_key_refusals r
-         LEFT JOIN strategy_secrets k
-           ON k.strategy = r.strategy AND k.kind = 'okx_read:' || r.slot
-        WHERE r.strategy = $1 AND (k.updated_at IS NULL OR r.at > k.updated_at)
-        ORDER BY r.slot, r.at DESC`,
-      [strategy],
-    );
-    return Object.fromEntries(rows.map((r) => [r.slot, r.reason]));
-  }
-
   async latestRegistration(strategy: string): Promise<RegistrationRow | null> {
     const [r] = await this.store
       .select({
@@ -548,37 +523,6 @@ export class PgConsoleTables implements ConsoleTables {
         };
   }
 
-  async keyReceipts(strategy: string): Promise<KeyReceipt[]> {
-    const rows = await this.store
-      .select({ body: receipts.body })
-      .from(receipts)
-      .where(
-        and(
-          eq(sql`${receipts.body} ->> 'strategy'`, strategy),
-          sql`${receipts.body} ? 'key_request'`,
-        ),
-      )
-      .orderBy(asc(receipts.seq));
-    return rows.map((r) => {
-      const b = r.body as { slot: string; status: KeyReceipt["status"]; detail?: string };
-      return {
-        slot: b.slot,
-        status: b.status,
-        ...(b.detail === undefined ? {} : { detail: b.detail }),
-      };
-    });
-  }
-
-  async readBindings(strategy: string): Promise<Record<string, boolean>> {
-    const rows = await this.rows<{ slot: string; in_use: boolean }>(
-      `SELECT b.slot, (b.ended_at IS NULL AND s.state = 'stored') AS in_use
-         FROM key_bindings b JOIN library_status s ON s.key_id = b.key_id
-        WHERE b.strategy = $1`,
-      [strategy],
-    );
-    return Object.fromEntries(rows.map((r) => [r.slot, r.in_use]));
-  }
-
   async libraryKeys(): Promise<LibraryKey[]> {
     type Row = {
       key_id: string;
@@ -589,16 +533,15 @@ export class PgConsoleTables implements ConsoleTables {
       env: string | null;
       ip: string[] | null;
       bound_strategy: string | null;
-      bound_slot: string | null;
     };
     // `env` as JSON, as in strategies(): a holder that does not report it yet reads as null.
     const columns =
       "key_id, state, reason, uid, okx_label, to_jsonb(l) ->> 'env' AS env, ip, " +
-      "bound_strategy, bound_slot FROM library_status l";
+      "bound_strategy FROM library_status l";
     const [read, trade, names] = await Promise.all([
       this.rows<Row>(`SELECT ${columns}`),
       this.store.execute(sql.raw(`SELECT ${columns}`)).then((r) => r.rows as Row[]),
-      this.rows<{ key_id: string; name: string; recipient: Holder }>(
+      this.rows<{ key_id: string; name: string | null; recipient: Holder }>(
         "SELECT key_id, name, recipient FROM web.library_key_name",
       ),
     ]);
@@ -617,10 +560,7 @@ export class PgConsoleTables implements ConsoleTables {
           label: r.okx_label,
           env: reportedEnv(r.env),
           ipBound: r.ip === null ? null : r.ip.length > 0,
-          bound:
-            r.bound_strategy === null || r.bound_slot === null
-              ? null
-              : { strategy: r.bound_strategy, slot: r.bound_slot },
+          bound: r.bound_strategy === null ? null : { strategy: r.bound_strategy },
         };
       };
     const all = new Map(names.map((n) => [`${n.recipient} ${n.key_id}`, n.name]));
@@ -643,28 +583,55 @@ export class PgConsoleTables implements ConsoleTables {
     }));
   }
 
-  async accountNames(): Promise<Record<string, string>> {
-    const rows = await this.rows<{ uid: string; name: string }>(
-      "SELECT DISTINCT ON (body->>'subaccount_uid') body->>'subaccount_uid' AS uid, " +
-        "body->>'subaccount' AS name FROM manifests WHERE body ? 'subaccount_uid' " +
-        "ORDER BY body->>'subaccount_uid', submitted_at DESC",
-    );
-    return Object.fromEntries(rows.map((r) => [r.uid, r.name]));
-  }
-
   async nameLibraryKey(
     keyId: string,
-    name: string,
+    name: string | null,
     recipient: Holder,
     request: string,
     user: string,
   ): Promise<void> {
     await this.main.query(
       "INSERT INTO web.library_key_name (key_id, name, recipient, request, named_by) " +
-        "VALUES ($1, $2, $3, $4, $5) ON CONFLICT (key_id) DO UPDATE SET name = EXCLUDED.name, " +
+        "VALUES ($1, $2, $3, $4, $5) ON CONFLICT (key_id) DO UPDATE SET " +
+        // Added again without a name: the name it had stays.
+        "name = COALESCE(EXCLUDED.name, web.library_key_name.name), " +
         "recipient = EXCLUDED.recipient, request = EXCLUDED.request, " +
         "named_by = EXCLUDED.named_by, named_at = now()",
       [keyId, name, recipient, request, user],
+    );
+  }
+
+  async renameLibraryKey(
+    keyId: string,
+    holder: Holder,
+    name: string | null,
+    user: string,
+  ): Promise<void> {
+    await this.main.query(
+      "INSERT INTO web.library_key_name (key_id, name, recipient, named_by) " +
+        "VALUES ($1, $2, $3, $4) ON CONFLICT (key_id) DO UPDATE SET name = EXCLUDED.name, " +
+        "named_by = EXCLUDED.named_by, named_at = now()",
+      [keyId, name, holder, user],
+    );
+  }
+
+  async subaccountNames(): Promise<Record<string, string>> {
+    const rows = await this.rows<{ uid: string; name: string }>(
+      "SELECT uid, name FROM web.subaccount_name",
+    );
+    return Object.fromEntries(rows.map((r) => [r.uid, r.name]));
+  }
+
+  async nameSubaccount(uid: string, name: string | null, user: string): Promise<void> {
+    if (name === null) {
+      await this.main.query("DELETE FROM web.subaccount_name WHERE uid = $1", [uid]);
+      return;
+    }
+    await this.main.query(
+      "INSERT INTO web.subaccount_name (uid, name, named_by) VALUES ($1, $2, $3) " +
+        "ON CONFLICT (uid) DO UPDATE SET name = EXCLUDED.name, named_by = EXCLUDED.named_by, " +
+        "named_at = now()",
+      [uid, name, user],
     );
   }
 
@@ -717,7 +684,7 @@ export class PgConsoleTables implements ConsoleTables {
       SELECT i.id, i.body, i.submitted_at, r.body ->> 'ts' AS approved_at,
         EXISTS (SELECT 1 FROM request_undos u WHERE u.request = i.id) AS undone
       FROM receipts r JOIN items i ON i.id = r.body ->> 'item'
-      WHERE r.body ->> 'status' = 'accepted' AND NOT r.body ? 'detail'
+      WHERE r.body ->> 'status' = 'accepted'
         AND i.body -> 'action' ->> 'kind' <> 'cancel'
         AND r.written_at > now() - interval '15 minutes'
         AND NOT EXISTS (
@@ -836,10 +803,6 @@ export class PgConsoleTables implements ConsoleTables {
     return rows.length > 0;
   }
 
-  async insertCloseRequest(id: string, strategy: string, body: Json, a: Assertion) {
-    await this.store.insert(closeRequests).values({ id, strategy, body, ...a });
-  }
-
   async insertPauseRequest(id: string, strategy: string, body: Json, a: Assertion) {
     await this.store.insert(pauseRequests).values({ id, strategy, body, ...a });
   }
@@ -855,17 +818,7 @@ export class PgConsoleTables implements ConsoleTables {
   async latestRequests(strategy: string, limit: number): Promise<HeldRequest[]> {
     const undone = (id: AnyPgColumn) =>
       sql<boolean>`EXISTS (SELECT 1 FROM ${requestUndos} WHERE ${requestUndos.request} = ${id})`;
-    const [closes, pauses, engineResumes] = await Promise.all([
-      this.store
-        .select({
-          id: closeRequests.id,
-          at: closeRequests.submittedAt,
-          undone: undone(closeRequests.id),
-        })
-        .from(closeRequests)
-        .where(eq(closeRequests.strategy, strategy))
-        .orderBy(desc(closeRequests.pos))
-        .limit(limit),
+    const [pauses, engineResumes] = await Promise.all([
       this.store
         .select({
           id: pauseRequests.id,
@@ -891,15 +844,14 @@ export class PgConsoleTables implements ConsoleTables {
         .limit(limit),
     ]);
     const held: Omit<HeldRequest, "outcomes">[] = [
-      ...closes.map((r) => ({
-        id: r.id,
-        kind: "close" as const,
-        at: r.at.toISOString(),
-        undone: r.undone,
-      })),
       ...pauses.map((r) => ({
         id: r.id,
-        kind: r.action === "resume" ? ("resume" as const) : ("pause" as const),
+        kind:
+          r.action === "resume"
+            ? ("resume" as const)
+            : r.action === "close"
+              ? ("close" as const)
+              : ("pause" as const),
         at: r.at.toISOString(),
         undone: r.undone,
       })),
@@ -951,29 +903,22 @@ export class PgConsoleTables implements ConsoleTables {
   }
 
   /**
-   * A human's change to one tunable limit (#72): unsigned for a lowering, which the signer
+   * A human's change to one limit (#77): unsigned for a lowering, which the supervisor
    * applies at once, or with the passkey's assertion for a raise, which it verifies and holds.
    */
   async insertLimitChange(id: string, strategy: string, body: Json, a: Assertion | null) {
     await this.store.insert(limitChanges).values({ id, strategy, body, ...(a ?? {}) });
   }
 
-  /** The values in force of one strategy's tunable limits, as the signer last reported them. */
-  async limitsInForce(strategy: string): Promise<(Omit<LimitRow, "cap"> & { manifest: string })[]> {
-    const rows = await this.store
-      .select()
-      .from(limitsInForce)
-      .where(eq(limitsInForce.strategy, strategy));
-    return rows.map((r) => ({
-      limit: r.limit as Tunable,
-      manifest: r.manifest,
-      inForce: r.value,
-      setBy: r.setBy as LimitRow["setBy"],
-      setAt: r.setAt?.toISOString() ?? null,
-    }));
+  async limitsSet(strategy: string): Promise<Omit<LimitRow, "cap">[]> {
+    const rows = await this.rows<{ limit: Tunable; value: string; set_at: Date }>(
+      'SELECT "limit", value, set_at FROM strategy_limits WHERE strategy = $1',
+      [strategy],
+    );
+    return rows.map((r) => ({ limit: r.limit, inForce: r.value, setAt: iso(r.set_at) }));
   }
 
-  /** One strategy's latest limit changes, newest first, with what the signer said of each. */
+  /** One strategy's latest limit changes, newest first, with what the supervisor said of each. */
   async latestLimitChanges(strategy: string, limit: number): Promise<LimitChange[]> {
     const rows = await this.store
       .select({
@@ -1288,18 +1233,16 @@ export class PgConsoleTables implements ConsoleTables {
     const rows = await this.store
       .select({
         at: requestOutcomes.at,
-        close: closeRequests.id,
         action: sql<string | null>`${pauseRequests.body}->>'action'`,
       })
       .from(requestOutcomes)
-      .leftJoin(closeRequests, eq(closeRequests.id, requestOutcomes.request))
       .leftJoin(pauseRequests, eq(pauseRequests.id, requestOutcomes.request))
       .where(
         and(
           eq(requestOutcomes.strategy, strategy),
           eq(requestOutcomes.writer, "supervisor"),
           eq(requestOutcomes.outcome, "applied"),
-          sql`(${closeRequests.id} IS NOT NULL OR ${pauseRequests.id} IS NOT NULL)`,
+          sql`${pauseRequests.id} IS NOT NULL`,
         ),
       )
       .orderBy(desc(requestOutcomes.pos))
@@ -1310,7 +1253,7 @@ export class PgConsoleTables implements ConsoleTables {
       // Every request the console stores is signed with the human's passkey.
       reason: "通行密钥",
       all: false,
-      act: r.close !== null ? "close" : r.action === "resume" ? "resume" : "pause",
+      act: r.action === "close" ? "close" : r.action === "resume" ? "resume" : "pause",
     }));
   }
 }

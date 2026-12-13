@@ -1,31 +1,16 @@
-// A human's close and pause requests (#72), built and hashed in this browser before the passkey
-// signs their id (contracts/schemas/close_request.schema.json, pause_request.schema.json). The
-// signer and the supervisor each verify the passkey themselves and hold the request; the console
-// only stores it, and stores an undo without a signature.
-import { instrumentName } from "./run-board";
+// A human's pause, resume and close requests (#72, #77), built and hashed in this browser before
+// the passkey signs their id (contracts/schemas/pause_request.schema.json). The supervisor
+// verifies the passkey itself and holds the request; the console only stores it, and stores an
+// undo without a signature. A close pauses opening and asks the strategy to close; each of its
+// closes is an ordinary order the human approves.
 import { itemHash } from "./item-hash";
-import { freshNonce, tenMinutesFrom, type Fresh } from "./registration-v2";
-
-export type ClosePosition = {
-  instrument: string;
-  side: "long" | "short";
-  contracts: string;
-};
-
-export type CloseRequestBody = {
-  version: 1;
-  type: "close_request";
-  strategy: string;
-  positions: ClosePosition[];
-  nonce: string;
-  expires_at: string;
-};
+import { freshNonce, tenMinutesFrom, type Fresh } from "./registration";
 
 export type PauseRequestBody = {
   version: 1;
   type: "pause_request";
   strategy: string;
-  action: "pause" | "resume";
+  action: "pause" | "resume" | "close";
   nonce: string;
   expires_at: string;
 };
@@ -36,11 +21,9 @@ export interface Signed<B> {
 }
 
 /**
- * A decimal in the signer's own form, as its books write one: no sign, no exponent, no leading
- * zeros, no trailing zeros after the point and no bare point ("-12.0" → "12", "1.50" → "1.5",
- * "1E+1" → "10"). The signer compares a close request's positions to its books as text, so the
- * host's published form ("-12.0", what the venue said) must be put in this one. Anything that is
- * not a plain decimal is returned as it is, and the signer refuses the request.
+ * A decimal in the contracts' form: no sign, no exponent, no leading zeros, no trailing zeros
+ * after the point and no bare point ("-12.0" → "12", "1.50" → "1.5", "1E+1" → "10"). Anything
+ * that is not a plain decimal is returned as it is, and the reader refuses it.
  */
 export function signerDecimal(text: string): string {
   const m = /^[-+]?(\d*)(?:\.(\d*))?(?:[eE]([-+]?\d+))?$/.exec(text.trim());
@@ -57,40 +40,9 @@ export function signerDecimal(text: string): string {
   return fraction === "" ? whole : `${whole}.${fraction}`;
 }
 
-/**
- * The positions as the page shows them, in the form the close request names and the signer's
- * books hold: one per instrument without the venue suffix, its side from the sign, its size in
- * the signer's decimal form, never zero contracts.
- */
-export function closePositions(positions: { instrument: string; contracts: string }[]) {
-  return positions
-    .filter((p) => Number(p.contracts) !== 0)
-    .map((p): ClosePosition => ({
-      instrument: instrumentName(p.instrument),
-      side: p.contracts.trim().startsWith("-") ? "short" : "long",
-      contracts: signerDecimal(p.contracts),
-    }));
-}
-
-export async function buildCloseRequest(
-  strategy: string,
-  positions: { instrument: string; contracts: string }[],
-  fresh: Fresh = {},
-): Promise<Signed<CloseRequestBody>> {
-  const body: CloseRequestBody = {
-    version: 1,
-    type: "close_request",
-    strategy,
-    positions: closePositions(positions),
-    nonce: fresh.nonce ?? freshNonce(),
-    expires_at: tenMinutesFrom(fresh.now ?? new Date()),
-  };
-  return { id: await itemHash(body), body };
-}
-
 export async function buildPauseRequest(
   strategy: string,
-  action: "pause" | "resume",
+  action: "pause" | "resume" | "close",
   fresh: Fresh = {},
 ): Promise<Signed<PauseRequestBody>> {
   const body: PauseRequestBody = {
@@ -116,7 +68,7 @@ export interface Outcome {
 /** A request the console has stored, its hold and what became of it, as the run page shows it. */
 export interface HeldRequest {
   id: string;
-  /** limit: a change to a tunable limit (lib/limits.ts), held by the signer alone. */
+  /** limit: a change set on the parameter page (lib/limits.ts). */
   kind: "close" | "pause" | "resume" | "engine_resume" | "limit";
   /** When the console stored it. */
   at: string;
@@ -152,13 +104,13 @@ export function approvalStage(
   return left > 0 ? { kind: "held", left } : { kind: "waiting" };
 }
 
-/** Who holds each request: a close both, a limit change the signer, the rest the supervisor. */
+/** Who holds each request: the supervisor, for every one of them. */
 export const WRITERS: Record<HeldRequest["kind"], Writer[]> = {
-  close: ["signer", "supervisor"],
+  close: ["supervisor"],
   pause: ["supervisor"],
   resume: ["supervisor"],
   engine_resume: ["supervisor"],
-  limit: ["signer"],
+  limit: ["supervisor"],
 };
 
 /** How long a request may stay usable (as the signer and the supervisor take it). */
@@ -225,13 +177,13 @@ export function outcomeLine(r: HeldRequest, now: number): string {
     .join(" · ");
 }
 
-/** How long a close request stays in effect at the signer once released (close-request.ts). */
+/** How long after a close was carried out the page still says it is under way. */
 const IN_EFFECT_MS = 60 * 60 * 1000;
 
 /**
  * Whether a close is under way that the positions shown do not reflect yet: the newest close
  * request was carried out by the supervisor after the host last reported (`reportedAt`, or never),
- * within the hour it stays in effect. The page then says 平仓中 instead of offering it again.
+ * within the hour after. The page then says 平仓中 instead of offering it again.
  */
 export function closing(r: HeldRequest | null, reportedAt: number | null, now: number): boolean {
   if (r === null || r.kind !== "close" || r.undone) return false;

@@ -2,21 +2,19 @@
 // A trade key is held by the signer and a read-only key by the supervisor; each reports its own
 // keys, with the venue's labels and the environment whose endpoint answered. The console only
 // shows those reports and trusts nothing in them; an add is sealed here, in the browser, to the
-// one holder the human's choice names. A binding points a manifest's slots at library keys.
-// Formats: contracts/schemas/library_key.schema.json, library_status.schema.json and
-// key_binding.schema.json.
-import { ENV_LABEL, type Env } from "./env";
+// one holder the human's choice names. A strategy's enable names one trade and one read-only key.
+// Formats: contracts/schemas/library_key.schema.json and library_status.schema.json.
+import type { Env } from "./env";
 import { itemHash } from "./item-hash";
 import { RECIPIENT, sealEnvelope, type ApiKey, type Envelope, type Role } from "./key-intake";
-import { ACCESS, type Manifest } from "./manifest";
-import { freshNonce, tenMinutesFrom, type Fresh } from "./registration-v2";
+import { freshNonce, tenMinutesFrom, type Fresh } from "./registration";
 
 export type Holder = "signer" | "supervisor";
 
 export const ROLE_OF: Record<Holder, Role> = { signer: "trade", supervisor: "read" };
 
 /**
- * One library key: what its holder last reported, under the name the human gave it here.
+ * One library key: what its holder last reported, under the name the human gave it here, if any.
  * `pending` is a key the human added that its holder has not reported on yet.
  */
 export interface LibraryKey {
@@ -35,7 +33,8 @@ export interface LibraryKey {
    * bound to none while the signer's egress IPs are not configured.
    */
   ipBound: boolean | null;
-  bound: { strategy: string; slot: string } | null;
+  /** The strategy whose enable names the key; null when it serves none. */
+  bound: { strategy: string } | null;
 }
 
 export const STATE_WORD: Record<LibraryKey["state"], string> = {
@@ -50,26 +49,41 @@ export const STATE_WORD: Record<LibraryKey["state"], string> = {
 export const keyName = (k: LibraryKey): string =>
   k.name ?? (k.label ? k.label : k.keyId.slice(0, 12));
 
+/**
+ * The keys that wait for their holder, as one string: empty when none does. The page reads again
+ * while it is not empty, and a newly added key starts the wait afresh.
+ */
+export const pendingKeys = (keys: LibraryKey[]): string =>
+  keys
+    .filter((k) => k.state === "pending")
+    .map((k) => `${k.holder}:${k.keyId}`)
+    .sort()
+    .join(" ");
+
 export interface KeyGroup {
   /** The OKX sub-account's uid; null for keys the venue has not answered for yet. */
   uid: string | null;
-  /** The sub-account's name as an approved or stored manifest names it, when one does. */
-  account: string | null;
+  /** The name the human gave the sub-account here; OKX does not tell a sub-account's key. */
+  name: string | null;
   keys: LibraryKey[];
 }
 
+/** A sub-account as the console names it: its name if it has one, else its uid. */
+export const subaccountTitle = (uid: string, names: Record<string, string>): string =>
+  names[uid] ?? uid;
+
 /**
  * Keys by the sub-account their holder reported, in uid order, keys by name within; a removed
- * key is left out. `accounts` maps a uid to the sub-account name the manifests give it.
+ * key is left out. `names` maps a uid to the name given to the sub-account here.
  */
-export function libraryGroups(keys: LibraryKey[], accounts: Record<string, string>): KeyGroup[] {
+export function libraryGroups(keys: LibraryKey[], names: Record<string, string>): KeyGroup[] {
   const groups = new Map<string, KeyGroup>();
   for (const k of keys) {
     if (k.state === "removed") continue;
     const at = k.uid ?? "";
     const g = groups.get(at) ?? {
       uid: k.uid,
-      account: k.uid === null ? null : (accounts[k.uid] ?? null),
+      name: k.uid === null ? null : (names[k.uid] ?? null),
       keys: [],
     };
     g.keys.push(k);
@@ -80,109 +94,36 @@ export function libraryGroups(keys: LibraryKey[], accounts: Record<string, strin
     .map((g) => ({ ...g, keys: g.keys.sort((a, b) => keyName(a).localeCompare(keyName(b))) }));
 }
 
-/** One key slot of the manifest being enabled, and the library key shown for it. */
-export interface EnableSlot {
-  slot: string;
-  permission: Role;
-  /** What the slot is called beside its key: its permission, or its name when two share one. */
-  label: string;
-  /** The key the binding will name for the slot; null when none fits. */
-  key: LibraryKey | null;
-  /** What is missing when no key fits, in the human's words. */
-  missing: string | null;
+/** The library keys an enable may name for its strategy, by permission. */
+export interface EnableChoice {
+  trade: LibraryKey[];
+  read: LibraryKey[];
 }
 
 /**
- * The library key for each slot of `manifest` on `env`: held by the holder of the slot's
- * permission, stored, reported for that environment and for the manifest's sub-account, and
- * filling no other strategy's slot. A key already filling the slot is kept; else the first by
- * name that no earlier slot took, since one key fills one slot. The holders check all of it
- * again when the slot is bound.
+ * The keys an enable of `strategy` on `env` may name: stored, reported for that environment,
+ * and serving no other strategy. A key serving this strategy already comes first. The holders
+ * check all of it again, and that the two are of one subaccount, when the enable arrives.
  */
-export function enableSlots(manifest: Manifest, env: Env, library: LibraryKey[]): EnableSlot[] {
-  const count = (p: Role) => manifest.keys.filter((k) => k.permission === p).length;
-  const taken = new Set<string>();
-  return manifest.keys.map((k) => {
-    const here = (key: LibraryKey) =>
-      key.bound !== null && key.bound.strategy === manifest.id && key.bound.slot === k.slot;
-    const fits = library
+export function enableChoice(strategy: string, env: Env, library: LibraryKey[]): EnableChoice {
+  const here = (k: LibraryKey) => k.bound?.strategy === strategy;
+  const fits = (holder: Holder) =>
+    library
       .filter(
-        (key) =>
-          ROLE_OF[key.holder] === k.permission &&
-          key.state === "stored" &&
-          key.env === env &&
-          key.uid === manifest.subaccount_uid &&
-          (key.bound === null || here(key)) &&
-          !taken.has(key.keyId),
+        (k) =>
+          k.holder === holder &&
+          k.state === "stored" &&
+          k.env === env &&
+          k.uid !== null &&
+          (k.bound === null || here(k)),
       )
       .sort((a, b) => Number(here(b)) - Number(here(a)) || keyName(a).localeCompare(keyName(b)));
-    const key = fits[0] ?? null;
-    if (key !== null) taken.add(key.keyId);
-    return {
-      slot: k.slot,
-      permission: k.permission,
-      label: count(k.permission) > 1 ? k.slot : ACCESS[k.permission],
-      key,
-      missing: key !== null ? null : `没有${ENV_LABEL[env]}${ACCESS[k.permission]}密钥`,
-    };
-  });
+  return { trade: fits("signer"), read: fits("supervisor") };
 }
 
-/** Whether some slot of the strategy's manifest has no library key filling it. */
-export const unbound = (manifest: Manifest, library: LibraryKey[]): boolean =>
-  manifest.keys.some(
-    (k) =>
-      !library.some(
-        (key) =>
-          key.state === "stored" &&
-          key.bound !== null &&
-          key.bound.strategy === manifest.id &&
-          key.bound.slot === k.slot,
-      ),
-  );
-
-export interface KeyBinding {
-  id: string;
-  body: {
-    version: 1;
-    type: "key_binding";
-    strategy: string;
-    subaccount: string;
-    subaccount_uid: string;
-    manifest: string;
-    keys: Record<string, string>;
-    nonce: string;
-    expires_at: string;
-  };
-}
-
-/**
- * The binding of exactly the keys `slots` shows, for the manifest they were chosen for; not
- * built while a slot has none. The manifest hash is computed here, from the manifest shown.
- */
-export async function buildKeyBinding(
-  manifest: Manifest,
-  slots: EnableSlot[],
-  fresh: Fresh = {},
-): Promise<KeyBinding> {
-  const keys: Record<string, string> = {};
-  for (const s of slots) {
-    if (s.key === null) throw new Error(s.missing ?? "缺少密钥");
-    keys[s.slot] = s.key.keyId;
-  }
-  const body: KeyBinding["body"] = {
-    version: 1,
-    type: "key_binding",
-    strategy: manifest.id,
-    subaccount: manifest.subaccount,
-    subaccount_uid: manifest.subaccount_uid,
-    manifest: await itemHash({ ...manifest }),
-    keys,
-    nonce: fresh.nonce ?? freshNonce(),
-    expires_at: tenMinutesFrom(fresh.now ?? new Date()),
-  };
-  return { id: await itemHash(body), body };
-}
+/** The read-only keys of the trade key's subaccount, from those an enable may name. */
+export const readKeysFor = (trade: LibraryKey | null, choice: EnableChoice): LibraryKey[] =>
+  trade === null ? [] : choice.read.filter((k) => k.uid === trade.uid);
 
 export interface LibraryAdd {
   id: string;

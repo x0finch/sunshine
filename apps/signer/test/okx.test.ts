@@ -26,14 +26,14 @@ function venue(reply: (call: Call) => Response | Promise<Response>, demo = true)
 
 const json = (body: object, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
-const ref = { clOrdId: "abc", subaccount: "sma", instrument: "BTC-USD-261218-92000-P" };
+const ref = { clOrdId: "abc", strategy: "SmaStrike-001", instrument: "BTC-USD-261218-92000-P" };
 
 describe("OKX client", () => {
   it("signs timestamp + method + path + body as the docs describe", async () => {
     const { v, calls } = venue(() =>
       json({ code: "0", msg: "", data: [{ ordId: "1", sCode: "0", sMsg: "" }] }),
     );
-    await v.place({ ...ref, side: "sell", size: "12", price: "0.0155" });
+    await v.place({ ...ref, env: "demo" as const, side: "sell", size: "12", price: "0.0155" });
     const call = calls[0]!;
     const headers = call.init.headers as Record<string, string>;
     const body = call.init.body as string;
@@ -82,18 +82,24 @@ describe("OKX client", () => {
         data: [{ ordId: "", sCode: "51008", sMsg: "Insufficient balance" }],
       }),
     );
-    expect(await refused.v.place({ ...ref, side: "sell", size: "1", price: "1" })).toEqual({
+    expect(
+      await refused.v.place({ ...ref, env: "demo" as const, side: "sell", size: "1", price: "1" }),
+    ).toEqual({
       kind: "refused",
       reason: "51008 Insufficient balance",
     });
     const lost = venue(() => {
       throw new Error("socket hang up");
     });
-    expect(await lost.v.place({ ...ref, side: "sell", size: "1", price: "1" })).toEqual({
+    expect(
+      await lost.v.place({ ...ref, env: "demo" as const, side: "sell", size: "1", price: "1" }),
+    ).toEqual({
       kind: "unknown",
     });
     const down = venue(() => json({}, 503));
-    expect(await down.v.place({ ...ref, side: "sell", size: "1", price: "1" })).toEqual({
+    expect(
+      await down.v.place({ ...ref, env: "demo" as const, side: "sell", size: "1", price: "1" }),
+    ).toEqual({
       kind: "unknown",
     });
   });
@@ -107,14 +113,18 @@ describe("OKX client", () => {
     ["the service did not finish", '{"code":"50004","msg":"timeout"}'],
   ])("takes a send answered with %s as possibly placed, never as refused", async (_, raw) => {
     const { v } = venue(() => new Response(raw, { status: 400 }));
-    expect(await v.place({ ...ref, side: "sell", size: "1", price: "1" })).toEqual({
+    expect(
+      await v.place({ ...ref, env: "demo" as const, side: "sell", size: "1", price: "1" }),
+    ).toEqual({
       kind: "unknown",
     });
   });
 
   it("takes a send refused with a code and no data as refused", async () => {
     const { v } = venue(() => json({ code: "50113", msg: "Invalid Sign" }, 401));
-    expect(await v.place({ ...ref, side: "sell", size: "1", price: "1" })).toEqual({
+    expect(
+      await v.place({ ...ref, env: "demo" as const, side: "sell", size: "1", price: "1" }),
+    ).toEqual({
       kind: "refused",
       reason: "50113 Invalid Sign",
     });
@@ -171,38 +181,6 @@ describe("OKX client", () => {
   });
 });
 
-describe("contract terms", () => {
-  it("are coin per contract and the expiry from the instrument definition, read once", async () => {
-    const { v, calls } = venue(() =>
-      json({
-        code: "0",
-        msg: "",
-        data: [{ ctVal: "1", ctMult: "0.01", ctValCcy: "BTC", expTime: "1797580800000" }],
-      }),
-    );
-    const terms = { size: "0.01", expiresAt: new Date("2026-12-18T08:00:00Z") };
-    expect(await v.contractTerms(ref.instrument)).toEqual(terms);
-    expect(await v.contractTerms(ref.instrument)).toEqual(terms);
-    expect(calls.map((c) => new URL(c.url).search)).toEqual([
-      "?instType=OPTION&instId=BTC-USD-261218-92000-P",
-    ]);
-  });
-
-  it("are unknown when the venue does not give them", async () => {
-    const { v } = venue(() =>
-      json({ code: "51001", msg: "Instrument ID does not exist", data: [] }),
-    );
-    expect(await v.contractTerms("BTC-USD-SWAP")).toBeNull();
-  });
-
-  it("have no expiry for an instrument that does not expire", async () => {
-    const { v } = venue(() =>
-      json({ code: "0", msg: "", data: [{ ctVal: "100", ctMult: "1", expTime: "" }] }),
-    );
-    expect(await v.contractTerms("BTC-USD-SWAP")).toEqual({ size: "100", expiresAt: null });
-  });
-});
-
 describe("a position (#72)", () => {
   const inst = "BTC-USD-261218-92000-P";
 
@@ -218,7 +196,7 @@ describe("a position (#72)", () => {
         ],
       }),
     );
-    expect(await v.position({ subaccount: "sma", instrument: inst })).toBe("-9.5");
+    expect(await v.position({ strategy: "SmaStrike-001", instrument: inst })).toBe("-9.5");
     expect(calls[0]!.url).toContain(`/api/v5/account/positions?instId=${inst}`);
   });
 
@@ -226,9 +204,9 @@ describe("a position (#72)", () => {
     const short = venue(() =>
       json({ code: "0", msg: "", data: [{ instId: inst, pos: "3", posSide: "short" }] }),
     );
-    expect(await short.v.position({ subaccount: "sma", instrument: inst })).toBe("-3");
+    expect(await short.v.position({ strategy: "SmaStrike-001", instrument: inst })).toBe("-3");
     const none = venue(() => json({ code: "0", msg: "", data: [] }));
-    expect(await none.v.position({ subaccount: "sma", instrument: inst })).toBe("0");
+    expect(await none.v.position({ strategy: "SmaStrike-001", instrument: inst })).toBe("0");
   });
 
   it("is unknown when the venue fails, refuses or answers something unreadable", async () => {
@@ -241,7 +219,7 @@ describe("a position (#72)", () => {
       },
     ]) {
       const { v } = venue(reply);
-      expect(await v.position({ subaccount: "sma", instrument: inst })).toBeNull();
+      expect(await v.position({ strategy: "SmaStrike-001", instrument: inst })).toBeNull();
     }
   });
 });
@@ -276,10 +254,9 @@ describe("one book for demo and live strategies", () => {
     return { book: new VenueBook({ fetch: fake }), sent };
   }
   const creds = (apiKey: string) => ({ apiKey, secret: "s", passphrase: "p" });
-  const order = (subaccount: string, env: "demo" | "live") => ({
-    clOrdId: `c${subaccount}`,
-    subaccount,
-    slot: "main-trade",
+  const order = (strategy: string, env: "demo" | "live") => ({
+    clOrdId: `c${strategy}`,
+    strategy,
     env,
     instrument: "BTC-USD-261218-100000-P",
     side: "sell" as const,
@@ -293,8 +270,8 @@ describe("one book for demo and live strategies", () => {
     const live = await book.detect(creds("live-b"));
     expect([demo.venue.env, live.venue.env]).toEqual(["demo", "live"]);
     expect(demo.answer.kind === "config" && demo.answer.config.env).toBe("demo");
-    book.set("a/main-trade", demo.venue);
-    book.set("b/main-trade", live.venue);
+    book.set("a", demo.venue);
+    book.set("b", live.venue);
     sent.length = 0;
     expect((await book.place(order("a", "demo"))).kind).toBe("sent");
     expect((await book.place(order("b", "live"))).kind).toBe("sent");
@@ -306,13 +283,26 @@ describe("one book for demo and live strategies", () => {
 
   it("refuses an order for the other environment than its key's, sending nothing", async () => {
     const { book, sent } = venue();
-    book.set("a/main-trade", (await book.detect(creds("demo-a"))).venue);
+    book.set("a", (await book.detect(creds("demo-a"))).venue);
     sent.length = 0;
     const r = await book.place(order("a", "live"));
     expect(r).toEqual({
       kind: "refused",
-      reason: "the trade key for a/main-trade is a demo key, the order is for live",
+      reason: "the trade key of a is a demo key, the order is for live",
     });
     expect(sent).toEqual([]);
+  });
+
+  it("keeps a taken-off strategy's key only to query and cancel what it placed", async () => {
+    const { book, sent } = venue();
+    book.set("a", (await book.detect(creds("demo-a"))).venue);
+    book.restrict("a");
+    sent.length = 0;
+    expect(await book.place(order("a", "demo"))).toEqual({
+      kind: "refused",
+      reason: "the trade key of a may only query and cancel",
+    });
+    await book.cancel({ clOrdId: "ca", strategy: "a", instrument: "BTC-USD-261218-100000-P" });
+    expect(sent.map((x) => x.path)).toEqual(["/api/v5/trade/cancel-order"]);
   });
 });

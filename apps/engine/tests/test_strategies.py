@@ -12,26 +12,10 @@ from arb.items.codec import body_hash
 from arb.supervisor.strategies import RegistrationRow, Strategy, StrategyBook, plan
 from tests.test_supervisor import NOW, SoftPasskey
 
-CONFIG = {
-    "strategy_id": "SmaStrike-001",
-    "settings_file": "strategy.sma_strike.yaml",
-    "risk_file": "risk.yaml",
-}
-
 
 def retired(**over: Any) -> Strategy:
     """A row the version 1 console left behind, as it was when last put live."""
-    base = Strategy(
-        "SmaStrike-001",
-        "sma",
-        "arb.runtime.host:OptionSellerHost",
-        "arb.runtime.host:HostConfig",
-        dict(CONFIG),
-        "aa" * 32,
-        True,
-        "cd" * 32,
-        "rule",
-    )
+    base = Strategy("SmaStrike-001", "aa" * 32, True, "cd" * 32, "rule")
     return dataclasses.replace(base, **over)
 
 
@@ -45,22 +29,19 @@ class Tables:
     def set_public_key(self, sid: str, public_key: str) -> None:
         self.by_id[sid] = dataclasses.replace(self.by_id[sid], item_public_key=public_key)
 
-    def set_enabled(
-        self,
-        sid: str,
-        enabled: bool,
-        approved_hash: str | None,
-        registration: str | None,
-        env: str | None = None,
-    ) -> None:
-        current = self.by_id[sid]
+    def enable(self, sid: str, approved_hash: str, registration: str, body: Any) -> None:
         self.by_id[sid] = dataclasses.replace(
-            current,
-            enabled=enabled,
+            self.by_id[sid],
+            enabled=True,
             approved_hash=approved_hash,
-            approved_registration=registration or current.approved_registration,
-            env=env or current.env,
+            approved_registration=registration,
+            env=body["env"],
+            read_key=body["keys"]["read"],
+            subaccount_uid=body["subaccount_uid"],
         )
+
+    def disable(self, sid: str) -> None:
+        self.by_id[sid] = dataclasses.replace(self.by_id[sid], enabled=False)
 
 
 class Registrations:
@@ -88,7 +69,7 @@ def registration_v1(s: Strategy, action: str) -> dict[str, Any]:
         "type": "strategy_registration",
         "action": action,
         "strategy": s.id,
-        "subaccount": s.subaccount,
+        "subaccount": "sma",
         "item_public_key": s.item_public_key,
         "config_hash": "cd" * 32,
         "nonce": "0f" * 16,
@@ -110,7 +91,7 @@ def test_a_retired_row_never_runs_and_a_version_1_registration_puts_nothing_live
     regs.rows.append(RegistrationRow(1, rid, body, p.approve(rid)))
     assert book.tick() == {}
     assert not tables.by_id["SmaStrike-001"].enabled
-    assert "version 1 is retired" in caplog.text
+    assert "this version is retired" in caplog.text
 
 
 def test_plan_restarts_a_child_whose_approved_manifest_changed() -> None:
@@ -120,6 +101,9 @@ def test_plan_restarts_a_child_whose_approved_manifest_changed() -> None:
     assert stops == ["A-1", "Gone-1"]
     assert [s.id for s in starts] == ["A-1", "B-1"]
     assert plan({"A-1": a}, {"A-1": a.run_hash()}) == ([], [])
-    # The same manifest enabled again for the other environment restarts it too.
+    # The same manifest enabled again for the other environment, or with another read key,
+    # restarts it too.
     live = dataclasses.replace(a, env="live")
     assert plan({"A-1": live}, {"A-1": a.run_hash()}) == (["A-1"], [live])
+    other_key = dataclasses.replace(a, read_key="ef" * 32)
+    assert plan({"A-1": other_key}, {"A-1": a.run_hash()}) == (["A-1"], [other_key])

@@ -1,30 +1,33 @@
 // A human's decision over an agent strategy's manifest: put that version live, or take the
 // live one off. An enable carries the whole manifest, so the signer and the supervisor each
 // hash it themselves; the manifest hash here is always computed in this browser from the
-// manifest shown. Format: contracts/schemas/registration.v2.schema.json.
+// manifest shown. It also names where the orders go and the strategy's two library keys, both
+// of one subaccount. Format: contracts/schemas/registration.v3.schema.json.
 import type { Env } from "./env";
 import { itemHash } from "./item-hash";
 import type { Manifest } from "./manifest";
 
-export interface EnableV2 {
+export interface Enable {
   id: string;
   body: {
-    version: 2;
+    version: 3;
     type: "strategy_registration";
     action: "enable";
     strategy: string;
     env: Env;
     manifest: Manifest;
+    keys: { trade: string; read: string };
+    subaccount_uid: string;
     item_public_key: string;
     nonce: string;
     expires_at: string;
   };
 }
 
-export interface DisableV2 {
+export interface Disable {
   id: string;
   body: {
-    version: 2;
+    version: 3;
     type: "strategy_registration";
     action: "disable";
     strategy: string;
@@ -49,24 +52,36 @@ export function freshNonce(): string {
 export const tenMinutesFrom = (now: Date) =>
   new Date(now.getTime() + 10 * 60_000).toISOString().replace(/\.\d{3}Z$/, "Z");
 
+/** The two library keys an enable names, as their holders reported them. */
+export interface EnableKeys {
+  trade: { keyId: string; uid: string | null };
+  read: { keyId: string; uid: string | null };
+}
+
 /**
- * `env` is the human's choice on this page; nothing an agent sent reaches it, and the manifest
- * has no say in it.
+ * `env` and the keys are the human's choice on this page; nothing an agent sent reaches them,
+ * and the manifest has no say in them. Not built unless both keys are of one subaccount.
  */
-export async function buildEnableV2(
+export async function buildEnable(
   manifest: Manifest,
   itemPublicKey: string | null,
   env: Env,
+  keys: EnableKeys,
   fresh: Fresh = {},
-): Promise<EnableV2> {
+): Promise<Enable> {
   if (itemPublicKey === null) throw new Error("进程管理器尚未生成该策略的订单签名密钥");
-  const body: EnableV2["body"] = {
-    version: 2,
+  const uid = keys.trade.uid;
+  if (uid === null || keys.read.uid !== uid) throw new Error("两把密钥须属于同一个子账户");
+  if (keys.trade.keyId === keys.read.keyId) throw new Error("交易密钥与只读密钥须是两把密钥");
+  const body: Enable["body"] = {
+    version: 3,
     type: "strategy_registration",
     action: "enable",
     strategy: manifest.id,
     env,
     manifest,
+    keys: { trade: keys.trade.keyId, read: keys.read.keyId },
+    subaccount_uid: uid,
     item_public_key: itemPublicKey,
     nonce: fresh.nonce ?? freshNonce(),
     expires_at: tenMinutesFrom(fresh.now ?? new Date()),
@@ -78,15 +93,15 @@ export async function buildEnableV2(
  * Takes the live manifest off. `liveHash` is what the engine says is live; the disable names
  * the hash of `manifest` as computed here, and is not built when the two differ.
  */
-export async function buildDisableV2(
+export async function buildDisable(
   manifest: Manifest,
   liveHash: string | null,
   fresh: Fresh = {},
-): Promise<DisableV2> {
+): Promise<Disable> {
   const hash = await itemHash(manifest);
   if (hash !== liveHash) throw new Error("所示策略描述不是已上线的版本");
-  const body: DisableV2["body"] = {
-    version: 2,
+  const body: Disable["body"] = {
+    version: 3,
     type: "strategy_registration",
     action: "disable",
     strategy: manifest.id,

@@ -1,5 +1,5 @@
 {
-  "description": "Pause requests (contracts/schemas/pause_request.schema.json): the passkey signs the id. One strategy; pause or resume its new positions.",
+  "description": "Pause requests (contracts/schemas/pause_request.schema.json): the passkey signs the id. One strategy; pause or resume its new positions, or close all it holds.",
   "valid": [
     {
       "name": "pause",
@@ -24,6 +24,20 @@
           "type": "pause_request",
           "strategy": "SmaStrike-002",
           "action": "resume",
+          "nonce": "00112233445566778899aabbccddeeff",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    },
+    {
+      "name": "close everything",
+      "pause_request": {
+        "id": "476b8c9d28261cb815a07e0c73f6d0276b250e58945130b30e0fdac0ffc37767",
+        "body": {
+          "version": 1,
+          "type": "pause_request",
+          "strategy": "SmaStrike-002",
+          "action": "close",
           "nonce": "00112233445566778899aabbccddeeff",
           "expires_at": "2026-12-09T09:10:00Z"
         }
@@ -64,12 +78,12 @@
       "name": "another action",
       "by": "schema",
       "record": {
-        "id": "476b8c9d28261cb815a07e0c73f6d0276b250e58945130b30e0fdac0ffc37767",
+        "id": "8f76b8dfe0f8e897b5a7c08576b0ee2d1c954e2c0b67c5c8d4054b1bab65e1bd",
         "body": {
           "version": 1,
           "type": "pause_request",
           "strategy": "SmaStrike-002",
-          "action": "close",
+          "action": "halt",
           "nonce": "00112233445566778899aabbccddeeff",
           "expires_at": "2026-12-09T09:10:00Z"
         }

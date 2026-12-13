@@ -43,6 +43,13 @@
       "when": 1797052128923,
       "tag": "0005_library_key_names",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797140600242,
+      "tag": "0006_key_and_subaccount_names",
+      "breakpoints": true
     }
   ]
 }

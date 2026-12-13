@@ -1,14 +1,14 @@
-"""Strategies an agent proposes: their manifests, code and settings, and what must hold first.
+"""Strategies an agent proposes: their manifests and code, and what must hold first.
 
-The supervisor trusts no row here. A registration names a manifest by its hash and carries
-the manifest itself; the human's passkey covers that hash. The stored manifest, code bundle
-and settings are read only to find the content of a hash, and each is hashed again before it
-is used, so a changed row is the same as a missing one.
+The supervisor trusts no row here. A registration carries the manifest itself; the human's
+passkey covers it. The stored manifest and code bundle are read only to find the content of a
+hash, and each is hashed again before it is used, so a changed row is the same as a missing one.
 """
 
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -16,25 +16,22 @@ from datetime import datetime, timedelta
 from typing import Any, Protocol
 
 import psycopg
-import rfc8785
 
 from arb.config import CONFIG_DIR
-from arb.items.codec import body_hash
 from arb.items.contracts import (
     bundle_hash,
     bundle_problems,
+    is_hosted,
     manifest_hash,
     manifest_problems,
-    read_slots,
-    registration_v2_problems,
+    registration_problems,
     subaccount_uid_problem,
 )
 from arb.supervisor import passkey
-from arb.supervisor.state import Facts, derive
 
-# The settings a hosted strategy receives; far larger is not configuration.
-MAX_SETTINGS_BYTES = 64 * 1024
 RISK_FILE = re.compile(r"^risk(\.[a-z0-9_-]{1,48})?\.yaml$")
+# The settings a hosted strategy reads, a file of its code bundle.
+SETTINGS_FILE = "settings.json"
 
 
 class ManifestStore(Protocol):
@@ -42,7 +39,6 @@ class ManifestStore(Protocol):
 
     def manifest(self, hash_: str) -> Any: ...
     def bundle(self, hash_: str) -> Any: ...
-    def settings(self, hash_: str) -> Any: ...
 
 
 class PgManifestStore:
@@ -62,9 +58,6 @@ class PgManifestStore:
     def bundle(self, hash_: str) -> Any:
         return self._one("code_bundles", hash_)
 
-    def settings(self, hash_: str) -> Any:
-        return self._one("strategy_settings", hash_)
-
 
 def stored_manifest(store: ManifestStore, hash_: str) -> dict[str, Any] | None:
     body = store.manifest(hash_)
@@ -80,34 +73,16 @@ def stored_bundle(store: ManifestStore, hash_: str) -> dict[str, Any] | None:
     return body
 
 
-def settings_problems(settings: Any) -> list[str]:
-    if not isinstance(settings, dict):
-        return ["settings: not an object"]
-    size = len(rfc8785.dumps(settings))
-    if size > MAX_SETTINGS_BYTES:
-        return [f"settings: {size} bytes, more than {MAX_SETTINGS_BYTES}"]
-    return []
-
-
-def stored_settings(store: ManifestStore, hash_: str) -> dict[str, Any] | None:
-    body = store.settings(hash_)
-    if settings_problems(body) or body_hash(body) != hash_:
+def bundle_settings(bundle: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The bundle's settings file as an object; {} without one, None when it is not one."""
+    text = bundle["files"].get(SETTINGS_FILE)
+    if text is None:
+        return {}
+    try:
+        settings = json.loads(text)
+    except ValueError:
         return None
-    assert isinstance(body, dict)
-    return body
-
-
-def risk_file_problem(risk: Mapping[str, str]) -> str | None:
-    """Why the manifest's risk file is not the one in this release, or None."""
-    name = risk["name"]
-    if not RISK_FILE.match(name):
-        return f"risk file {name} is not a risk file name"
-    path = CONFIG_DIR / name
-    if not path.is_file():
-        return f"risk file {name} is not in the release"
-    if hashlib.sha256(path.read_bytes()).hexdigest() != risk["hash"]:
-        return f"risk file {name} in the release has another hash"
-    return None
+    return settings if isinstance(settings, dict) else None
 
 
 def risk_file_text(name: str) -> tuple[str, str] | None:
@@ -157,48 +132,26 @@ def publish_approval_passkey(dsn: str, credential_id: str | None) -> None:
         )
 
 
-def content_problem(manifest: Mapping[str, Any], store: ManifestStore) -> str | None:
-    """Why what the manifest names cannot be found as approved, or None."""
-    risk = risk_file_problem(manifest["risk"])
-    if risk is not None:
-        return risk
-    if manifest["mode"] == "hosted":
-        if stored_bundle(store, manifest["code"]["hash"]) is None:
-            return f"code {manifest['code']['hash'][:12]} is not stored"
-        if stored_settings(store, manifest["settings_hash"]) is None:
-            return f"settings {manifest['settings_hash'][:12]} are not stored"
-    return None
-
-
-def previous_problem(manifest: Mapping[str, Any], last_approved: str | None) -> str | None:
-    """The contract's rule for `previous`: no two versions replace the same one."""
-    if manifest_hash(manifest) == last_approved:
-        return None
-    if manifest["previous"] != last_approved:
-        if last_approved is None:
-            return "names a previous manifest, but none was approved for this strategy"
-        return "does not replace the manifest last approved"
-    return None
-
-
 @dataclass(frozen=True)
 class Candidate:
     """What the registration's checks need to know of the strategy it names."""
 
     kind: str
-    subaccount: str
     item_public_key: str | None
-    last_approved: str | None
-    # Another strategy that holds this subaccount, by what the supervisor itself holds.
-    subaccount_owner: str | None = None
-    # The manifest last approved for each strategy, this one included, by what the supervisor
-    # itself holds; None where the stored manifest of that hash cannot be read.
-    held: Mapping[str, Mapping[str, Any] | None] = field(default_factory=dict)
+    # The manifest it runs now, by hash; None while it is taken off.
+    live_hash: str | None = None
     # The environment it is enabled for now; None while it is taken off.
     live_env: str | None = None
+    # The venue uid of each strategy enabled now, this one included.
+    held_uids: Mapping[str, str] = field(default_factory=dict)
 
 
-def check_registration_v2(
+# Why the strategy's read key may not serve it, or None: asked of the key library, which asks
+# the venue (`arb.supervisor.readkeys`).
+ReadKeyCheck = Callable[[str, str, str, str], str | None]
+
+
+def check_registration(
     rid: str,
     body: Mapping[str, Any],
     assertion: Mapping[str, str],
@@ -207,9 +160,10 @@ def check_registration_v2(
     passkey_config: passkey.PasskeyConfig | None,
     now: datetime,
     max_lifetime: timedelta,
+    read_key_refusal: ReadKeyCheck,
 ) -> str | None:
-    """Why this version 2 registration may not be acted on, or None."""
-    problems = registration_v2_problems({"id": rid, "body": dict(body)})
+    """Why this registration may not be acted on, or None."""
+    problems = registration_problems({"id": rid, "body": dict(body)})
     if problems:
         return f"does not match the contract ({problems[0]})"
     expires = datetime.fromisoformat(body["expires_at"].replace("Z", "+00:00"))
@@ -234,42 +188,22 @@ def check_registration_v2(
         mh = manifest_hash(manifest)
         if stored_manifest(store, mh) != manifest:
             return f"manifest {mh[:12]} is not the one stored"
-        if manifest["subaccount"] != strategy.subaccount:
-            return "subaccount does not match the strategy's"
-        if strategy.subaccount_owner is not None:
-            return f"subaccount {strategy.subaccount} belongs to {strategy.subaccount_owner}"
-        reason = uid_problem(manifest, strategy.held)
+        if is_hosted(manifest) and stored_bundle(store, manifest["code"]["hash"]) is None:
+            return f"code {manifest['code']['hash'][:12]} is not stored"
+        reason = subaccount_uid_problem(body, strategy.held_uids)
         if reason is not None:
             return reason
-        reason = previous_problem(manifest, strategy.last_approved)
-        if reason is not None:
-            return reason
-        reason = content_problem(manifest, store)
-        if reason is not None:
-            return reason
-    elif body["manifest_hash"] != strategy.last_approved:
+        if not passkey.verify(rid, assertion, passkey_config):
+            return "passkey did not verify"
+        # The venue last: it is asked only about a key a human signed for.
+        return read_key_refusal(
+            body["strategy"], body["keys"]["read"], body["subaccount_uid"], body["env"]
+        )
+    if body["manifest_hash"] != strategy.live_hash:
         return "names a manifest that is not the live one"
     if not passkey.verify(rid, assertion, passkey_config):
         return "passkey did not verify"
     return None
-
-
-def uid_problem(
-    manifest: Mapping[str, Any], held: Mapping[str, Mapping[str, Any] | None]
-) -> str | None:
-    """Why the manifest's `subaccount_uid` is not its strategy's to use, or None.
-
-    A held manifest that cannot be read leaves its uid unknown, so nothing is approved on any
-    uid until it can be.
-    """
-    readable: dict[str, Mapping[str, Any]] = {}
-    for name, held_manifest in held.items():
-        if held_manifest is None:
-            return (
-                f"the manifest approved for {name} cannot be read, so its subaccount uid is unknown"
-            )
-        readable[name] = held_manifest
-    return subaccount_uid_problem(manifest, readable)
 
 
 @dataclass(frozen=True)
@@ -281,45 +215,17 @@ class AgentRun:
     settings: dict[str, Any] | None
 
 
-def prepare(
-    approved_hash: str,
-    subaccount: str,
-    store: ManifestStore,
-    read_key_held: Callable[[str], bool],
-    read_binding: Callable[[str], bool | None] = lambda slot: None,
-) -> AgentRun | str:
-    """The run of an approved manifest, or why it cannot start yet.
-
-    `read_key_held` says whether a read slot has a key request version 2 key, `read_binding`
-    whether its library binding is in force (None for a slot never bound); `derive` decides.
-    """
+def prepare(approved_hash: str, store: ManifestStore) -> AgentRun | str:
+    """The run of an approved manifest, or why it cannot start."""
     manifest = stored_manifest(store, approved_hash)
     if manifest is None:
         return f"approved manifest {approved_hash[:12]} is not stored"
-    if manifest["subaccount"] != subaccount:
-        return "subaccount does not match the approved manifest's"
-    slots = read_slots(manifest)
-    # No trade slots: a process does not wait for its trade keys, its items do (at the signer).
-    state = derive(
-        Facts(
-            enabled=True,
-            approved=approved_hash,
-            read_slots=slots,
-            read_keys=frozenset(slot for slot in slots if read_key_held(slot)),
-            read_bindings={
-                slot: bound for slot in slots if (bound := read_binding(slot)) is not None
-            },
-        )
-    )
-    if state.state == "waiting_for_keys":
-        return f"waits for read keys: {', '.join(state.slots)}"
-    reason = content_problem(manifest, store)
-    if reason is not None:
-        return reason
-    if manifest["mode"] != "hosted":
+    if not is_hosted(manifest):
         return AgentRun(manifest, None, None)
-    return AgentRun(
-        manifest,
-        stored_bundle(store, manifest["code"]["hash"]),
-        stored_settings(store, manifest["settings_hash"]),
-    )
+    bundle = stored_bundle(store, manifest["code"]["hash"])
+    if bundle is None:
+        return f"code {manifest['code']['hash'][:12]} is not stored"
+    settings = bundle_settings(bundle)
+    if settings is None:
+        return f"{SETTINGS_FILE} of code {manifest['code']['hash'][:12]} is not a JSON object"
+    return AgentRun(manifest, bundle, settings)

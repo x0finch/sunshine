@@ -3,7 +3,7 @@
 // checks everything again before it offers the passkey.
 import { itemHash } from "./item-hash";
 import type { Json } from "./json";
-import { readManifest } from "./manifest";
+import { hosted, readManifest } from "./manifest";
 import { shortCode } from "./short-code";
 
 export interface EnableRequest {
@@ -14,6 +14,8 @@ export interface EnableRequest {
   agentName: string | null;
   requestedAt: string;
   approvedManifest: string | null;
+  /** Whether it is the strategy's latest request; an earlier one is overtaken. */
+  latest: boolean;
 }
 
 export interface EnableRow {
@@ -33,10 +35,10 @@ export async function enableRow(r: EnableRequest): Promise<EnableRow> {
   const manifest = readManifest(r.body);
   if (manifest === null || manifest.id !== r.strategy || (await itemHash(manifest)) !== r.manifest)
     return { ...base, mode: null, code: null, state: "无法读取" };
-  const current = r.approvedManifest === r.manifest || manifest.previous === r.approvedManifest;
+  const current = r.approvedManifest === r.manifest || r.latest;
   return {
     ...base,
-    mode: manifest.mode,
+    mode: hosted(manifest) ? "hosted" : "remote",
     code: shortCode(r.manifest),
     state: current ? "待审核" : "已过期",
   };

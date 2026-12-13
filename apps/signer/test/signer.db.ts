@@ -1,4 +1,4 @@
-import { createPublicKey, generateKeyPairSync } from "node:crypto";
+import { generateKeyPairSync } from "node:crypto";
 import { drizzle } from "drizzle-orm/node-postgres";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
@@ -14,6 +14,7 @@ import { StateDb } from "../src/state/db.ts";
 import { asRole, freshSignerDb, freshStore } from "./helpers/db.ts";
 import { FakeVenue, demoKeys } from "./helpers/fakes.ts";
 import { softPasskey } from "./helpers/passkey.ts";
+import { MANIFEST, TRADE_KEY, UID, rawHex } from "./helpers/world.ts";
 
 const INSTRUMENT = "BTC-USD-261218-92000-P";
 const strategyKey = generateKeyPairSync("ed25519").privateKey;
@@ -51,19 +52,7 @@ function build(pool: pg.Pool, venue: FakeVenue, state: StateDb, alerts: string[]
     db: state,
     alerts: { alert: (m) => alerts.push(m) },
     receiptKey,
-    strategies: new Map([
-      [
-        "SmaStrike-001",
-        {
-          publicKey: createPublicKey(strategyKey),
-          subaccount: "sma",
-          slots: ["main-trade"],
-          env: "demo",
-        },
-      ],
-    ]),
     passkey: passkey.config,
-    rules: { instruments: ["BTC-USD-"], maxSize: "20", priceBand: 0.2 },
     now: () => new Date("2026-12-08T09:00:00Z"),
     holdMs: 0,
   });
@@ -72,15 +61,13 @@ function build(pool: pg.Pool, venue: FakeVenue, state: StateDb, alerts: string[]
 describe("signer on PostgreSQL", () => {
   it("takes an engine item and a console approval, places it and writes a chain the next start accepts", async () => {
     const body: ItemBody = {
-      version: 2,
+      version: 3,
       type: "item",
       strategy: "SmaStrike-001",
-      slot: "main-trade",
       request_id: "item-0000",
       nonce: 0,
       expires_at: "2026-12-08T09:30:00Z",
       env: "demo",
-      subaccount: "sma",
       action: {
         kind: "open",
         order: { instrument: INSTRUMENT, side: "sell", size: "12", price: "0.0155" },
@@ -103,9 +90,21 @@ describe("signer on PostgreSQL", () => {
 
     const pool = new pg.Pool({ connectionString: signerUrl, max: 2 });
     const venue = new FakeVenue();
-    venue.marks.set(INSTRUMENT, "0.016");
     const statePool = new pg.Pool({ connectionString: ownUrl, max: 2 });
     const local = new StateDb(drizzle(statePool));
+    // SmaStrike-001 is live, as a human's earlier enable left it.
+    await local.commit({
+      meta: { head: null, tightenOnly: null, registrationPos: 0, rebuild: null },
+      registry: {
+        "SmaStrike-001": {
+          publicKey: rawHex(strategyKey),
+          manifest: MANIFEST,
+          env: "demo",
+          tradeKey: TRADE_KEY,
+          uid: UID,
+        },
+      },
+    });
     const alerts: string[] = [];
     let woken = 0;
     const store = new PgItemStore(pool);

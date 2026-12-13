@@ -34,7 +34,6 @@ from arb.hosted.desk import OrderDesk, Outcome
 from arb.hosted.facilities import Facilities
 from arb.hosted.guard import Guard
 from arb.hosted.restview import RestRiskView
-from arb.hosted.startcheck import StartCheck
 from arb.hosted.wire import Lines, WireError
 from arb.items.broker import SignerBroker
 from arb.obs.events import EventFanout
@@ -48,10 +47,12 @@ from arb.store.memory import MemoryStore
 from arb.store.mirrored import MirroredStore
 from arb.store.postgres import PostgresStore
 from arb.store.warden_tables import MemoryWardenTables, PgWardenTables, WardenTables
-from arb.supervisor.agents import risk_file_problem
 
 log = logging.getLogger("arb.hosted.warden")
 REFRESH_SECS = 2.0
+# Every agent strategy trades under the release's risk file: its values are the caps of what
+# a human sets on the strategy's parameter page.
+RISK_FILE = "risk.yaml"
 
 
 class VenueIds:
@@ -104,13 +105,15 @@ def serve(
     account: Account,
     lock: threading.Lock | None = None,
     facilities: Facilities | None = None,
+    halted: Callable[[], bool] = lambda: False,
 ) -> socket.socket:
     """Order requests over `path`, one at a time: one live order path per strategy.
 
     The peer may also ask what became of a request (`status`), for the strategy's latest
     orders (`recent`), for its orders still working (`book`) and what this process reads of
-    the account (`account`); none of these changes anything. With `facilities`, the socket
-    also answers `state` and `notify` (`arb.hosted.facilities`).
+    the account (`account`) and whether the strategy is HALTED (`lifecycle`, which the code's
+    runner stops and resumes it by); none of these changes anything. With `facilities`, the
+    socket also answers `state` and `notify` (`arb.hosted.facilities`).
     """
     if os.path.exists(path):
         os.unlink(path)
@@ -149,6 +152,9 @@ def serve(
                     answer = facilities.state if op == "state" else facilities.notify
                     lines.write(_answer(partial(answer, message)))
                     continue
+                if op == "lifecycle":
+                    lines.write(_answer(lambda: {"halted": halted()}))
+                    continue
                 if op == "book":
                     with lock:
                         lines.write(_answer(desk.book))
@@ -182,19 +188,13 @@ def _answer(read: Callable[[], dict[str, Any]]) -> dict[str, Any]:
 
 
 def account_reader(view: RestRiskView, desk: OrderDesk, currency: str) -> Account:
-    """Equity and positions as the gate reads them, and the opens a close can name.
+    """Equity and positions as the gate reads them.
 
     The code holds the same read-only key, so this tells it nothing it could not read.
     """
 
     def read() -> dict[str, Any]:
-        out: dict[str, Any] = {"currency": currency, "equity": None, "positions": [], "opens": []}
-        try:
-            out["opens"] = desk.opens()
-        except Exception as e:
-            # Without them a buy finds no sell to close and is rejected; nothing is placed.
-            out["detail"] = f"the item store could not be read ({type(e).__name__})"
-            return out
+        out: dict[str, Any] = {"currency": currency, "equity": None, "positions": []}
         try:
             equity = view.equity()
             out["positions"] = [
@@ -244,9 +244,10 @@ class Trusted:
     # What it does for the operator beside the order path; its socket's state and notify.
     beside: Beside | None = None
     facilities: Facilities | None = None
-    # Whether the subaccount holds only what the strategy's items explain; None in tests
-    # that build a process without a venue.
-    start_check: StartCheck | None = None
+    # The gate and where the limits set on the parameter page are read; None in tests that
+    # build a process without them.
+    gate: RiskGate | None = None
+    tables: WardenTables | None = None
 
 
 def trusted(strategy: str, manifest: Mapping[str, Any]) -> Trusted:
@@ -255,14 +256,10 @@ def trusted(strategy: str, manifest: Mapping[str, Any]) -> Trusted:
     environment = os.environ.get("OKX_ENV", "")
     if environment not in ("demo", "live"):
         raise SystemExit(f"{strategy}: OKX_ENV must be demo or live, got {environment!r}")
-    problem = risk_file_problem(manifest["risk"])
-    if problem is not None:
-        raise SystemExit(f"{strategy}: {problem}")
-    risk = load_risk(CONFIG_DIR / manifest["risk"]["name"])
+    risk = load_risk(CONFIG_DIR / RISK_FILE)
     family = risk.limits.allowed_families[0]
     store, mirrored = _store(strategy)
-    trade_slot = next(k["slot"] for k in manifest["keys"] if k["permission"] == "trade")
-    broker = signer_from_env(strategy, environment, os.environ.get("DATABASE_URL"), trade_slot)
+    broker = signer_from_env(strategy, environment, os.environ.get("DATABASE_URL"))
     if broker is None:
         raise SystemExit(f"{strategy}: ITEM_STORE_URL is required")
     venue = risk.limits.venue
@@ -288,9 +285,7 @@ def trusted(strategy: str, manifest: Mapping[str, Any]) -> Trusted:
         broker,
         store,
         events,
-        lambda symbol: view.contract(f"{symbol}.{venue}"),
         timedelta(seconds=risk.sample_interval_secs),
-        risk.reconcile_time,
     )
     # A restart never resumes trading: the persisted state applies before any order.
     guard.start()
@@ -317,15 +312,9 @@ def trusted(strategy: str, manifest: Mapping[str, Any]) -> Trusted:
         timedelta(seconds=risk.sample_interval_secs),
     )
     facilities = Facilities(strategy, tables, outbox.message)
-    start_check = StartCheck(
-        strategy,
-        view.positions,
-        lambda: okx.working_orders(family),
-        broker,
-        lambda symbol: view.contract(f"{symbol}.{venue}"),
-        events.alert,
+    return Trusted(
+        desk, broker, dry_run, account, guard, mirrored, beside, facilities, gate, tables
     )
-    return Trusted(desk, broker, dry_run, account, guard, mirrored, beside, facilities, start_check)
 
 
 def follow(t: Trusted) -> None:
@@ -334,7 +323,7 @@ def follow(t: Trusted) -> None:
     The signer's receipts, which every order's state comes from, and a halt written to the
     main database by the supervisor or a human. Neither failing stops an order. Then what
     it does for the operator (account, metrics, heartbeat, pause, close requests) and the
-    risk layer's round: its samples, the daily reconciliation and a forced close.
+    risk layer's round: its samples and a forced close.
     """
     try:
         t.broker.refresh()
@@ -345,19 +334,16 @@ def follow(t: Trusted) -> None:
             t.mirrored.pull_trading_state()
         except Exception:
             log.exception("the trading state could not be read from the main database")
+    if t.gate is not None and t.tables is not None:
+        try:
+            t.gate.set_limits(t.tables.limits())
+        except Exception:
+            # The gate keeps the limits it last read, never above the caps.
+            log.exception("the limits set on the parameter page could not be read")
     now = datetime.now(UTC)
     if t.beside is not None:
         t.beside.round(now)
     t.guard.round(now)
-
-
-def wait_until_explained(t: Trusted, pause_secs: float) -> None:
-    """Follow the receipts and run the risk layer until the strategy may start."""
-    while True:
-        follow(t)
-        if t.start_check is None or t.start_check.ready(datetime.now(UTC)):
-            return
-        time.sleep(pause_secs)
 
 
 def main() -> None:
@@ -367,10 +353,17 @@ def main() -> None:
     manifest: Mapping[str, Any] = json.loads(os.environ["HOSTED_MANIFEST"])
     t = trusted(strategy, manifest)
     lock = threading.Lock()
-    wait_until_explained(t, REFRESH_SECS)
+    follow(t)
     # The code starts once this socket is there (`supervisor/hosted.py`).
-    serve(t.desk, str(own / "sock" / "orders.sock"), t.account, lock=lock, facilities=t.facilities)
-    log.info(f"{strategy}: warden ready; trade slot {t.desk.slot}; dry run {t.dry_run}")
+    serve(
+        t.desk,
+        str(own / "sock" / "orders.sock"),
+        t.account,
+        lock=lock,
+        facilities=t.facilities,
+        halted=t.guard.halted,
+    )
+    log.info(f"{strategy}: warden ready; dry run {t.dry_run}")
     while True:
         follow(t)
         time.sleep(REFRESH_SECS)

@@ -13,7 +13,6 @@ import json
 import os
 import pathlib
 from collections.abc import Mapping
-from decimal import Decimal
 from typing import Any
 
 import jsonschema
@@ -63,21 +62,12 @@ def manifest_hash(manifest: Mapping[str, Any]) -> str:
 
 def manifest_problems(manifest: Any) -> list[str]:
     """Empty when the manifest is approvable as far as its own text goes."""
-    problems = _schema_problems("manifest", manifest)
-    if problems:
-        return problems
-    slots = [k["slot"] for k in manifest["keys"]]
-    if len(set(slots)) != len(slots):
-        problems.append("keys: slot names repeat")
-    return problems
+    return _schema_problems("manifest", manifest)
 
 
-def trade_slots(manifest: Mapping[str, Any]) -> list[str]:
-    return [k["slot"] for k in manifest["keys"] if k["permission"] == "trade"]
-
-
-def read_slots(manifest: Mapping[str, Any]) -> list[str]:
-    return [k["slot"] for k in manifest["keys"] if k["permission"] == "read"]
+def is_hosted(manifest: Mapping[str, Any]) -> bool:
+    """A manifest with code runs on the service; one without is a remote strategy's."""
+    return "code" in manifest
 
 
 def bundle_hash(bundle: Mapping[str, Any]) -> str:
@@ -94,40 +84,31 @@ def bundle_problems(bundle: Any) -> list[str]:
     return problems
 
 
-def registration_v2_problems(registration: Any) -> list[str]:
+def registration_problems(registration: Any) -> list[str]:
     """Empty when the registration is well formed and its id is its body's hash."""
-    problems = _schema_problems("registration.v2", registration)
+    problems = _schema_problems("registration.v3", registration)
     if problems:
         return problems
     body = registration["body"]
     if body_hash(body) != registration["id"]:
         problems.append("id: not the hash of the body")
     if body["action"] == "enable":
-        problems += [f"manifest/{p}" for p in manifest_problems(body["manifest"])]
         if body["manifest"]["id"] != body["strategy"]:
             problems.append("strategy: differs from the manifest's id")
+        if body["keys"]["trade"] == body["keys"]["read"]:
+            problems.append("keys: one key as both")
     return problems
 
 
-def subaccount_uid_problem(
-    manifest: Mapping[str, Any], held: Mapping[str, Mapping[str, Any]]
-) -> str | None:
+def subaccount_uid_problem(enable: Mapping[str, Any], held: Mapping[str, str]) -> str | None:
     """Why an enable's `subaccount_uid` is not its strategy's to use, or None.
 
-    `held` is what the reader itself holds: the manifest last approved for each strategy, live
-    or taken off. A uid is the account every key check compares with, so two strategies on one
-    uid would share keys and positions whatever their subaccount names; a new version keeps
-    the uid its strategy was approved on.
+    `held` is what the reader itself holds: the uid of each strategy enabled now. A uid is the
+    account the venue holds positions in, so two strategies on one uid would each see the
+    other's positions.
     """
-    uid, strategy = manifest["subaccount_uid"], manifest["id"]
-    own = held.get(strategy)
-    if own is not None and own["subaccount_uid"] != uid:
-        return (
-            f"{strategy} trades in subaccount uid {own['subaccount_uid']}; "
-            "a new subaccount is a new strategy"
-        )
-    for name, other in held.items():
-        if name != strategy and other["subaccount_uid"] == uid:
+    for name, uid in held.items():
+        if name != enable["strategy"] and uid == enable["subaccount_uid"]:
             return f"subaccount uid {uid} belongs to {name}"
     return None
 
@@ -168,41 +149,6 @@ def opened_key_problem(body: Mapping[str, Any], api_key: str) -> str | None:
     return None
 
 
-def key_binding_problems(binding: Any) -> list[str]:
-    """Empty when the binding is well formed as far as the record goes.
-
-    One key fills one slot, so a key is never in use under two names.
-    """
-    problems = _schema_problems("key_binding", binding)
-    if problems:
-        return problems
-    body = binding["body"]
-    if body_hash(body) != binding["id"]:
-        problems.append("id: not the hash of the body")
-    keys = list(body["keys"].values())
-    if len(set(keys)) != len(keys):
-        problems.append("keys: one key in two slots")
-    return problems
-
-
-def binding_manifest_problem(body: Mapping[str, Any], manifest: Mapping[str, Any]) -> str | None:
-    """Why a binding is not for `manifest`, the one the reader holds as approved, or None."""
-    if body["manifest"] != manifest_hash(manifest):
-        return "manifest: not the approved manifest"
-    for field, own in (
-        ("strategy", manifest["id"]),
-        ("subaccount", manifest["subaccount"]),
-        ("subaccount_uid", manifest["subaccount_uid"]),
-    ):
-        if body[field] != own:
-            return f"{field}: not the manifest's"
-    slots = {k["slot"] for k in manifest["keys"]}
-    for slot in sorted(body["keys"]):
-        if slot not in slots:
-            return f"keys: {slot} is not a slot of the manifest"
-    return None
-
-
 def library_status_problems(status: Any) -> list[str]:
     """Empty when a holder's report about a library key is well formed; the schema says it all."""
     return _schema_problems("library_status", status)
@@ -214,24 +160,6 @@ def resume_problems(resume: Any) -> list[str]:
     if not problems and body_hash(resume["body"]) != resume["id"]:
         problems.append("id: not the hash of the body")
     return problems
-
-
-def close_request_problems(request: Any) -> list[str]:
-    """Empty when the close request is well formed and its id is its body's hash.
-
-    Beyond the schema: each instrument once, and no position of zero contracts.
-    """
-    problems = _schema_problems("close_request", request)
-    if problems:
-        return problems
-    if body_hash(request["body"]) != request["id"]:
-        return ["id: not the hash of the body"]
-    instruments = [p["instrument"] for p in request["body"]["positions"]]
-    if len(set(instruments)) != len(instruments):
-        return ["positions: an instrument repeats"]
-    if any(Decimal(p["contracts"]) == 0 for p in request["body"]["positions"]):
-        return ["positions: zero contracts"]
-    return []
 
 
 def limit_change_problems(change: Any) -> list[str]:

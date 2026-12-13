@@ -231,35 +231,18 @@ class WardenExecutionClient(ExecutionClient):
     def _symbol(self, order: Any) -> str:
         return str(order.instrument_id).removesuffix(self._suffix)
 
-    async def _parent(self, order: Any, params: dict[str, Any] | None) -> str | None:
-        """The open request a buy closes: the one named, or the latest placed on its instrument."""
-        named = (params or {}).get("parent")
-        if named:
-            return str(named)
-        book = await self._link.account()
-        symbol = self._symbol(order)
-        return next(
-            (o["request_id"] for o in book.get("opens", []) if o["instrument"] == symbol), None
-        )
-
     async def _submit_order(self, command: Any) -> None:
         order = command.order
         if order.order_type != OrderType.LIMIT:
             self._reject(order, "only limit orders can be handed to the warden")
             return
-        action: dict[str, Any]
-        if order.side == OrderSide.SELL:
-            action = open_action(self._symbol(order), "sell", order.quantity, order.price)
-        else:
-            try:
-                parent = await self._parent(order, command.params)
-            except LinkDown as e:
-                self._reject(order, f"the warden did not answer ({e}); nothing was sent")
-                return
-            if parent is None:
-                self._reject(order, "a buy closes an earlier sell, and none was placed here")
-                return
-            action = close_action(parent, self._symbol(order), order.quantity, order.price)
+        # A sell opens, a buy closes; a close names no open, the signer holds it to the
+        # position the venue holds.
+        action: dict[str, Any] = (
+            open_action(self._symbol(order), "sell", order.quantity, order.price)
+            if order.side == OrderSide.SELL
+            else close_action(self._symbol(order), order.quantity, order.price)
+        )
         self.generate_order_submitted(order)
         asked = _Unanswered(str(order.client_order_id), action, str(order.client_order_id))
         await self._ask(asked)

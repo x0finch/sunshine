@@ -16,7 +16,7 @@ has '^  [0-9]+ passed, 0 failed' "the confinement self-test did not pass"
 hasnt '^  FAIL' "a confinement check failed"
 has 'without CAP_SYS_ADMIN: PASS' "hosted code ran without the confinement it needs"
 has 'rows holding a plaintext secret: 0 \(main\), 0 \(item store\)' "a plaintext secret in a database"
-has 'signer rows holding a plaintext secret: 0 \(vault\), 0 \(key library\)$' "a plaintext secret in the signer's database"
+has 'signer rows holding a plaintext secret: 0 \(key library\)$' "a plaintext secret in the signer's database"
 has 'orders placed per account and environment \(#74\): .*agentremote/live=[1-9]' "the live strategy placed no order with its live key"
 has 'orders placed per account and environment \(#74\): .*sma/demo=[1-9]' "the demo seller placed no order with its demo key"
 hasnt 'orders placed per account and environment \(#74\): .*(agentremote/demo|sma/live)' "an order went to the other environment"
@@ -43,16 +43,24 @@ has '^  Agent-Hosted-001 resumed from its page: 恢复开仓 · 引擎：已生�
   "a resume from the run page did not resume the strategy"
 has '^  Agent-Hosted-001 pause undone in its hold: 暂停开仓 · 引擎：已撤销; strategy_pause row: false$' \
   "a pause undone in its hold changed something"
-has '^  Agent-Hosted-001 price band lowered from its page: 限价偏离标记价上限 → 4% · 签名机：已生效; in force: 0.04 console$' \
-  "a limit lowered from the parameters page did not apply at once at the signer"
-has '^  Agent-Hosted-001 unsigned price band raise: 限价偏离标记价上限 → 5% · 签名机：已拒绝（a raise needs the passkey: price_band is 0.04 in force）; in force: 0.04 console$' \
-  "an unsigned raise was not refused by the signer, or changed the value in force"
-has '^  Agent-Hosted-001 price band raised back with the passkey: 限价偏离标记价上限 → 5% · 签名机：已生效; in force: 0.05 passkey$' \
-  "a limit raised with the passkey did not apply at the signer after its hold"
-has '^  Agent-Remote-001 closed from its page: 平仓 · 签名机：已生效 · 引擎：已生效; closes at the venue: [1-9][0-9]*; receipts letting it through: [1-9][0-9]*; approvals tapped: 0; strategy_pause row: true$' \
-  "close now did not reach the venue without an approval, or did not pause the strategy"
-has "^  Agent-Remote-001's orders page shows the close let through$" \
-  "the orders page does not show the close as let through"
+has '^  Agent-Hosted-001 sell discount lowered from its page: 卖价低于标记价上限 → 10% · 引擎：已生效; in force: 0.1$' \
+  "a limit lowered from the parameters page did not apply at once"
+has '^  Agent-Hosted-001 unsigned sell discount raise: 卖价低于标记价上限 → 15% · 引擎：已拒绝（a raise needs the passkey）; in force: 0.1$' \
+  "an unsigned raise was not refused, or changed the value in force"
+has '^  Agent-Hosted-001 sell discount raised back with the passkey: 卖价低于标记价上限 → 20% · 引擎：已生效; in force: (0.2|cap)$' \
+  "a limit raised with the passkey did not apply after its hold"
+has "the seller's book, recorded from the venue on its first start \(#77\): .*-P.*-1" \
+  "the seller did not take over the position its subaccount held"
+has "^  the seller took over the venue's position: book .*-1" \
+  "the human did not see the seller record the position it took over"
+has "the seller's opens: 0; its closes filled at the venue: [1-9]" \
+  "the seller opened, or its close of the position it took over did not fill"
+has '^  SmaStrike-001 closed from its page: 平仓 · 引擎：已生效; closes at the venue: [1-9][0-9]*; each approved with the passkey: [1-9][0-9]*; filled: [1-9][0-9]*; strategy_pause row: true$' \
+  "close now did not pause the seller, or its closes did not each wait for an approval and fill"
+has '^  a close of 2 with 1 held, at the gate: refused \(.*exceeds short 1.*\)$' \
+  "the gate let a close pass the position the venue holds"
+has '^  the close of the 1 held: submitted, then filled$' \
+  "a close of the position held did not go through with the human's signature"
 has '^  the seller holds a position: its 下线 is disabled$' \
   "a strategy holding a position could be taken off"
 has '^  Agent-Remote-001 taken off once flat$' "the flat strategy was not taken off"

@@ -120,7 +120,7 @@ with psycopg.connect(f"{PG}/itemsim", autocommit=True) as conn:
         "VALUES (%s, 'late-request-0001', 'agent-sim', %s, now() - order_request_ttl())",
         (
             REMOTE,
-            '{"version": 1, "type": "order_request", "strategy": "Agent-Remote-001", '
+            '{"version": 2, "type": "order_request", "strategy": "Agent-Remote-001", '
             '"request_id": "late-request-0001", "action": {"kind": "open", "order": '
             '{"instrument": "BTC-USD-261225-90000-P", "side": "sell", "size": "1", '
             '"price": "0.015"}}}',

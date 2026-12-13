@@ -3,18 +3,18 @@
 Everything here handles a key, a password or an approval, so an agent does not do it.
 Work through it in order. The whole path can be rehearsed locally first, with throwaway
 keys and a fake OKX: see `ops/rehearsal/run.sh`. It plays every part from the deploy
-images: the human in a browser with a virtual passkey starts the option seller from its
-template, approves its manifest, enters its keys, and approves its order through the hold
-to the fill; the seller, confined, decides its day from the stand-in venue's index and
-option chain and places its open through its warden. Then an outside agent, working only
-through the console's MCP endpoint with a token the human issues, proposes a hosted
-strategy (the example below) and a remote one; the human approves both and enters their
-keys; each sends one open, the human approves both and they fill. Last the human takes the
-seller off. Then come the
-refusals: a request id reused for another order, a close outside the manifest's price band
-(passed by the gate, rejected by the signer), an order on an instrument id with the
-framework's venue suffix (the stand-in venues, like OKX, refuse any id they do not list), a
-code version never approved (it never runs), and the revoked token. The hosted node meets a stand-in venue behind its egress proxy
+images: the human in a browser with a virtual passkey adds keys to the key library, starts the
+option seller from its template and enables it on demo with its two keys; the seller, confined,
+takes over the put its subaccount already holds as its own on its first start. Then an outside
+agent, working only through the console's MCP endpoint with a token the human issues, proposes
+a hosted strategy (the example below) and a remote one; the human enables both with their keys
+and approves every order they send with the passkey. The human pauses, resumes and sets a limit
+on the parameter page, then closes the seller's position with 立刻平仓: opening pauses and
+each close waits for the passkey. Then come the refusals: a request id reused for another
+order, a close larger than the position held (the gate refuses it; the signer would too), an
+order on an instrument id with the framework's venue suffix (the stand-in venues, like OKX,
+refuse any id they do not list), a code version never approved (it never runs), and the
+revoked token. The hosted node meets a stand-in venue behind its egress proxy
 (`HOSTED_STAND_IN_VENUE=1`) and the gates read the fake OKX (`OKX_REST_BASE_URL`). Each of these is
 allowed only with `ARB_ENV=rehearsal`, a value nothing but the rehearsal uses: with any
 other value, or none, the supervisor refuses to start and the egress proxy refuses to serve
@@ -198,8 +198,11 @@ rather than deleting it, or browsers keep the old one.
 1. The signer has no volume and no config file, and no environment of its own: each
    strategy is demo or live as you choose when you enable it, and one signer serves both.
    Once you have a passkey (step 3), set the secret `APPROVAL_PASSKEY` to the same JSON as on the engine;
-   until then the signer runs and refuses every approval. It has no limits of its own: each
-   strategy's limits come from its passkey-approved manifest, and the signer enforces them.
+   until then the signer runs and refuses every approval. It has no limits of its own: a
+   strategy's limits are the engine's risk gate's, set on its parameter page within
+   `config/risk*.yaml`. The signer verifies, says in one Telegram sentence what it received,
+   waits for your passkey approval of every order, and keeps one floor: a close never trades
+   more than the position the venue holds (`docs/signer.md`).
 2. Secrets: `ITEM_STORE_URL` (as `item_signer`, direct address) and `SIGNER_DB_URL` (its own
    database as `signer_state`), both staged by **Release**; `SIGNER_MASTER_KEY`,
    `SIGNER_INTAKE_KEY`, `SIGNER_RECEIPT_KEY_SEED`, optionally `SIGNER_HEARTBEAT_URL`.
@@ -224,146 +227,124 @@ rather than deleting it, or browsers keep the old one.
    (only that user's taps on the buttons count), and allow `api.telegram.org` outbound from
    the signing machine. Without the token or chat id the signer runs and logs to standard
    error only; it says so once at start. Expect `签名机已启动` in the chat after a deploy.
-5. The hold (`approval_hold_seconds`, 10 s) is how long every approved item,
-   registration and trade key waits before it takes effect, so you can undo the approval.
+5. The hold (`approval_hold_seconds`, 10 s) is how long every approved item and
+   registration waits before it takes effect, so you can undo the approval.
    Only a deploy changes it. The console needs no copy of it: the signer writes a `held`
    receipt that says when the hold ends, and the console shows 已批准 · 持有期内 with that
    time until the next receipt (`applied`, `undone` or `refused`).
 
 ## 6. Strategies and exchange keys
 
-The option seller is started from its template; any other strategy is proposed by an agent
-(below). Both are manifests, approved the same way.
+A strategy is its manifest: a name (id), a title and description, and for a strategy whose
+code runs on the service, that code. Everything else is decided where it is decided: demo or
+live and its two keys when you enable it, its limits on its parameter page. The option seller
+is started from its template; any other strategy is proposed by an agent (below). Both are
+manifests, enabled the same way.
 
-On the console's **策略** (strategies) page, **新建策略** (new strategy) opens the template form
-in a dialog (**从模板新建**, new from template). It takes the
-strategy's id, its OKX subaccount, the subaccount's **UID** (子账户 UID), its settings file
-and check time (empty keeps the file's time), the risk file and the manifest's limits.
+**Keys first.** In OKX, for each subaccount a strategy will trade on, create two API keys: a
+trade key with Read and Trade only (no Withdraw), bound to the signer's egress IP (or to no
+IP, section 5), and a read-only key with Read only. On the console's **密钥** (keys) page,
+**添加密钥** opens a dialog: choose the permission (权限: trade or read-only), optionally give
+it a name, paste the key and approve with your passkey. The key is encrypted in your browser, a trade key
+to the signer and a read-only key to the supervisor, and is never shown again. Each holder
+asks OKX about the key and refuses one of the main account, one that can withdraw, a trade
+key that cannot trade or is not bound as section 5 says, and a read-only key that can trade
+(`contracts/README.md`, "Key library"). The page reads again by itself every few seconds while
+a key waits for its holder (for up to three minutes, and only while the tab is shown). A key
+without a name you typed shows its note at OKX once its holder has checked it, before that a
+short form of its id. The page groups the keys by the subaccount's UID, as OKX reported it, and
+shows each key's environment (模拟盘 or 实盘: its holder asks OKX's live
+endpoint first and the demo one when live answers 50101), its state, and the strategy it
+serves. A refusal is shown with its reason. **重命名** in a key's **⋯** menu, or in a
+group's heading, names the key or the subaccount: a label on this console only, with no
+passkey, that no holder sees. A named subaccount is shown by its name with its UID beside it,
+here and wherever the console shows a strategy's subaccount. Start with demo-trading keys.
 
-The UID is OKX's account id of the subaccount, digits only. It is the `uid` OKX's
-`GET /api/v5/account/config` reports for any key of that subaccount (docs/findings.md); in
-OKX's web app it is the UID shown for the subaccount in the main account's sub-account list
-and on the subaccount's own profile (the exact screen was not checked; the API's value is
-the one that counts). It goes into the manifest, so your passkey approves it with
-everything else; the review page and the signer's Telegram confirmation show it next to the
-subaccount's name. Every key entered later is checked against it: the signer and the
-supervisor each ask OKX which account a key belongs to, and refuse a key of another account
-or of the main account; the signer asks again for each stored trade key when it starts. A
-UID another strategy holds is refused, whatever the subaccount's name, and a later version
-of the strategy cannot change it. **提交审核** stores the template's code, the
-settings and the manifest in the main database, as submitted by you, and opens the
-manifest's review page. The form cannot raise a cap: the signer and the gate still apply
-`config/risk*.yaml` and their own rules. Within a few seconds the supervisor makes the
-strategy's item key and the page offers **用通行密钥批准并上线** (approve and put live with
-passkey). Read the page (below), then approve. The signer verifies your passkey itself,
-holds the registration like any approval and only then trusts that item key.
+**A new strategy.** On the console's **策略** (strategies) page, **新建策略** (new strategy)
+opens the template form in a dialog (**从模板新建**, new from template). It takes the
+strategy's id (策略 ID), a title (标题) and a description (说明); the template fills in the
+code. **提交审核** stores the template's code and the manifest in the main database, as
+submitted by you, and opens the manifest's review page.
 
-In OKX, for each strategy's subaccount, create two API keys: a trade key with Read and
-Trade only (no Withdraw), bound to the signer's egress IP; a read-only key with Read only,
-bound to the engine's egress IP. The console's key pages do not repeat this; the signer and
-the supervisor check it and refuse a key that is anything else, or that belongs to an
-account other than the manifest's subaccount UID. A refused read key is shown on the
-**密钥** page with the reason (拒绝原因) and sent as an alert; a refused trade key is the
-signer's receipt and Telegram message. A key's environment is not entered: its holder asks
-OKX's live endpoint first and the demo one when live answers 50101, and shows the result
-(模拟盘 or 实盘) beside the key. A slot of a strategy enabled for demo takes only a demo key,
-one enabled for live only a live key. Start with demo-trading keys and a demo enable.
+**Enabling.** Within a few seconds the supervisor makes the strategy's item key and the
+review page offers **启用** (enable). Read the page (below), then press it. The dialog asks for:
 
-On the console's **密钥** (keys) page, find the strategy's subaccount and choose **录入密钥**
-in a slot's **⋯** menu (or open the strategy and press **录入密钥**). The dialog has one tab
-per slot of the manifest; fill in one key per slot and approve with your passkey
-(**加密并用通行密钥批准**). The keys are encrypted in your browser before they
-leave it, each trade slot's key to the signer and each read slot's key to the supervisor,
-and neither is ever shown again. A strategy's keys are its own: a new strategy on a
-subaccount gets new keys, never those entered for an earlier one. Then:
+- **盘别**: demo (模拟盘) or live (实盘);
+- **交易密钥**: a trade key of that environment from the library that serves no other
+  enabled strategy;
+- **只读密钥**: a read-only key of the same subaccount (the list offers only those);
 
-- the signer's bot shows the request with two buttons and applies it after the hold
-  (`approval_hold_seconds`; **撤销** drops it, **立即生效** applies it at once), then edits the
-  message to `trade key <fingerprint> stored and enabled`, or why it refused (it asks OKX
-  first and refuses a key that can withdraw, cannot trade or has no bound IP). Without
-  Telegram it logs the same line after the hold;
-- the supervisor logs `read key <fingerprint> stored`, and starts the strategy once every
-  read slot has its key.
+and shows the **子账户** both belong to. The subaccount a strategy trades on is the one
+its keys belong to; one subaccount serves one enabled strategy at a time. **用通行密钥启用**
+(or **用通行密钥启用实盘**) signs the enable with your passkey. The signer and the supervisor
+each verify it, ask OKX again about their key (its permissions, bound IPs and that it is of
+that UID), and the signer holds the registration like any approval before it trusts the
+strategy's item key. Its Telegram sentence names the strategy, the environment, the manifest's
+and the code's short codes, the trade key's fingerprint and the UID. The supervisor then
+starts the strategy with its read-only key.
 
-**Key library and bindings (not on the console yet).** The supervisor also takes
-passkey-signed adds and removes of read-only keys that belong to no strategy
-(`contracts/README.md`, "Key library"). For an add it checks the record, that it is addressed
-to the supervisor, not expired, expiring at most 15 minutes ahead (the console gives 10), not
-used before and signed by your passkey, opens the key, checks that the key id is the hash of
-the API key inside, and asks OKX: a key of the main account, or one that can trade or
-withdraw, is refused, and so is one OKX answers with an error code saying the key cannot be
-used (`contracts/okx_key_errors.json`: unknown, deleted, frozen, IP not allowed, wrong
-passphrase and the like) or does not answer for. Once your passkey verified, a refusal uses
-the signed request up, except when OKX did not answer: enter that one again. It logs `library key <fingerprint> stored` and writes the key's status (with the UID,
-permissions, bound IPs, OKX note and account type OKX reported) to `library_status` in the
-main database, which the console may read; a refusal is a `refused` status row with its
-reason and the alert 密钥库只读密钥被拒绝. A remove takes the sealed key away and writes
-`removed`. At start it logs how many library keys it holds and alerts for any sealed copy
-that no longer opens under its id.
-
-A passkey-signed key binding points slots of an enabled strategy's approved manifest at library
-keys: its read slots at the supervisor, its trade slots at the signer, each deciding its own
-(`docs/signer.md`, "Key bindings"). For read slots the supervisor checks the record, the
-passkey, that the strategy is live and its approved manifest is the one named, and that each
-key is held, stored and in no other slot, then asks OKX that the key is still a read-only key
-of the manifest's UID; all slots or none. It records the binding in `key_bindings` (main
-database; the console may read it), alerts 只读密钥已绑定, and restarts the strategy's process,
-which is handed only the keys bound to its own slots. A slot once bound never uses its key from
-a key request again, and a key request for it is refused; a strategy whose read slot has no key
-in use waits. Removing a key bound to an enabled strategy is refused: bind the slot to another
-key, or take the strategy off, first. Once an hour (and at start) it asks OKX about every held
-key: one OKX answers with one of those error codes (revoked at OKX, say), or that can trade or
-withdraw, is no longer read-only, is a main account's, or changed UID becomes
-`venue_refused`, its binding ends (只读密钥已解除绑定) and the strategy's process stops until a new
-binding; one OKX does not answer for stays in use, with the alert 密钥库只读密钥复查时交易所无应答.
-A binding row the console sent to the wrong holder (a trade slot to the supervisor, a read slot
-to the signer) is ignored with an alert and does not use the binding up.
-
-Revoking a trade key at OKX, or changing its IP list, is the emergency stop for it: at the next
-re-check the signer marks it `venue_refused` and places nothing more with it, but keeps using it
-to query and cancel any order of its slot still at the exchange (your cancels and 下线
-included) and drops it once none is left. A revoked key cannot do even that, so the slot can
-then be bound to another key of the same subaccount while those orders are out, as long as OKX
-still says the old key cannot be used when the hold ends; the hold's Telegram message says how
-many orders the new key will query and cancel, and the old key stays beside it for them (also
-across a restart; until those orders are settled the slot cannot be swapped again). OKX has not been
-shown to allow that (design assumption 2): if it does not, the orders stay listed as at the
-exchange and keep the slot from another swap, the signer alerts after three unanswered
-queries, and you check them on OKX yourself; there is no way yet to tell the signer they are
-gone.
+**Limits.** A running strategy's **参数** (parameters) tab lists the risk gate's limits a human
+may set: 卖出名义价值上限 (`max_leverage`), 每日新开仓次数 (`max_open_cycles_per_day`),
+每日开仓单数 (`max_orders_per_day`, opening orders only) and 卖价低于标记价上限
+(`max_sell_discount_to_mark`). Each shows its cap, the value of
+`config/risk.yaml` in the release, and the value in force. A lower value applies at once with
+no passkey; raising one, never above its cap, needs your passkey and its hold. The risk gate
+applies the lower of the value in force and the cap. A new enable starts from the caps. No
+value set here can keep a close back, so a lowering never strands a position: 每日开仓单数
+counts and limits opening orders only, and a close (the strategy's own or the warden's forced
+close) is priced against `max_buy_premium_to_mark` of `config/risk.yaml` alone, which the page
+does not offer.
 
 **下线** (take off), in the strategy's **⋯** menu on **策略**, asks for confirmation in a dialog;
 its **用通行密钥下线** (take off with passkey) revokes the item key at the
 signer, which cancels the strategy's working orders, and stops it. Open positions stay as
-they are. Nothing is redeployed.
+they are. Nothing is redeployed. Its keys then serve no strategy and can name another.
 
-**Switching the option seller to the template.** Strategies the console of version 1 added
-are listed on the **旧版** tab of **策略**, marked **已停用（旧版）**: they can no longer run, by any path, and they hold no
-subaccount, so the seller started from its template may use the same subaccount (`sma`),
-with keys of its own.
+**Before deploying this release (#77): every earlier-version strategy flat, no order working.**
+This release stops every strategy registered in an earlier format, and the signer forgets its
+item key: nothing can then cancel or close for it through the platform. So before you approve
+the **Release** run, for each strategy that will be listed on **旧版** (every agent strategy
+enabled with a manifest that named a subaccount, key slots and limits, and every version 1
+strategy):
 
-A strategy registered by version 1 that still holds a position cannot close it through the
-signer: the signer refuses every version 1 item, and a close by the template instance must
-name one of its own opens. Close that position yourself at the venue (OKX, the subaccount's
-positions) before the template instance can start on that subaccount. Until then the start
-check below holds the instance back and its warden says why in the chat.
+1. On the current console, open its run page: **持仓** must read **无持仓**, and no order under
+   **最近订单** (or on its **订单和回执** page) may still be working (sent, accepted or working,
+   with no filled, canceled, expired or rejected receipt after it). If it holds a position,
+   press **立刻平仓** and approve each close; if an order is working, wait for it or take the
+   strategy off (**下线**), which cancels it.
+2. On OKX, sign in to the strategy's subaccount and check **交易 → 期权**: **当前委托** (open
+   orders) is empty and **持仓** (positions) shows nothing for the instruments the strategy
+   traded. The venue is the truth; the console only shows what was reported.
+3. Take it off (**下线**) once both are empty, then deploy.
 
-To move the money strategy onto the template:
+A strategy still holding a position after the deploy keeps it at OKX, untouched by the
+platform: close it on OKX by hand, or enable a strategy in the current format on the same keys
+(the option seller takes its kind of positions over when it starts).
+
+**Strategies of earlier versions.** Strategies registered before this version (the version 1
+console's, and agent strategies enabled with a manifest that named a subaccount, key slots
+and limits) are listed on the **旧版** tab of **策略**, marked **已停用（旧版）**: they no longer
+run, by any path. Their agent submits a manifest in the current format under the same id, and
+you enable it again with its two keys.
+
+**Switching the option seller to the template.** The seller started from its template takes
+over the position the old app holds: on every start it reads the BTC-USD short options its
+subaccount holds from the venue and records them as its own (on the first, with empty
+storage, that is the old app's position), then holds
+them to expiry or closes them by its normal rule. Each of its closes is an ordinary order that
+waits for your approval, and the signer refuses a close larger than the position the venue
+holds.
 
 1. Wait until between cycles: after the day's expiry (08:00 UTC) and before the next check
    time, so no open or close of the old strategy is under way.
 2. Take the old app off: stop `sunshine-live` (`flyctl scale count 0 -a sunshine-live`), so
-   it places nothing more.
-3. Make the subaccount flat: in OKX, `sma` holds no position and no working order. Close or
-   cancel by hand whatever is left (above).
-4. Nothing to set on the engine or the signer: the environment is the strategy's own.
-5. On the console's **策略** page, **新建策略** with id, subaccount `sma`, the settings and
-   limits; **提交审核**, read the review page, choose **实盘** and **用通行密钥启用实盘**. The signer holds
-   the registration, then applies it.
-6. On the **密钥** page enter the subaccount's new trade and read keys (made as above, live
-   keys this time) and approve them with your passkey. The strategy starts once its read
-   key is stored and the start check finds `sma` explained; its first open goes out at its
-   next check time.
+   it places nothing more. Cancel any order of it still working on OKX; its positions stay.
+3. On the **密钥** page add the subaccount's live trade and read-only keys, made as above.
+4. On the **策略** page, **新建策略** from the template with its id; **提交审核**, read the review
+   page, press **启用**, choose **实盘** and the two keys, and **用通行密钥启用实盘**. The signer
+   holds the registration, then applies it.
+5. The strategy starts, takes the subaccount's options as its own (its warden says which in
+   the chat), and its first open goes out at its next check time.
 
 ### Reading the console
 
@@ -383,7 +364,7 @@ are. The console's text is Chinese; labels are quoted here as the pages show the
   which opens by click, tap or keyboard (Enter or Space, then the arrow keys). On **策略** a row
   opens a panel on the right with the strategy's details and the same actions. A page's one
   primary action is the button top right (**新建策略**, **新建 Agent**).
-- **Dialogs.** Creating something, entering keys and every step that needs your passkey open a
+- **Dialogs.** Creating something, adding a key and every step that needs your passkey open a
   dialog (rising from the bottom on a phone). A dialog that takes something off or revokes
   first says what it will do and asks you to confirm; Escape or 关闭 closes it without
   sending anything.
@@ -403,24 +384,24 @@ are. The console's text is Chinese; labels are quoted here as the pages show the
   the reason. Pointing at it, focusing it or tapping it fans the cards out over the list; a
   second click, Enter or tap (**查看并恢复**) opens a dialog that lists every tightened state
   with **恢复交易** or **恢复签名机**, which asks again and then for your passkey.
-- **密钥** shows one group per strategy with an approved version: the subaccount's name, its
-  UID under it, and the strategy on the right. Each slot is a row: its name, **交易** or
-  **只读**, where it is held (签名机 or 引擎), **待录入** or **已录入** with the key's
-  fingerprint, and a refusal reason if the supervisor refused it.
+- **密钥** is the key library: one group per subaccount (its name, else its UID), each key a
+  row with its name,
+  **交易** or **只读**, where it is held (签名机 or 引擎), its environment, its state and
+  fingerprint, the strategy it serves, and a refusal reason if its holder refused it.
 - **Agents** lists the identities with their id, scopes, expiry, last use and state;
   **换发令牌** and **吊销** are in the row's **⋯** menu, each behind a confirmation.
 - **Review pages** (an order, a manifest) and **通行密钥** are full pages: a path at the top
   (**审批 › 订单**) leads back, the title and state badge follow, and the passkey button, where
   the page offers one, comes after everything it signs.
-- **The short code.** Whenever you sign something (an order approval, a registration, a key
-  request), the page shows its short code in large type, with "已发送" beside it once it has
+- **The short code.** Whenever you sign something (an order approval, a registration, a
+  library key), the page shows its short code in large type, with "已发送" beside it once it has
   gone. The signer's Telegram message shows the same code. Compare the two during the hold
   (`approval_hold_seconds`, 10 seconds by default); if they differ, press **撤销** in Telegram
   before the hold ends. On an order's approval page the code is there before you sign:
-  compare the line (`#<nonce> <code>`, and `原单 <code>` for a close, reprice or cancel)
-  with the signer's message and approve only if they are the same. A request that carries
-  only read-only keys goes to the supervisor, which checks it and logs the result; there is
-  no hold to watch.
+  compare the line (`#<nonce> <code>`, and `原单 <code>` for a reprice or cancel)
+  with the signer's message and approve only if they are the same. A read-only key goes to
+  the supervisor, which checks it and reports the result on **密钥**; there is no hold to
+  watch.
 - **A red line** is a reason the page offers no passkey button, one line per reason. "不可签署"
   beside a manifest's code means such reasons are listed at the end of that page. Do not
   work around one.
@@ -437,120 +418,56 @@ are. The console's text is Chinese; labels are quoted here as the pages show the
 
 ### Strategies an agent proposes
 
-An agent proposes a strategy through the console as a manifest (`contracts/schemas/manifest.schema.json`),
-with a code bundle and settings when it is hosted. The console stores each by
-the hash of its content in the main database (`manifests`, `code_bundles`,
-`strategy_settings`), and nobody can change or remove a stored row, not even the database
-owner. The console records which agent submitted each and shows an agent only its own.
-An agent may also ask for its manifest to be enabled; that only puts it on the console's list
-(`enable_requests`) and changes nothing else. No two strategies share a subaccount, by
-name or by `subaccount_uid`: the console refuses a manifest whose subaccount name or uid is
-another strategy's, and the supervisor and the signer each refuse to put one live there,
-from what each holds. A new version keeps its strategy's subaccount name and uid; a new
-subaccount is a new strategy. A row left by the retired version 1 console holds neither. One
-agent may have at
-most `AGENT_MAX_STRATEGIES` strategies (20) and store at most `AGENT_MAX_STORED` versions
-(500); raise them on the console if an agent needs more.
+An agent proposes a strategy through the console as a manifest
+(`contracts/schemas/manifest.schema.json`), with a code bundle when it is hosted; the
+settings a hosted strategy reads are a file of its bundle (`settings.json`). The console
+stores each by the hash of its content in the main database (`manifests`, `code_bundles`),
+and nobody can change or remove a stored row, not even the database owner. The console
+records which agent submitted each and shows an agent only its own. An agent may also ask
+for its manifest to be enabled; that only puts it on the console's list (`enable_requests`)
+and changes nothing else. One agent may have at most `AGENT_MAX_STRATEGIES` strategies (20)
+and store at most `AGENT_MAX_STORED` versions (500); raise them on the console if an agent
+needs more.
 
 Nothing an agent submits runs. The supervisor starts an agent strategy only after it has
 verified your passkey over a registration that carries the manifest, has found that exact
-manifest stored, and, for hosted code, the code bundle and settings at the hashes the
-manifest names, and the risk file in the release with the hash it names. A new version of a
-manifest is a new hash; the approved one keeps running until you approve the new one, and
-the new one must name the approved one as `previous`. Keys follow the approval: a read key
-is accepted only for a `read` slot of the approved manifest, and the strategy waits until
-every read slot holds one.
+manifest stored and, for hosted code, the code bundle at the hash the manifest names. A new
+version of a manifest is a new hash; the approved one keeps running until you enable the new
+one.
 
 ### Approving an agent's strategy
 
-The order is always: approve the manifest, enter the keys its slots name, and only then
-does the strategy start. You can enter the keys as soon as the approval is sent: the signer
-keeps a key request until the approval has left its hold, and a strategy's first order
-until its trade key has left its own (`docs/signer.md`).
-
 1. **审批** lists, as rows marked **策略**, each version an agent asked
-   you to look at: the agent's name, the strategy, hosted (托管) or remote (远程), and the manifest's short
-   code. "已过期" means the version does not replace the one approved now; it cannot be signed
-   and the agent must submit it again.
+   you to look at: the agent's name, the strategy, hosted (托管) or remote (远程), and the
+   manifest's short code. "已过期" means a newer version was asked for since; it cannot be
+   signed.
 2. Open one. The page shows who submitted it, the mode (hosted: its code runs on this
-   service; remote: it runs on the agent's machine and sends order requests), the subaccount,
-   every key slot with its venue, access and the machine that will hold it, every limit, the
-   caps of the risk file the manifest names (parsed from the file itself; the whole file is
-   shown under them), the hosts it may reach ("无" when it reaches no outside
-   host), and under **与已批准版本的差异** what differs from the approved version: the old value struck
-   through, then the new one, coloured when a limit became looser. "首个版本" means
-   nothing was approved for this strategy before. For a hosted strategy it
-   also shows every file of the code, a line-by-line difference from the approved code, and
-   the settings with their difference. Read all of it: this is the review of that exact
-   version.
-3. Your browser recomputes the manifest's hash, the code bundle's, the settings' and the
-   risk file's from what it shows. If one does not match, or the version is stale, the page
-   says which and offers no passkey button. The risk file is checked against the copy in the
-   release the engine runs; the page cannot tell you whether the release is the right one.
-4. Press **用通行密钥批准并上线** (approve and put live with passkey). Every hash was recomputed in your browser;
-   your passkey signs this manifest, and the signer and the supervisor check it again. The
-   signer's Telegram message then shows `启用策略 <code>`, `策略描述 <code>` and, for hosted,
+   service; remote: it runs on the agent's machine and sends order requests), its title and
+   description, and for a hosted strategy every file of the code with a line-by-line
+   difference from the approved code ("首个版本" when nothing was approved before). Read all
+   of it: this is the review of that exact version.
+3. Your browser recomputes the manifest's hash and the code bundle's from what it shows. If
+   one does not match, the page says which and offers no button.
+4. Press **启用** and choose the environment and the two keys (section 6, "Enabling"). Your
+   passkey signs this manifest with them, and the signer and the supervisor check it again.
+   The signer's Telegram sentence then shows the strategy, `策略描述 <code>` and, for hosted,
    `代码 <code>`. Compare them with the codes at the top of the page (the large one is the
    registration's, shown as "已发送") during the 10-second hold; if one differs, press 撤销 in
    Telegram.
-5. Press **录入密钥** (or **密钥**, then the strategy). The page lists the slots of the
-   approved manifest. Enter a key for each: a trade slot's key is sealed to the signer, a
-   read slot's to the supervisor, both in your browser, and neither is shown again. A read
-   slot shows "待录入" or "已录入" with the stored key's fingerprint. A trade slot shows
-   "此处不可见", because only the signer knows its vault; its Telegram message says when the
-   key is stored. Slots can be entered one at a time. The strategy starts when every read
-   slot holds a key; the signer refuses its orders until the trade slot does.
-6. **策略** lists the strategies the service runs under **运行中** (approved and
-   switched on, with its state: 持有期内 during the signer's hold, 待绑定密钥 and which slots have no key in use,
-   已上线, or 新版本待审批 while a newer version waits) and the others under **已保存**
-   (草稿, 未上线, 已拒绝, or 待审批 for a strategy approved before whose next version waits).
-   A version waiting for approval is shown and opened on **审批** only: a strategy whose
-   first version waits is on neither list, and no list links a version other than the
-   approved one. **密钥** lists only strategies with an approved version. **用通行密钥下线**
-   on **策略** signs a disable that names the live manifest's hash.
+5. **策略** lists the strategies the service runs under **运行中** (approved and switched on,
+   with its state: 持有期内 during the signer's hold, 已上线, or 新版本待审批 while a newer
+   version waits) and the others under **已保存** (草稿, 未上线, 已拒绝, or 待审批 for a
+   strategy approved before whose next version waits). A version waiting for approval is
+   shown and opened on **审批** only: a strategy whose first version waits is on neither list,
+   and no list links a version other than the approved one. **用通行密钥下线** on **策略**
+   signs a disable that names the live manifest's hash.
 
-Built-in strategies keep their own form on **策略** and the typed form on **密钥**.
+Built-in strategies keep their own form on **策略**.
 
-What the rows under **限额** mean. The signing machine enforces each, or its own rule where
-that is tighter, and an agent strategy can only sell to open and buy back to close.
-
-| Row | Meaning |
-|---|---|
-| 可交易品种 | Only instruments whose name starts with one of these prefixes (`BTC-USD-*`). |
-| 单笔最大张数 | Most contracts in one order. |
-| 限价偏离标记价上限 | How far a limit price may sit on the unfavourable side of the mark price. |
-| 每日新开单数 | New orders in one UTC day. Closes and cancels are not counted. |
-| 最大持仓张数 | Most contracts open at once, over all instruments, working orders counted as filled. |
-| 最大持仓币量 | Most of the coin open at once: contracts times the venue's contract size, working orders counted as filled. |
-
-The rows under **风控上限** are the values of the risk file, one per key; "未启用" is a cap
-left empty in the file. A key the page has no label for is shown as written, in monospace.
-The block under the rows is the file itself, comments included.
-
-| Row | Key | Meaning |
-|---|---|---|
-| 交易所 | `venue` | Trades on this venue only. |
-| 可交易的品种类别 | `allowed_families` | Only these instrument families. |
-| 卖出名义价值上限 | `max_leverage` | Short notional at most this many times the account's equity. |
-| 每日新开仓次数 | `max_open_cycles_per_day` | Most new positions in a day. |
-| 每日下单数 | `max_orders_per_day` | Most orders in a day. |
-| 行情最长延迟 | `max_data_age_secs` | No order on market data older than this. |
-| 卖价低于标记价上限 | `max_sell_discount_to_mark` | A sell is priced at most this far below the mark price. |
-| 买价高于标记价上限 | `max_buy_premium_to_mark` | A buy is priced at most this far above the mark price. |
-| 保证金率预警线 | `margin_ratio_alert` | Alert when the margin ratio reaches this. |
-| 保证金率停机线 | `margin_ratio_halt` | Halt when the margin ratio reaches this. |
-| 单日亏损停机线 | `max_daily_loss_ratio` | Halt after losing this share of equity in a day. |
-| 浮亏强平线 | `emergency_close_loss_ratio` | Buy the position back at once when its floating loss passes this share of equity. |
-| 每日对账时间 | `reconcile_time_utc` | When positions are reconciled with the venue each day. |
-| 风控检查间隔 | `sample_interval_secs` | How often risk is sampled. |
-| 框架下单频率上限 | `engine.max_order_submit_rate` | NautilusTrader's own gate on order submissions, as count/hh:mm:ss. |
-| 框架改单频率上限 | `engine.max_order_modify_rate` | NautilusTrader's own gate on order changes, as count/hh:mm:ss. |
-| 单笔最大下注额 | `max_stake` | Most staked on one order. |
-| 每个市场窗口下单数 | `max_orders_per_window` | Most orders in one market window. |
-| 每个市场窗口成交数 | `max_trades_per_window` | Most trades in one market window. |
-| 每日成交数 | `max_trades_per_day` | Most trades in a day. |
-| 单日亏损停止线 | `max_daily_loss` | No new order after losing this much in a day. |
-| 最低余额 | `min_balance` | No order that would leave the balance under this. |
+Every order an agent strategy sends waits for your passkey approval on **审批**, then the
+hold. Its limits are the risk gate's, on its **参数** tab (section 6); the gate applies them
+before the order reaches you, and the signer refuses a close larger than the venue's
+position.
 
 ### Rejecting an order or a version
 
@@ -598,8 +515,8 @@ An outside agent works through the console's MCP endpoint, `https://<console>/ap
    request, its name is not given out again, and its strategies stay as they are (take a
    live one off on the **策略** page).
 
-What an agent can do with it: list and read its own strategies, manifest versions, code and
-settings; submit a code bundle; submit a manifest; ask you to enable a version; send an order
+What an agent can do with it: list and read its own strategies, manifest versions and code;
+submit a code bundle; submit a manifest; ask you to enable a version; send an order
 request for an approved remote strategy and get its outcome in the answer; read an order by
 its request id, and see what you rejected, with your reason. There is no tool that approves,
 rejects, enables, disables, enters a key or changes a limit, and a token is not a console
@@ -612,7 +529,7 @@ are counted in the console's memory, so a restart empties the current minute.
 
 Every request of an authenticated agent is one row of `web.mcp_audit`: when, which identity
 and token, the method and tool, how it ended, and a summary of the arguments (ids and hashes
-as they are; code, settings and any other content only as a SHA-256 and a size). The table
+as they are; code and any other content only as a SHA-256 and a size). The table
 is append-only: a trigger refuses UPDATE, DELETE and TRUNCATE for every role. Read it with
 SQL for now, for example
 `SELECT at, agent, tool, status, detail FROM web.mcp_audit ORDER BY pos DESC LIMIT 50;`.
@@ -641,8 +558,10 @@ engine has to remember it:
   an order and leaves nothing else behind. The same `request_id` sent again is judged
   again.
 - A reprice, a close and a cancel are requests of their own, each with its own
-  `request_id`. Their `parent` names the `request_id` of the open; the process finds that
-  order the same way.
+  `request_id`. A reprice's or a cancel's `parent` names the `request_id` of the open or
+  close it changes; the process finds that order the same way. A close names no open: the
+  strategy decides what it closes, and the signer refuses one larger than the venue's
+  position.
 - Once a `request_id` is an order it stays that order, also when the signing machine
   rejects it or you undo its approval. A new order needs a new `request_id`.
 
@@ -655,8 +574,7 @@ strategy's processes, so it takes effect when they next start. The item
 store is the one database on the path.
 
 **Remote strategies.** The console checks that the agent owns the strategy, that you
-approved and enabled it as a remote strategy, and that the slot is one of its trade slots,
-then writes the request to the item store (`order_requests`) as the order's first state,
+approved and enabled it as a remote strategy, then writes the request to the item store (`order_requests`) as the order's first state,
 "requested", dated by the database's clock. The strategy's host is woken by a notification
 (and polls every second besides), puts the request through its risk gate and either signs
 it as an item or marks it refused with the gate's reason. A request no host took up within
@@ -701,10 +619,11 @@ unprivileged uid with `no_new_privs`: built-in strategies and a hosted strategy'
 strategy is three processes:
 
 - **egress** (uid 10001): a CONNECT proxy on a Unix socket in the strategy's directory. It
-  lets out only the manifest's hosts, by name, on port 443, to public addresses.
-- **warden** (uid 10001): holds the risk gate, the `OrderRouter`, the item key and the read
-  key of the manifest's first read slot. It takes order requests from the code over a
-  second socket and checks each against the manifest and the gate.
+  lets out only OKX's REST and WebSocket hosts (demo's included), by name, on port 443, to
+  public addresses.
+- **warden** (uid 10001): holds the risk gate, the `OrderRouter`, the item key and the
+  strategy's read-only key. It takes order requests from the code over a second socket and
+  checks each against the gate.
 - **hosted code** (its own uid): a NautilusTrader node (`arb.hosted.runner`) that loads the
   approved strategy class by import path. No database connection and no key but its read
   key. New network, mount, IPC and UTS namespaces, so the only way out is the two sockets;
@@ -734,9 +653,8 @@ and no trade key. Its market data comes from the framework's OKX data client thr
 egress proxy. That client takes a proxy only as a TCP address, so the network namespace
 has its own loopback, up, and the runner relays `127.0.0.1` to `egress.sock`
 (`arb.hosted.relay`). The loopback reaches nothing but the strategy's own processes, and
-the relay decides nothing: the proxy outside still refuses every host the manifest does
-not name. A manifest whose strategy reads OKX market data must therefore list
-`www.okx.com` and `ws.okx.com` (and `wspap.okx.com` for the demo environment) in `hosts`.
+the relay decides nothing: the proxy outside still refuses every host but OKX's
+(`www.okx.com`, `ws.okx.com`, `wspap.okx.com`).
 
 Measured on 2026-12-09 (4 CPUs, 841 instruments loaded from OKX's public API, two streams
 open): a node uses about 150 MB of memory (65 to 75 MB charged to its control group), 7 or
@@ -789,8 +707,8 @@ it to its node with `ImportableStrategyConfig`, as the built-in strategies are l
 - **`code.entry`** names the strategy class as `module:Class`. Its config class is found by
   convention: the same name with `Config` appended, in the same module (`strategy:Seller`
   is configured by `strategy:SellerConfig`).
-- **Settings** are the manifest's settings object, handed to the config class as keyword
-  arguments. JSON values only.
+- **Settings** are the bundle's `settings.json`, an object handed to the config class as
+  keyword arguments. JSON values only.
 - **What it may use:** everything a strategy has in a live node. Instruments of the risk
   file's families are in the cache at start, with the venue's own multiplier, minimum size
   and tick; `subscribe_quotes` and the other data subscriptions; the clock and timers; the
@@ -798,20 +716,20 @@ it to its node with `ImportableStrategyConfig`, as the built-in strategies are l
   settlement currency), refreshed every half minute. For other HTTPS the process has
   `HTTPS_PROXY` set, which `urllib`, `httpx` and `websockets` follow.
 - **Orders** are the framework's own calls. Each becomes an order request to the warden,
-  where the manifest's limits, the risk gate and the `OrderRouter` decide:
+  where the risk gate and the `OrderRouter` decide:
 
   | Call | Becomes | Comes back as |
   |---|---|---|
   | `submit_order` of a limit SELL | sell to open | `OrderSubmitted`, then `OrderRejected` (with the reason) or `OrderAccepted`; later `OrderFilled`, `OrderCanceled` or `OrderExpired` |
-  | `submit_order` of a limit BUY | buy to close an earlier sell | the same |
-  | `modify_order(price=...)` | a new price for a working sell | `OrderUpdated` or `OrderModifyRejected` |
-  | `cancel_order` | cancel of a working sell | `OrderCanceled` once the venue confirms, or `OrderCancelRejected` |
+  | `submit_order` of a limit BUY | buy to close | the same |
+  | `modify_order(price=...)` | a new price for a working order | `OrderUpdated` or `OrderModifyRejected` |
+  | `cancel_order` | cancel of a working order | `OrderCanceled` once the venue confirms, or `OrderCancelRejected` |
 
   `OrderAccepted` means the warden took the order and handed it to the signing machine,
   which may still wait for a human's approval; an order the signing machine or the venue
-  then turns down ends as `OrderCanceled`. A buy closes the sell named by
-  `submit_order(order, params={"parent": "<the sell's client order id>"})`, or else the
-  latest sell placed on the same instrument. The request id is the order's client order
+  then turns down ends as `OrderCanceled`. A buy names no sell: the strategy keeps its own
+  book of what it holds (below), and the signer refuses a close larger than the position the
+  venue holds. The request id is the order's client order
   id (for a modify or cancel, the command's id). It goes into the signed item, and a
   request id that already has an item is answered with that order and never placed twice.
   An order the gate refused left nothing behind, so the same order submitted again is
@@ -821,10 +739,9 @@ it to its node with `ImportableStrategyConfig`, as the built-in strategies are l
   - import anything but the Python standard library, the image's libraries (NautilusTrader
     and the engine's other pinned dependencies) and its own bundle; nothing is installed
     for it;
-  - reach any host but those in its manifest's `hosts`, on port 443;
+  - reach any host but OKX's, on port 443;
   - place anything but sell-to-open and buy-to-close limit orders: market orders, order
-    lists, a buy with no earlier sell, and a change of quantity are rejected; a buy cannot
-    be repriced or cancelled once placed;
+    lists and a change of quantity are rejected;
   - write files (its directory is read-only and nothing else is writable), or read any
     key but its read-only one;
   - use a request id starting `warden-`: those are the warden's own orders.
@@ -844,23 +761,24 @@ it to its node with `ImportableStrategyConfig`, as the built-in strategies are l
   below does.
 - **The risk layer is the warden's**, the same for every strategy and run from the warden's
   own reads of the venue and the receipts, never from what the code says: the continuous
-  monitor (every `sample_interval_secs` of the risk file), the daily reconciliation at
-  `reconcile_time_utc` (the venue's positions against what the strategy's orders filled;
-  a difference halts), and the trading state, which only tightens. When the monitor calls
+  monitor (every `sample_interval_secs` of the risk file) and the trading state, which only
+  tightens, with the limits of the strategy's parameter page. When the monitor calls
   for a forced close, the warden cancels the strategy's working orders and buys each short
-  back itself, through the same gate and `OrderRouter`: one order at a time, naming the
-  open it closes, at the ask but never above mark plus `max_buy_premium_to_mark`. A close
+  back itself, through the same gate and `OrderRouter`: one order at a time, each waiting
+  for your approval like any other, at the ask but never above mark plus the risk file's
+  `max_buy_premium_to_mark`. A close
   waiting for its approval is never repriced, so a human approving it never has it voided
   under them; once the signing machine has sent it, it follows the ask at most every 30
   seconds, each reprice asking only for what is left of it. While it runs, the warden
-  refuses every order of the code's but a cancel. What it cannot fix alone (a refusal, a
-  short no open of the strategy's explains) it says once and then every 15 minutes while
-  it lasts. A halt written to the main database (by the operator's bot, the supervisor
+  refuses every order of the code's but a cancel. What it cannot fix alone (a refusal) it
+  says once and then every 15 minutes while it lasts. A halt written to the main database (by the operator's bot, the supervisor
   or a human) pulls the strategy's working orders too.
-- **Beside its orders**, the warden offers the code two things, through
+- **Beside its orders**, the warden offers the code three things, through
   `arb.hosted.facilities`:
-  - `recall(key)` and `remember(key, value)`: a small memory across restarts, this
-    strategy's rows only, in the main database (`strategy_state`). Keys are 1 to 64 of
+  - `recall(key)` and `remember(key, value)`: the strategy's own storage across restarts,
+    where it records the orders it placed and the positions it holds; this strategy's rows
+    only, in the main database (`strategy_state`). NautilusTrader's `on_save` / `on_load`
+    need a cache database the confined process cannot reach (`docs/findings.md`). Keys are 1 to 64 of
     `A-Z a-z 0-9 . _ -`, values text of at most 4096 characters, at most 64 keys;
     `remember(key, None)` forgets one. The main database is off the order path: when it
     does not answer, both raise `MemoryUnavailable`, and a strategy that relies on its
@@ -868,15 +786,12 @@ it to its node with `ImportableStrategyConfig`, as the built-in strategies are l
   - `notify(text)`: a message to the operators' chat, at most 1000 characters and 20 an
     hour, shown under `📝 策略代码的消息 · <strategy>` so it never looks like one of the
     platform's alerts. False when refused.
-- **A strategy starts only on a subaccount its own orders explain.** Before its warden (or
-  a remote strategy's host) opens the order socket, it reads the subaccount's positions and
-  working orders from the venue. A position whose size differs from what the strategy's
-  items filled, or a working order that is not one of its items (placed by hand, by another
-  app on the same subaccount, or left by an earlier path that wrote no items), holds the
-  strategy back. The warden says why once, then every 15 minutes, while its risk layer runs
-  on. It starts the strategy as soon as the subaccount is explained. So a strategy is put
-  live on an empty subaccount, or one only its own earlier orders filled: for the
-  built-in seller, between cycles, after expiry, with the old app taken off first.
+  - `account()`: the subaccount's equity and positions as the warden read them from the
+    venue just now. When that read failed it raises `VenueUnread`, so an empty list of
+    positions always means flat.
+- **Its lifecycle** is the framework's: `on_start` when its node starts; `on_stop` when the
+  strategy is halted (HALTED in its trading state) or taken off; `on_resume` after your
+  passkey-signed resume. A pause stops only its opens, at the warden.
 - **The built-in option seller is a hosted template** (`contracts/templates/sma_strike.json`),
   started from the console's **从模板新建**. A bundle of one file runs it:
 
@@ -887,12 +802,22 @@ it to its node with `ImportableStrategyConfig`, as the built-in strategies are l
 
   with `code.entry` `strategy:SmaStrike`. It decides as the built-in strategy does (signal,
   expiry and strike choice, sizing, the daily cycle, the chaser's prices; `arb.core`), from
-  the settings file `strategy.sma_strike.yaml` in the release; the manifest's settings may
-  name another file (`settings_file`) or another check time (`check_time_utc`, `HH:MM`). It
-  reads the index's daily closes and the option chain from OKX's public REST endpoints
-  through its egress proxy, so its manifest lists `www.okx.com`; its equity and positions
-  are the ones its warden reports. Which day it has decided it keeps with `remember`
-  (`decision`); when that memory cannot be read it does not decide. Its decisions and its
+  the settings file `strategy.sma_strike.yaml` in the release; its bundle's `settings.json`
+  may name another file (`settings_file`) or another check time (`check_time_utc`, `HH:MM`).
+  It reads the index's daily closes and the option chain from OKX's public REST endpoints
+  through its egress proxy; its equity is the one its warden reports. It keeps its book (the
+  options it holds) and the day it has decided with `remember` (`book`, `decision`), and
+  decides from its own book; when that memory cannot be read it does not decide. On every
+  start, on every resume after a halt, before each daily decision and every 30 seconds while
+  it waits for a position to go, it sets its book to the BTC-USD short options the venue holds
+  in its subaccount (`account()`; it only sells to open, so a long is not its own), says in
+  the chat when that differs from the book it kept, and decides nothing until such a read
+  succeeds: that is how it takes over a position opened before it ran, and how fills it did
+  not see (while it was down, or of the warden's forced close after 立刻平仓 or REDUCING) reach
+  its book. A fill seen before the first read waits 10 seconds, so the read includes it. When
+  it cannot tell what it owns (the read failed, a short of its kind is not loaded, or more
+  than one short is held) it says why in the chat once, then every 15 minutes while it
+  lasts. Its decisions and its
   own alerts reach the chat through `notify`. After a restart it cancels every order still
   working in its node (an open may still wait for its approval) and decides only once the
   warden has confirmed each. It reads the endpoints of the environment its enable chose
@@ -903,12 +828,12 @@ it to its node with `ImportableStrategyConfig`, as the built-in strategies are l
   approval the seller chases at the pace you approve. An open you undo, or leave to expire
   unapproved, ends its day: it says so once and sends no other open that day.
 - **What the operator does to it** acts at the warden and needs nothing from the code: a
-  pause refuses its opens (closes and cancels still go through), and a close request is the
-  warden's own forced close, as above. Each fill the signer's receipts show is recorded and
+  pause refuses its opens (closes and cancels still go through), and **立刻平仓** pauses its
+  opens and starts the warden's forced close, as above: each close waits for your approval. Each fill the signer's receipts show is recorded and
   announced by the warden, under the strategy's name, as are its alerts. The warden
   publishes the account it reads (`strategy_accounts`) for the operator's bot.
 
-A minimal bundle, `strategy.py`, with `code.entry` `strategy:Seller` and settings
+A minimal bundle, `strategy.py`, with `code.entry` `strategy:Seller` and a `settings.json` of
 `{"instrument": "BTC-USD-270326-60000-P.OKX", "contracts": "1"}`:
 
 ```python
@@ -989,7 +914,7 @@ has only met a fake venue so far; this is its first contact with OKX.
   request id.
 - Every remote strategy's host runs under the same unprivileged uid on the engine machine
   and reads requests from the item store as `item_engine`, each for its own strategy only;
-  a host refuses a request for another strategy or slot. Whatever reaches a host still
+  a host refuses a request for another strategy. Whatever reaches a host still
   passes that strategy's gate, the signing machine and your approval.
 - A warden or remote host loads the risk state (trading state, today's order counts) from
   the main database when it starts and then keeps its own copy, as a built-in strategy

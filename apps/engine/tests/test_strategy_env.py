@@ -2,7 +2,7 @@
 
 One engine runs demo and live strategies side by side. The environment comes from the
 passkey-signed enable only: the supervisor keeps it per strategy, hands it to the strategy's
-processes, and holds every read key to it. These drive the supervisor's book, key intake and
+processes, and holds its read key to it. These drive the supervisor's book, key library and
 launcher as its loop does, and a warden built from the environment the launcher gives it,
 against a fake OKX that, like OKX, keeps a demo key and a live key apart by the
 `x-simulated-trading` header.
@@ -27,24 +27,17 @@ from arb.hosted import warden
 from arb.items.contracts import library_status_problems
 from arb.runtime import okx_rest, signer_route
 from arb.runtime.okx_rest import DeadKey, key_config_either_env
-from arb.supervisor.bindings import ReadKeys
 from arb.supervisor.envelope import ApiKey
 from arb.supervisor.hosted import HostedLauncher
-from arb.supervisor.intake import KeyRequestRow
 from arb.supervisor.procs import Supervisor
+from arb.supervisor.strategies import Strategy
 from tests.fakes import RECEIPT_KEY, MemoryItemTables, contract, utc
 from tests.test_agent_strategies import World, manifest
 from tests.test_agent_strategies import w as w
-from tests.test_key_bindings import READ_API, SID, Clock
-from tests.test_key_bindings import Supervisor as KeySupervisor
-from tests.test_key_bindings import Venue as KeyVenue
-from tests.test_key_bindings import s as s
-from tests.test_key_library import READ_KEY_ID, MemoryLibrary, Venue
+from tests.test_key_library import READ_KEY_ID, Venue
 from tests.test_key_library import supervisor as library_supervisor
-from tests.test_supervisor import NOW, FakeProcess, Halts, MemorySecrets, SoftPasskey
+from tests.test_supervisor import NOW, FakeProcess, Halts
 
-CONTRACTS = Path(__file__).resolve().parents[3] / "contracts" / "vectors"
-V2_READ_API = json.loads((CONTRACTS / "key_intake.v2.json").read_text())["plaintext"]["apiKey"]
 OTHER_ENVIRONMENT = {
     "code": "50101",
     "msg": "APIKey does not match current environment.",
@@ -169,69 +162,6 @@ def test_the_library_status_shows_the_environment_whose_endpoint_answered(
     assert library_status_problems(status) == []
 
 
-# Bindings and key requests ---------------------------------------------------------------
-
-
-def test_a_demo_read_key_cannot_fill_a_slot_of_a_strategy_enabled_for_live(
-    s: KeySupervisor,
-) -> None:
-    kid = s.add(READ_API)
-    assert s.status(kid)["reported"]["env"] == "demo"  # type: ignore[index]
-    s.strategies.envs[SID] = "live"
-    s.bind(s.binding({"main-read": kid}))
-    assert s.handed() is None
-    assert s.waits() == "waits for read keys: main-read"
-    assert any("the key is a demo key and the strategy is enabled for live" in a for a in s.alerts)
-    # A live key fills it.
-    s.venue.says("test-live-read-key", answered_env="live")
-    live = s.add("test-live-read-key")
-    s.bind(s.binding({"main-read": live}))
-    assert s.handed() == "test-live-read-key"
-
-
-def test_a_demo_key_bound_before_is_not_used_once_the_strategy_is_enabled_for_live(
-    s: KeySupervisor,
-) -> None:
-    kid = s.add(READ_API)
-    s.bind(s.binding({"main-read": kid}))
-    assert s.handed() == READ_API
-    # Taken off, then enabled again for live: the binding stays, the key does not fill it.
-    s.strategies.envs[SID] = "live"
-    assert s.handed() is None
-    assert s.waits() == "waits for read keys: main-read"
-    assert any("it is a demo key and the strategy is enabled for live" in a for a in s.alerts)
-
-
-def test_a_version_2_key_request_for_a_live_strategy_refuses_a_demo_key(s: KeySupervisor) -> None:
-    v2 = json.loads((CONTRACTS / "key_intake.v2.json").read_text())["request"]
-    s.strategies.envs[SID] = "live"
-
-    def ask() -> None:
-        s.requests.items.append(
-            KeyRequestRow(
-                len(s.requests.items) + 1,
-                v2["id"],
-                "main-read",
-                v2["body"],
-                v2["envelopes"]["main-read"],
-                s.passkey.approve(v2["id"]),
-            )
-        )
-        s.intake.tick()
-
-    ask()
-    assert s.refusals[-1][3] == "the key is a demo key and the strategy is enabled for live"
-    assert s.handed() is None
-    # Not used up: the same request passes for the strategy enabled for demo.
-    s.strategies.envs[SID] = "demo"
-    ask()
-    assert s.handed() == V2_READ_API
-    assert s.store.read_key_env(SID, "main-read") == "demo"
-    # Enabled again for live, the demo key it holds is not handed to the strategy.
-    s.strategies.envs[SID] = "live"
-    assert s.handed() is None
-
-
 # Registrations ---------------------------------------------------------------------------
 
 
@@ -274,21 +204,23 @@ class Groups:
 def test_a_demo_and_a_live_strategy_side_by_side_each_read_their_own_okx_and_sign_their_env(
     w: World, okx: FakeOkx, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    demo = manifest(id="Demo-001", subaccount="sub-demo", subaccount_uid="448831")
-    live = manifest(id="Live-001", subaccount="sub-live", subaccount_uid="448832")
-    for m, env in ((demo, "demo"), (live, "live")):
+    demo = manifest(id="Demo-001")
+    live = manifest(id="Live-001")
+    for m, env, uid, keys in (
+        (demo, "demo", "448831", {"trade": "11" * 32, "read": "12" * 32}),
+        (live, "live", "448832", {"trade": "21" * 32, "read": "22" * 32}),
+    ):
         w.propose(m)
-        w.sign(w.registration("enable", m, env=env))
+        w.sign(w.registration("enable", m, env=env, subaccount_uid=uid, keys=keys))
     wanted = w.book.tick()
     assert sorted(wanted) == ["Demo-001", "Live-001"]
-    # Each slot holds a key of its strategy's environment, as the key intake stores it.
+    # Each strategy reads with a key of its environment, as its enable named it.
     okx.envs = {"demo-read": "demo", "live-read": "live"}
-    w.secrets.put_read_key(
-        "Demo-001", ApiKey("demo-read", "s", "p"), "ab" * 32, "main-read", "demo"
-    )
-    w.secrets.put_read_key(
-        "Live-001", ApiKey("live-read", "s", "p"), "cd" * 32, "main-read", "live"
-    )
+    held = {"12" * 32: ApiKey("demo-read", "s", "p"), "22" * 32: ApiKey("live-read", "s", "p")}
+
+    class Held:
+        def read_key(self, strategy: Strategy) -> ApiKey | None:
+            return held.get(strategy.read_key or "")
 
     started: dict[str, dict[str, str]] = {}
 
@@ -314,7 +246,7 @@ def test_a_demo_and_a_live_strategy_side_by_side_each_read_their_own_okx_and_sig
         None,
         Groups(),  # type: ignore[arg-type]
         base=tmp_path,
-        read_keys=ReadKeys(w.secrets, None, w.book.env_of),
+        read_keys=Held(),  # type: ignore[arg-type]
     )
     for strategy in wanted.values():
         assert launcher.start(strategy)
@@ -329,7 +261,6 @@ def test_a_demo_and_a_live_strategy_side_by_side_each_read_their_own_okx_and_sig
     # names its strategy's environment in every item.
     items = MemoryItemTables()
     monkeypatch.setattr(signer_route, "PgItemTables", lambda *_: items)
-    monkeypatch.setattr(signer_route, "recover_opens", lambda *_: None)
     put = contract(utc(2026, 12, 22), 90000, OptionKind.PUT)
     signed: dict[str, str] = {}
     for sid, m in (("Demo-001", demo), ("Live-001", live)):
@@ -353,79 +284,3 @@ def test_a_warden_handed_no_environment_does_not_start(monkeypatch: pytest.Monke
     monkeypatch.setenv("OKX_ENV", "release")
     with pytest.raises(SystemExit, match="OKX_ENV must be demo or live"):
         warden.trusted("Agent-001", manifest())
-
-
-# A binding signed right after its enable ------------------------------------------------
-
-
-class Book:
-    """The supervisor's strategy book as its key intake reads it (`arb.supervisor.__main__`)."""
-
-    def __init__(self, w: World) -> None:
-        self.approved = self
-        self.live = w.book.live_manifest
-        self.env_of = w.book.env_of
-        self.pending = w.book.registration_pending
-        self._w = w
-
-    def get(self, sid: str) -> Any:
-        return self._w.book.approved_manifest(sid)
-
-
-def intake_of(book: Book) -> KeySupervisor:
-    return KeySupervisor(
-        MemoryLibrary(),
-        MemorySecrets(),
-        SoftPasskey(),
-        KeyVenue(),
-        book,  # type: ignore[arg-type]
-        Clock(),
-    )
-
-
-def _enable_then_bind(w: World, s: KeySupervisor, signer: Any = None) -> tuple[str, list[str]]:
-    """The console's enable dialog: the enable, then at once a binding of the read slot to a
-    library key; the supervisor's key intake runs before its book has read the enable."""
-    m = manifest(subaccount_uid="448811")
-    w.propose(m)
-    kid = s.add(READ_API)
-    w.sign(w.registration("enable", m), signer)
-    binding = s.binding({"main-read": kid}, m)
-    s.requests.items.append(
-        KeyRequestRow(
-            len(s.requests.items) + 100,
-            binding["id"],
-            "main-read",
-            dict(binding["body"]),
-            None,
-            s.passkey.approve(binding["id"]),
-        )
-    )
-    return m["id"], [r.id for r in s.requests.items]
-
-
-def test_a_binding_signed_with_its_enable_waits_for_the_enable_and_then_binds(w: World) -> None:
-    s = intake_of(Book(w))
-    sid, waiting = _enable_then_bind(w, s)
-    # The intake's pass comes first: the binding waits, is not used up and stays stored.
-    assert s.tick() == []
-    assert [r.id for r in s.requests.items] == waiting
-    assert s.refusals == [] and not any("绑定被拒绝" in a for a in s.alerts)
-    # The book applies the enable; the next intake pass binds the slot.
-    assert sid in w.book.tick()
-    assert s.tick() == [sid]
-    assert s.requests.items == []
-    assert s.handed(sid, w.book.live_manifest(sid)) == READ_API  # type: ignore[arg-type]
-
-
-def test_a_binding_whose_enable_is_refused_is_refused_after_it(w: World) -> None:
-    s = intake_of(Book(w))
-    # Signed by a passkey the supervisor does not know: the enable is refused.
-    sid, _ = _enable_then_bind(w, s, SoftPasskey())
-    assert s.tick() == []
-    assert s.requests.items != []
-    assert w.book.tick() == {}
-    s.tick()
-    assert s.requests.items == []
-    assert any(f"{sid} is not live" in a for a in s.alerts)
-    assert s.handed(sid, manifest(subaccount_uid="448811")) is None

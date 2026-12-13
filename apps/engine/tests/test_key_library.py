@@ -27,8 +27,8 @@ from arb.items.codec import body_hash
 from arb.items.contracts import key_id, library_status_problems
 from arb.runtime.okx_rest import DeadKey
 from arb.supervisor.envelope import ApiKey, envelope_hash, intake_key
-from arb.supervisor.intake import KeyRequestRow, ReadKeyIntake
-from arb.supervisor.library import Binding, LibraryIntake, LibraryTables, Status
+from arb.supervisor.intake import KeyRequestRow, KeyRequests
+from arb.supervisor.library import LibraryIntake, LibraryTables, Status
 from arb.supervisor.secrets import SecretStore
 from tests.test_supervisor import MemoryRequests, MemorySecrets, SoftPasskey
 
@@ -78,8 +78,6 @@ class MemoryLibrary:
         self.keys: dict[str, str] = {}
         self.status: dict[str, Status] = {}
         self.used_ids: set[str] = set()
-        self.applied_ids: set[str] = set()
-        self.slots: dict[tuple[str, str], Binding] = {}
 
     def used(self, request_id: str) -> bool:
         return request_id in self.used_ids
@@ -87,31 +85,7 @@ class MemoryLibrary:
     def mark_used(self, request_id: str, expires_at: datetime) -> None:
         self.used_ids.add(request_id)
 
-    def bindings(self) -> list[Binding]:
-        return [self.slots[k] for k in sorted(self.slots)]
-
-    def bind(
-        self, rows: list[Binding], statuses: list[Status], request_id: str, expires_at: datetime
-    ) -> None:
-        for st in statuses:
-            self.status[st.key_id] = st
-        for b in rows:
-            self.slots[(b.strategy, b.slot)] = b
-        if rows:
-            self.applied_ids.add(request_id)
-        self.used_ids.add(request_id)
-
-    def applied(self, request_id: str) -> bool:
-        return request_id in self.applied_ids
-
-    def _end(self, b: Binding) -> None:
-        now = self.slots.get((b.strategy, b.slot))
-        if now is not None and now.request == b.request and now.ended_at is None:
-            self.slots[(b.strategy, b.slot)] = b
-
-    def update(self, statuses: list[Status], ended: list[Binding]) -> None:
-        for b in ended:
-            self._end(b)
+    def update(self, statuses: list[Status]) -> None:
         for st in statuses:
             self.status[st.key_id] = st
 
@@ -126,9 +100,7 @@ class MemoryLibrary:
         self.keys[status.key_id] = sealed
         self.used_ids.add(status.request)
 
-    def remove(self, status: Status, expires_at: datetime, ended: Binding | None = None) -> None:
-        if ended is not None:
-            self._end(ended)
+    def remove(self, status: Status, expires_at: datetime) -> None:
         self.keys.pop(status.key_id, None)
         self.status[status.key_id] = status
         self.used_ids.add(status.request)
@@ -142,7 +114,7 @@ class MemoryLibrary:
 class Supervisor:
     """The supervisor's key intake over the databases it reaches."""
 
-    intake: ReadKeyIntake
+    intake: KeyRequests
     library: LibraryIntake
     requests: MemoryRequests
     tables: LibraryTables
@@ -150,7 +122,6 @@ class Supervisor:
     passkey: SoftPasskey
     venue: Venue
     alerts: list[str]
-    refusals: list[tuple[str, str, str, str]]
 
     def ask(self, request: Mapping[str, Any], assertion: dict[str, str] | None = None) -> None:
         pos = len(self.requests.items) + 100
@@ -174,14 +145,6 @@ class Supervisor:
         return None if sealed is None else self.store.open_library_key(kid, sealed)
 
 
-class Refusals:
-    def __init__(self, rows: list[tuple[str, str, str, str]]) -> None:
-        self.rows = rows
-
-    def add(self, strategy: str, slot: str, request_id: str, reason: str) -> None:
-        self.rows.append((strategy, slot, request_id, reason))
-
-
 def supervisor(
     venue: Venue | None = None,
     now: datetime = NOW,
@@ -193,24 +156,11 @@ def supervisor(
     p = p or SoftPasskey()
     store = SecretStore(MemorySecrets(), MASTER)
     alerts: list[str] = []
-    refusals: list[tuple[str, str, str, str]] = []
     requests = MemoryRequests()
     key = intake_key(INTAKE_KEYS["supervisor"])
     library = LibraryIntake(tables, store, key, p.config, lambda: now, venue.config, alerts.append)
-    intake = ReadKeyIntake(
-        requests,
-        store,
-        MemorySecrets(),
-        key,
-        p.config,
-        lambda strategy: None,
-        lambda: now,
-        venue.config,
-        Refusals(refusals),
-        alerts.append,
-        library,
-    )
-    return Supervisor(intake, library, requests, tables, store, p, venue, alerts, refusals)
+    intake = KeyRequests(requests, library)
+    return Supervisor(intake, library, requests, tables, store, p, venue, alerts)
 
 
 def seal(plain: Mapping[str, str], recipient: str = "supervisor") -> dict[str, str]:
@@ -271,7 +221,7 @@ def test_an_added_read_only_key_is_held_and_reported_with_the_venues_labels() ->
     s = supervisor()
     s.ask(READ_ADD["request"])
     # No strategy changes: nothing hands a library key to a strategy process.
-    assert s.intake.tick() == []
+    s.intake.tick()
     assert s.requests.items == []
     held = s.held_key()
     assert held is not None and held.secret == READ_ADD["opened"]["secret"]
@@ -288,7 +238,7 @@ def test_an_added_read_only_key_is_held_and_reported_with_the_venues_labels() ->
         "acct_type": "1",
     }
     assert status["bound"] is None
-    assert s.alerts == [] and s.refusals == []
+    assert s.alerts == []
     # The sealed copy is not the key, and the console's status holds nothing of it.
     assert READ_ADD["opened"]["secret"] not in s.tables.sealed()[READ_KEY_ID]
     assert READ_ADD["opened"]["apiKey"] not in json.dumps(status)
@@ -308,7 +258,7 @@ def test_a_key_the_venue_does_not_call_a_subaccounts_read_only_key_is_not_held(c
     uid, perm, reason = REFUSALS[case]
     s = supervisor(Venue(perm, uid))
     s.ask(READ_ADD["request"])
-    assert s.intake.tick() == []
+    s.intake.tick()
     assert s.venue.asked, "the venue was asked about the key"
     assert s.held_key() is None
     status = s.status()
@@ -323,7 +273,6 @@ def test_a_key_the_venue_does_not_call_a_subaccounts_read_only_key_is_not_held(c
     assert len(s.alerts) == 1 and reason in s.alerts[0]
     assert READ_ADD["opened"]["secret"] not in s.alerts[0] + json.dumps(status)
     # Not a key request for a strategy's slot: nothing for the key page's refusal list.
-    assert s.refusals == []
 
 
 def test_an_envelope_holding_another_key_than_the_signed_id_is_not_held() -> None:
@@ -366,7 +315,7 @@ def test_a_remove_takes_the_key_away_and_a_replayed_add_does_not_bring_it_back()
     assert s.held_key() is not None
     remove = remove_request()
     s.ask(remove)
-    assert s.intake.tick() == []
+    s.intake.tick()
     assert s.held_key() is None
     status = s.status()
     assert status is not None and library_status_problems(status) == []

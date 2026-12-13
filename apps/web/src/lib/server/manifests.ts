@@ -2,34 +2,28 @@
 // every hash is checked again in the browser (`review.ts`), and nothing here signs, approves
 // or changes anything.
 import type { Json } from "../json.ts";
-import type { ReviewInput, RiskFile, StoredManifest, StrategyDetail } from "../review.ts";
+import type { ReviewInput, StoredManifest, StrategyDetail } from "../review.ts";
 
 /** What a human's pages may read; `service.ts` answers it from the databases. */
 export interface Reads {
   strategies(): Promise<{ id: string; kind: Json; approvedManifest?: Json }[]>;
   strategy(id: string): Promise<StrategyDetail | null>;
   manifest(hash: string): Promise<StoredManifest | null>;
-  content(kind: "code_bundle" | "settings", hash: string): Promise<Json | null>;
-  riskFile(name: string): Promise<RiskFile | null>;
+  content(kind: "code_bundle", hash: string): Promise<Json | null>;
   enableRequests(): Promise<EngineEnableRequest[]>;
 }
 
 const HASH = /^[0-9a-f]{64}$/;
 const STRATEGY = /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/;
-const RISK_FILE = /^risk(\.[a-z0-9_-]{1,48})?\.yaml$/;
 const MAX_LISTED = 50;
 
 const valid = (hash: unknown): hash is string => typeof hash === "string" && HASH.test(hash);
 const manifestOf = (r: Reads, hash: unknown) => (valid(hash) ? r.manifest(hash) : null);
-const contentOf = (r: Reads, kind: "code_bundle" | "settings", hash: unknown) =>
-  valid(hash) ? r.content(kind, hash) : null;
+const bundleOf = (r: Reads, hash: unknown) => (valid(hash) ? r.content("code_bundle", hash) : null);
 
 interface Named {
   id?: unknown;
-  mode?: unknown;
   code?: { hash?: unknown };
-  settings_hash?: unknown;
-  risk?: { name?: unknown };
 }
 
 /** Everything the review page needs for one manifest version; null when it is not stored. */
@@ -43,19 +37,11 @@ export async function gatherReview(call: Reads, hash: string): Promise<ReviewInp
   const last = strategy.approvedManifest;
   const approved = last !== null && last !== hash ? await manifestOf(call, last) : null;
   const before = (approved?.body ?? {}) as Named;
-  const name = body.risk?.name;
-  const [risk, bundle, settings, approvedBundle, approvedSettings] = await Promise.all([
-    typeof name === "string" && RISK_FILE.test(name) ? call.riskFile(name) : null,
-    contentOf(call, "code_bundle", body.code?.hash),
-    contentOf(call, "settings", body.settings_hash),
-    before.code?.hash === body.code?.hash
-      ? null
-      : contentOf(call, "code_bundle", before.code?.hash),
-    before.settings_hash === body.settings_hash
-      ? null
-      : contentOf(call, "settings", before.settings_hash),
+  const [bundle, approvedBundle] = await Promise.all([
+    bundleOf(call, body.code?.hash),
+    before.code?.hash === body.code?.hash ? null : bundleOf(call, before.code?.hash),
   ]);
-  return { manifest, strategy, approved, risk, bundle, settings, approvedBundle, approvedSettings };
+  return { manifest, strategy, approved, bundle, approvedBundle };
 }
 
 export interface EnableRequestRow {
@@ -68,6 +54,8 @@ export interface EnableRequestRow {
   requestedAt: string;
   /** The manifest the strategy list says is approved for the strategy now. */
   approvedManifest: string | null;
+  /** Whether it is the strategy's latest request, the only one still open. */
+  latest: boolean;
 }
 
 export interface EngineEnableRequest {
@@ -76,6 +64,7 @@ export interface EngineEnableRequest {
   requestedBy: string;
   requestedAt: string;
   live: boolean;
+  latest: boolean;
 }
 
 /** Versions agents asked a human to look at, newest first, without those already live. */
@@ -106,6 +95,7 @@ export async function gatherEnableRequests(
       agentName: names[r.requestedBy] ?? null,
       requestedAt: r.requestedAt,
       approvedManifest: approved.get(r.strategy) ?? null,
+      latest: r.latest,
     })),
   );
 }

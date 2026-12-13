@@ -6,19 +6,14 @@ import pg from "pg";
 import { privateKeyFromSeedHex } from "./codec.ts";
 import { configFromEnv, loadConfig } from "./config.ts";
 import { intakeKeyFromBase64 } from "./intake.ts";
-import { SignerCloses } from "./close-request.ts";
-import { SignerLimits } from "./limits.ts";
 import { SignerResumes } from "./resume.ts";
-import { KeyBindings } from "./bindings.ts";
-import { KeyIntake } from "./keys.ts";
 import { LibraryIntake } from "./library.ts";
-import { keyName } from "./ports.ts";
 import { VenueBook } from "./okx.ts";
 import { Runner } from "./runner.ts";
 import { Signer } from "./signer.ts";
 import { StateDb } from "./state/db.ts";
 import { Bot, httpsTransport } from "./telegram.ts";
-import { importLegacy } from "./state/legacy.ts";
+import { TradeKeys } from "./trade-keys.ts";
 import { PgItemStore } from "./store/pg.ts";
 import { DbVault } from "./vault.ts";
 import { started } from "./zh.ts";
@@ -65,7 +60,7 @@ const alerts = bot ?? { alert: (message: string) => console.error(`ALERT ${messa
 // The signer's own database, reached only with its own role (docs/v2-setup.md).
 const statePool = new pg.Pool({ connectionString: required("SIGNER_DB_URL"), max: 2 });
 const db = new StateDb(drizzle(statePool));
-// Trade keys come only through key intake, each checked with OKX before use.
+// Trade keys come only from the key library, each checked with OKX before use.
 const venues = new VenueBook(baseUrl ? { baseUrl } : {});
 const masterKey = required("SIGNER_MASTER_KEY");
 const intakeKey = intakeKeyFromBase64(required("SIGNER_INTAKE_KEY"));
@@ -73,53 +68,19 @@ const receiptKey = privateKeyFromSeedHex(required("SIGNER_RECEIPT_KEY_SEED"));
 
 let signer: Signer | null = null;
 
-/** A signer and its key intake, started from the databases: at boot and after each outage. */
+/** A signer and its key library, started from the databases: at boot and after each outage. */
 async function open() {
-  // Set only for the one-time import of a signer that ran on files before.
-  const imported = await importLegacy(db, {
-    state: process.env.SIGNER_STATE_PATH,
-    vault: process.env.SIGNER_VAULT_PATH,
-  });
-  if (imported !== null) console.log(`signer state: ${imported}`);
-  // Which library key fills each trade slot, by a human's passkey-signed binding.
-  const b = new KeyBindings({
-    store,
+  // Which library key places each strategy's orders, by the enable that named it.
+  const keys: TradeKeys = new TradeKeys({
     db,
     masterKey,
     venues,
-    passkey: config.passkey,
     egressIps: config.egressIps,
-    liveManifest: (name) => s.manifest(name),
-    envOf: (name) => s.registration(name)?.env ?? null,
-    approved: () => db.approved(),
-    registering: (name) => s.registering(name),
-    ordersAtVenue: (name, slot) => s.ordersAtVenue(name, slot),
-    record: (fields, also) => s.recordAll(fields, also),
-    alerts,
-    now: () => new Date(),
-    telegram: bot,
-    holdMs: config.holdMs,
-    halted: () => s.halted,
-  });
-  await b.load();
-  const k = new KeyIntake({
     store,
-    vault: new DbVault(db, masterKey),
-    venues,
-    intakeKey,
-    passkey: config.passkey,
-    manifestOf: (name) => s.manifest(name),
-    envOf: (name) => s.registration(name)?.env ?? null,
-    // The signer loads its state only after the keys start: read the manifests directly.
-    approved: () => db.approved(),
-    registering: (name) => s.registering(name),
     alerts,
     now: () => new Date(),
-    telegram: bot,
-    holdMs: config.holdMs,
-    record: (fields, also) => s.record(fields, also),
-    halted: () => s.halted,
-    everBound: (name, slot) => b.everBound(name, slot),
+    uses: () => s.tradeKeyUses(),
+    ordersAtVenue: (name) => s.ordersAtVenue(name),
   });
   const s: Signer = new Signer({
     store,
@@ -127,55 +88,24 @@ async function open() {
     db,
     alerts,
     receiptKey,
-    strategies: config.strategies,
     passkey: config.passkey,
-    rules: config.rules,
     now: () => new Date(),
     telegram: bot,
     holdMs: config.holdMs,
-    heldElsewhere: (id) => k.holds(id) || r.holds(id) || c.holds(id) || t.holds(id) || b.holds(id),
-    tradeKeyHeld: (subaccount, slot) => venues.has(keyName(subaccount, slot)),
-    tradeKeyPending: (strategy, slot) =>
-      k.pendingFor(strategy, slot) || b.pendingFor(strategy, slot),
-    // Read at each close, after `c` below is made.
-    closeRequests: {
-      inEffect: (id, strategy) => c.inEffect(id, strategy),
-      closing: (strategy) => c.closing(strategy),
-    },
+    heldElsewhere: (id) => r.holds(id),
+    keys,
   });
   const r = new SignerResumes({
     store,
     signer: s,
-    vault: new DbVault(db, masterKey),
+    vault: new DbVault(db),
     passkey: config.passkey,
     alerts,
     now: () => new Date(),
     telegram: bot,
     holdMs: config.holdMs,
   });
-  // "One signature closes" (#72): a human's close request, verified and held here.
-  const c = new SignerCloses({
-    store,
-    signer: s,
-    vault: new DbVault(db, masterKey),
-    passkey: config.passkey,
-    alerts,
-    now: () => new Date(),
-    telegram: bot,
-    holdMs: config.holdMs,
-  });
-  // Tunables (#72): a human's limit changes, lowerings at once and raises held here.
-  const t = new SignerLimits({
-    store,
-    signer: s,
-    vault: new DbVault(db, masterKey),
-    passkey: config.passkey,
-    alerts,
-    now: () => new Date(),
-    telegram: bot,
-    holdMs: config.holdMs,
-  });
-  // The key library: adds and removes of trade keys; a key is used only once bound to a slot.
+  // The key library: adds and removes of trade keys; a key is used only once an enable names it.
   const l = new LibraryIntake({
     store,
     db,
@@ -188,11 +118,10 @@ async function open() {
     now: () => new Date(),
     telegram: bot,
     halted: () => s.halted,
-    bindings: b,
+    tradeKeys: keys,
   });
-  // The keys first, so an item that waited for its slot's key finds it in use.
-  await k.start();
-  await b.start();
+  // The keys first, so the signer's orders at the venue are queried with them as it resumes.
+  await keys.start();
   await s.start();
   await l.start();
   signer = s;
@@ -209,12 +138,9 @@ async function open() {
     .catch((e: unknown) => console.error(`the passkey could not be published: ${String(e)}`));
   return {
     tick: async () => {
-      await k.tick();
       await l.tick();
-      await b.tick();
+      if (s.halted === null) await keys.tick();
       await r.tick();
-      await c.tick();
-      await t.tick();
       await s.tick();
     },
   };

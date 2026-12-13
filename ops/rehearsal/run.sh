@@ -108,7 +108,6 @@ require("fs").writeFileSync(out, JSON.stringify({
   egress_ips: ["127.0.0.1"],
   // 2 s instead of 10: nothing here acts during a hold, and every approval waits one out.
   approval_hold_seconds: 2,
-  rules: { instruments: ["BTC-USD-"], maxSize: "1", priceBand: 0.2 },
 }, null, 2));' $S/passkey.json $S/signer.json.tmp && mv $S/signer.json.tmp $S/signer.json
 
 cp $S/signer.json $S/signer-config.json; chmod 644 $S/signer-config.json
@@ -131,14 +130,15 @@ docker logs sim-sup > $S/supervisor.log 2>&1; docker logs sim-signer > $S/signer
   echo "strategies (id | enabled | item key | approved):"
   psql $PG/mainsim -tAc "SELECT id, enabled, left(item_public_key,16), approved_hash IS NOT NULL FROM strategies" | sed 's/^/  /'
   echo "registrations (action | strategy): $(psql $PG/itemsim -tAc "SELECT string_agg(body->>'action' || ' ' || strategy, ', ' ORDER BY pos) FROM registrations")"
-  echo "the seller's open filled at the venue: $(grep -cE 'filled .* on sma\b' $S/okx.log) times; its own cancels: $(psql $PG/itemsim -tAc "SELECT count(*) FROM items WHERE strategy = 'SmaStrike-001' AND body->'action'->>'kind' = 'cancel'")"
+  echo "the seller's book, recorded from the venue on its first start (#77): $(psql $PG/mainsim -tAc "SELECT value FROM strategy_state WHERE strategy = 'SmaStrike-001' AND key = 'book'")"
+  echo "the seller's opens: $(psql $PG/itemsim -tAc "SELECT count(*) FROM items WHERE strategy = 'SmaStrike-001' AND body->'action'->>'kind' = 'open'"); its closes filled at the venue: $(grep -cE 'filled .* buy .* on sma$' $S/okx.log)"
   echo "the flat remote strategy stopped once taken off: $(docker logs sim-sup 2>&1 | grep -c "stopped Agent-Remote-001") times"
   echo "key requests left in the item store: $(psql $PG/itemsim -tAc 'SELECT count(*) FROM key_requests')"
   echo "strategy_secrets (strategy | kind | shown | sealed, first 16 chars):"
   psql $PG/mainsim -tAc "SELECT strategy, kind, left(public_info,16), left(sealed,16) FROM strategy_secrets ORDER BY kind" | sed 's/^/  /'
-  echo "signer rows holding a plaintext secret: $(psql $PG/signersim -tAc "SELECT count(*) FROM vault_keys v WHERE v::text LIKE '%-trade-%secret%'") (vault), $(psql $PG/signersim -tAc "SELECT count(*) FROM library_keys l WHERE l::text LIKE '%-trade-%secret%'") (key library)"
-  echo "trade keys in the signer's database (subaccount | fingerprint): $(psql $PG/signersim -tAc "SELECT string_agg(subaccount || ' ' || fingerprint, ', ') FROM vault_keys")"
-  echo "item store role reading the signer's database: $(psql "$(url item_signer | sed "s#/itemsim#/signersim#")" -tAc 'SELECT count(*) FROM vault_keys' 2>&1 | head -1)"
+  echo "signer rows holding a plaintext secret: $(psql $PG/signersim -tAc "SELECT count(*) FROM library_keys l WHERE l::text LIKE '%-trade-%secret%'") (key library)"
+  echo "trade keys of strategies in the signer's registry (strategy | key | uid): $(psql $PG/signersim -tAc "SELECT string_agg(strategy || ' ' || left(trade_key, 12) || ' ' || uid, ', ' ORDER BY strategy) FROM registry WHERE trade_key IS NOT NULL")"
+  echo "item store role reading the signer's database: $(psql "$(url item_signer | sed "s#/itemsim#/signersim#")" -tAc 'SELECT count(*) FROM library_keys' 2>&1 | head -1)"
   echo "rows holding a plaintext secret: $(psql $PG/mainsim -tAc "SELECT count(*) FROM strategy_secrets WHERE sealed LIKE '%sim-%'") (main), $(psql $PG/itemsim -tAc "SELECT count(*) FROM receipts WHERE body::text LIKE '%sim-%secret%'") (item store)"
   echo "engine role reading key requests: $(psql "$(url item_engine)" -tAc 'SELECT count(*) FROM key_requests' 2>&1 | head -1)"
   echo "supervisor role reading fills: $(psql "$(url arb_supervisor)" -tAc 'SELECT count(*) FROM fills' 2>&1 | head -1)"
@@ -162,7 +162,6 @@ docker logs sim-sup > $S/supervisor.log 2>&1; docker logs sim-signer > $S/signer
   done
   echo "  accounts published by the wardens: $(psql $PG/mainsim -tAc "SELECT string_agg(strategy || ' ' || equity || ' ' || positions::text, '; ') FROM strategy_accounts")"
   echo "  equity snapshots per strategy (#72): $(psql $PG/mainsim -tAc "SELECT coalesce(string_agg(strategy || ' ' || n, '; ' ORDER BY strategy), 'none') FROM (SELECT strategy, count(*) AS n FROM equity_snapshots GROUP BY strategy) s")"
-  echo "  strategies held back by an unexplained subaccount: $(docker logs sim-sup 2>&1 | grep -c "does not start: its subaccount") lines"
   echo "  remote host: $(docker logs sim-sup 2>&1 | grep -m1 -o "remote hosts[^\"]*")"
   echo "the console and the engine hand over through the databases only:"
   (cd $R/apps/engine && uv run -q python $HERE/handover.py "$PG" "$H" sim-sup "$(url arb_console)" "$(url item_console)" 2>&1 | grep -v UV_NATIVE) | sed 's/^/  /'
@@ -180,10 +179,10 @@ docker logs sim-sup > $S/supervisor.log 2>&1; docker logs sim-signer > $S/signer
   same=$([ "$(passwords)" = "$before" ] && echo unchanged || echo CHANGED)
   echo "migrations run again (#50): $again; component passwords: $same; console schema owner can log in: $(psql $PG/mainsim -tAc "SELECT rolcanlogin FROM pg_roles WHERE rolname = 'console_owner'")"
   echo "pills on a run page (#72):"
-  grep -oE "(Agent-[A-Za-z]+-001 (paused from its page|resumed from its page|pause undone in its hold|closed from its page|price band lowered from its page|unsigned price band raise|price band raised back with the passkey):.*|Agent-Remote-001's orders page shows the close let through)" $S/human.log | sed 's/^/  /'
+  grep -oE "[A-Za-z]+-[A-Za-z]*-?001 (paused from its page|resumed from its page|pause undone in its hold|closed from its page|sell discount lowered from its page|unsigned sell discount raise|sell discount raised back with the passkey):.*" $S/human.log | sed 's/^/  /'
   echo "dark mode (#72):"
   grep -oE "dark mode \(#72\) .*" $S/human.log | sed 's/^/  /'
-  grep -oE "(the seller holds a position: its 下线 is .*|Agent-Remote-001 taken off once flat)" $S/human.log | sed 's/^/  /'
+  grep -oE "(the seller took over the venue's position: .*|the seller holds a position: its 下线 is .*|Agent-Remote-001 taken off once flat)" $S/human.log | sed 's/^/  /'
   echo "resume with a passkey (#48 A4): $(grep -o "Agent-Hosted-001 after the passkey resume: [A-Z]*" $S/human.log | tail -1); supervisor: $(docker logs sim-sup 2>&1 | grep -c "Agent-Hosted-001 ACTIVE") resumes"
   echo "  strategies in the list (id | kind | enabled | approved): $(psql $PG/mainsim -tAc "SELECT string_agg(id || ' | ' || kind || ' | ' || enabled || ' | ' || (approved_hash IS NOT NULL), '; ' ORDER BY id) FROM strategies")"
   echo "  version 1 registrations and items: $(psql $PG/itemsim -tAc "SELECT (SELECT count(*) FROM registrations WHERE (body->>'version')::int = 1) || ' registrations, ' || (SELECT count(*) FROM items WHERE (body->>'version')::int = 1) || ' items'")"

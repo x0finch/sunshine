@@ -1,11 +1,8 @@
-// The list of versions agents asked a human to enable, and the state of each agent strategy's
-// key slots, as the console shows them.
+// The list of versions agents asked a human to enable, as the console shows it.
 import { beforeAll, expect, test } from "vite-plus/test";
 import { enableRow } from "@/lib/enable-row";
-import { readManifest } from "@/lib/manifest";
 import { gatherAgentStrategy, gatherEnableRequests } from "@/lib/server/manifests";
 import { shortCode } from "@/lib/short-code";
-import { slotStatus } from "@/lib/slots";
 import { AGENT, MemoryReads, hashOf, hosted, remote } from "./helpers/agent-reads.ts";
 
 let e: MemoryReads;
@@ -18,26 +15,27 @@ const NAMES = { [AGENT]: "research-agent" };
 test("each request shows its agent, strategy, mode and the manifest's short code", async () => {
   const h = hosted();
   const r = remote();
-  const next = remote({ title: "Second", previous: hashOf(r) });
-  const orphan = remote({ title: "Third", previous: hashOf(next) });
+  const next = remote({ title: "Second" });
+  const latest = remote({ title: "Third" });
   e.strategy(h);
   e.strategy(r, { approvedManifest: hashOf(r), enabled: true });
-  for (const m of [h, r, next, orphan]) e.manifest(m);
+  for (const m of [h, r, next, latest]) e.manifest(m);
   e.asked(r, { live: true });
   e.asked(h);
   e.asked(h);
   e.asked(next, { requestedBy: "agt_ffffffffffffffffffffffff" });
-  e.asked(orphan);
+  e.asked(latest);
   const rows = await Promise.all((await gatherEnableRequests(e.reads, NAMES)).map(enableRow));
-  // Newest first; the live version and the repeated request are left out.
+  // Newest first; the live version and the repeated request are left out, and a request a
+  // later one of the same strategy overtook is shown as such.
   expect(rows).toEqual([
     {
       strategy: "Remote-001",
-      hash: hashOf(orphan),
+      hash: hashOf(latest),
       agent: "research-agent",
       mode: "remote",
-      code: shortCode(hashOf(orphan)),
-      state: "已过期",
+      code: shortCode(hashOf(latest)),
+      state: "待审核",
     },
     {
       strategy: "Remote-001",
@@ -45,7 +43,7 @@ test("each request shows its agent, strategy, mode and the manifest's short code
       agent: "未知 Agent",
       mode: "remote",
       code: shortCode(hashOf(next)),
-      state: "待审核",
+      state: "已过期",
     },
     {
       strategy: "SmaStrike-002",
@@ -63,52 +61,17 @@ test("a request whose manifest is not the one its hash names shows no code", asy
   const row = await enableRow({
     strategy: m.id,
     manifest: hashOf(m),
-    body: { ...m, hosts: ["evil.example.com"] },
+    body: { ...m, title: "Not what was hashed" },
     requestedBy: AGENT,
     agentName: "research-agent",
     requestedAt: "",
     approvedManifest: null,
+    latest: true,
   });
   expect(row).toMatchObject({ code: null, mode: null, state: "无法读取" });
 });
 
-test("the key page knows which slots wait: read keys by fingerprint, trade keys by the signer's receipt", async () => {
-  const m = hosted();
-  e.manifest(m);
-  e.strategy(m, {
-    approvedManifest: hashOf(m),
-    enabled: true,
-    readKeys: { "main-read": null },
-  });
-  const waiting = await gatherAgentStrategy(e.reads, NAMES, m.id);
-  expect(waiting?.agentName).toBe("research-agent");
-  const slots = slotStatus(
-    readManifest(waiting!.approved!.body)!,
-    waiting!.strategy.readKeys,
-    waiting!.strategy.tradeKeys,
-  );
-  expect(slots.map((s) => [s.slot, s.holder, s.held, s.state])).toEqual([
-    ["main-trade", "签名机", false, "待录入"],
-    ["main-read", "引擎", false, "待录入"],
-  ]);
-
-  e.strategy(m, {
-    approvedManifest: hashOf(m),
-    enabled: true,
-    readKeys: { "main-read": "0a1b2c3d4e5f" },
-    tradeKeys: ["main-trade"],
-  });
-  const stored = await gatherAgentStrategy(e.reads, NAMES, m.id);
-  const after = slotStatus(
-    readManifest(stored!.approved!.body)!,
-    stored!.strategy.readKeys,
-    stored!.strategy.tradeKeys,
-  );
-  expect(after[0]).toMatchObject({ held: true, state: "已录入", print: null });
-  expect(after[1]).toMatchObject({ held: true, state: "已录入", print: "0a1b2c3d4e5f" });
-});
-
-test("a built-in strategy has no manifest key page", async () => {
+test("a built-in strategy is not an agent strategy", async () => {
   e.put("/v1/strategies/SmaStrike-001", { id: "SmaStrike-001", kind: "rule" });
   expect(await gatherAgentStrategy(e.reads, NAMES, "SmaStrike-001")).toBeNull();
   expect(await gatherAgentStrategy(e.reads, NAMES, "../items/pending")).toBeNull();

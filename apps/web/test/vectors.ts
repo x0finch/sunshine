@@ -7,7 +7,7 @@ export const shortCodes: { id: string; short_code: string }[] = read("short_code
 
 export const items: { name: string; body: Record<string, unknown>; id: string }[] = read(
   "vectors.json",
-).cases.filter((c: { schema: string }) => c.schema === "item.v2");
+).cases.filter((c: { schema: string }) => c.schema === "item.v3");
 
 export const codeOf = (id: string) => {
   const c = shortCodes.find((v) => v.id === id);
