@@ -38,8 +38,8 @@ export interface LiveStrategy {
   publishSecs: number | null;
   /** The approved version's hash, for its review page; null without one. */
   version?: string | null;
-  /** Not live yet: a human is asked to put it live, or has and the signer holds it. */
-  asked?: boolean;
+  /** Not live yet: a human approved it and the signer holds it for the hold period. */
+  held?: boolean;
 }
 
 export interface Usage {
