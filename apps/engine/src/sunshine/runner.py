@@ -1,5 +1,10 @@
 """Runs a hosted strategy's code, inside its confinement (`arb.supervisor.sandbox`).
 
+It is part of the platform interface, so nothing it imports is hidden from it there: the
+framework, the standard library and this package. What the node needs to know of the risk
+layer (the venue, and the option families it loads) the supervisor hands it as
+`HOSTED_VENUE` and `HOSTED_FAMILIES`.
+
 The code is a NautilusTrader strategy: the bundle's entry `module:Class` names a `Strategy`
 subclass, and `module:ClassConfig` its `StrategyConfig`, built from the approved settings.
 It is loaded by import path into a live node of its own, like a built-in strategy, so it has
@@ -12,7 +17,7 @@ What the node can reach is what the confinement leaves:
   order request to the warden. The gate, the `OrderRouter` and the item key are there.
 It has no trading client, no item key, no database and no other network.
 
-Its lifecycle is the platform's (`arb.hosted.lifecycle`): started with the process, stopped
+Its lifecycle is the platform's (`sunshine.lifecycle`): started with the process, stopped
 while it is HALTED and resumed when a human lifts the halt, stopped when the process stops.
 
 A node that cannot connect, and an error in the strategy's `on_start`, end the process; the
@@ -39,10 +44,9 @@ from nautilus_trader.config import LoggerConfig
 from nautilus_trader.live import LiveNode
 from nautilus_trader.model import TraderId
 
-from arb.config import CONFIG_DIR, load_risk
-from arb.hosted.exec_client import CLIENT_NAME, WardenExecConfig, WardenExecutionClientFactory
-from arb.hosted.lifecycle import Lifecycle, asker
-from arb.hosted.relay import Relay
+from sunshine.exec_client import CLIENT_NAME, WardenExecConfig, WardenExecutionClientFactory
+from sunshine.lifecycle import Lifecycle, asker
+from sunshine.relay import Relay
 
 SANDBOX = Path(os.environ.get("HOSTED_SANDBOX", "/sandbox"))
 CONNECT_TIMEOUT_SECS = 60
@@ -69,9 +73,13 @@ def load_strategy(entry: str, settings: dict[str, Any]) -> Any:
 
 
 def build_node(
-    strategy: str, risk_file: str, environment: str, proxy_url: str, ws_url: str | None = None
+    strategy: str,
+    venue: str,
+    families: list[str],
+    environment: str,
+    proxy_url: str,
+    ws_url: str | None = None,
 ) -> LiveNode:
-    limits = load_risk(CONFIG_DIR / risk_file).limits
     okx = OKXEnvironment.LIVE if environment == "live" else OKXEnvironment.DEMO
     return (
         LiveNode.builder(f"HOSTED-{strategy}", TraderId(f"HOSTED-{strategy}"), Environment.LIVE)
@@ -86,7 +94,7 @@ def build_node(
             OKXDataClientConfig(
                 # The inverse perpetual gives the family's index stream an instrument id.
                 instrument_types=[OKXInstrumentType.OPTION, OKXInstrumentType.SWAP],
-                instrument_families=list(limits.allowed_families),
+                instrument_families=families,
                 environment=okx,
                 proxy_url=proxy_url,
                 base_url_ws_public=f"{ws_url}/ws/v5/public" if ws_url else None,
@@ -99,7 +107,7 @@ def build_node(
             WardenExecConfig(
                 strategy=strategy,
                 socket=str(SANDBOX / "sock" / "orders.sock"),
-                venue=limits.venue,
+                venue=venue,
             ),
         )
         .build()
@@ -116,7 +124,8 @@ def main() -> None:
     os.environ["HTTPS_PROXY"] = os.environ["https_proxy"] = proxy_url
     node = build_node(
         strategy,
-        os.environ["HOSTED_RISK_FILE"],
+        os.environ["HOSTED_VENUE"],
+        [f for f in os.environ["HOSTED_FAMILIES"].split(",") if f],
         os.environ.get("ARB_ENV", "demo"),
         proxy_url,
         # Set by the self-test and the tests only, for their stand-in venue (`fake_okx`).

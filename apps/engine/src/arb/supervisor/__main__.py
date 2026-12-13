@@ -383,7 +383,7 @@ def run() -> None:
                     remotes.start(strategy.id, functools.partial(remote_env, strategy))
             intake.tick()
             # A resumed state is read when a warden starts: a hosted strategy's warden starts
-            # again and its code, stopped while HALTED, resumes (`arb.hosted.lifecycle`); a
+            # again and its code, stopped while HALTED, resumes (`sunshine.lifecycle`); a
             # remote strategy's host starts again.
             for name in to_restart([strategy_of(r.body) for r in resumes.tick()], running):
                 if not launcher.restart_warden(name):

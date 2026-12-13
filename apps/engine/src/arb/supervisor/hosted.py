@@ -22,7 +22,7 @@ import sys
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
-from arb.config import CONFIG_DIR
+from arb.config import CONFIG_DIR, load_risk
 from arb.hosted.fake_okx import WS_URL
 from arb.items.contracts import is_hosted
 from arb.rehearsal import REHEARSAL, refuse_outside_rehearsal
@@ -147,8 +147,8 @@ class HostedLauncher:
                 **_plain_env(),
                 "ARB_STRATEGY_ID": strategy.id,
                 "HOSTED_ENTRY": run.manifest["code"]["entry"],
-                # Which families the node loads, and whether its venue is the demo one.
-                "HOSTED_RISK_FILE": RISK_FILE,
+                # Which venue and option families the node loads: the risk file's.
+                **node_terms(),
                 # The code starts in its own directory, not the image's.
                 "ARB_CONFIG_DIR": str(CONFIG_DIR.resolve()),
                 # The name hosted code has always read its environment under.
@@ -187,7 +187,7 @@ class HostedLauncher:
         self._groups[strategy.id] = group
         self._supervisor.add(
             strategy.id,
-            [*py, "arb.hosted.runner"],
+            [*py, "sunshine.runner"],
             code_env,
             strategy.id,
             sandbox.hosted_spawn(own, uid, limits, group),
@@ -258,6 +258,13 @@ def read_key_env(read_keys: ReadKeys | None, strategy: Strategy) -> dict[str, st
         "OKX_API_SECRET": key.secret,
         "OKX_API_PASSPHRASE": key.passphrase,
     }
+
+
+def node_terms() -> dict[str, str]:
+    """The venue and option families of the risk file every hosted strategy runs under, for
+    its node to load: the code cannot read the release's config (`sandbox`)."""
+    limits = load_risk(CONFIG_DIR / RISK_FILE).limits
+    return {"HOSTED_VENUE": limits.venue, "HOSTED_FAMILIES": ",".join(limits.allowed_families)}
 
 
 CA = "venue-ca.pem"

@@ -16,7 +16,7 @@ The request id of a submit is the order's client order id; of a modify or cancel
 command's id. The item the warden writes carries it, and a request id that has an item is
 answered with that order, so a request sent again after a lost answer is never placed twice.
 
-The risk layer takes sell-to-open and buy-to-close only (`arb.hosted.desk`): anything else is
+The risk layer takes sell-to-open and buy-to-close only (the warden's desk): anything else is
 rejected, here when it cannot be said as an order request, otherwise by the warden.
 
 Built on the framework's own base for Python adapters (`nautilus_trader.live.clients`,
@@ -56,7 +56,7 @@ from nautilus_trader.model import (
     VenueOrderId,
 )
 
-from arb.hosted.link import (
+from sunshine.link import (
     LinkDown,
     WardenLink,
     cancel_action,
@@ -64,8 +64,7 @@ from arb.hosted.link import (
     open_action,
     reprice_action,
 )
-from arb.hosted.wire import DECISIONS, RETRY
-from arb.risk.router import DRY_RUN_ORDER_ID
+from sunshine.wire import DECISIONS, DRY_RUN_ORDER_ID, RETRY
 
 # A receipt saying the signer sent the item to the venue, or the venue has it.
 AT_VENUE = frozenset({"sent", "working"})

@@ -54,11 +54,11 @@ from nautilus_trader.model import (
 )
 from nautilus_trader.trading import Strategy
 
+import sunshine as facilities
 from arb.config import CONFIG_DIR, load_strategy, parse_time
 from arb.core import types as t
 from arb.core.cycle import DailyCycle
 from arb.core.ports import DecisionRecord
-from arb.hosted import facilities
 from arb.risk.gate import Rejection
 from arb.risk.router import Routed
 from arb.runtime.okx_rest import OkxRest

@@ -200,13 +200,14 @@ class HostedNode:
         self._lines: queue.Queue[str | None] = queue.Queue()
         self.output: list[str] = []
         self._process = subprocess.Popen(
-            [sys.executable, "-m", "arb.hosted.runner"],
+            [sys.executable, "-m", "sunshine.runner"],
             env={
                 "PATH": os.environ["PATH"],
                 "HOSTED_SANDBOX": str(directory),
                 "ARB_STRATEGY_ID": strategy,
                 "HOSTED_ENTRY": entry,
-                "HOSTED_RISK_FILE": "risk.yaml",
+                "HOSTED_VENUE": "OKX",
+                "HOSTED_FAMILIES": "BTC-USD",
                 "ARB_ENV": "live",
                 "HOSTED_OKX_WS_URL": WS_URL,
                 # The fake venue's authority, for this process only.
