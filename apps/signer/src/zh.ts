@@ -12,15 +12,23 @@ export const head = (nonce: number, code: string) => `#${nonce} ${code}`;
 
 /**
  * What a strategy sent, in one sentence, as it waits for the human's approval: e.g.
- * `SmaStrike-001 卖出 BTC-USD-261225-100000-C 3 张，价格 0.0215（实盘 · #128 7Hq3vKxP · 待批准）`.
+ * `SmaStrike-001 卖出 BTC-USD-261225-100000-C 3 张，价格 0.0215（实盘 · #128 7Hq3vKxP · 待批准）`,
+ * then, when the console's URL is configured, a line with the link to its approval page.
  */
-export function digest(code: string, body: ItemBody, order: Order, parentCode?: string): string {
+export function digest(
+  code: string,
+  body: ItemBody,
+  order: Order,
+  parentCode?: string,
+  approveLink?: string,
+): string {
   const a = body.action;
   const what =
     a.kind === "reprice"
       ? `改价 ${order.instrument} ${SIDE[order.side]}单至 ${order.price}，原单 ${parentCode ?? ""}`
       : `${a.kind === "close" ? "平仓，" : ""}${SIDE[order.side]} ${order.instrument} ${order.size} 张，价格 ${order.price}`;
-  return `${body.strategy} ${what}（${envName(body.env)} · ${head(body.nonce, code)} · 待批准）`;
+  const sentence = `${body.strategy} ${what}（${envName(body.env)} · ${head(body.nonce, code)} · 待批准）`;
+  return approveLink === undefined ? sentence : `${sentence}\n在控制台批准：${approveLink}`;
 }
 
 export const confirm = (first: string, holdSeconds: number, restarted: boolean) =>

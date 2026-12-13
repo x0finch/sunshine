@@ -22,12 +22,23 @@ const sent = async () => {
 };
 
 describe("the approval digest", () => {
-  it("is one sentence per waiting item: what the strategy sends, then nonce and short code", async () => {
+  it("is one sentence per waiting item: what the strategy sends, then nonce and short code; no link without the console's URL", async () => {
     const id = w.open();
     await s.tick();
     expect(await sent()).toEqual([
       `SmaStrike-001 卖出 BTC-USD-261218-92000-P 12 张，价格 0.0155（模拟盘 · #0 ${shortCode(id)} · 待批准）`,
     ]);
+  });
+
+  it("links to the console page where the human approves that order, when the console is known", async () => {
+    const linked = w.signer({ consoleUrl: "https://sunshine-console.fly.dev" });
+    await linked.start();
+    const id = w.open();
+    await linked.tick();
+    expect((await sent()).at(-1)).toBe(
+      `SmaStrike-001 卖出 BTC-USD-261218-92000-P 12 张，价格 0.0155（模拟盘 · #0 ${shortCode(id)} · 待批准）\n` +
+        `在控制台批准：https://sunshine-console.fly.dev/approve/${id}`,
+    );
   });
 
   it("says a close is one", async () => {
