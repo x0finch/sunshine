@@ -35,7 +35,6 @@ from arb.supervisor.agents import (
     PgManifestStore,
     prepare,
     publish_approval_passkey,
-    publish_builtin_files,
     publish_risk_files,
 )
 from arb.supervisor.cgroups import Cgroups
@@ -170,11 +169,6 @@ def run() -> None:
     except Exception:
         # Off the order path: until they are there, the console approves no manifest.
         log.exception("the risk files could not be written to the main database")
-    try:
-        log.info(f"built-in files for the console: {publish_builtin_files(main_dsn)}")
-    except Exception:
-        # Off the order path: until they are there, a review shows none of them.
-        log.exception("the built-in files could not be written to the main database")
     try:
         publish_approval_passkey(
             main_dsn, approval_passkey.credential_id if approval_passkey else None

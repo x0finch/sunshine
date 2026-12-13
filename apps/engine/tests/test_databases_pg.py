@@ -40,7 +40,7 @@ from arb.items.codec import ChainHead
 from arb.items.contracts import validator
 from arb.store.postgres import PostgresStore, migrate, pending_migrations
 from arb.store.warden_tables import CloseAsked, PgWardenTables
-from arb.supervisor.agents import publish_builtin_files, publish_risk_files
+from arb.supervisor.agents import publish_risk_files
 from tests.fakes import RECEIPT_KEY
 
 ADMIN = os.environ.get("ITEM_STORE_TEST_URL")
@@ -193,18 +193,6 @@ def test_the_console_role_reads_and_appends_what_it_shows_and_the_control_api_ro
     assert publish_risk_files(_as(main_db, "arb_supervisor")) == sorted(
         p.name for p in CONFIG_DIR.glob("risk*.yaml")
     )
-    # And the release's own modules and settings files, which a strategy's code refers to:
-    # the console shows the ones a version names.
-    assert publish_builtin_files(_as(main_db, "arb_supervisor")) > 0
-    with psycopg.connect(_as(main_db, "arb_console")) as conn:
-        names = {
-            r[0]
-            for r in conn.execute(
-                "SELECT name FROM builtin_files WHERE name IN "
-                "('arb/runtime/hosted_seller.py', 'config/strategy.sma_strike.yaml')"
-            )
-        }
-    assert names == {"arb/runtime/hosted_seller.py", "config/strategy.sma_strike.yaml"}
     with psycopg.connect(_as(main_db, "arb_console"), autocommit=True) as conn:
         conn.execute(
             "INSERT INTO strategies (id, subaccount, strategy_path, config_path, config, kind, "
