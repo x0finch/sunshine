@@ -3,6 +3,12 @@
 One line per behaviour, kept current with the code in `apps/signer` (#39). The human steps
 are in `v2-setup.md`.
 
+In short (#77): the signer verifies every signature, says in one Telegram sentence what it
+received, waits for the human's passkey approval of every order, and carries it out. It keeps
+the OKX checks of each trade key, one strategy per subaccount, HALTED and tighten-only, and one
+floor: a close never trades more than the position the venue holds. A strategy's limits are
+the engine's risk gate's, not the signer's.
+
 ## Its own database (#39 B9)
 
 - The signer keeps its state, its trade keys and its own copy of every item in a PostgreSQL
@@ -35,9 +41,9 @@ are in `v2-setup.md`.
   the venue, an approved one included: the item ends `rejected` with the detail "approved but
   not placed: the signer is tighten-only (…)". A `close` and a cancel are still sent; an
   order the venue already has is tracked as usual.
-- Trade keys are stored as before: AES-256-GCM under `SIGNER_MASTER_KEY`, the subaccount as
-  associated data. The master key never enters the database, and no plaintext key is
-  written, logged or sent as a query parameter.
+- Trade keys are stored in the key library: AES-256-GCM under `SIGNER_MASTER_KEY`, with
+  `library/<key id>` as associated data. The master key never enters the database, and no
+  plaintext key is written, logged or sent as a query parameter.
 - One-time import: on its first start with an empty database, a signer that finds
   `state.json` or `vault.json` at `SIGNER_STATE_PATH` / `SIGNER_VAULT_PATH` imports them in
   one transaction, rebuilds its items from the receipts once, and renames the files
@@ -78,8 +84,8 @@ are in `v2-setup.md`.
 ## Nonces (#39 B1)
 
 - An item whose signature verifies and whose nonce is the expected one uses that nonce up,
-  whatever later check refuses it (wrong environment or subaccount, expired, unknown or
-  unapproved parent, the signer's rules). The strategy's next item, with the next nonce, is
+  whatever later check refuses it (wrong environment, expired, unknown or unapproved parent,
+  tighten-only, the venue floor). The strategy's next item, with the next nonce, is
   accepted.
 - A record whose signature does not verify, or whose nonce is not the expected one, uses
   nothing: the expected nonce stays where it was.
@@ -95,53 +101,24 @@ are in `v2-setup.md`.
   ("parent has no live order"); by the rule above it uses its nonce up, so the strategy's
   next item goes through.
 
-## A strategy's own limits (#39 B3)
+## A close never passes the venue's position (#77 item 11)
 
-- A registration (`enable`) may carry `limits`: `instruments` (name prefixes),
-  `max_size`, `price_band` (both decimal strings) and `max_orders_per_day`. The passkey
-  signature over the registration covers them.
-- They only tighten the deploy rules in `signer.json`: an instrument must match both
-  lists, and size, band and daily cap are the lower of the two. A limit looser than the
-  rule changes nothing.
-- They apply to every order the strategy sends (opens, reprices and closes), when the item
-  arrives and again after approval, against the venue's mark at that moment.
-- A new `enable` replaces them; an `enable` without `limits` leaves only the deploy rules.
-  A `disable` drops them. They are stored with the registration in the signer's database
-  and hold across a restart.
-
-## Orders per day (#39 B4)
-
-- A cap comes from the strategy's `max_orders_per_day`, from `rules.maxOrdersPerDay` in
-  `signer.json`, or from both (the lower wins). Without either there is no cap.
-- What counts: each `open` of the strategy, or reprice of an open, with an `accepted`
-  receipt dated that UTC day. A close, or a reprice of a close, neither counts nor is
-  refused by the cap (maintainer's decision); a cancel never counts. The other limits still
-  apply to a close. An item that reaches the cap is rejected with "<strategy> has reached N
-  orders today (UTC)", on arrival, at approval or when its hold ends.
-- The count is rebuilt from the receipt chain on every start, so it holds across a
-  restart, and starts again at 00:00 UTC.
-
-## The registration contract (#39 B5)
-
-- Version 1 registrations carried optional `limits`; version 1 is retired (see "Version 1
-  is retired" below). A version 2 registration carries the whole manifest, whose limits are
-  required. `contracts/vectors/registration.v2.json` is the shared case: the signer's tests
-  validate it, reproduce its id and enforce its manifest's limits.
-
-## A close only reduces what its parent opened (#39 B10)
-
-- A close may only name an item that opens: an `open`, or a reprice whose chain leads
-  back to one. A close naming a close, or a reprice of a close, is refused (its nonce is
-  spent), tighten-only included.
-- A close must name its parent's instrument and trade against its side; otherwise it is
-  refused, tighten-only included.
-- Closes of one parent add up. A close is refused, on arrival and at approval, when its
-  size plus what the parent's other closes take would exceed what the parent filled. A
-  close that waits for approval or is at the venue takes its whole size; one that ended
-  takes what it filled, so a close canceled unfilled gives its size back. A reprice of a
-  close counts as that close.
-- The count comes from the item rows in the signer's database, so it holds across a
-  restart.
+- The signer keeps no books of what a strategy opened, and a close names no parent: the
+  strategy decides what it closes from its own storage.
+- One floor stays, from the venue's own figure (`GET /api/v5/account/positions` with the
+  strategy's trade key), checked when the item arrives, at approval and at the end of the
+  hold: a `close`, or a reprice of one, must trade against the position held in its
+  instrument (a buy reduces a short, a sell a long), and what it and the strategy's other
+  approved or working closes on that instrument may still fill must not pass that position.
+  Otherwise it is refused ("a close must reduce a position: …", "closes of N would pass the M
+  the venue holds in …"). A venue that does not answer refuses it too ("the venue did not say
+  its position in …"); the strategy may send it again.
+- Whatever happened at the venue (a close by hand, a liquidation, a position the strategy took
+  over from before) the floor holds. Between the last read and the order reaching the venue
+  there is a moment the signer cannot close: a position closed by hand at OKX in that instant
+  is not seen. The signer sends no `reduceOnly`: it was not confirmed in OKX's documentation
+  that it applies to options in this account mode, so the venue check does that job.
+- A cancel is not checked; an open is not checked against the floor.
 
 ## Telegram, the hold, undo and place now (#39 B7)
 
@@ -152,8 +129,9 @@ are in `v2-setup.md`.
   every item message is the nonce and the short code, e.g. `#128 7Hq3vKxP`. The short code
   is the item id's 32 bytes in Base58 (Bitcoin alphabet), first 8 characters
   (`src/shortcode.ts`, shared vectors in `contracts/vectors/short_code.json`).
-- What is sent: the digest when an item starts waiting (built from the checked body; never
-  for a cancel or a refused item, never again after a restart); one line when an item is
+- What is sent: the digest when an item starts waiting, one sentence built from the checked
+  body, e.g. `SmaStrike-001 卖出 BTC-USD-261225-100000-C 3 张，价格 0.0215（实盘 · #128 7Hq3vKxP ·
+  待批准）` (never for a cancel or a refused item, never again after a restart); one line when an item is
   refused at its first check, refused at approval, expired or withdrawn while it waits; the
   confirmation with the buttons **撤销批准** (undo) and **立即下单** (place now) when a passkey
   approval verifies, then that message edited to its outcome (placed, undone, refused,
@@ -191,68 +169,57 @@ are in `v2-setup.md`.
   characters. Alerts still go to standard error every time, and to
   Telegram at most once a minute for the same text.
 
-## Registrations and trade keys are held too (#39 B8)
+## Registrations are held too (#39 B8)
 
-- A registration (enable or disable) and a trade-key request arrive already passkey-signed,
-  so there is no waiting for approval: once verified, the signer sends the confirmation
-  (kind, strategy, subaccount, the request's short code, and for an enable the config
-  hash's short code and the limits it sets: instrument prefixes, maximum size, price band,
-  opens per UTC day, or that it sets none; never key material) with the buttons **撤销** (undo) and **立即生效**
-  (apply now), and applies nothing for `approval_hold_seconds`.
+- A registration (enable or disable) arrives already passkey-signed, so there is no waiting
+  for approval: once verified, the signer sends one sentence saying what it is (for an
+  enable: the strategy, demo or live, the manifest's short code, for a hosted strategy the
+  code bundle's short code, the trade key's fingerprint, the subaccount uid and the request's
+  short code; never key material) with the buttons **撤销** (undo) and **立即生效** (apply
+  now), and applies nothing for `approval_hold_seconds`.
 - During the hold of an enable, that strategy's new items wait unchecked: no receipt, no
   digest, no other strategy delayed. When the enable applies they are checked and their
-  digests sent; when it is undone they are refused as unregistered. A strategy being disabled stays registered with its orders working, and a key
-  request is neither opened, nor checked with the venue, nor stored.
-- When the hold ends or apply now is tapped, it is applied exactly as before: the registry
-  entry (a disable cancels the strategy's working orders), or the key opened, checked with
-  OKX and stored. A registration that has expired by then is refused.
+  digests sent; when it is undone they are refused as unregistered. A strategy being disabled
+  stays registered with its orders working.
+- When the hold ends or apply now is tapped, it is applied: the registry entry and its trade
+  key in use (a disable cancels the strategy's working orders and leaves its key only to
+  query and cancel). A registration that has expired by then is refused.
 - Undo drops it for good: a registration is passed over by the signer's cursor (registration
-  ids are unique in the item store), a key request is marked used and deleted from the item
-  store, and the message is edited to say so.
+  ids are unique in the item store), and the message is edited to say so.
 - Registrations apply in order: while one is held, the ones after it wait. Held requests are
-  kept in memory only; the request stays where it was (the cursor before a registration, the
-  key request in the item store), so a restart verifies it again and holds it in full.
-- A request that fails verification is an alert, as is a key the venue's check refuses.
+  kept in memory only; the cursor stays before the registration, so a restart verifies it
+  again and holds it in full.
+- A request that fails verification is an alert.
 
-## Version 1 is retired (#40 D10)
+## Earlier versions are retired (#40 D10, #77)
 
-- A version 1 registration (enable or disable), key request or item is refused: an alert
-  for a registration or key request, a `rejected` receipt for an item, each saying
-  `version 1 is retired: …`. A version 1 item is refused before its nonce is checked, so it
-  spends nothing.
-- A strategy a human put live by version 1 before stays in the signer's `registry` without
-  a manifest. Every item it sends, of either version, is refused with a receipt saying so,
-  and it holds no subaccount: a version 2 registration of another strategy may take its
-  subaccount. Its keys are not inherited: the new strategy's keys are entered for its own
-  manifest's slots.
-- Each strategy in the deploy config must name its trade `slots`; a config without them
-  does not start.
+- A registration of version 1 or 2, a key request of any version, or an item of version 1 or
+  2 is refused: an alert for a registration or key request, a `rejected` receipt for an item.
+  Such an item is refused before its nonce is checked, so it spends nothing.
+- A strategy enabled before version 3 stays in the signer's `registry` as legacy: it has no
+  trade key here, its item key is cleared, and every item it sends is refused. The human
+  enables it again with a version 3 registration, naming its two keys.
 
-## Strategies registered by a manifest (MVP batch 2, epic #40 S1, S2)
+## Strategies registered by a manifest (epic #40 S1, S2; #77)
 
-- A version 2 registration (`contracts/schemas/registration.v2.schema.json`) carries the
-  strategy's whole manifest. The signer checks the schema and the rules a schema cannot
-  express, computes the manifest's hash itself, verifies the passkey over the registration's
-  id, and only then holds it like any registration. It keeps the manifest with the
-  strategy's item key in its `registry` table (`manifest` column); the manifest's
-  `subaccount`, trade slots and `limits` are what it enforces.
-- A new enable for a strategy that is live by a manifest must name that manifest in
-  `previous`; a disable must name the live manifest's hash. Anything else is refused, so an
-  older approval cannot come back while it has not expired.
-- A version 2 enable is refused when its subaccount belongs to another strategy: one live
-  there, from the config or a registration, or one with a manifest approved there, even if
-  taken off since (it may still hold positions). A strategy put live by version 1 holds no
-  subaccount: it can never trade again (below), and the engine's start check refuses a new
-  strategy whose venue state its own items do not explain.
-- The same holds for the manifest's `subaccount_uid`, the account every key check compares
-  with: an enable is refused when another strategy's last approved manifest names the same
-  uid, whatever either subaccount's name ("subaccount uid … belongs to …"), and when the
-  strategy's own last approved manifest names another uid ("… trades in subaccount uid …; a
-  new subaccount is a new strategy"). Only a manifest names a uid, so a strategy from the
-  deploy config or version 1 holds none.
-- Items of such a strategy are version 2 (`item.v2`): `slot` must be one of the manifest's
-  trade slots, and a reprice, close or cancel uses its parent's slot.
-- **One item per request (#40 D11).** A version 2 item carries its strategy's `request_id`.
+- A version 3 registration (`contracts/schemas/registration.v3.schema.json`) carries the
+  strategy's whole manifest and what the human chose: demo or live, the trade and read-only
+  keys from the library, and the subaccount uid both belong to. The signer checks the schema
+  and the rules a schema cannot express, computes the manifest's hash itself, verifies the
+  passkey over the registration's id, and only then holds it like any registration. It keeps
+  the manifest, the item key, the environment, the trade key's id and the uid in its
+  `registry` table. A disable must name the live manifest's hash.
+- **One subaccount, one strategy.** An enable is refused when another enabled strategy trades
+  on its uid ("subaccount uid … belongs to …"): each would see the other's positions as its
+  own.
+- **The trade key.** Before the hold, and again when it ends, the enable's trade key must be in
+  the library (`stored`), a key of the enable's environment and of its uid, and serve no other
+  enabled strategy, and OKX, asked again, must still allow it (below, "The key library").
+  While orders the strategy placed with its last trade key are still at the venue, a new
+  enable keeps that key. After the hold the key places the strategy's orders, and only its.
+- Items of such a strategy are version 3 (`item.v3`); every order but a cancel waits for the
+  human's passkey approval, then the hold.
+- **One item per request (#40 D11).** An item carries its strategy's `request_id`.
   The signer keeps, in its own database (`request_ids`), every request id each strategy has
   used and the item that used it, and refuses another item of that strategy with the same
   one: a `rejected` receipt whose detail reads `request id … was used before, by item …`.
@@ -270,49 +237,12 @@ are in `v2-setup.md`.
     refused. Two strategies may use the same request id.
   - The same item id seen again is the replay case as before ("an earlier record has this
     id"). The Telegram digest does not show the request id.
-- The tighter of the manifest's limits and the deploy rules applies. The
-  deploy config may also set `rules.maxOpenContracts` and `rules.maxNotional` as ceilings.
-- **Cumulative limits.** Before an open (or a reprice of one) is offered for approval, again
-  at approval and again at the end of the hold, the signer adds up from its own rows what the
-  strategy holds or may hold: for each open and its reprices, what they filled, less what
-  closes of it filled, plus what the working one may still fill (an unplaced reprice takes
-  over its parent's remainder). `max_open_contracts` caps the sum in contracts;
-  `max_notional` caps the sum of contracts times the contract size in the coin, read from
-  OKX's instrument definition (`ctVal` × `ctMult`, `GET /api/v5/public/instruments`) and
-  never a constant. An instrument past the expiry in that same definition (`expTime`) no
-  longer counts, so a short option that runs to expiry gives its room back without a close.
-  When OKX does not give the contract terms, the item is refused. Rows are in the signer's
-  database, so the sums survive a restart. The sums see only what went through the signer:
-  a position changed outside it (a manual trade on OKX, a liquidation, an exercise settled
-  early) is not in them, and they still count the contracts the signer saw filled.
-- **Trade keys by slot.** A version 2 key request is accepted only for a trade slot of the
-  manifest live here, naming that manifest's hash, in its subaccount; the key is stored
-  under `subaccount/slot` and used only for that slot's orders. Until a slot holds a key the
-  signer refuses that slot's items ("no trade key for slot …"), so the order a human follows
-  is: approve the manifest, enter its keys, then orders. Before storing a key the signer asks
-  OKX for its permissions and account, and refuses a key whose `uid` is not the manifest's
-  `subaccount_uid` or is its main account. At start it asks again for every stored key; a key
-  whose `uid` is no longer its strategy's (by the manifest last approved that names its
-  `subaccount/slot`) is left without a venue, with the alert "trade key … not enabled: …",
-  and its slot's items are refused until a new key is entered. The human need not wait
-  between the steps:
-  - a key request for a strategy whose enable is stored but not yet applied (in its hold, or
-    behind another registration's) waits for it, instead of being refused as "no approved
-    manifest here";
-  - an item for a slot whose trade key was entered but is not settled yet (waiting, or in its
-    hold) waits unchecked, like an item during its strategy's enable. The supervisor starts
-    a strategy as soon as its read key is stored, so its first order can arrive while the
-    trade key from the same request is still held; it is checked when the key is stored, and
-    refused as above if the key is refused or undone.
-- The Telegram confirmation of a version 2 enable shows the mode, the manifest's short
-  code, for a hosted strategy the code bundle's short code, the trade slots and every limit.
 
-## The key library: trade keys (`src/library.ts`)
+## The key library: trade keys (`src/library.ts`, `src/trade-keys.ts`)
 
-The signer's share of the key library (`contracts/README.md`, "Key library"). A library key is
-used for orders only once a passkey-signed binding puts it in a trade slot (below, "Key
-bindings"). Key request version 2 and the keys it stored (`vault_keys`, `subaccount/slot`) are
-not carried over; a slot once bound never uses its version 2 key again.
+The signer's share of the key library (`contracts/README.md`, "Key library"). A library key
+places orders only once a passkey-signed enable names it as a strategy's trade key, and then
+for that strategy alone. Keys of the retired key requests are gone.
 
 - **Requests.** A `library_key` add or remove (`contracts/schemas/library_key.schema.json`)
   is one `key_requests` row with `role = 'library'`, addressed to the signer; a remove has no
@@ -348,17 +278,16 @@ not carried over; a slot once bound never uses its version 2 key again.
   start says so on standard error, and the console shows such a key as 未绑 IP. Set it, and a key
   bound to no IP is refused at its next re-check. A trade key bound to no IP can be used from
   anywhere if it leaks, and OKX deletes one after 14 days without use (OKX API FAQ); the
-  hourly re-check calls a private endpoint with it. Key request version 2 does not use it.
-- **No hold.** A library add is not held in Telegram: it puts the key in no slot. The binding
-  that does is held, like a key request.
+  hourly re-check calls a private endpoint with it.
+- **No hold.** A library add is not held in Telegram: it puts the key to no use. The enable
+  that does is held.
 - **Stored.** An add that passes is sealed with AES-256-GCM under `SIGNER_MASTER_KEY`, with
   `library/<key id>` as associated data, in the signer's own table `library_keys`, in one
   transaction with its request marked used. The same key added again replaces its sealed
   copy. A remove signed with the passkey takes the sealed key out of the row (the row stays,
-  marked `removed`, with what OKX last said of the key). A remove of a key that fills a slot
-  of an enabled strategy is refused ("bind the slot to another key or take the strategy off
-  first"), and so is one while an order of that strategy is still at the venue; a remove of a
-  key bound to a strategy that is off ends the binding with it (`boundKeyRefusal`).
+  marked `removed`, with what OKX last said of the key). A remove of the trade key of an
+  enabled strategy is refused ("take it off first"), and so is one of a strategy taken off
+  while orders it placed with the key are still at the venue.
 - **Status.** Every outcome is a row of the item store's `library_status`
   (`contracts/schemas/library_status.schema.json`), one per key id: `stored`, `removed` or
   `refused` with its reason, OKX's labels (`uid`, main account or not, `perm`, bound IPs, the
@@ -373,242 +302,21 @@ not carried over; a slot once bound never uses its version 2 key again.
   expires.
 - **Restart.** At start the signer writes the status of every key in `library_keys` again
   from its own database, so a status write lost before a restart is made good.
-- **Messages.** A stored or removed key is a Telegram message (`交易密钥 <code>`, the
-  fingerprint, the UID and the OKX note, then 已加入密钥库 or 已从密钥库移除); a refusal is an
-  alert, as a key request refused before its hold is.
-
-## Key bindings: trade slots (`src/bindings.ts`)
-
-A key binding (`contracts/schemas/key_binding.schema.json`) points slots of a strategy's
-approved manifest at library keys. The console writes one `key_requests` row per slot it names,
-`role` the slot, addressed to the holder of the slot's permission, with no envelope (the item
-store's route check). The signer decides the rows of one binding together, for every trade
-slot the body names. A row for a slot the approved manifest gives read permission is taken
-away with an alert and decides nothing: it neither refuses nor uses up the binding. A row of a
-binding already applied here (late, or delivered twice) is taken away with an alert, without a
-`refused` receipt.
-
-- **Checks, in order** (before the hold and again when it ends): each row is a well-formed
-  binding (`keyBindingProblems`) with no envelope, for a slot the body names; not expired and
-  expiring at most 15 minutes ahead; its id not used (`vault_used`); the passkey over the id;
-  the strategy is live here and its approved manifest is the one the binding names
-  (`bindingManifestProblem`); every row is a trade slot; each trade slot's key is in the
-  library (not `removed`) and fills no other slot, of this strategy or another. While an order
-  of a slot is at the venue (being sent, uncertain, working, canceling or stuck), the slot keeps
-  the key it was last bound to, and a slot never bound is not bound at all: that an order
-  placed with one key of a subaccount can be queried and canceled with another is not verified
-  (design assumption 2), so a binding that would change the key is refused.
-- **A dead key's orders.** The one exception: when OKX says the slot's old key cannot be used
-  at all (an error code in `okx_key_errors.json`), that key cannot query or cancel its orders
-  either, and a new binding of another key is accepted. The verdict is taken fresh: the hold
-  starts only if the old key's last answer was such a code, and when the hold ends OKX is
-  asked about the old key again. Only that code again lets the swap go on; an answer with the
-  key's account refuses it (used up), no answer refuses it (not used up). Every re-check also
-  asks again about each key held to query and cancel, and one OKX answers for is no longer
-  taken for dead (its status reason says `OKX answers for it again`); it stays refused, and
-  only a new binding puts it back in use. A revived key that OKX later refuses with such a code
-  again is taken for dead again (the re-check records the new reason), so a swap is possible
-  once more. This matters for 50110 and 50101, which describe
-  the signer's side (its egress IP, demo or live) more than the key: they still end the
-  binding, but allow a swap only while OKX still answers so. When the swap goes on, the old
-  key is kept beside the new one (`VenueBook.setBeside`) and recorded on the new binding's row
-  (`bindings.beside_key`), so a restart restores it. While it is there, a query the new key
-  answers "no such order" (51603) or cannot answer is asked with the old key, and the order
-  counts as absent only when both say so; otherwise the query counts as failed, never absent,
-  so an order whose send was not answered (or was being sent at a restart) is not sent again.
-  If the old key is no longer held after a restart, every such query counts as failed. Every
-  cancel is sent with both keys. Once the slot has no order out the old key is dropped and the
-  row's `beside_key` cleared. While a slot keeps an old key beside, another binding of a
-  different key to the slot is refused (`still keeps key <fingerprint> for orders it placed`),
-  and that key cannot be removed from the library. Its hold message adds
-  `交易所上有 N 笔订单是用旧密钥 <fingerprint> 下的，将改用新密钥查询和撤销（OKX 是否允许尚未验证）`.
-  Whether OKX lets the new key query and cancel them is not verified. If it does not, those
-  orders stay counted at the venue (the slot keeps refusing another swap, removals stay
-  refused) and are asked about every tick; after three queries in a row without an answer
-  (`QUERY_FAILURES_TOLD`) a human is alerted once per order. They are never forgotten.
-- **Hold.** A binding that passes is held like a key request: the Telegram message
-  `绑定交易密钥 <short code>` shows the strategy, subaccount and UID, and for each slot the key's
-  fingerprint, the UID and OKX note OKX reported, and which key it replaces (the version 2 key
-  or another library key), with 撤销 and 立即生效. Each slot gets a `held` receipt naming the
-  binding as `key_request`. Items for a slot with a binding not settled yet wait.
-- **Applied.** After the hold every check runs again, then OKX is asked about each key: it
-  must be a trade key of the manifest's `subaccount_uid`, not a main account's, never
-  withdraw, bound to IPs as **Egress IPs** above says. All slots or none: one refusal refuses the
-  binding. Then, in one transaction, an `applied` receipt per slot (`trade key <fingerprint>
-  bound to <slot>`), the bindings (the signer's own table `bindings`, one row per strategy and
-  slot, a key in at most one slot in force), the keys' entries and the used mark; only then do
-  the slots' orders go out with the library keys. A passkey-verified binding refused later is
-  used up, except when OKX did not answer.
-- **Version 2 keys.** A slot once bound (a row in `bindings`, in force or ended) never uses its
-  version 2 key again: the binding replaces it in use, a restart does not load it, and a key
-  request version 2 for the slot is refused ("bind a library key to it instead"). An ended
-  binding leaves the slot without a key: its orders are refused until a new binding. Version 2
-  keys are kept, not deleted.
-- **Ends.** A binding ends, with an `undone` receipt naming it and the slot and a detail that
-  starts with `unbound`, when its key is removed, when the approved manifest no longer has the
-  slot as a trade slot (once no order of the slot is at the venue), or when a re-check finds
-  the venue no longer allows the key. Its slot then places nothing, and Telegram says
-  `密钥槽 <strategy>/<slot> 已解除绑定`.
-- **Cancel and query only.** An ended binding's key is not dropped while its slot has an order
-  at the venue or possibly there: it places nothing more (an open or a reprice for the slot is
-  refused, `VenueBook.restrict`), but the strategy's cancels, a take-off and a halt's cancels
-  still go out with it, and its orders are still queried. Once the slot has no order left the
-  key is dropped (alert: `no order of it is at the venue any more; it is out of use`). Such a
-  key cannot be removed from the library meanwhile.
-- **Renamed subaccount.** A new manifest version may keep the uid and rename the subaccount.
-  The signer remembers the name each bound key was put in use under; at the next tick the key
-  moves to the new name, and the old name keeps it only to query and cancel what is out there.
-  Only a key in use for placing moves; a key held only to query and cancel never becomes one
-  by a rename, and a key in use is not put over a held key of another binding whose slot still
-  has orders (that is refused with an alert). The old name is kept in memory only: after a
-  restart its orders have no key, so the signer neither queries nor cancels them; they stay
-  counted at the venue and alert after three unanswered queries, and a human cancels them on
-  OKX.
-- **Applied, then late.** Every binding applied is recorded by id (`applied_bindings`, insert
-  only). A late or repeated row of one, also after a newer binding replaced it, is taken away
-  with an alert and no receipt.
+- **Messages.** A stored or removed key is one Telegram sentence (`交易密钥 <fingerprint>`, the
+  request's short code, the UID and the OKX note, then 已加入密钥库 or 已从密钥库移除); a refusal
+  is an alert.
 - **Re-check.** Every `stored` library key is asked about once an hour (`recheckMs`; the first
   tick after a start asks at once). A key OKX answers with an error code of
   `okx_key_errors.json` (revoked at OKX, say), or that can withdraw, is a main account's,
-  cannot trade, is not bound to IPs as **Egress IPs** above says, whose `uid` changed since it was added,
-  or (bound) is not of its slot's `subaccount_uid`, becomes `venue_refused`: at once its
-  binding ends, its status says so, an alert goes out and its slot places nothing more (it
-  keeps cancelling and querying, above). It is used again only through a new passkey-signed
-  binding (or a new add). A venue that does not answer changes nothing but the status's check
-  time and reason ("OKX did not answer the last re-check"), alerting once; the key stays in
-  use.
-- **Restart.** Bindings are read from the signer's own database before key intake starts. Each
-  binding in force is put in use only once OKX answers that the key still fits its slot (as
-  version 2 keys are since PR #65). Since the signer's orders are not loaded yet, a key that
-  does not fit, a key OKX did not answer about, and the key of an ended binding are held to
-  cancel and query only until the first tick knows whether their slot has an order out. A
-  definite refusal is recorded at the first tick (`undone` receipt, `venue_refused`). A key OKX
-  did not answer about is asked again after 30 seconds (`START_RETRY_MS`), then twice as long
-  each time up to the re-check interval, and put in use once OKX answers that it fits.
-
-## One signature closes (#72)
-
-`src/close-request.ts`. The console appends a close request to `close_requests`
-(`contracts/schemas/close_request.schema.json`): the strategy, the positions the
-human saw, a nonce and an expiry, signed once with the passkey. The console may
-only append; the signer and the supervisor only read, and the table is
-append-only.
-
-The signer reads each new row and refuses it, with the reason in Telegram, when:
-the body breaks the contract; it has expired or expires more than 15 minutes
-ahead; another request for the strategy is in its hold or in effect; the signer
-is halted or tighten-only, or the strategy is not live; the positions do not
-match the signer's own books (filled opens less filled closes, netted per
-instrument, instruments past their expiry left out); or the passkey does not
-verify against the request's id. Otherwise it holds the request like an order
-(undo, or apply now), and each id acts once.
-
-An undo needs no signature and is recorded in `request_undos`, one row per
-request: the console's undo button appends one (`item_console`), and so does the
-Telegram undo button here (`item_signer`). The signer drops a held request when
-it sees its row, and so does the supervisor, which holds the same request on its
-own clock. An undo that arrives after the hold ended changes nothing.
-
-What became of each request is appended to `request_outcomes`, one row per
-request for each of the signer and the supervisor: `applied`, `refused` with
-the reason, `undone` or `expired`. The console reads it to show the human the
-outcome under the run page's buttons. It is display only: nothing reads it to
-decide anything, and a row that cannot be written is alerted and changes
-nothing. A trigger lets `item_signer` write only the signer's rows and
-`item_supervisor` only the supervisor's.
-
-Once released, the request is in effect until the strategy is flat in the books,
-stops being live or changes its live version, or one hour has passed, whichever
-comes first. While it is, the strategy's opens are refused, and a `close`, or a
-`reprice` of such a close, that names the request in `close_request` goes to the
-venue without its own approval or hold. Telegram says it went under the request;
-there is nothing to approve. The signer lets one through only when:
-
-- it is not tighten-only, and the item has not expired;
-- the item's whole chain is a close naming the request;
-- it trades against the side the books hold;
-- the unfilled closes on that instrument stay within the books; and
-- they stay within the position the venue reports for the item's account
-  (`GET /api/v5/account/positions`), on the same side. The books are the
-  signer's own record: a position closed by hand at OKX, liquidated or settled
-  would otherwise be closed again, which opens it the other way. A smaller
-  position is alerted; an unanswered query waits. Between that read and the
-  order reaching the venue there is a moment the signer cannot close: a position
-  closed by hand at OKX in that instant is not seen, and the price band is what
-  bounds the cost of such an order.
-
-Every other check still applies. Anything that may not go waits for an approval
-of its own, and the human then gets the usual digest. The signer sends no
-`reduceOnly`: it was not confirmed in OKX's documentation that it applies to
-options in this account mode, so the venue check above does that job.
-
-The effect lives in the signer's memory only: a restart ends it, and closes then
-wait for approval again. A request in its hold at a restart is held again in full.
-
-## Tunables: a human's limits below the manifest (#72)
-
-`src/limits.ts`. The approved manifest's numeric limits (`max_size`, `price_band`,
-`max_orders_per_day`, `max_open_contracts`, `max_notional`) are the caps. A
-human may set one of them lower for the live version, or back up to the cap,
-with a limit change (`contracts/schemas/limit_change.schema.json`): the
-strategy, the hash of the manifest it changes, the limit, the new value (a
-decimal of the limit's own type, a whole number for `max_orders_per_day`, never
-negative), a nonce and an expiry. The console appends it to `limit_changes`,
-which only the console appends to and only the signer reads; the database
-checks the limit's name and the value's form as well.
-
-- **Lower.** A change that sets the value at or below the one in force needs no
-  signature and applies at once, whenever it is read: tightening only reduces
-  risk. It applies while the signer is tighten-only too.
-- **Raise.** Anything that would leave the value higher than the one in force is
-  a raise, whatever the row says: an unsigned row above it is refused ("a raise
-  needs the passkey"), and undoing a lowering, or deleting its row, raises
-  nothing, since a lowering is never held and the signer keeps the value in its
-  own database. Only a passkey-signed change raises: the signer verifies the
-  passkey over its id, refuses it above the cap, when it expired or expires more
-  than 15 minutes ahead, or while the signer is halted or tighten-only, then
-  holds it like every other passkey-approved act (undo in the console through
-  `request_undos`, or in Telegram; apply now in Telegram). At the end of the hold
-  it checks the version and the cap again and applies it. Each signed id acts
-  once. While the signer is halted a raise is refused and a lowering still
-  applies.
-- **The later change stands.** A change of the same limit applied while a raise
-  is in its hold comes after it, so the raise is refused at once ("changed
-  during the hold"); a restart reads both again in order and ends the same way.
-  At the end of the hold the signer also refuses the raise if the value in force
-  is no longer the one it was held from.
-- **Never above the manifest.** Where orders are checked, the value in force is
-  the lower of the tuned value and the manifest's, so a tuned value above the
-  cap, however it got into `tuned_limits`, can only tighten.
-- **New positions only.** The value in force binds opens and reprices of opens:
-  their size and price band, the orders-per-day cap, and the contracts and
-  notional open. A close, a reprice of a close and a cancel are checked against
-  the manifest's own values, so a lowered limit never stops a reducing order. A
-  reprice of a working open is checked like an open: after `price_band` is
-  lowered, a reprice outside the new band is refused and the open stays at its
-  old price until it is repriced within the band, fills or is cancelled.
-- **One version.** A change names the manifest hash of the live version; one for
-  another version is refused, at arrival and at the end of a raise's hold. The
-  signer keeps the values in its own database (`tuned_limits`), each with the
-  hash it belongs to, and drops a strategy's values when a new enable or a
-  disable is applied: a new live version starts from its manifest's values, even
-  one that carries the same manifest again.
-- **Order and restarts.** Changes are read in order from a position kept in the
-  signer's database (`meta.limit_pos`). A raise still in its hold keeps the
-  position before it, so after a restart it is held again in full, and the
-  changes after it are read again; a lowering read again sets the same value.
-- **Lost records.** When the signer's database is lost the position starts again
-  from the first change: the lowerings apply again, and the raises are refused
-  while the signer is tighten-only (or passed over once expired), so an applied
-  raise is never applied again from the item store. A lowering that only a raise
-  had passed before is then refused as a raise: the value comes back lower than
-  it was, never higher.
-- **What the console shows.** The signer reports, for every strategy live by a
-  manifest, each limit's value in force, the hash of its version, and who set it
-  (`manifest`, `console` for an unsigned lowering, `passkey`) and when, in the
-  item store's `limits_in_force`, at start and after every change. The console
-  only reads it and never works the value out itself. What became of each change
-  goes to `request_outcomes`, as for close requests.
+  cannot trade, is not bound to IPs as **Egress IPs** above says, or is not of the uid of the
+  strategy it serves, becomes `venue_refused`: its status says so, an alert goes out and its
+  strategy places nothing more with it; it still queries and cancels what it placed. It is
+  used again only through a new add. A venue that does not answer changes nothing but the
+  status's check time and reason ("OKX did not answer the last re-check"), alerting once; the
+  key stays in use.
+- **Restart.** At start each strategy's trade key is put in use from the signer's own
+  database before its orders are resumed: an enabled strategy's to place, a taken-off one's to
+  query and cancel only. A key not `stored` places nothing.
 
 ## When its database or the item store is unreachable
 

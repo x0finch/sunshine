@@ -186,37 +186,31 @@ already and a resume when it is not, before and after the hold. A pause only tig
 taken for any strategy put live, running or not (crashed, backing off, waiting for a key); its
 warden reads it when it starts. A resume needs the strategy running.
 
-### Close now from the console (#72)
+### Close now from the console (#72, #77)
 
-The console's close button asks for the passkey once over a close request
-(`contracts/schemas/close_request.schema.json`) and appends it to the item store's
-`close_requests`; the console has no write grant on `strategy_pause` or
-`strategy_close_requests`. The signer and the supervisor each verify the passkey over the
-request themselves and hold it for the approval hold (`APPROVAL_HOLD_SECONDS` on the engine,
-10 by default, as the signer's `approval_hold_seconds`). During the hold a human can undo it
-without a signature: the console's undo button, or the signer's Telegram button, records it in
-`request_undos`, and both drop the request. When its hold ends the supervisor pauses the
-strategy's new positions and writes a `strategy_close_requests` row naming the request; the
-warden closes, and the signer lets those closes through without an approval each. The pause
-stays until a human resumes. Refusals, the hold, an undo and the close are reported in the
+The console's 立刻平仓 asks for the passkey once over a pause request with the action
+`close` (`contracts/schemas/pause_request.schema.json`), appended to the item store's
+`pause_requests`; the console has no write grant on `strategy_pause` or
+`strategy_close_requests`. The supervisor verifies the passkey itself and holds it for the
+approval hold (`APPROVAL_HOLD_SECONDS`, 10 by default), during which a human can undo it
+without a signature (`request_undos`). When the hold ends it pauses the strategy's new
+positions and writes a `strategy_close_requests` row; the warden then closes what the strategy
+holds, one order at a time, and **each close waits for the human's passkey approval at the
+signer** like any other order. Nothing lets closes through on one signature. The pause stays
+until a human resumes. Refusals, the hold, an undo and the close are reported in the
 notification chat. A remote strategy closes the same way: its host runs the same warden round
 (`arb.hosted.remote` calls `follow`, which takes the close requests).
 
 When the supervisor cannot write the pause and the close (the main database unreachable), the
 request stays held and is tried again every round until it expires; the chat hears once that it
 could not be carried out, and again if it expires unwritten. The same holds for a pause and a
-resume. Close and pause requests are read in their own step of the round, so a failure in the
-strategy list or key intake does not hold them up.
+resume. Pause requests are read in their own step of the round, so a failure in the strategy
+list or key intake does not hold them up.
 
-The two holds run on their own clocks. An undo that reaches one after its hold ended changes
-nothing there: when the signer lets closes through but the supervisor dropped the request, no
-close is asked for; when the supervisor asked to close but the signer dropped it, each close
-waits for an approval of its own.
-
-Each of the two appends what became of a request it held to the item store's
+The supervisor appends what became of a request it held to the item store's
 `request_outcomes`: `applied`, `refused` with the reason, `undone` or `expired`. The strategy's
-run page shows the latest request's outcome from each under its buttons. It is display only:
-nothing reads it to decide anything, and a row that cannot be written changes nothing.
+run page shows the latest request's outcome under its buttons. It is display only: nothing
+reads it to decide anything, and a row that cannot be written changes nothing.
 
 A strategy page shows two sets of values: what the open position was opened with
 (recorded at each open) and what the next open will use. A parameter whose set value
