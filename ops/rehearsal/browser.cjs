@@ -440,7 +440,7 @@ async function darkPass(page, name, shot, ready) {
         await page.screenshot({ path: `${dir}/10-agent-order.png` });
       }
       await approve.click();
-      await page.waitForURL(`${base}/approvals`);
+      await page.waitForURL((u) => u.pathname === "/approvals");
       approved += 1;
       log("approved agent order", href);
     }
@@ -603,7 +603,7 @@ async function darkPass(page, name, shot, ready) {
       `VALUES ('${unsignedId}', '${pausing}', '${unsignedText}'::jsonb)`,
   );
   await say(page, "A raise stored without a signature: the supervisor refuses it");
-  tuned = await limitSettled(`${band} → 15% · 引擎：已拒绝`);
+  tuned = await limitSettled(`${band} → 15%，引擎：已拒绝`);
   await page.reload();
   log(`${pausing} unsigned sell discount raise: ${tuned}; in force: ${inForceOf(pausing, "max_sell_discount_to_mark")}`);
   await page.screenshot({ path: `${dir}/11f-unsigned-refused.png`, fullPage: true });
@@ -677,7 +677,7 @@ async function darkPass(page, name, shot, ready) {
     for (let j = 0; j < 20 && !(await approve.isEnabled()); j++) await page.waitForTimeout(250);
     if (closesSeen.size === 1) await page.screenshot({ path: `${dir}/11e-close-approval.png`, fullPage: true });
     await approve.click();
-    await page.waitForURL(`${base}/approvals`);
+    await page.waitForURL((u) => u.pathname === "/approvals");
     log("approved the seller's close", href);
   }
   let filled = 0;
