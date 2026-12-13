@@ -21,6 +21,9 @@ DECISIONS = frozenset({"submitted", "refused", "canceled"})
 # Not an outcome: the item store did not answer, so nothing is known to be placed. The same
 # request sent again is safe, because an item is found by its request id before one is written.
 RETRY = "retry"
+# The order id the warden answers an order with when it passed the gate under DRY_RUN and was
+# not sent; the warden's `OrderRouter` names it so (`arb.risk.router`).
+DRY_RUN_ORDER_ID = "DRY-RUN"
 
 
 def ask(path: str, message: Any, timeout: float) -> Any:

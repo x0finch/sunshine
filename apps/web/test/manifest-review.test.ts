@@ -2,6 +2,7 @@
 // what the engine holds, and what stops the passkey from being offered. The engine is the
 // outside world and is faked; hashing, wording and diffs are the console's own.
 import { beforeAll, describe, expect, test } from "vite-plus/test";
+import { fullDiff } from "@/lib/code-diff";
 import { review, type Review } from "@/lib/review";
 import { gatherReview } from "@/lib/server/manifests";
 import { shortCode } from "@/lib/short-code";
@@ -26,16 +27,12 @@ describe("a first hosted version", () => {
     expect(r?.blocked).toEqual([]);
     expect(r?.hash).toBe(hashOf(m));
     expect(r?.changes).toBeNull();
+    // The entry's file first, where a reviewer starts reading; then the rest by path.
     expect(r!.files!.map((f) => [f.path, f.state])).toEqual([
-      ["lib/notes.md", "added"],
       ["strategy.py", "added"],
+      ["lib/notes.md", "added"],
     ]);
-    expect(r!.files![1]!.text).toBe(BUNDLE.files["strategy.py"]);
-    // The codes the signer's Telegram confirmation shows as 策略描述 and 代码.
-    expect(r!.codes).toEqual({
-      manifest: shortCode(hashOf(m)),
-      code: shortCode(hashOf(BUNDLE)),
-    });
+    expect(r!.files![0]!.text).toBe(BUNDLE.files["strategy.py"]);
   });
 });
 
@@ -67,14 +64,28 @@ describe("a version that replaces an approved one", () => {
       { label: "策略代码", before: shortCode(hashOf(BUNDLE)), after: shortCode(hashOf(bundle2)) },
     ]);
     expect(r!.files!.map((f) => [f.path, f.state, f.added, f.removed])).toEqual([
+      ["strategy.py", "changed", 1, 1],
       ["lib/notes.md", "removed", 0, 1],
       ["lib/util.py", "added", 1, 0],
-      ["strategy.py", "changed", 1, 1],
     ]);
-    const changed = r!.files![2]!.lines.filter((l) => l.kind === "add" || l.kind === "remove");
+    const changed = r!.files![0]!.lines.filter((l) => l.kind === "add" || l.kind === "remove");
     expect(changed).toEqual([
       { kind: "remove", text: "        return None" },
       { kind: "add", text: "        return self.sell()" },
+    ]);
+    // The editor shows the whole file, each change where it stands among the unchanged lines.
+    const f = r!.files![0]!;
+    const full = fullDiff(f.before!, f.text);
+    expect(full.filter((l) => l.kind === "same").map((l) => l.text)).toEqual(
+      f
+        .before!.replace(/\n$/, "")
+        .split("\n")
+        .filter((t) => t !== "        return None"),
+    );
+    const at = full.findIndex((l) => l.kind === "remove");
+    expect(full.slice(at, at + 2).map((l) => [l.kind, l.old, l.now])).toEqual([
+      ["remove", at + 1, null],
+      ["add", null, at + 1],
     ]);
   });
 
@@ -170,5 +181,4 @@ test("a remote version has no code", async () => {
   const r = await open(e.manifest(m));
   expect(r?.blocked).toEqual([]);
   expect(r?.files).toBeNull();
-  expect(r?.codes.code).toBeNull();
 });

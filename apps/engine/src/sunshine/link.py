@@ -20,7 +20,7 @@ import json
 from decimal import Decimal
 from typing import Any
 
-from arb.hosted.wire import MAX_LINE
+from sunshine.wire import MAX_LINE
 
 ANSWER_SECS = 30.0
 

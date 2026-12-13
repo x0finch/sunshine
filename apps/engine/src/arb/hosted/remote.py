@@ -31,9 +31,9 @@ from urllib.parse import urlsplit, urlunsplit
 
 from psycopg.conninfo import make_conninfo
 
-from arb.hosted.relay import Relay
 from arb.hosted.requests import PgRequests, take_up
 from arb.hosted.warden import follow, trusted
+from sunshine.relay import Relay
 
 log = logging.getLogger("arb.hosted.remote")
 POLL_SECS = 1.0

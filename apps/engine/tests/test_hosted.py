@@ -28,19 +28,10 @@ from arb.core.types import OptionKind, Position
 from arb.hosted.beside import Beside
 from arb.hosted.desk import OrderDesk
 from arb.hosted.egress import Egress, check_request
-from arb.hosted.facilities import (
-    Facilities,
-    MemoryUnavailable,
-    notify,
-    recall,
-    remember,
-)
+from arb.hosted.facilities import Facilities
 from arb.hosted.fake_okx import FakeOkx
 from arb.hosted.guard import Guard
-from arb.hosted.lifecycle import Lifecycle
-from arb.hosted.relay import Relay
 from arb.hosted.warden import Trusted, VenueIds, follow, serve
-from arb.hosted.wire import Lines
 from arb.items.broker import SignerBroker
 from arb.items.client import ItemClient
 from arb.items.codec import seal
@@ -52,6 +43,10 @@ from arb.risk.router import OrderRouter
 from arb.store.memory import MemoryStore
 from arb.store.mirrored import MirroredStore
 from arb.store.warden_tables import CloseAsked, MemoryWardenTables
+from sunshine import MemoryUnavailable, notify, recall, remember
+from sunshine.lifecycle import Lifecycle
+from sunshine.relay import Relay
+from sunshine.wire import Lines
 from tests.fakes import (
     LIMITS,
     RECEIPT_KEY,

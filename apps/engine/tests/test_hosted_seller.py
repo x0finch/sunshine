@@ -1,4 +1,7 @@
-"""The built-in option seller as a hosted strategy, in the real runner's node.
+"""The option seller's template, as the console offers it, in the real runner's node.
+
+Its bundle is all its code: the node can import nothing of the service but the platform
+interface (`tests.hosted_node`).
 
 Only the outside world is stood in for: the venue's public API (`FakeOkx`, through the real
 egress proxy) and the strategy's warden on `orders.sock`, which records what it is handed
@@ -7,8 +10,8 @@ and keeps the strategy's memory and notices as a warden does (`Facilities`).
 
 from __future__ import annotations
 
+import copy
 import json
-import shutil
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field
@@ -22,15 +25,14 @@ from arb.hosted.desk import Outcome
 from arb.hosted.facilities import Facilities
 from arb.hosted.fake_okx import FakeOkx, rehearsal_index, rehearsal_options
 from arb.hosted.warden import serve
-from arb.runtime.hosted_seller import SETTINGS
 from arb.store.warden_tables import MemoryWardenTables
 from tests.hosted_node import HostedNode, temporary_directory
 
-REPO_CONFIG = Path(__file__).resolve().parents[1] / "config"
 # The release's template, as the console offers it to a human.
 TEMPLATE_FILE = Path(__file__).resolve().parents[3] / "contracts/templates/sma_strike.json"
 TEMPLATE = json.loads(TEMPLATE_FILE.read_text())
 BUNDLE: dict[str, str] = TEMPLATE["files"]
+SETTINGS: dict[str, Any] = json.loads(BUNDLE["settings.json"])
 # A coin-margined BTC option is 0.01 BTC: 0.05 BTC at leverage 1 sells 5.
 EQUITY = "0.05"
 
@@ -149,24 +151,22 @@ class Seller:
     warden: Warden
     tables: MemoryWardenTables
     said: list[str]
-    config: Path
     today: date
     started: datetime
     put: str
     # The other option the venue lists: the put at the money.
     other: str = ""
     nodes: list[HostedNode] = field(default_factory=list)
+    # The template's settings, but decided now: the check time is the start of this hour, on
+    # the hour like the candles.
+    settings: dict[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        self.settings = {**copy.deepcopy(SETTINGS), "check_time_utc": f"{self.started:%H}:00"}
 
     def start(self, settings: dict[str, Any] | None = None) -> HostedNode:
         node = HostedNode(
-            self.directory,
-            BUNDLE,
-            TEMPLATE["entry"],
-            # Decided now: the check time is the start of this hour, on the hour like the
-            # candles. The rehearsal's settings name it the same way.
-            settings or {"check_time_utc": f"{self.started:%H}:00"},
-            self.okx,
-            env={"ARB_CONFIG_DIR": str(self.config)},
+            self.directory, BUNDLE, TEMPLATE["entry"], settings or self.settings, self.okx
         )
         self.nodes.append(node)
         return node
@@ -193,10 +193,6 @@ def seller(tmp_path: Path) -> Iterator[Seller]:
         index=rehearsal_index(today),
         deltas={put: "-0.2", at_the_money: "-0.5"},
     )
-    config = tmp_path / "config"
-    config.mkdir()
-    for name in ("risk.yaml", "strategy.sma_strike.yaml"):
-        shutil.copy(REPO_CONFIG / name, config / name)
     warden, tables, said = Warden(), MemoryWardenTables(), []
     with temporary_directory() as d:
         directory = Path(d)
@@ -208,7 +204,7 @@ def seller(tmp_path: Path) -> Iterator[Seller]:
             facilities=Facilities("Agent-001", tables, said.append),
             halted=lambda: warden.halted,
         )
-        s = Seller(directory, okx, warden, tables, said, config, today, now, put, at_the_money)
+        s = Seller(directory, okx, warden, tables, said, today, now, put, at_the_money)
         yield s
         for node in s.nodes:
             node.close()
@@ -269,14 +265,19 @@ def test_a_restart_while_its_open_waits_for_approval_cancels_it_before_deciding_
 
 
 def test_a_setting_the_seller_does_not_read_keeps_it_from_starting(seller: Seller) -> None:
-    node = seller.start({"check_time": f"{seller.started:%H}:00"})
+    node = seller.start({**seller.settings, "check_time": f"{seller.started:%H}:00"})
     seller.wait(lambda: "unknown settings for the option seller: check_time" in node.tail(200))
     time.sleep(5)
     assert seller.warden.requests == []
 
 
-def test_the_templates_settings_are_ones_the_seller_reads() -> None:
-    assert frozenset(json.loads(BUNDLE["settings.json"])) <= SETTINGS
+def test_with_the_templates_own_settings_the_seller_starts_and_keeps_its_book(
+    seller: Seller,
+) -> None:
+    node = seller.start(SETTINGS)
+    seller.wait(lambda: "book" in seller.tables.state)
+    assert json.loads(seller.tables.state["book"]) == {}
+    assert "unknown settings" not in node.tail(200)
 
 
 def test_on_its_first_start_the_seller_takes_the_short_the_venue_holds_as_its_own(
@@ -288,7 +289,8 @@ def test_on_its_first_start_the_seller_takes_the_short_the_venue_holds_as_its_ow
     first = seller.start()
     seller.wait(lambda: "book" in seller.tables.state)
     assert json.loads(seller.tables.state["book"]) == {f"{seller.put}.OKX": "-3"}
-    assert any(f"first start: holding -3 {seller.put}.OKX" in s for s in seller.said)
+    # Said once the book is kept.
+    seller.wait(lambda: any(f"first start: holding -3 {seller.put}.OKX" in s for s in seller.said))
     # Holding it, it opens nothing beside it.
     time.sleep(10)
     assert seller.warden.opens() == []
@@ -437,9 +439,8 @@ STEP_SECS = 3
 
 def _quick(seller: Seller) -> None:
     """The chaser steps every few seconds and the clock ticks each second, to keep it short."""
-    path = seller.config / "strategy.sma_strike.yaml"
-    text = path.read_text().replace("step_secs: 20", f"step_secs: {STEP_SECS}")
-    path.write_text(text.replace("clock_interval_secs: 5", "clock_interval_secs: 1"))
+    seller.settings["chaser"]["step_secs"] = STEP_SECS
+    seller.settings["clock_interval_secs"] = 1
 
 
 def test_an_open_approved_after_several_steps_is_repriced_as_the_same_open_only_once_placed(

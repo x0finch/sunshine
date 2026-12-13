@@ -469,7 +469,7 @@ function Strategies() {
           view: "sent",
           title: `下线 ${a.strategy.id}`,
           code: shortCode(registration.id),
-          rows: [["策略描述", shortCode(registration.body.manifest_hash)]],
+          rows: [],
         });
         await router.invalidate();
       },

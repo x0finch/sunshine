@@ -1,0 +1,99 @@
+"""The platform's interface for a hosted strategy: the one package of the service its code sees.
+
+A hosted strategy is a NautilusTrader strategy; its lifecycle is the framework's own
+callbacks (`on_start`, `on_stop`, `on_resume`). Beside its orders, which leave through its
+node's execution client, its warden offers it these, each asked over its own socket and
+answered after the warden's own checks:
+
+- `recall` and `remember`: its own storage across restarts, its rows only;
+- `notify`: a short text for the human, rate-limited and length-capped, shown as coming from
+  the strategy's code, never as one of the platform's alerts;
+- `account` and `items`: the subaccount as the warden read it from the venue just now, and
+  the strategy's latest orders with the signing machine's receipts.
+
+Inside the strategy's confinement nothing else of the service is on disk
+(`arb.supervisor.sandbox`): the code may import NautilusTrader, the standard library, the
+installed libraries, this package and its own bundle. The rest of this package is the runner
+that starts the strategy's node and speaks to its warden.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from typing import Any
+
+from sunshine.wire import ask
+
+__all__ = [
+    "MAX_TEXT",
+    "MemoryUnavailable",
+    "VenueUnread",
+    "account",
+    "items",
+    "notify",
+    "recall",
+    "remember",
+]
+
+# The longest notice the warden takes.
+MAX_TEXT = 1000
+ANSWER_SECS = 5.0
+
+
+def _socket() -> str:
+    return str(Path(os.environ.get("HOSTED_SANDBOX", "/sandbox")) / "sock" / "orders.sock")
+
+
+def _ask(message: dict[str, Any]) -> dict[str, Any]:
+    answer = ask(_socket(), message, ANSWER_SECS)
+    if not isinstance(answer, dict):
+        raise RuntimeError("the warden's answer is not an object")
+    return answer
+
+
+class MemoryUnavailable(Exception):
+    """The strategy's memory cannot be read now: do not act as if it said nothing."""
+
+
+def recall(key: str) -> str | None:
+    """What this strategy remembered under `key`, or None; raises when it cannot be told."""
+    answer = _ask({"op": "state", "key": key})
+    if "error" in answer or answer.get("status") == "refused":
+        raise MemoryUnavailable(str(answer.get("detail") or answer.get("error")))
+    value = answer.get("value")
+    return value if isinstance(value, str) else None
+
+
+def remember(key: str, value: str | None) -> None:
+    """Keep `value` under `key` across restarts (None forgets it); raises when not kept."""
+    answer = _ask({"op": "state", "key": key, "value": value})
+    if not answer.get("stored"):
+        raise MemoryUnavailable(str(answer.get("detail") or answer.get("error")))
+
+
+def notify(text: str) -> bool:
+    """Send the human a short text, marked as this strategy's; False when refused."""
+    return bool(_ask({"op": "notify", "text": text}).get("sent"))
+
+
+class VenueUnread(Exception):
+    """The warden could not read the venue's account just now: nothing is known of it."""
+
+
+def account() -> dict[str, Any]:
+    """The subaccount's equity and positions as the warden read them from the venue just now;
+    raises VenueUnread when that read failed, so an empty list always means flat."""
+    answer = _ask({"op": "account"})
+    if "error" in answer or answer.get("detail") or not isinstance(answer.get("positions"), list):
+        raise VenueUnread(str(answer.get("detail") or answer.get("error") or "no positions"))
+    return answer
+
+
+def items() -> dict[str, dict[str, Any]]:
+    """This strategy's latest items by id, each with its receipts as its warden reads them
+    (the `recent` call); raises when the warden does not answer."""
+    orders = _ask({"op": "recent"}).get("orders")
+    if not isinstance(orders, list):
+        raise RuntimeError("the warden's recent orders are not a list")
+    return {str(o["order_id"]): o for o in orders if isinstance(o, dict) and "order_id" in o}

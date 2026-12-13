@@ -8,7 +8,6 @@ import { itemHash } from "./item-hash";
 import type { StrategyState } from "./strategy-state";
 import type { Json } from "./json";
 import { manifestChanges, readManifest, type Change, type Manifest } from "./manifest";
-import { shortCode } from "./short-code";
 
 export interface StoredManifest {
   hash: string;
@@ -70,10 +69,17 @@ export interface Review {
   /** Null for a strategy's first version or for the approved version itself. */
   changes: Change[] | null;
   files: FileDiff[] | null;
-  codes: { manifest: string; code: string | null };
 }
 
 const HASH = /^[0-9a-f]{64}$/;
+
+/** The file the entry (`module:Class`) names, put first: where a reviewer starts reading. */
+function entryFirst(diffs: FileDiff[], entry: string): FileDiff[] {
+  const module = entry.split(":")[0]!.replaceAll(".", "/");
+  const first = [`${module}.py`, `${module}/__init__.py`];
+  const rank = (d: FileDiff) => (first.includes(d.path) ? 0 : 1);
+  return [...diffs].sort((a, b) => rank(a) - rank(b));
+}
 
 const files = (bundle: unknown): Record<string, string> | null => {
   const f = (bundle as { files?: unknown } | null)?.files;
@@ -128,7 +134,7 @@ export async function review(pageHash: string, input: ReviewInput): Promise<Revi
           blocked.push("已批准的策略代码未通过核对，无法显示差异。");
         }
       } else if (approved?.code !== undefined) before = now;
-      fileDiffs = bundleDiff(now, before);
+      fileDiffs = entryFirst(bundleDiff(now, before), manifest.code.entry);
     }
   }
 
@@ -139,9 +145,5 @@ export async function review(pageHash: string, input: ReviewInput): Promise<Revi
     isApproved,
     changes: approved === null ? null : manifestChanges(manifest, approved),
     files: fileDiffs,
-    codes: {
-      manifest: shortCode(hash),
-      code: manifest.code === undefined ? null : shortCode(manifest.code.hash),
-    },
   };
 }
