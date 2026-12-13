@@ -2,6 +2,7 @@
 // what the engine holds, and what stops the passkey from being offered. The engine is the
 // outside world and is faked; hashing, wording and diffs are the console's own.
 import { beforeAll, describe, expect, test } from "vite-plus/test";
+import { fullDiff } from "@/lib/code-diff";
 import { review, type Review } from "@/lib/review";
 import { gatherReview } from "@/lib/server/manifests";
 import { shortCode } from "@/lib/short-code";
@@ -71,6 +72,20 @@ describe("a version that replaces an approved one", () => {
     expect(changed).toEqual([
       { kind: "remove", text: "        return None" },
       { kind: "add", text: "        return self.sell()" },
+    ]);
+    // The editor shows the whole file, each change where it stands among the unchanged lines.
+    const f = r!.files![0]!;
+    const full = fullDiff(f.before!, f.text);
+    expect(full.filter((l) => l.kind === "same").map((l) => l.text)).toEqual(
+      f
+        .before!.replace(/\n$/, "")
+        .split("\n")
+        .filter((t) => t !== "        return None"),
+    );
+    const at = full.findIndex((l) => l.kind === "remove");
+    expect(full.slice(at, at + 2).map((l) => [l.kind, l.old, l.now])).toEqual([
+      ["remove", at + 1, null],
+      ["add", null, at + 1],
     ]);
   });
 
