@@ -3,18 +3,18 @@
 Everything here handles a key, a password or an approval, so an agent does not do it.
 Work through it in order. The whole path can be rehearsed locally first, with throwaway
 keys and a fake OKX: see `ops/rehearsal/run.sh`. It plays every part from the deploy
-images: the human in a browser with a virtual passkey starts the option seller from its
-template, approves its manifest, enters its keys, and approves its order through the hold
-to the fill; the seller, confined, decides its day from the stand-in venue's index and
-option chain and places its open through its warden. Then an outside agent, working only
-through the console's MCP endpoint with a token the human issues, proposes a hosted
-strategy (the example below) and a remote one; the human approves both and enters their
-keys; each sends one open, the human approves both and they fill. Last the human takes the
-seller off. Then come the
-refusals: a request id reused for another order, a close outside the manifest's price band
-(passed by the gate, rejected by the signer), an order on an instrument id with the
-framework's venue suffix (the stand-in venues, like OKX, refuse any id they do not list), a
-code version never approved (it never runs), and the revoked token. The hosted node meets a stand-in venue behind its egress proxy
+images: the human in a browser with a virtual passkey adds keys to the key library, starts the
+option seller from its template and enables it on demo with its two keys; the seller, confined,
+takes over the put its subaccount already holds as its own on its first start. Then an outside
+agent, working only through the console's MCP endpoint with a token the human issues, proposes
+a hosted strategy (the example below) and a remote one; the human enables both with their keys
+and approves every order they send with the passkey. The human pauses, resumes and sets a limit
+on the parameter page, then closes the seller's position with 立刻平仓: opening pauses and
+each close waits for the passkey. Then come the refusals: a request id reused for another
+order, a close larger than the position held (the gate refuses it; the signer would too), an
+order on an instrument id with the framework's venue suffix (the stand-in venues, like OKX,
+refuse any id they do not list), a code version never approved (it never runs), and the
+revoked token. The hosted node meets a stand-in venue behind its egress proxy
 (`HOSTED_STAND_IN_VENUE=1`) and the gates read the fake OKX (`OKX_REST_BASE_URL`). Each of these is
 allowed only with `ARB_ENV=rehearsal`, a value nothing but the rehearsal uses: with any
 other value, or none, the supervisor refuses to start and the egress proxy refuses to serve

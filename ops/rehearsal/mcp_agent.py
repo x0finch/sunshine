@@ -1,10 +1,10 @@
 """The rehearsal's outside agent: everything it does goes through the console's MCP endpoint.
 
 It waits for the token a human issues on the Agents page, proposes a hosted strategy (the
-setup guide's example: a bundle of one file, settings, manifest) and a remote one, and a
-second code version that is never approved. Once a human has approved both and entered their
-keys, it trades the remote strategy and watches the hosted one trade, then tries what must be
-refused. Every check is one line on stdout.
+setup guide's example: a bundle of its file and its settings, and a manifest) and a remote
+one, and a second code version that is never approved. Once a human has enabled both with
+their keys, it trades the remote strategy and watches the hosted one trade, then tries what
+must be refused. Every check is one line on stdout.
 
 Run from apps/engine:
     uv run python ../../ops/rehearsal/mcp_agent.py <work directory> <console URL>
@@ -12,7 +12,6 @@ Run from apps/engine:
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 import sys
@@ -28,7 +27,6 @@ from arb.items.codec import body_hash
 
 WORK, CONSOLE = Path(sys.argv[1]), sys.argv[2]
 ROOT = Path(__file__).resolve().parents[2]
-CONFIG = ROOT / "apps" / "engine" / "config"
 STARTED = datetime.now(UTC)
 OPTION = rehearsal_option(STARTED)
 # The hosted strategy's code: the example in the setup guide, as an agent would copy it.
@@ -103,50 +101,23 @@ def submit(request: dict[str, Any]) -> tuple[bool, Any]:
     return error, out
 
 
-# The subaccounts' uids, as the stand-in venue reports them (fake-okx.mjs).
-UIDS = {"sub-agent-hosted": "448802", "sub-agent-remote": "448803"}
-
-
-def manifest(
-    strategy: str, mode: str, subaccount: str, code: dict[str, Any] | None, settings: Any
-) -> dict[str, Any]:
+def manifest(strategy: str, mode: str, code: dict[str, Any] | None) -> dict[str, Any]:
+    """Name, title, description and, for a hosted strategy, its code: nothing else (#77)."""
     m: dict[str, Any] = {
-        "version": 1,
+        "version": 2,
         "type": "strategy_manifest",
         "id": strategy,
         "title": f"Rehearsal {mode} strategy",
         "description": "Proposed by the rehearsal's agent over MCP.",
-        "mode": mode,
-        "subaccount": subaccount,
-        "subaccount_uid": UIDS[subaccount],
-        "risk": {
-            "name": "risk.yaml",
-            "hash": hashlib.sha256((CONFIG / "risk.yaml").read_bytes()).hexdigest(),
-        },
-        "keys": [
-            {"slot": "main-trade", "venue": "okx", "permission": "trade"},
-            {"slot": "main-read", "venue": "okx", "permission": "read"},
-        ],
-        "limits": {
-            "instruments": ["BTC-USD-"],
-            "max_size": "1",
-            "price_band": "0.05",
-            "max_orders_per_day": 4,
-            "max_open_contracts": "1",
-            "max_notional": "1",
-        },
-        "hosts": ["www.okx.com", "ws.okx.com"] if mode == "hosted" else [],
-        "previous": None,
     }
     if code is not None:
         m["code"] = code
-        m["settings_hash"] = body_hash(settings)
     return m
 
 
 def order(rid: str, action: dict[str, Any]) -> dict[str, Any]:
     request = {
-        "version": 1,
+        "version": 2,
         "type": "order_request",
         "strategy": REMOTE,
         "request_id": rid,
@@ -178,17 +149,18 @@ def main() -> None:
         },
     )
 
-    bundle = {"version": 1, "type": "code_bundle", "files": {"strategy.py": EXAMPLE}}
     settings = {"instrument": f"{OPTION}.OKX", "contracts": "1"}
+    files = {"strategy.py": EXAMPLE, "settings.json": json.dumps(settings)}
+    bundle = {"version": 1, "type": "code_bundle", "files": files}
     error, out = call("submit_code_bundle", bundle=bundle)
     say(f"agent submits hosted code over MCP: {'refused ' + str(out) if error else 'stored'}")
     code = {"hash": body_hash(bundle), "entry": ENTRY}
-    hosted = manifest(HOSTED, "hosted", "sub-agent-hosted", code, settings)
-    error, out = call("submit_manifest", manifest=hosted, settings=settings)
+    hosted = manifest(HOSTED, "hosted", code)
+    error, out = call("submit_manifest", manifest=hosted)
     hosted_hash = out["hash"] if not error else ""
     say(f"agent submits the hosted manifest: {'refused ' + str(out) if error else 'stored'}")
     call("request_enable", strategy=HOSTED, manifest=hosted_hash)
-    remote = manifest(REMOTE, "remote", "sub-agent-remote", None, None)
+    remote = manifest(REMOTE, "remote", None)
     error, out = call("submit_manifest", manifest=remote)
     remote_hash = out["hash"] if not error else ""
     say(f"agent submits the remote manifest: {'refused ' + str(out) if error else 'stored'}")
@@ -231,30 +203,49 @@ def main() -> None:
         f"a reused request id for another order: {status_of(reused)}"
         f" ({reused.get('detail') if isinstance(reused, dict) else ''})"
     )
-    # A buy-back priced 5.2% over mark: inside the gate's 50%, outside the manifest's 5% band.
-    close = {
-        "kind": "close",
-        "parent": opened,
-        "order": {"instrument": OPTION, "side": "buy", "size": "1", "price": "0.0163"},
-    }
-    # The host reads the venue's positions every few seconds; until it sees the fill, the gate
-    # refuses a buy as larger than the short. A refusal is the answer to its request id for
-    # good, so each attempt is a new one.
+
+    # The host places one order at a time and its gate re-reads the venue's position, so a
+    # close larger than the short is refused before it reaches the signer; a close of what is
+    # held goes through, signed by the human like any order (#77). The signer's own floor (a
+    # close never passes the venue's position) is proved by its unit tests: no request can
+    # reach it past this gate.
+    def close(rid: str, size: str) -> dict[str, Any]:
+        return order(
+            rid,
+            {
+                "kind": "close",
+                "order": {"instrument": OPTION, "side": "buy", "size": size, "price": "0.016"},
+            },
+        )
+
+    # Until the host sees the open's fill, its gate takes the short as 0. A refusal is the
+    # answer to its request id for good, so each attempt is a new one.
+    too_big: Any = None
     for n in range(1, 11):
-        closing = f"remote-close-over-band-{n:02d}"
-        error, over = submit(order(closing, close))
-        if status_of(over) == "requested":
-            over = outcome_until(REMOTE, closing, {"submitted", "refused", "expired"}, 30)
-        if status_of(over) not in ("refused", "expired"):
+        rid = f"remote-close-two-{n:02d}"
+        _, too_big = submit(close(rid, "2"))
+        if status_of(too_big) == "requested":
+            too_big = outcome_until(REMOTE, rid, {"submitted", "refused", "expired"}, 60)
+        if "short 0" not in str(too_big):
             break
-        time.sleep(2)
-    say(f"a close over the manifest's price band, at the gate: {status_of(over)}")
-    judged = outcome_until(REMOTE, closing, {"rejected", "filled"}, 120)
-    judged = judged if isinstance(judged, dict) else {}
-    say(
-        f"the same close at the signer: {(judged or {}).get('status')}"
-        f" ({((judged or {}).get('events') or [{}])[-1].get('detail', '')})"
-    )
+        time.sleep(3)
+    if isinstance(too_big, dict):
+        detail = too_big.get("detail") or ((too_big.get("events") or [{}])[-1]).get("detail", "")
+    else:
+        detail = str(too_big)[:160]
+    say(f"a close of 2 with 1 held, at the gate: {status_of(too_big)} ({detail})")
+    held: Any = None
+    rid = ""
+    for n in range(1, 11):
+        rid = f"remote-close-one-{n:02d}"
+        _, held = submit(close(rid, "1"))
+        if status_of(held) == "requested":
+            held = outcome_until(REMOTE, rid, {"submitted", "refused", "expired"}, 60)
+        if status_of(held) == "submitted":
+            break
+        time.sleep(3)
+    end = outcome_until(REMOTE, rid, {"rejected", "filled"}, 300) if held else None
+    say(f"the close of the 1 held: {status_of(held)}, then {status_of(end)}")
 
     # The framework's id for the same option, with its venue suffix: OKX lists no such id, and
     # the stand-in venue refuses it as OKX would, so the order never stands.
@@ -288,17 +279,10 @@ def main() -> None:
     other = {
         "version": 1,
         "type": "code_bundle",
-        "files": {"strategy.py": EXAMPLE + "\n# UNAPPROVED VERSION\n"},
+        "files": {**files, "strategy.py": EXAMPLE + "\n# UNAPPROVED VERSION\n"},
     }
     call("submit_code_bundle", bundle=other)
-    unapproved = manifest(
-        HOSTED,
-        "hosted",
-        "sub-agent-hosted",
-        {"hash": body_hash(other), "entry": ENTRY},
-        settings,
-    )
-    unapproved["previous"] = hosted_hash
+    unapproved = manifest(HOSTED, "hosted", {"hash": body_hash(other), "entry": ENTRY})
     error, out = call("submit_manifest", manifest=unapproved)
     say(f"agent submits an unapproved code version: {'refused ' + str(out) if error else 'stored'}")
     (WORK / "agent-unapproved-code.txt").write_text(body_hash(other))

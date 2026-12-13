@@ -1,5 +1,6 @@
 // The human's side of the rehearsal, with a virtual platform authenticator standing in for
-// the phone. Writes the passkey config, enters both keys, then approves the pending order.
+// the phone. Writes the passkey config, adds the keys, enables the strategies with them, and
+// approves every order with the passkey.
 // With REHEARSAL_VIDEO=<dir> it records the run, slowed down, with captions and cards that
 // show what the other components logged in between.
 const { chromium } = require("playwright");
@@ -117,9 +118,9 @@ async function addLibraryKey(page, name, role, env, account) {
   throw new Error(`library key ${name} never became usable`);
 }
 
-// On a reviewed manifest: 启用, the environment chosen, then the slots bound to the library
-// keys the dialog shows, each step signed with the passkey.
-async function enableWithKeys(page, env) {
+// On a reviewed manifest: 启用, the environment and the strategy's two library keys chosen,
+// signed once with the passkey (#77).
+async function enableWithKeys(page, env, account) {
   const open = page.getByRole("button", { name: "启用", exact: true });
   for (let i = 0; i < 30 && !(await open.isVisible()); i++) {
     await page.waitForTimeout(2000);
@@ -128,16 +129,21 @@ async function enableWithKeys(page, env) {
   await open.click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("tab", { name: env === "live" ? "实盘" : "模拟盘", exact: true }).click();
+  // The trade key by its name; the read-only keys offered are those of its subaccount.
+  const choose = async (index, name) => {
+    // beUI's select opens from a button that has a listbox popup.
+    await dialog.locator('[aria-haspopup="listbox"]').nth(index).click();
+    await page.getByRole("option", { name, exact: true }).click();
+  };
+  await choose(0, `${account} 交易`);
+  await choose(1, `${account} 只读`);
   const sign = dialog.getByRole("button", {
     name: env === "live" ? "用通行密钥启用实盘" : "用通行密钥启用",
   });
-  await page.screenshot({ path: `${dir}/enable-${env}-${Date.now()}.png` });
+  await page.screenshot({ path: `${dir}/enable-${env}-${account}.png` });
   await sign.click();
-  const bind = dialog.getByRole("button", { name: "用通行密钥绑定密钥" });
-  await bind.waitFor({ timeout: 15000 });
-  await bind.click();
   await dialog.waitFor({ state: "hidden", timeout: 15000 });
-  log(`enabled for ${env} and bound`);
+  log(`enabled for ${env} with the ${account} keys`);
 }
 
 // A row's secondary actions are in its "⋯" menu; a destructive one asks again in a dialog.
@@ -338,16 +344,14 @@ async function darkPass(page, name, shot, ready) {
   await page.screenshot({ path: `${dir}/1b-passkey-set.png` });
   log("both verifiers report the passkey");
 
-  // The built-in option seller is a template the release ships: a human starts it, on the
-  // subaccount that holds its funds, as a submission of its own.
-  const hour = `${String(new Date().getUTCHours()).padStart(2, "0")}:00`;
+  // The built-in option seller is a template the release ships: a human starts it as a
+  // submission of its own. The manifest is a name, a title and a description; the template
+  // fills in the code (#77).
   await go(page, `${base}/strategies`, "3. Start the option seller from its template: no deploy, no agent");
   await page.getByRole("button", { name: "新建策略", exact: true }).click();
   await type(page.getByLabel("策略 ID", { exact: true }), "SmaStrike-001");
-  await type(page.getByLabel("子账户", { exact: true }), "sma");
-  // As OKX shows it for the subaccount (fake-okx.mjs).
-  await type(page.getByLabel("子账户 UID", { exact: true }), "448801");
-  await type(page.getByLabel("检查时间（UTC）", { exact: true }), hour);
+  await page.getByLabel("标题", { exact: true }).fill("");
+  await type(page.getByLabel("标题", { exact: true }), "期权卖方（演练）");
   await page.screenshot({ path: `${dir}/2-template.png`, fullPage: true });
   await page.getByRole("button", { name: "提交审核" }).click();
   await page.waitForURL(/\/manifest\//, { timeout: 15000 });
@@ -358,78 +362,30 @@ async function darkPass(page, name, shot, ready) {
   await addLibraryKey(page, "sma 交易", "trade", "sim", "sma");
   await addLibraryKey(page, "sma 只读", "read", "sim", "sma");
   await page.screenshot({ path: `${dir}/3-keys-sent.png`, fullPage: true });
-  await go(page, manifestUrl, "5. Review the seller's manifest, enable it for demo and bind its keys");
+  await go(page, manifestUrl, "5. Review the seller's manifest, enable it for demo with its two keys");
   await page.screenshot({ path: `${dir}/2-seller-manifest.png`, fullPage: true });
-  await enableWithKeys(page, "demo");
+  await enableWithKeys(page, "demo", "sma");
   await page.waitForTimeout(video ? 4000 : 3000);
-  await card(page, "Each recipient checked its own key", [
+  await card(page, "Each holder checked its own key", [
     ["Fake OKX (key permission checks)", logLines("okx.log", /account\/config/)],
     ["Signer", logLines("signer.log", /ALERT|registration/)],
     ["Supervisor", logLines("supervisor.log", /intake|key request|SmaStrike/)],
   ], 6000);
 
-  let link = null;
-  caption = "6. The seller's order waits for a human";
-  for (let i = 0; i < 150 && !link; i++) {
-    await page.goto(`${base}/approvals`);
-    await page.waitForTimeout(2000);
-    const a = page.locator('a[href^="/approve/"]');
-    if ((await a.count()) > 0) link = await a.first().getAttribute("href");
+  // The subaccount already holds the old app's sold put (fake-okx.mjs): on its first start,
+  // with empty storage, the seller records it as its own (#77 item 5).
+  const mainSql = (q) =>
+    execFileSync("psql", ["-tAc", q, `${process.env.REHEARSAL_PG}/mainsim`], { encoding: "utf8" }).trim();
+  const itemSql = (q) =>
+    execFileSync("psql", ["-tAc", q, `${process.env.REHEARSAL_PG}/itemsim`], { encoding: "utf8" }).trim();
+  let book = "";
+  for (let i = 0; i < 150 && book === ""; i++) {
+    book = mainSql("SELECT value FROM strategy_state WHERE strategy = 'SmaStrike-001' AND key = 'book'");
+    if (book === "") await page.waitForTimeout(2000);
   }
-  if (!link) throw new Error("no pending item appeared");
-  await say(page, "6. The seller's order waits for a human");
-  await page.screenshot({ path: `${dir}/4-pending.png` });
-  log("pending item", link);
-
-  // The human takes longer than one of the seller's chaser steps (20 s): the seller must
-  // leave its open alone while it waits, so the timing cannot pass this by itself.
-  const appeared = Date.now();
-  caption = "The human takes longer than one chaser step";
-  await showCaption(page);
-  while (Date.now() - appeared < 35000) await page.waitForTimeout(1000);
-  log("approving the seller's open", Math.round((Date.now() - appeared) / 1000), "s after it appeared");
-  await go(page, `${base}${link}`, "7. Check what is being signed");
-  const approve = page.getByRole("button", { name: "用通行密钥批准" });
-  await darkPass(page, "approval page", "5-approve", () => approve.waitFor());
-  await approve.waitFor();
-  for (let i = 0; i < 20 && !(await approve.isEnabled()); i++) await page.waitForTimeout(250);
-  await say(page, "The browser recomputed the order's hash; it matches, so the button is enabled");
-  await page.screenshot({ path: `${dir}/5-approve.png` });
-  caption = "Approved: the item left the list";
-  await approve.click();
-  await page.waitForURL(`${base}/approvals`);
-  // The signer holds it now: the list shows it under 已批准，等待下单 with 撤销 until it is placed.
-  // The rehearsal's hold is 2 s, so the row may be gone already; it is shown, not checked.
-  const heldRow = page.getByTestId("held-approval").first();
-  if (await heldRow.waitFor({ timeout: 3000 }).then(() => true, () => false)) {
-    log("held approval on the approvals page:", (await heldRow.innerText()).replace(/\s+/g, " ").trim());
-    await page.screenshot({ path: `${dir}/6a-held.png` });
-  }
-  await page.waitForTimeout(1500);
-  await showCaption(page);
-  await pause(page, 2000);
-  await page.screenshot({ path: `${dir}/6-approved.png` });
-  log("approved; page now", page.url());
-  // A new price waits for the human like the open did: each is approved as it appears.
-  const sellerDone = new Set([link]);
-  for (let i = 0; i < 60; i++) {
-    if (/filled .* on sma\b/.test(fs.readFileSync(`${dir}/okx.log`, "utf8"))) break;
-    await page.goto(`${base}/approvals`);
-    await page.waitForTimeout(1500);
-    const hrefs = await page.locator('a[href^="/approve/"]').evaluateAll((as) => as.map((a) => a.getAttribute("href")));
-    const next = hrefs.find((h) => !sellerDone.has(h));
-    if (next === undefined) continue;
-    sellerDone.add(next);
-    await page.goto(`${base}${next}`);
-    const again = page.getByRole("button", { name: "用通行密钥批准" });
-    await again.waitFor();
-    for (let j = 0; j < 20 && !(await again.isEnabled()); j++) await page.waitForTimeout(250);
-    await again.click();
-    await page.waitForURL(`${base}/approvals`);
-    log("approved the seller's new price", next);
-  }
-  await card(page, "The order went out and came back as receipts", [
-    ["Fake OKX", logLines("okx.log", /placed|filled/)],
+  if (book === "") throw new Error("the seller never recorded its book");
+  log(`the seller took over the venue's position: book ${book}`);
+  await card(page, "6. The seller took over the old app's position", [
     ["Supervisor (the seller's warden)", logLines("supervisor.log", /SmaStrike/)],
   ], 6000);
   await runBoard(page, "SmaStrike-001", "6b");
@@ -456,7 +412,10 @@ async function darkPass(page, name, shot, ready) {
       const approve = page.getByRole("button", { name: "用通行密钥批准" });
       await approve.waitFor();
       for (let j = 0; j < 20 && !(await approve.isEnabled()); j++) await page.waitForTimeout(250);
-      if (approved === 0) await page.screenshot({ path: `${dir}/10-agent-order.png` });
+      if (approved === 0) {
+        await darkPass(page, "approval page", "10-approve", () => approve.waitFor());
+        await page.screenshot({ path: `${dir}/10-agent-order.png` });
+      }
       await approve.click();
       await page.waitForURL(`${base}/approvals`);
       approved += 1;
@@ -490,7 +449,7 @@ async function darkPass(page, name, shot, ready) {
     await go(page, `${base}/manifest/${proposed[kind]}`, `10. Review the ${kind} strategy, enable it for ${env}`);
     if (kind === "hosted") await page.screenshot({ path: `${dir}/9-manifest.png`, fullPage: true });
     try {
-      await enableWithKeys(page, env);
+      await enableWithKeys(page, env, `agent${kind}`);
     } catch (e) {
       await page.screenshot({ path: `${dir}/9-manifest-${kind}-failed.png`, fullPage: true });
       log(`${kind} manifest page:`, (await page.locator("main").innerText()).slice(-1200));
@@ -507,10 +466,6 @@ async function darkPass(page, name, shot, ready) {
   // ---- A strategy's own pills (#72): pause, resume, undo in the hold, close now. --------
   // Each is signed with the passkey once and held, by the console's estimate, for the hold;
   // the pill counts it down, then waits until the signer and the engine say what became of it.
-  const mainSql = (q) =>
-    execFileSync("psql", ["-tAc", q, `${process.env.REHEARSAL_PG}/mainsim`], { encoding: "utf8" }).trim();
-  const itemSql = (q) =>
-    execFileSync("psql", ["-tAc", q, `${process.env.REHEARSAL_PG}/itemsim`], { encoding: "utf8" }).trim();
   const isPaused = (s) => mainSql(`SELECT count(*) FROM strategy_pause WHERE strategy = '${s}'`) !== "0";
   const outcome = () => page.locator('[data-testid="request-outcome"]:visible').first();
   const pillButton = (name) => page.getByRole("button", { name, exact: true });
@@ -571,12 +526,13 @@ async function darkPass(page, name, shot, ready) {
   log(`${pausing} pause undone in its hold: ${line}; strategy_pause row: ${isPaused(pausing)}`);
   await page.screenshot({ path: `${dir}/11d-undone.png`, fullPage: true });
 
-  // ---- Tunables (#72): a limit lowered at once, then raised back with the passkey. --------
-  // The parameters tab shows each limit's cap and the value in force as the signer reports it.
-  // A value below the one in force is stored without a signature and applies at once; raising
-  // it back is signed, held by the signer with undo, and never goes over the manifest's value.
+  // ---- The parameter page (#77): a risk-gate limit lowered at once, raised back signed. ----
+  // Each limit shows its cap (config/risk.yaml) and the value in force, which the supervisor
+  // keeps (strategy_limits) and the engine's risk gate applies. A value below the one in force
+  // is stored without a signature and applies at once; raising it back is signed, held by the
+  // supervisor with undo, and never goes over the cap.
   const inForceOf = (s, limit) =>
-    itemSql(`SELECT value || ' ' || set_by FROM limits_in_force WHERE strategy = '${s}' AND "limit" = '${limit}'`);
+    mainSql(`SELECT value FROM strategy_limits WHERE strategy = '${s}' AND "limit" = '${limit}'`) || "cap";
   const limitOutcome = () => page.locator('[data-testid="limit-outcome"]').first();
   const limitSettled = async (start, secs = 90) => {
     let line = "";
@@ -587,39 +543,34 @@ async function darkPass(page, name, shot, ready) {
     }
     throw new Error(`the parameters page never settled "${start}": it says "${line}"`);
   };
-  const band = "限价偏离标记价上限";
+  const band = "卖价低于标记价上限";
   const openLimit = async () => {
     await page.getByRole("button", { name: band, exact: true }).click();
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("textbox").waitFor({ timeout: 15000 });
     return dialog;
   };
-  for (let i = 0; i < 30 && inForceOf(pausing, "price_band") === ""; i++) await page.waitForTimeout(1000);
   await go(page, `${base}/run/${pausing}/limits`, "11f. Lower a limit: it applies at once, no signature");
   let dialog = await openLimit();
-  await dialog.getByRole("textbox").fill("4");
+  await dialog.getByRole("textbox").fill("10");
   await pause(page, 1500);
   await page.screenshot({ path: `${dir}/11f-lower-dialog.png` });
   await dialog.getByRole("button", { name: "下调", exact: true }).click();
-  let tuned = await limitSettled(`${band} → 4%`);
+  let tuned = await limitSettled(`${band} → 10%`);
   await page.reload();
-  log(`${pausing} price band lowered from its page: ${tuned}; in force: ${inForceOf(pausing, "price_band")}`);
+  log(`${pausing} sell discount lowered from its page: ${tuned}; in force: ${inForceOf(pausing, "max_sell_discount_to_mark")}`);
   await page.screenshot({ path: `${dir}/11f-lowered.png`, fullPage: true });
 
-  // An unsigned raise, as a console that skipped its own check would store it: the signer
+  // An unsigned raise, as a console that skipped its own check would store it: the supervisor
   // refuses it, and the value in force stays where the lowering put it.
-  const manifestOf = itemSql(
-    `SELECT manifest FROM limits_in_force WHERE strategy = '${pausing}' AND "limit" = 'price_band'`,
-  );
   const unsignedBody = {
     expires_at: new Date(Date.now() + 10 * 60_000).toISOString().replace(/\.\d+Z$/, "Z"),
-    limit: "price_band",
-    manifest: manifestOf,
+    limit: "max_sell_discount_to_mark",
     nonce: crypto.randomBytes(16).toString("hex"),
     strategy: pausing,
     type: "limit_change",
-    value: "0.05",
-    version: 1,
+    value: "0.15",
+    version: 2,
   };
   // Keys in order and no spaces: the canonical form the id is the hash of (RFC 8785).
   const unsignedText = JSON.stringify(unsignedBody);
@@ -628,10 +579,10 @@ async function darkPass(page, name, shot, ready) {
     "SET ROLE item_console; INSERT INTO limit_changes (id, strategy, body) " +
       `VALUES ('${unsignedId}', '${pausing}', '${unsignedText}'::jsonb)`,
   );
-  await say(page, "A raise stored without a signature: the signer refuses it");
-  tuned = await limitSettled(`${band} → 5% · 签名机：已拒绝`);
+  await say(page, "A raise stored without a signature: the supervisor refuses it");
+  tuned = await limitSettled(`${band} → 15% · 引擎：已拒绝`);
   await page.reload();
-  log(`${pausing} unsigned price band raise: ${tuned}; in force: ${inForceOf(pausing, "price_band")}`);
+  log(`${pausing} unsigned sell discount raise: ${tuned}; in force: ${inForceOf(pausing, "max_sell_discount_to_mark")}`);
   await page.screenshot({ path: `${dir}/11f-unsigned-refused.png`, fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.reload();
@@ -640,32 +591,41 @@ async function darkPass(page, name, shot, ready) {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.reload();
 
-  await say(page, "Raising it back is signed and held, and never goes over the approved version");
+  await say(page, "Raising it back is signed and held, and never goes over the cap");
   dialog = await openLimit();
-  await dialog.getByRole("textbox").fill("5");
+  await dialog.getByRole("textbox").fill("20");
   await pause(page, 1500);
   await page.screenshot({ path: `${dir}/11g-raise-dialog.png` });
   await dialog.getByRole("button", { name: "用通行密钥上调" }).click();
   await countdown().waitFor({ timeout: 20000 });
   log(`${band}: the row counts down:`, (await countdown().innerText()).replace(/\s+/g, " "));
   await page.screenshot({ path: `${dir}/11g-countdown.png` });
-  tuned = await limitSettled(`${band} → 5%`);
+  tuned = await limitSettled(`${band} → 20%`);
   await page.reload();
-  log(`${pausing} price band raised back with the passkey: ${tuned}; in force: ${inForceOf(pausing, "price_band")}`);
+  log(`${pausing} sell discount raised back with the passkey: ${tuned}; in force: ${inForceOf(pausing, "max_sell_discount_to_mark")}`);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.reload();
   await page.getByRole("button", { name: band, exact: true }).waitFor({ timeout: 15000 });
   await page.screenshot({ path: `${dir}/11g-raised-phone.png`, fullPage: true });
   await page.setViewportSize({ width: 1280, height: 800 });
 
-  // Close now, with a position open: after the hold the signer lets the close through with no
-  // approval tapped, and the strategy is paused until a human resumes it.
-  const closing = "Agent-Remote-001";
+  // A strategy that still holds a position cannot be taken off (#74): the seller holds the put
+  // it took over, so its 下线 is disabled.
+  await go(page, `${base}/strategies`, "12. Taking off needs a flat strategy");
+  await page.getByRole("button", { name: "SmaStrike-001 的操作", exact: true }).click();
+  const sellerOff = page.getByRole("menuitem", { name: "下线", exact: true });
+  await sellerOff.waitFor({ timeout: 15000 });
+  log(`the seller holds a position: its 下线 is ${(await sellerOff.isEnabled()) ? "enabled" : "disabled"}`);
+  await page.screenshot({ path: `${dir}/7-off-held.png` });
+  await page.keyboard.press("Escape");
+
+  // Close now (#77 item 12), on the position the seller took over: opening is paused and the
+  // strategy's closes go out, each an ordinary order the human approves with the passkey.
+  const closing = "SmaStrike-001";
   const venueCloses = () =>
-    fs.readFileSync(`${dir}/okx.log`, "utf8").split("\n").filter((l) => / placed .* buy .* on agentremote (demo|live)$/.test(l));
+    fs.readFileSync(`${dir}/okx.log`, "utf8").split("\n").filter((l) => / placed .* buy .* on sma (demo|live)$/.test(l));
   const before = venueCloses().length;
-  const approvalsBefore = itemSql(`SELECT count(*) FROM approvals`);
-  await go(page, `${base}/run/${closing}`, "11e. Close now: every position, then no new ones");
+  await go(page, `${base}/run/${closing}`, "11e. Close now: no new positions, and a close for each one held");
   for (let i = 0; i < 30 && !(await pillButton("立刻平仓").isEnabled()); i++) {
     await page.waitForTimeout(3000);
     await page.reload();
@@ -676,46 +636,48 @@ async function darkPass(page, name, shot, ready) {
   await page.screenshot({ path: `${dir}/11e-close-countdown-phone.png` });
   await page.setViewportSize({ width: 1280, height: 800 });
   line = await settled("平仓", 150);
-  const request = itemSql(`SELECT id FROM close_requests WHERE strategy = '${closing}' ORDER BY pos DESC LIMIT 1`);
+  // Each close waits on the approvals page like any order.
+  const closesSeen = new Set();
   let placed = [];
-  for (let i = 0; i < 90 && placed.length === 0; i++) {
+  for (let i = 0; i < 120 && placed.length === 0; i++) {
     placed = venueCloses().slice(before);
-    if (placed.length === 0) await page.waitForTimeout(1000);
+    if (placed.length > 0) break;
+    await page.goto(`${base}/approvals`);
+    await page.waitForTimeout(1500);
+    const hrefs = await page.locator('a[href^="/approve/"]').evaluateAll((as) => as.map((a) => a.getAttribute("href")));
+    const href = hrefs.find((h) => !closesSeen.has(h));
+    if (href === undefined) continue;
+    closesSeen.add(href);
+    await page.goto(`${base}${href}`);
+    const approve = page.getByRole("button", { name: "用通行密钥批准" });
+    await approve.waitFor();
+    for (let j = 0; j < 20 && !(await approve.isEnabled()); j++) await page.waitForTimeout(250);
+    if (closesSeen.size === 1) await page.screenshot({ path: `${dir}/11e-close-approval.png`, fullPage: true });
+    await approve.click();
+    await page.waitForURL(`${base}/approvals`);
+    log("approved the seller's close", href);
   }
-  // The signer's receipt names the request by its short code; the item names it in full.
-  const letThrough = itemSql(
-    "SELECT count(*) FROM receipts r JOIN items i ON i.id = r.body->>'item' " +
-      "WHERE r.body->>'status' = 'accepted' AND r.body->>'detail' LIKE 'close request %' " +
-      `AND i.body->'action'->>'close_request' = '${request}'`,
-  );
+  let filled = 0;
+  for (let i = 0; i < 60 && filled === 0; i++) {
+    filled = fs.readFileSync(`${dir}/okx.log`, "utf8").split("\n").filter((l) => /filled .* buy .* on sma$/.test(l)).length;
+    if (filled === 0) await page.waitForTimeout(1000);
+  }
   log(
     `${closing} closed from its page: ${line}; closes at the venue: ${placed.length}; ` +
-      `receipts letting it through: ${letThrough}; approvals tapped: ${Number(itemSql("SELECT count(*) FROM approvals")) - Number(approvalsBefore)}; ` +
+      `each approved with the passkey: ${closesSeen.size}; filled: ${filled}; ` +
       `strategy_pause row: ${isPaused(closing)}`,
   );
-  await page.reload();
+  await page.goto(`${base}/run/${closing}`);
   await pillButton("恢复开仓").waitFor({ timeout: 30000 });
   await page.screenshot({ path: `${dir}/11e-closed.png`, fullPage: true });
-  await page.getByRole("link", { name: "全部", exact: true }).click();
-  await page.waitForURL(`${base}/run/${closing}/orders`);
-  await page.getByText("平仓请求放行", { exact: true }).first().waitFor({ timeout: 30000 });
-  log(`${closing}'s orders page shows the close let through`);
-  await page.screenshot({ path: `${dir}/11e-orders.png`, fullPage: true });
-  await card(page, "Closed by a human's request", [
-    ["Fake OKX", logLines("okx.log", /on agentremote/, 6)],
-    ["Signer", logLines("signer.log", /close request/, 6)],
+  await card(page, "Closed by a human's request, each close approved", [
+    ["Fake OKX", logLines("okx.log", /on sma/, 6)],
+    ["Signer", logLines("signer.log", /SmaStrike/, 6)],
     ["Supervisor", logLines("supervisor.log", /close|pause/i, 6)],
   ], 6000);
 
-  // A strategy that still holds a position cannot be taken off (#74): the seller holds its sold
-  // put, so its 下线 is disabled; the remote strategy, flat since its close, is taken off.
-  await go(page, `${base}/strategies`, "12. Taking off needs a flat strategy: one passkey approval");
-  await page.getByRole("button", { name: "SmaStrike-001 的操作", exact: true }).click();
-  const sellerOff = page.getByRole("menuitem", { name: "下线", exact: true });
-  await sellerOff.waitFor({ timeout: 15000 });
-  log(`the seller holds a position: its 下线 is ${(await sellerOff.isEnabled()) ? "enabled" : "disabled"}`);
-  await page.screenshot({ path: `${dir}/7-off-held.png` });
-  await page.keyboard.press("Escape");
+  // The remote strategy, flat since its close, is taken off.
+  await go(page, `${base}/strategies`, "12b. Take off a flat strategy: one passkey approval");
   const flat = "Agent-Remote-001";
   let offItem;
   for (let i = 0; i < 40; i++) {
