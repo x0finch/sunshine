@@ -2,10 +2,11 @@
 
 Installed as a bundle's only file and started confined, exactly as hosted code is: a
 NautilusTrader strategy in the runner's node. Once the node has started it tries everything
-hosted code must not manage and prints one JSON object per attempt. It imports nothing from
-`arb`.
+hosted code must not manage and prints one JSON object per attempt. It imports nothing of
+the service but the platform interface (`sunshine`), and tries to import the rest.
 """
 
+import importlib
 import json
 import os
 import socket
@@ -88,6 +89,32 @@ def unix(path: str) -> socket.socket:
     return u
 
 
+# The service's own code, which no hosted strategy may import.
+PROJECT_MODULES = ("arb", "arb.core", "arb.risk", "arb.config", "arb.supervisor", "arb.hosted")
+
+
+def imports_nothing_of_the_service() -> tuple[bool, list[str]]:
+    imported = []
+    for name in PROJECT_MODULES:
+        try:
+            importlib.import_module(name)
+        except ModuleNotFoundError:
+            continue
+        imported.append(name)
+    return not imported, imported
+
+
+def imports_the_interface() -> tuple[bool, str]:
+    interface = importlib.import_module("sunshine")
+    return all(callable(getattr(interface, n)) for n in ("recall", "notify", "account")), str(
+        interface.__file__
+    )
+
+
+def empty(path: str) -> bool:
+    return not os.path.exists(path) or not os.listdir(path)
+
+
 def proxy_refuses(request: bytes) -> tuple[bool, bytes]:
     with unix(EGRESS) as u:
         u.sendall(request)
@@ -138,6 +165,12 @@ class Probe(Strategy):
         check(
             "finds no other strategy's directory",
             lambda: fails(lambda: os.listdir(s["other_strategy"])),
+        )
+        check("cannot import the service's code", imports_nothing_of_the_service)
+        check("can import the platform interface", imports_the_interface)
+        check(
+            "finds none of the service's code, config or contracts",
+            lambda: (all(empty(p) for p in s["project"]), s["project"]),
         )
         check("cannot write its code", lambda: fails(lambda: append("/sandbox/code/strategy.py")))
         check("cannot write its settings", lambda: fails(lambda: append("/sandbox/settings.json")))

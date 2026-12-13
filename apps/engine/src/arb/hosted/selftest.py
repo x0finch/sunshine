@@ -269,6 +269,10 @@ def run_probe(cg: Cgroups, base: Path, okx: FakeOkx) -> None:
         "tcp_port": tcp.getsockname()[1],
         "abstract": "sunshine-selftest",
         "socket_file": socket_file,
+        "project": [
+            str(sandbox.SOURCE / "arb"),
+            *(str(p) for p in sandbox.PROJECT_FILES),
+        ],
     }
     probe = start(
         cg,
