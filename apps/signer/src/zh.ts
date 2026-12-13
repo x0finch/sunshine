@@ -2,7 +2,6 @@
 // own in obs/zh.py. Built only from what the signer itself checked, never from item-store text.
 import type { NoticeKind } from "./order.ts";
 import type { Decision } from "./registration.ts";
-import { shortCode } from "./shortcode.ts";
 import type { ItemBody, Order } from "./types.ts";
 
 const SIDE = { buy: "买入", sell: "卖出" } as const;
@@ -98,15 +97,15 @@ const holdLine = (holdSeconds: number) => `${holdSeconds} 秒后生效，可撤�
 
 /**
  * A strategy registration in one sentence: never any key material, only what the signer itself
- * checked: the manifest's and the code's short codes, the trade key's fingerprint and the uid.
+ * checked: the trade key's fingerprint and the uid. The request's own code ties it to the
+ * outcome message that follows.
  */
 export function registrationConfirm(code: string, d: Decision, holdSeconds: number): string {
   if (d.action === "disable") {
-    return `停用 ${d.strategy}（策略描述 ${shortCode(d.manifestHash)} · ${code}），${holdLine(holdSeconds)}。`;
+    return `停用 ${d.strategy}（${code}），${holdLine(holdSeconds)}。`;
   }
-  const m = d.manifest;
-  const codePart = m.code === undefined ? "远程策略" : `代码 ${shortCode(m.code.hash)}`;
-  return `启用 ${d.strategy}（${envName(d.env)}）：策略描述 ${shortCode(d.manifestHash)}，${codePart}，交易密钥 ${d.tradeKey.slice(0, 12)}，子账户 UID ${d.uid}（${code}），${holdLine(holdSeconds)}。`;
+  const kind = d.manifest.code === undefined ? "远程策略，" : "";
+  return `启用 ${d.strategy}（${envName(d.env)}）：${kind}交易密钥 ${d.tradeKey.slice(0, 12)}，子账户 UID ${d.uid}（${code}），${holdLine(holdSeconds)}。`;
 }
 
 export const resumeConfirm = (code: string, seen: string, holdSeconds: number) =>

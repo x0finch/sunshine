@@ -31,11 +31,6 @@ describe("a first hosted version", () => {
       ["strategy.py", "added"],
     ]);
     expect(r!.files![1]!.text).toBe(BUNDLE.files["strategy.py"]);
-    // The codes the signer's Telegram confirmation shows as 策略描述 and 代码.
-    expect(r!.codes).toEqual({
-      manifest: shortCode(hashOf(m)),
-      code: shortCode(hashOf(BUNDLE)),
-    });
   });
 });
 
@@ -170,5 +165,4 @@ test("a remote version has no code", async () => {
   const r = await open(e.manifest(m));
   expect(r?.blocked).toEqual([]);
   expect(r?.files).toBeNull();
-  expect(r?.codes.code).toBeNull();
 });

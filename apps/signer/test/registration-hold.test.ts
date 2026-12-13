@@ -3,7 +3,6 @@
 import { generateKeyPairSync } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 import { clientOrderId } from "../src/codec.ts";
-import { manifestHash } from "../src/contracts.ts";
 import { shortCode } from "../src/shortcode.ts";
 import type { Signer } from "../src/signer.ts";
 import { MANIFEST, TRADE_KEY, UID, order, rawHex, strategyKey, world } from "./helpers/world.ts";
@@ -57,7 +56,7 @@ describe("an enable", () => {
       .filter((c) => c.params.reply_markup !== undefined)
       .map((c) => String(c.params.text));
     expect(confirmations).toEqual([
-      `启用 SmaStrike-001（模拟盘）：策略描述 ${shortCode(manifestHash(MANIFEST))}，远程策略，交易密钥 ${TRADE_KEY.slice(0, 12)}，子账户 UID ${UID}（${shortCode(reg)}），10 秒后生效，可撤销或立即生效。`,
+      `启用 SmaStrike-001（模拟盘）：远程策略，交易密钥 ${TRADE_KEY.slice(0, 12)}，子账户 UID ${UID}（${shortCode(reg)}），10 秒后生效，可撤销或立即生效。`,
     ]);
     for (const text of confirmations) expect(text).not.toContain(rawHex(strategyKey));
   });

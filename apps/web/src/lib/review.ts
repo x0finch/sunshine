@@ -8,7 +8,6 @@ import { itemHash } from "./item-hash";
 import type { StrategyState } from "./strategy-state";
 import type { Json } from "./json";
 import { manifestChanges, readManifest, type Change, type Manifest } from "./manifest";
-import { shortCode } from "./short-code";
 
 export interface StoredManifest {
   hash: string;
@@ -70,7 +69,6 @@ export interface Review {
   /** Null for a strategy's first version or for the approved version itself. */
   changes: Change[] | null;
   files: FileDiff[] | null;
-  codes: { manifest: string; code: string | null };
 }
 
 const HASH = /^[0-9a-f]{64}$/;
@@ -139,9 +137,5 @@ export async function review(pageHash: string, input: ReviewInput): Promise<Revi
     isApproved,
     changes: approved === null ? null : manifestChanges(manifest, approved),
     files: fileDiffs,
-    codes: {
-      manifest: shortCode(hash),
-      code: manifest.code === undefined ? null : shortCode(manifest.code.hash),
-    },
   };
 }
