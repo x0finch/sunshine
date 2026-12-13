@@ -1603,6 +1603,32 @@ def test_limits_set_on_the_parameter_page_reach_the_gate_and_never_pass_their_ca
     assert p.desk.handle(_request("open-0004", sell())).status == "refused"
 
 
+def test_limits_lowered_to_nothing_stop_opens_but_never_a_close_or_a_forced_close(
+    world: FakeWorld,
+) -> None:
+    items, tables = MemoryItemTables(), MemoryWardenTables()
+    p = _process(world, items)
+    t = Trusted(p.desk, p.broker, False, _account(world, p.desk), p.guard, gate=p.gate)
+    t = dataclasses.replace(t, tables=tables)
+    _filled_open(world, items, p, "open-0001")
+    world.fill(PUT, Decimal(-1))
+    # Lowerings apply unsigned: no order a day, and no buy above the mark (0.0155).
+    tables.set_limits = {"max_orders_per_day": Decimal(0), "max_buy_premium_to_mark": Decimal(0)}
+    follow(t)
+    refused = p.desk.handle(_request("open-0002", sell()))
+    assert refused.status == "refused" and "daily order cap reached" in refused.detail
+    close = p.desk.handle(_request("close-0001", _close("0.016")))
+    assert close.status == "submitted" and close.order_id is not None
+    items.sign("filled", close.order_id, fill={"size": "1", "avg_price": "0.016"})
+    p.broker.refresh()
+    world.fill(PUT, Decimal(1))
+    beside = _beside(world, p, tables)
+    tables.close_requests.append(CloseAsked("operator:alice"))
+    beside.round(NOW)
+    assert p.events.alerts[-1] == "forced close: operator request by operator:alice"
+    assert [a["kind"] for a in _actions(items)] == ["open", "close", "close"]
+
+
 class _Running:
     """A strategy as the lifecycle actor sees it on the node."""
 

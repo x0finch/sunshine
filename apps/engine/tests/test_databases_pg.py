@@ -347,7 +347,7 @@ def test_a_strategy_process_role_keeps_its_risk_state_and_reaches_nothing_else(
     heads.remember_head(ChainHead(4, "r-4"))
     assert (
         store.get_decision(NOW.date()),
-        store.count_orders(NOW.date()),
+        store.count_opens(NOW.date()),
         store.get_trading_state()[0],
         heads.known_head(),
     ) == (

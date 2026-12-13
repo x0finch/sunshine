@@ -283,7 +283,11 @@ may set: 卖出名义价值上限 (`max_leverage`), 每日新开仓次数 (`max_
 买价高于标记价上限 (`max_buy_premium_to_mark`). Each shows its cap, the value of
 `config/risk.yaml` in the release, and the value in force. A lower value applies at once with
 no passkey; raising one, never above its cap, needs your passkey and its hold. The risk gate
-applies the lower of the value in force and the cap. A new enable starts from the caps.
+applies the lower of the value in force and the cap. A new enable starts from the caps. No
+value set here can keep a close back, so a lowering never strands a position: 每日下单数
+counts and limits opening orders only, and a close (the strategy's own or the warden's forced
+close) is priced against the cap of 买价高于标记价上限 in `config/risk.yaml`, never a lower
+value; since every buy is a close, a value set below that cap changes nothing today.
 
 **下线** (take off), in the strategy's **⋯** menu on **策略**, asks for confirmation in a dialog;
 its **用通行密钥下线** (take off with passkey) revokes the item key at the
@@ -753,7 +757,7 @@ it to its node with `ImportableStrategyConfig`, as the built-in strategies are l
   tightens, with the limits of the strategy's parameter page. When the monitor calls
   for a forced close, the warden cancels the strategy's working orders and buys each short
   back itself, through the same gate and `OrderRouter`: one order at a time, each waiting
-  for your approval like any other, at the ask but never above mark plus
+  for your approval like any other, at the ask but never above mark plus the risk file's
   `max_buy_premium_to_mark`. A close
   waiting for its approval is never repriced, so a human approving it never has it voided
   under them; once the signing machine has sent it, it follows the ask at most every 30

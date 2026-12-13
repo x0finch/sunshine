@@ -42,11 +42,13 @@ class MirroredStore:
             record = self._durable.get_decision(day)
             if record is not None:
                 self._memory.save_decision(record)
-        for cycle_id in self._durable.open_cycles(today):
+        cycles = sorted(self._durable.open_cycles(today))
+        for cycle_id in cycles:
             self._memory.record_order(today, cycle_id, Intent.SELL_OPEN)
-        extra = self._durable.count_orders(today) - self._memory.count_orders(today)
-        for _ in range(max(extra, 0)):
-            self._memory.record_order(today, "", Intent.BUY_CLOSE)
+        # Reprices of an open count as opens too; they belong to a cycle already known.
+        extra = self._durable.count_opens(today) - self._memory.count_opens(today)
+        for _ in range(max(extra, 0) if cycles else 0):
+            self._memory.record_order(today, cycles[0], Intent.SELL_OPEN)
         self._memory.set_trading_state(*self._durable.get_trading_state())
         for strategy, values in self._durable.param_overrides().items():
             for key, value in values.items():
@@ -102,8 +104,8 @@ class MirroredStore:
         self._memory.record_order(day, cycle_id, intent)
         self._queue.put(lambda: self._durable.record_order(day, cycle_id, intent))
 
-    def count_orders(self, day: date) -> int:
-        return self._memory.count_orders(day)
+    def count_opens(self, day: date) -> int:
+        return self._memory.count_opens(day)
 
     def open_cycles(self, day: date) -> set[str]:
         return self._memory.open_cycles(day)
