@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://sunshine.local/contracts/library_key.schema.json",
   "title": "A human's request to add a key to the key library, or to remove one",
-  "description": "The body's id (SHA-256 of its RFC 8785 encoding) is the passkey challenge. A library key belongs to no strategy: a key binding points a strategy's slot at it. The human chooses trade or read-only when adding, and that choice is the recipient: a trade key is sealed to the signer, a read-only key to the supervisor, never to both. The recipient checks the envelope's hash and recipient against the body, opens it, refuses it unless the SHA-256 of its API key is `key_id`, and asks the venue whether the key fits (docs in contracts/README.md). A remove names the key and its holder and carries no envelope.",
+  "description": "The body's id (SHA-256 of its RFC 8785 encoding) is the passkey challenge. A library key belongs to no strategy until an enable names it. The human chooses trade or read-only when adding, and that choice is the recipient: a trade key is sealed to the signer, a read-only key to the supervisor, never to both. The recipient checks the envelope's hash and recipient against the body, opens it, refuses it unless the SHA-256 of its API key is `key_id`, and asks the venue whether the key fits (docs in contracts/README.md). A remove names the key and its holder and carries no envelope.",
   "type": "object",
   "oneOf": [{ "$ref": "#/$defs/add_request" }, { "$ref": "#/$defs/remove_request" }],
   "$defs": {

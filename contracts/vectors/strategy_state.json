@@ -1,5 +1,5 @@
 {
-  "description": "Facts to a strategy's state, per contracts/strategy_states.json. Each implementation reproduces every case: `state`; `slots`, the slots it waits for (empty for any other state); `hold_ends` for held and `reason` for refused, absent otherwise.",
+  "description": "Facts to a strategy's state, per contracts/strategy_states.json. Each implementation reproduces every case: `state`; `hold_ends` for held and `reason` for refused, absent otherwise; `runs`.",
   "cases": [
     {
       "name": "a new strategy with nothing asked is a draft",
@@ -8,39 +8,9 @@
         "approved": null,
         "requests": [],
         "registration": null,
-        "approval": null,
-        "read_slots": [],
-        "read_keys": [],
-        "read_bindings": {},
-        "trade_slots": [],
-        "trade_receipts": []
+        "approval": null
       },
       "state": "draft",
-      "slots": [],
-      "runs": false
-    },
-    {
-      "name": "a request naming a version that does not follow the approved one leaves it a draft",
-      "facts": {
-        "enabled": false,
-        "approved": null,
-        "requests": [
-          {
-            "manifest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-            "previous": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-            "requested_at": "2026-12-08T08:50:00Z"
-          }
-        ],
-        "registration": null,
-        "approval": null,
-        "read_slots": [],
-        "read_keys": [],
-        "read_bindings": {},
-        "trade_slots": [],
-        "trade_receipts": []
-      },
-      "state": "draft",
-      "slots": [],
       "runs": false
     },
     {
@@ -51,20 +21,13 @@
         "requests": [
           {
             "manifest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-            "previous": null,
             "requested_at": "2026-12-08T08:50:00Z"
           }
         ],
         "registration": null,
-        "approval": null,
-        "read_slots": [],
-        "read_keys": [],
-        "read_bindings": {},
-        "trade_slots": [],
-        "trade_receipts": []
+        "approval": null
       },
       "state": "enable_requested",
-      "slots": [],
       "runs": false
     },
     {
@@ -75,7 +38,6 @@
         "requests": [
           {
             "manifest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-            "previous": null,
             "requested_at": "2026-12-08T08:50:00Z"
           }
         ],
@@ -85,15 +47,9 @@
           "submitted_at": "2026-12-08T08:59:58Z",
           "decision": null
         },
-        "approval": null,
-        "read_slots": [],
-        "read_keys": [],
-        "read_bindings": {},
-        "trade_slots": [],
-        "trade_receipts": []
+        "approval": null
       },
       "state": "enable_requested",
-      "slots": [],
       "runs": false
     },
     {
@@ -104,7 +60,6 @@
         "requests": [
           {
             "manifest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-            "previous": null,
             "requested_at": "2026-12-08T08:50:00Z"
           }
         ],
@@ -117,20 +72,14 @@
             "hold_ends": "2026-12-08T09:00:10Z"
           }
         },
-        "approval": null,
-        "read_slots": [],
-        "read_keys": [],
-        "read_bindings": {},
-        "trade_slots": [],
-        "trade_receipts": []
+        "approval": null
       },
       "state": "held",
-      "slots": [],
       "hold_ends": "2026-12-08T09:00:10Z",
       "runs": false
     },
     {
-      "name": "in its hold even once the supervisor applied it and keys are missing",
+      "name": "in its hold even once the supervisor applied it",
       "facts": {
         "enabled": true,
         "approved": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -147,20 +96,14 @@
         "approval": {
           "status": "held",
           "hold_ends": "2026-12-08T09:00:10Z"
-        },
-        "read_slots": ["main-read"],
-        "read_keys": [],
-        "read_bindings": {},
-        "trade_slots": ["main-trade"],
-        "trade_receipts": []
+        }
       },
       "state": "held",
-      "slots": [],
       "hold_ends": "2026-12-08T09:00:10Z",
       "runs": true
     },
     {
-      "name": "applied with no key yet: waits for the read slot, then the trade slot",
+      "name": "approved and applied, it runs",
       "facts": {
         "enabled": true,
         "approved": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -177,326 +120,9 @@
         "approval": {
           "status": "applied",
           "detail": "S is live on sma"
-        },
-        "read_slots": ["main-read"],
-        "read_keys": [],
-        "read_bindings": {},
-        "trade_slots": ["main-trade"],
-        "trade_receipts": []
-      },
-      "state": "waiting_for_keys",
-      "slots": ["main-read", "main-trade"],
-      "runs": true
-    },
-    {
-      "name": "only the trade key missing: the trade slot is named",
-      "facts": {
-        "enabled": true,
-        "approved": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "requests": [],
-        "registration": {
-          "action": "enable",
-          "manifest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-          "submitted_at": "2026-12-08T08:00:00Z",
-          "decision": {
-            "status": "applied",
-            "detail": "S is live on sma"
-          }
-        },
-        "approval": {
-          "status": "applied",
-          "detail": "S is live on sma"
-        },
-        "read_slots": ["main-read"],
-        "read_keys": ["main-read"],
-        "read_bindings": {},
-        "trade_slots": ["main-trade"],
-        "trade_receipts": []
-      },
-      "state": "waiting_for_keys",
-      "slots": ["main-trade"],
-      "runs": true
-    },
-    {
-      "name": "only the read key missing",
-      "facts": {
-        "enabled": true,
-        "approved": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "requests": [],
-        "registration": {
-          "action": "enable",
-          "manifest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-          "submitted_at": "2026-12-08T08:00:00Z",
-          "decision": {
-            "status": "applied",
-            "detail": "S is live on sma"
-          }
-        },
-        "approval": {
-          "status": "applied",
-          "detail": "S is live on sma"
-        },
-        "read_slots": ["main-read", "alt-read"],
-        "read_keys": ["main-read"],
-        "read_bindings": {},
-        "trade_slots": ["main-trade"],
-        "trade_receipts": [
-          {
-            "slot": "main-trade",
-            "status": "applied",
-            "detail": "stored"
-          }
-        ]
-      },
-      "state": "waiting_for_keys",
-      "slots": ["alt-read"],
-      "runs": true
-    },
-    {
-      "name": "approved, applied and every key entered, it runs",
-      "facts": {
-        "enabled": true,
-        "approved": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "requests": [],
-        "registration": {
-          "action": "enable",
-          "manifest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-          "submitted_at": "2026-12-08T08:00:00Z",
-          "decision": {
-            "status": "applied",
-            "detail": "S is live on sma"
-          }
-        },
-        "approval": {
-          "status": "applied",
-          "detail": "S is live on sma"
-        },
-        "read_slots": ["main-read"],
-        "read_keys": ["main-read"],
-        "read_bindings": {},
-        "trade_slots": ["main-trade"],
-        "trade_receipts": [
-          {
-            "slot": "main-trade",
-            "status": "applied",
-            "detail": "stored"
-          }
-        ]
+        }
       },
       "state": "running",
-      "slots": [],
-      "runs": true
-    },
-    {
-      "name": "a read slot bound to a library key needs no version 2 key",
-      "facts": {
-        "enabled": true,
-        "approved": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "requests": [],
-        "registration": {
-          "action": "enable",
-          "manifest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-          "submitted_at": "2026-12-08T08:00:00Z",
-          "decision": {
-            "status": "applied",
-            "detail": "S is live on sma"
-          }
-        },
-        "approval": {
-          "status": "applied",
-          "detail": "S is live on sma"
-        },
-        "read_slots": ["main-read"],
-        "read_keys": [],
-        "read_bindings": {
-          "main-read": true
-        },
-        "trade_slots": ["main-trade"],
-        "trade_receipts": [
-          {
-            "slot": "main-trade",
-            "status": "applied",
-            "detail": "stored"
-          }
-        ]
-      },
-      "state": "running",
-      "slots": [],
-      "runs": true
-    },
-    {
-      "name": "a read slot whose binding ended waits, its version 2 key unused",
-      "facts": {
-        "enabled": true,
-        "approved": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "requests": [],
-        "registration": {
-          "action": "enable",
-          "manifest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-          "submitted_at": "2026-12-08T08:00:00Z",
-          "decision": {
-            "status": "applied",
-            "detail": "S is live on sma"
-          }
-        },
-        "approval": {
-          "status": "applied",
-          "detail": "S is live on sma"
-        },
-        "read_slots": ["main-read"],
-        "read_keys": ["main-read"],
-        "read_bindings": {
-          "main-read": false
-        },
-        "trade_slots": ["main-trade"],
-        "trade_receipts": [
-          {
-            "slot": "main-trade",
-            "status": "applied",
-            "detail": "stored"
-          }
-        ]
-      },
-      "state": "waiting_for_keys",
-      "slots": ["main-read"],
-      "runs": true
-    },
-    {
-      "name": "a trade slot whose binding ended waits again",
-      "facts": {
-        "enabled": true,
-        "approved": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "requests": [],
-        "registration": {
-          "action": "enable",
-          "manifest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-          "submitted_at": "2026-12-08T08:00:00Z",
-          "decision": {
-            "status": "applied",
-            "detail": "S is live on sma"
-          }
-        },
-        "approval": {
-          "status": "applied",
-          "detail": "S is live on sma"
-        },
-        "read_slots": ["main-read"],
-        "read_keys": ["main-read"],
-        "read_bindings": {},
-        "trade_slots": ["main-trade"],
-        "trade_receipts": [
-          {
-            "slot": "main-trade",
-            "status": "held"
-          },
-          {
-            "slot": "main-trade",
-            "status": "applied",
-            "detail": "trade key 1bd7ab77b93b bound to main-trade"
-          },
-          {
-            "slot": "main-trade",
-            "status": "undone",
-            "detail": "unbound: the venue refused the key: the key can withdraw"
-          }
-        ]
-      },
-      "state": "waiting_for_keys",
-      "slots": ["main-trade"],
-      "runs": true
-    },
-    {
-      "name": "a trade binding undone in its hold leaves the key applied before",
-      "facts": {
-        "enabled": true,
-        "approved": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "requests": [],
-        "registration": {
-          "action": "enable",
-          "manifest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-          "submitted_at": "2026-12-08T08:00:00Z",
-          "decision": {
-            "status": "applied",
-            "detail": "S is live on sma"
-          }
-        },
-        "approval": {
-          "status": "applied",
-          "detail": "S is live on sma"
-        },
-        "read_slots": ["main-read"],
-        "read_keys": ["main-read"],
-        "read_bindings": {},
-        "trade_slots": ["main-trade"],
-        "trade_receipts": [
-          {
-            "slot": "main-trade",
-            "status": "applied",
-            "detail": "stored"
-          },
-          {
-            "slot": "main-trade",
-            "status": "held"
-          },
-          {
-            "slot": "main-trade",
-            "status": "undone",
-            "detail": "undone in Telegram"
-          }
-        ]
-      },
-      "state": "running",
-      "slots": [],
-      "runs": true
-    },
-    {
-      "name": "bound again after an unbinding, it runs",
-      "facts": {
-        "enabled": true,
-        "approved": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "requests": [],
-        "registration": {
-          "action": "enable",
-          "manifest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-          "submitted_at": "2026-12-08T08:00:00Z",
-          "decision": {
-            "status": "applied",
-            "detail": "S is live on sma"
-          }
-        },
-        "approval": {
-          "status": "applied",
-          "detail": "S is live on sma"
-        },
-        "read_slots": ["main-read"],
-        "read_keys": ["main-read"],
-        "read_bindings": {},
-        "trade_slots": ["main-trade"],
-        "trade_receipts": [
-          {
-            "slot": "main-trade",
-            "status": "applied",
-            "detail": "trade key 1bd7ab77b93b bound to main-trade"
-          },
-          {
-            "slot": "main-trade",
-            "status": "undone",
-            "detail": "unbound: the key was removed from the library"
-          },
-          {
-            "slot": "main-trade",
-            "status": "refused",
-            "detail": "expired"
-          },
-          {
-            "slot": "main-trade",
-            "status": "applied",
-            "detail": "trade key 7c11f0e5a2b9 bound to main-trade"
-          }
-        ]
-      },
-      "state": "running",
-      "slots": [],
       "runs": true
     },
     {
@@ -511,21 +137,9 @@
           "submitted_at": "2026-12-08T08:00:00Z",
           "decision": null
         },
-        "approval": null,
-        "read_slots": ["main-read"],
-        "read_keys": ["main-read"],
-        "read_bindings": {},
-        "trade_slots": ["main-trade"],
-        "trade_receipts": [
-          {
-            "slot": "main-trade",
-            "status": "applied",
-            "detail": "stored"
-          }
-        ]
+        "approval": null
       },
       "state": "running",
-      "slots": [],
       "runs": false
     },
     {
@@ -536,12 +150,10 @@
         "requests": [
           {
             "manifest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-            "previous": null,
             "requested_at": "2026-12-08T07:50:00Z"
           },
           {
             "manifest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-            "previous": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "requested_at": "2026-12-08T08:30:00Z"
           }
         ],
@@ -557,62 +169,9 @@
         "approval": {
           "status": "applied",
           "detail": "S is live on sma"
-        },
-        "read_slots": ["main-read"],
-        "read_keys": ["main-read"],
-        "read_bindings": {},
-        "trade_slots": ["main-trade"],
-        "trade_receipts": [
-          {
-            "slot": "main-trade",
-            "status": "applied",
-            "detail": "stored"
-          }
-        ]
+        }
       },
       "state": "new_version",
-      "slots": [],
-      "runs": true
-    },
-    {
-      "name": "a newer version asked for while keys are missing: the keys come first",
-      "facts": {
-        "enabled": true,
-        "approved": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "requests": [
-          {
-            "manifest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-            "previous": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-            "requested_at": "2026-12-08T08:30:00Z"
-          }
-        ],
-        "registration": {
-          "action": "enable",
-          "manifest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-          "submitted_at": "2026-12-08T08:00:00Z",
-          "decision": {
-            "status": "applied",
-            "detail": "S is live on sma"
-          }
-        },
-        "approval": {
-          "status": "applied",
-          "detail": "S is live on sma"
-        },
-        "read_slots": ["main-read"],
-        "read_keys": [],
-        "read_bindings": {},
-        "trade_slots": ["main-trade"],
-        "trade_receipts": [
-          {
-            "slot": "main-trade",
-            "status": "applied",
-            "detail": "stored"
-          }
-        ]
-      },
-      "state": "waiting_for_keys",
-      "slots": ["main-read"],
       "runs": true
     },
     {
@@ -631,21 +190,9 @@
         },
         "approval": {
           "status": "undone"
-        },
-        "read_slots": ["main-read"],
-        "read_keys": ["main-read"],
-        "read_bindings": {},
-        "trade_slots": ["main-trade"],
-        "trade_receipts": [
-          {
-            "slot": "main-trade",
-            "status": "applied",
-            "detail": "stored"
-          }
-        ]
+        }
       },
       "state": "taken_off",
-      "slots": [],
       "runs": false
     },
     {
@@ -666,21 +213,9 @@
         "approval": {
           "status": "refused",
           "detail": "expired"
-        },
-        "read_slots": ["main-read"],
-        "read_keys": ["main-read"],
-        "read_bindings": {},
-        "trade_slots": ["main-trade"],
-        "trade_receipts": [
-          {
-            "slot": "main-trade",
-            "status": "applied",
-            "detail": "stored"
-          }
-        ]
+        }
       },
       "state": "refused",
-      "slots": [],
       "reason": "expired",
       "runs": false
     },
@@ -692,7 +227,6 @@
         "requests": [
           {
             "manifest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-            "previous": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "requested_at": "2026-12-08T08:30:00Z"
           }
         ],
@@ -707,21 +241,9 @@
         },
         "approval": {
           "status": "applied"
-        },
-        "read_slots": ["main-read"],
-        "read_keys": ["main-read"],
-        "read_bindings": {},
-        "trade_slots": ["main-trade"],
-        "trade_receipts": [
-          {
-            "slot": "main-trade",
-            "status": "applied",
-            "detail": "stored"
-          }
-        ]
+        }
       },
       "state": "new_version",
-      "slots": [],
       "runs": true
     },
     {
@@ -739,15 +261,9 @@
             "detail": "S is off"
           }
         },
-        "approval": null,
-        "read_slots": [],
-        "read_keys": [],
-        "read_bindings": {},
-        "trade_slots": [],
-        "trade_receipts": []
+        "approval": null
       },
       "state": "taken_off",
-      "slots": [],
       "runs": false
     },
     {
@@ -765,15 +281,9 @@
             "hold_ends": "2026-12-08T08:30:10Z"
           }
         },
-        "approval": null,
-        "read_slots": [],
-        "read_keys": [],
-        "read_bindings": {},
-        "trade_slots": [],
-        "trade_receipts": []
+        "approval": null
       },
       "state": "taken_off",
-      "slots": [],
       "runs": false
     },
     {
@@ -784,7 +294,6 @@
         "requests": [
           {
             "manifest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-            "previous": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "requested_at": "2026-12-08T08:40:00Z"
           }
         ],
@@ -796,15 +305,9 @@
             "status": "applied"
           }
         },
-        "approval": null,
-        "read_slots": [],
-        "read_keys": [],
-        "read_bindings": {},
-        "trade_slots": [],
-        "trade_receipts": []
+        "approval": null
       },
       "state": "enable_requested",
-      "slots": [],
       "runs": false
     },
     {
@@ -815,7 +318,6 @@
         "requests": [
           {
             "manifest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-            "previous": null,
             "requested_at": "2026-12-08T08:40:00Z"
           }
         ],
@@ -828,15 +330,9 @@
             "detail": "passkey did not verify"
           }
         },
-        "approval": null,
-        "read_slots": [],
-        "read_keys": [],
-        "read_bindings": {},
-        "trade_slots": [],
-        "trade_receipts": []
+        "approval": null
       },
       "state": "refused",
-      "slots": [],
       "reason": "passkey did not verify",
       "runs": false
     },
@@ -848,12 +344,10 @@
         "requests": [
           {
             "manifest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-            "previous": null,
             "requested_at": "2026-12-08T08:40:00Z"
           },
           {
             "manifest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-            "previous": null,
             "requested_at": "2026-12-08T08:58:00Z"
           }
         ],
@@ -866,15 +360,9 @@
             "detail": "expired"
           }
         },
-        "approval": null,
-        "read_slots": [],
-        "read_keys": [],
-        "read_bindings": {},
-        "trade_slots": [],
-        "trade_receipts": []
+        "approval": null
       },
       "state": "enable_requested",
-      "slots": [],
       "runs": false
     },
     {
@@ -885,7 +373,6 @@
         "requests": [
           {
             "manifest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-            "previous": null,
             "requested_at": "2026-12-08T08:40:00Z"
           }
         ],
@@ -897,15 +384,9 @@
             "status": "undone"
           }
         },
-        "approval": null,
-        "read_slots": [],
-        "read_keys": [],
-        "read_bindings": {},
-        "trade_slots": [],
-        "trade_receipts": []
+        "approval": null
       },
       "state": "enable_requested",
-      "slots": [],
       "runs": false
     },
     {
@@ -922,16 +403,42 @@
         },
         "approval": {
           "status": "undone"
-        },
-        "read_slots": [],
-        "read_keys": [],
-        "read_bindings": {},
-        "trade_slots": [],
-        "trade_receipts": []
+        }
       },
       "state": "taken_off",
-      "slots": [],
       "runs": false
+    },
+    {
+      "name": "the version it asked for last is approved: an older request is no longer open",
+      "facts": {
+        "enabled": true,
+        "approved": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "requests": [
+          {
+            "manifest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "requested_at": "2026-12-08T07:50:00Z"
+          },
+          {
+            "manifest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "requested_at": "2026-12-08T08:30:00Z"
+          }
+        ],
+        "registration": {
+          "action": "enable",
+          "manifest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "submitted_at": "2026-12-08T08:00:00Z",
+          "decision": {
+            "status": "applied",
+            "detail": "S is live on sma"
+          }
+        },
+        "approval": {
+          "status": "applied",
+          "detail": "S is live on sma"
+        }
+      },
+      "state": "running",
+      "runs": true
     }
   ]
 }
