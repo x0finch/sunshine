@@ -84,9 +84,10 @@ function Item(props: {
   return (
     <>
       <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <span className="flex min-w-0 items-center gap-2">
-          <span className="truncate text-base font-medium">{props.title}</span>
-          <span className="shrink-0">{props.kind}</span>
+        {/* The title wraps rather than hide what an order does; the tag follows its last word. */}
+        <span className="text-base font-medium break-words">
+          {props.title}
+          <span className="ml-2 inline-block align-middle">{props.kind}</span>
         </span>
         <span className="truncate text-sm text-muted-foreground">
           {props.meta}
