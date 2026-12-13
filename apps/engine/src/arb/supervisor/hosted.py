@@ -149,8 +149,6 @@ class HostedLauncher:
                 "HOSTED_ENTRY": run.manifest["code"]["entry"],
                 # Which venue and option families the node loads: the risk file's.
                 **node_terms(),
-                # The code starts in its own directory, not the image's.
-                "ARB_CONFIG_DIR": str(CONFIG_DIR.resolve()),
                 # The name hosted code has always read its environment under.
                 "ARB_ENV": strategy.env,
                 **self._read_key(strategy),

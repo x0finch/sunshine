@@ -16,7 +16,7 @@ from arb.risk.router import Routed
 
 
 class Orders(Protocol):
-    """Where the cycle's orders go: the `OrderRouter`, or a hosted node's own orders."""
+    """Where the cycle's orders go: the `OrderRouter`."""
 
     def submit(self, intent: OrderIntent, now: datetime) -> Routed | Rejection: ...
     def cancel(self, order_id: str, request_id: str | None = None) -> None: ...
@@ -67,18 +67,11 @@ class DailyCycle:
         params_source: Callable[[], StrategyParams] | None = None,
         paused: Callable[[], bool] = lambda: False,
         on_opened: Callable[[], None] = lambda: None,
-        placement_reported: bool = False,
-        reread: Callable[[bool], None] = lambda deciding: None,
     ) -> None:
         self._params = params
         self._params_source = params_source
         self._paused = paused
         self._on_opened = on_opened
-        # The host reports when an order reaches the venue (`on_order_placed`): see Chaser.
-        self._placement_reported = placement_reported
-        # Asks the host to read its positions again before a decision (True) or while it
-        # waits for one to go (False): what it holds may have changed without its orders.
-        self._reread = reread
         self._chaser_params = chaser_params
         self._market = market
         self._router = router
@@ -106,7 +99,6 @@ class DailyCycle:
         if self.phase is Phase.PENDING:
             self._evaluate(now)
         elif self.phase in (Phase.AWAIT_SETTLEMENT, Phase.AWAIT_FLAT):
-            self._reread(False)
             if self._market.position() is None:
                 self.phase = Phase.PENDING
                 self._evaluate(now)
@@ -150,7 +142,6 @@ class DailyCycle:
                 self._events.alert("daily decision is waiting for market data")
             return
 
-        self._reread(True)
         decision = decide(day, history, self._market.position(), quotes, equity, self._params)
         if decision.action is Action.OPEN and self._paused():
             # A pause stops new positions only; holding, closing and settling go on.
@@ -200,7 +191,6 @@ class DailyCycle:
             contracts=decision.contracts,
             params=self._chaser_params,
             started_at=now,
-            placement_reported=self._placement_reported,
         )
         self.phase = Phase.CLOSING if closing else Phase.OPENING
         self._tick_chaser(now)
@@ -306,15 +296,11 @@ class DailyCycle:
 
     def on_order_filled(self, order_id: str, contracts: Decimal, now: datetime) -> None:
         if self._chaser is not None:
-            self._perform(self._chaser.on_fill(order_id, contracts, now), now)
-
-    def on_order_placed(self, order_id: str, now: datetime) -> None:
-        if self._chaser is not None:
-            self._chaser.on_placed(order_id, now)
+            self._perform(self._chaser.on_fill(order_id, contracts), now)
 
     def on_order_canceled(self, order_id: str, now: datetime) -> None:
         if self._chaser is not None:
-            self._perform(self._chaser.on_canceled(order_id, now), now)
+            self._perform(self._chaser.on_canceled(order_id), now)
             if self._chaser is not None:
                 self._tick_chaser(now)
 

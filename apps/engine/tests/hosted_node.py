@@ -2,7 +2,8 @@
 
 Only the outside world is stood in for: the venue's public API (`FakeOkx`, reached through
 the real egress proxy) and whatever warden the test serves on `orders.sock`. The confinement
-itself needs root and is tested in the image by `arb.hosted.selftest`.
+itself needs root and is tested in the image by `arb.hosted.selftest`; what it leaves of the
+service to import, the platform interface alone (`sunshine`), is what the node can import here.
 """
 
 from __future__ import annotations
@@ -18,10 +19,21 @@ import time
 from pathlib import Path
 from typing import Any
 
+import sunshine
 from arb.hosted.egress import Egress
 from arb.hosted.fake_okx import HOSTS, WS_URL, FakeOkx
 
 EVENT = "EVENT "
+INTERFACE = Path(sunshine.__file__).resolve().parent
+# As in the confinement: the directory the service's code is installed from is not on the
+# path, and the platform interface is found in a directory of its own.
+ISOLATED = """
+import runpy, sys
+source, interface = sys.argv[1:3]
+sys.path[:] = [p for p in sys.path if p != source] + [interface]
+del sys.argv[1:3]
+runpy.run_module("sunshine.runner", run_name="__main__", alter_sys=True)
+"""
 START_SECS = 60.0
 
 # A strategy that does what its settings say, one step at a time, and reports every order
@@ -194,13 +206,17 @@ class HostedNode:
             (directory / "code" / name).write_text(text)
         (directory / "settings.json").write_text(json.dumps(settings))
         (directory / "ca.pem").write_bytes(okx.ca_pem)
+        interface = directory / "interface"
+        if not interface.exists():
+            interface.mkdir()
+            (interface / "sunshine").symlink_to(INTERFACE)
         self._egress = Egress(HOSTS, resolve=okx.resolve, connect=okx.connect).serve(
             str(directory / "sock" / "egress.sock")
         )
         self._lines: queue.Queue[str | None] = queue.Queue()
         self.output: list[str] = []
         self._process = subprocess.Popen(
-            [sys.executable, "-m", "sunshine.runner"],
+            [sys.executable, "-I", "-c", ISOLATED, str(INTERFACE.parent), str(interface)],
             env={
                 "PATH": os.environ["PATH"],
                 "HOSTED_SANDBOX": str(directory),

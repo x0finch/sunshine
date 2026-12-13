@@ -1,34 +1,32 @@
-"""The built-in option seller as a hosted strategy: the same daily cycle, in a confined node.
+"""Sells two-week BTC coin-margined options struck at the 30-day average, as a hosted strategy.
 
-What it decides is the built-in strategy's own (`arb.core`: signal, expiry and strike
-selection, sizing, the daily cycle, the chaser's pricing). Everything else is the warden's,
-as for any hosted strategy: its orders leave through the node's only execution client to
-the warden's gate and `OrderRouter`; the risk monitor, forced close, reconciliation, alerts
-and the operator's pause, close and halt act there.
+The bundle is all its code: the daily rule (`rule`), the daily cycle (`cycle`), the chaser's
+pricing (`chaser`) and its reads of the venue's public endpoints (`market`). It imports
+nothing of the service but the platform interface (`sunshine`). Its settings are the
+bundle's `settings.json` (`SmaStrikeConfig`).
 
-What it reads: the account the warden reports to the node; daily index prices, the option
-chain and the book of the contract being worked from the venue's public REST endpoints,
-through the node's egress proxy. It remembers in its warden's `state` which day was decided
-and the positions it holds (its book), and decides from its own book. On every start, on
-every resume after a halt and before each decision, it sets its book to the family's short
-options the venue holds (it only sells to open), from a read the warden confirms: that is
-how it inherits a position opened before it ran, and how fills it did not see (while it was
-down, or the warden's forced close) reach its book. Until such a read, and while its memory
-cannot be read, it does not decide; why is said in the chat once, then every 15 minutes. Its
-decisions and its own alerts reach the human through `notify`.
+What it decides is its own; everything else is its warden's: its orders leave through the
+node's only execution client to the warden's gate and `OrderRouter`; the risk monitor, forced
+close, alerts and the operator's pause, close and halt act there.
+
+What it reads: the account the warden reports to the node; the index, the option chain and
+the book of the contract being worked from the venue's public REST endpoints, through the
+node's egress proxy. It remembers which day was decided and the positions it holds (its
+book), and decides from its own book. On every start, on every resume after a halt and
+before each decision, it sets its book to the family's short options the venue holds (it
+only sells to open), from a read the warden confirms: that is how it inherits a position
+opened before it ran, and how fills it did not see (while it was down, or the warden's forced
+close) reach its book. Until such a read, and while its memory cannot be read, it does not
+decide; why is said in the chat once, then every 15 minutes. Its decisions and its own alerts
+reach the human through `notify`.
 
 Each of its orders may wait for a human's approval before it reaches the venue. The chaser
 steps, and spends its patience, only while the order is at the venue: the seller reads that
-from its warden's receipts (the `recent` call; no framework event says it here, since the
+from its warden's receipts (`sunshine.items`; no framework event says it here, since the
 node's OrderAccepted and OrderUpdated mean the warden took the order or its new price). A
 reprice is the chaser's cancel and resubmit folded into one `modify_order`, so the warden
 sees a reprice of the same open, in the same cycle. An open the human does not approve
 (undone, or expired unapproved) ends the day: no other open is sent that day.
-
-A hosted bundle uses it with one file, for example `strategy.py`:
-
-    from arb.runtime.hosted_seller import HostedSeller as SmaStrike
-    from arb.runtime.hosted_seller import HostedSellerConfig as SmaStrikeConfig
 """
 
 from __future__ import annotations
@@ -37,32 +35,23 @@ import json
 import logging
 import os
 import threading
-from dataclasses import asdict, replace
-from datetime import UTC, date, datetime, timedelta
+from dataclasses import asdict
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Any
 
 from nautilus_trader.common import TimeEvent
 from nautilus_trader.config import StrategyConfig
-from nautilus_trader.model import (
-    ClientOrderId,
-    Currency,
-    InstrumentId,
-    OrderSide,
-    TimeInForce,
-    Venue,
-)
+from nautilus_trader.model import ClientOrderId, Currency, InstrumentId, OrderSide, TimeInForce
+from nautilus_trader.model import Venue as VenueId
 from nautilus_trader.trading import Strategy
 
-import sunshine as facilities
-from arb.config import CONFIG_DIR, load_strategy, parse_time
-from arb.core import types as t
-from arb.core.cycle import DailyCycle
-from arb.core.ports import DecisionRecord
-from arb.risk.gate import Rejection
-from arb.risk.router import Routed
-from arb.runtime.okx_rest import OkxRest
-from arb.runtime.poller import VenuePoller
+import sunshine
+
+from chaser import ChaserParams, Intent, Submit
+from cycle import DailyCycle, DecisionRecord, Refused
+from market import OkxPublic, Poller
+from rule import DailyPrice, OptionContract, OptionKind, OptionQuote, Params, Position
 
 log = logging.getLogger(__name__)
 
@@ -84,65 +73,81 @@ REMIND_EVERY = timedelta(minutes=15)
 PLACED = frozenset({"sent", "working", "filled"})
 NOT_PLACED = frozenset({"rejected", "voided", "expired"})
 
-
-SETTINGS = frozenset({"settings_file", "check_time_utc"})
+SETTINGS = (
+    "venue",
+    "family",
+    "index_symbol",
+    "check_time_utc",
+    "ma_window_days",
+    "expiry_days",
+    "leverage",
+    "max_spread_ratio",
+    "chaser",
+    "catchup_hours",
+    "clock_interval_secs",
+)
 
 
 def _refuse_unknown(names: Any) -> None:
     """An approved setting this class does not read would be ignored without a word: a
-    misspelt check time would trade at the file's."""
-    unknown = sorted(set(names) - SETTINGS)
+    misspelt check time would trade at another."""
+    unknown = sorted(set(names) - set(SETTINGS))
     if unknown:
         raise ValueError(f"unknown settings for the option seller: {', '.join(unknown)}")
 
 
-class HostedSellerConfig(StrategyConfig):
-    def __init__(
-        self,
-        *,
-        settings_file: str = "strategy.sma_strike.yaml",
-        check_time_utc: str | None = None,
-        **other: Any,
-    ) -> None:
-        _refuse_unknown(other)
+class SmaStrikeConfig(StrategyConfig):
+    """The bundle's `settings.json`. Values marked "backtest" in the strategy's records come
+    from the replicated three-year backtest; the rest are starting points to tune on demo:
+
+    - `check_time_utc` ("HH:MM", backtest; OKX options settle at 08:00), `ma_window_days`
+      (backtest), `expiry_days` ({min, max, target}, backtest), `leverage` (equity times this
+      is the notional sold), `max_spread_ratio` (widest spread, as a share of mid, it sells at);
+    - `chaser`: `step_secs`, `open_timeout_secs`, `step_spread_fraction` (share of the spread
+      given up per step) and `close_cap_mark_ratio` (a close never pays more than mark times
+      this);
+    - `catchup_hours` (how late a day may still be decided), `clock_interval_secs`;
+    - `venue`, `family` and `index_symbol`: what it trades and the index it reads.
+    """
+
+    def __init__(self, **settings: Any) -> None:
+        _refuse_unknown(settings)
         super().__init__()
-        self.settings_file = settings_file
-        # The settings file's check time, unless the approved settings name another (HH:MM).
-        self.check_time_utc = check_time_utc
+        for name in SETTINGS:
+            setattr(self, name, settings.get(name))
 
 
-class Ambiguous(facilities.VenueUnread):
+class Settings:
+    def __init__(self, raw: dict[str, Any]) -> None:
+        missing = [name for name in SETTINGS if raw.get(name) is None]
+        if missing:
+            raise ValueError(f"missing settings for the option seller: {', '.join(missing)}")
+        days, chaser = raw["expiry_days"], raw["chaser"]
+        hours, minutes = str(raw["check_time_utc"]).split(":")
+        self.venue = str(raw["venue"])
+        self.family = str(raw["family"])
+        self.index_symbol = str(raw["index_symbol"])
+        self.check_time = time(int(hours), int(minutes))
+        self.params = Params(
+            ma_window=int(raw["ma_window_days"]),
+            min_days=int(days["min"]),
+            max_days=int(days["max"]),
+            target_days=int(days["target"]),
+            leverage=Decimal(str(raw["leverage"])),
+            max_spread_ratio=Decimal(str(raw["max_spread_ratio"])),
+        )
+        self.chaser = ChaserParams(
+            step_secs=int(chaser["step_secs"]),
+            open_timeout_secs=int(chaser["open_timeout_secs"]),
+            step_spread_fraction=Decimal(str(chaser["step_spread_fraction"])),
+            close_cap_mark_ratio=Decimal(str(chaser["close_cap_mark_ratio"])),
+        )
+        self.catchup = timedelta(hours=float(raw["catchup_hours"]))
+        self.clock_interval_secs = int(raw["clock_interval_secs"])
+
+
+class Ambiguous(sunshine.VenueUnread):
     """More than one position it could own: it cannot tell which is its own."""
-
-
-class Memory:
-    """The day's decision in the warden's `state`: one record, the latest."""
-
-    def get_decision(self, day: date) -> DecisionRecord | None:
-        raw = facilities.recall(DECISION_KEY)
-        if raw is None:
-            return None
-        record = _record(json.loads(raw))
-        return record if record.day == day else None
-
-    def save_decision(self, record: DecisionRecord) -> None:
-        try:
-            facilities.remember(DECISION_KEY, json.dumps(asdict(record), default=str))
-        except Exception as error:
-            # The day may then be decided again after a restart; the position it opened is
-            # read from the venue, so that decision holds instead of opening twice.
-            log.warning(f"the decision could not be kept: {error}")
-
-    def book(self) -> dict[str, Decimal] | None:
-        """The positions this strategy holds, by instrument id; None before it kept any."""
-        raw = facilities.recall(BOOK_KEY)
-        if raw is None:
-            return None
-        return {iid: Decimal(contracts) for iid, contracts in json.loads(raw).items()}
-
-    def save_book(self, book: dict[str, Decimal]) -> None:
-        """Raises MemoryUnavailable when the book is not kept."""
-        facilities.remember(BOOK_KEY, json.dumps({i: str(c) for i, c in sorted(book.items())}))
 
 
 def _record(raw: dict[str, Any]) -> DecisionRecord:
@@ -165,42 +170,27 @@ def _record(raw: dict[str, Any]) -> DecisionRecord:
     )
 
 
-class Notices:
+def _say(text: str) -> None:
     """What the human hears from this strategy's code, marked as such by the warden."""
-
-    def alert(self, message: str) -> None:
-        self._send(message)
-
-    def decision(
-        self, record: DecisionRecord, position: t.Position | None, equity: Decimal | None
-    ) -> None:
-        held = (
-            f"; holding {position.contracts} {position.contract.instrument_id}" if position else ""
-        )
-        what = f" {record.contracts} {record.instrument_id}" if record.instrument_id else ""
-        self._send(f"{record.day} {record.action}{what}: {record.reason}{held}")
-
-    @staticmethod
-    def _send(text: str) -> None:
-        try:
-            facilities.notify(text[: facilities.MAX_TEXT])
-        except Exception as error:
-            log.warning(f"notice not sent: {error}")
+    try:
+        sunshine.notify(text[: sunshine.MAX_TEXT])
+    except Exception as error:
+        log.warning(f"notice not sent: {error}")
 
 
-class HostedSeller(Strategy):
-    def __init__(self, config: HostedSellerConfig) -> None:
+def _symbol(instrument_id: str) -> str:
+    return instrument_id.split(".", 1)[0]
+
+
+class SmaStrike(Strategy):
+    def __init__(self, config: SmaStrikeConfig) -> None:
         # The framework, refused by the config class, makes it without arguments and sets
         # each setting on it as an attribute; refused here, the strategy is not added.
         _refuse_unknown(vars(config))
         super().__init__(config)
-        settings = load_strategy(CONFIG_DIR / config.settings_file)
-        if config.check_time_utc is not None:
-            settings = replace(settings, check_time=parse_time(config.check_time_utc))
-        self._settings = settings
-        self._venue = Venue(self._settings.venue)
+        self._settings = Settings(vars(config))
+        self._venue = VenueId(self._settings.venue)
         self._currency = Currency.from_str(self._settings.family.split("-")[0])
-        self._memory = Memory()
         self._fresh_run()
 
     def _fresh_run(self) -> None:
@@ -221,42 +211,31 @@ class HostedSeller(Strategy):
         # Orders at the venue whose new price waits: declined, the order there is cancelled.
         self._repricing: set[str] = set()
         check = self._settings.check_time
-        self._rest = OkxRest(
-            demo=os.environ.get("ARB_ENV", "demo") != "live",
-            check_time_ms=(check.hour * 3600 + check.minute * 60) * 1000,
-        )
-        self._poller = VenuePoller(
-            rest=self._rest,
-            currency=self._currency.code,
-            family=self._settings.family,
-            index_symbol=self._settings.index_symbol,
-            history_days=self._settings.params.ma_window,
-            check_time=check,
-            interval_secs=POLL_SECS,
-            with_account=False,
-            paper_equity=None,
-            on_error=Notices().alert,
+        self._okx = OkxPublic(os.environ.get("ARB_ENV", "demo") != "live", check)
+        self._poller = Poller(
+            self._okx,
+            self._settings.index_symbol,
+            self._settings.params.ma_window,
+            check,
+            POLL_SECS,
+            _say,
         )
         # The positions it holds; None until set from the venue at the start of the run.
         self._book: dict[str, Decimal] | None = None
         self._book_read: datetime | None = None
         self._last_fill: datetime | None = None
         self._stuck_said: datetime | None = None
-        self._chain: list[t.OptionQuote] = []
+        self._chain: list[OptionQuote] = []
         self._chain_at: datetime | None = None
         self._chain_lock = threading.Lock()
         self._reading = threading.Lock()
         self._cycle = DailyCycle(
-            params=self._settings.params,
-            chaser_params=self._settings.chaser,
-            market=self,
-            router=self,
-            store=self._memory,
-            events=Notices(),
-            check_time=check,
-            catchup=self._settings.catchup,
-            placement_reported=True,
-            reread=self._reread,
+            self._settings.params,
+            self._settings.chaser,
+            self,
+            check,
+            self._settings.catchup,
+            self._reread,
         )
 
     def _now(self) -> datetime:
@@ -277,7 +256,7 @@ class HostedSeller(Strategy):
     def on_stop(self) -> None:
         self._cycle.on_stop()
         self._poller.close()
-        self._rest.close()
+        self._okx.close()
 
     def on_resume(self) -> None:
         """After a halt is lifted: a new run, begun as after a restart, on fresh reads.
@@ -295,7 +274,7 @@ class HostedSeller(Strategy):
         self._tick(self._cycle.on_clock if self._begun else self._begin)
 
     def _begin(self, now: datetime) -> None:
-        """The cycle starts once nothing is left working, as the built-in host starts.
+        """The cycle starts once nothing is left working.
 
         An open sent before a restart may still wait for a human's approval. The node learns
         it again from its warden, but as an order of no strategy's (it cannot be claimed in
@@ -333,27 +312,31 @@ class HostedSeller(Strategy):
         MemoryUnavailable when the book cannot be kept: it is then not decided on.
         """
         book = self._venue_book()
-        kept = self._memory.book()
+        raw = sunshine.recall(BOOK_KEY)
+        kept = None if raw is None else {i: Decimal(c) for i, c in json.loads(raw).items()}
         if kept != book:
-            self._memory.save_book(book)
+            self._save_book(book)
             held = ", ".join(f"{c} {i}" for i, c in sorted(book.items())) or "nothing"
             if kept is None:
-                Notices().alert(
-                    f"first start: holding {held} at the venue, recorded as this strategy's"
-                )
+                _say(f"first start: holding {held} at the venue, recorded as this strategy's")
             else:
                 was = ", ".join(f"{c} {i}" for i, c in sorted(kept.items())) or "nothing"
-                Notices().alert(f"the venue holds {held}; its book said {was}; it now holds that")
+                _say(f"the venue holds {held}; its book said {was}; it now holds that")
         self._book_read = self._now()
         self._stuck_said = None
         return book
+
+    @staticmethod
+    def _save_book(book: dict[str, Decimal]) -> None:
+        """Raises MemoryUnavailable when the book is not kept."""
+        sunshine.remember(BOOK_KEY, json.dumps({i: str(c) for i, c in sorted(book.items())}))
 
     def _venue_book(self) -> dict[str, Decimal]:
         """The family's live short options in the warden's read of the venue just now: what
         this strategy trades, since it only sells to open. Anything else is not its own."""
         now = self._now()
         book: dict[str, Decimal] = {}
-        for held in facilities.account()["positions"]:
+        for held in sunshine.account()["positions"]:
             symbol = _symbol(str(held["instrument"]))
             contracts = Decimal(str(held["contracts"]))
             if not self._is_option(symbol) or contracts >= 0:
@@ -362,7 +345,7 @@ class HostedSeller(Strategy):
             contract = self._contract(iid)
             if contract is None:
                 # A position of its kind it cannot judge is not taken as nothing.
-                raise facilities.VenueUnread(f"{iid} is held but not loaded")
+                raise sunshine.VenueUnread(f"{iid} is held but not loaded")
             if contract.expiry > now:
                 book[iid] = contracts
         if len(book) > 1:
@@ -377,9 +360,9 @@ class HostedSeller(Strategy):
             self._focus()
             step(self._now())
             self._settle(self._now())
-        except facilities.MemoryUnavailable as error:
+        except sunshine.MemoryUnavailable as error:
             log.warning(f"memory unavailable, not deciding: {error}")
-        except facilities.VenueUnread as error:
+        except sunshine.VenueUnread as error:
             log.warning(f"the venue's positions are not known, not deciding: {error}")
             self._stuck(f"not deciding: {error}")
         except Exception:
@@ -390,7 +373,7 @@ class HostedSeller(Strategy):
         now = self._now()
         if self._stuck_said is None or now - self._stuck_said >= REMIND_EVERY:
             self._stuck_said = now
-            Notices().alert(why)
+            _say(why)
 
     def _follow(self, now: datetime) -> None:
         """Tells the cycle which of its waiting orders reached the venue, or never will."""
@@ -398,7 +381,7 @@ class HostedSeller(Strategy):
         if not known:
             return
         try:
-            items = facilities.items()
+            items = sunshine.items()
         except Exception as error:
             log.warning(f"receipts not read: {error}")
             return
@@ -430,7 +413,7 @@ class HostedSeller(Strategy):
         self._repricing.discard(order_id)
         why = "not approved" if status in ("voided", "expired") else "refused"
         said = f"{why} ({status}{': ' + detail if detail else ''}); no other open today"
-        self._cycle.on_order_rejected(order_id, said, now)
+        self._cycle.on_order_rejected(said, now)
 
     def _settle(self, now: datetime) -> None:
         """A cancel the chaser asked for becomes a new price when it resubmits at once."""
@@ -459,9 +442,9 @@ class HostedSeller(Strategy):
             )
         )
 
-    # -- MarketView --------------------------------------------------------------------
+    # -- what the cycle reads ----------------------------------------------------------
 
-    def history(self) -> list[t.DailyPrice]:
+    def history(self) -> list[DailyPrice]:
         return self._poller.history()
 
     def equity(self) -> Decimal | None:
@@ -471,30 +454,25 @@ class HostedSeller(Strategy):
         total = account.balance_total(self._currency)
         return None if total is None else total.as_decimal()
 
-    def _live(self, held: list[tuple[str, Decimal]]) -> list[t.Position]:
-        now = self._now()
-        live = []
-        for iid, contracts in held:
-            contract = self._contract(iid)
-            if contract is None or contract.expiry <= now or contracts == 0:
-                continue
-            live.append(t.Position(contract, contracts))
-        return live
-
     def _is_option(self, instrument_id: str) -> bool:
         symbol = _symbol(instrument_id)
         return symbol.startswith(f"{self._settings.family}-") and symbol.endswith(("-C", "-P"))
 
-    def position(self) -> t.Position | None:
+    def position(self) -> Position | None:
         """The option it holds, by its own book; an expired one is held no more."""
         if self._book is None:
-            raise facilities.VenueUnread("the book is not read yet")
-        live = self._live(list(self._book.items()))
+            raise sunshine.VenueUnread("the book is not read yet")
+        now = self._now()
+        live = []
+        for iid, contracts in self._book.items():
+            contract = self._contract(iid)
+            if contract is not None and contract.expiry > now and contracts != 0:
+                live.append(Position(contract, contracts))
         if len(live) > 1:
             raise RuntimeError("more than one option position is open")
         return live[0] if live else None
 
-    def quotes(self) -> list[t.OptionQuote]:
+    def quotes(self) -> list[OptionQuote]:
         """The family's chain, read while a decision waits for it; empty until fresh."""
         now = self._now()
         with self._chain_lock:
@@ -510,10 +488,7 @@ class HostedSeller(Strategy):
         if not self._reading.acquire(blocking=False):
             return
         try:
-            chain = [
-                _with_venue(q, self._settings.venue)
-                for q in self._rest.option_chain(self._settings.family)
-            ]
+            chain = self._okx.option_chain(self._settings.family, self._settings.venue)
             with self._chain_lock:
                 self._chain, self._chain_at = chain, datetime.now(UTC)
         except Exception as error:
@@ -521,33 +496,22 @@ class HostedSeller(Strategy):
         finally:
             self._reading.release()
 
-    def quote(self, instrument_id: str) -> t.OptionQuote | None:
+    def quote(self, instrument_id: str) -> OptionQuote | None:
         contract = self._contract(instrument_id)
-        if contract is None:
-            return None
         snapshot = self._poller.snapshots().get(_symbol(instrument_id))
-        if snapshot is None:
+        if contract is None or snapshot is None:
             return None
-        return t.OptionQuote(
-            contract=contract,
-            bid=snapshot.bid,
-            ask=snapshot.ask,
-            delta=None,
-            mark=snapshot.mark,
-            ts=snapshot.ts,
-        )
+        return OptionQuote(contract, snapshot.bid, snapshot.ask, None, snapshot.mark)
 
-    def _contract(self, instrument_id: str) -> t.OptionContract | None:
+    def _contract(self, instrument_id: str) -> OptionContract | None:
         """The contract's terms from the venue's definition, as the node loaded it."""
         instrument = self.cache.instrument(InstrumentId.from_str(instrument_id))
         if instrument is None:
             return None
         expiry: datetime = instrument.expiration_utc
-        symbol = str(instrument.raw_symbol)
-        return t.OptionContract(
+        return OptionContract(
             instrument_id=instrument_id,
-            family="-".join(symbol.split("-")[:2]),
-            kind=t.OptionKind.PUT if symbol.endswith("-P") else t.OptionKind.CALL,
+            kind=OptionKind.PUT if str(instrument.raw_symbol).endswith("-P") else OptionKind.CALL,
             strike=Decimal(str(instrument.strike_price)),
             expiry=expiry.astimezone(UTC),
             multiplier=Decimal(str(instrument.multiplier)),
@@ -556,13 +520,40 @@ class HostedSeller(Strategy):
             price_tick=Decimal(str(instrument.price_increment)),
         )
 
+    # -- what the cycle keeps and says -------------------------------------------------
+
+    def get_decision(self, day: date) -> DecisionRecord | None:
+        raw = sunshine.recall(DECISION_KEY)
+        if raw is None:
+            return None
+        record = _record(json.loads(raw))
+        return record if record.day == day else None
+
+    def save_decision(self, record: DecisionRecord) -> None:
+        try:
+            sunshine.remember(DECISION_KEY, json.dumps(asdict(record), default=str))
+        except Exception as error:
+            # The day may then be decided again after a restart; the position it opened is
+            # read from the venue, so that decision holds instead of opening twice.
+            log.warning(f"the decision could not be kept: {error}")
+
+    def alert(self, message: str) -> None:
+        _say(message)
+
+    def decided(self, record: DecisionRecord, position: Position | None) -> None:
+        held = (
+            f"; holding {position.contracts} {position.contract.instrument_id}" if position else ""
+        )
+        what = f" {record.contracts} {record.instrument_id}" if record.instrument_id else ""
+        _say(f"{record.day} {record.action}{what}: {record.reason}{held}")
+
     # -- orders: through the node's only execution client, to the warden ---------------
 
-    def submit(self, intent: t.OrderIntent, now: datetime) -> Routed | Rejection:
-        instrument = self.cache.instrument(InstrumentId.from_str(intent.contract.instrument_id))
+    def submit(self, order: Submit, now: datetime) -> str:
+        instrument = self.cache.instrument(InstrumentId.from_str(order.contract.instrument_id))
         if instrument is None:
-            return Rejection("instrument", f"{intent.contract.instrument_id} is not loaded")
-        side = OrderSide.SELL if intent.side is t.Side.SELL else OrderSide.BUY
+            raise Refused(f"instrument: {order.contract.instrument_id} is not loaded")
+        side = OrderSide.SELL if order.intent is Intent.SELL_OPEN else OrderSide.BUY
         working = self.cache.order(ClientOrderId(self._folding)) if self._folding else None
         if (
             working is not None
@@ -574,22 +565,23 @@ class HostedSeller(Strategy):
             self._folded = True
             self._waiting[self._folding or ""] = None
             self._repricing.add(self._folding or "")
-            price = instrument.make_price(float(intent.limit_price))
-            self.modify_order(working.client_order_id, price=price)
-            return Routed(str(working.client_order_id), False)
-        order = self.order_factory.limit(
+            self.modify_order(
+                working.client_order_id, price=instrument.make_price(float(order.price))
+            )
+            return str(working.client_order_id)
+        limit = self.order_factory.limit(
             instrument_id=instrument.id,
             order_side=side,
-            quantity=instrument.make_qty(float(intent.contracts), round_down=True),
-            price=instrument.make_price(float(intent.limit_price)),
+            quantity=instrument.make_qty(float(order.contracts), round_down=True),
+            price=instrument.make_price(float(order.price)),
             time_in_force=TimeInForce.GTC,
         )
-        self._waiting[str(order.client_order_id)] = None
-        self.submit_order(order)
+        self._waiting[str(limit.client_order_id)] = None
+        self.submit_order(limit)
         # The warden's answer comes back as an order event: accepted, or rejected with why.
-        return Routed(str(order.client_order_id), False)
+        return str(limit.client_order_id)
 
-    def cancel(self, order_id: str, request_id: str | None = None) -> None:
+    def cancel(self, order_id: str) -> None:
         order = self.cache.order(ClientOrderId(order_id))
         if order is None or not order.is_open:
             return
@@ -599,12 +591,6 @@ class HostedSeller(Strategy):
             return
         self._own_cancels.add(order_id)
         self.cancel_order(order.client_order_id)
-
-    def cancel_all(self) -> None:
-        # Every order working in this node is this strategy's, claimed or learned again.
-        for order in self.cache.orders_open(venue=self._venue):
-            self._own_cancels.add(str(order.client_order_id))
-            self.cancel_order(order.client_order_id)
 
     # -- order events ------------------------------------------------------------------
 
@@ -644,9 +630,9 @@ class HostedSeller(Strategy):
         else:
             self._book[iid] = held
         try:
-            self._memory.save_book(self._book)
+            self._save_book(self._book)
         except Exception as error:
-            Notices().alert(f"the book could not be kept after a fill: {error}")
+            _say(f"the book could not be kept after a fill: {error}")
 
     def on_order_canceled(self, event: Any) -> None:
         order_id = str(event.client_order_id)
@@ -662,7 +648,7 @@ class HostedSeller(Strategy):
         item = self._waiting.get(order_id)
         status, detail = "canceled", ""
         try:
-            view = facilities.items().get(item or "")
+            view = sunshine.items().get(item or "")
             if view is not None:
                 last = view["events"][-1]
                 status, detail = str(last.get("status")), str(last.get("detail") or "")
@@ -675,11 +661,11 @@ class HostedSeller(Strategy):
 
     def on_order_rejected(self, event: Any) -> None:
         self._waiting.pop(str(event.client_order_id), None)
-        self._cycle.on_order_rejected(str(event.client_order_id), str(event.reason), self._now())
+        self._cycle.on_order_rejected(str(event.reason), self._now())
 
     def on_order_denied(self, event: Any) -> None:
         self._waiting.pop(str(event.client_order_id), None)
-        self._cycle.on_order_rejected(str(event.client_order_id), str(event.reason), self._now())
+        self._cycle.on_order_rejected(str(event.reason), self._now())
 
     def on_order_modify_rejected(self, event: Any) -> None:
         # The warden refused the new price: the order stays at the venue at its own.
@@ -689,16 +675,3 @@ class HostedSeller(Strategy):
 
     def on_order_cancel_rejected(self, event: Any) -> None:
         self._cycle.on_cancel_rejected(str(event.client_order_id))
-
-
-def _symbol(instrument_id: str) -> str:
-    return instrument_id.split(".", 1)[0]
-
-
-def _with_venue(quote: t.OptionQuote, venue: str) -> t.OptionQuote:
-    contract = quote.contract
-    if "." in contract.instrument_id:
-        return quote
-    return replace(
-        quote, contract=replace(contract, instrument_id=f"{contract.instrument_id}.{venue}")
-    )

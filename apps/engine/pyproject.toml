@@ -47,6 +47,10 @@ target-version = "py313"
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
 
+[tool.ruff.lint.isort]
+# The option seller template's modules, which import each other as a hosted bundle does.
+known-local-folder = ["chaser", "cycle", "market", "rule"]
+
 [tool.ruff.lint.per-file-ignores]
 # Telegram messages are written in Chinese, full-width punctuation included.
 "src/arb/obs/zh.py" = ["RUF001", "RUF002", "RUF003"]
@@ -66,7 +70,7 @@ select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
 [tool.mypy]
 python_version = "3.13"
 strict = true
-files = ["src"]
+files = ["src", "templates/sma_strike"]
 
 [[tool.mypy.overrides]]
 module = ["httpx"]
