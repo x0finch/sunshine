@@ -83,7 +83,12 @@ apps/engine/       the NautilusTrader engine; every command below runs here
     control/     operator commands: tunable parameters, pause, close, halt (Telegram);
                  the console's control API (`approvals.py`)
     supervisor/  the process manager: key intake for read-only keys, item keys, one
-                 live node per strategy with backoff and halt
+                 live node per strategy with backoff and halt; hosted code's confinement
+    hosted/      a hosted strategy's warden (desk, guard, facilities), egress proxy, self-test
+  src/sunshine/  the platform interface, the only service code a hosted strategy can import:
+                 its storage, notify and account reads, and the in-sandbox runner
+  templates/     hosted strategy templates as source files (`scripts/make_templates.py`
+                 writes them to contracts/templates)
   config/        one YAML per strategy, one risk YAML per strategy family, and
                  env/live.yaml and env/sandbox.yaml listing what each environment runs
   tests/         unit tests on fakes; no framework or network needed
@@ -91,7 +96,7 @@ apps/signer/       the signing machine (TypeScript): item checks, XState order m
                    receipt chain, OKX client, Drizzle item-store schema and migrations
 apps/web/          the console (TanStack Start): Better Auth sign-in, passkey approvals
 packages/ui/       beUI components vendored from folio2; never edit them, compose them
-contracts/         item and receipt schemas and shared test vectors (engine, signer, web)
+contracts/         item and receipt schemas, shared test vectors, the release's templates
 docs/              findings, operations, strategy records; `v2-setup.md` for the human steps
 ops/rehearsal/     the whole v2 path locally against a fake OKX, from the deploy images
 ```
@@ -102,7 +107,13 @@ instance of a class the live node already hosts is added from the console withou
 pieces (chaser, risk, notifications) never move into a strategy file. A new strategy
 starts in `config/env/sandbox.yaml`. In both environments the framework loads
 strategies by import path (`ImportableStrategyConfig`); that takes only JSON values, so
-a strategy gets its collaborators through `runtime/shared.py`.
+a built-in strategy gets its collaborators through `runtime/shared.py`.
+
+A hosted strategy is different: its approved bundle is all of its code. In its sandbox it
+can import NautilusTrader, the standard library, the installed libraries and the platform
+interface (`sunshine`); the rest of the service is not on disk there, so a platform upgrade
+never changes a strategy. Logic it shares with a built-in strategy is copied into its
+bundle, never imported.
 
 ## Design rules
 
@@ -113,7 +124,8 @@ a strategy gets its collaborators through `runtime/shared.py`.
   a message, what a restart recovers), and is named for that behaviour. Fakes stand in
   only for the outside world: venue, network, clock. Do not write a test that only
   restates an internal function or a mock's own wiring.
-- `core/` and `risk/` never import `nautilus_trader`. Only `runtime/` and `strategies/` do.
+- `core/` and `risk/` never import `nautilus_trader`. Only `runtime/` and `strategies/` do,
+  and on the hosted side `sunshine` and `hosted/`. `sunshine` never imports `arb`.
 - A strategy is independent: it records the orders it placed and the positions it holds in
   its own storage and decides by itself. The platform calls its lifecycle (start, stop,
   resume) and does not cross-check its subaccount for it.

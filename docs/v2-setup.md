@@ -634,12 +634,16 @@ strategy is three processes:
 - **warden** (uid 10001): holds the risk gate, the `OrderRouter`, the item key and the
   strategy's read-only key. It takes order requests from the code over a second socket and
   checks each against the gate.
-- **hosted code** (its own uid): a NautilusTrader node (`arb.hosted.runner`) that loads the
+- **hosted code** (its own uid): a NautilusTrader node (`sunshine.runner`) that loads the
   approved strategy class by import path. No database connection and no key but its read
   key. New network, mount, IPC and UTS namespaces, so the only way out is the two sockets;
   `/proc` shows it only its own processes; `/tmp`, `/run`, `/home`, `/root`, the other
   strategies' directories and every path in `HOSTED_HIDE` are empty to it; its code is
-  read-only under `/sandbox/code`. A control group of its own bounds the strategy as a
+  read-only under `/sandbox/code`. None of the service's own code is there: the directory
+  the engine's code is installed from (`/app/src`) holds only the platform interface
+  `sunshine`, read-only, and the release's config and contracts are empty, so `import arb`
+  fails. Where that cannot be done (the service's code installed beside its libraries),
+  hosted mode refuses. A control group of its own bounds the strategy as a
   whole, every process it starts counted together: memory (`HOSTED_MEMORY_BYTES`, 1 GiB;
   over it the kernel kills a process of the strategy), processes and threads
   (`HOSTED_PROCESSES`, 32) and a CPU rate (`HOSTED_CPU_SHARE`, half a CPU; over it the
@@ -657,12 +661,12 @@ ran, the age of the oldest feed, the trading state, and counts of orders sent an
 the gate refused by rule. No key material, and no order's contents: no price, size, id or
 request id.
 
-The node's only execution client (`arb.hosted.exec_client`) turns the strategy's order
+The node's only execution client (`sunshine.exec_client`) turns the strategy's order
 commands into order requests on the warden's socket; the process holds no trading client
 and no trade key. Its market data comes from the framework's OKX data client through the
 egress proxy. That client takes a proxy only as a TCP address, so the network namespace
 has its own loopback, up, and the runner relays `127.0.0.1` to `egress.sock`
-(`arb.hosted.relay`). The loopback reaches nothing but the strategy's own processes, and
+(`sunshine.relay`). The loopback reaches nothing but the strategy's own processes, and
 the relay decides nothing: the proxy outside still refuses every host but OKX's
 (`www.okx.com`, `ws.okx.com`, `wspap.okx.com`).
 
@@ -682,7 +686,8 @@ the supervisor:
 
 1. mounts the control group hierarchies (version 1 or 2) where only it sees them and
    creates the strategies' groups below its own;
-2. tries the whole confinement on a test child;
+2. tries the whole confinement on a test child, which must find the platform interface and
+   none of the service's other code;
 3. has a confined child list every file hosted code could read, and looks in each for the
    value of every secret it was started with (variables named `…KEY`, `…SECRET`, `…TOKEN`,
    `…PASSWORD`, `…SEED`, `…_URL` and the password in a URL), so a file the platform adds
@@ -696,7 +701,7 @@ and built-in and remote ones are unaffected. To check a machine by hand:
 
 It starts hostile strategies, each a NautilusTrader strategy in the runner's node, under
 the real confinement and prints `PASS` or `FAIL` for each thing they try (read a secret, see
-or signal another process, leave by any way but the proxy, write their code, exhaust
+or signal another process, import the service's code, leave by any way but the proxy, write their code, exhaust
 memory, CPU or processes, find a secret in a file) and for the one thing they may do: hand
 an order to their warden. The venue's public API and the warden are stood in for
 (`arb.hosted.fake_okx`; a warden that records the request and places nothing), so the test
@@ -705,8 +710,8 @@ needs no network and no key.
 **What is not confined, for you to accept:** no system call filter (seccomp) is applied, so
 hosted code may make any system call its uid and namespaces allow; the kernel is the
 boundary, and a kernel flaw reachable from an unprivileged process would reach past it.
-Hosted code can also read the image's world-readable files (the Python runtime, the engine's
-source, the release's config); the start-up scan checks that none holds a secret.
+Hosted code can also read the image's other world-readable files (the Python runtime and its
+libraries); the start-up scan checks that none holds a secret.
 
 ### Writing a hosted strategy
 
@@ -747,8 +752,10 @@ it to its node with `ImportableStrategyConfig`, as the built-in strategies are l
   `dry run: ...` and no item is written.
 - **What it cannot do:**
   - import anything but the Python standard library, the image's libraries (NautilusTrader
-    and the engine's other pinned dependencies) and its own bundle; nothing is installed
-    for it;
+    and the engine's other pinned dependencies), the platform interface `sunshine` and its
+    own bundle; nothing else of the service is on disk where it runs (`import arb` fails),
+    and nothing is installed for it. Logic it shares with a built-in strategy is a copy in
+    its bundle, so the version you approved is all the code that runs;
   - reach any host but OKX's, on port 443;
   - place anything but sell-to-open and buy-to-close limit orders: market orders, order
     lists and a change of quantity are rejected;
@@ -758,7 +765,7 @@ it to its node with `ImportableStrategyConfig`, as the built-in strategies are l
 - **Settings the config class does not read.** Given settings its config class refuses,
   the framework makes the config without arguments and sets each setting on it as an
   attribute, without a word. A class that must refuse an unknown setting checks
-  `vars(config)` in the strategy's `__init__` too, as `arb.runtime.hosted_seller` does.
+  `vars(config)` in the strategy's `__init__` too, as the option seller's template does.
   Cancel and modify take the order's `ClientOrderId` (`cancel_order(order.client_order_id)`),
   not the order.
 - **After a restart** the node reconciles with its warden before the strategy starts: the
@@ -783,8 +790,8 @@ it to its node with `ImportableStrategyConfig`, as the built-in strategies are l
   refuses every order of the code's but a cancel. What it cannot fix alone (a refusal) it
   says once and then every 15 minutes while it lasts. A halt written to the main database (by the operator's bot, the supervisor
   or a human) pulls the strategy's working orders too.
-- **Beside its orders**, the warden offers the code three things, through
-  `arb.hosted.facilities`:
+- **Beside its orders**, the warden offers the code these, through the platform interface
+  (`import sunshine`; the warden's side is `arb.hosted.facilities`):
   - `recall(key)` and `remember(key, value)`: the strategy's own storage across restarts,
     where it records the orders it placed and the positions it holds; this strategy's rows
     only, in the main database (`strategy_state`). NautilusTrader's `on_save` / `on_load`
@@ -799,21 +806,21 @@ it to its node with `ImportableStrategyConfig`, as the built-in strategies are l
   - `account()`: the subaccount's equity and positions as the warden read them from the
     venue just now. When that read failed it raises `VenueUnread`, so an empty list of
     positions always means flat.
+  - `items()`: its latest orders with the signing machine's receipts, by item id (which
+    of them reached the venue, or ended before it did).
 - **Its lifecycle** is the framework's: `on_start` when its node starts; `on_stop` when the
   strategy is halted (HALTED in its trading state) or taken off; `on_resume` after your
   passkey-signed resume. A pause stops only its opens, at the warden.
 - **The built-in option seller is a hosted template** (`contracts/templates/sma_strike.json`),
-  started from the console's **从模板新建**. A bundle of one file runs it:
-
-  ```text
-  from arb.runtime.hosted_seller import HostedSeller as SmaStrike
-  from arb.runtime.hosted_seller import HostedSellerConfig as SmaStrikeConfig
-  ```
-
-  with `code.entry` `strategy:SmaStrike`. It decides as the built-in strategy does (signal,
-  expiry and strike choice, sizing, the daily cycle, the chaser's prices; `arb.core`), from
-  the settings file `strategy.sma_strike.yaml` in the release; its bundle's `settings.json`
-  may name another file (`settings_file`) or another check time (`check_time_utc`, `HH:MM`).
+  started from the console's **从模板新建**. Its bundle is all its code, about 1,700 lines
+  you read on the review page: `strategy.py` (the NautilusTrader strategy, `code.entry`
+  `strategy:SmaStrike`), `rule.py` (signal, expiry and strike choice, sizing), `cycle.py`
+  (the daily cycle), `chaser.py` (the chaser's prices) and `market.py` (its reads of OKX's
+  public endpoints), and its settings in `settings.json` (venue, family, index, check time,
+  average window, expiry days, leverage, spread, the chaser's steps). It decides as the
+  built-in strategy does (`arb.core`, which it copies and does not import). Its source is
+  kept in `apps/engine/templates/sma_strike/`, where it is linted, type-checked and tested;
+  `apps/engine/scripts/make_templates.py` writes it into the template.
   It reads the index's daily closes and the option chain from OKX's public REST endpoints
   through its egress proxy; its equity is the one its warden reports. It keeps its book (the
   options it holds) and the day it has decided with `remember` (`book`, `decision`), and

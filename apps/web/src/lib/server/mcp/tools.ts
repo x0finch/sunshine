@@ -41,6 +41,10 @@ function tool<S extends z.ZodObject>(
   return spec as unknown as ToolSpec;
 }
 
+// What hosted code can import where it runs: the rest of the service is not on disk there.
+const HOSTED_CODE =
+  "A hosted strategy is a NautilusTrader 2.0.0rc9 Strategy (code.entry names the class; its config class is the same name with Config appended). Its code can import only NautilusTrader, the Python standard library, the service's installed libraries and the platform interface `sunshine` (recall and remember for its own storage, notify for a message to the human, account and items to read its subaccount and its orders); nothing else of the service exists where it runs, so every other module it needs is a file of its bundle.";
+
 const HUMAN =
   "Nothing you send here takes effect by itself: a human reads it in the console and approves it with a passkey, and you cannot approve, enable or disable anything, enter a key or change a limit.";
 
@@ -101,7 +105,7 @@ export const TOOLS: ToolSpec[] = [
     name: "submit_code_bundle",
     scope: "propose",
     title: "Submit a code bundle",
-    description: `Store the code of a hosted strategy and get its hash. Submit it before the manifest that names it in code.hash. Stored code is append-only and addressed by hash: a change is a new bundle with a new hash. It runs nowhere until a human has read that exact version and approved a manifest naming its hash with a passkey. ${HUMAN}`,
+    description: `Store the code of a hosted strategy and get its hash. Submit it before the manifest that names it in code.hash. Stored code is append-only and addressed by hash: a change is a new bundle with a new hash. It runs nowhere until a human has read that exact version and approved a manifest naming its hash with a passkey. ${HOSTED_CODE} ${HUMAN}`,
     input: z.object({
       bundle: record(
         'A code bundle: {"version": 1, "type": "code_bundle", "files": {"<relative path>": "<UTF-8 text>", ...}}. At most 64 files and 1 MiB of text in all.',
@@ -151,6 +155,7 @@ export const TOOLS: ToolSpec[] = [
 export const INSTRUCTIONS =
   "Sunshine runs trading strategies behind a human's approval. With this server you propose and observe; you never approve. " +
   "Hosted strategy: submit_code_bundle, then submit_manifest naming it, then request_enable. " +
+  "Hosted code imports nothing of the service but the platform interface `sunshine`; it carries all of its own logic in its bundle. " +
   "Remote strategy: submit_manifest (no code), then request_enable; once a human has enabled it, send orders with submit_order_request and read outcomes with get_order_request. " +
   "A human approves each manifest version and each order with a passkey; until then nothing runs and nothing trades. " +
   "You see only what this identity owns, and never a key.";
