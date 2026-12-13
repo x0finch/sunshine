@@ -290,6 +290,27 @@ its **用通行密钥下线** (take off with passkey) revokes the item key at th
 signer, which cancels the strategy's working orders, and stops it. Open positions stay as
 they are. Nothing is redeployed. Its keys then serve no strategy and can name another.
 
+**Before deploying this release (#77): every earlier-version strategy flat, no order working.**
+This release stops every strategy registered in an earlier format, and the signer forgets its
+item key: nothing can then cancel or close for it through the platform. So before you approve
+the **Release** run, for each strategy that will be listed on **旧版** (every agent strategy
+enabled with a manifest that named a subaccount, key slots and limits, and every version 1
+strategy):
+
+1. On the current console, open its run page: **持仓** must read **无持仓**, and no order under
+   **最近订单** (or on its **订单和回执** page) may still be working (sent, accepted or working,
+   with no filled, canceled, expired or rejected receipt after it). If it holds a position,
+   press **立刻平仓** and approve each close; if an order is working, wait for it or take the
+   strategy off (**下线**), which cancels it.
+2. On OKX, sign in to the strategy's subaccount and check **交易 → 期权**: **当前委托** (open
+   orders) is empty and **持仓** (positions) shows nothing for the instruments the strategy
+   traded. The venue is the truth; the console only shows what was reported.
+3. Take it off (**下线**) once both are empty, then deploy.
+
+A strategy still holding a position after the deploy keeps it at OKX, untouched by the
+platform: close it on OKX by hand, or enable a strategy in the current format on the same keys
+(the option seller takes its kind of positions over on its first start).
+
 **Strategies of earlier versions.** Strategies registered before this version (the version 1
 console's, and agent strategies enabled with a manifest that named a subaccount, key slots
 and limits) are listed on the **旧版** tab of **策略**, marked **已停用（旧版）**: they no longer
