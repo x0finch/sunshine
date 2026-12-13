@@ -966,7 +966,7 @@ export class ConsoleService {
         orders === undefined ? null : { maxOrdersPerDay: Number(orders.inForce ?? orders.cap) },
       publishSecs: publishSecsOf(risk?.text ?? null),
       version: s.approvedHash,
-      asked: state.state === "enable_requested" || state.state === "held",
+      held: state.state === "held",
     };
   }
 
@@ -975,8 +975,8 @@ export class ConsoleService {
    * the engine's tightened states and the opens the signer accepted today (UTC, its own day).
    */
   async runBoard(now: Date = new Date()) {
-    // Live strategies, and those a human is asked to put live: the board says what each waits
-    // for (#72 common, "no data yet").
+    // Live strategies, and those the signer holds in an approval's hold: a version waiting for
+    // review is listed under what needs the human, not as a row.
     const agents = (await this.t.strategies()).filter((s) => s.kind === "agent");
     const week = new Date(now.getTime() - RANGES["7d"].secs * 1000).toISOString();
     const day = midnight(now.getTime());
@@ -992,7 +992,7 @@ export class ConsoleService {
       );
     const [strategies, tightened, ordersToday, opening, trend] = await Promise.all([
       Promise.all(agents.map((s) => this.live(s))).then((all) =>
-        all.filter((l, i) => agents[i].enabled || l.asked),
+        all.filter((l, i) => agents[i].enabled || l.held),
       ),
       this.t.tightened(),
       this.t.opensAcceptedOn(now.toISOString().slice(0, 10)),
