@@ -1,18 +1,17 @@
 import { Button } from "@sunshine/ui/components/motion/button";
 import { Fingerprint } from "@sunshine/ui/icons";
 import { createFileRoute, useRouter } from "@tanstack/react-router";
-import { Fragment, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Badge, STATE_TONE } from "@/components/badge";
-import { Code, Diff } from "@/components/code";
+import { CodeViewer } from "@/components/code-viewer";
 import { Dialog } from "@/components/dialog";
 import { EnableView } from "@/components/enable-view";
 import { ActionBar, DetailHead, Section } from "@/components/page";
 import { Reject, RejectedRows } from "@/components/reject";
 import { Row, Rows } from "@/components/rows";
 import { SignerLine } from "@/components/signer-line";
-import type { FileDiff } from "@/lib/code-diff";
 import { agentLabel } from "@/lib/enable-row";
-import { modeOf, type Change } from "@/lib/manifest";
+import type { Change } from "@/lib/manifest";
 import { buildEnable, type EnableKeys } from "@/lib/registration";
 import { review, type Review } from "@/lib/review";
 import type { Env } from "@/lib/env";
@@ -25,7 +24,7 @@ import {
   type Json,
 } from "@/lib/server/console-fns";
 import { shortCode } from "@/lib/short-code";
-import { LABEL, stateText } from "@/lib/strategy-state";
+import { LABEL } from "@/lib/strategy-state";
 import { passkeyOver, useAction } from "@/lib/use-action";
 import { head } from "@/lib/titles";
 
@@ -46,34 +45,6 @@ export const Route = createFileRoute("/_authed/manifest/$hash")({
 
 const BACK = { to: "/approvals", label: "审批", here: "策略描述" } as const;
 
-const FILE_STATE: Record<FileDiff["state"], string> = {
-  added: "新增",
-  removed: "已删除",
-  changed: "已修改",
-  same: "未改动",
-};
-
-/**
- * Every file of the bundle in full, and before a changed one what changed in it. `first` is a
- * version with nothing to compare against, so no file carries a state word.
- */
-function Files(props: { files: FileDiff[]; first: boolean }) {
-  return (
-    <div className="flex flex-col gap-4">
-      {props.files.map((f) => (
-        <Fragment key={f.path}>
-          {f.state === "changed" && <Diff name={f.path} path={f.path} lines={f.lines} />}
-          <Code
-            name={props.first ? f.path : `${f.path} · ${FILE_STATE[f.state]}`}
-            path={f.path}
-            text={f.text}
-          />
-        </Fragment>
-      ))}
-    </div>
-  );
-}
-
 /** One changed field: the old value struck through, then the new one. */
 function ChangeRow(props: { change: Change }) {
   const c = props.change;
@@ -86,6 +57,11 @@ function ChangeRow(props: { change: Change }) {
       <span className="font-medium">{c.after}</span>
     </Row>
   );
+}
+
+/** The file the entry names: the one a reviewer reads first. */
+function entryPath(entry: string): string {
+  return `${entry.split(":")[0]!.replaceAll(".", "/")}.py`;
 }
 
 function ManifestReview() {
@@ -176,10 +152,12 @@ function ManifestReview() {
       "connecting",
     );
 
-  const codes: [string, string][] = [["策略描述", r.codes.manifest]];
-  if (r.codes.code !== null) codes.push(["代码", r.codes.code]);
-
   const state = strategy.state.state;
+  // A changed field shows where it stands: the old value struck through, then the new one.
+  const changed = (label: string) => {
+    const c = first || r.isApproved ? undefined : r.changes?.find((x) => x.label === label);
+    return c === undefined ? undefined : <ChangeRow change={c} />;
+  };
   return (
     <>
       <DetailHead
@@ -195,65 +173,46 @@ function ManifestReview() {
           )
         }
       />
-      {sent === null ? (
-        <SignerLine
-          line={r.codes.manifest}
-          state={r.blocked.length > 0 ? "不可签署" : undefined}
-          blocked={r.blocked.length > 0}
-          rows={codes}
-        />
-      ) : (
-        <SignerLine line={sent} state="已发送" rows={codes} />
-      )}
+      {sent !== null && <SignerLine line={sent} state="已发送" />}
       <div className="flex flex-col gap-6">
         {m.description !== "" && <p className="text-sm whitespace-pre-wrap">{m.description}</p>}
         <Rows>
+          {changed("标题")}
+          {changed("说明")}
           <Row label="策略">{m.id}</Row>
-          <Row label="策略状态">{stateText(strategy.state)}</Row>
-          <Row label="Agent">{agentLabel(loaded.agentName)}</Row>
-          <Row label="Agent ID" mono>
-            {loaded.input.manifest.submittedBy}
-          </Row>
-          <Row label="模式">{modeOf(m)}</Row>
-          <Row label="策略描述哈希" mono>
-            {r.hash}
+          <Row label="Agent">
+            <span title={loaded.input.manifest.submittedBy}>{agentLabel(loaded.agentName)}</span>
           </Row>
           {rejected !== null && <RejectedRows rejected={rejected} />}
+          {!first && !r.isApproved && r.changes === null && (
+            <Row label="差异">
+              <span className="text-destructive">无法显示</span>
+            </Row>
+          )}
         </Rows>
       </div>
-
-      <Section title="与已批准版本的差异">
-        {first ? (
-          <p className="text-sm text-muted-foreground">首个版本</p>
-        ) : r.isApproved ? (
-          <p className="text-sm text-muted-foreground">本版本即已批准版本</p>
-        ) : r.changes === null ? (
-          <p className="text-sm text-destructive">无法显示差异</p>
-        ) : r.changes.length === 0 ? (
-          <p className="text-sm text-muted-foreground">无差异</p>
-        ) : (
-          <Rows>
-            {r.changes.map((c) => (
-              <ChangeRow key={c.label} change={c} />
-            ))}
-          </Rows>
-        )}
-      </Section>
 
       {m.code !== undefined && (
         <Section title="策略代码">
           <Rows>
-            <Row label="入口" mono>
-              {m.code.entry}
-            </Row>
-            <Row label="策略代码哈希" mono>
-              {m.code.hash}
-            </Row>
+            {changed("代码入口") ?? (
+              <Row label="入口" mono>
+                {m.code.entry}
+              </Row>
+            )}
           </Rows>
           {r.files === null ? (
             <p className="text-sm text-destructive">无法显示策略代码</p>
           ) : (
-            <Files files={r.files} first={strategy.approvedManifest === null || r.isApproved} />
+            <CodeViewer
+              label="策略文件"
+              first={entryPath(m.code.entry)}
+              files={
+                first || r.isApproved
+                  ? r.files.map((f) => ({ ...f, state: "same" as const }))
+                  : r.files
+              }
+            />
           )}
         </Section>
       )}

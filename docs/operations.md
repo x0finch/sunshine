@@ -244,7 +244,7 @@ the ones signed for, and holds the request for the approval hold (`APPROVAL_HOLD
 during which it can be undone without a signature. When the hold ends it checks the state again,
 writes ACTIVE and restarts that strategy's warden, which reads the state when it starts; the
 strategy's code, stopped while HALTED, is then resumed in its own process
-(`arb.hosted.lifecycle`) and reconciles its book with the venue before it decides again. `python -m arb.cli state` still shows the state;
+(`sunshine.lifecycle`) and reconciles its book with the venue before it decides again. `python -m arb.cli state` still shows the state;
 `python -m arb.cli resume` no longer writes and says where to resume.
 
 The signing machine's own tighten-only is resumed the same way ("恢复签名机"), through its

@@ -220,6 +220,9 @@ root.
 ## Templates
 
 `templates/` holds the strategy templates the release ships: the name, title and description
-a new strategy starts from, and a hosted code bundle that names a strategy class in the
-engine's image, its entry, and the settings that class reads (a file of the bundle). The console offers them to a human ("从模板新建"); the engine's tests run each.
+a new strategy starts from, and a hosted code bundle that is all of the strategy's code (it
+imports nothing of the service but the platform interface `sunshine`), its entry, and the
+settings it reads (`settings.json`, a file of the bundle). The console offers them to a human
+("从模板新建"); the engine's tests run each. A template's files are kept as source under
+`apps/engine/templates/<id>/` and written here by `apps/engine/scripts/make_templates.py`.
 Nothing writes them at runtime: a new template is a reviewed change to this directory.

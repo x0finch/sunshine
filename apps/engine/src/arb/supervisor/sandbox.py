@@ -12,6 +12,10 @@ A hosted strategy's own process gets, on top of that:
 - a mount namespace in which `/proc` shows only its own processes and the places that can
   hold another process's files (`/tmp`, `/run`, `/dev/shm`, home directories, every other
   hosted strategy's directory) are empty, and its code is mounted read-only;
+- none of the service's own code or files but the platform interface (`sunshine`): the
+  directory the service's code is installed from is replaced by one that holds that package
+  alone, and the release's config and contracts are empty. So `import arb` fails there, and
+  an approved version is all the code that runs: a platform upgrade cannot change a strategy;
 - a control group of its own (`cgroups.py`) bounding the memory and processes of the
   strategy as a whole and its CPU rate, and per-process limits on open files and file size.
 
@@ -29,16 +33,25 @@ import json
 import os
 import re
 import resource
+import shlex
 import shutil
 import socket
 import struct
 import subprocess
+import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
+
+import nautilus_trader
+
+import arb
+import sunshine
+from arb.config import CONFIG_DIR
+from arb.items.contracts import CONTRACTS
 
 if TYPE_CHECKING:
     from arb.supervisor.cgroups import Cgroups, Group
@@ -56,6 +69,13 @@ SANDBOX = Path("/sandbox")
 # also mounts its root filesystem's writable layer at /.fly-upper-layer, where every file
 # written at run time is reachable again, those in the places above included.
 HIDDEN = ("/tmp", "/var/tmp", "/run", "/dev/shm", "/root", "/home", "/.fly-upper-layer")
+# Where the service's code is installed from (`uv sync` installs it from /app/src in the
+# image), and the platform interface beside it: inside a hosted child that directory holds
+# the interface alone.
+SOURCE = Path(arb.__file__).resolve().parent.parent
+INTERFACE = Path(sunshine.__file__).resolve().parent
+# The release's files, empty inside a hosted child like the places above.
+PROJECT_FILES = (CONFIG_DIR.resolve(), CONTRACTS.resolve())
 
 _CLONE_NEWNS = 0x00020000
 _CLONE_NEWUTS = 0x04000000
@@ -148,6 +168,36 @@ def _hidden() -> list[str]:
     return sorted(paths, key=lambda p: -p.count("/"))
 
 
+def project_refusal() -> str | None:
+    """Why the service's code cannot be hidden from hosted code on its own; None if it can."""
+    if INTERFACE.parent != SOURCE:
+        return f"the platform interface ({INTERFACE}) is not installed beside the service's code"
+    for name, module in (("NautilusTrader", nautilus_trader), ("the standard library", os)):
+        where = Path(str(module.__file__)).resolve()
+        if any(where.is_relative_to(p) for p in (SOURCE, *PROJECT_FILES)):
+            return f"{name} is installed with the service's code ({where}), so hiding it fails"
+    return None
+
+
+def hide_project(limits: Limits) -> None:
+    """In the forked child: the service's code directory replaced by the interface alone."""
+    # A descriptor of the interface reaches it once the tmpfs below covers its path.
+    interface = os.open(INTERFACE, os.O_PATH | os.O_DIRECTORY)
+    try:
+        flags = _MS_NOSUID | _MS_NODEV | _MS_NOEXEC
+        mount("tmpfs", str(SOURCE), "tmpfs", flags, f"size={limits.tmp_bytes},mode=755")
+        target = SOURCE / INTERFACE.name
+        os.mkdir(target, 0o755)
+        mount(f"/proc/self/fd/{interface}", str(target), None, _MS_BIND, "")
+        read_only = _MS_BIND | _MS_REMOUNT | _MS_RDONLY | _MS_NOSUID | _MS_NODEV
+        mount(None, str(target), None, read_only, "")
+    finally:
+        os.close(interface)
+    for path in PROJECT_FILES:
+        if path.is_dir():
+            mount("tmpfs", str(path), "tmpfs", flags, f"size={limits.tmp_bytes},mode=755")
+
+
 def confine(own: Path, uid: int, limits: Limits, group: Group) -> None:
     """Runs in the forked child, as root, before it executes the hosted runner."""
     # First, so everything the child does later, forks included, counts in its group.
@@ -166,6 +216,7 @@ def confine(own: Path, uid: int, limits: Limits, group: Group) -> None:
         _MS_BIND | _MS_REMOUNT | _MS_RDONLY | _MS_NOSUID | _MS_NODEV,
         "",
     )
+    hide_project(limits)
     for path in _hidden():
         if not os.path.isdir(path):
             continue
@@ -200,6 +251,9 @@ def probe(cgroups: Cgroups) -> str | None:
         return "the supervisor is not root, so it cannot start a child under another uid"
     if not hasattr(os, "unshare"):
         return "this Python has no os.unshare"
+    refusal = project_refusal()
+    if refusal is not None:
+        return refusal
     test = HOSTED_BASE / ".probe"
     try:
         group = cgroups.group("probe", Limits().memory_bytes, Limits().processes, 0.1)
@@ -221,7 +275,8 @@ def probe(cgroups: Cgroups) -> str | None:
             [
                 "/bin/sh",
                 "-c",
-                "cat /proc/self/status; echo ==; ls /proc; echo ==; cat /proc/self/cgroup",
+                "cat /proc/self/status; echo ==; ls /proc; echo ==; cat /proc/self/cgroup; "
+                f"echo ==; {shlex.quote(sys.executable)} -I -B -c {shlex.quote(IMPORTS)}",
             ],
             preexec_fn=lambda: confine_or_say(test, HOSTED_UID_FIRST, Limits()),
             capture_output=True,
@@ -245,7 +300,8 @@ def probe(cgroups: Cgroups) -> str | None:
     if result.returncode != 0:
         return f"a confined test child failed: {result.stderr.strip()[-300:]}"
     head, _, rest = result.stdout.partition("\n==\n")
-    listing, _, own_groups = rest.partition("\n==\n")
+    listing, _, rest = rest.partition("\n==\n")
+    own_groups, _, imports = rest.partition("\n==\n")
     status = dict(line.split(":", 1) for line in head.splitlines() if ":" in line)
     if status.get("Uid", "").split()[:1] != [str(HOSTED_UID_FIRST)]:
         return "the confined test child kept another uid"
@@ -257,7 +313,17 @@ def probe(cgroups: Cgroups) -> str | None:
         return "the confined test child could see other processes"
     if "sunshine-probe" not in own_groups:
         return "the confined test child is not in its control group"
+    if imports.strip() != "interface only":
+        return f"the confined test child could not import the interface alone: {imports.strip()}"
     return None
+
+
+# What a confined child can import of the service: the interface, and nothing else.
+IMPORTS = (
+    "import importlib.util as u\n"
+    "found = [m for m in ('sunshine', 'arb') if u.find_spec(m)]\n"
+    "print('interface only' if found == ['sunshine'] else f'found {found}')"
+)
 
 
 def lay_out(

@@ -19,7 +19,7 @@ from typing import Any
 
 from nautilus_trader.common import DataActor, DataActorConfig
 
-from arb.hosted.wire import WireError, ask
+from sunshine.wire import WireError, ask
 
 log = logging.getLogger(__name__)
 

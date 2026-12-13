@@ -34,7 +34,6 @@ from arb.hosted.desk import OrderDesk, Outcome
 from arb.hosted.facilities import Facilities
 from arb.hosted.guard import Guard
 from arb.hosted.restview import RestRiskView
-from arb.hosted.wire import Lines, WireError
 from arb.items.broker import SignerBroker
 from arb.obs.events import EventFanout
 from arb.obs.metrics import Metrics
@@ -47,6 +46,7 @@ from arb.store.memory import MemoryStore
 from arb.store.mirrored import MirroredStore
 from arb.store.postgres import PostgresStore
 from arb.store.warden_tables import MemoryWardenTables, PgWardenTables, WardenTables
+from sunshine.wire import Lines, WireError
 
 log = logging.getLogger("arb.hosted.warden")
 REFRESH_SECS = 2.0
@@ -113,7 +113,7 @@ def serve(
     orders (`recent`), for its orders still working (`book`) and what this process reads of
     the account (`account`) and whether the strategy is HALTED (`lifecycle`, which the code's
     runner stops and resumes it by); none of these changes anything. With `facilities`, the
-    socket also answers `state` and `notify` (`arb.hosted.facilities`).
+    socket also answers `state` and `notify` (`arb.hosted.facilities`, asked by `sunshine`).
     """
     if os.path.exists(path):
         os.unlink(path)

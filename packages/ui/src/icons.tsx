@@ -52,6 +52,7 @@ import {
   Search as SearchGlyph,
   SearchMinus as SearchMinusGlyph,
   Settings4 as Settings4Glyph,
+  Sidebar as SidebarGlyph,
   Settings as SettingsGlyph,
   Sliders as SlidersGlyph,
   Stickynote as StickynoteGlyph,
@@ -151,6 +152,7 @@ export const Search = boxed(SearchGlyph);
 export const SearchX = boxed(SearchMinusGlyph);
 export const Settings = boxed(SettingsGlyph);
 export const Settings2 = boxed(SlidersGlyph);
+export const PanelLeft = boxed(SidebarGlyph);
 export const Square = boxed(StopGlyph);
 export const SquareTerminal = boxed(TerminalSquareGlyph);
 export const StickyNote = boxed(StickynoteGlyph);

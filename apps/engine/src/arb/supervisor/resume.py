@@ -5,7 +5,7 @@ the console and stored in the item store; the supervisor verifies the passkey ov
 itself, checks that the state is still the one the human was shown, holds the request for the
 approval hold, during which a human can undo it (#72, `arb.supervisor.held`), then writes ACTIVE
 if the state is still the same and restarts the strategy's warden, which reads the state when it
-starts; the strategy's code, stopped while HALTED, then resumes (`arb.hosted.lifecycle`).
+starts; the strategy's code, stopped while HALTED, then resumes (`sunshine.lifecycle`).
 Each request acts once.
 """
 

@@ -181,7 +181,7 @@ describe("a version 3 enable", () => {
     await w.bot.idle();
     const text = w.telegram.sent().find((t) => t.startsWith(`启用 ${STRATEGY}（模拟盘）`)) ?? "";
     expect(text).toBe(
-      `启用 ${STRATEGY}（模拟盘）：策略描述 ${shortCode(manifestHash(HOSTED))}，代码 ${shortCode(HOSTED.code!.hash)}，交易密钥 ${"ef".repeat(6)}，子账户 UID ${OTHER_UID}（${shortCode(id)}），10 秒后生效，可撤销或立即生效。`,
+      `启用 ${STRATEGY}（模拟盘）：交易密钥 ${"ef".repeat(6)}，子账户 UID ${OTHER_UID}（${shortCode(id)}），10 秒后生效，可撤销或立即生效。`,
     );
     expect(text).not.toContain("\n");
   });

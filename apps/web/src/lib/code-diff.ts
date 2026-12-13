@@ -1,6 +1,6 @@
 // What changed between two code bundles, file by file, for a human to read before approving.
 // Line differences come from the `diff` package (Myers); nothing here decides anything.
-import { structuredPatch } from "diff";
+import { diffLines, structuredPatch } from "diff";
 
 export type Files = Record<string, string>;
 
@@ -18,6 +18,33 @@ export interface FileDiff {
   lines: DiffLine[];
   /** The file as submitted, or as approved for a file this version removes. */
   text: string;
+  /** The approved version's text, for a file this version changes; null otherwise. */
+  before: string | null;
+}
+
+/** One line of a whole file shown with its changes in place, numbered on both sides. */
+export interface FullLine {
+  kind: "add" | "remove" | "same";
+  text: string;
+  /** The line's number in the approved version; null for an added line. */
+  old: number | null;
+  /** The line's number in this version; null for a removed line. */
+  now: number | null;
+}
+
+/** Every line of both versions in order, each changed line where it changed. */
+export function fullDiff(before: string, after: string): FullLine[] {
+  const out: FullLine[] = [];
+  let [o, n] = [1, 1];
+  for (const part of diffLines(before, after)) {
+    const lines = part.value.replace(/\n$/, "").split("\n");
+    for (const text of lines) {
+      if (part.added) out.push({ kind: "add", text, old: null, now: n++ });
+      else if (part.removed) out.push({ kind: "remove", text, old: o++, now: null });
+      else out.push({ kind: "same", text, old: o++, now: n++ });
+    }
+  }
+  return out;
 }
 
 const KIND: Record<string, DiffLine["kind"]> = { "+": "add", "-": "remove", " ": "same" };
@@ -57,6 +84,7 @@ export function bundleDiff(next: Files, approved: Files | null): FileDiff[] {
       removed: count(lines, "remove"),
       lines,
       text: b ?? a ?? "",
+      before: state === "changed" ? (a ?? null) : null,
     };
   });
   return [...out.filter((f) => f.state !== "same"), ...out.filter((f) => f.state === "same")];

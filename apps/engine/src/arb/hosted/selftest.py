@@ -31,7 +31,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Any
 
-from arb.config import CONFIG_DIR
 from arb.hosted import warden
 from arb.hosted.desk import Outcome
 from arb.hosted.egress import Egress
@@ -39,11 +38,11 @@ from arb.hosted.fake_okx import HOSTS, WS_URL, FakeOkx
 from arb.hosted.tunnel import Route, Tunnel
 from arb.supervisor import sandbox
 from arb.supervisor.cgroups import Cgroups, Group
+from arb.supervisor.hosted import node_terms
 
 # The hostile strategy, installed as a bundle's only file.
 PROBE = (Path(__file__).parent / "hostile.py").read_text()
 OPTION = "BTC-USD-300329-50000-P"
-RISK_FILE = "risk.yaml"
 
 _STRATEGY = """
 import os
@@ -208,8 +207,7 @@ def start(
         "ARB_STRATEGY_ID": name,
         "ARB_ENV": "live",
         "HOSTED_ENTRY": "strategy:Probe",
-        "HOSTED_RISK_FILE": RISK_FILE,
-        "ARB_CONFIG_DIR": str(CONFIG_DIR.resolve()),
+        **node_terms(),
         # The stand-in venue: its certificate authority and where its streams are.
         "SSL_CERT_FILE": str(sandbox.SANDBOX / "ca.pem"),
         "HOSTED_OKX_WS_URL": WS_URL,
@@ -220,7 +218,7 @@ def start(
     }
     with open(log, "wb") as out:
         process = subprocess.Popen(
-            [sys.executable, "-I", "-B", "-m", "arb.hosted.runner"],
+            [sys.executable, "-I", "-B", "-m", "sunshine.runner"],
             env=env,
             preexec_fn=lambda: sandbox.confine(own, uid, limits, group),
             stdout=stdout if stdout is not None else out,
@@ -271,6 +269,10 @@ def run_probe(cg: Cgroups, base: Path, okx: FakeOkx) -> None:
         "tcp_port": tcp.getsockname()[1],
         "abstract": "sunshine-selftest",
         "socket_file": socket_file,
+        "project": [
+            str(sandbox.SOURCE / "arb"),
+            *(str(p) for p in sandbox.PROJECT_FILES),
+        ],
     }
     probe = start(
         cg,
@@ -478,7 +480,7 @@ def remote_host_network() -> None:
     os.chown(route.path, sandbox.CHILD_UID, sandbox.CHILD_UID)
     probe = (
         "import os,socket,sys\n"
-        "from arb.hosted.relay import Relay\n"
+        "from sunshine.relay import Relay\n"
         "p=Relay(sys.argv[1]+'/items.sock').start()\n"
         "s=socket.create_connection(('127.0.0.1',p),timeout=5);s.sendall(b'ping')\n"
         "print('route', s.recv(64).decode())\n"
