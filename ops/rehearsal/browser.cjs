@@ -440,7 +440,7 @@ async function darkPass(page, name, shot, ready) {
         await page.screenshot({ path: `${dir}/10-agent-order.png` });
       }
       await approve.click();
-      await page.waitForURL(`${base}/approvals`);
+      await page.waitForURL((u) => u.pathname === "/approvals");
       approved += 1;
       log("approved agent order", href);
     }
@@ -677,7 +677,7 @@ async function darkPass(page, name, shot, ready) {
     for (let j = 0; j < 20 && !(await approve.isEnabled()); j++) await page.waitForTimeout(250);
     if (closesSeen.size === 1) await page.screenshot({ path: `${dir}/11e-close-approval.png`, fullPage: true });
     await approve.click();
-    await page.waitForURL(`${base}/approvals`);
+    await page.waitForURL((u) => u.pathname === "/approvals");
     log("approved the seller's close", href);
   }
   let filled = 0;
