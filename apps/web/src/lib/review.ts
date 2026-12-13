@@ -73,6 +73,14 @@ export interface Review {
 
 const HASH = /^[0-9a-f]{64}$/;
 
+/** The file the entry (`module:Class`) names, put first: where a reviewer starts reading. */
+function entryFirst(diffs: FileDiff[], entry: string): FileDiff[] {
+  const module = entry.split(":")[0]!.replaceAll(".", "/");
+  const first = [`${module}.py`, `${module}/__init__.py`];
+  const rank = (d: FileDiff) => (first.includes(d.path) ? 0 : 1);
+  return [...diffs].sort((a, b) => rank(a) - rank(b));
+}
+
 const files = (bundle: unknown): Record<string, string> | null => {
   const f = (bundle as { files?: unknown } | null)?.files;
   if (f === null || typeof f !== "object") return null;
@@ -126,7 +134,7 @@ export async function review(pageHash: string, input: ReviewInput): Promise<Revi
           blocked.push("已批准的策略代码未通过核对，无法显示差异。");
         }
       } else if (approved?.code !== undefined) before = now;
-      fileDiffs = bundleDiff(now, before);
+      fileDiffs = entryFirst(bundleDiff(now, before), manifest.code.entry);
     }
   }
 

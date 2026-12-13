@@ -26,11 +26,12 @@ describe("a first hosted version", () => {
     expect(r?.blocked).toEqual([]);
     expect(r?.hash).toBe(hashOf(m));
     expect(r?.changes).toBeNull();
+    // The entry's file first, where a reviewer starts reading; then the rest by path.
     expect(r!.files!.map((f) => [f.path, f.state])).toEqual([
-      ["lib/notes.md", "added"],
       ["strategy.py", "added"],
+      ["lib/notes.md", "added"],
     ]);
-    expect(r!.files![1]!.text).toBe(BUNDLE.files["strategy.py"]);
+    expect(r!.files![0]!.text).toBe(BUNDLE.files["strategy.py"]);
   });
 });
 
@@ -62,11 +63,11 @@ describe("a version that replaces an approved one", () => {
       { label: "策略代码", before: shortCode(hashOf(BUNDLE)), after: shortCode(hashOf(bundle2)) },
     ]);
     expect(r!.files!.map((f) => [f.path, f.state, f.added, f.removed])).toEqual([
+      ["strategy.py", "changed", 1, 1],
       ["lib/notes.md", "removed", 0, 1],
       ["lib/util.py", "added", 1, 0],
-      ["strategy.py", "changed", 1, 1],
     ]);
-    const changed = r!.files![2]!.lines.filter((l) => l.kind === "add" || l.kind === "remove");
+    const changed = r!.files![0]!.lines.filter((l) => l.kind === "add" || l.kind === "remove");
     expect(changed).toEqual([
       { kind: "remove", text: "        return None" },
       { kind: "add", text: "        return self.sell()" },
