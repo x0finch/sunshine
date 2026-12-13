@@ -13,7 +13,7 @@
     },
     {
       "id": "held",
-      "label": "已批准 · 持有期内",
+      "label": "已批准，持有期内",
       "meaning": "The signer holds the latest enable registration: its latest receipt is `held`, which says when the hold ends. The human may still undo it in Telegram."
     },
     {
@@ -23,7 +23,7 @@
     },
     {
       "id": "new_version",
-      "label": "已上线 · 新版本待审批",
+      "label": "已上线，新版本待审批",
       "meaning": "A newer version waits for approval; the approved one keeps running."
     },
     {

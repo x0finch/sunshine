@@ -5,7 +5,7 @@ export function Unread() {
   const router = useRouter();
   return (
     <p className="text-sm text-muted-foreground">
-      无法读取 ·{" "}
+      无法读取{"  "}
       <button
         type="button"
         className="rounded-full text-foreground underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"

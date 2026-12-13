@@ -240,7 +240,7 @@ rather than deleting it, or browsers keep the old one.
 5. The hold (`approval_hold_seconds`, 10 s) is how long every approved item and
    registration waits before it takes effect, so you can undo the approval.
    Only a deploy changes it. The console needs no copy of it: the signer writes a `held`
-   receipt that says when the hold ends, and the console shows 已批准 · 持有期内 with that
+   receipt that says when the hold ends, and the console shows 已批准，持有期内 with that
    time until the next receipt (`applied`, `undone` or `refused`).
 
 ## 6. Strategies and exchange keys

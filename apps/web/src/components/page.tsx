@@ -28,7 +28,7 @@ export function PageHead(props: { title: string; action?: ReactNode; children?: 
  */
 export function DetailHead(props: {
   /** The list it belongs to, and what this page is called in the breadcrumb. */
-  back: { to: LinkProps["to"]; label: string; here?: string };
+  back: { to: LinkProps["to"]; search?: LinkProps["search"]; label: string; here?: string };
   title: ReactNode;
   badge?: ReactNode;
   action?: ReactNode;
@@ -38,7 +38,9 @@ export function DetailHead(props: {
       <Breadcrumb>
         <BreadcrumbList className="-ml-3">
           <BreadcrumbItem key="list">
-            <BreadcrumbLink render={(p) => <Link {...p} to={props.back.to} />}>
+            <BreadcrumbLink
+              render={(p) => <Link {...p} to={props.back.to} search={props.back.search} />}
+            >
               {props.back.label}
             </BreadcrumbLink>
           </BreadcrumbItem>

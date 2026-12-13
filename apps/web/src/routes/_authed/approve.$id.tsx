@@ -20,7 +20,7 @@ export const Route = createFileRoute("/_authed/approve/$id")({
   component: Approve,
 });
 
-const BACK = { to: "/approvals", label: "审批", here: "订单" } as const;
+const BACK = { to: "/approvals", search: { tab: "orders" }, label: "审批", here: "订单" } as const;
 
 function Approve() {
   const { item, context } = Route.useLoaderData();
@@ -56,7 +56,7 @@ function Approve() {
         id={id}
         item={item}
         context={context}
-        onApproved={() => navigate({ to: "/approvals" })}
+        onApproved={() => navigate({ to: "/approvals", search: { tab: "orders" } })}
       />
     </>
   );

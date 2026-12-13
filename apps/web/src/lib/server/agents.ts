@@ -182,6 +182,6 @@ export async function identityNames(): Promise<Record<string, string>> {
   ]);
   return Object.fromEntries([
     ...agents.map((r) => [r.id, r.name]),
-    ...humans.map((r) => [`human:${r.id}`, `人工 · ${r.email}`]),
+    ...humans.map((r) => [`human:${r.id}`, `人工 ${r.email}`]),
   ]);
 }

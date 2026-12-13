@@ -242,7 +242,7 @@ export function needs(
     out.push({
       key: "global",
       tone: board.global.state === "HALTED" ? "bad" : "warn",
-      title: `全部策略${TRADING_WORD[board.global.state]} · ${board.global.reason}`,
+      title: `全部策略${TRADING_WORD[board.global.state]}，${board.global.reason}`,
       to: { kind: "strategies" },
       at: null,
     });
@@ -252,7 +252,7 @@ export function needs(
       out.push({
         key: `state:${r.id}`,
         tone: r.trading === "HALTED" ? "bad" : "warn",
-        title: `${r.id} ${TRADING_WORD[r.trading]}${r.reason ? ` · ${r.reason}` : ""}`,
+        title: `${r.id} ${TRADING_WORD[r.trading]}${r.reason ? `，${r.reason}` : ""}`,
         to: { kind: "strategies" },
         at: null,
       });

@@ -5,6 +5,7 @@ import { Plus } from "@sunshine/ui/icons";
 import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { useState } from "react";
 import { Badge, type Tone } from "@/components/badge";
+import { Parts } from "@/components/parts";
 import { Dialog, DialogView } from "@/components/dialog";
 import { Field } from "@/components/field";
 import { Empty, PageHead } from "@/components/page";
@@ -190,7 +191,9 @@ function Agents() {
                   </Muted>
                 </Td>
                 <Td className={`${PHONE.meta} ${PHONE.only}`}>
-                  <Muted>{`${scopeWords(a.scopes)} · ${until(a)}`}</Muted>
+                  <Muted>
+                    <Parts>{[scopeWords(a.scopes), until(a)]}</Parts>
+                  </Muted>
                 </Td>
                 <Td className={PHONE.side}>
                   <Badge tone={tone}>{state}</Badge>

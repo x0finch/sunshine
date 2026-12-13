@@ -180,12 +180,12 @@ function Run() {
           <div className="flex flex-col gap-6">
             <div className="flex flex-wrap items-end justify-between gap-6">
               <Figure
-                label="权益 · BTC"
+                label="权益（BTC）"
                 value={amount(r.equity)}
                 tone={stale ? "text-muted-foreground" : undefined}
                 change={{
                   text: `${today === null ? "—" : signedAmount(today)}${
-                    stale ? ` · ${when(new Date(now - age * 1000).toISOString(), now)}` : ""
+                    stale ? `  ${when(new Date(now - age * 1000).toISOString(), now)}` : ""
                   }`,
                   tone: today === null || stale ? "text-muted-foreground" : changeTone(today),
                   title: TODAY_NOTE,
@@ -341,7 +341,7 @@ function Run() {
                       )}
                       {(c.all || c.reason !== "") && (
                         <span className="text-muted-foreground">
-                          {` · ${c.all ? "全部策略" : ""}${c.all && c.reason !== "" ? " " : ""}${c.reason}`}
+                          {`  ${c.all ? "全部策略" : ""}${c.all && c.reason !== "" ? " " : ""}${c.reason}`}
                         </span>
                       )}
                     </span>
@@ -396,7 +396,7 @@ function Run() {
                         )}
                         {why !== null && (
                           <span className="text-muted-foreground" title={why.original}>
-                            {` · ${why.text}`}
+                            {`  ${why.text}`}
                           </span>
                         )}
                       </span>

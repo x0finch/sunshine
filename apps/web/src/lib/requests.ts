@@ -156,7 +156,7 @@ export const waitingWord = (on: Writer[]): string =>
   `等待${on.map((w) => WRITER_WORD[w]).join("和")}`;
 
 /**
- * What became of a request at each of its writers, as one line: "签名机：已生效 · 引擎：已拒绝（…）".
+ * What became of a request at each of its writers, as one line: "签名机：已生效，引擎：已拒绝（…）".
  * A writer that has not said is "等待中", or "没有结果" once the request is past its lifetime.
  */
 export function outcomeLine(r: HeldRequest, now: number): string {
@@ -174,7 +174,7 @@ export function outcomeLine(r: HeldRequest, now: number): string {
             : OUTCOME_WORD[o.outcome];
       return `${WRITER_WORD[w]}：${word}`;
     })
-    .join(" · ");
+    .join("，");
 }
 
 /** How long after a close was carried out the page still says it is under way. */

@@ -43,7 +43,12 @@ export const Route = createFileRoute("/_authed/manifest/$hash")({
   component: ManifestReview,
 });
 
-const BACK = { to: "/approvals", label: "审批", here: "策略描述" } as const;
+const BACK = {
+  to: "/approvals",
+  search: { tab: "strategies" },
+  label: "审批",
+  here: "策略描述",
+} as const;
 
 /** One changed field: the old value struck through, then the new one. */
 function ChangeRow(props: { change: Change }) {

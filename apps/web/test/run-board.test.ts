@@ -96,7 +96,7 @@ describe("the run board", () => {
     expect(board.rows.map((r) => r.trading)).toEqual(["HALTED", "HALTED"]);
     expect(board.figures.notActive).toBe(2);
     expect(needs(board, { orders: [], versions: 0 }).map((n) => n.title)).toEqual([
-      "全部策略已停止交易 · kill switch",
+      "全部策略已停止交易，kill switch",
     ]);
   });
 
@@ -204,7 +204,7 @@ describe("the run board", () => {
       versions: 2,
     });
     expect(list.map((n) => [n.title, n.to.kind])).toEqual([
-      ["a 只减仓 · margin", "strategies"],
+      ["a 只减仓，margin", "strategies"],
       ["b 心跳中断", "run"],
       ["买入 1 张", "approve"],
       ["2 个策略版本待审核", "approvals"],
@@ -257,9 +257,9 @@ describe("where the run board sits", () => {
     expect(sectionOf("/approvals")).toBe("/approvals");
     expect(sectionOf("/approve/abc")).toBe("/approvals");
     expect(sectionOf("/manifest/abc")).toBe("/approvals");
-    expect(titleOf("/")).toBe("运行 · Sunshine");
-    expect(titleOf("/approvals")).toBe("审批 · Sunshine");
-    expect(titleOf("/run/a")).toBe("策略运行 · Sunshine");
+    expect(titleOf("/")).toBe("运行");
+    expect(titleOf("/approvals")).toBe("审批");
+    expect(titleOf("/run/a")).toBe("策略运行");
   });
   test("a phone's bar has 运行, 审批 and 我; every other section is under 我", () => {
     expect(tabOf("/")).toBe("/");
@@ -268,7 +268,7 @@ describe("where the run board sits", () => {
     expect(tabOf("/manifest/abc")).toBe("/approvals");
     for (const path of ["/me", "/strategies", "/keys", "/keys/a", "/agents", "/passkey"])
       expect(tabOf(path)).toBe("/me");
-    expect(titleOf("/me")).toBe("我 · Sunshine");
+    expect(titleOf("/me")).toBe("我");
   });
 });
 
