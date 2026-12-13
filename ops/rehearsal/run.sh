@@ -94,6 +94,7 @@ docker run -d --name sim-sup --network host $CONFINE --cap-add SYS_ADMIN --cap-a
   -e SIGNER_RECEIPT_PUBLIC_KEY=$RECEIPT_PUB \
   -e DATABASE_URL=$(url arb_strategy) \
   -e OKX_REST_BASE_URL=http://localhost:4200 -e HOSTED_STAND_IN_VENUE=1 \
+  -e CONSOLE_URL=http://localhost:3210 \
   -e ARB_ENV=rehearsal -e DRY_RUN=false -e TRADING_ENABLED=true sunshine-engine-v2 >/dev/null
 
 # The supervisor is up once it has published the release's risk files for the console.
@@ -116,6 +117,7 @@ docker run -d --name sim-signer --network host -v $S/signer-config.json:/config/
   -e ITEM_STORE_URL=$(url item_signer) -e OKX_BASE_URL=http://localhost:4200 \
   -e SIGNER_DB_URL=$(url signer_state) -e SIGNER_RECEIPT_KEY_SEED=$RECEIPT_SEED \
   -e SIGNER_MASTER_KEY=$SIGNER_MASTER -e SIGNER_INTAKE_KEY=$SIGNER_INTAKE_KEY \
+  -e CONSOLE_URL=http://localhost:3210 \
   sunshine-signer >/dev/null
 
 # The outside agent works only through the console's MCP endpoint, with the token the human
@@ -148,6 +150,15 @@ docker logs sim-sup > $S/supervisor.log 2>&1; docker logs sim-signer > $S/signer
   echo "the venue, for an order on $suffixed: $(curl -s --noproxy '*' -X POST http://localhost:4200/api/v5/trade/order -H 'ok-access-key: live-trade-agentremote' -H 'ok-access-sign: x' -H 'ok-access-timestamp: x' -H 'ok-access-passphrase: x' -d "{\"instId\":\"$suffixed\",\"clOrdId\":\"suffixcheck\",\"side\":\"sell\",\"sz\":\"1\",\"px\":\"0.015\",\"ordType\":\"limit\",\"tdMode\":\"isolated\"}")"
   echo "orders placed per account and environment (#74): $(grep -o 'placed .* on [a-z]* \(demo\|live\)$' $S/okx.log | awk '{print $(NF-1)"/"$NF}' | sort | uniq -c | awk '{print $2"="$1}' | tr '\n' ' ')"
   echo "strategy environments (#74): $(psql $PG/mainsim -tAc "SELECT string_agg(id || ' ' || env, ', ' ORDER BY id) FROM strategies")"
+  # The supervisor has no Telegram token here: its outbox logs each message instead.
+  told=0; missing=0
+  while IFS='|' read -r h rows; do
+    [ -n "$h" ] || continue
+    n=$(grep -cF "等你审核：http://localhost:3210/manifest/$h" $S/supervisor.log)
+    if [ "$n" = "$rows" ]; then told=$((told + rows)); else missing=$((missing + rows)); fi
+  done < <(psql $PG/mainsim -tAc "SELECT manifest, count(*) FROM enable_requests GROUP BY manifest")
+  echo "review requests told on Telegram: $(psql $PG/mainsim -tAc 'SELECT count(*) FROM enable_requests') requests, $told told once each with their review link, $missing not"
+  echo "signer's link to the console's approval page: $(grep -q 'CONSOLE_URL is not set' $S/signer.log && echo off || echo on)"
   echo "outside agent, over MCP:"
   sed 's/^/  /' $S/agent.log
   echo "  hosted code that ran: $(docker logs sim-sup 2>&1 | grep -o "Agent-Hosted-001: code [0-9a-f]* laid out" | sort -u | tr '\n' ' ')"

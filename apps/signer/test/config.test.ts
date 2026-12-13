@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
-import { configFromEnv, loadConfig } from "../src/config.ts";
+import { configFromEnv, consoleUrl, loadConfig } from "../src/config.ts";
 import { softPasskey } from "./helpers/passkey.ts";
 
 function file(body: object): string {
@@ -31,6 +31,15 @@ describe("signer.json", () => {
     const { credentialId } = softPasskey().config;
     const half = { env: "live", passkey: { credentialId, rpId: "x", origin: "y" } };
     expect(() => loadConfig(file(half))).toThrow("passkey.publicKeySpki is missing");
+  });
+
+  it("takes the console's URL for the link in a pending order's message, and has none without it", () => {
+    expect(consoleUrl(undefined)).toBeNull();
+    expect(consoleUrl("")).toBeNull();
+    expect(consoleUrl("sunshine-console.fly.dev")).toBeNull();
+    expect(consoleUrl("https://sunshine-console.fly.dev/")).toBe(
+      "https://sunshine-console.fly.dev",
+    );
   });
 
   it("takes the egress IPs a library key must be bound to, and has none unless they are set", () => {

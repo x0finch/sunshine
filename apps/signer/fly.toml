@@ -8,6 +8,10 @@ primary_region = "sin"
 kill_signal = "SIGTERM"
 kill_timeout = 30
 
+[env]
+# The console's public address: a pending order's Telegram message links to its approval page.
+CONSOLE_URL = "https://sunshine-console.fly.dev"
+
 [[restart]]
 policy = "always"
 

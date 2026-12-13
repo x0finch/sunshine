@@ -72,4 +72,7 @@ has '^  dark mode \(#72\) run page: .*readable: yes$' \
   "the run page is not readable in dark mode, or did not switch to it"
 has '^  dark mode \(#72\) parameters page: .*readable: yes$' \
   "the parameters page is not readable in dark mode, or did not switch to it"
+has '^review requests told on Telegram: ([1-9][0-9]*) requests, \1 told once each with their review link, 0 not$' \
+  "a review request was not told on Telegram exactly once with its link to the console"
+has "^signer's link to the console's approval page: on$" "the signer started without the console's URL"
 exit $bad

@@ -131,7 +131,9 @@ the engine's risk gate's, not the signer's.
   (`src/shortcode.ts`, shared vectors in `contracts/vectors/short_code.json`).
 - What is sent: the digest when an item starts waiting, one sentence built from the checked
   body, e.g. `SmaStrike-001 卖出 BTC-USD-261225-100000-C 3 张，价格 0.0215（实盘 · #128 7Hq3vKxP ·
-  待批准）` (never for a cancel or a refused item, never again after a restart); one line when an item is
+  待批准）`, then, when `CONSOLE_URL` (the console's public address) is set, a line
+  `在控制台批准：<CONSOLE_URL>/approve/<item id>` linking to the page where the human approves
+  it with the passkey (never for a cancel or a refused item, never again after a restart); one line when an item is
   refused at its first check, refused at approval, expired or withdrawn while it waits; the
   confirmation with the buttons **撤销批准** (undo) and **立即下单** (place now) when a passkey
   approval verifies, then that message edited to its outcome (placed, undone, refused,

@@ -829,3 +829,64 @@ def test_the_supervisor_alone_pauses_and_resumes_new_positions_for_a_signed_requ
         psycopg.connect(_as(main_db, "arb_console")) as conn,
     ):
         conn.execute("DELETE FROM strategy_pause")
+
+
+def test_a_review_request_the_console_stores_is_told_once_across_a_supervisor_restart(
+    main_db: str,
+) -> None:
+    from arb.items.contracts import manifest_hash
+    from arb.supervisor.agents import PgManifestStore
+    from arb.supervisor.reviews import PgReviewTables, ReviewNotices
+
+    migrate(main_db)
+    body = {
+        "version": 2,
+        "type": "strategy_manifest",
+        "id": "Agent-001",
+        "title": "Sell a two-week call",
+        "description": "",
+    }
+    h = manifest_hash(body)
+
+    def console_requests_review() -> None:
+        with psycopg.connect(_as(main_db, "arb_console"), autocommit=True) as conn:
+            conn.execute(
+                "INSERT INTO strategies (id, strategy_path, config_path, config, kind, agent) "
+                "VALUES ('Agent-001', 'agent', 'agent', '{}', 'agent', 'agt_1') "
+                "ON CONFLICT DO NOTHING"
+            )
+            conn.execute(
+                "INSERT INTO manifests (hash, strategy, body, submitted_by) "
+                "VALUES (%s, 'Agent-001', %s, 'agt_1') ON CONFLICT DO NOTHING",
+                (h, psycopg.types.json.Jsonb(body)),
+            )
+            conn.execute(
+                "INSERT INTO enable_requests (strategy, manifest, requested_by) "
+                "VALUES ('Agent-001', %s, 'agt_1')",
+                (h,),
+            )
+
+    def supervisor(sent: list[str], console: str | None) -> ReviewNotices:
+        as_supervisor = _as(main_db, "arb_supervisor")
+        return ReviewNotices(
+            PgReviewTables(as_supervisor), PgManifestStore(as_supervisor), console, sent.append
+        )
+
+    console_requests_review()
+    sent: list[str] = []
+    supervisor(sent, "https://console.test").tick()
+    assert sent == [
+        f"Agent-001（Sell a two-week call）由代理 agt_1 提交，等你审核：https://console.test/manifest/{h}"
+    ]
+    again: list[str] = []
+    supervisor(again, "https://console.test").tick()
+    assert again == []
+    console_requests_review()
+    supervisor(again, None).tick()
+    assert again == ["Agent-001（Sell a two-week call）由代理 agt_1 提交，等你审核。"]
+    # The console reads its requests; only the supervisor moves how far the human was told.
+    with (
+        pytest.raises(psycopg.errors.InsufficientPrivilege),
+        psycopg.connect(_as(main_db, "arb_console")) as conn,
+    ):
+        conn.execute("UPDATE review_notices SET pos = 0")

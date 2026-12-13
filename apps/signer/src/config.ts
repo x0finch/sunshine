@@ -78,3 +78,12 @@ export function parseConfig(text: string): SignerConfig {
     egressIps: egressIps(file.egress_ips),
   };
 }
+
+/**
+ * The console's base URL from CONSOLE_URL, for the link in the pending-order message; null when
+ * unset or not an http(s) URL, and the message then goes out without it.
+ */
+export function consoleUrl(value: string | undefined): string | null {
+  const url = value?.trim().replace(/\/+$/, "") ?? "";
+  return /^https?:\/\/[^\s/]+/.test(url) ? url : null;
+}
