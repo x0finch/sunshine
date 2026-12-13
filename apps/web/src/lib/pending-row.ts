@@ -1,21 +1,30 @@
 // The pending list is the way to every approval, so one malformed row from the server must not
-// break it: such a row is shown without a code and still links to its page, where the
+// break it: such a row is shown without a number or code and still links to its page, where the
 // comparison refuses it.
-import { describe } from "./describe";
-import { shortCode, signerLine } from "./short-code";
+import { describe, describeParts } from "./describe";
+import { shortCode } from "./short-code";
 
 export interface PendingRow {
   /** What the item does, as the approval page names it. */
   text: string;
-  /** `#<nonce> <short code>`, or null when the row cannot give one. */
-  line: string | null;
+  /** `#<nonce>`, the order's number in Telegram; null when the row cannot give one. */
+  index: string | null;
+  strategy: string;
+  /** What it does without the strategy's name: the side, size, contract and price. */
+  what: string;
+  /** The short code Telegram shows beside the number; null when the row cannot give one. */
+  code: string | null;
 }
 
 export function pendingRow(item: { id: string; body: Record<string, unknown> }): PendingRow {
   const nonce = item.body.nonce;
   const readable = /^[0-9a-f]{64}$/.test(item.id) && Number.isSafeInteger(nonce);
+  const { strategy, doing, where } = describeParts(item.body);
   return {
     text: describe(item.body),
-    line: readable ? signerLine(nonce as number, shortCode(item.id)) : null,
+    index: readable ? `#${nonce as number}` : null,
+    strategy,
+    what: doing === null ? strategy : where === null ? doing : `${doing} ${where}`,
+    code: readable ? shortCode(item.id) : null,
   };
 }
