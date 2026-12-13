@@ -116,7 +116,9 @@ function RunBoard() {
   const open = (to: Need["to"]) => {
     if (to.kind === "approve") void navigate({ to: "/approve/$id", params: { id: to.id } });
     else if (to.kind === "run") void navigate({ to: "/run/$id", params: { id: to.id } });
-    else void navigate({ to: to.kind === "approvals" ? "/approvals" : "/strategies" });
+    else if (to.kind === "approvals")
+      void navigate({ to: "/approvals", search: { tab: "strategies" } });
+    else void navigate({ to: "/strategies" });
   };
   const f = board.figures;
   // The oldest account a figure sums; past STALE_SECS it shows in the secondary colour with

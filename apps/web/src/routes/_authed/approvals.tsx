@@ -30,8 +30,9 @@ import { head } from "@/lib/titles";
 type Tab = "orders" | "strategies";
 
 export const Route = createFileRoute("/_authed/approvals")({
+  // A link that knows what it leads to names the tab; the plain nav link names none.
   validateSearch: (q: Record<string, unknown>): { tab?: Tab } =>
-    q.tab === "strategies" ? { tab: "strategies" } : {},
+    q.tab === "orders" || q.tab === "strategies" ? { tab: q.tab } : {},
   loader: async () => {
     const [items, requests, held] = await Promise.all([
       listPending(),
@@ -114,7 +115,7 @@ const ROW_LINK =
 
 function Pending() {
   const { items, requests, held } = Route.useLoaderData();
-  const { tab = "orders" } = Route.useSearch();
+  const { tab: asked } = Route.useSearch();
   const navigate = useNavigate();
   // Hashed in the browser; until then a request's row shows the strategy's id.
   const [rows, setRows] = useState<Map<string, EnableRow>>(new Map());
@@ -193,7 +194,11 @@ function Pending() {
       dim: state === "已过期",
     });
   });
-  const waitingVersions = requestRows.filter(({ one }) => one?.state !== "已过期").length;
+  const waitingVersions = requests.filter(
+    (r) => r.latest || r.approvedManifest === r.manifest,
+  ).length;
+  // With no tab named, it opens on what waits: orders first, then versions.
+  const tab: Tab = asked ?? (items.length === 0 && waitingVersions > 0 ? "strategies" : "orders");
 
   const list = tab === "orders" ? [...orderRows, ...heldRows.rows] : strategyRows;
   return (
@@ -221,7 +226,7 @@ function Pending() {
           onValueChange={(t) =>
             void navigate({
               to: "/approvals",
-              search: t === "strategies" ? { tab: "strategies" } : {},
+              search: { tab: t as Tab },
               replace: true,
             })
           }
