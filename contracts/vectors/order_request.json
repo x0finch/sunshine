@@ -1,14 +1,13 @@
 {
-  "description": "Order requests of a remote strategy (contracts/schemas/order_request.schema.json). Not signed; a parent is the request_id of an earlier open.",
+  "description": "Order requests of a remote strategy (contracts/schemas/order_request.schema.json). Not signed; a parent is the request_id of an earlier open or close.",
   "valid": [
     {
       "name": "open",
       "request": {
-        "version": 1,
+        "version": 2,
         "type": "order_request",
         "strategy": "Remote-001",
         "request_id": "req-0001",
-        "slot": "main-trade",
         "action": {
           "kind": "open",
           "order": {
@@ -23,7 +22,7 @@
     {
       "name": "reprice",
       "request": {
-        "version": 1,
+        "version": 2,
         "type": "order_request",
         "strategy": "Remote-001",
         "request_id": "req-0002",
@@ -37,13 +36,12 @@
     {
       "name": "close",
       "request": {
-        "version": 1,
+        "version": 2,
         "type": "order_request",
         "strategy": "Remote-001",
         "request_id": "req-0003",
         "action": {
           "kind": "close",
-          "parent": "req-0001",
           "order": {
             "instrument": "BTC-USD-261225-90000-P",
             "side": "buy",
@@ -56,7 +54,7 @@
     {
       "name": "cancel",
       "request": {
-        "version": 1,
+        "version": 2,
         "type": "order_request",
         "strategy": "Remote-001",
         "request_id": "req-0004",
@@ -72,11 +70,10 @@
       "name": "a nonce",
       "by": "schema",
       "record": {
-        "version": 1,
+        "version": 2,
         "type": "order_request",
         "strategy": "Remote-001",
         "request_id": "req-0001",
-        "slot": "main-trade",
         "action": {
           "kind": "open",
           "order": {
@@ -93,11 +90,10 @@
       "name": "a signature",
       "by": "schema",
       "record": {
-        "version": 1,
+        "version": 2,
         "type": "order_request",
         "strategy": "Remote-001",
         "request_id": "req-0001",
-        "slot": "main-trade",
         "action": {
           "kind": "open",
           "order": {
@@ -114,11 +110,10 @@
       "name": "a request id too short to be unique",
       "by": "schema",
       "record": {
-        "version": 1,
+        "version": 2,
         "type": "order_request",
         "strategy": "Remote-001",
         "request_id": "r1",
-        "slot": "main-trade",
         "action": {
           "kind": "open",
           "order": {
@@ -134,11 +129,10 @@
       "name": "an open with a parent",
       "by": "schema",
       "record": {
-        "version": 1,
+        "version": 2,
         "type": "order_request",
         "strategy": "Remote-001",
         "request_id": "req-0001",
-        "slot": "main-trade",
         "action": {
           "kind": "open",
           "order": {
@@ -155,11 +149,10 @@
       "name": "a price as a float",
       "by": "schema",
       "record": {
-        "version": 1,
+        "version": 2,
         "type": "order_request",
         "strategy": "Remote-001",
         "request_id": "req-0001",
-        "slot": "main-trade",
         "action": {
           "kind": "open",
           "order": {
@@ -175,11 +168,10 @@
       "name": "a side other than buy or sell",
       "by": "schema",
       "record": {
-        "version": 1,
+        "version": 2,
         "type": "order_request",
         "strategy": "Remote-001",
         "request_id": "req-0001",
-        "slot": "main-trade",
         "action": {
           "kind": "open",
           "order": {
@@ -195,7 +187,7 @@
       "name": "a reprice without a parent",
       "by": "schema",
       "record": {
-        "version": 1,
+        "version": 2,
         "type": "order_request",
         "strategy": "Remote-001",
         "request_id": "req-0002",
@@ -209,11 +201,10 @@
       "name": "an unknown action",
       "by": "schema",
       "record": {
-        "version": 1,
+        "version": 2,
         "type": "order_request",
         "strategy": "Remote-001",
         "request_id": "req-0001",
-        "slot": "main-trade",
         "action": {
           "kind": "withdraw",
           "order": {
@@ -222,6 +213,46 @@
             "size": "1",
             "price": "0.0155"
           }
+        }
+      }
+    },
+    {
+      "name": "a slot, as version 1 had",
+      "by": "schema",
+      "record": {
+        "version": 2,
+        "type": "order_request",
+        "strategy": "Remote-001",
+        "request_id": "req-0001",
+        "action": {
+          "kind": "open",
+          "order": {
+            "instrument": "BTC-USD-261225-90000-P",
+            "side": "sell",
+            "size": "1",
+            "price": "0.0155"
+          }
+        },
+        "slot": "main-trade"
+      }
+    },
+    {
+      "name": "a close with a parent",
+      "by": "schema",
+      "record": {
+        "version": 2,
+        "type": "order_request",
+        "strategy": "Remote-001",
+        "request_id": "req-0003",
+        "action": {
+          "kind": "close",
+          "order": {
+            "instrument": "BTC-USD-261225-90000-P",
+            "side": "buy",
+            "size": "1",
+            "price": "0.0155"
+          },
+          "parent": "req-0001"
         }
       }
     }

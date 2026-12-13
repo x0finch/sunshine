@@ -28,8 +28,8 @@ export function validator<T>(name: string): ValidateFunction<T> {
   return fn;
 }
 
-/** An item; version 1 is retired. */
-export const isItem = validator<Sealed<ItemBody>>("item.v2");
+/** An item; versions 1 and 2 are retired. */
+export const isItem = validator<Sealed<ItemBody>>("item.v3");
 export const isReceipt = validator<Sealed<ReceiptBody>>("receipt");
 
 export function errors(fn: ValidateFunction): string {

@@ -7,7 +7,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { getRequestHeaders } from "@tanstack/react-start/server";
 import { identityNames } from "./agents.ts";
 import type { Json } from "../json.ts";
-import type { RiskFile, StoredManifest, StrategyDetail } from "../review.ts";
+import type { StoredManifest, StrategyDetail } from "../review.ts";
 import { auth, initialized } from "./auth.ts";
 import { consoleService } from "./console.ts";
 import {
@@ -47,7 +47,6 @@ function humanReads(): Reads {
     strategy: async (id) => (await s.humanStrategy(id)) as StrategyDetail | null,
     manifest: (hash) => s.humanManifest(hash) as Promise<StoredManifest | null>,
     content: (kind, hash) => s.humanContent(kind, hash),
-    riskFile: (name) => s.riskFile(name) as Promise<RiskFile | null>,
     enableRequests: () => s.enableRequests(),
   };
 }
@@ -117,20 +116,6 @@ export const intakeKeys = createServerFn({ method: "GET" }).handler(async () => 
   if (!signer || !supervisor) throw new Error("接收密钥的公钥尚未配置");
   return { signer, supervisor };
 });
-
-export const submitKeys = createServerFn({ method: "POST" })
-  .validator((input: { request: { [key: string]: Json }; assertion: Assertion }) => input)
-  .handler(async ({ data }) => {
-    await signedIn();
-    await shown(() => consoleService().submitKeys(data));
-  });
-
-export const submitKeyBinding = createServerFn({ method: "POST" })
-  .validator((input: { request: { [key: string]: Json }; assertion: Assertion }) => input)
-  .handler(async ({ data }) => {
-    await signedIn();
-    await shown(() => consoleService().bindKeys(data));
-  });
 
 export const listStrategies = createServerFn({ method: "GET" }).handler(async () => {
   await signedIn();
@@ -206,13 +191,6 @@ export const getControls = createServerFn({ method: "GET" })
   .handler(async ({ data }) => {
     await signedIn();
     return shown(() => consoleService().controls(data));
-  });
-
-export const submitCloseRequest = createServerFn({ method: "POST" })
-  .validator((input: { request: { [key: string]: Json }; assertion: Assertion }) => input)
-  .handler(async ({ data }) => {
-    await signedIn();
-    await shown(() => consoleService().closeRequest(data));
   });
 
 export const submitPauseRequest = createServerFn({ method: "POST" })
@@ -304,4 +282,26 @@ export const submitLibraryKey = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     const user = await requireHuman();
     await shown(() => consoleService().addLibraryKey(user, data));
+  });
+
+/** A key renamed from its row on the key library page: a label on this console only. */
+export const renameLibraryKey = createServerFn({ method: "POST" })
+  .validator((input: { keyId: string; holder: "signer" | "supervisor"; name: string }) => input)
+  .handler(async ({ data }) => {
+    const user = await requireHuman();
+    await shown(() => consoleService().renameLibraryKey(user, data));
+  });
+
+/** The names given to OKX sub-accounts on this console, by uid. */
+export const listSubaccountNames = createServerFn({ method: "GET" }).handler(async () => {
+  await signedIn();
+  return shown(() => consoleService().subaccountNames());
+});
+
+/** A sub-account named on the key library page: a label on this console only. */
+export const nameSubaccount = createServerFn({ method: "POST" })
+  .validator((input: { uid: string; name: string }) => input)
+  .handler(async ({ data }) => {
+    const user = await requireHuman();
+    await shown(() => consoleService().nameSubaccount(user, data));
   });

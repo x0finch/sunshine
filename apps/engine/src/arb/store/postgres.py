@@ -157,10 +157,10 @@ class PostgresStore:
             (self._strategy, day, cycle_id, intent.value),
         )
 
-    def count_orders(self, day: date) -> int:
+    def count_opens(self, day: date) -> int:
         rows = self._run(
-            "SELECT count(*) FROM orders_sent WHERE strategy = %s AND day = %s",
-            (self._strategy, day),
+            "SELECT count(*) FROM orders_sent WHERE strategy = %s AND day = %s AND intent = %s",
+            (self._strategy, day, Intent.SELL_OPEN.value),
         )
         return int(rows[0][0])
 

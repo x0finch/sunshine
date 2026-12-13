@@ -1,16 +1,13 @@
-// The version 2 contract vectors, read by the signer: every valid case is accepted and its hash
+// The contract vectors, read by the signer: every valid case is accepted and its hash
 // reproduced, every invalid case refused.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vite-plus/test";
 import { bodyHash, clientOrderId, privateKeyFromSeedHex, seal } from "../src/codec.ts";
 import {
-  bindingManifestProblem,
   bundleHash,
   bundleProblems,
-  closeRequestProblems,
   pauseRequestProblems,
   limitChangeProblems,
-  keyBindingProblems,
   keyId,
   libraryKeyProblems,
   libraryStatusProblems,
@@ -18,16 +15,15 @@ import {
   openedKeyProblem,
   manifestProblems,
   orderRequestProblems,
-  registrationV2Problems,
+  registrationProblems,
   resumeProblems,
   schemaAccepts,
   subaccountUidProblem,
   type CodeBundle,
-  type KeyBindingBody,
   type LibraryKeyAdd,
   type Manifest,
 } from "../src/contracts.ts";
-import { envelopeHash, intakeKeyFromBase64, openEnvelope, type Envelope } from "../src/intake.ts";
+import { intakeKeyFromBase64, openEnvelope, type Envelope } from "../src/intake.ts";
 import { validator } from "../src/schema.ts";
 
 const read = (name: string) =>
@@ -44,10 +40,9 @@ interface Invalid {
 
 const manifests = read("manifest.json");
 const bundles = read("code_bundle.json");
-const registrations = read("registration.v2.json");
-const items = read("item.v2.json");
+const registrations = read("registration.v3.json");
+const items = read("item.v3.json");
 const orders = read("order_request.json");
-const intake = read("key_intake.v2.json");
 const KEY = privateKeyFromSeedHex(read("vectors.json").test_private_key_seed);
 
 describe("manifest", () => {
@@ -62,10 +57,9 @@ describe("manifest", () => {
     expect(manifestProblems(c.record)).not.toEqual([]);
     expect(schemaAccepts.manifest(c.record)).toBe(c.by === "code");
   });
-  it("names the bundle and settings of the vectors", () => {
+  it("names the bundle of the vectors", () => {
     const hosted = manifests.valid[0].manifest as Manifest;
     expect(hosted.code?.hash).toBe(bundles.valid[0].hash);
-    expect(hosted.settings_hash).toBe(bodyHash(manifests.settings));
   });
 });
 
@@ -104,17 +98,6 @@ describe("resume", () => {
   });
 });
 
-describe("close request", () => {
-  const requests = read("close_request.json");
-  it.each(requests.valid as { name: string; close_request: unknown }[])("accepts $name", (c) => {
-    expect(closeRequestProblems(c.close_request)).toEqual([]);
-  });
-  it.each(requests.invalid as Invalid[])("refuses $name", (c) => {
-    expect(closeRequestProblems(c.record)).not.toEqual([]);
-    expect(schemaAccepts.close_request(c.record)).toBe(c.by === "code");
-  });
-});
-
 describe("pause request", () => {
   const requests = read("pause_request.json");
   it.each(requests.valid as { name: string; pause_request: unknown }[])("accepts $name", (c) => {
@@ -137,32 +120,32 @@ describe("limit change", () => {
   });
 });
 
-describe("registration, version 2", () => {
+describe("registration, version 3", () => {
   it.each(registrations.valid as { name: string; registration: any; manifest_hash: string }[])(
     "accepts $name",
     (c) => {
-      expect(registrationV2Problems(c.registration)).toEqual([]);
+      expect(registrationProblems(c.registration)).toEqual([]);
       const body = c.registration.body;
       const named = body.action === "enable" ? manifestHash(body.manifest) : body.manifest_hash;
       expect(named).toBe(c.manifest_hash);
     },
   );
   it.each(registrations.invalid as Invalid[])("refuses $name", (c) => {
-    expect(registrationV2Problems(c.record)).not.toEqual([]);
-    expect(schemaAccepts["registration.v2"](c.record)).toBe(c.by === "code");
+    expect(registrationProblems(c.record)).not.toEqual([]);
+    expect(schemaAccepts["registration.v3"](c.record)).toBe(c.by === "code");
   });
   it.each(
     registrations.held as {
       name: string;
-      held: Record<string, Manifest>;
+      held: Record<string, string>;
       registration: any;
       problem: string | null;
     }[],
   )("by what a reader holds: $name", (c) => {
-    expect(registrationV2Problems(c.registration)).toEqual([]);
-    expect(subaccountUidProblem(c.registration.body.manifest, c.held)).toBe(c.problem);
+    expect(registrationProblems(c.registration)).toEqual([]);
+    expect(subaccountUidProblem(c.registration.body, c.held)).toBe(c.problem);
   });
-  it("refuses a version 1 registration: version 1 is retired", () => {
+  it("refuses a version 1 registration: versions 1 and 2 are retired", () => {
     const body = {
       version: 1,
       type: "strategy_registration",
@@ -174,20 +157,20 @@ describe("registration, version 2", () => {
       nonce: "0123456789abcdef0123456789abcdef",
       expires_at: "2026-12-08T09:10:00Z",
     };
-    expect(registrationV2Problems({ id: bodyHash(body), body })).not.toEqual([]);
+    expect(registrationProblems({ id: bodyHash(body), body })).not.toEqual([]);
   });
 });
 
-describe("item, version 2", () => {
-  const isItemV2 = validator("item.v2");
+describe("item, version 3", () => {
+  const isItemV3 = validator("item.v3");
   it.each(items.valid as any[])("reproduces $name", (c) => {
     const sealed = seal(c.body, KEY);
     expect([sealed.id, sealed.signature]).toEqual([c.id, c.signature]);
     expect(clientOrderId(c.id)).toBe(c.client_order_id);
-    expect(isItemV2(sealed)).toBe(true);
+    expect(isItemV3(sealed)).toBe(true);
   });
   it.each(items.invalid as Invalid[])("refuses $name", (c) => {
-    expect(isItemV2(c.record)).toBe(false);
+    expect(isItemV3(c.record)).toBe(false);
   });
 });
 
@@ -197,24 +180,6 @@ describe("order request", () => {
   });
   it.each(orders.invalid as Invalid[])("refuses $name", (c) => {
     expect(orderRequestProblems(c.record)).not.toEqual([]);
-  });
-});
-
-describe("key request, version 2", () => {
-  it("names the manifest, keys envelopes by its slots, and each opens for its recipient", () => {
-    const { id, body, envelopes } = intake.request;
-    expect(validator("key_request.v2")(intake.request)).toBe(true);
-    expect(bodyHash(body)).toBe(id);
-    const hosted = manifests.valid[0];
-    expect(body.manifest).toBe(hosted.hash);
-    for (const k of (hosted.manifest as Manifest).keys) {
-      const e = envelopes[k.slot] as Envelope;
-      expect(envelopeHash(e)).toBe(body.envelopes[k.slot]);
-      const recipient = k.permission === "trade" ? "signer" : "supervisor";
-      expect(e.recipient).toBe(recipient);
-      const own = intakeKeyFromBase64(intake.private_keys_pkcs8[recipient]);
-      expect(openEnvelope(e, own, recipient)).toEqual(intake.plaintext);
-    }
   });
 });
 
@@ -264,37 +229,6 @@ describe("library key", () => {
       expect(openedKeyProblem(c.request.body as LibraryKeyAdd, key.apiKey)).toBe(c.problem);
     },
   );
-});
-
-describe("key binding", () => {
-  const bindings = read("key_binding.json");
-  const library = new Set(
-    (read("library_key.json").key_ids as { key_id: string }[]).map((k) => k.key_id),
-  );
-  type Binding = { id: string; body: KeyBindingBody };
-  it.each(bindings.valid as { name: string; binding: Binding }[])(
-    "accepts $name for the approved manifest",
-    (c) => {
-      expect(keyBindingProblems(c.binding)).toEqual([]);
-      expect(bindingManifestProblem(c.binding.body, manifests.valid[0].manifest)).toBeNull();
-      for (const k of Object.values(c.binding.body.keys)) expect(library.has(k)).toBe(true);
-    },
-  );
-  it.each(bindings.invalid as Invalid[])("refuses $name", (c) => {
-    expect(keyBindingProblems(c.record)).not.toEqual([]);
-    expect(schemaAccepts.key_binding(c.record)).toBe(c.by === "code");
-  });
-  it.each(
-    bindings.held as {
-      name: string;
-      manifest: Manifest;
-      binding: Binding;
-      problem: string | null;
-    }[],
-  )("by the manifest a reader approved: $name", (c) => {
-    expect(keyBindingProblems(c.binding)).toEqual([]);
-    expect(bindingManifestProblem(c.binding.body, c.manifest)).toBe(c.problem);
-  });
 });
 
 describe("library status", () => {

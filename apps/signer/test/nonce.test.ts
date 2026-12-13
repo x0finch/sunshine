@@ -25,11 +25,9 @@ const refusedFirst: [string, (w: World) => string][] = [
   ["for an unknown parent", (w) => w.submit({ kind: "cancel", parent: "ab".repeat(32) })],
   ["for another environment", (w) => w.submit({ kind: "open", order: order() }, { env: "live" })],
   [
-    // Items written before the rename (2026-12-11) name preview; one still in flight then.
-    "naming the environment's retired name",
-    (w) => w.submit({ kind: "open", order: order() }, { env: "preview" }),
+    "a close the venue's position does not cover",
+    (w) => w.submit({ kind: "close", order: order({ side: "buy" }) }),
   ],
-  ["breaking the signer's rules", (w) => w.open({ size: "21" })],
 ];
 
 describe("nonce recovery", () => {

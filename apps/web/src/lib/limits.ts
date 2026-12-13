@@ -1,52 +1,48 @@
-// Tunables (#72): a human sets one of a live strategy's numeric limits below the value its
-// approved manifest gives, or back up to it (contracts/schemas/limit_change.schema.json). The
-// manifest's value is the cap. The signer keeps the value in force and reports it
-// (limits_in_force); this page shows the three and never works out the value in force itself.
+// The parameter page (#77): a human sets one of a live strategy's risk-gate limits below its
+// cap, or back up to it (contracts/schemas/limit_change.schema.json). The cap is the release's
+// risk file (config/risk.yaml); the supervisor keeps the value in force in the main database
+// (strategy_limits), and the engine's risk gate applies the lower of the two. This page shows
+// both and never works out the value in force itself.
 //
-// A change below the value in force is a lowering: stored unsigned, it applies at the signer at
-// once. Anything else is a raise: signed with the passkey, held by the signer with undo, and
-// never above the cap. The console only stores the change; the signer decides.
+// A change below the value in force is a lowering: stored unsigned, the supervisor applies it at
+// once. Anything else is a raise: signed with the passkey, held by the supervisor with undo, and
+// never above the cap. The console only stores the change; the supervisor decides.
 import { itemHash } from "./item-hash";
 import type { HeldRequest } from "./requests";
 import { signerDecimal } from "./requests";
-import { freshNonce, tenMinutesFrom, type Fresh } from "./registration-v2";
+import { freshNonce, tenMinutesFrom, type Fresh } from "./registration";
 
-/** The numeric limits a human may tune, in the manifest's order (contracts TUNABLE). */
+/** The risk gate's limits a human may set, in the contract's order. */
 export const TUNABLE = [
-  "max_size",
-  "price_band",
+  "max_leverage",
+  "max_open_cycles_per_day",
   "max_orders_per_day",
-  "max_open_contracts",
-  "max_notional",
+  "max_sell_discount_to_mark",
 ] as const;
 export type Tunable = (typeof TUNABLE)[number];
 
 export type LimitChangeBody = {
-  version: 1;
+  version: 2;
   type: "limit_change";
   strategy: string;
-  /** The hash of the approved manifest of the live version the change is for. */
-  manifest: string;
   limit: Tunable;
   value: string;
   nonce: string;
   expires_at: string;
 };
 
-/** One tunable limit as the parameters page shows it. */
+/** One limit as the parameter page shows it. */
 export interface LimitRow {
   limit: Tunable;
-  /** The approved manifest's value: the cap. */
+  /** The risk file's value: the cap. */
   cap: string;
-  /** The value in force as the signer reports it for this version; null until it has. */
+  /** The value set on this page and in force; null while it is at its cap. */
   inForce: string | null;
-  /** Who set the value in force: the manifest, an unsigned lowering or a passkey. */
-  setBy: "manifest" | "console" | "passkey" | null;
-  /** When a change set it; null for the manifest's own value. */
+  /** When a change set it; null at the cap. */
   setAt: string | null;
 }
 
-/** A limit change the console stored, with its hold at the signer and what became of it. */
+/** A limit change the console stored, with its hold and what became of it. */
 export interface LimitChange extends HeldRequest {
   limit: Tunable;
   value: string;
@@ -54,11 +50,11 @@ export interface LimitChange extends HeldRequest {
   signed: boolean;
 }
 
-/** What one strategy's parameters page reads. */
+/** What one strategy's parameter page reads. */
 export interface LimitsPage {
   strategy: string;
-  /** The hash of the approved manifest; null when the strategy is not live by a manifest. */
-  manifest: string | null;
+  /** Whether the strategy is live: only a live strategy's limits are set. */
+  live: boolean;
   rows: LimitRow[];
   /** The latest changes, newest first. */
   changes: LimitChange[];
@@ -68,36 +64,25 @@ export interface LimitsPage {
 }
 
 export const LIMIT_WORD: Record<Tunable, string> = {
-  max_size: "单笔最大张数",
-  price_band: "限价偏离标记价上限",
-  max_orders_per_day: "每日新开单数",
-  max_open_contracts: "最大持仓张数",
-  max_notional: "最大持仓币量",
+  max_leverage: "卖出名义价值上限",
+  max_open_cycles_per_day: "每日新开仓次数",
+  max_orders_per_day: "每日开仓单数",
+  max_sell_discount_to_mark: "卖价低于标记价上限",
 };
+
+const PERCENT = new Set<Tunable>(["max_sell_discount_to_mark"]);
+const WHOLE = new Set<Tunable>(["max_open_cycles_per_day", "max_orders_per_day"]);
 
 /**
- * A value as the page shows it, with its unit. The price band is a fraction in the manifest and
- * is shown and typed as a percentage ("0.05" is 5%), moved by two places, so nothing is rounded.
+ * A value as the page shows it, with its unit. A distance to the mark is a fraction in the risk
+ * file and is shown and typed as a percentage ("0.2" is 20%), moved by two places, so nothing
+ * is rounded.
  */
 export function shown(limit: Tunable, value: string): string {
-  switch (limit) {
-    case "price_band":
-      return `${signerDecimal(`${value}E2`)}%`;
-    case "max_orders_per_day":
-      return `${value} 单`;
-    case "max_notional":
-      // As the manifest page shows it: in the manifest's own unit, unnamed.
-      return value;
-    default:
-      return `${value} 张`;
-  }
+  if (PERCENT.has(limit)) return `${signerDecimal(`${value}E2`)}%`;
+  if (limit === "max_leverage") return `权益的 ${value} 倍`;
+  return limit === "max_orders_per_day" ? `${value} 单` : `${value} 次`;
 }
-
-export const SET_BY_WORD: Record<NonNullable<LimitRow["setBy"]>, string> = {
-  manifest: "版本",
-  console: "控制台下调",
-  passkey: "通行密钥",
-};
 
 /** a < b, = or > for two plain decimals in the signer's form ("12", "0.5"). */
 export function compareDecimal(a: string, b: string): number {
@@ -111,9 +96,9 @@ export function compareDecimal(a: string, b: string): number {
 }
 
 /**
- * What a typed value is, in the signer's form, or why it cannot be one: a plain decimal, not
- * negative, a whole number for orders per day, at most 40 characters and at most the cap. A
- * price band is typed as a percentage.
+ * What a typed value is, in the contract's form, or why it cannot be one: a plain decimal, not
+ * negative, a whole number for the daily counts, at most 40 characters and at most the cap. A
+ * distance to the mark is typed as a percentage.
  */
 export function typedValue(
   limit: Tunable,
@@ -122,32 +107,27 @@ export function typedValue(
 ): { value: string } | { problem: string } {
   const trimmed = text.trim();
   if (!/^\+?(\d+\.?\d*|\.\d+)$/.test(trimmed)) return { problem: "请输入不小于 0 的数" };
-  const value = signerDecimal(limit === "price_band" ? `${trimmed}E-2` : trimmed);
+  const value = signerDecimal(PERCENT.has(limit) ? `${trimmed}E-2` : trimmed);
   if (value.length > 40) return { problem: "数字太长" };
-  if (limit === "max_orders_per_day" && value.includes(".")) return { problem: "请输入整数" };
-  if (compareDecimal(value, cap) > 0) return { problem: `不能高于版本上限 ${shown(limit, cap)}` };
+  if (WHOLE.has(limit) && value.includes(".")) return { problem: "请输入整数" };
+  if (compareDecimal(value, cap) > 0) return { problem: `不能高于风控上限 ${shown(limit, cap)}` };
   return { value };
 }
 
-/**
- * Whether a change to `value` lowers the value in force, as the signer reported it. With no
- * report yet it is not known to lower, so it is taken as a raise and signed.
- */
-export const lowers = (value: string, inForce: string | null): boolean =>
-  inForce !== null && compareDecimal(value, inForce) < 0;
+/** Whether a change to `value` lowers the value in force (the cap while none is set). */
+export const lowers = (value: string, row: Pick<LimitRow, "cap" | "inForce">): boolean =>
+  compareDecimal(value, row.inForce ?? row.cap) < 0;
 
 export async function buildLimitChange(
   strategy: string,
-  manifest: string,
   limit: Tunable,
   value: string,
   fresh: Fresh = {},
 ): Promise<{ id: string; body: LimitChangeBody }> {
   const body: LimitChangeBody = {
-    version: 1,
+    version: 2,
     type: "limit_change",
     strategy,
-    manifest,
     limit,
     value,
     nonce: fresh.nonce ?? freshNonce(),

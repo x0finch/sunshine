@@ -40,7 +40,7 @@ const make = () =>
   new SignerResumes({
     store,
     signer: s,
-    vault: new DbVault(w.db, "11".repeat(32), () => w.clock.now),
+    vault: new DbVault(w.db, () => w.clock.now),
     passkey: passkey.config,
     alerts: { alert: (m) => w.alerts.push(m) },
     now: () => w.clock.now,
@@ -188,11 +188,13 @@ describe("a resume of the signer", () => {
     request({ expires_at: undefined });
     await resumes.tick();
     expect(w.alerts.filter((m) => /does not match the contract/.test(m))).toHaveLength(1);
+    const vault = new DbVault(w.db, () => w.clock.now);
+    const soon = new Date(w.clock.now.getTime() + 60_000).toISOString();
+    await vault.markUsed("ab".repeat(32), soon);
     later(2 * 60 * 60_000);
-    const vault = new DbVault(w.db, "11".repeat(32), () => w.clock.now);
-    const key = { apiKey: "fake", secret: "fake", passphrase: "fake" };
-    const until = new Date(w.clock.now.getTime() + 60_000).toISOString();
-    await w.db.vaultPut(vault.sealed("sub-prune", key, "cd".repeat(32), until));
+    // The next mark drops every mark that has expired by now.
+    await vault.markUsed("cd".repeat(32), new Date(w.clock.now.getTime() + 60_000).toISOString());
+    expect(await vault.used("ab".repeat(32))).toBe(false);
     resumes = make();
     await resumes.tick();
     expect(w.alerts.filter((m) => /does not match the contract/.test(m))).toHaveLength(1);

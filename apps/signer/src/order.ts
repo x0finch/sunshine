@@ -16,20 +16,11 @@ export type OrderEvent =
   /** Every check of the record passed; a cancel goes on without anyone's approval. */
   | { type: "CHECKED"; cancel: boolean }
   | { type: "CHECK_FAILED"; reason: string }
-  /**
-   * Not checked yet, because what it needs is a moment away: its strategy's enable is in its
-   * hold, or the trade key for its slot was entered and is not settled.
-   */
+  /** Not checked yet: its strategy's enable is in its hold, a moment away. */
   | { type: "WAIT_FOR_ENABLE" }
-  | { type: "WAIT_FOR_KEY" }
   /** What it waited for settled, either way: it is checked now. */
   | { type: "WAITED" }
   | { type: "APPROVE" }
-  /**
-   * A close, or a reprice of one, that names a close request in effect (#72): placed at once,
-   * without an approval of its own; the request was signed and held already.
-   */
-  | { type: "LET_THROUGH"; detail: string }
   /** The hold ended, or a human tapped place now: the rules passed once more. Undo takes it back. */
   | HoldEvent
   | { type: "DECLINE"; reason: string }
@@ -126,11 +117,9 @@ export const orderMachine = setup({
       states: {
         unchecked: {},
         waitingForEnable: {},
-        waitingForKey: {},
       },
       on: {
         WAIT_FOR_ENABLE: ".waitingForEnable",
-        WAIT_FOR_KEY: ".waitingForKey",
         WAITED: ".unchecked",
         CHECKED: [
           // Cancelling only reduces risk, so it needs no one's approval.
@@ -162,13 +151,6 @@ export const orderMachine = setup({
         APPROVE: {
           target: "holding",
           actions: { type: "receipt", params: { status: "accepted" } },
-        },
-        LET_THROUGH: {
-          target: "atVenue",
-          actions: {
-            type: "receipt",
-            params: ({ event }) => ({ status: "accepted", detail: event.detail }),
-          },
         },
         DECLINE: {
           target: "rejected",

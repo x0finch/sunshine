@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://sunshine.local/contracts/item.v2.schema.json",
-  "title": "Item, version 2",
-  "description": "An instruction from a strategy: an order for one trade slot of its approved manifest, answering one request. Its id is the hash of body; the submitter signs that hash. Version 1, without slot and request_id, is retired.",
+  "$id": "https://sunshine.local/contracts/item.v3.schema.json",
+  "title": "Item, version 3",
+  "description": "An instruction from a strategy: an order answering one request, placed with the strategy's trade key. Its id is the hash of body; the submitter signs that hash. Versions 1 and 2, which named a subaccount and a key slot, are retired.",
   "type": "object",
   "additionalProperties": false,
   "required": ["id", "body", "signature"],
@@ -25,17 +25,15 @@
         "version",
         "type",
         "strategy",
-        "slot",
         "request_id",
         "nonce",
         "expires_at",
         "env",
-        "subaccount",
         "action"
       ],
       "properties": {
         "version": {
-          "const": 2
+          "const": 3
         },
         "type": {
           "const": "item"
@@ -43,12 +41,8 @@
         "strategy": {
           "$ref": "defs.schema.json#/$defs/strategy"
         },
-        "slot": {
-          "description": "A trade slot of the strategy's approved manifest; the signer refuses any other.",
-          "$ref": "defs.schema.json#/$defs/slot"
-        },
         "request_id": {
-          "description": "The id of the request this item answers, unique per strategy: the item store and the signer each refuse a second item of the same strategy with the same one. A reprice, close or cancel carries its own, not its parent's.",
+          "description": "The id of the request this item answers, unique per strategy: the item store and the signer each refuse a second item of the same strategy with the same one. A reprice, close or cancel carries its own.",
           "type": "string",
           "pattern": "^[A-Za-z0-9_-]{8,64}$"
         },
@@ -60,14 +54,8 @@
           "$ref": "defs.schema.json#/$defs/timestamp"
         },
         "env": {
-          "description": "demo trades on OKX demo trading, live with real funds. preview and release are the names items carried before 2026-12-11; the item store is append-only, so they stay readable, and a signer refuses them for any new order.",
-          "enum": ["demo", "live", "preview", "release"]
-        },
-        "subaccount": {
-          "description": "Repeats the approved manifest's subaccount for the human and the signer's digest; the signer refuses an item whose subaccount is not the manifest's.",
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 64
+          "description": "demo trades on OKX demo trading, live with real funds; the signer refuses an item whose strategy is enabled for the other.",
+          "enum": ["demo", "live"]
         },
         "action": {
           "oneOf": [
@@ -135,31 +123,20 @@
         },
         "price": {
           "$ref": "defs.schema.json#/$defs/decimal"
-        },
-        "close_request": {
-          "description": "The close request this order is placed under without an approval of its own (close_request.schema.json). Only a close, or a reprice of one, may name one; the signer lets it through only while that request is in effect for the item's strategy.",
-          "$ref": "defs.schema.json#/$defs/hash"
         }
       }
     },
     "close": {
-      "description": "Reduce the position an approved item opened; never adds to it.",
+      "description": "Reduce a position the venue holds: a buy reduces a short, a sell a long. The signer refuses one, and a reprice of one, that would trade more than the position the venue holds on that side.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["kind", "parent", "order"],
+      "required": ["kind", "order"],
       "properties": {
         "kind": {
           "const": "close"
         },
-        "parent": {
-          "$ref": "defs.schema.json#/$defs/hash"
-        },
         "order": {
           "$ref": "#/$defs/order"
-        },
-        "close_request": {
-          "description": "The close request this order is placed under without an approval of its own (close_request.schema.json). Only a close, or a reprice of one, may name one; the signer lets it through only while that request is in effect for the item's strategy.",
-          "$ref": "defs.schema.json#/$defs/hash"
         }
       }
     },

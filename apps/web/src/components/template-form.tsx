@@ -10,17 +10,8 @@ import type { useAction } from "@/lib/use-action";
 const START: TemplateForm = {
   template: "sma_strike",
   id: "",
-  subaccount: "",
-  subaccountUid: "",
-  settingsFile: "strategy.sma_strike.yaml",
-  checkTime: "",
-  riskFile: "risk.yaml",
-  instruments: "BTC-USD-",
-  maxSize: "1",
-  priceBand: "0.05",
-  maxOrdersPerDay: "4",
-  maxOpenContracts: "1",
-  maxNotional: "1",
+  title: TEMPLATES.sma_strike.title,
+  description: TEMPLATES.sma_strike.description,
 };
 
 /** A strategy from a template, as a dialog view; submitting it opens its review page. */
@@ -53,7 +44,7 @@ export function TemplateFormView(props: {
       }}
     >
       <DialogView
-        title={`从模板新建 · ${TEMPLATES[form.template].title}`}
+        title="从模板新建"
         error={problem ?? action.errorOf("template")}
         actions={
           <>
@@ -63,43 +54,17 @@ export function TemplateFormView(props: {
             <StatefulButton
               type="submit"
               {...action.button("template")}
-              disabled={action.busy || form.id === "" || form.subaccount === ""}
+              disabled={action.busy || form.id === "" || form.title.trim() === ""}
             >
               提交审核
             </StatefulButton>
           </>
         }
       >
-        <div className="grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-y-4">
           <Field label="策略 ID" value={form.id} onChange={set("id")} placeholder="SmaStrike-002" />
-          <Field label="子账户" value={form.subaccount} onChange={set("subaccount")} />
-          <Field label="子账户 UID" value={form.subaccountUid} onChange={set("subaccountUid")} />
-          <Field label="参数文件" value={form.settingsFile} onChange={set("settingsFile")} />
-          <Field
-            label="检查时间（UTC）"
-            value={form.checkTime}
-            onChange={set("checkTime")}
-            placeholder="参数文件中的时间"
-          />
-          <Field label="风控文件" value={form.riskFile} onChange={set("riskFile")} />
-          <Field label="合约前缀" value={form.instruments} onChange={set("instruments")} />
-          <Field label="单笔张数上限" value={form.maxSize} onChange={set("maxSize")} />
-          <Field label="价格偏离上限" value={form.priceBand} onChange={set("priceBand")} />
-          <Field
-            label="每日订单数"
-            value={form.maxOrdersPerDay}
-            onChange={set("maxOrdersPerDay")}
-          />
-          <Field
-            label="持仓张数上限"
-            value={form.maxOpenContracts}
-            onChange={set("maxOpenContracts")}
-          />
-          <Field
-            label="名义价值上限（BTC）"
-            value={form.maxNotional}
-            onChange={set("maxNotional")}
-          />
+          <Field label="标题" value={form.title} onChange={set("title")} />
+          <Field label="说明" value={form.description} onChange={set("description")} />
         </div>
       </DialogView>
     </form>

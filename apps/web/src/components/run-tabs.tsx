@@ -4,12 +4,12 @@ import type { ReactNode } from "react";
 import { EnvBadge } from "@/components/badge";
 import type { Env } from "@/lib/env";
 
-type Tab = "run" | "orders" | "limits" | "keys";
+type Tab = "run" | "orders" | "limits";
 
 /**
  * A strategy's pages as tabs under its name (#72 desktop 2): how it runs, its orders, its
- * approved version and review, its keys, its parameters. A phone keeps run, orders and
- * parameters (#72 phone 2); versions and keys stay on their own pages there.
+ * approved version and review, its parameters. A phone keeps run, orders and parameters
+ * (#72 phone 2); the version stays on its own page there.
  */
 export function RunTabs(props: { id: string; current: Tab; version?: string | null }) {
   const navigate = useNavigate();
@@ -20,7 +20,6 @@ export function RunTabs(props: { id: string; current: Tab; version?: string | nu
     else if (tab === "limits") void navigate({ to: "/run/$id/limits", params });
     else if (tab === "version" && props.version)
       void navigate({ to: "/manifest/$hash", params: { hash: props.version } });
-    else void navigate({ to: "/keys/$strategy", params: { strategy: props.id } });
   };
   return (
     <Tabs value={props.current} onValueChange={go}>
@@ -32,9 +31,6 @@ export function RunTabs(props: { id: string; current: Tab; version?: string | nu
             版本与审核
           </TabsTrigger>
         )}
-        <TabsTrigger value="keys" className="max-md:hidden">
-          密钥
-        </TabsTrigger>
         <TabsTrigger value="limits">参数</TabsTrigger>
       </TabsList>
     </Tabs>

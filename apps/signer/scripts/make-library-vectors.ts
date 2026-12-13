@@ -1,10 +1,9 @@
-// Writes contracts/vectors/library_key.json, key_binding.json and library_status.json. Library
-// key adds are sealed to the test keys library_key.json already holds (those of
-// key_intake.v2.json when it holds none); an envelope the file already holds for a case is kept
-// while it still opens to that case's key, so a rerun changes only what a schema or a case
-// changed. Bindings name the hosted manifest of manifest.json. Run after
-// scripts/make_manifest_vectors.py in apps/engine, then `pnpm exec vp fmt contracts` from the
-// root; review the diff.
+// Writes contracts/vectors/library_key.json and library_status.json. Library key adds are
+// sealed to the test keys library_key.json already holds; an envelope the file already holds
+// for a case is kept while it still opens to that case's key, so a rerun changes only what a
+// schema or a case changed. Statuses name the hosted manifest's strategy of manifest.json. Run
+// after scripts/make_manifest_vectors.py in apps/engine, then `pnpm exec vp fmt contracts` from
+// the root; review the diff.
 import { createPublicKey } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { bodyHash } from "../src/codec.ts";
@@ -33,8 +32,7 @@ const write = (name: string, doc: Json) =>
   writeFileSync(new URL(name, dir), `${JSON.stringify(doc, null, 2)}\n`);
 
 const held = read("library_key.json");
-const privateKeys: Record<Recipient, string> = (held ?? read("key_intake.v2.json")!)
-  .private_keys_pkcs8;
+const privateKeys: Record<Recipient, string> = held!.private_keys_pkcs8;
 const spki = (r: Recipient) =>
   createPublicKey(intakeKeyFromBase64(privateKeys[r]))
     .export({ format: "der", type: "spki" })
@@ -189,102 +187,8 @@ write("library_key.json", {
   ],
 });
 
-// Key bindings point the hosted manifest's slots (manifest.json) at the keys above.
-const hosted = read("manifest.json")!.valid[0] as { manifest: Json; hash: string };
-const manifest = hosted.manifest;
-const binding = {
-  version: 1,
-  type: "key_binding",
-  strategy: manifest.id,
-  subaccount: manifest.subaccount,
-  subaccount_uid: manifest.subaccount_uid,
-  manifest: hosted.hash,
-  keys: { "main-trade": keyId(TRADE.apiKey), "main-read": keyId(READ.apiKey) },
-  nonce: "00112233445566778899aabbccddeeff",
-  expires_at: "2026-12-09T09:10:00Z",
-};
-const tradeOnly = { ...binding, keys: { "main-trade": keyId(TRADE.apiKey) } };
-const heldCase = (name: string, body: Json, problem: string | null) => ({
-  name,
-  by: "held",
-  manifest,
-  binding: rec(body),
-  problem,
-});
-
-write("key_binding.json", {
-  description:
-    "Key bindings (contracts/schemas/key_binding.schema.json): the passkey signs the id. They bind the slots of the hosted manifest in manifest.json to the library keys of library_key.json.",
-  valid: [
-    { name: "both slots", binding: rec(binding) },
-    { name: "the trade slot alone", binding: rec(tradeOnly) },
-  ],
-  invalid: [
-    invalid("no slot", rec({ ...binding, keys: {} })),
-    invalid(
-      "a key id that is not a hash",
-      rec({ ...binding, keys: { "main-trade": "test-library-trade-key" } }),
-    ),
-    invalid(
-      "a slot name in capitals",
-      rec({ ...binding, keys: { "Main-trade": keyId(TRADE.apiKey) } }),
-    ),
-    invalid(
-      "nine slots",
-      rec({
-        ...binding,
-        keys: Object.fromEntries(
-          Array.from({ length: 9 }, (_, i) => [`slot-${i}`, keyId(`test-library-key-${i}`)]),
-        ),
-      }),
-    ),
-    invalid("no subaccount uid", rec(without(binding, "subaccount_uid"))),
-    invalid("a subaccount uid as a number", rec({ ...binding, subaccount_uid: 448811 })),
-    invalid("no manifest hash", rec(without(binding, "manifest"))),
-    invalid("an envelope beside the key ids", rec(binding, { envelopes: {} })),
-    invalid("a key request's type", rec({ ...binding, type: "key_request" })),
-    invalid("an id that is not the body's hash", { id: "00".repeat(32), body: binding }, "code"),
-    invalid(
-      "one key in two slots",
-      rec({
-        ...binding,
-        keys: { "main-trade": keyId(TRADE.apiKey), "main-read": keyId(TRADE.apiKey) },
-      }),
-      "code",
-    ),
-  ],
-  // Judged by the manifest the reader holds as approved for the strategy ("by": "held").
-  // `problem` is what the manifest rule answers, null when it accepts.
-  held: [
-    heldCase("both slots of the approved manifest", binding, null),
-    heldCase("one slot of the approved manifest", tradeOnly, null),
-    heldCase(
-      "another version of the manifest",
-      { ...binding, manifest: "ab".repeat(32) },
-      "manifest: not the approved manifest",
-    ),
-    heldCase(
-      "another strategy",
-      { ...binding, strategy: "Other-001" },
-      "strategy: not the manifest's",
-    ),
-    heldCase(
-      "another subaccount",
-      { ...binding, subaccount: "other" },
-      "subaccount: not the manifest's",
-    ),
-    heldCase(
-      "another subaccount uid",
-      { ...binding, subaccount_uid: "448899" },
-      "subaccount_uid: not the manifest's",
-    ),
-    heldCase(
-      "a slot the manifest does not have",
-      { ...binding, keys: { ...binding.keys, "spare-read": keyId(OTHER.apiKey) } },
-      "keys: spare-read is not a slot of the manifest",
-    ),
-  ],
-});
+const strategy = (read("manifest.json")!.valid[0] as { manifest: Json }).manifest.id as string;
+const UID = "448811";
 
 // What the holders report about those keys. The addresses are from a documentation range.
 const stored = {
@@ -298,14 +202,14 @@ const stored = {
   checked_at: "2026-12-09T09:01:00Z",
   request: trade.id,
   reported: {
-    uid: manifest.subaccount_uid,
+    uid: UID,
     is_main: false,
     perm: ["read_only", "trade"],
     ip: ["203.0.113.7"],
     okx_label: "sun-trade",
     acct_type: "1",
   },
-  bound: { strategy: manifest.id, slot: "main-trade" },
+  bound: { strategy },
 };
 const readStored = {
   ...stored,
@@ -328,7 +232,7 @@ write("library_status.json", {
   description:
     "What a holder reports about a library key (contracts/schemas/library_status.schema.json), for the keys of library_key.json. Not signed: no id.",
   valid: [
-    status("a trade key stored at the signer, bound to a slot", stored),
+    status("a trade key stored at the signer, serving a strategy", stored),
     status("a read-only key stored at the supervisor, bound to nothing", readStored),
     status("stored, and the venue did not answer the last check", {
       ...stored,
@@ -370,9 +274,9 @@ write("library_status.json", {
       reported: { ...stored.reported, main_uid: "448800" },
     }),
     invalid("a holder other than the signer or the supervisor", { ...stored, holder: "engine" }),
-    invalid("bound to a strategy without a slot", {
+    invalid("bound to a slot, as before strategies had two keys", {
       ...stored,
-      bound: { strategy: manifest.id },
+      bound: { strategy, slot: "main-trade" },
     }),
     invalid("permissions as the venue's one string", {
       ...stored,

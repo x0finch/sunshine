@@ -1,5 +1,5 @@
 // Key intake: a human's exchange keys arrive encrypted in the browser to one recipient each,
-// with a passkey signature over the request id. Format: contracts/schemas/key_request.v2.schema.json.
+// with a passkey signature over the request id (contracts/schemas/library_key.schema.json).
 import {
   createCipheriv,
   createDecipheriv,
@@ -12,11 +12,9 @@ import {
   randomBytes,
   type KeyObject,
 } from "node:crypto";
-import { bodyHash, canonical } from "./codec.ts";
+import { canonical } from "./codec.ts";
 
 export type Recipient = "signer" | "supervisor";
-export type KeyRole = "trade" | "read";
-export const RECIPIENT: Record<KeyRole, Recipient> = { trade: "signer", read: "supervisor" };
 
 export interface Envelope {
   recipient: Recipient;
@@ -31,16 +29,6 @@ export interface ApiKey {
   passphrase: string;
 }
 
-export interface KeyRequestBody {
-  version: 1;
-  type: "key_request";
-  strategy: string;
-  subaccount: string;
-  nonce: string;
-  expires_at: string;
-  envelopes: Partial<Record<KeyRole, string>>;
-}
-
 function wrapKey(shared: Buffer, epk: Buffer, recipient: Recipient): Buffer {
   return Buffer.from(hkdfSync("sha256", shared, epk, `sunshine/key-intake/v1/${recipient}`, 32));
 }
@@ -49,10 +37,6 @@ export function envelopeHash(e: Envelope): string {
   return createHash("sha256")
     .update(canonical({ ...e }))
     .digest("hex");
-}
-
-export function requestId(body: KeyRequestBody): string {
-  return bodyHash({ ...body });
 }
 
 /** What the browser does; here for tests and the shared vectors. */
@@ -106,64 +90,4 @@ export function openEnvelope(e: Envelope, own: KeyObject, recipient: Recipient):
 /** The intake private key arrives as base64 PKCS#8 DER. */
 export function intakeKeyFromBase64(pkcs8: string): KeyObject {
   return createPrivateKey({ key: Buffer.from(pkcs8, "base64"), format: "der", type: "pkcs8" });
-}
-
-/** Logged and shown instead of the key: enough to tell keys apart, useless to an attacker. */
-export function fingerprint(apiKey: string): string {
-  return createHash("sha256").update(apiKey).digest("hex").slice(0, 12);
-}
-
-export type RequestCheck = { ok: true } | { ok: false; reason: string };
-
-/** Everything about a request but the passkey, which the caller verifies over `id`. */
-export function checkRequest(
-  id: string,
-  body: KeyRequestBody,
-  role: KeyRole,
-  envelope: Envelope,
-  now: Date,
-): RequestCheck {
-  if (body.version !== 1 || body.type !== "key_request")
-    return { ok: false, reason: "not a key request" };
-  if (requestId(body) !== id) return { ok: false, reason: "id does not match the body" };
-  if (Date.parse(body.expires_at) <= now.getTime()) return { ok: false, reason: "expired" };
-  if (body.envelopes[role] !== envelopeHash(envelope)) {
-    return { ok: false, reason: "envelope does not match the signed hash" };
-  }
-  if (envelope.recipient !== RECIPIENT[role]) return { ok: false, reason: "wrong recipient" };
-  return { ok: true };
-}
-
-export interface KeyRequestV2Body {
-  version: 2;
-  type: "key_request";
-  strategy: string;
-  subaccount: string;
-  /** Hash of the approved manifest whose slots these are. */
-  manifest: string;
-  nonce: string;
-  expires_at: string;
-  envelopes: Record<string, string>;
-}
-
-/**
- * A version 2 request's share for one slot, but the passkey: the id, expiry, the envelope's
- * hash and its recipient, which must be the one the slot's permission names.
- */
-export function checkRequestV2(
-  id: string,
-  body: KeyRequestV2Body,
-  slot: { slot: string; permission: KeyRole },
-  envelope: Envelope,
-  now: Date,
-): RequestCheck {
-  if (bodyHash({ ...body }) !== id) return { ok: false, reason: "id does not match the body" };
-  if (Date.parse(body.expires_at) <= now.getTime()) return { ok: false, reason: "expired" };
-  if (body.envelopes[slot.slot] !== envelopeHash(envelope)) {
-    return { ok: false, reason: "envelope does not match the signed hash" };
-  }
-  if (envelope.recipient !== RECIPIENT[slot.permission]) {
-    return { ok: false, reason: "wrong recipient" };
-  }
-  return { ok: true };
 }

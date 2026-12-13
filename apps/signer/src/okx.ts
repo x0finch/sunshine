@@ -4,11 +4,8 @@
 import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { multiplyDecimal } from "./checks.ts";
-import { keyName } from "./ports.ts";
 import type { Env } from "./types.ts";
 import type {
-  ContractTerms,
   OrderRef,
   PlaceResult,
   PositionRef,
@@ -132,7 +129,6 @@ export class OkxVenue implements Venue {
 
   private readonly creds: OkxCredentials;
   private readonly opts: OkxOptions;
-  private readonly terms = new Map<string, ContractTerms>();
 
   constructor(creds: OkxCredentials, opts: OkxOptions) {
     this.creds = creds;
@@ -240,9 +236,9 @@ export class OkxVenue implements Venue {
   }
 
   /**
-   * What the account holds on one instrument (#72): the sum of its position rows, short as
-   * negative. A row in long/short mode gives its size unsigned with `posSide`. Null when the
-   * venue did not answer or answered something unreadable: the caller then waits.
+   * What the account holds on one instrument: the sum of its position rows, short as negative.
+   * A row in long/short mode gives its size unsigned with `posSide`. Null when the venue did not
+   * answer or answered something unreadable: the caller then refuses.
    */
   position(ref: PositionRef): Promise<string | null> {
     return this.positionOf(ref.instrument);
@@ -282,51 +278,6 @@ export class OkxVenue implements Venue {
       });
     } catch {
       // The next query shows whether the order is gone; the signer keeps asking.
-    }
-  }
-
-  async mark(instrument: string): Promise<string | null> {
-    const q = new URLSearchParams({ instType: "OPTION", instId: instrument });
-    try {
-      const response = await this.fetch(`${this.base}/api/v5/public/mark-price?${q.toString()}`, {
-        signal: AbortSignal.timeout(this.timeoutMs),
-      });
-      const r = (await response.json()) as Envelope<{ markPx: string }>;
-      return r.code === "0" && r.data[0] ? decimal(r.data[0].markPx) : null;
-    } catch {
-      return null;
-    }
-  }
-
-  async contractTerms(instrument: string): Promise<ContractTerms | null> {
-    const cached = this.terms.get(instrument);
-    if (cached !== undefined) return cached;
-    const q = new URLSearchParams({ instType: instrumentType(instrument), instId: instrument });
-    try {
-      const response = await this.fetch(`${this.base}/api/v5/public/instruments?${q.toString()}`, {
-        signal: AbortSignal.timeout(this.timeoutMs),
-      });
-      const r = (await response.json()) as Envelope<{
-        ctVal: string;
-        ctMult: string;
-        expTime?: string;
-      }>;
-      const row = r.code === "0" ? r.data[0] : undefined;
-      const ctVal = row ? decimal(row.ctVal) : null;
-      const ctMult = row ? decimal(row.ctMult) : null;
-      if (row === undefined || ctVal === null || ctMult === null) return null;
-      // Milliseconds since the epoch; empty for an instrument that does not expire.
-      const exp = row.expTime ?? "";
-      if (exp !== "" && !/^\d{1,16}$/.test(exp)) return null;
-      const terms = {
-        size: multiplyDecimal(ctVal, ctMult),
-        expiresAt: exp === "" ? null : new Date(Number(exp)),
-      };
-      // Contract terms do not change for an instrument's life.
-      this.terms.set(instrument, terms);
-      return terms;
-    } catch {
-      return null;
     }
   }
 
@@ -389,22 +340,13 @@ export interface KeyConfig {
 }
 
 /**
- * Why a key is not one of the manifest's subaccount, or null. Nothing of the key, nor the uid
- * the venue reported, is in the reason.
+ * Why a key is not one of the subaccount the human named, or null. Nothing of the key, nor the
+ * uid the venue reported, is in the reason.
  */
 export function accountRefusal(config: KeyConfig, subaccountUid: string): string | null {
   if (config.uid === "" || config.uid === config.mainUid) return "the key is a main account's key";
-  if (config.uid !== subaccountUid) return "the key is not of the manifest's subaccount (uid)";
-  return null;
-}
-
-export function tradeKeyRefusal(config: KeyConfig | null, subaccountUid?: string): string | null {
-  if (config === null) return "OKX did not answer the key check";
-  const perms = config.perm.split(",").map((p) => p.trim());
-  if (perms.includes("withdraw")) return "the key can withdraw";
-  if (!perms.includes("trade")) return "the key cannot trade";
-  if (config.ip.trim() === "") return "the key is not bound to an IP";
-  if (subaccountUid !== undefined) return accountRefusal(config, subaccountUid);
+  if (config.uid !== subaccountUid)
+    return "the key is not of the subaccount the enable names (uid)";
   return null;
 }
 
@@ -449,36 +391,20 @@ export function libraryKeyRefusal(
   return null;
 }
 
-/** OKX's instType from an instrument id: options end in -C or -P, swaps in -SWAP. */
-export function instrumentType(instrument: string): "OPTION" | "SWAP" | "FUTURES" {
-  if (/-[CP]$/.test(instrument)) return "OPTION";
-  return instrument.endsWith("-SWAP") ? "SWAP" : "FUTURES";
-}
-
 /**
- * One trade key per subaccount (version 1) or per subaccount and slot (version 2, `keyName`);
- * an order whose key is not here is refused.
+ * One trade key per enabled strategy, by its name; an order whose key is not here is refused. A
+ * key the venue refused on a re-check, or of a strategy taken off, stays only to query and
+ * cancel what it placed.
  */
 export class VenueBook implements Venue {
   private readonly venues = new Map<string, OkxVenue>();
-  /**
-   * A slot's previous key, kept beside the one now in use while orders it placed may be out:
-   * asked when the key in use cannot tell about an order, and sent every cancel too.
-   */
-  private readonly beside = new Map<string, OkxVenue | null>();
   /** Keys kept only to query and cancel what they placed: nothing new goes out with them. */
   private readonly cancelOnly = new Set<string>();
-  private readonly publicVenues: Record<Env, OkxVenue>;
   private readonly opts: Omit<OkxOptions, "demo">;
 
   /** One book for both environments: each key's client sends to the environment of its key. */
   constructor(opts: Omit<OkxOptions, "demo">) {
     this.opts = opts;
-    const none = { apiKey: "", secret: "", passphrase: "" };
-    this.publicVenues = {
-      demo: new OkxVenue(none, { ...opts, demo: true }),
-      live: new OkxVenue(none, { ...opts, demo: false }),
-    };
   }
 
   venueFor(creds: OkxCredentials, env: Env): OkxVenue {
@@ -498,109 +424,67 @@ export class VenueBook implements Venue {
     return { venue: demo, answer: await demo.keyCheck() };
   }
 
-  /** `name` is a key name: a subaccount, or `keyName(subaccount, slot)`. */
-  set(name: string, venue: OkxVenue): void {
-    this.venues.set(name, venue);
-    this.cancelOnly.delete(name);
+  /** Puts `venue` in use for the strategy's orders. */
+  set(strategy: string, venue: OkxVenue): void {
+    this.venues.set(strategy, venue);
+    this.cancelOnly.delete(strategy);
   }
 
-  /** Takes the key of `name` out of use: its orders are refused, queried and canceled by none. */
-  delete(name: string): void {
-    this.venues.delete(name);
-    this.cancelOnly.delete(name);
-    this.beside.delete(name);
+  /** Takes the strategy's key out of use: its orders are refused, queried and canceled by none. */
+  delete(strategy: string): void {
+    this.venues.delete(strategy);
+    this.cancelOnly.delete(strategy);
   }
 
-  /** The key in use for `name`, placing or not. */
-  get(name: string): OkxVenue | undefined {
-    return this.venues.get(name);
+  /** The key in use for the strategy, placing or not. */
+  get(strategy: string): OkxVenue | undefined {
+    return this.venues.get(strategy);
   }
 
-  /**
-   * Marks `name`'s orders as possibly placed with an earlier key: `venue` when that key is
-   * held, null when it is not (then only its absence of an answer is known).
-   */
-  setBeside(name: string, venue: OkxVenue | null): void {
-    this.beside.set(name, venue);
+  /** The strategy's key places nothing more; it still queries and cancels what is out. */
+  restrict(strategy: string): void {
+    if (this.venues.has(strategy)) this.cancelOnly.add(strategy);
   }
 
-  /** Drops the key kept beside `name`'s. */
-  dropBeside(name: string): void {
-    this.beside.delete(name);
+  /** Whether the strategy has a key that may place an order. */
+  has(strategy: string): boolean {
+    return this.venues.has(strategy) && !this.cancelOnly.has(strategy);
   }
 
-  /** Whether a previous key is kept beside `name`'s. */
-  hasBeside(name: string): boolean {
-    return this.beside.has(name);
-  }
-
-  /** The key of `name` places nothing more; it still queries and cancels what is out. */
-  restrict(name: string): void {
-    if (this.venues.has(name)) this.cancelOnly.add(name);
-  }
-
-  /** Whether `name` has a key that may place an order. */
-  has(name: string): boolean {
-    return this.venues.has(name) && !this.cancelOnly.has(name);
-  }
-
-  /** Whether `name` has a key that only queries and cancels. */
-  restricted(name: string): boolean {
-    return this.cancelOnly.has(name);
+  /** Whether the strategy has a key that only queries and cancels. */
+  restricted(strategy: string): boolean {
+    return this.cancelOnly.has(strategy);
   }
 
   async place(o: VenueOrder): Promise<PlaceResult> {
-    const name = keyName(o.subaccount, o.slot);
-    const v = this.venues.get(name);
-    if (v !== undefined && this.cancelOnly.has(name)) {
-      return { kind: "refused", reason: `the trade key for ${name} may only query and cancel` };
-    }
-    if (v !== undefined && o.env !== undefined && v.env !== o.env) {
+    const v = this.venues.get(o.strategy);
+    if (v === undefined) return { kind: "refused", reason: `no trade key for ${o.strategy}` };
+    if (this.cancelOnly.has(o.strategy)) {
       return {
         kind: "refused",
-        reason: `the trade key for ${name} is a ${v.env} key, the order is for ${o.env}`,
+        reason: `the trade key of ${o.strategy} may only query and cancel`,
       };
     }
-    return v ? v.place(o) : { kind: "refused", reason: `no trade key for ${name}` };
+    if (v.env !== o.env) {
+      return {
+        kind: "refused",
+        reason: `the trade key of ${o.strategy} is a ${v.env} key, the order is for ${o.env}`,
+      };
+    }
+    return v.place(o);
   }
 
   async query(ref: OrderRef): Promise<QueryResult> {
-    const name = keyName(ref.subaccount, ref.slot);
-    const v = this.venues.get(name);
-    const q: QueryResult = v ? await v.query(ref) : { kind: "failed" };
-    if (!this.beside.has(name) || q.kind === "live" || q.kind === "done") return q;
-    // The key in use may not reach an order the previous key placed (not verified at OKX), so
-    // its "absent" does not count on its own: only when the previous key says so too. Taken
-    // for absent, an order being sent would be sent again: two live orders.
-    const old = this.beside.get(name);
-    const o: QueryResult = old ? await old.query(ref) : { kind: "failed" };
-    if (o.kind === "live" || o.kind === "done") return o;
-    return o.kind === "absent" && q.kind === "absent" ? q : { kind: "failed" };
+    const v = this.venues.get(ref.strategy);
+    return v ? v.query(ref) : { kind: "failed" };
   }
 
   async cancel(ref: OrderRef): Promise<void> {
-    const name = keyName(ref.subaccount, ref.slot);
-    await this.beside.get(name)?.cancel(ref);
-    await this.venues.get(name)?.cancel(ref);
+    await this.venues.get(ref.strategy)?.cancel(ref);
   }
 
-  mark(instrument: string, env: Env): Promise<string | null> {
-    return this.publicVenues[env].mark(instrument);
-  }
-
-  contractTerms(instrument: string, env: Env): Promise<ContractTerms | null> {
-    return this.publicVenues[env].contractTerms(instrument);
-  }
-
-  /** The environment of the key in use for `name`, or null when none is. */
-  envOf(name: string): Env | null {
-    return this.venues.get(name)?.env ?? null;
-  }
-
-  /** Read with the slot's own key; any key of the subaccount sees its positions. */
   async position(ref: PositionRef): Promise<string | null> {
-    const name = keyName(ref.subaccount, ref.slot);
-    const v = this.venues.get(name) ?? this.beside.get(name) ?? null;
-    return v === null ? null : v.positionOf(ref.instrument);
+    const v = this.venues.get(ref.strategy);
+    return v === undefined ? null : v.positionOf(ref.instrument);
   }
 }

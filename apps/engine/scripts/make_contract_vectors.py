@@ -21,15 +21,13 @@ OUT = pathlib.Path(__file__).resolve().parents[3] / "contracts" / "vectors" / "v
 
 def bodies() -> list[tuple[str, str, dict]]:
     open_item = {
-        "version": 2,
+        "version": 3,
         "type": "item",
         "strategy": "SmaStrike-001",
-        "slot": "main-trade",
         "request_id": "req-0007",
         "nonce": 7,
         "expires_at": "2026-12-08T09:15:00Z",
         "env": "demo",
-        "subaccount": "sma-strike",
         "action": {
             "kind": "open",
             "order": {
@@ -46,13 +44,30 @@ def bodies() -> list[tuple[str, str, dict]]:
         "action": {"price": "0.015", "parent": parent, "kind": "reprice"},
         "type": "item",
         "request_id": "req-0008",
-        "version": 2,
-        "slot": "main-trade",
-        "subaccount": "sma-strike",
+        "version": 3,
         "strategy": "SmaStrike-001",
         "nonce": 8,
         "env": "demo",
         "expires_at": "2026-12-08T09:20:00Z",
+    }
+    # A close names no parent: it reduces what the venue holds.
+    close = {
+        "version": 3,
+        "type": "item",
+        "strategy": "SmaStrike-001",
+        "request_id": "req-0009",
+        "nonce": 9,
+        "expires_at": "2026-12-08T09:25:00Z",
+        "env": "live",
+        "action": {
+            "kind": "close",
+            "order": {
+                "instrument": "BTC-USD-261218-92000-P",
+                "side": "buy",
+                "size": "12",
+                "price": "0.02",
+            },
+        },
     }
     receipt0 = {
         "version": 1,
@@ -75,8 +90,9 @@ def bodies() -> list[tuple[str, str, dict]]:
         "item": parent,
         "fill": {"size": "12", "avg_price": "0.0155"},
     }
-    # Decisions about a strategy registration and a trade key request: chained like any other,
-    # naming the request and its strategy (and slot), never anything of a key.
+    # Decisions about a strategy registration: chained like any other, naming the request and
+    # its strategy, never anything of a key. The key request and binding decisions after them
+    # are retired but stay readable: the chain the item store holds has them.
     registration = "5e" * 32
     key_request = "7c" * 32
     held = {
@@ -99,7 +115,7 @@ def bodies() -> list[tuple[str, str, dict]]:
         "status": "applied",
         "registration": registration,
         "strategy": "SmaStrike-001",
-        "detail": "SmaStrike-001 is live on sma-strike",
+        "detail": "SmaStrike-001 is live on uid 448811",
     }
     key_held = {
         "version": 1,
@@ -139,8 +155,9 @@ def bodies() -> list[tuple[str, str, dict]]:
         "detail": "unbound: key 1a2b3c4d5e6f removed",
     }
     return [
-        ("item.v2", "open a short put", open_item),
-        ("item.v2", "reprice the order above", reprice),
+        ("item.v3", "open a short put", open_item),
+        ("item.v3", "reprice the order above", reprice),
+        ("item.v3", "buy the put back", close),
         ("receipt", "first receipt of the chain", receipt0),
         ("receipt", "second receipt, chained to the first", receipt1),
         ("receipt", "a registration held, with the end of its hold", held),
@@ -165,7 +182,7 @@ def main() -> None:
             "id": sealed["id"],
             "signature": sealed["signature"],
         }
-        if schema == "item.v2":
+        if schema == "item.v3":
             case["client_order_id"] = client_order_id(sealed["id"])
         cases.append(case)
     doc = {"test_private_key_seed": TEST_SEED, "test_public_key": public, "cases": cases}

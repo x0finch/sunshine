@@ -5,20 +5,18 @@ import { bodyHash } from "../src/codec.ts";
 import {
   keyId,
   libraryStatusProblems,
-  manifestHash,
   type LibraryKeyAdd,
   type LibraryKeyRemove,
   type LibraryStatus,
-  type Manifest,
 } from "../src/contracts.ts";
-import { envelopeHash, sealEnvelope, type ApiKey, type KeyRequestV2Body } from "../src/intake.ts";
-import { KeyIntake } from "../src/keys.ts";
+import { envelopeHash, sealEnvelope, type ApiKey } from "../src/intake.ts";
 import { LibraryIntake, type LibraryIntakeDeps } from "../src/library.ts";
 import { VenueBook } from "../src/okx.ts";
 import type { KeyRequestStore, LibraryStatusStore, StoredKeyRequest } from "../src/ports.ts";
-import type { StateDb } from "../src/state/db.ts";
+import type { StateDb, TradeKeyUse } from "../src/state/db.ts";
 import { Bot } from "../src/telegram.ts";
-import { DbVault, masterKey, openLibraryKey } from "../src/vault.ts";
+import { TradeKeys } from "../src/trade-keys.ts";
+import { masterKey, openLibraryKey } from "../src/vault.ts";
 import { FakeTelegram } from "./helpers/fakes.ts";
 import { softPasskey } from "./helpers/passkey.ts";
 import { freshStateDb } from "./helpers/state.ts";
@@ -185,7 +183,7 @@ async function setup(over: Partial<LibraryIntakeDeps> = {}, db?: StateDb) {
 const ID = keyId(KEY.apiKey);
 
 describe("the key library at the signer: an add", () => {
-  it("stores the key sealed under its key id, reports OKX's labels, and puts it in no slot", async () => {
+  it("stores the key sealed under its key id, reports OKX's labels, and serves no strategy yet", async () => {
     const t = await setup();
     const row = t.add();
     await t.library.tick();
@@ -219,9 +217,8 @@ describe("the key library at the signer: an add", () => {
       "Unsupported state or unable to authenticate data",
     );
     expect(JSON.stringify(await t.sealedRows())).not.toMatch(SECRETS);
-    // Nothing reads a library key for an order: no slot has a venue, the vault is untouched.
-    expect(t.venues.has(ID)).toBe(false);
-    expect(await new DbVault(t.db, MASTER).fingerprints()).toEqual({});
+    // Nothing reads a library key for an order until an enable names it.
+    expect(t.venues.get(MANIFEST.id)).toBeUndefined();
     expect(t.alerts).toEqual([expect.stringMatching(`trade key ${ID.slice(0, 12)} stored`)]);
   });
 
@@ -259,7 +256,7 @@ describe("the key library at the signer: an add", () => {
     const text = telegram.sent().join("\n");
     expect(text).toMatch(
       new RegExp(
-        `^交易密钥 \\S{8}\\n指纹 ${ID.slice(0, 12)} · UID 448811 · OKX 备注 sun-trade\\n已加入密钥库$`,
+        `^交易密钥 ${ID.slice(0, 12)}（\\S{8}，UID 448811，OKX 备注 sun-trade）已加入密钥库。$`,
       ),
     );
     expect(text).not.toMatch(SECRETS);
@@ -547,54 +544,119 @@ describe("the key library across a restart", () => {
   });
 });
 
-describe("the key library beside key request version 2", () => {
-  it("each intake takes only its own rows from the shared table", async () => {
+describe("a library key as a strategy's trade key", () => {
+  const STRATEGY = "SmaStrike-001";
+
+  /** The library with its trade keys, as main.ts wires them; `uses` is what the signer enabled. */
+  async function withKeys() {
     const t = await setup();
-    t.add();
-    // A version 2 trade key for SmaStrike-001's slot, as the console stores it.
-    const envelope = sealEnvelope(
-      { apiKey: "ak-v2", secret: "sk-v2", passphrase: "pp-v2" },
-      "signer",
-      INTAKE_SPKI,
-    );
-    const body: KeyRequestV2Body = {
-      version: 2,
-      type: "key_request",
-      strategy: MANIFEST.id,
-      subaccount: MANIFEST.subaccount,
-      manifest: manifestHash(MANIFEST as Manifest),
-      nonce: "cd".repeat(16),
-      expires_at: "2026-12-11T09:10:00Z",
-      envelopes: { "main-trade": envelopeHash(envelope) },
-    };
-    const id = bodyHash({ ...body });
-    t.store.rows.push({
-      pos: 99,
-      id,
-      role: "main-trade",
-      body,
-      envelope,
-      assertion: t.passkey.approve(id),
-    });
-    t.venue.answer = { ...SUBACCOUNT, uid: MANIFEST.subaccount_uid };
-    const keys = new KeyIntake({
-      store: t.store,
-      vault: new DbVault(t.db, MASTER, () => NOW),
+    const uses = new Map<string, TradeKeyUse & { enabled: boolean }>();
+    let atVenue = 0;
+    const keys = new TradeKeys({
+      db: t.db,
+      masterKey: MASTER,
       venues: t.venues,
-      intakeKey: intake.privateKey,
-      passkey: t.passkey.config,
-      manifestOf: (s) => (s === MANIFEST.id ? (MANIFEST as Manifest) : null),
+      egressIps: [EGRESS],
+      store: t.store,
       alerts: { alert: (m) => t.alerts.push(m) },
-      now: () => NOW,
-      holdMs: 0,
+      now: () => t.clock.now,
+      uses: () => uses,
+      ordersAtVenue: () => atVenue,
     });
-    await keys.tick();
-    // The version 2 key is stored for its slot; the library add is left for the library.
-    expect(t.store.rows.map((r) => r.role)).toEqual(["library"]);
-    expect(t.venues.has("sma/main-trade")).toBe(true);
+    t.deps.tradeKeys = keys;
+    t.add();
     await t.library.tick();
-    expect(t.store.rows).toEqual([]);
-    expect(t.store.status.get(ID)?.state).toBe("stored");
-    expect(Object.keys(await new DbVault(t.db, MASTER).fingerprints())).toEqual(["sma/main-trade"]);
+    const enable = async () => {
+      const refusal = await keys.enableRefusal(STRATEGY, ID, SUBACCOUNT.uid, "demo");
+      if (refusal === null) {
+        uses.set(STRATEGY, { keyId: ID, env: "demo", uid: SUBACCOUNT.uid, enabled: true });
+        await keys.use(STRATEGY, ID, "demo");
+      }
+      return refusal;
+    };
+    return { ...t, keys, uses, enable, setAtVenue: (n: number) => (atVenue = n) };
+  }
+
+  it("serves the strategy an enable names, and the console sees it bound", async () => {
+    const t = await withKeys();
+    expect(await t.enable()).toBeNull();
+    expect(t.venues.has(STRATEGY)).toBe(true);
+    expect(t.store.status.get(ID)?.bound).toEqual({ strategy: STRATEGY });
+  });
+
+  it.each([
+    [
+      "a key the library does not hold",
+      { keyId: "0".repeat(64) },
+      "the trade key is not in the library",
+    ],
+    [
+      "a key of another subaccount",
+      { uid: "448899" },
+      "the trade key is not of the subaccount the enable names (uid)",
+    ],
+    ["a key of the other environment", { env: "live" as const }, "the trade key is a demo key"],
+  ])("refuses an enable with %s", async (_, over, reason) => {
+    const t = await withKeys();
+    const ask = { keyId: ID, uid: SUBACCOUNT.uid, env: "demo" as const, ...over };
+    expect(await t.keys.enableRefusal(STRATEGY, ask.keyId, ask.uid, ask.env)).toBe(reason);
+    expect(t.venues.has(STRATEGY)).toBe(false);
+  });
+
+  it("refuses an enable when OKX no longer allows the key, asked at the enable", async () => {
+    const t = await withKeys();
+    t.venue.answer = { ...SUBACCOUNT, perm: "read_only,trade,withdraw" };
+    expect(await t.enable()).toBe("the key can withdraw");
+    expect(t.venues.has(STRATEGY)).toBe(false);
+  });
+
+  it("refuses a key that serves another enabled strategy", async () => {
+    const t = await withKeys();
+    await t.enable();
+    expect(await t.keys.enableRefusal("Other-001", ID, SUBACCOUNT.uid, "demo")).toBe(
+      `the trade key serves ${STRATEGY}`,
+    );
+  });
+
+  it("is not removed while it serves a strategy, nor while orders it placed are at the venue", async () => {
+    const t = await withKeys();
+    await t.enable();
+    t.remove();
+    await t.library.tick();
+    expect(t.alerts.at(-1)).toMatch(`the key is the trade key of ${STRATEGY}: take it off first`);
+    expect((await t.db.libraryEntries())[0]?.sealed).not.toBeNull();
+    t.uses.set(STRATEGY, { ...t.uses.get(STRATEGY)!, enabled: false });
+    await t.keys.takeOff(STRATEGY, ID);
+    t.setAtVenue(1);
+    t.remove({ nonce: "12".repeat(16) });
+    await t.library.tick();
+    expect(t.alerts.at(-1)).toMatch(
+      `orders of ${STRATEGY} placed with the key are still at the venue`,
+    );
+    t.setAtVenue(0);
+    t.remove({ nonce: "13".repeat(16) });
+    await t.library.tick();
+    expect(t.store.status.get(ID)?.state).toBe("removed");
+    expect(t.venues.get(STRATEGY)).toBeUndefined();
+  });
+
+  it("is asked about again each hour, and taken out of use when OKX no longer allows it", async () => {
+    const t = await withKeys();
+    await t.enable();
+    await t.keys.tick();
+    expect(t.venues.has(STRATEGY)).toBe(true);
+    t.venue.answer = { ...SUBACCOUNT, ip: "" };
+    t.clock.now = new Date(NOW.getTime() + 30 * 60_000);
+    await t.keys.tick();
+    expect(t.venues.has(STRATEGY)).toBe(true);
+    t.clock.now = new Date(NOW.getTime() + 60 * 60_000);
+    await t.keys.tick();
+    expect(t.venues.has(STRATEGY)).toBe(false);
+    expect(t.venues.restricted(STRATEGY)).toBe(true);
+    expect(t.store.status.get(ID)).toMatchObject({
+      state: "venue_refused",
+      reason: "the key is not bound to an IP",
+    });
+    expect(t.alerts.at(-1)).toMatch("refused by the venue: the key is not bound to an IP");
   });
 });

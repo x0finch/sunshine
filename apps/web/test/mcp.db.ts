@@ -45,7 +45,6 @@ const EXPECTED_TOOLS = [
   "get_code_bundle",
   "get_manifest",
   "get_order_request",
-  "get_settings",
   "get_strategy",
   "list_order_requests",
   "list_strategies",
@@ -68,8 +67,6 @@ let sql: pg.Client;
 let host: Host;
 /** What the strategy's host does while the console waits for its answer. */
 let hostRound: () => Promise<void> = async () => {};
-let subaccounts = 0;
-const main = (text: string) => asAdmin(store.mainAdmin, text);
 
 function recorded(service: ConsoleService): ConsoleService {
   return new Proxy(service, {
@@ -91,11 +88,10 @@ const service = () =>
 
 /** A remote strategy of `agent` that a human approved and enabled. */
 async function liveRemote(id: string, agent: string): Promise<void> {
-  const body = remote({ id, subaccount: `sub-mcp-${subaccounts++}` });
+  const body = remote({ id });
   await agentStrategy(store.mainAdmin, {
     id,
     agent,
-    subaccount: body.subaccount,
     manifest: { hash: manifestHash(body as Manifest), body },
   });
 }
@@ -222,7 +218,7 @@ describe("an agent with a token a human issued", () => {
     const url = await endpoint();
     const a = await identity();
     const b = await identity();
-    await agentStrategy(store.mainAdmin, { id: "Alpha-1", agent: a.id, subaccount: "sub-alpha-1" });
+    await agentStrategy(store.mainAdmin, { id: "Alpha-1", agent: a.id });
 
     const seenByA = await (
       await connect(url, a.token)
@@ -236,13 +232,14 @@ describe("an agent with a token a human issued", () => {
         id: "Alpha-1",
         kind: "agent",
         agent: a.id,
-        subaccount: "sub-alpha-1",
         approvedManifest: null,
         itemPublicKey: null,
         enabled: false,
         env: "demo",
         running: false,
-        state: { state: "draft", slots: [] },
+        state: { state: "draft" },
+        subaccountUid: null,
+        keys: null,
       },
     ]);
     expect(JSON.parse(textOf(seenByB))).toEqual([]);
@@ -272,7 +269,7 @@ describe("an agent with a token a human issued", () => {
     const url = await endpoint();
     const a = await identity();
     const b = await identity();
-    await agentStrategy(store.mainAdmin, { id: "Beta-1", agent: b.id, subaccount: "sub-beta-1" });
+    await agentStrategy(store.mainAdmin, { id: "Beta-1", agent: b.id });
     const client = await connect(url, a.token);
 
     const read = await client.callTool({ name: "get_strategy", arguments: { strategy: "Beta-1" } });
@@ -288,7 +285,7 @@ describe("an agent with a token a human issued", () => {
   test("is served on the 2025 revisions of the protocol too", async () => {
     const url = await endpoint();
     const a = await identity();
-    await agentStrategy(store.mainAdmin, { id: "Gamma-1", agent: a.id, subaccount: "sub-gamma-1" });
+    await agentStrategy(store.mainAdmin, { id: "Gamma-1", agent: a.id });
 
     const client = await connect(url, a.token, "legacy");
     const result = await client.callTool({
@@ -305,9 +302,9 @@ describe("an agent with a token a human issued", () => {
     const url = await endpoint();
     const a = await identity();
     const client = await connect(url, a.token);
-    const manifest = { version: 1, type: "strategy_manifest", id: "Alpha-1", mode: "hosted" };
+    const manifest = { version: 2, type: "strategy_manifest", id: "Alpha-1" };
     const request = {
-      version: 1,
+      version: 2,
       type: "order_request",
       strategy: "Alpha-1",
       request_id: "req-00000001",
@@ -317,14 +314,13 @@ describe("an agent with a token a human issued", () => {
     await client.callTool({ name: "get_strategy", arguments: { strategy: "Alpha-1" } });
     await client.callTool({ name: "get_manifest", arguments: { hash: HASH } });
     await client.callTool({ name: "get_code_bundle", arguments: { hash: HASH } });
-    await client.callTool({ name: "get_settings", arguments: { hash: HASH } });
     await client.callTool({ name: "list_order_requests", arguments: { strategy: "Alpha-1" } });
     await client.callTool({
       name: "get_order_request",
       arguments: { strategy: "Alpha-1", request_id: "req-00000001" },
     });
     await client.callTool({ name: "submit_code_bundle", arguments: { bundle: { version: 1 } } });
-    await client.callTool({ name: "submit_manifest", arguments: { manifest, settings: { k: 1 } } });
+    await client.callTool({ name: "submit_manifest", arguments: { manifest } });
     await client.callTool({
       name: "request_enable",
       arguments: { strategy: "Alpha-1", manifest: HASH },
@@ -336,11 +332,10 @@ describe("an agent with a token a human issued", () => {
       ["agentStrategy", ["Alpha-1"]],
       ["agentManifest", [HASH]],
       ["agentContent", ["code_bundle", HASH]],
-      ["agentContent", ["settings", HASH]],
       ["agentOrders", ["Alpha-1"]],
       ["agentOrder", ["Alpha-1", "req-00000001"]],
       ["submitBundle", [{ bundle: { version: 1 } }]],
-      ["submitManifest", [{ manifest, settings: { k: 1 } }]],
+      ["submitManifest", [{ manifest }]],
       ["requestEnable", [{ strategy: "Alpha-1", manifest: HASH }]],
       ["submitOrderRequest", [{ request }]],
     ]);
@@ -390,14 +385,20 @@ describe("the tools an agent is offered", () => {
     expect(described("submit_order_request")).toContain("10-second hold");
   });
 
-  test("name every field a manifest needs, the subaccount's uid included", async () => {
+  test("name every field a manifest needs, the code of a hosted strategy included", async () => {
     const url = await endpoint();
     const a = await identity();
 
     const { tools } = await (await connect(url, a.token)).listTools();
     const input = tools.find((t) => t.name === "submit_manifest")?.inputSchema;
 
-    expect(JSON.stringify(input?.properties?.manifest)).toContain("subaccount_uid");
+    const described = String(
+      (input?.properties?.manifest as { description?: string } | undefined)?.description,
+    );
+    for (const field of ["id", "title", "description", "code", "entry"]) {
+      expect(described).toContain(`"${field}"`);
+    }
+    expect(described).not.toContain("subaccount");
   });
 });
 
@@ -485,7 +486,7 @@ describe("an identity that is no longer good", () => {
 
 describe("scopes", () => {
   const cancel = {
-    version: 1,
+    version: 2,
     type: "order_request",
     strategy: "Remote-1",
     request_id: "req-00000001",
@@ -515,11 +516,10 @@ describe("scopes", () => {
   });
 
   const order = (strategy: string, requestId: string) => ({
-    version: 1,
+    version: 2,
     type: "order_request",
     strategy,
     request_id: requestId,
-    slot: "main-trade",
     action: {
       kind: "open",
       order: { instrument: "BTC-USD-261218-92000-P", side: "sell", size: "1", price: "0.0155" },
@@ -664,11 +664,10 @@ describe("what the human rejected on the approvals page", () => {
     const a = await identity(["read", "trade"]);
     await liveRemote("Remote-R1", a.id);
     const request = {
-      version: 1,
+      version: 2,
       type: "order_request",
       strategy: "Remote-R1",
       request_id: "req-00000001",
-      slot: "main-trade",
       action: {
         kind: "open",
         order: { instrument: "BTC-USD-261218-92000-P", side: "sell", size: "1", price: "0.0155" },
@@ -718,7 +717,7 @@ describe("what the human rejected on the approvals page", () => {
       store.mainAdmin,
       "SELECT hash, body FROM manifests WHERE strategy = 'Remote-R2'",
     )) as { hash: string; body: Manifest }[];
-    const next = { ...approved.body, title: "the next one", previous: approved.hash } as Manifest;
+    const next = { ...approved.body, title: "the next one" } as Manifest;
     const hNext = manifestHash(next);
     await asAdmin(
       store.mainAdmin,
@@ -773,7 +772,7 @@ describe("what the console refuses", () => {
   test("reaches the agent with the reason", async () => {
     const url = await endpoint();
     const a = await identity();
-    await agentStrategy(store.mainAdmin, { id: "Idle-1", agent: a.id, subaccount: "sub-idle-1" });
+    await agentStrategy(store.mainAdmin, { id: "Idle-1", agent: a.id });
     const client = await connect(url, a.token);
 
     const missing = await client.callTool({
@@ -784,7 +783,7 @@ describe("what the console refuses", () => {
       name: "submit_order_request",
       arguments: {
         request: {
-          version: 1,
+          version: 2,
           type: "order_request",
           strategy: "Idle-1",
           request_id: "req-00000001",
@@ -798,26 +797,6 @@ describe("what the console refuses", () => {
     expect(textOf(missing)).toBe("Refused (404): not found: Other-1");
     expect(textOf(notLive)).toBe("Refused (403): Idle-1 is not live: a human has not approved it");
     expect(textOf(invalid)).toMatch(/^Refused \(400\): not a manifest: /);
-  });
-
-  test("refuses a manifest on another strategy's subaccount uid under a name of its own", async () => {
-    const url = await endpoint();
-    const [a, b] = [await identity(), await identity()];
-    await liveRemote("Held-1", a.id);
-    const held = remote({ id: "Held-1" }).subaccount_uid as string;
-    const client = await connect(url, b.token);
-    const before = await main("SELECT count(*)::int AS n FROM manifests");
-
-    const result = await client.callTool({
-      name: "submit_manifest",
-      arguments: { manifest: remote({ id: "Taker-1", subaccount: "sub-taker-1" }) },
-    });
-
-    expect(result.isError).toBe(true);
-    expect(textOf(result)).toBe(`Refused (400): subaccount uid ${held} is another strategy's`);
-    expect(textOf(result)).not.toContain("Held-1");
-    expect(await main("SELECT count(*)::int AS n FROM manifests")).toEqual(before);
-    expect(await main("SELECT 1 FROM strategies WHERE id = 'Taker-1'")).toEqual([]);
   });
 
   test("tells the agent nothing of a database that fails, and that sending again is safe", async () => {
@@ -914,11 +893,11 @@ describe("the audit log", () => {
       },
     };
     const manifest = {
-      version: 1,
+      version: 2,
       type: "strategy_manifest",
       id: "Alpha-1",
-      mode: "hosted",
       description: "FREE TEXT",
+      code: { hash: "f".repeat(64), entry: "HIDDEN:Strategy" },
     };
     const client = await connect(url, a.token);
 
@@ -926,7 +905,7 @@ describe("the audit log", () => {
     await client.callTool({ name: "submit_code_bundle", arguments: { bundle } });
     await client.callTool({
       name: "submit_manifest",
-      arguments: { manifest, settings: { secret_setting: "HIDDEN" } },
+      arguments: { manifest },
     });
     await client.callTool({ name: "get_strategy", arguments: { strategy: "Other-1" } });
     await post(url, a.token, "submit_order_request", { request: { note: "HIDDEN" } });
@@ -954,7 +933,7 @@ describe("the audit log", () => {
     expect(stored.bundle.files).toBe(2);
     expect(stored.bundle.type).toBe("code_bundle");
     expect(logged[1].detail).toBe(`hash ${stored.bundle.sha256}`);
-    expect(logged[2].summary).toMatchObject({ manifest: { id: "Alpha-1", mode: "hosted" } });
+    expect(logged[2].summary).toMatchObject({ manifest: { id: "Alpha-1" } });
     expect(logged[2].detail).toMatch(/^not a manifest: /);
     expect(logged[3].summary).toEqual({ strategy: "Other-1" });
     const everything = JSON.stringify(rows);

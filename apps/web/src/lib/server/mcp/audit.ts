@@ -19,7 +19,7 @@ export interface AuditEntry {
 const ID_LIKE = /^[A-Za-z0-9_.:-]{1,64}$/;
 const MAX_KEYS = 8;
 // Members of a submitted record that name it; each is kept only when it looks like an id.
-const NAMING = ["type", "id", "mode", "strategy", "request_id", "previous"];
+const NAMING = ["type", "id", "strategy", "request_id"];
 
 function digest(value: unknown): { sha256: string; bytes: number } {
   // RFC 8785, so for a manifest or a code bundle this is the hash the engine stores it under.

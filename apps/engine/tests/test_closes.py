@@ -1,8 +1,9 @@
-"""A human's signed close request, verified and held by the supervisor itself (#72 phase 3).
+"""立刻平仓: a human's signed close, verified and held by the supervisor itself (#72, #77).
 
-After the hold the supervisor pauses the strategy's new positions and asks its warden to close,
-naming the request. A human can undo it in the hold without a signature. The console never writes
-`strategy_pause` or `strategy_close_requests`: only the supervisor does, after its own check.
+After the hold the supervisor pauses the strategy's new positions and asks it to close; each
+close it then sends is an ordinary order the human approves at the signer. A human can undo the
+request in the hold without a signature. The console never writes `strategy_pause` or
+`strategy_close_requests`: only the supervisor does, after its own check.
 """
 
 from __future__ import annotations
@@ -14,8 +15,8 @@ from typing import Any
 import pytest
 
 from arb.items.codec import body_hash
-from arb.supervisor.closes import EngineCloses
 from arb.supervisor.held import SignedRow
+from arb.supervisor.pauses import EnginePauses
 from tests.test_strategies import Used
 from tests.test_supervisor import NOW, SoftPasskey
 
@@ -51,15 +52,23 @@ class Rows:
 
 class Closing:
     def __init__(self) -> None:
-        self.closed: list[tuple[str, str, str]] = []
+        self.closed: list[tuple[str, str]] = []
+        self.paused: set[str] = set()
         # How many of the next writes fail, as when the main database is unreachable.
         self.failing = 0
 
-    def close(self, strategy: str, by: str, close_request: str) -> None:
+    def paused(self, strategy: str) -> bool:
+        return strategy in self.paused
+
+    def set_paused(self, strategy: str, paused: bool) -> bool:
+        raise AssertionError("a close only pauses through close()")
+
+    def close(self, strategy: str, by: str) -> None:
         if self.failing:
             self.failing -= 1
             raise OSError("main database unreachable")
-        self.closed.append((strategy, by, close_request))
+        self.paused.add(strategy)
+        self.closed.append((strategy, by))
 
 
 @dataclasses.dataclass
@@ -71,19 +80,21 @@ class World:
     alerts: list[str]
     running: set[str]
     clock: list[datetime]
-    closes: EngineCloses
+    closes: EnginePauses
 
-    def make(self) -> EngineCloses:
-        return EngineCloses(
+    def make(self) -> EnginePauses:
+        return EnginePauses(
             self.rows,
             self.rows,
-            self.closing,
+            self.closing,  # type: ignore[arg-type]
             self.used,
             self.passkey.config,
             HOLD,
             lambda s: s in self.running,
             lambda: self.clock[0],
             self.alerts.append,
+            None,
+            lambda s: s in self.running,
         )
 
     def later(self, by: timedelta) -> None:
@@ -92,11 +103,9 @@ class World:
     def body(self, **over: Any) -> dict[str, Any]:
         body = {
             "version": 1,
-            "type": "close_request",
+            "type": "pause_request",
             "strategy": STRATEGY,
-            "positions": [
-                {"instrument": "BTC-USD-261218-92000-P", "side": "short", "contracts": "5"}
-            ],
+            "action": "close",
             "nonce": f"{len(self.rows.rows):032x}",
             "expires_at": _at(self.clock[0] + timedelta(minutes=10)),
         }
@@ -130,13 +139,13 @@ def test_a_signed_close_request_pauses_and_closes_once_its_hold_ends(w: World) -
     assert w.closes.tick() == []
     assert w.closes.holds(rid)
     assert w.closing.closed == []
-    assert "10 秒后暂停开仓并开始平仓" in w.alerts[-1]
+    assert "立刻平仓" in w.alerts[-1] and "10 秒后生效" in w.alerts[-1]
     w.later(HOLD - timedelta(seconds=1))
     assert w.closes.tick() == []
     w.later(timedelta(seconds=1))
     assert strategies(w.closes.tick()) == [STRATEGY]
-    assert w.closing.closed == [(STRATEGY, f"passkey (request {rid[:12]})", rid)]
-    assert "已暂停开仓并开始平仓" in w.alerts[-1]
+    assert w.closing.closed == [(STRATEGY, f"passkey (request {rid[:12]})")]
+    assert "策略开始平仓" in w.alerts[-1] and "逐笔审批" in w.alerts[-1]
     # Each id acts once: read again, here or after a restart, it closes nothing more.
     w.rows.rows.append(dataclasses.replace(w.rows.rows[0], pos=2))
     w.later(HOLD)
@@ -154,7 +163,7 @@ def test_a_human_undoes_it_in_its_hold_without_a_signature(w: World) -> None:
     w.rows.undos.add(rid)
     assert w.closes.tick() == []
     assert not w.closes.holds(rid)
-    assert "平仓请求已撤销" in w.alerts[-1]
+    assert "立刻平仓请求已撤销" in w.alerts[-1]
     w.later(HOLD)
     assert w.closes.tick() == []
     assert w.closing.closed == []
@@ -174,7 +183,7 @@ def test_an_undo_after_the_hold_ended_changes_nothing(w: World) -> None:
 def test_after_a_restart_a_held_request_is_held_again_in_full_and_its_undo_still_counts(
     w: World,
 ) -> None:
-    rid = w.sign()
+    w.sign()
     w.closes.tick()
     w.later(HOLD - timedelta(seconds=1))
     restarted = w.make()
@@ -190,7 +199,7 @@ def test_after_a_restart_a_held_request_is_held_again_in_full_and_its_undo_still
     again.tick()
     w.later(HOLD)
     assert again.tick() == []
-    assert [c[2] for c in w.closing.closed] == [rid]
+    assert len(w.closing.closed) == 1
 
 
 @pytest.mark.parametrize(
@@ -199,9 +208,8 @@ def test_after_a_restart_a_held_request_is_held_again_in_full_and_its_undo_still
         "unsigned",
         "altered",
         "too long",
-        "not a close request",
-        "zero contracts",
-        "not running",
+        "not a pause request",
+        "not put live",
         "another passkey",
     ],
 )
@@ -213,17 +221,9 @@ def test_a_request_that_is_not_exactly_the_signed_one_closes_nothing(w: World, c
         w.sign({**body, "strategy": "Other-001"}, signed_id=body_hash(body))
     elif change == "too long":
         w.sign(w.body(expires_at=_at(w.clock[0] + timedelta(minutes=16))))
-    elif change == "not a close request":
+    elif change == "not a pause request":
         w.sign({**body, "type": "resume"})
-    elif change == "zero contracts":
-        w.sign(
-            w.body(
-                positions=[
-                    {"instrument": "BTC-USD-261218-92000-P", "side": "short", "contracts": "0"}
-                ]
-            )
-        )
-    elif change == "not running":
+    elif change == "not put live":
         w.running.clear()
         w.sign(body)
     else:
@@ -233,15 +233,24 @@ def test_a_request_that_is_not_exactly_the_signed_one_closes_nothing(w: World, c
     w.later(HOLD)
     assert w.closes.tick() == []
     assert w.closing.closed == []
-    assert "平仓请求被拒绝" in w.alerts[-1]
+    assert "立刻平仓请求被拒绝" in w.alerts[-1]
+
+
+def test_a_close_is_taken_for_a_strategy_already_paused(w: World) -> None:
+    w.closing.paused.add(STRATEGY)
+    w.sign()
+    w.closes.tick()
+    w.later(HOLD)
+    assert strategies(w.closes.tick()) == [STRATEGY]
+    assert len(w.closing.closed) == 1
 
 
 def test_before_a_passkey_is_configured_nothing_is_closed(w: World) -> None:
     w.sign()
-    unconfigured = EngineCloses(
+    unconfigured = EnginePauses(
         w.rows,
         w.rows,
-        w.closing,
+        w.closing,  # type: ignore[arg-type]
         w.used,
         None,
         HOLD,
@@ -261,10 +270,10 @@ def test_one_request_per_strategy_is_held_at_a_time(w: World) -> None:
     second = w.sign()
     w.closes.tick()
     assert w.closes.holds(first) and not w.closes.holds(second)
-    assert "another close request for SmaStrike-002 is in its hold" in w.alerts[-1]
+    assert "another pause request for SmaStrike-002 is in its hold" in w.alerts[-1]
     w.later(HOLD)
     assert strategies(w.closes.tick()) == [STRATEGY]
-    assert [c[2] for c in w.closing.closed] == [first]
+    assert len(w.closing.closed) == 1
 
 
 def test_a_request_that_expires_in_its_hold_or_whose_strategy_stopped_closes_nothing(
@@ -281,7 +290,7 @@ def test_a_request_that_expires_in_its_hold_or_whose_strategy_stopped_closes_not
     w.running.clear()
     w.later(HOLD)
     assert w.closes.tick() == []
-    assert "no longer a running strategy" in w.alerts[-1]
+    assert "is not a strategy put live" in w.alerts[-1]
     assert w.closing.closed == []
 
 
@@ -317,12 +326,12 @@ def test_a_close_that_fails_to_write_stays_held_and_is_tried_again(w: World) -> 
     w.closing.failing = 2
     w.later(HOLD)
     assert w.closes.tick() == [] and w.closes.holds(rid)
-    assert "平仓未能执行" in w.alerts[-1] and "main database unreachable" in w.alerts[-1]
+    assert "未能执行" in w.alerts[-1] and "main database unreachable" in w.alerts[-1]
     alerts = len(w.alerts)
     assert w.closes.tick() == [] and len(w.alerts) == alerts  # alerted once, not each tick
     assert strategies(w.closes.tick()) == [STRATEGY]
-    assert w.closing.closed == [(STRATEGY, f"passkey (request {rid[:12]})", rid)]
-    assert not w.closes.holds(rid) and "已暂停开仓并开始平仓" in w.alerts[-1]
+    assert w.closing.closed == [(STRATEGY, f"passkey (request {rid[:12]})")]
+    assert not w.closes.holds(rid) and "策略开始平仓" in w.alerts[-1]
 
 
 def test_a_close_that_never_writes_gives_up_at_expiry_and_says_so(w: World) -> None:
@@ -333,6 +342,6 @@ def test_a_close_that_never_writes_gives_up_at_expiry_and_says_so(w: World) -> N
     w.closes.tick()
     w.later(timedelta(minutes=10))
     assert w.closes.tick() == [] and not w.closes.holds(rid)
-    assert "平仓请求被拒绝" in w.alerts[-1]
+    assert "立刻平仓请求被拒绝" in w.alerts[-1]
     assert "could not be carried out before it expired: main database unreachable" in w.alerts[-1]
     assert w.used.used(rid)

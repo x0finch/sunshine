@@ -16,16 +16,12 @@ describe("hashes the browser recomputes", () => {
     "code bundle: $name",
     async (c) => expect(await itemHash(c.bundle)).toBe(c.hash),
   );
-  it.each(read("registration.v2.json").valid as { name: string; registration: any }[])(
+  it.each(read("registration.v3.json").valid as { name: string; registration: any }[])(
     "registration: $name",
     async (c) => expect(await itemHash(c.registration.body)).toBe(c.registration.id),
   );
   it.each(read("library_key.json").valid as { name: string; request: any }[])(
     "library key: $name",
     async (c) => expect(await itemHash(c.request.body)).toBe(c.request.id),
-  );
-  it.each(read("key_binding.json").valid as { name: string; binding: any }[])(
-    "key binding: $name",
-    async (c) => expect(await itemHash(c.binding.body)).toBe(c.binding.id),
   );
 });

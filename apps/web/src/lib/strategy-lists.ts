@@ -9,12 +9,7 @@ export type StrategyList = "running" | "saved";
 // supervisor catches up with an approval a human already signed (`held` before the supervisor
 // applies it, `running` before the signer decides). new_version keeps running its approved
 // version.
-const RUNNING: ReadonlySet<StateId> = new Set([
-  "held",
-  "waiting_for_keys",
-  "running",
-  "new_version",
-]);
+const RUNNING: ReadonlySet<StateId> = new Set(["held", "running", "new_version"]);
 
 export function strategyList(s: {
   state: { state: StateId };

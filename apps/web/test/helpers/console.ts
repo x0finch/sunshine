@@ -146,23 +146,23 @@ async function admin_(url: string, text: string, values: unknown[] = []) {
 /**
  * An agent strategy as the supervisor and a human's approval leave it in the main database:
  * with `manifest`, that version is stored and approved, and the strategy is enabled unless
- * told otherwise.
+ * told otherwise; with `uid`, the subaccount its enable's two keys belong to.
  */
 export async function agentStrategy(
   mainAdmin: string,
   s: {
     id: string;
     agent: string;
-    subaccount: string;
     manifest?: { hash: string; body: unknown };
     enabled?: boolean;
+    uid?: string;
   },
 ): Promise<void> {
   await admin_(
     mainAdmin,
-    "INSERT INTO strategies (id, subaccount, strategy_path, config_path, config, kind, agent) " +
-      "VALUES ($1, $2, 'agent', 'agent', '{}', 'agent', $3)",
-    [s.id, s.subaccount, s.agent],
+    "INSERT INTO strategies (id, strategy_path, config_path, config, kind, agent, subaccount_uid) " +
+      "VALUES ($1, 'agent', 'agent', '{}', 'agent', $2, $3)",
+    [s.id, s.agent, s.uid ?? null],
   );
   if (s.manifest === undefined) return;
   await admin_(

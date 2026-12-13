@@ -25,8 +25,6 @@ class SentOrder:
 class SignerBroker:
     def __init__(self, client: ItemClient) -> None:
         self._client = client
-        # The open item that built each instrument's position; a close must name it.
-        self._opened: dict[str, str] = {}
         self._live: set[str] = set()
         self._orders: dict[str, SentOrder] = {}
         self._states: dict[str, ItemState] = {}
@@ -40,17 +38,9 @@ class SignerBroker:
             "price": decimal_text(intent.limit_price),
         }
         instrument = intent.contract.instrument_id
-        if intent.intent is Intent.SELL_OPEN:
-            item = self._client.submit({"kind": "open", "order": order}, intent.request_id)
-            self._opened[instrument] = item
-        else:
-            parent = intent.parent or self._opened.get(instrument)
-            if parent is None:
-                raise RuntimeError(f"no open item on record for {instrument}; cannot close it")
-            action: dict[str, object] = {"kind": "close", "parent": parent, "order": order}
-            if intent.close_request is not None:
-                action["close_request"] = intent.close_request
-            item = self._client.submit(action, intent.request_id)
+        # A close names no open: the signer checks it against the position the venue holds.
+        kind = "open" if intent.intent is Intent.SELL_OPEN else "close"
+        item = self._client.submit({"kind": kind, "order": order}, intent.request_id)
         self._live.add(item)
         self._orders[item] = SentOrder(instrument, order["side"], intent.contracts)
         return item
@@ -62,17 +52,12 @@ class SignerBroker:
             "parent": order_id,
             "price": decimal_text(intent.limit_price),
         }
-        if intent.close_request is not None:
-            action["close_request"] = intent.close_request
         item = self._client.submit(action, intent.request_id)
-        self._replaced(order_id, item, intent.contract.instrument_id)
+        self._replaced(order_id, item)
         return item
 
-    def _replaced(self, order_id: str, item: str, instrument: str) -> None:
+    def _replaced(self, order_id: str, item: str) -> None:
         sent = self._orders.get(order_id)
-        # A close names the latest item of the open's chain.
-        if self._opened.get(instrument) == order_id:
-            self._opened[instrument] = item
         self._live.add(item)
         if sent is not None:
             self._orders[item] = SentOrder(sent.instrument, sent.side, sent.size)
@@ -120,12 +105,8 @@ class SignerBroker:
             self._orders[written.id] = SentOrder(
                 order["instrument"], order["side"], Decimal(order["size"])
             )
-            if action["kind"] == "open":
-                self._opened[order["instrument"]] = written.id
-        elif action["kind"] == "reprice":
-            sent = self._orders.get(action["parent"])
-            if sent is not None:
-                self._replaced(action["parent"], written.id, sent.instrument)
+        elif action["kind"] == "reprice" and action["parent"] in self._orders:
+            self._replaced(action["parent"], written.id)
 
     def set_trading_state(self, state: TradingState) -> None:
         # The signer enforces its own tighten-only mode; this records the engine's view.
@@ -153,7 +134,3 @@ class SignerBroker:
             state = self._states.get(item)
             total += sent.size - (Decimal(state.filled) if state else Decimal(0))
         return total
-
-    def remember_open(self, instrument: str, item: str) -> None:
-        """After a restart: the open item behind a position, recovered from receipts."""
-        self._opened[instrument] = item

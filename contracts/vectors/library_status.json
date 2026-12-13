@@ -2,7 +2,7 @@
   "description": "What a holder reports about a library key (contracts/schemas/library_status.schema.json), for the keys of library_key.json. Not signed: no id.",
   "valid": [
     {
-      "name": "a trade key stored at the signer, bound to a slot",
+      "name": "a trade key stored at the signer, serving a strategy",
       "status": {
         "version": 1,
         "type": "library_status",
@@ -22,8 +22,7 @@
           "acct_type": "1"
         },
         "bound": {
-          "strategy": "SmaStrike-002",
-          "slot": "main-trade"
+          "strategy": "SmaStrike-002"
         }
       }
     },
@@ -71,8 +70,7 @@
           "acct_type": "1"
         },
         "bound": {
-          "strategy": "SmaStrike-002",
-          "slot": "main-trade"
+          "strategy": "SmaStrike-002"
         }
       }
     },
@@ -136,8 +134,7 @@
           "acct_type": "1"
         },
         "bound": {
-          "strategy": "SmaStrike-002",
-          "slot": "main-trade"
+          "strategy": "SmaStrike-002"
         }
       }
     },
@@ -181,8 +178,7 @@
         "request": "f2c3f8457856f8c737e0265859fd7e9a09858357e18510355f42b2801b2049bf",
         "reported": null,
         "bound": {
-          "strategy": "SmaStrike-002",
-          "slot": "main-trade"
+          "strategy": "SmaStrike-002"
         }
       }
     },
@@ -256,8 +252,7 @@
           "acct_type": "1"
         },
         "bound": {
-          "strategy": "SmaStrike-002",
-          "slot": "main-trade"
+          "strategy": "SmaStrike-002"
         }
       }
     },
@@ -283,8 +278,7 @@
           "acct_type": "0"
         },
         "bound": {
-          "strategy": "SmaStrike-002",
-          "slot": "main-trade"
+          "strategy": "SmaStrike-002"
         }
       }
     },
@@ -310,8 +304,7 @@
           "acct_type": "1"
         },
         "bound": {
-          "strategy": "SmaStrike-002",
-          "slot": "main-trade"
+          "strategy": "SmaStrike-002"
         },
         "secret": "test-library-trade-secret"
       }
@@ -339,8 +332,7 @@
           "main_uid": "448800"
         },
         "bound": {
-          "strategy": "SmaStrike-002",
-          "slot": "main-trade"
+          "strategy": "SmaStrike-002"
         }
       }
     },
@@ -366,13 +358,12 @@
           "acct_type": "1"
         },
         "bound": {
-          "strategy": "SmaStrike-002",
-          "slot": "main-trade"
+          "strategy": "SmaStrike-002"
         }
       }
     },
     {
-      "name": "bound to a strategy without a slot",
+      "name": "bound to a slot, as before strategies had two keys",
       "by": "schema",
       "record": {
         "version": 1,
@@ -393,7 +384,8 @@
           "acct_type": "1"
         },
         "bound": {
-          "strategy": "SmaStrike-002"
+          "strategy": "SmaStrike-002",
+          "slot": "main-trade"
         }
       }
     },
@@ -419,8 +411,7 @@
           "acct_type": "1"
         },
         "bound": {
-          "strategy": "SmaStrike-002",
-          "slot": "main-trade"
+          "strategy": "SmaStrike-002"
         }
       }
     },
@@ -446,8 +437,7 @@
           "acct_type": "1"
         },
         "bound": {
-          "strategy": "SmaStrike-002",
-          "slot": "main-trade"
+          "strategy": "SmaStrike-002"
         }
       }
     },
@@ -472,8 +462,7 @@
           "acct_type": "1"
         },
         "bound": {
-          "strategy": "SmaStrike-002",
-          "slot": "main-trade"
+          "strategy": "SmaStrike-002"
         }
       }
     }

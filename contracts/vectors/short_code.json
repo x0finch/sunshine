@@ -2,12 +2,16 @@
   "description": "Item id to short code: the id's 32 bytes in Base58 (Bitcoin alphabet), first 8 characters. The signer's Telegram digest and the console's approval page both show it; each implementation's tests reproduce every case. The first ids are those of vectors.json.",
   "cases": [
     {
-      "id": "6ae0eaab51cfcea9ce52005a7190198628e8f382dff99418f827e1b63507e7d1",
-      "short_code": "8CD8joDs"
+      "id": "24374d8ba16cb5c765b5511c30d84c5bc80e172559c9d8b31502768f6ec3fbae",
+      "short_code": "3SNb4fJQ"
     },
     {
-      "id": "1a98f3931845df03558b791c15a8b424eb9a29c14fdc798f51b7c3eb33d1f050",
-      "short_code": "2npsXgsJ"
+      "id": "589d980f3d72892d0b2fa4e7bfe83292854fef5a14dfa88bb891fd74cdc08f42",
+      "short_code": "6xvFkXtt"
+    },
+    {
+      "id": "427cdc5163925c055db5ebdf05272cf81e53eccda2868232082a5f9853eb6bd5",
+      "short_code": "5UYLTLT9"
     },
     {
       "id": "60affbbde682b94c067ed75b0629d9b4fda1eb5e73e39171e608f8c67fdc9d64",

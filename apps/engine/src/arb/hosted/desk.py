@@ -36,7 +36,7 @@ from typing import Any, Protocol
 from arb.core.types import Intent, OptionContract, OrderIntent
 from arb.hosted.wire import RETRY
 from arb.items.client import FINAL, DuplicateRequest, ItemNotVerified, ItemState, Written
-from arb.items.contracts import order_request_problems, trade_slots
+from arb.items.contracts import order_request_problems
 from arb.risk.gate import Rejection
 from arb.risk.router import Routed
 
@@ -85,12 +85,13 @@ class Outcome:
 
 @dataclass(frozen=True)
 class _Open:
-    """An open request that became an order: what a close, reprice or cancel acts on."""
+    """An open or close request that became an order: what a reprice or cancel acts on."""
 
     request_id: str
     contract: OptionContract
     size: Decimal
     live_order: str
+    close: bool = False
 
 
 class OrderDesk:
@@ -111,8 +112,6 @@ class OrderDesk:
         self._contract = contract
         self._venue = venue
         self._now = now
-        # One trade slot per desk: its items name it, and the signer holds its key.
-        self.slot = trade_slots(manifest)[0]
         self._orders = orders
         # Why the strategy's own order of a kind is refused for now (a forced close, a pause).
         self._blocked = blocked
@@ -165,35 +164,37 @@ class OrderDesk:
 
     def _decide(self, request: dict[str, Any]) -> Outcome:
         rid = request["request_id"]
-        slot = request.get("slot")
-        if slot is not None and slot != self.slot:
-            return Outcome(rid, "refused", f"this strategy trades through slot {self.slot} only")
         action = request["action"]
         kind = action["kind"]
         blocked = self._blocked(kind)
         if blocked is not None:
             return Outcome(rid, "refused", blocked)
-        if kind == "open":
-            return self._order(rid, action["order"], None)
-        parent = self._open(action["parent"])
+        if kind in ("open", "close"):
+            return self._order(rid, kind, action["order"])
+        parent = self._parent(action["parent"])
         if isinstance(parent, str):
             return Outcome(rid, "refused", parent)
-        if kind == "close":
-            return self._order(rid, action["order"], parent)
         if kind == "cancel":
             self._router.cancel(parent.live_order, rid)
             return Outcome(rid, "canceled", order_id=parent.live_order)
         return self._reprice(rid, parent, Decimal(action["price"]))
 
-    def _open(self, parent: str) -> _Open | str:
+    def _parent(self, parent: str) -> _Open | str:
+        """The open or close request `parent` names, as the order now standing for it."""
         found = self._orders.find(parent)
-        if found is None or found.action["kind"] != "open":
-            return f"no open request {parent} on record"
+        if found is None or found.action["kind"] not in ("open", "close"):
+            return f"no open or close request {parent} on record"
         order = found.action["order"]
         contract = self._contract(order["instrument"])
         if contract is None:
             return f"{order['instrument']} is no longer a listed option"
-        return _Open(parent, contract, Decimal(order["size"]), self._live(found.id))
+        return _Open(
+            parent,
+            contract,
+            Decimal(order["size"]),
+            self._live(found.id),
+            found.action["kind"] == "close",
+        )
 
     def _live(self, order_id: str) -> str:
         """The order now standing for `order_id`: a reprice replaces it at the venue, unless
@@ -222,44 +223,39 @@ class OrderDesk:
         contract: OptionContract,
         size: Decimal,
         price: Decimal,
-        parent: str | None = None,
     ) -> OrderIntent:
         venue_contract = dataclasses.replace(
             contract, instrument_id=f"{contract.instrument_id}.{self._venue}"
         )
-        return OrderIntent(
-            cycle, intent, venue_contract, size, price, request_id=rid, parent=parent
-        )
+        return OrderIntent(cycle, intent, venue_contract, size, price, request_id=rid)
 
-    def _order(self, rid: str, order: Mapping[str, str], opened: _Open | None) -> Outcome:
+    def _order(self, rid: str, kind: str, order: Mapping[str, str]) -> Outcome:
         contract = self._contract(order["instrument"])
         if contract is None:
             return Outcome(rid, "refused", f"{order['instrument']} is not a listed option")
-        if opened is not None and opened.contract.instrument_id != contract.instrument_id:
-            return Outcome(rid, "refused", "a close must be on the instrument its parent opened")
-        # The risk layer takes sell opens and buy closes only; anything else it refuses.
-        intent = Intent.SELL_OPEN if opened is None else Intent.BUY_CLOSE
-        side = "sell" if opened is None else "buy"
+        # The risk layer takes sell opens and buy closes only; anything else it refuses. A
+        # close names no open: the gate and the signer hold it to the position the venue holds.
+        intent = Intent.SELL_OPEN if kind == "open" else Intent.BUY_CLOSE
+        side = "sell" if kind == "open" else "buy"
         if order["side"] != side:
             return Outcome(rid, "refused", f"the risk layer allows only {side} here")
         routed = self._router.submit(
             self._intent(
-                rid,
-                rid,
-                intent,
-                contract,
-                Decimal(order["size"]),
-                Decimal(order["price"]),
-                None if opened is None else opened.live_order,
+                rid, rid, intent, contract, Decimal(order["size"]), Decimal(order["price"])
             ),
             self._now(),
         )
         return _outcome(rid, routed)
 
     def _reprice(self, rid: str, parent: _Open, price: Decimal) -> Outcome:
-        # Checked by the gate as the open it replaces, at the new price, in the same cycle.
+        # Checked by the gate as the order it replaces, at the new price, in the same cycle.
         intent = self._intent(
-            rid, parent.request_id, Intent.SELL_OPEN, parent.contract, parent.size, price
+            rid,
+            parent.request_id,
+            Intent.BUY_CLOSE if parent.close else Intent.SELL_OPEN,
+            parent.contract,
+            parent.size,
+            price,
         )
         return _outcome(rid, self._router.reprice(parent.live_order, intent, self._now()))
 
@@ -298,24 +294,6 @@ class OrderDesk:
         """The strategy's latest orders, newest first."""
         with self._lock:
             return {"orders": [self._view(w) for w in self._orders.recent(limit)]}
-
-    def opens(self, limit: int = RECENT) -> list[dict[str, str]]:
-        """The open requests that became an order, newest first: what a close can name."""
-        states = self._orders.states()
-        found = []
-        for written in self._orders.recent(limit, "open"):
-            state = states.get(written.id)
-            if written.request_id is None or (state is not None and state.never_placed()):
-                continue
-            order = written.action["order"]
-            found.append(
-                {
-                    "request_id": written.request_id,
-                    "instrument": order["instrument"],
-                    "size": order["size"],
-                }
-            )
-        return found
 
     def book(self, limit: int = RECENT) -> dict[str, Any]:
         """The strategy's orders still working, as the item store and the receipts tell them.

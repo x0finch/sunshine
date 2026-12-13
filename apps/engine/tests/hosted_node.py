@@ -108,9 +108,7 @@ class Scripted(Strategy):
             self.submit_order(self._orders[name])
         elif do == "buy":
             self._orders[name] = self._limit(OrderSide.BUY, step)
-            parent = step.get("parent")
-            params = {"parent": str(self._orders[parent].client_order_id)} if parent else None
-            self.submit_order(self._orders[name], params=params)
+            self.submit_order(self._orders[name])
         elif do == "market":
             self._orders[name] = self.order_factory.market(
                 self._instrument_id, OrderSide.SELL, self._instrument.make_qty(Decimal(1))
@@ -120,9 +118,7 @@ class Scripted(Strategy):
             # A close sized from the position the node holds, as a strategy sizes one.
             held = abs(self.portfolio.net_position(self._instrument_id))
             self._orders[name] = self._limit(OrderSide.BUY, {**step, "size": str(held)})
-            parent = step.get("parent")
-            params = {"parent": str(self._orders[parent].client_order_id)} if parent else None
-            self.submit_order(self._orders[name], params=params)
+            self.submit_order(self._orders[name])
         elif do == "reprice":
             price = self._instrument.make_price(Decimal(step["price"]))
             self.modify_order(self._orders[name].client_order_id, price=price)

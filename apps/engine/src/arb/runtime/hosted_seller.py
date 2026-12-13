@@ -6,11 +6,16 @@ as for any hosted strategy: its orders leave through the node's only execution c
 the warden's gate and `OrderRouter`; the risk monitor, forced close, reconciliation, alerts
 and the operator's pause, close and halt act there.
 
-What it reads: the account and positions the warden reports to the node; daily index
-prices, the option chain and the book of the contract being worked from the venue's public
-REST endpoints, through the node's egress proxy. Which day was decided it keeps in its
-warden's `state`; when that cannot be read it does not decide. Its decisions and its own
-alerts reach the human through `notify`.
+What it reads: the account the warden reports to the node; daily index prices, the option
+chain and the book of the contract being worked from the venue's public REST endpoints,
+through the node's egress proxy. It remembers in its warden's `state` which day was decided
+and the positions it holds (its book), and decides from its own book. On every start, on
+every resume after a halt and before each decision, it sets its book to the family's short
+options the venue holds (it only sells to open), from a read the warden confirms: that is
+how it inherits a position opened before it ran, and how fills it did not see (while it was
+down, or the warden's forced close) reach its book. Until such a read, and while its memory
+cannot be read, it does not decide; why is said in the chat once, then every 15 minutes. Its
+decisions and its own alerts reach the human through `notify`.
 
 Each of its orders may wait for a human's approval before it reaches the venue. The chaser
 steps, and spends its patience, only while the order is at the venue: the seller reads that
@@ -67,6 +72,14 @@ POLL_SECS = 5.0
 CHAIN_EVERY = timedelta(seconds=30)
 CHAIN_MAX_AGE = timedelta(minutes=2)
 DECISION_KEY = "decision"
+BOOK_KEY = "book"
+# A fill seen before the book is read must be in that read: the warden's read of the venue
+# is at most a few seconds old, so the book waits this long after the last fill.
+SETTLE = timedelta(seconds=10)
+# While it waits for a position to go, its book is read from the venue this often.
+REREAD_EVERY = timedelta(seconds=30)
+# Why it does not decide, said again at the pace of the warden's own reminders.
+REMIND_EVERY = timedelta(minutes=15)
 # What a receipt says of an item: it reached the venue, or it ended before it did.
 PLACED = frozenset({"sent", "working", "filled"})
 NOT_PLACED = frozenset({"rejected", "voided", "expired"})
@@ -98,6 +111,10 @@ class HostedSellerConfig(StrategyConfig):
         self.check_time_utc = check_time_utc
 
 
+class Ambiguous(facilities.VenueUnread):
+    """More than one position it could own: it cannot tell which is its own."""
+
+
 class Memory:
     """The day's decision in the warden's `state`: one record, the latest."""
 
@@ -115,6 +132,17 @@ class Memory:
             # The day may then be decided again after a restart; the position it opened is
             # read from the venue, so that decision holds instead of opening twice.
             log.warning(f"the decision could not be kept: {error}")
+
+    def book(self) -> dict[str, Decimal] | None:
+        """The positions this strategy holds, by instrument id; None before it kept any."""
+        raw = facilities.recall(BOOK_KEY)
+        if raw is None:
+            return None
+        return {iid: Decimal(contracts) for iid, contracts in json.loads(raw).items()}
+
+    def save_book(self, book: dict[str, Decimal]) -> None:
+        """Raises MemoryUnavailable when the book is not kept."""
+        facilities.remember(BOOK_KEY, json.dumps({i: str(c) for i, c in sorted(book.items())}))
 
 
 def _record(raw: dict[str, Any]) -> DecisionRecord:
@@ -170,6 +198,13 @@ class HostedSeller(Strategy):
         if config.check_time_utc is not None:
             settings = replace(settings, check_time=parse_time(config.check_time_utc))
         self._settings = settings
+        self._venue = Venue(self._settings.venue)
+        self._currency = Currency.from_str(self._settings.family.split("-")[0])
+        self._memory = Memory()
+        self._fresh_run()
+
+    def _fresh_run(self) -> None:
+        """What one run of the strategy uses, from its start (or resume) to its stop."""
         # Until the orders left working before a restart are cancelled, the cycle waits.
         self._begun = False
         self._cancel_asked: set[ClientOrderId] = set()
@@ -185,8 +220,6 @@ class HostedSeller(Strategy):
         self._folded = False
         # Orders at the venue whose new price waits: declined, the order there is cancelled.
         self._repricing: set[str] = set()
-        self._venue = Venue(self._settings.venue)
-        self._currency = Currency.from_str(self._settings.family.split("-")[0])
         check = self._settings.check_time
         self._rest = OkxRest(
             demo=os.environ.get("ARB_ENV", "demo") != "live",
@@ -204,6 +237,11 @@ class HostedSeller(Strategy):
             paper_equity=None,
             on_error=Notices().alert,
         )
+        # The positions it holds; None until set from the venue at the start of the run.
+        self._book: dict[str, Decimal] | None = None
+        self._book_read: datetime | None = None
+        self._last_fill: datetime | None = None
+        self._stuck_said: datetime | None = None
         self._chain: list[t.OptionQuote] = []
         self._chain_at: datetime | None = None
         self._chain_lock = threading.Lock()
@@ -213,11 +251,12 @@ class HostedSeller(Strategy):
             chaser_params=self._settings.chaser,
             market=self,
             router=self,
-            store=Memory(),
+            store=self._memory,
             events=Notices(),
             check_time=check,
             catchup=self._settings.catchup,
             placement_reported=True,
+            reread=self._reread,
         )
 
     def _now(self) -> datetime:
@@ -240,7 +279,19 @@ class HostedSeller(Strategy):
         self._poller.close()
         self._rest.close()
 
+    def on_resume(self) -> None:
+        """After a halt is lifted: a new run, begun as after a restart, on fresh reads.
+
+        Called from the platform's lifecycle timer, while the node's clock is in use: the
+        clock timer set at start is left to go on, and a stopped run's ticks do nothing.
+        """
+        self._fresh_run()
+        self._poller.start()
+        self._tick(self._begin)
+
     def _on_clock(self, _event: TimeEvent) -> None:
+        if not self.is_running():
+            return
         self._tick(self._cycle.on_clock if self._begun else self._begin)
 
     def _begin(self, now: datetime) -> None:
@@ -261,8 +312,63 @@ class HostedSeller(Strategy):
                     log.warning(f"cancelling {order.client_order_id}, working before a restart")
                     self.cancel_order(order.client_order_id)
             return
+        if self._last_fill is not None and now - self._last_fill < SETTLE:
+            return
+        self._book = self._own_book()
         self._cycle.on_start(now)
         self._begun = True
+
+    def _reread(self, deciding: bool) -> None:
+        """Its book again from the venue: always before a decision, and every little while
+        as it waits for a position to go. The warden's forced close (立刻平仓, or the
+        monitor's) buys back without this strategy's orders, so no fill of its says so."""
+        now = self._now()
+        if deciding or self._book_read is None or now - self._book_read >= REREAD_EVERY:
+            self._book = self._own_book()
+
+    def _own_book(self) -> dict[str, Decimal]:
+        """The family's short options the venue holds, kept as its book.
+
+        Raises VenueUnread when the venue's account could not be read whole, and
+        MemoryUnavailable when the book cannot be kept: it is then not decided on.
+        """
+        book = self._venue_book()
+        kept = self._memory.book()
+        if kept != book:
+            self._memory.save_book(book)
+            held = ", ".join(f"{c} {i}" for i, c in sorted(book.items())) or "nothing"
+            if kept is None:
+                Notices().alert(
+                    f"first start: holding {held} at the venue, recorded as this strategy's"
+                )
+            else:
+                was = ", ".join(f"{c} {i}" for i, c in sorted(kept.items())) or "nothing"
+                Notices().alert(f"the venue holds {held}; its book said {was}; it now holds that")
+        self._book_read = self._now()
+        self._stuck_said = None
+        return book
+
+    def _venue_book(self) -> dict[str, Decimal]:
+        """The family's live short options in the warden's read of the venue just now: what
+        this strategy trades, since it only sells to open. Anything else is not its own."""
+        now = self._now()
+        book: dict[str, Decimal] = {}
+        for held in facilities.account()["positions"]:
+            symbol = _symbol(str(held["instrument"]))
+            contracts = Decimal(str(held["contracts"]))
+            if not self._is_option(symbol) or contracts >= 0:
+                continue
+            iid = f"{symbol}.{self._settings.venue}"
+            contract = self._contract(iid)
+            if contract is None:
+                # A position of its kind it cannot judge is not taken as nothing.
+                raise facilities.VenueUnread(f"{iid} is held but not loaded")
+            if contract.expiry > now:
+                book[iid] = contracts
+        if len(book) > 1:
+            held = ", ".join(f"{c} {i}" for i, c in sorted(book.items()))
+            raise Ambiguous(f"the venue holds more than one short of its kind ({held})")
+        return book
 
     def _tick(self, step: Any) -> None:
         # A failed read (its memory, the venue) skips this tick; the next one tries again.
@@ -273,8 +379,18 @@ class HostedSeller(Strategy):
             self._settle(self._now())
         except facilities.MemoryUnavailable as error:
             log.warning(f"memory unavailable, not deciding: {error}")
+        except facilities.VenueUnread as error:
+            log.warning(f"the venue's positions are not known, not deciding: {error}")
+            self._stuck(f"not deciding: {error}")
         except Exception:
             log.exception("tick failed")
+
+    def _stuck(self, why: str) -> None:
+        """Said in the chat once, then every REMIND_EVERY while it lasts: never a silent stall."""
+        now = self._now()
+        if self._stuck_said is None or now - self._stuck_said >= REMIND_EVERY:
+            self._stuck_said = now
+            Notices().alert(why)
 
     def _follow(self, now: datetime) -> None:
         """Tells the cycle which of its waiting orders reached the venue, or never will."""
@@ -333,7 +449,7 @@ class HostedSeller(Strategy):
                 self.cancel_order(order.client_order_id)
 
     def _focus(self) -> None:
-        held = self.position()
+        held = self.position() if self._book is not None else None
         working = self._cycle.working_contract
         self._poller.set_focus(
             frozenset(
@@ -355,18 +471,25 @@ class HostedSeller(Strategy):
         total = account.balance_total(self._currency)
         return None if total is None else total.as_decimal()
 
-    def _positions(self) -> list[t.Position]:
+    def _live(self, held: list[tuple[str, Decimal]]) -> list[t.Position]:
         now = self._now()
-        held = []
-        for position in self.cache.positions_open(venue=self._venue):
-            contract = self._contract(str(position.instrument_id))
-            if contract is None or contract.expiry <= now:
+        live = []
+        for iid, contracts in held:
+            contract = self._contract(iid)
+            if contract is None or contract.expiry <= now or contracts == 0:
                 continue
-            held.append(t.Position(contract, Decimal(str(position.signed_qty))))
-        return held
+            live.append(t.Position(contract, contracts))
+        return live
+
+    def _is_option(self, instrument_id: str) -> bool:
+        symbol = _symbol(instrument_id)
+        return symbol.startswith(f"{self._settings.family}-") and symbol.endswith(("-C", "-P"))
 
     def position(self) -> t.Position | None:
-        live = [p for p in self._positions() if p.contracts != 0]
+        """The option it holds, by its own book; an expired one is held no more."""
+        if self._book is None:
+            raise facilities.VenueUnread("the book is not read yet")
+        live = self._live(list(self._book.items()))
         if len(live) > 1:
             raise RuntimeError("more than one option position is open")
         return live[0] if live else None
@@ -499,10 +622,31 @@ class HostedSeller(Strategy):
 
     def on_order_filled(self, event: Any) -> None:
         self._waiting.pop(str(event.client_order_id), None)
+        self._record_fill(event)
         self._cycle.on_order_filled(
             str(event.client_order_id), Decimal(str(event.last_qty)), self._now()
         )
         self._settle(self._now())
+
+    def _record_fill(self, event: Any) -> None:
+        """The fill in its book: a sell adds to the short, a buy takes from it."""
+        if self._book is None:
+            # Before the book is read: the venue read it is set from waits for this fill.
+            self._last_fill = self._now()
+            return
+        iid = str(event.instrument_id)
+        qty = Decimal(str(event.last_qty))
+        held = self._book.get(iid, Decimal(0)) + (
+            -qty if event.order_side == OrderSide.SELL else qty
+        )
+        if held == 0:
+            self._book.pop(iid, None)
+        else:
+            self._book[iid] = held
+        try:
+            self._memory.save_book(self._book)
+        except Exception as error:
+            Notices().alert(f"the book could not be kept after a fill: {error}")
 
     def on_order_canceled(self, event: Any) -> None:
         order_id = str(event.client_order_id)

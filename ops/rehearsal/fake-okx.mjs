@@ -25,12 +25,15 @@ const expTime = Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate
 const BID = "0.015";
 const ASK = "0.016";
 const MARK = "0.0155";
-// The option seller sizes from its equity: 0.01 BTC sells one contract, within the signer's
-// rules. Every other account holds 1 BTC.
+// The option seller sizes from its equity: 0.01 BTC sells one contract. Every other account
+// holds 1 BTC.
 const EQUITY = { sma: "0.01" };
 // What OKX answers for an instrument id it does not list, such as one with the framework's
 // venue suffix: a stand-in that accepted any id let such a bug through once.
 const UNKNOWN = { code: "51001", msg: "Instrument ID does not exist", data: [] };
+// The position the old app left on the seller's subaccount: one put sold before the seller
+// started from its template, which takes it over on its first start (#77).
+positions.set("sma", new Map([[OPTIONS[0], -1]]));
 
 const option = (instId) => ({
   instType: "OPTION", instId, instFamily: "BTC-USD", uly: "BTC-USD", optType: "P",
@@ -119,7 +122,13 @@ http
     }
     if (url.pathname === "/api/v5/account/positions") {
       const held = positions.get(reader) ?? new Map();
-      return ok([...held].filter(([, pos]) => pos !== 0).map(([instId, pos]) => ({ instId, pos: String(pos), upl: "0" })));
+      // As OKX does, each position carries its average open price (`avgPx`); the hosted node
+      // reconciles only a position it can price.
+      return ok(
+        [...held]
+          .filter(([, pos]) => pos !== 0)
+          .map(([instId, pos]) => ({ instId, pos: String(pos), avgPx: MARK, upl: "0" })),
+      );
     }
     if (url.pathname === "/api/v5/trade/orders-pending") {
       const live = [...orders.values()].filter((o) => o.account === reader && o.state === "live");
@@ -163,4 +172,7 @@ http
     }
     send({ code: "404", msg: "unknown path", data: [] });
   })
-  .listen(4200, () => log("listening on 4200; strategies trade", OPTIONS.join(", ")));
+  .listen(4200, () => {
+    log("listening on 4200; strategies trade", OPTIONS.join(", "));
+    log("the old app's position on sma:", -1, OPTIONS[0]);
+  });

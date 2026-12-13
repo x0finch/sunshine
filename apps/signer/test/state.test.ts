@@ -1,8 +1,5 @@
 // B9: the signer's state, its keys and its copy of every item live in its own PostgreSQL database.
 import { createPublicKey, generateKeyPairSync } from "node:crypto";
-import { mkdtempSync, readdirSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { sql } from "drizzle-orm";
 import type { PGlite } from "@electric-sql/pglite";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
@@ -10,11 +7,9 @@ import { verifyChain } from "../src/chain.ts";
 import { clientOrderId } from "../src/codec.ts";
 import { MAX_RECORD_BYTES } from "../src/signer.ts";
 import type { StateDb } from "../src/state/db.ts";
-import { importLegacy } from "../src/state/legacy.ts";
-import { DbVault, sealKey, masterKey } from "../src/vault.ts";
 import { FakeVenue } from "./helpers/fakes.ts";
 import { freshStateDb } from "./helpers/state.ts";
-import { order, receiptKey, world } from "./helpers/world.ts";
+import { INSTRUMENT, order, receiptKey, world } from "./helpers/world.ts";
 import type { World } from "./helpers/world.ts";
 
 let w: World;
@@ -25,6 +20,12 @@ beforeEach(async () => {
 async function copies(db: StateDb) {
   const r = await db.db.execute(sql`SELECT pos, record, state FROM items ORDER BY pos`);
   return (r as unknown as { rows: { pos: number; record: unknown; state: unknown }[] }).rows;
+}
+
+/** The signer's own database lost; the human enables SmaStrike-001 again. */
+async function lose(): Promise<void> {
+  w.db = await freshStateDb();
+  w.register("enable");
 }
 
 const chainOk = () =>
@@ -52,14 +53,16 @@ describe("the signer's own database", () => {
   it("checks after a restart a record it stored just before a crash", async () => {
     const s = w.signer();
     await s.start();
-    const id = w.open();
-    const mark = w.venue.mark.bind(w.venue);
-    w.venue.mark = async () => {
+    // A close: the signer asks the venue what it holds before it takes one.
+    const id = w.submit({ kind: "close", order: order({ side: "buy", price: "0.017" }) });
+    const position = w.venue.position.bind(w.venue);
+    w.venue.position = async () => {
       throw new Error("process killed");
     };
     await expect(s.tick()).rejects.toThrow("process killed");
     expect((await copies(w.db)).map((r) => r.state)).toEqual(["received"]);
-    w.venue.mark = mark;
+    w.venue.position = position;
+    w.venue.positions.set(INSTRUMENT, "-12");
     const again = w.signer();
     await again.start();
     expect(await w.waiting(id)).toBe(true);
@@ -88,7 +91,6 @@ describe("the signer's own database", () => {
     const id = w.open();
     w.approve(id);
     const dying = new FakeVenue();
-    dying.marks = w.venue.marks;
     dying.place = async () => {
       throw new Error("process killed");
     };
@@ -184,7 +186,7 @@ describe("restarts and lost state at the venue", () => {
     const id = w.submit(action);
     w.approve(id);
     const dying = new FakeVenue();
-    dying.marks = w.venue.marks;
+    dying.position = (ref) => w.venue.position(ref);
     dying.place = async (o) => {
       if (reaches) await w.venue.place(o);
       throw new Error("process killed");
@@ -193,7 +195,7 @@ describe("restarts and lost state at the venue", () => {
     await s1.start();
     await expect(s1.tick()).rejects.toThrow("process killed");
     expect(w.statuses(id)).toEqual(["accepted"]);
-    w.db = await freshStateDb();
+    await lose();
     const lost = w.signer();
     await lost.start();
     expect(lost.tightenOnly).toMatch(/lost/);
@@ -224,7 +226,7 @@ describe("restarts and lost state at the venue", () => {
     );
 
     const { id: close } = await approvedThenLost(
-      { kind: "close", parent: filled, order: order({ side: "buy", price: "0.017" }) },
+      { kind: "close", order: order({ side: "buy", price: "0.017" }) },
       false,
     );
     expect(w.venue.placed().at(-1)).toBe(`place ${clientOrderId(close)} buy 12@0.017`);
@@ -240,7 +242,7 @@ describe("a tighten-only signer and a working order (#48 B1)", () => {
     w.approve(working);
     await s.tick();
     expect(w.statuses(working)).toEqual(["accepted", "sent"]);
-    w.db = await freshStateDb();
+    await lose();
     const lost = w.signer();
     await lost.start();
     expect(lost.tightenOnly).toMatch(/lost/);
@@ -263,94 +265,5 @@ describe("a tighten-only signer and a working order (#48 B1)", () => {
     await lost.tick();
     expect(acted()).toEqual([`cancel ${clientOrderId(working)}`]);
     expect(w.statuses(cancel).at(-1)).not.toBe("rejected");
-  });
-});
-
-describe("the one-time import of state.json and vault.json", () => {
-  const MASTER = "22".repeat(32);
-  const KEY = { apiKey: "ak-9", secret: "sk-9", passphrase: "pp-9" };
-
-  /** What a signer that ran on files left behind: its state file, its vault and the item store. */
-  async function oldSigner() {
-    const s = w.signer();
-    await s.start();
-    const working = w.open();
-    w.approve(working);
-    await s.tick();
-    const waiting = w.open({ price: "0.0156" });
-    await s.tick();
-    const placing = w.open({ price: "0.0157" });
-    w.approve(placing);
-    const dying = new FakeVenue();
-    dying.marks = w.venue.marks;
-    dying.place = async (o) => {
-      await w.venue.place(o);
-      throw new Error("process killed");
-    };
-    const s1 = w.signer({ venue: dying });
-    await s1.start();
-    await expect(s1.tick()).rejects.toThrow("process killed");
-    const loaded = await w.db.load();
-    const dir = mkdtempSync(join(tmpdir(), "signer-"));
-    const state = {
-      head: loaded?.meta.head,
-      nonces: loaded?.nonces,
-      waiting: [waiting],
-      placing: [placing],
-      tightenOnly: null,
-      registry: {},
-      registrationPos: 0,
-    };
-    const sealed = sealKey(masterKey(MASTER), KEY, "sma");
-    const vault = {
-      keys: {
-        sma: {
-          key: sealed,
-          fingerprint: "f".repeat(12),
-          request: "aa".repeat(32),
-          storedAt: "2026-12-01T00:00:00.000Z",
-        },
-      },
-      used: { ["aa".repeat(32)]: "2026-12-08T10:00:00.000Z" },
-    };
-    writeFileSync(join(dir, "state.json"), JSON.stringify(state));
-    writeFileSync(join(dir, "vault.json"), JSON.stringify(vault));
-    return { dir, working, waiting, placing };
-  }
-
-  it("carries items, nonces and keys over and keeps the files renamed", async () => {
-    const old = await oldSigner();
-    const paths = { state: join(old.dir, "state.json"), vault: join(old.dir, "vault.json") };
-    w.db = await freshStateDb();
-    expect(await importLegacy(w.db, paths)).toMatch(/imported/);
-    expect(readdirSync(old.dir).sort()).toEqual(["state.json.imported", "vault.json.imported"]);
-    const placedBefore = w.venue.placed().length;
-
-    const s = w.signer();
-    await s.start();
-    expect(s.tightenOnly).toBeNull();
-    // The order being placed when the old signer died is asked after, not sent again.
-    expect(w.venue.placed()).toHaveLength(placedBefore);
-    expect(w.venue.calls).toContain(`query ${clientOrderId(old.placing)}`);
-    expect(w.statuses(old.placing).at(-1)).toBe("sent");
-    expect(w.venue.calls).toContain(`query ${clientOrderId(old.working)}`);
-    // The waiting item still waits, and its nonce stays spent.
-    w.approve(old.waiting);
-    const next = w.open({ price: "0.0158" });
-    await s.tick();
-    expect(w.statuses(old.waiting)).toEqual(["accepted", "sent"]);
-    expect(await w.waiting(next)).toBe(true);
-    // The key opens under the same master key; the request stays used.
-    const vault = new DbVault(w.db, MASTER, () => w.clock.now);
-    expect(await vault.get("sma")).toEqual(KEY);
-    expect(await vault.used("aa".repeat(32))).toBe(true);
-  });
-
-  it("never imports into a database that already holds state", async () => {
-    const old = await oldSigner();
-    const paths = { state: join(old.dir, "state.json"), vault: join(old.dir, "vault.json") };
-    expect(await importLegacy(w.db, paths)).toMatch(/ignored/);
-    expect(readdirSync(old.dir).sort()).toEqual(["state.json", "vault.json"]);
-    expect(await new DbVault(w.db, MASTER).get("sma")).toBeNull();
   });
 });

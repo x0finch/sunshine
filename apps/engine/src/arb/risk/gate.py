@@ -1,13 +1,13 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
 
 from arb.core.ports import RiskView, Store, TradingState
 from arb.core.types import Intent, OrderIntent
-from arb.risk.limits import RiskLimits
+from arb.risk.limits import RiskLimits, within_caps
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,9 +27,15 @@ class RiskGate:
         trading_enabled: Callable[[], bool],
     ) -> None:
         self._limits = limits
+        # The risk file's values: what a human sets on the parameter page never passes them.
+        self._caps = limits
         self._view = view
         self._store = store
         self._trading_enabled = trading_enabled
+
+    def set_limits(self, values: Mapping[str, Decimal]) -> None:
+        """The values set on the parameter page; each applies only below its cap."""
+        self._limits = within_caps(self._caps, values)
 
     def check(self, intent: OrderIntent, now: datetime) -> Rejection | None:
         for rule in (
@@ -87,16 +93,15 @@ class RiskGate:
         return Rejection("action", f"{intent.intent} is not allowed")
 
     def _frequency(self, intent: OrderIntent, now: datetime) -> Rejection | None:
+        # A close only reduces: no daily cap, however low it is set, may keep it back.
+        if intent.intent is not Intent.SELL_OPEN:
+            return None
         day = now.astimezone(UTC).date()
-        if self._store.count_orders(day) >= self._limits.max_orders_per_day:
+        if self._store.count_opens(day) >= self._limits.max_orders_per_day:
             return Rejection("frequency", "daily order cap reached")
-        if intent.intent is Intent.SELL_OPEN:
-            cycles = self._store.open_cycles(day)
-            if (
-                intent.cycle_id not in cycles
-                and len(cycles) >= self._limits.max_open_cycles_per_day
-            ):
-                return Rejection("frequency", "daily open cap reached")
+        cycles = self._store.open_cycles(day)
+        if intent.cycle_id not in cycles and len(cycles) >= self._limits.max_open_cycles_per_day:
+            return Rejection("frequency", "daily open cap reached")
         return None
 
     def _freshness(self, intent: OrderIntent, now: datetime) -> Rejection | None:
@@ -127,7 +132,9 @@ class RiskGate:
             if intent.limit_price < floor:
                 return Rejection("price", f"sell {intent.limit_price} below floor {floor}")
             return None
-        ceiling = quote.mark * (1 + self._limits.max_buy_premium_to_mark)
+        # The risk file's cap, not a value lowered on the parameter page: a lowering may only
+        # tighten opening, never keep a close from buying back.
+        ceiling = quote.mark * (1 + self._caps.max_buy_premium_to_mark)
         if intent.limit_price > ceiling:
             return Rejection("price", f"buy {intent.limit_price} above ceiling {ceiling}")
         return None

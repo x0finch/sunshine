@@ -24,7 +24,6 @@ export const STATE_TONE: Record<StateId, Tone> = {
   draft: "neutral",
   enable_requested: "neutral",
   held: "info",
-  waiting_for_keys: "warning",
   running: "success",
   new_version: "info",
   taken_off: "neutral",

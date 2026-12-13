@@ -171,7 +171,7 @@ def test_router_sends_only_approved_orders(world: FakeWorld) -> None:
     assert world.submitted == [] and events.rejects[0][0] == "leverage"
     assert store.risk_events[0][1] == "leverage"
     r.submit(sell("100"), NOW)
-    assert len(world.submitted) == 1 and store.count_orders(NOW.date()) == 1
+    assert len(world.submitted) == 1 and store.count_opens(NOW.date()) == 1
 
 
 def test_dry_run_sends_nothing(world: FakeWorld) -> None:

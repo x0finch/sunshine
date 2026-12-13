@@ -12,7 +12,6 @@ import pytest
 from arb.supervisor.state import (
     Decision,
     Facts,
-    KeyReceipt,
     Registration,
     Request,
     derive,
@@ -34,9 +33,7 @@ def _facts(f: dict[str, Any]) -> Facts:
     return Facts(
         enabled=f["enabled"],
         approved=f["approved"],
-        requests=[
-            Request(r["manifest"], r["previous"], _time(r["requested_at"])) for r in f["requests"]
-        ],
+        requests=[Request(r["manifest"], _time(r["requested_at"])) for r in f["requests"]],
         registration=None
         if reg is None
         else Registration(
@@ -52,22 +49,14 @@ def _facts(f: dict[str, Any]) -> Facts:
         else Decision(
             f["approval"]["status"], f["approval"].get("detail"), f["approval"].get("hold_ends")
         ),
-        read_slots=f["read_slots"],
-        read_keys=frozenset(f["read_keys"]),
-        read_bindings=f["read_bindings"],
-        trade_slots=f["trade_slots"],
-        trade_receipts=[
-            KeyReceipt(r["slot"], r["status"], r.get("detail")) for r in f["trade_receipts"]
-        ],
     )
 
 
 @pytest.mark.parametrize("case", CASES, ids=[c["name"] for c in CASES])
 def test_reproduces_the_shared_vector(case: dict[str, Any]) -> None:
     state = derive(_facts(case["facts"]))
-    assert (state.state, list(state.slots), state.hold_ends, state.reason) == (
+    assert (state.state, state.hold_ends, state.reason) == (
         case["state"],
-        case["slots"],
         case.get("hold_ends"),
         case.get("reason"),
     )

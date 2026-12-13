@@ -21,7 +21,6 @@ import {
   beatText,
   change,
   changeTone,
-  readKeyText,
   RECEIPT_WORD,
   runBoard,
   runState,
@@ -33,8 +32,8 @@ import { REQUEST_WORD } from "@/lib/requests";
 import { axisLabel, isRange, RANGES, TODAY_NOTE, when, type Range } from "@/lib/run-history";
 import {
   getAgentStrategy,
+  listSubaccountNames,
   getControls,
-  getLibrary,
   getRunBoard,
   getRunHistory,
   listRecentOrders,
@@ -50,15 +49,15 @@ export const Route = createFileRoute("/_authed/run/$id")({
   loaderDeps: ({ search }) => ({ range: search.range ?? "7d" }),
   loader: async ({ params, deps }) => {
     // The board's facts are the page; the rest are blocks that may fail on their own.
-    const [facts, recent, history, controls, agent, library] = await Promise.all([
+    const [facts, recent, history, controls, agent, names] = await Promise.all([
       getRunBoard(),
       soft(listRecentOrders({ data: params.id })),
       soft(getRunHistory({ data: { id: params.id, range: deps.range } })),
       soft(getControls({ data: params.id })),
       soft(getAgentStrategy({ data: params.id })),
-      soft(getLibrary()),
+      listSubaccountNames().catch(() => null),
     ]);
-    return { facts, recent, history, controls, agent, library: library?.keys ?? null };
+    return { facts, recent, history, controls, agent, names };
   },
   head,
   pendingComponent: RunPending,
@@ -111,7 +110,7 @@ function around(values: number[]): [number, number] {
 
 /** One live strategy: what it holds, how near its limits it is, whether its host is alive. */
 function Run() {
-  const { facts, recent, history, controls, agent, library } = Route.useLoaderData();
+  const { facts, recent, history, controls, agent, names } = Route.useLoaderData();
   const { id } = Route.useParams();
   const search = Route.useSearch();
   const navigate = useNavigate();
@@ -120,7 +119,7 @@ function Run() {
   const now = Date.parse(facts.now);
   const board = runBoard({ ...facts, now });
   const r = board.rows.find((row) => row.id === id);
-  const own = useStrategyActions({ a: agent, env: r?.env ?? "demo", library });
+  const own = useStrategyActions({ a: agent, names });
   if (r === undefined)
     return (
       <>
@@ -133,7 +132,6 @@ function Run() {
   const range: Range = history?.range ?? search.range ?? "7d";
   const age = r.heartbeat.ageSecs;
   const stale = age !== null && age > STALE_SECS;
-  const readKey = readKeyText(r.readKeys);
 
   return (
     <>
@@ -311,19 +309,6 @@ function Run() {
               </Line>
               <Line label="保证金率" mono>
                 {r.marginRatio ?? "—"}
-              </Line>
-              <Line label="读取密钥">
-                {readKey.missing ? (
-                  <Link
-                    to="/keys/$strategy"
-                    params={{ strategy: r.id }}
-                    className="text-warn underline-offset-4 hover:underline"
-                  >
-                    {readKey.text}
-                  </Link>
-                ) : (
-                  readKey.text
-                )}
               </Line>
               <Line label="下次决策">—</Line>
               {r.reason !== null && (

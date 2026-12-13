@@ -1,5 +1,6 @@
 // A live strategy's operator actions (#72): pause or resume new positions, resume trading, and
-// close now. Each is signed with the passkey once, stored for the signer and the supervisor,
+// close now, which pauses opening and has the strategy send its closes, each an order the human
+// approves like any other (#77). Each is signed with the passkey once, stored for the signer and the supervisor,
 // and held by them for the hold period; during the hold its pill counts down and undoes it, with
 // no signature. Once this console's estimate of the hold has run out, the pill says whom it waits
 // for until the signer and the supervisor say what became of it (request_outcomes), and a line
@@ -15,9 +16,7 @@ import { Instrument } from "@/components/instrument";
 import { Row, Rows } from "@/components/rows";
 import type { Json } from "@/lib/json";
 import {
-  buildCloseRequest,
   buildPauseRequest,
-  closePositions,
   closing,
   type HeldRequest,
   outcomeLine,
@@ -28,12 +27,7 @@ import {
 } from "@/lib/requests";
 import { buildEngineResume } from "@/lib/resume";
 import type { Trading } from "@/lib/run-board";
-import {
-  submitCloseRequest,
-  submitPauseRequest,
-  submitResume,
-  undoRequest,
-} from "@/lib/server/console-fns";
+import { submitPauseRequest, submitResume, undoRequest } from "@/lib/server/console-fns";
 import { passkeyOver, useAction } from "@/lib/use-action";
 
 export interface Controls {
@@ -95,7 +89,7 @@ export function RunControls(props: {
   /** When the host last reported the positions shown, as an ISO time; null if never. */
   reportedAt: string | null;
   controls: Controls;
-  /** The strategy's own pills (bind keys, take off), after these on a wide screen. */
+  /** The strategy's own pill (take off), after these on a wide screen. */
   more?: ReactNode;
 }) {
   const { strategy, trading, controls } = props;
@@ -113,7 +107,7 @@ export function RunControls(props: {
   };
   const slots = { left: at("left"), close: at("close") };
   const left: Ask = trading !== "ACTIVE" ? "trade" : controls.paused ? "resume" : "pause";
-  const positions = closePositions(props.positions);
+  const positions = props.positions.filter((p) => Number(p.contracts) !== 0);
   const last = controls.requests[0] ?? null;
   const reportedAt = props.reportedAt === null ? null : Date.parse(props.reportedAt);
   const closeUnderWay = closing(slots.close?.r ?? null, reportedAt, now);
@@ -154,13 +148,7 @@ export function RunControls(props: {
     action.run(
       which,
       async (step) => {
-        if (which === "close") {
-          const r = await buildCloseRequest(strategy, props.positions);
-          const assertion = await passkeyOver(step, r.id);
-          await submitCloseRequest({
-            data: { request: r as unknown as { [key: string]: Json }, assertion },
-          });
-        } else if (which === "trade") {
+        if (which === "trade") {
           if (trading === "ACTIVE") throw new Error("交易状态已变化，请刷新");
           const r = await buildEngineResume(props.resumeOf, trading, props.reason ?? "");
           const assertion = await passkeyOver(step, r.id);
@@ -283,16 +271,13 @@ export function RunControls(props: {
             }
           >
             {ask === "close" ? (
-              <>
-                <p className="text-sm">{`等待 ${controls.holdSecs} 秒后平掉下列全部仓位，并暂停开仓`}</p>
-                <Rows narrow>
-                  {positions.map((p) => (
-                    <Row key={p.instrument} label={<Instrument name={p.instrument} />} mono>
-                      {`${p.side === "short" ? "-" : ""}${p.contracts}`}
-                    </Row>
-                  ))}
-                </Rows>
-              </>
+              <Rows narrow>
+                {positions.map((p) => (
+                  <Row key={p.instrument} label={<Instrument name={p.instrument} />} mono>
+                    {p.contracts}
+                  </Row>
+                ))}
+              </Rows>
             ) : (
               <Rows narrow>
                 <Row label="策略" mono>

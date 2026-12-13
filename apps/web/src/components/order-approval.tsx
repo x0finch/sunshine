@@ -53,7 +53,7 @@ export function OrderApproval(props: {
     await router.invalidate();
   };
 
-  const body = item.body as { expires_at: string; env: string; subaccount: string };
+  const body = item.body as { expires_at: string; env: string };
   const env = envOf(body.env);
   const rejected = item.rejected;
   const parts = describeParts(item.body);
@@ -131,7 +131,6 @@ export function OrderApproval(props: {
         <Details>
           <Rows>
             <Row label="今日开单按">UTC</Row>
-            <Row label="子账户">{body.subaccount}</Row>
             <Row label="有效至">{utc(body.expires_at)}</Row>
             <Row label="哈希" mono>
               {id}
