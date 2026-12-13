@@ -603,7 +603,7 @@ async function darkPass(page, name, shot, ready) {
       `VALUES ('${unsignedId}', '${pausing}', '${unsignedText}'::jsonb)`,
   );
   await say(page, "A raise stored without a signature: the supervisor refuses it");
-  tuned = await limitSettled(`${band} → 15% · 引擎：已拒绝`);
+  tuned = await limitSettled(`${band} → 15%，引擎：已拒绝`);
   await page.reload();
   log(`${pausing} unsigned sell discount raise: ${tuned}; in force: ${inForceOf(pausing, "max_sell_discount_to_mark")}`);
   await page.screenshot({ path: `${dir}/11f-unsigned-refused.png`, fullPage: true });
