@@ -49,6 +49,7 @@ from arb.supervisor.procs import Supervisor, child_env
 from arb.supervisor.readkeys import ReadKeys
 from arb.supervisor.remote import RemoteLauncher
 from arb.supervisor.resume import EngineResumes, PgTradingStates, to_restart
+from arb.supervisor.reviews import PgReviewTables, ReviewNotices, console_url
 from arb.supervisor.secrets import PgSecretTables, SecretStore
 from arb.supervisor.strategies import (
     Decisions,
@@ -354,6 +355,11 @@ def run() -> None:
         book.put_live,
     )
     bot = operator_bot(main_dsn, now, outbox.message)
+    # An agent's request for review, told once on Telegram with a link to the console's page.
+    console = console_url(os.environ.get("CONSOLE_URL"))
+    if console is None:
+        log.warning("CONSOLE_URL is not set or not an http(s) URL: review messages carry no link")
+    reviews = ReviewNotices(PgReviewTables(main_dsn), manifests, console, outbox.message)
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
     signal.signal(signal.SIGINT, lambda *_: stop.set())
@@ -408,6 +414,11 @@ def run() -> None:
             pauses.tick()
         except Exception:
             log.exception("pause requests failed")
+        try:
+            reviews.tick()
+        except Exception:
+            # Off the order path: the same requests are read again next round.
+            log.exception("review requests could not be told")
         supervisor.tick()
         stop.wait(TICK_SECS)
     supervisor.stop_all()
