@@ -51,50 +51,46 @@ is defined once in that component.
 - **The enable page** silently swapped a chosen key that dropped out of the library for the
   first one offered. It now asks the human to choose again.
 - **The forced close's give-up phase** could not be entered; removed.
+- **The signer's resume** was a hand-written copy of the hold beside the `holding()` fragment
+  the order and registration machines share. It is now `resumeMachine`, built from that
+  fragment, and every way out (applied, undone in Telegram or the console, refused at the check
+  or at the release) is walked by a test.
+- **Request outcomes in the supervisor** are a contract (`contracts/request_outcomes.json`):
+  applied, undone, expired, refused. One step records, alerts and marks the request used. A
+  request that expired after a failed attempt was recorded as refused; it is now expired, with
+  the failure as its reason.
+- **刷新** says whether the strategy answered: asking, then 策略暂未回应 when no new report
+  came, or 未能发出刷新请求 when the request itself failed.
+- **A command press** taken by a process that died before answering stayed taken for good. The
+  next warden ends it with a platform answer saying the result is unknown; handing it over again
+  could act on it twice.
+- **A key added again** showed the holder's answer to the earlier add until the holder decided
+  the new one. A report on an older request now reads 核验中, except for a stored key, which a
+  refused add never changes.
+- **A dialog opened again** showed the last attempt's error; each dialog clears it as it closes.
+- **The signer's venue book** keeps one entry per strategy with what its key may do (place, or
+  only query and cancel), instead of two sets that could disagree.
+- **A cancel cut short by a crash** stopped the signer starting once its database was lost:
+  rebuild asked the venue about it as an order of its own. It is now sent again, with no hold.
+  The order machine's unused `CANCEL` / `canceling` were removed.
+- **`signer_status.state`** is held to the contract's three states by a CHECK constraint
+  (item-store migration 0024).
+- **A strategy process ends its order** from one table of the final statuses, checked against
+  the receipt contract.
+- **A child that ignores the request to stop** was forgotten after 60 seconds while it still
+  ran, beside the process started next. It is now killed.
 
 ## Still implicit
 
-Ranked by how much an explicit definition would help. Each says what to do and why it waits.
+Each of these was looked at and left, with the reason.
 
-1. **Resume of the signer** (`apps/signer/src/resume.ts`). A hand-written copy of the hold
-   (held, then applied, undone or refused) beside the XState `holding()` fragment the order and
-   registration machines share. Do: a `resumeMachine` built from `holding()`. Waits: it is on
-   the signer's loosening path, so it deserves its own reviewed change with tests that walk
-   every way out.
-2. **Passkey-signed request holds in the supervisor** (`arb/supervisor/held.py`, commands in
-   `commands.py`). Outcomes `applied | refused | undone | expired` go to `request_outcomes`, which
-   the console reads with its own type and guesses the hold from its own clock. A request that
-   expires after a failed attempt is recorded as refused, and an undo after release leaves no
-   outcome. Do: put the outcomes in a contract beside `approval_states.json`, with one transition
-   that records, alerts and marks used together.
-3. **Where the console lists a strategy** (`apps/web/src/lib/strategy-lists.ts`,
-   `service.ts` run board). Placement is by the lifecycle alone: an approved strategy sits under
-   saved until the supervisor moves it, one stopping vanishes from the board mid-stop, and with
-   no stored row (`lifecycle.ts` `unstored`) an approved one reads 已下线 even while it runs.
-4. **A strategy's report is not tied to its run** (`strategy_reports`, one row per strategy):
-   after a restart or a newer version the previous run's report and its free-text state are still
-   shown. The 刷新 request has no answered or unanswered state.
-5. **The command press** (`strategy_commands`: pressed, taken, answered by nullable columns). A
-   press taken by a process that dies before answering stays taken; the console's "applied,
-   waiting for the reply" state has no word.
-6. **Key library states** (`library_status`, both holders and the console). The database checks
-   shape but not transitions; the console's `pending` never ends and ignores the status row's
-   `request`, so a re-added key shows its old state until the holder reports.
-7. **The strategy process's order following** (`sunshine/exec_client.py`): unanswered requests
-   are retried without end, and the terminal handling repeats status names inline.
-8. **The signer's VenueBook** (placing / cancel-only / none from two sets): `restrict` before
-   `set` silently does nothing.
-9. **The signer's dead `CANCEL` / `canceling` states** (`order.ts`): no runtime code sends
-   `CANCEL`; cancels go to the venue beside the machine. The signer's rebuild also maps receipts
-   back to machine states by hand (`signer.ts` `rebuild`), and puts an accepted cancel into a
-   hold it never had.
-10. **The console's passkey action** (`apps/web/src/lib/use-action.ts`): an error stays until the
-    next action, so a reopened dialog shows the last one.
-11. **The lifecycle's `stopping`** moves to off as soon as stop is called, while the contract
-    says once the processes have exited; `procs.py` gives up on a process after 60 seconds and
-    forgets it whether or not it exited.
-12. Small, not worth a machine: retry counters and alert-once latches, Telegram message
-    bookkeeping, the runner's paused flag, the login screen.
-
-The `signer_status.state` column has no CHECK constraint; one belongs with the next item-store
-migration.
+1. **Where the console lists a strategy**: an approved strategy sits under saved until the
+   supervisor moves it, and one stopping leaves the run board. Kept: a test holds this placement
+   on purpose, and stopping lasts as long as one stop call.
+2. **A strategy's report is not tied to its run**: kept by design, as the platform keeps the
+   last good report (CLAUDE.md).
+3. **Unanswered order requests in a strategy process** are asked again without end. Kept: only
+   the warden can say whether one was placed, and it answers a request id it has seen with that
+   order, so asking again is safe and giving up is not.
+4. Small, not worth a machine: retry counters and alert-once latches, Telegram message
+   bookkeeping, the runner's paused flag, the login screen.
