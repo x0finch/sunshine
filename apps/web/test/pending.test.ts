@@ -27,7 +27,9 @@ describe("a row of the pending list", () => {
   });
 
   test("with no action still shows its strategy, and the rows after it are unaffected", () => {
-    const rows = [{ ...open, body: { ...open.body, action: null } }, open].map(pendingRow);
+    const rows = [{ ...open, body: { ...open.body, action: null } }, open].map((r) =>
+      pendingRow(r),
+    );
     expect(rows).toEqual([
       {
         text: "SmaStrike-001",

@@ -24,7 +24,7 @@ import {
   type RegistrationBody,
   type ResumeBody,
 } from "@sunshine/signer/contracts";
-import { envOf } from "../env.ts";
+import { envOf, type Env } from "../env.ts";
 import type { Json } from "../json.ts";
 import type { LibraryKey } from "../library.ts";
 import { positionChange, type ApprovalContext } from "../approval-context.ts";
@@ -36,6 +36,7 @@ import {
   type LimitsPage,
   type Tunable,
 } from "../limits.ts";
+import type { StrategyName } from "./manifests.ts";
 import { heldContracts, publishSecsOf, type LiveStrategy } from "../run-board.ts";
 import { signerDecimal } from "../requests.ts";
 import { curveOf, isRange, midnight, RANGES } from "../run-history.ts";
@@ -63,6 +64,8 @@ import type {
 } from "./tables.ts";
 
 export type Status = 400 | 403 | 404;
+
+export type { StrategyName } from "./manifests.ts";
 
 /** A request refused, with what the caller may be told. */
 export class Refusal extends Error {
@@ -172,10 +175,13 @@ export function strategyJson(
   state: StrategyState,
   running = false,
   legacy = false,
+  name: string = s.id,
 ): { [key: string]: Json } {
   if (s.kind === "agent" && !legacy) {
     return {
       id: s.id,
+      // What a person reads: its newest version's title (`ConsoleService.names`).
+      name,
       kind: s.kind,
       agent: s.agent,
       approvedManifest: s.approvedHash,
@@ -264,6 +270,31 @@ function registrationFact(r: RegistrationRow | null): StateFacts["registration"]
   return null;
 }
 
+/** A registration as a review page tells it: what it did, where and with which keys. */
+export interface RegistrationView {
+  action: "enable" | "disable";
+  manifest: string;
+  submittedAt: string;
+  decision: Decision | null;
+  env: Env | null;
+  keys: { trade: string; read: string } | null;
+}
+
+function registrationView(r: RegistrationRow | null): RegistrationView | null {
+  const fact = registrationFact(r);
+  const body = r?.body;
+  if (fact === null || !object(body)) return null;
+  const keys = object(body.keys) ? body.keys : null;
+  return {
+    ...fact,
+    env: fact.action === "enable" ? envOf(body.env) : null,
+    keys:
+      keys !== null && typeof keys.trade === "string" && typeof keys.read === "string"
+        ? { trade: keys.trade, read: keys.read }
+        : null,
+  };
+}
+
 export interface OrderEvent {
   status: string;
   at: string;
@@ -279,6 +310,23 @@ export interface Rejected {
 
 const rejected = (r: Rejection | undefined): Rejected | null =>
   r === undefined ? null : { at: r.at, reason: r.reason };
+
+/** One order for its page, whatever became of it (`ConsoleService.order`). */
+export type OrderStory = PendingItem & {
+  rejected: Rejected | null;
+  receipts: ReceiptRow[];
+  undone: boolean;
+  holdSecs: number;
+  now: string;
+  strategy: {
+    id: string;
+    name: string;
+    /** The number of the version it runs; null when none is approved. */
+    version: number | null;
+    env: Env | null;
+    subaccountUid: string | null;
+  } | null;
+};
 
 /** An item for its review page: waiting for approval, or rejected by the human. */
 export type ReviewedItem = PendingItem & { rejected: Rejected | null };
@@ -412,6 +460,38 @@ export class ConsoleService {
 
   // What any reader of a strategy needs ----------------------------------------------------
 
+  /** Each strategy's manifest hashes in the order they were submitted: v1 first. */
+  private async versions(): Promise<Map<string, string[]>> {
+    const order = new Map<string, string[]>();
+    for (const r of await this.t.versionOrder()) {
+      const list = order.get(r.strategy) ?? [];
+      list.push(r.hash);
+      order.set(r.strategy, list);
+    }
+    return order;
+  }
+
+  /**
+   * What a person calls each agent strategy: the title of its newest version, when that
+   * version is stored as its hash says; else its id. With the number of that version.
+   */
+  async names(): Promise<Record<string, StrategyName>> {
+    const [newest, order] = await Promise.all([this.t.newestManifests(), this.versions()]);
+    const names: Record<string, StrategyName> = {};
+    for (const m of newest) {
+      const body = m.body as unknown as Manifest;
+      const sound =
+        manifestProblems(body).length === 0 &&
+        body.id === m.strategy &&
+        manifestHash(body) === m.hash;
+      names[m.strategy] = {
+        name: sound ? body.title : m.strategy,
+        newest: order.get(m.strategy)?.length ?? 1,
+      };
+    }
+    return names;
+  }
+
   private async rejectedManifests(hashes: string[]): Promise<Map<string, Rejection>> {
     return new Map((await this.t.rejections("manifest", hashes)).map((r) => [r.target, r]));
   }
@@ -451,20 +531,31 @@ export class ConsoleService {
     const facts = await this.factsOf(s);
     const state = stateFrom(facts);
     const account = (await this.t.accounts()).find((a) => a.strategy === s.id);
+    const name = (await this.names())[s.id]?.name;
     return {
-      ...strategyJson(s, state, facts !== null && runs(facts), facts === null),
+      ...strategyJson(s, state, facts !== null && runs(facts), facts === null, name),
       state,
       versions,
+      // The latest passkey-signed decision about it, for the review page's story.
+      registration: registrationView(await this.t.latestRegistration(s.id)),
       // What its host last reported holding: a strategy is taken off only once it holds none.
       holds: heldContracts(account?.positions ?? []) > 0,
     };
   }
 
   private async listed(rows: StrategyRow[]) {
+    const names = await this.names();
     return Promise.all(
       rows.map(async (s) => {
         const facts = await this.factsOf(s);
-        return strategyJson(s, stateFrom(facts), facts !== null && runs(facts), facts === null);
+        const name = names[s.id]?.name;
+        return strategyJson(
+          s,
+          stateFrom(facts),
+          facts !== null && runs(facts),
+          facts === null,
+          name,
+        );
       }),
     );
   }
@@ -514,24 +605,31 @@ export class ConsoleService {
   }
 
   /**
-   * The requests waiting for the human: none for a version the human rejected. `latest` marks
-   * each strategy's latest request, the only one still open (contracts/strategy_states.json).
+   * The requests agents made, newest first: one waits for the human while it names its
+   * strategy's newest submitted version (`latest`), is not live and was not rejected. Each
+   * carries its version's number (v1 the first submitted) and the newest's.
    */
   async enableRequests() {
     const approved = new Map(
       (await this.t.strategies()).filter((s) => s.enabled).map((s) => [s.id, s.approvedHash]),
     );
-    const requests = await this.t.enableRequests();
+    const [requests, order] = await Promise.all([this.t.enableRequests(), this.versions()]);
     const refused = await this.rejectedManifests([...new Set(requests.map((r) => r.manifest))]);
-    const kept = requests.filter((r) => !refused.has(r.manifest));
-    // Newest first, as the table reads them: the first of each strategy is its latest.
-    const latest = new Map<string, number>();
-    for (const r of kept) if (!latest.has(r.strategy)) latest.set(r.strategy, r.pos);
-    return kept.map((r) => ({
-      ...r,
-      live: approved.get(r.strategy) === r.manifest,
-      latest: latest.get(r.strategy) === r.pos,
-    }));
+    return requests.map((r) => {
+      const versions = order.get(r.strategy) ?? [];
+      const at = versions.indexOf(r.manifest);
+      return {
+        ...r,
+        live: approved.get(r.strategy) === r.manifest,
+        // A version the human rejected is asked no longer; the approvals list shows it so.
+        rejected: refused.has(r.manifest),
+        // A newer version closes the older ones: only the newest submitted is still open.
+        latest: at !== -1 && at === versions.length - 1,
+        version: at === -1 ? null : at + 1,
+        newest:
+          versions.length === 0 ? null : { manifest: versions.at(-1)!, version: versions.length },
+      };
+    });
   }
 
   /** Items waiting for approval, without those the human rejected. */
@@ -571,6 +669,46 @@ export class ConsoleService {
       throw bad("this order is no longer in its hold");
     }
     await this.t.insertUndo(item, by);
+  }
+
+  /**
+   * One order for its page, whatever became of it: the item, the human's rejection, the
+   * signer's receipts in order, whether the human undid its approval, the hold as this console
+   * estimates it, and the strategy it belongs to as a person names it.
+   */
+  async order(item: string, now: Date = new Date()): Promise<OrderStory | null> {
+    if (!HASH.test(item)) throw bad("bad item id");
+    const found = await this.t.item(item);
+    if (found === null) return null;
+    const [[refused], receipts, held] = await Promise.all([
+      this.t.rejections("item", [item]),
+      this.t.receiptsOf([item]),
+      this.t.heldItems(),
+    ]);
+    const id = typeof found.body.strategy === "string" ? found.body.strategy : null;
+    const s = id === null ? null : await this.strategy(id);
+    let strategy: OrderStory["strategy"] = null;
+    if (s !== null) {
+      const known = (await this.names())[s.id];
+      const order = (await this.versions()).get(s.id) ?? [];
+      const at = s.approvedHash === null ? -1 : order.indexOf(s.approvedHash);
+      strategy = {
+        id: s.id,
+        name: known?.name ?? s.id,
+        version: at === -1 ? null : at + 1,
+        env: s.env,
+        subaccountUid: s.subaccountUid,
+      };
+    }
+    return {
+      ...found,
+      rejected: rejected(refused),
+      receipts: receipts.filter((r) => r.item === item),
+      undone: held.find((h) => h.id === item)?.undone ?? false,
+      holdSecs: approvalHoldSecs(),
+      now: now.toISOString(),
+      strategy,
+    };
   }
 
   /** An item waiting for approval, or one the human rejected; null for anything else. */
@@ -654,7 +792,7 @@ export class ConsoleService {
     if (stored === null || s === null || s.kind !== "agent") throw notFound(h);
     if (await this.rejectedManifest(h)) throw bad("already rejected");
     const waiting = (await this.enableRequests()).some(
-      (r) => r.strategy === s.id && r.manifest === h && !r.live,
+      (r) => r.strategy === s.id && r.manifest === h && !r.live && r.latest && !r.rejected,
     );
     if (!waiting) throw bad("no request waits for this version");
     const signed = registrationFact(await this.t.latestRegistration(s.id));
@@ -694,6 +832,12 @@ export class ConsoleService {
       }
       const h = manifestHash(r.body.manifest);
       if (await this.rejectedManifest(h)) throw forbidden("a human rejected this version");
+      const versions = (await this.versions()).get(s.id) ?? [];
+      if (versions.includes(h) && versions.at(-1) !== h) {
+        throw forbidden(
+          `v${versions.indexOf(h) + 1} was overtaken by v${versions.length}: only the newest version may be enabled`,
+        );
+      }
       const stored = await this.t.manifest(h);
       if (
         stored === null ||
@@ -990,7 +1134,7 @@ export class ConsoleService {
           Date.parse(a.ts) > now.getTime() ||
           sampled(a.strategy),
       );
-    const [strategies, tightened, ordersToday, opening, trend] = await Promise.all([
+    const [strategies, tightened, ordersToday, opening, trend, names] = await Promise.all([
       Promise.all(agents.map((s) => this.live(s))).then((all) =>
         all.filter((l, i) => agents[i].enabled || l.held),
       ),
@@ -1008,9 +1152,10 @@ export class ConsoleService {
         () => this.t.equitySince(week, RANGES["7d"].step),
         (points) => has(week, (id) => points.some((p) => p.strategy === id)),
       ),
+      this.names(),
     ]);
     return {
-      strategies,
+      strategies: strategies.map((l) => ({ ...l, name: names[l.id]?.name ?? l.id })),
       accounts,
       tightened,
       ordersToday,

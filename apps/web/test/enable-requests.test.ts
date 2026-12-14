@@ -25,8 +25,8 @@ test("each request shows its agent, strategy, mode and the manifest's title", as
   e.asked(next, { requestedBy: "agt_ffffffffffffffffffffffff" });
   e.asked(latest);
   const rows = await Promise.all((await gatherEnableRequests(e.reads, NAMES)).map(enableRow));
-  // Newest first; the live version and the repeated request are left out, and a request a
-  // later one of the same strategy overtook is shown as such.
+  // Newest first, each version once; a version a newer one of the same strategy overtook is
+  // shown as such, and the live one as live.
   expect(rows).toEqual([
     {
       strategy: "Remote-001",
@@ -52,6 +52,14 @@ test("each request shows its agent, strategy, mode and the manifest's title", as
       title: h.title,
       state: "待审核",
     },
+    {
+      strategy: "Remote-001",
+      hash: hashOf(r),
+      agent: "research-agent",
+      mode: "remote",
+      title: r.title,
+      state: "已上线",
+    },
   ]);
 });
 
@@ -66,6 +74,13 @@ test("a request whose manifest is not the one its hash names shows its id, not t
     requestedAt: "",
     approvedManifest: null,
     latest: true,
+    version: 1,
+    newest: { manifest: hashOf(m), version: 1 },
+    live: false,
+    rejected: false,
+    state: null,
+    running: false,
+    name: m.id,
   });
   expect(row).toMatchObject({ title: m.id, mode: null, state: "无法读取" });
 });

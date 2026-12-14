@@ -20,6 +20,7 @@ export function Reject(props: {
   action: ReturnType<typeof useAction>;
   disabled?: boolean;
   className?: string;
+  size?: "md" | "lg";
   send: (reason: string) => Promise<void>;
 }) {
   const { action } = props;
@@ -41,6 +42,7 @@ export function Reject(props: {
     <>
       <Button
         variant="secondary"
+        size={props.size}
         className={cn("text-destructive", props.className)}
         disabled={action.busy || props.disabled}
         onClick={() => setOpen(true)}

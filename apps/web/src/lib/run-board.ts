@@ -26,6 +26,8 @@ export interface TightenedRow {
 /** A strategy put live, with what its approved version allows. */
 export interface LiveStrategy {
   id: string;
+  /** What a person calls it: its newest version's title; the id when it has none. */
+  name?: string;
   /** Where it trades, as its last enable chose; demo when the facts do not say. */
   env?: Env;
   /** Whether the supervisor runs it now (contracts/strategy_states.json `runs`). */
@@ -61,6 +63,7 @@ export interface Heartbeat {
 
 export interface RunRow {
   id: string;
+  name: string;
   env: Env;
   trading: Trading;
   /** The engine's reason for a tightened state. */
@@ -167,6 +170,7 @@ export function runBoard(input: {
     const t = tradingOf(own.get(s.id), global);
     return {
       id: s.id,
+      name: s.name ?? s.id,
       env: s.env ?? "demo",
       trading: t?.state ?? "ACTIVE",
       reason: t?.reason ?? null,
@@ -194,7 +198,7 @@ export function runBoard(input: {
     (a, b) =>
       rank(a) - rank(b) ||
       (loss(a) === loss(b) ? 0 : loss(a) < loss(b) ? -1 : 1) ||
-      a.id.localeCompare(b.id),
+      a.name.localeCompare(b.name),
   );
   const changes = rows.map((r) => r.today).filter((c): c is number => c !== null);
   const equities = rows.map((r) => r.equity).filter((e): e is string => e !== null);
@@ -252,7 +256,7 @@ export function needs(
       out.push({
         key: `state:${r.id}`,
         tone: r.trading === "HALTED" ? "bad" : "warn",
-        title: `${r.id} ${TRADING_WORD[r.trading]}${r.reason ? `，${r.reason}` : ""}`,
+        title: `${r.name} ${TRADING_WORD[r.trading]}${r.reason ? `，${r.reason}` : ""}`,
         to: { kind: "strategies" },
         at: null,
       });
@@ -260,7 +264,7 @@ export function needs(
       out.push({
         key: `beat:${r.id}`,
         tone: "bad",
-        title: `${r.id} 心跳中断`,
+        title: `${r.name} 心跳中断`,
         to: { kind: "run", id: r.id },
         at: null,
       });

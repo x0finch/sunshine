@@ -48,7 +48,7 @@ export function TakeOffView(props: {
   const key = `off:${a.strategy.id}`;
   return (
     <DialogView
-      title={`下线 ${a.strategy.id}`}
+      title={`下线 ${a.strategy.name ?? a.strategy.id}`}
       error={action.errorOf(key)}
       actions={
         <>

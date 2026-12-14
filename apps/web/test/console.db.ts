@@ -558,7 +558,7 @@ describe("a human rejecting what waits on the approvals page", () => {
     expect((await console_.enableRequests()).map((r) => r.manifest)).toContain(hash);
   });
 
-  test("a version leaves the list, cannot be approved or asked for again, and reads as rejected to its agent", async () => {
+  test("a version waits no longer, cannot be approved or asked for again, and reads as rejected to its agent", async () => {
     const { m, hash } = await askedVersion();
     expect((await console_.humanStrategy(m.id))?.state).toEqual({
       state: "enable_requested",
@@ -566,7 +566,10 @@ describe("a human rejecting what waits on the approvals page", () => {
 
     await console_.rejectManifest(HUMAN, { manifest: hash, reason: "reaches too many hosts" });
 
-    expect((await console_.enableRequests()).map((r) => r.manifest)).not.toContain(hash);
+    // It waits no longer: the approvals list shows it below what waits, as rejected.
+    expect((await console_.enableRequests()).filter((r) => r.manifest === hash)).toEqual([
+      expect.objectContaining({ rejected: true }),
+    ]);
     // Asked for no longer: a first version is a draft again (contracts/strategy_states.json).
     const human = await console_.humanStrategy(m.id);
     const agent = await console_.agentStrategy("agent-a", m.id);
@@ -664,7 +667,9 @@ describe("a human rejecting what waits on the approvals page", () => {
     // Refused by the signer, the version waits again, and may be rejected.
     await host.decision("refused", { strategy: signed.m.id, registration: registration.id });
     await console_.rejectManifest(HUMAN, { manifest: signed.hash });
-    expect((await console_.enableRequests()).map((r) => r.manifest)).not.toContain(signed.hash);
+    expect((await console_.enableRequests()).filter((r) => r.manifest === signed.hash)).toEqual([
+      expect.objectContaining({ rejected: true }),
+    ]);
   });
 
   test("stands for good: no role changes or removes a rejection, and no engine role reads one", async () => {
@@ -928,6 +933,27 @@ describe("a strategy's state, as the human and its agent read it", () => {
     await host.decision("undone", { strategy: m.id, registration: second.id });
     expect(await stateOf(s, m.id)).toEqual({ state: "taken_off" });
     expect(await s.humanStrategy(m.id)).toMatchObject({ running: false });
+  });
+
+  test("a newer version closes the one waiting: its enable is refused and it waits no longer", async () => {
+    const m = await submitted();
+    const h = manifestHash(m);
+    await console_.requestEnable("agent-a", { strategy: m.id, manifest: h });
+    const next = { ...m, title: "the newer version" } as Manifest;
+    await console_.submitManifest("agent-a", { manifest: next });
+
+    const old = await enableOf(m);
+    expect(await refusal(console_.register({ registration: old, assertion: ASSERTION }))).toEqual([
+      403,
+      "v1 was overtaken by v2: only the newest version may be enabled",
+    ]);
+    const asked = (await console_.enableRequests()).find((r) => r.manifest === h);
+    expect(asked).toMatchObject({ latest: false, version: 1, newest: { version: 2 } });
+    expect((await console_.names())[m.id]).toEqual({ name: "the newer version", newest: 2 });
+    expect((await refusal(console_.rejectManifest("u1", { manifest: h })))[1]).toBe(
+      "no request waits for this version",
+    );
+    await console_.register({ registration: await enableOf(next), assertion: ASSERTION });
   });
 
   test("taken off with nothing asked, refused with the signer's reason, undone in its hold", async () => {

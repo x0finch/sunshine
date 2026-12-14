@@ -705,18 +705,36 @@ def limit_set(strategy: str, limit: str, value: str) -> str:
     return f"📏 风控限额已生效 · {strategy}\n{_LIMIT.get(limit, limit)} = {value}"
 
 
-def review_requested(strategy: str, title: str | None, requested_by: str, link: str | None) -> str:
+def _version(name: str, version: int | None) -> str:
+    """A strategy's name, as its newest version's title has it, with a version's number."""
+    flat = escape(_one_line(name, 120))
+    return flat if version is None else f"{flat} v{version}"
+
+
+def review_requested(
+    name: str,
+    version: int | None,
+    requested_by: str,
+    requester_name: str | None,
+    link: str | None,
+) -> str:
     """An agent, or the human from a template, asks for a strategy version to be reviewed.
 
-    The title and the submitter come from rows an agent wrote: escaped, and on one line.
+    The name and the submitter come from rows an agent or the console wrote: escaped, and on
+    one line.
     """
-    about = " " if title is None else f"（{escape(_one_line(title, 120))}）"
     if requested_by.startswith("human:"):
         who = "从模板新建"
     else:
-        agent = _one_line(requested_by, 64)
-        who = f"由代理 {escape(agent[:8] + '…' if len(agent) > 8 else agent)} 提交"
-    return f"{escape(strategy)}{about}{who}，等你审核" + ("。" if link is None else f"：{link}")
+        agent = _one_line(requester_name or requested_by, 64)
+        named = agent if requester_name else (agent[:8] + "…" if len(agent) > 8 else agent)
+        who = f"由 {escape(named)} 提交" if requester_name else f"由代理 {escape(named)} 提交"
+    return f"{_version(name, version)} {who}，等你审核" + ("。" if link is None else f"：{link}")
+
+
+def version_overtaken(name: str, old: int, new: int) -> str:
+    """A version still waiting for review was closed by a newer one of the same strategy."""
+    return f"{_version(name, old)} 已被 v{new} 取代，不用处理。"
 
 
 def _one_line(text: str, most: int) -> str:

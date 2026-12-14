@@ -23,6 +23,7 @@ import { Route as AuthedApproveIdRouteImport } from './routes/_authed/approve.$i
 import { Route as AuthedManifestHashRouteImport } from './routes/_authed/manifest.$hash'
 import { Route as AuthedRunIdRouteImport } from './routes/_authed/run.$id'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
+import { Route as AuthedManifestHashEnableRouteImport } from './routes/_authed/manifest.$hash_.enable'
 import { Route as AuthedRunIdLimitsRouteImport } from './routes/_authed/run.$id_.limits'
 import { Route as AuthedRunIdOrdersRouteImport } from './routes/_authed/run.$id_.orders'
 
@@ -95,6 +96,12 @@ const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
   path: '/api/auth/$',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AuthedManifestHashEnableRoute =
+  AuthedManifestHashEnableRouteImport.update({
+    id: '/manifest/$hash_/enable',
+    path: '/manifest/$hash/enable',
+    getParentRoute: () => AuthedRoute,
+  } as any)
 const AuthedRunIdLimitsRoute = AuthedRunIdLimitsRouteImport.update({
   id: '/run/$id_/limits',
   path: '/run/$id/limits',
@@ -120,6 +127,7 @@ export interface FileRoutesByFullPath {
   '/manifest/$hash': typeof AuthedManifestHashRoute
   '/run/$id': typeof AuthedRunIdRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/manifest/$hash/enable': typeof AuthedManifestHashEnableRoute
   '/run/$id/limits': typeof AuthedRunIdLimitsRoute
   '/run/$id/orders': typeof AuthedRunIdOrdersRoute
 }
@@ -137,6 +145,7 @@ export interface FileRoutesByTo {
   '/manifest/$hash': typeof AuthedManifestHashRoute
   '/run/$id': typeof AuthedRunIdRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/manifest/$hash/enable': typeof AuthedManifestHashEnableRoute
   '/run/$id/limits': typeof AuthedRunIdLimitsRoute
   '/run/$id/orders': typeof AuthedRunIdOrdersRoute
 }
@@ -156,6 +165,7 @@ export interface FileRoutesById {
   '/_authed/manifest/$hash': typeof AuthedManifestHashRoute
   '/_authed/run/$id': typeof AuthedRunIdRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/_authed/manifest/$hash_/enable': typeof AuthedManifestHashEnableRoute
   '/_authed/run/$id_/limits': typeof AuthedRunIdLimitsRoute
   '/_authed/run/$id_/orders': typeof AuthedRunIdOrdersRoute
 }
@@ -175,6 +185,7 @@ export interface FileRouteTypes {
     | '/manifest/$hash'
     | '/run/$id'
     | '/api/auth/$'
+    | '/manifest/$hash/enable'
     | '/run/$id/limits'
     | '/run/$id/orders'
   fileRoutesByTo: FileRoutesByTo
@@ -192,6 +203,7 @@ export interface FileRouteTypes {
     | '/manifest/$hash'
     | '/run/$id'
     | '/api/auth/$'
+    | '/manifest/$hash/enable'
     | '/run/$id/limits'
     | '/run/$id/orders'
   id:
@@ -210,6 +222,7 @@ export interface FileRouteTypes {
     | '/_authed/manifest/$hash'
     | '/_authed/run/$id'
     | '/api/auth/$'
+    | '/_authed/manifest/$hash_/enable'
     | '/_authed/run/$id_/limits'
     | '/_authed/run/$id_/orders'
   fileRoutesById: FileRoutesById
@@ -321,6 +334,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiAuthSplatRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/_authed/manifest/$hash_/enable': {
+      id: '/_authed/manifest/$hash_/enable'
+      path: '/manifest/$hash/enable'
+      fullPath: '/manifest/$hash/enable'
+      preLoaderRoute: typeof AuthedManifestHashEnableRouteImport
+      parentRoute: typeof AuthedRoute
+    }
     '/_authed/run/$id_/limits': {
       id: '/_authed/run/$id_/limits'
       path: '/run/$id/limits'
@@ -349,6 +369,7 @@ interface AuthedRouteChildren {
   AuthedApproveIdRoute: typeof AuthedApproveIdRoute
   AuthedManifestHashRoute: typeof AuthedManifestHashRoute
   AuthedRunIdRoute: typeof AuthedRunIdRoute
+  AuthedManifestHashEnableRoute: typeof AuthedManifestHashEnableRoute
   AuthedRunIdLimitsRoute: typeof AuthedRunIdLimitsRoute
   AuthedRunIdOrdersRoute: typeof AuthedRunIdOrdersRoute
 }
@@ -364,6 +385,7 @@ const AuthedRouteChildren: AuthedRouteChildren = {
   AuthedApproveIdRoute: AuthedApproveIdRoute,
   AuthedManifestHashRoute: AuthedManifestHashRoute,
   AuthedRunIdRoute: AuthedRunIdRoute,
+  AuthedManifestHashEnableRoute: AuthedManifestHashEnableRoute,
   AuthedRunIdLimitsRoute: AuthedRunIdLimitsRoute,
   AuthedRunIdOrdersRoute: AuthedRunIdOrdersRoute,
 }

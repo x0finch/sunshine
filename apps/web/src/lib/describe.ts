@@ -8,8 +8,8 @@ const ACTION: Record<string, string> = {
 };
 const SIDE: Record<string, string> = { buy: "买入", sell: "卖出" };
 
-export function describe(body: Record<string, unknown>): string {
-  const { strategy, doing, where } = describeParts(body);
+export function describe(body: Record<string, unknown>, name?: string): string {
+  const { strategy, doing, where } = describeParts(body, name);
   if (doing === null) return strategy;
   return where === null ? `${strategy} ${doing}` : `${strategy} ${doing} ${where}`;
 }
@@ -18,12 +18,16 @@ export function describe(body: Record<string, unknown>): string {
  * The same words in parts, as the approval sheet sets them (#72 phone 3): the strategy, what it
  * does, then the contract and the price (null when the order names none).
  */
-export function describeParts(body: Record<string, unknown>): {
+export function describeParts(
+  body: Record<string, unknown>,
+  /** What a person calls the strategy; its id when not given. */
+  name?: string,
+): {
   strategy: string;
   doing: string | null;
   where: string | null;
 } {
-  const strategy = String(body.strategy);
+  const strategy = name ?? String(body.strategy);
   if (typeof body.action !== "object" || body.action === null)
     return { strategy, doing: null, where: null };
   const action = body.action as {

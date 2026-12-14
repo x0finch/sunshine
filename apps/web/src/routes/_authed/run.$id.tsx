@@ -137,6 +137,7 @@ function Run() {
     <>
       <RunHead
         id={id}
+        name={r.name}
         current="run"
         env={r.env}
         version={r.version}
@@ -150,6 +151,7 @@ function Run() {
               <div className="flex gap-3 md:hidden">{own.pills}</div>
               <RunControls
                 strategy={id}
+                name={r.name}
                 trading={r.trading}
                 reason={r.reason}
                 resumeOf={

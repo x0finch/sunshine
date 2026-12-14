@@ -1,15 +1,15 @@
 // A human reviewing a manifest version an agent asked to enable: what the page shows from
 // what the engine holds, and what stops the passkey from being offered. The engine is the
 // outside world and is faked; hashing, wording and diffs are the console's own.
-import { beforeAll, describe, expect, test } from "vite-plus/test";
+import { beforeEach, describe, expect, test } from "vite-plus/test";
 import { fullDiff } from "@/lib/code-diff";
 import { review, type Review } from "@/lib/review";
-import { gatherReview } from "@/lib/server/manifests";
+import { gatherEnableRequests, gatherReview } from "@/lib/server/manifests";
 import { shortCode } from "@/lib/short-code";
 import { MemoryReads, BUNDLE, hashOf, hosted, remote } from "./helpers/agent-reads.ts";
 
 let e: MemoryReads;
-beforeAll(() => {
+beforeEach(() => {
   e = new MemoryReads();
 });
 
@@ -181,4 +181,41 @@ test("a remote version has no code", async () => {
   const r = await open(e.manifest(m));
   expect(r?.blocked).toEqual([]);
   expect(r?.files).toBeNull();
+});
+
+describe("a version a newer one of the same strategy overtook", () => {
+  const v1 = hosted();
+  const v2 = hosted({ title: "Sell two-week BTC puts, smaller" });
+  const v3 = hosted({ title: "Sell two-week BTC puts, smallest" });
+
+  test("is closed: its review offers no enable and names the version that closed it", async () => {
+    e.strategy(v1);
+    e.propose(v1);
+    const h2 = e.propose(v2);
+    const h3 = e.propose(v3);
+    const old = await open(h2);
+    expect(old?.version).toBe(2);
+    expect(old?.overtakenBy).toEqual({ hash: h3, version: 3 });
+    expect(old?.blocked).toEqual(["已被 v3 取代，只能查看。"]);
+    // The newest is the one to review, and it replaces the one before it.
+    const newest = await open(h3);
+    expect(newest?.blocked).toEqual([]);
+    expect(newest?.replaces).toEqual({ hash: h2, version: 2 });
+    // In the approvals list the older request is closed, and nothing waits for it.
+    const rows = await gatherEnableRequests(e.reads, {});
+    expect(rows.map((r) => [r.version, r.latest, r.newest?.version, r.name])).toEqual([
+      [3, true, 3, v3.title],
+      [2, false, 3, v3.title],
+      [1, false, 3, v3.title],
+    ]);
+  });
+
+  test("closes even the version once approved: only the newest can go live again", async () => {
+    e.propose(v1);
+    e.strategy(v1, { approvedManifest: hashOf(v1), enabled: false });
+    e.propose(v2);
+    const r = await open(hashOf(v1));
+    expect(r?.isApproved).toBe(true);
+    expect(r?.blocked).toEqual(["已被 v2 取代，只能查看。"]);
+  });
 });

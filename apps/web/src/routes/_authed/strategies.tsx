@@ -30,6 +30,7 @@ import {
   type Json,
 } from "@/lib/server/console-fns";
 import type { AgentStrategy } from "@/lib/server/manifests";
+import { versionLabel } from "@/lib/review";
 import { shortCode } from "@/lib/short-code";
 import { strategyList } from "@/lib/strategy-lists";
 import { LABEL, stateText } from "@/lib/strategy-state";
@@ -114,11 +115,11 @@ const TIGHTENED: Record<string, [string, Tone]> = {
  * passkey moves either back; the dialog names the state and reason the page shows, so a resume
  * signed for an older one is refused.
  */
-function tightenedRows(resumable: Resumable): TightenedRow[] {
+function tightenedRows(resumable: Resumable, nameOf: (id: string) => string): TightenedRow[] {
   const { engine, signer } = resumable;
   const rows: TightenedRow[] = [
     ...engine.map((t): TightenedRow => {
-      const name = t.strategy === "*" ? "全部策略" : t.strategy;
+      const name = t.strategy === "*" ? "全部策略" : nameOf(t.strategy);
       const [word, tone] = TIGHTENED[t.state] ?? [t.state, "warning" as Tone];
       return {
         key: `resume:${t.strategy}`,
@@ -288,7 +289,7 @@ function StrategyTable(props: {
         return (
           <Tr key={s.id}>
             <Td className={PHONE.title}>
-              <RowOpen onOpen={() => props.onOpen(s.id)}>{s.id}</RowOpen>
+              <RowOpen onOpen={() => props.onOpen(s.id)}>{s.name ?? s.id}</RowOpen>
             </Td>
             <Td className={PHONE.hidden}>
               <Muted>{mode}</Muted>
@@ -326,7 +327,7 @@ function StrategyTable(props: {
             </Td>
             <Td className={`${PHONE.hidden} ${ABOVE} justify-end`}>
               {approved !== null && (
-                <RowMenu label={`${s.id} 的操作`}>
+                <RowMenu label={`${s.name ?? s.id} 的操作`}>
                   <MenuItem
                     onSelect={() =>
                       void navigate({ to: "/manifest/$hash", params: { hash: approved } })
@@ -400,7 +401,7 @@ function StrategyPanel(props: {
     <SidePanel
       open={a !== null}
       onClose={props.onClose}
-      title={s?.id ?? ""}
+      title={s === undefined ? "" : (s.name ?? s.id)}
       badge={
         s !== undefined && <Badge tone={STATE_TONE[s.state.state]}>{LABEL[s.state.state]}</Badge>
       }
@@ -435,14 +436,12 @@ function StrategyPanel(props: {
                 <Subaccount uid={s.subaccountUid} names={props.names} />
               </Row>
             )}
-            <Row label="策略描述">
-              {s.approvedManifest === null ? (
-                "无"
-              ) : (
-                <span className="font-mono">{shortCode(s.approvedManifest)}</span>
-              )}
+            <Row label="版本">
+              {s.approvedManifest === null ? "无" : versionLabel(s, s.approvedManifest)}
             </Row>
           </Rows>
+          {/* The one place a person sees the id the agent and the engine use. */}
+          <p className="font-mono text-xs text-muted-foreground">{s.id}</p>
         </>
       )}
     </SidePanel>
@@ -457,7 +456,8 @@ function Strategies() {
   const action = useAction();
   const [open, setOpen] = useState<Open | null>(null);
   const [panel, setPanel] = useState<string | null>(null);
-  const tightened = tightenedRows(resumable);
+  const named = new Map(agents.map((a) => [a.strategy.id, a.strategy.name ?? a.strategy.id]));
+  const tightened = tightenedRows(resumable, (id) => named.get(id) ?? id);
 
   const lists: Record<Tab, AgentStrategy[]> = {
     running: agents.filter((a) => strategyList(a.strategy) === "running"),
@@ -474,7 +474,7 @@ function Strategies() {
         const registration = await sendTakeOff(step, a);
         setOpen({
           view: "sent",
-          title: `下线 ${a.strategy.id}`,
+          title: `下线 ${a.strategy.name ?? a.strategy.id}`,
           code: shortCode(registration.id),
           rows: [],
         });

@@ -103,6 +103,8 @@ export interface OrderRequestRow {
  */
 export interface RecentOrder {
   item: string;
+  /** The item's nonce, its number in Telegram (`#7`); null when it has none. */
+  nonce: number | null;
   strategy: string;
   kind: string;
   instrument: string | null;
@@ -194,6 +196,10 @@ export interface ConsoleTables {
   insertManifest(hash: string, strategy: string, body: Json, agent: string): Promise<void>;
   manifest(hash: string): Promise<StoredManifest | null>;
   manifestsOf(strategy: string): Promise<StoredManifest[]>;
+  /** Every manifest's hash by strategy, each strategy's in the order they were submitted. */
+  versionOrder(): Promise<{ strategy: string; hash: string }[]>;
+  /** Each strategy's newest manifest, as stored. */
+  newestManifests(): Promise<StoredManifest[]>;
   insertContent(kind: ContentKind, hash: string, body: Json, agent: string): Promise<void>;
   content(kind: ContentKind, hash: string): Promise<Json | null>;
   submitted(kind: ContentKind, hash: string, agent: string): Promise<boolean>;
@@ -423,6 +429,20 @@ export class PgConsoleTables implements ConsoleTables {
     return rows.map((r) => PgConsoleTables.stored(r));
   }
 
+  async versionOrder(): Promise<{ strategy: string; hash: string }[]> {
+    return this.rows<{ strategy: string; hash: string }>(
+      "SELECT strategy, hash FROM manifests ORDER BY strategy, submitted_at, hash",
+    );
+  }
+
+  async newestManifests(): Promise<StoredManifest[]> {
+    const rows = await this.rows<Parameters<typeof PgConsoleTables.stored>[0]>(
+      "SELECT DISTINCT ON (strategy) hash, strategy, body, submitted_by, submitted_at " +
+        "FROM manifests ORDER BY strategy, submitted_at DESC, hash DESC",
+    );
+    return rows.map((r) => PgConsoleTables.stored(r));
+  }
+
   async insertContent(kind: ContentKind, hash: string, body: Json, agent: string): Promise<void> {
     const client = await this.main.connect();
     try {
@@ -461,8 +481,11 @@ export class PgConsoleTables implements ConsoleTables {
   }
 
   async insertEnableRequest(strategy: string, manifest: string, agent: string): Promise<void> {
+    // The agent's name as a human gave it here, for the supervisor's notice: it cannot read
+    // this console's schema.
     await this.main.query(
-      "INSERT INTO enable_requests (strategy, manifest, requested_by) VALUES ($1, $2, $3)",
+      "INSERT INTO enable_requests (strategy, manifest, requested_by, requester_name) " +
+        "VALUES ($1, $2, $3, (SELECT name FROM web.agent WHERE id = $3))",
       [strategy, manifest, agent],
     );
   }
@@ -1149,7 +1172,7 @@ export class PgConsoleTables implements ConsoleTables {
     // The latest receipt of each item, newest items first; then the item's order (or, for a
     // reprice or a cancel, its parent's) and its latest fill.
     const result = await this.store.execute(sql`
-      SELECT l.body AS receipt, i.strategy, i.body -> 'action' AS action,
+      SELECT l.body AS receipt, i.strategy, i.body -> 'action' AS action, i.body -> 'nonce' AS nonce,
         p.body -> 'action' -> 'order' AS parent_order,
         (SELECT f.body -> 'fill' FROM receipts f
           WHERE f.body ->> 'item' = i.id AND f.body ? 'fill'
@@ -1168,6 +1191,7 @@ export class PgConsoleTables implements ConsoleTables {
     type Order = { instrument: string; side: string; size: string; price: string };
     type Row = {
       receipt: { item: string; status: string; ts: string; detail?: string };
+      nonce: unknown;
       strategy: string;
       action: { kind: string; order?: Order; price?: string };
       parent_order: Order | null;
@@ -1177,6 +1201,7 @@ export class PgConsoleTables implements ConsoleTables {
       const order = r.action.order ?? r.parent_order;
       return {
         item: r.receipt.item,
+        nonce: Number.isSafeInteger(r.nonce) ? (r.nonce as number) : null,
         strategy: r.strategy,
         kind: r.action.kind,
         instrument: order?.instrument ?? null,

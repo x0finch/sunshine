@@ -130,7 +130,7 @@ export const TOOLS: ToolSpec[] = [
     scope: "propose",
     title: "Ask a human to enable a manifest",
     description:
-      "Ask the human to review one of your stored manifest versions. This only adds an entry to the list the human sees in the console; it enables nothing. The human reads the manifest (and for hosted the code at that hash) and enables it with a passkey, choosing demo or live and its two keys; only then does the strategy start. Watch get_strategy to see when a version is approved, or whether the human rejected it (rejected on the version, with their reason). A version the human rejected cannot be asked for again: submit a new one.",
+      "Ask the human to review one of your stored manifest versions. This only adds an entry to the list the human sees in the console; it enables nothing. The human reads the manifest (and for hosted the code at that hash) and enables it with a passkey, choosing demo or live and its two keys; only then does the strategy start. Watch get_strategy to see when a version is approved, or whether the human rejected it (rejected on the version, with their reason). A version the human rejected cannot be asked for again: submit a new one. Only a strategy's newest submitted version can be enabled: submitting a newer one closes every older version still waiting, and the human is told the older one needs nothing.",
     input: z.object({
       strategy,
       manifest: hash.describe("The hash of the stored manifest version."),
