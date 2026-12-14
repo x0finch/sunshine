@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import subprocess
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -113,6 +114,9 @@ class FakeProcess:
     def terminate(self) -> None:
         self.code = -15
 
+    def kill(self) -> None:
+        self.code = -9
+
     def wait(self, timeout: float | None = None) -> int:
         return self.code or 0
 
@@ -142,6 +146,24 @@ def test_a_child_waits_for_its_key_and_an_exit_is_reported_not_restarted() -> No
     assert (sup.exited("S"), sup.exited("Other")) == ("S/warden exited with 1", None)
     sup.remove("S/warden")
     assert sup.exited("S") is None
+
+
+def test_a_child_that_ignores_the_request_to_stop_is_killed_not_left_running() -> None:
+    class Stubborn(FakeProcess):
+        def terminate(self) -> None:
+            pass
+
+        def wait(self, timeout: float | None = None) -> int:
+            if self.code is None:
+                raise subprocess.TimeoutExpired("run", timeout or 0)
+            return self.code
+
+    stubborn = Stubborn()
+    sup = Supervisor(lambda cmd, env: stubborn)
+    sup.add("S/warden", ["run"], lambda: {}, "S")
+    sup.tick()
+    sup.remove("S/warden")
+    assert stubborn.code == -9
 
 
 def test_children_never_inherit_the_supervisors_secrets() -> None:
