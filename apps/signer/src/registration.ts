@@ -97,7 +97,9 @@ export type RegistrationEvent =
   | { type: "VERIFIED" }
   | { type: "REFUSED"; reason: string }
   /** RELEASE applies it; EXPIRE: it expired before its hold ended. */
-  | HoldEvent;
+  | HoldEvent
+  /** Checked again as its hold ended, it may no longer apply: a key removed or refused since. */
+  | { type: "DECLINE"; reason: string };
 
 /** What the human reads of a registration, in the message with the buttons and its edits. */
 export type RegistrationNotice = "confirm" | "applied" | "undone" | "refused";
@@ -106,6 +108,31 @@ export type RegistrationNotice = "confirm" | "applied" | "undone" | "refused";
  * One registration at the signer, from the item store to applied, undone or refused. Pure, like
  * the order machine: the runtime performs the named effects.
  */
+const held = holding({
+  RELEASE: {
+    target: "applied",
+    actions: [
+      "apply",
+      { type: "receipt", params: { status: "applied" } },
+      { type: "notify", params: { kind: "applied" } },
+    ],
+  },
+  UNDO: {
+    target: "undone",
+    actions: [
+      { type: "receipt", params: { status: "undone" } },
+      { type: "notify", params: { kind: "undone" } },
+    ],
+  },
+  EXPIRE: {
+    target: "refused",
+    actions: [
+      { type: "receipt", params: { status: "refused", detail: "expired" } },
+      { type: "notify", params: { kind: "refused", detail: "refused: expired" } },
+    ],
+  },
+});
+
 export const registrationMachine = setup({
   types: {
     events: {} as RegistrationEvent,
@@ -143,30 +170,31 @@ export const registrationMachine = setup({
         },
       },
     },
-    holding: holding({
-      RELEASE: {
-        target: "applied",
-        actions: [
-          "apply",
-          { type: "receipt", params: { status: "applied" } },
-          { type: "notify", params: { kind: "applied" } },
-        ],
+    holding: {
+      ...held,
+      on: {
+        ...held.on,
+        DECLINE: {
+          target: "refused",
+          actions: [
+            {
+              type: "receipt",
+              params: ({ event }) => ({
+                status: "refused" as const,
+                detail: event.type === "DECLINE" ? event.reason : "",
+              }),
+            },
+            {
+              type: "notify",
+              params: ({ event }) => ({
+                kind: "refused" as const,
+                detail: `refused: ${event.type === "DECLINE" ? event.reason : ""}`,
+              }),
+            },
+          ],
+        },
       },
-      UNDO: {
-        target: "undone",
-        actions: [
-          { type: "receipt", params: { status: "undone" } },
-          { type: "notify", params: { kind: "undone" } },
-        ],
-      },
-      EXPIRE: {
-        target: "refused",
-        actions: [
-          { type: "receipt", params: { status: "refused", detail: "expired" } },
-          { type: "notify", params: { kind: "refused", detail: "refused: expired" } },
-        ],
-      },
-    }),
+    },
     applied: { type: "final" },
     undone: { type: "final" },
     refused: { type: "final" },

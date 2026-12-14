@@ -635,10 +635,19 @@ export class Signer {
     return pending.some((r) => (r.body as { strategy?: unknown } | null)?.strategy === strategy);
   }
 
-  /** The hold ended or place now was tapped: applied exactly as before the hold, unless expired. */
+  /**
+   * The hold ended or place now was tapped: applied unless expired, or unless what it was
+   * checked against changed during the hold (its trade key removed or refused by the venue, an
+   * order placed with the strategy's last key), which the checks are asked again for.
+   */
   private async releaseRegistration(reg: Registration): Promise<void> {
     const expired = Date.parse(reg.body?.expiresAt ?? "") <= this.deps.now().getTime();
-    await this.stepRegistration(reg, { type: expired ? "EXPIRE" : "RELEASE" });
+    if (expired) return this.stepRegistration(reg, { type: "EXPIRE" });
+    const why = reg.body === null ? null : await this.sequenceRefusal(reg.body);
+    await this.stepRegistration(
+      reg,
+      why === null ? { type: "RELEASE" } : { type: "DECLINE", reason: why },
+    );
   }
 
   /** One transition of the registration machine, then its effects, in order. */

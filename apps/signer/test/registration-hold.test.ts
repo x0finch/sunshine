@@ -168,6 +168,22 @@ describe("the environment of an enable", () => {
   });
 });
 
+describe("an enable whose key changed during its hold", () => {
+  it("is refused as the hold ends, and the strategy is not put live", async () => {
+    const reg = w.register("enable");
+    await s.tick();
+    w.keys.refusal = "the trade key is not in the library";
+    later(HOLD);
+    await s.tick();
+    expect(await registered()).toBe(false);
+    const last = w.store.receiptRows.filter((r) => r.body.registration === reg).at(-1)?.body;
+    expect(last).toMatchObject({
+      status: "refused",
+      detail: "the trade key is not in the library",
+    });
+  });
+});
+
 describe("a disable", () => {
   async function live(): Promise<string> {
     const reg = w.register("enable");
