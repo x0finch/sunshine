@@ -23,6 +23,12 @@ store. All three must agree byte for byte.
   (`apps/web/src/lib/strategy-state.ts`), the supervisor in Python
   (`arb/supervisor/state.py`); `vectors/strategy_state.json` holds the cases both reproduce.
 
+- `approval_states.json`: how a human's approval of a strategy version or an order went,
+  each state with its one Chinese label, its section on the approvals list, the transitions
+  between states and the rules. It says nothing of what runs or trades after. The console
+  derives it in `apps/web/src/lib/approval-state.ts`; `vectors/approval_state.json` holds the
+  cases it reproduces.
+
 The approval a human signs with a passkey (P-256, WebAuthn) is a separate record, not yet
 defined here.
 

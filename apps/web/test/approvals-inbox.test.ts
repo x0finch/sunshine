@@ -116,7 +116,42 @@ describe("the orders tab", () => {
     );
     expect(waiting.map((i) => [i.index, i.title, i.line])).toEqual([
       ["#8", "开仓 卖出 12 张 BTC-USD-261218-92000-P @ 0.0155", `${NAME} 要下单`],
-      ["#9", "开仓 卖出 12 张 BTC-USD-261218-92000-P @ 0.0155", "你已批准，7 秒后下单"],
+      ["#9", "开仓 卖出 12 张 BTC-USD-261218-92000-P @ 0.0155", "你已批准，7 秒内可撤销"],
+    ]);
+  });
+
+  test("says only how each order's approval went, not what it did at the venue", () => {
+    const over = { ...order(8), approvedAt: ago(30_000), undone: false };
+    const undone = { ...order(9), approvedAt: ago(3_000), undone: true };
+    const recent = (nonce: number, status: string) => ({
+      item: order(nonce).id,
+      nonce,
+      strategy: versions[0]!.id,
+      kind: "open",
+      instrument: "BTC-USD-261218-92000-P.OKX",
+      side: "sell",
+      size: "12",
+      price: "0.0155",
+      status,
+      ts: ago(60_000),
+      detail: null,
+      fill: status === "filled" ? { size: "12", avg_price: "0.0155" } : null,
+    });
+    const { waiting, history } = orderItems(
+      [],
+      [over, undone],
+      10,
+      [recent(10, "filled"), recent(11, "rejected"), recent(12, "expired")],
+      { [versions[0]!.id]: { name: NAME } },
+      NOW,
+    );
+    expect(waiting).toEqual([]);
+    expect(history.map((i) => [i.index, i.line])).toEqual([
+      ["#9", "已批准"],
+      ["#10", "已撤销"],
+      ["#11", "已批准"],
+      ["#12", "签名机拒绝"],
+      ["#13", "已过期"],
     ]);
   });
 });
