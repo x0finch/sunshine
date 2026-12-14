@@ -17,15 +17,17 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
+from arb.hosted.commands import Commands
 from arb.hosted.desk import Outcome
 from arb.hosted.facilities import Facilities
 from arb.hosted.fake_okx import FakeOkx, rehearsal_index, rehearsal_options
 from arb.hosted.warden import serve
-from arb.store.warden_tables import MemoryWardenTables
+from arb.store.warden_tables import MemoryWardenTables, Press
 from tests.hosted_node import HostedNode, temporary_directory
 
 # The release's template, as the console offers it to a human.
@@ -53,7 +55,6 @@ class Warden:
     positions: list[dict[str, str]] = field(default_factory=list)
     # Why the warden's read of the venue failed, while it fails.
     unread: str | None = None
-    halted: bool = False
 
     def fill(self, request_id: str, size: str, price: str = "0.015") -> None:
         """The signer sent the order and the venue filled it whole."""
@@ -202,7 +203,8 @@ def seller(tmp_path: Path) -> Iterator[Seller]:
             str(directory / "sock" / "orders.sock"),
             warden.account,
             facilities=Facilities("Agent-001", tables, said.append),
-            halted=lambda: warden.halted,
+            # Its pause and close act on the warden's guard, which this test does not run.
+            commands=Commands(tables, SimpleNamespace(paused=False, close_asked=False)),  # type: ignore[arg-type]
         )
         s = Seller(directory, okx, warden, tables, said, today, now, put, at_the_money)
         yield s
@@ -413,25 +415,44 @@ def test_after_a_close_now_its_restart_finds_its_book_flat_as_the_venue_is(
     assert any(f"its book said -3 {seller.put}.OKX" in s for s in seller.said)
 
 
-def test_after_a_halt_and_a_resume_the_seller_decides_again_on_fresh_reads(
+def _panel(seller: Seller) -> dict[str, Any]:
+    return seller.tables.panel or {"defaults": [], "commands": [], "status": []}
+
+
+def test_a_leverage_the_human_chooses_is_kept_and_sizes_its_next_open_even_after_a_restart(
     seller: Seller,
 ) -> None:
     seller.warden.positions.append(_short(seller, "-3"))
-    node = seller.start()
-    seller.wait(lambda: "book" in seller.tables.state)
-    seller.warden.halted = True
-    seller.wait(lambda: "the strategy is HALTED" in node.tail(200), secs=30)
-    # While it is stopped, the warden's forced close buys the short back.
-    seller.warden.positions.clear()
-    time.sleep(5)
+    first = seller.start()
+    seller.wait(lambda: any("HOLD" in s for s in seller.said))
+    # Its panel: its own commands after the platform's, and when it next decides: the day is
+    # decided, so at tomorrow's check time.
+    tomorrow = datetime.combine(seller.today + timedelta(days=1), seller.started.time(), UTC)
+    next_decision = {"label": "下次决策", "at": f"{tomorrow:%Y-%m-%dT%H}:00:00Z"}
+    seller.wait(lambda: _panel(seller)["status"][:1] == [next_decision], secs=30)
+    panel = _panel(seller)
+    assert [c["command"] for c in panel["defaults"]] == ["pause", "close"]
+    leverage, expiry, spread = panel["commands"]
+    assert (leverage["description"], leverage["current"]) == ("杠杆", "1")
+    assert [b["callback_data"] for b in leverage["inline_keyboard"][0]] == ["1", "1.5", "2"]
+    assert (expiry["description"], expiry["current"]) == ("到期天数", "14")
+    assert (spread["description"], spread["current"]) == ("价差上限", "0.25")
+    assert panel["status"][1] == {"label": "持仓", "text": f"空 3 张 {seller.put}"}
+    # A human presses 2 倍, approved with a passkey and held; the press reaches the strategy.
+    seller.tables.presses.append(Press("ab" * 32, "leverage", "2"))
+    seller.wait(lambda: "ab" * 32 in seller.tables.answers, secs=30)
+    assert seller.tables.answers["ab" * 32] == {"text": "杠杆改为 2 倍，下次开仓起生效"}
+    assert json.loads(seller.tables.state["choices"]) == {"leverage": "2"}
+    seller.wait(lambda: _panel(seller)["commands"][0]["current"] == "2", secs=30)
     assert seller.warden.opens() == []
-    seller.warden.halted = False
-    seller.wait(lambda: "the halt was lifted" in node.tail(200), secs=30)
-    # Resumed, it reads the venue again, finds itself flat, and decides the day: an open.
+    first.close()
+    # The short is bought back; the next day the restarted seller sells twice as many.
+    seller.warden.positions.clear()
+    del seller.tables.state["decision"]
+    seller.start()
     seller.wait(lambda: seller.warden.opens(), secs=90)
-    assert json.loads(seller.tables.state["book"]) == {}
     [request] = seller.warden.requests
-    assert request["action"]["order"]["instrument"] == seller.put
+    assert request["action"]["order"]["size"] == "10"
 
 
 STEP_SECS = 3

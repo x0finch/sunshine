@@ -5,20 +5,22 @@ pricing (`chaser`) and its reads of the venue's public endpoints (`market`). It 
 nothing of the service but the platform interface (`sunshine`). Its settings are the
 bundle's `settings.json` (`SmaStrikeConfig`).
 
-What it decides is its own; everything else is its warden's: its orders leave through the
-node's only execution client to the warden's gate and `OrderRouter`; the risk monitor, forced
-close, alerts and the operator's pause, close and halt act there.
+What it decides is its own; its orders leave through the node's only execution client to its
+warden and each waits for a human's approval at the signer. The platform's default commands
+(pause opens, resume, close now) act at the warden; its own commands (`choices`: 杠杆, 到期天数,
+价差上限) set the terms of its next open, kept in its storage. It reports its next decision time
+and what it holds as status lines (`sunshine.commands`).
 
 What it reads: the account the warden reports to the node; the index, the option chain and
 the book of the contract being worked from the venue's public REST endpoints, through the
 node's egress proxy. It remembers which day was decided and the positions it holds (its
-book), and decides from its own book. On every start, on every resume after a halt and
-before each decision, it sets its book to the family's short options the venue holds (it
-only sells to open), from a read the warden confirms: that is how it inherits a position
-opened before it ran, and how fills it did not see (while it was down, or the warden's forced
-close) reach its book. Until such a read, and while its memory cannot be read, it does not
-decide; why is said in the chat once, then every 15 minutes. Its decisions and its own alerts
-reach the human through `notify`.
+book), and decides from its own book. On every start and before each decision, it sets its
+book to the family's short options the venue holds (it only sells to open), from a read the
+warden confirms: that is how it inherits a position opened before it ran, and how fills it
+did not see (while it was down, or the warden's close of every short) reach its book. Until
+such a read, and while its memory cannot be read, it does not decide; why is said in the chat
+once, then every 15 minutes. Its decisions and its own alerts reach the human through
+`notify`.
 
 Each of its orders may wait for a human's approval before it reaches the venue. The chaser
 steps, and spends its patience, only while the order is at the venue: the seller reads that
@@ -47,7 +49,9 @@ from nautilus_trader.model import Venue as VenueId
 from nautilus_trader.trading import Strategy
 
 import sunshine
+from sunshine.commands import Button, Command, Reply, Status
 
+import choices
 from chaser import ChaserParams, Intent, Submit
 from cycle import DailyCycle, DecisionRecord, Refused
 from market import OkxPublic, Poller
@@ -191,10 +195,14 @@ class SmaStrike(Strategy):
         self._settings = Settings(vars(config))
         self._venue = VenueId(self._settings.venue)
         self._currency = Currency.from_str(self._settings.family.split("-")[0])
+        # The human's choices from its commands; None until read from its storage.
+        self._chosen: dict[str, str] | None = None
+        # The last day whose decision it knows is done, for its status line.
+        self._decided_day: date | None = None
         self._fresh_run()
 
     def _fresh_run(self) -> None:
-        """What one run of the strategy uses, from its start (or resume) to its stop."""
+        """What one run of the strategy uses, from its start to its stop."""
         # Until the orders left working before a restart are cancelled, the cycle waits.
         self._begun = False
         self._cancel_asked: set[ClientOrderId] = set()
@@ -258,16 +266,6 @@ class SmaStrike(Strategy):
         self._poller.close()
         self._okx.close()
 
-    def on_resume(self) -> None:
-        """After a halt is lifted: a new run, begun as after a restart, on fresh reads.
-
-        Called from the platform's lifecycle timer, while the node's clock is in use: the
-        clock timer set at start is left to go on, and a stopped run's ticks do nothing.
-        """
-        self._fresh_run()
-        self._poller.start()
-        self._tick(self._begin)
-
     def _on_clock(self, _event: TimeEvent) -> None:
         if not self.is_running():
             return
@@ -293,14 +291,16 @@ class SmaStrike(Strategy):
             return
         if self._last_fill is not None and now - self._last_fill < SETTLE:
             return
+        # The terms of its next open, as the human last chose them, before it decides.
+        self._choices()
         self._book = self._own_book()
         self._cycle.on_start(now)
         self._begun = True
 
     def _reread(self, deciding: bool) -> None:
         """Its book again from the venue: always before a decision, and every little while
-        as it waits for a position to go. The warden's forced close (立刻平仓, or the
-        monitor's) buys back without this strategy's orders, so no fill of its says so."""
+        as it waits for a position to go. The warden's close of every short (立刻平仓) buys
+        back without this strategy's orders, so no fill of its says so."""
         now = self._now()
         if deciding or self._book_read is None or now - self._book_read >= REREAD_EVERY:
             self._book = self._own_book()
@@ -527,9 +527,13 @@ class SmaStrike(Strategy):
         if raw is None:
             return None
         record = _record(json.loads(raw))
+        if record.done:
+            self._decided_day = record.day
         return record if record.day == day else None
 
     def save_decision(self, record: DecisionRecord) -> None:
+        if record.done:
+            self._decided_day = record.day
         try:
             sunshine.remember(DECISION_KEY, json.dumps(asdict(record), default=str))
         except Exception as error:
@@ -546,6 +550,51 @@ class SmaStrike(Strategy):
         )
         what = f" {record.contracts} {record.instrument_id}" if record.instrument_id else ""
         _say(f"{record.day} {record.action}{what}: {record.reason}{held}")
+
+    # -- its commands and status lines (`sunshine.commands`) ------------------------------
+
+    def _choices(self) -> dict[str, str]:
+        """The human's choices; raises MemoryUnavailable while its storage cannot be read."""
+        if self._chosen is None:
+            self._chosen = choices.parse(sunshine.recall(choices.KEY))
+            self._cycle.params = choices.apply(self._settings.params, self._chosen)
+        return self._chosen
+
+    def commands(self) -> list[Command]:
+        params = self._cycle.params
+        return [
+            Command(
+                c.name,
+                c.description,
+                [[Button(text, data) for data, text in c.buttons]],
+                choices.current(params, c),
+            )
+            for c in choices.CHOICES
+        ]
+
+    def status_lines(self) -> list[Status]:
+        now = self._now()
+        decided = self._decided_day == now.astimezone(UTC).date()
+        lines = [
+            Status("下次决策", at=choices.next_decision(now, self._settings.check_time, decided))
+        ]
+        if self._book is not None:
+            held = "、".join(f"空 {-c} 张 {_symbol(i)}" for i, c in sorted(self._book.items()))
+            lines.append(Status("持仓", text=held or "无"))
+        return lines
+
+    def on_command(self, command: str, data: str | None) -> Reply:
+        choice = choices.by_name(command)
+        if choice is None or data not in {d for d, _ in choice.buttons}:
+            return Reply("这个选项已经不在了，请刷新页面")
+        try:
+            chosen = {**self._choices(), choice.name: data}
+            sunshine.remember(choices.KEY, choices.dump(chosen))
+        except sunshine.MemoryUnavailable:
+            return Reply("没有改：策略的存储暂时读不到，请稍后再试")
+        self._chosen = chosen
+        self._cycle.params = choices.apply(self._settings.params, chosen)
+        return Reply(f"{choice.description}改为 {choices.words(choice, data)}，下次开仓起生效")
 
     # -- orders: through the node's only execution client, to the warden ---------------
 
