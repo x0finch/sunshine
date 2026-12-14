@@ -35,6 +35,9 @@ export interface InboxItem {
 /** What a person calls a strategy, from the names the console keeps; its id until it has one. */
 export type Names = Record<string, { name: string } | undefined>;
 
+// A newer version waiting for review leaves the approved one running.
+const isLive = (s: string | undefined) => s === "running" || s === "new_version";
+
 const nameOf = (names: Names, id: string) => names[id]?.name ?? id;
 
 /** The strategy versions agents asked for: those waiting first, then the rest. */
@@ -69,7 +72,7 @@ export function versionItems(
         tone: "moving",
         unread: false,
       });
-    } else if (r.live && !r.rejected && state?.state !== "running") {
+    } else if (r.live && !r.rejected && !isLive(state?.state)) {
       waiting.push({ ...base, line: "启动中", tone: "moving", unread: false });
     } else if (one?.state === "无法读取") {
       (waits(r) ? waiting : history).push({

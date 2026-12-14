@@ -45,6 +45,9 @@ export type OrderStage =
   | { kind: "sending" }
   | { kind: "done"; word: string; tone: Tone };
 
+// A newer version waiting for review leaves the approved one running.
+const runs = (s: StrategyState["state"]) => s === "running" || s === "new_version";
+
 const fillWord = (f: OrderReceipt["fill"]) => (f === null ? "" : ` ${f.size} 张 @ ${f.avg_price}`);
 
 /** Where an order stands now, by the signer's latest receipt and this console's clock. */
@@ -203,9 +206,9 @@ export function versionStage(v: VersionFacts, now: number): VersionStage {
     return left > 0 ? { kind: "held", left } : { kind: "starting" };
   }
   if (decided?.status === "applied") {
-    return live && s.state.state === "running" ? { kind: "live" } : { kind: "starting" };
+    return live && runs(s.state.state) ? { kind: "live" } : { kind: "starting" };
   }
-  if (live && s.state.state === "running") return { kind: "live" };
+  if (live && runs(s.state.state)) return { kind: "live" };
   if (enable !== null || v.sent) return { kind: "signing" };
   if (v.overtakenBy !== null) return { kind: "overtaken", by: v.overtakenBy.version };
   if (s.approvedManifest === v.hash) return { kind: "off" };
@@ -315,7 +318,7 @@ export function versionActivity(f: VersionFacts, now: number): Activity[] {
       list.push({ actor: "signer", who: "签名机", what: `拒绝了：${d.detail ?? ""}`, at: null });
     }
     const s = f.strategy;
-    if (s.enabled && s.approvedManifest === f.hash && s.state.state === "running") {
+    if (s.enabled && s.approvedManifest === f.hash && runs(s.state.state)) {
       list.push({ actor: "engine", who: "引擎", what: "启动了它", at: null });
     }
   }

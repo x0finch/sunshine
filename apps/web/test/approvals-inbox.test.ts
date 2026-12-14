@@ -67,6 +67,15 @@ describe("the strategies tab", () => {
     const live = asked(3, { live: true, state: { state: "running" }, running: true });
     expect(versionItems([live], new Map(), NOW).history[0]?.line).toBe("已上线");
   });
+
+  test("a live version stays live while a newer one waits for review", () => {
+    const waitingState = { state: { state: "new_version" as const } };
+    const v4 = asked(3, { ...waitingState, version: 4 });
+    const v3 = asked(2, { ...waitingState, version: 3, live: true, running: true });
+    const { waiting, history } = versionItems([v4, v3], new Map(), NOW);
+    expect(waiting.map((i) => [i.index, i.line])).toEqual([["v4", "claude 提交了新版本"]]);
+    expect(history.map((i) => [i.index, i.line])).toEqual([["v3", "已上线"]]);
+  });
 });
 
 describe("the orders tab", () => {
