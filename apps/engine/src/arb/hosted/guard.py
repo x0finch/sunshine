@@ -95,29 +95,21 @@ class ForcedClose:
         self.reason: str | None = None
         self._working: _Working | None = None
         self._ended_at: datetime | None = None
-        self._gave_up_at: datetime | None = None
         self._said: dict[str, datetime] = {}
 
     @property
     def active(self) -> bool:
         return self.reason is not None
 
-    def start(self, reason: str, now: datetime, asked: bool = False) -> None:
+    def start(self, reason: str, now: datetime) -> None:
         """Called on every sample while the condition holds; one close runs at a time.
 
-        Each close is an ordinary item: the human approves it at the signer like any other.
-        A human asking (`asked`) tries again at once even if a close gave up a moment ago,
-        and is told again if it gives up.
+        Each close is an ordinary item: the human approves it at the signer like any other. A
+        close never gives up: a refused one is tried again after `SETTLE`, and said again only
+        every `REMIND_EVERY`.
         """
-        if asked and not self.active and self._gave_up_at is not None:
-            self._gave_up_at = None
-            self._said.pop("give-up", None)
         if self.active:
             return
-        if self._gave_up_at is not None and now - self._gave_up_at < REMIND_EVERY:
-            # It could not close last time and said so; it tries, and says, again later.
-            return
-        self._gave_up_at = None
         self.reason = reason
         self._say("start", f"forced close: {reason}", now)
         # What the strategy has working must not add to what is being closed.
@@ -286,7 +278,7 @@ class Guard:
     def _close_if_asked(self, now: datetime) -> None:
         if self.close_asked:
             self.close_asked = False
-            self.forced.start("the strategy's close command", now, asked=True)
+            self.forced.start("the strategy's close command", now)
 
     def _announce_fills(self, now: datetime) -> None:
         """Each new fill the receipts show, recorded and reported once.
