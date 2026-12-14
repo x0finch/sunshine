@@ -5,18 +5,17 @@ import { capped, RAIL_CAP } from "@/components/rail-list";
 import { sectionOf, tabOf } from "@/components/shell";
 import {
   beatText,
-  btc,
-  change,
-  marginPercent,
+  heldContracts,
   needs,
   instrumentName,
+  reportedPositions,
   shortInstrument,
   runBoard,
   runState,
-  signedBtc,
-  type AccountRow,
   type LiveStrategy,
+  type ReportRow,
 } from "@/lib/run-board";
+import type { Report } from "@sunshine/signer/contracts";
 import { refusalText } from "@/lib/refusal";
 import { titleOf } from "@/lib/titles";
 
@@ -26,28 +25,38 @@ const live = (id: string, over: Partial<LiveStrategy> = {}): LiveStrategy => ({
   id,
   running: true,
   waiting: null,
-  publishSecs: 60,
+  beatSecs: 60,
   ...over,
 });
 
-const account = (
-  strategy: string,
-  secsAgo: number,
-  over: Partial<AccountRow> = {},
-): AccountRow => ({
+const account = (strategy: string, secsAgo: number, over: Partial<ReportRow> = {}): ReportRow => ({
   strategy,
-  ts: new Date(NOW - secsAgo * 1000).toISOString(),
-  equity: "100",
-  marginRatio: "0.1",
-  positions: [],
+  report: null,
+  madeAt: null,
+  beatAt: new Date(NOW - secsAgo * 1000).toISOString(),
   ...over,
 });
+
+const HOLDING: Report = {
+  version: 1,
+  summary: "持有 200 张 58000 看涨空单，剩 11 天到期",
+  state: "持仓中",
+  next_at: "2026-12-15T09:00:00Z",
+  positions: [
+    {
+      instrument: "BTC-USD-261225-58000-C",
+      side: "short",
+      size: { value: 200, kind: "count", unit: "张" },
+    },
+    { instrument: "BTC-USD-261225-40000-P", side: "long", size: { value: 2, kind: "count" } },
+  ],
+};
 
 describe("the run board", () => {
   test("puts the silent first, then the rest by name", () => {
     const board = runBoard({
       strategies: [live("d"), live("c"), live("b"), live("a")],
-      accounts: [account("a", 10), account("b", 10), account("c", 121), account("d", 10)],
+      reports: [account("a", 10), account("b", 10), account("c", 121), account("d", 10)],
       now: NOW,
     });
     expect(board.rows.map((r) => r.id)).toEqual(["c", "a", "b", "d"]);
@@ -57,7 +66,7 @@ describe("the run board", () => {
       "运行中",
       "运行中",
     ]);
-    expect(board.figures).toMatchObject({ running: 3, total: 4, equity: 400 });
+    expect(board.figures).toEqual({ running: 3, total: 4, lost: 1 });
   });
 
   test("calls each strategy by its name, in its row and in what needs you", () => {
@@ -67,7 +76,7 @@ describe("the run board", () => {
         live("Grid-002", { name: "网格" }),
         live("Plain-003"),
       ],
-      accounts: [account("SmaStrike-001", 500), account("Grid-002", 1), account("Plain-003", 1)],
+      reports: [account("SmaStrike-001", 500), account("Grid-002", 1), account("Plain-003", 1)],
       now: NOW,
     });
     expect(board.rows.map((r) => r.name)).toEqual(["30 日均线卖期权", "Plain-003", "网格"]);
@@ -76,11 +85,11 @@ describe("the run board", () => {
     ]);
   });
 
-  test("a host is silent after two publish intervals without a word", () => {
+  test("a warden is silent after two heartbeat intervals without a beat", () => {
     const at = (secs: number) =>
       runBoard({
         strategies: [live("a")],
-        accounts: [account("a", secs)],
+        reports: [account("a", secs)],
         now: NOW,
       }).rows[0].heartbeat;
     expect(at(120)).toEqual({ ageSecs: 120, lost: false, reported: true });
@@ -88,30 +97,32 @@ describe("the run board", () => {
     expect(beatText(at(121))).toBe("2 分钟前");
   });
 
-  test("counts the contracts held, and shows the margin ratio as a percentage", () => {
+  test("shows each strategy's own report, and counts what it says it holds", () => {
     const board = runBoard({
-      strategies: [live("a")],
-      accounts: [
-        account("a", 1, {
-          marginRatio: "0.123456",
-          positions: [
-            { instrument: "BTC", contracts: "-6" },
-            { instrument: "ETH", contracts: "2" },
-          ],
-        }),
-      ],
+      strategies: [live("a"), live("b")],
+      reports: [account("a", 1, { report: HOLDING, madeAt: "2026-12-11T11:00:00Z" })],
       now: NOW,
     });
-    const r = board.rows[0];
-    expect(r.contracts).toBe(8);
-    expect(marginPercent(r.marginRatio)).toBe("12.35%");
-    expect(marginPercent(null)).toBe("—");
+    const [a, b] = board.rows;
+    expect([a.report?.state, a.report?.next_at, a.madeAt]).toEqual([
+      "持仓中",
+      "2026-12-15T09:00:00Z",
+      "2026-12-11T11:00:00Z",
+    ]);
+    expect(b.report).toBeNull();
+    expect(heldContracts(HOLDING)).toBe(202);
+    expect(heldContracts(null)).toBe(0);
+    // As the approval page counts a position the order moves: a short is negative.
+    expect(reportedPositions(HOLDING)).toEqual([
+      { instrument: "BTC-USD-261225-58000-C", contracts: "-200" },
+      { instrument: "BTC-USD-261225-40000-P", contracts: "2" },
+    ]);
   });
 
   test("a strategy that does not run shows why, and has no heartbeat to lose", () => {
     const board = runBoard({
       strategies: [live("a", { running: false, waiting: "等待密钥" })],
-      accounts: [account("a", 9999)],
+      reports: [account("a", 9999)],
       now: NOW,
     });
     expect(board.rows[0].heartbeat).toEqual({ ageSecs: null, lost: false, reported: false });
@@ -122,7 +133,7 @@ describe("the run board", () => {
   test("a running strategy whose host never reported is not counted as running", () => {
     const board = runBoard({
       strategies: [live("a"), live("b")],
-      accounts: [account("b", 1)],
+      reports: [account("b", 1)],
       now: NOW,
     });
     const a = board.rows.find((r) => r.id === "a")!;
@@ -130,52 +141,10 @@ describe("the run board", () => {
     expect(board.figures.running).toBe(1);
   });
 
-  test("equity is shown in BTC to 4 decimals", () => {
-    expect(btc("1000.5")).toBe("1,000.5000 BTC");
-    expect(btc(0.12345)).toBe("0.1235 BTC");
-    expect(btc(null)).toBe("—");
-  });
-
-  test("today's change is equity now less the first sample since midnight; losses first", () => {
-    const board = runBoard({
-      strategies: [live("a"), live("b"), live("c")],
-      accounts: [
-        account("a", 10, { equity: "1.5" }),
-        account("b", 10, { equity: "0.9" }),
-        account("c", 10, { equity: "2" }),
-      ],
-      opening: { a: "1", b: "1" },
-      trend: [
-        { strategy: "a", equity: "0.8" },
-        { strategy: "a", equity: "1.5" },
-      ],
-      now: NOW,
-    });
-    // b lost today, a gained, c has no sample since midnight.
-    expect(board.rows.map((r) => [r.id, r.today])).toEqual([
-      ["b", -0.09999999999999998],
-      ["a", 0.5],
-      ["c", null],
-    ]);
-    expect(board.figures.today).toBeCloseTo(0.4);
-    expect(board.rows.find((r) => r.id === "a")?.trend).toEqual([0.8, 1.5]);
-    expect(board.rows.find((r) => r.id === "c")?.trend).toEqual([]);
-  });
-
-  test("a change is signed, in BTC to 4 decimals", () => {
-    expect(change("1.5", "1")).toBe(0.5);
-    expect(change(null, "1")).toBeNull();
-    expect(change("1", undefined)).toBeNull();
-    expect(signedBtc(0.5)).toBe("+0.5000 BTC");
-    expect(signedBtc(-0.00004)).toBe("-0.0000 BTC");
-    expect(signedBtc(0)).toBe("0.0000 BTC");
-    expect(signedBtc(null)).toBe("—");
-  });
-
   test("lists what waits for the human: silent hosts, orders, then versions", () => {
     const board = runBoard({
       strategies: [live("a"), live("b")],
-      accounts: [account("a", 1), account("b", 500)],
+      reports: [account("a", 1), account("b", 500)],
       now: NOW,
     });
     const list = needs(board, {

@@ -1352,7 +1352,7 @@ describe("the run board (#72)", () => {
     expect((await console_.enableRequests()).some((r) => r.strategy === asked.id)).toBe(true);
   });
 
-  test("reads each live strategy's account, and the position an order waiting for approval moves", async () => {
+  test("reads each live strategy's report, and the position an order waiting for approval moves", async () => {
     const strategy = id("Run");
     const m = remote({ id: strategy });
     await agentStrategy(store.mainAdmin, {
@@ -1360,10 +1360,17 @@ describe("the run board (#72)", () => {
       agent: "agent-run",
       manifest: { hash: hashOf(m), body: m },
     });
+    const report = {
+      version: 1,
+      summary: "持有 2 张空单",
+      state: "持仓中",
+      positions: [{ instrument: "BTC-USD-PERP", side: "short", size: { value: 2, kind: "count" } }],
+    };
+    // As its warden keeps them: the last good report, and a beat each minute.
     await main(
-      "INSERT INTO strategy_accounts (strategy, ts, equity, margin_ratio, positions) " +
-        "VALUES ($1, '2026-12-09T11:59:00Z', 1000.5, 0.12, $2)",
-      [strategy, JSON.stringify([{ instrument: "BTC-USD-PERP", contracts: "-2" }])],
+      "INSERT INTO strategy_reports (strategy, report, made_at, beat_at) " +
+        "VALUES ($1, $2, '2026-12-09T11:50:00Z', '2026-12-09T11:59:00Z')",
+      [strategy, JSON.stringify(report)],
     );
     const order = { instrument: "BTC-USD-PERP", side: "buy", size: "1", price: "100" };
     const open = await host.place(strategy, "o1", { kind: "open", order });
@@ -1384,7 +1391,7 @@ describe("the run board (#72)", () => {
     await host.receipt(yesterday, "accepted", { ts: "2026-12-08T23:59:59Z" });
 
     const facts = await console_.runBoard(new Date("2026-12-09T12:00:00Z"));
-    // Beside an order waiting for approval: the position it moves, as the host reported it.
+    // Beside an order waiting for approval: the position it moves, as the strategy reported it.
     const waiting = await host.place(
       strategy,
       "o5",
@@ -1394,13 +1401,12 @@ describe("the run board (#72)", () => {
     expect(await console_.pendingContext(waiting)).toEqual({
       position: { before: "-2", after: "-1" },
     });
-    expect(facts.strategies.find((s) => s.id === strategy)).toMatchObject({ publishSecs: 60 });
-    expect(facts.accounts.find((a) => a.strategy === strategy)).toEqual({
+    expect(facts.strategies.find((s) => s.id === strategy)).toMatchObject({ beatSecs: 60 });
+    expect(facts.reports.find((r) => r.strategy === strategy)).toEqual({
       strategy,
-      ts: "2026-12-09T11:59:00.000Z",
-      equity: "1000.5",
-      marginRatio: "0.12",
-      positions: [{ instrument: "BTC-USD-PERP", contracts: "-2" }],
+      report,
+      madeAt: "2026-12-09T11:50:00.000Z",
+      beatAt: "2026-12-09T11:59:00.000Z",
     });
 
     // One row per order, newest first, with its latest receipt; a reprice shows its parent's
@@ -1419,94 +1425,30 @@ describe("the run board (#72)", () => {
     expect((await refusal(console_.recentOrders("not a name")))[0]).toBe(404);
   });
 
-  test("reads how a strategy's equity changed (phase 2)", async () => {
-    const strategy = id("Hist");
+  test("刷新 asks a strategy for a new report without a passkey, and writes nothing else", async () => {
+    const strategy = id("Ask");
     const m = remote({ id: strategy });
     await agentStrategy(store.mainAdmin, {
       id: strategy,
-      agent: "agent-hist",
+      agent: "agent-ask",
       manifest: { hash: hashOf(m), body: m },
     });
-    // As the warden samples the account: one a minute.
-    for (const [ts, equity] of [
-      ["2026-06-14T23:00:00Z", "1.0"],
-      ["2026-06-15T06:59:00Z", "1.1"],
-      ["2026-06-15T07:00:00Z", "1.2"],
-      ["2026-06-15T07:30:00Z", "1.3"],
-      ["2026-06-15T11:00:00Z", "1.25"],
-    ]) {
-      await main(
-        "INSERT INTO equity_snapshots (strategy, ts, equity, margin_ratio) VALUES ($1, $2, $3, 0.1)",
-        [strategy, ts, equity],
-      );
-    }
-    const now = new Date("2026-06-15T12:00:00Z");
-    const history = await console_.runHistory(strategy, "1d", now);
-    // The last sample of each five minutes, since a day before.
-    expect(history.range).toBe("1d");
-    expect(history.curve.map((p) => p.equity)).toEqual([1.0, 1.1, 1.2, 1.3, 1.25]);
-    // Midnight in Vancouver (UTC-7 in June) was 07:00 UTC.
-    expect(history.opening).toBe("1.2");
-    // An hour a point over the week; an unknown range reads as a week.
-    const week = await console_.runHistory(strategy, "1y", now);
-    expect(week.range).toBe("7d");
-    expect(week.curve.map((p) => p.equity)).toEqual([1.0, 1.1, 1.3, 1.25]);
-    expect((await refusal(console_.runHistory("not a name", "1d", now)))[0]).toBe(404);
-
-    const facts = await console_.runBoard(now);
-    expect(facts.opening[strategy]).toBe("1.2");
-    const trend = (f: typeof facts) =>
-      f.trend.filter((p) => p.strategy === strategy).map((p) => p.equity);
-    expect(trend(facts)).toEqual(["1.0", "1.1", "1.3", "1.25"]);
-
-    // The week's trend is read at most once in five minutes, not on each 15 s refresh.
-    await main(
-      "INSERT INTO equity_snapshots (strategy, ts, equity, margin_ratio) VALUES ($1, $2, '1.4', 0.1)",
-      [strategy, "2026-06-15T11:59:00Z"],
-    );
-    expect(trend(await console_.runBoard(new Date("2026-06-15T12:04:00Z")))).toEqual([
-      "1.0",
-      "1.1",
-      "1.3",
-      "1.25",
-    ]);
-    expect(trend(await console_.runBoard(new Date("2026-06-15T12:05:00Z")))).toEqual([
-      "1.0",
-      "1.1",
-      "1.3",
-      "1.4",
-    ]);
-
-    // A host's first samples show at once: a kept read that lacks a host which has reported
-    // since is read again, so an empty first read is never what the board shows.
-    const fresh = id("Fresh");
-    const fm = remote({ id: fresh });
-    await agentStrategy(store.mainAdmin, {
-      id: fresh,
-      agent: "agent-fresh",
-      manifest: { hash: hashOf(fm), body: fm },
-    });
-    await main(
-      "INSERT INTO strategy_accounts (strategy, ts, equity, margin_ratio, positions) " +
-        "VALUES ($1, '2026-06-15T12:06:00Z', 2.0, 0.1, '[]')",
-      [fresh],
-    );
-    await main(
-      "INSERT INTO equity_snapshots (strategy, ts, equity, margin_ratio) VALUES ($1, $2, '2.0', 0.1)",
-      [fresh, "2026-06-15T12:06:00Z"],
-    );
-    const later = await console_.runBoard(new Date("2026-06-15T12:07:00Z"));
-    expect(later.opening[fresh]).toBe("2.0");
-    expect(later.trend.filter((p) => p.strategy === fresh).map((p) => p.equity)).toEqual(["2.0"]);
-  });
-
-  test("the console reads the history and never writes it", async () => {
-    for (const table of ["equity_snapshots"]) {
-      await asRole(store.mainAdmin, "arb_console", `SELECT count(*) FROM ${table}`);
-      await expect(
-        asRole(store.mainAdmin, "arb_console", `DELETE FROM ${table}`),
-      ).rejects.toThrow();
-    }
+    const asked = async () =>
+      (
+        await main("SELECT refresh_asked_at FROM strategy_reports WHERE strategy = $1", [strategy])
+      )[0]?.refresh_asked_at as Date | undefined;
+    expect(await asked()).toBeUndefined();
+    await console_.askReport(strategy);
+    const first = await asked();
+    expect(first).toBeInstanceOf(Date);
+    await console_.askReport(strategy);
+    expect((await asked())!.getTime()).toBeGreaterThanOrEqual(first!.getTime());
+    expect((await refusal(console_.askReport("not a name")))[0]).toBe(404);
+    expect((await refusal(console_.askReport(id("Nobody"))))[0]).toBe(404);
+    // The report is the strategy's own word: the console cannot write it.
+    await expect(
+      asRole(store.mainAdmin, "arb_console", "UPDATE strategy_reports SET report = '{}'"),
+    ).rejects.toThrow(/permission denied/);
   });
 });
 

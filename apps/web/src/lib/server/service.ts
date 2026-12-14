@@ -29,8 +29,7 @@ import type { Json } from "../json.ts";
 import type { LibraryKey } from "../library.ts";
 import { positionChange, type ApprovalContext } from "../approval-context.ts";
 import type { StrategyName } from "./manifests.ts";
-import { heldContracts, PUBLISH_SECS, type LiveStrategy } from "../run-board.ts";
-import { curveOf, isRange, midnight, RANGES } from "../run-history.ts";
+import { BEAT_SECS, heldContracts, reportedPositions, type LiveStrategy } from "../run-board.ts";
 import {
   deriveState,
   stateText,
@@ -86,12 +85,6 @@ const MAX_REASON = 500;
 const RECENT = 100;
 /** How many of a strategy's latest command presses its run page follows. */
 const PRESSES_SHOWN = 4;
-/**
- * How long the equity history read for the run pages is kept before it is read again: the
- * trend has a point an hour and the curve's finest step is five minutes, so the 15 s refresh
- * of the pages reads only what changes that fast (accounts, states, orders).
- */
-const HISTORY_KEPT_MS = 5 * 60_000;
 // An order request's answer waits this long for its host; then the agent reads it later.
 const ANSWER_WAIT_MS = 5000;
 const ANSWER_POLL_MS = 200;
@@ -382,8 +375,6 @@ export class ConsoleService {
   private readonly t: ConsoleTables;
   private readonly limits: Limits;
   private readonly sleep: (ms: number) => Promise<void>;
-  /** Slow reads kept for `HISTORY_KEPT_MS`, by what they read. */
-  private readonly kept = new Map<string, { at: number; value: Promise<unknown> }>();
 
   constructor(
     tables: ConsoleTables,
@@ -393,39 +384,6 @@ export class ConsoleService {
     this.t = tables;
     this.limits = limits;
     this.sleep = sleep;
-  }
-
-  /**
-   * `read()` at most once per `HISTORY_KEPT_MS` for the same `key`, as long as what was read is
-   * `complete`. `complete` is asked again on each use, so a kept read that lacks a host which has
-   * reported since (its first samples) is read again at once. A failed read is not kept.
-   */
-  private async keep<T>(
-    key: string,
-    now: Date,
-    read: () => Promise<T>,
-    complete: (value: T) => boolean,
-  ): Promise<T> {
-    const t = now.getTime();
-    for (const [k, v] of this.kept) {
-      if (t - v.at >= HISTORY_KEPT_MS || t < v.at) this.kept.delete(k);
-    }
-    const hit = this.kept.get(key);
-    if (hit !== undefined) {
-      const seen = await (hit.value as Promise<T>).then(
-        (v) => ({ v }),
-        () => null,
-      );
-      if (seen !== null && complete(seen.v)) return seen.v;
-    }
-    const entry = { at: t, value: read() };
-    this.kept.set(key, entry);
-    try {
-      return (await entry.value) as T;
-    } catch (e) {
-      if (this.kept.get(key) === entry) this.kept.delete(key);
-      throw e;
-    }
   }
 
   // What any reader of a strategy needs ----------------------------------------------------
@@ -500,7 +458,7 @@ export class ConsoleService {
     }));
     const facts = await this.factsOf(s);
     const state = stateFrom(facts);
-    const account = (await this.t.accounts()).find((a) => a.strategy === s.id);
+    const kept = (await this.t.reports()).find((r) => r.strategy === s.id);
     const name = (await this.names())[s.id]?.name;
     return {
       ...strategyJson(s, state, facts !== null && runs(facts), facts === null, name),
@@ -508,8 +466,8 @@ export class ConsoleService {
       versions,
       // The latest passkey-signed decision about it, for the review page's story.
       registration: registrationView(await this.t.latestRegistration(s.id)),
-      // What its host last reported holding: a strategy is taken off only once it holds none.
-      holds: heldContracts(account?.positions ?? []) > 0,
+      // What it last reported holding: a strategy is taken off only once it holds none.
+      holds: heldContracts(kept?.report ?? null) > 0,
     };
   }
 
@@ -712,9 +670,9 @@ export class ConsoleService {
     };
     const id = typeof body.strategy === "string" ? body.strategy : null;
     const order = body.action?.order;
-    const account =
-      id === null ? undefined : (await this.t.accounts()).find((a) => a.strategy === id);
-    const position = order === undefined ? null : positionChange(account?.positions ?? [], order);
+    const kept = id === null ? undefined : (await this.t.reports()).find((r) => r.strategy === id);
+    const position =
+      order === undefined ? null : positionChange(reportedPositions(kept?.report ?? null), order);
     return { position };
   }
 
@@ -987,7 +945,7 @@ export class ConsoleService {
 
   // The run board ---------------------------------------------------------------------------
 
-  /** A strategy put live, with its host's publish interval. */
+  /** A strategy put live, with its warden's heartbeat interval. */
   private async live(s: StrategyRow): Promise<LiveStrategy> {
     const facts = await this.factsOf(s);
     const running = facts !== null && runs(facts);
@@ -997,84 +955,39 @@ export class ConsoleService {
       env: envOf(s.env),
       running,
       waiting: running ? null : stateText(state),
-      publishSecs: PUBLISH_SECS,
+      beatSecs: BEAT_SECS,
       version: s.approvedHash,
       held: state.state === "held",
     };
   }
 
   /**
-   * What the run board is made of, read at one instant: the strategies put live, their accounts,
-   * and their equity today and over the week.
+   * What the run board is made of, read at one instant: the strategies put live, and each one's
+   * latest report and heartbeat.
    */
   async runBoard(now: Date = new Date()) {
     // Live strategies, and those the signer holds in an approval's hold: a version waiting for
     // review is listed under what needs the human, not as a row.
     const agents = (await this.t.strategies()).filter((s) => s.kind === "agent");
-    const week = new Date(now.getTime() - RANGES["7d"].secs * 1000).toISOString();
-    const day = midnight(now.getTime());
-    const accounts = await this.t.accounts();
-    // A host that published an account since `since` samples its equity at the same time, so a
-    // read of the slow history without it is missing a sample, and is read again next time.
-    const has = (since: string, sampled: (strategy: string) => boolean) =>
-      accounts.every(
-        (a) =>
-          Date.parse(a.ts) < Date.parse(since) ||
-          Date.parse(a.ts) > now.getTime() ||
-          sampled(a.strategy),
-      );
-    const [strategies, opening, trend, names] = await Promise.all([
+    const [strategies, reports, names] = await Promise.all([
       Promise.all(agents.map((s) => this.live(s))).then((all) =>
         all.filter((l, i) => agents[i].enabled || l.held),
       ),
-      this.keep(
-        `opening ${day}`,
-        now,
-        () => this.t.equityAt(day),
-        (o) => has(day, (id) => id in o),
-      ),
-      this.keep(
-        "trend",
-        now,
-        () => this.t.equitySince(week, RANGES["7d"].step),
-        (points) => has(week, (id) => points.some((p) => p.strategy === id)),
-      ),
+      this.t.reports(),
       this.names(),
     ]);
     return {
       strategies: strategies.map((l) => ({ ...l, name: names[l.id]?.name ?? l.id })),
-      accounts,
-      opening,
-      trend: trend.map((p) => ({ strategy: p.strategy, equity: p.equity })),
+      reports,
       now: now.toISOString(),
     };
   }
 
-  /**
-   * How one strategy's equity changed: its equity over the range and the first sample since
-   * local midnight, both read at most once per `HISTORY_KEPT_MS`.
-   */
-  async runHistory(id: string, range: unknown, now: Date = new Date()) {
-    const s = STRATEGY_ID.test(id) ? await this.strategy(id) : null;
-    if (s === null) throw notFound(id);
-    const r = isRange(range) ? range : "7d";
-    const since = new Date(now.getTime() - RANGES[r].secs * 1000).toISOString();
-    const day = midnight(now.getTime());
-    const [points, opening] = await Promise.all([
-      this.keep(
-        `curve ${s.id} ${r}`,
-        now,
-        () => this.t.equitySince(since, RANGES[r].step, s.id),
-        (points) => points.length >= 2,
-      ),
-      this.keep(
-        `opening ${day} ${s.id}`,
-        now,
-        () => this.t.equityAt(day),
-        (o) => s.id in o,
-      ),
-    ]);
-    return { range: r, curve: curveOf(points), opening: opening[s.id] ?? null };
+  /** 刷新: asks a strategy for a new report. It moves nothing, so it needs no passkey. */
+  async askReport(id: unknown): Promise<void> {
+    const s = typeof id === "string" && STRATEGY_ID.test(id) ? await this.strategy(id) : null;
+    if (s === null || s.kind !== "agent") throw notFound(String(id));
+    await this.t.askReport(s.id);
   }
 
   /** The latest orders of every strategy, or of one, for the run pages. */
