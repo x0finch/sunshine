@@ -22,14 +22,14 @@ const cases: {
 }[] = read("vectors/approval_state.json").cases;
 
 describe("an approval's state", () => {
-  for (const c of cases) {
-    it(c.name, () => {
-      const got = deriveApproval(c.facts);
-      expect(got.state).toBe(c.state);
-      if (c.left !== undefined) expect(got).toMatchObject({ left: c.left });
-      if (c.line !== undefined) expect(got).toMatchObject({ line: c.line });
-    });
-  }
+  it.each(cases)("$name", (c) => {
+    const want = {
+      state: c.state,
+      ...(c.left === undefined ? {} : { left: c.left }),
+      ...(c.line === undefined ? {} : { line: c.line }),
+    };
+    expect(deriveApproval(c.facts)).toEqual(want);
+  });
 
   it("reaches every state, each shown by its contract label and in its section", () => {
     const ids = definition.states.map((s: { id: string }) => s.id);
@@ -74,12 +74,9 @@ describe("an approval's state", () => {
       for (let i = 1; i < states.length; i++) {
         expect(allowed.has(`${states[i - 1]}>${states[i]}`)).toBe(true);
       }
-      // What a final state becomes when a newer version comes later: itself.
-      const last = path.at(-1)!;
-      const later = { ...last, closed: { by: "superseded" as const, version: 9 } };
-      if (states.at(-1) !== "waiting" && states.at(-1) !== "holding") {
-        expect(deriveApproval(later).state).toBe(states.at(-1));
-      }
+      // A final state stays itself when a newer version comes later.
+      const later = { ...path.at(-1)!, closed: { by: "superseded" as const, version: 9 } };
+      expect(deriveApproval(later).state).toBe(states.at(-1));
     }
   });
 });
