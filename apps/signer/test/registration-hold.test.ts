@@ -2,6 +2,7 @@
 // signer applies it, with the same two buttons. Here the strategy is known only by registration.
 import { generateKeyPairSync } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
+import { FakeVenue } from "./helpers/fakes.ts";
 import { clientOrderId } from "../src/codec.ts";
 import { shortCode } from "../src/shortcode.ts";
 import type { Signer } from "../src/signer.ts";
@@ -195,6 +196,28 @@ describe("a disable", () => {
     expect(w.venue.calls).toContain(`cancel ${clientOrderId(working)}`);
     expect(w.statuses(during)).toEqual(["rejected"]);
     expect(await registered()).toBe(false);
+  });
+
+  it("cancels an order that reaches the venue only after the strategy is off", async () => {
+    await live();
+    // Sent as the disable applies, but its answer is lost: the signer does not know it is there.
+    const late = w.open({ price: "0.0157" });
+    w.approve(late);
+    await s.tick();
+    later(HOLD);
+    w.venue.nextPlace = "lost-after-create";
+    w.venue.query = async () => ({ kind: "failed" });
+    const reg = w.register("disable");
+    await s.tick();
+    await w.tap("now", reg);
+    await s.tick();
+    expect(await registered()).toBe(false);
+    expect(w.venue.calls).not.toContain(`cancel ${clientOrderId(late)}`);
+    // The venue answers again: the order is there, and it is taken down.
+    w.venue.query = FakeVenue.prototype.query.bind(w.venue);
+    await s.tick();
+    await s.tick();
+    expect(w.venue.calls).toContain(`cancel ${clientOrderId(late)}`);
   });
 
   it("place now takes it off at once", async () => {

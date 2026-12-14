@@ -293,3 +293,26 @@ describe("a cancel cut short by a crash", () => {
     expect(lost.statusOf(cancel)).not.toBe("holding");
   });
 });
+
+describe("a rebuild cut short", () => {
+  it("starts again after a crash, without taking the items it had for new", async () => {
+    const s = w.signer();
+    await s.start();
+    const working = w.open();
+    w.approve(working);
+    await s.tick();
+    expect(w.statuses(working)).toEqual(["accepted", "sent"]);
+    await lose();
+    const itemsAfter = w.store.itemsAfter.bind(w.store);
+    w.store.itemsAfter = async () => {
+      throw new Error("item store blip");
+    };
+    await expect(w.signer().start()).rejects.toThrow("item store blip");
+    w.store.itemsAfter = itemsAfter;
+    const again = w.signer();
+    await again.start();
+    await again.tick();
+    expect(again.tightenOnly).toMatch(/lost/);
+    expect(w.statuses(working)).toEqual(["accepted", "sent"]);
+  });
+});
