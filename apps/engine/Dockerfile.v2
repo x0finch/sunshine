@@ -1,7 +1,7 @@
 # The v2 engine machine, built from the repository root:
 #   docker build -f apps/engine/Dockerfile.v2 .
 # Its main process is the supervisor, which starts the control API and one live node per
-# strategy. The current apps keep deploying from apps/engine/Dockerfile until release.
+# strategy.
 #
 # The supervisor runs as root for one reason: to start children. Every child drops to an
 # unprivileged uid with no_new_privs (10001, or one of its own for hosted code, which also
@@ -24,7 +24,6 @@ COPY apps/engine/pyproject.toml apps/engine/uv.lock ./
 RUN uv sync --frozen --no-install-project
 
 COPY apps/engine/src ./src
-COPY apps/engine/config ./config
 COPY contracts ./contracts
 RUN uv sync --frozen
 

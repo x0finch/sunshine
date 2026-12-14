@@ -22,8 +22,8 @@ from urllib.parse import urlsplit
 from psycopg.conninfo import conninfo_to_dict
 
 from arb.hosted.tunnel import Route
+from arb.okx_rest import BASE_URL
 from arb.rehearsal import refuse_outside_rehearsal
-from arb.runtime.okx_rest import BASE_URL
 from arb.supervisor import sandbox
 from arb.supervisor.procs import Supervisor
 

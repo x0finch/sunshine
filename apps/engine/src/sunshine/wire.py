@@ -22,7 +22,7 @@ DECISIONS = frozenset({"submitted", "refused", "canceled"})
 # request sent again is safe, because an item is found by its request id before one is written.
 RETRY = "retry"
 # The order id the warden answers an order with under DRY_RUN, when it was not sent; the
-# warden's `OrderRouter` names it so (`arb.risk.router`).
+# warden's `OrderRouter` names it so (`arb.hosted.router`).
 DRY_RUN_ORDER_ID = "DRY-RUN"
 
 

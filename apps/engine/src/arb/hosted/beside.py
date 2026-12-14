@@ -16,9 +16,9 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Protocol
 
-from arb.core.types import Position
 from arb.hosted.guard import Guard
 from arb.obs.metrics import Metrics
+from arb.orders import Position
 from arb.store.warden_tables import WardenTables
 
 log = logging.getLogger(__name__)

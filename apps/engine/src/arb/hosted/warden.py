@@ -27,24 +27,24 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from arb.config import PLATFORM_FAMILIES, PLATFORM_VENUE, env_flag, trading_enabled
-from arb.core.ports import Store
-from arb.core.types import OrderIntent, Position
 from arb.hosted.beside import Beside
 from arb.hosted.commands import Commands
 from arb.hosted.desk import OrderDesk, Outcome
 from arb.hosted.facilities import Facilities
 from arb.hosted.guard import Guard
 from arb.hosted.restview import RestRiskView
+from arb.hosted.router import OrderRouter
 from arb.items.broker import SignerBroker
+from arb.items.route import signer_from_env
 from arb.obs.events import EventFanout
 from arb.obs.metrics import Metrics
 from arb.obs.outbox import Outbox
-from arb.risk.router import OrderRouter
-from arb.runtime.okx_rest import OkxRest
-from arb.runtime.signer_route import signer_from_env
+from arb.okx_rest import OkxRest
+from arb.orders import OrderIntent, Position
 from arb.store.memory import MemoryStore
 from arb.store.mirrored import MirroredStore
 from arb.store.postgres import PostgresStore
+from arb.store.records import Store
 from arb.store.warden_tables import MemoryWardenTables, PgWardenTables, WardenTables
 from sunshine.wire import Lines, WireError
 
@@ -231,7 +231,7 @@ def _store(strategy: str) -> tuple[Store, MirroredStore | None]:
     mirrored = MirroredStore(
         PostgresStore(dsn, strategy), on_error=lambda m: log.warning(f"{strategy}: {m}")
     )
-    mirrored.start(datetime.now(UTC).date())
+    mirrored.start()
     return mirrored, mirrored
 
 
@@ -266,7 +266,7 @@ def trusted(strategy: str, manifest: Mapping[str, Any]) -> Trusted:
     if broker is None:
         raise SystemExit(f"{strategy}: ITEM_STORE_URL is required")
     venue = PLATFORM_VENUE
-    okx = OkxRest(demo=environment != "live", check_time_ms=0)
+    okx = OkxRest(demo=environment != "live")
     view = RestRiskView(
         okx, family, venue, broker.working_sell_contracts, lambda: datetime.now(UTC)
     )
@@ -278,8 +278,8 @@ def trusted(strategy: str, manifest: Mapping[str, Any]) -> Trusted:
     outbox = Outbox(os.environ.get("TELEGRAM_BOT_TOKEN"), os.environ.get("TELEGRAM_CHAT_ID"))
     outbox.start()
     # Alerts and fills, named by strategy in a shared chat.
-    events = EventFanout(metrics, outbox, None, dry_run, label=strategy)
-    router = OrderRouter(None, VenueIds(broker, venue), store, events, dry_run, trading_enabled)
+    events = EventFanout(metrics, outbox, dry_run, label=strategy)
+    router = OrderRouter(VenueIds(broker, venue), store, events, dry_run, trading_enabled)
     guard = Guard(view, router, broker, store, events)
     desk = OrderDesk(
         manifest,

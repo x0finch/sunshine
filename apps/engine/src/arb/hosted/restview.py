@@ -14,8 +14,8 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any, Protocol
 
-from arb.core.types import OptionContract, OptionQuote, Position
-from arb.runtime.okx_rest import AccountSnapshot
+from arb.okx_rest import AccountSnapshot
+from arb.orders import OptionContract, OptionQuote, Position
 
 FRESH_SECS = 3.0
 

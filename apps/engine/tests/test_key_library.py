@@ -25,7 +25,7 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 from arb.items.codec import body_hash
 from arb.items.contracts import key_id, library_status_problems
-from arb.runtime.okx_rest import DeadKey
+from arb.okx_rest import DeadKey
 from arb.supervisor.envelope import ApiKey, envelope_hash, intake_key
 from arb.supervisor.intake import KeyRequestRow, KeyRequests
 from arb.supervisor.library import LibraryIntake, LibraryTables, Status

@@ -27,15 +27,14 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from psycopg import conninfo
 
-from arb.control.operator_bot import OperatorBot, PgOperatorTables
-from arb.core.ports import DecisionRecord, EquitySnapshot, FillRecord, TradingState
-from arb.core.types import Intent
 from arb.hosted.desk import Outcome
 from arb.hosted.requests import PgRequests, take_up
 from arb.items.client import DuplicateRequest, ItemClient, PgItemTables
 from arb.items.codec import ChainHead
 from arb.items.contracts import validator
+from arb.orders import Intent
 from arb.store.postgres import PostgresStore, migrate, pending_migrations
+from arb.store.records import EquitySnapshot, FillRecord
 from arb.store.warden_tables import PgWardenTables, Press
 from tests.fakes import RECEIPT_KEY
 
@@ -327,34 +326,13 @@ def test_a_wardens_rows_are_its_strategys_own_and_a_press_reaches_only_its_warde
         conn.execute("UPDATE strategy_commands SET command = 'close'")
 
 
-def test_the_operator_bot_shows_each_wardens_account_and_changes_nothing(main_db: str) -> None:
-    migrate(main_db)
-    warden = PgWardenTables(main_db, "Agent-001")
-    warden.publish_account(NOW, Decimal("0.5"), Decimal("12"), [])
-    bot = OperatorBot(
-        PgOperatorTables(_as(main_db, "arb_supervisor")),
-        frozenset({7}),
-        frozenset(),
-        False,
-        lambda: NOW,
-    )
-    bot.live(["Agent-001"])
-    page = bot.handle_command(7, "alice", "/status", chat_id=7)
-    assert page is not None and "权益：<code>0.50000</code>" in page.text
-    labels = [b.text for row in page.buttons for b in row]
-    assert not any(word in label for label in labels for word in ("平仓", "停机", "暂停"))
-    assert not warden.paused()
-
-
-def test_a_strategy_process_role_keeps_its_risk_state_and_reaches_nothing_else(
+def test_a_strategy_process_role_keeps_its_records_and_reaches_nothing_else(
     main_db: str,
 ) -> None:
     migrate(main_db)
     url = _as(main_db, "arb_strategy")
     assert pending_migrations(url) == []
     store = PostgresStore(url, "Agent-001")
-    store.save_decision(DecisionRecord(NOW.date(), False, "OPEN", "spot above its average"))
-    store.save_decision(DecisionRecord(NOW.date(), True, "OPEN", "spot above its average"))
     store.record_fill(
         FillRecord(
             "o-1", "BTC-USD-261218-92000-P", "SELL", Decimal(1), Decimal("0.0155"), None, NOW
@@ -363,12 +341,6 @@ def test_a_strategy_process_role_keeps_its_risk_state_and_reaches_nothing_else(
     store.record_equity(EquitySnapshot(NOW, Decimal("0.5"), None, None))
     store.record_risk_event(NOW, "max_size", "2 > 1", "rejected")
     store.record_order(NOW.date(), "c1", Intent.SELL_OPEN)
-    store.set_trading_state(TradingState.REDUCING, "drawdown")
-    store.set_trading_state(TradingState.HALTED, "drawdown")
-    store.set_param_override("Agent-001", "leverage", "0.5")
-    store.set_open_params("Agent-001", {"leverage": "0.5"})
-    store.set_paused("Agent-001", True)
-    store.record_control(NOW, "alice", "pause", "ok")
     warden = PgWardenTables(url, "Agent-001")
     warden.remember("decision", "{}")
     warden.publish_account(NOW, Decimal("0.5"), None, [])
@@ -377,17 +349,7 @@ def test_a_strategy_process_role_keeps_its_risk_state_and_reaches_nothing_else(
     heads = PgItemTables("unused", url)
     heads.remember_head(ChainHead(3, "r-3"))
     heads.remember_head(ChainHead(4, "r-4"))
-    assert (
-        store.get_decision(NOW.date()),
-        store.count_opens(NOW.date()),
-        store.get_trading_state()[0],
-        heads.known_head(),
-    ) == (
-        DecisionRecord(NOW.date(), True, "OPEN", "spot above its average"),
-        1,
-        TradingState.HALTED,
-        ChainHead(4, "r-4"),
-    )
+    assert heads.known_head() == ChainHead(4, "r-4")
     with psycopg.connect(main_db) as conn:
         fee = conn.execute("SELECT fee FROM fills WHERE order_id = 'o-1'").fetchone()
     # A receipt's fill has no fee: none is written, not a zero.
@@ -493,60 +455,6 @@ def test_a_remote_host_is_woken_by_the_consoles_request(item_store: str) -> None
     _ask(item_store, "open-0001")
     assert woken.wait(10) and len(calls) == 2
     stop.set()
-
-
-def test_every_change_of_a_trading_state_is_kept_whoever_writes_it(main_db: str) -> None:
-    # Review of #72 phase 2: a monitor's tightening and a passkey resume alike, and no one edits it.
-    migrate(main_db)
-    store = PostgresStore(_as(main_db, "arb_strategy"), "Agent-001")
-    store.set_trading_state(TradingState.REDUCING, "drawdown")
-    store.set_trading_state(TradingState.REDUCING, "drawdown")  # the same again is no change
-    store.set_trading_state(TradingState.HALTED, "daily loss")
-    with psycopg.connect(_as(main_db, "arb_supervisor"), autocommit=True) as conn:
-        conn.execute(
-            "UPDATE trading_state SET state = 'ACTIVE', reason = 'resumed', updated_at = now() "
-            "WHERE strategy = 'Agent-001'"
-        )
-    with psycopg.connect(_as(main_db, "arb_console"), autocommit=True) as conn:
-        rows = conn.execute(
-            "SELECT strategy, state, reason FROM trading_state_history ORDER BY pos"
-        ).fetchall()
-    # The history starts with each state as the migration found it.
-    assert sorted(rows[:2]) == [("*", "ACTIVE", ""), ("SmaStrike-001", "ACTIVE", "")]
-    assert rows[2:] == [
-        ("Agent-001", "REDUCING", "drawdown"),
-        ("Agent-001", "HALTED", "daily loss"),
-        ("Agent-001", "ACTIVE", "resumed"),
-    ]
-    for role in ("arb_console", "arb_strategy", "arb_supervisor"):
-        for statement in (
-            "DELETE FROM trading_state_history",
-            "INSERT INTO trading_state_history (strategy, state, reason, changed_at) "
-            "VALUES ('Agent-001', 'ACTIVE', '', now())",
-        ):
-            with (
-                psycopg.connect(_as(main_db, role)) as conn,
-                pytest.raises(psycopg.errors.InsufficientPrivilege),
-            ):
-                conn.execute(statement)
-    with psycopg.connect(main_db) as conn, pytest.raises(psycopg.errors.RaiseException):
-        conn.execute("DELETE FROM trading_state_history")
-
-    # A history that cannot take a row never stops the state from tightening.
-    with psycopg.connect(main_db, autocommit=True) as conn:
-        conn.execute(
-            "ALTER TABLE trading_state_history ADD CONSTRAINT refuse_all CHECK (false) NOT VALID"
-        )
-    store.set_trading_state(TradingState.HALTED, "margin")
-    with psycopg.connect(main_db, autocommit=True) as conn:
-        state = conn.execute(
-            "SELECT state, reason FROM trading_state WHERE strategy = 'Agent-001'"
-        ).fetchone()
-        recorded = conn.execute(
-            "SELECT count(*) FROM trading_state_history WHERE reason = 'margin'"
-        ).fetchone()
-        conn.execute("ALTER TABLE trading_state_history DROP CONSTRAINT refuse_all")
-    assert (state, recorded) == (("HALTED", "margin"), (0,))
 
 
 def test_the_key_library_is_held_across_a_restart_and_the_console_reads_only_its_status(

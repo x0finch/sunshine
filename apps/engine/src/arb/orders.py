@@ -1,8 +1,14 @@
+"""An order a strategy hands to the signing machine, and the contract and position it names.
+
+The warden turns each order request into an `OrderIntent`; the broker signs it as an item.
+Contract terms always come from the venue's instrument definition.
+"""
+
 from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import datetime
 from decimal import Decimal
 from enum import StrEnum
 
@@ -52,12 +58,6 @@ class OptionQuote:
     ts: datetime
     greeks_ts: datetime | None = None
 
-    @property
-    def mid(self) -> Decimal | None:
-        if self.bid is None or self.ask is None:
-            return None
-        return (self.bid + self.ask) / 2
-
 
 @dataclass(frozen=True, slots=True)
 class Position:
@@ -68,26 +68,18 @@ class Position:
 
 
 @dataclass(frozen=True, slots=True)
-class DailyPrice:
-    day: date
-    price: Decimal
-
-
-@dataclass(frozen=True, slots=True)
 class OrderIntent:
-    """What a strategy wants to send. Only the risk gate may turn it into an order."""
+    """What a strategy wants to send. Only its `OrderRouter` hands it to the signer."""
 
+    # What the order belongs to: the strategy's open, its close, or the warden's own close.
     cycle_id: str
     intent: Intent
     contract: OptionContract
     contracts: Decimal
     limit_price: Decimal
-    # A risk-triggered buy-back. It may pass even when trading is halted, because the
-    # gate still verifies that it can only shrink an existing short.
-    emergency: bool = False
     # The request this order answers. An item carries it and the item store takes one item
     # per strategy and request id, so the same intent sent again cannot become a second
-    # order. An agent strategy's request names its own; a built-in strategy's is made here.
+    # order.
     request_id: str = field(default_factory=new_request_id)
 
     @property

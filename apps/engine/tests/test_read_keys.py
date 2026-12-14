@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from arb.runtime.okx_rest import ANSWERED_ENV, DeadKey
+from arb.okx_rest import ANSWERED_ENV, DeadKey
 from arb.supervisor.readkeys import ReadKeys
 from arb.supervisor.strategies import Strategy
 from tests.test_key_library import NOW, Supervisor, Venue, add_request, remove_request, supervisor

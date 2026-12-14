@@ -15,18 +15,16 @@ import os
 import signal
 import sys
 import threading
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-from arb.config import Runtime, approval_hold
-from arb.control.operator_bot import OperatorBot, PgOperatorTables
-from arb.control.telegram import TelegramControl
+from arb.config import approval_hold
 from arb.obs.outbox import Outbox
+from arb.okx_rest import key_config_either_env
 from arb.rehearsal import refuse_outside_rehearsal
-from arb.runtime.okx_rest import key_config_either_env
 from arb.supervisor import passkey, sandbox
 from arb.supervisor.agents import (
     AgentRun,
@@ -81,35 +79,6 @@ def _required(name: str) -> str:
     if not value:
         raise RuntimeError(f"{name} is not set")
     return value
-
-
-def operator_bot(
-    main_dsn: str, now: Callable[[], datetime], notify: Callable[[str], None]
-) -> OperatorBot | None:
-    """The operator's bot, when the supervisor is the one process that polls the bot token.
-
-    `TELEGRAM_CONTROL=supervisor` moves it here from the built-in strategy's node, which then
-    stops polling (`arb.runtime.app`): Telegram serves one poller per token.
-    """
-    if os.environ.get("TELEGRAM_CONTROL") != "supervisor":
-        return None
-    runtime = Runtime.from_env()
-    if not runtime.telegram_token or not (
-        runtime.telegram_admin_ids or runtime.telegram_viewer_chats
-    ):
-        log.warning("telegram control is off: it needs a bot token and a chat or operator id")
-        return None
-    bot = OperatorBot(
-        PgOperatorTables(main_dsn),
-        runtime.telegram_admin_ids,
-        runtime.telegram_viewer_chats,
-        runtime.dry_run,
-        now,
-        hold=approval_hold(),
-        notify=notify,
-    )
-    TelegramControl(runtime.telegram_token, bot).start()
-    return bot
 
 
 def item_keys() -> None:
@@ -297,7 +266,6 @@ def run() -> None:
         outbox.message,
         outcomes,
     )
-    bot = operator_bot(main_dsn, now, outbox.message)
     # An agent's request for review, told once on Telegram with a link to the console's page.
     console = console_url(os.environ.get("CONSOLE_URL"))
     if console is None:
@@ -333,8 +301,6 @@ def run() -> None:
                 ports.pop(name, None)
                 waiting.pop(name, None)
                 del running[name]
-            if bot is not None:
-                bot.live(sorted(running))
         except Exception:
             # The strategy list and key intake are off the order path: report it and keep
             # what runs running.

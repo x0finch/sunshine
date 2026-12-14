@@ -4,7 +4,6 @@ import base64
 import hashlib
 import hmac
 import os
-import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -13,23 +12,13 @@ from typing import Any
 
 import httpx
 
-from arb.core.quote_board import Snapshot
-from arb.core.types import DailyPrice, OptionContract, OptionKind, OptionQuote
 from arb.items.contracts import okx_dead_key_codes
+from arb.orders import OptionContract, OptionKind, OptionQuote
 
 BASE_URL = "https://www.okx.com"
 HTTP_TIMEOUT_SECS = 10.0
 # OKX answers the default client user agents with 403.
 USER_AGENT = "Mozilla/5.0 (compatible; arb-service)"
-DAY_MS = 86_400_000
-# Hourly, so any whole-hour check time has a candle that opens on it.
-CANDLE_BAR = "1H"
-DAILY_BAR = "1Dutc"
-CANDLE_PAGE = 100
-MAX_CANDLE_PAGES = 12
-# The venue allows ten candle requests in two seconds, shared with the poller's own
-# reads; a long history stays under that.
-LONG_HISTORY_PAUSE_SECS = 0.25
 
 
 class OkxError(Exception):
@@ -44,14 +33,13 @@ UNKNOWN_INSTRUMENT = "51001"
 
 
 @dataclass(frozen=True, slots=True)
-class WorkingOrder:
-    """An order working at the venue, as its order list shows it."""
+class Snapshot:
+    """One contract's book and mark, read from the venue in a single request."""
 
-    instrument: str
-    # Empty for an order placed without one (by hand on the venue's site, for instance).
-    client_order_id: str
-    side: str
-    size: Decimal
+    bid: Decimal | None
+    ask: Decimal | None
+    mark: Decimal | None
+    ts: datetime
 
 
 @dataclass(frozen=True, slots=True)
@@ -180,16 +168,14 @@ def answered_env(config: Any) -> str | None:
 
 
 class OkxRest:
-    """The few OKX endpoints the framework adapter does not cover.
+    """What a warden reads of the venue with its strategy's read-only key.
 
-    The adapter drops venue equity and margin ratio, has no index candles and raises no
-    event when an option settles, so those are read here. This client never places,
-    amends or cancels an order.
+    The framework's adapter drops venue equity and margin ratio, so those are read here.
+    This client never places, amends or cancels an order.
     """
 
-    def __init__(self, demo: bool, check_time_ms: int) -> None:
+    def __init__(self, demo: bool) -> None:
         self._demo = demo
-        self._check_time_ms = check_time_ms
         self._client = httpx.Client(
             # Only a local rehearsal points this at a fake venue.
             base_url=os.environ.get("OKX_REST_BASE_URL") or BASE_URL,
@@ -199,12 +185,6 @@ class OkxRest:
 
     def close(self) -> None:
         self._client.close()
-
-    @staticmethod
-    def has_credentials() -> bool:
-        return all(
-            os.environ.get(name) for name in ("OKX_API_KEY", "OKX_API_SECRET", "OKX_API_PASSPHRASE")
-        )
 
     def _get(self, path: str, params: dict[str, str], signed: bool) -> list[Any]:
         request = self._client.build_request("GET", path, params=params)
@@ -230,104 +210,9 @@ class OkxRest:
             request_path,
         )
 
-    def key_permissions(self) -> str:
-        """The requesting key's permissions, for example "read_only" (docs/findings.md)."""
-        rows = self._get("/api/v5/account/config", {}, signed=True)
-        return str(rows[0].get("perm", "")) if rows else ""
-
-    def daily_index_prices(
-        self, index_symbol: str, days: int, max_pages: int = MAX_CANDLE_PAGES
-    ) -> list[DailyPrice]:
-        """Index price at the daily check time for the most recent `days` days.
-
-        OKX daily candles open at 16:00 or 00:00 UTC, so the value is the open of the
-        intraday candle that starts at the check time.
-        """
-        found: dict[int, Decimal] = {}
-        after = ""
-        for page in range(max_pages):
-            if page and max_pages > MAX_CANDLE_PAGES:
-                time.sleep(LONG_HISTORY_PAUSE_SECS)
-            params = {"instId": index_symbol, "bar": CANDLE_BAR, "limit": str(CANDLE_PAGE)}
-            if after:
-                params["after"] = after
-            rows = self._get("/api/v5/market/history-index-candles", params, signed=False)
-            if not rows:
-                break
-            for row in rows:
-                ts = int(row[0])
-                if ts % DAY_MS == self._check_time_ms:
-                    found[ts] = Decimal(row[1])
-            after = rows[-1][0]
-            if len(found) >= days:
-                break
-        latest = sorted(found.items())[-days:]
-        return [
-            DailyPrice(datetime.fromtimestamp(ts / 1000, UTC).date(), price) for ts, price in latest
-        ]
-
-    def daily_index_closes(self, index_symbol: str, days: int) -> list[DailyPrice]:
-        """The index at the end of each of the last `days` completed UTC days."""
-        found: dict[int, Decimal] = {}
-        after = ""
-        for page in range(days // CANDLE_PAGE + 2):
-            if page:
-                time.sleep(LONG_HISTORY_PAUSE_SECS)
-            params = {"instId": index_symbol, "bar": DAILY_BAR, "limit": str(CANDLE_PAGE)}
-            if after:
-                params["after"] = after
-            rows = self._get("/api/v5/market/history-index-candles", params, signed=False)
-            if not rows:
-                break
-            for row in rows:
-                # The last field marks a finished candle; today's is still moving.
-                if row[5] == "1":
-                    found[int(row[0])] = Decimal(row[4])
-            after = rows[-1][0]
-            if len(found) >= days:
-                break
-        latest = sorted(found.items())[-days:]
-        return [
-            DailyPrice(datetime.fromtimestamp(ts / 1000, UTC).date(), price) for ts, price in latest
-        ]
-
     def index_price(self, index_symbol: str) -> Decimal:
         rows = self._get("/api/v5/market/index-tickers", {"instId": index_symbol}, signed=False)
         return Decimal(rows[0]["idxPx"])
-
-    def option_chain(self, family: str) -> list[OptionQuote]:
-        """Every listed option of a family with its offer and delta, from public endpoints.
-
-        For advice only: the trading path reads its quotes from the framework's streams.
-        """
-        scope = {"instType": "OPTION", "instFamily": family}
-        tickers = {r["instId"]: r for r in self._get("/api/v5/market/tickers", scope, False)}
-        greeks = {
-            r["instId"]: r
-            for r in self._get("/api/v5/public/opt-summary", {"instFamily": family}, False)
-        }
-        marks = {r["instId"]: r for r in self._get("/api/v5/public/mark-price", scope, False)}
-        now = datetime.now(UTC)
-        quotes = []
-        for row in self._get("/api/v5/public/instruments", scope, signed=False):
-            if row.get("state") != "live":
-                continue
-            symbol = row["instId"]
-            contract = _contract(row, family)
-            ticker = tickers.get(symbol, {})
-            bid, ask = _decimal(ticker.get("bidPx")), _decimal(ticker.get("askPx"))
-            quotes.append(
-                OptionQuote(
-                    contract=contract,
-                    bid=bid if bid and bid > 0 else None,
-                    ask=ask if ask and ask > 0 else None,
-                    # The Black-Scholes delta, not the venue's coin-margined one.
-                    delta=_decimal(greeks.get(symbol, {}).get("deltaBS")),
-                    mark=_decimal(marks.get(symbol, {}).get("markPx")),
-                    ts=now,
-                )
-            )
-        return quotes
 
     def instrument(self, symbol: str, family: str) -> OptionContract | None:
         """One option's terms from the venue's definition, or None if it is not listed."""
@@ -385,23 +270,6 @@ class OkxRest:
             mark=_decimal(marks[0].get("markPx")) if marks else None,
             ts=datetime.now(UTC),
         )
-
-    def working_orders(self, family: str) -> list[WorkingOrder]:
-        """The account's orders still working at the venue, of any placer."""
-        rows = self._get(
-            "/api/v5/trade/orders-pending",
-            {"instType": "OPTION", "instFamily": family},
-            signed=True,
-        )
-        return [
-            WorkingOrder(
-                instrument=str(row["instId"]),
-                client_order_id=str(row.get("clOrdId") or ""),
-                side=str(row.get("side", "")),
-                size=_decimal(row.get("sz")) or Decimal(0),
-            )
-            for row in rows
-        ]
 
     def account(self, currency: str, family: str) -> AccountSnapshot:
         balance = self._get("/api/v5/account/balance", {"ccy": currency}, signed=True)

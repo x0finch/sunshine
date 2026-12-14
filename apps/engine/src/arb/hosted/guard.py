@@ -20,8 +20,10 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Protocol
 
-from arb.core.ports import EquitySnapshot, Events, FillRecord, Store
-from arb.core.types import (
+from arb.hosted.desk import OWN_PREFIX
+from arb.hosted.router import Rejection, Routed
+from arb.items.client import FINAL, ItemState, Written
+from arb.orders import (
     Intent,
     OptionContract,
     OptionQuote,
@@ -29,10 +31,7 @@ from arb.core.types import (
     Position,
     new_request_id,
 )
-from arb.hosted.desk import OWN_PREFIX
-from arb.items.client import FINAL, ItemState, Written
-from arb.risk.gate import Rejection
-from arb.risk.router import Routed
+from arb.store.records import EquitySnapshot, FillRecord, Store
 
 log = logging.getLogger(__name__)
 
@@ -49,6 +48,11 @@ REMIND_EVERY = timedelta(minutes=15)
 # How many of the strategy's latest items are read for its fills and working closes; an
 # option lives weeks, so its orders are among them.
 BOOK_ITEMS = 1000
+
+
+class Events(Protocol):
+    def fill(self, fill: FillRecord) -> None: ...
+    def alert(self, message: str) -> None: ...
 
 
 class View(Protocol):
@@ -213,7 +217,7 @@ class ForcedClose:
     def _intent(self, contract: OptionContract, contracts: Decimal, price: Decimal) -> OrderIntent:
         rid = f"{OWN_PREFIX}close-{new_request_id()}"
         return OrderIntent(
-            f"{OWN_PREFIX}close", Intent.BUY_CLOSE, contract, contracts, price, True, rid
+            f"{OWN_PREFIX}close", Intent.BUY_CLOSE, contract, contracts, price, request_id=rid
         )
 
 

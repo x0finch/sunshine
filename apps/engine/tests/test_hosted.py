@@ -24,8 +24,6 @@ from typing import Any
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from arb.core.ports import Store
-from arb.core.types import OptionKind, Position
 from arb.hosted.beside import Beside
 from arb.hosted.commands import Commands
 from arb.hosted.desk import OrderDesk
@@ -33,15 +31,17 @@ from arb.hosted.egress import Egress, check_request
 from arb.hosted.facilities import Facilities
 from arb.hosted.fake_okx import FakeOkx
 from arb.hosted.guard import Guard
+from arb.hosted.router import OrderRouter
 from arb.hosted.warden import Trusted, VenueIds, follow, serve
 from arb.items.broker import SignerBroker
 from arb.items.client import ItemClient
 from arb.items.codec import seal
 from arb.items.contracts import validator
 from arb.obs.metrics import Metrics
-from arb.risk.router import OrderRouter
+from arb.orders import OptionKind, Position
 from arb.store.memory import MemoryStore
 from arb.store.mirrored import MirroredStore
+from arb.store.records import Store
 from arb.store.warden_tables import MemoryWardenTables, Press
 from sunshine import MemoryUnavailable, notify, recall, remember
 from sunshine.commands import Button, Command, Reply, Status
@@ -91,7 +91,7 @@ def _process(
     broker = SignerBroker(client)
     store, events = MemoryStore(), RecordingEvents()
     state = risk_state or store
-    router = OrderRouter(None, VenueIds(broker, "OKX"), state, events, dry_run)
+    router = OrderRouter(VenueIds(broker, "OKX"), state, events, dry_run)
     guard = Guard(world, router, broker, state, events)
     desk = OrderDesk(
         MANIFEST, router, _venue_contract(world), "OKX", lambda: NOW, broker, guard.blocked
@@ -983,7 +983,7 @@ class MainDatabase(MemoryStore):
 def _warden(world: FakeWorld, main: MainDatabase, said: list[str]) -> Trusted:
     """A warden as `trusted` builds it, its orders and fills written to the main database."""
     mirrored = MirroredStore(main, on_error=said.append)
-    mirrored.start(NOW.date())
+    mirrored.start()
     process = _process(world, MemoryItemTables(), risk_state=mirrored)
     return Trusted(process.desk, process.broker, False, lambda: {}, process.guard, mirrored)
 

@@ -20,14 +20,14 @@ from typing import Any
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from arb.core.types import OptionKind
 from arb.hosted.desk import OrderDesk
 from arb.hosted.requests import Waiting, take_up
+from arb.hosted.router import OrderRouter
 from arb.hosted.warden import VenueIds
 from arb.items.broker import SignerBroker
 from arb.items.client import ItemClient
 from arb.items.codec import GENESIS, body_hash, seal
-from arb.risk.router import OrderRouter
+from arb.orders import OptionKind
 from arb.store.memory import MemoryStore
 from arb.supervisor.agents import AgentRun, prepare
 from arb.supervisor.secrets import SecretStore
@@ -605,9 +605,7 @@ class RemoteHost:
         self.broker = SignerBroker(client)
         self.store = MemoryStore()
         self.judged = 0
-        router = OrderRouter(
-            None, VenueIds(self.broker, "OKX"), self.store, RecordingEvents(), False
-        )
+        router = OrderRouter(VenueIds(self.broker, "OKX"), self.store, RecordingEvents(), False)
 
         def lookup(symbol: str):  # type: ignore[no-untyped-def]
             found = venue.contract(f"{symbol}.OKX")

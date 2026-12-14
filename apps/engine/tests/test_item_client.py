@@ -6,11 +6,11 @@ from decimal import Decimal
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from arb.core.types import Intent, OptionContract, OptionKind, OrderIntent
 from arb.items.broker import SignerBroker
 from arb.items.client import DuplicateRequest, ItemClient, decimal_text, timestamp
 from arb.items.codec import ChainBroken, seal, verify
 from arb.items.contracts import validator
+from arb.orders import Intent, OptionContract, OptionKind, OrderIntent
 from tests.fakes import RECEIPT_KEY
 from tests.fakes import MemoryItemTables as MemoryTables
 
