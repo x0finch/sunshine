@@ -12,8 +12,6 @@ CREATE TABLE "command_requests" (
 	CONSTRAINT "command_requests_strategy" CHECK ("command_requests"."body"->>'type' = 'command_request' AND "command_requests"."strategy" = "command_requests"."body"->>'strategy')
 );
 --> statement-breakpoint
-DROP TABLE "limit_changes" CASCADE;--> statement-breakpoint
-DROP TABLE "pause_requests" CASCADE;--> statement-breakpoint
 -- #86: the engine keeps no limits and no trading state of its own; every order still waits for
 -- a human's passkey here. Pause and close became commands a strategy answers, so a press of any
 -- command is one signed request. Resumes are the signer's own from now on.
@@ -34,3 +32,9 @@ ALTER TABLE resumes ADD CONSTRAINT resumes_signer_only CHECK (target = 'signer')
 DROP POLICY supervisor_engine ON resumes;
 --> statement-breakpoint
 REVOKE SELECT ON resumes FROM item_supervisor;
+--> statement-breakpoint
+-- The pauses and limit changes humans signed stay, with their rows, as history: nothing new
+-- lands in them. Who could read them still can; removing the data is a human's separate call.
+REVOKE INSERT ON pause_requests, limit_changes FROM item_console;
+--> statement-breakpoint
+REVOKE USAGE ON SEQUENCE pause_requests_pos_seq, limit_changes_pos_seq FROM item_console;

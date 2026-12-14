@@ -487,6 +487,87 @@
       },
       "isRLSEnabled": false
     },
+    "public.limit_changes": {
+      "name": "limit_changes",
+      "schema": "",
+      "columns": {
+        "pos": {
+          "name": "pos",
+          "type": "bigserial",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "id": {
+          "name": "id",
+          "type": "char(64)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "strategy": {
+          "name": "strategy",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "body": {
+          "name": "body",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "credential_id": {
+          "name": "credential_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "authenticator_data": {
+          "name": "authenticator_data",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "client_data_json": {
+          "name": "client_data_json",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "signature": {
+          "name": "signature",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "submitted_at": {
+          "name": "submitted_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "limit_changes_id_unique": {
+          "name": "limit_changes_id_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "limit_changes_shape": {
+          "name": "limit_changes_shape",
+          "value": "\"limit_changes\".\"body\"->>'type' = 'limit_change' AND \"limit_changes\".\"strategy\" = \"limit_changes\".\"body\"->>'strategy' AND num_nulls(\"limit_changes\".\"credential_id\", \"limit_changes\".\"authenticator_data\", \"limit_changes\".\"client_data_json\", \"limit_changes\".\"signature\") IN (0, 4)"
+        }
+      },
+      "isRLSEnabled": false
+    },
     "public.order_requests": {
       "name": "order_requests",
       "schema": "",
@@ -606,6 +687,82 @@
           "value": "\"order_requests\".\"request_id\" ~ '^[A-Za-z0-9_-]{8,64}$'"
         }
       },
+      "isRLSEnabled": false
+    },
+    "public.pause_requests": {
+      "name": "pause_requests",
+      "schema": "",
+      "columns": {
+        "pos": {
+          "name": "pos",
+          "type": "bigserial",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "id": {
+          "name": "id",
+          "type": "char(64)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "strategy": {
+          "name": "strategy",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "body": {
+          "name": "body",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "credential_id": {
+          "name": "credential_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "authenticator_data": {
+          "name": "authenticator_data",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "client_data_json": {
+          "name": "client_data_json",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "signature": {
+          "name": "signature",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "submitted_at": {
+          "name": "submitted_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "pause_requests_id_unique": {
+          "name": "pause_requests_id_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "public.receipts": {

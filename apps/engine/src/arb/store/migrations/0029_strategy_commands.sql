@@ -1,9 +1,12 @@
 -- #86: the engine keeps no risk limits and no trading state of its own for hosted and remote
 -- strategies; every order still waits for a human's passkey at the signer. A strategy extends
 -- the platform with commands instead (contracts/schemas/panel.schema.json).
-DROP TABLE strategy_limits;
-DROP TABLE strategy_close_requests;
-DROP TABLE risk_files;
+-- The limits, closes and risk files of before stay, with their rows, as history: nothing new
+-- lands in them and nothing changes them. Whoever could read them still can; removing the data
+-- is a human's separate decision.
+REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON strategy_limits, strategy_close_requests, risk_files
+    FROM arb_supervisor, arb_strategy, arb_console;
+REVOKE USAGE ON SEQUENCE strategy_close_requests_id_seq FROM arb_supervisor;
 
 -- What a strategy shows on its run page: its commands, in Telegram's shape, and a few status
 -- lines. Its warden writes the strategy's own row from what its code declared; the console

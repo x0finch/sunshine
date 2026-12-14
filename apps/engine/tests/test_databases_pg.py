@@ -227,6 +227,34 @@ def test_the_console_role_reads_and_appends_what_it_shows_and_the_control_api_ro
     assert len(refused) == 12
 
 
+def test_the_limits_closes_and_risk_files_of_before_stay_as_history_nobody_writes(
+    main_db: str,
+) -> None:
+    migrate(main_db)
+    for role, table in (
+        ("arb_console", "strategy_limits"),
+        ("arb_console", "risk_files"),
+        ("arb_strategy", "strategy_close_requests"),
+    ):
+        with psycopg.connect(_as(main_db, role), autocommit=True) as conn:
+            conn.execute(f"SELECT count(*) FROM {table}")
+    for role, statement in (
+        (
+            "arb_supervisor",
+            'INSERT INTO strategy_limits (strategy, "limit", value, request) '
+            f"VALUES ('S-1', 'x', '1', '{'ab' * 32}')",
+        ),
+        ("arb_supervisor", "DELETE FROM risk_files"),
+        ("arb_supervisor", "INSERT INTO strategy_close_requests (strategy) VALUES ('S-1')"),
+        ("arb_strategy", "UPDATE strategy_close_requests SET taken_at = now()"),
+    ):
+        with (
+            psycopg.connect(_as(main_db, role), autocommit=True) as conn,
+            pytest.raises(psycopg.errors.InsufficientPrivilege),
+        ):
+            conn.execute(statement)
+
+
 def test_a_wardens_rows_are_its_strategys_own_and_a_press_reaches_only_its_warden(
     main_db: str,
 ) -> None:

@@ -172,6 +172,47 @@ export const requestOutcomes = pgTable(
 );
 
 /**
+ * History only (#86): the passkey-signed pauses, resumes and closes from before they became
+ * commands (command_requests). Kept with its rows; no role may append to it any more.
+ */
+export const pauseRequests = pgTable("pause_requests", {
+  pos: bigserial("pos", { mode: "number" }).primaryKey(),
+  id: char("id", { length: 64 }).notNull().unique(),
+  strategy: text("strategy").notNull(),
+  body: jsonb("body").notNull(),
+  credentialId: text("credential_id").notNull(),
+  authenticatorData: text("authenticator_data").notNull(),
+  clientDataJson: text("client_data_json").notNull(),
+  signature: text("signature").notNull(),
+  submittedAt: timestamp("submitted_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/**
+ * History only (#86): the limit changes humans made while the engine still had limits. Kept
+ * with its rows; no role may append to it any more.
+ */
+export const limitChanges = pgTable(
+  "limit_changes",
+  {
+    pos: bigserial("pos", { mode: "number" }).primaryKey(),
+    id: char("id", { length: 64 }).notNull().unique(),
+    strategy: text("strategy").notNull(),
+    body: jsonb("body").notNull(),
+    credentialId: text("credential_id"),
+    authenticatorData: text("authenticator_data"),
+    clientDataJson: text("client_data_json"),
+    signature: text("signature"),
+    submittedAt: timestamp("submitted_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check(
+      "limit_changes_shape",
+      sql`${t.body}->>'type' = 'limit_change' AND ${t.strategy} = ${t.body}->>'strategy' AND num_nulls(${t.credentialId}, ${t.authenticatorData}, ${t.clientDataJson}, ${t.signature}) IN (0, 4)`,
+    ),
+  ],
+);
+
+/**
  * Whether the signer is in tighten-only, and why: written by the signer for the console to know
  * what to offer. The signer never reads it back.
  */

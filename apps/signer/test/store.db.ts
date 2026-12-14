@@ -504,6 +504,21 @@ describe("command requests (#86)", () => {
   });
 });
 
+describe("the pauses and limit changes signed before #86", () => {
+  it("stay readable as history, and nobody appends to them any more", async () => {
+    for (const table of ["pause_requests", "limit_changes"]) {
+      await asRole(store.url, "item_supervisor", `SELECT count(*) FROM ${table}`);
+      await expect(
+        asRole(
+          store.url,
+          "item_console",
+          `INSERT INTO ${table} (id, strategy, body) VALUES ('${"a".repeat(64)}', 'S-1', '{}')`,
+        ),
+      ).rejects.toThrow(/permission denied/);
+    }
+  });
+});
+
 describe("request undos (#72)", () => {
   const insert = "INSERT INTO request_undos (request, undone_by) VALUES ($1, $2)";
 
