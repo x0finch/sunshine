@@ -21,7 +21,7 @@ import {
 } from "@sunshine/signer/store/schema";
 import { reportedEnv, type Env } from "../env.ts";
 import type { Json } from "../json.ts";
-import type { Holder, LibraryKey } from "../library.ts";
+import { libraryState, type Holder, type LibraryKey } from "../library.ts";
 import { manifestHash, type Manifest } from "@sunshine/signer/contracts";
 import type { CommandReply, Panel, Report } from "@sunshine/signer/contracts";
 import type { HeldRequest, Outcome } from "../requests.ts";
@@ -527,38 +527,41 @@ export class PgConsoleTables implements ConsoleTables {
         };
   }
 
+  /** The key library as each holder reported it, and as the human added it here since. */
   async libraryKeys(): Promise<LibraryKey[]> {
     type Row = {
       key_id: string;
-      state: LibraryKey["state"];
+      state: Exclude<LibraryKey["state"], "pending">;
       reason: string | null;
       uid: string | null;
       okx_label: string | null;
       env: string | null;
       ip: string[] | null;
       bound_strategy: string | null;
+      request: string;
     };
     // `env` as JSON, as in strategies(): a holder that does not report it yet reads as null.
     const columns =
       "key_id, state, reason, uid, okx_label, to_jsonb(l) ->> 'env' AS env, ip, " +
-      "bound_strategy FROM library_status l";
+      "bound_strategy, request FROM library_status l";
     const [read, trade, names] = await Promise.all([
       this.rows<Row>(`SELECT ${columns}`),
       this.store.execute(sql.raw(`SELECT ${columns}`)).then((r) => r.rows as Row[]),
-      this.rows<{ key_id: string; name: string | null; recipient: Holder }>(
-        "SELECT key_id, name, recipient FROM web.library_key_name",
+      this.rows<{ key_id: string; name: string | null; recipient: Holder; request: string | null }>(
+        "SELECT key_id, name, recipient, request FROM web.library_key_name",
       ),
     ]);
     const named = new Map(names.map((n) => [`${n.recipient} ${n.key_id}`, n]));
     const reported =
       (holder: Holder) =>
       (r: Row): LibraryKey => {
+        const n = named.get(`${holder} ${r.key_id}`);
         named.delete(`${holder} ${r.key_id}`);
         return {
           keyId: r.key_id.trim(),
           holder,
           name: null,
-          state: r.state,
+          state: libraryState(r.state, r.request, n?.request ?? null),
           reason: r.reason,
           uid: r.uid === "" ? null : r.uid,
           label: r.okx_label,

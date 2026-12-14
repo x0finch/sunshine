@@ -45,6 +45,20 @@ export const STATE_WORD: Record<LibraryKey["state"], string> = {
   pending: "核验中",
 };
 
+/**
+ * A reported key's state, given the add the human made here last. A report on an older request
+ * than that add is not its answer: the holder has yet to decide it, unless the key is already
+ * stored, which a refused add never changes and the holder then reports nothing new for.
+ */
+export const libraryState = (
+  reported: Exclude<LibraryKey["state"], "pending">,
+  reportedFor: string,
+  added: string | null,
+): LibraryKey["state"] =>
+  added === null || added.trim() === reportedFor.trim() || reported === "stored"
+    ? reported
+    : "pending";
+
 /** The key's name: the one given here, else its note at OKX, else its fingerprint. */
 export const keyName = (k: LibraryKey): string =>
   k.name ?? (k.label ? k.label : k.keyId.slice(0, 12));
