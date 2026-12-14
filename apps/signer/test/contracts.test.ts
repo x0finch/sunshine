@@ -273,4 +273,13 @@ describe("the signer's state (contracts/signer_states.json)", () => {
       expect(signerState(facts)).toEqual({ state, reason });
     expect(new Set(cases.map((c) => c[1]))).toEqual(new Set(definition.states.map((s) => s.id)));
   });
+
+  it("is the only thing the item store lets the signer write as its state", () => {
+    const sql = readFileSync(
+      new URL("../drizzle/0024_signer_status_state.sql", import.meta.url),
+      "utf8",
+    );
+    const allowed = [...(sql.match(/IN \(([^)]*)\)/)?.[1] ?? "").matchAll(/'([a-z_]+)'/g)];
+    expect(new Set(allowed.map((m) => m[1]))).toEqual(new Set(definition.states.map((s) => s.id)));
+  });
 });

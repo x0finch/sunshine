@@ -169,6 +169,13 @@
       "when": 1797228355610,
       "tag": "0023_command_requests",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1797281113848,
+      "tag": "0024_signer_status_state",
+      "breakpoints": true
     }
   ]
 }
