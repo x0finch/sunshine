@@ -165,14 +165,9 @@ docker logs sim-sup > $S/supervisor.log 2>&1; docker logs sim-signer > $S/signer
   echo "  unapproved code version $(head -c 12 $S/agent-unapproved-code.txt 2>/dev/null) laid out: $(docker logs sim-sup 2>&1 | grep -c "code $(head -c 12 $S/agent-unapproved-code.txt 2>/dev/null) laid out") times"
   echo "  the seller's decision, kept by its warden (main database): $(psql $PG/mainsim -tAc "SELECT string_agg(strategy || ' ' || key || '=' || value, ', ') FROM strategy_state")"
   echo "  hosted orders (item store: strategy | kind | instrument | side | size | price): $(psql $PG/itemsim -tAc "SELECT string_agg(strategy || ' ' || (body->'action'->>'kind') || ' ' || (body->'action'->'order'->>'instrument') || ' ' || (body->'action'->'order'->>'side') || ' ' || (body->'action'->'order'->>'size') || ' ' || (body->'action'->'order'->>'price'), '; ' ORDER BY pos) FROM items WHERE strategy IN ('SmaStrike-001', 'Agent-Hosted-001')")"
-  # A warden publishes its account every sample_interval_secs (60): wait for the one after
-  # every fill rather than read an older one. The remote strategy holds none once the human
-  # closed it from its run page (11e).
-  for i in $(seq 90); do
-    [ "$(psql $PG/mainsim -tAc "SELECT count(*) FROM strategy_accounts WHERE positions <> '[]'")" = 2 ] && break; sleep 1
-  done
-  echo "  accounts published by the wardens: $(psql $PG/mainsim -tAc "SELECT string_agg(strategy || ' ' || equity || ' ' || positions::text, '; ') FROM strategy_accounts")"
-  echo "  equity snapshots per strategy (#72): $(psql $PG/mainsim -tAc "SELECT coalesce(string_agg(strategy || ' ' || n, '; ' ORDER BY strategy), 'none') FROM (SELECT strategy, count(*) AS n FROM equity_snapshots GROUP BY strategy) s")"
+  echo "  reports kept by the wardens (#92): $(psql $PG/mainsim -tAc "SELECT coalesce(string_agg(strategy || ' ' || coalesce(report->>'state', '-') || ' ' || coalesce(report->>'summary', '-'), '; ' ORDER BY strategy), 'none') FROM strategy_reports")"
+  echo "  heartbeats (#92): $(psql $PG/mainsim -tAc "SELECT coalesce(string_agg(strategy || ' ' || (beat_at IS NOT NULL), '; ' ORDER BY strategy), 'none') FROM strategy_reports")"
+  echo "  rows written to the display tables since #92: $(psql $PG/mainsim -tAc "SELECT (SELECT count(*) FROM strategy_accounts) + (SELECT count(*) FROM equity_snapshots)")"
   echo "  remote host: $(docker logs sim-sup 2>&1 | grep -m1 -o "remote hosts[^\"]*")"
   echo "the console and the engine hand over through the databases only:"
   (cd $R/apps/engine && uv run -q python $HERE/handover.py "$PG" "$H" sim-sup "$(url arb_console)" "$(url item_console)" 2>&1 | grep -v UV_NATIVE) | sed 's/^/  /'
@@ -193,7 +188,7 @@ docker logs sim-sup > $S/supervisor.log 2>&1; docker logs sim-signer > $S/signer
   grep -oE "[A-Za-z]+-[A-Za-z]*-?001 (paused from its page|resumed from its page|pause undone in its hold|leverage chosen from its page|closed from its page):.*" $S/human.log | sed 's/^/  /'
   echo "dark mode (#72):"
   grep -oE "dark mode \(#72\) .*" $S/human.log | sed 's/^/  /'
-  grep -oE "(the seller took over the venue's position: .*|the seller holds a position: its 下线 is .*|Agent-Remote-001 taken off once flat)" $S/human.log | sed 's/^/  /'
+  grep -oE "(the seller took over the venue's position: .*|the seller holds a position: its 下线 is .*|Agent-Remote-001 taken off once flat|the seller's report .*|the seller's figures: .*)" $S/human.log | sed 's/^/  /'
   echo "  strategies in the list (id | kind | enabled | approved): $(psql $PG/mainsim -tAc "SELECT string_agg(id || ' | ' || kind || ' | ' || enabled || ' | ' || (approved_hash IS NOT NULL), '; ' ORDER BY id) FROM strategies")"
   echo "  version 1 registrations and items: $(psql $PG/itemsim -tAc "SELECT (SELECT count(*) FROM registrations WHERE (body->>'version')::int = 1) || ' registrations, ' || (SELECT count(*) FROM items WHERE (body->>'version')::int = 1) || ' items'")"
   # Last, because it takes logins away: the console's staging succeeded, the signer's failed.

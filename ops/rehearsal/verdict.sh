@@ -33,8 +33,15 @@ has 'take-back after a partial staging \(#50\): staged arb_console can log in: t
   "a failed staging took back a login an app had received, or kept one it had not"
 has 'server log \(#50\): ALTER ROLE statements logged: [1-9][0-9]*; generated passwords in it: 0 of [1-9]' \
   "a generated password reached the database server, or its log could not be read"
-has 'equity snapshots per strategy \(#72\): .*SmaStrike-001 [1-9]' \
-  "the seller's host wrote no equity snapshot for the run board"
+has "^  the seller's report after 刷新: 持仓中 持有 1 张 [0-9]+ 看跌空单，剩 [0-9]+ (天|小时)到期$" \
+  "刷新 did not bring the seller's report of the position it holds to its run page"
+has "^  the seller's report is marked 策略自报: yes; separators: none$" \
+  "the seller's report is not marked as its own, or shows a separator glyph"
+has "^  the seller's figures: 数据 现价 100,000 USD 距行权价 [0-9.]+% 名义 0.01 BTC 实际杠杆 " \
+  "the seller's report does not carry the spot, the room to its strike, its notional and leverage"
+has 'reports kept by the wardens \(#92\): .*SmaStrike-001 ' "the seller's warden kept no report"
+has 'heartbeats \(#92\): .*SmaStrike-001 true' "the seller's warden did not beat"
+has 'rows written to the display tables since #92: 0$' "a warden still writes the account or equity it read for display"
 has '^  Agent-Hosted-001 paused from its page: 暂停开仓，已交给策略; strategy_pause row: true$' \
   "a pause from the run page did not pause the strategy"
 has '^  Agent-Hosted-001 resumed from its page: 恢复开仓，已交给策略; strategy_pause row: false$' \

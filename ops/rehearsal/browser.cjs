@@ -179,28 +179,32 @@ async function rowAction(page, row, item) {
   return page.getByRole("dialog");
 }
 
-// The run board, then one strategy's run page from its row, which shows its name (#72).
-async function runBoard(page, strategy, name, shot) {
-  await go(page, `${base}/`, "The run board: what runs, what it holds, its heartbeat");
+// The run board, then one strategy's run page from its row, which shows its name (#72). With
+// `report`, 刷新 asks the strategy for a new report, and the page must show it (#92).
+async function runBoard(page, strategy, name, shot, report = false) {
+  await go(page, `${base}/`, "The run board: what runs, each strategy's state and next decision");
   await page.getByRole("table", { name: "策略" }).waitFor({ timeout: 15000 });
-  // Today's change beside 总权益 comes from the hosts' equity snapshots: wait for the first to
-  // reach the board, so the shot shows that a host's samples get there end to end.
-  const today = page.locator("[data-figure-change]").first();
-  // An old figure carries its age after " · "; only the change itself counts here.
-  const read = async () => (await today.innerText()).split(" · ")[0].trim();
-  let change = await read();
-  for (let i = 0; i < 24 && change === "—"; i++) {
-    await page.waitForTimeout(5000);
-    await page.reload();
-    await page.getByRole("table", { name: "策略" }).waitFor({ timeout: 15000 });
-    change = await read();
-  }
-  log(`run board (${shot}) says today's equity change ${change}`);
-  if (change === "—") throw new Error("the run board shows no equity change: no snapshot reached it");
   await page.screenshot({ path: `${dir}/${shot}-run-board.png`, fullPage: true });
   await page.getByRole("button", { name, exact: true }).first().click();
   await page.waitForURL(`${base}/run/${strategy}`);
-  await say(page, `${strategy}: positions, health, its status lines and its 操作 menu`);
+  if (report) {
+    await say(page, `${strategy}: 刷新 asks the strategy for its report, no passkey`);
+    await page.getByRole("button", { name: "刷新", exact: true }).click();
+    const block = page.locator("section", { has: page.getByRole("heading", { name: "策略报告" }) });
+    let text = "";
+    for (let i = 0; i < 30 && !/持仓中/.test(text); i++) {
+      await page.waitForTimeout(2000);
+      if (i % 5 === 4) await page.reload();
+      text = (await block.innerText().catch(() => "")).replace(/\s+/g, " ");
+    }
+    const summary = (await block.locator("p").first().innerText().catch(() => "")).trim();
+    log(`the seller's report after 刷新: ${/持仓中/.test(text) ? "持仓中" : "none"} ${summary}`);
+    log(`the seller's report is marked 策略自报: ${/策略自报/.test(text) ? "yes" : "no"}; separators: ${/[·•|]/.test(text) ? "yes" : "none"}`);
+    const figures = await page.locator("section", { has: page.getByRole("heading", { name: "数据" }) }).innerText().catch(() => "");
+    log(`the seller's figures: ${figures.replace(/\s+/g, " ")}`);
+  } else {
+    await say(page, `${strategy}: health and its 操作 menu`);
+  }
   await page.screenshot({ path: `${dir}/${shot}-run-page.png`, fullPage: true });
   await page.getByRole("tab", { name: "订单", exact: true }).click();
   await page.waitForURL(`${base}/run/${strategy}/orders`);
@@ -423,7 +427,7 @@ async function darkPass(page, name, shot, ready) {
   await card(page, "6. The seller took over the old app's position", [
     ["Supervisor (the seller's warden)", logLines("supervisor.log", /SmaStrike/)],
   ], 6000);
-  await runBoard(page, "SmaStrike-001", SELLER, "6b");
+  await runBoard(page, "SmaStrike-001", SELLER, "6b", true);
 
   // ---- Agent strategies: an outside agent proposes over MCP, the human decides. ----------
   const waitFile = async (name, secs = 600) => {
