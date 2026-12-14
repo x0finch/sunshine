@@ -80,5 +80,5 @@
     "rule": "Each entry into restarting is an attempt. It waits first_secs doubled for each earlier attempt within window_secs, at most max_secs."
   },
   "beat_lost_secs": 120,
-  "first_state": "A strategy the supervisor has stored nothing for is in draft, or in off when a version was approved once."
+  "first_state": "A strategy the supervisor has stored nothing for is in off when a version was approved once and it does not run, else in draft: a first approval moves it from draft."
 }

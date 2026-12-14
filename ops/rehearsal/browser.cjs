@@ -594,16 +594,18 @@ async function darkPass(page, name, shot, ready) {
   log(`${pausing} pause undone in its hold: ${line}; strategy_pause row: ${isPaused(pausing)}`);
   await page.screenshot({ path: `${dir}/11d-undone.png`, fullPage: true });
 
-  // A crash (#93): its warden is killed; the supervisor's lifecycle restarts the strategy after
-  // its backoff, and every page shows the state it stored, 重启中 with when it restarts.
+  // A crash (#93): the remote strategy's host is killed (a hosted strategy would trade again on
+  // its restart); the supervisor's lifecycle restarts it after its backoff, and every page shows
+  // the state it stored, 重启中 with when it restarts.
+  const crashing = "Agent-Remote-001";
   const lifecycleOf = (s) => mainSql(`SELECT state FROM strategy_lifecycle WHERE strategy = '${s}'`);
   const until = async (s, state, secs = 180) => {
     for (let i = 0; i < secs && lifecycleOf(s) !== state; i++) await page.waitForTimeout(1000);
     return lifecycleOf(s);
   };
-  if ((await until(pausing, "running")) !== "running") throw new Error(`${pausing} never ran`);
-  await go(page, `${base}/run/${pausing}`, "11f. A crash: the supervisor restarts the strategy after its backoff");
-  // Root in the supervisor's container reads each process's environment; only this warden dies.
+  if ((await until(crashing, "running")) !== "running") throw new Error(`${crashing} never ran`);
+  await go(page, `${base}/run/${crashing}`, "11f. A crash: the supervisor restarts the strategy after its backoff");
+  // Root in the supervisor's container reads each process's environment; only this host dies.
   execFileSync("docker", ["exec", "sim-sup", "python", "-c", [
     "import os, signal",
     "for p in filter(str.isdigit, os.listdir('/proc')):",
@@ -612,12 +614,12 @@ async function darkPass(page, name, shot, ready) {
     "        env = open(f'/proc/{p}/environ', 'rb').read().split(b'\\0')",
     "    except OSError:",
     "        continue",
-    `    if b'arb.hosted.warden' in cmd and b'ARB_STRATEGY_ID=${pausing}' in env:`,
+    `    if b'arb.hosted.remote' in cmd and b'ARB_STRATEGY_ID=${crashing}' in env:`,
     "        os.kill(int(p), signal.SIGKILL)",
   ].join("\n")]);
   let onPage = "";
   for (let i = 0; i < 240 && !onPage.includes("重启中"); i++) {
-    if (lifecycleOf(pausing) === "restarting") {
+    if (lifecycleOf(crashing) === "restarting") {
       await page.reload();
       onPage = (await page.locator("main").innerText().catch(() => "")).replace(/\s+/g, " ");
     } else {
@@ -634,8 +636,8 @@ async function darkPass(page, name, shot, ready) {
   await page.waitForLoadState("networkidle");
   await page.screenshot({ path: `${dir}/11f-strategies-phone.png`, fullPage: true });
   await page.setViewportSize({ width: 1280, height: 800 });
-  const again = await until(pausing, "running");
-  log(`${pausing} after its warden was killed: the run page showed ${restarting}; then ${again}`);
+  const again = await until(crashing, "running");
+  log(`${crashing} after its host was killed: the run page showed ${restarting}; then ${again}`);
   await page.goto(`${base}/strategies`);
   await page.getByRole("button", { name: /的操作$/ }).first().waitFor({ timeout: 15000 });
   await page.screenshot({ path: `${dir}/11f-strategies-running.png`, fullPage: true });
@@ -743,7 +745,7 @@ async function darkPass(page, name, shot, ready) {
 
   // A newer version of the remote strategy (#93): approved with the same keys, the supervisor
   // stops the old host and starts the new one.
-  const remote = "Agent-Remote-001";
+  const remote = crashing;
   const newer = (await waitFile("agent-remote-newer.txt")).trim();
   const startedBefore = mainSql(
     `SELECT count(*) FROM strategy_transitions WHERE strategy = '${remote}' AND to_state = 'starting'`,

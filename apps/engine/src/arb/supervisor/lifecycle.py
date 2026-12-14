@@ -163,8 +163,11 @@ class Lifecycle:
         for s in rows:
             if s.kind != "agent":
                 continue
-            record = self._records.get(s.id) or Record(
-                s.id, "draft" if s.approved_hash is None else "off", self._now()
+            # Nothing stored (contracts/strategy_lifecycle.json `first_state`): off only when a
+            # version was approved once and does not run now. Kept in memory until it moves.
+            off = s.approved_hash is not None and s.id not in runs
+            record = self._records.setdefault(
+                s.id, Record(s.id, "off" if off else "draft", self._now())
             )
             found = self._event(record, runs.get(s.id), beats, key_refused)
             self._booted.discard(s.id)

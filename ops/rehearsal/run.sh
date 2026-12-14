@@ -191,7 +191,7 @@ docker logs sim-sup > $S/supervisor.log 2>&1; docker logs sim-signer > $S/signer
   grep -oE "[A-Za-z]+-[A-Za-z]*-?001 (paused from its page|resumed from its page|pause undone in its hold|leverage chosen from its page|closed from its page):.*" $S/human.log | sed 's/^/  /'
   echo "dark mode (#72):"
   grep -oE "dark mode \(#72\) .*" $S/human.log | sed 's/^/  /'
-  grep -oE "(the seller took over the venue's position: .*|the seller holds a position: its 下线 is .*|Agent-Remote-001 taken off once flat|the seller's report .*|the seller's figures: .*|Agent-Hosted-001 after its warden was killed: .*|Agent-Remote-001 newer version approved: .*)" $S/human.log | sed 's/^/  /'
+  grep -oE "(the seller took over the venue's position: .*|the seller holds a position: its 下线 is .*|Agent-Remote-001 taken off once flat|the seller's report .*|the seller's figures: .*|Agent-Remote-001 after its host was killed: .*|Agent-Remote-001 newer version approved: .*)" $S/human.log | sed 's/^/  /'
   echo "  strategies in the list (id | kind | enabled | approved): $(psql $PG/mainsim -tAc "SELECT string_agg(id || ' | ' || kind || ' | ' || enabled || ' | ' || (approved_hash IS NOT NULL), '; ' ORDER BY id) FROM strategies")"
   echo "  version 1 registrations and items: $(psql $PG/itemsim -tAc "SELECT (SELECT count(*) FROM registrations WHERE (body->>'version')::int = 1) || ' registrations, ' || (SELECT count(*) FROM items WHERE (body->>'version')::int = 1) || ' items'")"
   # Last, because it takes logins away: the console's staging succeeded, the signer's failed.

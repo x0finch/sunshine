@@ -119,6 +119,7 @@ def test_a_strategy_starts_on_its_approval_and_runs_from_its_first_heartbeat(loo
     assert loop.take_calls() == []
     approve(loop.w, m)
     assert loop.tick() == "starting"
+    assert loop.moves() == [("draft", "starting", "approved")]
     h = loop.w.db.by_id[SID].approved_hash
     assert loop.take_calls() == [("stop", SID), ("start", SID, h)]
     # A beat older than the start is not its heartbeat.

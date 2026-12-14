@@ -21,7 +21,10 @@ export const LABEL = Object.fromEntries(definition.states.map((s) => [s.id, s.la
   string
 >;
 
-/** The state of a strategy the supervisor has stored nothing for (the contract's first_state). */
+/**
+ * The state of a strategy the supervisor has stored nothing for (the contract's first_state). One
+ * that runs is stored at once, so an approved one read here is off.
+ */
 export const unstored = (approved: string | null): Lifecycle => ({
   state: approved === null ? "draft" : "off",
 });
