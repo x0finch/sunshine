@@ -174,7 +174,7 @@ export function StrategyReport(props: {
         ) : (
           <Table
             label="持仓"
-            cols="minmax(14rem,1fr) 3.5rem 5rem 6rem"
+            cols="minmax(14rem,1fr) 3.5rem 5rem 9rem"
             head={[
               "合约",
               "方向",
@@ -194,8 +194,9 @@ export function StrategyReport(props: {
                     <span className="text-sm text-muted-foreground">{p.note}</span>
                   )}
                 </Td>
-                <Td className={PHONE.meta}>{p.side === "short" ? "空" : "多"}</Td>
-                <Td className={cn(PHONE.side, "justify-end")}>
+                <Td className={PHONE.hidden}>{p.side === "short" ? "空" : "多"}</Td>
+                <Td className={cn(PHONE.side, "justify-end gap-1")}>
+                  <span className="lg:hidden">{p.side === "short" ? "空" : "多"}</span>
                   <span className="font-mono tabular-nums">{valueText(p.size, now).text}</span>
                 </Td>
                 <Td className={cn(PHONE.hidden, "justify-end")}>
