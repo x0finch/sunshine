@@ -61,7 +61,7 @@ funds; `sunshine-sandbox` paper-trades candidate strategies on live market data.
 
 ## Language
 
-- Talk to the maintainer in Chinese.
+- Talk to the maintainer in Chinese, every reply: plain words, one thing per sentence.
 - Everything in the repository is English: code, comments, docs, test names, commits.
 - The console's user-facing text is Chinese; everything else in the repository stays English.
 - Comments say only what the code cannot: the reason behind a non-obvious choice.
@@ -210,3 +210,6 @@ with https://beui.dev in a screenshot before calling it done.
 - `v2` collects the platform described in the design doc; until release replaces them,
   the current `sandbox` and `live` branches keep deploying the current apps.
 - Each commit passes tests, lint and types.
+- A console preview for screenshots lives in `apps/web/src/routes/zz-preview.tsx`, ignored by
+  git; it and the `routeTree.gen.ts` change it causes are never committed. Delete it and
+  restore `routeTree.gen.ts` before committing real work.
