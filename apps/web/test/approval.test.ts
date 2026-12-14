@@ -15,7 +15,7 @@ describe("the approval page's line for the signer's digest", () => {
 
   test("a reprice shows its own line and its parent's short code", async () => {
     const c = await compare(reprice.body, reprice.id);
-    expect(c?.line).toBe(`#${String(reprice.body.nonce + 1)} ${codeOf(reprice.id)}`);
+    expect(c?.line).toBe(`#${String(Number(reprice.body.nonce) + 1)} ${codeOf(reprice.id)}`);
     expect(c?.parent).toBe(codeOf(open.id));
   });
 
