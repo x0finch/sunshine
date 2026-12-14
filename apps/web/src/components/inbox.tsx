@@ -21,6 +21,7 @@ function row(item: InboxItem, dim: boolean) {
   return (
     <li
       key={item.key}
+      data-waiting={item.unread ? "" : undefined}
       className={cn(
         "relative px-3 py-3 lg:px-4 [&>:last-child]:flex [&>:last-child]:items-center [&>:last-child]:gap-3",
         dim && "opacity-55",
@@ -36,12 +37,6 @@ function row(item: InboxItem, dim: boolean) {
         <span
           className={cn("flex items-baseline gap-2 text-base break-words", !dim && "font-medium")}
         >
-          {item.unread && (
-            <span
-              aria-label="未处理"
-              className="size-2 shrink-0 self-center rounded-full bg-primary"
-            />
-          )}
           <Link {...item.link} className={cn("min-w-0", ROW_LINK)}>
             {item.index !== null && (
               <span className="mr-2 text-muted-foreground">{item.index}</span>

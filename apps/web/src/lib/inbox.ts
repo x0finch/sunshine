@@ -5,11 +5,11 @@ import type { LinkProps } from "@tanstack/react-router";
 import { ago } from "./ago";
 import type { EnableRequest, EnableRow } from "./enable-row";
 import { pendingRow } from "./pending-row";
-import { holdLeft } from "./requests";
 import { orderNo } from "./short-code";
 import type { HeldItem, RecentOrder } from "./server/tables";
-import { orderStage, orderTone, type Actor, type OrderReceipt, type Tone } from "./story";
-import { waits } from "./waiting";
+import type { Actor, Tone } from "./story";
+import { versionApproval } from "./waiting";
+import { deriveApproval, LABEL, orderSigner, todo, type ApprovalState } from "./approval-state";
 import { KIND_WORD, SIDE_WORD } from "./run-board";
 
 export type InboxTab = "orders" | "strategies";
@@ -28,7 +28,7 @@ export interface InboxItem {
   line: string;
   tone: Tone | null;
   when: string;
-  /** Still waiting for the human: a dot before the title. */
+  /** Still waiting for the human to decide it. */
   unread: boolean;
 }
 
@@ -58,43 +58,26 @@ export function versionItems(
       title: r.name,
       when: ago(r.requestedAt, now),
     };
-    const state = r.state;
-    // The newest version, approved: the signer holds it, then the engine starts it.
-    if (r.latest && !r.rejected && state?.state === "held") {
-      const ends = state.hold_ends;
-      const left = ends === undefined ? 0 : Math.max(0, Math.ceil((Date.parse(ends) - now) / 1000));
-      waiting.push({
-        ...base,
-        line: left > 0 ? `你已批准，${left} 秒后放行` : "启动中",
-        tone: "moving",
-        unread: false,
-      });
-    } else if (r.live && !r.rejected && state?.state !== "running") {
-      waiting.push({ ...base, line: "启动中", tone: "moving", unread: false });
-    } else if (one?.state === "无法读取") {
-      (waits(r) ? waiting : history).push({
-        ...base,
-        line: "无法读取",
-        tone: "waiting",
-        unread: waits(r),
-      });
-    } else if (waits(r)) {
-      waiting.push({
-        ...base,
-        line: `${agent} 提交了${r.version === 1 ? "首个版本" : "新版本"}`,
-        tone: "waiting",
-        unread: true,
-      });
-    } else {
-      const line = r.rejected
-        ? "已拒绝"
-        : r.live
-          ? "已上线"
-          : r.version !== null
-            ? `已被 v${r.version + 1} 取代`
-            : "已关闭";
-      history.push({ ...base, line, tone: null, unread: false });
-    }
+    // Only how its approval went (contracts/approval_states.json): whether the strategy then
+    // runs is the run page's to say.
+    const a = versionApproval(r, now);
+    const unreadable = one?.state === "无法读取" && a.state === "waiting";
+    const line =
+      a.state === "waiting"
+        ? unreadable
+          ? "无法读取"
+          : `${agent} 提交了${r.version === 1 ? "首个版本" : "新版本"}`
+        : a.state === "holding"
+          ? `你已批准，${a.left} 秒内可撤销`
+          : a.state === "closed"
+            ? a.line
+            : LABEL[a.state];
+    (todo(a) ? waiting : history).push({
+      ...base,
+      line,
+      tone: a.state === "waiting" ? "waiting" : a.state === "holding" ? "moving" : null,
+      unread: a.state === "waiting",
+    });
   }
   return { waiting, history };
 }
@@ -132,57 +115,80 @@ export function orderItems(
       readable: r.code !== null,
     };
   };
-  const waiting: InboxItem[] = pending.map((p) => {
-    const { name, readable, ...base } = item(p.id, p.body);
-    return {
-      ...base,
-      line: readable ? `${name} 要下单` : "无法读取",
-      tone: "waiting",
-      when: ago(p.submittedAt, now),
-      unread: true,
-    };
+  // Only how each approval went (contracts/approval_states.json): what the order did at the
+  // venue after it is the order page's to say.
+  const row = (
+    base: Omit<ReturnType<typeof item>, "name" | "readable">,
+    a: ApprovalState,
+    asked: string,
+    when: string,
+  ): InboxItem => ({
+    ...base,
+    line:
+      a.state === "waiting"
+        ? asked
+        : a.state === "holding"
+          ? `你已批准，${a.left} 秒内可撤销`
+          : a.state === "closed"
+            ? a.line
+            : LABEL[a.state],
+    tone: a.state === "waiting" ? "waiting" : a.state === "holding" ? "moving" : null,
+    when: ago(when, now),
+    unread: a.state === "waiting",
   });
+  const waiting: InboxItem[] = [];
+  const history: InboxItem[] = [];
+  const place = (a: ApprovalState, r: InboxItem) => (todo(a) ? waiting : history).push(r);
+  for (const p of pending) {
+    const { name, readable, ...base } = item(p.id, p.body);
+    const expires = Date.parse(String(p.body.expires_at));
+    const a = deriveApproval({
+      rejected: false,
+      signed: false,
+      signer: null,
+      hold_ends: null,
+      closed: Number.isFinite(expires) && expires <= now ? { by: "expired" } : null,
+      now,
+    });
+    place(a, row(base, a, readable ? `${name} 要下单` : "无法读取", p.submittedAt));
+  }
   for (const h of held) {
     const { name: _name, readable: _readable, ...base } = item(h.id, h.body);
-    const left = holdLeft(h.approvedAt, holdSecs, now);
-    waiting.push({
-      ...base,
-      line: h.undone ? "已撤销" : left > 0 ? `你已批准，${left} 秒后下单` : "已批准，等签名机下单",
-      tone: "moving",
-      when: ago(h.approvedAt, now),
-      unread: false,
+    const ends = new Date(Date.parse(h.approvedAt) + holdSecs * 1000).toISOString();
+    const a = deriveApproval({
+      rejected: false,
+      signed: true,
+      signer: orderSigner("accepted", h.undone),
+      hold_ends: ends,
+      closed: null,
+      now,
     });
+    place(a, row(base, a, "", h.approvedAt));
   }
   const shown = new Set([...pending.map((p) => p.id), ...held.map((h) => h.id)]);
-  const history: InboxItem[] = recent
-    .filter((o) => !shown.has(o.item))
-    .map((o) => {
-      const receipt: OrderReceipt = { status: o.status, ts: o.ts, detail: o.detail, fill: o.fill };
-      const stage = orderStage(
-        {
-          body: {},
-          submittedAt: o.ts,
-          rejected: null,
-          receipts: [receipt],
-          undone: false,
-          holdSecs,
-        },
-        now,
-      );
-      const name = nameOf(names, o.strategy);
-      return {
-        key: o.item,
-        link: { to: "/approve/$id" as const, params: { id: o.item } },
-        actor: "strategy" as const,
-        who: name,
-        kind: "order" as const,
-        index: o.nonce === null ? null : orderNo(o.nonce),
-        title: recentTitle(o),
-        line: stage.kind === "done" ? stage.word : "已批准",
-        tone: orderTone(stage),
-        when: ago(o.ts, now),
-        unread: false,
-      };
+  for (const o of recent) {
+    if (shown.has(o.item)) continue;
+    const name = nameOf(names, o.strategy);
+    const base = {
+      key: o.item,
+      link: { to: "/approve/$id" as const, params: { id: o.item } },
+      actor: "strategy" as const,
+      who: name,
+      kind: "order" as const,
+      index: o.nonce === null ? null : orderNo(o.nonce),
+      title: recentTitle(o),
+    };
+    // An expiry the signer wrote is of a request nobody approved in time.
+    const expired = o.status === "expired";
+    const a = deriveApproval({
+      rejected: false,
+      signed: !expired,
+      signer: orderSigner(o.status, false),
+      hold_ends: null,
+      closed: expired ? { by: "expired" } : null,
+      now,
     });
+    place(a, row(base, a, "", o.ts));
+  }
   return { waiting, history };
 }
