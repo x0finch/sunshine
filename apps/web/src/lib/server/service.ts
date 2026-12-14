@@ -1,20 +1,18 @@
 // What the console does with the databases, for a signed-in human and for an agent it has
 // authenticated: the checks the engine's control API made before (decision D12 of epic #40),
 // over the rows of `tables.ts`. Nothing here approves, puts live or enters a key: the
-// supervisor and the signing machine verify every passkey over every row themselves, and a
-// remote strategy's host judges every order request with its own gate.
+// supervisor and the signing machine verify every passkey over every row themselves, and every
+// order waits for a human's passkey at the signing machine.
 import canonicalize from "canonicalize";
-import { parse } from "yaml";
 import {
   bundleHash,
   bundleProblems,
   isHosted,
   libraryKeyProblems,
-  limitChangeProblems,
   manifestHash,
   manifestProblems,
   orderRequestProblems,
-  pauseRequestProblems,
+  commandRequestProblems,
   registrationProblems,
   resumeProblems,
   subaccountUidProblem,
@@ -22,23 +20,16 @@ import {
   type LibraryKeyRequest,
   type Manifest,
   type RegistrationBody,
+  type CommandRequestBody,
   type ResumeBody,
 } from "@sunshine/signer/contracts";
+import { DEFAULT_PANEL } from "../commands.ts";
 import { envOf, type Env } from "../env.ts";
 import type { Json } from "../json.ts";
 import type { LibraryKey } from "../library.ts";
 import { positionChange, type ApprovalContext } from "../approval-context.ts";
-import {
-  compareDecimal,
-  TUNABLE,
-  type LimitChangeBody,
-  type LimitRow,
-  type LimitsPage,
-  type Tunable,
-} from "../limits.ts";
 import type { StrategyName } from "./manifests.ts";
-import { heldContracts, publishSecsOf, type LiveStrategy } from "../run-board.ts";
-import { signerDecimal } from "../requests.ts";
+import { heldContracts, PUBLISH_SECS, type LiveStrategy } from "../run-board.ts";
 import { curveOf, isRange, midnight, RANGES } from "../run-history.ts";
 import {
   deriveState,
@@ -92,11 +83,9 @@ const ASSERTION_FIELDS = [
 ] as const;
 const MAX_FIELD = 4096;
 const MAX_REASON = 500;
-/** The risk file whose values are every strategy's caps (config/risk.yaml). */
-const RISK = "risk.yaml";
 const RECENT = 100;
-/** How many changes of trading state a run page lists. */
-const STATE_HISTORY = 20;
+/** How many of a strategy's latest command presses its run page follows. */
+const PRESSES_SHOWN = 4;
 /**
  * How long the equity history read for the run pages is kept before it is read again: the
  * trend has a point an hour and the curve's finest step is five minutes, so the 15 s refresh
@@ -217,25 +206,6 @@ function stateFrom(facts: StateFacts | null): StrategyState {
 /** The manifest format of #77; older ones are retired. */
 const current = (body: Json): boolean =>
   typeof body === "object" && body !== null && !Array.isArray(body) && body.version === 2;
-
-/** The caps of the release's risk file, by limit; empty when it cannot be read. */
-export function capsOf(text: string | null): Partial<Record<Tunable, string>> {
-  if (text === null) return {};
-  let doc: unknown;
-  try {
-    doc = parse(text, { version: "1.1" });
-  } catch {
-    return {};
-  }
-  if (!object(doc)) return {};
-  const caps: Partial<Record<Tunable, string>> = {};
-  for (const limit of TUNABLE) {
-    const v = doc[limit];
-    // In the contract's form ("2.0" is "2"), as a change and the supervisor's row write it.
-    if (typeof v === "string" || typeof v === "number") caps[limit] = signerDecimal(String(v));
-  }
-  return caps;
-}
 
 const DECIDED = new Set(["held", "applied", "undone", "refused"]);
 
@@ -727,7 +697,7 @@ export class ConsoleService {
    * What the approval page shows beside a pending order: the position it moves, as the
    * strategy's host last reported it, and its opens today against the cap in force.
    */
-  async pendingContext(item: string, now: Date = new Date()): Promise<ApprovalContext> {
+  async pendingContext(item: string): Promise<ApprovalContext> {
     const found = await this.getPending(item);
     if (found === null) throw notFound(item);
     const body = found.body as {
@@ -739,12 +709,7 @@ export class ConsoleService {
     const account =
       id === null ? undefined : (await this.t.accounts()).find((a) => a.strategy === id);
     const position = order === undefined ? null : positionChange(account?.positions ?? [], order);
-    const s = id === null ? null : await this.strategy(id);
-    if (s === null || s.kind !== "agent" || !s.enabled) return { position, today: null };
-    const limits = (await this.live(s)).limits;
-    if (limits === null) return { position, today: null };
-    const opens = await this.t.opensAcceptedOn(now.toISOString().slice(0, 10));
-    return { position, today: { used: opens[s.id] ?? 0, cap: limits.maxOrdersPerDay } };
+    return { position };
   }
 
   async approve(payload: unknown): Promise<void> {
@@ -879,15 +844,14 @@ export class ConsoleService {
     return this.t.approvalPasskeys();
   }
 
-  /** What a human may resume: the engine's tightened strategies and the signer's own state. */
+  /** What a human may resume: the signer's tighten-only, the one state that tightens itself. */
   async resumable() {
-    const [engine, signer] = await Promise.all([this.t.tightened(), this.t.signerStatus()]);
-    return { engine, signer };
+    return { signer: await this.t.signerStatus() };
   }
 
   /**
-   * A human's passkey-signed resume. Written only while the state it names is still the one
-   * shown; the supervisor or the signer verifies the passkey and checks the state again.
+   * A human's passkey-signed resume of the signer. Written only while the state it names is still
+   * the one shown; the signer verifies the passkey and checks the state again.
    */
   async resume(payload: unknown): Promise<void> {
     if (!object(payload)) throw bad("expected an object");
@@ -895,53 +859,49 @@ export class ConsoleService {
     const problems = resumeProblems(payload.resume);
     if (problems.length > 0) throw bad(`not a resume: ${problems[0]}`);
     const r = payload.resume as { id: string; body: ResumeBody };
-    if (r.body.target === "engine") {
-      const { strategy, from, seen } = r.body;
-      const now = (await this.t.tightened()).find((s) => s.strategy === strategy);
-      if (now === undefined) throw bad(`${strategy} is not halted or reducing`);
-      if (now.state !== from || now.reason !== seen) throw bad("the state has changed since");
-    } else {
-      const now = await this.t.signerStatus();
-      if (now?.state !== "tighten_only") throw bad("the signer is not in tighten-only");
-      if (now.reason !== r.body.seen) throw bad("the state has changed since");
-    }
+    const now = await this.t.signerStatus();
+    if (now?.state !== "tighten_only") throw bad("the signer is not in tighten-only");
+    if (now.reason !== r.body.seen) throw bad("the state has changed since");
     await this.t.insertResume(r.id, r.body.target, r.body as unknown as Json, clean);
   }
 
-  // Pause, close and undo (#72) ----------------------------------------------------------------
+  // A strategy's commands (#86) -------------------------------------------------------------
 
   /**
-   * What a run page's buttons need: whether new positions are paused, the latest requests with
-   * what became of each, and the hold as this console estimates it (`APPROVAL_HOLD_SECONDS`, as
-   * the engine's): the page counts it down, then waits for the signer and the engine to say. The
-   * signer and the supervisor each start their own hold when they read the request.
+   * What a run page's 操作 menu needs: what the strategy declared of its commands and status
+   * lines, its latest presses with what became of each and its answer, and the hold as this
+   * console estimates it (`APPROVAL_HOLD_SECONDS`, as the engine's): the page counts it down,
+   * then waits for the supervisor to say. The supervisor starts its own hold when it reads one.
    */
-  async controls(strategy: string, now: Date = new Date()) {
+  async commands(strategy: string, now: Date = new Date()) {
     const holdSecs = approvalHoldSecs();
-    const [paused, requests] = await Promise.all([
-      this.t.paused(strategy),
-      this.t.latestRequests(strategy, 4),
+    const [panel, requests] = await Promise.all([
+      this.t.panel(strategy),
+      this.t.latestRequests(strategy, PRESSES_SHOWN),
     ]);
-    return { paused, holdSecs, requests, now: now.toISOString() };
+    return { panel, holdSecs, requests, now: now.toISOString() };
   }
 
   /**
-   * A human's passkey-signed pause or resume of a live strategy's new positions, or its close
-   * (立刻平仓): a pause of opening and a request to the strategy to close what it holds, each
-   * close an order the human approves. The console never writes strategy_pause or
-   * strategy_close_requests: the supervisor does, after its own check.
+   * A human's passkey-signed press of one of a live strategy's commands. The console checks only
+   * that the strategy is live and declares the command, so the human hears a mistake now; what a
+   * press means is the strategy's to decide, and the platform judges no command's risk. The
+   * supervisor verifies the passkey and holds the press before the strategy gets it.
    */
-  async pauseRequest(payload: unknown): Promise<void> {
+  async commandRequest(payload: unknown): Promise<void> {
     if (!object(payload)) throw bad("expected an object");
     const clean = assertion(payload.assertion);
-    const problems = pauseRequestProblems(payload.request);
-    if (problems.length > 0) throw bad(`not a pause request: ${problems[0]}`);
-    const r = payload.request as { id: string; body: { strategy: string; action: string } };
+    const problems = commandRequestProblems(payload.request);
+    if (problems.length > 0) throw bad(`not a command request: ${problems[0]}`);
+    const r = payload.request as { id: string; body: CommandRequestBody };
     await this.liveStrategy(r.body.strategy);
-    const paused = await this.t.paused(r.body.strategy);
-    if (r.body.action === "pause" && paused) throw bad(`${r.body.strategy} is paused already`);
-    if (r.body.action === "resume" && !paused) throw bad(`${r.body.strategy} is not paused`);
-    await this.t.insertPauseRequest(r.id, r.body.strategy, r.body as unknown as Json, clean);
+    const panel = (await this.t.panel(r.body.strategy)) ?? DEFAULT_PANEL;
+    // The defaults are pressable whatever the strategy declared: its warden answers them.
+    const declared = [...DEFAULT_PANEL.defaults, ...panel.defaults, ...panel.commands].some(
+      (c) => c.command === r.body.command,
+    );
+    if (!declared) throw bad(`${r.body.strategy} has no command ${r.body.command}`);
+    await this.t.insertCommandRequest(r.id, r.body.strategy, r.body as unknown as Json, clean);
   }
 
   /**
@@ -954,79 +914,6 @@ export class ConsoleService {
     }
     if (by.trim() === "") throw bad("an undo names who undid it");
     await this.t.insertUndo(request, by);
-  }
-
-  // The parameter page (#77) ----------------------------------------------------------------------
-
-  /** The caps of the release's risk file. */
-  private async caps(): Promise<Partial<Record<Tunable, string>>> {
-    return capsOf((await this.t.riskFile(RISK))?.text ?? null);
-  }
-
-  /** One strategy's limits as its parameter page shows them: the cap and the value set. */
-  private async limitRows(strategy: string): Promise<LimitRow[]> {
-    const [caps, set] = await Promise.all([this.caps(), this.t.limitsSet(strategy)]);
-    return TUNABLE.filter((limit) => caps[limit] !== undefined).map((limit) => {
-      const r = set.find((x) => x.limit === limit);
-      return {
-        limit,
-        cap: caps[limit] as string,
-        inForce: r?.inForce ?? null,
-        setAt: r?.setAt ?? null,
-      };
-    });
-  }
-
-  /**
-   * One strategy's limits as its parameter page shows them: the cap from the release's risk
-   * file, and the value set on this page as the supervisor keeps it (strategy_limits).
-   */
-  async tunables(strategy: string, now: Date = new Date()): Promise<LimitsPage> {
-    const s = await this.strategy(strategy);
-    if (s === null || s.kind !== "agent") throw notFound(strategy);
-    const [rows, changes] = await Promise.all([
-      this.limitRows(strategy),
-      this.t.latestLimitChanges(strategy, 6),
-    ]);
-    return {
-      strategy,
-      live: s.enabled,
-      rows,
-      changes,
-      holdSecs: approvalHoldSecs(),
-      now: now.toISOString(),
-    };
-  }
-
-  /**
-   * A human's change to one limit of a live strategy, stored for the supervisor, which decides.
-   * A lowering of the value in force is stored unsigned and applies at once; anything else
-   * needs the passkey, and the supervisor verifies and holds it. The console refuses here only
-   * what the supervisor would refuse anyway, so the human hears it now.
-   */
-  async limitChange(payload: unknown): Promise<void> {
-    if (!object(payload)) throw bad("expected an object");
-    const problems = limitChangeProblems(payload.request);
-    if (problems.length > 0) throw bad(`not a limit change: ${problems[0]}`);
-    const r = payload.request as { id: string; body: LimitChangeBody };
-    const b = r.body;
-    await this.liveStrategy(b.strategy);
-    const row = (await this.limitRows(b.strategy)).find((x) => x.limit === b.limit);
-    if (row === undefined) throw bad(`${b.limit} has no cap in ${RISK}`);
-    if (compareDecimal(b.value, row.cap) > 0) throw bad(`${b.limit} is over its cap ${row.cap}`);
-    let signed: Assertion | null = null;
-    if (payload.assertion === undefined || payload.assertion === null) {
-      const inForce = row.inForce ?? row.cap;
-      if (compareDecimal(b.value, inForce) === 0) {
-        throw bad(`${b.limit} is ${inForce} in force already`);
-      }
-      if (compareDecimal(b.value, inForce) > 0) {
-        throw bad(`a raise needs the passkey: ${b.limit} is ${inForce} in force`);
-      }
-    } else {
-      signed = assertion(payload.assertion);
-    }
-    await this.t.insertLimitChange(r.id, b.strategy, b as unknown as Json, signed);
   }
 
   private async liveStrategy(id: string): Promise<void> {
@@ -1094,21 +981,17 @@ export class ConsoleService {
 
   // The run board ---------------------------------------------------------------------------
 
-  /** A strategy put live, with its limits in force and its host's publish interval. */
+  /** A strategy put live, with its host's publish interval. */
   private async live(s: StrategyRow): Promise<LiveStrategy> {
     const facts = await this.factsOf(s);
     const running = facts !== null && runs(facts);
     const state = stateFrom(facts);
-    const [risk, rows] = await Promise.all([this.t.riskFile(RISK), this.limitRows(s.id)]);
-    const orders = rows.find((r) => r.limit === "max_orders_per_day");
     return {
       id: s.id,
       env: envOf(s.env),
       running,
       waiting: running ? null : stateText(state),
-      limits:
-        orders === undefined ? null : { maxOrdersPerDay: Number(orders.inForce ?? orders.cap) },
-      publishSecs: publishSecsOf(risk?.text ?? null),
+      publishSecs: PUBLISH_SECS,
       version: s.approvedHash,
       held: state.state === "held",
     };
@@ -1116,7 +999,7 @@ export class ConsoleService {
 
   /**
    * What the run board is made of, read at one instant: the strategies put live, their accounts,
-   * the engine's tightened states and the opens the signer accepted today (UTC, its own day).
+   * and their equity today and over the week.
    */
   async runBoard(now: Date = new Date()) {
     // Live strategies, and those the signer holds in an approval's hold: a version waiting for
@@ -1134,12 +1017,10 @@ export class ConsoleService {
           Date.parse(a.ts) > now.getTime() ||
           sampled(a.strategy),
       );
-    const [strategies, tightened, ordersToday, opening, trend, names] = await Promise.all([
+    const [strategies, opening, trend, names] = await Promise.all([
       Promise.all(agents.map((s) => this.live(s))).then((all) =>
         all.filter((l, i) => agents[i].enabled || l.held),
       ),
-      this.t.tightened(),
-      this.t.opensAcceptedOn(now.toISOString().slice(0, 10)),
       this.keep(
         `opening ${day}`,
         now,
@@ -1157,8 +1038,6 @@ export class ConsoleService {
     return {
       strategies: strategies.map((l) => ({ ...l, name: names[l.id]?.name ?? l.id })),
       accounts,
-      tightened,
-      ordersToday,
       opening,
       trend: trend.map((p) => ({ strategy: p.strategy, equity: p.equity })),
       now: now.toISOString(),
@@ -1166,10 +1045,8 @@ export class ConsoleService {
   }
 
   /**
-   * How one strategy's equity and trading state changed: its equity over the range, the first
-   * sample since local midnight (both read at most once per `HISTORY_KEPT_MS`), and each
-   * change of its trading state and of the row '*', with the pauses, resumes and closes the
-   * supervisor carried out for a human (#72), newest first.
+   * How one strategy's equity changed: its equity over the range and the first sample since
+   * local midnight, both read at most once per `HISTORY_KEPT_MS`.
    */
   async runHistory(id: string, range: unknown, now: Date = new Date()) {
     const s = STRATEGY_ID.test(id) ? await this.strategy(id) : null;
@@ -1177,7 +1054,7 @@ export class ConsoleService {
     const r = isRange(range) ? range : "7d";
     const since = new Date(now.getTime() - RANGES[r].secs * 1000).toISOString();
     const day = midnight(now.getTime());
-    const [points, opening, changes, requests] = await Promise.all([
+    const [points, opening] = await Promise.all([
       this.keep(
         `curve ${s.id} ${r}`,
         now,
@@ -1190,14 +1067,8 @@ export class ConsoleService {
         () => this.t.equityAt(day),
         (o) => s.id in o,
       ),
-      this.t.stateChanges(s.id, STATE_HISTORY),
-      this.t.requestChanges(s.id, STATE_HISTORY),
     ]);
-    // The trading state's changes and the human's pauses, resumes and closes, in one list.
-    const states = [...changes, ...requests]
-      .sort((a, b) => Date.parse(b.ts) - Date.parse(a.ts))
-      .slice(0, STATE_HISTORY);
-    return { range: r, curve: curveOf(points), opening: opening[s.id] ?? null, states };
+    return { range: r, curve: curveOf(points), opening: opening[s.id] ?? null };
   }
 
   /** The latest orders of every strategy, or of one, for the run pages. */

@@ -7,11 +7,10 @@ import {
   beatText,
   btc,
   change,
-  fullest,
+  marginPercent,
   needs,
   instrumentName,
   shortInstrument,
-  publishSecsOf,
   runBoard,
   runState,
   signedBtc,
@@ -22,13 +21,11 @@ import { refusalText } from "@/lib/refusal";
 import { titleOf } from "@/lib/titles";
 
 const NOW = Date.parse("2026-12-11T12:00:00Z");
-const LIMITS = { maxOrdersPerDay: 5 };
 
 const live = (id: string, over: Partial<LiveStrategy> = {}): LiveStrategy => ({
   id,
   running: true,
   waiting: null,
-  limits: LIMITS,
   publishSecs: 60,
   ...over,
 });
@@ -47,25 +44,20 @@ const account = (
 });
 
 describe("the run board", () => {
-  test("puts the halted, the reducing and the silent first, then the rest by name", () => {
+  test("puts the silent first, then the rest by name", () => {
     const board = runBoard({
       strategies: [live("d"), live("c"), live("b"), live("a")],
       accounts: [account("a", 10), account("b", 10), account("c", 121), account("d", 10)],
-      tightened: [
-        { strategy: "b", state: "REDUCING", reason: "margin" },
-        { strategy: "d", state: "HALTED", reason: "reconciliation" },
-      ],
-      ordersToday: {},
       now: NOW,
     });
-    expect(board.rows.map((r) => r.id)).toEqual(["d", "b", "c", "a"]);
+    expect(board.rows.map((r) => r.id)).toEqual(["c", "a", "b", "d"]);
     expect(board.rows.map((r) => runState(r).word)).toEqual([
-      "已停止交易",
-      "只减仓",
       "心跳中断",
       "运行中",
+      "运行中",
+      "运行中",
     ]);
-    expect(board.figures).toMatchObject({ running: 3, total: 4, notActive: 2, equity: 400 });
+    expect(board.figures).toMatchObject({ running: 3, total: 4, equity: 400 });
   });
 
   test("calls each strategy by its name, in its row and in what needs you", () => {
@@ -75,14 +67,12 @@ describe("the run board", () => {
         live("Grid-002", { name: "网格" }),
         live("Plain-003"),
       ],
-      accounts: [account("SmaStrike-001", 1), account("Grid-002", 1), account("Plain-003", 1)],
-      tightened: [{ strategy: "SmaStrike-001", state: "HALTED", reason: "reconciliation" }],
-      ordersToday: {},
+      accounts: [account("SmaStrike-001", 500), account("Grid-002", 1), account("Plain-003", 1)],
       now: NOW,
     });
     expect(board.rows.map((r) => r.name)).toEqual(["30 日均线卖期权", "Plain-003", "网格"]);
     expect(needs(board, { orders: [], versions: 0 }).map((n) => n.title)).toEqual([
-      "30 日均线卖期权 已停止交易，reconciliation",
+      "30 日均线卖期权 心跳中断",
     ]);
   });
 
@@ -91,8 +81,6 @@ describe("the run board", () => {
       runBoard({
         strategies: [live("a")],
         accounts: [account("a", secs)],
-        tightened: [],
-        ordersToday: {},
         now: NOW,
       }).rows[0].heartbeat;
     expect(at(120)).toEqual({ ageSecs: 120, lost: false, reported: true });
@@ -100,51 +88,30 @@ describe("the run board", () => {
     expect(beatText(at(121))).toBe("2 分钟前");
   });
 
-  test("the global state holds every strategy and is not counted twice as a need", () => {
-    const board = runBoard({
-      strategies: [live("a"), live("b")],
-      accounts: [account("a", 1), account("b", 1)],
-      tightened: [
-        { strategy: "*", state: "HALTED", reason: "kill switch" },
-        { strategy: "a", state: "REDUCING", reason: "margin" },
-      ],
-      ordersToday: {},
-      now: NOW,
-    });
-    expect(board.rows.map((r) => r.trading)).toEqual(["HALTED", "HALTED"]);
-    expect(board.figures.notActive).toBe(2);
-    expect(needs(board, { orders: [], versions: 0 }).map((n) => n.title)).toEqual([
-      "全部策略已停止交易，kill switch",
-    ]);
-  });
-
-  test("counts today's opens against the limit in force, and the contracts held", () => {
+  test("counts the contracts held, and shows the margin ratio as a percentage", () => {
     const board = runBoard({
       strategies: [live("a")],
       accounts: [
         account("a", 1, {
+          marginRatio: "0.123456",
           positions: [
             { instrument: "BTC", contracts: "-6" },
             { instrument: "ETH", contracts: "2" },
           ],
         }),
       ],
-      tightened: [],
-      ordersToday: { a: 4 },
       now: NOW,
     });
     const r = board.rows[0];
     expect(r.contracts).toBe(8);
-    expect(r.usage).toEqual([{ label: "今日开单", used: 4, cap: 5, near: true }]);
-    expect(fullest(r.usage)?.label).toBe("今日开单");
+    expect(marginPercent(r.marginRatio)).toBe("12.35%");
+    expect(marginPercent(null)).toBe("—");
   });
 
   test("a strategy that does not run shows why, and has no heartbeat to lose", () => {
     const board = runBoard({
       strategies: [live("a", { running: false, waiting: "等待密钥" })],
       accounts: [account("a", 9999)],
-      tightened: [],
-      ordersToday: {},
       now: NOW,
     });
     expect(board.rows[0].heartbeat).toEqual({ ageSecs: null, lost: false, reported: false });
@@ -156,8 +123,6 @@ describe("the run board", () => {
     const board = runBoard({
       strategies: [live("a"), live("b")],
       accounts: [account("b", 1)],
-      tightened: [],
-      ordersToday: {},
       now: NOW,
     });
     const a = board.rows.find((r) => r.id === "a")!;
@@ -179,8 +144,6 @@ describe("the run board", () => {
         account("b", 10, { equity: "0.9" }),
         account("c", 10, { equity: "2" }),
       ],
-      tightened: [],
-      ordersToday: {},
       opening: { a: "1", b: "1" },
       trend: [
         { strategy: "a", equity: "0.8" },
@@ -209,12 +172,10 @@ describe("the run board", () => {
     expect(signedBtc(null)).toBe("—");
   });
 
-  test("lists what waits for the human: states, silent hosts, orders, then versions", () => {
+  test("lists what waits for the human: silent hosts, orders, then versions", () => {
     const board = runBoard({
       strategies: [live("a"), live("b")],
-      accounts: [account("b", 500)],
-      tightened: [{ strategy: "a", state: "REDUCING", reason: "margin" }],
-      ordersToday: {},
+      accounts: [account("a", 1), account("b", 500)],
       now: NOW,
     });
     const list = needs(board, {
@@ -222,18 +183,10 @@ describe("the run board", () => {
       versions: 2,
     });
     expect(list.map((n) => [n.title, n.to.kind])).toEqual([
-      ["a 只减仓，margin", "strategies"],
       ["b 心跳中断", "run"],
       ["买入 1 张", "approve"],
       ["2 个策略版本待审核", "approvals"],
     ]);
-  });
-
-  test("reads the publish interval from the risk file", () => {
-    expect(publishSecsOf("sample_interval_secs: 60\n")).toBe(60);
-    expect(publishSecsOf("sample_interval_secs: soon\n")).toBeNull();
-    expect(publishSecsOf(": not yaml :")).toBeNull();
-    expect(publishSecsOf(null)).toBeNull();
   });
 });
 

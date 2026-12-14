@@ -1,17 +1,16 @@
 // Every row the console reads or writes, in one place. The main database holds the strategy
-// list, what agents submitted and the release's risk files; the item store holds items, the
+// list, what agents submitted, what each strategy declares of itself and the answers to presses;
+// the item store holds items, the
 // signing machine's receipts and what the console appends there (approvals, registrations,
 // key requests, order requests). Nothing here decides anything: `service.ts` does.
 import { and, asc, desc, eq, inArray, isNull, notExists, sql } from "drizzle-orm";
-import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import type pg from "pg";
 import {
   approvals,
   items,
   keyRequests,
-  limitChanges,
   orderRequests,
-  pauseRequests,
+  commandRequests,
   receipts,
   registrations,
   requestOutcomes,
@@ -23,8 +22,8 @@ import {
 import { reportedEnv, type Env } from "../env.ts";
 import type { Json } from "../json.ts";
 import type { Holder, LibraryKey } from "../library.ts";
+import type { CommandReply, Panel } from "@sunshine/signer/contracts";
 import type { HeldRequest, Outcome } from "../requests.ts";
-import type { LimitChange, LimitRow, Tunable } from "../limits.ts";
 import type { AccountRow } from "../run-board.ts";
 import type { ItemStore } from "./db.ts";
 
@@ -118,25 +117,11 @@ export interface RecentOrder {
   fill: { size: string; avg_price: string } | null;
 }
 
-/** A strategy's equity at one instant, as its host's risk monitor sampled it. */
+/** A strategy's equity at one instant, as its warden sampled it. */
 export interface EquityPoint {
   strategy: string;
   ts: string;
   equity: string;
-}
-
-/** One change of a trading state, as `trading_state_history` recorded it. */
-export interface StateChange {
-  ts: string;
-  state: string;
-  reason: string;
-  /** A change of the row '*', which holds every strategy. */
-  all: boolean;
-  /**
-   * A human's request the supervisor carried out (request_outcomes): a pause or resume of new
-   * positions, or a close. Null for a change of the trading state.
-   */
-  act: "pause" | "resume" | "close" | null;
 }
 
 /** An order the human approved that the signer still holds before placing it (#72). */
@@ -161,13 +146,6 @@ export interface RegistrationRow {
   submittedAt: string;
   /** The latest receipt the signer wrote about it; null until it decided anything. */
   decision: { status: string; detail?: string; hold_ends?: string } | null;
-}
-
-/** A strategy the engine has tightened (`*` is every strategy), as the main database has it. */
-export interface TradingStateRow {
-  strategy: string;
-  state: "HALTED" | "REDUCING";
-  reason: string;
 }
 
 /** What a verifier said about its approval passkey at start; null when it has not said. */
@@ -206,7 +184,6 @@ export interface ConsoleTables {
   insertEnableRequest(strategy: string, manifest: string, agent: string): Promise<void>;
   enableRequests(): Promise<EnableRequestRow[]>;
   storedBy(agent: string): Promise<number>;
-  riskFile(name: string): Promise<{ name: string; hash: string; text: string } | null>;
 
   pending(): Promise<PendingItem[]>;
   /**
@@ -238,29 +215,21 @@ export interface ConsoleTables {
     a: Assertion,
   ): Promise<void>;
   insertRegistration(id: string, strategy: string, body: Json, a: Assertion): Promise<void>;
-  /** The engine's trading states other than ACTIVE. */
-  tightened(): Promise<TradingStateRow[]>;
   /** What the signer last published about itself; null before it ever has. */
   signerStatus(): Promise<SignerStatusRow | null>;
   /** The approval passkey the supervisor and the signer each say they were deployed with. */
   approvalPasskeys(): Promise<{ engine: PasskeyReport; signer: PasskeyReport }>;
   insertResume(id: string, target: string, body: Json, a: Assertion): Promise<void>;
-  /** Whether the strategy's new positions are paused (the supervisor writes the row, #72). */
-  paused(strategy: string): Promise<boolean>;
-  insertPauseRequest(id: string, strategy: string, body: Json, a: Assertion): Promise<void>;
+  /** What the strategy last declared of its commands and status lines; null before it did. */
+  panel(strategy: string): Promise<Panel | null>;
+  insertCommandRequest(id: string, strategy: string, body: Json, a: Assertion): Promise<void>;
   /** An undo of a request in its hold; a request undone already keeps its first undo. */
   insertUndo(request: string, by: string): Promise<void>;
   /**
-   * The strategy's latest pause, resume and close requests and engine resumes, newest first, at most `limit`, each
-   * with what the signer and the supervisor said became of it (request_outcomes).
+   * The strategy's latest command presses, newest first, at most `limit`, each with what the
+   * supervisor said became of it (request_outcomes) and the strategy's answer.
    */
   latestRequests(strategy: string, limit: number): Promise<HeldRequest[]>;
-  /** A change to a tunable limit (#72); `a` is null for an unsigned lowering. */
-  insertLimitChange(id: string, strategy: string, body: Json, a: Assertion | null): Promise<void>;
-  /** The limits set on the strategy's parameter page, as the supervisor keeps them. */
-  limitsSet(strategy: string): Promise<Omit<LimitRow, "cap">[]>;
-  /** The strategy's latest limit changes, newest first, with what the supervisor said of each. */
-  latestLimitChanges(strategy: string, limit: number): Promise<LimitChange[]>;
   /** The strategy's latest registration, with the signer's latest receipt about it. */
   latestRegistration(strategy: string): Promise<RegistrationRow | null>;
   /** The signer's latest receipt naming a registration; null before it decided anything. */
@@ -297,12 +266,6 @@ export interface ConsoleTables {
 
   /** Each strategy's account as its host last published it. */
   accounts(): Promise<AccountRow[]>;
-  /**
-   * The opens the signer accepted on a UTC day (`YYYY-MM-DD`), by strategy: an `accepted`
-   * receipt, on its own day, of an item whose order is an open or a reprice of one. The
-   * signer's own count for the orders-per-day cap (`Signer.count`).
-   */
-  opensAcceptedOn(day: string): Promise<Record<string, number>>;
   /** The latest orders, one row each with its latest receipt, of one strategy or of all. */
   recentOrders(limit: number, strategy?: string): Promise<RecentOrder[]>;
   /**
@@ -312,10 +275,6 @@ export interface ConsoleTables {
   equitySince(since: string, stepSecs: number, strategy?: string): Promise<EquityPoint[]>;
   /** Each strategy's first equity sample at or after an instant. */
   equityAt(since: string): Promise<Record<string, string>>;
-  /** Each change of the strategy's trading state and of the row '*', newest first. */
-  stateChanges(strategy: string, limit: number): Promise<StateChange[]>;
-  /** The strategy's pauses, resumes and closes the supervisor carried out, newest first. */
-  requestChanges(strategy: string, limit: number): Promise<StateChange[]>;
 }
 
 const iso = (t: Date | string | null): string =>
@@ -667,14 +626,6 @@ export class PgConsoleTables implements ConsoleTables {
     return Number(r?.n ?? 0);
   }
 
-  async riskFile(name: string) {
-    const [r] = await this.rows<{ name: string; hash: string; text: string }>(
-      "SELECT name, hash, text FROM risk_files WHERE name = $1",
-      [name],
-    );
-    return r ?? null;
-  }
-
   // The item store ------------------------------------------------------------------------
 
   async pending(): Promise<PendingItem[]> {
@@ -791,12 +742,6 @@ export class PgConsoleTables implements ConsoleTables {
       .values({ id, role: slot, recipient, body, envelope, ...a });
   }
 
-  async tightened(): Promise<TradingStateRow[]> {
-    return this.rows<TradingStateRow>(
-      "SELECT strategy, state, reason FROM trading_state WHERE state IN ('HALTED', 'REDUCING') ORDER BY strategy",
-    );
-  }
-
   async signerStatus(): Promise<SignerStatusRow | null> {
     const [row] = await this.store
       .select({ state: signerStatus.state, reason: signerStatus.reason })
@@ -821,13 +766,16 @@ export class PgConsoleTables implements ConsoleTables {
     await this.store.insert(resumes).values({ id, target, body, ...a });
   }
 
-  async paused(strategy: string): Promise<boolean> {
-    const rows = await this.rows("SELECT 1 FROM strategy_pause WHERE strategy = $1", [strategy]);
-    return rows.length > 0;
+  async panel(strategy: string): Promise<Panel | null> {
+    const [r] = await this.rows<{ panel: Panel }>(
+      "SELECT panel FROM strategy_panels WHERE strategy = $1",
+      [strategy],
+    );
+    return r?.panel ?? null;
   }
 
-  async insertPauseRequest(id: string, strategy: string, body: Json, a: Assertion) {
-    await this.store.insert(pauseRequests).values({ id, strategy, body, ...a });
+  async insertCommandRequest(id: string, strategy: string, body: Json, a: Assertion) {
+    await this.store.insert(commandRequests).values({ id, strategy, body, ...a });
   }
 
   async insertUndo(request: string, by: string): Promise<void> {
@@ -839,54 +787,41 @@ export class PgConsoleTables implements ConsoleTables {
   }
 
   async latestRequests(strategy: string, limit: number): Promise<HeldRequest[]> {
-    const undone = (id: AnyPgColumn) =>
-      sql<boolean>`EXISTS (SELECT 1 FROM ${requestUndos} WHERE ${requestUndos.request} = ${id})`;
-    const [pauses, engineResumes] = await Promise.all([
-      this.store
-        .select({
-          id: pauseRequests.id,
-          at: pauseRequests.submittedAt,
-          action: sql<string>`${pauseRequests.body}->>'action'`,
-          undone: undone(pauseRequests.id),
-        })
-        .from(pauseRequests)
-        .where(eq(pauseRequests.strategy, strategy))
-        .orderBy(desc(pauseRequests.pos))
-        .limit(limit),
-      this.store
-        .select({ id: resumes.id, at: resumes.submittedAt, undone: undone(resumes.id) })
-        .from(resumes)
-        .where(
-          and(
-            eq(resumes.target, "engine"),
-            // A resume of every strategy (`*`) shows on each strategy's page too.
-            sql`${resumes.body}->>'strategy' IN (${strategy}, '*')`,
-          ),
-        )
-        .orderBy(desc(resumes.pos))
-        .limit(limit),
-    ]);
-    const held: Omit<HeldRequest, "outcomes">[] = [
-      ...pauses.map((r) => ({
-        id: r.id,
-        kind:
-          r.action === "resume"
-            ? ("resume" as const)
-            : r.action === "close"
-              ? ("close" as const)
-              : ("pause" as const),
-        at: r.at.toISOString(),
-        undone: r.undone,
-      })),
-      ...engineResumes.map((r) => ({
-        id: r.id,
-        kind: "engine_resume" as const,
-        at: r.at.toISOString(),
-        undone: r.undone,
-      })),
-    ];
-    const latest = held.sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).slice(0, limit);
-    return this.withOutcomes(latest);
+    const presses = await this.store
+      .select({
+        id: commandRequests.id,
+        at: commandRequests.submittedAt,
+        body: commandRequests.body,
+        undone: sql<boolean>`EXISTS (SELECT 1 FROM ${requestUndos} WHERE ${requestUndos.request} = ${commandRequests.id})`,
+      })
+      .from(commandRequests)
+      .where(eq(commandRequests.strategy, strategy))
+      .orderBy(desc(commandRequests.pos))
+      .limit(limit);
+    // The strategy's answers are in the main database, where its warden writes them.
+    const answers =
+      presses.length === 0
+        ? []
+        : await this.rows<{ request: string; reply: CommandReply }>(
+            "SELECT request, reply FROM strategy_commands " +
+              "WHERE request = ANY($1) AND reply IS NOT NULL",
+            [presses.map((p) => p.id)],
+          );
+    const reply = new Map(answers.map((a) => [a.request, a.reply]));
+    return this.withOutcomes(
+      presses.map((p) => {
+        const b = p.body as { command: string; data: string | null; text: string };
+        return {
+          id: p.id,
+          command: b.command,
+          data: b.data,
+          text: b.text,
+          at: p.at.toISOString(),
+          undone: p.undone,
+          reply: reply.get(p.id) ?? null,
+        };
+      }),
+    );
   }
 
   /** What the signer and the supervisor each reported became of these requests. */
@@ -923,52 +858,6 @@ export class PgConsoleTables implements ConsoleTables {
       }
       return { ...r, outcomes };
     });
-  }
-
-  /**
-   * A human's change to one limit (#77): unsigned for a lowering, which the supervisor
-   * applies at once, or with the passkey's assertion for a raise, which it verifies and holds.
-   */
-  async insertLimitChange(id: string, strategy: string, body: Json, a: Assertion | null) {
-    await this.store.insert(limitChanges).values({ id, strategy, body, ...(a ?? {}) });
-  }
-
-  async limitsSet(strategy: string): Promise<Omit<LimitRow, "cap">[]> {
-    const rows = await this.rows<{ limit: Tunable; value: string; set_at: Date }>(
-      'SELECT "limit", value, set_at FROM strategy_limits WHERE strategy = $1',
-      [strategy],
-    );
-    return rows.map((r) => ({ limit: r.limit, inForce: r.value, setAt: iso(r.set_at) }));
-  }
-
-  /** One strategy's latest limit changes, newest first, with what the supervisor said of each. */
-  async latestLimitChanges(strategy: string, limit: number): Promise<LimitChange[]> {
-    const rows = await this.store
-      .select({
-        id: limitChanges.id,
-        at: limitChanges.submittedAt,
-        body: limitChanges.body,
-        signed: sql<boolean>`${limitChanges.signature} IS NOT NULL`,
-        undone: sql<boolean>`EXISTS (SELECT 1 FROM ${requestUndos} WHERE ${requestUndos.request} = ${limitChanges.id})`,
-      })
-      .from(limitChanges)
-      .where(eq(limitChanges.strategy, strategy))
-      .orderBy(desc(limitChanges.pos))
-      .limit(limit);
-    return this.withOutcomes(
-      rows.map((r) => {
-        const body = r.body as { limit: Tunable; value: string };
-        return {
-          id: r.id,
-          kind: "limit" as const,
-          at: r.at.toISOString(),
-          undone: r.undone,
-          limit: body.limit,
-          value: body.value,
-          signed: r.signed,
-        };
-      }),
-    );
   }
 
   async insertRegistration(id: string, strategy: string, body: Json, a: Assertion) {
@@ -1146,27 +1035,6 @@ export class PgConsoleTables implements ConsoleTables {
     }));
   }
 
-  async opensAcceptedOn(day: string): Promise<Record<string, number>> {
-    // A reprice names its parent; the chain ends at the order it reprices. Bounded, so a
-    // malformed chain cannot loop.
-    const result = await this.store.execute(sql`
-      WITH RECURSIVE accepted AS (
-        SELECT body ->> 'item' AS item FROM receipts
-        WHERE body ->> 'status' = 'accepted' AND left(body ->> 'ts', 10) = ${day}
-      ), chain AS (
-        SELECT i.strategy, i.body -> 'action' AS action, 0 AS depth
-        FROM accepted a JOIN items i ON i.id = a.item
-        UNION ALL
-        SELECT c.strategy, p.body -> 'action', c.depth + 1
-        FROM chain c JOIN items p ON p.id = c.action ->> 'parent'
-        WHERE c.action ->> 'kind' = 'reprice' AND c.depth < 100
-      )
-      SELECT strategy, count(*)::int AS n FROM chain
-      WHERE action ->> 'kind' = 'open' GROUP BY strategy`);
-    const rows = result.rows as { strategy: string; n: number }[];
-    return Object.fromEntries(rows.map((r) => [r.strategy, r.n]));
-  }
-
   async recentOrders(limit: number, strategy?: string): Promise<RecentOrder[]> {
     const only = strategy === undefined ? sql`` : sql`WHERE i.strategy = ${strategy}`;
     // The latest receipt of each item, newest items first; then the item's order (or, for a
@@ -1236,49 +1104,5 @@ export class PgConsoleTables implements ConsoleTables {
       [since],
     );
     return Object.fromEntries(rows.map((r) => [r.strategy, r.equity]));
-  }
-
-  async stateChanges(strategy: string, limit: number): Promise<StateChange[]> {
-    const rows = await this.rows<{ strategy: string; ts: Date; state: string; reason: string }>(
-      "SELECT strategy, changed_at AS ts, state, reason FROM trading_state_history " +
-        "WHERE strategy IN ($1, '*') ORDER BY pos DESC LIMIT $2",
-      [strategy, limit],
-    );
-    return rows.map((r) => ({
-      ts: iso(r.ts),
-      state: r.state,
-      reason: r.reason,
-      all: r.strategy === "*",
-      act: null,
-    }));
-  }
-
-  async requestChanges(strategy: string, limit: number): Promise<StateChange[]> {
-    // An engine resume is left out: the trading state's own change already records it.
-    const rows = await this.store
-      .select({
-        at: requestOutcomes.at,
-        action: sql<string | null>`${pauseRequests.body}->>'action'`,
-      })
-      .from(requestOutcomes)
-      .leftJoin(pauseRequests, eq(pauseRequests.id, requestOutcomes.request))
-      .where(
-        and(
-          eq(requestOutcomes.strategy, strategy),
-          eq(requestOutcomes.writer, "supervisor"),
-          eq(requestOutcomes.outcome, "applied"),
-          sql`${pauseRequests.id} IS NOT NULL`,
-        ),
-      )
-      .orderBy(desc(requestOutcomes.pos))
-      .limit(limit);
-    return rows.map((r) => ({
-      ts: r.at.toISOString(),
-      state: "",
-      // Every request the console stores is signed with the human's passkey.
-      reason: "通行密钥",
-      all: false,
-      act: r.action === "close" ? "close" : r.action === "resume" ? "resume" : "pause",
-    }));
   }
 }

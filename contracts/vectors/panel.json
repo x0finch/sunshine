@@ -269,9 +269,7 @@
           {
             "command": "leverage",
             "description": "杠杆",
-            "inline_keyboard": [
-              []
-            ],
+            "inline_keyboard": [[]],
             "current": "1"
           }
         ],

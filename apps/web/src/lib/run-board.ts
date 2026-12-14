@@ -1,12 +1,13 @@
 // The run board: how each live strategy is doing, from facts already in the databases. The
-// account is what the strategy's host last published (`strategy_accounts`), the trading state
-// is the engine's (`trading_state`, where `*` is every strategy), today's orders are the
-// signer's own measure. Nothing here decides anything an order depends on: the gate and the
-// signer check every order themselves.
-import { parse } from "yaml";
+// account is what the strategy's host last published (`strategy_accounts`). Nothing here decides
+// anything an order depends on: every order waits for a human's passkey at the signer.
 import type { Env } from "./env";
 
-export type Trading = "ACTIVE" | "REDUCING" | "HALTED";
+/**
+ * How often a strategy's host publishes its account (`PUBLISH_EVERY` in the engine's
+ * `arb/hosted/beside.py`): two intervals without a word and the board says its heartbeat is lost.
+ */
+export const PUBLISH_SECS = 60;
 
 export interface AccountRow {
   strategy: string;
@@ -15,12 +16,6 @@ export interface AccountRow {
   equity: string | null;
   marginRatio: string | null;
   positions: { instrument: string; contracts: string }[];
-}
-
-export interface TightenedRow {
-  strategy: string;
-  state: "HALTED" | "REDUCING";
-  reason: string;
 }
 
 /** A strategy put live, with what its approved version allows. */
@@ -34,22 +29,12 @@ export interface LiveStrategy {
   running: boolean;
   /** The strategy's state word, for one that does not run yet. */
   waiting: string | null;
-  /** The limits in force (set on its parameter page, else the risk file's caps). */
-  limits: { maxOrdersPerDay: number } | null;
-  /** How often its host publishes the account (`sample_interval_secs` of its risk file). */
+  /** How often its host publishes the account. */
   publishSecs: number | null;
   /** The approved version's hash, for its review page; null without one. */
   version?: string | null;
   /** Not live yet: a human approved it and the signer holds it for the hold period. */
   held?: boolean;
-}
-
-export interface Usage {
-  label: "今日开单";
-  used: number;
-  cap: number;
-  /** At or past `WARN_AT` of the cap. */
-  near: boolean;
 }
 
 export interface Heartbeat {
@@ -65,9 +50,6 @@ export interface RunRow {
   id: string;
   name: string;
   env: Env;
-  trading: Trading;
-  /** The engine's reason for a tightened state. */
-  reason: string | null;
   running: boolean;
   waiting: string | null;
   version: string | null;
@@ -77,7 +59,6 @@ export interface RunRow {
   equity: string | null;
   marginRatio: string | null;
   heartbeat: Heartbeat;
-  usage: Usage[];
   /** Equity now less the first sample since local midnight; null without both. */
   today: number | null;
   /** Hourly equity over the last 7 days, oldest first. */
@@ -85,8 +66,6 @@ export interface RunRow {
 }
 
 export interface Board {
-  /** The global state: every strategy at once. Null while it is ACTIVE. */
-  global: TightenedRow | null;
   figures: {
     /** Sum of the equity published; null when no strategy has published any. */
     equity: number | null;
@@ -95,23 +74,8 @@ export interface Board {
     running: number;
     total: number;
     contracts: number;
-    /** Strategies not ACTIVE, the global state included. */
-    notActive: number;
   };
   rows: RunRow[];
-}
-
-export const WARN_AT = 0.8;
-
-const ORDER: Record<Trading, number> = { HALTED: 0, REDUCING: 1, ACTIVE: 3 };
-
-/** The tighter of the strategy's own state and the global one. */
-function tradingOf(
-  own: TightenedRow | undefined,
-  global: TightenedRow | null,
-): TightenedRow | null {
-  const rank = (t: TightenedRow | null | undefined) => (t ? ORDER[t.state] : ORDER.ACTIVE);
-  return rank(global) < rank(own) ? global : (own ?? null);
 }
 
 export function heartbeat(
@@ -127,36 +91,16 @@ export function heartbeat(
 export const heldContracts = (positions: { contracts: string }[]) =>
   positions.reduce((sum, p) => sum + Math.abs(Number(p.contracts) || 0), 0);
 
-function usageOf(limits: LiveStrategy["limits"], ordersToday: number): Usage[] {
-  if (limits === null) return [];
-  const rows: Usage[] = [];
-  const add = (label: Usage["label"], used: number, cap: number) => {
-    if (!Number.isFinite(cap) || cap <= 0) return;
-    rows.push({ label, used, cap, near: used >= cap * WARN_AT });
-  };
-  add("今日开单", ordersToday, limits.maxOrdersPerDay);
-  return rows;
-}
-
-/** The usage nearest its cap, for a row that shows one. */
-export const fullest = (u: Usage[]): Usage | null =>
-  u.reduce<Usage | null>((a, b) => (a === null || b.used / b.cap > a.used / a.cap ? b : a), null);
-
 export function runBoard(input: {
   strategies: LiveStrategy[];
   accounts: AccountRow[];
-  tightened: TightenedRow[];
-  /** Opens the signer accepted on the current UTC day, by strategy. */
-  ordersToday: Record<string, number>;
   /** Each strategy's first equity sample since local midnight. */
   opening?: Record<string, string>;
   /** Equity samples of the last 7 days, one an hour, oldest first. */
   trend?: { strategy: string; equity: string }[];
   now: number;
 }): Board {
-  const global = input.tightened.find((t) => t.strategy === "*") ?? null;
   const accounts = new Map(input.accounts.map((a) => [a.strategy, a]));
-  const own = new Map(input.tightened.map((t) => [t.strategy, t]));
   const trends = new Map<string, number[]>();
   for (const p of input.trend ?? []) {
     const line = trends.get(p.strategy) ?? [];
@@ -167,13 +111,10 @@ export function runBoard(input: {
     const account = accounts.get(s.id);
     const positions = account?.positions ?? [];
     const contracts = heldContracts(positions);
-    const t = tradingOf(own.get(s.id), global);
     return {
       id: s.id,
       name: s.name ?? s.id,
       env: s.env ?? "demo",
-      trading: t?.state ?? "ACTIVE",
-      reason: t?.reason ?? null,
       running: s.running,
       waiting: s.waiting,
       version: s.version ?? null,
@@ -184,15 +125,12 @@ export function runBoard(input: {
       heartbeat: s.running
         ? heartbeat(account, s.publishSecs, input.now)
         : heartbeat(undefined, null, 0),
-      usage: usageOf(s.limits, input.ordersToday[s.id] ?? 0),
       today: change(account?.equity ?? null, input.opening?.[s.id]),
       trend: trends.get(s.id) ?? [],
     };
   });
-  // What needs the human first: halted, reducing, a host that stopped; then the biggest loss
-  // today, then by name.
-  const rank = (r: RunRow) =>
-    r.trading !== "ACTIVE" ? ORDER[r.trading] : r.heartbeat.lost ? 2 : 3;
+  // What needs the human first: a host that stopped; then the biggest loss today, then by name.
+  const rank = (r: RunRow) => (r.heartbeat.lost ? 0 : 1);
   const loss = (r: RunRow) => r.today ?? Number.POSITIVE_INFINITY;
   rows.sort(
     (a, b) =>
@@ -203,7 +141,6 @@ export function runBoard(input: {
   const changes = rows.map((r) => r.today).filter((c): c is number => c !== null);
   const equities = rows.map((r) => r.equity).filter((e): e is string => e !== null);
   return {
-    global,
     figures: {
       equity: equities.length === 0 ? null : equities.reduce((s, e) => s + Number(e), 0),
       today: changes.length === 0 ? null : changes.reduce((s, c) => s + c, 0),
@@ -211,7 +148,6 @@ export function runBoard(input: {
       running: rows.filter((r) => r.running && r.heartbeat.reported && !r.heartbeat.lost).length,
       total: rows.length,
       contracts: rows.reduce((s, r) => s + r.contracts, 0),
-      notActive: rows.filter((r) => r.trading !== "ACTIVE").length,
     },
     rows,
   };
@@ -231,36 +167,13 @@ export interface Need {
   at: string | null;
 }
 
-export const TRADING_WORD: Record<Trading, string> = {
-  ACTIVE: "正常",
-  REDUCING: "只减仓",
-  HALTED: "已停止交易",
-};
-
 export function needs(
   board: Board,
   waiting: { orders: { id: string; title: string; at: string }[]; versions: number },
 ): Need[] {
   const out: Need[] = [];
-  if (board.global !== null) {
-    out.push({
-      key: "global",
-      tone: board.global.state === "HALTED" ? "bad" : "warn",
-      title: `全部策略${TRADING_WORD[board.global.state]}，${board.global.reason}`,
-      to: { kind: "strategies" },
-      at: null,
-    });
-  }
   for (const r of board.rows) {
-    if (r.trading !== "ACTIVE" && board.global === null) {
-      out.push({
-        key: `state:${r.id}`,
-        tone: r.trading === "HALTED" ? "bad" : "warn",
-        title: `${r.name} ${TRADING_WORD[r.trading]}${r.reason ? `，${r.reason}` : ""}`,
-        to: { kind: "strategies" },
-        at: null,
-      });
-    } else if (r.heartbeat.lost) {
+    if (r.heartbeat.lost) {
       out.push({
         key: `beat:${r.id}`,
         tone: "bad",
@@ -289,18 +202,6 @@ export function needs(
     });
   }
   return out;
-}
-
-/** `sample_interval_secs` of a risk file's text: how often its host publishes the account. */
-export function publishSecsOf(riskText: string | null): number | null {
-  if (riskText === null) return null;
-  let n: unknown;
-  try {
-    n = (parse(riskText) as { sample_interval_secs?: unknown } | null)?.sample_interval_secs;
-  } catch {
-    return null;
-  }
-  return typeof n === "number" && Number.isInteger(n) && n > 0 ? n : null;
 }
 
 /** What an item's order does, as the run pages name it. */
@@ -340,13 +241,11 @@ export function beatText(h: Heartbeat): string {
   return `${Math.floor(h.ageSecs / 3600)} 小时前`;
 }
 
-/** A strategy's state on the board: the engine's first, then whether its host is alive. */
+/** A strategy's state on the board: whether it runs and its host is alive. */
 export function runState(r: RunRow): {
   tone: "danger" | "warning" | "neutral" | "success";
   word: string;
 } {
-  if (r.trading !== "ACTIVE")
-    return { tone: r.trading === "HALTED" ? "danger" : "warning", word: TRADING_WORD[r.trading] };
   if (!r.running) return { tone: "neutral", word: r.waiting ?? "未运行" };
   if (!r.heartbeat.reported) return { tone: "warning", word: "未上报" };
   if (r.heartbeat.lost) return { tone: "danger", word: "心跳中断" };
@@ -380,6 +279,16 @@ export function amount(value: number | string | null): string {
   if (value === null) return "—";
   const n = typeof value === "number" ? value : Number(value);
   return Number.isFinite(n) ? BTC.format(n) : "—";
+}
+
+/**
+ * A margin ratio as a percentage to two decimals ("12.5" is "1250.00%"), as the venue's own
+ * screens show it; "—" when there is none.
+ */
+export function marginPercent(ratio: string | null): string {
+  if (ratio === null) return "—";
+  const n = Number(ratio);
+  return Number.isFinite(n) ? `${(n * 100).toFixed(2)}%` : "—";
 }
 
 /** A change to 4 decimals with its sign and without its unit; "—" when there is none. */

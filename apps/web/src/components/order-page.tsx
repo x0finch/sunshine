@@ -29,8 +29,6 @@ export interface OrderPageProps {
   version: number | null;
   env: string | null;
   subaccount: string | null;
-  /** The opens today against the cap, as the risk limits count them; null when not known. */
-  risk: string | null;
   /** The position it moves, before and after; null when not known. */
   position: string | null;
   stage: OrderStage;
@@ -68,7 +66,6 @@ export function OrderPage(p: OrderPageProps) {
         </Prop>
         {p.subaccount !== null && <Prop label="子账户">{p.subaccount}</Prop>}
         {p.position !== null && <Prop label="持仓">{p.position}</Prop>}
-        {p.risk !== null && <Prop label="风控">{p.risk}</Prop>}
       </Props>
       <ActivityList items={p.activity} now={p.now} />
       <OrderActions {...p} />

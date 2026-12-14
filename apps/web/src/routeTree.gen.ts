@@ -24,7 +24,6 @@ import { Route as AuthedManifestHashRouteImport } from './routes/_authed/manifes
 import { Route as AuthedRunIdRouteImport } from './routes/_authed/run.$id'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
 import { Route as AuthedManifestHashEnableRouteImport } from './routes/_authed/manifest.$hash_.enable'
-import { Route as AuthedRunIdLimitsRouteImport } from './routes/_authed/run.$id_.limits'
 import { Route as AuthedRunIdOrdersRouteImport } from './routes/_authed/run.$id_.orders'
 
 const AuthedRoute = AuthedRouteImport.update({
@@ -102,11 +101,6 @@ const AuthedManifestHashEnableRoute =
     path: '/manifest/$hash/enable',
     getParentRoute: () => AuthedRoute,
   } as any)
-const AuthedRunIdLimitsRoute = AuthedRunIdLimitsRouteImport.update({
-  id: '/run/$id_/limits',
-  path: '/run/$id/limits',
-  getParentRoute: () => AuthedRoute,
-} as any)
 const AuthedRunIdOrdersRoute = AuthedRunIdOrdersRouteImport.update({
   id: '/run/$id_/orders',
   path: '/run/$id/orders',
@@ -128,7 +122,6 @@ export interface FileRoutesByFullPath {
   '/run/$id': typeof AuthedRunIdRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/manifest/$hash/enable': typeof AuthedManifestHashEnableRoute
-  '/run/$id/limits': typeof AuthedRunIdLimitsRoute
   '/run/$id/orders': typeof AuthedRunIdOrdersRoute
 }
 export interface FileRoutesByTo {
@@ -146,7 +139,6 @@ export interface FileRoutesByTo {
   '/run/$id': typeof AuthedRunIdRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/manifest/$hash/enable': typeof AuthedManifestHashEnableRoute
-  '/run/$id/limits': typeof AuthedRunIdLimitsRoute
   '/run/$id/orders': typeof AuthedRunIdOrdersRoute
 }
 export interface FileRoutesById {
@@ -166,7 +158,6 @@ export interface FileRoutesById {
   '/_authed/run/$id': typeof AuthedRunIdRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/_authed/manifest/$hash_/enable': typeof AuthedManifestHashEnableRoute
-  '/_authed/run/$id_/limits': typeof AuthedRunIdLimitsRoute
   '/_authed/run/$id_/orders': typeof AuthedRunIdOrdersRoute
 }
 export interface FileRouteTypes {
@@ -186,7 +177,6 @@ export interface FileRouteTypes {
     | '/run/$id'
     | '/api/auth/$'
     | '/manifest/$hash/enable'
-    | '/run/$id/limits'
     | '/run/$id/orders'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -204,7 +194,6 @@ export interface FileRouteTypes {
     | '/run/$id'
     | '/api/auth/$'
     | '/manifest/$hash/enable'
-    | '/run/$id/limits'
     | '/run/$id/orders'
   id:
     | '__root__'
@@ -223,7 +212,6 @@ export interface FileRouteTypes {
     | '/_authed/run/$id'
     | '/api/auth/$'
     | '/_authed/manifest/$hash_/enable'
-    | '/_authed/run/$id_/limits'
     | '/_authed/run/$id_/orders'
   fileRoutesById: FileRoutesById
 }
@@ -341,13 +329,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthedManifestHashEnableRouteImport
       parentRoute: typeof AuthedRoute
     }
-    '/_authed/run/$id_/limits': {
-      id: '/_authed/run/$id_/limits'
-      path: '/run/$id/limits'
-      fullPath: '/run/$id/limits'
-      preLoaderRoute: typeof AuthedRunIdLimitsRouteImport
-      parentRoute: typeof AuthedRoute
-    }
     '/_authed/run/$id_/orders': {
       id: '/_authed/run/$id_/orders'
       path: '/run/$id/orders'
@@ -370,7 +351,6 @@ interface AuthedRouteChildren {
   AuthedManifestHashRoute: typeof AuthedManifestHashRoute
   AuthedRunIdRoute: typeof AuthedRunIdRoute
   AuthedManifestHashEnableRoute: typeof AuthedManifestHashEnableRoute
-  AuthedRunIdLimitsRoute: typeof AuthedRunIdLimitsRoute
   AuthedRunIdOrdersRoute: typeof AuthedRunIdOrdersRoute
 }
 
@@ -386,7 +366,6 @@ const AuthedRouteChildren: AuthedRouteChildren = {
   AuthedManifestHashRoute: AuthedManifestHashRoute,
   AuthedRunIdRoute: AuthedRunIdRoute,
   AuthedManifestHashEnableRoute: AuthedManifestHashEnableRoute,
-  AuthedRunIdLimitsRoute: AuthedRunIdLimitsRoute,
   AuthedRunIdOrdersRoute: AuthedRunIdOrdersRoute,
 }
 

@@ -1,64 +1,49 @@
-// A live strategy's operator actions (#72): pause or resume new positions, resume trading, and
-// close now, which pauses opening and has the strategy send its closes, each an order the human
-// approves like any other (#77). Each is signed with the passkey once, stored for the signer and the supervisor,
-// and held by them for the hold period; during the hold its pill counts down and undoes it, with
-// no signature. Once this console's estimate of the hold has run out, the pill says whom it waits
-// for until the signer and the supervisor say what became of it (request_outcomes), and a line
-// under the pills shows what each said about the latest request. The page never writes the
-// engine's rows: it only stores the request.
+// A live strategy's 操作 menu (#86): the platform's default commands (pause or resume opens, close
+// now), then the strategy's own, each a submenu of its buttons with the one in force marked.
+// Every press is signed with the passkey once and stored for the supervisor, which holds it; in
+// the hold a pill beside the menu counts down and undoes it, with no signature. Once this
+// console's estimate of the hold has run out, the pill says whom it waits for until the supervisor
+// says what became of it, and a line under the menu shows that and the strategy's answer. A new
+// set of buttons in the answer is offered under it, each a press like any other. The page never
+// writes the engine's rows and never judges a command: it only stores the press.
 import { Button, StatefulButton } from "@sunshine/ui/components/motion/button";
-import { cn } from "@sunshine/ui/lib/utils";
-import { Fingerprint } from "@sunshine/ui/icons";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
+} from "@sunshine/ui/components/motion/dropdown-menu";
+import { ChevronDown, Fingerprint } from "@sunshine/ui/icons";
 import { useRouter } from "@tanstack/react-router";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Dialog, DialogView } from "@/components/dialog";
-import { Instrument } from "@/components/instrument";
 import { Row, Rows } from "@/components/rows";
+import { menuOf, pressOf, type MenuEntry, type Panel, type Press } from "@/lib/commands";
 import type { Json } from "@/lib/json";
 import {
-  buildPauseRequest,
-  closing,
+  buildCommandRequest,
   type HeldRequest,
   outcomeLine,
-  REQUEST_WORD,
   stage,
-  type Stage,
   waitingWord,
 } from "@/lib/requests";
-import { buildEngineResume } from "@/lib/resume";
-import type { Trading } from "@/lib/run-board";
-import { submitPauseRequest, submitResume, undoRequest } from "@/lib/server/console-fns";
+import { submitCommandRequest, undoRequest } from "@/lib/server/console-fns";
 import { passkeyOver, useAction } from "@/lib/use-action";
 
-export interface Controls {
-  paused: boolean;
+export interface Commands {
+  /** What the strategy last declared; null before it declared anything. */
+  panel: Panel | null;
   holdSecs: number;
   requests: HeldRequest[];
   /** The server's clock at the read. */
   now: string;
 }
-
-type Ask = "pause" | "resume" | "trade" | "close";
-
-const TITLE: Record<Ask, string> = {
-  pause: "暂停开仓？",
-  resume: "恢复开仓？",
-  trade: "恢复交易？",
-  close: "立刻平仓并暂停开仓？",
-};
-const PILL: Record<Ask, string> = {
-  pause: "暂停开仓",
-  resume: "恢复开仓",
-  trade: "恢复交易",
-  close: "立刻平仓",
-};
-/** Which pill a held request counts down on; a limit change has none (the parameters tab). */
-const SLOT: Partial<Record<HeldRequest["kind"], "left" | "close">> = {
-  pause: "left",
-  resume: "left",
-  engine_resume: "left",
-  close: "close",
-};
 
 /**
  * The server's clock now, ticking each second, from its offset to this browser's at the last
@@ -79,40 +64,64 @@ export function useServerNow(read: string): number {
   return clock?.read === read ? clock.now : Date.parse(read);
 }
 
-export function RunControls(props: {
+function Entry(props: { e: MenuEntry; onPress: (p: Press) => void; disabled: boolean }) {
+  const { e } = props;
+  if (e.kind === "item")
+    return (
+      <DropdownMenuItem
+        tone={e.destructive ? "destructive" : "default"}
+        disabled={props.disabled}
+        onSelect={() => props.onPress(e.press)}
+      >
+        {e.label}
+      </DropdownMenuItem>
+    );
+  return (
+    <DropdownMenuSub>
+      <DropdownMenuSubTrigger disabled={props.disabled} textValue={e.label}>
+        {e.label}
+        {e.current !== null && <span className="ml-auto text-muted-foreground">{e.current}</span>}
+      </DropdownMenuSubTrigger>
+      <DropdownMenuSubContent className="w-40">
+        <DropdownMenuRadioGroup
+          value={e.currentData ?? ""}
+          onValueChange={(data) => {
+            const c = e.choices.find((x) => x.data === data);
+            if (c !== undefined) props.onPress(c.press);
+          }}
+        >
+          {e.choices.map((c) => (
+            <DropdownMenuRadioItem key={c.data} value={c.data} closeOnSelect>
+              {c.label}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuSubContent>
+    </DropdownMenuSub>
+  );
+}
+
+export function CommandMenu(props: {
   strategy: string;
   /** What a person calls it. */
   name?: string;
-  trading: Trading;
-  reason: string | null;
-  /** What a resume of trading names: the strategy, or `*` when the global state tightened it. */
-  resumeOf: string;
-  positions: { instrument: string; contracts: string }[];
-  /** When the host last reported the positions shown, as an ISO time; null if never. */
-  reportedAt: string | null;
-  controls: Controls;
-  /** The strategy's own pill (take off), after these on a wide screen. */
+  commands: Commands;
+  /** The strategy's own pill (take off), after the menu on a wide screen. */
   more?: ReactNode;
 }) {
-  const { strategy, trading, controls } = props;
+  const { strategy, commands } = props;
   const router = useRouter();
   const action = useAction();
-  const [ask, setAsk] = useState<Ask | null>(null);
-  const now = useServerNow(controls.now);
+  const [ask, setAsk] = useState<Press | null>(null);
+  const now = useServerNow(commands.now);
+  const menu = menuOf(commands.panel);
+  const described = new Map(
+    [...menu.defaults, ...menu.commands].map((e) => [e.command, e.label] as const),
+  );
 
-  // Requests come newest first: each pill follows the newest request of its own kind.
-  const latest = (slot: "left" | "close") =>
-    controls.requests.find((r) => SLOT[r.kind] === slot) ?? null;
-  const at = (slot: "left" | "close"): { r: HeldRequest; s: Stage } | null => {
-    const r = latest(slot);
-    return r === null ? null : { r, s: stage(r, controls.holdSecs, now) };
-  };
-  const slots = { left: at("left"), close: at("close") };
-  const left: Ask = trading !== "ACTIVE" ? "trade" : controls.paused ? "resume" : "pause";
-  const positions = props.positions.filter((p) => Number(p.contracts) !== 0);
-  const last = controls.requests[0] ?? null;
-  const reportedAt = props.reportedAt === null ? null : Date.parse(props.reportedAt);
-  const closeUnderWay = closing(slots.close?.r ?? null, reportedAt, now);
+  // Requests come newest first: the pill follows the newest press.
+  const last = commands.requests[0] ?? null;
+  const s = last === null ? null : stage(last, commands.holdSecs, now);
 
   // On a phone the strip is fixed above the navigation: the page pads its bottom by the strip's
   // height (--phone-strip, read in _authed.tsx), so its last row scrolls clear of it.
@@ -131,13 +140,18 @@ export function RunControls(props: {
     };
   }, []);
 
-  // When a hold ends, read again; while a request waits for its outcome, read again every few
-  // seconds, until the signer and the supervisor have said what became of it.
-  const holding = [slots.left, slots.close].filter((x) => x?.s.kind === "held").length;
-  const waiting = [slots.left, slots.close].some((x) => x?.s.kind === "waiting");
+  // When a hold ends, read again; while a press waits for its outcome or its answer, read again
+  // every few seconds.
+  const holding = s?.kind === "held";
+  const waiting =
+    s?.kind === "waiting" ||
+    (last !== null &&
+      last.reply === null &&
+      last.outcomes.supervisor?.outcome === "applied" &&
+      now - Date.parse(last.outcomes.supervisor.at) < 60_000);
   const was = useRef(holding);
   useEffect(() => {
-    if (holding < was.current) void router.invalidate();
+    if (was.current && !holding) void router.invalidate();
     was.current = holding;
   }, [holding, router]);
   useEffect(() => {
@@ -146,24 +160,15 @@ export function RunControls(props: {
     return () => clearInterval(timer);
   }, [waiting, router]);
 
-  const sign = (which: Ask) =>
+  const sign = (p: Press) =>
     action.run(
-      which,
+      "press",
       async (step) => {
-        if (which === "trade") {
-          if (trading === "ACTIVE") throw new Error("交易状态已变化，请刷新");
-          const r = await buildEngineResume(props.resumeOf, trading, props.reason ?? "");
-          const assertion = await passkeyOver(step, r.id);
-          await submitResume({
-            data: { resume: r as unknown as { [key: string]: Json }, assertion },
-          });
-        } else {
-          const r = await buildPauseRequest(strategy, which);
-          const assertion = await passkeyOver(step, r.id);
-          await submitPauseRequest({
-            data: { request: r as unknown as { [key: string]: Json }, assertion },
-          });
-        }
+        const r = await buildCommandRequest(strategy, p.command, p.data, p.text);
+        const assertion = await passkeyOver(step, r.id);
+        await submitCommandRequest({
+          data: { request: r as unknown as { [key: string]: Json }, assertion },
+        });
         setAsk(null);
         await router.invalidate();
       },
@@ -180,62 +185,87 @@ export function RunControls(props: {
       "sending",
     );
 
-  const pill = (slot: "left" | "close", which: Ask, disabled = false) => {
-    const h = slots[slot];
-    if (h?.s.kind === "held")
-      return (
-        <StatefulButton
-          variant="secondary"
-          {...action.button(`undo:${h.r.id}`)}
-          onClick={() => void undo(h.r)}
+  const busy = action.busy || s?.kind === "held" || s?.kind === "waiting";
+  const trigger = (
+    <DropdownMenu>
+      <DropdownMenuTrigger disabled={action.busy}>
+        <button
+          type="button"
+          className="group inline-flex h-10 items-center gap-1.5 rounded-full border border-border bg-card pr-4 pl-5 text-sm font-medium text-foreground outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring"
         >
-          撤销
-          <span className="font-mono tabular-nums text-muted-foreground">{`${h.s.left} s`}</span>
-        </StatefulButton>
-      );
-    if (h?.s.kind === "waiting")
-      return (
-        <Button variant="secondary" disabled>
-          {waitingWord(h.s.on)}
-        </Button>
-      );
-    if (slot === "close" && closeUnderWay)
-      return (
-        <Button variant="secondary" disabled>
-          平仓中
-        </Button>
-      );
-    return (
-      <Button
-        variant="secondary"
-        disabled={disabled || action.busy}
-        onClick={() => setAsk(which)}
-        className={cn(which === "close" && !disabled && "text-destructive")}
-      >
-        {PILL[which]}
-      </Button>
-    );
-  };
-
-  const pills = (
-    <>
-      {pill("left", left)}
-      {pill("close", "close", positions.length === 0)}
-    </>
+          操作
+          <ChevronDown aria-hidden className="size-4 text-muted-foreground" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent className="w-48">
+        {menu.defaults.map((e) => (
+          <Entry key={e.command} e={e} onPress={setAsk} disabled={busy} />
+        ))}
+        {menu.commands.length > 0 && <DropdownMenuSeparator />}
+        {menu.commands.map((e) => (
+          <Entry key={e.command} e={e} onPress={setAsk} disabled={busy} />
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
-  // What the signer and the supervisor said became of the latest request; display only.
+  const pill =
+    last !== null && s?.kind === "held" ? (
+      <StatefulButton
+        variant="secondary"
+        {...action.button(`undo:${last.id}`)}
+        onClick={() => void undo(last)}
+      >
+        撤销
+        <span className="font-mono tabular-nums text-muted-foreground">{`${s.left} s`}</span>
+      </StatefulButton>
+    ) : s?.kind === "waiting" ? (
+      <Button variant="secondary" disabled>
+        {waitingWord(s.on)}
+      </Button>
+    ) : null;
+
+  // What the supervisor said became of the latest press, and the strategy's answer.
+  const reply = last?.reply ?? null;
+  const buttons = (reply?.inline_keyboard ?? []).flat();
   const outcome = last !== null && (
-    <p className="text-sm text-muted-foreground" data-testid="request-outcome">
-      {`${REQUEST_WORD[last.kind]}，${outcomeLine(last, now)}`}
-    </p>
+    <div className="flex flex-col items-center gap-2 md:items-end" data-testid="request-outcome">
+      <p className="text-sm text-muted-foreground">{`${last.text}，${outcomeLine(last, now)}`}</p>
+      {reply?.text !== undefined && (
+        <p className="text-sm" data-testid="command-reply">
+          {reply.text}
+        </p>
+      )}
+      {buttons.length > 0 && (
+        <div className="flex flex-wrap justify-center gap-2 md:justify-end">
+          {buttons.map((b) => (
+            <Button
+              key={b.callback_data}
+              variant="secondary"
+              disabled={busy}
+              onClick={() =>
+                setAsk(
+                  pressOf(
+                    { command: last.command, description: described.get(last.command) ?? "" },
+                    b,
+                  ),
+                )
+              }
+            >
+              {b.text}
+            </Button>
+          ))}
+        </div>
+      )}
+    </div>
   );
 
   return (
     <>
-      {/* Wide: in the header, on the right. Phone: two pills fixed above the navigation. */}
+      {/* Wide: in the header, on the right. Phone: fixed above the navigation. */}
       <div className="hidden flex-col items-end gap-2 md:flex">
         <div className="flex items-center gap-3">
-          {pills}
+          {pill}
+          {trigger}
           {props.more}
         </div>
         {outcome}
@@ -244,18 +274,21 @@ export function RunControls(props: {
         ref={strip}
         className="fixed inset-x-0 bottom-[calc(max(1rem,env(safe-area-inset-bottom))+4.5rem)] z-20 flex flex-col items-center gap-2 border-t border-border bg-background px-4 py-3 text-center md:hidden"
       >
-        <div className="flex justify-center gap-3">{pills}</div>
+        <div className="flex justify-center gap-3">
+          {pill}
+          {trigger}
+        </div>
         {outcome}
       </div>
       {action.error !== null && ask === null && (
         <p className="text-sm text-destructive">{action.error}</p>
       )}
 
-      <Dialog view={ask} onClose={() => setAsk(null)} busy={action.busy}>
+      <Dialog view={ask === null ? null : "press"} onClose={() => setAsk(null)} busy={action.busy}>
         {ask !== null && (
           <DialogView
-            title={TITLE[ask]}
-            error={action.errorOf(ask)}
+            title={`${ask.text}？`}
+            error={action.errorOf("press")}
             actions={
               <>
                 <Button variant="ghost" disabled={action.busy} onClick={() => setAsk(null)}>
@@ -263,33 +296,22 @@ export function RunControls(props: {
                 </Button>
                 <StatefulButton
                   variant="primary"
-                  {...action.button(ask)}
+                  {...action.button("press")}
                   icon={<Fingerprint />}
                   onClick={() => void sign(ask)}
                 >
-                  {ask === "close" ? "用通行密钥确认" : `用通行密钥${PILL[ask]}`}
+                  用通行密钥确认
                 </StatefulButton>
               </>
             }
           >
-            {ask === "close" ? (
-              <Rows narrow>
-                {positions.map((p) => (
-                  <Row key={p.instrument} label={<Instrument name={p.instrument} />} mono>
-                    {p.contracts}
-                  </Row>
-                ))}
-              </Rows>
-            ) : (
-              <Rows narrow>
-                <Row label="策略">
-                  {ask === "trade" && props.resumeOf === "*"
-                    ? "全部策略"
-                    : (props.name ?? strategy)}
-                </Row>
-                {ask === "trade" && props.reason !== null && <Row label="原因">{props.reason}</Row>}
-              </Rows>
-            )}
+            <Rows narrow>
+              <Row label="策略">{props.name ?? strategy}</Row>
+              <Row label="命令">{ask.text}</Row>
+            </Rows>
+            <p className="text-sm text-muted-foreground">
+              {`确认后 ${commands.holdSecs} 秒内可以撤销，之后交给策略处理。它因此下的每一笔订单仍需你批准。`}
+            </p>
           </DialogView>
         )}
       </Dialog>

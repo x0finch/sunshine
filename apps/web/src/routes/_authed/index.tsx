@@ -5,7 +5,6 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
 import { EnvBadge } from "@/components/badge";
 import { Figure } from "@/components/figure";
-import { LimitBar } from "@/components/limit-bar";
 import { trade } from "@/components/order-list";
 import { capped, RailDot, type RailItem } from "@/components/rail-list";
 import { Empty } from "@/components/page";
@@ -18,7 +17,6 @@ import {
   amount,
   beatText,
   changeTone,
-  fullest,
   needs,
   RECEIPT_WORD,
   runBoard,
@@ -127,6 +125,7 @@ function RunBoard() {
     else void navigate({ to: "/strategies" });
   };
   const f = board.figures;
+  const lost = board.rows.filter((r) => r.heartbeat.lost).length;
   // The oldest account a figure sums; past STALE_SECS it shows in the secondary colour with
   // its age (#72 common), and a lost heartbeat says the rest under "needs you".
   const ages = board.rows.flatMap((r) =>
@@ -213,9 +212,9 @@ function RunBoard() {
             <Figure className="max-md:hidden" label="持仓张数" value={NUMBER.format(f.contracts)} />
             <Figure
               className="max-md:hidden"
-              label="非正常"
-              value={String(f.notActive)}
-              tone={f.notActive > 0 ? "text-warn" : undefined}
+              label="心跳中断"
+              value={String(lost)}
+              tone={lost > 0 ? "text-destructive" : undefined}
             />
           </div>
 
@@ -232,9 +231,9 @@ function RunBoard() {
                 <div className="max-md:hidden">
                   <Table
                     label="策略"
-                    cols="minmax(7.5rem,1fr) 3.5rem 4rem minmax(7.5rem,1.2fr) 4.5rem 3rem 5.5rem 4rem"
+                    cols="minmax(7.5rem,1fr) 3.5rem 4rem minmax(7.5rem,1.2fr) 4.5rem 3rem 4rem"
                     midCols="minmax(7.5rem,1fr) 3.5rem 4rem minmax(7.5rem,1.2fr) 4.5rem 4rem"
-                    wideOnly={[5, 6]}
+                    wideOnly={[5]}
                     tight
                     head={[
                       by("name", "策略"),
@@ -243,13 +242,11 @@ function RunBoard() {
                       "持仓",
                       by("today", "今日"),
                       "7 天",
-                      "今日用量 (UTC)",
                       by("beat", "心跳"),
                     ]}
                   >
                     {rows.map((r) => {
                       const state = runState(r);
-                      const use = fullest(r.usage);
                       return (
                         <Tr key={r.id} className={cn("lg:min-h-16", TIGHT)}>
                           <Td className={PHONE.title}>
@@ -294,25 +291,6 @@ function RunBoard() {
                                 color="var(--chart-1)"
                                 height={24}
                               />
-                            )}
-                          </Td>
-                          <Td className={PHONE.wide}>
-                            {use === null ? (
-                              <Muted>—</Muted>
-                            ) : (
-                              <span
-                                className="w-full"
-                                title={r.usage
-                                  .map((u) => `${u.label} ${u.used}/${u.cap}`)
-                                  .join("\n")}
-                              >
-                                <LimitBar
-                                  used={use.used}
-                                  cap={use.cap}
-                                  near={use.near}
-                                  label={use.label}
-                                />
-                              </span>
                             )}
                           </Td>
                           <Td className={cn(PHONE.hidden, "justify-end")}>
