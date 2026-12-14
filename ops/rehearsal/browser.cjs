@@ -6,7 +6,6 @@
 const { chromium } = require("playwright");
 const fs = require("node:fs");
 const { execFileSync } = require("node:child_process");
-const crypto = require("node:crypto");
 const dir = __dirname;
 const base = "http://localhost:3210";
 // What the console calls the seller: the title the template form gives it.
@@ -414,8 +413,6 @@ async function darkPass(page, name, shot, ready) {
   // with empty storage, the seller records it as its own (#77 item 5).
   const mainSql = (q) =>
     execFileSync("psql", ["-tAc", q, `${process.env.REHEARSAL_PG}/mainsim`], { encoding: "utf8" }).trim();
-  const itemSql = (q) =>
-    execFileSync("psql", ["-tAc", q, `${process.env.REHEARSAL_PG}/itemsim`], { encoding: "utf8" }).trim();
   let book = "";
   for (let i = 0; i < 150 && book === ""; i++) {
     book = mainSql("SELECT value FROM strategy_state WHERE strategy = 'SmaStrike-001' AND key = 'book'");
