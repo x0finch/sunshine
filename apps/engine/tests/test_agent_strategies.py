@@ -20,18 +20,18 @@ from typing import Any
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from arb.core.types import OptionKind
 from arb.hosted.desk import OrderDesk
 from arb.hosted.requests import Waiting, take_up
+from arb.hosted.router import OrderRouter
 from arb.hosted.warden import VenueIds
 from arb.items.broker import SignerBroker
 from arb.items.client import ItemClient
 from arb.items.codec import GENESIS, body_hash, seal
-from arb.risk.router import OrderRouter
+from arb.orders import OptionKind
 from arb.store.memory import MemoryStore
 from arb.supervisor.agents import AgentRun, prepare
 from arb.supervisor.secrets import SecretStore
-from arb.supervisor.strategies import Decisions, RegistrationRow, Strategy, StrategyBook, plan
+from arb.supervisor.strategies import Decisions, RegistrationRow, Strategy, StrategyBook
 from tests.fakes import (
     RECEIPT_KEY,
     FakeWorld,
@@ -373,18 +373,16 @@ def test_a_new_version_waits_for_approval_while_the_approved_one_keeps_running(w
     v1 = manifest()
     h1 = w.propose(v1)
     w.sign(w.registration("enable", v1))
-    running = {"Agent-001": w.book.tick()["Agent-001"].run_hash()}
-    assert running == {"Agent-001": f"{h1}@demo@{READ_KEY}"}
+    assert w.book.tick()["Agent-001"].approved_hash == h1
     # The agent submits a new version: a new hash, and nothing changes until it is approved.
     v2 = manifest(description="Sells one call, now two weeks out.")
     h2 = w.propose(v2)
     assert h2 != h1
-    assert plan(w.book.tick(), running) == ([], [])
-    assert w.db.by_id["Agent-001"].approved_hash == h1
-    # Once the human approves the new version, the child restarts with it.
-    w.sign(w.registration("enable", v2))
-    stops, starts = plan(w.book.tick(), running)
-    assert stops == ["Agent-001"] and [s.approved_hash for s in starts] == [h2]
+    assert w.book.tick()["Agent-001"].approved_hash == h1
+    # Once the human approves the new version, it is the one that runs (test_lifecycle.py).
+    rid = w.sign(w.registration("enable", v2))
+    live = w.book.tick()["Agent-001"]
+    assert (live.approved_hash, live.approved_registration) == (h2, rid)
 
 
 def test_a_passkey_signed_enable_of_a_version_a_newer_one_overtook_is_refused(
@@ -427,14 +425,12 @@ def test_an_enable_the_signer_undid_or_refused_stops_the_strategy_and_its_read_k
     w: World, decision: str
 ) -> None:
     m = manifest()
-    h = w.propose(m)
+    w.propose(m)
     rid = w.sign(w.registration("enable", m), decision="held")
-    running = {"Agent-001": f"{h}@demo@{READ_KEY}"}
     # In its hold the strategy runs, with its read key.
-    assert plan(w.book.tick(), running) == ([], [])
+    assert list(w.book.tick()) == ["Agent-001"]
     w.receipts.decide(rid, "Agent-001", decision, detail="undone in Telegram")
-    stops, starts = plan(w.book.tick(), running)
-    assert (stops, starts) == (["Agent-001"], [])
+    assert w.book.tick() == {}
     # A restarted supervisor reads the same answer from the same receipts.
     assert book_of(w.db, w.regs, w.passkey, w.receipts).tick() == {}
 
@@ -605,9 +601,7 @@ class RemoteHost:
         self.broker = SignerBroker(client)
         self.store = MemoryStore()
         self.judged = 0
-        router = OrderRouter(
-            None, VenueIds(self.broker, "OKX"), self.store, RecordingEvents(), False
-        )
+        router = OrderRouter(VenueIds(self.broker, "OKX"), self.store, RecordingEvents(), False)
 
         def lookup(symbol: str):  # type: ignore[no-untyped-def]
             found = venue.contract(f"{symbol}.OKX")

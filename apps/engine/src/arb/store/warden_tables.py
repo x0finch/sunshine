@@ -7,10 +7,8 @@ strategy's. A failure here never reaches an order: the warden reports it and goe
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
-from decimal import Decimal
 from typing import Any, NamedTuple, Protocol
 
 import psycopg
@@ -35,7 +33,19 @@ class WardenTables(Protocol):
     def set_paused(self, paused: bool) -> None: ...
 
     def publish_panel(self, panel: dict[str, Any]) -> None:
-        """What the strategy's run page shows of its commands and status lines."""
+        """What the strategy's run page shows of its commands."""
+        ...
+
+    def publish_report(self, report: dict[str, Any], made_at: datetime) -> None:
+        """The strategy's latest good report, with when it was made."""
+        ...
+
+    def beat(self, at: datetime) -> None:
+        """The warden is alive; the console reads this as the strategy's heartbeat."""
+        ...
+
+    def refresh_asked(self) -> datetime | None:
+        """When a human last asked for a new report."""
         ...
 
     def take_presses(self) -> list[Press]:
@@ -45,14 +55,6 @@ class WardenTables(Protocol):
     def answer(self, request: str, reply: dict[str, Any]) -> None:
         """The code's answer to a press it took; the first answer stays."""
         ...
-
-    def publish_account(
-        self,
-        ts: datetime,
-        equity: Decimal | None,
-        margin_ratio: Decimal | None,
-        positions: Sequence[tuple[str, Decimal]],
-    ) -> None: ...
 
 
 class PgWardenTables:
@@ -128,21 +130,27 @@ class PgWardenTables:
             (json.dumps(reply), self._strategy, request),
         )
 
-    def publish_account(
-        self,
-        ts: datetime,
-        equity: Decimal | None,
-        margin_ratio: Decimal | None,
-        positions: Sequence[tuple[str, Decimal]],
-    ) -> None:
-        held = json.dumps([{"instrument": i, "contracts": str(c)} for i, c in positions])
+    def publish_report(self, report: dict[str, Any], made_at: datetime) -> None:
         self._run(
-            "INSERT INTO strategy_accounts (strategy, ts, equity, margin_ratio, positions) "
-            "VALUES (%s, %s, %s, %s, %s) ON CONFLICT (strategy) DO UPDATE SET ts = EXCLUDED.ts, "
-            "equity = EXCLUDED.equity, margin_ratio = EXCLUDED.margin_ratio, "
-            "positions = EXCLUDED.positions",
-            (self._strategy, ts, equity, margin_ratio, held),
+            "INSERT INTO strategy_reports (strategy, report, made_at) VALUES (%s, %s, %s) "
+            "ON CONFLICT (strategy) DO UPDATE SET report = EXCLUDED.report, "
+            "made_at = EXCLUDED.made_at",
+            (self._strategy, json.dumps(report), made_at),
         )
+
+    def beat(self, at: datetime) -> None:
+        self._run(
+            "INSERT INTO strategy_reports (strategy, beat_at) VALUES (%s, %s) "
+            "ON CONFLICT (strategy) DO UPDATE SET beat_at = EXCLUDED.beat_at",
+            (self._strategy, at),
+        )
+
+    def refresh_asked(self) -> datetime | None:
+        rows = self._run(
+            "SELECT refresh_asked_at FROM strategy_reports WHERE strategy = %s",
+            (self._strategy,),
+        )
+        return rows[0][0] if rows else None
 
 
 @dataclass
@@ -153,9 +161,10 @@ class MemoryWardenTables:
     presses: list[Press] = field(default_factory=list)
     answers: dict[str, dict[str, Any]] = field(default_factory=dict)
     panel: dict[str, Any] | None = None
-    account: tuple[datetime, Decimal | None, Decimal | None, list[tuple[str, Decimal]]] | None = (
-        None
-    )
+    report: dict[str, Any] | None = None
+    made_at: datetime | None = None
+    beat_at: datetime | None = None
+    asked_at: datetime | None = None
     pause: bool = False
     down: bool = False
 
@@ -199,12 +208,14 @@ class MemoryWardenTables:
         self._check()
         self.answers.setdefault(request, reply)
 
-    def publish_account(
-        self,
-        ts: datetime,
-        equity: Decimal | None,
-        margin_ratio: Decimal | None,
-        positions: Sequence[tuple[str, Decimal]],
-    ) -> None:
+    def publish_report(self, report: dict[str, Any], made_at: datetime) -> None:
         self._check()
-        self.account = (ts, equity, margin_ratio, list(positions))
+        self.report, self.made_at = report, made_at
+
+    def beat(self, at: datetime) -> None:
+        self._check()
+        self.beat_at = at
+
+    def refresh_asked(self) -> datetime | None:
+        self._check()
+        return self.asked_at

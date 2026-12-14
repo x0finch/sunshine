@@ -8,6 +8,7 @@ import {
   bundleProblems,
   commandRequestProblems,
   panelProblems,
+  reportProblems,
   keyId,
   libraryKeyProblems,
   libraryStatusProblems,
@@ -106,6 +107,17 @@ describe("command request", () => {
   it.each(requests.invalid as Invalid[])("refuses $name", (c) => {
     expect(commandRequestProblems(c.record)).not.toEqual([]);
     expect(schemaAccepts.command_request(c.record)).toBe(c.by === "code");
+  });
+});
+
+describe("report", () => {
+  const reports = read("report.json");
+  it.each(reports.valid as { name: string; report: unknown }[])("accepts $name", (c) => {
+    expect(reportProblems(c.report)).toEqual([]);
+  });
+  it.each(reports.invalid as Invalid[])("refuses $name", (c) => {
+    expect(reportProblems(c.record)).not.toEqual([]);
+    expect(schemaAccepts.report(c.record)).toBe(c.by === "code");
   });
 });
 

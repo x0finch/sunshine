@@ -3,7 +3,7 @@
 // or changes anything.
 import type { Json } from "../json.ts";
 import type { ReviewInput, StoredManifest, StrategyDetail } from "../review.ts";
-import type { StrategyState } from "../strategy-state.ts";
+import type { Lifecycle } from "../lifecycle.ts";
 import type { Approval } from "../enable-row.ts";
 
 /** What a person calls a strategy: its newest version's title, and that version's number. */
@@ -80,7 +80,7 @@ export interface EnableRequestRow {
   /** The human signed an enable for it; null while nobody has. */
   approval: Approval | null;
   /** The strategy's state now, and whether its processes run; null when it is not listed. */
-  state: StrategyState | null;
+  state: Lifecycle | null;
   running: boolean;
 }
 
@@ -140,7 +140,7 @@ export async function gatherEnableRequests(
       live: r.live,
       rejected: r.rejected === true,
       approval: r.approval ?? null,
-      state: (listed.get(r.strategy)?.state as StrategyState | undefined) ?? null,
+      state: (listed.get(r.strategy)?.state as Lifecycle | undefined) ?? null,
       running: listed.get(r.strategy)?.running === true,
     })),
   );

@@ -4,8 +4,8 @@ A hosted strategy runs in a NautilusTrader node whose OKX data client must conne
 strategy starts. Where the real venue cannot be used (the self-test in the image, the tests),
 this serves the little of OKX V5 that client needs: the instrument list over HTTPS, under a
 certificate authority made on the spot, and the public and business WebSockets, which
-acknowledge subscriptions and push one quote or index price for each. For the built-in
-seller run as a hosted strategy it also serves the public REST endpoints that strategy
+acknowledge subscriptions and push one quote or index price for each. For the option
+seller template run as a hosted strategy it also serves the public REST endpoints that strategy
 reads: hourly index candles, the options' tickers, marks and deltas.
 
 The WebSockets are served without TLS (`WS_URL`; port 443 all the same, the only port the
@@ -67,7 +67,7 @@ def rehearsal_options(today: datetime) -> list[str]:
 
 def rehearsal_index(today: date) -> Callable[[date], str]:
     """The rehearsal's index: 90000 until today, 100000 today, so spot is above its average
-    and the built-in seller picks the put struck at 90000."""
+    and the seller template picks the put struck at 90000."""
     return lambda day: INDEX_PRICE if day >= today else "90000"
 
 
@@ -266,6 +266,8 @@ class FakeOkx:
             data = [o for o in data if symbol is None or o["instId"] == symbol]
         elif url.path == "/api/v5/market/history-index-candles":
             data = self._candles(query.get("after"), int(query.get("limit", "100")))
+        elif url.path == "/api/v5/market/index-tickers":
+            data = [{"instId": FAMILY, "idxPx": self._index(datetime.now(UTC).date())}]
         else:
             data = self._market(url.path, symbol)
         return self._answer("0", "", data)

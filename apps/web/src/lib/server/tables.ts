@@ -23,9 +23,10 @@ import { reportedEnv, type Env } from "../env.ts";
 import type { Json } from "../json.ts";
 import type { Holder, LibraryKey } from "../library.ts";
 import { manifestHash, type Manifest } from "@sunshine/signer/contracts";
-import type { CommandReply, Panel } from "@sunshine/signer/contracts";
+import type { CommandReply, Panel, Report } from "@sunshine/signer/contracts";
 import type { HeldRequest, Outcome } from "../requests.ts";
-import type { AccountRow } from "../run-board.ts";
+import type { Lifecycle, LifecycleId } from "../lifecycle.ts";
+import type { ReportRow } from "../run-board.ts";
 import type { ItemStore } from "./db.ts";
 
 export interface StrategyRow {
@@ -38,7 +39,7 @@ export interface StrategyRow {
   itemPublicKey: string | null;
   enabled: boolean;
   approvedHash: string | null;
-  /** The registration the supervisor applied for `approvedHash` (contracts/strategy_states). */
+  /** The registration the supervisor applied for `approvedHash`. */
   approvedRegistration: string | null;
   /** The environment its last enable chose, as the engine records it; null before it did. */
   env: Env | null;
@@ -116,13 +117,6 @@ export interface RecentOrder {
   detail: string | null;
   /** The latest fill the signer reported for this item, if any. */
   fill: { size: string; avg_price: string } | null;
-}
-
-/** A strategy's equity at one instant, as its warden sampled it. */
-export interface EquityPoint {
-  strategy: string;
-  ts: string;
-  equity: string;
 }
 
 /** An order the human approved that the signer still holds before placing it (#72). */
@@ -221,7 +215,7 @@ export interface ConsoleTables {
   /** The approval passkey the supervisor and the signer each say they were deployed with. */
   approvalPasskeys(): Promise<{ engine: PasskeyReport; signer: PasskeyReport }>;
   insertResume(id: string, target: string, body: Json, a: Assertion): Promise<void>;
-  /** What the strategy last declared of its commands and status lines; null before it did. */
+  /** What the strategy last declared of its commands; null before it did. */
   panel(strategy: string): Promise<Panel | null>;
   insertCommandRequest(id: string, strategy: string, body: Json, a: Assertion): Promise<void>;
   /** An undo of a request in its hold; a request undone already keeps its first undo. */
@@ -271,17 +265,14 @@ export interface ConsoleTables {
   itemsOf(strategy: string, limit: number): Promise<WrittenItem[]>;
   receiptsOf(itemIds: string[]): Promise<ReceiptRow[]>;
 
-  /** Each strategy's account as its host last published it. */
-  accounts(): Promise<AccountRow[]>;
+  /** Each strategy's latest report and its warden's heartbeat. */
+  reports(): Promise<ReportRow[]>;
+  /** What runs of a strategy, as the supervisor stored it; null while it stored nothing. */
+  lifecycle(strategy: string): Promise<Lifecycle | null>;
+  /** A human asked for a new report (刷新); it moves nothing, so it needs no passkey. */
+  askReport(strategy: string): Promise<void>;
   /** The latest orders, one row each with its latest receipt, of one strategy or of all. */
   recentOrders(limit: number, strategy?: string): Promise<RecentOrder[]>;
-  /**
-   * Equity since an instant, the last sample in each `stepSecs` bucket, oldest first; of one
-   * strategy or of all.
-   */
-  equitySince(since: string, stepSecs: number, strategy?: string): Promise<EquityPoint[]>;
-  /** Each strategy's first equity sample at or after an instant. */
-  equityAt(since: string): Promise<Record<string, string>>;
 }
 
 const iso = (t: Date | string | null): string =>
@@ -1041,24 +1032,40 @@ export class PgConsoleTables implements ConsoleTables {
 
   // The run board ---------------------------------------------------------------------------
 
-  async accounts(): Promise<AccountRow[]> {
+  async reports(): Promise<ReportRow[]> {
     const rows = await this.rows<{
       strategy: string;
-      ts: Date;
-      equity: string | null;
-      margin_ratio: string | null;
-      positions: { instrument: string; contracts: string }[];
-    }>(
-      "SELECT strategy, ts, equity::text AS equity, margin_ratio::text AS margin_ratio, positions " +
-        "FROM strategy_accounts ORDER BY strategy",
-    );
+      report: Report | null;
+      made_at: Date | null;
+      beat_at: Date | null;
+    }>("SELECT strategy, report, made_at, beat_at FROM strategy_reports ORDER BY strategy");
     return rows.map((r) => ({
       strategy: r.strategy,
-      ts: iso(r.ts),
-      equity: r.equity,
-      marginRatio: r.margin_ratio,
-      positions: Array.isArray(r.positions) ? r.positions : [],
+      report: r.report,
+      madeAt: r.made_at === null ? null : iso(r.made_at),
+      beatAt: r.beat_at === null ? null : iso(r.beat_at),
     }));
+  }
+
+  async lifecycle(strategy: string): Promise<Lifecycle | null> {
+    const [r] = await this.rows<{ state: LifecycleId; entered_at: Date; restart_at: Date | null }>(
+      "SELECT state, entered_at, restart_at FROM strategy_lifecycle WHERE strategy = $1",
+      [strategy],
+    );
+    if (r === undefined) return null;
+    return {
+      state: r.state,
+      since: iso(r.entered_at),
+      ...(r.restart_at === null ? {} : { restartAt: iso(r.restart_at) }),
+    };
+  }
+
+  async askReport(strategy: string): Promise<void> {
+    await this.rows(
+      "INSERT INTO strategy_reports (strategy, refresh_asked_at) VALUES ($1, now()) " +
+        "ON CONFLICT (strategy) DO UPDATE SET refresh_asked_at = EXCLUDED.refresh_asked_at",
+      [strategy],
+    );
   }
 
   async recentOrders(limit: number, strategy?: string): Promise<RecentOrder[]> {
@@ -1108,27 +1115,5 @@ export class PgConsoleTables implements ConsoleTables {
         fill: r.fill ?? null,
       };
     });
-  }
-
-  // History of state and returns ------------------------------------------------------------
-
-  async equitySince(since: string, stepSecs: number, strategy?: string): Promise<EquityPoint[]> {
-    const rows = await this.rows<{ strategy: string; ts: Date; equity: string }>(
-      "SELECT strategy, max(ts) AS ts, (array_agg(equity ORDER BY ts DESC))[1]::text AS equity " +
-        "FROM equity_snapshots WHERE ts >= $1 AND ($3::text IS NULL OR strategy = $3) " +
-        "GROUP BY strategy, date_bin(make_interval(secs => $2), ts, 'epoch'::timestamptz) " +
-        "ORDER BY strategy, ts",
-      [since, stepSecs, strategy ?? null],
-    );
-    return rows.map((r) => ({ strategy: r.strategy, ts: iso(r.ts), equity: r.equity }));
-  }
-
-  async equityAt(since: string): Promise<Record<string, string>> {
-    const rows = await this.rows<{ strategy: string; equity: string }>(
-      "SELECT DISTINCT ON (strategy) strategy, equity::text AS equity FROM equity_snapshots " +
-        "WHERE ts >= $1 ORDER BY strategy, ts",
-      [since],
-    );
-    return Object.fromEntries(rows.map((r) => [r.strategy, r.equity]));
   }
 }

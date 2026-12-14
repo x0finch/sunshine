@@ -8,8 +8,8 @@ bundle's `settings.json` (`SmaStrikeConfig`).
 What it decides is its own; its orders leave through the node's only execution client to its
 warden and each waits for a human's approval at the signer. The platform's default commands
 (pause opens, resume, close now) act at the warden; its own commands (`choices`: 杠杆, 到期天数,
-价差上限) set the terms of its next open, kept in its storage. It reports its next decision time
-and what it holds as status lines (`sunshine.commands`).
+价差上限) set the terms of its next open, kept in its storage. Its report (`report`) says what it
+holds, what that bets on and how much room is left, its size, and when it decides next.
 
 What it reads: the account the warden reports to the node; the index, the option chain and
 the book of the contract being worked from the venue's public REST endpoints, through the
@@ -49,7 +49,7 @@ from nautilus_trader.model import Venue as VenueId
 from nautilus_trader.trading import Strategy
 
 import sunshine
-from sunshine.commands import Button, Command, Reply, Status
+from sunshine.commands import Button, Command, Reply, utc
 
 import choices
 from chaser import ChaserParams, Intent, Submit
@@ -182,6 +182,15 @@ def _say(text: str) -> None:
         log.warning(f"notice not sent: {error}")
 
 
+def _left(left: timedelta) -> str:
+    """How long until expiry, in days, or in hours on the last day."""
+    if left.total_seconds() <= 0:
+        return "0 小时"
+    if left.days >= 1:
+        return f"{left.days} 天"
+    return f"{max(int(left.total_seconds() // 3600), 1)} 小时"
+
+
 def _symbol(instrument_id: str) -> str:
     return instrument_id.split(".", 1)[0]
 
@@ -197,7 +206,7 @@ class SmaStrike(Strategy):
         self._currency = Currency.from_str(self._settings.family.split("-")[0])
         # The human's choices from its commands; None until read from its storage.
         self._chosen: dict[str, str] | None = None
-        # The last day whose decision it knows is done, for its status line.
+        # The last day whose decision it knows is done, for its report.
         self._decided_day: date | None = None
         self._fresh_run()
 
@@ -551,7 +560,7 @@ class SmaStrike(Strategy):
         what = f" {record.contracts} {record.instrument_id}" if record.instrument_id else ""
         _say(f"{record.day} {record.action}{what}: {record.reason}{held}")
 
-    # -- its commands and status lines (`sunshine.commands`) ------------------------------
+    # -- its commands and report (`sunshine.commands`) ------------------------------------
 
     def _choices(self) -> dict[str, str]:
         """The human's choices; raises MemoryUnavailable while its storage cannot be read."""
@@ -572,14 +581,76 @@ class SmaStrike(Strategy):
             for c in choices.CHOICES
         ]
 
-    def status_lines(self) -> list[Status]:
+    def report(self) -> dict[str, Any]:
+        """What it holds, what that bets on and the room left, its size, and its next decision;
+        every text in Chinese (report.schema.json)."""
         now = self._now()
         decided = self._decided_day == now.astimezone(UTC).date()
-        # Its holdings are on the run page already, read from the venue; only what the platform
-        # cannot know goes here.
-        return [
-            Status("下次决策", at=choices.next_decision(now, self._settings.check_time, decided))
-        ]
+        next_at = utc(choices.next_decision(now, self._settings.check_time, decided))
+        report: dict[str, Any] = {"version": 1, "next_at": next_at}
+        if self._book is None:
+            return {**report, "summary": "启动中，还没读到持仓", "state": "启动中"}
+        held = self.position()
+        if held is None:
+            working = self._cycle.working_contract is not None
+            summary = "空仓，有一笔开仓单在办理" if working else "空仓，等下一次决策"
+            return {**report, "summary": summary, "state": "下单中" if working else "空仓"}
+        contract = held.contract
+        coin = self._settings.family.split("-")[0]
+        put = contract.kind is OptionKind.PUT
+        short = held.contracts < 0
+        size = abs(held.contracts)
+        strike = f"{contract.strike:,.0f}"
+        side = "空单" if short else "多单"
+        summary = (
+            f"持有 {size.normalize():f} 张 {contract.strike.normalize():f} "
+            f"{'看跌' if put else '看涨'}{side}，剩 {_left(contract.expiry - now)}到期"
+        )
+        position: dict[str, Any] = {
+            "instrument": _symbol(contract.instrument_id),
+            "side": "short" if short else "long",
+            "size": {"value": float(size), "kind": "count", "unit": "张"},
+            "expires_at": utc(contract.expiry),
+        }
+        if short:
+            position["note"] = f"赌到期前 {coin} 不{'跌破' if put else '涨过'} {strike}"
+        metrics: list[dict[str, Any]] = []
+        details: list[dict[str, str]] = []
+        spot = self._poller.spot()
+        if spot is not None:
+            room = (spot - contract.strike) / spot if put else (contract.strike - spot) / spot
+            metrics += [
+                {"name": "现价", "value": float(spot), "kind": "price", "unit": "USD"},
+                {"name": "距行权价", "value": float(room), "kind": "percent"},
+            ]
+            if short and room <= 0:
+                details.append(
+                    {
+                        "format": "markdown",
+                        "text": f"现价**已越过 {strike}**，{{at: {next_at}}} 检查时平仓。",
+                    }
+                )
+        notional = size * contract.multiplier
+        metrics.append({"name": "名义", "value": float(notional), "kind": "amount", "unit": coin})
+        equity = self.equity()
+        if equity is not None and equity > 0:
+            leverage = float(notional / equity)
+            metrics.append({"name": "实际杠杆", "value": leverage, "kind": "ratio", "unit": "倍"})
+        if short and not details:
+            details.append(
+                {
+                    "format": "markdown",
+                    "text": f"每天检查时价格**越过 {strike}** 就平仓，否则持有到期。",
+                }
+            )
+        return {
+            **report,
+            "summary": summary,
+            "state": "持仓中",
+            "positions": [position],
+            "metrics": metrics,
+            "details": details,
+        }
 
     def on_command(self, command: str, data: str | None) -> Reply:
         choice = choices.by_name(command)

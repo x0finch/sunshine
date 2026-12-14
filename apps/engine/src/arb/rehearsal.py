@@ -1,6 +1,6 @@
 """Whether this process belongs to a local rehearsal (`ops/rehearsal`).
 
-Stand-ins for the venue and the live node are allowed only there. The rehearsal names
+Stand-ins for the venue are allowed only there. The rehearsal names
 itself with a value of ARB_ENV that nothing else uses; unset, demo, sandbox and live all
 refuse them.
 """

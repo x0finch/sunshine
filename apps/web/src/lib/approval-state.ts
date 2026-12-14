@@ -3,6 +3,13 @@
 // and their tests. It says nothing of what runs or trades after.
 import definition from "../../../../contracts/approval_states.json";
 
+/** The latest receipt the signer wrote about a registration. */
+export interface Decision {
+  status: "held" | "applied" | "undone" | "refused";
+  detail?: string;
+  hold_ends?: string;
+}
+
 export type ApprovalId =
   | "waiting"
   | "holding"

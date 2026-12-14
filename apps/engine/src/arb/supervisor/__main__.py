@@ -21,12 +21,10 @@ from pathlib import Path
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-from arb.config import Runtime, approval_hold
-from arb.control.operator_bot import OperatorBot, PgOperatorTables
-from arb.control.telegram import TelegramControl
+from arb.config import approval_hold
 from arb.obs.outbox import Outbox
+from arb.okx_rest import key_config_either_env
 from arb.rehearsal import refuse_outside_rehearsal
-from arb.runtime.okx_rest import key_config_either_env
 from arb.supervisor import passkey, sandbox
 from arb.supervisor.agents import (
     AgentRun,
@@ -41,6 +39,7 @@ from arb.supervisor.held import PgOutcomes, PgSignedRows, PgUndos
 from arb.supervisor.hosted import OKX_ENV, HostedLauncher, read_key_env
 from arb.supervisor.intake import KeyAnswer, KeyRequests, PgKeyRequestTables
 from arb.supervisor.library import LibraryIntake, PgLibraryTables
+from arb.supervisor.lifecycle import Lifecycle, PgBeats, PgLifecycleTables
 from arb.supervisor.procs import Supervisor, child_env
 from arb.supervisor.readkeys import ReadKeys
 from arb.supervisor.remote import RemoteLauncher
@@ -53,7 +52,6 @@ from arb.supervisor.strategies import (
     PgStrategyTables,
     Strategy,
     StrategyBook,
-    plan,
 )
 
 log = logging.getLogger("arb.supervisor")
@@ -83,39 +81,46 @@ def _required(name: str) -> str:
     return value
 
 
-def operator_bot(
-    main_dsn: str, now: Callable[[], datetime], notify: Callable[[str], None]
-) -> OperatorBot | None:
-    """The operator's bot, when the supervisor is the one process that polls the bot token.
-
-    `TELEGRAM_CONTROL=supervisor` moves it here from the built-in strategy's node, which then
-    stops polling (`arb.runtime.app`): Telegram serves one poller per token.
-    """
-    if os.environ.get("TELEGRAM_CONTROL") != "supervisor":
-        return None
-    runtime = Runtime.from_env()
-    if not runtime.telegram_token or not (
-        runtime.telegram_admin_ids or runtime.telegram_viewer_chats
-    ):
-        log.warning("telegram control is off: it needs a bot token and a chat or operator id")
-        return None
-    bot = OperatorBot(
-        PgOperatorTables(main_dsn),
-        runtime.telegram_admin_ids,
-        runtime.telegram_viewer_chats,
-        runtime.dry_run,
-        now,
-        hold=approval_hold(),
-        notify=notify,
-    )
-    TelegramControl(runtime.telegram_token, bot).start()
-    return bot
-
-
 def item_keys() -> None:
     tables = PgSecretTables(_required("SUPERVISOR_DATABASE_URL"))
     for strategy, public in tables.public_infos("item_key").items():
         print(f"{strategy}\t{public}")
+
+
+class StrategyProcesses:
+    """A strategy's processes as its lifecycle starts and stops them; nothing else does."""
+
+    def __init__(
+        self,
+        supervisor: Supervisor,
+        hosted: HostedLauncher,
+        remotes: RemoteLauncher,
+        remote_env: Callable[[Strategy], dict[str, str] | None],
+        ports: dict[str, int],
+        waiting: dict[str, str],
+    ) -> None:
+        self._supervisor = supervisor
+        self._hosted = hosted
+        self._remotes = remotes
+        self._remote_env = remote_env
+        self._ports = ports
+        self._waiting = waiting
+
+    def start(self, strategy: Strategy) -> None:
+        if self._hosted.is_hosted(strategy):
+            self._hosted.start(strategy)
+        else:
+            self._remotes.start(strategy.id, functools.partial(self._remote_env, strategy))
+
+    def stop(self, strategy: str) -> None:
+        # Every child of the strategy; for hosted code, also whatever it forked.
+        self._hosted.stop(strategy)
+        self._remotes.stop(strategy)
+        self._ports.pop(strategy, None)
+        self._waiting.pop(strategy, None)
+
+    def exited(self, strategy: str) -> str | None:
+        return self._supervisor.exited(strategy)
 
 
 def run() -> None:
@@ -204,7 +209,7 @@ def run() -> None:
     except Exception:
         # Reported only: a key that does not open fills no slot (`ReadKeys`).
         log.exception("the key library could not be read")
-    supervisor = Supervisor(now, sandbox.unprivileged_spawn, outbox.message)
+    supervisor = Supervisor(sandbox.unprivileged_spawn)
     metrics_port = int(os.environ.get("METRICS_PORT", "9091"))
     ports: dict[str, int] = {}
 
@@ -297,7 +302,6 @@ def run() -> None:
         outbox.message,
         outcomes,
     )
-    bot = operator_bot(main_dsn, now, outbox.message)
     # An agent's request for review, told once on Telegram with a link to the console's page.
     console = console_url(os.environ.get("CONSOLE_URL"))
     if console is None:
@@ -306,35 +310,17 @@ def run() -> None:
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
     signal.signal(signal.SIGINT, lambda *_: stop.set())
-    # What each running child was started with: a new approval restarts it with the new one.
-    running: dict[str, str] = {}
+    processes = StrategyProcesses(supervisor, launcher, remotes, remote_env, ports, waiting)
+    lifecycle = Lifecycle(
+        PgLifecycleTables(main_dsn), processes, PgBeats(main_dsn), now, outbox.message
+    )
     while not stop.is_set():
         try:
-            stops, starts = plan(book.tick(), running)
-            for name in stops:
-                # Every child of the strategy; for hosted code, also whatever it forked.
-                launcher.stop(name)
-                remotes.stop(name)
-                ports.pop(name, None)
-                waiting.pop(name, None)
-                del running[name]
-            for strategy in starts:
-                running[strategy.id] = strategy.run_hash()
-                if launcher.is_hosted(strategy):
-                    launcher.start(strategy)
-                else:
-                    remotes.start(strategy.id, functools.partial(remote_env, strategy))
+            runs = book.tick()
+            # A read key the venue refused restarts its strategy, which then waits until it has
+            # a read key in use again.
+            lifecycle.tick(strategy_tables.rows(), runs, read_keys.tick())
             intake.tick()
-            # A read key the venue refused stops every process of its strategy; the next pass
-            # starts them, and they wait until it has a read key in use again.
-            for name in sorted(set(read_keys.tick()) & set(running)):
-                launcher.stop(name)
-                remotes.stop(name)
-                ports.pop(name, None)
-                waiting.pop(name, None)
-                del running[name]
-            if bot is not None:
-                bot.live(sorted(running))
         except Exception:
             # The strategy list and key intake are off the order path: report it and keep
             # what runs running.

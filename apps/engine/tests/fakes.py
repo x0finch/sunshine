@@ -1,26 +1,16 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from arb.core.chaser import ChaserParams
-from arb.core.decision import StrategyParams
-from arb.core.ports import DecisionRecord, FillRecord, TradingState
-from arb.core.types import (
-    DailyPrice,
-    OptionContract,
-    OptionKind,
-    OptionQuote,
-    OrderIntent,
-    Position,
-)
 from arb.items.client import DuplicateRequest
 from arb.items.codec import GENESIS, ChainHead, seal
-from arb.risk.limits import RiskLimits
+from arb.orders import OptionContract, OptionKind, OptionQuote, OrderIntent, Position
+from arb.store.records import FillRecord
 
 D = Decimal
 FAMILY = "BTC-USD"
@@ -67,62 +57,19 @@ def quote(
     return OptionQuote(c, b, a, D(delta), D(mark) if mark else middle, when, when)
 
 
-def flat_history(today: date, price: str = "100000", last: str | None = None) -> list[DailyPrice]:
-    rows = [DailyPrice(today - timedelta(days=i), D(price)) for i in range(30)]
-    if last is not None:
-        rows[0] = DailyPrice(today, D(last))
-    return rows
-
-
-STRATEGY = StrategyParams(
-    ma_window=30,
-    min_days=4,
-    max_days=14,
-    target_days=7,
-    leverage=D("1.0"),
-    max_spread_ratio=D("0.25"),
-)
-
-CHASER = ChaserParams(
-    step_secs=20,
-    open_timeout_secs=300,
-    step_spread_fraction=D("0.25"),
-    close_cap_mark_ratio=D("1.5"),
-)
-
-LIMITS = RiskLimits(
-    venue="OKX",
-    allowed_families=(FAMILY,),
-    max_leverage=D("1.0"),
-    max_open_cycles_per_day=1,
-    max_orders_per_day=40,
-    max_data_age_secs=60,
-    max_sell_discount_to_mark=D("0.20"),
-    max_buy_premium_to_mark=D("0.50"),
-    margin_ratio_alert=D("5"),
-    margin_ratio_halt=D("3"),
-    max_daily_loss_ratio=D("0.08"),
-    emergency_close_loss_ratio=D("0.15"),
-)
-
-
 @dataclass
 class FakeWorld:
     """One object standing in for the venue: market view, risk view and broker."""
 
     now: datetime
-    history_rows: list[DailyPrice] = field(default_factory=list)
     chain: dict[str, OptionQuote] = field(default_factory=dict)
     held: list[Position] = field(default_factory=list)
     equity_value: Decimal | None = Decimal(1)
-    margin: Decimal | None = Decimal(10)
     index_time: datetime | None = None
-    floating: Decimal | None = None
     submitted: list[tuple[str, OrderIntent]] = field(default_factory=list)
     canceled: list[str] = field(default_factory=list)
     repriced: list[tuple[str, str, OrderIntent]] = field(default_factory=list)
     cancel_all_calls: int = 0
-    state: TradingState = TradingState.ACTIVE
 
     def add(self, *quotes: OptionQuote) -> None:
         for q in quotes:
@@ -134,9 +81,6 @@ class FakeWorld:
         self.index_time = now
         for key, q in self.chain.items():
             self.chain[key] = OptionQuote(q.contract, q.bid, q.ask, q.delta, q.mark, now, now)
-
-    def history(self) -> list[DailyPrice]:
-        return self.history_rows
 
     def position(self) -> Position | None:
         live = [p for p in self.held if p.contracts != 0]
@@ -164,12 +108,6 @@ class FakeWorld:
     def index_ts(self) -> datetime | None:
         return self.index_time
 
-    def margin_ratio(self) -> Decimal | None:
-        return self.margin
-
-    def unrealized_pnl(self) -> Decimal | None:
-        return self.floating
-
     def submit_limit(self, intent: OrderIntent) -> str:
         order_id = f"O-{len(self.submitted) + 1}"
         self.submitted.append((order_id, intent))
@@ -186,9 +124,6 @@ class FakeWorld:
     def cancel_all(self) -> None:
         self.cancel_all_calls += 1
 
-    def set_trading_state(self, state: TradingState) -> None:
-        self.state = state
-
     def fill(self, c: OptionContract, signed_contracts: Decimal) -> None:
         current = next((p for p in self.held if p.contract == c), None)
         total = (current.contracts if current else D(0)) + signed_contracts
@@ -200,18 +135,11 @@ class FakeWorld:
 @dataclass
 class RecordingEvents:
     alerts: list[str] = field(default_factory=list)
-    decisions: list[DecisionRecord] = field(default_factory=list)
     rejects: list[tuple[str, str]] = field(default_factory=list)
-    states: list[tuple[TradingState, TradingState, str]] = field(default_factory=list)
     orders: list[tuple[str, bool]] = field(default_factory=list)
     # Each order as the operator's message about it describes it.
     intents: list[OrderIntent] = field(default_factory=list)
     fills: list[FillRecord] = field(default_factory=list)
-
-    def decision(
-        self, record: DecisionRecord, position: Position | None, equity: Decimal | None
-    ) -> None:
-        self.decisions.append(record)
 
     def fill(self, fill: FillRecord) -> None:
         self.fills.append(fill)
@@ -219,11 +147,8 @@ class RecordingEvents:
     def alert(self, message: str) -> None:
         self.alerts.append(message)
 
-    def risk_reject(self, rule: str, intent: OrderIntent, detail: str) -> None:
+    def refused(self, rule: str, intent: OrderIntent, detail: str) -> None:
         self.rejects.append((rule, detail))
-
-    def state_change(self, old: TradingState, new: TradingState, reason: str) -> None:
-        self.states.append((old, new, reason))
 
     def order_submitted(self, intent: OrderIntent, order_id: str, dry_run: bool) -> None:
         self.orders.append((order_id, dry_run))

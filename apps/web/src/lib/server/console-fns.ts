@@ -206,7 +206,7 @@ export const submitResume = createServerFn({ method: "POST" })
     await shown(() => consoleService().resume(data));
   });
 
-/** What a live strategy declares of its commands and status lines, and its latest presses. */
+/** What a live strategy declares of its commands, and its latest presses. */
 export const getCommands = createServerFn({ method: "GET" })
   .validator((strategy: string) => strategy)
   .handler(async ({ data }) => {
@@ -258,12 +258,12 @@ export const listRecentOrders = createServerFn({ method: "GET" })
     return shown(() => consoleService().recentOrders(data));
   });
 
-/** How one strategy's equity and trading state changed over a range (`1d`, `7d`, `30d`). */
-export const getRunHistory = createServerFn({ method: "GET" })
-  .validator((input: { id: string; range?: string }) => input)
+/** 刷新 on the run page: asks the strategy for a new report; no passkey, it moves nothing. */
+export const refreshReport = createServerFn({ method: "POST" })
+  .validator((id: string) => id)
   .handler(async ({ data }) => {
-    await signedIn();
-    return shown(() => consoleService().runHistory(data.id, data.range));
+    await requireHuman();
+    await shown(() => consoleService().askReport(data));
   });
 
 /** Every order of one strategy with each step it went through, newest first. */

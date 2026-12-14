@@ -1,10 +1,13 @@
-"""The warden's side of a strategy's commands (#86): its panel, the presses, the answers.
+"""The warden's side of a strategy's commands and report (#86, #92).
 
-A strategy declares commands in Telegram's shape and a few status lines
-(panel.schema.json); a human presses one on the console, approved with a passkey and held by
-the supervisor, which adds the press to `strategy_commands`. The code takes presses here and
-answers each; its callback decides what a press means, and any order it places waits for the
-human at the signer like every other. The platform judges no command's risk.
+A strategy declares commands in Telegram's shape (panel.schema.json); a human presses one on
+the console, approved with a passkey and held by the supervisor, which adds the press to
+`strategy_commands`. The code takes presses here and answers each; its callback decides what a
+press means, and any order it places waits for the human at the signer like every other. The
+platform judges no command's risk.
+
+The code also reports itself (report.schema.json): the warden keeps the last good report with
+the time it arrived, and tells the code when a human asked for a new one (刷新).
 
 Pause, resume and close are the platform's default commands. The code's interface
 (`sunshine.commands`) answers them by asking here: `opens` keeps the strategy's opens paused
@@ -18,10 +21,12 @@ and never stops an order.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
+from datetime import UTC, datetime
 from typing import Any
 
 from arb.hosted.guard import Guard
-from arb.items.contracts import panel_problems, reply_problems
+from arb.items.contracts import panel_problems, reply_problems, report_problems
 from arb.store.warden_tables import Press, WardenTables
 
 log = logging.getLogger(__name__)
@@ -39,15 +44,21 @@ def default_panel(paused: bool) -> dict[str, Any]:
             {"command": CLOSE, "description": DEFAULT_WORDS[CLOSE]},
         ],
         "commands": [],
-        "status": [],
     }
 
 
 class Commands:
-    def __init__(self, tables: WardenTables, guard: Guard) -> None:
+    def __init__(
+        self,
+        tables: WardenTables,
+        guard: Guard,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    ) -> None:
         self._tables = tables
         self._guard = guard
+        self._clock = clock
         self._published: dict[str, Any] | None = None
+        self._refresh_seen: datetime | None = None
 
     # What the code asks over its socket.
 
@@ -66,15 +77,34 @@ class Commands:
         return {"stored": True}
 
     def presses(self, _message: dict[str, Any]) -> dict[str, Any]:
-        """The presses not yet taken, oldest first, marked taken; and whether opens are paused."""
+        """The presses not yet taken, oldest first, marked taken; whether opens are paused; and
+        whether a human asked for a new report since the last time this said so."""
         try:
             taken = self._tables.take_presses()
+            asked = self._tables.refresh_asked()
         except Exception as e:
             return _unavailable(e)
+        report = asked is not None and asked != self._refresh_seen
+        self._refresh_seen = asked
         return {
             "presses": [p._asdict() for p in taken],
             "paused": self._guard.paused,
+            "report": report,
         }
+
+    def report(self, message: dict[str, Any]) -> dict[str, Any]:
+        """Keeps the code's report; one that breaks its schema or caps is refused and the last
+        good one stays."""
+        report = message.get("report")
+        problems = report_problems(report)
+        if problems:
+            return _refused(f"not a report: {problems[0]}")
+        assert isinstance(report, dict)
+        try:
+            self._tables.publish_report(report, self._clock())
+        except Exception as e:
+            return _unavailable(e)
+        return {"stored": True}
 
     def answer(self, message: dict[str, Any]) -> dict[str, Any]:
         request, reply = message.get("request"), message.get("reply")

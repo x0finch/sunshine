@@ -20,8 +20,10 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Protocol
 
-from arb.core.ports import EquitySnapshot, Events, FillRecord, Store
-from arb.core.types import (
+from arb.hosted.desk import OWN_PREFIX
+from arb.hosted.router import Rejection, Routed
+from arb.items.client import FINAL, ItemState, Written
+from arb.orders import (
     Intent,
     OptionContract,
     OptionQuote,
@@ -29,10 +31,7 @@ from arb.core.types import (
     Position,
     new_request_id,
 )
-from arb.hosted.desk import OWN_PREFIX
-from arb.items.client import FINAL, ItemState, Written
-from arb.risk.gate import Rejection
-from arb.risk.router import Routed
+from arb.store.records import FillRecord, Store
 
 log = logging.getLogger(__name__)
 
@@ -51,10 +50,13 @@ REMIND_EVERY = timedelta(minutes=15)
 BOOK_ITEMS = 1000
 
 
+class Events(Protocol):
+    def fill(self, fill: FillRecord) -> None: ...
+    def alert(self, message: str) -> None: ...
+
+
 class View(Protocol):
     def positions(self) -> Sequence[Position]: ...
-    def equity(self) -> Decimal | None: ...
-    def margin_ratio(self) -> Decimal | None: ...
     def contract(self, instrument_id: str) -> OptionContract | None: ...
     def quote(self, instrument_id: str) -> OptionQuote | None: ...
 
@@ -213,7 +215,7 @@ class ForcedClose:
     def _intent(self, contract: OptionContract, contracts: Decimal, price: Decimal) -> OrderIntent:
         rid = f"{OWN_PREFIX}close-{new_request_id()}"
         return OrderIntent(
-            f"{OWN_PREFIX}close", Intent.BUY_CLOSE, contract, contracts, price, True, rid
+            f"{OWN_PREFIX}close", Intent.BUY_CLOSE, contract, contracts, price, request_id=rid
         )
 
 
@@ -236,12 +238,8 @@ def closes_working(orders: Orders) -> bool:
     return False
 
 
-# How often the account is sampled for the run page's equity curve (equity_snapshots).
-SAMPLE_EVERY = timedelta(seconds=60)
-
-
 class Guard:
-    """Fills, equity samples, the pause and the close-all facility, from this process's reads."""
+    """Fills, the pause and the close-all facility, from this process's reads."""
 
     def __init__(
         self,
@@ -250,7 +248,6 @@ class Guard:
         orders: Orders,
         store: Store,
         events: Events,
-        sample_every: timedelta = SAMPLE_EVERY,
     ) -> None:
         self.forced = ForcedClose(view, router, orders, events)
         self._view = view
@@ -264,25 +261,14 @@ class Guard:
         # Cumulative fill and notional of each item, as the receipts last said.
         self._fills: dict[str, tuple[Decimal, Decimal]] | None = None
         self._described: dict[str, tuple[str, str]] = {}
-        self._sample_every = sample_every
-        self._sampled_at: datetime | None = None
 
     def round(self, now: datetime) -> None:
         """One pass; each part is isolated, so a failing read never stops the others."""
-        for part in (self._close_if_asked, self._announce_fills, self._sample, self.forced.tick):
+        for part in (self._close_if_asked, self._announce_fills, self.forced.tick):
             try:
                 part(now)
             except Exception:
                 log.exception(f"warden: {part.__name__} failed")
-
-    def _sample(self, now: datetime) -> None:
-        """The account's equity for the run page's curve; display only, nothing decides on it."""
-        if self._sampled_at is not None and now - self._sampled_at < self._sample_every:
-            return
-        self._sampled_at = now
-        equity = self._view.equity()
-        if equity is not None:
-            self._store.record_equity(EquitySnapshot(now, equity, None, self._view.margin_ratio()))
 
     def _close_if_asked(self, now: datetime) -> None:
         if self.close_asked:

@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sunshine.local/contracts/report.schema.json",
+  "title": "What a strategy reports of itself",
+  "description": "Returned by a strategy's `report()` and kept by the platform with the time it was made. Channel-neutral: the strategy says what is true and each surface decides how to show it. A surface that does not know `version` shows `summary` only. Every text is Chinese. A value carries its kind and the surface formats it: `percent` is a fraction, `duration` is seconds, `time` is Unix seconds (UTC). A markdown detail uses bold, code, links and line breaks only; a time in a detail is written `{at: <UTC>}`. Parameters are not part of a report: the command menu shows them.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "summary"],
+  "properties": {
+    "version": { "const": 1 },
+    "summary": { "type": "string", "minLength": 1, "maxLength": 150 },
+    "state": { "type": "string", "minLength": 1, "maxLength": 12 },
+    "next_at": {
+      "oneOf": [{ "$ref": "defs.schema.json#/$defs/timestamp" }, { "type": "null" }]
+    },
+    "positions": {
+      "type": "array",
+      "maxItems": 20,
+      "items": { "$ref": "#/$defs/position" }
+    },
+    "pnl": {
+      "type": "array",
+      "maxItems": 10,
+      "items": { "$ref": "#/$defs/figure" }
+    },
+    "metrics": {
+      "type": "array",
+      "maxItems": 20,
+      "items": { "$ref": "#/$defs/figure" }
+    },
+    "details": {
+      "type": "array",
+      "maxItems": 10,
+      "items": { "$ref": "#/$defs/detail" }
+    }
+  },
+  "$defs": {
+    "kind": {
+      "enum": ["count", "amount", "price", "percent", "ratio", "duration", "time"]
+    },
+    "unit": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 16
+    },
+    "value": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value", "kind"],
+      "properties": {
+        "value": { "type": "number" },
+        "kind": { "$ref": "#/$defs/kind" },
+        "unit": { "$ref": "#/$defs/unit" }
+      }
+    },
+    "figure": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "value", "kind"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "value": { "type": "number" },
+        "kind": { "$ref": "#/$defs/kind" },
+        "unit": { "$ref": "#/$defs/unit" }
+      }
+    },
+    "position": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["instrument", "side", "size"],
+      "properties": {
+        "instrument": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "side": { "enum": ["long", "short"] },
+        "size": { "$ref": "#/$defs/value" },
+        "expires_at": { "$ref": "defs.schema.json#/$defs/timestamp" },
+        "note": { "type": "string", "minLength": 1, "maxLength": 200 }
+      }
+    },
+    "detail": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["format", "text"],
+      "properties": {
+        "format": { "enum": ["plain", "markdown"] },
+        "text": { "type": "string", "minLength": 1, "maxLength": 1000 }
+      }
+    }
+  }
+}
