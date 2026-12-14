@@ -31,3 +31,7 @@ def _where(flag: str) -> frozenset[str]:
 )
 def test_each_grouping_is_the_contracts(ours: frozenset[str], flag: str) -> None:
     assert ours == _where(flag)
+
+
+def test_a_strategy_process_ends_its_order_on_every_final_status_and_no_other() -> None:
+    assert frozenset(exec_client.ENDS) == _where("final")

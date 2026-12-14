@@ -71,6 +71,15 @@ from sunshine.wire import DECISIONS, DRY_RUN_ORDER_ID, RETRY
 # the item, or the venue has it. Never placed: it ended without reaching the venue.
 AT_VENUE = frozenset({"sent", "working"})
 NEVER_PLACED = frozenset({"rejected", "expired", "voided"})
+# The event each final status ends the node's order with. An accepted order can only end as
+# canceled for the framework: a refusal after acceptance says why in the log.
+ENDS = {
+    "filled": "filled",
+    "canceled": "canceled",
+    "expired": "expired",
+    "rejected": "canceled",
+    "voided": "canceled",
+}
 
 log = logging.getLogger(__name__)
 
@@ -428,18 +437,17 @@ class WardenExecutionClient(ExecutionClient):
                     now,
                 )
                 return
-            if status == "filled":
-                self._filled(order, followed, event)
-            elif status == "canceled":
-                self.generate_order_canceled(order, venue_order_id, now)
-            elif status == "expired":
-                self.generate_order_expired(order, venue_order_id, now)
-            elif status in ("rejected", "voided"):
-                # An accepted order can only end as canceled; the reason is in the log.
-                log.warning(f"{order_id} ended {status}: {detail}")
-                self.generate_order_canceled(order, venue_order_id, now)
-            else:
+            end = ENDS.get(str(status))
+            if end is None:
                 continue
+            if end == "filled":
+                self._filled(order, followed, event)
+            elif end == "expired":
+                self.generate_order_expired(order, venue_order_id, now)
+            else:
+                if status != "canceled":
+                    log.warning(f"{order_id} ended {status}: {detail}")
+                self.generate_order_canceled(order, venue_order_id, now)
             del self._following[order_id]
             return
 
