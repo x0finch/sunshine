@@ -57,6 +57,7 @@ known-local-folder = ["chaser", "choices", "cycle", "market", "rule"]
 "src/arb/obs/events.py" = ["RUF001", "RUF002", "RUF003"]
 "tests/test_events.py" = ["RUF001", "RUF002", "RUF003"]
 "tests/test_supervisor.py" = ["RUF001", "RUF002", "RUF003"]
+"tests/test_lifecycle.py" = ["RUF001", "RUF002", "RUF003"]
 "tests/test_databases_pg.py" = ["RUF001", "RUF002", "RUF003"]
 "tests/test_review_notices.py" = ["RUF001", "RUF002", "RUF003"]
 # A strategy's commands and their answers are words a human reads on the console.

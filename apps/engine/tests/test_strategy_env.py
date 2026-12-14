@@ -37,7 +37,7 @@ from tests.test_agent_strategies import World, manifest
 from tests.test_agent_strategies import w as w
 from tests.test_key_library import READ_KEY_ID, Venue
 from tests.test_key_library import supervisor as library_supervisor
-from tests.test_supervisor import NOW, FakeProcess
+from tests.test_supervisor import FakeProcess
 
 OTHER_ENVIRONMENT = {
     "code": "50101",
@@ -175,7 +175,7 @@ def test_an_enable_for_live_while_enabled_for_demo_is_refused_until_it_is_taken_
     demo = w.book.tick()["Agent-001"]
     assert w.book.env_of("Agent-001") == "demo"
     w.sign(w.registration("enable", m, env="live"))
-    assert w.book.tick()["Agent-001"].run_hash() == demo.run_hash()
+    assert w.book.tick()["Agent-001"].approved_registration == demo.approved_registration
     assert w.book.env_of("Agent-001") == "demo"
     assert "Agent-001 is live for demo: take it off before enabling it for live" in caplog.text
     # Taken off, then enabled for live: it runs again, restarted, in live.
@@ -185,7 +185,7 @@ def test_an_enable_for_live_while_enabled_for_demo_is_refused_until_it_is_taken_
     w.sign(w.registration("enable", m, env="live", nonce="ab" * 16))
     live = w.book.tick()["Agent-001"]
     assert w.book.env_of("Agent-001") == "live"
-    assert live.run_hash() != demo.run_hash()
+    assert live.approved_registration != demo.approved_registration
 
 
 # Side by side ----------------------------------------------------------------------------
@@ -231,7 +231,7 @@ def test_a_demo_and_a_live_strategy_side_by_side_each_read_their_own_okx_and_sig
 
     from tests.test_agent_strategies import SupervisorReads
 
-    sup = Supervisor(lambda: NOW, spawn)
+    sup = Supervisor(spawn)
     base = {
         "PATH": os.environ["PATH"],
         "OKX_REST_BASE_URL": okx.url,

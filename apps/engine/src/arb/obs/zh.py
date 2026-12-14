@@ -48,8 +48,12 @@ def press_done(strategy: str, text: str, code: str) -> str:
     return f"🎛️ 命令「{escape(text)}」已交给策略 {escape(strategy)}\n请求 {code}"
 
 
-def child_restarting(name: str, code: int | None, seconds: int) -> str:
-    return f"⚠️ <b>{escape(name)}</b> 进程退出（代码 {code}），{seconds} 秒后重启"
+_WHY = {"exited": "进程退出", "key_refused": "只读密钥被拒", "beat_lost": "心跳中断"}
+
+
+def strategy_restarting(strategy: str, event: str, detail: str | None, seconds: int) -> str:
+    why = _WHY.get(event, event) + (f"（{escape(detail)}）" if detail else "")
+    return f"⚠️ <b>{escape(strategy)}</b> {why}，{seconds} 秒后重启"
 
 
 def request_failing(words: str, strategy: str, error: object) -> str:

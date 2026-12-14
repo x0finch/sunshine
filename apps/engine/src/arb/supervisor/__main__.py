@@ -15,7 +15,7 @@ import os
 import signal
 import sys
 import threading
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -39,6 +39,7 @@ from arb.supervisor.held import PgOutcomes, PgSignedRows, PgUndos
 from arb.supervisor.hosted import OKX_ENV, HostedLauncher, read_key_env
 from arb.supervisor.intake import KeyAnswer, KeyRequests, PgKeyRequestTables
 from arb.supervisor.library import LibraryIntake, PgLibraryTables
+from arb.supervisor.lifecycle import Lifecycle, PgBeats, PgLifecycleTables
 from arb.supervisor.procs import Supervisor, child_env
 from arb.supervisor.readkeys import ReadKeys
 from arb.supervisor.remote import RemoteLauncher
@@ -51,7 +52,6 @@ from arb.supervisor.strategies import (
     PgStrategyTables,
     Strategy,
     StrategyBook,
-    plan,
 )
 
 log = logging.getLogger("arb.supervisor")
@@ -85,6 +85,42 @@ def item_keys() -> None:
     tables = PgSecretTables(_required("SUPERVISOR_DATABASE_URL"))
     for strategy, public in tables.public_infos("item_key").items():
         print(f"{strategy}\t{public}")
+
+
+class StrategyProcesses:
+    """A strategy's processes as its lifecycle starts and stops them; nothing else does."""
+
+    def __init__(
+        self,
+        supervisor: Supervisor,
+        hosted: HostedLauncher,
+        remotes: RemoteLauncher,
+        remote_env: Callable[[Strategy], dict[str, str] | None],
+        ports: dict[str, int],
+        waiting: dict[str, str],
+    ) -> None:
+        self._supervisor = supervisor
+        self._hosted = hosted
+        self._remotes = remotes
+        self._remote_env = remote_env
+        self._ports = ports
+        self._waiting = waiting
+
+    def start(self, strategy: Strategy) -> None:
+        if self._hosted.is_hosted(strategy):
+            self._hosted.start(strategy)
+        else:
+            self._remotes.start(strategy.id, functools.partial(self._remote_env, strategy))
+
+    def stop(self, strategy: str) -> None:
+        # Every child of the strategy; for hosted code, also whatever it forked.
+        self._hosted.stop(strategy)
+        self._remotes.stop(strategy)
+        self._ports.pop(strategy, None)
+        self._waiting.pop(strategy, None)
+
+    def exited(self, strategy: str) -> str | None:
+        return self._supervisor.exited(strategy)
 
 
 def run() -> None:
@@ -173,7 +209,7 @@ def run() -> None:
     except Exception:
         # Reported only: a key that does not open fills no slot (`ReadKeys`).
         log.exception("the key library could not be read")
-    supervisor = Supervisor(now, sandbox.unprivileged_spawn, outbox.message)
+    supervisor = Supervisor(sandbox.unprivileged_spawn)
     metrics_port = int(os.environ.get("METRICS_PORT", "9091"))
     ports: dict[str, int] = {}
 
@@ -274,33 +310,17 @@ def run() -> None:
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
     signal.signal(signal.SIGINT, lambda *_: stop.set())
-    # What each running child was started with: a new approval restarts it with the new one.
-    running: dict[str, str] = {}
+    processes = StrategyProcesses(supervisor, launcher, remotes, remote_env, ports, waiting)
+    lifecycle = Lifecycle(
+        PgLifecycleTables(main_dsn), processes, PgBeats(main_dsn), now, outbox.message
+    )
     while not stop.is_set():
         try:
-            stops, starts = plan(book.tick(), running)
-            for name in stops:
-                # Every child of the strategy; for hosted code, also whatever it forked.
-                launcher.stop(name)
-                remotes.stop(name)
-                ports.pop(name, None)
-                waiting.pop(name, None)
-                del running[name]
-            for strategy in starts:
-                running[strategy.id] = strategy.run_hash()
-                if launcher.is_hosted(strategy):
-                    launcher.start(strategy)
-                else:
-                    remotes.start(strategy.id, functools.partial(remote_env, strategy))
+            runs = book.tick()
+            # A read key the venue refused restarts its strategy, which then waits until it has
+            # a read key in use again.
+            lifecycle.tick(strategy_tables.rows(), runs, read_keys.tick())
             intake.tick()
-            # A read key the venue refused stops every process of its strategy; the next pass
-            # starts them, and they wait until it has a read key in use again.
-            for name in sorted(set(read_keys.tick()) & set(running)):
-                launcher.stop(name)
-                remotes.stop(name)
-                ports.pop(name, None)
-                waiting.pop(name, None)
-                del running[name]
         except Exception:
             # The strategy list and key intake are off the order path: report it and keep
             # what runs running.

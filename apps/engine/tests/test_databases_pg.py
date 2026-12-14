@@ -597,6 +597,68 @@ def test_an_enable_keeps_the_environment_keys_and_only_the_supervisor_sets_them(
                 conn.execute(statement)
 
 
+def test_the_supervisor_alone_stores_each_strategys_lifecycle_and_its_transitions_stay(
+    main_db: str,
+) -> None:
+    from datetime import timedelta
+
+    from arb.supervisor.lifecycle import Moved, PgBeats, PgLifecycleTables, Record
+
+    migrate(main_db)
+    with psycopg.connect(_as(main_db, "arb_console"), autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO strategies (id, strategy_path, config_path, config, kind, agent) "
+            "VALUES ('Agent-001', 'agent', 'agent', '{}', 'agent', 'agt_1')"
+        )
+    PgWardenTables(_as(main_db, "arb_strategy"), "Agent-001").beat(NOW)
+    as_supervisor = _as(main_db, "arb_supervisor")
+    tables = PgLifecycleTables(as_supervisor)
+    assert PgBeats(as_supervisor).beats() == {"Agent-001": NOW}
+    later = NOW + timedelta(seconds=5)
+    starting = Record("Agent-001", "starting", NOW, "ab" * 32, "cd" * 32)
+    tables.save(starting, Moved("Agent-001", "off", "starting", "approved", None, "ab" * 32, NOW))
+    restarting = Record("Agent-001", "restarting", later, "ab" * 32, "cd" * 32, later, (NOW, later))
+    tables.save(
+        restarting,
+        Moved("Agent-001", "starting", "restarting", "exited", "x exited with 1", "ab" * 32, later),
+    )
+    assert tables.records() == [restarting]
+    with psycopg.connect(_as(main_db, "arb_console"), autocommit=True) as conn:
+        current = conn.execute(
+            "SELECT state, restart_at FROM strategy_lifecycle WHERE strategy = 'Agent-001'"
+        ).fetchall()
+        moves = conn.execute(
+            "SELECT from_state, to_state, event, detail, at FROM strategy_transitions ORDER BY pos"
+        ).fetchall()
+        for statement in (
+            "UPDATE strategy_lifecycle SET state = 'running'",
+            "INSERT INTO strategy_transitions (strategy, from_state, to_state, event, at) "
+            "VALUES ('Agent-001', 'off', 'running', 'approved', now())",
+        ):
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                conn.execute(statement)
+    assert current == [("restarting", later)]
+    assert moves == [
+        ("off", "starting", "approved", None, NOW),
+        ("starting", "restarting", "exited", "x exited with 1", later),
+    ]
+    for who in (as_supervisor, main_db):
+        with psycopg.connect(who, autocommit=True) as conn:
+            for statement in (
+                "UPDATE strategy_transitions SET detail = 'rewritten'",
+                "DELETE FROM strategy_transitions",
+            ):
+                with pytest.raises(
+                    (psycopg.errors.InsufficientPrivilege, psycopg.errors.RaiseException)
+                ):
+                    conn.execute(statement)
+    with psycopg.connect(as_supervisor, autocommit=True) as conn:
+        with pytest.raises(psycopg.errors.CheckViolation):
+            conn.execute("UPDATE strategy_lifecycle SET state = 'held'")
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute("SELECT report FROM strategy_reports")
+
+
 def test_the_supervisor_reads_command_presses_and_undos_and_alone_hands_them_over(
     item_store: str, main_db: str
 ) -> None:
