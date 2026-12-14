@@ -7,7 +7,8 @@ import type { ItemBody, Order } from "./types.ts";
 const SIDE = { buy: "买入", sell: "卖出" } as const;
 
 /** `#128 7Hq3vKxP`: the nonce, then the short code. */
-export const head = (nonce: number, code: string) => `#${nonce} ${code}`;
+// People count orders from 1; the nonce starts at 0. The console prints the same number.
+export const head = (nonce: number, code: string) => `#${nonce + 1} ${code}`;
 
 /**
  * What a strategy sent, in one sentence, as it waits for the human's approval: e.g.

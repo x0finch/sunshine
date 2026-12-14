@@ -135,10 +135,13 @@ function Layout() {
           </NavContext.Provider>
         </div>
       </AnimatedSidebarInset>
-      <BottomBar {...nav} />
+      {/* A version or an order is a detail page with its own bottom bar: no dock there (#84 design). */}
+      {!DETAIL.test(pathname) && <BottomBar {...nav} />}
     </AnimatedSidebarProvider>
   );
 }
+
+const DETAIL = /^\/(approve|manifest)\//;
 
 // Redirecting is only for the eye: every server function checks the session itself and sends
 // the browser to sign-in when it has ended. So a tab that has seen the human signed in does not
