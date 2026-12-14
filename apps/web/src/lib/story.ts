@@ -37,6 +37,8 @@ export interface OrderFacts {
   rejected: { at: string; reason: string | null } | null;
   receipts: OrderReceipt[];
   undone: boolean;
+  /** The human approved it; until the signer's first receipt nothing else says so. */
+  approved: boolean;
   holdSecs: number;
 }
 
@@ -54,9 +56,11 @@ export function orderStage(o: OrderFacts, now: number): OrderStage {
   const last = o.receipts.at(-1);
   if (last === undefined) {
     const expires = Date.parse(String(o.body.expires_at));
-    return Number.isFinite(expires) && expires <= now
-      ? { kind: "done", word: "已过期", tone: "closed" }
-      : { kind: "waiting" };
+    if (Number.isFinite(expires) && expires <= now) {
+      return { kind: "done", word: "已过期", tone: "closed" };
+    }
+    // Approved, and the signer has not taken it up yet: it waits for the signer, not the human.
+    return o.approved ? { kind: "sending" } : { kind: "waiting" };
   }
   switch (last.status as ReceiptStatus) {
     case "accepted": {

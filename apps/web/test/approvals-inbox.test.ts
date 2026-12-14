@@ -174,7 +174,14 @@ describe("an order's page", () => {
     rejected: null,
     receipts: receipts.map((r) => ({ detail: null, fill: null, ...r })),
     undone: false,
+    approved: receipts.length > 0,
     holdSecs: 10,
+  });
+
+  test("approved and not yet taken up by the signer, it waits for the signer, not the human", () => {
+    const approved = { ...facts([]), approved: true };
+    expect(orderWord(orderStage(approved, NOW))).toBe("已批准，等签名机下单");
+    expect(orderWord(orderStage(facts([]), NOW))).toBe("等你批准");
   });
 
   test("tells what became of it, from the request to the fill", () => {

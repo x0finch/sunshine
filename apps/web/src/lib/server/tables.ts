@@ -654,7 +654,8 @@ export class PgConsoleTables implements ConsoleTables {
   // The item store ------------------------------------------------------------------------
 
   async pending(): Promise<PendingItem[]> {
-    // Awaiting approval writes no receipt: an item is pending until its first one.
+    // Awaiting approval writes no receipt: an item is pending until the human approves it or
+    // the signer writes its first one.
     const rows = await this.store
       .select({ id: items.id, body: items.body, submittedAt: items.submittedAt })
       .from(items)
@@ -667,6 +668,13 @@ export class PgConsoleTables implements ConsoleTables {
               .select({ one: sql`1` })
               .from(receipts)
               .where(sql`${receipts.body} ->> 'item' = ${items.id}`),
+          ),
+          // Approved and not yet taken up by the signer: it no longer waits for the human.
+          notExists(
+            this.store
+              .select({ one: sql`1` })
+              .from(approvals)
+              .where(eq(approvals.item, items.id)),
           ),
         ),
       )
