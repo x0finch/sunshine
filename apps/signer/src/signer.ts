@@ -357,6 +357,11 @@ export class Signer {
       const avgPrice = receipt.fill?.avg_price ?? null;
       if (FINAL.has(receipt.status)) {
         this.resolve(t, receipt.status, filled, avgPrice);
+      } else if (receipt.status === "accepted" && item.body.action.kind === "cancel") {
+        // A cancel is accepted without a hold and has no order of its own to ask about:
+        // sending it again is harmless, as when the process restarts.
+        this.resolve(t, { atVenue: "sending" });
+        resume.push({ t, place: true });
       } else if (receipt.status === "accepted") {
         // With its database lost the signer cannot know whether it called the venue: ask.
         // Otherwise it was approved and not yet placed: its hold starts again.
@@ -381,7 +386,8 @@ export class Signer {
     });
     for (const t of unchecked) await this.check(t);
     for (const { t, place } of resume) {
-      if (place) this.hold(t, true);
+      if (place && t.state.matches("holding")) this.hold(t, true);
+      else if (place) await this.place(t);
       else await this.query(t);
     }
   }
@@ -1051,9 +1057,6 @@ export class Signer {
           break;
         case "query":
           await this.query(t);
-          break;
-        case "cancel":
-          await this.deps.venue.cancel(this.ref(t));
           break;
         case "alert":
           this.deps.alerts.alert(`${t.id ?? `record ${t.pos}`}: ${params.message}`);

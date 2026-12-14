@@ -267,3 +267,29 @@ describe("a tighten-only signer and a working order (#48 B1)", () => {
     expect(w.statuses(cancel).at(-1)).not.toBe("rejected");
   });
 });
+
+describe("a cancel cut short by a crash", () => {
+  it("is sent again after the signer's database is lost, with no hold and no query", async () => {
+    const s = w.signer();
+    await s.start();
+    const working = w.open();
+    w.approve(working);
+    await s.tick();
+    const cancel = w.submit({ kind: "cancel", parent: working });
+    const dying = new FakeVenue();
+    dying.query = (ref) => w.venue.query(ref);
+    dying.cancel = async () => {
+      throw new Error("process killed");
+    };
+    const s1 = w.signer({ venue: dying });
+    await s1.start();
+    await expect(s1.tick()).rejects.toThrow("process killed");
+    expect(w.statuses(cancel)).toEqual(["accepted"]);
+    await lose();
+    const before = w.venue.calls.length;
+    const lost = w.signer();
+    await lost.start();
+    expect(w.venue.calls.slice(before)).toContain(`cancel ${clientOrderId(working)}`);
+    expect(lost.statusOf(cancel)).not.toBe("holding");
+  });
+});
