@@ -136,12 +136,18 @@ describe("the orders tab", () => {
       ts: ago(60_000),
       detail: null,
       fill: status === "filled" ? { size: "12", avg_price: "0.0155" } : null,
+      rejected: false,
     });
     const { waiting, history } = orderItems(
       [],
       [over, undone],
       10,
-      [recent(10, "filled"), recent(11, "rejected"), recent(12, "expired")],
+      [
+        recent(10, "filled"),
+        recent(11, "rejected"),
+        recent(12, "expired"),
+        { ...recent(13, "expired"), rejected: true },
+      ],
       { [versions[0]!.id]: { name: NAME } },
       NOW,
     );
@@ -152,6 +158,8 @@ describe("the orders tab", () => {
       ["#11", "已批准"],
       ["#12", "签名机拒绝"],
       ["#13", "已过期"],
+      // The human rejected it; the signer, never told, let it expire.
+      ["#14", "已拒绝"],
     ]);
   });
 });

@@ -1080,7 +1080,16 @@ export class ConsoleService {
   /** The latest orders of every strategy, or of one, for the run pages. */
   async recentOrders(strategy?: string): Promise<RecentOrder[]> {
     if (strategy !== undefined && !STRATEGY_ID.test(strategy)) throw notFound(strategy);
-    return this.t.recentOrders(strategy === undefined ? 10 : 20, strategy);
+    const orders = await this.t.recentOrders(strategy === undefined ? 10 : 20, strategy);
+    const rejected = new Set(
+      (
+        await this.t.rejections(
+          "item",
+          orders.map((o) => o.item),
+        )
+      ).map((r) => r.target),
+    );
+    return orders.map((o) => ({ ...o, rejected: rejected.has(o.item) }));
   }
 
   async humanOrders(id: string): Promise<OrderView[]> {

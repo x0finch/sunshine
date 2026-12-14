@@ -116,6 +116,11 @@ export interface RecentOrder {
   detail: string | null;
   /** The latest fill the signer reported for this item, if any. */
   fill: { size: string; avg_price: string } | null;
+  /**
+   * Whether the human rejected it on the console (web.rejection, read by the service): the
+   * signer never learns of that and lets the item expire.
+   */
+  rejected: boolean;
 }
 
 /** A strategy's equity at one instant, as its warden sampled it. */
@@ -1106,6 +1111,7 @@ export class PgConsoleTables implements ConsoleTables {
         ts: r.receipt.ts,
         detail: r.receipt.detail ?? null,
         fill: r.fill ?? null,
+        rejected: false,
       };
     });
   }
