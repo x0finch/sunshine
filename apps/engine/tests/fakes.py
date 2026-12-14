@@ -65,9 +65,7 @@ class FakeWorld:
     chain: dict[str, OptionQuote] = field(default_factory=dict)
     held: list[Position] = field(default_factory=list)
     equity_value: Decimal | None = Decimal(1)
-    margin: Decimal | None = Decimal(10)
     index_time: datetime | None = None
-    floating: Decimal | None = None
     submitted: list[tuple[str, OrderIntent]] = field(default_factory=list)
     canceled: list[str] = field(default_factory=list)
     repriced: list[tuple[str, str, OrderIntent]] = field(default_factory=list)
@@ -109,12 +107,6 @@ class FakeWorld:
 
     def index_ts(self) -> datetime | None:
         return self.index_time
-
-    def margin_ratio(self) -> Decimal | None:
-        return self.margin
-
-    def unrealized_pnl(self) -> Decimal | None:
-        return self.floating
 
     def submit_limit(self, intent: OrderIntent) -> str:
         order_id = f"O-{len(self.submitted) + 1}"

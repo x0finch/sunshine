@@ -1116,7 +1116,6 @@ describe("a strategy's commands from the run page (#86)", () => {
               inline_keyboard: [[{ text: "2 倍", callback_data: "2" }]],
             },
           ],
-          status: [{ label: "下次决策", at: "2026-12-15T08:00:00Z" }],
         }),
       ],
     );
@@ -1168,7 +1167,6 @@ describe("a strategy's commands from the run page (#86)", () => {
     expect(shown.panel?.commands.map((c) => [c.command, c.current])).toEqual([
       ["leverage", "1 倍"],
     ]);
-    expect(shown.panel?.status).toEqual([{ label: "下次决策", at: "2026-12-15T08:00:00Z" }]);
     const chosen = await press(strategy, "leverage", "2");
     // The defaults stay pressable whatever the strategy declared.
     await press(strategy, "pause");

@@ -109,9 +109,3 @@ class RestRiskView:
 
     def equity(self) -> Decimal | None:
         return self._account().equity
-
-    def margin_ratio(self) -> Decimal | None:
-        return self._account().margin_ratio
-
-    def unrealized_pnl(self) -> Decimal | None:
-        return self._account().unrealized

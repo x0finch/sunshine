@@ -3,7 +3,7 @@ import { Tabs, TabsList, TabsTrigger } from "@sunshine/ui/components/motion/tabs
 import { cn } from "@sunshine/ui/lib/utils";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import type { ReactNode } from "react";
-import { CommandMenu, useServerNow } from "@/components/command-menu";
+import { CommandMenu } from "@/components/command-menu";
 import { RunPending } from "@/components/route-states";
 import { useStrategyActions } from "@/components/strategy-actions";
 import { Unread } from "@/components/unread";
@@ -13,7 +13,6 @@ import { Instrument } from "@/components/instrument";
 import { Empty } from "@/components/page";
 import { StateWord } from "@/components/state-word";
 import { Muted, PHONE, Table, Td, Tr } from "@/components/table";
-import { statusValue, type StatusLine } from "@/lib/commands";
 import {
   amount,
   beatText,
@@ -83,22 +82,6 @@ function Line(props: { label: string; children: ReactNode; mono?: boolean }) {
 }
 
 /**
- * One status line a strategy reported (#86): a text, or a time it gave in UTC, shown relative to
- * now in the viewer's own zone, the exact local time in its title (a long press on a phone).
- * Rendered in the browser's zone, so the server's markup may differ until it hydrates.
- */
-function Status(props: { line: StatusLine; now: number }) {
-  const v = statusValue(props.line, props.now);
-  return (
-    <Line label={props.line.label}>
-      <span suppressHydrationWarning title={v.exact ?? undefined}>
-        {v.text}
-      </span>
-    </Line>
-  );
-}
-
-/**
  * The curve's vertical range: its own lowest and highest values with a little room, so a
  * change of a few ten-thousandths shows its shape instead of a flat line above zero.
  */
@@ -121,7 +104,6 @@ function Run() {
   const board = runBoard({ ...facts, now });
   const r = board.rows.find((row) => row.id === id);
   const own = useStrategyActions({ a: agent, names });
-  const ticking = useServerNow(commands?.now ?? facts.now);
   if (r === undefined)
     return (
       <>
@@ -277,9 +259,6 @@ function Run() {
               <Line label="保证金率" mono>
                 {marginPercent(r.marginRatio)}
               </Line>
-              {(commands?.panel?.status ?? []).map((line) => (
-                <Status key={line.label} line={line} now={ticking} />
-              ))}
             </dl>
           </Block>
         </div>

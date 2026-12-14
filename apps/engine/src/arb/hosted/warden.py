@@ -182,6 +182,7 @@ COMMAND_OPS = {
     "answer": "answer",
     "opens": "opens",
     "close_all": "close_all",
+    "report": "report",
 }
 
 
@@ -293,14 +294,7 @@ def trusted(strategy: str, manifest: Mapping[str, Any]) -> Trusted:
     account = account_reader(view, desk, family.split("-")[0])
     dsn = os.environ.get("DATABASE_URL")
     tables: WardenTables = PgWardenTables(dsn, strategy) if dsn else MemoryWardenTables()
-    beside = Beside(
-        tables,
-        guard,
-        view,
-        metrics,
-        outbox,
-        os.environ.get("HEARTBEAT_ALIVE_URL") or None,
-    )
+    beside = Beside(tables, guard, outbox, os.environ.get("HEARTBEAT_ALIVE_URL") or None)
     facilities = Facilities(strategy, tables, outbox.message)
     commands = Commands(tables, guard)
     return Trusted(desk, broker, dry_run, account, guard, mirrored, beside, facilities, commands)
@@ -310,8 +304,8 @@ def follow(t: Trusted) -> None:
     """What the process reads beside the order path, every round; never raises.
 
     The signer's receipts, which every order's state comes from; then what it does for the
-    operator (account, metrics, heartbeat) and its own round: fills and a close the strategy
-    asked for. Nothing failing here stops an order.
+    operator (heartbeat) and its own round: fills and a close the strategy asked for. Nothing
+    failing here stops an order.
     """
     try:
         t.broker.refresh()

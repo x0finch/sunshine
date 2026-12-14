@@ -37,15 +37,15 @@ from arb.items.broker import SignerBroker
 from arb.items.client import ItemClient
 from arb.items.codec import seal
 from arb.items.contracts import validator
-from arb.obs.metrics import Metrics
 from arb.orders import OptionKind, Position
 from arb.store.memory import MemoryStore
 from arb.store.mirrored import MirroredStore
 from arb.store.records import Store
 from arb.store.warden_tables import MemoryWardenTables, Press
 from sunshine import MemoryUnavailable, notify, recall, remember
-from sunshine.commands import Button, Command, Reply, Status
+from sunshine.commands import Button, Command, Reply
 from sunshine.commands import Commands as SunshineCommands
+from sunshine.commands import utc as report_time
 from sunshine.relay import Relay
 from sunshine.wire import Lines
 from sunshine.wire import ask as ask_socket
@@ -1166,7 +1166,7 @@ class Pings:
 def _beside(
     world: FakeWorld, p: Process, tables: MemoryWardenTables, pings: Pings | None = None
 ) -> Beside:
-    return Beside(tables, p.guard, world, Metrics(), pings or Pings(), ALIVE_URL)
+    return Beside(tables, p.guard, pings or Pings(), ALIVE_URL)
 
 
 def test_a_pause_the_strategys_command_set_refuses_its_opens_and_survives_a_restart(
@@ -1186,19 +1186,6 @@ def test_a_pause_the_strategys_command_set_refuses_its_opens_and_survives_a_rest
     assert restarted.desk.handle(_request("open-0002", sell())).status == "refused"
     assert Commands(tables, restarted.guard).opens({"paused": False}) == {"paused": False}
     assert restarted.desk.handle(_request("open-0002", sell())).status == "submitted"
-
-
-def test_the_account_is_sampled_each_minute_for_the_run_pages_equity_curve(
-    world: FakeWorld,
-) -> None:
-    p = _process(world, MemoryItemTables())
-    for secs in (0, 30, 60, 90, 125):
-        p.guard.round(NOW + timedelta(seconds=secs))
-    assert [(s.ts, s.equity) for s in p.store.equity] == [
-        (NOW, world.equity()),
-        (NOW + timedelta(seconds=60), world.equity()),
-        (NOW + timedelta(seconds=125), world.equity()),
-    ]
 
 
 def test_each_fill_the_receipts_show_is_recorded_and_announced_once_even_across_a_restart(
@@ -1228,26 +1215,22 @@ def test_each_fill_the_receipts_show_is_recorded_and_announced_once_even_across_
     assert restarted.events.fills == []
 
 
-def test_the_account_the_warden_reads_is_published_for_the_operator_beside_a_heartbeat(
+def test_the_warden_beats_each_minute_for_the_run_board_and_pings_its_alive_url(
     world: FakeWorld,
 ) -> None:
     tables, items, pings = MemoryWardenTables(), MemoryItemTables(), Pings()
     p = _process(world, items)
     beside = _beside(world, p, tables, pings)
-    _filled_open(world, items, p, "open-0001")
     beside.round(NOW)
-    assert tables.account == (
-        NOW,
-        world.equity(),
-        world.margin_ratio(),
-        [(PUT.instrument_id, Decimal(-1))],
-    )
-    assert pings.urls == [ALIVE_URL]
+    assert (tables.beat_at, pings.urls) == (NOW, [ALIVE_URL])
     beside.round(NOW + timedelta(seconds=30))
-    assert tables.account[0] == NOW and pings.urls == [ALIVE_URL]
+    assert (tables.beat_at, pings.urls) == (NOW, [ALIVE_URL])
+    beside.round(NOW + timedelta(seconds=60))
+    assert tables.beat_at == NOW + timedelta(seconds=60)
     beside.round(NOW + timedelta(minutes=5))
-    assert tables.account[0] == NOW + timedelta(minutes=5)
-    assert pings.urls == [ALIVE_URL, ALIVE_URL]
+    assert (tables.beat_at, pings.urls) == (NOW + timedelta(minutes=5), [ALIVE_URL, ALIVE_URL])
+    # The platform reads nothing of the venue for display: the strategy reports what it holds.
+    assert tables.report is None
 
 
 def test_with_the_main_database_down_the_code_cannot_read_its_memory_and_orders_still_go(
@@ -1459,7 +1442,7 @@ def test_the_stand_in_venue_refuses_an_instrument_id_it_does_not_list() -> None:
 
 
 class Seller:
-    """A strategy with one command of its own and a status line, as its node calls them."""
+    """A strategy with one command of its own and a report, as its node calls them."""
 
     def __init__(self) -> None:
         self.leverage = "1"
@@ -1469,8 +1452,13 @@ class Seller:
         buttons = [[Button(f"{x} 倍", x) for x in ("1", "1.5", "2")]]
         return [Command("leverage", "杠杆", buttons, self.leverage)]
 
-    def status_lines(self) -> list[Status]:
-        return [Status("下次决策", at=NOW + timedelta(hours=3))]
+    def report(self) -> dict[str, Any]:
+        return {
+            "version": 1,
+            "summary": f"空仓，杠杆 {self.leverage} 倍",
+            "state": "空仓",
+            "next_at": report_time(NOW + timedelta(hours=3)),
+        }
 
     def on_command(self, command: str, data: str | None) -> Reply:
         self.pressed.append((command, data))
@@ -1488,6 +1476,8 @@ class Panel:
     process: Process
     code: SunshineCommands
     strategy: Seller
+    # The warden's clock, which stamps each report it keeps.
+    clock: list[datetime]
 
 
 @pytest.fixture
@@ -1496,16 +1486,16 @@ def panel(world: FakeWorld) -> Iterator[Panel]:
     p = _process(world, items)
     with temporary_directory() as d:
         path = str(Path(d) / "orders.sock")
-        server = serve(p.desk, path, _account(world, p.desk), commands=Commands(tables, p.guard))
+        clock = [NOW]
+        commands = Commands(tables, p.guard, lambda: clock[0])
+        server = serve(p.desk, path, _account(world, p.desk), commands=commands)
         strategy = Seller()
         asker = functools.partial(ask_socket, path, timeout=5)
-        yield Panel(tables, items, p, SunshineCommands(strategy, asker), strategy)
+        yield Panel(tables, items, p, SunshineCommands(strategy, asker), strategy, clock)
         server.close()
 
 
-def test_a_strategy_declares_its_commands_after_the_defaults_and_its_status_lines(
-    panel: Panel,
-) -> None:
+def test_a_strategy_declares_its_commands_after_the_defaults(panel: Panel) -> None:
     panel.code.tick()
     assert panel.tables.panel == {
         "defaults": [
@@ -1526,8 +1516,57 @@ def test_a_strategy_declares_its_commands_after_the_defaults_and_its_status_line
                 "current": "1",
             }
         ],
-        "status": [{"label": "下次决策", "at": "2026-11-02T11:00:00Z"}],
     }
+
+
+def test_a_strategy_reports_after_it_starts_after_each_press_and_when_a_human_asks(
+    panel: Panel,
+) -> None:
+    clock = panel.clock
+    panel.code.tick()
+    first = {
+        "version": 1,
+        "summary": "空仓，杠杆 1 倍",
+        "state": "空仓",
+        "next_at": "2026-11-02T11:00:00Z",
+    }
+    assert (panel.tables.report, panel.tables.made_at) == (first, NOW)
+    clock[0] = NOW + timedelta(minutes=1)
+    panel.code.tick()
+    # Nothing new: the report stays as it was made.
+    assert panel.tables.made_at == NOW
+    panel.tables.presses.append(Press("ab" * 32, "leverage", "2"))
+    panel.code.tick()
+    assert panel.tables.report is not None
+    assert panel.tables.report["summary"] == "空仓，杠杆 2 倍"
+    assert panel.tables.made_at == NOW + timedelta(minutes=1)
+    # 刷新 on the run page: one new report, however many ticks follow.
+    panel.tables.asked_at = NOW + timedelta(minutes=2)
+    clock[0] = NOW + timedelta(minutes=3)
+    panel.code.tick()
+    panel.code.tick()
+    assert panel.tables.made_at == NOW + timedelta(minutes=3)
+    clock[0] = NOW + timedelta(minutes=4)
+    panel.code.tick()
+    assert panel.tables.made_at == NOW + timedelta(minutes=3)
+
+
+def test_a_report_over_its_caps_is_refused_and_the_last_good_one_stays(panel: Panel) -> None:
+    class Wordy(Seller):
+        def report(self) -> dict[str, Any]:
+            good = super().report()
+            if self.leverage == "1":
+                return good
+            return {**good, "details": [{"format": "plain", "text": "长" * 1001}]}
+
+    wordy = Wordy()
+    panel.code.strategy = wordy
+    panel.code.tick()
+    kept = panel.tables.report
+    assert kept is not None and kept["summary"] == "空仓，杠杆 1 倍"
+    panel.tables.presses.append(Press("ab" * 32, "leverage", "2"))
+    panel.code.tick()
+    assert wordy.leverage == "2" and panel.tables.report == kept
 
 
 def test_a_press_reaches_the_strategys_callback_once_and_its_answer_is_kept(panel: Panel) -> None:
@@ -1585,8 +1624,8 @@ def test_a_callback_that_fails_is_answered_and_a_bad_declaration_is_refused(
         def on_command(self, command: str, data: str | None) -> Reply:
             raise ValueError("no")
 
-        def status_lines(self) -> list[Status]:
-            return [Status("x" * 200)]
+        def commands(self) -> list[Command]:
+            return [*super().commands(), Command("x" * 40, "杠杆")]
 
     panel.code.strategy = Failing()
     panel.tables.presses.append(Press("04" * 32, "leverage", "2"))

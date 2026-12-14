@@ -1,5 +1,6 @@
 """What the seller reads from OKX's public REST endpoints, through its node's egress proxy:
-the index at the daily check time, the option chain, and the book of the contracts in focus.
+the index at the daily check time and now, the option chain, and the book of the contracts
+in focus.
 
 The framework's OKX adapter has no index candles, so they are read here; the chain and the
 book are read here too, so a decision rests on one consistent read of the venue. Nothing here
@@ -136,6 +137,11 @@ class OkxPublic:
             )
         return quotes
 
+    def index_price(self, index_symbol: str) -> Decimal | None:
+        """The index right now, as the venue publishes it."""
+        rows = self._get("/api/v5/market/index-tickers", {"instId": index_symbol})
+        return _positive(rows[0].get("idxPx")) if rows else None
+
     def snapshot(self, symbol: str) -> Snapshot:
         """Top of book and mark of one contract, as the venue has them right now."""
         ticker = self._get("/api/v5/market/ticker", {"instId": symbol})
@@ -172,6 +178,7 @@ class Poller:
         self._history: list[DailyPrice] = []
         self._focus: frozenset[str] = frozenset()
         self._snapshots: dict[str, Snapshot] = {}
+        self._spot: Decimal | None = None
         self._stop = threading.Event()
         self._failures = 0
         self._thread = threading.Thread(target=self._run, name="venue-poller", daemon=True)
@@ -198,6 +205,11 @@ class Poller:
         with self._lock:
             return list(self._history)
 
+    def spot(self) -> Decimal | None:
+        """The index at the last poll, for the report only: decisions use the daily price."""
+        with self._lock:
+            return self._spot
+
     def _run(self) -> None:
         while not self._stop.wait(self._interval):
             self.refresh()
@@ -212,7 +224,9 @@ class Poller:
                 history = self._okx.daily_index_prices(self._index_symbol, self._history_days)
                 with self._lock:
                     self._history = history
+            spot = self._okx.index_price(self._index_symbol)
             with self._lock:
+                self._spot = spot
                 focus = self._focus
             for symbol in sorted(focus):
                 snapshot = self._okx.snapshot(symbol)

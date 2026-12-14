@@ -27,6 +27,7 @@ from arb.hosted.desk import Outcome
 from arb.hosted.facilities import Facilities
 from arb.hosted.fake_okx import FakeOkx, rehearsal_index, rehearsal_options
 from arb.hosted.warden import serve
+from arb.items.contracts import report_problems
 from arb.store.warden_tables import MemoryWardenTables, Press
 from tests.hosted_node import HostedNode, temporary_directory
 
@@ -416,7 +417,43 @@ def test_after_a_close_now_its_restart_finds_its_book_flat_as_the_venue_is(
 
 
 def _panel(seller: Seller) -> dict[str, Any]:
-    return seller.tables.panel or {"defaults": [], "commands": [], "status": []}
+    return seller.tables.panel or {"defaults": [], "commands": []}
+
+
+def test_asked_for_a_report_the_seller_says_what_it_holds_bets_on_and_when_it_decides_next(
+    seller: Seller,
+) -> None:
+    seller.warden.positions.append(_short(seller, "-3"))
+    seller.start()
+    # Asked once right after it starts.
+    seller.wait(lambda: seller.tables.made_at is not None, secs=30)
+    first = seller.tables.made_at
+    seller.wait(lambda: any("HOLD" in s for s in seller.said))
+    # 刷新 on the run page, once the day is decided.
+    seller.tables.asked_at = datetime.now(UTC)
+    seller.wait(lambda: seller.tables.made_at != first, secs=30)
+    report = seller.tables.report
+    assert report is not None and report_problems(report) == []
+    strike = int(seller.put.split("-")[3])
+    expiry = datetime.strptime(seller.put.split("-")[2], "%y%m%d").replace(hour=8, tzinfo=UTC)
+    days = (expiry - datetime.now(UTC)).days
+    assert report["summary"] == f"持有 3 张 {strike} 看跌空单，剩 {days} 天到期"
+    # The day is decided, so it decides next at tomorrow's check time.
+    tomorrow = datetime.combine(seller.today + timedelta(days=1), seller.started.time(), UTC)
+    assert report["next_at"] == f"{tomorrow:%Y-%m-%dT%H}:00:00Z"
+    [position] = report["positions"]
+    assert (position["instrument"], position["side"]) == (seller.put, "short")
+    assert position["expires_at"] == f"{expiry:%Y-%m-%dT%H:%M:%SZ}"
+    assert position["size"] == {"value": 3, "kind": "count", "unit": "张"}
+    assert position["note"] == f"赌到期前 BTC 不跌破 {strike:,}"
+    # Spot 100,000 against the put's strike; 0.03 BTC sold on 0.05 BTC of equity.
+    assert [(m["name"], m["value"]) for m in report["metrics"]] == [
+        ("现价", 100000),
+        ("距行权价", pytest.approx((100000 - strike) / 100000)),
+        ("名义", 0.03),
+        ("实际杠杆", pytest.approx(0.6)),
+    ]
+    assert "·" not in json.dumps(report, ensure_ascii=False)
 
 
 def test_a_leverage_the_human_chooses_is_kept_and_sizes_its_next_open_even_after_a_restart(
@@ -425,11 +462,8 @@ def test_a_leverage_the_human_chooses_is_kept_and_sizes_its_next_open_even_after
     seller.warden.positions.append(_short(seller, "-3"))
     first = seller.start()
     seller.wait(lambda: any("HOLD" in s for s in seller.said))
-    # Its panel: its own commands after the platform's, and when it next decides: the day is
-    # decided, so at tomorrow's check time.
-    tomorrow = datetime.combine(seller.today + timedelta(days=1), seller.started.time(), UTC)
-    next_decision = {"label": "下次决策", "at": f"{tomorrow:%Y-%m-%dT%H}:00:00Z"}
-    seller.wait(lambda: _panel(seller)["status"][:1] == [next_decision], secs=30)
+    # Its panel: its own commands after the platform's.
+    seller.wait(lambda: len(_panel(seller)["commands"]) == 3, secs=30)
     panel = _panel(seller)
     assert [c["command"] for c in panel["defaults"]] == ["pause", "close"]
     leverage, expiry, spread = panel["commands"]
@@ -437,8 +471,6 @@ def test_a_leverage_the_human_chooses_is_kept_and_sizes_its_next_open_even_after
     assert [b["callback_data"] for b in leverage["inline_keyboard"][0]] == ["1", "1.5", "2"]
     assert (expiry["description"], expiry["current"]) == ("到期天数", "14")
     assert (spread["description"], spread["current"]) == ("价差上限", "0.25")
-    # Its holdings are on the run page from the venue, so the panel does not repeat them.
-    assert panel["status"] == [next_decision]
     # A human presses 2 倍, approved with a passkey and held; the press reaches the strategy.
     seller.tables.presses.append(Press("ab" * 32, "leverage", "2"))
     seller.wait(lambda: "ab" * 32 in seller.tables.answers, secs=30)

@@ -7,7 +7,7 @@ from collections.abc import Callable
 from datetime import date, datetime
 
 from arb.orders import Intent
-from arb.store.records import EquitySnapshot, FillRecord, Store
+from arb.store.records import FillRecord, Store
 
 log = logging.getLogger(__name__)
 
@@ -45,9 +45,6 @@ class MirroredStore:
 
     def record_fill(self, fill: FillRecord) -> None:
         self._queue.put(lambda: self._durable.record_fill(fill))
-
-    def record_equity(self, snapshot: EquitySnapshot) -> None:
-        self._queue.put(lambda: self._durable.record_equity(snapshot))
 
     def record_risk_event(self, ts: datetime, rule: str, detail: str, outcome: str) -> None:
         self._queue.put(lambda: self._durable.record_risk_event(ts, rule, detail, outcome))

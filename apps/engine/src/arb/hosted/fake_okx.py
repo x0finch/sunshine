@@ -266,6 +266,8 @@ class FakeOkx:
             data = [o for o in data if symbol is None or o["instId"] == symbol]
         elif url.path == "/api/v5/market/history-index-candles":
             data = self._candles(query.get("after"), int(query.get("limit", "100")))
+        elif url.path == "/api/v5/market/index-tickers":
+            data = [{"instId": FAMILY, "idxPx": self._index(datetime.now(UTC).date())}]
         else:
             data = self._market(url.path, symbol)
         return self._answer("0", "", data)

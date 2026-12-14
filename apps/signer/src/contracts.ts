@@ -120,18 +120,10 @@ export interface PanelCommand {
   current?: string;
 }
 
-/** A status line: a text, or a time (UTC) a channel shows in the viewer's own time. */
-export interface StatusLine {
-  label: string;
-  text?: string;
-  at?: string;
-}
-
 /** What a strategy declares of itself (panel.schema.json), channel-neutral. */
 export interface Panel {
   defaults: PanelCommand[];
   commands: PanelCommand[];
-  status: StatusLine[];
 }
 
 /** A strategy's answer to a press: a text, a new set of buttons, or both. */

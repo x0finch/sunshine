@@ -7,7 +7,7 @@ from typing import Any
 import psycopg
 
 from arb.orders import Intent
-from arb.store.records import EquitySnapshot, FillRecord
+from arb.store.records import FillRecord
 
 MIGRATIONS_PACKAGE = "arb.store.migrations"
 
@@ -85,13 +85,6 @@ class PostgresStore:
                 f.fee,
                 f.ts,
             ),
-        )
-
-    def record_equity(self, s: EquitySnapshot) -> None:
-        self._run(
-            "INSERT INTO equity_snapshots (strategy, ts, equity, position_value, margin_ratio) "
-            "VALUES (%s,%s,%s,%s,%s) ON CONFLICT (strategy, ts) DO NOTHING",
-            (self._strategy, s.ts, s.equity, s.position_value, s.margin_ratio),
         )
 
     def record_risk_event(self, ts: datetime, rule: str, detail: str, outcome: str) -> None:

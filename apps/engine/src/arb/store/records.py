@@ -22,19 +22,10 @@ class FillRecord:
     ts: datetime
 
 
-@dataclass(frozen=True, slots=True)
-class EquitySnapshot:
-    ts: datetime
-    equity: Decimal
-    position_value: Decimal | None
-    margin_ratio: Decimal | None
-
-
 class Store(Protocol):
     """One strategy's records. A store is opened for one strategy and sees only its rows."""
 
     def record_fill(self, fill: FillRecord) -> None: ...
-    def record_equity(self, snapshot: EquitySnapshot) -> None: ...
     def record_risk_event(self, ts: datetime, rule: str, detail: str, outcome: str) -> None:
         """An order the warden refused before signing, and why."""
         ...

@@ -34,7 +34,7 @@ from arb.items.codec import ChainHead
 from arb.items.contracts import validator
 from arb.orders import Intent
 from arb.store.postgres import PostgresStore, migrate, pending_migrations
-from arb.store.records import EquitySnapshot, FillRecord
+from arb.store.records import FillRecord
 from arb.store.warden_tables import PgWardenTables, Press
 from tests.fakes import RECEIPT_KEY
 
@@ -272,8 +272,10 @@ def test_a_wardens_rows_are_its_strategys_own_and_a_press_reaches_only_its_warde
     mine.remember("gone", "x")
     mine.remember("gone", None)
     assert (mine.recall("cycle"), mine.keys(), other.recall("cycle")) == ("4", 1, "9")
-    mine.publish_account(NOW, Decimal("1.2"), None, [("BTC-USD-261113-90000-P", Decimal(-1))])
-    mine.publish_panel({"defaults": [], "commands": [], "status": []})
+    mine.beat(NOW)
+    mine.publish_report({"version": 1, "summary": "空仓"}, NOW)
+    other.beat(NOW)
+    mine.publish_panel({"defaults": [], "commands": []})
     mine.publish_panel({"defaults": [{"command": "pause", "description": "x"}]})
     # The supervisor writes each press a human approved; the strategy's warden takes its own.
     first, second, others = "a1" * 32, "b2" * 32, "c3" * 32
@@ -288,22 +290,13 @@ def test_a_wardens_rows_are_its_strategys_own_and_a_press_reaches_only_its_warde
                 "VALUES (%s, %s, %s, %s)",
                 (request, sid, command, data),
             )
-        account = conn.execute(
-            "SELECT equity, margin_ratio, positions FROM strategy_accounts "
-            "WHERE strategy = 'Agent-001'"
-        ).fetchone()
         for statement in (
             "SELECT value FROM strategy_state",
-            "UPDATE strategy_accounts SET equity = 0",
+            "SELECT report FROM strategy_reports",
             "UPDATE strategy_commands SET reply = '{}'",
         ):
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
                 conn.execute(statement)
-    assert account == (
-        Decimal("1.2"),
-        None,
-        [{"instrument": "BTC-USD-261113-90000-P", "contracts": "-1"}],
-    )
     assert mine.take_presses() == [Press(first, "leverage", "1.5"), Press(second, "pause", None)]
     assert mine.take_presses() == []
     mine.answer(first, {"text": "ok"})
@@ -316,6 +309,23 @@ def test_a_wardens_rows_are_its_strategys_own_and_a_press_reaches_only_its_warde
             "SELECT request, reply FROM strategy_commands WHERE reply IS NOT NULL"
         ).fetchall()
         panels = conn.execute("SELECT strategy, panel FROM strategy_panels").fetchall()
+        reports = conn.execute(
+            "SELECT strategy, report, made_at, beat_at FROM strategy_reports ORDER BY strategy"
+        ).fetchall()
+        # 刷新 asks the strategy's warden for a new report; it needs no passkey.
+        conn.execute(
+            "INSERT INTO strategy_reports (strategy, refresh_asked_at) VALUES ('Agent-001', %s) "
+            "ON CONFLICT (strategy) DO UPDATE SET refresh_asked_at = EXCLUDED.refresh_asked_at",
+            (NOW,),
+        )
+        conn.commit()
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute("UPDATE strategy_reports SET report = '{}'")
+    assert (mine.refresh_asked(), other.refresh_asked()) == (NOW, None)
+    assert reports == [
+        ("Agent-001", {"version": 1, "summary": "空仓"}, NOW, NOW),
+        ("Agent-002", None, None, NOW),
+    ]
     assert replies == [(first, {"text": "ok"})]
     assert panels == [("Agent-001", {"defaults": [{"command": "pause", "description": "x"}]})]
     # A warden only marks a press taken and answers it; it cannot rewrite what was pressed.
@@ -338,14 +348,19 @@ def test_a_strategy_process_role_keeps_its_records_and_reaches_nothing_else(
             "o-1", "BTC-USD-261218-92000-P", "SELL", Decimal(1), Decimal("0.0155"), None, NOW
         )
     )
-    store.record_equity(EquitySnapshot(NOW, Decimal("0.5"), None, None))
     store.record_risk_event(NOW, "max_size", "2 > 1", "rejected")
     store.record_order(NOW.date(), "c1", Intent.SELL_OPEN)
+    with psycopg.connect(main_db, autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO strategies (id, strategy_path, config_path, config, kind, agent) "
+            "VALUES ('Agent-001', 'agent', 'agent', '{}', 'agent', 'agt_1')"
+        )
     warden = PgWardenTables(url, "Agent-001")
     warden.remember("decision", "{}")
-    warden.publish_account(NOW, Decimal("0.5"), None, [])
-    warden.publish_account(NOW, Decimal("0.4"), None, [])
-    assert warden.take_presses() == []
+    warden.beat(NOW)
+    warden.publish_report({"version": 1, "summary": "空仓"}, NOW)
+    warden.publish_report({"version": 1, "summary": "持仓中"}, NOW)
+    assert (warden.take_presses(), warden.refresh_asked()) == ([], None)
     heads = PgItemTables("unused", url)
     heads.remember_head(ChainHead(3, "r-3"))
     heads.remember_head(ChainHead(4, "r-4"))
@@ -369,6 +384,14 @@ def test_a_strategy_process_role_keeps_its_records_and_reaches_nothing_else(
             conn.execute(f"SELECT count(*) FROM {table}")
     with psycopg.connect(url) as conn, pytest.raises(psycopg.errors.InsufficientPrivilege):
         conn.execute("CREATE TABLE mine (x int)")
+    # What it read of the account for display before #92 stays as history it cannot write.
+    for statement in (
+        "INSERT INTO equity_snapshots (strategy, ts, equity) VALUES ('Agent-001', now(), 1)",
+        "UPDATE strategy_accounts SET equity = 0",
+        "UPDATE strategy_reports SET refresh_asked_at = now()",
+    ):
+        with psycopg.connect(url) as conn, pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute(statement)
 
 
 def _ask(item_store: str, request_id: str, strategy: str = "Agent-001", age: str = "") -> None:

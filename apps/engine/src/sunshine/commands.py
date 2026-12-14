@@ -1,4 +1,4 @@
-"""A strategy's commands and status lines, and the platform's default commands (#86).
+"""A strategy's commands and report, and the platform's default commands (#86, #92).
 
 A strategy extends the platform with commands in Telegram's shape: a command (`name`,
 `description`) with inline buttons (`text`, `data`, Telegram's `callback_data`). A human
@@ -11,8 +11,14 @@ same one later without a change to the strategy.
 A strategy opts in with up to three methods, each called on its node's thread:
 
     def commands(self) -> list[Command]: ...          # its own, after the defaults
-    def status_lines(self) -> list[Status]: ...       # a few lines, such as the next decision
     def on_command(self, command: str, data: str | None) -> Reply | str | None: ...
+    def report(self) -> dict[str, Any]: ...           # what it holds, earns and decides next
+
+`report()` returns a report in the shape of contracts/schemas/report.schema.json, every text in
+Chinese and every time in UTC (`utc`). The platform asks for one after the strategy starts,
+after each press it answered, and when a human presses 刷新 on the run page; it keeps the last
+good one and refuses one that breaks the schema or its caps. The report is the strategy's own
+word: the platform reads nothing of the venue to show beside it.
 
 Pause, resume and close (暂停开仓, 恢复开仓, 立刻平仓) are the platform's default commands,
 which every strategy inherits: pause keeps the strategy's opens from leaving its warden, resume
@@ -46,10 +52,10 @@ __all__ = [
     "Command",
     "Commands",
     "Reply",
-    "Status",
     "close_all",
     "opens_paused",
     "pause_opens",
+    "utc",
 ]
 
 PAUSE, RESUME, CLOSE = "pause", "resume", "close"
@@ -99,21 +105,9 @@ class Reply:
         return out
 
 
-@dataclass(frozen=True)
-class Status:
-    """One status line: a label and a text, or a time the viewer sees in their own zone."""
-
-    label: str
-    text: str | None = None
-    at: datetime | None = None
-
-    def to_json(self) -> dict[str, Any]:
-        out: dict[str, Any] = {"label": self.label}
-        if self.text is not None:
-            out["text"] = self.text
-        if self.at is not None:
-            out["at"] = self.at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-        return out
+def utc(at: datetime) -> str:
+    """A time as a report writes it: UTC, whole seconds."""
+    return at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _keyboard(rows: Sequence[Sequence[Button]]) -> list[list[dict[str, str]]]:
@@ -170,6 +164,7 @@ class Commands:
     asker: Ask = _default_ask
     paused: bool = False
     _declared: dict[str, Any] | None = field(default=None, repr=False)
+    _reported: bool = field(default=False, repr=False)
 
     def tick(self) -> None:
         try:
@@ -178,15 +173,20 @@ class Commands:
             # The warden restarting, or the main database down: the presses wait there.
             log.warning(f"commands: presses not read: {e}")
             taken = None
+        due = not self._reported
         if taken is not None:
             self.paused = bool(taken.get("paused"))
-            for press in taken.get("presses", []):
+            presses = taken.get("presses", [])
+            for press in presses:
                 self._answer(press["request"], press["command"], press.get("data"))
+            due = due or bool(presses) or bool(taken.get("report"))
         self._declare()
+        if due:
+            self._report()
 
     def panel(self) -> dict[str, Any]:
         """The declaration: the defaults, as the strategy kept or overrode them, then its own
-        commands, then its status lines."""
+        commands."""
         own = self._call("commands") or []
         named = {c.name: c for c in own}
         toggle = [named[n] for n in (PAUSE, RESUME) if n in named]
@@ -197,7 +197,6 @@ class Commands:
         return {
             "defaults": [c.to_json() for c in defaults],
             "commands": [c.to_json() for c in mine],
-            "status": [s.to_json() for s in self._call("status_lines") or []],
         }
 
     def _declare(self) -> None:
@@ -208,6 +207,29 @@ class Commands:
                 self._declared = panel
         except Exception as e:
             log.warning(f"commands: panel not declared: {e!r}")
+
+    def _report(self) -> None:
+        if not callable(getattr(self.strategy, "report", None)):
+            self._reported = True
+            return
+        try:
+            report = self._call("report")
+        except Exception:
+            # The warden keeps the last good report; the next press or 刷新 asks again.
+            log.exception("report: the callback failed")
+            self._reported = True
+            return
+        try:
+            answer = self.asker({"op": "report", "report": report})
+        except (OSError, WireError) as e:
+            # The warden restarting: asked again on the next tick.
+            log.warning(f"commands: report not stored: {e}")
+            return
+        self._reported = True
+        if isinstance(answer, dict) and answer.get("status") == "refused":
+            log.warning(f"report refused, the last good one stays: {answer.get('detail')}")
+        elif not isinstance(answer, dict) or "error" in answer:
+            log.warning(f"commands: report not stored: {answer!r}")
 
     def _answer(self, request: str, command: str, data: str | None) -> None:
         try:
