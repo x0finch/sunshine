@@ -10,8 +10,8 @@ const dir = __dirname;
 const base = "http://localhost:3210";
 // What the console calls the seller: the title the template form gives it.
 const SELLER = "期权卖方（演练）";
-// The orders that wait on the approvals page: a row marked 未处理, not one in its hold.
-const WAITING_ORDERS = 'li:has([aria-label="未处理"]) a[href^="/approve/"]';
+// The orders that wait on the approvals page for a decision, not one in its hold.
+const WAITING_ORDERS = 'li[data-waiting] a[href^="/approve/"]';
 const video = process.env.REHEARSAL_VIDEO;
 const log = (...a) => console.log(new Date().toISOString(), "human", ...a);
 const pause = (page, ms) => (video ? page.waitForTimeout(ms) : Promise.resolve());

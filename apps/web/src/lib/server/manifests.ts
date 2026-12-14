@@ -4,6 +4,7 @@
 import type { Json } from "../json.ts";
 import type { ReviewInput, StoredManifest, StrategyDetail } from "../review.ts";
 import type { StrategyState } from "../strategy-state.ts";
+import type { Approval } from "../enable-row.ts";
 
 /** What a person calls a strategy: its newest version's title, and that version's number. */
 export interface StrategyName {
@@ -76,6 +77,8 @@ export interface EnableRequestRow {
   live: boolean;
   /** A human rejected the version. */
   rejected: boolean;
+  /** The human signed an enable for it; null while nobody has. */
+  approval: Approval | null;
   /** The strategy's state now, and whether its processes run; null when it is not listed. */
   state: StrategyState | null;
   running: boolean;
@@ -89,6 +92,7 @@ export interface EngineEnableRequest {
   live: boolean;
   latest: boolean;
   rejected?: boolean;
+  approval?: Approval | null;
   version: number | null;
   newest: { manifest: string; version: number } | null;
 }
@@ -135,6 +139,7 @@ export async function gatherEnableRequests(
       name: known[r.strategy]?.name ?? r.strategy,
       live: r.live,
       rejected: r.rejected === true,
+      approval: r.approval ?? null,
       state: (listed.get(r.strategy)?.state as StrategyState | undefined) ?? null,
       running: listed.get(r.strategy)?.running === true,
     })),

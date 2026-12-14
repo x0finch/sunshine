@@ -22,6 +22,7 @@ import {
 import { reportedEnv, type Env } from "../env.ts";
 import type { Json } from "../json.ts";
 import type { Holder, LibraryKey } from "../library.ts";
+import { manifestHash, type Manifest } from "@sunshine/signer/contracts";
 import type { CommandReply, Panel } from "@sunshine/signer/contracts";
 import type { HeldRequest, Outcome } from "../requests.ts";
 import type { AccountRow } from "../run-board.ts";
@@ -234,6 +235,12 @@ export interface ConsoleTables {
   latestRegistration(strategy: string): Promise<RegistrationRow | null>;
   /** The signer's latest receipt naming a registration; null before it decided anything. */
   decisionOn(registration: string): Promise<RegistrationRow["decision"]>;
+  /**
+   * For each manifest named, what became of the latest enable a human signed for it: the
+   * signer's latest receipt on it, or null while it decided nothing. A manifest nobody signed
+   * an enable for is absent.
+   */
+  enableDecisions(manifests: string[]): Promise<Map<string, RegistrationRow["decision"]>>;
   /**
    * Every library key either holder reported on (the signer's trade keys in the item store, the
    * supervisor's read keys in the main database), and each key added here that neither has yet,
@@ -486,6 +493,25 @@ export class PgConsoleTables implements ConsoleTables {
       submittedAt: iso(r.submittedAt),
       decision: await this.decisionOn(r.id),
     };
+  }
+
+  async enableDecisions(manifests: string[]): Promise<Map<string, RegistrationRow["decision"]>> {
+    const out = new Map<string, RegistrationRow["decision"]>();
+    if (manifests.length === 0) return out;
+    const wanted = new Set(manifests);
+    // An enable carries the whole manifest; its hash is computed here, as everywhere else.
+    const rows = await this.store
+      .select({ id: registrations.id, body: registrations.body })
+      .from(registrations)
+      .where(eq(sql`${registrations.body} ->> 'action'`, "enable"))
+      .orderBy(desc(registrations.pos));
+    for (const r of rows) {
+      const m = (r.body as { manifest?: unknown }).manifest;
+      if (typeof m !== "object" || m === null) continue;
+      const hash = manifestHash(m as Manifest);
+      if (wanted.has(hash) && !out.has(hash)) out.set(hash, await this.decisionOn(r.id));
+    }
+    return out;
   }
 
   async decisionOn(registration: string): Promise<RegistrationRow["decision"]> {
