@@ -9,6 +9,10 @@ const { execFileSync } = require("node:child_process");
 const crypto = require("node:crypto");
 const dir = __dirname;
 const base = "http://localhost:3210";
+// What the console calls the seller: the title the template form gives it.
+const SELLER = "期权卖方（演练）";
+// The orders that wait on the approvals page: a row marked 未处理, not one in its hold.
+const WAITING_ORDERS = 'li:has([aria-label="未处理"]) a[href^="/approve/"]';
 const video = process.env.REHEARSAL_VIDEO;
 const log = (...a) => console.log(new Date().toISOString(), "human", ...a);
 const pause = (page, ms) => (video ? page.waitForTimeout(ms) : Promise.resolve());
@@ -130,31 +134,32 @@ async function rename(page, menu, name) {
   await dialog.waitFor({ state: "hidden", timeout: 15000 });
 }
 
-// On a reviewed manifest: 启用, the environment and the strategy's two library keys chosen,
-// signed once with the passkey (#77).
+// On a reviewed version: 启用 opens its enable page, where the environment and the strategy's
+// two library keys are chosen and signed once with the passkey (#77).
 async function enableWithKeys(page, env, account) {
-  const open = page.getByRole("button", { name: "启用", exact: true });
+  const open = page.getByRole("link", { name: "启用", exact: true });
   for (let i = 0; i < 30 && !(await open.isVisible()); i++) {
     await page.waitForTimeout(2000);
     await page.reload({ waitUntil: "networkidle" });
   }
   await open.click();
-  const dialog = page.getByRole("dialog");
-  await dialog.getByRole("tab", { name: env === "live" ? "实盘" : "模拟盘", exact: true }).click();
+  await page.waitForURL(/\/manifest\/[0-9a-f]{64}\/enable$/, { timeout: 15000 });
+  await page.getByRole("tab", { name: env === "live" ? "实盘" : "模拟盘", exact: true }).click();
   // The trade key by its name; the read-only keys offered are those of its subaccount.
-  const choose = async (index, name) => {
+  const choose = async (label, name) => {
     // beUI's select opens from a button that has a listbox popup.
-    await dialog.locator('[aria-haspopup="listbox"]').nth(index).click();
+    await page.locator(`[aria-haspopup="listbox"][aria-label="${label}"]`).click();
     await page.getByRole("option", { name, exact: true }).click();
   };
-  await choose(0, `${account} 交易`);
-  await choose(1, `${account} 只读`);
-  const sign = dialog.getByRole("button", {
-    name: env === "live" ? "用通行密钥启用实盘" : "用通行密钥启用",
+  await choose("交易密钥", `${account} 交易`);
+  await choose("只读密钥", `${account} 只读`);
+  const sign = page.getByRole("button", {
+    name: env === "live" ? "用通行密钥批准，实盘" : "用通行密钥批准，模拟盘",
   });
   await page.screenshot({ path: `${dir}/enable-${env}-${account}.png` });
   await sign.click();
-  await dialog.waitFor({ state: "hidden", timeout: 15000 });
+  // Signed, the page goes back to the version, which follows the signer's hold.
+  await page.waitForURL((u) => !u.pathname.endsWith("/enable"), { timeout: 15000 });
   log(`enabled for ${env} with the ${account} keys`);
 }
 
@@ -165,8 +170,8 @@ async function rowAction(page, row, item) {
   return page.getByRole("dialog");
 }
 
-// The run board, then one strategy's run page from its row (#72).
-async function runBoard(page, strategy, shot) {
+// The run board, then one strategy's run page from its row, which shows its name (#72).
+async function runBoard(page, strategy, name, shot) {
   await go(page, `${base}/`, "The run board: what runs, what it holds, how near its limits, its heartbeat");
   await page.getByRole("table", { name: "策略" }).waitFor({ timeout: 15000 });
   // Today's change beside 总权益 comes from the hosts' equity snapshots: wait for the first to
@@ -184,7 +189,7 @@ async function runBoard(page, strategy, shot) {
   log(`run board (${shot}) says today's equity change ${change}`);
   if (change === "—") throw new Error("the run board shows no equity change: no snapshot reached it");
   await page.screenshot({ path: `${dir}/${shot}-run-board.png`, fullPage: true });
-  await page.getByRole("button", { name: strategy, exact: true }).first().click();
+  await page.getByRole("button", { name, exact: true }).first().click();
   await page.waitForURL(`${base}/run/${strategy}`);
   await say(page, `${strategy}: positions, limits, health and its latest receipts`);
   await page.screenshot({ path: `${dir}/${shot}-run-page.png`, fullPage: true });
@@ -363,7 +368,7 @@ async function darkPass(page, name, shot, ready) {
   await page.getByRole("button", { name: "新建策略", exact: true }).click();
   await type(page.getByLabel("策略 ID", { exact: true }), "SmaStrike-001");
   await page.getByLabel("标题", { exact: true }).fill("");
-  await type(page.getByLabel("标题", { exact: true }), "期权卖方（演练）");
+  await type(page.getByLabel("标题", { exact: true }), SELLER);
   await page.screenshot({ path: `${dir}/2-template.png`, fullPage: true });
   await page.getByRole("button", { name: "提交审核" }).click();
   await page.waitForURL(/\/manifest\//, { timeout: 15000 });
@@ -411,7 +416,7 @@ async function darkPass(page, name, shot, ready) {
   await card(page, "6. The seller took over the old app's position", [
     ["Supervisor (the seller's warden)", logLines("supervisor.log", /SmaStrike/)],
   ], 6000);
-  await runBoard(page, "SmaStrike-001", "6b");
+  await runBoard(page, "SmaStrike-001", SELLER, "6b");
 
   // ---- Agent strategies: an outside agent proposes over MCP, the human decides. ----------
   const waitFile = async (name, secs = 600) => {
@@ -425,9 +430,9 @@ async function darkPass(page, name, shot, ready) {
     // An approved order stays on the list during its hold; it is approved once.
     const done = new Set();
     for (let i = 0; i < secs / 2 && !fs.existsSync(`${dir}/${doneFile}`); i++) {
-      await page.goto(`${base}/approvals`);
+      await page.goto(`${base}/approvals?tab=orders`);
       await page.waitForTimeout(1500);
-      const hrefs = await page.locator('a[href^="/approve/"]').evaluateAll((as) => as.map((a) => a.getAttribute("href")));
+      const hrefs = await page.locator(WAITING_ORDERS).evaluateAll((as) => as.map((a) => a.getAttribute("href")));
       const href = hrefs.find((h) => !done.has(h));
       if (href === undefined) continue;
       done.add(href);
@@ -440,7 +445,8 @@ async function darkPass(page, name, shot, ready) {
         await page.screenshot({ path: `${dir}/10-agent-order.png` });
       }
       await approve.click();
-      await page.waitForURL((u) => u.pathname === "/approvals");
+      // Approved, the page counts down the hold, then moves on to what waits next.
+      await approve.waitFor({ state: "hidden", timeout: 15000 });
       approved += 1;
       log("approved agent order", href);
     }
@@ -484,7 +490,7 @@ async function darkPass(page, name, shot, ready) {
   caption = "11. The agent strategies' orders wait for a human";
   const approved = await approveOrders("agent-orders-done");
   log("agent orders approved:", approved);
-  await runBoard(page, "Agent-Remote-001", "11b");
+  await runBoard(page, "Agent-Remote-001", "Rehearsal remote strategy", "11b");
 
   // ---- A strategy's own pills (#72): pause, resume, undo in the hold, close now. --------
   // Each is signed with the passkey once and held, by the console's estimate, for the hold;
@@ -635,7 +641,7 @@ async function darkPass(page, name, shot, ready) {
   // A strategy that still holds a position cannot be taken off (#74): the seller holds the put
   // it took over, so its 下线 is disabled.
   await go(page, `${base}/strategies`, "12. Taking off needs a flat strategy");
-  await page.getByRole("button", { name: "SmaStrike-001 的操作", exact: true }).click();
+  await page.getByRole("button", { name: `${SELLER} 的操作`, exact: true }).click();
   const sellerOff = page.getByRole("menuitem", { name: "下线", exact: true });
   await sellerOff.waitFor({ timeout: 15000 });
   log(`the seller holds a position: its 下线 is ${(await sellerOff.isEnabled()) ? "enabled" : "disabled"}`);
@@ -665,9 +671,9 @@ async function darkPass(page, name, shot, ready) {
   for (let i = 0; i < 120 && placed.length === 0; i++) {
     placed = venueCloses().slice(before);
     if (placed.length > 0) break;
-    await page.goto(`${base}/approvals`);
+    await page.goto(`${base}/approvals?tab=orders`);
     await page.waitForTimeout(1500);
-    const hrefs = await page.locator('a[href^="/approve/"]').evaluateAll((as) => as.map((a) => a.getAttribute("href")));
+    const hrefs = await page.locator(WAITING_ORDERS).evaluateAll((as) => as.map((a) => a.getAttribute("href")));
     const href = hrefs.find((h) => !closesSeen.has(h));
     if (href === undefined) continue;
     closesSeen.add(href);
@@ -677,7 +683,7 @@ async function darkPass(page, name, shot, ready) {
     for (let j = 0; j < 20 && !(await approve.isEnabled()); j++) await page.waitForTimeout(250);
     if (closesSeen.size === 1) await page.screenshot({ path: `${dir}/11e-close-approval.png`, fullPage: true });
     await approve.click();
-    await page.waitForURL((u) => u.pathname === "/approvals");
+    await approve.waitFor({ state: "hidden", timeout: 15000 });
     log("approved the seller's close", href);
   }
   let filled = 0;
@@ -704,7 +710,7 @@ async function darkPass(page, name, shot, ready) {
   const flat = "Agent-Remote-001";
   let offItem;
   for (let i = 0; i < 40; i++) {
-    await page.getByRole("button", { name: `${flat} 的操作`, exact: true }).click();
+    await page.getByRole("button", { name: "Rehearsal remote strategy 的操作", exact: true }).click();
     offItem = page.getByRole("menuitem", { name: "下线", exact: true });
     await offItem.waitFor({ timeout: 15000 });
     if (await offItem.isEnabled()) break;
@@ -728,6 +734,8 @@ async function darkPass(page, name, shot, ready) {
 
   // An operator halts a running strategy; only a human's passkey brings it back (#48 A4).
   const halted = "Agent-Hosted-001";
+  // The console calls it by its newest version's title (mcp_agent.py).
+  const haltedName = "Rehearsal hosted strategy";
   const mainDb = `${process.env.REHEARSAL_PG}/mainsim`;
   const sql = (q) => execFileSync("psql", ["-tAc", q, mainDb], { encoding: "utf8" }).trim();
   sql(
@@ -737,19 +745,19 @@ async function darkPass(page, name, shot, ready) {
   await go(page, `${base}/strategies`, "13. A halted strategy comes back only with a passkey");
   // The tightened states are one stack: focus fans it out, a second activation lists them.
   const stack = page.getByRole("button", { name: /^交易状态/ });
-  await stack.getByText(halted, { exact: true }).first().waitFor({ state: "attached", timeout: 15000 });
+  await stack.getByText(haltedName, { exact: true }).first().waitFor({ state: "attached", timeout: 15000 });
   await page.screenshot({ path: `${dir}/13-halted.png`, fullPage: true });
   await go(page, `${base}/`, "The run board puts the halted strategy first and asks for the human");
-  await page.getByText(`${halted} 已停止交易`).first().waitFor({ timeout: 15000 });
+  await page.getByText(`${haltedName} 已停止交易`).first().waitFor({ timeout: 15000 });
   await pause(page, 1500);
   await page.screenshot({ path: `${dir}/13-run-board-halted.png`, fullPage: true });
-  await page.getByText(`${halted} 已停止交易`).first().click();
+  await page.getByText(`${haltedName} 已停止交易`).first().click();
   await page.waitForURL(`${base}/strategies`);
-  await stack.getByText(halted, { exact: true }).first().waitFor({ state: "attached", timeout: 15000 });
+  await stack.getByText(haltedName, { exact: true }).first().waitFor({ state: "attached", timeout: 15000 });
   await stack.focus();
   await stack.press("Enter");
   const tightened = page.getByRole("dialog");
-  const row = tightened.getByRole("listitem").filter({ has: page.getByText(halted, { exact: true }) });
+  const row = tightened.getByRole("listitem").filter({ has: page.getByText(haltedName, { exact: true }) });
   await row.getByRole("button", { name: "恢复交易", exact: true }).click();
   await tightened.getByRole("button", { name: "用通行密钥恢复交易" }).click();
   await answer(page).waitFor({ timeout: 15000 });
