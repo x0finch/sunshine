@@ -47,6 +47,11 @@ def default_panel(paused: bool) -> dict[str, Any]:
     }
 
 
+# A press the code took and never answered before its process ended: whether it acted on it is
+# unknown, so it is ended with this rather than handed over again, which could act twice.
+UNANSWERED = {"text": "策略在回应这次按键前重启，结果未知；请先看策略报告，需要时再按一次"}
+
+
 class Commands:
     def __init__(
         self,
@@ -59,6 +64,16 @@ class Commands:
         self._clock = clock
         self._published: dict[str, Any] | None = None
         self._refresh_seen: datetime | None = None
+
+    def end_unanswered(self) -> None:
+        """Run once as the process starts, before the code takes any press."""
+        try:
+            ended = self._tables.end_unanswered(UNANSWERED)
+        except Exception:
+            log.exception("presses left unanswered could not be ended")
+            return
+        for request in ended:
+            log.warning("press %s was taken and never answered; ended as unknown", request)
 
     # What the code asks over its socket.
 

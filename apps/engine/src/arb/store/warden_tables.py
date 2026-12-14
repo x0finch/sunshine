@@ -56,6 +56,10 @@ class WardenTables(Protocol):
         """The code's answer to a press it took; the first answer stays."""
         ...
 
+    def end_unanswered(self, reply: dict[str, Any]) -> list[str]:
+        """Answers every press taken but never answered with `reply`; the requests it ended."""
+        ...
+
 
 class PgWardenTables:
     def __init__(self, dsn: str, strategy: str, connect_timeout_secs: int = 5) -> None:
@@ -130,6 +134,14 @@ class PgWardenTables:
             (json.dumps(reply), self._strategy, request),
         )
 
+    def end_unanswered(self, reply: dict[str, Any]) -> list[str]:
+        rows = self._run(
+            "UPDATE strategy_commands SET reply = %s, answered_at = now() "
+            "WHERE strategy = %s AND taken_at IS NOT NULL AND reply IS NULL RETURNING request",
+            (json.dumps(reply), self._strategy),
+        )
+        return [str(r[0]) for r in rows]
+
     def publish_report(self, report: dict[str, Any], made_at: datetime) -> None:
         self._run(
             "INSERT INTO strategy_reports (strategy, report, made_at) VALUES (%s, %s, %s) "
@@ -159,6 +171,7 @@ class MemoryWardenTables:
 
     state: dict[str, str] = field(default_factory=dict)
     presses: list[Press] = field(default_factory=list)
+    taken: list[str] = field(default_factory=list)
     answers: dict[str, dict[str, Any]] = field(default_factory=dict)
     panel: dict[str, Any] | None = None
     report: dict[str, Any] | None = None
@@ -202,11 +215,19 @@ class MemoryWardenTables:
     def take_presses(self) -> list[Press]:
         self._check()
         taken, self.presses = self.presses, []
+        self.taken += [p.request for p in taken]
         return taken
 
     def answer(self, request: str, reply: dict[str, Any]) -> None:
         self._check()
         self.answers.setdefault(request, reply)
+
+    def end_unanswered(self, reply: dict[str, Any]) -> list[str]:
+        self._check()
+        ended = [r for r in self.taken if r not in self.answers]
+        for request in ended:
+            self.answers[request] = reply
+        return ended
 
     def publish_report(self, report: dict[str, Any], made_at: datetime) -> None:
         self._check()

@@ -1633,3 +1633,20 @@ def test_a_callback_that_fails_is_answered_and_a_bad_declaration_is_refused(
     assert panel.tables.answers["04" * 32] == {"text": "命令出错：ValueError"}
     # The declaration breaks its schema, so the console keeps showing none.
     assert panel.tables.panel is None
+
+
+def test_a_press_taken_by_a_process_that_died_before_answering_ends_as_unknown_not_twice(
+    world: FakeWorld,
+) -> None:
+    tables, items = MemoryWardenTables(), MemoryItemTables()
+    p = _process(world, items)
+    tables.presses.append(Press("cd" * 32, "close", None))
+    # The process took the press and ended before it answered.
+    assert [x["request"] for x in Commands(tables, p.guard).presses({})["presses"]] == ["cd" * 32]
+    restarted = Commands(tables, _process(world, items).guard)
+    restarted.end_unanswered()
+    assert tables.answers["cd" * 32]["text"].startswith("策略在回应这次按键前重启")
+    # Ended, it is never handed over again, and a later answer does not replace it.
+    assert restarted.presses({})["presses"] == []
+    restarted.answer({"request": "cd" * 32, "reply": {"text": "已平仓"}})
+    assert tables.answers["cd" * 32]["text"].startswith("策略在回应这次按键前重启")

@@ -302,6 +302,9 @@ def test_a_wardens_rows_are_its_strategys_own_and_a_press_reaches_only_its_warde
     mine.answer(first, {"text": "ok"})
     mine.answer(first, {"text": "again"})
     mine.answer(others, {"text": "not mine"})
+    # A restarted warden ends what it took and never answered, and only its own.
+    assert mine.end_unanswered({"text": "unknown"}) == [second]
+    assert other.end_unanswered({"text": "unknown"}) == []
     mine.set_paused(True)
     assert (mine.paused(), other.paused()) == (True, False)
     with psycopg.connect(_as(main_db, "arb_console")) as conn:
@@ -326,7 +329,7 @@ def test_a_wardens_rows_are_its_strategys_own_and_a_press_reaches_only_its_warde
         ("Agent-001", {"version": 1, "summary": "空仓"}, NOW, NOW),
         ("Agent-002", None, None, NOW),
     ]
-    assert replies == [(first, {"text": "ok"})]
+    assert sorted(replies) == [(first, {"text": "ok"}), (second, {"text": "unknown"})]
     assert panels == [("Agent-001", {"defaults": [{"command": "pause", "description": "x"}]})]
     # A warden only marks a press taken and answers it; it cannot rewrite what was pressed.
     with (

@@ -297,6 +297,7 @@ def trusted(strategy: str, manifest: Mapping[str, Any]) -> Trusted:
     beside = Beside(tables, guard, outbox, os.environ.get("HEARTBEAT_ALIVE_URL") or None)
     facilities = Facilities(strategy, tables, outbox.message)
     commands = Commands(tables, guard)
+    commands.end_unanswered()
     return Trusted(desk, broker, dry_run, account, guard, mirrored, beside, facilities, commands)
 
 
