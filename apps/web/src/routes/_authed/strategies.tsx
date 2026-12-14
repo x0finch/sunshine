@@ -32,7 +32,7 @@ import {
 import type { AgentStrategy } from "@/lib/server/manifests";
 import { versionLabel } from "@/lib/review";
 import { shortCode } from "@/lib/short-code";
-import { strategyList } from "@/lib/strategy-lists";
+import { strategyList, takingOff } from "@/lib/strategy-lists";
 import { SIGNER_LABEL } from "@/lib/health";
 import { lifecycleText, TONE } from "@/lib/lifecycle";
 import { passkeyOver, useAction } from "@/lib/use-action";
@@ -313,10 +313,10 @@ function StrategyTable(props: {
                       <MenuSeparator />
                       <MenuItem
                         tone="destructive"
-                        disabled={holds(a)}
+                        disabled={holds(a) || takingOff(a.strategy)}
                         onSelect={() => props.onTakeOff(a)}
                       >
-                        下线
+                        {takingOff(a.strategy) ? "下线已发出" : "下线"}
                       </MenuItem>
                     </>
                   )}
@@ -386,8 +386,12 @@ function StrategyPanel(props: {
               查看策略描述
             </Link>
             {canTakeOff(a) && (
-              <Button variant="destructive" disabled={holds(a)} onClick={() => props.onTakeOff(a)}>
-                下线
+              <Button
+                variant="destructive"
+                disabled={holds(a) || takingOff(a.strategy)}
+                onClick={() => props.onTakeOff(a)}
+              >
+                {takingOff(a.strategy) ? "下线已发出" : "下线"}
               </Button>
             )}
           </>

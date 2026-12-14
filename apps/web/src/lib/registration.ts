@@ -49,8 +49,11 @@ export function freshNonce(): string {
     .join("");
 }
 
+/** How long a human's signature on a request counts. */
+export const SIGNED_FOR_MS = 10 * 60_000;
+
 export const tenMinutesFrom = (now: Date) =>
-  new Date(now.getTime() + 10 * 60_000).toISOString().replace(/\.\d{3}Z$/, "Z");
+  new Date(now.getTime() + SIGNED_FOR_MS).toISOString().replace(/\.\d{3}Z$/, "Z");
 
 /** The two library keys an enable names, as their holders reported them. */
 export interface EnableKeys {
