@@ -22,6 +22,7 @@ from typing import Protocol
 
 from arb.hosted.desk import OWN_PREFIX
 from arb.hosted.router import Rejection, Routed
+from arb.items.broker import chain
 from arb.items.client import AT_VENUE, FINAL, ItemState, Written
 from arb.orders import (
     Intent,
@@ -79,6 +80,8 @@ class Orders(Protocol):
 
 @dataclass
 class _Working:
+    # The close as first sent; `item` is what stands for it now (its chain's last item).
+    first: str
     item: str
     contract: OptionContract
     price: Decimal
@@ -123,6 +126,9 @@ class ForcedClose:
         if self.reason is None:
             return
         if self._working is not None:
+            # A reprice the signer finished with unsent leaves the close it replaced standing.
+            first = Written(self._working.first, None, {})
+            self._working.item = chain(self._orders, first)[-1].id
             state = self._orders.states().get(self._working.item)
             if state is None or state.status not in FINAL:
                 if state is not None and state.status in AT_VENUE:
@@ -164,7 +170,9 @@ class ForcedClose:
             )
             self.reason, self._ended_at, self._said = None, None, {}
             return
-        self._working = _Working(routed.order_id, position.contract, price, contracts, now)
+        self._working = _Working(
+            routed.order_id, routed.order_id, position.contract, price, contracts, now
+        )
 
     def _say(self, key: str, text: str, now: datetime) -> None:
         """Once, then again only every `REMIND_EVERY` while the same thing goes on."""
@@ -200,7 +208,9 @@ class ForcedClose:
             )
             working.sent_at = now
             return
-        self._working = _Working(routed.order_id, working.contract, price, contracts, now)
+        self._working = _Working(
+            working.first, routed.order_id, working.contract, price, contracts, now
+        )
 
     def _price(self, contract: OptionContract) -> Decimal | None:
         """The ask, or the mark when nobody offers; None without either. The human sees the
@@ -220,19 +230,11 @@ class ForcedClose:
         )
 
 
-def _chain(orders: Orders, first: str) -> list[str]:
-    """An item and the reprices that replaced it, oldest first."""
-    chain = [first]
-    while replaced := orders.replacing(chain[-1]):
-        chain.append(replaced[-1].id)
-    return chain
-
-
 def closes_working(orders: Orders) -> bool:
     """Whether a close of the strategy's, or a reprice of one, is still able to fill."""
     states = orders.states()
     for close in orders.history(BOOK_ITEMS, "close"):
-        last = _chain(orders, close.id)[-1]
+        last = chain(orders, close)[-1].id
         state = states.get(last)
         if state is None or state.status not in FINAL:
             return True
@@ -259,6 +261,8 @@ class Guard:
         self.paused = False
         # Asked by the strategy's close command on the socket's thread; started on this one.
         self.close_asked = False
+        # Whether the main database holds the close-all as running (`Beside` clears it).
+        self.close_stored = False
         # Cumulative fill and notional of each item, as the receipts last said.
         self._fills: dict[str, tuple[Decimal, Decimal]] | None = None
         self._described: dict[str, tuple[str, str]] = {}

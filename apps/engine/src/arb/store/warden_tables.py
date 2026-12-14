@@ -32,6 +32,12 @@ class WardenTables(Protocol):
 
     def set_paused(self, paused: bool) -> None: ...
 
+    def closing(self) -> bool:
+        """Whether a close-all asked of the strategy has not finished; it implies the pause."""
+        ...
+
+    def set_closing(self, closing: bool) -> None: ...
+
     def publish_panel(self, panel: dict[str, Any]) -> None:
         """What the strategy's run page shows of its commands."""
         ...
@@ -58,6 +64,11 @@ class WardenTables(Protocol):
 
     def end_unanswered(self, reply: dict[str, Any]) -> list[str]:
         """Answers every press taken but never answered with `reply`; the requests it ended."""
+        ...
+
+    def end_untaken(self, reply: dict[str, Any], before: datetime) -> list[str]:
+        """Answers every press not taken and pressed before `before` with `reply`, marking it
+        taken so that it never reaches the code; the requests it ended."""
         ...
 
 
@@ -111,6 +122,26 @@ class PgWardenTables:
         else:
             self._run("DELETE FROM strategy_pause WHERE strategy = %s", (self._strategy,))
 
+    def closing(self) -> bool:
+        rows = self._run(
+            "SELECT 1 FROM strategy_pause WHERE strategy = %s AND closing_since IS NOT NULL",
+            (self._strategy,),
+        )
+        return bool(rows)
+
+    def set_closing(self, closing: bool) -> None:
+        if closing:
+            self._run(
+                "INSERT INTO strategy_pause (strategy, closing_since) VALUES (%s, now()) "
+                "ON CONFLICT (strategy) DO UPDATE SET closing_since = EXCLUDED.closing_since",
+                (self._strategy,),
+            )
+        else:
+            self._run(
+                "UPDATE strategy_pause SET closing_since = NULL WHERE strategy = %s",
+                (self._strategy,),
+            )
+
     def publish_panel(self, panel: dict[str, Any]) -> None:
         self._run(
             "INSERT INTO strategy_panels (strategy, panel) VALUES (%s, %s) "
@@ -139,6 +170,14 @@ class PgWardenTables:
             "UPDATE strategy_commands SET reply = %s, answered_at = now() "
             "WHERE strategy = %s AND taken_at IS NOT NULL AND reply IS NULL RETURNING request",
             (json.dumps(reply), self._strategy),
+        )
+        return [str(r[0]) for r in rows]
+
+    def end_untaken(self, reply: dict[str, Any], before: datetime) -> list[str]:
+        rows = self._run(
+            "UPDATE strategy_commands SET taken_at = now(), reply = %s, answered_at = now() "
+            "WHERE strategy = %s AND taken_at IS NULL AND pressed_at < %s RETURNING request",
+            (json.dumps(reply), self._strategy, before),
         )
         return [str(r[0]) for r in rows]
 
@@ -172,6 +211,8 @@ class MemoryWardenTables:
     state: dict[str, str] = field(default_factory=dict)
     presses: list[Press] = field(default_factory=list)
     taken: list[str] = field(default_factory=list)
+    # When each press in `presses` was pressed; one not named here was pressed just now.
+    pressed_at: dict[str, datetime] = field(default_factory=dict)
     answers: dict[str, dict[str, Any]] = field(default_factory=dict)
     panel: dict[str, Any] | None = None
     report: dict[str, Any] | None = None
@@ -179,6 +220,7 @@ class MemoryWardenTables:
     beat_at: datetime | None = None
     asked_at: datetime | None = None
     pause: bool = False
+    close: bool = False
     down: bool = False
 
     def _check(self) -> None:
@@ -207,6 +249,18 @@ class MemoryWardenTables:
     def set_paused(self, paused: bool) -> None:
         self._check()
         self.pause = paused
+        if not paused:
+            self.close = False
+
+    def closing(self) -> bool:
+        self._check()
+        return self.close
+
+    def set_closing(self, closing: bool) -> None:
+        self._check()
+        if closing:
+            self.pause = True
+        self.close = closing
 
     def publish_panel(self, panel: dict[str, Any]) -> None:
         self._check()
@@ -225,6 +279,15 @@ class MemoryWardenTables:
     def end_unanswered(self, reply: dict[str, Any]) -> list[str]:
         self._check()
         ended = [r for r in self.taken if r not in self.answers]
+        for request in ended:
+            self.answers[request] = reply
+        return ended
+
+    def end_untaken(self, reply: dict[str, Any], before: datetime) -> list[str]:
+        self._check()
+        old = [p for p in self.presses if p.request in self.pressed_at]
+        ended = [p.request for p in old if self.pressed_at[p.request] < before]
+        self.presses = [p for p in self.presses if p.request not in ended]
         for request in ended:
             self.answers[request] = reply
         return ended

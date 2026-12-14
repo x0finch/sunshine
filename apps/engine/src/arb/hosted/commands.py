@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from arb.hosted.guard import Guard
@@ -50,6 +50,11 @@ def default_panel(paused: bool) -> dict[str, Any]:
 # A press the code took and never answered before its process ended: whether it acted on it is
 # unknown, so it is ended with this rather than handed over again, which could act twice.
 UNANSWERED = {"text": "策略在回应这次按键前重启，结果未知；请先看策略报告，需要时再按一次"}
+# A press made while the strategy was not running, and left longer than a press request lives
+# (ten minutes, as the console signs it): it is not acted on long after, in a later run, maybe
+# of another version or environment.
+UNTAKEN = {"text": "按下时策略未在运行，这次按键未执行；需要时请再按一次"}
+STALE_PRESS = timedelta(minutes=10)
 
 
 class Commands:
@@ -69,11 +74,16 @@ class Commands:
         """Run once as the process starts, before the code takes any press."""
         try:
             ended = self._tables.end_unanswered(UNANSWERED)
+            stale = self._tables.end_untaken(UNTAKEN, self._clock() - STALE_PRESS)
         except Exception:
-            log.exception("presses left unanswered could not be ended")
+            log.exception("presses a previous run left could not be ended")
             return
         for request in ended:
             log.warning("press %s was taken and never answered; ended as unknown", request)
+        for request in stale:
+            log.warning(
+                "press %s was made while the strategy was not running; not acted on", request
+            )
 
     # What the code asks over its socket.
 
@@ -156,6 +166,13 @@ class Commands:
             return paused
         # Started by the warden's own round, on its own thread.
         self._guard.close_asked = True
+        try:
+            # So that a restarted warden takes it up again (`Beside`).
+            self._tables.set_closing(True)
+        except Exception:
+            log.exception("the close-all could not be stored; it runs, but not past a restart")
+        else:
+            self._guard.close_stored = True
         return {"closing": True, "paused": True}
 
     # A remote strategy's host, which has no code to ask.
@@ -172,10 +189,13 @@ class Commands:
 
     def _default(self, command: str) -> str:
         if command in (PAUSE, RESUME):
-            self.opens({"paused": command == PAUSE})
+            done = self.opens({"paused": command == PAUSE})
+            if "error" in done:
+                return f"未能{DEFAULT_WORDS[command]}：数据库暂时无法访问，请稍后再按一次"
             return f"已{DEFAULT_WORDS[command]}"
         if command == CLOSE:
-            self.close_all({})
+            if "error" in self.close_all({}):
+                return "未能开始平仓：数据库暂时无法访问，请稍后再按一次"
             return "已暂停开仓，开始平仓；每笔平仓仍需你批准"
         return f"这个策略没有命令 {command}"
 
