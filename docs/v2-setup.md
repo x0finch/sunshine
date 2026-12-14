@@ -241,8 +241,8 @@ rather than deleting it, or browsers keep the old one.
 5. The hold (`approval_hold_seconds`, 10 s) is how long every approved item and
    registration waits before it takes effect, so you can undo the approval.
    Only a deploy changes it. The console needs no copy of it: the signer writes a `held`
-   receipt that says when the hold ends, and the console shows 已批准，持有期内 with that
-   time until the next receipt (`applied`, `undone` or `refused`).
+   receipt that says when the hold ends, and the approvals list counts it down until the
+   next receipt (`applied`, `undone` or `refused`).
 
 ## 6. Strategies and exchange keys
 
@@ -476,12 +476,14 @@ one.
    `代码 <code>`. Compare them with the codes at the top of the page (the large one is the
    registration's, shown as "已发送") during the 10-second hold; if one differs, press 撤销 in
    Telegram.
-5. **策略** lists the strategies the service runs under **运行中** (approved and switched on,
-   with its state: 持有期内 during the signer's hold, 已上线, or 新版本待审批 while a newer
-   version waits) and the others under **已保存** (草稿, 未上线, 已拒绝, or 待审批 for a
-   strategy approved before whose next version waits). A version waiting for approval is
-   shown and opened on **审批** only: a strategy whose first version waits is on neither list,
-   and no list links a version other than the approved one. **用通行密钥下线** on **策略**
+5. **策略** lists the strategies the supervisor runs under **运行中** (启动中 until its first
+   heartbeat, 运行中, or 重启中 with when it starts again) and the others under **已保存**
+   (草稿, 停止中 or 已下线). That state is what the supervisor stored
+   (`contracts/strategy_lifecycle.json`); a strategy starts once the signer holds or applied
+   your enable, and stops when you take it off or undo the enable in its hold. A newer version
+   waiting for approval shows as 新版本待审批 in the strategy's panel. A version waiting for
+   approval is shown and opened on **审批** only: a strategy whose first version waits is on
+   neither list, and no list links a version other than the approved one. **用通行密钥下线** on **策略**
    signs a disable that names the live manifest's hash.
 
 Every order an agent strategy sends waits for your passkey approval on **审批**, then the
@@ -504,9 +506,9 @@ away.
   order as `rejected_by_human`, with your reason in `detail`, also after it expired. An
   order you already approved cannot be rejected: undo it in Telegram during its hold.
 - **A strategy version.** It leaves the list for good: the console refuses to put it live,
-  and the agent cannot ask for it again; it must submit a new version. The strategy's state
-  is what it would be had nobody asked (草稿 for a first version, 已上线 with the approved
-  version still running, or 未上线), and the agent reads the rejection, with your reason, on
+  and the agent cannot ask for it again; it must submit a new version. What runs of the
+  strategy does not change (the approved version keeps running), and the agent reads the
+  rejection, with your reason, on
   that version in `get_strategy`. A version whose passkey approval is already with the
   signing machine cannot be rejected; one the signing machine refused, or you undid in its
   hold, can.

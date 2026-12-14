@@ -30,7 +30,10 @@ the **Release** workflow; every run waits for a human reviewer in the GitHub env
 | `ARB_ENV` | unset | `rehearsal` only in `ops/rehearsal`, the one value that allows its stand-ins |
 
 ## What the supervisor tells the notification chat
-- Every exit of a strategy's process; it restarts it with a backoff of at most five minutes.
+- Every restart of a strategy (重启中): a process exited, its read-only key was refused or its
+  heartbeat stopped for two minutes. Its lifecycle waits 5 s, doubling for each restart in the
+  last 30 minutes, at most five minutes, then starts it again
+  (`contracts/strategy_lifecycle.json`). Each transition is kept in `strategy_transitions`.
 - Every request for review of a strategy version (`enable_requests`, written by the
   console), once, with a link to its review page when `CONSOLE_URL` is set. How far it has
   told is kept in `review_notices`, so a restart sends none again.

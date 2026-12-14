@@ -77,8 +77,9 @@ apps/engine/       the NautilusTrader engine; every command below runs here
     store/       what a warden records (fills, orders, reports), warden tables, SQL migrations
     items/       hashing, signing and chain checks for items and receipts; the signer route
     obs/         metrics, Telegram and heartbeat outbox, the platform's own notices
-    supervisor/  the process manager: key intake for read-only keys, item keys, one
-                 live node per strategy with backoff; strategy commands; hosted confinement
+    supervisor/  the process manager: key intake for read-only keys, item keys, each
+                 strategy's lifecycle (the one machine that starts, restarts and stops its
+                 processes); strategy commands; hosted confinement
     hosted/      a hosted strategy's warden (desk, router, guard, facilities, commands),
                  egress proxy, self-test
   src/sunshine/  the platform interface, the only service code a hosted strategy can import:
@@ -112,6 +113,15 @@ platform asks for it after the strategy starts, after each command it answers an
 human presses 刷新, keeps the last good one, and shows it as the strategy's own word. The
 platform reads nothing of the venue to show a strategy's account.
 
+Two state machines say where a strategy stands, each owning its part. The approval machine
+(`contracts/approval_states.json`) is how a human's approval of a version went: waiting, the
+signer's hold, applied, undone, refused or rejected. The lifecycle
+(`contracts/strategy_lifecycle.json`: draft, starting, running, restarting, stopping, off) is
+what runs: the supervisor is that machine, entering a state starts, restarts or stops the
+processes, and no other code path does. Its guard into starting is `runs` (enabled, with the
+signer holding or having applied the enable the supervisor applied). The supervisor stores the
+current state and every transition; the console and MCP read them and derive nothing.
+
 ## Design rules
 
 - The platform holds no strategy logic. Anything of its own that can be tested without
@@ -124,8 +134,8 @@ platform reads nothing of the venue to show a strategy's account.
 - Only `sunshine` and `hosted/` run `nautilus_trader` (the supervisor's confinement only
   locates it on disk). `sunshine` never imports `arb`.
 - A strategy is independent: it records the orders it placed and the positions it holds in
-  its own storage and decides by itself. The platform calls its lifecycle (start and
-  stop) and does not cross-check its subaccount for it.
+  its own storage and decides by itself. The platform starts, restarts and stops it only
+  through its lifecycle and does not cross-check its subaccount for it.
 - A warden closes from what it reads of the venue itself, never from numbers a strategy
   computed. What a strategy holds and earns is shown only as its own report.
 - Only the signing machine tightens automatically (normal → tighten-only, or HALTED). Only a
