@@ -34,8 +34,7 @@ export type OrderEvent =
   | { type: "NOT_FOUND" }
   | { type: "QUERY_FAILED" }
   | { type: "PARTIAL_FILL"; filled: string; avgPrice: string }
-  | { type: "DONE"; filled: string; avgPrice: string | null }
-  | { type: "CANCEL" };
+  | { type: "DONE"; filled: string; avgPrice: string | null };
 
 /** What the human reads in Telegram; the runtime words it (zh.ts) and decides send or edit. */
 export type NoticeKind =
@@ -90,7 +89,6 @@ export const orderMachine = setup({
     receipt: (_, _params: { status: ReceiptStatus; detail?: string }) => {},
     place: () => {},
     query: () => {},
-    cancel: () => {},
     alert: (_, _params: { message: string }) => {},
     notify: (_, _params: { kind: NoticeKind; detail?: string }) => {},
   },
@@ -312,12 +310,9 @@ export const orderMachine = setup({
             },
           },
         },
-        working: {
-          on: { CANCEL: "canceling" },
-        },
-        canceling: {
-          entry: "cancel",
-        },
+        // A cancel goes to the venue beside the machine (signer.ts `place`); the order ends
+        // as the venue reports it, a fill that won the race included.
+        working: {},
         // The signer cannot tell whether an order exists, so it sends nothing more for this
         // item until the venue answers or a human checks.
         // Once the venue shows it after all, it is placed as far as anyone is told: the

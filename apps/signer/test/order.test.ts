@@ -122,21 +122,18 @@ describe("order machine", () => {
     expect(state.context.venueOrderId).toBe("9");
   });
 
-  it("cancels, and a fill that wins the race is kept", () => {
+  it("ends canceled as the venue reports it, and a fill that wins the race is kept", () => {
     const canceled = run(
       { type: "APPROVE" },
       { type: "RELEASE" },
       { type: "SENT", venueOrderId: "1" },
-      { type: "CANCEL" },
       { type: "DONE", filled: "0", avgPrice: null },
     );
     expect(canceled.state.value).toBe("canceled");
-    expect(canceled.effects).toContain("cancel");
     const raced = run(
       { type: "APPROVE" },
       { type: "RELEASE" },
       { type: "SENT", venueOrderId: "1" },
-      { type: "CANCEL" },
       { type: "DONE", filled: "3", avgPrice: "0.015" },
     );
     expect(raced.state.value).toBe("filled");
