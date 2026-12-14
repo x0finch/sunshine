@@ -452,7 +452,7 @@ def every_child_unprivileged() -> None:
     )
     status = json.loads(result.stdout)
     record(
-        "a built-in strategy's process runs unprivileged",
+        "an unconfined child process runs unprivileged",
         status["Uid"].split()[0] == str(sandbox.CHILD_UID),
         status["Uid"].strip(),
     )

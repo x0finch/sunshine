@@ -1,5 +1,2 @@
-# The v1 live node's risk limits and the deploy pipeline are human-owned.
-/apps/engine/config/risk*.yaml   @x0finch
+# The deploy pipeline and the release are human-owned.
 /.github/                        @x0finch
-/apps/engine/fly.live.toml       @x0finch
-/apps/engine/config/env/         @x0finch
