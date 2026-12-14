@@ -1,4 +1,4 @@
-"""Starts one process per live strategy, restarts it with backoff, halts it when it keeps dying.
+"""Starts one process per live strategy and restarts it with backoff when it exits.
 
 Written here rather than taken from supervisord or systemd: those read each child's
 environment from a config file on disk, and the read-only keys must exist only in memory.
@@ -19,8 +19,9 @@ log = logging.getLogger(__name__)
 
 FIRST_BACKOFF = timedelta(seconds=5)
 MAX_BACKOFF = timedelta(minutes=5)
-# This many exits inside the window halt the strategy until a human resumes it.
-CRASH_LIMIT = 5
+# Exits inside this window count toward the backoff; a child that keeps exiting is started
+# again every MAX_BACKOFF. The engine keeps no trading state to halt (#86): every order of
+# a running strategy still waits for a human's passkey at the signer.
 CRASH_WINDOW = timedelta(minutes=30)
 # Variables only the supervisor may hold; a child never inherits them.
 PRIVATE_ENV = (
@@ -45,23 +46,17 @@ def spawn(cmd: Sequence[str], env: Mapping[str, str]) -> Process:
     return subprocess.Popen(list(cmd), env=dict(env))
 
 
-class Halts(Protocol):
-    def halted(self, strategy: str) -> bool: ...
-    def halt(self, strategy: str, reason: str) -> None: ...
-
-
 @dataclass
 class Child:
     name: str
     cmd: Sequence[str]
     env: Callable[[], Mapping[str, str] | None]
-    # The strategy a halt applies to; several children can serve one strategy.
+    # The strategy the child serves; several children can serve one strategy.
     strategy: str = ""
     spawn: Spawn | None = None
     process: Process | None = None
     exits: list[datetime] = field(default_factory=list)
     next_start: datetime | None = None
-    halted: bool = False
 
 
 # A child runs as an unprivileged user while the supervisor's HOME is root's, which that user
@@ -80,12 +75,10 @@ def child_env(base: Mapping[str, str], extra: Mapping[str, str]) -> dict[str, st
 class Supervisor:
     def __init__(
         self,
-        halts: Halts,
         now: Callable[[], datetime],
         spawn_: Spawn = spawn,
         alert: Callable[[str], None] = lambda _: None,
     ) -> None:
-        self._halts = halts
         self._now = now
         self._spawn = spawn_
         # A message for the operator's chat; off the order path, never raises here.
@@ -140,24 +133,10 @@ class Supervisor:
                     continue
                 child.process = None
                 child.exits = [t for t in child.exits if now - t < CRASH_WINDOW] + [now]
-                if len(child.exits) >= CRASH_LIMIT:
-                    child.halted = True
-                    self._halts.halt(
-                        child.strategy, f"exited {len(child.exits)} times in {CRASH_WINDOW}"
-                    )
-                    log.error(f"{child.name} halted after repeated exits; not restarting")
-                    self._tell(zh.child_halted(child.name, len(child.exits), child.strategy))
-                    continue
                 backoff = min(FIRST_BACKOFF * 2 ** (len(child.exits) - 1), MAX_BACKOFF)
                 child.next_start = now + backoff
                 log.error(f"{child.name} exited with {code}; restarting in {backoff}")
                 self._tell(zh.child_restarting(child.name, code, int(backoff.total_seconds())))
-            if child.halted:
-                # A strategy halted for any other reason keeps running so it can still watch
-                # its positions; one halted for crashing waits for a human's resume.
-                if self._halts.halted(child.strategy):
-                    continue
-                child.halted, child.exits = False, []
             if child.next_start is not None and now < child.next_start:
                 continue
             env = child.env()

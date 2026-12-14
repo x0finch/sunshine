@@ -3,10 +3,10 @@
 The console writes each request an agent sends as the order's first state, a row in
 `order_requests`, after checking that the agent owns the strategy and that a human approved
 it as a remote one. The strategy's host takes its own rows up in the order they came: the
-desk finds the item already written under the request id, or has the gate judge the request
-and writes the signed item. A refusal is written back on the row. A request that waited longer
-than the item store's `order_request_ttl()` is marked expired and never judged; the item store
-refuses an item for it in any case, so a request is never placed late.
+desk finds the item already written under the request id, or writes the signed item. A refusal
+is written back on the row. A request that waited longer than the item store's
+`order_request_ttl()` is marked expired and never judged; the item store refuses an item for it
+in any case, so a request is never placed late.
 
 The host is woken by a notification on each new row and also looks every round, so a lost
 notification only delays it. Nothing here is on the main database.

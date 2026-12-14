@@ -22,8 +22,11 @@ function load(): Ajv2020 {
 
 const ajv = load();
 
+/** A schema by name, or a part of one by `name#/pointer` (as `panel#/$defs/reply`). */
 export function validator<T>(name: string): ValidateFunction<T> {
-  const fn = ajv.getSchema<T>(`https://sunshine.local/contracts/${name}.schema.json`);
+  const [file, pointer] = name.split("#");
+  const url = `https://sunshine.local/contracts/${file}.schema.json`;
+  const fn = ajv.getSchema<T>(pointer === undefined ? url : `${url}#${pointer}`);
   if (fn === undefined) throw new Error(`schema ${name} not found`);
   return fn;
 }

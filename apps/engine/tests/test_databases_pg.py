@@ -11,14 +11,13 @@ database from the engine's, and each is reached as the role the engine's process
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import threading
 import time
 import uuid
 from collections.abc import Iterator
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -28,9 +27,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from psycopg import conninfo
 
-from arb.config import CONFIG_DIR
 from arb.control.operator_bot import OperatorBot, PgOperatorTables
-from arb.control.types import Reply
 from arb.core.ports import DecisionRecord, EquitySnapshot, FillRecord, TradingState
 from arb.core.types import Intent
 from arb.hosted.desk import Outcome
@@ -39,8 +36,7 @@ from arb.items.client import DuplicateRequest, ItemClient, PgItemTables
 from arb.items.codec import ChainHead
 from arb.items.contracts import validator
 from arb.store.postgres import PostgresStore, migrate, pending_migrations
-from arb.store.warden_tables import CloseAsked, PgWardenTables
-from arb.supervisor.agents import publish_risk_files
+from arb.store.warden_tables import PgWardenTables, Press
 from tests.fakes import RECEIPT_KEY
 
 ADMIN = os.environ.get("ITEM_STORE_TEST_URL")
@@ -189,10 +185,6 @@ def test_the_console_role_reads_and_appends_what_it_shows_and_the_control_api_ro
             "VALUES ('Agent-001', 'okx_read:main-read', 'sealed-bytes', 'fp')"
         )
     assert roles == (0,)
-    # The supervisor writes the release's risk files; the console reads them.
-    assert publish_risk_files(_as(main_db, "arb_supervisor")) == sorted(
-        p.name for p in CONFIG_DIR.glob("risk*.yaml")
-    )
     with psycopg.connect(_as(main_db, "arb_console"), autocommit=True) as conn:
         conn.execute(
             "INSERT INTO strategies (id, subaccount, strategy_path, config_path, config, kind, "
@@ -203,18 +195,15 @@ def test_the_console_role_reads_and_appends_what_it_shows_and_the_control_api_ro
             "VALUES (%s, 'Agent-001', '{}', 'agt_1')",
             ("ab" * 32,),
         )
-        risk = conn.execute("SELECT name, hash FROM risk_files WHERE name = 'risk.yaml'").fetchone()
         fingerprint = conn.execute(
             "SELECT public_info FROM strategy_secrets WHERE strategy = 'Agent-001'"
         ).fetchone()
         conn.execute("SELECT count(*) FROM strategy_accounts")
-        # It shows a halted strategy's state and reason for a passkey resume (#48 A4).
-        conn.execute("SELECT state, reason FROM trading_state")
-        # It shows how equity and the trading state changed (#72 phase 2).
+        # It shows how equity changed (#72 phase 2), and a strategy's commands, status lines
+        # and the answers to each press (#86).
         conn.execute("SELECT count(*) FROM equity_snapshots")
-        conn.execute("SELECT count(*) FROM trading_state_history")
-        # It shows the limits in force on the parameter page (#77).
-        conn.execute("SELECT count(*) FROM strategy_limits")
+        conn.execute("SELECT panel FROM strategy_panels")
+        conn.execute("SELECT request, reply FROM strategy_commands")
         refused = []
         for statement in (
             "SELECT sealed FROM strategy_secrets",
@@ -222,28 +211,61 @@ def test_the_console_role_reads_and_appends_what_it_shows_and_the_control_api_ro
             "UPDATE strategies SET approved_hash = 'x'",
             "DELETE FROM manifests",
             "UPDATE manifests SET body = '{}'",
-            "INSERT INTO risk_files (name, text, hash) VALUES ('risk.x.yaml', '', 'ab')",
+            "INSERT INTO strategy_panels (strategy, panel) VALUES ('Agent-001', '{}')",
             "SELECT count(*) FROM fills",
             "UPDATE strategies SET approved_registration = NULL",
             "UPDATE trading_state SET state = 'ACTIVE'",
             "SELECT count(*) FROM strategy_state",
-            'INSERT INTO strategy_limits (strategy, "limit", value) '
-            "VALUES ('Agent-001', 'max_leverage', '9')",
+            "INSERT INTO strategy_commands (request, strategy, command) "
+            f"VALUES ('{'ab' * 32}', 'Agent-001', 'pause')",
             "UPDATE strategies SET read_key = NULL",
         ):
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
                 conn.execute(statement)
             refused.append(statement)
-    data = (CONFIG_DIR / "risk.yaml").read_bytes()
-    assert risk == ("risk.yaml", hashlib.sha256(data).hexdigest())
     assert fingerprint == ("fp",)
     assert len(refused) == 12
 
 
-def test_a_wardens_rows_are_its_strategys_own_and_the_operator_bot_reaches_only_its_part(
+def test_the_limits_closes_and_risk_files_of_before_stay_as_history_nobody_writes(
     main_db: str,
 ) -> None:
     migrate(main_db)
+    for role, table in (
+        ("arb_console", "strategy_limits"),
+        ("arb_console", "risk_files"),
+        ("arb_strategy", "strategy_close_requests"),
+    ):
+        with psycopg.connect(_as(main_db, role), autocommit=True) as conn:
+            conn.execute(f"SELECT count(*) FROM {table}")
+    for role, statement in (
+        (
+            "arb_supervisor",
+            'INSERT INTO strategy_limits (strategy, "limit", value, request) '
+            f"VALUES ('S-1', 'x', '1', '{'ab' * 32}')",
+        ),
+        ("arb_supervisor", "DELETE FROM risk_files"),
+        ("arb_supervisor", "INSERT INTO strategy_close_requests (strategy) VALUES ('S-1')"),
+        ("arb_strategy", "UPDATE strategy_close_requests SET taken_at = now()"),
+    ):
+        with (
+            psycopg.connect(_as(main_db, role), autocommit=True) as conn,
+            pytest.raises(psycopg.errors.InsufficientPrivilege),
+        ):
+            conn.execute(statement)
+
+
+def test_a_wardens_rows_are_its_strategys_own_and_a_press_reaches_only_its_warden(
+    main_db: str,
+) -> None:
+    migrate(main_db)
+    with psycopg.connect(main_db, autocommit=True) as conn:
+        for sid in ("Agent-001", "Agent-002"):
+            conn.execute(
+                "INSERT INTO strategies (id, strategy_path, config_path, config, kind, agent) "
+                "VALUES (%s, 'agent', 'agent', '{}', 'agent', 'agt_1')",
+                (sid,),
+            )
     mine, other = PgWardenTables(main_db, "Agent-001"), PgWardenTables(main_db, "Agent-002")
     mine.remember("cycle", "3")
     other.remember("cycle", "9")
@@ -252,43 +274,60 @@ def test_a_wardens_rows_are_its_strategys_own_and_the_operator_bot_reaches_only_
     mine.remember("gone", None)
     assert (mine.recall("cycle"), mine.keys(), other.recall("cycle")) == ("4", 1, "9")
     mine.publish_account(NOW, Decimal("1.2"), None, [("BTC-USD-261113-90000-P", Decimal(-1))])
-    # The operator bot, as the supervisor's role: pause, a close request, the account.
+    mine.publish_panel({"defaults": [], "commands": [], "status": []})
+    mine.publish_panel({"defaults": [{"command": "pause", "description": "x"}]})
+    # The supervisor writes each press a human approved; the strategy's warden takes its own.
+    first, second, others = "a1" * 32, "b2" * 32, "c3" * 32
     with psycopg.connect(_as(main_db, "arb_supervisor"), autocommit=True) as conn:
-        conn.execute("INSERT INTO strategy_pause (strategy) VALUES ('Agent-001')")
-        conn.execute(
-            "INSERT INTO strategy_close_requests (strategy, requested_by) "
-            "VALUES ('Agent-001', 'operator:alice')"
-        )
-        conn.execute(
-            "INSERT INTO control_log (ts, user_id, command, outcome) "
-            "VALUES (now(), 'alice', 'close Agent-001', 'requested')"
-        )
+        for request, sid, command, data in (
+            (first, "Agent-001", "leverage", "1.5"),
+            (second, "Agent-001", "pause", None),
+            (others, "Agent-002", "close", None),
+        ):
+            conn.execute(
+                "INSERT INTO strategy_commands (request, strategy, command, data) "
+                "VALUES (%s, %s, %s, %s)",
+                (request, sid, command, data),
+            )
         account = conn.execute(
             "SELECT equity, margin_ratio, positions FROM strategy_accounts "
             "WHERE strategy = 'Agent-001'"
         ).fetchone()
-        with pytest.raises(psycopg.errors.InsufficientPrivilege):
-            conn.execute("SELECT value FROM strategy_state")
-        with pytest.raises(psycopg.errors.InsufficientPrivilege):
-            conn.execute("UPDATE strategy_accounts SET equity = 0")
+        for statement in (
+            "SELECT value FROM strategy_state",
+            "UPDATE strategy_accounts SET equity = 0",
+            "UPDATE strategy_commands SET reply = '{}'",
+        ):
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                conn.execute(statement)
     assert account == (
         Decimal("1.2"),
         None,
         [{"instrument": "BTC-USD-261113-90000-P", "contracts": "-1"}],
     )
+    assert mine.take_presses() == [Press(first, "leverage", "1.5"), Press(second, "pause", None)]
+    assert mine.take_presses() == []
+    mine.answer(first, {"text": "ok"})
+    mine.answer(first, {"text": "again"})
+    mine.answer(others, {"text": "not mine"})
+    mine.set_paused(True)
     assert (mine.paused(), other.paused()) == (True, False)
-    assert other.take_close_requests() == []
-    assert mine.take_close_requests() == [CloseAsked("operator:alice")]
-    assert mine.take_close_requests() == []
-    # A strategy only marks a request taken; it cannot rewrite who asked.
+    with psycopg.connect(_as(main_db, "arb_console")) as conn:
+        replies = conn.execute(
+            "SELECT request, reply FROM strategy_commands WHERE reply IS NOT NULL"
+        ).fetchall()
+        panels = conn.execute("SELECT strategy, panel FROM strategy_panels").fetchall()
+    assert replies == [(first, {"text": "ok"})]
+    assert panels == [("Agent-001", {"defaults": [{"command": "pause", "description": "x"}]})]
+    # A warden only marks a press taken and answers it; it cannot rewrite what was pressed.
     with (
         psycopg.connect(_as(main_db, "arb_strategy"), autocommit=True) as conn,
         pytest.raises(psycopg.errors.InsufficientPrivilege),
     ):
-        conn.execute("UPDATE strategy_close_requests SET requested_by = 'someone'")
+        conn.execute("UPDATE strategy_commands SET command = 'close'")
 
 
-def test_the_operator_bot_reaches_each_warden_only_through_rows_it_may_write(main_db: str) -> None:
+def test_the_operator_bot_shows_each_wardens_account_and_changes_nothing(main_db: str) -> None:
     migrate(main_db)
     warden = PgWardenTables(main_db, "Agent-001")
     warden.publish_account(NOW, Decimal("0.5"), Decimal("12"), [])
@@ -300,18 +339,11 @@ def test_the_operator_bot_reaches_each_warden_only_through_rows_it_may_write(mai
         lambda: NOW,
     )
     bot.live(["Agent-001"])
-    page = bot.handle_command(7, "alice", "/status")
+    page = bot.handle_command(7, "alice", "/status", chat_id=7)
     assert page is not None and "权益：<code>0.50000</code>" in page.text
-
-    def press(reply: Reply, label: str) -> Reply:
-        data = next(b.data for row in reply.buttons for b in row if label in b.text)
-        return bot.handle_button(7, "alice", data)
-
-    press(press(page, "立刻平仓"), "确认")
-    assert (warden.paused(), warden.take_close_requests()) == (True, [CloseAsked("telegram")])
-    press(press(page, "全部停机"), "确认")
-    state, reason = PostgresStore(main_db, "Agent-001").get_trading_state()
-    assert (state, reason) == (TradingState.HALTED, "all strategies: operator: halt from Telegram")
+    labels = [b.text for row in page.buttons for b in row]
+    assert not any(word in label for label in labels for word in ("平仓", "停机", "暂停"))
+    assert not warden.paused()
 
 
 def test_a_strategy_process_role_keeps_its_risk_state_and_reaches_nothing_else(
@@ -341,7 +373,7 @@ def test_a_strategy_process_role_keeps_its_risk_state_and_reaches_nothing_else(
     warden.remember("decision", "{}")
     warden.publish_account(NOW, Decimal("0.5"), None, [])
     warden.publish_account(NOW, Decimal("0.4"), None, [])
-    assert warden.take_close_requests() == []
+    assert warden.take_presses() == []
     heads = PgItemTables("unused", url)
     heads.remember_head(ChainHead(3, "r-3"))
     heads.remember_head(ChainHead(4, "r-4"))
@@ -461,88 +493,6 @@ def test_a_remote_host_is_woken_by_the_consoles_request(item_store: str) -> None
     _ask(item_store, "open-0001")
     assert woken.wait(10) and len(calls) == 2
     stop.set()
-
-
-def test_a_resume_never_overwrites_a_state_that_tightened_after_its_check(main_db: str) -> None:
-    # Review of batch 2 (#48 A4): the check and the write are one statement.
-    from arb.supervisor.resume import PgTradingStates
-    from tests.test_resume import HALT, Rows, resumes, strategies
-    from tests.test_strategies import Used
-    from tests.test_supervisor import NOW as SUPERVISOR_NOW
-    from tests.test_supervisor import SoftPasskey
-
-    migrate(main_db)
-    with psycopg.connect(main_db, autocommit=True) as conn:
-        conn.execute(
-            "INSERT INTO trading_state (strategy, state, reason) "
-            "VALUES ('SmaStrike-002', 'REDUCING', %s)",
-            (HALT,),
-        )
-    supervisor = _as(main_db, "arb_supervisor")
-
-    class TightenedAfterTheCheck(PgTradingStates):
-        checks = 0
-
-        def get(self, strategy: str) -> tuple[str, str] | None:
-            seen = super().get(strategy)
-            self.checks += 1
-            if self.checks == 2:
-                # The strategy's warden halts it between the last check and the write.
-                with psycopg.connect(main_db, autocommit=True) as conn:
-                    conn.execute(
-                        "UPDATE trading_state SET state = 'HALTED', "
-                        "reason = 'daily loss 0.1000 > 0.08' WHERE strategy = 'SmaStrike-002'"
-                    )
-            return seen
-
-    rows, passkey, alerts = Rows(), SoftPasskey(), []
-    body = {
-        "version": 1,
-        "type": "resume",
-        "target": "engine",
-        "strategy": "SmaStrike-002",
-        "from": "REDUCING",
-        "seen": HALT,
-        "nonce": "00" * 16,
-        "expires_at": (SUPERVISOR_NOW + timedelta(minutes=10)).isoformat().replace("+00:00", "Z"),
-    }
-    from arb.items.codec import body_hash
-    from arb.supervisor.held import SignedRow
-
-    rid = body_hash(body)
-    rows.rows.append(SignedRow(1, rid, body, passkey.approve(rid)))
-    # With no hold, the check before the hold and the one after it run in the same tick.
-    raced = resumes(
-        rows,
-        TightenedAfterTheCheck(supervisor),
-        Used(),
-        passkey.config,
-        lambda: SUPERVISOR_NOW,
-        alerts.append,
-        hold=timedelta(0),
-    )
-    assert raced.tick() == []
-    with psycopg.connect(main_db) as conn:
-        state = conn.execute(
-            "SELECT state, reason FROM trading_state WHERE strategy = 'SmaStrike-002'"
-        ).fetchone()
-    assert state == ("HALTED", "daily loss 0.1000 > 0.08")
-    assert len(alerts) == 2 and "the state changed after it was checked" in alerts[-1]
-    # Without the race, the same kind of request applies.
-    rows.rows.clear()
-    again = {**body, "from": "HALTED", "seen": "daily loss 0.1000 > 0.08", "nonce": "01" * 16}
-    rid = body_hash(again)
-    rows.rows.append(SignedRow(2, rid, again, passkey.approve(rid)))
-    plain = resumes(
-        rows,
-        PgTradingStates(supervisor),
-        Used(),
-        passkey.config,
-        lambda: SUPERVISOR_NOW,
-        alerts.append,
-        hold=timedelta(0),
-    )
-    assert strategies(plain.tick()) == ["SmaStrike-002"]
 
 
 def test_every_change_of_a_trading_state_is_kept_whoever_writes_it(main_db: str) -> None:
@@ -669,11 +619,9 @@ def test_the_key_library_is_held_across_a_restart_and_the_console_reads_only_its
     assert len(refused) == 7
 
 
-def test_an_enable_keeps_the_environment_keys_and_limits_and_only_the_supervisor_sets_them(
+def test_an_enable_keeps_the_environment_keys_and_only_the_supervisor_sets_them(
     main_db: str,
 ) -> None:
-    from arb.store.warden_tables import PgWardenTables
-    from arb.supervisor.limits import PgLimitTables
     from arb.supervisor.strategies import PgStrategyTables
 
     migrate(main_db)
@@ -688,13 +636,7 @@ def test_an_enable_keeps_the_environment_keys_and_limits_and_only_the_supervisor
     assert {s.id: s.env for s in supervisor.rows()} == {"Demo-001": "demo", "Live-001": "demo"}
     keys = {"trade": "a1" * 32, "read": "b2" * 32}
     enable = {"env": "live", "keys": keys, "subaccount_uid": "448811"}
-    limits = PgLimitTables(_as(main_db, "arb_supervisor"))
-    limits.set("Live-001", "max_leverage", Decimal("1.5"), "cd" * 32)
     supervisor.enable("Live-001", "ab" * 32, "cd" * 32, enable)
-    # A new enable starts from the caps.
-    assert limits.in_force("Live-001") == {}
-    limits.set("Live-001", "max_leverage", Decimal("1.5"), "ef" * 32)
-    limits.set("Live-001", "max_leverage", Decimal("1.2"), "12" * 32)
     # A disable keeps what its enable chose.
     supervisor.disable("Live-001")
     [live] = [s for s in supervisor.rows() if s.id == "Live-001"]
@@ -704,9 +646,6 @@ def test_an_enable_keeps_the_environment_keys_and_limits_and_only_the_supervisor
         keys["read"],
         "448811",
     )
-    # The strategy's own process reads its limits; the console reads what it shows.
-    assert PgWardenTables(main_db, "Live-001").limits() == {"max_leverage": Decimal("1.2")}
-    assert PgWardenTables(main_db, "Demo-001").limits() == {}
     with psycopg.connect(_as(main_db, "arb_console"), autocommit=True) as conn:
         shown = conn.execute(
             "SELECT id, env, read_key, subaccount_uid FROM strategies ORDER BY 1"
@@ -714,7 +653,6 @@ def test_an_enable_keeps_the_environment_keys_and_limits_and_only_the_supervisor
         for statement in (
             "UPDATE strategies SET env = 'live'",
             "UPDATE strategies SET trade_key = NULL",
-            "DELETE FROM strategy_limits",
         ):
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
                 conn.execute(statement)
@@ -723,29 +661,25 @@ def test_an_enable_keeps_the_environment_keys_and_limits_and_only_the_supervisor
         for statement in (
             "UPDATE strategies SET env = 'release' WHERE id = 'Demo-001'",
             "UPDATE strategies SET read_key = 'not a key id' WHERE id = 'Demo-001'",
-            'INSERT INTO strategy_limits (strategy, "limit", value, request) '
-            f"VALUES ('Demo-001', 'max_data_age_secs', '1', '{'ab' * 32}')",
-            'INSERT INTO strategy_limits (strategy, "limit", value, request) '
-            f"VALUES ('Demo-001', 'max_leverage', '-1', '{'ab' * 32}')",
         ):
             with pytest.raises(psycopg.errors.CheckViolation):
                 conn.execute(statement)
 
 
-def test_the_supervisor_reads_close_requests_and_undos_and_alone_pauses_and_closes(
+def test_the_supervisor_reads_command_presses_and_undos_and_alone_hands_them_over(
     item_store: str, main_db: str
 ) -> None:
-    # 立刻平仓: the console appends the signed request and its undo; only the supervisor
-    # writes the pause and the warden's close request.
+    # A press: the console appends the signed request and its undo; only the supervisor writes
+    # the press the strategy's warden takes.
+    from arb.supervisor.commands import PgPresses
     from arb.supervisor.held import PgOutcomes, PgSignedRows, PgUndos
-    from arb.supervisor.pauses import PgPausing
 
     rid, other = "a" * 64, "b" * 64
-    body = {"type": "pause_request", "strategy": "SmaStrike-002", "action": "close"}
+    body = {"type": "command_request", "strategy": "SmaStrike-002", "command": "close"}
     with psycopg.connect(_as(item_store, "item_console"), autocommit=True) as conn:
         for request in (rid, other):
             conn.execute(
-                "INSERT INTO pause_requests (id, strategy, body, credential_id, "
+                "INSERT INTO command_requests (id, strategy, body, credential_id, "
                 "authenticator_data, client_data_json, signature) "
                 "VALUES (%s, 'SmaStrike-002', %s, 'c', 'a', 'd', 's')",
                 (request, psycopg.types.json.Jsonb(body)),
@@ -753,10 +687,10 @@ def test_the_supervisor_reads_close_requests_and_undos_and_alone_pauses_and_clos
         conn.execute(
             "INSERT INTO request_undos (request, undone_by) VALUES (%s, 'console:alice')", (other,)
         )
-    tables = PgSignedRows(_as(item_store, "item_supervisor"), "pause_requests")
+    tables = PgSignedRows(_as(item_store, "item_supervisor"), "command_requests")
     undos = PgUndos(_as(item_store, "item_supervisor"))
     rows = tables.after(0)
-    assert [(r.id, r.body["action"], r.assertion["credentialId"]) for r in rows] == [
+    assert [(r.id, r.body["command"], r.assertion["credentialId"]) for r in rows] == [
         (rid, "close", "c"),
         (other, "close", "c"),
     ]
@@ -774,61 +708,38 @@ def test_the_supervisor_reads_close_requests_and_undos_and_alone_pauses_and_clos
         ).fetchall() == [("supervisor", "refused", 500)]
 
     migrate(main_db)
-    pausing = PgPausing(_as(main_db, "arb_supervisor"))
-    pausing.close("SmaStrike-002", f"passkey (request {rid[:12]})")
+    with psycopg.connect(main_db, autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO strategies (id, strategy_path, config_path, config, kind, agent) "
+            "VALUES ('SmaStrike-002', 'agent', 'agent', '{}', 'agent', 'agt_1')"
+        )
+    presses = PgPresses(_as(main_db, "arb_supervisor"))
+    presses.press(rid, "SmaStrike-002", "close", None)
+    # A press handed over again after a restart is the same press.
+    presses.press(rid, "SmaStrike-002", "close", None)
+    presses.press(other, "SmaStrike-002", "leverage", "1.5")
     with psycopg.connect(main_db) as conn:
-        assert conn.execute("SELECT strategy FROM strategy_pause").fetchall() == [
-            ("SmaStrike-002",)
-        ]
         assert conn.execute(
-            "SELECT strategy, requested_by FROM strategy_close_requests"
-        ).fetchall() == [("SmaStrike-002", f"passkey (request {rid[:12]})")]
-    # Paused already: a second close keeps the one pause and asks the warden again.
-    pausing.close("SmaStrike-002", "passkey")
-    with psycopg.connect(main_db) as conn:
-        assert conn.execute("SELECT count(*) FROM strategy_pause").fetchone() == (1,)
-        assert conn.execute("SELECT count(*) FROM strategy_close_requests").fetchone() == (2,)
+            "SELECT request, command, data FROM strategy_commands ORDER BY pos"
+        ).fetchall() == [(rid, "close", None), (other, "leverage", "1.5")]
     for sql in (
-        "INSERT INTO strategy_pause (strategy) VALUES ('x')",
-        "INSERT INTO strategy_close_requests (strategy, requested_by) VALUES ('x', 'y')",
+        "INSERT INTO strategy_commands (request, strategy, command) "
+        f"VALUES ('{'c' * 64}', 'SmaStrike-002', 'close')",
+        "INSERT INTO strategy_pause (strategy) VALUES ('SmaStrike-002')",
     ):
         with (
             pytest.raises(psycopg.errors.InsufficientPrivilege),
             psycopg.connect(_as(main_db, "arb_console")) as conn,
         ):
             conn.execute(sql)
-
-
-def test_the_supervisor_alone_pauses_and_resumes_new_positions_for_a_signed_request(
-    item_store: str, main_db: str
-) -> None:
-    from arb.supervisor.held import PgSignedRows
-    from arb.supervisor.pauses import PgPausing
-
-    body = {"type": "pause_request", "strategy": "SmaStrike-002", "action": "pause"}
-    with psycopg.connect(_as(item_store, "item_console"), autocommit=True) as conn:
-        conn.execute(
-            "INSERT INTO pause_requests (id, strategy, body, credential_id, "
-            "authenticator_data, client_data_json, signature) "
-            "VALUES (%s, 'SmaStrike-002', %s, 'c', 'a', 'd', 's')",
-            ("a" * 64, psycopg.types.json.Jsonb(body)),
-        )
-    rows = PgSignedRows(_as(item_store, "item_supervisor"), "pause_requests").after(0)
-    assert [(r.id, r.body["action"]) for r in rows] == [("a" * 64, "pause")]
-
-    migrate(main_db)
-    pausing = PgPausing(_as(main_db, "arb_supervisor"))
-    assert not pausing.paused("SmaStrike-002")
-    assert pausing.set_paused("SmaStrike-002", True)
-    assert not pausing.set_paused("SmaStrike-002", True)
-    assert pausing.paused("SmaStrike-002")
-    assert pausing.set_paused("SmaStrike-002", False)
-    assert not pausing.set_paused("SmaStrike-002", False)
     with (
-        pytest.raises(psycopg.errors.InsufficientPrivilege),
-        psycopg.connect(_as(main_db, "arb_console")) as conn,
+        pytest.raises(psycopg.errors.CheckViolation),
+        psycopg.connect(_as(main_db, "arb_supervisor")) as conn,
     ):
-        conn.execute("DELETE FROM strategy_pause")
+        conn.execute(
+            "INSERT INTO strategy_commands (request, strategy, command) "
+            f"VALUES ('{'d' * 64}', 'SmaStrike-002', 'Close')"
+        )
 
 
 def test_a_review_request_the_console_stores_is_told_once_across_a_supervisor_restart(

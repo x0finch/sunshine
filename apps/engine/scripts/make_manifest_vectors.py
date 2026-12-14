@@ -1,7 +1,7 @@
 """Write the strategy contract vectors to /contracts/vectors.
 
 manifest.json, code_bundle.json, registration.v3.json, item.v3.json, order_request.json,
-resume.json, pause_request.json and limit_change.json.
+resume.json, command_request.json and panel.json.
 Run after a change to one of their schemas; review the diff.
 Every implementation validates each valid case, reproduces its hash and refuses each invalid
 case. A case marked "by": "code" passes the schema and is refused by the rules each reader
@@ -257,6 +257,15 @@ def registrations(key: Ed25519PrivateKey) -> dict[str, Any]:
 
 
 def resumes() -> dict[str, Any]:
+    signer = {
+        "version": 1,
+        "type": "resume",
+        "target": "signer",
+        "from": "tighten_only",
+        "seen": "local storage was lost",
+        "nonce": "ffeeddccbbaa99887766554433221100",
+        "expires_at": "2026-12-09T09:10:00Z",
+    }
     engine = {
         "version": 1,
         "type": "resume",
@@ -267,52 +276,37 @@ def resumes() -> dict[str, Any]:
         "nonce": "00112233445566778899aabbccddeeff",
         "expires_at": "2026-12-09T09:10:00Z",
     }
-    signer = {
-        "version": 1,
-        "type": "resume",
-        "target": "signer",
-        "from": "tighten_only",
-        "seen": "local storage was lost",
-        "nonce": "ffeeddccbbaa99887766554433221100",
-        "expires_at": "2026-12-09T09:10:00Z",
-    }
 
     def rec(body: dict[str, Any]) -> dict[str, Any]:
         return {"id": body_hash(body), "body": body}
 
     return {
         "description": (
-            "Resume requests (contracts/schemas/resume.schema.json): the passkey signs the id."
+            "Resume requests (contracts/schemas/resume.schema.json): the passkey signs the id. "
+            "Only the signer is resumed this way; the engine keeps no trading state (#86)."
         ),
-        "valid": [
-            {"name": "the engine, one strategy halted", "resume": rec(engine)},
-            {"name": "the engine, every strategy", "resume": rec(engine | {"strategy": "*"})},
-            {
-                "name": "the engine, one strategy reducing",
-                "resume": rec(engine | {"from": "REDUCING"}),
-            },
-            {"name": "the signer, tighten-only", "resume": rec(signer)},
-        ],
+        "valid": [{"name": "the signer, tighten-only", "resume": rec(signer)}],
         "invalid": [
-            invalid("the engine from ACTIVE", rec(engine | {"from": "ACTIVE"})),
-            invalid("the engine without a strategy", rec(changed(engine, "strategy", ...))),
+            invalid("the engine, retired", rec(engine)),
             invalid("the signer naming a strategy", rec(signer | {"strategy": "SmaStrike-002"})),
             invalid("the signer from HALTED", rec(signer | {"from": "HALTED"})),
-            invalid("an unknown target", rec(engine | {"target": "venue"})),
+            invalid("an unknown target", rec(signer | {"target": "venue"})),
             invalid("without what the human saw", rec(changed(signer, "seen", ...))),
             invalid(
-                "an id that is not the body's hash", {"id": "00" * 32, "body": engine}, by="code"
+                "an id that is not the body's hash", {"id": "00" * 32, "body": signer}, by="code"
             ),
         ],
     }
 
 
-def pause_requests() -> dict[str, Any]:
+def command_requests() -> dict[str, Any]:
     body = {
         "version": 1,
-        "type": "pause_request",
+        "type": "command_request",
         "strategy": "SmaStrike-002",
-        "action": "pause",
+        "command": "leverage",
+        "data": "1.5",
+        "text": "杠杆 1.5 倍",
         "nonce": "00112233445566778899aabbccddeeff",
         "expires_at": "2026-12-09T09:10:00Z",
     }
@@ -322,75 +316,109 @@ def pause_requests() -> dict[str, Any]:
 
     return {
         "description": (
-            "Pause requests (contracts/schemas/pause_request.schema.json): the passkey signs the "
-            "id. One strategy; pause or resume its new positions, or close all it holds."
+            "Command presses (contracts/schemas/command_request.schema.json): the passkey signs "
+            "the id. One strategy, one command, the callback data of the button pressed or null."
         ),
         "valid": [
-            {"name": "pause", "pause_request": rec(body)},
-            {"name": "resume", "pause_request": rec(body | {"action": "resume"})},
-            {"name": "close everything", "pause_request": rec(body | {"action": "close"})},
+            {"name": "a button of a strategy's command", "command_request": rec(body)},
+            {
+                "name": "a default command without buttons",
+                "command_request": rec(
+                    body | {"command": "pause", "data": None, "text": "暂停开仓"}
+                ),
+            },
+            {
+                "name": "callback data of 64 bytes",
+                "command_request": rec(body | {"data": "x" * 64}),
+            },
         ],
         "invalid": [
             invalid("no strategy", rec(changed(body, "strategy", ...))),
             invalid("every strategy", rec(body | {"strategy": "*"})),
-            invalid("another action", rec(body | {"action": "halt"})),
+            invalid("a command in capitals", rec(body | {"command": "Leverage"})),
+            invalid("a command with a slash", rec(body | {"command": "/leverage"})),
+            invalid("callback data over 64 bytes", rec(body | {"data": "x" * 65})),
+            invalid("callback data that is not text", rec(body | {"data": 1.5})),
+            invalid("data left out", rec(changed(body, "data", ...))),
+            invalid("no text", rec(body | {"text": ""})),
             invalid("no expiry", rec(changed(body, "expires_at", ...))),
             invalid("a nonce too short", rec(body | {"nonce": "0011"})),
+            invalid("a pause request of #72", rec(body | {"type": "pause_request"})),
             invalid("an id that is not the body's hash", {"id": "0" * 64, "body": body}, "code"),
         ],
     }
 
 
-def limit_changes() -> dict[str, Any]:
-    body = {
-        "version": 2,
-        "type": "limit_change",
-        "strategy": "SmaStrike-002",
-        "limit": "max_leverage",
-        "value": "1.5",
-        "nonce": "00112233445566778899aabbccddeeff",
-        "expires_at": "2026-12-09T09:10:00Z",
+def panels() -> dict[str, Any]:
+    leverage = {
+        "command": "leverage",
+        "description": "杠杆",
+        "inline_keyboard": [
+            [
+                {"text": "1 倍", "callback_data": "1"},
+                {"text": "1.5 倍", "callback_data": "1.5"},
+                {"text": "2 倍", "callback_data": "2"},
+            ]
+        ],
+        "current": "1",
     }
-    orders = body | {"limit": "max_orders_per_day", "value": "3"}
-
-    def rec(b: dict[str, Any]) -> dict[str, Any]:
-        return {"id": body_hash(b), "body": b}
-
+    panel = {
+        "defaults": [
+            {"command": "pause", "description": "暂停开仓"},
+            {"command": "close", "description": "立刻平仓"},
+        ],
+        "commands": [leverage],
+        "status": [
+            {"label": "下次决策", "at": "2026-12-15T09:30:00Z"},
+            {"label": "持仓", "text": "BTC-USD-261226-90000-P 卖 3 张"},
+        ],
+    }
+    many = [{"text": str(i), "callback_data": str(i)} for i in range(9)]
     return {
         "description": (
-            "Limit changes (contracts/schemas/limit_change.schema.json): one limit of the "
-            "engine's risk gate for one strategy; the passkey signs the id of a raise. The value "
-            "is a decimal of the limit's own type: a whole number for the two daily counts."
+            "Strategy panels (contracts/schemas/panel.schema.json): commands in Telegram's "
+            "shape and a few status lines, as a strategy declares them."
         ),
         "valid": [
-            {"name": "less leverage", "limit_change": rec(body)},
-            {"name": "fewer orders a day", "limit_change": rec(orders)},
+            {"name": "defaults, one command and two status lines", "panel": panel},
+            {"name": "nothing to show", "panel": {"defaults": [], "commands": [], "status": []}},
             {
-                "name": "no new positions",
-                "limit_change": rec(body | {"limit": "max_open_cycles_per_day", "value": "0"}),
-            },
-            {
-                "name": "a narrower sell band",
-                "limit_change": rec(body | {"limit": "max_sell_discount_to_mark", "value": "0.01"}),
+                "name": "a command without buttons",
+                "panel": panel | {"commands": [{"command": "rebalance", "description": "调仓"}]},
             },
         ],
         "invalid": [
-            invalid("a negative value", rec(body | {"value": "-1"})),
-            invalid("a value as a number", rec(body | {"value": 2})),
-            invalid("a value with a trailing zero", rec(body | {"value": "1.50"})),
-            invalid("an exponent", rec(body | {"value": "1e3"})),
-            invalid("a value too long", rec(body | {"value": "1" * 41})),
-            invalid("a fraction of an order", rec(orders | {"value": "2.5"})),
-            invalid("a signer limit of version 1", rec(body | {"limit": "max_size"})),
+            invalid("no defaults", changed(panel, "defaults", ...)),
+            invalid("a command in capitals", panel | {"commands": [leverage | {"command": "Lev"}]}),
             invalid(
-                "the buy band, which only the risk file sets",
-                rec(body | {"limit": "max_buy_premium_to_mark", "value": "0.2"}),
+                "a row of nine buttons",
+                panel | {"commands": [leverage | {"inline_keyboard": [many]}]},
             ),
-            invalid("a manifest, as version 1 had", rec(body | {"manifest": "ab" * 32})),
-            invalid("every strategy", rec(body | {"strategy": "*"})),
-            invalid("no expiry", rec(changed(body, "expires_at", ...))),
-            invalid("a nonce too short", rec(body | {"nonce": "0011"})),
-            invalid("an id that is not the body's hash", {"id": "0" * 64, "body": body}, "code"),
+            invalid("an empty row", panel | {"commands": [leverage | {"inline_keyboard": [[]]}]}),
+            invalid(
+                "a button without callback data",
+                panel | {"commands": [leverage | {"inline_keyboard": [[{"text": "1 倍"}]]}]},
+            ),
+            invalid(
+                "a status line with a local time",
+                panel | {"status": [{"label": "下次决策", "at": "2026-12-15T17:30:00+08:00"}]},
+            ),
+            invalid("a status line without a label", panel | {"status": [{"text": "x"}]}),
+            invalid(
+                "seven status lines",
+                panel | {"status": [{"label": str(i), "text": "x"} for i in range(7)]},
+            ),
+            invalid("a field the channels do not know", panel | {"title": "x"}),
+            invalid(
+                "a command declared twice",
+                panel | {"commands": [leverage, leverage]},
+                by="code",
+            ),
+            invalid(
+                "a current value that is none of its buttons",
+                panel | {"commands": [leverage | {"current": "3"}]},
+                by="code",
+            ),
         ],
     }
 
@@ -531,8 +559,8 @@ def main() -> None:
     write("item.v3.json", items(key))
     write("order_request.json", order_requests())
     write("resume.json", resumes())
-    write("pause_request.json", pause_requests())
-    write("limit_change.json", limit_changes())
+    write("command_request.json", command_requests())
+    write("panel.json", panels())
     print(f"wrote the strategy vectors to {OUT}")
 
 

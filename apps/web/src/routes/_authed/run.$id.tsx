@@ -1,42 +1,36 @@
 import { LineChart } from "@sunshine/ui/components/charts/line-chart";
 import { Tabs, TabsList, TabsTrigger } from "@sunshine/ui/components/motion/tabs";
 import { cn } from "@sunshine/ui/lib/utils";
-import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import type { ReactNode } from "react";
-import { trade } from "@/components/order-list";
+import { CommandMenu, useServerNow } from "@/components/command-menu";
 import { RunPending } from "@/components/route-states";
-import { RunControls } from "@/components/run-controls";
 import { useStrategyActions } from "@/components/strategy-actions";
 import { Unread } from "@/components/unread";
 import { RunHead } from "@/components/run-tabs";
 import { Figure } from "@/components/figure";
 import { Instrument } from "@/components/instrument";
-import { LimitBar } from "@/components/limit-bar";
 import { Empty } from "@/components/page";
 import { StateWord } from "@/components/state-word";
 import { Muted, PHONE, Table, Td, Tr } from "@/components/table";
-import { refusalText } from "@/lib/refusal";
+import { statusValue, type StatusLine } from "@/lib/commands";
 import {
   amount,
   beatText,
   change,
   changeTone,
-  RECEIPT_WORD,
+  marginPercent,
   runBoard,
   runState,
   signedAmount,
-  TRADING_WORD,
-  type Trading,
 } from "@/lib/run-board";
-import { REQUEST_WORD } from "@/lib/requests";
 import { axisLabel, isRange, RANGES, TODAY_NOTE, when, type Range } from "@/lib/run-history";
 import {
   getAgentStrategy,
   listSubaccountNames,
-  getControls,
+  getCommands,
   getRunBoard,
   getRunHistory,
-  listRecentOrders,
 } from "@/lib/server/console-fns";
 import { head } from "@/lib/titles";
 import { soft, STALE_SECS } from "@/lib/soft";
@@ -49,28 +43,19 @@ export const Route = createFileRoute("/_authed/run/$id")({
   loaderDeps: ({ search }) => ({ range: search.range ?? "7d" }),
   loader: async ({ params, deps }) => {
     // The board's facts are the page; the rest are blocks that may fail on their own.
-    const [facts, recent, history, controls, agent, names] = await Promise.all([
+    const [facts, history, commands, agent, names] = await Promise.all([
       getRunBoard(),
-      soft(listRecentOrders({ data: params.id })),
       soft(getRunHistory({ data: { id: params.id, range: deps.range } })),
-      soft(getControls({ data: params.id })),
+      soft(getCommands({ data: params.id })),
       soft(getAgentStrategy({ data: params.id })),
       listSubaccountNames().catch(() => null),
     ]);
-    return { facts, recent, history, controls, agent, names };
+    return { facts, history, commands, agent, names };
   },
   head,
   pendingComponent: RunPending,
   component: Run,
 });
-
-const STATE_TONE: Record<Trading, "success" | "warning" | "danger"> = {
-  ACTIVE: "success",
-  REDUCING: "warning",
-  HALTED: "danger",
-};
-
-const REFUSED = new Set(["rejected", "refused"]);
 
 /** One block of the page: a title and what it holds, set apart by spacing alone (DESIGN.md §1). */
 function Block(props: { title: string; aside?: ReactNode; children: ReactNode }) {
@@ -98,6 +83,22 @@ function Line(props: { label: string; children: ReactNode; mono?: boolean }) {
 }
 
 /**
+ * One status line a strategy reported (#86): a text, or a time it gave in UTC, shown relative to
+ * now in the viewer's own zone, the exact local time in its title (a long press on a phone).
+ * Rendered in the browser's zone, so the server's markup may differ until it hydrates.
+ */
+function Status(props: { line: StatusLine; now: number }) {
+  const v = statusValue(props.line, props.now);
+  return (
+    <Line label={props.line.label}>
+      <span suppressHydrationWarning title={v.exact ?? undefined}>
+        {v.text}
+      </span>
+    </Line>
+  );
+}
+
+/**
  * The curve's vertical range: its own lowest and highest values with a little room, so a
  * change of a few ten-thousandths shows its shape instead of a flat line above zero.
  */
@@ -108,9 +109,9 @@ function around(values: number[]): [number, number] {
   return [lo - pad, hi + pad];
 }
 
-/** One live strategy: what it holds, how near its limits it is, whether its host is alive. */
+/** One live strategy: what it holds, whether its host is alive, what it says of itself. */
 function Run() {
-  const { facts, recent, history, controls, agent, names } = Route.useLoaderData();
+  const { facts, history, commands, agent, names } = Route.useLoaderData();
   const { id } = Route.useParams();
   const search = Route.useSearch();
   const navigate = useNavigate();
@@ -120,6 +121,7 @@ function Run() {
   const board = runBoard({ ...facts, now });
   const r = board.rows.find((row) => row.id === id);
   const own = useStrategyActions({ a: agent, names });
+  const ticking = useServerNow(commands?.now ?? facts.now);
   if (r === undefined)
     return (
       <>
@@ -143,40 +145,20 @@ function Run() {
         version={r.version}
         state={<StateWord tone={state.tone}>{state.word}</StateWord>}
         actions={
-          controls === null ? (
+          commands === null ? (
             <Unread />
           ) : (
             <>
-              {/* A phone keeps the strip above its navigation to two pills: these go here. */}
+              {/* A phone keeps the strip above its navigation to the menu: these go here. */}
               <div className="flex gap-3 md:hidden">{own.pills}</div>
-              <RunControls
-                strategy={id}
-                name={r.name}
-                trading={r.trading}
-                reason={r.reason}
-                resumeOf={
-                  board.global !== null &&
-                  board.global.state === r.trading &&
-                  board.global.reason === r.reason
-                    ? "*"
-                    : id
-                }
-                positions={r.positions}
-                reportedAt={
-                  r.heartbeat.ageSecs === null
-                    ? null
-                    : new Date(Date.parse(controls.now) - r.heartbeat.ageSecs * 1000).toISOString()
-                }
-                controls={controls}
-                more={own.pills}
-              />
+              <CommandMenu strategy={id} name={r.name} commands={commands} more={own.pills} />
             </>
           )
         }
       />
 
       {/* ≥1280 px two columns (#72 desktop 2): equity, its curve and the positions on the
-          left; limits, health, state history and the latest orders on the right. */}
+          left; health and what the strategy reports of itself on the right. */}
       <div className="grid gap-12 xl:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)] xl:gap-x-16">
         <div className="flex min-w-0 flex-col gap-12">
           <div className="flex flex-col gap-6">
@@ -285,23 +267,6 @@ function Run() {
         </div>
 
         <div className="flex min-w-0 flex-col gap-12">
-          <Block title="限额">
-            {r.usage.length === 0 ? (
-              <p className="text-sm text-muted-foreground">—</p>
-            ) : (
-              <dl className="flex flex-col gap-4">
-                {r.usage.map((u) => (
-                  <div key={u.label} className="flex items-center gap-6 text-sm">
-                    <dt className="w-20 shrink-0 text-muted-foreground">{u.label}</dt>
-                    <dd className="min-w-0 flex-1">
-                      <LimitBar used={u.used} cap={u.cap} near={u.near} label={u.label} />
-                    </dd>
-                  </div>
-                ))}
-              </dl>
-            )}
-          </Block>
-
           <Block title="健康">
             <dl className="flex flex-col gap-2">
               <Line label="心跳">
@@ -310,107 +275,16 @@ function Run() {
                 </span>
               </Line>
               <Line label="保证金率" mono>
-                {r.marginRatio ?? "—"}
+                {marginPercent(r.marginRatio)}
               </Line>
-              <Line label="下次决策">—</Line>
-              {r.reason !== null && (
-                <Line label="原因">
-                  <span className="text-warn">{r.reason}</span>
-                </Line>
-              )}
+              {(commands?.panel?.status ?? []).map((line) => (
+                <Status key={line.label} line={line} now={ticking} />
+              ))}
             </dl>
-          </Block>
-
-          <Block title="状态变化">
-            {history === null ? (
-              <Unread />
-            ) : history.states.length === 0 ? (
-              <p className="text-sm text-muted-foreground">—</p>
-            ) : (
-              <ul className="flex flex-col gap-4">
-                {history.states.map((c) => (
-                  <li
-                    key={`${c.ts}-${c.state}-${c.all}-${c.act}`}
-                    className="flex items-baseline justify-between gap-4 text-sm"
-                  >
-                    <span className="min-w-0 break-words">
-                      {c.act !== null ? (
-                        REQUEST_WORD[c.act]
-                      ) : (
-                        <StateWord tone={STATE_TONE[c.state as Trading] ?? "neutral"}>
-                          {TRADING_WORD[c.state as Trading] ?? c.state}
-                        </StateWord>
-                      )}
-                      {(c.all || c.reason !== "") && (
-                        <span className="text-muted-foreground">
-                          {`  ${c.all ? "全部策略" : ""}${c.all && c.reason !== "" ? " " : ""}${c.reason}`}
-                        </span>
-                      )}
-                    </span>
-                    <span
-                      suppressHydrationWarning
-                      className="shrink-0 text-xs text-muted-foreground tabular-nums"
-                    >
-                      {when(c.ts, now)}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </Block>
-
-          <Block
-            title="最近订单"
-            aside={
-              <Link
-                to="/run/$id/orders"
-                params={{ id }}
-                className="rounded-full text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                全部
-              </Link>
-            }
-          >
-            {recent === null ? (
-              <Unread />
-            ) : recent.length === 0 ? (
-              <p className="text-sm text-muted-foreground">暂无订单</p>
-            ) : (
-              <ul className="flex flex-col gap-4">
-                {recent.slice(0, 8).map((o) => {
-                  const refused = REFUSED.has(o.status);
-                  const why = refused ? refusalText(o.detail) : null;
-                  return (
-                    <li key={o.item} className="flex items-baseline gap-4 text-sm">
-                      <span
-                        suppressHydrationWarning
-                        className="w-16 shrink-0 text-xs whitespace-nowrap text-muted-foreground tabular-nums"
-                      >
-                        {when(o.ts, now)}
-                      </span>
-                      <span className="min-w-0 break-words">
-                        {trade(o)}
-                        <span className={refused ? "text-destructive" : undefined}>
-                          {` ${RECEIPT_WORD[o.status] ?? o.status}`}
-                        </span>
-                        {o.fill !== null && (
-                          <span className="font-mono tabular-nums">{` ${o.fill.avg_price}`}</span>
-                        )}
-                        {why !== null && (
-                          <span className="text-muted-foreground" title={why.original}>
-                            {`  ${why.text}`}
-                          </span>
-                        )}
-                      </span>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
           </Block>
         </div>
       </div>
-      {/* Room for the two pills a phone keeps above its navigation. */}
+      {/* Room for the strip a phone keeps above its navigation. */}
       <div aria-hidden className="h-16 md:hidden" />
       {own.dialog}
     </>

@@ -6,7 +6,6 @@
 const { chromium } = require("playwright");
 const fs = require("node:fs");
 const { execFileSync } = require("node:child_process");
-const crypto = require("node:crypto");
 const dir = __dirname;
 const base = "http://localhost:3210";
 // What the console calls the seller: the title the template form gives it.
@@ -182,7 +181,7 @@ async function rowAction(page, row, item) {
 
 // The run board, then one strategy's run page from its row, which shows its name (#72).
 async function runBoard(page, strategy, name, shot) {
-  await go(page, `${base}/`, "The run board: what runs, what it holds, how near its limits, its heartbeat");
+  await go(page, `${base}/`, "The run board: what runs, what it holds, its heartbeat");
   await page.getByRole("table", { name: "策略" }).waitFor({ timeout: 15000 });
   // Today's change beside 总权益 comes from the hosts' equity snapshots: wait for the first to
   // reach the board, so the shot shows that a host's samples get there end to end.
@@ -201,9 +200,9 @@ async function runBoard(page, strategy, name, shot) {
   await page.screenshot({ path: `${dir}/${shot}-run-board.png`, fullPage: true });
   await page.getByRole("button", { name, exact: true }).first().click();
   await page.waitForURL(`${base}/run/${strategy}`);
-  await say(page, `${strategy}: positions, limits, health and its latest receipts`);
+  await say(page, `${strategy}: positions, health, its status lines and its 操作 menu`);
   await page.screenshot({ path: `${dir}/${shot}-run-page.png`, fullPage: true });
-  await page.getByRole("link", { name: "全部", exact: true }).click();
+  await page.getByRole("tab", { name: "订单", exact: true }).click();
   await page.waitForURL(`${base}/run/${strategy}/orders`);
   await say(page, `${strategy}: every order and each step it went through`);
   await page.screenshot({ path: `${dir}/${shot}-orders.png`, fullPage: true });
@@ -211,7 +210,7 @@ async function runBoard(page, strategy, name, shot) {
   // The same two pages at phone size, then back to the desktop window.
   await page.setViewportSize({ width: 390, height: 844 });
   await page.reload();
-  await page.getByText("最近订单", { exact: true }).first().waitFor({ timeout: 15000 });
+  await page.getByRole("button", { name: "操作" }).first().waitFor({ timeout: 15000 });
   await page.screenshot({ path: `${dir}/${shot}-run-page-phone.png`, fullPage: true });
   await page.goto(`${base}/`);
   // A phone lists the strategies instead of the table (#72 phone 1).
@@ -414,8 +413,6 @@ async function darkPass(page, name, shot, ready) {
   // with empty storage, the seller records it as its own (#77 item 5).
   const mainSql = (q) =>
     execFileSync("psql", ["-tAc", q, `${process.env.REHEARSAL_PG}/mainsim`], { encoding: "utf8" }).trim();
-  const itemSql = (q) =>
-    execFileSync("psql", ["-tAc", q, `${process.env.REHEARSAL_PG}/itemsim`], { encoding: "utf8" }).trim();
   let book = "";
   for (let i = 0; i < 150 && book === ""; i++) {
     book = mainSql("SELECT value FROM strategy_state WHERE strategy = 'SmaStrike-001' AND key = 'book'");
@@ -504,151 +501,94 @@ async function darkPass(page, name, shot, ready) {
   log("agent orders approved:", approved);
   await runBoard(page, "Agent-Remote-001", "Rehearsal remote strategy", "11b");
 
-  // ---- A strategy's own pills (#72): pause, resume, undo in the hold, close now. --------
-  // Each is signed with the passkey once and held, by the console's estimate, for the hold;
-  // the pill counts it down, then waits until the signer and the engine say what became of it.
+  // ---- A strategy's commands (#86): pause, resume, undo in the hold, its own, close now. ----
+  // Each press is signed with the passkey once and held, by the console's estimate, for the
+  // hold; the pill counts it down, then waits until the supervisor says what became of it, and
+  // the strategy answers.
   const isPaused = (s) => mainSql(`SELECT count(*) FROM strategy_pause WHERE strategy = '${s}'`) !== "0";
-  const outcome = () => page.locator('[data-testid="request-outcome"]:visible').first();
-  const pillButton = (name) => page.getByRole("button", { name, exact: true });
+  // The first line under the menu: the press and what the supervisor said became of it.
+  const outcome = () => page.locator('[data-testid="request-outcome"]:visible').first().locator("p").first();
+  const reply = () => page.locator('[data-testid="command-reply"]:visible').first();
+  const menuButton = () => page.getByRole("button", { name: "操作", exact: true });
+  const menuItem = (name) => page.getByRole("menuitem", { name, exact: true });
   // The countdown pill: "<n> s" and 撤销.
   const countdown = () => page.getByRole("button", { name: /撤销/ });
-  // Signs one of the pills, with screenshots of its dialog and its countdown named `shot`.
-  const signPill = async (pill, sign, shot) => {
-    await pillButton(pill).click();
+  // Opens the 操作 menu and waits for `name` in it; Escape closes it again.
+  const openMenu = async (name) => {
+    await menuButton().click();
+    await page.getByRole("menuitem", { name }).first().waitFor({ timeout: 15000 });
+  };
+  // Confirms a press with the passkey, with screenshots of its dialog and countdown named `shot`.
+  const signPress = async (what, shot) => {
     const dialog = page.getByRole("dialog");
-    const button = dialog.getByRole("button", { name: sign });
+    const button = dialog.getByRole("button", { name: "用通行密钥确认" });
     await button.waitFor({ timeout: 15000 });
     await pause(page, 1500);
     await page.screenshot({ path: `${dir}/${shot}-dialog.png` });
     await button.click();
     await countdown().waitFor({ timeout: 20000 });
-    log(`${pill}: the pill counts down:`, (await countdown().innerText()).replace(/\s+/g, " "));
+    log(`${what}: the pill counts down:`, (await countdown().innerText()).replace(/\s+/g, " "));
     await page.screenshot({ path: `${dir}/${shot}-countdown.png` });
   };
-  // What the line under the pills says once it starts with `start` and no writer is left waiting.
+  // Presses one of the menu's plain commands.
+  const pressItem = async (name, shot) => {
+    await openMenu(name);
+    await pause(page, 1000);
+    await page.screenshot({ path: `${dir}/${shot}-menu.png` });
+    await menuItem(name).click();
+    await signPress(name, shot);
+  };
+  // What the outcome line says once it starts with `start` and no writer is left waiting.
   const settled = async (start, secs = 90) => {
     let line = "";
     for (let i = 0; i < secs; i++) {
       line = (await outcome().innerText().catch(() => "")).trim();
-      if (line.startsWith(start) && !line.includes("等待中")) return line;
+      if (line.startsWith(start) && !line.includes("等待中")) return line.replace(/\s+/g, " ");
       await page.waitForTimeout(1000);
     }
     throw new Error(`the run page never settled "${start}": it says "${line}"`);
   };
+  // Waits until the menu offers `name`, reading the page again while the warden publishes.
+  const offered = async (name, tries = 30) => {
+    for (let i = 0; i < tries; i++) {
+      await openMenu(/./);
+      const there = (await menuItem(name).count()) > 0;
+      await page.keyboard.press("Escape");
+      if (there) return;
+      await page.waitForTimeout(2000);
+      await page.reload();
+    }
+    throw new Error(`the 操作 menu never offered ${name}`);
+  };
 
   const pausing = "Agent-Hosted-001";
-  await go(page, `${base}/run/${pausing}`, "11c. Pause new positions from the strategy's own page");
-  await signPill("暂停开仓", "用通行密钥暂停开仓", "11c-pause");
+  await go(page, `${base}/run/${pausing}`, "11c. Pause new positions from the strategy's 操作 menu");
+  await pressItem("暂停开仓", "11c-pause");
   await say(page, "The pill counts the hold down; undo needs no signature");
   let line = await settled("暂停开仓");
-  await pillButton("恢复开仓").waitFor({ timeout: 30000 });
+  await offered("恢复开仓");
   log(`${pausing} paused from its page: ${line}; strategy_pause row: ${isPaused(pausing)}`);
   await page.screenshot({ path: `${dir}/11c-paused.png`, fullPage: true });
 
-  // The resume, the same way, at phone size: the pills sit above the navigation.
+  // The resume, the same way, at phone size: the menu sits above the navigation.
   await page.setViewportSize({ width: 390, height: 844 });
   await page.reload();
-  await pillButton("恢复开仓").waitFor({ timeout: 15000 });
-  await signPill("恢复开仓", "用通行密钥恢复开仓", "11c-resume-phone");
+  await pressItem("恢复开仓", "11c-resume-phone");
   line = await settled("恢复开仓");
-  await pillButton("暂停开仓").waitFor({ timeout: 30000 });
+  await offered("暂停开仓");
   log(`${pausing} resumed from its page: ${line}; strategy_pause row: ${isPaused(pausing)}`);
   await page.screenshot({ path: `${dir}/11c-resumed-phone.png`, fullPage: true });
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.reload();
 
   // A pause undone in its hold: nothing changes.
-  await pillButton("暂停开仓").waitFor({ timeout: 15000 });
-  await signPill("暂停开仓", "用通行密钥暂停开仓", "11d-undo");
+  await pressItem("暂停开仓", "11d-undo");
   await countdown().click();
-  await say(page, "Undone in its hold: the engine never pauses it");
+  await say(page, "Undone in its hold: the strategy never hears of it");
   line = await settled("暂停开仓");
-  await pillButton("暂停开仓").waitFor({ timeout: 30000 });
+  await offered("暂停开仓");
   log(`${pausing} pause undone in its hold: ${line}; strategy_pause row: ${isPaused(pausing)}`);
   await page.screenshot({ path: `${dir}/11d-undone.png`, fullPage: true });
-
-  // ---- The parameter page (#77): a risk-gate limit lowered at once, raised back signed. ----
-  // Each limit shows its cap (config/risk.yaml) and the value in force, which the supervisor
-  // keeps (strategy_limits) and the engine's risk gate applies. A value below the one in force
-  // is stored without a signature and applies at once; raising it back is signed, held by the
-  // supervisor with undo, and never goes over the cap.
-  const inForceOf = (s, limit) =>
-    mainSql(`SELECT value FROM strategy_limits WHERE strategy = '${s}' AND "limit" = '${limit}'`) || "cap";
-  const limitOutcome = () => page.locator('[data-testid="limit-outcome"]').first();
-  const limitSettled = async (start, secs = 90) => {
-    let line = "";
-    for (let i = 0; i < secs; i++) {
-      line = (await limitOutcome().innerText().catch(() => "")).trim();
-      if (line.startsWith(start) && !line.includes("等待中")) return line;
-      await page.waitForTimeout(1000);
-    }
-    throw new Error(`the parameters page never settled "${start}": it says "${line}"`);
-  };
-  const band = "卖价低于标记价上限";
-  const openLimit = async () => {
-    await page.getByRole("button", { name: band, exact: true }).click();
-    const dialog = page.getByRole("dialog");
-    await dialog.getByRole("textbox").waitFor({ timeout: 15000 });
-    return dialog;
-  };
-  await go(page, `${base}/run/${pausing}/limits`, "11f. Lower a limit: it applies at once, no signature");
-  let dialog = await openLimit();
-  await dialog.getByRole("textbox").fill("10");
-  await pause(page, 1500);
-  await page.screenshot({ path: `${dir}/11f-lower-dialog.png` });
-  await dialog.getByRole("button", { name: "下调", exact: true }).click();
-  let tuned = await limitSettled(`${band} → 10%`);
-  await page.reload();
-  log(`${pausing} sell discount lowered from its page: ${tuned}; in force: ${inForceOf(pausing, "max_sell_discount_to_mark")}`);
-  await page.screenshot({ path: `${dir}/11f-lowered.png`, fullPage: true });
-
-  // An unsigned raise, as a console that skipped its own check would store it: the supervisor
-  // refuses it, and the value in force stays where the lowering put it.
-  const unsignedBody = {
-    expires_at: new Date(Date.now() + 10 * 60_000).toISOString().replace(/\.\d+Z$/, "Z"),
-    limit: "max_sell_discount_to_mark",
-    nonce: crypto.randomBytes(16).toString("hex"),
-    strategy: pausing,
-    type: "limit_change",
-    value: "0.15",
-    version: 2,
-  };
-  // Keys in order and no spaces: the canonical form the id is the hash of (RFC 8785).
-  const unsignedText = JSON.stringify(unsignedBody);
-  const unsignedId = crypto.createHash("sha256").update(unsignedText).digest("hex");
-  itemSql(
-    "SET ROLE item_console; INSERT INTO limit_changes (id, strategy, body) " +
-      `VALUES ('${unsignedId}', '${pausing}', '${unsignedText}'::jsonb)`,
-  );
-  await say(page, "A raise stored without a signature: the supervisor refuses it");
-  tuned = await limitSettled(`${band} → 15%，引擎：已拒绝`);
-  await page.reload();
-  log(`${pausing} unsigned sell discount raise: ${tuned}; in force: ${inForceOf(pausing, "max_sell_discount_to_mark")}`);
-  await page.screenshot({ path: `${dir}/11f-unsigned-refused.png`, fullPage: true });
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.reload();
-  await page.getByRole("button", { name: band, exact: true }).waitFor({ timeout: 15000 });
-  await page.screenshot({ path: `${dir}/11f-unsigned-refused-phone.png`, fullPage: true });
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await page.reload();
-
-  await say(page, "Raising it back is signed and held, and never goes over the cap");
-  dialog = await openLimit();
-  await dialog.getByRole("textbox").fill("20");
-  await pause(page, 1500);
-  await page.screenshot({ path: `${dir}/11g-raise-dialog.png` });
-  await dialog.getByRole("button", { name: "用通行密钥上调" }).click();
-  await countdown().waitFor({ timeout: 20000 });
-  log(`${band}: the row counts down:`, (await countdown().innerText()).replace(/\s+/g, " "));
-  await page.screenshot({ path: `${dir}/11g-countdown.png` });
-  tuned = await limitSettled(`${band} → 20%`);
-  await page.reload();
-  log(`${pausing} sell discount raised back with the passkey: ${tuned}; in force: ${inForceOf(pausing, "max_sell_discount_to_mark")}`);
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.reload();
-  await page.getByRole("button", { name: band, exact: true }).waitFor({ timeout: 15000 });
-  await page.screenshot({ path: `${dir}/11g-raised-phone.png`, fullPage: true });
-  await page.setViewportSize({ width: 1280, height: 800 });
 
   // A strategy that still holds a position cannot be taken off (#74): the seller holds the put
   // it took over, so its 下线 is disabled.
@@ -660,23 +600,57 @@ async function darkPass(page, name, shot, ready) {
   await page.screenshot({ path: `${dir}/7-off-held.png` });
   await page.keyboard.press("Escape");
 
+  // The seller's own command (#86): a leverage the human chooses, kept in the strategy's
+  // storage and used on its next open. Its sub-trigger shows the value in force.
+  const closing = "SmaStrike-001";
+  await go(page, `${base}/run/${closing}`, "11h. The seller's own commands: choose its leverage");
+  const leverage = () => page.getByRole("menuitem", { name: /^杠杆/ });
+  for (let i = 0; i < 30; i++) {
+    await openMenu(/./);
+    if ((await leverage().count()) > 0) break;
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(2000);
+    await page.reload();
+  }
+  await leverage().hover();
+  await leverage().press("ArrowRight");
+  const choice = page.getByRole("menuitemradio", { name: "1.5 倍", exact: true });
+  await choice.waitFor({ timeout: 15000 });
+  await pause(page, 1000);
+  await page.screenshot({ path: `${dir}/11h-leverage-menu.png` });
+  await choice.click();
+  await signPress("杠杆 1.5 倍", "11h-leverage");
+  line = await settled("杠杆 1.5 倍", 120);
+  let answered = "";
+  for (let i = 0; i < 60 && answered === ""; i++) {
+    answered = (await reply().innerText().catch(() => "")).trim();
+    if (answered === "") await page.waitForTimeout(1000);
+  }
+  if (!answered.includes("1.5 倍")) throw new Error(`the seller answered the leverage press with "${answered}"`);
+  let shown = "";
+  for (let i = 0; i < 30 && !shown.includes("1.5 倍"); i++) {
+    await page.reload();
+    await openMenu(/^杠杆/);
+    shown = (await leverage().innerText()).replace(/\s+/g, " ");
+    await page.keyboard.press("Escape");
+    if (!shown.includes("1.5 倍")) await page.waitForTimeout(2000);
+  }
+  log(`${closing} leverage chosen from its page: ${line}; it answered "${answered}"; the menu shows "${shown}"`);
+  await page.screenshot({ path: `${dir}/11h-leverage-answered.png`, fullPage: true });
+  fs.writeFileSync(`${dir}/command-pressed`, `${answered}\n${shown}\n`);
+
   // Close now (#77 item 12), on the position the seller took over: opening is paused and the
   // strategy's closes go out, each an ordinary order the human approves with the passkey.
-  const closing = "SmaStrike-001";
   const venueCloses = () =>
     fs.readFileSync(`${dir}/okx.log`, "utf8").split("\n").filter((l) => / placed .* buy .* on sma (demo|live)$/.test(l));
   const before = venueCloses().length;
   await go(page, `${base}/run/${closing}`, "11e. Close now: no new positions, and a close for each one held");
-  for (let i = 0; i < 30 && !(await pillButton("立刻平仓").isEnabled()); i++) {
-    await page.waitForTimeout(3000);
-    await page.reload();
-  }
-  await signPill("立刻平仓", "用通行密钥确认", "11e-close");
+  await pressItem("立刻平仓", "11e-close");
   await page.setViewportSize({ width: 390, height: 844 });
   await page.waitForTimeout(500);
   await page.screenshot({ path: `${dir}/11e-close-countdown-phone.png` });
   await page.setViewportSize({ width: 1280, height: 800 });
-  line = await settled("平仓", 150);
+  line = await settled("立刻平仓", 150);
   // Each close waits on the approvals page like any order.
   const closesSeen = new Set();
   let placed = [];
@@ -709,7 +683,7 @@ async function darkPass(page, name, shot, ready) {
       `strategy_pause row: ${isPaused(closing)}`,
   );
   await page.goto(`${base}/run/${closing}`);
-  await pillButton("恢复开仓").waitFor({ timeout: 30000 });
+  await offered("恢复开仓");
   await page.screenshot({ path: `${dir}/11e-closed.png`, fullPage: true });
   await card(page, "Closed by a human's request, each close approved", [
     ["Fake OKX", logLines("okx.log", /on sma/, 6)],
@@ -744,60 +718,17 @@ async function darkPass(page, name, shot, ready) {
     ["Supervisor", logLines("supervisor.log", new RegExp(`registration|stopped ${flat}`))],
   ], 6000);
 
-  // An operator halts a running strategy; only a human's passkey brings it back (#48 A4).
-  const halted = "Agent-Hosted-001";
-  // The console calls it by its newest version's title (mcp_agent.py).
-  const haltedName = "Rehearsal hosted strategy";
-  const mainDb = `${process.env.REHEARSAL_PG}/mainsim`;
-  const sql = (q) => execFileSync("psql", ["-tAc", q, mainDb], { encoding: "utf8" }).trim();
-  sql(
-    `INSERT INTO trading_state (strategy, state, reason) VALUES ('${halted}', 'HALTED', 'rehearsal: halted by an operator') ` +
-      "ON CONFLICT (strategy) DO UPDATE SET state = EXCLUDED.state, reason = EXCLUDED.reason",
-  );
-  await go(page, `${base}/strategies`, "13. A halted strategy comes back only with a passkey");
-  // The tightened states are one stack: focus fans it out, a second activation lists them.
-  const stack = page.getByRole("button", { name: /^交易状态/ });
-  await stack.getByText(haltedName, { exact: true }).first().waitFor({ state: "attached", timeout: 15000 });
-  await page.screenshot({ path: `${dir}/13-halted.png`, fullPage: true });
-  await go(page, `${base}/`, "The run board puts the halted strategy first and asks for the human");
-  await page.getByText(`${haltedName} 已停止交易`).first().waitFor({ timeout: 15000 });
-  await pause(page, 1500);
-  await page.screenshot({ path: `${dir}/13-run-board-halted.png`, fullPage: true });
-  await page.getByText(`${haltedName} 已停止交易`).first().click();
-  await page.waitForURL(`${base}/strategies`);
-  await stack.getByText(haltedName, { exact: true }).first().waitFor({ state: "attached", timeout: 15000 });
-  await stack.focus();
-  await stack.press("Enter");
-  const tightened = page.getByRole("dialog");
-  const row = tightened.getByRole("listitem").filter({ has: page.getByText(haltedName, { exact: true }) });
-  await row.getByRole("button", { name: "恢复交易", exact: true }).click();
-  await tightened.getByRole("button", { name: "用通行密钥恢复交易" }).click();
-  await answer(page).waitFor({ timeout: 15000 });
-  log("resume page says:", await answer(page).innerText());
-  await page.screenshot({ path: `${dir}/13-resume-sent.png`, fullPage: true });
-  let state = "";
-  for (let i = 0; i < 30 && state !== "ACTIVE"; i++) {
-    await page.waitForTimeout(1000);
-    state = sql(`SELECT state FROM trading_state WHERE strategy = '${halted}'`);
-  }
-  log(`${halted} after the passkey resume:`, state);
-  await card(page, "Resumed", [["Supervisor", logLines("supervisor.log", /resume/)]], 5000);
-
-  // The run board, a run page and its parameters, dark; the approval page was shown dark at step 7.
+  // The run board and a run page, dark; the approval page was shown dark at step 7.
   await go(page, `${base}/`, "The console in dark mode follows the system's setting");
   // The table on a desktop, the list of strategies on a phone (#72 phone 1).
   const board = () =>
     page.locator('[aria-label="策略"]:visible').first().waitFor({ timeout: 15000 });
   await board();
   await darkPass(page, "run board", "15-run-board", board);
-  await page.goto(`${base}/run/${halted}`);
-  const runPage = () => page.getByText("最近订单", { exact: true }).first().waitFor({ timeout: 15000 });
+  await page.goto(`${base}/run/${pausing}`);
+  const runPage = () => menuButton().first().waitFor({ timeout: 15000 });
   await runPage();
   await darkPass(page, "run page", "15-run-page", runPage);
-  await page.goto(`${base}/run/${halted}/limits`);
-  const limits = () => page.getByRole("button", { name: band, exact: true }).waitFor({ timeout: 15000 });
-  await limits();
-  await darkPass(page, "parameters page", "15-limits", limits);
 
   await go(page, `${base}/agents`, "14. Revoke the agent's token");
   const revoke = await rowAction(page, "rehearsal-agent", "吊销");

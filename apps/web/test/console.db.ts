@@ -19,9 +19,8 @@ import {
 } from "@/lib/library";
 import type { Env } from "@/lib/env";
 import { buildEnable, type EnableKeys } from "@/lib/registration";
-import { buildPauseRequest } from "@/lib/requests";
-import { buildLimitChange } from "@/lib/limits";
-import { buildEngineResume, buildSignerResume } from "@/lib/resume";
+import { buildCommandRequest } from "@/lib/requests";
+import { buildSignerResume } from "@/lib/resume";
 import { startFromTemplateAs } from "@/lib/server/template-start";
 import { humanSubmitter, type TemplateForm } from "@/lib/template";
 import { ConsoleService, Refusal, type Limits } from "@/lib/server/service";
@@ -71,8 +70,6 @@ async function refusal(p: Promise<unknown>): Promise<[number, string]> {
 
 const id = (prefix: string) => `${prefix}-${++n}`;
 const hex = (c: string) => c.repeat(64);
-const riskText = (name: string) =>
-  readFileSync(new URL(`../../engine/config/${name}`, import.meta.url), "utf8");
 const main = (text: string, values: unknown[] = []) => asAdmin(store.mainAdmin, text, values);
 const items = (text: string, values: unknown[] = []) => asAdmin(store.itemsAdmin, text, values);
 /** A statement as one role, refused or not. */
@@ -87,15 +84,6 @@ beforeAll(async () => {
   // holders' own migrations add it; the console reads it whether or not they have yet.
   await main("ALTER TABLE library_status ADD COLUMN IF NOT EXISTS env text");
   await items("ALTER TABLE library_status ADD COLUMN IF NOT EXISTS env text");
-  // The supervisor publishes the release's risk files at start.
-  for (const name of ["risk.yaml", "risk.pm_updown.yaml"]) {
-    const text = riskText(name);
-    await main("INSERT INTO risk_files (name, text, hash) VALUES ($1, $2, $3)", [
-      name,
-      text,
-      sha256(text),
-    ]);
-  }
 });
 
 /** A key its holder reported as stored, for `uid`, on `env`. */
@@ -740,7 +728,8 @@ describe("the console's roles", () => {
       "submissions",
       "enable_requests",
       "strategy_secrets",
-      "risk_files",
+      "strategy_panels",
+      "strategy_commands",
     ]) {
       await expect(asRole(url, "arb_console", `DELETE FROM ${table}`)).rejects.toThrow(refused);
     }
@@ -754,7 +743,7 @@ describe("the console's roles", () => {
       asRole(
         url,
         "arb_console",
-        "INSERT INTO risk_files (name, text, hash) VALUES ('risk.x.yaml', '', repeat('0', 64))",
+        "INSERT INTO strategy_panels (strategy, panel) VALUES ('x', '{}')",
       ),
     ).rejects.toThrow(refused);
     await expect(asRole(url, "arb_console", "SELECT sealed FROM strategy_secrets")).rejects.toThrow(
@@ -1050,159 +1039,150 @@ describe("starting a strategy from a template (#48 B5)", () => {
 });
 
 describe("a human's resume, from the strategies page", () => {
-  test("shows what the engine and the signer tightened, and writes a resume only for what it shows", async () => {
-    const strategy = id("Halted");
-    await main("INSERT INTO trading_state (strategy, state, reason) VALUES ($1, 'HALTED', $2)", [
-      strategy,
-      "daily reconciliation: venue short 2",
-    ]);
+  test("shows what the signer tightened, and writes a resume only for what it shows", async () => {
     await items(
       "INSERT INTO signer_status (state, reason) VALUES ('tighten_only', 'local storage was lost')",
     );
-    const shown = await console_.resumable();
-    expect(shown.engine).toContainEqual({
-      strategy,
-      state: "HALTED",
-      reason: "daily reconciliation: venue short 2",
+    expect(await console_.resumable()).toEqual({
+      signer: { state: "tighten_only", reason: "local storage was lost" },
     });
-    expect(shown.signer).toEqual({ state: "tighten_only", reason: "local storage was lost" });
 
-    // Signed for a state or reason other than the current one: nothing is written.
-    const stale = await buildEngineResume(strategy, "HALTED", "an older reason");
+    // Signed for a reason other than the current one: nothing is written.
+    const stale = await buildSignerResume("an older reason");
     expect(await refusal(console_.resume({ resume: stale, assertion: ASSERTION }))).toEqual([
       400,
       "the state has changed since",
     ]);
-    const reducing = await buildEngineResume(
-      strategy,
-      "REDUCING",
-      "daily reconciliation: venue short 2",
-    );
-    expect((await refusal(console_.resume({ resume: reducing, assertion: ASSERTION })))[0]).toBe(
-      400,
-    );
     const forged = { ...(await buildSignerResume("local storage was lost")), id: "ab".repeat(32) };
     expect((await refusal(console_.resume({ resume: forged, assertion: ASSERTION })))[1]).toMatch(
       /not a resume/,
     );
-
-    const engine = await buildEngineResume(
-      strategy,
-      "HALTED",
-      "daily reconciliation: venue short 2",
+    // The engine keeps no trading state a human resumes any more.
+    const engine = {
+      ...forged,
+      body: { ...forged.body, target: "engine", strategy: "a", state: "HALTED" },
+    };
+    expect((await refusal(console_.resume({ resume: engine, assertion: ASSERTION })))[1]).toMatch(
+      /not a resume/,
     );
+
     const signer = await buildSignerResume("local storage was lost");
-    await console_.resume({ resume: engine, assertion: ASSERTION });
     await console_.resume({ resume: signer, assertion: ASSERTION });
     expect(
-      await items("SELECT id, target, credential_id FROM resumes WHERE id = ANY($1) ORDER BY pos", [
-        [engine.id, signer.id],
-      ]),
-    ).toEqual([
-      { id: engine.id, target: "engine", credential_id: "cred" },
-      { id: signer.id, target: "signer", credential_id: "cred" },
-    ]);
-    // The console reads the trading state and never writes it.
-    await expect(
-      asRole(store.main, "arb_console", "UPDATE trading_state SET state = 'ACTIVE'"),
-    ).rejects.toThrow(/permission denied/);
+      await items("SELECT id, target, credential_id FROM resumes WHERE id = $1", [signer.id]),
+    ).toEqual([{ id: signer.id, target: "signer", credential_id: "cred" }]);
   });
 });
 
-describe("pause, close and undo from the run page (#72)", () => {
+describe("a strategy's commands from the run page (#86)", () => {
   const live = async () => {
     const strategy = id("Live");
     await agentStrategy(store.mainAdmin, { id: strategy, agent: "agent-a" });
     await main("UPDATE strategies SET enabled = true WHERE id = $1", [strategy]);
     return strategy;
   };
-  const close = async (strategy: string) => {
-    const r = await buildPauseRequest(strategy, "close");
-    await console_.pauseRequest({ request: r, assertion: ASSERTION });
+  const press = async (strategy: string, command = "close", data: string | null = null) => {
+    const r = await buildCommandRequest(strategy, command, data, "立刻平仓");
+    await console_.commandRequest({ request: r, assertion: ASSERTION });
     return r;
   };
+  /** What a strategy's warden publishes of its commands, as the strategy declared them. */
+  const declare = (strategy: string) =>
+    asAdmin(
+      as(store.mainAdmin, "arb_strategy"),
+      "INSERT INTO strategy_panels (strategy, panel) VALUES ($1, $2)",
+      [
+        strategy,
+        JSON.stringify({
+          defaults: [],
+          commands: [
+            {
+              command: "leverage",
+              description: "杠杆",
+              current: "1 倍",
+              inline_keyboard: [[{ text: "2 倍", callback_data: "2" }]],
+            },
+          ],
+          status: [{ label: "下次决策", at: "2026-12-15T08:00:00Z" }],
+        }),
+      ],
+    );
 
-  test("stores a signed close (立刻平仓) for a live strategy only, paused or not, and never writes the engine's rows", async () => {
+  test("stores a signed press of a default command for a live strategy only", async () => {
     const strategy = await live();
-    const first = await close(strategy);
+    const first = await press(strategy);
     expect(
-      await items("SELECT id, strategy, credential_id FROM pause_requests WHERE id = $1", [
+      await items("SELECT id, strategy, credential_id FROM command_requests WHERE id = $1", [
         first.id,
       ]),
     ).toEqual([{ id: first.id, strategy, credential_id: "cred" }]);
-    // A close is taken while opening is paused too: it is how a paused strategy closes.
-    await asRole(
-      store.mainAdmin,
-      "arb_supervisor",
-      `INSERT INTO strategy_pause (strategy) VALUES ('${strategy}')`,
-    );
-    await close(strategy);
 
     const off = id("Off");
     await agentStrategy(store.mainAdmin, { id: off, agent: "agent-a" });
-    const notLive = await buildPauseRequest(off, "close");
+    const notLive = await buildCommandRequest(off, "close", null, "立刻平仓");
     expect(
-      await refusal(console_.pauseRequest({ request: notLive, assertion: ASSERTION })),
+      await refusal(console_.commandRequest({ request: notLive, assertion: ASSERTION })),
     ).toEqual([400, `${off} is not a live strategy`]);
-    const forged = { ...(await buildPauseRequest(strategy, "close")), id: "ab".repeat(32) };
+    const forged = { ...first, id: "ab".repeat(32) };
     expect(
-      (await refusal(console_.pauseRequest({ request: forged, assertion: ASSERTION })))[1],
-    ).toMatch(/not a pause request/);
+      (await refusal(console_.commandRequest({ request: forged, assertion: ASSERTION })))[1],
+    ).toMatch(/not a command request/);
 
-    // Only the supervisor writes these, after verifying the passkey itself.
-    for (const statement of [
-      `INSERT INTO strategy_pause (strategy) VALUES ('${strategy}')`,
-      `INSERT INTO strategy_close_requests (strategy, requested_by) VALUES ('${strategy}', 'console')`,
-    ]) {
-      await expect(asRole(store.main, "arb_console", statement)).rejects.toThrow(
-        /permission denied/,
-      );
-    }
+    // Only the supervisor hands a press over, after verifying the passkey itself.
+    await expect(
+      asRole(
+        store.main,
+        "arb_console",
+        `INSERT INTO strategy_commands (request, strategy, command) VALUES ('${hex("c")}', '${strategy}', 'close')`,
+      ),
+    ).rejects.toThrow(/permission denied/);
   });
 
-  test("offers pause or resume by the supervisor's row, and stores only the one that fits", async () => {
+  test("shows what the strategy declared, and takes only a command it declared", async () => {
     const strategy = await live();
-    expect((await console_.controls(strategy)).paused).toBe(false);
-    const resume = await buildPauseRequest(strategy, "resume");
-    expect(await refusal(console_.pauseRequest({ request: resume, assertion: ASSERTION }))).toEqual(
-      [400, `${strategy} is not paused`],
-    );
-    const pause = await buildPauseRequest(strategy, "pause");
-    await console_.pauseRequest({ request: pause, assertion: ASSERTION });
+    expect((await console_.commands(strategy)).panel).toBeNull();
+    expect(
+      await refusal(
+        console_.commandRequest({
+          request: await buildCommandRequest(strategy, "leverage", "2", "杠杆 2 倍"),
+          assertion: ASSERTION,
+        }),
+      ),
+    ).toEqual([400, `${strategy} has no command leverage`]);
 
-    // The supervisor carries it out after the hold.
-    await asRole(
-      store.mainAdmin,
-      "arb_supervisor",
-      `INSERT INTO strategy_pause (strategy) VALUES ('${strategy}')`,
-    );
-    const shown = await console_.controls(strategy);
-    expect(shown.paused).toBe(true);
-    expect(shown.requests).toEqual([
-      expect.objectContaining({ id: pause.id, kind: "pause", undone: false }),
+    await declare(strategy);
+    const shown = await console_.commands(strategy);
+    expect(shown.panel?.commands.map((c) => [c.command, c.current])).toEqual([
+      ["leverage", "1 倍"],
     ]);
-    const again = await buildPauseRequest(strategy, "pause");
-    expect(await refusal(console_.pauseRequest({ request: again, assertion: ASSERTION }))).toEqual([
-      400,
-      `${strategy} is paused already`,
+    expect(shown.panel?.status).toEqual([{ label: "下次决策", at: "2026-12-15T08:00:00Z" }]);
+    const chosen = await press(strategy, "leverage", "2");
+    // The defaults stay pressable whatever the strategy declared.
+    await press(strategy, "pause");
+    expect((await console_.commands(strategy)).requests.map((r) => [r.id, r.command])).toEqual([
+      [expect.any(String), "pause"],
+      [chosen.id, "leverage"],
     ]);
-    await console_.pauseRequest({ request: resume, assertion: ASSERTION });
-    expect((await console_.controls(strategy)).requests.map((r) => r.kind)).toEqual([
-      "resume",
-      "pause",
-    ]);
+    // The console only reads what a warden publishes.
+    await expect(
+      asRole(
+        store.main,
+        "arb_console",
+        `DELETE FROM strategy_panels WHERE strategy = '${strategy}'`,
+      ),
+    ).rejects.toThrow(/permission denied/);
   });
 
-  test("records an undo once, without a signature, and shows the request as undone", async () => {
+  test("records an undo once, without a signature, and shows the press as undone", async () => {
     const strategy = await live();
-    const r = await close(strategy);
+    const r = await press(strategy);
     await console_.undoRequest(r.id, "console:user-1");
     await console_.undoRequest(r.id, "console:user-2");
     expect(
       await items("SELECT request, undone_by FROM request_undos WHERE request = $1", [r.id]),
     ).toEqual([{ request: r.id, undone_by: "console:user-1" }]);
-    expect((await console_.controls(strategy)).requests).toEqual([
-      expect.objectContaining({ id: r.id, kind: "close", undone: true }),
+    expect((await console_.commands(strategy)).requests).toEqual([
+      expect.objectContaining({ id: r.id, command: "close", undone: true }),
     ]);
     expect(await refusal(console_.undoRequest("not-an-id", "console:user-1"))).toEqual([
       400,
@@ -1254,11 +1234,11 @@ describe("pause, close and undo from the run page (#72)", () => {
     expect(mine((await console_.held()).items)).toEqual([]);
   });
 
-  test("shows what the supervisor said became of a request", async () => {
+  test("shows what the supervisor said became of a press, and the strategy's answer", async () => {
     const strategy = await live();
-    const r = await close(strategy);
-    expect((await console_.controls(strategy)).requests).toEqual([
-      expect.objectContaining({ id: r.id, kind: "close", outcomes: {} }),
+    const r = await press(strategy);
+    expect((await console_.commands(strategy)).requests).toEqual([
+      expect.objectContaining({ id: r.id, command: "close", outcomes: {}, reply: null }),
     ]);
     const insert =
       "INSERT INTO request_outcomes (request, strategy, writer, outcome, reason) VALUES ($1, $2, $3, $4, $5)";
@@ -1266,17 +1246,25 @@ describe("pause, close and undo from the run page (#72)", () => {
       r.id,
       strategy,
       "supervisor",
-      "refused",
-      `${strategy} is not a running strategy`,
+      "applied",
+      null,
     ]);
-    const [shown] = (await console_.controls(strategy)).requests;
+    // As the supervisor hands it over and the strategy's warden answers it.
+    await asAdmin(
+      as(store.mainAdmin, "arb_supervisor"),
+      "INSERT INTO strategy_commands (request, strategy, command) VALUES ($1, $2, 'close')",
+      [r.id, strategy],
+    );
+    await asAdmin(
+      as(store.mainAdmin, "arb_strategy"),
+      "UPDATE strategy_commands SET taken_at = now(), reply = $2, answered_at = now() WHERE request = $1",
+      [r.id, JSON.stringify({ text: "已请求平掉 1 个持仓，每笔平仓等你签名" })],
+    );
+    const [shown] = (await console_.commands(strategy)).requests;
     expect(shown.outcomes).toEqual({
-      supervisor: {
-        outcome: "refused",
-        reason: `${strategy} is not a running strategy`,
-        at: expect.any(String),
-      },
+      supervisor: { outcome: "applied", reason: null, at: expect.any(String) },
     });
+    expect(shown.reply).toEqual({ text: "已请求平掉 1 个持仓，每笔平仓等你签名" });
     // The console only reads them.
     await expect(
       asAdmin(as(store.itemsAdmin, "item_console"), insert, [
@@ -1289,187 +1277,13 @@ describe("pause, close and undo from the run page (#72)", () => {
     ).rejects.toThrow(/permission denied/);
   });
 
-  test("lists the pauses, resumes and closes the supervisor carried out among the state changes", async () => {
-    const strategy = await live();
-    const closed = await close(strategy);
-    const pause = await buildPauseRequest(strategy, "pause");
-    await console_.pauseRequest({ request: pause, assertion: ASSERTION });
-    const insert =
-      "INSERT INTO request_outcomes (request, strategy, writer, outcome, reason) VALUES ($1, $2, $3, $4, $5)";
-    const say = (id: string, outcome: string) =>
-      asAdmin(as(store.itemsAdmin, "item_supervisor"), insert, [
-        id,
-        strategy,
-        "supervisor",
-        outcome,
-        null,
-      ]);
-    await say(pause.id, "applied");
-    await say(closed.id, "applied");
-    const history = await console_.runHistory(strategy, "1d");
-    // Among the trading state's changes (the strategy's own, and those of '*').
-    const acts = history.states.filter((c) => c.act !== null);
-    expect(acts.map((c) => [c.act, c.reason])).toEqual([
-      ["close", "通行密钥"],
-      ["pause", "通行密钥"],
-    ]);
-  });
-
-  test("keeps the latest four requests, newest first", async () => {
+  test("keeps the latest four presses, newest first", async () => {
     const strategy = await live();
     const ids: string[] = [];
-    for (let i = 0; i < 5; i++) ids.push((await close(strategy)).id);
-    expect((await console_.controls(strategy)).requests.map((r) => r.id)).toEqual(
+    for (let i = 0; i < 5; i++) ids.push((await press(strategy)).id);
+    expect((await console_.commands(strategy)).requests.map((r) => r.id)).toEqual(
       ids.slice(1).reverse(),
     );
-  });
-});
-
-describe("limits from the parameters page (#72, #77)", () => {
-  const live = async (enabled = true) => {
-    const strategy = id("Tuned");
-    const body = { ...vector("manifest.json").valid[0].manifest, id: strategy };
-    await agentStrategy(store.mainAdmin, {
-      id: strategy,
-      agent: "agent-a",
-      manifest: { hash: manifestHash(body), body },
-      enabled,
-    });
-    return strategy;
-  };
-  /** The supervisor's value in force, after its own check (only it writes strategy_limits). */
-  const supervisorSets = (strategy: string, limit: string, value: string) =>
-    asAdmin(
-      as(store.mainAdmin, "arb_supervisor"),
-      'INSERT INTO strategy_limits (strategy, "limit", value, request) VALUES ($1, $2, $3, $4) ' +
-        'ON CONFLICT (strategy, "limit") DO UPDATE SET value = EXCLUDED.value',
-      [strategy, limit, value, hex("f")],
-    );
-
-  test("shows each limit's cap from the release's risk file, and the value the supervisor keeps in force", async () => {
-    const strategy = await live();
-    const first = await console_.tunables(strategy);
-    expect(first.live).toBe(true);
-    expect(first.rows.map((r) => [r.limit, r.cap, r.inForce])).toEqual([
-      ["max_leverage", "2", null],
-      ["max_open_cycles_per_day", "1", null],
-      ["max_orders_per_day", "40", null],
-      ["max_sell_discount_to_mark", "0.2", null],
-    ]);
-    await supervisorSets(strategy, "max_leverage", "1.5");
-    expect((await console_.tunables(strategy)).rows[0]).toEqual({
-      limit: "max_leverage",
-      cap: "2",
-      inForce: "1.5",
-      setAt: expect.any(String),
-    });
-
-    // A strategy that is not live has nothing to change.
-    const off = await live(false);
-    expect((await console_.tunables(off)).live).toBe(false);
-  });
-
-  test("stores a lowering unsigned, and anything else only with the passkey, never over the cap", async () => {
-    const strategy = await live();
-    const change = (limit: "max_leverage" | "max_orders_per_day", value: string) =>
-      buildLimitChange(strategy, limit, value);
-
-    // At its cap, anything below it lowers.
-    const lower = await change("max_leverage", "1.5");
-    await console_.limitChange({ request: lower, assertion: null });
-    expect(
-      await items("SELECT id, strategy, credential_id FROM limit_changes WHERE id = $1", [
-        lower.id,
-      ]),
-    ).toEqual([{ id: lower.id, strategy, credential_id: null }]);
-    await supervisorSets(strategy, "max_leverage", "1.5");
-
-    // An unsigned change that does not lower is refused here, as the supervisor would.
-    for (const [value, message] of [
-      ["1.5", "max_leverage is 1.5 in force already"],
-      ["2", "a raise needs the passkey: max_leverage is 1.5 in force"],
-    ]) {
-      const r = await change("max_leverage", value);
-      expect(await refusal(console_.limitChange({ request: r, assertion: null }))).toEqual([
-        400,
-        message,
-      ]);
-    }
-    const raise = await change("max_leverage", "2");
-    await console_.limitChange({ request: raise, assertion: ASSERTION });
-    expect(
-      await items("SELECT credential_id FROM limit_changes WHERE id = $1", [raise.id]),
-    ).toEqual([{ credential_id: "cred" }]);
-
-    const over = await change("max_leverage", "2.5");
-    expect(await refusal(console_.limitChange({ request: over, assertion: ASSERTION }))).toEqual([
-      400,
-      "max_leverage is over its cap 2",
-    ]);
-    const fraction = await change("max_orders_per_day", "1.5");
-    expect(
-      (await refusal(console_.limitChange({ request: fraction, assertion: ASSERTION })))[1],
-    ).toMatch(/not a limit change/);
-    const forged = { ...(await change("max_leverage", "1")), id: "ab".repeat(32) };
-    expect((await refusal(console_.limitChange({ request: forged, assertion: null })))[1]).toMatch(
-      /not a limit change/,
-    );
-    const off = await live(false);
-    const notLive = await buildLimitChange(off, "max_leverage", "1");
-    expect(await refusal(console_.limitChange({ request: notLive, assertion: ASSERTION }))).toEqual(
-      [400, `${off} is not a live strategy`],
-    );
-  });
-
-  test("shows the latest changes with their undo and what the supervisor said, and only reads its rows", async () => {
-    const strategy = await live();
-    const lower = await buildLimitChange(strategy, "max_orders_per_day", "20");
-    await console_.limitChange({ request: lower, assertion: null });
-    const raise = await buildLimitChange(strategy, "max_orders_per_day", "30");
-    await console_.limitChange({ request: raise, assertion: ASSERTION });
-    await console_.undoRequest(raise.id, "console:user-1");
-    await asAdmin(
-      as(store.itemsAdmin, "item_supervisor"),
-      "INSERT INTO request_outcomes (request, strategy, writer, outcome, reason) VALUES ($1, $2, 'supervisor', 'applied', NULL)",
-      [lower.id, strategy],
-    );
-    expect((await console_.tunables(strategy)).changes).toEqual([
-      expect.objectContaining({
-        id: raise.id,
-        kind: "limit",
-        limit: "max_orders_per_day",
-        value: "30",
-        signed: true,
-        undone: true,
-        outcomes: {},
-      }),
-      expect.objectContaining({
-        id: lower.id,
-        kind: "limit",
-        value: "20",
-        signed: false,
-        undone: false,
-        outcomes: { supervisor: { outcome: "applied", reason: null, at: expect.any(String) } },
-      }),
-    ]);
-
-    // The console appends changes; it never changes one, nor the values in force.
-    for (const statement of [
-      `UPDATE limit_changes SET body = body WHERE strategy = '${strategy}'`,
-      `DELETE FROM limit_changes WHERE strategy = '${strategy}'`,
-    ]) {
-      await expect(asRole(store.itemsAdmin, "item_console", statement)).rejects.toThrow(
-        /permission denied|append-only/,
-      );
-    }
-    for (const statement of [
-      `UPDATE strategy_limits SET value = '1' WHERE strategy = '${strategy}'`,
-      `INSERT INTO strategy_limits (strategy, "limit", value, request) VALUES ('${strategy}', 'max_leverage', '1', '${hex("f")}')`,
-    ]) {
-      await expect(asRole(store.mainAdmin, "arb_console", statement)).rejects.toThrow(
-        /permission denied/,
-      );
-    }
   });
 });
 
@@ -1527,7 +1341,7 @@ describe("the run board (#72)", () => {
     expect((await console_.enableRequests()).some((r) => r.strategy === asked.id)).toBe(true);
   });
 
-  test("reads each live strategy's account, its limits in force and the opens the signer accepted today", async () => {
+  test("reads each live strategy's account, and the position an order waiting for approval moves", async () => {
     const strategy = id("Run");
     const m = remote({ id: strategy });
     await agentStrategy(store.mainAdmin, {
@@ -1559,35 +1373,17 @@ describe("the run board (#72)", () => {
     await host.receipt(yesterday, "accepted", { ts: "2026-12-08T23:59:59Z" });
 
     const facts = await console_.runBoard(new Date("2026-12-09T12:00:00Z"));
-    // An open and a reprice of it; not the close, not yesterday's open.
-    expect(facts.ordersToday[strategy]).toBe(2);
-    // Beside an order waiting for approval: the position it moves, as the host reported it,
-    // and the opens today against the cap.
+    // Beside an order waiting for approval: the position it moves, as the host reported it.
     const waiting = await host.place(
       strategy,
       "o5",
       { kind: "close", order },
       { expires_at: new Date(Date.now() + 60_000).toISOString() },
     );
-    expect(await console_.pendingContext(waiting, new Date("2026-12-09T12:00:00Z"))).toEqual({
+    expect(await console_.pendingContext(waiting)).toEqual({
       position: { before: "-2", after: "-1" },
-      today: { used: 2, cap: 40 },
     });
-    expect(facts.strategies.find((s) => s.id === strategy)).toMatchObject({
-      limits: { maxOrdersPerDay: 40 },
-      publishSecs: 60,
-    });
-    // A limit a human lowered on the parameter page counts against the value in force.
-    await asAdmin(
-      as(store.mainAdmin, "arb_supervisor"),
-      'INSERT INTO strategy_limits (strategy, "limit", value, request) VALUES ($1, $2, $3, $4)',
-      [strategy, "max_orders_per_day", "3", hex("f")],
-    );
-    expect(
-      (await console_.runBoard(new Date("2026-12-09T12:00:00Z"))).strategies.find(
-        (s) => s.id === strategy,
-      ),
-    ).toMatchObject({ limits: { maxOrdersPerDay: 3 } });
+    expect(facts.strategies.find((s) => s.id === strategy)).toMatchObject({ publishSecs: 60 });
     expect(facts.accounts.find((a) => a.strategy === strategy)).toEqual({
       strategy,
       ts: "2026-12-09T11:59:00.000Z",
@@ -1612,7 +1408,7 @@ describe("the run board (#72)", () => {
     expect((await refusal(console_.recentOrders("not a name")))[0]).toBe(404);
   });
 
-  test("reads how a strategy's equity and trading state changed (phase 2)", async () => {
+  test("reads how a strategy's equity changed (phase 2)", async () => {
     const strategy = id("Hist");
     const m = remote({ id: strategy });
     await agentStrategy(store.mainAdmin, {
@@ -1620,7 +1416,7 @@ describe("the run board (#72)", () => {
       agent: "agent-hist",
       manifest: { hash: hashOf(m), body: m },
     });
-    // As the risk monitor writes them: a sample a minute, a record of each tightening.
+    // As the warden samples the account: one a minute.
     for (const [ts, equity] of [
       ["2026-06-14T23:00:00Z", "1.0"],
       ["2026-06-15T06:59:00Z", "1.1"],
@@ -1633,23 +1429,6 @@ describe("the run board (#72)", () => {
         [strategy, ts, equity],
       );
     }
-    // As the writers of `trading_state` change it: the risk monitor tightens, the same state is
-    // written again (no change), the operator halts every strategy and lets them go, a passkey
-    // resumes this one. The trigger records each change.
-    const set = (who: string, state: string, reason: string, at: string) =>
-      main(
-        "INSERT INTO trading_state (strategy, state, reason, updated_at) VALUES ($1, $2, $3, $4) " +
-          "ON CONFLICT (strategy) DO UPDATE SET state = EXCLUDED.state, " +
-          "reason = EXCLUDED.reason, updated_at = EXCLUDED.updated_at",
-        [who, state, reason, at],
-      );
-    await set(strategy, "REDUCING", "loss", "2026-06-15T08:00:00Z");
-    await set(strategy, "HALTED", "margin", "2026-06-15T09:00:00Z");
-    await set(strategy, "HALTED", "margin", "2026-06-15T09:10:00Z");
-    await set("*", "HALTED", "operator: halt", "2026-06-15T09:20:00Z");
-    await set("*", "ACTIVE", "", "2026-06-15T09:40:00Z");
-    await set(strategy, "ACTIVE", "resumed", "2026-06-15T10:00:00Z");
-
     const now = new Date("2026-06-15T12:00:00Z");
     const history = await console_.runHistory(strategy, "1d", now);
     // The last sample of each five minutes, since a day before.
@@ -1657,19 +1436,6 @@ describe("the run board (#72)", () => {
     expect(history.curve.map((p) => p.equity)).toEqual([1.0, 1.1, 1.2, 1.3, 1.25]);
     // Midnight in Vancouver (UTC-7 in June) was 07:00 UTC.
     expect(history.opening).toBe("1.2");
-    // Every change newest first, those of '*' marked; the repeated write is not a change.
-    // Sorted by time: '*' rows other tests wrote at today's time come first, so only this
-    // day's are compared.
-    const ours = history.states.filter((c) => c.ts.startsWith("2026-06-15"));
-    expect(ours.map((c) => [c.state, c.reason, c.all, c.ts])).toEqual([
-      ["ACTIVE", "resumed", false, "2026-06-15T10:00:00.000Z"],
-      ["ACTIVE", "", true, "2026-06-15T09:40:00.000Z"],
-      ["HALTED", "operator: halt", true, "2026-06-15T09:20:00.000Z"],
-      ["HALTED", "margin", false, "2026-06-15T09:00:00.000Z"],
-      ["REDUCING", "loss", false, "2026-06-15T08:00:00.000Z"],
-    ]);
-    expect(history.states.filter((c) => !c.all)).toHaveLength(3);
-    expect(history.states.every((c) => c.act === null)).toBe(true);
     // An hour a point over the week; an unknown range reads as a week.
     const week = await console_.runHistory(strategy, "1y", now);
     expect(week.range).toBe("7d");
@@ -1724,7 +1490,7 @@ describe("the run board (#72)", () => {
   });
 
   test("the console reads the history and never writes it", async () => {
-    for (const table of ["equity_snapshots", "trading_state_history"]) {
+    for (const table of ["equity_snapshots"]) {
       await asRole(store.mainAdmin, "arb_console", `SELECT count(*) FROM ${table}`);
       await expect(
         asRole(store.mainAdmin, "arb_console", `DELETE FROM ${table}`),

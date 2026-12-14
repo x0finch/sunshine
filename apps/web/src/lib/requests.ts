@@ -1,16 +1,21 @@
-// A human's pause, resume and close requests (#72, #77), built and hashed in this browser before
-// the passkey signs their id (contracts/schemas/pause_request.schema.json). The supervisor
-// verifies the passkey itself and holds the request; the console only stores it, and stores an
-// undo without a signature. A close pauses opening and asks the strategy to close; each of its
-// closes is an ordinary order the human approves.
+// A human's press of a strategy's command (#86), built and hashed in this browser before the
+// passkey signs its id (contracts/schemas/command_request.schema.json). The supervisor verifies
+// the passkey itself, holds the press for undo, then hands it to the strategy, whose callback
+// decides what it means and answers; any order it places waits for the human at the signer. The
+// console only stores the press, and stores an undo without a signature. Pause, resume and close
+// are the platform's default commands, pressed the same way.
+import type { CommandReply } from "@sunshine/signer/contracts";
 import { itemHash } from "./item-hash";
 import { freshNonce, tenMinutesFrom, type Fresh } from "./registration";
 
-export type PauseRequestBody = {
+export type CommandRequestBody = {
   version: 1;
-  type: "pause_request";
+  type: "command_request";
   strategy: string;
-  action: "pause" | "resume" | "close";
+  command: string;
+  data: string | null;
+  /** What the human saw and pressed, as the strategy worded it. */
+  text: string;
   nonce: string;
   expires_at: string;
 };
@@ -20,36 +25,20 @@ export interface Signed<B> {
   body: B;
 }
 
-/**
- * A decimal in the contracts' form: no sign, no exponent, no leading zeros, no trailing zeros
- * after the point and no bare point ("-12.0" → "12", "1.50" → "1.5", "1E+1" → "10"). Anything
- * that is not a plain decimal is returned as it is, and the reader refuses it.
- */
-export function signerDecimal(text: string): string {
-  const m = /^[-+]?(\d*)(?:\.(\d*))?(?:[eE]([-+]?\d+))?$/.exec(text.trim());
-  if (m === null || (m[1] === "" && (m[2] ?? "") === "")) return text.trim();
-  let digits = m[1] + (m[2] ?? "");
-  let point = m[1].length + Number(m[3] ?? "0");
-  if (point < 0) {
-    digits = "0".repeat(-point) + digits;
-    point = 0;
-  }
-  if (point > digits.length) digits = digits.padEnd(point, "0");
-  const whole = digits.slice(0, point).replace(/^0+/, "") || "0";
-  const fraction = digits.slice(point).replace(/0+$/, "");
-  return fraction === "" ? whole : `${whole}.${fraction}`;
-}
-
-export async function buildPauseRequest(
+export async function buildCommandRequest(
   strategy: string,
-  action: "pause" | "resume" | "close",
+  command: string,
+  data: string | null,
+  text: string,
   fresh: Fresh = {},
-): Promise<Signed<PauseRequestBody>> {
-  const body: PauseRequestBody = {
+): Promise<Signed<CommandRequestBody>> {
+  const body: CommandRequestBody = {
     version: 1,
-    type: "pause_request",
+    type: "command_request",
     strategy,
-    action,
+    command,
+    data,
+    text: text.slice(0, 200),
     nonce: fresh.nonce ?? freshNonce(),
     expires_at: tenMinutesFrom(fresh.now ?? new Date()),
   };
@@ -65,17 +54,21 @@ export interface Outcome {
   at: string;
 }
 
-/** A request the console has stored, its hold and what became of it, as the run page shows it. */
+/** A press the console has stored, its hold and what became of it, as the run page shows it. */
 export interface HeldRequest {
   id: string;
-  /** limit: a change set on the parameter page (lib/limits.ts). */
-  kind: "close" | "pause" | "resume" | "engine_resume" | "limit";
+  command: string;
+  data: string | null;
+  /** What the human pressed, as the strategy worded it. */
+  text: string;
   /** When the console stored it. */
   at: string;
   /** Whether a human undid it here or in Telegram (request_undos). */
   undone: boolean;
   /** What each of the signer and the supervisor reported, once it has. */
   outcomes: Partial<Record<Writer, Outcome>>;
+  /** The strategy's answer, once its callback gave one. */
+  reply: CommandReply | null;
 }
 
 /** Seconds of the hold left for a request stored at `at`; 0 once it has ended. */
@@ -104,14 +97,8 @@ export function approvalStage(
   return left > 0 ? { kind: "held", left } : { kind: "waiting" };
 }
 
-/** Who holds each request: the supervisor, for every one of them. */
-export const WRITERS: Record<HeldRequest["kind"], Writer[]> = {
-  close: ["supervisor"],
-  pause: ["supervisor"],
-  resume: ["supervisor"],
-  engine_resume: ["supervisor"],
-  limit: ["supervisor"],
-};
+/** Who holds a press: the supervisor, which hands it to the strategy. */
+export const WRITERS: Writer[] = ["supervisor"];
 
 /** How long a request may stay usable (as the signer and the supervisor take it). */
 const LIFETIME_MS = 15 * 60 * 1000;
@@ -128,7 +115,7 @@ export type Stage =
   | { kind: "settled" };
 
 export function stage(r: HeldRequest, holdSecs: number, now: number): Stage {
-  const missing = WRITERS[r.kind].filter((w) => r.outcomes[w] === undefined);
+  const missing = WRITERS.filter((w) => r.outcomes[w] === undefined);
   if (missing.length === 0 || now - Date.parse(r.at) > LIFETIME_MS) return { kind: "settled" };
   const ended = Object.values(r.outcomes).some((o) => o.outcome !== "applied");
   const left = holdLeft(r.at, holdSecs, now);
@@ -136,59 +123,34 @@ export function stage(r: HeldRequest, holdSecs: number, now: number): Stage {
   return { kind: "waiting", on: missing };
 }
 
-const WRITER_WORD: Record<Writer, string> = { signer: "签名机", supervisor: "引擎" };
+const WRITER_WORD: Record<Writer, string> = { signer: "签名机", supervisor: "策略" };
 const OUTCOME_WORD: Record<Outcome["outcome"], string> = {
-  applied: "已生效",
+  applied: "已交给策略",
   refused: "已拒绝",
   undone: "已撤销",
   expired: "已过期",
 };
-export const REQUEST_WORD: Record<HeldRequest["kind"], string> = {
-  close: "平仓",
-  pause: "暂停开仓",
-  resume: "恢复开仓",
-  engine_resume: "恢复交易",
-  limit: "调整限额",
-};
-
-/** "等待签名机" / "等待引擎" / "等待签名机和引擎": what a request waits for once its hold is over. */
+/** "等待签名机" / "等待策略" / "等待签名机和策略": what a request waits for once its hold is over. */
 export const waitingWord = (on: Writer[]): string =>
   `等待${on.map((w) => WRITER_WORD[w]).join("和")}`;
 
 /**
- * What became of a request at each of its writers, as one line: "签名机：已生效，引擎：已拒绝（…）".
+ * What became of a press, as one word: "已交给策略" or "已拒绝（…）". Only a press with more than
+ * one writer names each.
  * A writer that has not said is "等待中", or "没有结果" once the request is past its lifetime.
  */
 export function outcomeLine(r: HeldRequest, now: number): string {
   const stale = now - Date.parse(r.at) > LIFETIME_MS;
-  return WRITERS[r.kind]
-    .map((w) => {
-      const o = r.outcomes[w];
-      const word =
-        o === undefined
-          ? stale
-            ? "没有结果"
-            : "等待中"
-          : o.outcome === "refused" && o.reason !== null
-            ? `${OUTCOME_WORD.refused}（${o.reason}）`
-            : OUTCOME_WORD[o.outcome];
-      return `${WRITER_WORD[w]}：${word}`;
-    })
-    .join("，");
-}
-
-/** How long after a close was carried out the page still says it is under way. */
-const IN_EFFECT_MS = 60 * 60 * 1000;
-
-/**
- * Whether a close is under way that the positions shown do not reflect yet: the newest close
- * request was carried out by the supervisor after the host last reported (`reportedAt`, or never),
- * within the hour after. The page then says 平仓中 instead of offering it again.
- */
-export function closing(r: HeldRequest | null, reportedAt: number | null, now: number): boolean {
-  if (r === null || r.kind !== "close" || r.undone) return false;
-  const done = r.outcomes.supervisor;
-  if (done === undefined || done.outcome !== "applied") return false;
-  const at = Date.parse(done.at);
-  return now - at < IN_EFFECT_MS && (reportedAt === null || reportedAt < at);
+  return WRITERS.map((w) => {
+    const o = r.outcomes[w];
+    const word =
+      o === undefined
+        ? stale
+          ? "没有结果"
+          : "等待中"
+        : o.outcome === "refused" && o.reason !== null
+          ? `${OUTCOME_WORD.refused}（${o.reason}）`
+          : OUTCOME_WORD[o.outcome];
+    return WRITERS.length > 1 ? `${WRITER_WORD[w]}：${word}` : word;
+  }).join("，");
 }

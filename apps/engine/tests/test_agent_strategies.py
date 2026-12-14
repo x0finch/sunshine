@@ -27,13 +27,11 @@ from arb.hosted.warden import VenueIds
 from arb.items.broker import SignerBroker
 from arb.items.client import ItemClient
 from arb.items.codec import GENESIS, body_hash, seal
-from arb.risk.gate import RiskGate
 from arb.risk.router import OrderRouter
 from arb.store.memory import MemoryStore
 from arb.supervisor.agents import AgentRun, prepare
 from arb.supervisor.secrets import SecretStore
 from arb.supervisor.strategies import Decisions, RegistrationRow, Strategy, StrategyBook, plan
-from tests.fakes import LIMITS as FAKE_LIMITS
 from tests.fakes import (
     RECEIPT_KEY,
     FakeWorld,
@@ -555,8 +553,6 @@ def order_request(request_id: str, price: str = "0.0155", sid: str = "Agent-001"
     }
 
 
-# The fake risk file allows one open a day; two let the price rule show.
-OPEN_TWICE = dataclasses.replace(FAKE_LIMITS, max_open_cycles_per_day=2)
 HOST_ITEM_KEY = Ed25519PrivateKey.generate()
 
 
@@ -609,9 +605,8 @@ class RemoteHost:
         self.broker = SignerBroker(client)
         self.store = MemoryStore()
         self.judged = 0
-        gate = RiskGate(OPEN_TWICE, venue, self.store, lambda: True)
         router = OrderRouter(
-            gate, VenueIds(self.broker, "OKX"), self.store, RecordingEvents(), False
+            None, VenueIds(self.broker, "OKX"), self.store, RecordingEvents(), False
         )
 
         def lookup(symbol: str):  # type: ignore[no-untyped-def]
@@ -657,24 +652,34 @@ def test_a_request_the_console_wrote_becomes_the_item_its_host_signs_and_only_on
     assert rows.rows["open-0001"].outcome is None and len(tables.items) == 1
 
 
-def test_a_refused_request_carries_the_gates_reason_and_becomes_no_item(
+def test_a_request_the_host_cannot_turn_into_an_order_is_refused_once_and_becomes_no_item(
     venue: FakeWorld,
 ) -> None:
     tables = MemoryItemTables()
     rows = RequestRows(tables)
     host = RemoteHost(REMOTE, tables, venue)
-    rows.ask(order_request("open-0002", price="0.005"))
+    unlisted = order_request("open-0002")
+    unlisted["action"]["order"]["instrument"] = "BTC-USD-261218-1000-P"
+    rows.ask(unlisted)
     assert host.round(rows) == [("open-0002", "refused")]
     refused = rows.rows["open-0002"]
-    assert refused.outcome == "refused" and (refused.detail or "").startswith("risk gate: price")
+    assert refused.outcome == "refused" and "is not a listed option" in (refused.detail or "")
     assert tables.items == []
-    assert [(rule, outcome) for _, rule, _, outcome in host.store.risk_events] == [
-        ("price", "rejected")
-    ]
-    # Decided once: even when the market would allow the price now, it is not judged again.
-    venue.add(quote(PUT, "-0.2", bid="0.0045", ask="0.0055"))
-    venue.touch(NOW)
+    # Decided once: it is not judged again.
     assert host.round(rows) == [] and host.judged == 1
+
+
+def test_a_price_far_from_the_market_goes_to_the_signer_for_the_human_to_judge(
+    venue: FakeWorld,
+) -> None:
+    # No engine limit judges a price (#86): the human approving it at the signer does.
+    tables = MemoryItemTables()
+    rows = RequestRows(tables)
+    host = RemoteHost(REMOTE, tables, venue)
+    rows.ask(order_request("open-0002", price="0.005"))
+    assert host.round(rows) == [("open-0002", "submitted")]
+    [(item, _, _)] = tables.items
+    assert item["body"]["action"]["order"]["price"] == "0.005"
 
 
 def test_a_request_its_host_did_not_take_up_in_time_expires_and_is_never_judged(

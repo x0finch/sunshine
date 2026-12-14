@@ -77,7 +77,7 @@ class DailyCycle:
         catchup: timedelta,
         reread: Callable[[bool], None],
     ) -> None:
-        self._params = params
+        self.params = params
         self._chaser_params = chaser_params
         self._host = host
         self._check_time = check_time
@@ -144,7 +144,7 @@ class DailyCycle:
             return
 
         self._reread(True)
-        decision = decide(day, history, self._host.position(), quotes, equity, self._params)
+        decision = decide(day, history, self._host.position(), quotes, equity, self.params)
         self._decision = decision
         if decision.action in (Action.HOLD, Action.SKIP):
             self._complete(decision, Decimal(0))

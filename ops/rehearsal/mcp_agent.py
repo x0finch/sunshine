@@ -204,11 +204,9 @@ def main() -> None:
         f" ({reused.get('detail') if isinstance(reused, dict) else ''})"
     )
 
-    # The host places one order at a time and its gate re-reads the venue's position, so a
-    # close larger than the short is refused before it reaches the signer; a close of what is
-    # held goes through, signed by the human like any order (#77). The signer's own floor (a
-    # close never passes the venue's position) is proved by its unit tests: no request can
-    # reach it past this gate.
+    # A close of what is held goes through, signed by the human like any order (#77). The
+    # platform judges no order since #86; the signer's own floor (a close never passes the
+    # venue's position) is proved by its unit tests.
     def close(rid: str, size: str) -> dict[str, Any]:
         return order(
             rid,
@@ -218,22 +216,6 @@ def main() -> None:
             },
         )
 
-    # Until the host sees the open's fill, its gate takes the short as 0. A refusal is the
-    # answer to its request id for good, so each attempt is a new one.
-    too_big: Any = None
-    for n in range(1, 11):
-        rid = f"remote-close-two-{n:02d}"
-        _, too_big = submit(close(rid, "2"))
-        if status_of(too_big) == "requested":
-            too_big = outcome_until(REMOTE, rid, {"submitted", "refused", "expired"}, 60)
-        if "short 0" not in str(too_big):
-            break
-        time.sleep(3)
-    if isinstance(too_big, dict):
-        detail = too_big.get("detail") or ((too_big.get("events") or [{}])[-1]).get("detail", "")
-    else:
-        detail = str(too_big)[:160]
-    say(f"a close of 2 with 1 held, at the gate: {status_of(too_big)} ({detail})")
     held: Any = None
     rid = ""
     for n in range(1, 11):

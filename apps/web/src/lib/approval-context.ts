@@ -1,13 +1,11 @@
 // What the approval page shows beside an order (#72): the position the order moves, as its host
-// last reported it, and the strategy's opens today against its cap, as the signer counts them.
+// last reported it.
 
 import { instrumentName } from "./run-board.ts";
 
 export interface ApprovalContext {
   /** Contracts held in the order's instrument before and after it fills; null without an order. */
   position: { before: string; after: string } | null;
-  /** Opens the signer accepted today (its UTC day) and the cap in force; null when not live. */
-  today: { used: number; cap: number } | null;
 }
 
 const SCALE = 18;

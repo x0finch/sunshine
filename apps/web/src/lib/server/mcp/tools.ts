@@ -1,8 +1,8 @@
 // What an agent can do over MCP. Every tool is one of the console service's agent calls: it
 // reads the agent's own things, stores a proposal, or writes an order request for the
-// strategy's host to take up. Nothing here approves,
-// enables, disables, enters a key or changes a limit, and no such tool may be added: those
-// need a human's passkey, which the supervisor and the signing machine verify themselves.
+// strategy's host to take up. Nothing here approves, enables, disables, enters a key or presses
+// a strategy's command, and no such tool may be added: those need a human's passkey, which the
+// supervisor and the signing machine verify themselves.
 import * as z from "zod";
 import type { Scope } from "../agents.ts";
 import type { ConsoleService } from "../service.ts";
@@ -46,7 +46,7 @@ const HOSTED_CODE =
   "A hosted strategy is a NautilusTrader 2.0.0rc9 Strategy (code.entry names the class; its config class is the same name with Config appended). Its code can import only NautilusTrader, the Python standard library, the service's installed libraries and the platform interface `sunshine` (recall and remember for its own storage, notify for a message to the human, account and items to read its subaccount and its orders); nothing else of the service exists where it runs, so every other module it needs is a file of its bundle.";
 
 const HUMAN =
-  "Nothing you send here takes effect by itself: a human reads it in the console and approves it with a passkey, and you cannot approve, enable or disable anything, enter a key or change a limit.";
+  "Nothing you send here takes effect by itself: a human reads it in the console and approves it with a passkey, and you cannot approve, enable or disable anything, enter a key or press a strategy's command.";
 
 export const TOOLS: ToolSpec[] = [
   tool({
@@ -97,7 +97,7 @@ export const TOOLS: ToolSpec[] = [
     scope: "read",
     title: "Read an order request's outcome",
     description:
-      "What became of an order request, read by its request_id: order_id (null until it is an order), the action, status (the latest event's) and the events so far. requested: it waits for the strategy's host. refused (with the gate's reason in detail) or expired (the host did not take it up within 15 seconds): it never becomes an order. submitted (canceled for a cancel request): it is an order waiting for the human's passkey approval and then a 10-second hold. Every later event is one of the signing machine's receipts: accepted, sent, working, filled, canceled, expired, rejected, or voided when the human undid the approval; or rejected_by_human, when the human refused the order on the console instead of approving it, with their reason in detail if they gave one. An order the human refused is never placed: its status stays rejected_by_human, also after the signing machine's expired receipt that follows when the order's time runs out. Not found means you never sent that request_id. Poll this; nothing is pushed to you.",
+      "What became of an order request, read by its request_id: order_id (null until it is an order), the action, status (the latest event's) and the events so far. requested: it waits for the strategy's host. refused (with the reason in detail: an instrument that is not listed, a side the action does not allow, a request id used before) or expired (the host did not take it up within 15 seconds): it never becomes an order. submitted (canceled for a cancel request): it is an order waiting for the human's passkey approval and then a 10-second hold. Every later event is one of the signing machine's receipts: accepted, sent, working, filled, canceled, expired, rejected, or voided when the human undid the approval; or rejected_by_human, when the human refused the order on the console instead of approving it, with their reason in detail if they gave one. An order the human refused is never placed: its status stays rejected_by_human, also after the signing machine's expired receipt that follows when the order's time runs out. Not found means you never sent that request_id. Poll this; nothing is pushed to you.",
     input: z.object({ strategy, request_id: requestId }),
     call: (a) => (s, agent) => s.agentOrder(agent, a.strategy, a.request_id),
   }),
@@ -117,7 +117,7 @@ export const TOOLS: ToolSpec[] = [
     name: "submit_manifest",
     scope: "propose",
     title: "Submit a manifest version",
-    description: `Store a manifest version and get its hash. The first manifest with a new id creates the strategy, owned by this identity; a changed manifest is a new version with a new hash, and the running strategy keeps the approved one until a human approves the new one. Where it trades (demo or live) and its two keys are chosen by the human who enables it, and its limits on its parameter page; none of them is in the manifest. Storing a manifest starts nothing; call request_enable to ask the human to look at it. ${HUMAN}`,
+    description: `Store a manifest version and get its hash. The first manifest with a new id creates the strategy, owned by this identity; a changed manifest is a new version with a new hash, and the running strategy keeps the approved one until a human approves the new one. Where it trades (demo or live) and its two keys are chosen by the human who enables it; neither is in the manifest. The platform sets no risk limits: a strategy declares its own commands (the platform interface's sunshine.commands), and every order waits for the human's passkey. Storing a manifest starts nothing; call request_enable to ask the human to look at it. ${HUMAN}`,
     input: z.object({
       manifest: record(
         'A strategy manifest: {"version": 2, "type": "strategy_manifest", "id", "title", "description"}, and for a hosted strategy also "code": {"hash" (of a code bundle you submitted), "entry" ("module:Class")}. Settings a hosted strategy reads go in its code bundle.',
@@ -142,7 +142,7 @@ export const TOOLS: ToolSpec[] = [
     scope: "trade",
     title: "Submit an order request",
     description:
-      "Send an order request for one of your remote strategies whose manifest a human has approved and enabled. It is stored, and the strategy's host takes it up and has its risk gate judge it; the answer waits a few seconds for that. submitted, with an order_id: it passed the gate and is now an order (canceled, for a cancel request the service took). The order still waits for the human's passkey approval and a 10-second hold in which the human can undo it, so it can take minutes or never happen; follow it with get_order_request. refused, with the reason in detail: it never becomes an order. requested: the host has not decided yet; read the outcome with get_order_request. A request the host does not take up within 15 seconds expires and is never placed. A request_id is decided once, and its outcome is stored, a refusal included: sending the same request_id again, or reading it with get_order_request, returns that stored outcome (the refusal and its reason) and is never judged again, and with another body it is refused. So a new attempt, also after a refusal, an expiry or a rejection, needs a new request_id. A few of your requests may wait for their host at once. Order requests have their own, tighter rate limit.",
+      "Send an order request for one of your remote strategies whose manifest a human has approved and enabled. It is stored, and the strategy's host takes it up and turns it into an order; the answer waits a few seconds for that. No limit judges it: the human approving it does. submitted, with an order_id: it is now an order (canceled, for a cancel request the service took). The order still waits for the human's passkey approval and a 10-second hold in which the human can undo it, so it can take minutes or never happen; follow it with get_order_request. refused, with the reason in detail: it never becomes an order. requested: the host has not decided yet; read the outcome with get_order_request. A request the host does not take up within 15 seconds expires and is never placed. A request_id is decided once, and its outcome is stored, a refusal included: sending the same request_id again, or reading it with get_order_request, returns that stored outcome (the refusal and its reason) and is never judged again, and with another body it is refused. So a new attempt, also after a refusal, an expiry or a rejection, needs a new request_id. A few of your requests may wait for their host at once. Order requests have their own, tighter rate limit.",
     input: z.object({
       request: record(
         'An order request: {"version": 2, "type": "order_request", "strategy": "<id>", "request_id": "<8 to 64 of A-Z a-z 0-9 _ ->", "action": {"kind": "open", "order": {"instrument", "side": "buy" | "sell", "size", "price"}} | {"kind": "reprice", "parent": "<request_id of the open or close>", "price"} | {"kind": "close", "order"} | {"kind": "cancel", "parent"}}. A close reduces a position the venue holds and may not exceed it. Sizes and prices are decimal strings.',
@@ -156,6 +156,7 @@ export const INSTRUCTIONS =
   "Sunshine runs trading strategies behind a human's approval. With this server you propose and observe; you never approve. " +
   "Hosted strategy: submit_code_bundle, then submit_manifest naming it, then request_enable. " +
   "Hosted code imports nothing of the service but the platform interface `sunshine`; it carries all of its own logic in its bundle. " +
+  "A hosted strategy may declare commands in Telegram's shape (a command and a description, with inline buttons of text and callback data) and a few status lines through `sunshine.commands`; a human presses a button on the console with a passkey, and the strategy's `on_command` gets the callback data and answers with a text or new buttons. Pause opens, resume and close now are default commands every strategy inherits and may override. " +
   "Remote strategy: submit_manifest (no code), then request_enable; once a human has enabled it, send orders with submit_order_request and read outcomes with get_order_request. " +
   "A human approves each manifest version and each order with a passkey; until then nothing runs and nothing trades. " +
   "You see only what this identity owns, and never a key.";

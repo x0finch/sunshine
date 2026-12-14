@@ -1,6 +1,5 @@
-// How a strategy's equity and trading state changed over time (#72 phase 2): `equity_snapshots`,
-// which its host's risk monitor writes on each sample, and `trading_state_history`, which a
-// trigger writes on each change of `trading_state`. Nothing here is stored by the console.
+// How a strategy's equity changed over time (#72 phase 2): `equity_snapshots`, which its warden
+// writes each minute. Nothing here is stored by the console.
 import type { EquityPoint } from "./server/tables.ts";
 
 /** The time zone the engine's Telegram messages use (`arb/obs/zh.py`); "today" starts there. */

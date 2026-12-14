@@ -2,11 +2,12 @@
 
 The agent sends order requests over MCP; the console checks that the agent owns the strategy
 and that a human approved it, and writes each request to the item store as the order's first
-state (`arb.hosted.requests`). This process holds the strategy's gate, `OrderRouter`, item key
-and read key, exactly as a hosted strategy's warden does: the desk looks the request's item up
-by its request id, has the gate judge a request that has none and writes the signed item, or
-writes the refusal on the request. The console reads what became of an order from the item
-and the signer's receipts.
+state (`arb.hosted.requests`). This process holds the strategy's `OrderRouter`, item key and
+read key, exactly as a hosted strategy's warden does: the desk looks the request's item up by
+its request id, writes the signed item for a request that has none, or writes the refusal on
+the request. It also answers a human's presses of the platform's default commands (pause,
+resume, close), since the agent's code does not run here (`arb.hosted.commands`). The
+console reads what became of an order from the item and the signer's receipts.
 
 When this process is not running, a request waits; one it does not take up in time is marked
 expired and never placed. The same request id is never placed twice.
@@ -80,6 +81,8 @@ def main() -> None:
     while True:
         take_up(requests, t.desk.handle)
         follow(t)
+        if t.commands is not None:
+            t.commands.answer_defaults()
         woken.wait(POLL_SECS)
         woken.clear()
 

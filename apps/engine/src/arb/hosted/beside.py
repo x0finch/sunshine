@@ -1,10 +1,9 @@
 """What a strategy's trusted process does for the operator, beside the order path.
 
 The same for every strategy, from what the warden itself observes: the account as it reads
-it (published to the main database for the operator's status page, and as metrics), the
-heartbeat, an operator's pause and an operator's request to close. Pause and close act here,
-at the warden: a pause refuses the strategy's opens, a close is the warden's own forced
-close. Neither needs the strategy's code to cooperate.
+it (published to the main database for the operator's status page, and as metrics) and the
+heartbeat. The pause a strategy's command set is read back here at start, so a restart
+keeps it.
 
 A failure here is logged and never reaches an order.
 """
@@ -17,7 +16,6 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Protocol
 
-from arb.core.ports import Store
 from arb.core.types import Position
 from arb.hosted.guard import Guard
 from arb.obs.metrics import Metrics
@@ -26,6 +24,8 @@ from arb.store.warden_tables import WardenTables
 log = logging.getLogger(__name__)
 
 ALIVE_EVERY = timedelta(minutes=5)
+# How often the account is published for the console; its run page reads it as the heartbeat.
+PUBLISH_EVERY = timedelta(seconds=60)
 
 
 class View(Protocol):
@@ -44,22 +44,21 @@ class Beside:
         tables: WardenTables,
         guard: Guard,
         view: View,
-        store: Store,
         metrics: Metrics,
         pinger: Pinger,
         alive_url: str | None,
-        publish_every: timedelta,
+        publish_every: timedelta = PUBLISH_EVERY,
     ) -> None:
         self._tables = tables
         self._guard = guard
         self._view = view
-        self._store = store
         self._metrics = metrics
         self._pinger = pinger
         self._alive_url = alive_url
         self._publish_every = publish_every
         self._published_at: datetime | None = None
         self._alive_at: datetime | None = None
+        self._pause_read = False
 
     def round(self, now: datetime) -> None:
         for part in (self._operator, self._publish, self._alive):
@@ -69,15 +68,15 @@ class Beside:
                 log.warning(f"beside the order path: {part.__name__} failed: {e!r}")
 
     def _operator(self, now: datetime) -> None:
-        self._guard.paused = self._tables.paused()
-        for asked in self._tables.take_close_requests():
-            self._guard.forced.start(f"operator request by {asked.who}", now, asked=True)
+        # Once: from then on the strategy's own command sets it, here and in the table.
+        if not self._pause_read:
+            self._guard.paused = self._tables.paused()
+            self._pause_read = True
 
     def _publish(self, now: datetime) -> None:
         if self._published_at is not None and now - self._published_at < self._publish_every:
             return
         self._published_at = now
-        self._metrics.set_state(self._store.get_trading_state()[0])
         positions = [p for p in self._view.positions() if p.contracts != 0]
         equity, margin = self._view.equity(), self._view.margin_ratio()
         if equity is not None:

@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sunshine.local/contracts/panel.schema.json",
+  "title": "What a strategy shows a human: its commands and a few status lines",
+  "description": "Declared by the strategy's code through the platform interface (`sunshine`) and written by its warden; channel-neutral, so the console renders it now and Telegram can render the same declaration later. A command has Telegram's shape: a BotCommand (`command`, `description`) with an inline keyboard of buttons (`text`, `callback_data`), rows of buttons as in Telegram's InlineKeyboardMarkup. `current` is the callback data of the button in force, which a channel marks as chosen. A command without buttons is pressed as it is. `defaults` are the platform's commands every strategy inherits (pause, resume, close), as the strategy kept or overrode them; `commands` are the strategy's own. A status line has a label and either a text or a time `at` (UTC), which a channel shows in the viewer's own time.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["defaults", "commands", "status"],
+  "properties": {
+    "defaults": {
+      "type": "array",
+      "maxItems": 3,
+      "items": { "$ref": "#/$defs/command" }
+    },
+    "commands": {
+      "type": "array",
+      "maxItems": 12,
+      "items": { "$ref": "#/$defs/command" }
+    },
+    "status": {
+      "type": "array",
+      "maxItems": 6,
+      "items": { "$ref": "#/$defs/status" }
+    }
+  },
+  "$defs": {
+    "command_name": {
+      "description": "As Telegram's BotCommand: lower-case letters, digits and underscores.",
+      "type": "string",
+      "pattern": "^[a-z0-9_]{1,32}$"
+    },
+    "callback_data": {
+      "description": "As Telegram's callback_data: at most 64 bytes; printable ASCII here.",
+      "type": "string",
+      "pattern": "^[\\x20-\\x7e]{1,64}$"
+    },
+    "label": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "button": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["text", "callback_data"],
+      "properties": {
+        "text": { "$ref": "#/$defs/label" },
+        "callback_data": { "$ref": "#/$defs/callback_data" }
+      }
+    },
+    "keyboard": {
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 8,
+        "items": { "$ref": "#/$defs/button" }
+      }
+    },
+    "command": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["command", "description"],
+      "properties": {
+        "command": { "$ref": "#/$defs/command_name" },
+        "description": { "$ref": "#/$defs/label" },
+        "inline_keyboard": { "$ref": "#/$defs/keyboard" },
+        "current": { "$ref": "#/$defs/callback_data" }
+      }
+    },
+    "status": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["label"],
+      "properties": {
+        "label": { "$ref": "#/$defs/label" },
+        "text": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "at": { "$ref": "defs.schema.json#/$defs/timestamp" }
+      }
+    },
+    "reply": {
+      "description": "A callback's answer to a press: a text, a new set of buttons for the same command, or both.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "text": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "inline_keyboard": { "$ref": "#/$defs/keyboard" }
+      }
+    }
+  }
+}

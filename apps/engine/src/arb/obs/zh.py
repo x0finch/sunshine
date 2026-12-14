@@ -559,11 +559,23 @@ def collar_summary(seen: tuple[Reading, datetime] | None, mood: Mood | None, fai
 # The process manager (arb.supervisor) -------------------------------------------------
 
 
-def child_halted(name: str, exits: int, strategy: str) -> str:
+def press_held(strategy: str, text: str, code: str, seconds: int) -> str:
     return (
-        f"🛑 <b>{escape(name)}</b> 进程 {exits} 次退出，"
-        f"已停机（{escape(strategy)}），需在服务器上人工恢复"
+        f"🎛️ 已收到命令「{escape(text)}」 {escape(strategy)}\n"
+        f"请求 {code}，{seconds} 秒后交给策略，之前可在控制台撤销"
     )
+
+
+def press_refused(strategy: str, text: str, refusal: str) -> str:
+    return f"🎛️ 命令「{escape(text)}」被拒绝 {escape(strategy)}\n{escape(refusal)}"
+
+
+def press_undone(strategy: str, text: str, code: str) -> str:
+    return f"↩️ 命令「{escape(text)}」已撤销 {escape(strategy)}\n请求 {code}，没有交给策略"
+
+
+def press_done(strategy: str, text: str, code: str) -> str:
+    return f"🎛️ 命令「{escape(text)}」已交给策略 {escape(strategy)}\n请求 {code}"
 
 
 def child_restarting(name: str, code: int | None, seconds: int) -> str:
@@ -574,58 +586,9 @@ def read_key_refused(strategy: str, slot: str, reason: str) -> str:
     return f"🔑 只读密钥被拒绝 · {strategy} · {slot}\n{reason}"
 
 
-def resume_held(strategy: str, code: str, seconds: int) -> str:
-    return (
-        f"▶️ 已收到恢复交易请求 · {strategy}\n请求 {code} · {seconds} 秒后生效，之前可在控制台撤销"
-    )
-
-
-def resume_undone(strategy: str, code: str) -> str:
-    return f"↩️ 恢复交易请求已撤销 · {strategy}\n请求 {code} · 状态没有改变"
-
-
-def resume_refused(strategy: str, refusal: str) -> str:
-    return f"▶️ 恢复交易被拒绝 · {strategy}\n{refusal}"
-
-
-def resumed(strategy: str, was: str, seen: str) -> str:
-    return f"▶️ 已恢复交易 · {strategy}\n原状态 {was} · {seen}"
-
-
 def request_failing(words: str, strategy: str, error: object) -> str:
     """A held request whose hold ended could not be carried out; it is tried again each round."""
     return f"⚠️ {words}未能执行 · {strategy}\n{error}\n每轮重试，直到请求过期"
-
-
-def closing(strategy: str, code: str) -> str:
-    return (
-        f"🛑 已暂停开仓，策略开始平仓 · {strategy}\n"
-        f"请求 {code} · 每笔平仓单仍需逐笔审批 · 恢复开仓需人工操作"
-    )
-
-
-_PAUSE = {"pause": "暂停开仓", "resume": "恢复开仓", "close": "立刻平仓"}
-
-
-def pause_held(strategy: str, action: str, code: str, seconds: int) -> str:
-    return (
-        f"⏸️ 已收到{_PAUSE[action]}请求 · {strategy}\n"
-        f"请求 {code} · {seconds} 秒后生效，之前可在控制台撤销"
-    )
-
-
-def pause_refused(strategy: str, action: str, refusal: str) -> str:
-    return f"⏸️ {_PAUSE[action]}请求被拒绝 · {strategy}\n{refusal}"
-
-
-def pause_undone(strategy: str, action: str, code: str) -> str:
-    return f"↩️ {_PAUSE[action]}请求已撤销 · {strategy}\n请求 {code} · 没有改变"
-
-
-def pause_done(strategy: str, action: str, code: str) -> str:
-    if action == "close":
-        return closing(strategy, code)
-    return f"⏸️ 已{_PAUSE[action]} · {strategy}\n请求 {code}"
 
 
 def receipts_broken(why: str) -> str:
@@ -676,33 +639,6 @@ def read_key_wrong_env(strategy: str, slot: str, fingerprint: str, why: str) -> 
 
 def read_key_binding_refused(strategy: str, reason: str) -> str:
     return f"🔑 只读密钥绑定被拒绝 · {strategy or '未知'}\n{reason}"
-
-
-_LIMIT = {
-    "max_leverage": "最大杠杆",
-    "max_open_cycles_per_day": "每日开仓次数上限",
-    "max_orders_per_day": "每日开仓单数上限",
-    "max_sell_discount_to_mark": "卖价低于标记价上限",
-}
-
-
-def limit_held(strategy: str, limit: str, value: str, code: str, seconds: int) -> str:
-    return (
-        f"📏 已收到风控限额上调请求 · {strategy}\n{_LIMIT.get(limit, limit)} → {value}\n"
-        f"请求 {code} · {seconds} 秒后生效，之前可在控制台撤销"
-    )
-
-
-def limit_refused(strategy: str, refusal: str) -> str:
-    return f"📏 风控限额修改被拒绝 · {strategy}\n{refusal}"
-
-
-def limit_undone(strategy: str, code: str) -> str:
-    return f"↩️ 风控限额上调已撤销 · {strategy}\n请求 {code} · 没有改变"
-
-
-def limit_set(strategy: str, limit: str, value: str) -> str:
-    return f"📏 风控限额已生效 · {strategy}\n{_LIMIT.get(limit, limit)} = {value}"
 
 
 def _version(name: str, version: int | None) -> str:

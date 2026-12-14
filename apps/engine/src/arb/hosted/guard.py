@@ -1,18 +1,14 @@
-"""The risk layer of a strategy that is not ours, run by its trusted process.
+"""What a strategy's trusted process does around its orders, the same for every strategy.
 
-Every warden and remote host runs one, the same for every strategy: the continuous monitor
-(`RiskMonitor`), the trading state it can only tighten (ACTIVE -> REDUCING -> HALTED), and a
-forced close when the monitor calls for one. All of it from this process's own reads of the
-venue (`RestRiskView`, the strategy's read-only key) and of the signer's receipts; nothing
-the strategy's code says counts.
+Every warden and remote host runs one: it reports each new fill the signer's receipts show,
+keeps the strategy's opens paused while its pause command says so, and runs the close-all
+facility (立刻平仓, `sunshine.close_all`): one buy at a time for each short the venue
+shows, at the ask. Each close is an ordinary order the human approves at the signer; while
+one runs, the desk takes no order of the strategy's but a cancel.
 
-A forced close is this process's own order, through the strategy's `OrderRouter` like any
-other: one buy at a time for each short the venue shows, at the ask, never above the gate's
-ceiling over mark. Each is an ordinary close at the signer, approved by the human one by
-one. While one runs, the desk takes no order of the strategy's but a cancel.
-
-It does not hold the venue's positions against the strategy's own orders: a strategy keeps its
-own book, and the subaccount is its alone.
+It judges no risk (#86): every order is approved by a human with a passkey, and what a
+strategy may do is its own business. It does not hold the venue's positions against the
+strategy's own orders: a strategy keeps its own book, and the subaccount is its alone.
 """
 
 from __future__ import annotations
@@ -21,10 +17,10 @@ import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from decimal import ROUND_FLOOR, Decimal
+from decimal import Decimal
 from typing import Protocol
 
-from arb.core.ports import Events, FillRecord, Store, TradingState
+from arb.core.ports import EquitySnapshot, Events, FillRecord, Store
 from arb.core.types import (
     Intent,
     OptionContract,
@@ -36,8 +32,6 @@ from arb.core.types import (
 from arb.hosted.desk import OWN_PREFIX
 from arb.items.client import FINAL, ItemState, Written
 from arb.risk.gate import Rejection
-from arb.risk.limits import RiskLimits
-from arb.risk.monitor import RiskMonitor
 from arb.risk.router import Routed
 
 log = logging.getLogger(__name__)
@@ -59,11 +53,10 @@ BOOK_ITEMS = 1000
 
 class View(Protocol):
     def positions(self) -> Sequence[Position]: ...
-    def contract(self, instrument_id: str) -> OptionContract | None: ...
-    def quote(self, instrument_id: str) -> OptionQuote | None: ...
     def equity(self) -> Decimal | None: ...
     def margin_ratio(self) -> Decimal | None: ...
-    def unrealized_pnl(self) -> Decimal | None: ...
+    def contract(self, instrument_id: str) -> OptionContract | None: ...
+    def quote(self, instrument_id: str) -> OptionQuote | None: ...
 
 
 class Router(Protocol):
@@ -78,7 +71,6 @@ class Orders(Protocol):
     def history(self, limit: int, kind: str | None = None) -> list[Written]: ...
     def replacing(self, parent: str) -> list[Written]: ...
     def cancel_all(self) -> None: ...
-    def set_trading_state(self, state: TradingState) -> None: ...
     def submit_limit(self, intent: OrderIntent) -> str: ...
     def cancel(self, order_id: str, request_id: str | None = None) -> None: ...
 
@@ -96,15 +88,7 @@ class _Working:
 class ForcedClose:
     """Buys back every short of the strategy, one order at a time, until none is left."""
 
-    def __init__(
-        self,
-        limits: RiskLimits,
-        view: View,
-        router: Router,
-        orders: Orders,
-        events: Events,
-    ) -> None:
-        self._limits = limits
+    def __init__(self, view: View, router: Router, orders: Orders, events: Events) -> None:
         self._view = view
         self._router = router
         self._orders = orders
@@ -216,16 +200,15 @@ class ForcedClose:
         self._working = _Working(routed.order_id, working.contract, price, contracts, now)
 
     def _price(self, contract: OptionContract) -> Decimal | None:
-        """The ask, never above the gate's ceiling over mark; None without a mark."""
+        """The ask, or the mark when nobody offers; None without either. The human sees the
+        price when approving each close."""
         quote = self._view.quote(contract.instrument_id)
-        if quote is None or quote.mark is None or quote.mark <= 0:
+        if quote is None:
             return None
-        mark = quote.mark
-        tick = contract.price_tick
-        ceiling = mark * (1 + self._limits.max_buy_premium_to_mark)
-        ceiling = (ceiling / tick).to_integral_value(rounding=ROUND_FLOOR) * tick
-        price = ceiling if quote.ask is None else min(quote.ask, ceiling)
-        return max(price, tick)
+        price = quote.ask if quote.ask is not None and quote.ask > 0 else quote.mark
+        if price is None or price <= 0:
+            return None
+        return max(price, contract.price_tick)
 
     def _intent(self, contract: OptionContract, contracts: Decimal, price: Decimal) -> OrderIntent:
         rid = f"{OWN_PREFIX}close-{new_request_id()}"
@@ -253,59 +236,58 @@ def closes_working(orders: Orders) -> bool:
     return False
 
 
+# How often the account is sampled for the run page's equity curve (equity_snapshots).
+SAMPLE_EVERY = timedelta(seconds=60)
+
+
 class Guard:
-    """The monitor's schedule in a trusted process: sample, and close when it calls for it."""
+    """Fills, equity samples, the pause and the close-all facility, from this process's reads."""
 
     def __init__(
         self,
-        limits: RiskLimits,
         view: View,
         router: Router,
         orders: Orders,
         store: Store,
         events: Events,
-        sample_every: timedelta,
+        sample_every: timedelta = SAMPLE_EVERY,
     ) -> None:
-        self.forced = ForcedClose(limits, view, router, orders, events)
-        self.monitor = RiskMonitor(limits, view, store, orders, events, self.forced.start)  # type: ignore[arg-type]
+        self.forced = ForcedClose(view, router, orders, events)
         self._view = view
         self._orders = orders
-        self._sample_every = sample_every
         self._store = store
         self._events = events
-        self._sampled_at: datetime | None = None
-        self._state = TradingState.ACTIVE
-        # Set from the main database by an operator; refuses the strategy's opens.
+        # Set by the strategy's pause command (`sunshine`); refuses the strategy's opens.
         self.paused = False
+        # Asked by the strategy's close command on the socket's thread; started on this one.
+        self.close_asked = False
         # Cumulative fill and notional of each item, as the receipts last said.
         self._fills: dict[str, tuple[Decimal, Decimal]] | None = None
         self._described: dict[str, tuple[str, str]] = {}
-
-    def start(self) -> TradingState:
-        """The persisted state, applied before anything can trade."""
-        self._state = self.monitor.restore()
-        return self._state
+        self._sample_every = sample_every
+        self._sampled_at: datetime | None = None
 
     def round(self, now: datetime) -> None:
         """One pass; each part is isolated, so a failing read never stops the others."""
-        for part in (
-            self._follow_state,
-            self._announce_fills,
-            self._sample,
-            self.forced.tick,
-        ):
+        for part in (self._close_if_asked, self._announce_fills, self._sample, self.forced.tick):
             try:
                 part(now)
             except Exception:
-                log.exception(f"risk layer: {part.__name__} failed")
+                log.exception(f"warden: {part.__name__} failed")
 
-    def _follow_state(self, now: datetime) -> None:
-        """A halt written by an operator or the supervisor pulls the working orders too."""
-        state = self._store.get_trading_state()[0]
-        if state is TradingState.HALTED and self._state is not TradingState.HALTED:
-            self._orders.cancel_all()
-            self._orders.set_trading_state(state)
-        self._state = state
+    def _sample(self, now: datetime) -> None:
+        """The account's equity for the run page's curve; display only, nothing decides on it."""
+        if self._sampled_at is not None and now - self._sampled_at < self._sample_every:
+            return
+        self._sampled_at = now
+        equity = self._view.equity()
+        if equity is not None:
+            self._store.record_equity(EquitySnapshot(now, equity, None, self._view.margin_ratio()))
+
+    def _close_if_asked(self, now: datetime) -> None:
+        if self.close_asked:
+            self.close_asked = False
+            self.forced.start("the strategy's close command", now, asked=True)
 
     def _announce_fills(self, now: datetime) -> None:
         """Each new fill the receipts show, recorded and reported once.
@@ -363,26 +345,16 @@ class Guard:
                     self._described[child] = self._described[root]
         return self._described.get(item)
 
-    def _sample(self, now: datetime) -> None:
-        if self._sampled_at is not None and now - self._sampled_at < self._sample_every:
-            return
-        self._sampled_at = now
-        self.monitor.sample(now)
-
-    def halted(self) -> bool:
-        """Whether the strategy is HALTED: its code is stopped until a human resumes it."""
-        return self._state is TradingState.HALTED
-
     def blocked(self, kind: str) -> str | None:
         """Why the strategy's own order of this kind is refused now, if it is.
 
-        While the warden's forced close runs, everything but a cancel; while an operator has
-        paused the strategy, opens.
+        While the close-all facility runs, everything but a cancel; while the strategy's
+        pause command holds, opens.
         """
         if kind == "cancel":
             return None
         if self.forced.reason is not None:
             return f"the warden is closing the position ({self.forced.reason})"
         if kind == "open" and self.paused:
-            return "an operator paused this strategy's opens"
+            return "this strategy's opens are paused"
         return None

@@ -49,7 +49,7 @@ select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
 
 [tool.ruff.lint.isort]
 # The option seller template's modules, which import each other as a hosted bundle does.
-known-local-folder = ["chaser", "cycle", "market", "rule"]
+known-local-folder = ["chaser", "choices", "cycle", "market", "rule"]
 
 [tool.ruff.lint.per-file-ignores]
 # Telegram messages are written in Chinese, full-width punctuation included.
@@ -66,6 +66,12 @@ known-local-folder = ["chaser", "cycle", "market", "rule"]
 "tests/test_collar_advisor.py" = ["RUF001", "RUF002", "RUF003"]
 "tests/test_trend_advisor.py" = ["RUF001", "RUF002", "RUF003"]
 "src/arb/strategies/*.py" = ["RUF001", "RUF002", "RUF003"]
+# A strategy's commands and their answers are words a human reads on the console.
+"src/sunshine/commands.py" = ["RUF001", "RUF002", "RUF003"]
+"src/arb/hosted/commands.py" = ["RUF001", "RUF002", "RUF003"]
+"templates/sma_strike/*.py" = ["RUF001", "RUF002", "RUF003"]
+"tests/test_hosted.py" = ["RUF001", "RUF002", "RUF003"]
+"tests/test_hosted_seller.py" = ["RUF001", "RUF002", "RUF003"]
 
 [tool.mypy]
 python_version = "3.13"
