@@ -575,13 +575,11 @@ class SmaStrike(Strategy):
     def status_lines(self) -> list[Status]:
         now = self._now()
         decided = self._decided_day == now.astimezone(UTC).date()
-        lines = [
+        # Its holdings are on the run page already, read from the venue; only what the platform
+        # cannot know goes here.
+        return [
             Status("下次决策", at=choices.next_decision(now, self._settings.check_time, decided))
         ]
-        if self._book is not None:
-            held = "、".join(f"空 {-c} 张 {_symbol(i)}" for i, c in sorted(self._book.items()))
-            lines.append(Status("持仓", text=held or "无"))
-        return lines
 
     def on_command(self, command: str, data: str | None) -> Reply:
         choice = choices.by_name(command)

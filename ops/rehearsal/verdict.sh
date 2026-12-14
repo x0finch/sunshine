@@ -35,11 +35,11 @@ has 'server log \(#50\): ALTER ROLE statements logged: [1-9][0-9]*; generated pa
   "a generated password reached the database server, or its log could not be read"
 has 'equity snapshots per strategy \(#72\): .*SmaStrike-001 [1-9]' \
   "the seller's host wrote no equity snapshot for the run board"
-has '^  Agent-Hosted-001 paused from its page: 暂停开仓，引擎：已交给策略; strategy_pause row: true$' \
+has '^  Agent-Hosted-001 paused from its page: 暂停开仓，已交给策略; strategy_pause row: true$' \
   "a pause from the run page did not pause the strategy"
-has '^  Agent-Hosted-001 resumed from its page: 恢复开仓，引擎：已交给策略; strategy_pause row: false$' \
+has '^  Agent-Hosted-001 resumed from its page: 恢复开仓，已交给策略; strategy_pause row: false$' \
   "a resume from the run page did not resume the strategy"
-has '^  Agent-Hosted-001 pause undone in its hold: 暂停开仓，引擎：已撤销; strategy_pause row: false$' \
+has '^  Agent-Hosted-001 pause undone in its hold: 暂停开仓，已撤销; strategy_pause row: false$' \
   "a pause undone in its hold changed something"
 has "the seller's book, recorded from the venue on its first start \(#77\): .*-P.*-1" \
   "the seller did not take over the position its subaccount held"
@@ -47,9 +47,9 @@ has "^  the seller took over the venue's position: book .*-1" \
   "the human did not see the seller record the position it took over"
 has "the seller's opens: 0; its closes filled at the venue: [1-9]" \
   "the seller opened, or its close of the position it took over did not fill"
-has '^  SmaStrike-001 leverage chosen from its page: 杠杆 1.5 倍，引擎：已交给策略; it answered "杠杆改为 1.5 倍，下次开仓起生效"; the menu shows "杠杆 ?1.5 倍"$' \
+has '^  SmaStrike-001 leverage chosen from its page: 杠杆 1.5 倍，已交给策略; it answered "杠杆改为 1.5 倍，下次开仓起生效"; the menu shows "杠杆 ?1.5 倍"$' \
   "a press of the seller's own command did not reach it, or it did not keep the value it answered"
-has '^  SmaStrike-001 closed from its page: 立刻平仓，引擎：已交给策略; closes at the venue: [1-9][0-9]*; each approved with the passkey: [1-9][0-9]*; filled: [1-9][0-9]*; strategy_pause row: true$' \
+has '^  SmaStrike-001 closed from its page: 立刻平仓，已交给策略; closes at the venue: [1-9][0-9]*; each approved with the passkey: [1-9][0-9]*; filled: [1-9][0-9]*; strategy_pause row: true$' \
   "close now did not pause the seller, or its closes did not each wait for an approval and fill"
 has '^  the close of the 1 held: submitted, then filled$' \
   "a close of the position held did not go through with the human's signature"

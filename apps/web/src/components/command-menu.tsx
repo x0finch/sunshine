@@ -309,9 +309,6 @@ export function CommandMenu(props: {
               <Row label="策略">{props.name ?? strategy}</Row>
               <Row label="命令">{ask.text}</Row>
             </Rows>
-            <p className="text-sm text-muted-foreground">
-              {`确认后 ${commands.holdSecs} 秒内可以撤销，之后交给策略处理。它因此下的每一笔订单仍需你批准。`}
-            </p>
           </DialogView>
         )}
       </Dialog>

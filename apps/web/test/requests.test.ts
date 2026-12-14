@@ -51,7 +51,7 @@ describe("what became of a press", () => {
         kind: "settled",
       });
     }
-    expect(waitingWord(["supervisor"])).toBe("等待引擎");
+    expect(waitingWord(["supervisor"])).toBe("等待策略");
   });
 
   test("an undo or a refusal ends the countdown at once", () => {
@@ -60,7 +60,7 @@ describe("what became of a press", () => {
 
   test("is settled once past its lifetime, whoever said nothing", () => {
     expect(stage(press(), 10, t + 16 * 60_000)).toEqual({ kind: "settled" });
-    expect(outcomeLine(press(), t + 16 * 60_000)).toBe("引擎：没有结果");
+    expect(outcomeLine(press(), t + 16 * 60_000)).toBe("没有结果");
   });
 
   test("is told as one line, the reason of a refusal included", () => {
@@ -73,11 +73,11 @@ describe("what became of a press", () => {
         },
       },
     });
-    expect(outcomeLine(r, t)).toBe("引擎：已拒绝（Sma-001 is not a strategy put live）");
-    expect(outcomeLine(press(), t)).toBe("引擎：等待中");
-    expect(outcomeLine(press({ outcomes: { supervisor: applied } }), t)).toBe("引擎：已交给策略");
+    expect(outcomeLine(r, t)).toBe("已拒绝（Sma-001 is not a strategy put live）");
+    expect(outcomeLine(press(), t)).toBe("等待中");
+    expect(outcomeLine(press({ outcomes: { supervisor: applied } }), t)).toBe("已交给策略");
     const undone = { outcome: "undone" as const, reason: null, at: stored };
-    expect(outcomeLine(press({ outcomes: { supervisor: undone } }), t)).toBe("引擎：已撤销");
+    expect(outcomeLine(press({ outcomes: { supervisor: undone } }), t)).toBe("已撤销");
   });
 });
 

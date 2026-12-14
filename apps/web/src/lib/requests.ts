@@ -123,20 +123,20 @@ export function stage(r: HeldRequest, holdSecs: number, now: number): Stage {
   return { kind: "waiting", on: missing };
 }
 
-const WRITER_WORD: Record<Writer, string> = { signer: "签名机", supervisor: "引擎" };
+const WRITER_WORD: Record<Writer, string> = { signer: "签名机", supervisor: "策略" };
 const OUTCOME_WORD: Record<Outcome["outcome"], string> = {
   applied: "已交给策略",
   refused: "已拒绝",
   undone: "已撤销",
   expired: "已过期",
 };
-/** "等待签名机" / "等待引擎" / "等待签名机和引擎": what a request waits for once its hold is over. */
+/** "等待签名机" / "等待策略" / "等待签名机和策略": what a request waits for once its hold is over. */
 export const waitingWord = (on: Writer[]): string =>
   `等待${on.map((w) => WRITER_WORD[w]).join("和")}`;
 
 /**
- * What became of a press at each of its writers, as one line: "引擎：已交给策略" or
- * "引擎：已拒绝（…）".
+ * What became of a press, as one word: "已交给策略" or "已拒绝（…）". Only a press with more than
+ * one writer names each.
  * A writer that has not said is "等待中", or "没有结果" once the request is past its lifetime.
  */
 export function outcomeLine(r: HeldRequest, now: number): string {
@@ -151,6 +151,6 @@ export function outcomeLine(r: HeldRequest, now: number): string {
         : o.outcome === "refused" && o.reason !== null
           ? `${OUTCOME_WORD.refused}（${o.reason}）`
           : OUTCOME_WORD[o.outcome];
-    return `${WRITER_WORD[w]}：${word}`;
+    return WRITERS.length > 1 ? `${WRITER_WORD[w]}：${word}` : word;
   }).join("，");
 }

@@ -53,8 +53,8 @@ export function RunHead(props: {
 }) {
   return (
     <div className="flex flex-col gap-8">
-      <div className="flex min-h-10 flex-wrap items-center justify-between gap-x-6 gap-y-3">
-        <div className="flex min-w-0 items-center gap-4">
+      <div className="flex min-h-10 flex-wrap items-start justify-between gap-x-6 gap-y-3">
+        <div className="flex min-h-10 min-w-0 items-center gap-4">
           <h1 className="min-w-0 truncate text-lg font-semibold">{props.name ?? props.id}</h1>
           {props.env !== undefined && <EnvBadge env={props.env} />}
           {props.state}
