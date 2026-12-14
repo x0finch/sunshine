@@ -17,14 +17,14 @@ import {
 } from "@/lib/run-board";
 import type { Report } from "@sunshine/signer/contracts";
 import { refusalText } from "@/lib/refusal";
+import { stamp } from "@/lib/run-history";
 import { titleOf } from "@/lib/titles";
 
 const NOW = Date.parse("2026-12-11T12:00:00Z");
 
 const live = (id: string, over: Partial<LiveStrategy> = {}): LiveStrategy => ({
   id,
-  running: true,
-  waiting: null,
+  lifecycle: { state: "running" },
   beatSecs: 60,
   ...over,
 });
@@ -60,13 +60,9 @@ describe("the run board", () => {
       now: NOW,
     });
     expect(board.rows.map((r) => r.id)).toEqual(["c", "a", "b", "d"]);
-    expect(board.rows.map((r) => runState(r).word)).toEqual([
-      "心跳中断",
-      "运行中",
-      "运行中",
-      "运行中",
-    ]);
-    expect(board.figures).toEqual({ running: 3, total: 4, lost: 1 });
+    expect(board.rows.map((r) => r.heartbeat.lost)).toEqual([true, false, false, false]);
+    // The state is the supervisor's: it restarts a silent one itself (test_lifecycle.py).
+    expect(board.figures).toEqual({ running: 4, total: 4, lost: 1 });
   });
 
   test("calls each strategy by its name, in its row and in what needs you", () => {
@@ -119,25 +115,33 @@ describe("the run board", () => {
     ]);
   });
 
-  test("a strategy that does not run shows why, and has no heartbeat to lose", () => {
+  test("a strategy that does not run shows its stored state, and has no heartbeat to lose", () => {
     const board = runBoard({
-      strategies: [live("a", { running: false, waiting: "等待密钥" })],
+      strategies: [live("a", { lifecycle: { state: "off" } })],
       reports: [account("a", 9999)],
       now: NOW,
     });
     expect(board.rows[0].heartbeat).toEqual({ ageSecs: null, lost: false, reported: false });
-    expect(runState(board.rows[0]).word).toBe("等待密钥");
+    expect(runState(board.rows[0])).toEqual({ tone: "neutral", word: "已下线" });
     expect(board.figures.running).toBe(0);
   });
 
-  test("a running strategy whose host never reported is not counted as running", () => {
+  test("shows the state the supervisor stored, restarting with when it restarts", () => {
     const board = runBoard({
-      strategies: [live("a"), live("b")],
-      reports: [account("b", 1)],
+      strategies: [
+        live("a", { lifecycle: { state: "restarting", restartAt: "2026-12-11T12:00:05Z" } }),
+        live("b", { lifecycle: { state: "starting" } }),
+        live("c"),
+      ],
+      reports: [account("c", 1)],
       now: NOW,
     });
-    const a = board.rows.find((r) => r.id === "a")!;
-    expect(runState(a)).toEqual({ tone: "warning", word: "未上报" });
+    expect(board.rows.map((r) => [r.id, runState(r)])).toEqual([
+      // On the console's wall clock, to the second.
+      ["a", { tone: "warning", word: `重启中：${stamp("2026-12-11T12:00:05Z").slice(6)} 重启` }],
+      ["b", { tone: "neutral", word: "启动中" }],
+      ["c", { tone: "success", word: "运行中" }],
+    ]);
     expect(board.figures.running).toBe(1);
   });
 

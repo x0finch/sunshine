@@ -4,6 +4,7 @@
 // waits for a human's passkey at the signer.
 import type { Report } from "@sunshine/signer/contracts";
 import type { Env } from "./env";
+import { live, lifecycleText, type Lifecycle, type LifecycleId } from "./lifecycle.ts";
 
 /**
  * How often a strategy's warden beats (`BEAT_EVERY` in the engine's `arb/hosted/beside.py`):
@@ -29,16 +30,12 @@ export interface LiveStrategy {
   name?: string;
   /** Where it trades, as its last enable chose; demo when the facts do not say. */
   env?: Env;
-  /** Whether the supervisor runs it now (contracts/strategy_states.json `runs`). */
-  running: boolean;
-  /** The strategy's state word, for one that does not run yet. */
-  waiting: string | null;
+  /** What runs of it, as the supervisor stored it (contracts/strategy_lifecycle.json). */
+  lifecycle: Lifecycle;
   /** How often its warden beats. */
   beatSecs: number | null;
   /** The approved version's hash, for its review page; null without one. */
   version?: string | null;
-  /** Not live yet: a human approved it and the signer holds it for the hold period. */
-  held?: boolean;
 }
 
 export interface Heartbeat {
@@ -54,8 +51,9 @@ export interface RunRow {
   id: string;
   name: string;
   env: Env;
+  /** The supervisor runs its processes, or is about to start them again. */
   running: boolean;
-  waiting: string | null;
+  lifecycle: Lifecycle;
   version: string | null;
   /** The strategy's own report, and when it was made; null before its first. */
   report: Report | null;
@@ -102,12 +100,12 @@ export function runBoard(input: {
       id: s.id,
       name: s.name ?? s.id,
       env: s.env ?? "demo",
-      running: s.running,
-      waiting: s.waiting,
+      running: live(s.lifecycle),
+      lifecycle: s.lifecycle,
       version: s.version ?? null,
       report: kept?.report ?? null,
       madeAt: kept?.madeAt ?? null,
-      heartbeat: s.running
+      heartbeat: live(s.lifecycle)
         ? heartbeat(kept?.beatAt ?? null, s.beatSecs, input.now)
         : heartbeat(null, null, 0),
     };
@@ -117,8 +115,8 @@ export function runBoard(input: {
   rows.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
   return {
     figures: {
-      // Running and heard from: a warden that never beat, or went silent, does not count.
-      running: rows.filter((r) => r.running && r.heartbeat.reported && !r.heartbeat.lost).length,
+      // In the supervisor's running state: started and heard from since.
+      running: rows.filter((r) => r.lifecycle.state === "running").length,
       total: rows.length,
       lost: rows.filter((r) => r.heartbeat.lost).length,
     },
@@ -214,15 +212,22 @@ export function beatText(h: Heartbeat): string {
   return `${Math.floor(h.ageSecs / 3600)} 小时前`;
 }
 
-/** A strategy's state on the board: whether it runs and its warden is alive. */
+/** A lifecycle state's colour: green while it runs, amber while it restarts. */
+export const LIFECYCLE_TONE: Record<LifecycleId, "danger" | "warning" | "neutral" | "success"> = {
+  draft: "neutral",
+  starting: "neutral",
+  running: "success",
+  restarting: "warning",
+  stopping: "neutral",
+  off: "neutral",
+};
+
+/** A strategy's state on the board: the label the supervisor stored, restarting with when. */
 export function runState(r: RunRow): {
   tone: "danger" | "warning" | "neutral" | "success";
   word: string;
 } {
-  if (!r.running) return { tone: "neutral", word: r.waiting ?? "未运行" };
-  if (!r.heartbeat.reported) return { tone: "warning", word: "未上报" };
-  if (r.heartbeat.lost) return { tone: "danger", word: "心跳中断" };
-  return { tone: "success", word: "运行中" };
+  return { tone: LIFECYCLE_TONE[r.lifecycle.state], word: lifecycleText(r.lifecycle) };
 }
 
 /**

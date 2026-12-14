@@ -548,8 +548,9 @@ describe("a human rejecting what waits on the approvals page", () => {
 
   test("a version waits no longer, cannot be approved or asked for again, and reads as rejected to its agent", async () => {
     const { m, hash } = await askedVersion();
-    expect((await console_.humanStrategy(m.id))?.state).toEqual({
-      state: "enable_requested",
+    expect(await console_.humanStrategy(m.id)).toMatchObject({
+      state: { state: "draft" },
+      asked: true,
     });
 
     await console_.rejectManifest(HUMAN, { manifest: hash, reason: "reaches too many hosts" });
@@ -558,12 +559,12 @@ describe("a human rejecting what waits on the approvals page", () => {
     expect((await console_.enableRequests()).filter((r) => r.manifest === hash)).toEqual([
       expect.objectContaining({ rejected: true }),
     ]);
-    // Asked for no longer: a first version is a draft again (contracts/strategy_states.json).
+    // Asked for no longer, and still a draft: nothing was ever approved.
     const human = await console_.humanStrategy(m.id);
     const agent = await console_.agentStrategy("agent-a", m.id);
     const listed = (await console_.agentStrategies("agent-a")).find((s) => s.id === m.id);
-    for (const read of [human?.state, agent.state, listed?.state]) {
-      expect(read).toEqual({ state: "draft" });
+    for (const read of [human, agent, listed]) {
+      expect(read).toMatchObject({ state: { state: "draft" }, asked: false });
     }
     expect(agent.versions).toEqual([
       expect.objectContaining({
@@ -590,7 +591,7 @@ describe("a human rejecting what waits on the approvals page", () => {
     const next = { ...m, title: "fewer hosts" } as Manifest;
     const again = await console_.submitManifest("agent-a", { manifest: next });
     await console_.requestEnable("agent-a", { strategy: m.id, manifest: again.hash });
-    expect((await console_.humanStrategy(m.id))?.state.state).toBe("enable_requested");
+    expect((await console_.humanStrategy(m.id))?.asked).toBe(true);
   });
 
   test("a next version rejected leaves the approved one running", async () => {
@@ -602,16 +603,22 @@ describe("a human rejecting what waits on the approvals page", () => {
       "UPDATE strategies SET enabled = true, approved_hash = $2, approved_registration = $3 WHERE id = $1",
       [m.id, h, first.id],
     );
+    await main(
+      "INSERT INTO strategy_lifecycle (strategy, state, entered_at) VALUES ($1, 'running', now())",
+      [m.id],
+    );
     const next = { ...m, title: "the second version" } as Manifest;
     const asked = await console_.submitManifest("agent-a", { manifest: next });
     await console_.requestEnable("agent-a", { strategy: m.id, manifest: asked.hash });
-    expect((await console_.humanStrategy(m.id))?.state.state).toBe("new_version");
+    expect(await console_.humanStrategy(m.id)).toMatchObject({
+      state: { state: "running" },
+      asked: true,
+    });
 
     await console_.rejectManifest(HUMAN, { manifest: asked.hash });
 
     const read = await console_.agentStrategy("agent-a", m.id);
-    expect(read.state).toEqual({ state: "running" });
-    expect(read).toMatchObject({ running: true });
+    expect(read).toMatchObject({ state: { state: "running" }, running: true, asked: false });
     expect(read.versions.find((v) => v.hash === h)?.rejected).toBeNull();
   });
 
@@ -815,27 +822,35 @@ describe("the console's roles", () => {
   });
 });
 
-describe("a strategy's state, as the human and its agent read it", () => {
+describe("a strategy's lifecycle, as the human and its agent read it", () => {
   /** Read the same from the human's console, the agent's strategy and the agent's list. */
   async function stateOf(s: ConsoleService, strategy: string) {
-    const human = (await s.humanStrategy(strategy))?.state;
-    expect((await s.agentStrategy("agent-a", strategy)).state).toEqual(human);
+    const human = await s.humanStrategy(strategy);
+    const agent = await s.agentStrategy("agent-a", strategy);
     const listed = (await s.agentStrategies("agent-a")).find((x) => x.id === strategy);
-    expect(listed?.state).toEqual(human);
-    return human;
+    for (const read of [agent, listed]) {
+      expect([read?.state, read?.running, read?.asked]).toEqual([
+        human?.state,
+        human?.running,
+        human?.asked,
+      ]);
+    }
+    return { state: human?.state, running: human?.running, asked: human?.asked };
   }
   // The supervisor applies a registration it verified: played by writing its row.
-  // An enable it applied is recorded with the manifest; a disable keeps the one recorded.
-  const supervisor = (
-    strategy: string,
-    enabled: boolean,
-    approved: string,
-    registration?: string,
-  ) =>
+  const supervisor = (strategy: string, enabled: boolean, approved: string, registration: string) =>
     main(
-      "UPDATE strategies SET enabled = $2, approved_hash = $3, " +
-        "approved_registration = COALESCE($4, approved_registration) WHERE id = $1",
-      [strategy, enabled, approved, registration ?? null],
+      "UPDATE strategies SET enabled = $2, approved_hash = $3, approved_registration = $4 " +
+        "WHERE id = $1",
+      [strategy, enabled, approved, registration],
+    );
+  // The supervisor's lifecycle stores a state: played by writing its row.
+  const stored = (strategy: string, state: string, restartAt: string | null = null) =>
+    main(
+      "INSERT INTO strategy_lifecycle (strategy, state, entered_at, restart_at) " +
+        "VALUES ($1, $2, '2026-12-09T00:00:00Z', $3) ON CONFLICT (strategy) DO UPDATE SET " +
+        "state = EXCLUDED.state, restart_at = EXCLUDED.restart_at",
+      [strategy, state, restartAt],
     );
   async function submitted() {
     const m = hosted({ id: id("Agent") });
@@ -845,46 +860,68 @@ describe("a strategy's state, as the human and its agent read it", () => {
     return m as unknown as Manifest;
   }
 
-  test("follows a request, approval, its hold, a next version and taking it off", async () => {
+  test("reads what the supervisor stored, and whether a version waits for approval", async () => {
     const s = service();
     const m = await submitted();
     const h = manifestHash(m);
-    expect(await stateOf(s, m.id)).toEqual({ state: "draft" });
+    const since = "2026-12-09T00:00:00.000Z";
+    expect(await stateOf(s, m.id)).toEqual({
+      state: { state: "draft" },
+      running: false,
+      asked: false,
+    });
 
     await console_.requestEnable("agent-a", { strategy: m.id, manifest: h });
-    expect(await stateOf(s, m.id)).toEqual({ state: "enable_requested" });
+    expect(await stateOf(s, m.id)).toMatchObject({ state: { state: "draft" }, asked: true });
 
-    // Signed, and not decided by the signer yet: still waiting for approval as far as anything shows.
+    // Signed, held by the signer and applied by the supervisor: what runs is the lifecycle's.
     const signed = await enableOf(m);
     await console_.register({ registration: signed, assertion: ASSERTION });
-    expect(await stateOf(s, m.id)).toEqual({ state: "enable_requested" });
-
-    // The signer holds it; the supervisor may apply it meanwhile.
     const about = { strategy: m.id, registration: signed.id };
     await host.decision("held", about, { hold_ends: "2026-12-09T00:10:00Z" });
     await supervisor(m.id, true, h, signed.id);
+    // Approved once, nothing stored yet: off, until the supervisor writes.
     expect(await stateOf(s, m.id)).toEqual({
-      state: "held",
+      state: { state: "off" },
+      running: false,
+      asked: false,
+    });
+    await stored(m.id, "starting");
+    expect(await stateOf(s, m.id)).toEqual({
+      state: { state: "starting", since },
+      running: true,
+      asked: false,
+    });
+    // The approval's own course is the approval machine's: in the registration.
+    expect((await s.humanStrategy(m.id))?.registration?.decision).toEqual({
+      status: "held",
       hold_ends: "2026-12-09T00:10:00Z",
     });
-    expect(await s.humanStrategy(m.id)).toMatchObject({ running: true });
 
-    // Applied: it runs.
-    await host.decision("applied", about, { detail: `${m.id} is live` });
-    expect(await stateOf(s, m.id)).toEqual({ state: "running" });
-
+    await stored(m.id, "running");
     const next = { ...m, title: "the next version" };
     await console_.submitManifest("agent-a", { manifest: next });
     await console_.requestEnable("agent-a", { strategy: m.id, manifest: manifestHash(next) });
-    expect(await stateOf(s, m.id)).toEqual({ state: "new_version" });
+    expect(await stateOf(s, m.id)).toEqual({
+      state: { state: "running", since },
+      running: true,
+      asked: true,
+    });
 
-    await supervisor(m.id, false, h);
-    // Taken off with the next version asked for: that request waits for approval.
-    expect(await stateOf(s, m.id)).toEqual({ state: "enable_requested" });
-    expect(await s.humanStrategy(m.id)).toMatchObject({ running: false });
+    await stored(m.id, "restarting", "2026-12-09T00:00:05Z");
+    expect(await stateOf(s, m.id)).toMatchObject({
+      state: { state: "restarting", since, restartAt: "2026-12-09T00:00:05.000Z" },
+      running: true,
+    });
+
+    await stored(m.id, "off");
+    expect(await stateOf(s, m.id)).toMatchObject({
+      state: { state: "off", since },
+      running: false,
+    });
   });
 
-  test("a second version goes from new_version to held through the console, the first still running (#48 B7)", async () => {
+  test("a second version's approval is the approval machine's; what runs stays as stored (#48 B7)", async () => {
     const s = service();
     const m = await submitted();
     const h = manifestHash(m);
@@ -893,13 +930,13 @@ describe("a strategy's state, as the human and its agent read it", () => {
     await console_.register({ registration: first, assertion: ASSERTION });
     await host.decision("applied", { strategy: m.id, registration: first.id });
     await supervisor(m.id, true, h, first.id);
-    expect(await stateOf(s, m.id)).toEqual({ state: "running" });
+    await stored(m.id, "running");
 
     const next = { ...m, title: "the second version" } as Manifest;
     const hNext = manifestHash(next);
     await console_.submitManifest("agent-a", { manifest: next });
     await console_.requestEnable("agent-a", { strategy: m.id, manifest: hNext });
-    expect(await stateOf(s, m.id)).toEqual({ state: "new_version" });
+    expect(await stateOf(s, m.id)).toMatchObject({ state: { state: "running" }, asked: true });
 
     // The human signs the second version on the console; the signer holds it.
     const second = await enableOf(next);
@@ -907,14 +944,8 @@ describe("a strategy's state, as the human and its agent read it", () => {
     await host.decision(
       "held",
       { strategy: m.id, registration: second.id },
-      {
-        hold_ends: "2026-12-09T01:00:00Z",
-      },
+      { hold_ends: "2026-12-09T01:00:00Z" },
     );
-    expect(await stateOf(s, m.id)).toEqual({
-      state: "held",
-      hold_ends: "2026-12-09T01:00:00Z",
-    });
     // Each version's approval as the approvals list reads it: the first signed and applied, the
     // second signed and held.
     const approvals = new Map(
@@ -928,13 +959,8 @@ describe("a strategy's state, as the human and its agent read it", () => {
         [hNext, "held"],
       ]),
     );
-    // The first version keeps running through the hold, until the supervisor applies the second.
-    expect(await s.humanStrategy(m.id)).toMatchObject({ running: true });
-    await supervisor(m.id, true, hNext, second.id);
-    expect(await s.humanStrategy(m.id)).toMatchObject({ running: true });
-    await host.decision("undone", { strategy: m.id, registration: second.id });
-    expect(await stateOf(s, m.id)).toEqual({ state: "taken_off" });
-    expect(await s.humanStrategy(m.id)).toMatchObject({ running: false });
+    // The first version keeps running through the hold: nothing the console derives says otherwise.
+    expect(await stateOf(s, m.id)).toMatchObject({ state: { state: "running" }, running: true });
   });
 
   test("a newer version closes the one waiting: its enable is refused and it waits no longer", async () => {
@@ -956,39 +982,6 @@ describe("a strategy's state, as the human and its agent read it", () => {
       "no request waits for this version",
     );
     await console_.register({ registration: await enableOf(next), assertion: ASSERTION });
-  });
-
-  test("taken off with nothing asked, refused with the signer's reason, undone in its hold", async () => {
-    const s = service();
-    const m = await submitted();
-    const h = manifestHash(m);
-    await supervisor(m.id, false, h);
-    expect(await stateOf(s, m.id)).toEqual({ state: "taken_off" });
-
-    const other = await submitted();
-    await console_.requestEnable("agent-a", { strategy: other.id, manifest: manifestHash(other) });
-    const signed = await enableOf(other);
-    await console_.register({ registration: signed, assertion: ASSERTION });
-    await host.decision(
-      "refused",
-      { strategy: other.id, registration: signed.id },
-      {
-        detail: "expired",
-      },
-    );
-    expect(await stateOf(s, other.id)).toEqual({ state: "refused", reason: "expired" });
-
-    // Undone in its hold after the supervisor applied it: taken off, though the row says enabled.
-    const third = await submitted();
-    const h3 = manifestHash(third);
-    await console_.requestEnable("agent-a", { strategy: third.id, manifest: h3 });
-    const undone = await enableOf(third);
-    await console_.register({ registration: undone, assertion: ASSERTION });
-    const about = { strategy: third.id, registration: undone.id };
-    await host.decision("held", about, { hold_ends: "2026-12-09T00:40:00Z" });
-    await supervisor(third.id, true, h3, undone.id);
-    await host.decision("undone", about);
-    expect(await stateOf(s, third.id)).toEqual({ state: "taken_off" });
   });
 });
 

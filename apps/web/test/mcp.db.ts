@@ -240,6 +240,7 @@ describe("an agent with a token a human issued", () => {
         env: "demo",
         running: false,
         state: { state: "draft" },
+        asked: false,
         subaccountUid: null,
         keys: null,
       },
@@ -747,7 +748,7 @@ describe("what the human rejected on the approvals page", () => {
     expect(read.versions.find((v: { hash: string }) => v.hash === approved.hash).rejected).toBe(
       null,
     );
-    expect(read.state.state).not.toBe("new_version");
+    expect(read.asked).toBe(false);
     expect(again.isError).toBe(true);
     expect(textOf(again)).toBe(
       "Refused (403): a human rejected this version; submit a new one to be reviewed",

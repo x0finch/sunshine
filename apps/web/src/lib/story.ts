@@ -4,7 +4,7 @@
 import { ENV_LABEL, envOf, type Env } from "./env";
 import { holdLeft } from "./requests";
 import { refusalText } from "./refusal";
-import type { StrategyState } from "./strategy-state";
+import type { Lifecycle } from "./lifecycle";
 
 /** Who did something: the avatar beside an activity entry. */
 export type Actor = "agent" | "human" | "signer" | "engine" | "strategy" | "venue";
@@ -154,7 +154,7 @@ export interface VersionFacts {
     enabled: boolean;
     running: boolean;
     env?: Env;
-    state: StrategyState;
+    state: Lifecycle;
     registration?: {
       action: "enable" | "disable";
       manifest: string;

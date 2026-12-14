@@ -25,6 +25,7 @@ import type { Holder, LibraryKey } from "../library.ts";
 import { manifestHash, type Manifest } from "@sunshine/signer/contracts";
 import type { CommandReply, Panel, Report } from "@sunshine/signer/contracts";
 import type { HeldRequest, Outcome } from "../requests.ts";
+import type { Lifecycle, LifecycleId } from "../lifecycle.ts";
 import type { ReportRow } from "../run-board.ts";
 import type { ItemStore } from "./db.ts";
 
@@ -38,7 +39,7 @@ export interface StrategyRow {
   itemPublicKey: string | null;
   enabled: boolean;
   approvedHash: string | null;
-  /** The registration the supervisor applied for `approvedHash` (contracts/strategy_states). */
+  /** The registration the supervisor applied for `approvedHash`. */
   approvedRegistration: string | null;
   /** The environment its last enable chose, as the engine records it; null before it did. */
   env: Env | null;
@@ -266,6 +267,8 @@ export interface ConsoleTables {
 
   /** Each strategy's latest report and its warden's heartbeat. */
   reports(): Promise<ReportRow[]>;
+  /** What runs of a strategy, as the supervisor stored it; null while it stored nothing. */
+  lifecycle(strategy: string): Promise<Lifecycle | null>;
   /** A human asked for a new report (刷新); it moves nothing, so it needs no passkey. */
   askReport(strategy: string): Promise<void>;
   /** The latest orders, one row each with its latest receipt, of one strategy or of all. */
@@ -1042,6 +1045,19 @@ export class PgConsoleTables implements ConsoleTables {
       madeAt: r.made_at === null ? null : iso(r.made_at),
       beatAt: r.beat_at === null ? null : iso(r.beat_at),
     }));
+  }
+
+  async lifecycle(strategy: string): Promise<Lifecycle | null> {
+    const [r] = await this.rows<{ state: LifecycleId; entered_at: Date; restart_at: Date | null }>(
+      "SELECT state, entered_at, restart_at FROM strategy_lifecycle WHERE strategy = $1",
+      [strategy],
+    );
+    if (r === undefined) return null;
+    return {
+      state: r.state,
+      since: iso(r.entered_at),
+      ...(r.restart_at === null ? {} : { restartAt: iso(r.restart_at) }),
+    };
   }
 
   async askReport(strategy: string): Promise<void> {

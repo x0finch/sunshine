@@ -57,8 +57,18 @@
     { "from": ["starting", "running"], "event": "key_refused", "to": "restarting" },
     { "from": ["running"], "event": "beat_lost", "to": "restarting" },
     { "from": ["restarting"], "event": "backoff_ended", "to": "starting", "guard": "runs" },
-    { "from": ["starting", "running"], "event": "newer_approval", "to": "starting", "guard": "runs" },
-    { "from": ["starting", "running"], "event": "supervisor_started", "to": "starting", "guard": "runs" },
+    {
+      "from": ["starting", "running"],
+      "event": "newer_approval",
+      "to": "starting",
+      "guard": "runs"
+    },
+    {
+      "from": ["starting", "running"],
+      "event": "supervisor_started",
+      "to": "starting",
+      "guard": "runs"
+    },
     { "from": ["starting", "running", "restarting"], "event": "withdrawn", "to": "stopping" },
     { "from": ["stopping"], "event": "stopped", "to": "off" }
   ],

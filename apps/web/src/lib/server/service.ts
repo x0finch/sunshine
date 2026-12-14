@@ -30,14 +30,8 @@ import type { LibraryKey } from "../library.ts";
 import { positionChange, type ApprovalContext } from "../approval-context.ts";
 import type { StrategyName } from "./manifests.ts";
 import { BEAT_SECS, heldContracts, reportedPositions, type LiveStrategy } from "../run-board.ts";
-import {
-  deriveState,
-  stateText,
-  runs,
-  type Decision,
-  type StateFacts,
-  type StrategyState,
-} from "../strategy-state.ts";
+import type { Decision } from "../approval-state.ts";
+import { live, unstored, type Lifecycle } from "../lifecycle.ts";
 import type {
   Assertion,
   ConsoleTables,
@@ -154,8 +148,8 @@ export function approvalHoldSecs(): number {
  */
 export function strategyJson(
   s: StrategyRow,
-  state: StrategyState,
-  running = false,
+  state: Lifecycle,
+  asked = false,
   legacy = false,
   name: string = s.id,
 ): { [key: string]: Json } {
@@ -175,9 +169,11 @@ export function strategyJson(
       subaccountUid: s.subaccountUid,
       keys:
         s.tradeKey === null || s.readKey === null ? null : { trade: s.tradeKey, read: s.readKey },
-      // As the supervisor decides it, from the same facts (contracts/strategy_states.json `runs`).
-      running,
+      // What runs of it, as the supervisor stored it (contracts/strategy_lifecycle.json).
+      running: live(state),
       state: { ...state },
+      // A version its agent asked for waits for a human's approval (the approval machine's).
+      asked,
     };
   }
   return {
@@ -189,11 +185,6 @@ export function strategyJson(
     enabled: false,
     running: false,
   };
-}
-
-/** A retired row is listed apart and never runs. */
-function stateFrom(facts: StateFacts | null): StrategyState {
-  return facts === null ? { state: "taken_off" } : deriveState(facts);
 }
 
 /** The manifest format of #77; older ones are retired. */
@@ -210,7 +201,14 @@ const DECIDED = new Set(["held", "applied", "undone", "refused"]);
 const decisionFact = (d: RegistrationRow["decision"]): Decision | null =>
   d !== null && DECIDED.has(d.status) ? (d as Decision) : null;
 
-function registrationFact(r: RegistrationRow | null): StateFacts["registration"] {
+interface RegistrationFact {
+  action: "enable" | "disable";
+  manifest: string;
+  submittedAt: string;
+  decision: Decision | null;
+}
+
+function registrationFact(r: RegistrationRow | null): RegistrationFact | null {
   const body = r?.body;
   if (r == null || !object(body)) return null;
   const decision = decisionFact(r.decision);
@@ -456,13 +454,14 @@ export class ConsoleService {
       approved: m.hash === s.approvedHash,
       rejected: rejected(refused.get(m.hash)),
     }));
-    const facts = await this.factsOf(s);
-    const state = stateFrom(facts);
+    const { state, asked, legacy } = await this.standing(s);
     const kept = (await this.t.reports()).find((r) => r.strategy === s.id);
     const name = (await this.names())[s.id]?.name;
     return {
-      ...strategyJson(s, state, facts !== null && runs(facts), facts === null, name),
+      ...strategyJson(s, state, asked, legacy, name),
       state,
+      running: live(state),
+      asked,
       versions,
       // The latest passkey-signed decision about it, for the review page's story.
       registration: registrationView(await this.t.latestRegistration(s.id)),
@@ -475,41 +474,37 @@ export class ConsoleService {
     const names = await this.names();
     return Promise.all(
       rows.map(async (s) => {
-        const facts = await this.factsOf(s);
-        const name = names[s.id]?.name;
-        return strategyJson(
-          s,
-          stateFrom(facts),
-          facts !== null && runs(facts),
-          facts === null,
-          name,
-        );
+        const { state, asked, legacy } = await this.standing(s);
+        return strategyJson(s, state, asked, legacy, names[s.id]?.name);
       }),
     );
   }
 
   /**
-   * The facts of a strategy's state: the strategy list, its requests and registration; null for
-   * a retired row, or an agent strategy with only manifests of the retired format.
+   * What runs of a strategy, as the supervisor stored it, and whether a version its agent asked
+   * for waits for approval. A retired row, or an agent strategy with only manifests of the
+   * retired format, is legacy and never runs.
    */
-  private async factsOf(s: StrategyRow): Promise<StateFacts | null> {
-    if (s.kind !== "agent") return null;
+  private async standing(
+    s: StrategyRow,
+  ): Promise<{ state: Lifecycle; asked: boolean; legacy: boolean }> {
+    const off: Lifecycle = { state: "off" };
+    if (s.kind !== "agent") return { state: off, asked: false, legacy: true };
     const stored = await this.t.manifestsOf(s.id);
     const readable = new Set(stored.filter((m) => current(m.body)).map((m) => m.hash));
-    if (stored.length > 0 && readable.size === 0) return null;
+    if (stored.length > 0 && readable.size === 0) return { state: off, asked: false, legacy: true };
     const refused = await this.rejectedManifests([...readable]);
-    // A version the human rejected is asked no longer (contracts/strategy_states.json `requests`).
-    const requests = (await this.t.enableRequests())
-      .filter((r) => r.strategy === s.id && readable.has(r.manifest) && !refused.has(r.manifest))
-      .map((r) => ({ manifest: r.manifest, requestedAt: r.requestedAt }));
+    // A version the human rejected is asked for no longer; the latest request is open while it
+    // names a version other than the approved one.
+    let latest: { manifest: string; requestedAt: string } | null = null;
+    for (const r of await this.t.enableRequests()) {
+      if (r.strategy !== s.id || !readable.has(r.manifest) || refused.has(r.manifest)) continue;
+      if (latest === null || Date.parse(r.requestedAt) > Date.parse(latest.requestedAt)) latest = r;
+    }
     return {
-      enabled: s.enabled,
-      approved: s.approvedHash,
-      requests,
-      registration: registrationFact(await this.t.latestRegistration(s.id)),
-      approval: decisionFact(
-        s.approvedRegistration === null ? null : await this.t.decisionOn(s.approvedRegistration),
-      ),
+      state: (await this.t.lifecycle(s.id)) ?? unstored(s.approvedHash),
+      asked: latest !== null && latest.manifest !== s.approvedHash,
+      legacy: false,
     };
   }
 
@@ -946,18 +941,14 @@ export class ConsoleService {
   // The run board ---------------------------------------------------------------------------
 
   /** A strategy put live, with its warden's heartbeat interval. */
-  private async live(s: StrategyRow): Promise<LiveStrategy> {
-    const facts = await this.factsOf(s);
-    const running = facts !== null && runs(facts);
-    const state = stateFrom(facts);
+  private async liveRow(s: StrategyRow): Promise<LiveStrategy> {
+    const { state } = await this.standing(s);
     return {
       id: s.id,
       env: envOf(s.env),
-      running,
-      waiting: running ? null : stateText(state),
+      lifecycle: state,
       beatSecs: BEAT_SECS,
       version: s.approvedHash,
-      held: state.state === "held",
     };
   }
 
@@ -966,12 +957,12 @@ export class ConsoleService {
    * latest report and heartbeat.
    */
   async runBoard(now: Date = new Date()) {
-    // Live strategies, and those the signer holds in an approval's hold: a version waiting for
-    // review is listed under what needs the human, not as a row.
+    // Strategies put live, and any the supervisor still runs: a version waiting for review is
+    // listed under what needs the human, not as a row.
     const agents = (await this.t.strategies()).filter((s) => s.kind === "agent");
     const [strategies, reports, names] = await Promise.all([
-      Promise.all(agents.map((s) => this.live(s))).then((all) =>
-        all.filter((l, i) => agents[i].enabled || l.held),
+      Promise.all(agents.map((s) => this.liveRow(s))).then((all) =>
+        all.filter((l, i) => agents[i].enabled || live(l.lifecycle)),
       ),
       this.t.reports(),
       this.names(),
