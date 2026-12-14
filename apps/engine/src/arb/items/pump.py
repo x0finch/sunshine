@@ -12,10 +12,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Protocol
 
-from arb.items.client import ItemState
-
-# The item never reached the venue, or the venue refused it.
-_REFUSED = frozenset({"rejected", "expired", "voided"})
+from arb.items.client import NEVER_PLACED, ItemState
 
 
 @dataclass(frozen=True)
@@ -62,7 +59,7 @@ class ReceiptPump:
             if state.status == "canceled":
                 seen.done = True
                 events.canceled(order_id)
-            elif state.status in _REFUSED:
+            elif state.status in NEVER_PLACED:
                 seen.done = True
                 events.rejected(order_id, state.detail or state.status or "")
             elif state.status == "filled":

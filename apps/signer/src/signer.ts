@@ -120,7 +120,13 @@ interface Registration {
   state: SnapshotFrom<typeof registrationMachine>;
 }
 
-const FINAL: ReadonlySet<string> = new Set(["filled", "canceled", "rejected", "expired", "voided"]);
+// An order's final states are named by the receipt that ends it (contracts/receipt_statuses.json
+// `final`), so the machine is the one list of them.
+const FINAL: ReadonlySet<string> = new Set(
+  Object.entries(orderMachine.config.states ?? {})
+    .filter(([, s]) => s.type === "final")
+    .map(([name]) => name),
+);
 
 /** Larger records are kept only as their size: a flood of them cannot fill the database. */
 export const MAX_RECORD_BYTES = 16 * 1024;

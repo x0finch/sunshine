@@ -212,27 +212,6 @@ export const KIND_WORD: Record<string, string> = {
   cancel: "撤单",
 };
 
-/** A signer receipt's status, as the run pages name it. */
-export const RECEIPT_WORD: Record<string, string> = {
-  accepted: "已签名",
-  rejected: "被拒",
-  sent: "已发送",
-  working: "挂单中",
-  filled: "已成交",
-  canceled: "已撤单",
-  expired: "已过期",
-  voided: "已撤回",
-  held: "暂缓",
-  applied: "已生效",
-  undone: "已撤销",
-  refused: "被拒",
-  chain_head: "链头",
-  // Steps before the signer's receipts, in an order's timeline.
-  requested: "已请求",
-  submitted: "已提交",
-  rejected_by_human: "你已拒绝",
-};
-
 /** A heartbeat in words: how long ago the host last published. */
 export function beatText(h: Heartbeat): string {
   if (h.ageSecs === null) return "—";

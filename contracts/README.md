@@ -29,6 +29,13 @@ store. All three must agree byte for byte.
   derives it in `apps/web/src/lib/approval-state.ts`; `vectors/approval_state.json` holds the
   cases it reproduces.
 
+- `receipt_statuses.json`: what each status a signer receipt carries means, with its one Chinese
+  label and whether the console marks it as a refusal; for an order status, whether it is final,
+  at the venue, or never placed. The signer's order machine ends only in the final ones
+  (`apps/signer/test/order.test.ts`), the engine's and the strategy process's groupings are
+  checked against it (`apps/engine/tests/test_receipt_statuses.py`), and the console names
+  every receipt through `apps/web/src/lib/receipt-status.ts`.
+
 The approval a human signs with a passkey (P-256, WebAuthn) is a separate record, not yet
 defined here.
 

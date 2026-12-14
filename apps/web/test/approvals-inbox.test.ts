@@ -183,6 +183,30 @@ describe("an order's page", () => {
     ]);
   });
 
+  test("tells of a part fill while the order rests at the venue", () => {
+    const working = facts([
+      { status: "accepted", ts: ago(30_000) },
+      { status: "sent", ts: ago(20_000) },
+      { status: "working", ts: ago(10_000), fill: { size: "5", avg_price: "0.0155" } },
+    ]);
+    expect(orderActivity(working, NAME).at(-1)).toMatchObject({
+      who: "OKX",
+      what: "部分成交 5 张 @ 0.0155",
+    });
+  });
+
+  test("a cancel the signer let through was approved by no one and has no hold", () => {
+    const cancel = {
+      ...facts([{ status: "accepted", ts: ago(1_000) }]),
+      body: { ...order(7).body, action: { kind: "cancel", parent: "x" } },
+    };
+    expect(orderStage(cancel, NOW)).toEqual({ kind: "sending" });
+    expect(orderActivity(cancel, NAME).at(-1)).toMatchObject({
+      who: "签名机",
+      what: "核验通过，撤单无需批准",
+    });
+  });
+
   test("can be undone only in its hold", () => {
     expect(orderStage(facts([{ status: "accepted", ts: ago(4_000) }]), NOW)).toEqual({
       kind: "held",

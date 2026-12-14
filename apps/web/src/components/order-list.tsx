@@ -3,10 +3,9 @@ import { Instrument } from "@/components/instrument";
 import { Empty } from "@/components/page";
 import { Muted, PHONE, Table, Td, Tr } from "@/components/table";
 import { ago } from "@/lib/ago";
-import { KIND_WORD, RECEIPT_WORD, SIDE_WORD } from "@/lib/run-board";
+import { isRefusal, statusWord } from "@/lib/receipt-status";
+import { KIND_WORD, SIDE_WORD } from "@/lib/run-board";
 import type { RecentOrder } from "@/lib/server/tables";
-
-const REFUSED = new Set(["rejected", "refused"]);
 
 /** What the order trades: side, size and price, as one line. */
 export function trade(o: RecentOrder): string {
@@ -46,9 +45,7 @@ export function OrderList(props: { label: string; orders: RecentOrder[]; now: nu
             </span>
           </Td>
           <Td className={PHONE.side}>
-            <Badge tone={REFUSED.has(o.status) ? "danger" : "neutral"}>
-              {RECEIPT_WORD[o.status] ?? o.status}
-            </Badge>
+            <Badge tone={isRefusal(o.status) ? "danger" : "neutral"}>{statusWord(o.status)}</Badge>
           </Td>
           <Td className={PHONE.hidden}>
             {o.fill === null ? (

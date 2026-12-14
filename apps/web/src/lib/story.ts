@@ -2,6 +2,7 @@
 // Linear's issue page): where it stands now in a word, and its activity, who did what and when.
 // Everything here is read from rows the console already has; nothing is stored for it.
 import { ENV_LABEL, envOf, type Env } from "./env";
+import { statusWord, type ReceiptStatus } from "./receipt-status";
 import { holdLeft } from "./requests";
 import { refusalText } from "./refusal";
 import type { StrategyState } from "./strategy-state";
@@ -57,9 +58,11 @@ export function orderStage(o: OrderFacts, now: number): OrderStage {
       ? { kind: "done", word: "已过期", tone: "closed" }
       : { kind: "waiting" };
   }
-  switch (last.status) {
+  switch (last.status as ReceiptStatus) {
     case "accepted": {
       if (o.undone) return { kind: "done", word: "已撤销", tone: "closed" };
+      // A cancel needs no one's approval, so it has no hold: it goes to the venue at once.
+      if (isCancel(o)) return { kind: "sending" };
       const left = holdLeft(last.ts, o.holdSecs, now);
       return left > 0 ? { kind: "held", left } : { kind: "sending" };
     }
@@ -67,17 +70,12 @@ export function orderStage(o: OrderFacts, now: number): OrderStage {
     case "working":
       return { kind: "done", word: "已下单", tone: "moving" };
     case "filled":
-      return { kind: "done", word: `已成交${fillWord(last.fill)}`, tone: "done" };
-    case "canceled":
-      return { kind: "done", word: "已撤单", tone: "closed" };
-    case "expired":
-      return { kind: "done", word: "已过期", tone: "closed" };
-    case "voided":
-      return { kind: "done", word: "已撤销", tone: "closed" };
+      return { kind: "done", word: `${statusWord("filled")}${fillWord(last.fill)}`, tone: "done" };
     case "rejected":
       return { kind: "done", word: refusalText(last.detail).text, tone: "closed" };
     default:
-      return { kind: "done", word: last.status, tone: "closed" };
+      // canceled, expired, voided: final, and named as everywhere else.
+      return { kind: "done", word: statusWord(last.status), tone: "closed" };
   }
 }
 
@@ -95,31 +93,43 @@ export function orderTone(s: OrderStage): Tone {
   return "moving";
 }
 
+const isCancel = (o: OrderFacts) =>
+  (o.body.action as { kind?: unknown } | undefined)?.kind === "cancel";
+
+/** Who did what, by one of the signer's receipts on the order; null for one about no order. */
+function receiptActivity(r: OrderReceipt, cancel: boolean): Omit<Activity, "at"> | null {
+  switch (r.status as ReceiptStatus) {
+    case "accepted":
+      return cancel
+        ? { actor: "signer", who: "签名机", what: "核验通过，撤单无需批准" }
+        : { actor: "human", who: "你", what: "用通行密钥批准" };
+    case "sent":
+      return { actor: "signer", who: "签名机", what: "下单到 OKX" };
+    case "working":
+      return { actor: "venue", who: "OKX", what: `部分成交${fillWord(r.fill)}` };
+    case "filled":
+      return { actor: "venue", who: "OKX", what: `成交${fillWord(r.fill)}` };
+    case "canceled":
+      return { actor: "venue", who: "OKX", what: "撤单" };
+    case "voided":
+      return { actor: "signer", who: "签名机", what: "作废了这张单" };
+    case "expired":
+      return { actor: "signer", who: "签名机", what: "这张单已过期" };
+    case "rejected":
+      return { actor: "signer", who: "签名机", what: `拒绝了：${refusalText(r.detail).text}` };
+    default:
+      return null;
+  }
+}
+
 /** The order's activity: the strategy's request, the human, the signer and the venue. */
 export function orderActivity(o: OrderFacts, strategy: string): Activity[] {
   const list: Activity[] = [
     { actor: "strategy", who: strategy, what: "提交了这张单", at: o.submittedAt },
   ];
   for (const r of o.receipts) {
-    if (r.status === "accepted")
-      list.push({ actor: "human", who: "你", what: "用通行密钥批准", at: r.ts });
-    else if (r.status === "sent")
-      list.push({ actor: "signer", who: "签名机", what: "下单到 OKX", at: r.ts });
-    else if (r.status === "filled")
-      list.push({ actor: "venue", who: "OKX", what: `成交${fillWord(r.fill)}`, at: r.ts });
-    else if (r.status === "canceled")
-      list.push({ actor: "venue", who: "OKX", what: "撤单", at: r.ts });
-    else if (r.status === "voided")
-      list.push({ actor: "signer", who: "签名机", what: "作废了这张单", at: r.ts });
-    else if (r.status === "expired")
-      list.push({ actor: "signer", who: "签名机", what: "这张单已过期", at: r.ts });
-    else if (r.status === "rejected")
-      list.push({
-        actor: "signer",
-        who: "签名机",
-        what: `拒绝了：${refusalText(r.detail).text}`,
-        at: r.ts,
-      });
+    const one = receiptActivity(r, isCancel(o));
+    if (one !== null) list.push({ ...one, at: r.ts });
   }
   if (o.undone) list.push({ actor: "human", who: "你", what: "撤销了批准", at: null });
   if (o.rejected !== null)

@@ -66,8 +66,11 @@ from sunshine.link import (
 )
 from sunshine.wire import DECISIONS, DRY_RUN_ORDER_ID, RETRY
 
-# A receipt saying the signer sent the item to the venue, or the venue has it.
+# How a receipt's status groups, per contracts/receipt_statuses.json; hosted code cannot import
+# the service's copy, so the tests hold this one to the contract. At the venue: the signer sent
+# the item, or the venue has it. Never placed: it ended without reaching the venue.
 AT_VENUE = frozenset({"sent", "working"})
+NEVER_PLACED = frozenset({"rejected", "expired", "voided"})
 
 log = logging.getLogger(__name__)
 
@@ -410,7 +413,7 @@ class WardenExecutionClient(ExecutionClient):
                 followed.replaces = None
                 continue
             replaced = followed.replaces
-            if replaced is not None and status in ("rejected", "voided", "expired"):
+            if replaced is not None and status in NEVER_PLACED:
                 # The new price never reached the venue: the order there is still the one it
                 # would have replaced, at its own price.
                 log.warning(f"{order_id}: its reprice ended {status} ({detail}); the order stays")

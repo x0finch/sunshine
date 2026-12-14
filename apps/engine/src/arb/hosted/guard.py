@@ -30,7 +30,7 @@ from arb.core.types import (
     new_request_id,
 )
 from arb.hosted.desk import OWN_PREFIX
-from arb.items.client import FINAL, ItemState, Written
+from arb.items.client import AT_VENUE, FINAL, ItemState, Written
 from arb.risk.gate import Rejection
 from arb.risk.router import Routed
 
@@ -43,7 +43,6 @@ SETTLE = timedelta(seconds=10)
 # the signing machine may hold for a human. One not sent yet is never repriced, so a human
 # approving it never has it voided under them.
 REPRICE_EVERY = timedelta(seconds=30)
-AT_VENUE = frozenset({"sent", "working"})
 # A problem the warden cannot fix alone is said once, then again at this pace while it lasts.
 REMIND_EVERY = timedelta(minutes=15)
 # How many of the strategy's latest items are read for its fills and working closes; an

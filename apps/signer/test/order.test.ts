@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vite-plus/test";
 import { initialTransition, transition } from "xstate";
 import type { SnapshotFrom } from "xstate";
@@ -166,5 +167,35 @@ describe("order machine", () => {
     );
     expect(state.value).toBe("rejected");
     expect(effects.filter((e) => e === "place")).toHaveLength(1);
+  });
+});
+
+describe("the order machine and contracts/receipt_statuses.json", () => {
+  const contract = JSON.parse(
+    readFileSync(new URL("../../../contracts/receipt_statuses.json", import.meta.url), "utf8"),
+  ) as { statuses: { id: string; of: string; final?: boolean }[] };
+  const orders = contract.statuses.filter((s) => s.of === "order");
+
+  it("ends an order only in a state named by a final receipt status", () => {
+    const finals = Object.entries(orderMachine.config.states ?? {})
+      .filter(([, s]) => s.type === "final")
+      .map(([name]) => name);
+    expect(new Set(finals)).toEqual(new Set(orders.filter((s) => s.final).map((s) => s.id)));
+  });
+
+  it("writes only the order statuses the contract defines", () => {
+    const written = new Set<string>();
+    const walk = (node: unknown): void => {
+      if (Array.isArray(node)) return node.forEach(walk);
+      if (node === null || typeof node !== "object") return;
+      const n = node as { type?: unknown; params?: unknown };
+      if (n.type === "receipt" && typeof n.params === "object" && n.params !== null)
+        written.add((n.params as { status: string }).status);
+      Object.values(node).forEach(walk);
+    };
+    walk(orderMachine.config);
+    // Statuses chosen at run time (a function's params) are checked by the cases above.
+    expect([...written].every((s) => orders.some((o) => o.id === s))).toBe(true);
+    expect(written.size).toBeGreaterThan(0);
   });
 });
