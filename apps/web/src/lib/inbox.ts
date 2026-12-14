@@ -9,7 +9,7 @@ import { holdLeft } from "./requests";
 import { orderNo } from "./short-code";
 import type { HeldItem, RecentOrder } from "./server/tables";
 import { orderStage, orderTone, type Actor, type OrderReceipt, type Tone } from "./story";
-import { waits } from "./waiting";
+import { signed, waits } from "./waiting";
 import { KIND_WORD, SIDE_WORD } from "./run-board";
 
 export type InboxTab = "orders" | "strategies";
@@ -35,6 +35,9 @@ export interface InboxItem {
 /** What a person calls a strategy, from the names the console keeps; its id until it has one. */
 export type Names = Record<string, { name: string } | undefined>;
 
+const holdLeftOf = (ends: string | undefined, now: number) =>
+  ends === undefined ? 0 : Math.max(0, Math.ceil((Date.parse(ends) - now) / 1000));
+
 const nameOf = (names: Names, id: string) => names[id]?.name ?? id;
 
 /** The strategy versions agents asked for: those waiting first, then the rest. */
@@ -58,19 +61,26 @@ export function versionItems(
       title: r.name,
       when: ago(r.requestedAt, now),
     };
-    const state = r.state;
-    // The newest version, approved: the signer holds it, then the engine starts it.
-    if (r.latest && !r.rejected && state?.state === "held") {
-      const ends = state.hold_ends;
-      const left = ends === undefined ? 0 : Math.max(0, Math.ceil((Date.parse(ends) - now) / 1000));
+    // Only how its approval went: whether the strategy then runs is the run page's to say.
+    const decision = r.approval?.decision ?? null;
+    const left = decision?.status === "held" ? holdLeftOf(decision.hold_ends, now) : 0;
+    if (r.rejected) {
+      history.push({ ...base, line: "已拒绝", tone: null, unread: false });
+    } else if (signed(r) && left > 0) {
       waiting.push({
         ...base,
-        line: left > 0 ? `你已批准，${left} 秒后放行` : "启动中",
+        line: `你已批准，${left} 秒内可撤销`,
         tone: "moving",
         unread: false,
       });
-    } else if (r.live && !r.rejected && state?.state !== "running") {
-      waiting.push({ ...base, line: "启动中", tone: "moving", unread: false });
+    } else if (signed(r)) {
+      const line =
+        decision?.status === "undone"
+          ? "已撤销"
+          : decision?.status === "refused"
+            ? "签名机拒绝"
+            : "已批准";
+      history.push({ ...base, line, tone: null, unread: false });
     } else if (one?.state === "无法读取") {
       (waits(r) ? waiting : history).push({
         ...base,
@@ -86,13 +96,7 @@ export function versionItems(
         unread: true,
       });
     } else {
-      const line = r.rejected
-        ? "已拒绝"
-        : r.live
-          ? "已上线"
-          : r.version !== null
-            ? `已被 v${r.version + 1} 取代`
-            : "已关闭";
+      const line = r.version === null ? "已关闭" : `已被 v${r.version + 1} 取代`;
       history.push({ ...base, line, tone: null, unread: false });
     }
   }

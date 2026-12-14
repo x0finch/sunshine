@@ -584,7 +584,11 @@ export class ConsoleService {
       (await this.t.strategies()).filter((s) => s.enabled).map((s) => [s.id, s.approvedHash]),
     );
     const [requests, order] = await Promise.all([this.t.enableRequests(), this.versions()]);
-    const refused = await this.rejectedManifests([...new Set(requests.map((r) => r.manifest))]);
+    const manifests = [...new Set(requests.map((r) => r.manifest))];
+    const [refused, signed] = await Promise.all([
+      this.rejectedManifests(manifests),
+      this.t.enableDecisions(manifests),
+    ]);
     return requests.map((r) => {
       const versions = order.get(r.strategy) ?? [];
       const at = versions.indexOf(r.manifest);
@@ -593,6 +597,8 @@ export class ConsoleService {
         live: approved.get(r.strategy) === r.manifest,
         // A version the human rejected is asked no longer; the approvals list shows it so.
         rejected: refused.has(r.manifest),
+        // The human signed an enable for it: what the signer said of it, null while silent.
+        approval: signed.has(r.manifest) ? { decision: signed.get(r.manifest) ?? null } : null,
         // A newer version closes the older ones: only the newest submitted is still open.
         latest: at !== -1 && at === versions.length - 1,
         version: at === -1 ? null : at + 1,

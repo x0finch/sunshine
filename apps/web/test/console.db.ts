@@ -915,6 +915,19 @@ describe("a strategy's state, as the human and its agent read it", () => {
       state: "held",
       hold_ends: "2026-12-09T01:00:00Z",
     });
+    // Each version's approval as the approvals list reads it: the first signed and applied, the
+    // second signed and held.
+    const approvals = new Map(
+      (await s.enableRequests())
+        .filter((r) => r.strategy === m.id)
+        .map((r) => [r.manifest, r.approval?.decision?.status]),
+    );
+    expect(approvals).toEqual(
+      new Map([
+        [h, "applied"],
+        [hNext, "held"],
+      ]),
+    );
     // The first version keeps running through the hold, until the supervisor applies the second.
     expect(await s.humanStrategy(m.id)).toMatchObject({ running: true });
     await supervisor(m.id, true, hNext, second.id);

@@ -6,6 +6,11 @@ import type { Json } from "./json";
 import { hosted, readManifest } from "./manifest";
 import type { StrategyState } from "./strategy-state";
 
+/** What the signer said of the latest enable a human signed for a version; null while silent. */
+export interface Approval {
+  decision: { status: string; detail?: string; hold_ends?: string } | null;
+}
+
 export interface EnableRequest {
   strategy: string;
   manifest: string;
@@ -26,6 +31,8 @@ export interface EnableRequest {
   live: boolean;
   /** A human rejected the version. */
   rejected: boolean;
+  /** The human signed an enable for it; null while nobody has. */
+  approval?: Approval | null;
   /** The strategy's state now, and whether its processes run. */
   state: StrategyState | null;
   running: boolean;

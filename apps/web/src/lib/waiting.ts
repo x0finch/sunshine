@@ -12,8 +12,11 @@ export function overtaken(r: EnableRequest): boolean {
   return !r.latest;
 }
 
-/** Whether the version still waits for the human: the newest, not live, not rejected. */
-export const waits = (r: EnableRequest): boolean => !overtaken(r) && !r.live && !r.rejected;
+/** Whether the human signed an enable for the version (an old live one counts as signed). */
+export const signed = (r: EnableRequest): boolean => (r.approval ?? null) !== null || r.live;
+
+/** Whether the version still waits for the human: the newest, neither signed nor rejected. */
+export const waits = (r: EnableRequest): boolean => !overtaken(r) && !signed(r) && !r.rejected;
 
 export function waitingCount(orders: readonly unknown[], requests: readonly EnableRequest[]) {
   return orders.length + requests.filter(waits).length;
