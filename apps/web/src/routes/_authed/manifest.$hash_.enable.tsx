@@ -81,7 +81,13 @@ function Enable() {
         await submitRegistration({
           data: { registration: registration as unknown as { [key: string]: Json }, assertion },
         });
-        await navigate({ to: "/manifest/$hash", params: { hash }, search: { after: 1 } });
+        // Replace the form in history: Back after signing must not offer the same enable again.
+        await navigate({
+          to: "/manifest/$hash",
+          params: { hash },
+          search: { after: 1 },
+          replace: true,
+        });
       },
       "connecting",
     );

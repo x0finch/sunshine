@@ -267,3 +267,52 @@ describe("a tighten-only signer and a working order (#48 B1)", () => {
     expect(w.statuses(cancel).at(-1)).not.toBe("rejected");
   });
 });
+
+describe("a cancel cut short by a crash", () => {
+  it("is sent again after the signer's database is lost, with no hold and no query", async () => {
+    const s = w.signer();
+    await s.start();
+    const working = w.open();
+    w.approve(working);
+    await s.tick();
+    const cancel = w.submit({ kind: "cancel", parent: working });
+    const dying = new FakeVenue();
+    dying.query = (ref) => w.venue.query(ref);
+    dying.cancel = async () => {
+      throw new Error("process killed");
+    };
+    const s1 = w.signer({ venue: dying });
+    await s1.start();
+    await expect(s1.tick()).rejects.toThrow("process killed");
+    expect(w.statuses(cancel)).toEqual(["accepted"]);
+    await lose();
+    const before = w.venue.calls.length;
+    const lost = w.signer();
+    await lost.start();
+    expect(w.venue.calls.slice(before)).toContain(`cancel ${clientOrderId(working)}`);
+    expect(lost.statusOf(cancel)).not.toBe("holding");
+  });
+});
+
+describe("a rebuild cut short", () => {
+  it("starts again after a crash, without taking the items it had for new", async () => {
+    const s = w.signer();
+    await s.start();
+    const working = w.open();
+    w.approve(working);
+    await s.tick();
+    expect(w.statuses(working)).toEqual(["accepted", "sent"]);
+    await lose();
+    const itemsAfter = w.store.itemsAfter.bind(w.store);
+    w.store.itemsAfter = async () => {
+      throw new Error("item store blip");
+    };
+    await expect(w.signer().start()).rejects.toThrow("item store blip");
+    w.store.itemsAfter = itemsAfter;
+    const again = w.signer();
+    await again.start();
+    await again.tick();
+    expect(again.tightenOnly).toMatch(/lost/);
+    expect(w.statuses(working)).toEqual(["accepted", "sent"]);
+  });
+});

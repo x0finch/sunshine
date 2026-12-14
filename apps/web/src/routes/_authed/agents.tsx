@@ -16,6 +16,7 @@ import { ago } from "@/lib/ago";
 import { createAgent, listAgents, renewAgent, revokeAgent } from "@/lib/server/agent-fns";
 import type { Identity } from "@/lib/server/agents";
 import { useAction } from "@/lib/use-action";
+import { useClock } from "@/lib/use-clock";
 import { head } from "@/lib/titles";
 
 export const Route = createFileRoute("/_authed/agents")({
@@ -95,9 +96,12 @@ function Agents() {
   const [scopes, setScopes] = useState(DEFAULT_SCOPES);
   const action = useAction();
   // Fixed while the page is open, so the server's markup and the browser's agree.
-  const [now] = useState(() => Date.now());
+  const now = useClock();
 
-  const close = () => setOpen(null);
+  const close = () => {
+    action.dismiss();
+    setOpen(null);
+  };
 
   const create = () =>
     action.run(

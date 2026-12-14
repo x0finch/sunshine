@@ -3,7 +3,14 @@
 // tighten-only stopped is not sent afterwards.
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 import { bodyHash } from "../src/codec.ts";
-import { SignerResumes, type ResumeStore, type StoredResume } from "../src/resume.ts";
+import { transition } from "xstate";
+import {
+  resumeMachine,
+  SignerResumes,
+  type ResumeEvent,
+  type ResumeStore,
+  type StoredResume,
+} from "../src/resume.ts";
 import type { Signer } from "../src/signer.ts";
 import { DbVault } from "../src/vault.ts";
 import { freshStateDb } from "./helpers/state.ts";
@@ -225,4 +232,35 @@ describe("a resume of the signer", () => {
     expect(w.statuses(open)).toEqual(before);
     expect(w.venue.placed()).toEqual(placedBefore);
   });
+});
+
+describe("a resume request's machine", () => {
+  // Every way a request can go: each ends in a final state, marked used once (refuse or end).
+  const paths: ResumeEvent[][] = [
+    [{ type: "REFUSED", reason: "expired" }],
+    [{ type: "VERIFIED" }, { type: "RELEASE" }],
+    [{ type: "VERIFIED" }, { type: "UNDO", where: "Telegram" }],
+    [{ type: "VERIFIED" }, { type: "UNDO", where: "the console" }],
+    [{ type: "VERIFIED" }, { type: "EXPIRE" }],
+    [{ type: "VERIFIED" }, { type: "DECLINE", reason: "the signer is halted" }],
+  ];
+  it.each(paths.map((p) => [p.map((e) => e.type).join(" > "), p] as const))(
+    "%s ends once",
+    (_, path) => {
+      let state = resumeMachine.resolveState({ value: "received" });
+      const ends: string[] = [];
+      for (const event of path) {
+        const [next, actions] = transition(resumeMachine, state, event);
+        state = next;
+        ends.push(
+          ...actions.filter((a) => a.type === "end" || a.type === "refuse").map((a) => a.type),
+        );
+      }
+      expect(state.status).toBe("done");
+      expect(ends).toHaveLength(1);
+      // Nothing moves a request that ended.
+      const [after, more] = transition(resumeMachine, state, { type: "RELEASE" });
+      expect([after.value, more.length]).toEqual([state.value, 0]);
+    },
+  );
 });

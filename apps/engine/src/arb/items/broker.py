@@ -9,9 +9,37 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from decimal import Decimal
+from typing import Protocol
 
 from arb.items.client import FINAL, ItemClient, ItemState, Written, decimal_text
 from arb.orders import Intent, OrderIntent, new_request_id
+
+
+class Chained(Protocol):
+    def replacing(self, parent: str) -> list[Written]: ...
+    def states(self) -> Mapping[str, ItemState]: ...
+
+
+def chain(orders: Chained, first: Written) -> list[Written]:
+    """An item and the reprices placed in its place, oldest first: the last one stands for the
+    order at the venue. A reprice the signing machine finished with without sending it replaced
+    nothing; its parent still stands. The desk, the guard and a cancel of everything all read
+    an order's chain here, so they cannot disagree on which item is working."""
+    states = orders.states()
+    out = [first]
+    while True:
+        placed = [
+            r
+            for r in orders.replacing(out[-1].id)
+            if r.id not in states or not states[r.id].never_placed()
+        ]
+        if not placed:
+            return out
+        out.append(placed[-1])
+
+
+# How many of the strategy's latest orders a cancel of everything looks through.
+CANCEL_ALL_ITEMS = 1000
 
 
 @dataclass(frozen=True)
@@ -26,7 +54,8 @@ class SignerBroker:
         self._client = client
         self._live: set[str] = set()
         self._orders: dict[str, SentOrder] = {}
-        self._states: dict[str, ItemState] = {}
+        # None until the receipts were read once: an empty read and no read are not the same.
+        self._states: dict[str, ItemState] | None = None
 
     def submit_limit(self, intent: OrderIntent) -> str:
         order = {
@@ -65,8 +94,18 @@ class SignerBroker:
         self._client.submit({"kind": "cancel", "parent": order_id}, request_id or new_request_id())
 
     def cancel_all(self) -> None:
-        self.refresh()
-        for item in sorted(self._live):
+        """Cancels every order of the strategy still able to fill: those this process sent,
+        and, after a restart, those the item store holds from before it."""
+        states = self.refresh()
+        standing = set(self._live)
+        for written in self._client.history(CANCEL_ALL_ITEMS):
+            if written.action["kind"] not in ("open", "close"):
+                continue
+            last = chain(self, written)[-1].id
+            state = states.get(last)
+            if state is None or state.status not in FINAL:
+                standing.add(last)
+        for item in sorted(standing):
             self.cancel(item)
 
     # -- orders already in the item store ---------------------------------------------------
@@ -86,7 +125,11 @@ class SignerBroker:
 
     def states(self) -> Mapping[str, ItemState]:
         """What the receipts said of each item at the last refresh."""
-        return self._states
+        return self._states or {}
+
+    def read(self) -> bool:
+        """Whether the receipts have been read since this process started."""
+        return self._states is not None
 
     def adopt(self, written: Written) -> None:
         """Count an order found in the item store that this process did not hear it wrote.
@@ -125,6 +168,6 @@ class SignerBroker:
             sent = self._orders.get(item)
             if sent is None or sent.side != "sell":
                 continue
-            state = self._states.get(item)
+            state = self.states().get(item)
             total += sent.size - (Decimal(state.filled) if state else Decimal(0))
         return total

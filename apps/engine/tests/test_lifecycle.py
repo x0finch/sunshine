@@ -7,12 +7,14 @@ from __future__ import annotations
 
 import itertools
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
+from arb.supervisor.__main__ import StrategyProcesses
 from arb.supervisor.lifecycle import (
     CONTRACT,
     TRANSITIONS,
@@ -200,6 +202,49 @@ def test_a_crashed_process_restarts_after_its_backoff_and_backs_off_further_each
     assert loop.tick() == "restarting"
     r = loop.tables.current[SID]
     assert r.restart_at == loop.now[0] + timedelta(seconds=5)
+
+
+@dataclass
+class RefusingHosted:
+    """A machine that cannot confine hosted code: every start starts nothing."""
+
+    def is_hosted(self, strategy: Strategy) -> bool:
+        return True
+
+    def start(self, strategy: Strategy) -> str | None:
+        return "hosted mode refused: no cgroups"
+
+    def stop(self, strategy: str) -> None:
+        pass
+
+
+def test_a_strategy_this_machine_refuses_to_start_backs_off_instead_of_waiting_forever(
+    w: World,
+) -> None:
+    nothing = SimpleNamespace(exited=lambda _: None, stop=lambda _: None)
+    procs = StrategyProcesses(nothing, RefusingHosted(), nothing, lambda _: None, {}, {})  # type: ignore[arg-type]
+    loop = Loop(w, procs=procs)  # type: ignore[arg-type]
+    approve(w, manifest())
+    assert loop.tick() == "starting"
+    # Nothing runs, so no heartbeat will come: the refusal is told as an exit.
+    assert loop.tick() == "restarting"
+    assert loop.tables.moves[-1].detail == "not started: hosted mode refused: no cgroups"
+    loop.later(5)
+    assert loop.tick() == "starting"
+    assert loop.tick() == "restarting"
+
+
+def test_a_stop_cut_short_by_a_supervisor_restart_is_finished_on_the_next_pass(
+    loop: Loop,
+) -> None:
+    running(loop)
+    # The supervisor stored stopping and died before it stored off.
+    record = loop.tables.current[SID]
+    loop.tables.current[SID] = replace(record, state="stopping")
+    loop.boot()
+    assert loop.tick() == "off"
+    assert loop.take_calls() == [("stop", SID)]
+    assert loop.moves()[-1] == ("stopping", "off", "stopped")
 
 
 def test_a_lost_heartbeat_restarts_the_strategy(loop: Loop) -> None:

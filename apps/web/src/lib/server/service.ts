@@ -277,6 +277,7 @@ export type OrderStory = PendingItem & {
   rejected: Rejected | null;
   receipts: ReceiptRow[];
   undone: boolean;
+  approved: boolean;
   holdSecs: number;
   now: string;
   strategy: {
@@ -609,10 +610,11 @@ export class ConsoleService {
     if (!HASH.test(item)) throw bad("bad item id");
     const found = await this.t.item(item);
     if (found === null) return null;
-    const [[refused], receipts, held] = await Promise.all([
+    const [[refused], receipts, held, approved] = await Promise.all([
       this.t.rejections("item", [item]),
       this.t.receiptsOf([item]),
       this.t.heldItems(),
+      this.t.approved(item),
     ]);
     const id = typeof found.body.strategy === "string" ? found.body.strategy : null;
     const s = id === null ? null : await this.strategy(id);
@@ -634,6 +636,7 @@ export class ConsoleService {
       rejected: rejected(refused),
       receipts: receipts.filter((r) => r.item === item),
       undone: held.find((h) => h.id === item)?.undone ?? false,
+      approved,
       holdSecs: approvalHoldSecs(),
       now: now.toISOString(),
       strategy,
@@ -676,6 +679,7 @@ export class ConsoleService {
     const item = payload.item;
     if (typeof item !== "string" || !HASH.test(item)) throw bad("bad item id");
     const clean = assertion(payload.assertion);
+    if (await this.t.approved(item)) throw bad("already approved");
     const found = await this.getPending(item);
     if (found === null) throw notFound(item);
     if (found.rejected !== null) throw forbidden("a human rejected this item");
@@ -692,10 +696,10 @@ export class ConsoleService {
     const item = payload.item;
     if (typeof item !== "string" || !HASH.test(item)) throw bad("bad item id");
     const reason = rejectionReason(payload.reason);
+    if (await this.t.approved(item)) throw bad("already approved");
     const found = await this.getPending(item);
     if (found === null) throw notFound(item);
     if (found.rejected !== null) throw bad("already rejected");
-    if (await this.t.approved(item)) throw bad("already approved");
     if (!(await this.t.insertRejection("item", item, reason, user))) {
       throw bad("already rejected");
     }
@@ -984,7 +988,16 @@ export class ConsoleService {
   /** The latest orders of every strategy, or of one, for the run pages. */
   async recentOrders(strategy?: string): Promise<RecentOrder[]> {
     if (strategy !== undefined && !STRATEGY_ID.test(strategy)) throw notFound(strategy);
-    return this.t.recentOrders(strategy === undefined ? 10 : 20, strategy);
+    const orders = await this.t.recentOrders(strategy === undefined ? 10 : 20, strategy);
+    const rejected = new Set(
+      (
+        await this.t.rejections(
+          "item",
+          orders.map((o) => o.item),
+        )
+      ).map((r) => r.target),
+    );
+    return orders.map((o) => ({ ...o, rejected: rejected.has(o.item) }));
   }
 
   async humanOrders(id: string): Promise<OrderView[]> {

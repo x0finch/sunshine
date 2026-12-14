@@ -29,6 +29,7 @@ PRIVATE_ENV = (
 class Process(Protocol):
     def poll(self) -> int | None: ...
     def terminate(self) -> None: ...
+    def kill(self) -> None: ...
     def wait(self, timeout: float | None = None) -> int: ...
 
 
@@ -105,7 +106,11 @@ class Supervisor:
         try:
             child.process.wait(timeout=60)
         except subprocess.TimeoutExpired:
-            log.error(f"{child.name} did not stop within 60 s")
+            # Forgotten while still running, it would run beside the process its strategy is
+            # started with next: once it ignored the request to stop, it is killed.
+            log.error(f"{child.name} did not stop within 60 s; killed")
+            child.process.kill()
+            child.process.wait()
         child.process = None
 
     def tick(self) -> None:

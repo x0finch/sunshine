@@ -3,6 +3,7 @@
 // and derives nothing. Whether a human approved a version is the approval machine's
 // (approval-state.ts).
 import definition from "../../../../contracts/strategy_lifecycle.json";
+import type { Tone } from "../components/badge.tsx";
 import { stamp } from "./run-history.ts";
 
 export type LifecycleId = "draft" | "starting" | "running" | "restarting" | "stopping" | "off";
@@ -40,3 +41,16 @@ export function lifecycleText(l: Lifecycle): string {
   }
   return LABEL[l.state];
 }
+
+/**
+ * Each state's colour, the same on every page: green while it runs, amber while it restarts,
+ * in motion while it starts or stops.
+ */
+export const TONE: Record<LifecycleId, Tone> = {
+  draft: "neutral",
+  starting: "info",
+  running: "success",
+  restarting: "warning",
+  stopping: "info",
+  off: "neutral",
+};

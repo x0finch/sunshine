@@ -107,7 +107,9 @@ describe("a version 3 enable", () => {
     const s = await live();
     await w.bot.idle();
     expect(w.telegram.edits().at(-1)?.text).toMatch(`${STRATEGY} is live on uid ${OTHER_UID}`);
+    // Checked as it is held, and again as the hold ends, before its key is put in use.
     expect(w.keys.calls).toEqual([
+      `check ${STRATEGY} efef ${OTHER_UID} demo`,
       `check ${STRATEGY} efef ${OTHER_UID} demo`,
       `use ${STRATEGY} efef`,
     ]);

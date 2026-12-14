@@ -1,7 +1,7 @@
 import { Button } from "@sunshine/ui/components/motion/button";
 import { cn } from "@sunshine/ui/lib/utils";
 import { useRouter } from "@tanstack/react-router";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Instrument } from "@/components/instrument";
 import { Muted, PHONE, Table, Td, Tr } from "@/components/table";
 import type { Report, ReportFigure } from "@sunshine/signer/contracts";
@@ -94,27 +94,59 @@ function Figures(props: { figures: ReportFigure[]; now: number; signed?: boolean
   );
 }
 
-/** 刷新: asks the strategy for a new report, then reads the page again as it arrives. */
-function Refresh(props: { strategy: string }) {
+/**
+ * 刷新 as it goes: asked, then read again while the strategy answers. It has answered when the
+ * kept report is newer than the one shown when the human pressed; when none comes in time, or
+ * the ask could not be stored, the page says so instead of falling silent.
+ */
+type RefreshState =
+  | { kind: "idle" }
+  | { kind: "asking" }
+  | { kind: "unanswered" }
+  | { kind: "failed" };
+
+function Refresh(props: { strategy: string; madeAt: string | null }) {
   const router = useRouter();
-  const [busy, setBusy] = useState(false);
+  const [state, setState] = useState<RefreshState>({ kind: "idle" });
+  const latest = useRef(props.madeAt);
+  useEffect(() => {
+    latest.current = props.madeAt;
+  }, [props.madeAt]);
   const press = async () => {
-    setBusy(true);
+    const before = latest.current;
+    setState({ kind: "asking" });
     try {
       await refreshReport({ data: props.strategy });
-      // The strategy's node takes the request within a few seconds.
-      for (const ms of [2000, 3000, 5000]) {
-        await new Promise((done) => setTimeout(done, ms));
-        await router.invalidate();
-      }
-    } finally {
-      setBusy(false);
+    } catch {
+      setState({ kind: "failed" });
+      return;
     }
+    // The strategy's node takes the request within a few seconds.
+    for (const ms of [2000, 3000, 5000, 5000]) {
+      await new Promise((done) => setTimeout(done, ms));
+      await router.invalidate();
+      if (latest.current !== before) {
+        setState({ kind: "idle" });
+        return;
+      }
+    }
+    setState({ kind: "unanswered" });
   };
   return (
-    <Button size="sm" variant="secondary" disabled={busy} onClick={() => void press()}>
-      刷新
-    </Button>
+    <span className="flex items-center gap-3">
+      {state.kind === "unanswered" && <Muted>策略暂未回应</Muted>}
+      {state.kind === "failed" && (
+        <span className="text-sm text-destructive">未能发出刷新请求</span>
+      )}
+      <Button
+        size="sm"
+        variant="secondary"
+        disabled={state.kind === "asking"}
+        onClick={() => void press()}
+      >
+        {state.kind === "asking" ? "刷新中" : "刷新"}
+      </Button>
+    </span>
   );
 }
 
@@ -134,7 +166,7 @@ export function StrategyReport(props: {
       <span suppressHydrationWarning className="text-xs text-muted-foreground">
         {props.madeAt === null ? "策略自报" : `策略自报 ${relativeTime(props.madeAt, now).text}`}
       </span>
-      <Refresh strategy={props.strategy} />
+      <Refresh strategy={props.strategy} madeAt={props.madeAt} />
     </div>
   );
   if (report === null)

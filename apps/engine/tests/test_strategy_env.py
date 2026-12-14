@@ -250,7 +250,7 @@ def test_a_demo_and_a_live_strategy_side_by_side_each_read_their_own_okx_and_sig
         read_keys=Held(),  # type: ignore[arg-type]
     )
     for strategy in wanted.values():
-        assert launcher.start(strategy)
+        assert launcher.start(strategy) is None
     sup.tick()
     wardens = {k.split(":")[1]: v for k, v in started.items() if k.startswith("arb.hosted.warden")}
     assert {sid: env["OKX_ENV"] for sid, env in wardens.items()} == {

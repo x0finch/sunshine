@@ -28,6 +28,7 @@ from arb.supervisor.agents import (
     check_registration,
     stored_manifest,
 )
+from arb.supervisor.library import NO_ANSWER
 
 log = logging.getLogger(__name__)
 
@@ -282,58 +283,71 @@ class StrategyBook:
             if s.item_public_key is None:
                 self._strategies.set_public_key(s.id, self._make_item_key(s.id))
         for row in self._registrations.after(self._pos):
+            # Read again next round unless decided now: a failure here raises, and the row
+            # is not skipped.
+            if not self._apply(row):
+                break
             self._pos = row.pos
-            if self._used.used(row.id):
-                continue
-            current = {s.id: s for s in self._strategies.rows()}
-            strategy = current.get(str(row.body.get("strategy")))
-            reason: str | None
-            if not isinstance(row.body, dict) or row.body.get("version") != 3:
-                reason = "this version is retired: an enable names the strategy's two keys"
-            elif self._manifests is None:
-                reason = "no manifest store"
-            else:
-                candidate = None
-                if strategy is not None:
-                    candidate = Candidate(
-                        strategy.kind,
-                        strategy.item_public_key,
-                        strategy.approved_hash if strategy.enabled else None,
-                        strategy.live_env(),
-                        {
-                            s.id: s.subaccount_uid
-                            for s in current.values()
-                            if s.enabled and s.kind == "agent" and s.subaccount_uid is not None
-                        },
-                    )
-                reason = check_registration(
-                    row.id,
-                    row.body,
-                    row.assertion,
-                    candidate,
-                    self._manifests,
-                    self._passkey,
-                    self._now(),
-                    MAX_LIFETIME,
-                    self._read_key_refusal,
-                )
-            if reason is not None:
-                log.warning(f"registration {row.id[:12]}: refused: {reason}")
-                continue
-            assert strategy is not None
-            expires = datetime.fromisoformat(row.body["expires_at"].replace("Z", "+00:00"))
-            self._used.mark_used(row.id, expires)
-            if row.body["action"] == "enable":
-                approved = manifest_hash(row.body["manifest"])
-                self._strategies.enable(strategy.id, approved, row.id, row.body)
-                log.warning(
-                    f"registration {row.id[:12]}: {strategy.id} enabled for {row.body['env']}"
-                )
-            else:
-                # The manifest last approved stays named after a disable, for the console.
-                self._strategies.disable(strategy.id)
-                log.warning(f"registration {row.id[:12]}: {strategy.id} off")
         return {s.id: s for s in self._strategies.rows() if s.runnable() and self._runs(s)}
+
+    def _apply(self, row: RegistrationRow) -> bool:
+        """Acts on one registration; False when it must be read again later."""
+        if self._used.used(row.id):
+            return True
+        current = {s.id: s for s in self._strategies.rows()}
+        strategy = current.get(str(row.body.get("strategy")))
+        reason: str | None
+        if not isinstance(row.body, dict) or row.body.get("version") != 3:
+            reason = "this version is retired: an enable names the strategy's two keys"
+        elif self._manifests is None:
+            reason = "no manifest store"
+        else:
+            candidate = None
+            if strategy is not None:
+                candidate = Candidate(
+                    strategy.kind,
+                    strategy.item_public_key,
+                    strategy.approved_hash if strategy.enabled else None,
+                    strategy.live_env(),
+                    {
+                        s.id: s.subaccount_uid
+                        for s in current.values()
+                        if s.enabled and s.kind == "agent" and s.subaccount_uid is not None
+                    },
+                )
+            reason = check_registration(
+                row.id,
+                row.body,
+                row.assertion,
+                candidate,
+                self._manifests,
+                self._passkey,
+                self._now(),
+                MAX_LIFETIME,
+                self._read_key_refusal,
+            )
+        if reason is not None and NO_ANSWER in reason:
+            # The venue did not answer: asked again next round, until it answers or the
+            # registration expires. Rows after it wait, as they come in the human's order.
+            log.warning(f"registration {row.id[:12]}: waits: {reason}")
+            return False
+        if reason is not None:
+            log.warning(f"registration {row.id[:12]}: refused: {reason}")
+            return True
+        assert strategy is not None
+        expires = datetime.fromisoformat(row.body["expires_at"].replace("Z", "+00:00"))
+        if row.body["action"] == "enable":
+            approved = manifest_hash(row.body["manifest"])
+            self._strategies.enable(strategy.id, approved, row.id, row.body)
+            log.warning(f"registration {row.id[:12]}: {strategy.id} enabled for {row.body['env']}")
+        else:
+            # The manifest last approved stays named after a disable, for the console.
+            self._strategies.disable(strategy.id)
+            log.warning(f"registration {row.id[:12]}: {strategy.id} off")
+        # Used up only once applied: a failure in between applies it again next round, as
+        # enable and disable set the same row whatever it held.
+        self._used.mark_used(row.id, expires)
+        return True
 
     def _runs(self, s: Strategy) -> bool:
         """The signer holds or applied the registration the supervisor applied for the

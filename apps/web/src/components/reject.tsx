@@ -26,7 +26,10 @@ export function Reject(props: {
   const { action } = props;
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState("");
-  const close = () => setOpen(false);
+  const close = () => {
+    action.dismiss();
+    setOpen(false);
+  };
   const reject = () =>
     action.run(
       KEY,

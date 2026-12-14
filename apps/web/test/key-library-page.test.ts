@@ -1,7 +1,13 @@
 // The key library page: what a key and a sub-account are called, and when the page reads again
 // by itself while a key waits for its holder.
 import { describe, expect, it } from "vite-plus/test";
-import { keyName, libraryGroups, pendingKeys, type LibraryKey } from "../src/lib/library";
+import {
+  keyName,
+  libraryGroups,
+  libraryState,
+  pendingKeys,
+  type LibraryKey,
+} from "../src/lib/library";
 import { PENDING_FOR_MS, pollsNow } from "../src/lib/use-refresh";
 
 const ID = "ab".repeat(32);
@@ -61,5 +67,20 @@ describe("the page reading again by itself", () => {
   it("stops after a while, so a holder that never answers lets the console sleep", () => {
     expect(pollsNow(true, true, 0, PENDING_FOR_MS - 1)).toBe(true);
     expect(pollsNow(true, true, 0, PENDING_FOR_MS)).toBe(false);
+  });
+});
+
+describe("a key added again", () => {
+  const [first, again] = ["a1".repeat(32), "b2".repeat(32)];
+  it("shows the holder's answer to that add, not to an earlier one", () => {
+    expect(libraryState("refused", first, again)).toBe("pending");
+    expect(libraryState("venue_refused", first, again)).toBe("pending");
+    expect(libraryState("refused", again, again)).toBe("refused");
+  });
+  it("stays usable while it is stored, which a refused add does not change", () => {
+    expect(libraryState("stored", first, again)).toBe("stored");
+  });
+  it("shows what was reported when nothing was added here", () => {
+    expect(libraryState("removed", first, null)).toBe("removed");
   });
 });

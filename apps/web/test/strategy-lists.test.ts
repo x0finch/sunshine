@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import definition from "../../../contracts/strategy_lifecycle.json";
 import type { LifecycleId } from "../src/lib/lifecycle";
-import { strategyList } from "../src/lib/strategy-lists";
+import { strategyList, takingOff } from "../src/lib/strategy-lists";
 
 const STATES = definition.states.map((s) => s.id as LifecycleId);
 
@@ -32,5 +32,30 @@ describe("the strategies page's lists", () => {
       expect(strategyList({ state: { state }, approvedManifest: null })).toBe("saved");
       expect(strategyList({ state: { state }, approvedManifest: "ab", asked: true })).toBe("saved");
     }
+  });
+});
+
+describe("a take-off the signer has not applied yet", () => {
+  const sent = "2026-12-11T10:00:00.000Z";
+  const t = Date.parse(sent);
+  const off = (decision: { status: string } | null, manifest = "ab") => ({
+    approvedManifest: "ab",
+    registration: { action: "disable" as const, manifest, submittedAt: sent, decision },
+  });
+
+  it("waits while the signer has not answered or holds it", () => {
+    expect(takingOff(off(null), t + 60_000)).toBe(true);
+    expect(takingOff(off({ status: "held" }), t + 60_000)).toBe(true);
+  });
+
+  it("offers 下线 again once it was undone or refused, or for another version", () => {
+    expect(takingOff(off({ status: "undone" }), t + 60_000)).toBe(false);
+    expect(takingOff(off({ status: "refused" }), t + 60_000)).toBe(false);
+    expect(takingOff(off(null, "cd"), t + 60_000)).toBe(false);
+    expect(takingOff({ approvedManifest: "ab", registration: null }, t)).toBe(false);
+  });
+
+  it("offers 下线 again once an unanswered take-off's signature expired", () => {
+    expect(takingOff(off(null), t + 10 * 60_000)).toBe(false);
   });
 });

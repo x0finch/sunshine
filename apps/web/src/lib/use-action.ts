@@ -16,8 +16,9 @@ const WORDS: Record<Step, string> = {
 
 /**
  * One action at a time on a page: the button that started it shows where it is, every other
- * button waits, and a second click does nothing. A failure leaves its reason in `error`; a
- * server function that finds the session gone sends the browser to sign-in.
+ * button waits, and a second click does nothing. A failure leaves its reason in `error` until
+ * the next action or `dismiss`, which a dialog calls as it closes so that opening it again
+ * starts clean; a server function that finds the session gone sends the browser to sign-in.
  */
 export function useAction() {
   const router = useRouter();
@@ -44,8 +45,11 @@ export function useAction() {
     [router],
   );
 
+  const dismiss = useCallback(() => setFailed(null), []);
+
   return {
     run,
+    dismiss,
     busy: running !== null,
     /** Whether `key` is the action under way. */
     active: (key: string) => running?.key === key,

@@ -1,3 +1,4 @@
+import { useRefreshWhile } from "@/lib/use-refresh";
 import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { Crumbs } from "@/components/approval-parts";
@@ -36,18 +37,34 @@ function entryPath(entry: string): string {
   return `${entry.split(":")[0]!.replaceAll(".", "/")}.py`;
 }
 
-const MOVING = new Set(["signing", "held", "starting"]);
+const MOVING = new Set(["signing", "held", "starting", "restarting"]);
 
+// The route keeps its component when the next version opens in it, so each version gets its
+// own: what the human did and the auto-advance belong to one version.
 function ManifestReview() {
-  const loaded = Route.useLoaderData();
   const { hash } = Route.useParams();
+  return <ManifestPage key={hash} hash={hash} />;
+}
+
+// How long the page trusts its own word that the human just enabled this version, until the
+// signer's registration shows: past it, the page says what the rows say.
+const SENT_MS = 30_000;
+
+function ManifestPage({ hash }: { hash: string }) {
+  const loaded = Route.useLoaderData();
   const { after } = Route.useSearch();
+  const navigate = Route.useNavigate();
   const router = useRouter();
+  // Read once and taken off the address, so Back or a reload never re-arms the move on.
+  const [arrived] = useState(() => (after === 1 ? Date.now() : null));
+  useEffect(() => {
+    if (after === 1) void navigate({ search: {}, replace: true });
+  }, [after, navigate]);
   // Kept with the hash it was computed for, so another version's result is never shown.
   const [checked, setChecked] = useState<{ hash: string; r: Review | null } | null>(null);
   const action = useAction();
   const next = useNext({ kind: "version", hash });
-  const [acted, setActed] = useState(after === 1);
+  const [acted, setActed] = useState(arrived !== null);
 
   useEffect(() => {
     if (loaded)
@@ -56,18 +73,14 @@ function ManifestReview() {
         .catch(() => setChecked({ hash, r: null }));
   }, [loaded, hash]);
 
-  const facts =
-    loaded && checked?.hash === hash ? factsOf(loaded, hash, checked.r, after === 1) : null;
   const now = useClock();
+  const sent = arrived !== null && now - arrived < SENT_MS;
+  const facts = loaded && checked?.hash === hash ? factsOf(loaded, hash, checked.r, sent) : null;
   const stage = facts === null ? null : versionStage(facts, now);
 
   // While the signer and the engine take it up, read again every two seconds.
   const moving = stage !== null && MOVING.has(stage.kind);
-  useEffect(() => {
-    if (!moving) return;
-    const timer = setInterval(() => void router.invalidate(), 2000);
-    return () => clearInterval(timer);
-  }, [moving, router]);
+  useRefreshWhile(moving ? stage.kind : "");
 
   // Once the human's part is over, on to the next thing that waits.
   const moved = useRef(false);

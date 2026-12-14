@@ -302,8 +302,18 @@ def test_a_wardens_rows_are_its_strategys_own_and_a_press_reaches_only_its_warde
     mine.answer(first, {"text": "ok"})
     mine.answer(first, {"text": "again"})
     mine.answer(others, {"text": "not mine"})
+    # A restarted warden ends what it took and never answered, and only its own.
+    assert mine.end_unanswered({"text": "unknown"}) == [second]
+    assert other.end_unanswered({"text": "unknown"}) == []
+    # A press waiting since before a moment ago is ended for good, only its own strategy's.
+    assert mine.end_untaken({"text": "stale"}, datetime.now(UTC)) == []
     mine.set_paused(True)
     assert (mine.paused(), other.paused()) == (True, False)
+    # A close-all runs past a restart of the warden; done, the pause stays.
+    mine.set_closing(True)
+    assert (mine.closing(), other.closing()) == (True, False)
+    mine.set_closing(False)
+    assert (mine.closing(), mine.paused()) == (False, True)
     with psycopg.connect(_as(main_db, "arb_console")) as conn:
         replies = conn.execute(
             "SELECT request, reply FROM strategy_commands WHERE reply IS NOT NULL"
@@ -326,7 +336,7 @@ def test_a_wardens_rows_are_its_strategys_own_and_a_press_reaches_only_its_warde
         ("Agent-001", {"version": 1, "summary": "空仓"}, NOW, NOW),
         ("Agent-002", None, None, NOW),
     ]
-    assert replies == [(first, {"text": "ok"})]
+    assert sorted(replies) == [(first, {"text": "ok"}), (second, {"text": "unknown"})]
     assert panels == [("Agent-001", {"defaults": [{"command": "pause", "description": "x"}]})]
     # A warden only marks a press taken and answers it; it cannot rewrite what was pressed.
     with (

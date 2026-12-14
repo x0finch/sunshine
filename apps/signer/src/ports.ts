@@ -43,6 +43,11 @@ export interface Venue {
    * answer.
    */
   position(ref: PositionRef): Promise<string | null>;
+  /**
+   * Whether the strategy's trade key may only query and cancel: the venue refused it on a
+   * re-check. An item that would place is then refused before a human is asked to approve it.
+   */
+  restricted?(strategy: string): boolean;
 }
 
 export interface PositionRef {

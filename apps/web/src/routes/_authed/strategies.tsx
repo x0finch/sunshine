@@ -5,7 +5,7 @@ import { cn } from "@sunshine/ui/lib/utils";
 import { AlertTriangle, CircleAlert, Fingerprint, Plus } from "@sunshine/ui/icons";
 import { Link, createFileRoute, useNavigate, useRouter } from "@tanstack/react-router";
 import { useState } from "react";
-import { Badge, STATE_TONE, type Tone } from "@/components/badge";
+import { Badge, type Tone } from "@/components/badge";
 import { Parts } from "@/components/parts";
 import { Dialog, DialogView } from "@/components/dialog";
 import { Empty, PageHead } from "@/components/page";
@@ -32,8 +32,9 @@ import {
 import type { AgentStrategy } from "@/lib/server/manifests";
 import { versionLabel } from "@/lib/review";
 import { shortCode } from "@/lib/short-code";
-import { strategyList } from "@/lib/strategy-lists";
-import { lifecycleText } from "@/lib/lifecycle";
+import { strategyList, takingOff } from "@/lib/strategy-lists";
+import { SIGNER_LABEL } from "@/lib/health";
+import { lifecycleText, TONE } from "@/lib/lifecycle";
 import { passkeyOver, useAction } from "@/lib/use-action";
 import { head } from "@/lib/titles";
 
@@ -117,7 +118,7 @@ function tightenedRows(resumable: Resumable): TightenedRow[] {
           {
             key: "resume-signer",
             name: "签名机",
-            word: "只减仓",
+            word: SIGNER_LABEL.tighten_only,
             tone: "warning" as Tone,
             reason: signer.reason,
             button: "恢复签名机",
@@ -125,7 +126,7 @@ function tightenedRows(resumable: Resumable): TightenedRow[] {
               view: "resume" as const,
               key: "resume-signer",
               name: "签名机",
-              state: "只减仓",
+              state: SIGNER_LABEL.tighten_only,
               tone: "warning" as Tone,
               reason: signer.reason,
               button: "用通行密钥恢复签名机",
@@ -139,7 +140,7 @@ function tightenedRows(resumable: Resumable): TightenedRow[] {
           {
             key: "signer-halted",
             name: "签名机",
-            word: "已停机",
+            word: SIGNER_LABEL.halted,
             tone: "danger" as Tone,
             reason: `${signer.reason}，回执链不一致，不能在此恢复，见 docs/signer.md`,
             button: null,
@@ -295,7 +296,7 @@ function StrategyTable(props: {
               )}
             </Td>
             <Td className={PHONE.side}>
-              <Badge tone={STATE_TONE[s.state.state]}>{lifecycleText(s.state)}</Badge>
+              <Badge tone={TONE[s.state.state]}>{lifecycleText(s.state)}</Badge>
             </Td>
             <Td className={`${PHONE.hidden} ${ABOVE} justify-end`}>
               {approved !== null && (
@@ -312,10 +313,10 @@ function StrategyTable(props: {
                       <MenuSeparator />
                       <MenuItem
                         tone="destructive"
-                        disabled={holds(a)}
+                        disabled={holds(a) || takingOff(a.strategy)}
                         onSelect={() => props.onTakeOff(a)}
                       >
-                        下线
+                        {takingOff(a.strategy) ? "下线已发出" : "下线"}
                       </MenuItem>
                     </>
                   )}
@@ -373,9 +374,7 @@ function StrategyPanel(props: {
       open={a !== null}
       onClose={props.onClose}
       title={s === undefined ? "" : (s.name ?? s.id)}
-      badge={
-        s !== undefined && <Badge tone={STATE_TONE[s.state.state]}>{lifecycleText(s.state)}</Badge>
-      }
+      badge={s !== undefined && <Badge tone={TONE[s.state.state]}>{lifecycleText(s.state)}</Badge>}
       actions={
         a !== null && s !== undefined && s.approvedManifest !== null ? (
           <>
@@ -387,8 +386,12 @@ function StrategyPanel(props: {
               查看策略描述
             </Link>
             {canTakeOff(a) && (
-              <Button variant="destructive" disabled={holds(a)} onClick={() => props.onTakeOff(a)}>
-                下线
+              <Button
+                variant="destructive"
+                disabled={holds(a) || takingOff(a.strategy)}
+                onClick={() => props.onTakeOff(a)}
+              >
+                {takingOff(a.strategy) ? "下线已发出" : "下线"}
               </Button>
             )}
           </>
@@ -470,7 +473,10 @@ function Strategies() {
       "connecting",
     );
 
-  const close = () => setOpen(null);
+  const close = () => {
+    action.dismiss();
+    setOpen(null);
+  };
   const askTakeOff = (a: AgentStrategy) => {
     setPanel(null);
     setOpen({ view: "off", a });

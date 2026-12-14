@@ -54,10 +54,18 @@ class Beside:
                 log.warning(f"beside the order path: {part.__name__} failed: {e!r}")
 
     def _operator(self, now: datetime) -> None:
-        # Once: from then on the strategy's own command sets it, here and in the table.
+        g = self._guard
+        # Once: from then on the strategy's own command sets it, here and in the table. A
+        # close-all a previous process left running is taken up again.
         if not self._pause_read:
-            self._guard.paused = self._tables.paused()
+            g.paused = self._tables.paused()
+            if self._tables.closing():
+                g.close_asked = g.close_stored = True
             self._pause_read = True
+            return
+        if g.close_stored and not g.close_asked and not g.forced.active:
+            self._tables.set_closing(False)
+            g.close_stored = False
 
     def _beat(self, now: datetime) -> None:
         if self._beat_at is not None and now - self._beat_at < self._beat_every:

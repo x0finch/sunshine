@@ -17,7 +17,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 import psycopg
 from psycopg import sql
@@ -85,8 +85,12 @@ class PgSignedRows:
         ]
 
 
+# How a held request ended (contracts/request_outcomes.json); exactly one per request.
+Outcome = Literal["applied", "undone", "expired", "refused"]
+
+
 class Outcomes(Protocol):
-    def record(self, request_id: str, strategy: str, outcome: str, reason: str | None) -> None:
+    def record(self, request_id: str, strategy: str, outcome: Outcome, reason: str | None) -> None:
         """Appends what became of a request, for the console to show; the first record stays."""
         ...
 
@@ -101,7 +105,7 @@ class PgOutcomes:
     def __init__(self, dsn: str) -> None:
         self._dsn = dsn
 
-    def record(self, request_id: str, strategy: str, outcome: str, reason: str | None) -> None:
+    def record(self, request_id: str, strategy: str, outcome: Outcome, reason: str | None) -> None:
         with psycopg.connect(self._dsn) as conn:
             conn.execute(
                 "INSERT INTO request_outcomes (request, strategy, writer, outcome, reason) "
@@ -218,10 +222,7 @@ class HeldRequests(ABC):
             for request_id in sorted(self._undos.undone(list(self._held))):
                 held = self._held.pop(request_id, None)
                 if held is not None:
-                    self._done(held.row)
-                    log.warning(f"{self.what} {request_id[:12]}: undone")
-                    self._alert(self.undone_text(held.row))
-                    self._record(held.row, "undone")
+                    self._end(held.row, "undone", None, self.undone_text(held.row))
         done: list[SignedRow] = []
         now = self._now()
         for request_id, held in list(self._held.items()):
@@ -281,40 +282,33 @@ class HeldRequests(ABC):
     def _release(self, held: _Held, now: datetime) -> bool:
         row = held.row
         if expires_at(row.body) <= now:
-            if held.failed is None:
-                self._refuse(row, "expired in its hold", outcome="expired")
-                return False
-            refusal: str | None = f"could not be carried out before it expired: {held.failed}"
-        else:
-            refusal = self.release_refusal(row)
-        refusal = refusal or self.act(row)
+            # Expired either way; what failed while it was tried, when anything did, is why.
+            why = None if held.failed is None else f"could not be carried out: {held.failed}"
+            self._end(row, "expired", why, self.refused_text(row, why or "expired in its hold"))
+            return False
+        refusal = self.release_refusal(row) or self.act(row)
         if refusal is not None:
             self._refuse(row, refusal)
             return False
-        self._done(row)
-        log.warning(f"{self.what} {row.id[:12]}: carried out")
-        self._alert(self.done_text(row))
-        self._record(row, "applied")
+        self._end(row, "applied", None, self.done_text(row))
         return True
 
-    def _refuse(self, row: SignedRow, refusal: str, outcome: str = "refused") -> None:
+    def _refuse(self, row: SignedRow, refusal: str) -> None:
         # A refused request is never retried: the human asks again with a new one.
-        self._done(row)
-        log.warning(f"{self.what} {row.id[:12]}: refused: {refusal}")
-        self._alert(self.refused_text(row, refusal))
-        self._record(row, outcome, refusal if outcome == "refused" else None)
+        self._end(row, "refused", refusal, self.refused_text(row, refusal))
 
-    def _record(self, row: SignedRow, outcome: str, reason: str | None = None) -> None:
-        """Display only: a record that cannot be written is logged and changes nothing here."""
+    def _end(self, row: SignedRow, outcome: Outcome, reason: str | None, text: str) -> None:
+        """The one way a request ends: marked used, logged, told and recorded, once."""
+        self._used.mark_used(row.id, expires_at(row.body, never=True))
+        log.warning(f"{self.what} {row.id[:12]}: {outcome}" + (f": {reason}" if reason else ""))
+        self._alert(text)
         if self._outcomes is None:
             return
         try:
+            # Display only: a record that cannot be written is logged and changes nothing here.
             self._outcomes.record(row.id, strategy_of(row.body), outcome, reason)
         except Exception:
             log.exception(f"{self.what} {row.id[:12]}: outcome not recorded")
-
-    def _done(self, row: SignedRow) -> None:
-        self._used.mark_used(row.id, expires_at(row.body, never=True))
 
 
 def expires_at(body: Any, never: bool = False) -> datetime:

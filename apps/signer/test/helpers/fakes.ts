@@ -66,6 +66,11 @@ interface FakeOrder extends VenueOrder {
 export class FakeVenue implements Venue {
   orders = new Map<string, FakeOrder>();
   calls: string[] = [];
+  /** Strategies whose key may only query and cancel. */
+  cancelOnly = new Set<string>();
+  restricted(strategy: string): boolean {
+    return this.cancelOnly.has(strategy);
+  }
   /** How the next place call behaves. */
   nextPlace: "ok" | "refuse" | "lost-after-create" | "lost-before-create" = "ok";
 

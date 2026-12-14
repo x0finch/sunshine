@@ -13,10 +13,10 @@ import { Unread } from "@/components/unread";
 import { Muted, PHONE, RowOpen, Table, Td, TIGHT, Tr } from "@/components/table";
 import { pendingRow } from "@/lib/pending-row";
 import { relativeTime } from "@/lib/commands";
+import { isRefusal, statusWord } from "@/lib/receipt-status";
 import {
   beatText,
   needs,
-  RECEIPT_WORD,
   runBoard,
   runState,
   shortInstrument,
@@ -52,8 +52,6 @@ export const Route = createFileRoute("/_authed/")({
   pendingComponent: BoardPending,
   component: RunBoard,
 });
-
-const REFUSED = new Set(["rejected", "refused"]);
 
 /** How the table is ordered: what needs the human first (#72), or by the header clicked. */
 type Sort = "needs" | "name" | "next" | "beat";
@@ -150,7 +148,7 @@ function RunBoard() {
   }));
   const recentItems: RailItem[] = (recent ?? []).map((o) => ({
     key: o.item,
-    dot: REFUSED.has(o.status) ? "bad" : "none",
+    dot: isRefusal(o.status) ? "bad" : "none",
     title: (
       <>
         <span>{nameOf(o.strategy)}</span>
@@ -158,7 +156,7 @@ function RunBoard() {
         {o.instrument !== null && (
           <span className="font-mono">{` ${shortInstrument(o.instrument)}`}</span>
         )}
-        {`  ${RECEIPT_WORD[o.status] ?? o.status}`}
+        {`  ${statusWord(o.status)}`}
         {o.fill !== null && ` ${o.fill.size} @ ${o.fill.avg_price}`}
       </>
     ),

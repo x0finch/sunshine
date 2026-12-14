@@ -6,6 +6,7 @@
 // says what became of it, and a line under the menu shows that and the strategy's answer. A new
 // set of buttons in the answer is offered under it, each a press like any other. The page never
 // writes the engine's rows and never judges a command: it only stores the press.
+import { useRefreshWhile } from "@/lib/use-refresh";
 import { Button, StatefulButton } from "@sunshine/ui/components/motion/button";
 import {
   DropdownMenu,
@@ -154,11 +155,7 @@ export function CommandMenu(props: {
     if (was.current && !holding) void router.invalidate();
     was.current = holding;
   }, [holding, router]);
-  useEffect(() => {
-    if (!waiting) return;
-    const timer = setInterval(() => void router.invalidate(), 3000);
-    return () => clearInterval(timer);
-  }, [waiting, router]);
+  useRefreshWhile(waiting ? "waiting" : "");
 
   const sign = (p: Press) =>
     action.run(
@@ -284,7 +281,14 @@ export function CommandMenu(props: {
         <p className="text-sm text-destructive">{action.error}</p>
       )}
 
-      <Dialog view={ask === null ? null : "press"} onClose={() => setAsk(null)} busy={action.busy}>
+      <Dialog
+        view={ask === null ? null : "press"}
+        onClose={() => {
+          action.dismiss();
+          setAsk(null);
+        }}
+        busy={action.busy}
+      >
         {ask !== null && (
           <DialogView
             title={`${ask.text}？`}

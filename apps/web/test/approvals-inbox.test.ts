@@ -4,6 +4,7 @@
 import { describe, expect, test } from "vite-plus/test";
 import type { EnableRequest } from "@/lib/enable-row";
 import { orderItems, versionItems } from "@/lib/inbox";
+import type { Lifecycle } from "@/lib/lifecycle";
 import { nextWaiting } from "@/lib/next-waiting";
 import { orderActivity, orderStage, orderWord, versionStage, versionWord } from "@/lib/story";
 import { AGENT, hashOf, remote } from "./helpers/agent-reads.ts";
@@ -136,12 +137,18 @@ describe("the orders tab", () => {
       ts: ago(60_000),
       detail: null,
       fill: status === "filled" ? { size: "12", avg_price: "0.0155" } : null,
+      rejected: false,
     });
     const { waiting, history } = orderItems(
       [],
       [over, undone],
       10,
-      [recent(10, "filled"), recent(11, "rejected"), recent(12, "expired")],
+      [
+        recent(10, "filled"),
+        recent(11, "rejected"),
+        recent(12, "expired"),
+        { ...recent(13, "expired"), rejected: true },
+      ],
       { [versions[0]!.id]: { name: NAME } },
       NOW,
     );
@@ -152,6 +159,8 @@ describe("the orders tab", () => {
       ["#11", "已批准"],
       ["#12", "签名机拒绝"],
       ["#13", "已过期"],
+      // The human rejected it; the signer, never told, let it expire.
+      ["#14", "已拒绝"],
     ]);
   });
 });
@@ -165,7 +174,14 @@ describe("an order's page", () => {
     rejected: null,
     receipts: receipts.map((r) => ({ detail: null, fill: null, ...r })),
     undone: false,
+    approved: receipts.length > 0,
     holdSecs: 10,
+  });
+
+  test("approved and not yet taken up by the signer, it waits for the signer, not the human", () => {
+    const approved = { ...facts([]), approved: true };
+    expect(orderWord(orderStage(approved, NOW))).toBe("已批准，等签名机下单");
+    expect(orderWord(orderStage(facts([]), NOW))).toBe("等你批准");
   });
 
   test("tells what became of it, from the request to the fill", () => {
@@ -181,6 +197,30 @@ describe("an order's page", () => {
       "签名机 下单到 OKX",
       "OKX 成交 12 张 @ 0.0155",
     ]);
+  });
+
+  test("tells of a part fill while the order rests at the venue", () => {
+    const working = facts([
+      { status: "accepted", ts: ago(30_000) },
+      { status: "sent", ts: ago(20_000) },
+      { status: "working", ts: ago(10_000), fill: { size: "5", avg_price: "0.0155" } },
+    ]);
+    expect(orderActivity(working, NAME).at(-1)).toMatchObject({
+      who: "OKX",
+      what: "部分成交 5 张 @ 0.0155",
+    });
+  });
+
+  test("a cancel the signer let through was approved by no one and has no hold", () => {
+    const cancel = {
+      ...facts([{ status: "accepted", ts: ago(1_000) }]),
+      body: { ...order(7).body, action: { kind: "cancel", parent: "x" } },
+    };
+    expect(orderStage(cancel, NOW)).toEqual({ kind: "sending" });
+    expect(orderActivity(cancel, NAME).at(-1)).toMatchObject({
+      who: "签名机",
+      what: "核验通过，撤单无需批准",
+    });
   });
 
   test("can be undone only in its hold", () => {
@@ -216,6 +256,45 @@ describe("a version's page", () => {
       NOW,
     );
     expect(versionWord(stage)).toBe("已被 v3 取代");
+  });
+});
+
+describe("a released version's page", () => {
+  const released = (state: Lifecycle) =>
+    versionStage(
+      {
+        hash: hashOf(versions[1]),
+        version: 2,
+        overtakenBy: null,
+        replaces: null,
+        agent: "claude",
+        versions: [],
+        strategy: {
+          approvedManifest: hashOf(versions[1]),
+          enabled: true,
+          running: true,
+          state,
+          registration: {
+            action: "enable",
+            manifest: hashOf(versions[1]),
+            submittedAt: ago(600_000),
+            decision: { status: "applied" },
+            env: "demo",
+          },
+        },
+        keyNames: null,
+        sent: false,
+      },
+      NOW,
+    );
+
+  test("says what the strategy's lifecycle says, not 启动中 for good", () => {
+    expect(versionWord(released({ state: "running" }))).toBe("已上线");
+    expect(versionWord(released({ state: "starting" }))).toBe("启动中");
+    const restarting = released({ state: "restarting", restartAt: ago(-5_000) });
+    expect(restarting.kind).toBe("restarting");
+    expect(versionWord(restarting)).toMatch(/^重启中：/);
+    expect(versionWord(released({ state: "off" }))).toBe("已下线");
   });
 });
 

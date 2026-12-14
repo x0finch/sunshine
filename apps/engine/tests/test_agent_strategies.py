@@ -30,6 +30,7 @@ from arb.items.codec import GENESIS, body_hash, seal
 from arb.orders import OptionKind
 from arb.store.memory import MemoryStore
 from arb.supervisor.agents import AgentRun, prepare
+from arb.supervisor.library import NO_ANSWER
 from arb.supervisor.secrets import SecretStore
 from arb.supervisor.strategies import Decisions, RegistrationRow, Strategy, StrategyBook
 from tests.fakes import (
@@ -594,14 +595,16 @@ class RequestRows:
 class RemoteHost:
     """One run of a remote strategy's host process; a restart is another over the same store."""
 
-    def __init__(self, m: dict[str, Any], tables: MemoryItemTables, venue: FakeWorld) -> None:
+    def __init__(
+        self, m: dict[str, Any], tables: MemoryItemTables, venue: FakeWorld, dry_run: bool = False
+    ) -> None:
         client = ItemClient(
             tables, m["id"], HOST_ITEM_KEY, RECEIPT_KEY.public_key(), "demo", now=lambda: NOW
         )
         self.broker = SignerBroker(client)
         self.store = MemoryStore()
         self.judged = 0
-        router = OrderRouter(VenueIds(self.broker, "OKX"), self.store, RecordingEvents(), False)
+        router = OrderRouter(VenueIds(self.broker, "OKX"), self.store, RecordingEvents(), dry_run)
 
         def lookup(symbol: str):  # type: ignore[no-untyped-def]
             found = venue.contract(f"{symbol}.OKX")
@@ -644,6 +647,19 @@ def test_a_request_the_console_wrote_becomes_the_item_its_host_signs_and_only_on
     # The item answers for the request from now on: the host does not take it up again.
     assert host.round(rows) == []
     assert rows.rows["open-0001"].outcome is None and len(tables.items) == 1
+
+
+def test_a_request_in_a_dry_run_is_answered_once_as_placing_nothing(venue: FakeWorld) -> None:
+    tables = MemoryItemTables()
+    rows = RequestRows(tables)
+    host = RemoteHost(REMOTE, tables, venue, dry_run=True)
+    rows.ask(order_request("open-0001"))
+    assert host.round(rows) == [("open-0001", "submitted")]
+    assert (rows.rows["open-0001"].outcome, rows.rows["open-0001"].detail) == (
+        "refused",
+        "dry run: nothing was placed",
+    )
+    assert host.round(rows) == [] and tables.items == []
 
 
 def test_a_request_the_host_cannot_turn_into_an_order_is_refused_once_and_becomes_no_item(
@@ -721,3 +737,31 @@ def test_a_host_refuses_a_request_for_another_strategy(venue: FakeWorld) -> None
     assert host.round(rows) == [("open-0003", "refused")]
     assert "Agent-001" in (rows.rows["open-0003"].detail or "")
     assert tables.items == []
+
+
+def test_an_enable_the_venue_did_not_answer_for_is_asked_again_not_dropped(w: World) -> None:
+    m = manifest()
+    h = w.propose(m)
+    w.library.refusals[READ_KEY] = f"read key {READ_KEY[:12]} refused: {NO_ANSWER}"
+    w.sign(w.registration("enable", m))
+    assert w.book.tick() == {}
+    del w.library.refusals[READ_KEY]
+    assert list(w.book.tick()) == ["Agent-001"]
+    assert w.db.by_id["Agent-001"].approved_hash == h
+
+
+def test_an_enable_a_failure_cut_short_is_applied_on_the_next_round(w: World) -> None:
+    m = manifest()
+    h = w.propose(m)
+    w.sign(w.registration("enable", m))
+    enable = w.db.enable
+
+    def down(*args: Any) -> None:
+        raise ConnectionError("main database is down")
+
+    w.db.enable = down  # type: ignore[method-assign]
+    with pytest.raises(ConnectionError):
+        w.book.tick()
+    w.db.enable = enable  # type: ignore[method-assign]
+    assert list(w.book.tick()) == ["Agent-001"]
+    assert w.db.by_id["Agent-001"].approved_hash == h

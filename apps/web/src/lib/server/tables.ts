@@ -21,7 +21,7 @@ import {
 } from "@sunshine/signer/store/schema";
 import { reportedEnv, type Env } from "../env.ts";
 import type { Json } from "../json.ts";
-import type { Holder, LibraryKey } from "../library.ts";
+import { libraryState, type Holder, type LibraryKey } from "../library.ts";
 import { manifestHash, type Manifest } from "@sunshine/signer/contracts";
 import type { CommandReply, Panel, Report } from "@sunshine/signer/contracts";
 import type { HeldRequest, Outcome } from "../requests.ts";
@@ -117,6 +117,11 @@ export interface RecentOrder {
   detail: string | null;
   /** The latest fill the signer reported for this item, if any. */
   fill: { size: string; avg_price: string } | null;
+  /**
+   * Whether the human rejected it on the console (web.rejection, read by the service): the
+   * signer never learns of that and lets the item expire.
+   */
+  rejected: boolean;
 }
 
 /** An order the human approved that the signer still holds before placing it (#72). */
@@ -522,38 +527,41 @@ export class PgConsoleTables implements ConsoleTables {
         };
   }
 
+  /** The key library as each holder reported it, and as the human added it here since. */
   async libraryKeys(): Promise<LibraryKey[]> {
     type Row = {
       key_id: string;
-      state: LibraryKey["state"];
+      state: Exclude<LibraryKey["state"], "pending">;
       reason: string | null;
       uid: string | null;
       okx_label: string | null;
       env: string | null;
       ip: string[] | null;
       bound_strategy: string | null;
+      request: string;
     };
     // `env` as JSON, as in strategies(): a holder that does not report it yet reads as null.
     const columns =
       "key_id, state, reason, uid, okx_label, to_jsonb(l) ->> 'env' AS env, ip, " +
-      "bound_strategy FROM library_status l";
+      "bound_strategy, request FROM library_status l";
     const [read, trade, names] = await Promise.all([
       this.rows<Row>(`SELECT ${columns}`),
       this.store.execute(sql.raw(`SELECT ${columns}`)).then((r) => r.rows as Row[]),
-      this.rows<{ key_id: string; name: string | null; recipient: Holder }>(
-        "SELECT key_id, name, recipient FROM web.library_key_name",
+      this.rows<{ key_id: string; name: string | null; recipient: Holder; request: string | null }>(
+        "SELECT key_id, name, recipient, request FROM web.library_key_name",
       ),
     ]);
     const named = new Map(names.map((n) => [`${n.recipient} ${n.key_id}`, n]));
     const reported =
       (holder: Holder) =>
       (r: Row): LibraryKey => {
+        const n = named.get(`${holder} ${r.key_id}`);
         named.delete(`${holder} ${r.key_id}`);
         return {
           keyId: r.key_id.trim(),
           holder,
           name: null,
-          state: r.state,
+          state: libraryState(r.state, r.request, n?.request ?? null),
           reason: r.reason,
           uid: r.uid === "" ? null : r.uid,
           label: r.okx_label,
@@ -646,7 +654,8 @@ export class PgConsoleTables implements ConsoleTables {
   // The item store ------------------------------------------------------------------------
 
   async pending(): Promise<PendingItem[]> {
-    // Awaiting approval writes no receipt: an item is pending until its first one.
+    // Awaiting approval writes no receipt: an item is pending until the human approves it or
+    // the signer writes its first one.
     const rows = await this.store
       .select({ id: items.id, body: items.body, submittedAt: items.submittedAt })
       .from(items)
@@ -659,6 +668,13 @@ export class PgConsoleTables implements ConsoleTables {
               .select({ one: sql`1` })
               .from(receipts)
               .where(sql`${receipts.body} ->> 'item' = ${items.id}`),
+          ),
+          // Approved and not yet taken up by the signer: it no longer waits for the human.
+          notExists(
+            this.store
+              .select({ one: sql`1` })
+              .from(approvals)
+              .where(eq(approvals.item, items.id)),
           ),
         ),
       )
@@ -827,13 +843,19 @@ export class PgConsoleTables implements ConsoleTables {
     const reply = new Map(answers.map((a) => [a.request, a.reply]));
     return this.withOutcomes(
       presses.map((p) => {
-        const b = p.body as { command: string; data: string | null; text: string };
+        const b = p.body as {
+          command: string;
+          data: string | null;
+          text: string;
+          expires_at: string;
+        };
         return {
           id: p.id,
           command: b.command,
           data: b.data,
           text: b.text,
           at: p.at.toISOString(),
+          expires: b.expires_at,
           undone: p.undone,
           reply: reply.get(p.id) ?? null,
         };
@@ -1113,6 +1135,7 @@ export class PgConsoleTables implements ConsoleTables {
         ts: r.receipt.ts,
         detail: r.receipt.detail ?? null,
         fill: r.fill ?? null,
+        rejected: false,
       };
     });
   }

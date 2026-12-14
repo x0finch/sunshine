@@ -23,6 +23,7 @@ from typing import Any, Protocol
 import psycopg
 
 from arb.hosted.desk import Outcome
+from arb.hosted.router import DRY_RUN_ORDER_ID
 
 log = logging.getLogger("arb.hosted.requests")
 # A request taken up after this many rows in one round waits for the next round.
@@ -110,6 +111,9 @@ def take_up(requests: Requests, handle: Callable[[Any], Outcome]) -> list[Outcom
             # nothing is known to be written, and the next round looks again, in time or not.
             if outcome.status == "refused":
                 requests.decide(w.request_id, "refused", outcome.detail)
+            elif outcome.order_id == DRY_RUN_ORDER_ID:
+                # No item answers for it: said once, not handled each round until it expires.
+                requests.decide(w.request_id, "refused", "dry run: nothing was placed")
         except Exception:
             # An item written meanwhile, or the store away: the row says what it became.
             log.exception(f"order request {w.request_id} could not be decided")

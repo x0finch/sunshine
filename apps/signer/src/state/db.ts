@@ -26,6 +26,12 @@ export const MIGRATIONS = new URL("../../drizzle-signer", import.meta.url).pathn
 export interface Rebuild {
   waiting: string[];
   placing: string[];
+  /**
+   * The signer's own database was lost, so it cannot know which approved orders it handed to
+   * the venue: each is asked about. Stored with the rebuild, so a crash before it commits
+   * rebuilds the same way again.
+   */
+  lost?: boolean;
 }
 
 export interface Meta {

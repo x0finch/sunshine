@@ -34,6 +34,23 @@ store. All three must agree byte for byte.
   derives it in `apps/web/src/lib/approval-state.ts`; `vectors/approval_state.json` holds the
   cases it reproduces.
 
+- `receipt_statuses.json`: what each status a signer receipt carries means, with its one Chinese
+  label and whether the console marks it as a refusal; for an order status, whether it is final,
+  at the venue, or never placed. The signer's order machine ends only in the final ones
+  (`apps/signer/test/order.test.ts`), the engine's and the strategy process's groupings are
+  checked against it (`apps/engine/tests/test_receipt_statuses.py`), and the console names
+  every receipt through `apps/web/src/lib/receipt-status.ts`.
+
+- `signer_states.json`: the signing machine's state (normal, tighten-only, halted), each with
+  its one Chinese label, the two facts it is derived from, the transitions and who may make them.
+  The signer derives and publishes it with `signerState` (`apps/signer/src/contracts.ts`); the
+  console shows it by the contract's labels (`apps/web/src/lib/health.ts`).
+
+- `request_outcomes.json`: how a passkey-signed request a holder held ended (applied, undone,
+  expired or refused), exactly once. The supervisor's holds (`arb/supervisor/held.py`) end
+  through one path that marks it used, tells the human and records the outcome; the console
+  names each outcome (`apps/web/src/lib/requests.ts`); both are tested against this file.
+
 The approval a human signs with a passkey (P-256, WebAuthn) is a separate record, not yet
 defined here.
 

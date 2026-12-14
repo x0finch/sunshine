@@ -229,6 +229,33 @@ describe("signer", () => {
     expect(last.body.fill).toEqual({ size: "5", avg_price: "0.0155" });
   });
 
+  it("ends an order the venue has kept saying it does not hold, and only then", async () => {
+    const s = signer();
+    await s.start();
+    const id = open();
+    approve(id);
+    await s.tick();
+    expect(store.statuses(id)).toEqual(["accepted", "sent"]);
+    const placed = [...venue.orders.entries()].find(([k]) => k === clientOrderId(id))!;
+    // Not seen for a moment, then seen again: nothing changes.
+    venue.orders.delete(placed[0]);
+    await s.tick();
+    venue.orders.set(placed[0], placed[1]);
+    now = new Date(now.getTime() + 10 * 60_000);
+    await s.tick();
+    expect(store.statuses(id)).toEqual(["accepted", "sent"]);
+    // Gone for good: ended once five minutes of answers say so.
+    venue.orders.delete(placed[0]);
+    await s.tick();
+    now = new Date(now.getTime() + 4 * 60_000);
+    await s.tick();
+    expect(store.statuses(id)).toEqual(["accepted", "sent"]);
+    now = new Date(now.getTime() + 60_000);
+    await s.tick();
+    expect(store.statuses(id)).toEqual(["accepted", "sent", "canceled"]);
+    expect(alerts.at(-1)).toMatch(/no such order for 5 minutes/);
+  });
+
   it("after a crash mid-send, asks the venue instead of sending again", async () => {
     const s = signer();
     await s.start();

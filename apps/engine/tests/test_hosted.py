@@ -1067,6 +1067,19 @@ def test_a_close_asked_by_the_strategys_command_buys_back_every_short_at_the_ask
     assert len(tables.items) == 5
 
 
+def test_a_close_asked_in_a_dry_run_ends_and_leaves_the_strategys_orders_free(
+    world: FakeWorld,
+) -> None:
+    tables = MemoryItemTables()
+    p = _process(world, tables, dry_run=True)
+    p.broker.refresh()
+    world.fill(PUT, Decimal(-1))
+    _close_all(p)
+    assert p.events.alerts[-1].startswith("forced close done (dry run, nothing placed)")
+    assert not p.guard.forced.active
+    assert p.desk.handle(_request("close-0001", _close())).status == "submitted"
+
+
 def test_a_close_left_unfilled_follows_the_ask_or_the_mark_when_nobody_offers(
     world: FakeWorld,
 ) -> None:
@@ -1142,6 +1155,42 @@ def test_a_close_reprice_asks_only_for_what_the_close_it_replaces_has_left(
     assert [i.contracts for i in p.events.intents[-2:]] == [Decimal(2), Decimal(1)]
 
 
+def test_a_close_reprice_the_human_declines_leaves_one_close_working_not_two(
+    world: FakeWorld,
+) -> None:
+    tables = MemoryItemTables()
+    p = _process(world, tables)
+    _filled_open(world, tables, p, "open-0001")
+    _close_all(p)
+    own = _ids(tables)[-1]
+    tables.sign("sent", own)
+    p.broker.refresh()
+    _ask_at(world, "0.0162", NOW + timedelta(seconds=31))
+    p.guard.round(NOW + timedelta(seconds=31))
+    reprice = _ids(tables)[-1]
+    assert _actions(tables)[-1]["kind"] == "reprice"
+    # Declined: it never reached the venue, so the first close still rests there.
+    tables.sign("rejected", reprice)
+    p.broker.refresh()
+    before = len(tables.items)
+    for seconds in (40, 60, 90):
+        p.guard.round(NOW + timedelta(seconds=seconds))
+    # No second close goes out while the first can still fill.
+    assert [a["kind"] for a in _actions(tables)[before:]] == []
+    assert p.guard.forced.active
+
+
+def test_after_a_restart_a_close_all_cancels_the_orders_sent_before_it(world: FakeWorld) -> None:
+    tables = MemoryItemTables()
+    p = _process(world, tables)
+    _filled_open(world, tables, p, "open-0001")
+    resting = p.desk.handle(_request("open-0002", sell())).order_id
+    tables.sign("sent", resting)
+    restarted = _process(world, tables)
+    _close_all(restarted)
+    assert {"kind": "cancel", "parent": resting} in _actions(tables)
+
+
 def test_the_strategy_cannot_send_a_request_under_the_wardens_own_ids(world: FakeWorld) -> None:
     p = _process(world, MemoryItemTables())
     outcome = p.desk.handle(_request("warden-close-1", sell()))
@@ -1188,11 +1237,41 @@ def test_a_pause_the_strategys_command_set_refuses_its_opens_and_survives_a_rest
     assert restarted.desk.handle(_request("open-0002", sell())).status == "submitted"
 
 
+def test_a_close_all_survives_a_restart_of_the_warden_and_is_forgotten_once_done(
+    world: FakeWorld,
+) -> None:
+    tables, items = MemoryWardenTables(), MemoryItemTables()
+    p = _process(world, items)
+    _filled_open(world, items, p, "open-0001")
+    assert Commands(tables, p.guard).close_all({}) == {"closing": True, "paused": True}
+    # The warden ends before its round could start the close.
+    restarted = _process(world, items)
+    beside = _beside(world, restarted, tables)
+    restarted.broker.refresh()
+    beside.round(NOW)
+    restarted.guard.round(NOW)
+    assert restarted.guard.forced.active
+    [close] = [a for a in _actions(items) if a["kind"] == "close"]
+    assert close["order"]["side"] == "buy"
+    # Bought back and flat: the close ends, and so does what the table says of it.
+    [own] = [item for item, _, _ in items.items if item["body"]["action"]["kind"] == "close"]
+    items.sign("filled", own["id"], fill={"size": "1", "avg_price": "0.016"})
+    restarted.broker.refresh()
+    world.fill(PUT, Decimal(1))
+    for seconds in (30, 45):
+        restarted.guard.round(NOW + timedelta(seconds=seconds))
+        beside.round(NOW + timedelta(seconds=seconds))
+    assert not restarted.guard.forced.active
+    assert (tables.closing(), tables.paused()) == (False, True)
+
+
 def test_each_fill_the_receipts_show_is_recorded_and_announced_once_even_across_a_restart(
     world: FakeWorld,
 ) -> None:
     items = MemoryItemTables()
     p = _process(world, items)
+    # As the warden's own round does: the receipts are read, then the guard runs.
+    p.broker.refresh()
     p.guard.round(NOW)
     order_id = p.desk.handle(_request("open-0001", sell("2"))).order_id
     assert order_id is not None
@@ -1213,6 +1292,12 @@ def test_each_fill_the_receipts_show_is_recorded_and_announced_once_even_across_
     restarted = _process(world, items)
     restarted.guard.round(NOW + timedelta(seconds=4))
     assert restarted.events.fills == []
+    # Its first read of the receipts failed; the next one is still what it started from.
+    again = _process(world, items)
+    again.guard.round(NOW + timedelta(seconds=5))
+    again.broker.refresh()
+    again.guard.round(NOW + timedelta(seconds=6))
+    assert again.events.fills == []
 
 
 def test_the_warden_beats_each_minute_for_the_run_board_and_pings_its_alive_url(
@@ -1633,3 +1718,47 @@ def test_a_callback_that_fails_is_answered_and_a_bad_declaration_is_refused(
     assert panel.tables.answers["04" * 32] == {"text": "命令出错：ValueError"}
     # The declaration breaks its schema, so the console keeps showing none.
     assert panel.tables.panel is None
+
+
+def test_a_press_taken_by_a_process_that_died_before_answering_ends_as_unknown_not_twice(
+    world: FakeWorld,
+) -> None:
+    tables, items = MemoryWardenTables(), MemoryItemTables()
+    p = _process(world, items)
+    tables.presses.append(Press("cd" * 32, "close", None))
+    # The process took the press and ended before it answered.
+    assert [x["request"] for x in Commands(tables, p.guard).presses({})["presses"]] == ["cd" * 32]
+    restarted = Commands(tables, _process(world, items).guard)
+    restarted.end_unanswered()
+    assert tables.answers["cd" * 32]["text"].startswith("策略在回应这次按键前重启")
+    # Ended, it is never handed over again, and a later answer does not replace it.
+    assert restarted.presses({})["presses"] == []
+    restarted.answer({"request": "cd" * 32, "reply": {"text": "已平仓"}})
+    assert tables.answers["cd" * 32]["text"].startswith("策略在回应这次按键前重启")
+
+
+def test_a_remote_hosts_default_command_says_so_when_it_could_not_act(world: FakeWorld) -> None:
+    class PauseDown(MemoryWardenTables):
+        def set_paused(self, paused: bool) -> None:
+            raise ConnectionError("main database is down")
+
+    tables = PauseDown()
+    p = _process(world, MemoryItemTables())
+    tables.presses.append(Press("ef" * 32, "pause", None))
+    Commands(tables, p.guard).answer_defaults()
+    assert tables.answers["ef" * 32]["text"].startswith("未能暂停开仓")
+    assert not p.guard.paused
+
+
+def test_a_press_made_while_the_strategy_was_down_is_not_acted_on_in_a_later_run(
+    world: FakeWorld,
+) -> None:
+    tables = MemoryWardenTables()
+    tables.presses += [Press("aa" * 32, "close", None), Press("bb" * 32, "pause", None)]
+    # Pressed an hour before this run started; the other a moment ago.
+    tables.pressed_at["aa" * 32] = NOW - timedelta(hours=1)
+    tables.pressed_at["bb" * 32] = NOW - timedelta(seconds=5)
+    commands = Commands(tables, _process(world, MemoryItemTables()).guard, lambda: NOW)
+    commands.end_unanswered()
+    assert tables.answers["aa" * 32]["text"].startswith("按下时策略未在运行")
+    assert [p["request"] for p in commands.presses({})["presses"]] == ["bb" * 32]

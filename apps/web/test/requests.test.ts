@@ -4,9 +4,9 @@ import { readFileSync, readdirSync } from "node:fs";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { describe, expect, test } from "vite-plus/test";
 import {
-  approvalStage,
   buildCommandRequest,
   holdLeft,
+  OUTCOME_WORD,
   outcomeLine,
   stage,
   waitingWord,
@@ -33,6 +33,7 @@ describe("what became of a press", () => {
     data: "2",
     text: "杠杆 2 倍",
     at: stored,
+    expires: "2026-12-11T10:10:00.000Z",
     undone: false,
     outcomes: {},
     reply: null,
@@ -61,6 +62,12 @@ describe("what became of a press", () => {
   test("is settled once past its lifetime, whoever said nothing", () => {
     expect(stage(press(), 10, t + 16 * 60_000)).toEqual({ kind: "settled" });
     expect(outcomeLine(press(), t + 16 * 60_000)).toBe("没有结果");
+  });
+
+  test("is settled once its signature expires, not some minutes later", () => {
+    expect(stage(press(), 10, t + 9 * 60_000).kind).toBe("waiting");
+    expect(stage(press(), 10, t + 10 * 60_000)).toEqual({ kind: "settled" });
+    expect(outcomeLine(press(), t + 11 * 60_000)).toBe("没有结果");
   });
 
   test("is told as one line, the reason of a refusal included", () => {
@@ -98,15 +105,11 @@ describe("a command request", () => {
   );
 });
 
-test("an approved order counts its hold down, then waits for the signer; an undone one says so", () => {
-  const approvedAt = "2026-12-11T10:00:00.000Z";
-  const t = Date.parse(approvedAt);
-  expect(approvalStage({ approvedAt, undone: false }, 10, t + 2_000)).toEqual({
-    kind: "held",
-    left: 8,
-  });
-  expect(approvalStage({ approvedAt, undone: false }, 10, t + 10_000)).toEqual({ kind: "waiting" });
-  expect(approvalStage({ approvedAt, undone: true }, 10, t + 2_000)).toEqual({ kind: "undone" });
+test("names every outcome a holder may record, and no other", () => {
+  const contract = JSON.parse(
+    readFileSync(new URL("../../../contracts/request_outcomes.json", import.meta.url), "utf8"),
+  ) as { outcomes: { id: string }[] };
+  expect(Object.keys(OUTCOME_WORD).sort()).toEqual(contract.outcomes.map((o) => o.id).sort());
 });
 
 test("the hold counts down in whole seconds and stops at zero", () => {

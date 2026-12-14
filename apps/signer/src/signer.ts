@@ -120,12 +120,24 @@ interface Registration {
   state: SnapshotFrom<typeof registrationMachine>;
 }
 
-const FINAL: ReadonlySet<string> = new Set(["filled", "canceled", "rejected", "expired", "voided"]);
+// An order's final states are named by the receipt that ends it (contracts/receipt_statuses.json
+// `final`), so the machine is the one list of them.
+const FINAL: ReadonlySet<string> = new Set(
+  Object.entries(orderMachine.config.states ?? {})
+    .filter(([, s]) => s.type === "final")
+    .map(([name]) => name),
+);
 
 /** Larger records are kept only as their size: a flood of them cannot fill the database. */
 export const MAX_RECORD_BYTES = 16 * 1024;
 /** After this many queries in a row the venue did not answer, a human is told about the order. */
 export const QUERY_FAILURES_TOLD = 3;
+/**
+ * How long the venue must keep saying it has no such order before an order it once held is
+ * ended. One answer is not enough: an order just placed may not be seen yet. An order the venue
+ * does not hold cannot fill, so it ends with what it filled, and a human is told.
+ */
+export const ABSENT_ENDS_MS = 5 * 60_000;
 
 const isoSeconds = (d: Date) => d.toISOString().replace(/\.\d{3}Z$/, "Z");
 
@@ -157,6 +169,10 @@ export class Signer {
   private readonly early = new Map<string, StoredApproval>();
   /** Queries in a row the venue did not answer, by item id. */
   private readonly queryFailures = new Map<string, number>();
+  /** Orders of an offline strategy this process asked the venue to cancel. */
+  private readonly canceledOffline = new Set<string>();
+  /** Since when the venue has said, answer after answer, that it has no such order. */
+  private readonly absentSince = new Map<string, number>();
   /** Set when the receipt chain does not match: the signer then acts on nothing. */
   halted: string | null = null;
 
@@ -197,6 +213,7 @@ export class Signer {
       rebuild = { waiting: [], placing: [] };
       if ((await store.receipts()).length > 0) {
         lost = true;
+        rebuild.lost = true;
         this.state.tightenOnly = "local storage was lost";
         alerts.alert("signer local storage was lost: tighten-only until a human resumes");
       }
@@ -211,6 +228,7 @@ export class Signer {
         registrationPos: meta.registrationPos,
       };
       rebuild = meta.rebuild;
+      lost = rebuild?.lost === true;
       for (const r of loaded.requests) this.requests.set(requestKey(r), r.item);
       if (rebuild === null) for (const row of loaded.items) this.load(row);
     }
@@ -230,7 +248,9 @@ export class Signer {
       }
       return;
     }
-    await this.save({ meta: this.metaOf() });
+    // A rebuild is stored until it commits: a crash before then starts it again, not from an
+    // empty database that would take every item for new.
+    await this.save({ meta: { ...this.metaOf(), ...(loaded === null ? { rebuild } : {}) } });
     // Before any record is checked: an enable in its hold makes its strategy's records wait.
     await this.registrations();
     if (rebuild !== null) await this.rebuild(receipts, rebuild, lost);
@@ -351,6 +371,11 @@ export class Signer {
       const avgPrice = receipt.fill?.avg_price ?? null;
       if (FINAL.has(receipt.status)) {
         this.resolve(t, receipt.status, filled, avgPrice);
+      } else if (receipt.status === "accepted" && item.body.action.kind === "cancel") {
+        // A cancel is accepted without a hold and has no order of its own to ask about:
+        // sending it again is harmless, as when the process restarts.
+        this.resolve(t, { atVenue: "sending" });
+        resume.push({ t, place: true });
       } else if (receipt.status === "accepted") {
         // With its database lost the signer cannot know whether it called the venue: ask.
         // Otherwise it was approved and not yet placed: its hold starts again.
@@ -375,7 +400,8 @@ export class Signer {
     });
     for (const t of unchecked) await this.check(t);
     for (const { t, place } of resume) {
-      if (place) this.hold(t, true);
+      if (place && t.state.matches("holding")) this.hold(t, true);
+      else if (place) await this.place(t);
       else await this.query(t);
     }
   }
@@ -609,10 +635,19 @@ export class Signer {
     return pending.some((r) => (r.body as { strategy?: unknown } | null)?.strategy === strategy);
   }
 
-  /** The hold ended or place now was tapped: applied exactly as before the hold, unless expired. */
+  /**
+   * The hold ended or place now was tapped: applied unless expired, or unless what it was
+   * checked against changed during the hold (its trade key removed or refused by the venue, an
+   * order placed with the strategy's last key), which the checks are asked again for.
+   */
   private async releaseRegistration(reg: Registration): Promise<void> {
     const expired = Date.parse(reg.body?.expiresAt ?? "") <= this.deps.now().getTime();
-    await this.stepRegistration(reg, { type: expired ? "EXPIRE" : "RELEASE" });
+    if (expired) return this.stepRegistration(reg, { type: "EXPIRE" });
+    const why = reg.body === null ? null : await this.sequenceRefusal(reg.body);
+    await this.stepRegistration(
+      reg,
+      why === null ? { type: "RELEASE" } : { type: "DECLINE", reason: why },
+    );
   }
 
   /** One transition of the registration machine, then its effects, in order. */
@@ -683,15 +718,29 @@ export class Signer {
     }
   }
 
-  /** Nothing of an offline strategy stays at the venue or waits for approval. */
+  /** Taken off: its key only queries and cancels, and its items are swept (`offline`). */
   private async takeOff(strategy: string): Promise<void> {
     const use = this.state.tradeKeys[strategy];
     if (use !== undefined) await this.deps.keys?.takeOff(strategy, use.keyId);
+    await this.offline();
+  }
+
+  /**
+   * Nothing of an offline strategy stays at the venue or waits for approval. Run every tick,
+   * not only as the disable applies: a crash midway, or an order that reaches the venue later
+   * (one sent, or stuck, as it was taken off), is swept on the next one. Each order is asked
+   * to cancel once per process.
+   */
+  private async offline(): Promise<void> {
     for (const t of [...this.byId.values()]) {
-      if (t.item?.body.strategy !== strategy) continue;
+      const strategy = t.item?.body.strategy;
+      if (strategy === undefined || this.live(strategy)) continue;
       if (t.state.matches("awaitingApproval") || t.state.matches("holding")) {
         await this.dispatch(t, { type: "DECLINE", reason: "strategy taken offline" });
       } else if (t.state.matches({ atVenue: "working" }) && t.order !== null) {
+        const id = t.id ?? "";
+        if (this.canceledOffline.has(id)) continue;
+        this.canceledOffline.add(id);
         await this.deps.venue.cancel(this.ref(t));
         await this.query(t);
       }
@@ -710,6 +759,7 @@ export class Signer {
     this.deps.telegram?.flush();
     await this.taps();
     await this.registrations();
+    await this.offline();
     // Records that waited for their strategy's enable.
     for (const t of [...this.rows.values()].sort((a, b) => a.pos - b.pos)) {
       if (t.state.matches("received")) await this.check(t);
@@ -759,16 +809,20 @@ export class Signer {
   }
 
   /**
-   * What an unchecked item waits for, or null. While an enable for its strategy is in its hold
-   * it stays unchecked: refusing it as unregistered would look like a real refusal to the
+   * What an unchecked item waits for, or null. While an enable for its strategy is in its hold,
+   * or stored behind another registration's hold, it stays unchecked: refusing it as unregistered would look like a real refusal to the
    * strategy. The strategy is read from the unverified record; a record that only claims it is
    * delayed by one hold at most.
    */
-  private waitingFor(t: Tracked): "WAIT_FOR_ENABLE" | null {
+  private async waitingFor(t: Tracked): Promise<"WAIT_FOR_ENABLE" | null> {
     const strategy = (t.record as { body?: { strategy?: unknown } } | null)?.body?.strategy;
     const held = this.heldRegistration?.body;
-    if (held == null || held.action !== "enable") return null;
-    return strategy === held.strategy ? "WAIT_FOR_ENABLE" : null;
+    if (held == null || typeof strategy !== "string") return null;
+    if (held.action === "enable" && held.strategy === strategy) return "WAIT_FOR_ENABLE";
+    // Registrations are applied one at a time: an enable stored behind another one's hold is
+    // waited for too, as long as the strategy is not live already.
+    if (this.live(strategy)) return null;
+    return (await this.registering(strategy)) ? "WAIT_FOR_ENABLE" : null;
   }
 
   /** Taps while halted change nothing, but the human is told why. */
@@ -788,7 +842,7 @@ export class Signer {
 
   private async check(t: Tracked): Promise<void> {
     // Waiting moves only in memory: the row stays `received`, and a restart works it out again.
-    const wait = this.waitingFor(t);
+    const wait = await this.waitingFor(t);
     if (wait !== null) {
       t.state = transition(orderMachine, t.state, { type: wait })[0];
       return;
@@ -872,6 +926,9 @@ export class Signer {
   private async refusal(t: Tracked, held = false): Promise<string | null> {
     if (t.item?.body.action.kind === "cancel") return null;
     if (t.order === null || t.item === null) return "parent order is unknown";
+    if (this.deps.venue.restricted?.(t.item.body.strategy) === true) {
+      return "the strategy's trade key may only query and cancel: add a key the venue allows and enable the strategy with it";
+    }
     if (!held && this.state.tightenOnly !== null && !this.reduces(t)) {
       return `tighten-only: ${this.state.tightenOnly}`;
     }
@@ -1046,9 +1103,6 @@ export class Signer {
         case "query":
           await this.query(t);
           break;
-        case "cancel":
-          await this.deps.venue.cancel(this.ref(t));
-          break;
         case "alert":
           this.deps.alerts.alert(`${t.id ?? `record ${t.pos}`}: ${params.message}`);
           break;
@@ -1120,6 +1174,7 @@ export class Signer {
   private async query(t: Tracked): Promise<void> {
     const q: QueryResult = await this.deps.venue.query(this.ref(t));
     this.unanswered(t, q.kind === "failed");
+    if (q.kind !== "absent") this.absentSince.delete(t.id ?? "");
     switch (q.kind) {
       case "live":
         if (t.state.matches({ atVenue: "working" })) {
@@ -1138,12 +1193,32 @@ export class Signer {
         await this.dispatch(t, { type: "DONE", filled: q.filled, avgPrice: q.avgPrice });
         break;
       case "absent":
-        await this.dispatch(t, { type: "NOT_FOUND" });
+        if (t.state.matches({ atVenue: "uncertain" })) {
+          await this.dispatch(t, { type: "NOT_FOUND" });
+        } else {
+          await this.absent(t);
+        }
         break;
       case "failed":
         await this.dispatch(t, { type: "QUERY_FAILED" });
         break;
     }
+  }
+
+  /** A working or stuck order the venue says it does not hold; ended once that lasts. */
+  private async absent(t: Tracked): Promise<void> {
+    const id = t.id ?? "";
+    const now = this.deps.now().getTime();
+    const since = this.absentSince.get(id) ?? now;
+    this.absentSince.set(id, since);
+    if (now - since < ABSENT_ENDS_MS) return;
+    this.absentSince.delete(id);
+    const { filled, avgPrice } = t.state.context;
+    this.deps.alerts.alert(
+      `order ${id.slice(0, 12)} of ${t.item?.body.strategy ?? "?"}: the venue has had no such ` +
+        `order for ${ABSENT_ENDS_MS / 60_000} minutes; ended with what it filled (${filled})`,
+    );
+    await this.dispatch(t, { type: "DONE", filled, avgPrice });
   }
 
   /**
