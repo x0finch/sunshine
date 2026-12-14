@@ -1,54 +1,6 @@
 {
-  "description": "Resume requests (contracts/schemas/resume.schema.json): the passkey signs the id.",
+  "description": "Resume requests (contracts/schemas/resume.schema.json): the passkey signs the id. Only the signer is resumed this way; the engine keeps no trading state (#86).",
   "valid": [
-    {
-      "name": "the engine, one strategy halted",
-      "resume": {
-        "id": "22bef41d4c17ab0b2a88ad1167ba119438ed1160011c965d99294616fbe48641",
-        "body": {
-          "version": 1,
-          "type": "resume",
-          "target": "engine",
-          "strategy": "SmaStrike-002",
-          "from": "HALTED",
-          "seen": "daily reconciliation: venue short 2, receipts short 1",
-          "nonce": "00112233445566778899aabbccddeeff",
-          "expires_at": "2026-12-09T09:10:00Z"
-        }
-      }
-    },
-    {
-      "name": "the engine, every strategy",
-      "resume": {
-        "id": "387cdffa3be6af5dfdaca1a0424d674c93dedbe83ba715f7461c28e8ac3288c7",
-        "body": {
-          "version": 1,
-          "type": "resume",
-          "target": "engine",
-          "strategy": "*",
-          "from": "HALTED",
-          "seen": "daily reconciliation: venue short 2, receipts short 1",
-          "nonce": "00112233445566778899aabbccddeeff",
-          "expires_at": "2026-12-09T09:10:00Z"
-        }
-      }
-    },
-    {
-      "name": "the engine, one strategy reducing",
-      "resume": {
-        "id": "42e8d747b838e5fb052bed2f63751362f820172552e5020ce7f654fe37da36c8",
-        "body": {
-          "version": 1,
-          "type": "resume",
-          "target": "engine",
-          "strategy": "SmaStrike-002",
-          "from": "REDUCING",
-          "seen": "daily reconciliation: venue short 2, receipts short 1",
-          "nonce": "00112233445566778899aabbccddeeff",
-          "expires_at": "2026-12-09T09:10:00Z"
-        }
-      }
-    },
     {
       "name": "the signer, tighten-only",
       "resume": {
@@ -67,31 +19,15 @@
   ],
   "invalid": [
     {
-      "name": "the engine from ACTIVE",
+      "name": "the engine, retired",
       "by": "schema",
       "record": {
-        "id": "97c57ccc066dd69b447a194fddb30e8d0a44dd8afb31c057df9a24305a70d648",
+        "id": "22bef41d4c17ab0b2a88ad1167ba119438ed1160011c965d99294616fbe48641",
         "body": {
           "version": 1,
           "type": "resume",
           "target": "engine",
           "strategy": "SmaStrike-002",
-          "from": "ACTIVE",
-          "seen": "daily reconciliation: venue short 2, receipts short 1",
-          "nonce": "00112233445566778899aabbccddeeff",
-          "expires_at": "2026-12-09T09:10:00Z"
-        }
-      }
-    },
-    {
-      "name": "the engine without a strategy",
-      "by": "schema",
-      "record": {
-        "id": "ca66c8c4e43c6e5387c921c834923a13ce83a60cbaf8c79c147e3eaa82c51545",
-        "body": {
-          "version": 1,
-          "type": "resume",
-          "target": "engine",
           "from": "HALTED",
           "seen": "daily reconciliation: venue short 2, receipts short 1",
           "nonce": "00112233445566778899aabbccddeeff",
@@ -136,15 +72,14 @@
       "name": "an unknown target",
       "by": "schema",
       "record": {
-        "id": "901c896c306b95b19123637a4d639fa335bd324608864a0cf522cceaa0674c36",
+        "id": "0000da800ed9db13d32789e2bdb01235edeec0b020455cbe24024b092ca4e3ba",
         "body": {
           "version": 1,
           "type": "resume",
           "target": "venue",
-          "strategy": "SmaStrike-002",
-          "from": "HALTED",
-          "seen": "daily reconciliation: venue short 2, receipts short 1",
-          "nonce": "00112233445566778899aabbccddeeff",
+          "from": "tighten_only",
+          "seen": "local storage was lost",
+          "nonce": "ffeeddccbbaa99887766554433221100",
           "expires_at": "2026-12-09T09:10:00Z"
         }
       }
@@ -172,11 +107,10 @@
         "body": {
           "version": 1,
           "type": "resume",
-          "target": "engine",
-          "strategy": "SmaStrike-002",
-          "from": "HALTED",
-          "seen": "daily reconciliation: venue short 2, receipts short 1",
-          "nonce": "00112233445566778899aabbccddeeff",
+          "target": "signer",
+          "from": "tighten_only",
+          "seen": "local storage was lost",
+          "nonce": "ffeeddccbbaa99887766554433221100",
           "expires_at": "2026-12-09T09:10:00Z"
         }
       }

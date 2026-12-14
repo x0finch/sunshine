@@ -431,27 +431,26 @@ describe("resumes and the signer's status", () => {
     "INSERT INTO resumes (id, target, body, credential_id, authenticator_data, " +
     "client_data_json, signature) VALUES ($1, $2, $3, 'c', 'a', 'd', 's')";
 
-  it("lets the console append, each target read only its own, and nobody change one", async () => {
-    await asRole(store.url, "item_console", insert, [
-      "e".repeat(64),
-      "engine",
-      { target: "engine" },
-    ]);
+  it("lets the console append the signer's, the signer alone read them, and nobody change one", async () => {
     await asRole(store.url, "item_console", insert, [
       "f".repeat(64),
       "signer",
       { target: "signer" },
     ]);
+    // The engine keeps no trading state since #86: nothing resumes it.
+    await expect(
+      asRole(store.url, "item_console", insert, ["e".repeat(64), "engine", { target: "engine" }]),
+    ).rejects.toThrow(/resumes_signer_only/);
     await expect(
       asRole(store.url, "item_console", insert, ["9".repeat(64), "signer", { target: "engine" }]),
     ).rejects.toThrow(/resumes_target/);
-    const engine = await asRole(store.url, "item_supervisor", "SELECT target FROM resumes");
-    expect(engine.rows).toEqual([{ target: "engine" }]);
     const signer = await asRole(store.url, "item_signer", "SELECT target FROM resumes");
     expect(signer.rows).toEqual([{ target: "signer" }]);
-    await expect(asRole(store.url, "item_engine", "SELECT * FROM resumes")).rejects.toThrow(
-      /permission denied/,
-    );
+    for (const role of ["item_engine", "item_supervisor"]) {
+      await expect(asRole(store.url, role, "SELECT * FROM resumes")).rejects.toThrow(
+        /permission denied/,
+      );
+    }
     await expect(asRole(store.url, "postgres", "DELETE FROM resumes")).rejects.toThrow(
       /append-only/,
     );
@@ -471,35 +470,35 @@ describe("resumes and the signer's status", () => {
   });
 });
 
-describe("pause requests (#72)", () => {
+describe("command requests (#86)", () => {
   const insert =
-    "INSERT INTO pause_requests (id, strategy, body, credential_id, authenticator_data, " +
+    "INSERT INTO command_requests (id, strategy, body, credential_id, authenticator_data, " +
     "client_data_json, signature) VALUES ($1, $2, $3, 'c', 'a', 'd', 's')";
-  const body = { type: "pause_request", strategy: "SmaStrike-001" };
+  const body = { type: "command_request", strategy: "SmaStrike-001", command: "leverage" };
 
   it("lets the console append, the supervisor read, and nobody change one", async () => {
     await asRole(store.url, "item_console", insert, ["c".repeat(64), "SmaStrike-001", body]);
     await expect(
       asRole(store.url, "item_console", insert, ["d".repeat(64), "Other-001", body]),
-    ).rejects.toThrow(/pause_requests_strategy/);
+    ).rejects.toThrow(/command_requests_strategy/);
     await expect(
       asRole(store.url, "item_console", insert, [
         "e".repeat(64),
         "SmaStrike-001",
-        { ...body, type: "close_request" },
+        { ...body, type: "pause_request" },
       ]),
-    ).rejects.toThrow(/pause_requests_strategy/);
-    const r = await asRole(store.url, "item_supervisor", "SELECT strategy FROM pause_requests");
+    ).rejects.toThrow(/command_requests_strategy/);
+    const r = await asRole(store.url, "item_supervisor", "SELECT strategy FROM command_requests");
     expect(r.rows).toEqual([{ strategy: "SmaStrike-001" }]);
     for (const role of ["item_signer", "item_engine"]) {
-      await expect(asRole(store.url, role, "SELECT * FROM pause_requests")).rejects.toThrow(
+      await expect(asRole(store.url, role, "SELECT * FROM command_requests")).rejects.toThrow(
         /permission denied/,
       );
     }
     await expect(
       asRole(store.url, "item_supervisor", insert, ["f".repeat(64), "SmaStrike-001", body]),
     ).rejects.toThrow(/permission denied/);
-    await expect(asRole(store.url, "postgres", "DELETE FROM pause_requests")).rejects.toThrow(
+    await expect(asRole(store.url, "postgres", "DELETE FROM command_requests")).rejects.toThrow(
       /append-only/,
     );
   });
@@ -627,90 +626,6 @@ describe("request outcomes (#72)", () => {
       asRole(store.url, "item_engine", "SELECT * FROM request_outcomes"),
     ).rejects.toThrow(/permission denied/);
     await expect(asRole(store.url, "postgres", "DELETE FROM request_outcomes")).rejects.toThrow(
-      /append-only/,
-    );
-  });
-});
-
-describe("limit changes (#77)", () => {
-  const insert =
-    "INSERT INTO limit_changes (id, strategy, body, credential_id, authenticator_data, " +
-    "client_data_json, signature) VALUES ($1, $2, $3, $4, $5, $6, $7)";
-  const body = (over: Record<string, unknown> = {}) => ({
-    type: "limit_change",
-    strategy: "SmaStrike-001",
-    limit: "max_orders_per_day",
-    value: "5",
-    ...over,
-  });
-  const unsigned = [null, null, null, null];
-
-  it("lets the console append, signed or not, only the supervisor read, and nobody change one", async () => {
-    await asRole(store.url, "item_console", insert, [
-      "1".repeat(64),
-      "SmaStrike-001",
-      body(),
-      ...unsigned,
-    ]);
-    await asRole(store.url, "item_console", insert, [
-      "2".repeat(64),
-      "SmaStrike-001",
-      body({ value: "8" }),
-      "c",
-      "a",
-      "d",
-      "s",
-    ]);
-    await expect(
-      asRole(store.url, "item_console", insert, [
-        "3".repeat(64),
-        "SmaStrike-001",
-        body(),
-        "c",
-        null,
-        null,
-        null,
-      ]),
-    ).rejects.toThrow(/limit_changes_shape/);
-    await expect(
-      asRole(store.url, "item_console", insert, ["3".repeat(64), "Other-001", body(), ...unsigned]),
-    ).rejects.toThrow(/limit_changes_shape/);
-    for (const [over, what] of [
-      [{ value: "-1" }, "a negative value"],
-      [{ value: "1e3" }, "an exponent"],
-      [{ value: "1".repeat(41) }, "a value too long"],
-      [{ limit: "max_size" }, "a limit of the signer's, retired"],
-    ] as const) {
-      await expect(
-        asRole(store.url, "item_console", insert, [
-          "4".repeat(64),
-          "SmaStrike-001",
-          body(over),
-          ...unsigned,
-        ]),
-        what,
-      ).rejects.toThrow(/limit_changes_value/);
-    }
-    const read = await asRole(
-      store.url,
-      "item_supervisor",
-      "SELECT body->>'value' AS value FROM limit_changes ORDER BY pos",
-    );
-    expect(read.rows).toEqual([{ value: "5" }, { value: "8" }]);
-    for (const role of ["item_signer", "item_engine"]) {
-      await expect(asRole(store.url, role, "SELECT * FROM limit_changes")).rejects.toThrow(
-        /permission denied/,
-      );
-    }
-    await expect(
-      asRole(store.url, "item_supervisor", insert, [
-        "5".repeat(64),
-        "SmaStrike-001",
-        body(),
-        ...unsigned,
-      ]),
-    ).rejects.toThrow(/permission denied/);
-    await expect(asRole(store.url, "postgres", "DELETE FROM limit_changes")).rejects.toThrow(
       /append-only/,
     );
   });

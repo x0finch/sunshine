@@ -98,8 +98,8 @@ export const registrations = pgTable("registrations", {
 });
 
 /**
- * A human's passkey-approved resume (contracts/schemas/resume.schema.json): the console appends
- * one, the supervisor reads those for the engine and the signer those for itself.
+ * A human's passkey-approved resume of the signer (contracts/schemas/resume.schema.json): the
+ * console appends one and the signer reads it. Rows for the engine, from before #86, stay.
  */
 export const resumes = pgTable("resumes", {
   pos: bigserial("pos", { mode: "number" }).primaryKey(),
@@ -114,21 +114,31 @@ export const resumes = pgTable("resumes", {
 });
 
 /**
- * A human's passkey-signed request to pause or resume one strategy's new positions, or to close
- * all it holds (pause_request.schema.json), as the console stores it. Only the supervisor reads
- * it: it verifies the passkey itself, holds it, and writes strategy_pause in the main database.
+ * A human's passkey-signed press of one strategy's command (command_request.schema.json), as the
+ * console stores it. Only the supervisor reads it: it verifies the passkey itself, holds it with
+ * undo, and hands the press to the strategy in the main database. The platform does not judge
+ * what a command does; an order the strategy places for it still waits for the human here.
  */
-export const pauseRequests = pgTable("pause_requests", {
-  pos: bigserial("pos", { mode: "number" }).primaryKey(),
-  id: char("id", { length: 64 }).notNull().unique(),
-  strategy: text("strategy").notNull(),
-  body: jsonb("body").notNull(),
-  credentialId: text("credential_id").notNull(),
-  authenticatorData: text("authenticator_data").notNull(),
-  clientDataJson: text("client_data_json").notNull(),
-  signature: text("signature").notNull(),
-  submittedAt: timestamp("submitted_at", { withTimezone: true }).notNull().defaultNow(),
-});
+export const commandRequests = pgTable(
+  "command_requests",
+  {
+    pos: bigserial("pos", { mode: "number" }).primaryKey(),
+    id: char("id", { length: 64 }).notNull().unique(),
+    strategy: text("strategy").notNull(),
+    body: jsonb("body").notNull(),
+    credentialId: text("credential_id").notNull(),
+    authenticatorData: text("authenticator_data").notNull(),
+    clientDataJson: text("client_data_json").notNull(),
+    signature: text("signature").notNull(),
+    submittedAt: timestamp("submitted_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check(
+      "command_requests_strategy",
+      sql`${t.body}->>'type' = 'command_request' AND ${t.strategy} = ${t.body}->>'strategy'`,
+    ),
+  ],
+);
 
 /**
  * A human's undo of a request still in its hold (#72): no signature, recorded. The console
@@ -159,33 +169,6 @@ export const requestOutcomes = pgTable(
     at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [unique("request_outcomes_request_writer").on(t.request, t.writer)],
-);
-
-/**
- * A human's change to one limit of one live strategy's risk gate (limit_change.schema.json). The
- * console appends it; only the supervisor reads it. A change that lowers the limit in force comes
- * without a passkey assertion and applies at once; a raise carries one, and the supervisor
- * verifies it and holds it with undo. It refuses an unsigned change that would raise.
- */
-export const limitChanges = pgTable(
-  "limit_changes",
-  {
-    pos: bigserial("pos", { mode: "number" }).primaryKey(),
-    id: char("id", { length: 64 }).notNull().unique(),
-    strategy: text("strategy").notNull(),
-    body: jsonb("body").notNull(),
-    credentialId: text("credential_id"),
-    authenticatorData: text("authenticator_data"),
-    clientDataJson: text("client_data_json"),
-    signature: text("signature"),
-    submittedAt: timestamp("submitted_at", { withTimezone: true }).notNull().defaultNow(),
-  },
-  (t) => [
-    check(
-      "limit_changes_shape",
-      sql`${t.body}->>'type' = 'limit_change' AND ${t.strategy} = ${t.body}->>'strategy' AND num_nulls(${t.credentialId}, ${t.authenticatorData}, ${t.clientDataJson}, ${t.signature}) IN (0, 4)`,
-    ),
-  ],
 );
 
 /**
