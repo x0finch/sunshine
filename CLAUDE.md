@@ -74,7 +74,7 @@ apps/engine/       the NautilusTrader engine; every command below runs here
   src/arb/
     orders.py    the order intent a warden hands to the signer, its contract and position
     okx_rest.py  the warden's and the supervisor's reads of OKX with a read-only key
-    store/       what a warden records (fills, equity, orders), warden tables, SQL migrations
+    store/       what a warden records (fills, orders, reports), warden tables, SQL migrations
     items/       hashing, signing and chain checks for items and receipts; the signer route
     obs/         metrics, Telegram and heartbeat outbox, the platform's own notices
     supervisor/  the process manager: key intake for read-only keys, item keys, one
@@ -82,7 +82,8 @@ apps/engine/       the NautilusTrader engine; every command below runs here
     hosted/      a hosted strategy's warden (desk, router, guard, facilities, commands),
                  egress proxy, self-test
   src/sunshine/  the platform interface, the only service code a hosted strategy can import:
-                 its storage, notify and account reads, and the in-sandbox runner
+                 its storage, notify and account reads, commands and report, and the
+                 in-sandbox runner
   templates/     hosted strategy templates as source files (`scripts/make_templates.py`
                  writes them to contracts/templates)
   tests/         tests on fakes for the venue, network and clock
@@ -104,6 +105,13 @@ platform interface (`sunshine`); the rest of the service is not on disk there, s
 upgrade never changes a strategy. Logic it shares with another strategy is copied into its
 bundle, never imported.
 
+A strategy reports itself: its `report()` returns a report in the shape of
+`contracts/schemas/report.schema.json` (summary, state, next decision, positions, profit,
+figures and details; every text in Chinese, every time in UTC, each value with its kind). The
+platform asks for it after the strategy starts, after each command it answers and when a
+human presses 刷新, keeps the last good one, and shows it as the strategy's own word. The
+platform reads nothing of the venue to show a strategy's account.
+
 ## Design rules
 
 - The platform holds no strategy logic. Anything of its own that can be tested without
@@ -118,8 +126,8 @@ bundle, never imported.
 - A strategy is independent: it records the orders it placed and the positions it holds in
   its own storage and decides by itself. The platform calls its lifecycle (start and
   stop) and does not cross-check its subaccount for it.
-- A warden reports and closes from what it reads of the venue itself, never from numbers
-  a strategy computed.
+- A warden closes from what it reads of the venue itself, never from numbers a strategy
+  computed. What a strategy holds and earns is shown only as its own report.
 - Only the signing machine tightens automatically (normal → tighten-only, or HALTED). Only a
   human moves it back, with a passkey-signed resume from the console.
 - The main database, dashboards and alerts sit off the order path: a failure there is
@@ -147,8 +155,8 @@ Undocumented parts of a pre-release may be incomplete: prove them with a small e
 before a design depends on them.
 
 Known gaps that forced our own code, each checked against the source at the pinned tag
-(evidence in `docs/findings.md`): no venue equity or margin ratio in the OKX adapter
-(`okx_rest.py` reads them); no event at option expiry on a live venue; no TLS in the
+(evidence in `docs/findings.md`): no venue equity in the OKX adapter (`okx_rest.py` reads
+it for a strategy's `account()`); no event at option expiry on a live venue; no TLS in the
 framework's PostgreSQL client; the cache reserves full history for every instrument it hears
 a status for (`sunshine/runner.py` lowers it).
 

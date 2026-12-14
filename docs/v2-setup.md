@@ -122,7 +122,7 @@ Every other limit in this document sits below that. A GitHub reviewer's approval
 What each role may do:
 - `item_console` reads items, receipts, approvals, registrations and order requests, and may only append approvals, registrations, key requests and order requests. It cannot write an item or a receipt, or change or remove any row.
 - `arb_strategy` (the strategy processes) reaches its own rows beside the order path only (its account, its commands and the presses handed to it). It cannot reach the strategies, their sealed keys, manifests and code, or the console's schema.
-- `arb_console` reads the strategies, manifests, code, settings, enable requests, the public columns of `strategy_secrets` (never `sealed`), the accounts, and each strategy's declared commands, status lines and answers (`strategy_panels`, `strategy_commands`). It may only append what agents submit, and can change or remove none of the engine's rows. In its own schema it also appends your rejections (`web.rejection`), which no other role can read and no role can change or remove.
+- `arb_console` reads the strategies, manifests, code, settings, enable requests, the public columns of `strategy_secrets` (never `sealed`), each strategy's declared commands and answers (`strategy_panels`, `strategy_commands`) and its latest report and heartbeat (`strategy_reports`), where it may only ask for a new report (刷新). It may only append what agents submit, and can change or remove none of the engine's rows. In its own schema it also appends your rejections (`web.rejection`), which no other role can read and no role can change or remove.
 - `signer_state` alone reaches the signer's tables. No other role, the item store's included, can connect to or read them.
 
 The signer uses LISTEN, so its item store URL must be the direct (non-pooled) address.
@@ -307,9 +307,18 @@ press to the strategy, which answers with a line of text or new buttons shown un
 The platform judges no command: what a press means is the strategy's, and each order it places
 because of one still waits for your passkey at the signer. The option seller declares
 **杠杆** (1, 1.5 or 2), **到期天数** (7, 14 or 21) and **价差上限** (10%, 25% or 50%), keeps the
-values in its own storage and uses them from its next open. A strategy may also report a few
-status lines, such as the seller's **下次决策**: times arrive in UTC and the page shows them in
-your local time, relative ("3 小时后", "明天 17:00"), with the exact time on hover or long press.
+values in its own storage and uses them from its next open.
+
+The run page shows what the strategy says of itself, and nothing the platform read of the
+venue: one **策略报告** block, marked **策略自报** with when the report was made, and its state,
+next decision, positions (**持仓**), profit (**收益**), figures (**数据**) and details, each
+apart. **刷新** asks the strategy for a new report and needs no passkey. The strategy returns
+the report from `report()` (`contracts/schemas/report.schema.json`): times arrive in UTC and
+the page shows them in your local time, relative ("3 小时后", "明天 17:00"), with the exact
+time on hover or long press; each value carries its kind and the page formats it (22.8%,
+thousands separators, a sign on a profit). The platform asks for a report after the strategy
+starts, after each command it answers and on **刷新**, refuses one over the schema's caps and
+keeps the last good one. The run board shows each strategy's state, summary and next decision.
 
 **下线** (take off), in the strategy's **⋯** menu on **策略**, asks for confirmation in a dialog;
 its **用通行密钥下线** (take off with passkey) revokes the item key at the
@@ -651,9 +660,7 @@ strategies `METRICS_PORT` (9091) and the ports after it, one each while it runs,
 is the one Fly scrapes. The server listens on every address of the engine machine, so it is
 reachable from your organisation's private network, not from the internet (no service in
 `apps/engine/fly.v2.toml` exposes it), and not from the hosted code, whose network namespace has only its own
-loopback. What it publishes is the strategy's equity, open contracts and delta, the venue's
-margin ratio, the index price and its 30-day average, the signal side, when the last decision
-ran, the age of the oldest feed, and counts of orders sent and of orders refused. No key material, and no order's contents: no price, size, id or
+loopback. What it publishes is the counts of orders sent and of orders refused. No key material, and no order's contents: no price, size, id or
 request id.
 
 The node's only execution client (`sunshine.exec_client`) turns the strategy's order
@@ -813,7 +820,9 @@ it to its node with `ImportableStrategyConfig`.
   kept in `apps/engine/templates/sma_strike/`, where it is linted, type-checked and tested;
   `apps/engine/scripts/make_templates.py` writes it into the template.
   It reads the index's daily closes and the option chain from OKX's public REST endpoints
-  through its egress proxy; its equity is the one its warden reports. It keeps its book (the
+  through its egress proxy, and the index now for its report; its equity is the one its warden
+  reports. Its report (`report()`) says what it holds and until when, what that bets on and the
+  room left to the strike, its notional and leverage, and its next decision. It keeps its book (the
   options it holds) and the day it has decided with `remember` (`book`, `decision`), and
   decides from its own book; when that memory cannot be read it does not decide. On every
   start, before each daily decision and every 30 seconds while
@@ -838,8 +847,9 @@ it to its node with `ImportableStrategyConfig`.
 - **What the operator does to it** acts at the warden and needs nothing from the code: a
   pause refuses its opens (closes and cancels still go through), and **立刻平仓** pauses its
   opens and starts the warden's forced close, as above: each close waits for your approval. Each fill the signer's receipts show is recorded and
-  announced by the warden, under the strategy's name, as are its alerts. The warden
-  publishes the account it reads (`strategy_accounts`) for the operator's bot.
+  announced by the warden, under the strategy's name, as are its alerts. The warden reads
+  nothing of the venue for display: it keeps the strategy's report and beats once a minute
+  (`strategy_reports`) for the run board.
 
 A minimal bundle, `strategy.py`, with `code.entry` `strategy:Seller` and a `settings.json` of
 `{"instrument": "BTC-USD-270326-60000-P.OKX", "contracts": "1"}`:
@@ -949,5 +959,4 @@ has only met a fake venue so far; this is its first contact with OKX.
   them and refuses every strategy's items until you put each live again; it also turns
   tighten-only, as it does whenever it finds receipts but no state of its own.
 - Receipts carry no fee; a fill recorded from a receipt is stored without one (empty, not
-  zero) and announced as "回执不含，见账户". The account's equity, read from the venue,
-  includes fees.
+  zero) and announced as "回执不含，见账户".

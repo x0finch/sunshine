@@ -18,8 +18,8 @@ What the node can reach is what the confinement leaves:
 It has no trading client, no item key, no database and no other network.
 
 It runs while its process runs: started with it and stopped with it. Beside it, the platform's
-`Panel` actor declares the strategy's commands and status lines and hands it each press a
-human approved (`sunshine.commands`).
+`Panel` actor declares the strategy's commands, hands it each press a human approved, and
+asks it for its report (`sunshine.commands`).
 
 A node that cannot connect, and an error in the strategy's `on_start`, end the process; the
 supervisor restarts it with backoff.

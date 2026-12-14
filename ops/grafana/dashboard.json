@@ -32,96 +32,12 @@
   },
   "panels": [
     {
-      "id": 1,
-      "type": "timeseries",
-      "title": "Equity (BTC)",
-      "gridPos": {
-        "x": 0,
-        "y": 0,
-        "w": 12,
-        "h": 8
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${datasource}"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short"
-        },
-        "overrides": []
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "arb_equity_btc{app=\"$app\"}",
-          "legendFormat": "equity"
-        }
-      ]
-    },
-    {
-      "id": 2,
-      "type": "timeseries",
-      "title": "Position: contracts",
-      "gridPos": {
-        "x": 12,
-        "y": 0,
-        "w": 12,
-        "h": 8
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${datasource}"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short"
-        },
-        "overrides": []
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "arb_position_contracts{app=\"$app\"}",
-          "legendFormat": "contracts"
-        }
-      ]
-    },
-    {
-      "id": 3,
-      "type": "timeseries",
-      "title": "Margin ratio",
-      "gridPos": {
-        "x": 0,
-        "y": 8,
-        "w": 12,
-        "h": 8
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${datasource}"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short"
-        },
-        "overrides": []
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "arb_margin_ratio{app=\"$app\"}",
-          "legendFormat": "margin ratio"
-        }
-      ]
-    },
-    {
       "id": 9,
       "type": "timeseries",
       "title": "Orders refused by rule",
       "gridPos": {
         "x": 0,
-        "y": 21,
+        "y": 0,
         "w": 12,
         "h": 8
       },
@@ -149,7 +65,7 @@
       "title": "Orders submitted per day",
       "gridPos": {
         "x": 12,
-        "y": 21,
+        "y": 0,
         "w": 12,
         "h": 8
       },
