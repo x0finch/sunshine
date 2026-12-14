@@ -202,7 +202,7 @@ async function runBoard(page, strategy, name, shot) {
   await page.waitForURL(`${base}/run/${strategy}`);
   await say(page, `${strategy}: positions, health, its status lines and its 操作 menu`);
   await page.screenshot({ path: `${dir}/${shot}-run-page.png`, fullPage: true });
-  await page.getByRole("link", { name: "全部", exact: true }).click();
+  await page.getByRole("tab", { name: "订单", exact: true }).click();
   await page.waitForURL(`${base}/run/${strategy}/orders`);
   await say(page, `${strategy}: every order and each step it went through`);
   await page.screenshot({ path: `${dir}/${shot}-orders.png`, fullPage: true });
