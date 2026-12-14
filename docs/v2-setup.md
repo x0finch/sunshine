@@ -183,7 +183,7 @@ rather than deleting it, or browsers keep the old one.
 1. Secrets: `SUPERVISOR_DATABASE_URL` (main database as `arb_supervisor`),
    `DATABASE_URL`
    (main database as `arb_strategy`, for the strategy processes: wardens, remote hosts'
-   relays, the built-in strategy's live node; never the owner), `ITEM_STORE_SUPERVISOR_URL` (as
+   relays; never the owner), `ITEM_STORE_SUPERVISOR_URL` (as
    `item_supervisor`), `ITEM_STORE_ENGINE_URL` (as `item_engine`), `SUPERVISOR_MASTER_KEY`,
    `SUPERVISOR_INTAKE_KEY`, `APPROVAL_PASSKEY` (JSON: `credentialId`, `publicKeySpki`,
    `rpId` = the console's host name, `origin` = its URL),
@@ -475,8 +475,6 @@ one.
    and no list links a version other than the approved one. **用通行密钥下线** on **策略**
    signs a disable that names the live manifest's hash.
 
-Built-in strategies keep their own form on **策略**.
-
 Every order an agent strategy sends waits for your passkey approval on **审批**, then the
 hold. The platform sets no limits on it (#86): you judge each order, and the signer refuses a
 close larger than the venue's position.
@@ -622,7 +620,7 @@ Migration `0010_drop_order_requests.sql` removes `order_requests` and `order_eve
 ### Hosted code and how it is confined
 
 The supervisor runs as root for one reason: to start children. Every child drops to an
-unprivileged uid with `no_new_privs`: built-in strategies and a hosted strategy's warden to
+unprivileged uid with `no_new_privs`: a hosted strategy's warden and a remote host to
 10001 (`SUPERVISOR_CHILD_UID`), hosted code to a uid of its own (20001–20999). A hosted
 strategy is three processes:
 
@@ -692,7 +690,7 @@ the supervisor:
 
 It logs `hosted mode: available` or `hosted mode refused: <why>` (for a secret found, the
 path and the variable's name, never its value); when refused, hosted strategies do not start
-and built-in and remote ones are unaffected. To check a machine by hand:
+and remote ones are unaffected. To check a machine by hand:
 
     python -m arb.hosted.selftest
 
@@ -714,15 +712,15 @@ libraries); the start-up scan checks that none holds a secret.
 
 Hosted code is an ordinary NautilusTrader strategy for the pinned version (`2.0.0rc9`): a
 `Strategy` subclass and its `StrategyConfig`, in a bundle of Python files. The runner adds
-it to its node with `ImportableStrategyConfig`, as the built-in strategies are loaded.
+it to its node with `ImportableStrategyConfig`.
 
 - **`code.entry`** names the strategy class as `module:Class`. Its config class is found by
   convention: the same name with `Config` appended, in the same module (`strategy:Seller`
   is configured by `strategy:SellerConfig`).
 - **Settings** are the bundle's `settings.json`, an object handed to the config class as
   keyword arguments. JSON values only.
-- **What it may use:** everything a strategy has in a live node. Instruments of the risk
-  file's families are in the cache at start, with the venue's own multiplier, minimum size
+- **What it may use:** everything a strategy has in a live node. Instruments of the
+  platform's families (`PLATFORM_FAMILIES`) are in the cache at start, with the venue's own multiplier, minimum size
   and tick; `subscribe_quotes` and the other data subscriptions; the clock and timers; the
   cache; the portfolio. The account it sees is the one its warden reads (equity in the
   settlement currency), refreshed every half minute. For other HTTPS the process has
@@ -751,7 +749,7 @@ it to its node with `ImportableStrategyConfig`, as the built-in strategies are l
   - import anything but the Python standard library, the image's libraries (NautilusTrader
     and the engine's other pinned dependencies), the platform interface `sunshine` and its
     own bundle; nothing else of the service is on disk where it runs (`import arb` fails),
-    and nothing is installed for it. Logic it shares with a built-in strategy is a copy in
+    and nothing is installed for it. Logic it shares with another strategy is a copy in
     its bundle, so the version you approved is all the code that runs;
   - reach any host but OKX's, on port 443;
   - place anything but sell-to-open and buy-to-close limit orders: market orders, order
@@ -804,14 +802,14 @@ it to its node with `ImportableStrategyConfig`, as the built-in strategies are l
     of them reached the venue, or ended before it did).
 - **Its lifecycle** is the framework's: `on_start` when its node starts; `on_stop` when the
   strategy is taken off. A pause stops only its opens, at the warden.
-- **The built-in option seller is a hosted template** (`contracts/templates/sma_strike.json`),
+- **The option seller is a hosted template** (`contracts/templates/sma_strike.json`),
   started from the console's **从模板新建**. Its bundle is all its code, about 1,700 lines
   you read on the review page: `strategy.py` (the NautilusTrader strategy, `code.entry`
   `strategy:SmaStrike`), `rule.py` (signal, expiry and strike choice, sizing), `cycle.py`
   (the daily cycle), `chaser.py` (the chaser's prices) and `market.py` (its reads of OKX's
   public endpoints), and its settings in `settings.json` (venue, family, index, check time,
-  average window, expiry days, leverage, spread, the chaser's steps). It decides as the
-  built-in strategy does (`arb.core`, which it copies and does not import). Its source is
+  average window, expiry days, leverage, spread, the chaser's steps). It imports nothing from
+  `arb`. Its source is
   kept in `apps/engine/templates/sma_strike/`, where it is linted, type-checked and tested;
   `apps/engine/scripts/make_templates.py` writes it into the template.
   It reads the index's daily closes and the option chain from OKX's public REST endpoints
@@ -941,9 +939,8 @@ has only met a fake venue so far; this is its first contact with OKX.
 - OKX's `GET /api/v5/account/config` returns `perm` and `ip` for the requesting key
   (docs/findings.md); the signer and the strategy processes rely on it.
 - A subaccount's key can trade options (the design lists this as unverified).
-- A strategy put live from the console is an instance of a class the live node can already
-  host (today only the option seller), using settings and risk files in the release. A new
-  strategy class is new code and still arrives in a reviewed release.
+- The platform ships no strategy of its own: every strategy is code a human approved, a
+  hosted bundle or a remote agent's, started from the console.
 - Taking a strategy off leaves its positions open (short options run to expiry); the
   design's "close first" choice is not built yet.
 - A registration acts only within its 15-minute window. If the signer or the supervisor is

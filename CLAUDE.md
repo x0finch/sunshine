@@ -1,9 +1,10 @@
 # Sunshine
 
-A trading service on NautilusTrader that runs pluggable arbitrage strategies behind an
-independent risk layer. One codebase, two environments: `sunshine-live` sells roughly
-two-week OKX coin-margined BTC options struck at the 30-day moving average with real
-funds; `sunshine-sandbox` paper-trades candidate strategies on live market data.
+A light trading platform on NautilusTrader that strategies extend. The platform ships no
+strategy, no strategy logic and no risk layer of its own: every strategy is code a human
+reviewed and approved (a hosted bundle or a remote agent's), and every order it places waits
+for a human's passkey at the signing machine. The old app (`sunshine-live`, its built-in
+seller and the validation app) lives on the `main` branch and deploys from there.
 
 ## Hard rules (override everything else)
 
@@ -24,15 +25,13 @@ funds; `sunshine-sandbox` paper-trades candidate strategies on live market data.
    connects to the database with its own role, granted only the tables it needs.
 3. **Every order goes to the signing machine.** A live strategy never calls a trading
    client; it hands an `OrderIntent` to `OrderRouter`, which passes it to the signing
-   machine, where a human approves it with a passkey. A paper strategy asks its gate
-   (`risk/stake_gate.py`) before every simulated order. An agent strategy is a strategy,
+   machine, where a human approves it with a passkey. An agent strategy is a strategy,
    and its orders follow the same path.
-4. **The platform judges no strategy's risk.** A v2 strategy carries no platform limits
-   and no engine trading state: every order waits for a human's passkey at the signing
-   machine, and a strategy's own settings are commands it declares (`sunshine.commands`),
-   each press of which needs a passkey-signed approval. The built-in v1 live node keeps
-   the hard caps in `config/risk*.yaml`, protected by CODEOWNERS and changed only through
-   a pull request a human approves. The signing machine has no limits of its own.
+4. **The platform judges no strategy's risk.** A strategy carries no platform limits and
+   no engine trading state: every order waits for a human's passkey at the signing machine,
+   and a strategy's own settings are commands it declares (`sunshine.commands`), each press
+   of which needs a passkey-signed approval. The platform defines no strategy settings and
+   holds no strategy-specific text. The signing machine has no limits of its own.
 5. **The live app is human-controlled.** Enabling a strategy (choosing demo or live and its
    two keys), putting a strategy code version live and resuming the signing machine need a human's
    passkey-signed approval every time.
@@ -73,66 +72,54 @@ funds; `sunshine-sandbox` paper-trades candidate strategies on live market data.
 ```
 apps/engine/       the NautilusTrader engine; every command below runs here
   src/arb/
-    core/        framework-free logic: signal, expiry, selection, sizing, decision,
-                 chaser, daily cycle, ports
-    risk/        gate (pre-trade), router (the only way out), monitor (continuous)
-    strategies/  one file per strategy; orchestration only
-    runtime/     NautilusTrader wiring: live node (`app.py`), validation node
-                 (`sandbox_app.py`), venue adapters, entry point
-    store/       PostgreSQL store, in-memory store, SQL migrations
-    items/       hashing, signing and chain checks for items and receipts
-    obs/         metrics, Telegram and heartbeat outbox, event fan-out
-    control/     operator commands: tunable parameters, pause, close, halt (Telegram);
-                 the console's control API (`approvals.py`)
+    orders.py    the order intent a warden hands to the signer, its contract and position
+    okx_rest.py  the warden's and the supervisor's reads of OKX with a read-only key
+    store/       what a warden records (fills, equity, orders), warden tables, SQL migrations
+    items/       hashing, signing and chain checks for items and receipts; the signer route
+    obs/         metrics, Telegram and heartbeat outbox, the platform's own notices
     supervisor/  the process manager: key intake for read-only keys, item keys, one
-                 live node per strategy with backoff and halt; hosted code's confinement
-    hosted/      a hosted strategy's warden (desk, guard, facilities), egress proxy, self-test
+                 live node per strategy with backoff; strategy commands; hosted confinement
+    hosted/      a hosted strategy's warden (desk, router, guard, facilities, commands),
+                 egress proxy, self-test
   src/sunshine/  the platform interface, the only service code a hosted strategy can import:
                  its storage, notify and account reads, and the in-sandbox runner
   templates/     hosted strategy templates as source files (`scripts/make_templates.py`
                  writes them to contracts/templates)
-  config/        one YAML per strategy, one risk YAML per strategy family, and
-                 env/live.yaml and env/sandbox.yaml listing what each environment runs
-  tests/         unit tests on fakes; no framework or network needed
+  tests/         tests on fakes for the venue, network and clock
 apps/signer/       the signing machine (TypeScript): item checks, XState order machine,
                    receipt chain, OKX client, Drizzle item-store schema and migrations
 apps/web/          the console (TanStack Start): Better Auth sign-in, passkey approvals
 packages/ui/       beUI components vendored from folio2; never edit them, compose them
 contracts/         item and receipt schemas, shared test vectors, the release's templates
-docs/              findings, operations, strategy records; `v2-setup.md` for the human steps
+docs/              findings, operations, the signer; `v2-setup.md` for the human steps
 ops/rehearsal/     the whole v2 path locally against a fake OKX, from the deploy images
 ```
 
-Adding a strategy class means one file in `strategies/` and one YAML in `config/`. A live
-instance of a class the live node already hosts is added from the console without a deploy
-(`strategies` table; a passkey-signed registration puts it live, `docs/v2-setup.md`). Shared
-pieces (chaser, risk, notifications) never move into a strategy file. A new strategy
-starts in `config/env/sandbox.yaml`. In both environments the framework loads
-strategies by import path (`ImportableStrategyConfig`); that takes only JSON values, so
-a built-in strategy gets its collaborators through `runtime/shared.py`.
-
-A hosted strategy is different: its approved bundle is all of its code. In its sandbox it
-can import NautilusTrader, the standard library, the installed libraries and the platform
-interface (`sunshine`); the rest of the service is not on disk there, so a platform upgrade
-never changes a strategy. Logic it shares with a built-in strategy is copied into its
+A strategy is never added to the platform's code. An agent submits it, a human reviews that
+exact version and puts it live from the console (`docs/v2-setup.md`); a template the release
+ships (`templates/`, `contracts/templates/`) is strategy code too, approved the same way, and
+imports nothing from `arb`. A hosted strategy's approved bundle is all of its code: in its
+sandbox it can import NautilusTrader, the standard library, the installed libraries and the
+platform interface (`sunshine`); the rest of the service is not on disk there, so a platform
+upgrade never changes a strategy. Logic it shares with another strategy is copied into its
 bundle, never imported.
 
 ## Design rules
 
-- Decision logic is pure functions; the strategy class only orchestrates. Anything that
-  can be tested without starting the framework must be.
+- The platform holds no strategy logic. Anything of its own that can be tested without
+  starting the framework must be.
 - Test behaviour, not units for their own sake. A test drives the code from the outside
   the way production does and asserts what an outsider can observe (an order, a receipt,
   a message, what a restart recovers), and is named for that behaviour. Fakes stand in
   only for the outside world: venue, network, clock. Do not write a test that only
   restates an internal function or a mock's own wiring.
-- `core/` and `risk/` never import `nautilus_trader`. Only `runtime/` and `strategies/` do,
-  and on the hosted side `sunshine` and `hosted/`. `sunshine` never imports `arb`.
+- Only `sunshine` and `hosted/` run `nautilus_trader` (the supervisor's confinement only
+  locates it on disk). `sunshine` never imports `arb`.
 - A strategy is independent: it records the orders it placed and the positions it holds in
   its own storage and decides by itself. The platform calls its lifecycle (start and
   stop) and does not cross-check its subaccount for it.
-- The v1 risk gate re-reads positions, equity, quotes and contract terms itself. It does
-  not trust numbers computed by a strategy.
+- A warden reports and closes from what it reads of the venue itself, never from numbers
+  a strategy computed.
 - Only the signing machine tightens automatically (normal → tighten-only, or HALTED). Only a
   human moves it back, with a passkey-signed resume from the console.
 - The main database, dashboards and alerts sit off the order path: a failure there is
@@ -150,29 +137,20 @@ Checked against the installed `2.0.0rc9` stubs. Look here before building anythi
 
 | Need | Already in NautilusTrader | Documented? |
 |---|---|---|
-| A validation environment | `Environment.SANDBOX`: real-time data, simulated execution | definition only |
-| Simulated fills, fees, latency | `adapters.sandbox.SandboxExecutionClientConfig` (fill, fee, margin and latency models), `LiveNodeBuilder.add_simulated_exec_client` | no |
 | Strategies chosen by configuration | `trading.ImportableStrategyConfig`, `LiveNode.add_strategy_from_config` | no |
 | Adding or stopping strategies at runtime | `trading.Controller`, `LiveNodeBuilder.with_controller` | no |
-| Polymarket, including 5-minute Up/Down markets | `adapters.polymarket`: `PolymarketUpDownEventSlugConfig`, `PolymarketCryptoTwap`, `PolymarketFeeModel` | yes |
 | Backtests | `backtest.BacktestEngine`, option fee models | yes |
 | Account equity and floating profit, computed | `Portfolio.equity`, `Portfolio.unrealized_pnls` (balance plus positions at mark; not the venue's own figure) | yes |
-| Polymarket historical trades | `adapters.polymarket.PolymarketDataLoader.load_trades` (no keys) | yes |
 | Strategy state across restarts | `on_save` / `on_load` with `with_save_state`; needs a cache database (Redis with TLS, or Postgres without), so a confined hosted strategy keeps its book through its warden instead (`docs/findings.md`) | yes |
 
 Undocumented parts of a pre-release may be incomplete: prove them with a small experiment
 before a design depends on them.
 
 Known gaps that forced our own code, each checked against the source at the pinned tag
-(evidence in `docs/findings.md`): no index candles and no venue equity or margin ratio in
-the OKX adapter; no event at option expiry on a live venue; no Python call to set the
-engine's trading state; no TLS in the framework's PostgreSQL client; no execution
-algorithm usable on a live node from Python (the native TWAP registers on a backtest
-engine only); the adapter's Chainlink streams (`PolymarketCryptoPrice`,
-`PolymarketCryptoTwap`) predate the venue's move of price data to PolyBolt, so the
-validation environment reads that stream with the `websockets` library; the simulated venue needs an index instrument
-the OKX adapter does not load before it can settle options
-(`runtime/settlement_index.py`).
+(evidence in `docs/findings.md`): no venue equity or margin ratio in the OKX adapter
+(`okx_rest.py` reads them); no event at option expiry on a live venue; no TLS in the
+framework's PostgreSQL client; the cache reserves full history for every instrument it hears
+a status for (`sunshine/runner.py` lowers it).
 
 ## Commands
 
@@ -182,9 +160,8 @@ uv run pytest -q        tests
 uv run ruff check .     lint
 uv run ruff format .    format
 uv run mypy             types
-uv run python -m arb.main          run the live node (reads .env values from the environment)
-ARB_ENV=sandbox TRADING_ENABLED=true uv run python -m arb.main   run the validation node
-uv run python -m arb.cli migrate   apply database migrations
+uv run python -m arb.supervisor     run the process manager (reads .env values from the environment)
+uv run python -m arb.cli migrate    apply database migrations
 ```
 
 The TypeScript side runs from the repository root with Node 26 and pnpm, on the Vite+
@@ -209,8 +186,8 @@ with https://beui.dev in a screenshot before calling it done.
 - Two environments: preview, temporary while the platform is being built, and release,
   which deploys only with a human's approval. Agent strategy code is not deployed this
   way; it follows the reviewed-version flow.
-- `v2` collects the platform described in the design doc; until release replaces them,
-  the current `sandbox` and `live` branches keep deploying the current apps.
+- `v2` collects the platform described in the design doc. The old apps live on `main`,
+  and its `sandbox` and `live` branches keep deploying them; nothing on `v2` builds them.
 - Each commit passes tests, lint and types.
 - A console preview for screenshots lives in `apps/web/src/routes/zz-preview.tsx`, ignored by
   git; it and the `routeTree.gen.ts` change it causes are never committed. Delete it and
