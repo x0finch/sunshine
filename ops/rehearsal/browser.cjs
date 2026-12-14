@@ -594,6 +594,52 @@ async function darkPass(page, name, shot, ready) {
   log(`${pausing} pause undone in its hold: ${line}; strategy_pause row: ${isPaused(pausing)}`);
   await page.screenshot({ path: `${dir}/11d-undone.png`, fullPage: true });
 
+  // A crash (#93): its warden is killed; the supervisor's lifecycle restarts the strategy after
+  // its backoff, and every page shows the state it stored, 重启中 with when it restarts.
+  const lifecycleOf = (s) => mainSql(`SELECT state FROM strategy_lifecycle WHERE strategy = '${s}'`);
+  const until = async (s, state, secs = 180) => {
+    for (let i = 0; i < secs && lifecycleOf(s) !== state; i++) await page.waitForTimeout(1000);
+    return lifecycleOf(s);
+  };
+  if ((await until(pausing, "running")) !== "running") throw new Error(`${pausing} never ran`);
+  await go(page, `${base}/run/${pausing}`, "11f. A crash: the supervisor restarts the strategy after its backoff");
+  // Root in the supervisor's container reads each process's environment; only this warden dies.
+  execFileSync("docker", ["exec", "sim-sup", "python", "-c", [
+    "import os, signal",
+    "for p in filter(str.isdigit, os.listdir('/proc')):",
+    "    try:",
+    "        cmd = open(f'/proc/{p}/cmdline', 'rb').read()",
+    "        env = open(f'/proc/{p}/environ', 'rb').read().split(b'\\0')",
+    "    except OSError:",
+    "        continue",
+    `    if b'arb.hosted.warden' in cmd and b'ARB_STRATEGY_ID=${pausing}' in env:`,
+    "        os.kill(int(p), signal.SIGKILL)",
+  ].join("\n")]);
+  let onPage = "";
+  for (let i = 0; i < 240 && !onPage.includes("重启中"); i++) {
+    if (lifecycleOf(pausing) === "restarting") {
+      await page.reload();
+      onPage = (await page.locator("main").innerText().catch(() => "")).replace(/\s+/g, " ");
+    } else {
+      await page.waitForTimeout(250);
+    }
+  }
+  const restarting = (onPage.match(/重启中：[0-9:]+ 重启/) ?? ["none"])[0];
+  await page.screenshot({ path: `${dir}/11f-restarting.png`, fullPage: true });
+  await page.goto(`${base}/strategies`);
+  await page.getByRole("button", { name: /的操作$/ }).first().waitFor({ timeout: 15000 });
+  await page.screenshot({ path: `${dir}/11f-strategies.png`, fullPage: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload();
+  await page.waitForLoadState("networkidle");
+  await page.screenshot({ path: `${dir}/11f-strategies-phone.png`, fullPage: true });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const again = await until(pausing, "running");
+  log(`${pausing} after its warden was killed: the run page showed ${restarting}; then ${again}`);
+  await page.goto(`${base}/strategies`);
+  await page.getByRole("button", { name: /的操作$/ }).first().waitFor({ timeout: 15000 });
+  await page.screenshot({ path: `${dir}/11f-strategies-running.png`, fullPage: true });
+
   // A strategy that still holds a position cannot be taken off (#74): the seller holds the put
   // it took over, so its 下线 is disabled.
   await go(page, `${base}/strategies`, "12. Taking off needs a flat strategy");
@@ -694,6 +740,33 @@ async function darkPass(page, name, shot, ready) {
     ["Signer", logLines("signer.log", /SmaStrike/, 6)],
     ["Supervisor", logLines("supervisor.log", /close|pause/i, 6)],
   ], 6000);
+
+  // A newer version of the remote strategy (#93): approved with the same keys, the supervisor
+  // stops the old host and starts the new one.
+  const remote = "Agent-Remote-001";
+  const newer = (await waitFile("agent-remote-newer.txt")).trim();
+  const startedBefore = mainSql(
+    `SELECT count(*) FROM strategy_transitions WHERE strategy = '${remote}' AND to_state = 'starting'`,
+  );
+  await go(page, `${base}/manifest/${newer}`, "12a. Approve the remote strategy's newer version");
+  await enableWithKeys(page, "live", "agentremote");
+  let restartedOn = "";
+  for (let i = 0; i < 120; i++) {
+    restartedOn = mainSql(
+      `SELECT event FROM strategy_transitions WHERE strategy = '${remote}' AND to_state = 'starting' ` +
+        `ORDER BY pos DESC LIMIT 1`,
+    );
+    const started = mainSql(
+      `SELECT count(*) FROM strategy_transitions WHERE strategy = '${remote}' AND to_state = 'starting'`,
+    );
+    if (started !== startedBefore && lifecycleOf(remote) === "running") break;
+    await page.waitForTimeout(1000);
+  }
+  const version = mainSql(`SELECT left(version, 12) FROM strategy_lifecycle WHERE strategy = '${remote}'`);
+  log(
+    `${remote} newer version approved: started again on ${restartedOn}; ` +
+      `now ${lifecycleOf(remote)} on ${version === newer.slice(0, 12) ? "the newer version" : version}`,
+  );
 
   // The remote strategy, flat since its close, is taken off.
   await go(page, `${base}/strategies`, "12b. Take off a flat strategy: one passkey approval");

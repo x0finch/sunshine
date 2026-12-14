@@ -72,4 +72,18 @@ has '^  dark mode \(#72\) run page: .*readable: yes$' \
 has '^review requests told on Telegram: ([1-9][0-9]*) requests, \1 told once each with their review link, 0 not$' \
   "a review request was not told on Telegram exactly once with its link to the console"
 has "^signer's link to the console's approval page: on$" "the signer started without the console's URL"
+# The lifecycle (#93): each strategy started on its approval and ran from its first heartbeat; a
+# crash restarted one after its backoff; a newer version restarted one on it; a take-off
+# stopped one.
+has '^  SmaStrike-001: draft>starting\(approved\) starting>running\(heartbeat\)' \
+  "the seller did not start on its approval and run from its first heartbeat"
+has '^  Agent-Hosted-001: .*running>restarting\(exited\) restarting>starting\(backoff_ended\) starting>running\(heartbeat\)' \
+  "a crashed strategy was not restarted after its backoff"
+has '^  Agent-Hosted-001 after its warden was killed: the run page showed 重启中：[0-9]{2}:[0-9]{2}:[0-9]{2} 重启; then running$' \
+  "the run page did not show 重启中 with when it restarts, or the strategy did not run again"
+has '^  Agent-Remote-001: .*running>starting\(newer_approval\) starting>running\(heartbeat\).* running>stopping\(withdrawn\) stopping>off\(stopped\)$' \
+  "a newer version did not restart the remote strategy on it, or its take-off did not stop it"
+has '^  Agent-Remote-001 newer version approved: started again on newer_approval; now running on the newer version$' \
+  "the remote strategy did not run the newer version a human approved"
+has '^lifecycle now \(#93\): .*Agent-Remote-001 off' "the strategy taken off is not off"
 exit $bad
