@@ -26,7 +26,8 @@ class SignerBroker:
         self._client = client
         self._live: set[str] = set()
         self._orders: dict[str, SentOrder] = {}
-        self._states: dict[str, ItemState] = {}
+        # None until the receipts were read once: an empty read and no read are not the same.
+        self._states: dict[str, ItemState] | None = None
 
     def submit_limit(self, intent: OrderIntent) -> str:
         order = {
@@ -86,7 +87,11 @@ class SignerBroker:
 
     def states(self) -> Mapping[str, ItemState]:
         """What the receipts said of each item at the last refresh."""
-        return self._states
+        return self._states or {}
+
+    def read(self) -> bool:
+        """Whether the receipts have been read since this process started."""
+        return self._states is not None
 
     def adopt(self, written: Written) -> None:
         """Count an order found in the item store that this process did not hear it wrote.
@@ -125,6 +130,6 @@ class SignerBroker:
             sent = self._orders.get(item)
             if sent is None or sent.side != "sell":
                 continue
-            state = self._states.get(item)
+            state = self.states().get(item)
             total += sent.size - (Decimal(state.filled) if state else Decimal(0))
         return total

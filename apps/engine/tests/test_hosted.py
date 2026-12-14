@@ -1193,6 +1193,8 @@ def test_each_fill_the_receipts_show_is_recorded_and_announced_once_even_across_
 ) -> None:
     items = MemoryItemTables()
     p = _process(world, items)
+    # As the warden's own round does: the receipts are read, then the guard runs.
+    p.broker.refresh()
     p.guard.round(NOW)
     order_id = p.desk.handle(_request("open-0001", sell("2"))).order_id
     assert order_id is not None
@@ -1213,6 +1215,12 @@ def test_each_fill_the_receipts_show_is_recorded_and_announced_once_even_across_
     restarted = _process(world, items)
     restarted.guard.round(NOW + timedelta(seconds=4))
     assert restarted.events.fills == []
+    # Its first read of the receipts failed; the next one is still what it started from.
+    again = _process(world, items)
+    again.guard.round(NOW + timedelta(seconds=5))
+    again.broker.refresh()
+    again.guard.round(NOW + timedelta(seconds=6))
+    assert again.events.fills == []
 
 
 def test_the_warden_beats_each_minute_for_the_run_board_and_pings_its_alive_url(

@@ -69,6 +69,7 @@ class Orders(Protocol):
     """The strategy's items and the signer's receipts, as the broker that signs reads them."""
 
     def states(self) -> Mapping[str, ItemState]: ...
+    def read(self) -> bool: ...
     def history(self, limit: int, kind: str | None = None) -> list[Written]: ...
     def replacing(self, parent: str) -> list[Written]: ...
     def cancel_all(self) -> None: ...
@@ -269,8 +270,11 @@ class Guard:
     def _announce_fills(self, now: datetime) -> None:
         """Each new fill the receipts show, recorded and reported once.
 
-        What was filled before this process started is taken as known, not announced again.
+        What was filled before this process started is taken as known, not announced again:
+        that is the first read of the receipts, not an empty answer before any read succeeded.
         """
+        if not self._orders.read():
+            return
         states = self._orders.states()
         seen = self._fills
         self._fills = {}
