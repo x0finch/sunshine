@@ -1,9 +1,9 @@
 """Runs a hosted strategy's code, inside its confinement (`arb.supervisor.sandbox`).
 
 It is part of the platform interface, so nothing it imports is hidden from it there: the
-framework, the standard library and this package. What the node needs to know of the risk
-layer (the venue, and the option families it loads) the supervisor hands it as
-`HOSTED_VENUE` and `HOSTED_FAMILIES`.
+framework, the standard library and this package. What the node needs to know of the platform
+(the venue, and the option families it loads) the supervisor hands it as `HOSTED_VENUE` and
+`HOSTED_FAMILIES`.
 
 The code is a NautilusTrader strategy: the bundle's entry `module:Class` names a `Strategy`
 subclass, and `module:ClassConfig` its `StrategyConfig`, built from the approved settings.
@@ -14,14 +14,15 @@ What the node can reach is what the confinement leaves:
 - market data: the OKX data client, with the strategy's read-only key (OKX_API_*), through
   the egress proxy, which opens tunnels to the manifest's hosts only;
 - orders: one execution client (`exec_client`), which turns every order command into an
-  order request to the warden. The gate, the `OrderRouter` and the item key are there.
+  order request to the warden. The `OrderRouter` and the item key are there.
 It has no trading client, no item key, no database and no other network.
 
-Its lifecycle is the platform's (`sunshine.lifecycle`): started with the process, stopped
-while it is HALTED and resumed when a human lifts the halt, stopped when the process stops.
+It runs while its process runs: started with it and stopped with it. Beside it, the platform's
+`Panel` actor declares the strategy's commands and status lines and hands it each press a
+human approved (`sunshine.commands`).
 
 A node that cannot connect, and an error in the strategy's `on_start`, end the process; the
-supervisor restarts it with backoff and halts the strategy if it keeps failing.
+supervisor restarts it with backoff.
 """
 
 from __future__ import annotations
@@ -44,8 +45,8 @@ from nautilus_trader.config import LoggerConfig
 from nautilus_trader.live import LiveNode
 from nautilus_trader.model import TraderId
 
+from sunshine.commands import Commands, Panel
 from sunshine.exec_client import CLIENT_NAME, WardenExecConfig, WardenExecutionClientFactory
-from sunshine.lifecycle import Lifecycle, asker
 from sunshine.relay import Relay
 
 SANDBOX = Path(os.environ.get("HOSTED_SANDBOX", "/sandbox"))
@@ -135,7 +136,7 @@ def main() -> None:
     sys.path.append(str(SANDBOX / "code"))
     strategy_code = load_strategy(entry, settings)
     node.add_strategy(strategy_code)
-    node.add_actor(Lifecycle(strategy_code, asker(str(SANDBOX / "sock" / "orders.sock"))))
+    node.add_actor(Panel(Commands(strategy_code)))
     try:
         node.run()
     finally:

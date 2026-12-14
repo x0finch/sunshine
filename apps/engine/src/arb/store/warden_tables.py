@@ -16,10 +16,12 @@ from typing import Any, NamedTuple, Protocol
 import psycopg
 
 
-class CloseAsked(NamedTuple):
-    """A request to close a strategy's positions now, and who asked."""
+class Press(NamedTuple):
+    """A human's press of one of the strategy's commands, verified and held by the supervisor."""
 
-    who: str
+    request: str
+    command: str
+    data: str | None
 
 
 class WardenTables(Protocol):
@@ -27,15 +29,21 @@ class WardenTables(Protocol):
     def remember(self, key: str, value: str | None) -> None: ...
     def keys(self) -> int: ...
     def paused(self) -> bool:
-        """Whether an operator paused this strategy's opens."""
+        """Whether the strategy's pause command holds its opens."""
         ...
 
-    def take_close_requests(self) -> list[CloseAsked]:
-        """Each close request not yet taken, oldest first; marks them taken."""
+    def set_paused(self, paused: bool) -> None: ...
+
+    def publish_panel(self, panel: dict[str, Any]) -> None:
+        """What the strategy's run page shows of its commands and status lines."""
         ...
 
-    def limits(self) -> dict[str, Decimal]:
-        """The limits a human set on the strategy's parameter page, by name."""
+    def take_presses(self) -> list[Press]:
+        """Each press not yet taken, oldest first; marks them taken."""
+        ...
+
+    def answer(self, request: str, reply: dict[str, Any]) -> None:
+        """The code's answer to a press it took; the first answer stays."""
         ...
 
     def publish_account(
@@ -88,20 +96,37 @@ class PgWardenTables:
         rows = self._run("SELECT 1 FROM strategy_pause WHERE strategy = %s", (self._strategy,))
         return bool(rows)
 
-    def limits(self) -> dict[str, Decimal]:
-        rows = self._run(
-            'SELECT "limit", value FROM strategy_limits WHERE strategy = %s', (self._strategy,)
-        )
-        return {str(r[0]): Decimal(r[1]) for r in rows}
+    def set_paused(self, paused: bool) -> None:
+        if paused:
+            self._run(
+                "INSERT INTO strategy_pause (strategy) VALUES (%s) ON CONFLICT DO NOTHING",
+                (self._strategy,),
+            )
+        else:
+            self._run("DELETE FROM strategy_pause WHERE strategy = %s", (self._strategy,))
 
-    def take_close_requests(self) -> list[CloseAsked]:
+    def publish_panel(self, panel: dict[str, Any]) -> None:
+        self._run(
+            "INSERT INTO strategy_panels (strategy, panel) VALUES (%s, %s) "
+            "ON CONFLICT (strategy) DO UPDATE SET panel = EXCLUDED.panel, updated_at = now()",
+            (self._strategy, json.dumps(panel)),
+        )
+
+    def take_presses(self) -> list[Press]:
         rows = self._run(
-            "UPDATE strategy_close_requests SET taken_at = now() "
-            "WHERE strategy = %s AND taken_at IS NULL RETURNING id, requested_by",
+            "UPDATE strategy_commands SET taken_at = now() "
+            "WHERE strategy = %s AND taken_at IS NULL RETURNING pos, request, command, data",
             (self._strategy,),
         )
         rows.sort(key=lambda r: int(r[0]))
-        return [CloseAsked(str(r[1])) for r in rows]
+        return [Press(str(r[1]), str(r[2]), None if r[3] is None else str(r[3])) for r in rows]
+
+    def answer(self, request: str, reply: dict[str, Any]) -> None:
+        self._run(
+            "UPDATE strategy_commands SET reply = %s, answered_at = now() "
+            "WHERE strategy = %s AND request = %s AND reply IS NULL",
+            (json.dumps(reply), self._strategy, request),
+        )
 
     def publish_account(
         self,
@@ -125,12 +150,13 @@ class MemoryWardenTables:
     """For a warden without a main database, and for the tests: nothing survives it."""
 
     state: dict[str, str] = field(default_factory=dict)
-    close_requests: list[CloseAsked] = field(default_factory=list)
+    presses: list[Press] = field(default_factory=list)
+    answers: dict[str, dict[str, Any]] = field(default_factory=dict)
+    panel: dict[str, Any] | None = None
     account: tuple[datetime, Decimal | None, Decimal | None, list[tuple[str, Decimal]]] | None = (
         None
     )
     pause: bool = False
-    set_limits: dict[str, Decimal] = field(default_factory=dict)
     down: bool = False
 
     def _check(self) -> None:
@@ -156,14 +182,22 @@ class MemoryWardenTables:
         self._check()
         return self.pause
 
-    def take_close_requests(self) -> list[CloseAsked]:
+    def set_paused(self, paused: bool) -> None:
         self._check()
-        taken, self.close_requests = self.close_requests, []
+        self.pause = paused
+
+    def publish_panel(self, panel: dict[str, Any]) -> None:
+        self._check()
+        self.panel = panel
+
+    def take_presses(self) -> list[Press]:
+        self._check()
+        taken, self.presses = self.presses, []
         return taken
 
-    def limits(self) -> dict[str, Decimal]:
+    def answer(self, request: str, reply: dict[str, Any]) -> None:
         self._check()
-        return dict(self.set_limits)
+        self.answers.setdefault(request, reply)
 
     def publish_account(
         self,

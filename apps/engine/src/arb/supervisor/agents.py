@@ -7,9 +7,7 @@ hash, and each is hashed again before it is used, so a changed row is the same a
 
 from __future__ import annotations
 
-import hashlib
 import json
-import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -17,7 +15,6 @@ from typing import Any, Protocol
 
 import psycopg
 
-from arb.config import CONFIG_DIR
 from arb.items.contracts import (
     bundle_hash,
     bundle_problems,
@@ -29,7 +26,6 @@ from arb.items.contracts import (
 )
 from arb.supervisor import passkey
 
-RISK_FILE = re.compile(r"^risk(\.[a-z0-9_-]{1,48})?\.yaml$")
 # The settings a hosted strategy reads, a file of its code bundle.
 SETTINGS_FILE = "settings.json"
 
@@ -101,42 +97,6 @@ def bundle_settings(bundle: Mapping[str, Any]) -> dict[str, Any] | None:
     except ValueError:
         return None
     return settings if isinstance(settings, dict) else None
-
-
-def risk_file_text(name: str) -> tuple[str, str] | None:
-    """A risk file of this release as its hash and text, for a human to read; None when no
-    risk file has that name. Read-only: nothing here writes a limit."""
-    if not RISK_FILE.match(name):
-        return None
-    path = CONFIG_DIR / name
-    if not path.is_file():
-        return None
-    data = path.read_bytes()
-    try:
-        return hashlib.sha256(data).hexdigest(), data.decode("utf-8")
-    except UnicodeDecodeError:
-        return None
-
-
-def publish_risk_files(dsn: str) -> list[str]:
-    """Write this release's risk files to the main database, for the console: it checks a
-    manifest's risk file against them and shows them to the human approving. Files no longer
-    in the release are removed. Returns the names written."""
-    found = {}
-    for path in sorted(CONFIG_DIR.glob("risk*.yaml")):
-        read = risk_file_text(path.name)
-        if read is not None:
-            found[path.name] = read
-    with psycopg.connect(dsn) as conn:
-        conn.execute("DELETE FROM risk_files WHERE NOT (name = ANY(%s))", (list(found),))
-        for name, (hash_, text) in found.items():
-            conn.execute(
-                "INSERT INTO risk_files (name, text, hash) VALUES (%s, %s, %s) "
-                "ON CONFLICT (name) DO UPDATE SET text = EXCLUDED.text, hash = EXCLUDED.hash, "
-                "written_at = now()",
-                (name, text, hash_),
-            )
-    return list(found)
 
 
 def publish_approval_passkey(dsn: str, credential_id: str | None) -> None:

@@ -57,13 +57,14 @@ def quote(
     c: OptionContract,
     delta: str,
     bid: str = "0.0100",
-    ask: str = "0.0110",
+    ask: str | None = "0.0110",
     ts: datetime | None = None,
     mark: str | None = None,
 ) -> OptionQuote:
     when = ts or utc(2026, 11, 2)
-    b, a = D(bid), D(ask)
-    return OptionQuote(c, b, a, D(delta), D(mark) if mark else (b + a) / 2, when, when)
+    b, a = D(bid), None if ask is None else D(ask)
+    middle = b if a is None else (b + a) / 2
+    return OptionQuote(c, b, a, D(delta), D(mark) if mark else middle, when, when)
 
 
 def flat_history(today: date, price: str = "100000", last: str | None = None) -> list[DailyPrice]:

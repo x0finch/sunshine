@@ -127,7 +127,6 @@ class PgStrategyTables:
                     strategy,
                 ),
             )
-            conn.execute("DELETE FROM strategy_limits WHERE strategy=%s", (strategy,))
 
     def disable(self, strategy: str) -> None:
         with psycopg.connect(self._dsn) as conn:

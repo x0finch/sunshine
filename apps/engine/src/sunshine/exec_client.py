@@ -2,7 +2,7 @@
 
 A hosted strategy is an ordinary NautilusTrader strategy. Its `submit_order`, `modify_order`
 and `cancel_order` arrive here, the only execution client its node has, and leave as order
-requests over `orders.sock`. The warden's gate, `OrderRouter` and item key decide; nothing in
+requests over `orders.sock`. The warden's `OrderRouter` and item key send them on; nothing in
 this process can reach a trading client. What the warden answers, and what the signing
 machine's receipts later say, come back to the strategy as the framework's order events.
 
@@ -75,7 +75,7 @@ CLIENT_NAME = "WARDEN"
 FOLLOW_SECS = 2.0
 # The account is read again every this many rounds of following receipts.
 ACCOUNT_ROUNDS = 15
-DRY_RUN = "dry run: the order passed the risk gate and was not sent"
+DRY_RUN = "dry run: the order was not sent"
 
 
 class WardenExecConfig(ExecutionClientConfig):
@@ -212,7 +212,7 @@ class WardenExecutionClient(ExecutionClient):
     async def _report_account(self) -> None:
         book = await self._link.account()
         currency = Currency.from_str(book["currency"])
-        # Unknown while the venue cannot be read; the warden's gate refuses orders then.
+        # Unknown while the venue cannot be read.
         total = Money.from_str(f"{book.get('equity') or 0} {currency.code}")
         zero = Money.from_str(f"0 {currency.code}")
         self.generate_account_state(

@@ -1,7 +1,7 @@
 """One JSON object per line over a Unix socket, bounded so a peer cannot exhaust memory.
 
 Spoken on a hosted strategy's `orders.sock`, whose server is its warden, the process that
-holds the strategy's gate, router and item key; its code is the client.
+holds the strategy's router and item key; its code is the client.
 
     {"op": "order", "request": <order request>}  ->  the desk's outcome
     {"op": "status", "request_id": ...}          ->  that order and its events, from receipts
@@ -21,8 +21,8 @@ DECISIONS = frozenset({"submitted", "refused", "canceled"})
 # Not an outcome: the item store did not answer, so nothing is known to be placed. The same
 # request sent again is safe, because an item is found by its request id before one is written.
 RETRY = "retry"
-# The order id the warden answers an order with when it passed the gate under DRY_RUN and was
-# not sent; the warden's `OrderRouter` names it so (`arb.risk.router`).
+# The order id the warden answers an order with under DRY_RUN, when it was not sent; the
+# warden's `OrderRouter` names it so (`arb.risk.router`).
 DRY_RUN_ORDER_ID = "DRY-RUN"
 
 

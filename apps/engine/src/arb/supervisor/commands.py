@@ -1,14 +1,15 @@
-"""A human's passkey-signed request to pause, resume or close one strategy (#72, #77).
+"""A human's passkey-signed press of one of a strategy's commands (#86).
 
-The console stores the request (pause_request.schema.json) in the item store's
-`pause_requests`; the supervisor verifies it itself, holds it (`arb.supervisor.held`), and when
-the hold ends adds or removes the strategy's row in `strategy_pause`, which its warden reads.
-A close (立刻平仓) also asks the strategy to close what it holds (`strategy_close_requests`):
-each close it sends is an ordinary order the human approves at the signer, one by one.
-The console has no write grant on either table. A pause is refused when the strategy is
-paused already, and a resume when it is not, at either check: the request says what the human saw.
-A pause or close only tightens, so it is taken for any strategy put live, running or not
-(crashed, backing off): its warden reads both when it starts. A resume needs it running.
+The console stores the press (command_request.schema.json) in the item store's
+`command_requests`; the supervisor verifies it itself, holds it (`arb.supervisor.held`), and
+when the hold ends adds it to `strategy_commands`, which the strategy's warden hands to the
+code. The strategy's callback decides what the press means and answers; the platform judges
+no command's risk, and any order the callback places still waits for the human's own approval
+at the signer. Pause, resume and close (暂停开仓, 恢复开仓, 立刻平仓) are commands like any
+other, which the platform interface answers by default (`sunshine.commands`).
+
+A press is taken for any strategy put live, running or not (crashed, backing off): its code
+takes it up when it starts. The console has no write grant on `strategy_commands`.
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ from typing import Protocol
 
 import psycopg
 
-from arb.items.contracts import pause_request_problems
+from arb.items.contracts import command_request_problems
 from arb.obs import zh
 from arb.supervisor import passkey
 from arb.supervisor.held import (
@@ -33,121 +34,78 @@ from arb.supervisor.held import (
 )
 
 
-class Pausing(Protocol):
-    def paused(self, strategy: str) -> bool: ...
-    def set_paused(self, strategy: str, paused: bool) -> bool:
-        """Adds or removes the row; whether it changed anything."""
-        ...
-
-    def close(self, strategy: str, by: str) -> None:
-        """Pauses the strategy's new positions and asks it to close, in one transaction."""
+class Presses(Protocol):
+    def press(self, request: str, strategy: str, command: str, data: str | None) -> None:
+        """Hands the press to the strategy; a press already there is left as it is."""
         ...
 
 
-class PgPausing:
-    """`strategy_pause` in the main database, as `arb_supervisor`."""
+class PgPresses:
+    """`strategy_commands` in the main database, as `arb_supervisor`."""
 
     def __init__(self, dsn: str) -> None:
         self._dsn = dsn
 
-    def paused(self, strategy: str) -> bool:
+    def press(self, request: str, strategy: str, command: str, data: str | None) -> None:
         with psycopg.connect(self._dsn) as conn:
-            row = conn.execute(
-                "SELECT 1 FROM strategy_pause WHERE strategy = %s", (strategy,)
-            ).fetchone()
-        return row is not None
-
-    def set_paused(self, strategy: str, paused: bool) -> bool:
-        with psycopg.connect(self._dsn) as conn:
-            cur = (
-                conn.execute(
-                    "INSERT INTO strategy_pause (strategy) VALUES (%s) ON CONFLICT DO NOTHING",
-                    (strategy,),
-                )
-                if paused
-                else conn.execute("DELETE FROM strategy_pause WHERE strategy = %s", (strategy,))
-            )
-            return cur.rowcount == 1
-
-    def close(self, strategy: str, by: str) -> None:
-        with psycopg.connect(self._dsn) as conn, conn.transaction():
             conn.execute(
-                "INSERT INTO strategy_pause (strategy) VALUES (%s) ON CONFLICT DO NOTHING",
-                (strategy,),
-            )
-            conn.execute(
-                "INSERT INTO strategy_close_requests (strategy, requested_by) VALUES (%s, %s)",
-                (strategy, by),
+                "INSERT INTO strategy_commands (request, strategy, command, data) "
+                "VALUES (%s, %s, %s, %s) ON CONFLICT (request) DO NOTHING",
+                (request, strategy, command, data),
             )
 
 
-class EnginePauses(HeldRequests):
-    """Holds each signed pause, resume or close once, then carries it out."""
+class CommandPresses(HeldRequests):
+    """Holds each signed press once, then hands it to the strategy."""
 
-    what = "pause request"
-    words = "暂停、恢复开仓或平仓"
+    what = "command press"
+    words = "策略命令"
 
     def __init__(
         self,
         rows: SignedRows,
         undos: Undos,
-        pausing: Pausing,
+        presses: Presses,
         used: Used,
         config: passkey.PasskeyConfig | None,
         hold: timedelta,
-        known: Callable[[str], bool],
+        put_live: Callable[[str], bool],
         now: Callable[[], datetime],
         alert: Callable[[str], None],
         outcomes: Outcomes | None = None,
-        put_live: Callable[[str], bool] | None = None,
     ) -> None:
         super().__init__(rows, undos, used, config, hold, now, alert, outcomes)
-        self._pausing = pausing
-        self._known = known
-        # Put live, whether running or not; without it, only the running ones.
-        self._put_live = put_live or known
+        self._presses = presses
+        self._put_live = put_live
 
     def problems(self, row: SignedRow) -> list[str]:
-        return pause_request_problems({"id": row.id, "body": row.body})
+        return command_request_problems({"id": row.id, "body": row.body})
 
     def refusal(self, row: SignedRow) -> str | None:
         strategy = strategy_of(row.body)
-        if row.body["action"] in ("pause", "close"):
-            if not self._put_live(strategy):
-                return f"{strategy} is not a strategy put live"
-            if row.body["action"] == "close":
-                return None
-        elif not self._known(strategy):
-            return f"{strategy} is not a running strategy"
-        paused = self._pausing.paused(strategy)
-        if row.body["action"] == "pause" and paused:
-            return f"{strategy} is paused already"
-        if row.body["action"] == "resume" and not paused:
-            return f"{strategy} is not paused"
+        if not self._put_live(strategy):
+            return f"{strategy} is not a strategy put live"
         return None
 
     def act(self, row: SignedRow) -> str | None:
-        strategy = strategy_of(row.body)
-        if row.body["action"] == "close":
-            self._pausing.close(strategy, f"passkey (request {row.id[:12]})")
-            return None
-        if self._pausing.set_paused(strategy, row.body["action"] == "pause"):
-            return None
-        return "the pause changed after it was checked"
+        b = row.body
+        self._presses.press(row.id, strategy_of(b), b["command"], b["data"])
+        return None
 
     def held_text(self, row: SignedRow, seconds: int) -> str:
-        return zh.pause_held(strategy_of(row.body), row.body["action"], row.id[:12], seconds)
+        return zh.press_held(strategy_of(row.body), _text(row), row.id[:12], seconds)
 
     def refused_text(self, row: SignedRow, refusal: str) -> str:
-        return zh.pause_refused(strategy_of(row.body), _action(row), refusal)
+        return zh.press_refused(strategy_of(row.body), _text(row), refusal)
 
     def undone_text(self, row: SignedRow) -> str:
-        return zh.pause_undone(strategy_of(row.body), row.body["action"], row.id[:12])
+        return zh.press_undone(strategy_of(row.body), _text(row), row.id[:12])
 
     def done_text(self, row: SignedRow) -> str:
-        return zh.pause_done(strategy_of(row.body), row.body["action"], row.id[:12])
+        return zh.press_done(strategy_of(row.body), _text(row), row.id[:12])
 
 
-def _action(row: SignedRow) -> str:
-    action = row.body.get("action") if isinstance(row.body, dict) else None
-    return action if action in ("pause", "resume", "close") else "pause"
+def _text(row: SignedRow) -> str:
+    """What the human saw, for the notices only; a body the contract refused has none."""
+    text = row.body.get("text") if isinstance(row.body, dict) else None
+    return text if isinstance(text, str) else "命令"

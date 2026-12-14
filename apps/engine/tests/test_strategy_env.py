@@ -36,7 +36,7 @@ from tests.test_agent_strategies import World, manifest
 from tests.test_agent_strategies import w as w
 from tests.test_key_library import READ_KEY_ID, Venue
 from tests.test_key_library import supervisor as library_supervisor
-from tests.test_supervisor import NOW, FakeProcess, Halts
+from tests.test_supervisor import NOW, FakeProcess
 
 OTHER_ENVIRONMENT = {
     "code": "50101",
@@ -230,7 +230,7 @@ def test_a_demo_and_a_live_strategy_side_by_side_each_read_their_own_okx_and_sig
 
     from tests.test_agent_strategies import SupervisorReads
 
-    sup = Supervisor(Halts(), lambda: NOW, spawn)
+    sup = Supervisor(lambda: NOW, spawn)
     base = {
         "PATH": os.environ["PATH"],
         "OKX_REST_BASE_URL": okx.url,
