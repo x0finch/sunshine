@@ -84,7 +84,7 @@ export interface Review {
   files: FileDiff[] | null;
   /** The version's number, v1 the first submitted; null when the strategy does not list it. */
   version: number | null;
-  /** A newer version of the same strategy, which closed this one: it can only be read. */
+  /** The next version of the same strategy, which closed this one: it can only be read. */
   overtakenBy: { hash: string; version: number } | null;
   /** The version this one replaces, the one submitted just before it. */
   replaces: { hash: string; version: number } | null;
@@ -133,8 +133,9 @@ export async function review(pageHash: string, input: ReviewInput): Promise<Revi
   const order = s.versions.map((v) => v.hash);
   const at = order.indexOf(hash);
   const version = at === -1 ? null : at + 1;
+  // The version submitted right after it closed it.
   const overtakenBy =
-    at !== -1 && at < order.length - 1 ? { hash: order.at(-1)!, version: order.length } : null;
+    at !== -1 && at < order.length - 1 ? { hash: order[at + 1]!, version: at + 2 } : null;
   const replaces = at > 0 ? { hash: order[at - 1]!, version: at } : null;
   if (overtakenBy !== null) blocked.push(`已被 v${overtakenBy.version} 取代，只能查看。`);
 

@@ -1,38 +1,26 @@
-import { Button } from "@sunshine/ui/components/motion/button";
-import { Fingerprint } from "@sunshine/ui/icons";
 import { createFileRoute, useRouter } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
-import { Badge, STATE_TONE } from "@/components/badge";
-import { CodeViewer } from "@/components/code-viewer";
-import { Dialog } from "@/components/dialog";
-import { EnableView } from "@/components/enable-view";
-import { ActionBar, DetailHead, Section } from "@/components/page";
-import { Reject, RejectedRows } from "@/components/reject";
-import { Row, Rows } from "@/components/rows";
-import { SignerLine } from "@/components/signer-line";
+import { useEffect, useRef, useState } from "react";
+import { Crumbs } from "@/components/approval-parts";
+import { useNext } from "@/components/use-next";
+import { VersionPage } from "@/components/version-page";
 import { agentLabel } from "@/lib/enable-row";
-import type { Change } from "@/lib/manifest";
-import { buildEnable, type EnableKeys } from "@/lib/registration";
+import { ENV_LABEL } from "@/lib/env";
+import { keyName, subaccountTitle, type LibraryKey } from "@/lib/library";
 import { review, type Review } from "@/lib/review";
-import type { Env } from "@/lib/env";
-import type { LibraryKey } from "@/lib/library";
-import {
-  getLibrary,
-  getReview,
-  rejectManifest,
-  submitRegistration,
-  type Json,
-} from "@/lib/server/console-fns";
-import { shortCode } from "@/lib/short-code";
-import { LABEL } from "@/lib/strategy-state";
-import { passkeyOver, useAction } from "@/lib/use-action";
+import { getLibrary, getReview, rejectManifest } from "@/lib/server/console-fns";
+import { versionActivity, versionStage, type VersionFacts } from "@/lib/story";
+import { useAction } from "@/lib/use-action";
+import { useClock } from "@/lib/use-clock";
 import { head } from "@/lib/titles";
 
 export const Route = createFileRoute("/_authed/manifest/$hash")({
+  // `after`: the human enabled it from the enable page; once it is live the page moves on.
+  validateSearch: (q: Record<string, unknown>): { after?: 1 } =>
+    q.after === 1 ? { after: 1 } : {},
   loader: async ({ params }) => {
     const [review, library] = await Promise.all([
       getReview({ data: params.hash }),
-      // Without the library the version is still shown; only the enable waits for it.
+      // Without the library the version is still shown; only the keys' names wait for it.
       getLibrary().catch(() => null),
     ]);
     return review === null
@@ -43,43 +31,23 @@ export const Route = createFileRoute("/_authed/manifest/$hash")({
   component: ManifestReview,
 });
 
-const BACK = {
-  to: "/approvals",
-  search: { tab: "strategies" },
-  label: "审批",
-  here: "策略描述",
-} as const;
-
-/** One changed field: the old value struck through, then the new one. */
-function ChangeRow(props: { change: Change }) {
-  const c = props.change;
-  return (
-    <Row label={c.label}>
-      <span className="text-muted-foreground line-through">{c.before}</span>
-      <span aria-hidden className="text-muted-foreground">
-        {" → "}
-      </span>
-      <span className="font-medium">{c.after}</span>
-    </Row>
-  );
-}
-
 /** The file the entry names: the one a reviewer reads first. */
 function entryPath(entry: string): string {
   return `${entry.split(":")[0]!.replaceAll(".", "/")}.py`;
 }
 
+const MOVING = new Set(["signing", "held", "starting"]);
+
 function ManifestReview() {
   const loaded = Route.useLoaderData();
   const { hash } = Route.useParams();
+  const { after } = Route.useSearch();
   const router = useRouter();
   // Kept with the hash it was computed for, so another version's result is never shown.
   const [checked, setChecked] = useState<{ hash: string; r: Review | null } | null>(null);
   const action = useAction();
-  // The registration the signer holds: its code is in the signer's message during the hold.
-  const [sent, setSent] = useState<string | null>(null);
-  const [enabling, setEnabling] = useState(false);
-  const close = () => setEnabling(false);
+  const next = useNext({ kind: "version", hash });
+  const [acted, setActed] = useState(after === 1);
 
   useEffect(() => {
     if (loaded)
@@ -88,173 +56,139 @@ function ManifestReview() {
         .catch(() => setChecked({ hash, r: null }));
   }, [loaded, hash]);
 
-  const title = loaded?.input.manifest.strategy ?? "策略描述";
+  const facts =
+    loaded && checked?.hash === hash ? factsOf(loaded, hash, checked.r, after === 1) : null;
+  const now = useClock();
+  const stage = facts === null ? null : versionStage(facts, now);
+
+  // While the signer and the engine take it up, read again every two seconds.
+  const moving = stage !== null && MOVING.has(stage.kind);
+  useEffect(() => {
+    if (!moving) return;
+    const timer = setInterval(() => void router.invalidate(), 2000);
+    return () => clearInterval(timer);
+  }, [moving, router]);
+
+  // Once the human's part is over, on to the next thing that waits.
+  const moved = useRef(false);
+  const settled = stage !== null && ["live", "rejected", "refused", "off"].includes(stage.kind);
+  useEffect(() => {
+    if (!acted || !settled || moved.current) return;
+    moved.current = true;
+    void next.go();
+  }, [acted, settled, next]);
+
+  const name = loaded?.input.strategy.name ?? loaded?.input.manifest.strategy ?? "策略";
   if (!loaded)
     return (
-      <>
-        <DetailHead back={BACK} title={title} />
+      <Head name="策略">
         <p className="text-muted-foreground">没有这个哈希的策略描述</p>
-      </>
+      </Head>
     );
-  if (checked?.hash !== hash)
+  if (checked?.hash !== hash || facts === null || stage === null)
     return (
-      <>
-        <DetailHead back={BACK} title={title} />
+      <Head name={name}>
         <p className="text-muted-foreground">正在核对哈希…</p>
-      </>
+      </Head>
     );
-  const strategy = loaded.input.strategy;
-  const rejected = strategy.versions.find((v) => v.hash === hash)?.rejected ?? null;
+  const r = checked.r;
   const reject = async (reason: string) => {
     await rejectManifest({ data: reason === "" ? { manifest: hash } : { manifest: hash, reason } });
+    setActed(true);
     await router.invalidate();
   };
-
-  const r = checked.r;
   if (r === null)
     return (
-      <>
-        <DetailHead
-          back={BACK}
-          title={title}
-          badge={rejected !== null ? <Badge>已拒绝</Badge> : <Badge tone="danger">不可签署</Badge>}
-        />
-        {rejected !== null ? (
-          <Rows>
-            <RejectedRows rejected={rejected} />
-          </Rows>
-        ) : (
-          <>
-            <p className="text-sm text-destructive">本页无法完整显示这份策略描述，不可签署。</p>
-            {loaded.waiting && (
-              <ActionBar>
-                <Reject title="拒绝该版本" action={action} send={reject} />
-              </ActionBar>
-            )}
-          </>
-        )}
-      </>
+      <Head name={name}>
+        <p className="text-sm text-destructive">本页无法完整显示这份策略描述，不可启用。</p>
+      </Head>
     );
 
   const m = r.manifest;
+  const strategy = loaded.input.strategy;
   const first = strategy.approvedManifest === null;
-
-  // The environment and the two keys are the human's choice in the enable dialog, never the
-  // agent's.
-  const sign = (env: Env, keys: EnableKeys) =>
-    action.run(
-      "sign",
-      async (step) => {
-        const registration = await buildEnable(m, strategy.itemPublicKey, env, keys);
-        const assertion = await passkeyOver(step, registration.id);
-        await submitRegistration({
-          data: { registration: registration as unknown as { [key: string]: Json }, assertion },
-        });
-        setSent(shortCode(registration.id));
-        close();
-        await router.invalidate();
-      },
-      "connecting",
-    );
-
-  const state = strategy.state.state;
-  // A changed field shows where it stands: the old value struck through, then the new one.
-  const changed = (label: string) => {
-    const c = first || r.isApproved ? undefined : r.changes?.find((x) => x.label === label);
-    return c === undefined ? undefined : <ChangeRow change={c} />;
-  };
+  const approvedAt = strategy.versions.findIndex((x) => x.hash === strategy.approvedManifest);
+  const uid = strategy.subaccountUid ?? null;
+  const env = strategy.env ?? "demo";
   return (
-    <>
-      <DetailHead
-        back={BACK}
-        title={m.title}
-        badge={
-          rejected !== null ? (
-            <Badge>已拒绝</Badge>
-          ) : r.blocked.length > 0 ? (
-            <Badge tone="danger">不可签署</Badge>
-          ) : (
-            <Badge tone={STATE_TONE[state]}>{LABEL[state]}</Badge>
-          )
-        }
-      />
-      {sent !== null && <SignerLine line={sent} state="已发送" />}
-      <div className="flex flex-col gap-6">
-        {m.description !== "" && <p className="text-sm whitespace-pre-wrap">{m.description}</p>}
-        <Rows>
-          {changed("标题")}
-          {changed("说明")}
-          <Row label="策略">{m.id}</Row>
-          <Row label="Agent">
-            <span title={loaded.input.manifest.submittedBy}>{agentLabel(loaded.agentName)}</span>
-          </Row>
-          {rejected !== null && <RejectedRows rejected={rejected} />}
-          {!first && !r.isApproved && r.changes === null && (
-            <Row label="差异">
-              <span className="text-destructive">无法显示</span>
-            </Row>
-          )}
-        </Rows>
-      </div>
-
-      {m.code !== undefined && (
-        <Section title="策略代码">
-          <Rows>
-            {changed("代码入口") ?? (
-              <Row label="入口" mono>
-                {m.code.entry}
-              </Row>
-            )}
-          </Rows>
-          {r.files === null ? (
-            <p className="text-sm text-destructive">无法显示策略代码</p>
-          ) : (
-            <CodeViewer
-              label="策略文件"
-              first={entryPath(m.code.entry)}
-              files={
-                first || r.isApproved
-                  ? r.files.map((f) => ({ ...f, state: "same" as const }))
-                  : r.files
-              }
-            />
-          )}
-        </Section>
-      )}
-
-      {rejected === null && (
-        <ActionBar error={enabling ? null : action.errorOf("sign")}>
-          {r.blocked.length > 0 && (
-            <ul className="mr-auto flex flex-col gap-3 text-sm text-destructive">
-              {r.blocked.map((reason) => (
-                <li key={reason}>{reason}</li>
-              ))}
-            </ul>
-          )}
-          {/* A version that cannot be signed may still be refused, while an agent asks for it. */}
-          {loaded.waiting && sent === null && (
-            <Reject title="拒绝该版本" action={action} send={reject} />
-          )}
-          {r.blocked.length === 0 && (
-            <Button disabled={action.busy || sent !== null} onClick={() => setEnabling(true)}>
-              <Fingerprint />
-              启用
-            </Button>
-          )}
-        </ActionBar>
-      )}
-      <Dialog view={enabling ? "enable" : null} onClose={close} busy={action.busy}>
-        {enabling && (
-          <EnableView
-            manifest={m}
-            library={loaded.library as LibraryKey[] | null}
-            names={loaded.names}
-            action={action}
-            onCancel={close}
-            onEnable={sign}
-          />
-        )}
-      </Dialog>
-    </>
+    <VersionPage
+      name={name}
+      hash={hash}
+      version={r.version}
+      title={m.title}
+      description={m.description}
+      stage={stage}
+      agent={facts.agent}
+      replaces={r.replaces}
+      overtakenBy={r.overtakenBy}
+      run={
+        strategy.enabled && strategy.approvedManifest === hash
+          ? `${ENV_LABEL[env]}${uid === null ? "" : `，子账户 ${subaccountTitle(uid, loaded.names)}`}`
+          : null
+      }
+      activity={versionActivity(facts, now)}
+      now={now}
+      code={
+        m.code === undefined
+          ? null
+          : {
+              first: entryPath(m.code.entry),
+              files:
+                r.files === null
+                  ? null
+                  : first || r.isApproved
+                    ? r.files.map((f) => ({ ...f, state: "same" as const }))
+                    : r.files,
+              note: first
+                ? "首个版本，全部是新增"
+                : r.isApproved
+                  ? "这是已批准的版本"
+                  : `和已批准的 v${approvedAt + 1} 比`,
+            }
+      }
+      blocked={r.blocked.filter((b) => !b.startsWith("已被 "))}
+      rejectable={loaded.waiting}
+      action={action}
+      onReject={reject}
+      nothingElse={next.nothingElse}
+    />
   );
+}
+
+function Head(props: { name: string; children: React.ReactNode }) {
+  return (
+    <div className="flex flex-col gap-6">
+      <Crumbs
+        items={[
+          { label: "审批", to: "/approvals", search: { tab: "strategies" } },
+          { label: props.name },
+        ]}
+      />
+      {props.children}
+    </div>
+  );
+}
+
+type Loaded = NonNullable<ReturnType<typeof Route.useLoaderData>>;
+
+/** What the story of the version is told from. */
+function factsOf(loaded: Loaded, hash: string, r: Review | null, sent: boolean): VersionFacts {
+  const s = loaded.input.strategy;
+  const keys = s.registration?.keys ?? null;
+  const library = (loaded.library ?? []) as LibraryKey[];
+  const named = (id: string) => {
+    const k = library.find((x) => x.keyId === id);
+    return k === undefined ? id.slice(0, 8) : keyName(k);
+  };
+  return {
+    hash,
+    version: r?.version ?? null,
+    overtakenBy: r?.overtakenBy ?? null,
+    replaces: r?.replaces ?? null,
+    agent: agentLabel(loaded.agentName),
+    versions: s.versions,
+    strategy: s,
+    keyNames: keys === null ? null : { trade: named(keys.trade), read: named(keys.read) },
+    sent,
+  };
 }
