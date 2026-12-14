@@ -6,6 +6,7 @@ import { ago } from "./ago";
 import type { EnableRequest, EnableRow } from "./enable-row";
 import { pendingRow } from "./pending-row";
 import { holdLeft } from "./requests";
+import { orderNo } from "./short-code";
 import type { HeldItem, RecentOrder } from "./server/tables";
 import { orderStage, orderTone, type Actor, type OrderReceipt, type Tone } from "./story";
 import { waits } from "./waiting";
@@ -175,7 +176,7 @@ export function orderItems(
         actor: "strategy" as const,
         who: name,
         kind: "order" as const,
-        index: o.nonce === null ? null : `#${o.nonce}`,
+        index: o.nonce === null ? null : orderNo(o.nonce),
         title: recentTitle(o),
         line: stage.kind === "done" ? stage.word : "已批准",
         tone: orderTone(stage),

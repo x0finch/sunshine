@@ -10,4 +10,7 @@ export function shortCode(idHex: string): string {
 }
 
 /** `#128 7Hq3vKxP`: character for character the first line of the signer's digest. */
-export const signerLine = (nonce: number, code: string) => `#${nonce} ${code}`;
+/** An order's number for people: the signer counts nonces from 0, people count from 1. The
+ * signer's Telegram prints the same number (apps/signer/src/zh.ts `head`). */
+export const orderNo = (nonce: number) => `#${nonce + 1}`;
+export const signerLine = (nonce: number, code: string) => `${orderNo(nonce)} ${code}`;

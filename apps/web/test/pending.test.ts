@@ -9,7 +9,7 @@ describe("a row of the pending list", () => {
   test("shows its number first, what it does, its strategy and its short code", () => {
     expect(pendingRow(open)).toEqual({
       text: "SmaStrike-001 开仓 卖出 12 张 BTC-USD-261218-92000-P @ 0.0155",
-      index: "#7",
+      index: "#8",
       strategy: "SmaStrike-001",
       what: "开仓 卖出 12 张 BTC-USD-261218-92000-P @ 0.0155",
       code: codeOf(open.id),
@@ -33,7 +33,7 @@ describe("a row of the pending list", () => {
     expect(rows).toEqual([
       {
         text: "SmaStrike-001",
-        index: "#7",
+        index: "#8",
         strategy: "SmaStrike-001",
         what: "SmaStrike-001",
         code: codeOf(open.id),

@@ -163,7 +163,7 @@ export function Actions(props: { children: ReactNode }) {
   return (
     <>
       <div aria-hidden className="h-24 md:hidden" />
-      <section className="fixed inset-x-0 bottom-0 z-20 flex flex-col gap-3 border-t border-border bg-background px-5 pt-4 pb-[calc(6.5rem+env(safe-area-inset-bottom))] md:sticky md:-mx-12 md:px-12 md:pb-6">
+      <section className="fixed inset-x-0 bottom-0 z-20 flex flex-col gap-3 border-t border-border bg-background px-5 pt-4 pb-[calc(1rem+env(safe-area-inset-bottom))] md:sticky md:-mx-12 md:px-12 md:pb-6">
         {props.children}
       </section>
     </>
