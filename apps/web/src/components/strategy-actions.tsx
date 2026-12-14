@@ -23,7 +23,10 @@ export function useStrategyActions(props: {
   const action = useAction();
   const [view, setView] = useState<View | null>(null);
   const [code, setCode] = useState<string | null>(null);
-  const close = () => setView(null);
+  const close = () => {
+    action.dismiss();
+    setView(null);
+  };
 
   const takeOff = (s: AgentStrategy) =>
     action.run(

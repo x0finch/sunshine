@@ -469,7 +469,10 @@ function Strategies() {
       "connecting",
     );
 
-  const close = () => setOpen(null);
+  const close = () => {
+    action.dismiss();
+    setOpen(null);
+  };
   const askTakeOff = (a: AgentStrategy) => {
     setPanel(null);
     setOpen({ view: "off", a });

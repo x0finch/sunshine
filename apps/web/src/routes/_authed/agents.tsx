@@ -97,7 +97,10 @@ function Agents() {
   // Fixed while the page is open, so the server's markup and the browser's agree.
   const [now] = useState(() => Date.now());
 
-  const close = () => setOpen(null);
+  const close = () => {
+    action.dismiss();
+    setOpen(null);
+  };
 
   const create = () =>
     action.run(

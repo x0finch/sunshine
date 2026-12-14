@@ -284,7 +284,14 @@ export function CommandMenu(props: {
         <p className="text-sm text-destructive">{action.error}</p>
       )}
 
-      <Dialog view={ask === null ? null : "press"} onClose={() => setAsk(null)} busy={action.busy}>
+      <Dialog
+        view={ask === null ? null : "press"}
+        onClose={() => {
+          action.dismiss();
+          setAsk(null);
+        }}
+        busy={action.busy}
+      >
         {ask !== null && (
           <DialogView
             title={`${ask.text}？`}
