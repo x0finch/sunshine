@@ -5,7 +5,7 @@ import { ENV_LABEL, envOf, type Env } from "./env";
 import { statusWord, type ReceiptStatus } from "./receipt-status";
 import { holdLeft } from "./requests";
 import { refusalText } from "./refusal";
-import type { Lifecycle } from "./lifecycle";
+import { lifecycleText, type Lifecycle } from "./lifecycle";
 
 /** Who did something: the avatar beside an activity entry. */
 export type Actor = "agent" | "human" | "signer" | "engine" | "strategy" | "venue";
@@ -186,6 +186,7 @@ export type VersionStage =
   | { kind: "signing" }
   | { kind: "held"; left: number }
   | { kind: "starting" }
+  | { kind: "restarting"; word: string }
   | { kind: "live" }
   | { kind: "refused"; reason: string }
   | { kind: "off" };
@@ -210,16 +211,33 @@ export function versionStage(v: VersionFacts, now: number): VersionStage {
       decided.hold_ends === undefined
         ? 0
         : Math.max(0, Math.ceil((Date.parse(decided.hold_ends) - now) / 1000));
-    return left > 0 ? { kind: "held", left } : { kind: "starting" };
+    return left > 0 ? { kind: "held", left } : runStage(live, s.state);
   }
-  if (decided?.status === "applied") {
-    return live && s.state.state === "running" ? { kind: "live" } : { kind: "starting" };
-  }
+  if (decided?.status === "applied") return runStage(live, s.state);
   if (live && s.state.state === "running") return { kind: "live" };
   if (enable !== null || v.sent) return { kind: "signing" };
   if (v.overtakenBy !== null) return { kind: "overtaken", by: v.overtakenBy.version };
   if (s.approvedManifest === v.hash) return { kind: "off" };
   return { kind: "waiting" };
+}
+
+/**
+ * A released version by what its strategy's lifecycle stored (contracts/strategy_lifecycle.json):
+ * starting until the supervisor has taken this version up, then as the lifecycle says.
+ */
+function runStage(live: boolean, l: Lifecycle): VersionStage {
+  if (!live) return { kind: "starting" };
+  switch (l.state) {
+    case "running":
+      return { kind: "live" };
+    case "restarting":
+      return { kind: "restarting", word: lifecycleText(l) };
+    case "stopping":
+    case "off":
+      return { kind: "off" };
+    default:
+      return { kind: "starting" };
+  }
 }
 
 export function versionWord(s: VersionStage): string {
@@ -236,6 +254,8 @@ export function versionWord(s: VersionStage): string {
       return "已批准，可撤销";
     case "starting":
       return "启动中";
+    case "restarting":
+      return s.word;
     case "live":
       return "已上线";
     case "refused":
@@ -248,7 +268,8 @@ export function versionWord(s: VersionStage): string {
 export function versionTone(s: VersionStage): Tone {
   if (s.kind === "waiting") return "waiting";
   if (s.kind === "live") return "done";
-  if (s.kind === "signing" || s.kind === "held" || s.kind === "starting") return "moving";
+  if (s.kind === "signing" || s.kind === "held" || s.kind === "starting" || s.kind === "restarting")
+    return "moving";
   return "closed";
 }
 

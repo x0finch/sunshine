@@ -36,7 +36,7 @@ function entryPath(entry: string): string {
   return `${entry.split(":")[0]!.replaceAll(".", "/")}.py`;
 }
 
-const MOVING = new Set(["signing", "held", "starting"]);
+const MOVING = new Set(["signing", "held", "starting", "restarting"]);
 
 // The route keeps its component when the next version opens in it, so each version gets its
 // own: what the human did and the auto-advance belong to one version.

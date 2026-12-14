@@ -4,6 +4,7 @@
 import { describe, expect, test } from "vite-plus/test";
 import type { EnableRequest } from "@/lib/enable-row";
 import { orderItems, versionItems } from "@/lib/inbox";
+import type { Lifecycle } from "@/lib/lifecycle";
 import { nextWaiting } from "@/lib/next-waiting";
 import { orderActivity, orderStage, orderWord, versionStage, versionWord } from "@/lib/story";
 import { AGENT, hashOf, remote } from "./helpers/agent-reads.ts";
@@ -248,6 +249,45 @@ describe("a version's page", () => {
       NOW,
     );
     expect(versionWord(stage)).toBe("已被 v3 取代");
+  });
+});
+
+describe("a released version's page", () => {
+  const released = (state: Lifecycle) =>
+    versionStage(
+      {
+        hash: hashOf(versions[1]),
+        version: 2,
+        overtakenBy: null,
+        replaces: null,
+        agent: "claude",
+        versions: [],
+        strategy: {
+          approvedManifest: hashOf(versions[1]),
+          enabled: true,
+          running: true,
+          state,
+          registration: {
+            action: "enable",
+            manifest: hashOf(versions[1]),
+            submittedAt: ago(600_000),
+            decision: { status: "applied" },
+            env: "demo",
+          },
+        },
+        keyNames: null,
+        sent: false,
+      },
+      NOW,
+    );
+
+  test("says what the strategy's lifecycle says, not 启动中 for good", () => {
+    expect(versionWord(released({ state: "running" }))).toBe("已上线");
+    expect(versionWord(released({ state: "starting" }))).toBe("启动中");
+    const restarting = released({ state: "restarting", restartAt: ago(-5_000) });
+    expect(restarting.kind).toBe("restarting");
+    expect(versionWord(restarting)).toMatch(/^重启中：/);
+    expect(versionWord(released({ state: "off" }))).toBe("已下线");
   });
 });
 

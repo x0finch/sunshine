@@ -197,6 +197,8 @@ function VersionActions(p: VersionPageProps) {
     body = <BarLine>{`已批准，${s.left} 秒后放行，可在 Telegram 撤销`}</BarLine>;
   } else if (s.kind === "starting") {
     body = <BarLine>签名机已放行，引擎正在启动</BarLine>;
+  } else if (s.kind === "restarting") {
+    body = <BarLine>{`签名机已放行，${s.word}`}</BarLine>;
   } else if (s.kind === "live") {
     body = after("已上线。") ?? <BarLine action={back}>已上线。</BarLine>;
   } else if (s.kind === "rejected") {
