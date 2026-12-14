@@ -437,7 +437,8 @@ def test_a_leverage_the_human_chooses_is_kept_and_sizes_its_next_open_even_after
     assert [b["callback_data"] for b in leverage["inline_keyboard"][0]] == ["1", "1.5", "2"]
     assert (expiry["description"], expiry["current"]) == ("到期天数", "14")
     assert (spread["description"], spread["current"]) == ("价差上限", "0.25")
-    assert panel["status"][1] == {"label": "持仓", "text": f"空 3 张 {seller.put}"}
+    # Its holdings are on the run page from the venue, so the panel does not repeat them.
+    assert panel["status"] == [next_decision]
     # A human presses 2 倍, approved with a passkey and held; the press reaches the strategy.
     seller.tables.presses.append(Press("ab" * 32, "leverage", "2"))
     seller.wait(lambda: "ab" * 32 in seller.tables.answers, secs=30)
