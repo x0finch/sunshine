@@ -48,6 +48,7 @@ function humanReads(): Reads {
     manifest: (hash) => s.humanManifest(hash) as Promise<StoredManifest | null>,
     content: (kind, hash) => s.humanContent(kind, hash),
     enableRequests: () => s.enableRequests(),
+    names: () => s.names(),
   };
 }
 
@@ -64,6 +65,17 @@ export const getPending = createServerFn({ method: "GET" })
   .handler(async ({ data }) => {
     await signedIn();
     return shown(() => consoleService().getPending(data));
+  });
+
+/** One order for its page, whatever became of it. */
+export const getOrder = createServerFn({ method: "GET" })
+  .validator((id: string) => {
+    if (!/^[0-9a-f]{64}$/.test(id)) throw new Error("订单 ID 格式不对");
+    return id;
+  })
+  .handler(async ({ data }) => {
+    await signedIn();
+    return shown(() => consoleService().order(data));
   });
 
 /** The position a pending order moves and its strategy's opens today, beside the order. */
@@ -150,10 +162,18 @@ export const getReview = createServerFn({ method: "GET" })
       const by = input.manifest.submittedBy;
       // Whether an agent's request for this version is on the approvals list: only then may
       // the human reject it.
-      const waiting = (await reads.enableRequests()).some((r) => r.manifest === data && !r.live);
+      const waiting = (await reads.enableRequests()).some(
+        (r) => r.manifest === data && !r.live && r.latest && !r.rejected,
+      );
       return { input, agentName: (await identityNames())[by] ?? null, waiting };
     });
   });
+
+/** What a person calls each agent strategy: its newest version's title. */
+export const listStrategyNames = createServerFn({ method: "GET" }).handler(async () => {
+  await signedIn();
+  return shown(() => consoleService().names());
+});
 
 export const listAgentStrategies = createServerFn({ method: "GET" }).handler(async () => {
   await signedIn();

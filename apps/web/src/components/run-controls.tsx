@@ -81,6 +81,8 @@ export function useServerNow(read: string): number {
 
 export function RunControls(props: {
   strategy: string;
+  /** What a person calls it. */
+  name?: string;
   trading: Trading;
   reason: string | null;
   /** What a resume of trading names: the strategy, or `*` when the global state tightened it. */
@@ -280,8 +282,10 @@ export function RunControls(props: {
               </Rows>
             ) : (
               <Rows narrow>
-                <Row label="策略" mono>
-                  {ask === "trade" && props.resumeOf === "*" ? "全部策略" : strategy}
+                <Row label="策略">
+                  {ask === "trade" && props.resumeOf === "*"
+                    ? "全部策略"
+                    : (props.name ?? strategy)}
                 </Row>
                 {ask === "trade" && props.reason !== null && <Row label="原因">{props.reason}</Row>}
               </Rows>

@@ -20,6 +20,13 @@ const asked = (
   requestedAt: "2026-12-11T09:00:00Z",
   approvedManifest,
   latest,
+  version: latest ? 2 : 1,
+  newest: { manifest: hashOf(m), version: 2 },
+  live: false,
+  rejected: false,
+  state: null,
+  running: false,
+  name: m.title,
 });
 
 describe("the count beside 审批", () => {

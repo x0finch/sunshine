@@ -5,7 +5,7 @@
 import { bundleDiff, type FileDiff } from "./code-diff";
 import type { Env } from "./env";
 import { itemHash } from "./item-hash";
-import type { StrategyState } from "./strategy-state";
+import type { Decision, StrategyState } from "./strategy-state";
 import type { Json } from "./json";
 import { manifestChanges, readManifest, type Change, type Manifest } from "./manifest";
 
@@ -19,6 +19,8 @@ export interface StoredManifest {
 
 export interface StrategyDetail {
   id: string;
+  /** What a person calls it: its newest version's title, or its id. */
+  name?: string;
   kind: string;
   agent: string | null;
   /** A strategy registered with a retired manifest format: listed, never run again. */
@@ -37,8 +39,19 @@ export interface StrategyDetail {
   holds?: boolean;
   /** Derived by the server from the databases (strategy-state.ts). */
   state: StrategyState;
+  /** Its latest passkey-signed decision, and what the signer said of it. */
+  registration?: {
+    action: "enable" | "disable";
+    manifest: string;
+    submittedAt: string;
+    decision: Decision | null;
+    env: Env | null;
+    keys: { trade: string; read: string } | null;
+  } | null;
+  /** In the order they were submitted: v1 first. */
   versions: {
     hash: string;
+    submittedBy?: string;
     /** Whether the version carries code, to run on the service. */
     hosted?: boolean;
     approved: boolean;
@@ -46,6 +59,12 @@ export interface StrategyDetail {
     /** When the human rejected the version on the approvals page, and why if they said. */
     rejected?: { at: string; reason: string | null } | null;
   }[];
+}
+
+/** A version as a person reads it: "v3", its place in the strategy's submissions. */
+export function versionLabel(s: Pick<StrategyDetail, "versions">, hash: string): string {
+  const at = s.versions.findIndex((v) => v.hash === hash);
+  return at === -1 ? "未知版本" : `v${at + 1}`;
 }
 
 /** What the server gave for one manifest version; nothing in it is trusted as it comes. */
@@ -69,6 +88,12 @@ export interface Review {
   /** Null for a strategy's first version or for the approved version itself. */
   changes: Change[] | null;
   files: FileDiff[] | null;
+  /** The version's number, v1 the first submitted; null when the strategy does not list it. */
+  version: number | null;
+  /** The next version of the same strategy, which closed this one: it can only be read. */
+  overtakenBy: { hash: string; version: number } | null;
+  /** The version this one replaces, the one submitted just before it. */
+  replaces: { hash: string; version: number } | null;
 }
 
 const HASH = /^[0-9a-f]{64}$/;
@@ -109,6 +134,17 @@ export async function review(pageHash: string, input: ReviewInput): Promise<Revi
   if (s.legacy === true) blocked.push("该策略使用旧版策略描述，已停用。");
   if (s.itemPublicKey === null) blocked.push("进程管理器尚未生成该策略的订单签名密钥。");
 
+  // Numbered in the order they were submitted. A newer version closes this one, whatever was
+  // approved before: the supervisor enables only a strategy's newest version.
+  const order = s.versions.map((v) => v.hash);
+  const at = order.indexOf(hash);
+  const version = at === -1 ? null : at + 1;
+  // The version submitted right after it closed it.
+  const overtakenBy =
+    at !== -1 && at < order.length - 1 ? { hash: order[at + 1]!, version: at + 2 } : null;
+  const replaces = at > 0 ? { hash: order[at - 1]!, version: at } : null;
+  if (overtakenBy !== null) blocked.push(`已被 v${overtakenBy.version} 取代，只能查看。`);
+
   const isApproved = s.approvedManifest === hash;
   let approved: Manifest | null = null;
   if (!isApproved && s.approvedManifest !== null) {
@@ -145,5 +181,8 @@ export async function review(pageHash: string, input: ReviewInput): Promise<Revi
     isApproved,
     changes: approved === null ? null : manifestChanges(manifest, approved),
     files: fileDiffs,
+    version,
+    overtakenBy,
+    replaces,
   };
 }

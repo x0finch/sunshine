@@ -16,12 +16,15 @@ export interface PendingRow {
   code: string | null;
 }
 
-export function pendingRow(item: { id: string; body: Record<string, unknown> }): PendingRow {
+export function pendingRow(
+  item: { id: string; body: Record<string, unknown> },
+  name?: string,
+): PendingRow {
   const nonce = item.body.nonce;
   const readable = /^[0-9a-f]{64}$/.test(item.id) && Number.isSafeInteger(nonce);
-  const { strategy, doing, where } = describeParts(item.body);
+  const { strategy, doing, where } = describeParts(item.body, name);
   return {
-    text: describe(item.body),
+    text: describe(item.body, name),
     index: readable ? `#${nonce as number}` : null,
     strategy,
     what: doing === null ? strategy : where === null ? doing : `${doing} ${where}`,

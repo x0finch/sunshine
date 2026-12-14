@@ -26,13 +26,25 @@ import {
 } from "@/lib/limits";
 import { outcomeLine, stage, waitingWord } from "@/lib/requests";
 import { stamp } from "@/lib/run-history";
-import { getTunables, submitLimitChange, undoRequest } from "@/lib/server/console-fns";
+import {
+  getTunables,
+  listStrategyNames,
+  submitLimitChange,
+  undoRequest,
+} from "@/lib/server/console-fns";
+import { soft } from "@/lib/soft";
 import { head } from "@/lib/titles";
 import { passkeyOver, useAction } from "@/lib/use-action";
 import { useRefresh } from "@/lib/use-refresh";
 
 export const Route = createFileRoute("/_authed/run/$id_/limits")({
-  loader: async ({ params }) => ({ limits: await getTunables({ data: params.id }) }),
+  loader: async ({ params }) => {
+    const [limits, names] = await Promise.all([
+      getTunables({ data: params.id }),
+      soft(listStrategyNames()),
+    ]);
+    return { limits, names };
+  },
   head,
   component: Limits,
 });
@@ -41,7 +53,7 @@ export const Route = createFileRoute("/_authed/run/$id_/limits")({
 const setLine = (r: LimitRow) => (r.setAt === null ? "—" : stamp(r.setAt));
 
 function Limits() {
-  const { limits } = Route.useLoaderData();
+  const { limits, names } = Route.useLoaderData();
   const { id } = Route.useParams();
   const router = useRouter();
   const action = useAction();
@@ -107,7 +119,7 @@ function Limits() {
 
   return (
     <>
-      <RunHead id={id} current="limits" />
+      <RunHead id={id} name={names?.[id]?.name} current="limits" />
       <Section title="限额">
         {limits.rows.length === 0 ? (
           <Empty>没有上线的版本</Empty>

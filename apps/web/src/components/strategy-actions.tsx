@@ -63,7 +63,10 @@ export function useStrategyActions(props: {
         />
       )}
       {view === "sent" && (
-        <DialogView title={`下线 ${a.strategy.id}`} actions={<Button onClick={close}>完成</Button>}>
+        <DialogView
+          title={`下线 ${a.strategy.name ?? a.strategy.id}`}
+          actions={<Button onClick={close}>完成</Button>}
+        >
           <SignerLine line={code ?? ""} state="已发送" rows={[]} />
         </DialogView>
       )}

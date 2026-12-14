@@ -230,6 +230,8 @@ describe("an agent with a token a human issued", () => {
     expect(JSON.parse(textOf(seenByA))).toEqual([
       {
         id: "Alpha-1",
+        // With no version stored yet, it is called by its id.
+        name: "Alpha-1",
         kind: "agent",
         agent: a.id,
         approvedManifest: null,

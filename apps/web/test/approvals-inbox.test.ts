@@ -1,0 +1,169 @@
+// The approvals list and the pages it leads to, as a human reads them: what waits, what became
+// of what they acted on, and where they go next. The rows are faked; words and order are the
+// console's own.
+import { describe, expect, test } from "vite-plus/test";
+import type { EnableRequest } from "@/lib/enable-row";
+import { orderItems, versionItems } from "@/lib/inbox";
+import { nextWaiting } from "@/lib/next-waiting";
+import { orderActivity, orderStage, orderWord, versionStage, versionWord } from "@/lib/story";
+import { AGENT, hashOf, remote } from "./helpers/agent-reads.ts";
+
+const NOW = Date.parse("2026-12-14T10:00:00Z");
+const ago = (ms: number) => new Date(NOW - ms).toISOString();
+const NAME = "30 日均线卖期权";
+
+const versions = [1, 2, 3].map((n) => remote({ title: NAME, description: `v${n}` }));
+const asked = (n: number, over: Partial<EnableRequest> = {}): EnableRequest => ({
+  strategy: versions[0]!.id,
+  manifest: hashOf(versions[n - 1]),
+  body: versions[n - 1]!,
+  requestedBy: AGENT,
+  agentName: "claude",
+  requestedAt: ago((4 - n) * 3_600_000),
+  approvedManifest: null,
+  latest: n === 3,
+  version: n,
+  newest: { manifest: hashOf(versions[2]), version: 3 },
+  name: NAME,
+  live: false,
+  rejected: false,
+  state: { state: "enable_requested" },
+  running: false,
+  ...over,
+});
+
+const order = (nonce: number) => ({
+  id: String(nonce).padStart(64, "0").replace(/^0/, "a"),
+  submittedAt: ago(60_000),
+  body: {
+    strategy: versions[0]!.id,
+    nonce,
+    env: "live",
+    expires_at: ago(-3_600_000),
+    action: {
+      kind: "open",
+      order: { side: "sell", size: "12", instrument: "BTC-USD-261218-92000-P", price: "0.0155" },
+    },
+  },
+});
+
+describe("the strategies tab", () => {
+  test("shows the newest version waiting and the versions it closed below, by name and number", () => {
+    const { waiting, history } = versionItems([asked(3), asked(2), asked(1)], new Map(), NOW);
+    expect(waiting.map((i) => [i.index, i.title, i.line, i.unread])).toEqual([
+      ["v3", NAME, "claude 提交了新版本", true],
+    ]);
+    expect(history.map((i) => [i.index, i.line])).toEqual([
+      ["v2", "已被 v3 取代"],
+      ["v1", "已被 v2 取代"],
+    ]);
+  });
+
+  test("follows an approved version through the signer's hold to live", () => {
+    const holding = asked(3, {
+      state: { state: "held", hold_ends: new Date(NOW + 7_000).toISOString() },
+    });
+    expect(versionItems([holding], new Map(), NOW).waiting[0]?.line).toBe("你已批准，7 秒后放行");
+    const live = asked(3, { live: true, state: { state: "running" }, running: true });
+    expect(versionItems([live], new Map(), NOW).history[0]?.line).toBe("已上线");
+  });
+});
+
+describe("the orders tab", () => {
+  test("names the strategy, not its id, and counts down an approval's hold", () => {
+    const waitingOrder = order(7);
+    const approved = { ...order(8), approvedAt: ago(3_000), undone: false };
+    const { waiting } = orderItems(
+      [waitingOrder],
+      [approved],
+      10,
+      [],
+      { [versions[0]!.id]: { name: NAME } },
+      NOW,
+    );
+    expect(waiting.map((i) => [i.index, i.title, i.line])).toEqual([
+      ["#7", "开仓 卖出 12 张 BTC-USD-261218-92000-P @ 0.0155", `${NAME} 要下单`],
+      ["#8", "开仓 卖出 12 张 BTC-USD-261218-92000-P @ 0.0155", "你已批准，7 秒后下单"],
+    ]);
+  });
+});
+
+describe("an order's page", () => {
+  const facts = (
+    receipts: { status: string; ts: string; fill?: { size: string; avg_price: string } }[],
+  ) => ({
+    body: order(7).body,
+    submittedAt: ago(60_000),
+    rejected: null,
+    receipts: receipts.map((r) => ({ detail: null, fill: null, ...r })),
+    undone: false,
+    holdSecs: 10,
+  });
+
+  test("tells what became of it, from the request to the fill", () => {
+    const filled = facts([
+      { status: "accepted", ts: ago(30_000) },
+      { status: "sent", ts: ago(20_000) },
+      { status: "filled", ts: ago(10_000), fill: { size: "12", avg_price: "0.0155" } },
+    ]);
+    expect(orderWord(orderStage(filled, NOW))).toBe("已成交 12 张 @ 0.0155");
+    expect(orderActivity(filled, NAME).map((a) => `${a.who} ${a.what}`)).toEqual([
+      `${NAME} 提交了这张单`,
+      "你 用通行密钥批准",
+      "签名机 下单到 OKX",
+      "OKX 成交 12 张 @ 0.0155",
+    ]);
+  });
+
+  test("can be undone only in its hold", () => {
+    expect(orderStage(facts([{ status: "accepted", ts: ago(4_000) }]), NOW)).toEqual({
+      kind: "held",
+      left: 6,
+    });
+    expect(orderWord(orderStage(facts([{ status: "accepted", ts: ago(11_000) }]), NOW))).toBe(
+      "已批准，等签名机下单",
+    );
+  });
+});
+
+describe("a version's page", () => {
+  test("a closed version says which one closed it and offers nothing to do", () => {
+    const stage = versionStage(
+      {
+        hash: hashOf(versions[1]),
+        version: 2,
+        overtakenBy: { hash: hashOf(versions[2]), version: 3 },
+        replaces: null,
+        agent: "claude",
+        versions: [],
+        strategy: {
+          approvedManifest: null,
+          enabled: false,
+          running: false,
+          state: { state: "enable_requested" },
+        },
+        keyNames: null,
+        sent: false,
+      },
+      NOW,
+    );
+    expect(versionWord(stage)).toBe("已被 v3 取代");
+  });
+});
+
+describe("after acting", () => {
+  const requests = [asked(3)];
+  test("the next order waits first, then the oldest version; then nothing", () => {
+    expect(nextWaiting({ kind: "order", id: order(7).id }, [order(7), order(8)], requests)).toEqual(
+      {
+        kind: "order",
+        id: order(8).id,
+      },
+    );
+    expect(nextWaiting({ kind: "order", id: order(7).id }, [], requests)).toEqual({
+      kind: "version",
+      hash: hashOf(versions[2]),
+    });
+    expect(nextWaiting({ kind: "version", hash: hashOf(versions[2]) }, [], requests)).toBeNull();
+  });
+});

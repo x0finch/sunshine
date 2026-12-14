@@ -4,6 +4,7 @@
 import { itemHash } from "./item-hash";
 import type { Json } from "./json";
 import { hosted, readManifest } from "./manifest";
+import type { StrategyState } from "./strategy-state";
 
 export interface EnableRequest {
   strategy: string;
@@ -13,8 +14,21 @@ export interface EnableRequest {
   agentName: string | null;
   requestedAt: string;
   approvedManifest: string | null;
-  /** Whether it is the strategy's latest request; an earlier one is overtaken. */
+  /** Whether it names the strategy's newest submitted version; an older one is overtaken. */
   latest: boolean;
+  /** Its version's number, v1 the first submitted. */
+  version: number | null;
+  /** The strategy's newest version. */
+  newest: { manifest: string; version: number } | null;
+  /** What a person calls the strategy. */
+  name: string;
+  /** The version runs now. */
+  live: boolean;
+  /** A human rejected the version. */
+  rejected: boolean;
+  /** The strategy's state now, and whether its processes run. */
+  state: StrategyState | null;
+  running: boolean;
 }
 
 export interface EnableRow {
@@ -24,7 +38,7 @@ export interface EnableRow {
   hash: string;
   agent: string;
   mode: "hosted" | "remote" | null;
-  state: "待审核" | "已过期" | "无法读取";
+  state: "待审核" | "已过期" | "已上线" | "已拒绝" | "无法读取";
 }
 
 export const agentLabel = (name: string | null) => name ?? "未知 Agent";
@@ -39,11 +53,11 @@ export async function enableRow(r: EnableRequest): Promise<EnableRow> {
   const manifest = readManifest(r.body);
   if (manifest === null || manifest.id !== r.strategy || (await itemHash(manifest)) !== r.manifest)
     return { ...base, mode: null, state: "无法读取" };
-  const current = r.approvedManifest === r.manifest || r.latest;
+  const current = r.latest;
   return {
     ...base,
     title: manifest.title,
     mode: hosted(manifest) ? "hosted" : "remote",
-    state: current ? "待审核" : "已过期",
+    state: r.rejected ? "已拒绝" : r.live ? "已上线" : current ? "待审核" : "已过期",
   };
 }

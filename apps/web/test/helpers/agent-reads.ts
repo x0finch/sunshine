@@ -40,6 +40,8 @@ export class MemoryReads {
   private records = new Map<string, unknown>();
   private rows: AnyManifest[] = [];
   private requests: AnyManifest[] = [];
+  /** Each strategy's manifest hashes in the order they were stored: v1 first. */
+  private order = new Map<string, string[]>();
 
   put(path: string, body: unknown): void {
     this.records.set(path, body);
@@ -49,28 +51,54 @@ export class MemoryReads {
     return Promise.resolve((this.records.get(path) ?? null) as T);
   }
 
+  private versionsOf(strategy: string): string[] {
+    return this.order.get(strategy) ?? [];
+  }
+
   /** What the console's pages are given to read. */
   readonly reads: Reads = {
     strategies: () => Promise.resolve(this.rows as any),
-    strategy: (id) => this.got<any>(`/v1/strategies/${id}`),
+    strategy: async (id) => {
+      const row = await this.got<any>(`/v1/strategies/${id}`);
+      // The engine lists a strategy's versions in the order they were submitted.
+      if (row === null || !Array.isArray(row.versions) || row.versions.length > 0) return row;
+      return { ...row, versions: this.versionsOf(id).map((hash) => ({ hash, approved: false })) };
+    },
     manifest: (hash) => this.got<any>(`/v1/manifests/${hash}`),
     content: (_kind, hash) => this.got<any>(`/v1/code-bundles/${hash}`),
-    // Newest first: the first of each strategy is its latest, the only one still open.
-    enableRequests: () => {
-      const seen = new Set<string>();
-      return Promise.resolve(
+    // Newest first; only a request for its strategy's newest version is still open.
+    enableRequests: () =>
+      Promise.resolve(
         this.requests.map((r) => {
-          const latest = !seen.has(r.strategy);
-          seen.add(r.strategy);
-          return { ...r, latest };
+          const versions = this.versionsOf(r.strategy);
+          const at = versions.indexOf(r.manifest);
+          return {
+            ...r,
+            latest: at !== -1 && at === versions.length - 1,
+            version: at === -1 ? null : at + 1,
+            newest:
+              versions.length === 0
+                ? null
+                : { manifest: versions.at(-1), version: versions.length },
+          };
         }) as any,
-      );
-    },
+      ),
+    names: () =>
+      Promise.resolve(
+        Object.fromEntries(
+          [...this.order].map(([strategy, hashes]) => {
+            const newest = this.records.get(`/v1/manifests/${hashes.at(-1)}`) as any;
+            return [strategy, { name: newest?.body?.title ?? strategy, newest: hashes.length }];
+          }),
+        ),
+      ),
   };
 
   /** Stores a manifest and returns its hash. */
   manifest(m: AnyManifest): string {
     const hash = hashOf(m);
+    const versions = this.versionsOf(m.id);
+    if (!versions.includes(hash)) this.order.set(m.id, [...versions, hash]);
     this.put(`/v1/manifests/${hash}`, {
       hash,
       strategy: m.id,

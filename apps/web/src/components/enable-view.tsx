@@ -1,4 +1,4 @@
-import { Button, StatefulButton } from "@sunshine/ui/components/motion/button";
+import { StatefulButton } from "@sunshine/ui/components/motion/button";
 import {
   Select,
   SelectContent,
@@ -9,16 +9,20 @@ import {
 import { Tabs, TabsList, TabsTrigger } from "@sunshine/ui/components/motion/tabs";
 import { Fingerprint } from "@sunshine/ui/icons";
 import { useState } from "react";
-import { DialogView } from "@/components/dialog";
-import { Row, Rows } from "@/components/rows";
-import { Subaccount } from "@/components/subaccount";
+import { Actions, Crumbs } from "@/components/approval-parts";
 import { ENV_LABEL, ENVS, type Env } from "@/lib/env";
-import { enableChoice, keyName, readKeysFor, type LibraryKey } from "@/lib/library";
-import type { Manifest } from "@/lib/manifest";
+import {
+  enableChoice,
+  keyName,
+  readKeysFor,
+  subaccountTitle,
+  type LibraryKey,
+} from "@/lib/library";
 import type { EnableKeys } from "@/lib/registration";
 import type { useAction } from "@/lib/use-action";
 
 function KeySelect(props: {
+  label: string;
   keys: LibraryKey[];
   value: string | null;
   onChange: (keyId: string) => void;
@@ -26,116 +30,151 @@ function KeySelect(props: {
 }) {
   if (props.keys.length === 0) return <span className="text-neg">{props.missing}</span>;
   return (
-    <Select value={props.value ?? undefined} onValueChange={props.onChange}>
-      <SelectTrigger className="w-full">
-        <SelectValue placeholder="选择密钥" />
-      </SelectTrigger>
-      <SelectContent>
-        {props.keys.map((k) => (
-          <SelectItem key={k.keyId} value={k.keyId}>
-            {keyName(k)}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
+    // beUI's trigger takes no aria-label, so the group carries the name.
+    <div role="group" aria-label={props.label}>
+      <Select value={props.value ?? undefined} onValueChange={props.onChange}>
+        <SelectTrigger className="w-full">
+          <SelectValue placeholder="选择密钥" />
+        </SelectTrigger>
+        <SelectContent>
+          {props.keys.map((k) => (
+            <SelectItem key={k.keyId} value={k.keyId}>
+              {keyName(k)}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
   );
 }
 
 /**
- * Putting a version live: the human picks the environment and the strategy's two library keys,
- * a trade key and a read-only key of one subaccount, and signs. The holders check both again.
+ * Putting a version live, on a page of its own: the human picks where it runs and the
+ * strategy's two library keys, a trade key and a read-only key of one subaccount, and signs.
+ * The holders check both again.
  */
-export function EnableView(props: {
-  manifest: Manifest;
+export function EnablePage(props: {
+  /** The strategy's id, which the library binds keys to. */
+  strategy: string;
+  name: string;
+  hash: string;
+  version: number | null;
   /** The key library; null when it could not be read. */
   library: LibraryKey[] | null;
   /** The key library page's sub-account names. */
   names: Record<string, string>;
+  holdSecs: number;
+  /** Why it may not be enabled; the passkey is offered only when there is none. */
+  blocked: string[];
   action: ReturnType<typeof useAction>;
-  onCancel: () => void;
   onEnable: (env: Env, keys: EnableKeys) => Promise<void> | void;
+  /** The environment to start on; demo unless a preview says otherwise. */
+  initialEnv?: Env;
 }) {
-  const { manifest, action } = props;
-  const [env, setEnv] = useState<Env>("demo");
+  const { action } = props;
+  const [env, setEnv] = useState<Env>(props.initialEnv ?? "demo");
   const [tradeId, setTradeId] = useState<string | null>(null);
   const [readId, setReadId] = useState<string | null>(null);
-  const choice = props.library === null ? null : enableChoice(manifest.id, env, props.library);
+  const choice = props.library === null ? null : enableChoice(props.strategy, env, props.library);
   const trade = choice?.trade.find((k) => k.keyId === tradeId) ?? choice?.trade[0] ?? null;
   const reads = choice === null ? [] : readKeysFor(trade, choice);
   const read = reads.find((k) => k.keyId === readId) ?? reads[0] ?? null;
-  const ready = trade !== null && read !== null;
+  const ready = trade !== null && read !== null && props.blocked.length === 0;
+  const label = props.version === null ? props.name : `${props.name} v${props.version}`;
   return (
-    <DialogView
-      title={`启用 ${manifest.id}`}
-      error={action.errorOf("sign")}
-      actions={
-        <>
-          <Button variant="ghost" disabled={action.busy} onClick={props.onCancel}>
-            取消
-          </Button>
-          <StatefulButton
-            {...action.button("sign")}
-            disabled={!ready || action.busy}
-            icon={<Fingerprint />}
-            onClick={() => {
-              if (trade !== null && read !== null)
-                void props.onEnable(env, {
-                  trade: { keyId: trade.keyId, uid: trade.uid },
-                  read: { keyId: read.keyId, uid: read.uid },
-                });
-            }}
-          >
-            {env === "live" ? "用通行密钥启用实盘" : "用通行密钥启用"}
-          </StatefulButton>
-        </>
-      }
-    >
-      <Tabs
-        value={env}
-        onValueChange={(v) => {
-          setEnv(v as Env);
-          setTradeId(null);
-          setReadId(null);
-        }}
-      >
-        <TabsList aria-label="盘别" className="grid w-full grid-cols-2">
-          {ENVS.map((e) => (
-            <TabsTrigger key={e} value={e} className="w-full">
-              {ENV_LABEL[e]}
-            </TabsTrigger>
-          ))}
-        </TabsList>
-      </Tabs>
-      {choice === null ? (
-        <p className="text-sm text-neg">无法读取密钥库</p>
-      ) : (
-        <Rows narrow>
-          <Row label="交易密钥">
-            <KeySelect
-              keys={choice.trade}
-              value={trade?.keyId ?? null}
-              onChange={(id) => {
-                setTradeId(id);
-                setReadId(null);
-              }}
-              missing="没有可用的交易密钥"
-            />
-          </Row>
-          <Row label="只读密钥">
-            <KeySelect
-              keys={reads}
-              value={read?.keyId ?? null}
-              onChange={setReadId}
-              missing="该子账户没有可用的只读密钥"
-            />
-          </Row>
-          {trade !== null && trade.uid !== null && (
-            <Row label="子账户">
-              <Subaccount uid={trade.uid} names={props.names} />
-            </Row>
-          )}
-        </Rows>
-      )}
-    </DialogView>
+    <div className="flex flex-col gap-8">
+      <Crumbs
+        items={[
+          { label: "审批", to: "/approvals", search: { tab: "strategies" } },
+          { label, to: "/manifest/$hash", params: { hash: props.hash } },
+          { label: "启用" },
+        ]}
+      />
+      <h1 className="text-lg font-semibold">{`启用 ${label}`}</h1>
+      <section className="flex flex-col gap-3">
+        <h2 className="text-sm text-muted-foreground">在哪里运行</h2>
+        <Tabs
+          value={env}
+          onValueChange={(v) => {
+            setEnv(v as Env);
+            setTradeId(null);
+            setReadId(null);
+          }}
+        >
+          <TabsList aria-label="在哪里运行" className="grid w-full grid-cols-2">
+            {ENVS.map((e) => (
+              <TabsTrigger key={e} value={e} className="w-full">
+                {ENV_LABEL[e]}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </Tabs>
+      </section>
+      <section className="flex flex-col gap-3">
+        <h2 className="text-sm text-muted-foreground">
+          {trade?.uid == null
+            ? "密钥"
+            : `密钥，都来自子账户 ${subaccountTitle(trade.uid, props.names)}`}
+        </h2>
+        {choice === null ? (
+          <p className="text-sm text-neg">无法读取密钥库</p>
+        ) : (
+          <dl className="grid grid-cols-[5rem_minmax(0,1fr)] items-center gap-x-4 gap-y-3 text-sm">
+            <dt className="text-muted-foreground">交易密钥</dt>
+            <dd>
+              <KeySelect
+                label="交易密钥"
+                keys={choice.trade}
+                value={trade?.keyId ?? null}
+                onChange={(id) => {
+                  setTradeId(id);
+                  setReadId(null);
+                }}
+                missing="没有可用的交易密钥"
+              />
+            </dd>
+            <dt className="text-muted-foreground">只读密钥</dt>
+            <dd>
+              <KeySelect
+                label="只读密钥"
+                keys={reads}
+                value={read?.keyId ?? null}
+                onChange={setReadId}
+                missing="该子账户没有可用的只读密钥"
+              />
+            </dd>
+          </dl>
+        )}
+      </section>
+      <p className="text-sm text-muted-foreground">{`批准后签名机先等 ${props.holdSecs} 秒，这段时间可以在 Telegram 撤销。`}</p>
+      <Actions>
+        {props.blocked.length > 0 && (
+          <ul className="flex flex-col gap-2 text-sm text-destructive">
+            {props.blocked.map((b) => (
+              <li key={b}>{b}</li>
+            ))}
+          </ul>
+        )}
+        <StatefulButton
+          size="lg"
+          className="w-full"
+          {...action.button("sign")}
+          disabled={!ready || action.busy}
+          icon={<Fingerprint />}
+          onClick={() => {
+            if (trade !== null && read !== null)
+              void props.onEnable(env, {
+                trade: { keyId: trade.keyId, uid: trade.uid },
+                read: { keyId: read.keyId, uid: read.uid },
+              });
+          }}
+        >
+          {`用通行密钥批准，${ENV_LABEL[env]}`}
+        </StatefulButton>
+        {action.errorOf("sign") && (
+          <p className="text-sm text-destructive">{action.errorOf("sign")}</p>
+        )}
+      </Actions>
+    </div>
   );
 }

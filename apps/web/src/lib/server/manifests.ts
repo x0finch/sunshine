@@ -3,14 +3,24 @@
 // or changes anything.
 import type { Json } from "../json.ts";
 import type { ReviewInput, StoredManifest, StrategyDetail } from "../review.ts";
+import type { StrategyState } from "../strategy-state.ts";
+
+/** What a person calls a strategy: its newest version's title, and that version's number. */
+export interface StrategyName {
+  name: string;
+  newest: number;
+}
 
 /** What a human's pages may read; `service.ts` answers it from the databases. */
 export interface Reads {
-  strategies(): Promise<{ id: string; kind: Json; approvedManifest?: Json }[]>;
+  strategies(): Promise<
+    { id: string; kind: Json; approvedManifest?: Json; state?: Json; running?: Json }[]
+  >;
   strategy(id: string): Promise<StrategyDetail | null>;
   manifest(hash: string): Promise<StoredManifest | null>;
   content(kind: "code_bundle", hash: string): Promise<Json | null>;
   enableRequests(): Promise<EngineEnableRequest[]>;
+  names(): Promise<Record<string, StrategyName>>;
 }
 
 const HASH = /^[0-9a-f]{64}$/;
@@ -54,8 +64,21 @@ export interface EnableRequestRow {
   requestedAt: string;
   /** The manifest the strategy list says is approved for the strategy now. */
   approvedManifest: string | null;
-  /** Whether it is the strategy's latest request, the only one still open. */
+  /** Whether it names the strategy's newest submitted version, the only one still open. */
   latest: boolean;
+  /** Its version's number, v1 the first submitted; null when it is no version stored. */
+  version: number | null;
+  /** The strategy's newest version, which closes this one when it is another. */
+  newest: { manifest: string; version: number } | null;
+  /** What a person calls the strategy: its newest version's title, or its id. */
+  name: string;
+  /** The version runs now: the strategy is enabled with it. */
+  live: boolean;
+  /** A human rejected the version. */
+  rejected: boolean;
+  /** The strategy's state now, and whether its processes run; null when it is not listed. */
+  state: StrategyState | null;
+  running: boolean;
 }
 
 export interface EngineEnableRequest {
@@ -65,29 +88,40 @@ export interface EngineEnableRequest {
   requestedAt: string;
   live: boolean;
   latest: boolean;
+  rejected?: boolean;
+  version: number | null;
+  newest: { manifest: string; version: number } | null;
 }
 
-/** Versions agents asked a human to look at, newest first, without those already live. */
+/**
+ * Versions agents asked a human to look at, newest first, each once: those still waiting, and
+ * those handled or closed since, which the list shows below them.
+ */
 export async function gatherEnableRequests(
   call: Reads,
   names: Record<string, string>,
 ): Promise<EnableRequestRow[]> {
-  const [requests, strategies] = await Promise.all([call.enableRequests(), call.strategies()]);
+  const [requests, strategies, known] = await Promise.all([
+    call.enableRequests(),
+    call.strategies(),
+    call.names(),
+  ]);
   const approved = new Map(
     strategies.map((s) => [
       s.id,
       typeof s.approvedManifest === "string" ? s.approvedManifest : null,
     ]),
   );
+  const listed = new Map(strategies.map((s) => [s.id, s]));
   const seen = new Set<string>();
-  const waiting = (requests ?? []).filter((r) => {
+  const asked = (requests ?? []).filter((r) => {
     const key = `${r.strategy} ${r.manifest}`;
-    if (r.live || seen.has(key)) return false;
+    if (seen.has(key)) return false;
     seen.add(key);
     return true;
   });
   return Promise.all(
-    waiting.slice(0, MAX_LISTED).map(async (r) => ({
+    asked.slice(0, MAX_LISTED).map(async (r) => ({
       strategy: r.strategy,
       manifest: r.manifest,
       body: (await manifestOf(call, r.manifest))?.body ?? null,
@@ -96,6 +130,13 @@ export async function gatherEnableRequests(
       requestedAt: r.requestedAt,
       approvedManifest: approved.get(r.strategy) ?? null,
       latest: r.latest,
+      version: r.version,
+      newest: r.newest,
+      name: known[r.strategy]?.name ?? r.strategy,
+      live: r.live,
+      rejected: r.rejected === true,
+      state: (listed.get(r.strategy)?.state as StrategyState | undefined) ?? null,
+      running: listed.get(r.strategy)?.running === true,
     })),
   );
 }

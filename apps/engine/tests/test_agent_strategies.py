@@ -136,6 +136,9 @@ class SupervisorReads:
     def bundle(self, hash_: str) -> Any:
         return self._db.contents.get(("code_bundle", hash_))
 
+    def versions(self, strategy: str) -> list[str]:
+        return [h for h, m in self._db.manifests.items() if m.strategy == strategy]
+
 
 class SignerReceipts:
     """The signer's receipt chain in the item store, as the supervisor reads it."""
@@ -386,6 +389,24 @@ def test_a_new_version_waits_for_approval_while_the_approved_one_keeps_running(w
     assert stops == ["Agent-001"] and [s.approved_hash for s in starts] == [h2]
 
 
+def test_a_passkey_signed_enable_of_a_version_a_newer_one_overtook_is_refused(
+    w: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    v1 = manifest()
+    w.propose(v1)
+    v2 = manifest(title="Sell a two-week call, smaller")
+    h2 = w.propose(v2)
+    # The human signed v1 with a valid passkey, but v2 was submitted since: v1 is closed.
+    w.sign(w.registration("enable", v1))
+    assert w.book.tick() == {}
+    assert not w.db.by_id["Agent-001"].enabled
+    assert "is v1 of Agent-001, overtaken by v2" in caplog.text
+    # The newest version goes live.
+    w.sign(w.registration("enable", v2))
+    live = w.book.tick()
+    assert live["Agent-001"].approved_hash == h2
+
+
 def test_a_disable_names_the_live_manifest_and_an_approved_version_can_come_back(
     w: World,
 ) -> None:
@@ -437,8 +458,9 @@ def test_an_undone_enable_stays_stopped_whatever_row_the_supervisor_refuses_afte
     w.propose(m)
     rid = w.sign(w.registration("enable", m), decision="undone")
     assert w.book.tick() == {}
+    newest = m
     if later.startswith("an enable"):
-        other = manifest(title="Another version")
+        other = newest = manifest(title="Another version")
         w.propose(other)
         w.sign(w.registration("enable", other), signer=SoftPasskey(), decision="refused")
     elif later.startswith("a disable"):
@@ -448,8 +470,8 @@ def test_an_undone_enable_stays_stopped_whatever_row_the_supervisor_refuses_afte
     assert w.book.tick() == {}
     assert book_of(w.db, w.regs, w.passkey, w.receipts).tick() == {}
     assert w.db.by_id["Agent-001"].approved_registration == rid
-    # A human's new enable of the same version, applied by the supervisor, runs it again.
-    w.sign(w.registration("enable", m, nonce="34" * 16), decision="applied")
+    # A human's new enable of the newest version, applied by the supervisor, runs it again.
+    w.sign(w.registration("enable", newest, nonce="34" * 16), decision="applied")
     assert list(w.book.tick()) == ["Agent-001"]
 
 

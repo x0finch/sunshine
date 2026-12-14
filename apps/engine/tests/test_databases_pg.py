@@ -861,8 +861,8 @@ def test_a_review_request_the_console_stores_is_told_once_across_a_supervisor_re
                 (h, psycopg.types.json.Jsonb(body)),
             )
             conn.execute(
-                "INSERT INTO enable_requests (strategy, manifest, requested_by) "
-                "VALUES ('Agent-001', %s, 'agt_1')",
+                "INSERT INTO enable_requests (strategy, manifest, requested_by, requester_name) "
+                "VALUES ('Agent-001', %s, 'agt_1', 'claude')",
                 (h,),
             )
 
@@ -876,14 +876,14 @@ def test_a_review_request_the_console_stores_is_told_once_across_a_supervisor_re
     sent: list[str] = []
     supervisor(sent, "https://console.test").tick()
     assert sent == [
-        f"Agent-001（Sell a two-week call）由代理 agt_1 提交，等你审核：https://console.test/manifest/{h}"
+        f"Sell a two-week call v1 由 claude 提交，等你审核：https://console.test/manifest/{h}"
     ]
     again: list[str] = []
     supervisor(again, "https://console.test").tick()
     assert again == []
     console_requests_review()
     supervisor(again, None).tick()
-    assert again == ["Agent-001（Sell a two-week call）由代理 agt_1 提交，等你审核。"]
+    assert again == ["Sell a two-week call v1 由 claude 提交，等你审核。"]
     # The console reads its requests; only the supervisor moves how far the human was told.
     with (
         pytest.raises(psycopg.errors.InsufficientPrivilege),

@@ -39,6 +39,9 @@ class ManifestStore(Protocol):
 
     def manifest(self, hash_: str) -> Any: ...
     def bundle(self, hash_: str) -> Any: ...
+    def versions(self, strategy: str) -> list[str]:
+        """The hashes of the strategy's manifests in the order they were submitted."""
+        ...
 
 
 class PgManifestStore:
@@ -57,6 +60,21 @@ class PgManifestStore:
 
     def bundle(self, hash_: str) -> Any:
         return self._one("code_bundles", hash_)
+
+    def versions(self, strategy: str) -> list[str]:
+        with psycopg.connect(self._dsn) as conn:
+            rows = conn.execute(
+                "SELECT hash FROM manifests WHERE strategy=%s ORDER BY submitted_at, hash",
+                (strategy,),
+            ).fetchall()
+        return [r[0] for r in rows]
+
+
+def version_of(store: ManifestStore, strategy: str, hash_: str) -> tuple[int, int] | None:
+    """The version's number (v1 the first submitted) and the newest's, or None when the
+    strategy has no such manifest."""
+    order = store.versions(strategy)
+    return None if hash_ not in order else (order.index(hash_) + 1, len(order))
 
 
 def stored_manifest(store: ManifestStore, hash_: str) -> dict[str, Any] | None:
@@ -188,6 +206,16 @@ def check_registration(
         mh = manifest_hash(manifest)
         if stored_manifest(store, mh) != manifest:
             return f"manifest {mh[:12]} is not the one stored"
+        # A newer version closes the older ones: only the newest submitted may go live. Rows
+        # are trusted here only to refuse.
+        numbers = version_of(store, body["strategy"], mh)
+        if numbers is None:
+            return f"manifest {mh[:12]} is not a version of {body['strategy']}"
+        if numbers[0] != numbers[1]:
+            return (
+                f"manifest {mh[:12]} is v{numbers[0]} of {body['strategy']}, overtaken by "
+                f"v{numbers[1]}: only the newest version may be enabled"
+            )
         if is_hosted(manifest) and stored_bundle(store, manifest["code"]["hash"]) is None:
             return f"code {manifest['code']['hash'][:12]} is not stored"
         reason = subaccount_uid_problem(body, strategy.held_uids)

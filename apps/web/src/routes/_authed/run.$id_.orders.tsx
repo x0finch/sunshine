@@ -7,12 +7,19 @@ import { Muted, PHONE, Table, Td, Tr } from "@/components/table";
 import { instrumentName, KIND_WORD, RECEIPT_WORD, SIDE_WORD } from "@/lib/run-board";
 import { stamp } from "@/lib/run-history";
 import { refusalText } from "@/lib/refusal";
-import { listOrderTimeline } from "@/lib/server/console-fns";
+import { listOrderTimeline, listStrategyNames } from "@/lib/server/console-fns";
+import { soft } from "@/lib/soft";
 import { head } from "@/lib/titles";
 import { useRefresh } from "@/lib/use-refresh";
 
 export const Route = createFileRoute("/_authed/run/$id_/orders")({
-  loader: async ({ params }) => ({ orders: await listOrderTimeline({ data: params.id }) }),
+  loader: async ({ params }) => {
+    const [orders, names] = await Promise.all([
+      listOrderTimeline({ data: params.id }),
+      soft(listStrategyNames()),
+    ]);
+    return { orders, names };
+  },
   head,
   component: Orders,
 });
@@ -38,12 +45,12 @@ function trade(action: unknown): string {
 
 /** Every order of one strategy, newest first, and each step it went through, oldest first. */
 function Orders() {
-  const { orders } = Route.useLoaderData();
+  const { orders, names } = Route.useLoaderData();
   const { id } = Route.useParams();
   useRefresh();
   return (
     <>
-      <RunHead id={id} current="orders" />
+      <RunHead id={id} name={names?.[id]?.name} current="orders" />
       <Section title="订单">
         {orders.length === 0 ? (
           <Empty>暂无订单</Empty>
