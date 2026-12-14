@@ -105,14 +105,22 @@ class StrategyProcesses:
         self._remote_env = remote_env
         self._ports = ports
         self._waiting = waiting
+        # Strategies whose start started nothing, and why: told as an exit, so the lifecycle
+        # backs off and tries again instead of waiting in starting for a heartbeat.
+        self._refused: dict[str, str] = {}
 
     def start(self, strategy: Strategy) -> None:
         if self._hosted.is_hosted(strategy):
-            self._hosted.start(strategy)
+            refused = self._hosted.start(strategy)
         else:
-            self._remotes.start(strategy.id, functools.partial(self._remote_env, strategy))
+            refused = self._remotes.start(
+                strategy.id, functools.partial(self._remote_env, strategy)
+            )
+        if refused is not None:
+            self._refused[strategy.id] = refused
 
     def stop(self, strategy: str) -> None:
+        self._refused.pop(strategy, None)
         # Every child of the strategy; for hosted code, also whatever it forked.
         self._hosted.stop(strategy)
         self._remotes.stop(strategy)
@@ -120,7 +128,10 @@ class StrategyProcesses:
         self._waiting.pop(strategy, None)
 
     def exited(self, strategy: str) -> str | None:
-        return self._supervisor.exited(strategy)
+        refused = self._refused.get(strategy)
+        return (
+            f"not started: {refused}" if refused is not None else self._supervisor.exited(strategy)
+        )
 
 
 def run() -> None:

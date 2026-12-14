@@ -98,15 +98,18 @@ class RemoteLauncher:
             self._said[strategy] = message
             log.warning(f"{strategy}: {message}")
 
-    def start(self, strategy: str, host_env: Callable[[], dict[str, str] | None]) -> bool:
+    def start(self, strategy: str, host_env: Callable[[], dict[str, str] | None]) -> str | None:
+        """Add the strategy's children; why not, when nothing was started."""
         if self._refusal is not None:
-            self._say(strategy, f"remote host refused: {self._refusal}")
-            return False
+            why = f"remote host refused: {self._refusal}"
+            self._say(strategy, why)
+            return why
         net_dir = self._net_base / strategy
         planned = plan_routes(net_dir, {**self._base_env, "ITEM_STORE_URL": self._item_store})
         if isinstance(planned, str):
-            self._say(strategy, f"remote host refused: {planned}")
-            return False
+            why = f"remote host refused: {planned}"
+            self._say(strategy, why)
+            return why
         routes, hosts = planned
         net_dir.mkdir(parents=True, exist_ok=True)
         if os.getuid() == 0:
@@ -145,7 +148,7 @@ class RemoteLauncher:
             strategy,
             sandbox.net_spawn,
         )
-        return True
+        return None
 
     def stop(self, strategy: str) -> None:
         self._said.pop(strategy, None)

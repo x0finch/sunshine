@@ -88,16 +88,18 @@ class HostedLauncher:
         manifest = stored_manifest(self._manifests, strategy.approved_hash)
         return manifest is not None and is_hosted(manifest)
 
-    def start(self, strategy: Strategy) -> bool:
-        """Add the strategy's children; False when hosted mode is refused on this machine."""
+    def start(self, strategy: Strategy) -> str | None:
+        """Add the strategy's children; why not, when nothing was started."""
         if self._refusal is not None:
-            self._say(strategy.id, f"hosted mode refused: {self._refusal}")
-            return False
+            why = f"hosted mode refused: {self._refusal}"
+            self._say(strategy.id, why)
+            return why
         assert strategy.approved_hash is not None
         manifest = stored_manifest(self._manifests, strategy.approved_hash)
         if manifest is None:
-            self._say(strategy.id, "approved manifest is not stored")
-            return False
+            why = "approved manifest is not stored"
+            self._say(strategy.id, why)
+            return why
         own = self._base / strategy.id
         sock = own / "sock"
         hosts = ",".join(OKX_HOSTS)
@@ -187,7 +189,7 @@ class HostedLauncher:
             strategy.id,
             sandbox.hosted_spawn(own, uid, limits, group),
         )
-        return True
+        return None
 
     def _ready(self, strategy: Strategy) -> AgentRun | None:
         if strategy.id in self._runs:
