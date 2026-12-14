@@ -34,11 +34,11 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any, Protocol
 
-from arb.core.types import Intent, OptionContract, OrderIntent
+from arb.hosted.router import Rejection, Routed
+from arb.items.broker import chain
 from arb.items.client import FINAL, DuplicateRequest, ItemNotVerified, ItemState, Written
 from arb.items.contracts import order_request_problems
-from arb.risk.gate import Rejection
-from arb.risk.router import Routed
+from arb.orders import Intent, OptionContract, OrderIntent
 from sunshine.wire import RETRY
 
 log = logging.getLogger(__name__)
@@ -204,17 +204,7 @@ class OrderDesk:
 
     def _chain(self, order_id: str, first: Written | None = None) -> list[Written]:
         """`order_id` and the reprices placed in its place, oldest first."""
-        states = self._orders.states()
-        chain = [first or Written(order_id, None, {})]
-        while True:
-            placed = [
-                r
-                for r in self._orders.replacing(chain[-1].id)
-                if r.id not in states or not states[r.id].never_placed()
-            ]
-            if not placed:
-                return chain
-            chain.append(placed[-1])
+        return chain(self._orders, first or Written(order_id, None, {}))
 
     def _intent(
         self,

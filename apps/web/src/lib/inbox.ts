@@ -178,10 +178,11 @@ export function orderItems(
       index: o.nonce === null ? null : orderNo(o.nonce),
       title: recentTitle(o),
     };
-    // An expiry the signer wrote is of a request nobody approved in time.
+    // An expiry the signer wrote is of a request nobody approved in time, or one the human
+    // rejected: the signer never learns of a rejection and lets the item expire.
     const expired = o.status === "expired";
     const a = deriveApproval({
-      rejected: false,
+      rejected: o.rejected,
       signed: !expired,
       signer: orderSigner(o.status, false),
       hold_ends: null,

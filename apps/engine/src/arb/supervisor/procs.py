@@ -1,7 +1,9 @@
-"""Starts one process per live strategy and restarts it with backoff when it exits.
+"""Starts a strategy's processes and reports when one exits; it never restarts one itself.
 
-Written here rather than taken from supervisord or systemd: those read each child's
-environment from a config file on disk, and the read-only keys must exist only in memory.
+Whether a strategy's processes run, stop or restart is decided by its lifecycle
+(`arb.supervisor.lifecycle`). Written here rather than taken from supervisord or systemd: those
+read each child's environment from a config file on disk, and the read-only keys must exist
+only in memory.
 """
 
 from __future__ import annotations
@@ -9,20 +11,11 @@ from __future__ import annotations
 import logging
 import subprocess
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from dataclasses import dataclass
 from typing import Protocol
-
-from arb.obs import zh
 
 log = logging.getLogger(__name__)
 
-FIRST_BACKOFF = timedelta(seconds=5)
-MAX_BACKOFF = timedelta(minutes=5)
-# Exits inside this window count toward the backoff; a child that keeps exiting is started
-# again every MAX_BACKOFF. The engine keeps no trading state to halt (#86): every order of
-# a running strategy still waits for a human's passkey at the signer.
-CRASH_WINDOW = timedelta(minutes=30)
 # Variables only the supervisor may hold; a child never inherits them.
 PRIVATE_ENV = (
     "SUPERVISOR_MASTER_KEY",
@@ -36,6 +29,7 @@ PRIVATE_ENV = (
 class Process(Protocol):
     def poll(self) -> int | None: ...
     def terminate(self) -> None: ...
+    def kill(self) -> None: ...
     def wait(self, timeout: float | None = None) -> int: ...
 
 
@@ -55,8 +49,8 @@ class Child:
     strategy: str = ""
     spawn: Spawn | None = None
     process: Process | None = None
-    exits: list[datetime] = field(default_factory=list)
-    next_start: datetime | None = None
+    # Its exit code once it exited; it is not started again.
+    exit_code: int | None = None
 
 
 # A child runs as an unprivileged user while the supervisor's HOME is root's, which that user
@@ -73,16 +67,8 @@ def child_env(base: Mapping[str, str], extra: Mapping[str, str]) -> dict[str, st
 
 
 class Supervisor:
-    def __init__(
-        self,
-        now: Callable[[], datetime],
-        spawn_: Spawn = spawn,
-        alert: Callable[[str], None] = lambda _: None,
-    ) -> None:
-        self._now = now
+    def __init__(self, spawn_: Spawn = spawn) -> None:
         self._spawn = spawn_
-        # A message for the operator's chat; off the order path, never raises here.
-        self._alert = alert
         self.children: dict[str, Child] = {}
 
     def add(
@@ -93,27 +79,26 @@ class Supervisor:
         strategy: str | None = None,
         spawn_: Spawn | None = None,
     ) -> None:
-        """`env` is read at every start; None means the child cannot start yet (no key)."""
+        """`env` is read until the child starts; None means it cannot start yet (no key)."""
         self.children[name] = Child(name, cmd, env, strategy or name, spawn_)
 
     def of(self, strategy: str) -> list[str]:
         """Every child serving a strategy."""
         return [c.name for c in self.children.values() if c.strategy == strategy]
 
+    def exited(self, strategy: str) -> str | None:
+        """Which of the strategy's children exited, with its code; None while none has."""
+        for c in self.children.values():
+            if c.strategy == strategy and c.exit_code is not None:
+                return f"{c.name} exited with {c.exit_code}"
+        return None
+
     def remove(self, name: str) -> None:
-        """Stop a child for good: its strategy was taken off or its configuration changed."""
+        """Stop a child for good."""
         child = self.children.pop(name, None)
         if child is not None and child.process is not None:
             self._stop(child)
             log.info(f"stopped {name}")
-
-    def restart(self, name: str) -> None:
-        """After a key change: stop the child; the next tick starts it with the new key."""
-        child = self.children.get(name)
-        if child is None or child.process is None:
-            return
-        self._stop(child)
-        child.next_start = None
 
     def _stop(self, child: Child) -> None:
         assert child.process is not None
@@ -121,36 +106,30 @@ class Supervisor:
         try:
             child.process.wait(timeout=60)
         except subprocess.TimeoutExpired:
-            log.error(f"{child.name} did not stop within 60 s")
+            # Forgotten while still running, it would run beside the process its strategy is
+            # started with next: once it ignored the request to stop, it is killed.
+            log.error(f"{child.name} did not stop within 60 s; killed")
+            child.process.kill()
+            child.process.wait()
         child.process = None
 
     def tick(self) -> None:
-        now = self._now()
+        """Notes every exit and starts every child that has not started yet and can."""
         for child in self.children.values():
+            if child.exit_code is not None:
+                continue
             if child.process is not None:
                 code = child.process.poll()
-                if code is None:
-                    continue
-                child.process = None
-                child.exits = [t for t in child.exits if now - t < CRASH_WINDOW] + [now]
-                backoff = min(FIRST_BACKOFF * 2 ** (len(child.exits) - 1), MAX_BACKOFF)
-                child.next_start = now + backoff
-                log.error(f"{child.name} exited with {code}; restarting in {backoff}")
-                self._tell(zh.child_restarting(child.name, code, int(backoff.total_seconds())))
-            if child.next_start is not None and now < child.next_start:
+                if code is not None:
+                    child.process = None
+                    child.exit_code = code
+                    log.error(f"{child.name} exited with {code}")
                 continue
             env = child.env()
             if env is None:
                 continue
             child.process = (child.spawn or self._spawn)(child.cmd, env)
-            child.next_start = None
             log.info(f"started {child.name}")
-
-    def _tell(self, text: str) -> None:
-        try:
-            self._alert(text)
-        except Exception:
-            log.exception("alert could not be queued")
 
     def stop_all(self) -> None:
         for child in self.children.values():

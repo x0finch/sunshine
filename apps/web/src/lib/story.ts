@@ -2,9 +2,10 @@
 // Linear's issue page): where it stands now in a word, and its activity, who did what and when.
 // Everything here is read from rows the console already has; nothing is stored for it.
 import { ENV_LABEL, envOf, type Env } from "./env";
+import { statusWord, type ReceiptStatus } from "./receipt-status";
 import { holdLeft } from "./requests";
 import { refusalText } from "./refusal";
-import type { StrategyState } from "./strategy-state";
+import { lifecycleText, type Lifecycle } from "./lifecycle";
 
 /** Who did something: the avatar beside an activity entry. */
 export type Actor = "agent" | "human" | "signer" | "engine" | "strategy" | "venue";
@@ -36,6 +37,8 @@ export interface OrderFacts {
   rejected: { at: string; reason: string | null } | null;
   receipts: OrderReceipt[];
   undone: boolean;
+  /** The human approved it; until the signer's first receipt nothing else says so. */
+  approved: boolean;
   holdSecs: number;
 }
 
@@ -53,13 +56,17 @@ export function orderStage(o: OrderFacts, now: number): OrderStage {
   const last = o.receipts.at(-1);
   if (last === undefined) {
     const expires = Date.parse(String(o.body.expires_at));
-    return Number.isFinite(expires) && expires <= now
-      ? { kind: "done", word: "已过期", tone: "closed" }
-      : { kind: "waiting" };
+    if (Number.isFinite(expires) && expires <= now) {
+      return { kind: "done", word: "已过期", tone: "closed" };
+    }
+    // Approved, and the signer has not taken it up yet: it waits for the signer, not the human.
+    return o.approved ? { kind: "sending" } : { kind: "waiting" };
   }
-  switch (last.status) {
+  switch (last.status as ReceiptStatus) {
     case "accepted": {
       if (o.undone) return { kind: "done", word: "已撤销", tone: "closed" };
+      // A cancel needs no one's approval, so it has no hold: it goes to the venue at once.
+      if (isCancel(o)) return { kind: "sending" };
       const left = holdLeft(last.ts, o.holdSecs, now);
       return left > 0 ? { kind: "held", left } : { kind: "sending" };
     }
@@ -67,17 +74,12 @@ export function orderStage(o: OrderFacts, now: number): OrderStage {
     case "working":
       return { kind: "done", word: "已下单", tone: "moving" };
     case "filled":
-      return { kind: "done", word: `已成交${fillWord(last.fill)}`, tone: "done" };
-    case "canceled":
-      return { kind: "done", word: "已撤单", tone: "closed" };
-    case "expired":
-      return { kind: "done", word: "已过期", tone: "closed" };
-    case "voided":
-      return { kind: "done", word: "已撤销", tone: "closed" };
+      return { kind: "done", word: `${statusWord("filled")}${fillWord(last.fill)}`, tone: "done" };
     case "rejected":
       return { kind: "done", word: refusalText(last.detail).text, tone: "closed" };
     default:
-      return { kind: "done", word: last.status, tone: "closed" };
+      // canceled, expired, voided: final, and named as everywhere else.
+      return { kind: "done", word: statusWord(last.status), tone: "closed" };
   }
 }
 
@@ -95,31 +97,43 @@ export function orderTone(s: OrderStage): Tone {
   return "moving";
 }
 
+const isCancel = (o: OrderFacts) =>
+  (o.body.action as { kind?: unknown } | undefined)?.kind === "cancel";
+
+/** Who did what, by one of the signer's receipts on the order; null for one about no order. */
+function receiptActivity(r: OrderReceipt, cancel: boolean): Omit<Activity, "at"> | null {
+  switch (r.status as ReceiptStatus) {
+    case "accepted":
+      return cancel
+        ? { actor: "signer", who: "签名机", what: "核验通过，撤单无需批准" }
+        : { actor: "human", who: "你", what: "用通行密钥批准" };
+    case "sent":
+      return { actor: "signer", who: "签名机", what: "下单到 OKX" };
+    case "working":
+      return { actor: "venue", who: "OKX", what: `部分成交${fillWord(r.fill)}` };
+    case "filled":
+      return { actor: "venue", who: "OKX", what: `成交${fillWord(r.fill)}` };
+    case "canceled":
+      return { actor: "venue", who: "OKX", what: "撤单" };
+    case "voided":
+      return { actor: "signer", who: "签名机", what: "作废了这张单" };
+    case "expired":
+      return { actor: "signer", who: "签名机", what: "这张单已过期" };
+    case "rejected":
+      return { actor: "signer", who: "签名机", what: `拒绝了：${refusalText(r.detail).text}` };
+    default:
+      return null;
+  }
+}
+
 /** The order's activity: the strategy's request, the human, the signer and the venue. */
 export function orderActivity(o: OrderFacts, strategy: string): Activity[] {
   const list: Activity[] = [
     { actor: "strategy", who: strategy, what: "提交了这张单", at: o.submittedAt },
   ];
   for (const r of o.receipts) {
-    if (r.status === "accepted")
-      list.push({ actor: "human", who: "你", what: "用通行密钥批准", at: r.ts });
-    else if (r.status === "sent")
-      list.push({ actor: "signer", who: "签名机", what: "下单到 OKX", at: r.ts });
-    else if (r.status === "filled")
-      list.push({ actor: "venue", who: "OKX", what: `成交${fillWord(r.fill)}`, at: r.ts });
-    else if (r.status === "canceled")
-      list.push({ actor: "venue", who: "OKX", what: "撤单", at: r.ts });
-    else if (r.status === "voided")
-      list.push({ actor: "signer", who: "签名机", what: "作废了这张单", at: r.ts });
-    else if (r.status === "expired")
-      list.push({ actor: "signer", who: "签名机", what: "这张单已过期", at: r.ts });
-    else if (r.status === "rejected")
-      list.push({
-        actor: "signer",
-        who: "签名机",
-        what: `拒绝了：${refusalText(r.detail).text}`,
-        at: r.ts,
-      });
+    const one = receiptActivity(r, isCancel(o));
+    if (one !== null) list.push({ ...one, at: r.ts });
   }
   if (o.undone) list.push({ actor: "human", who: "你", what: "撤销了批准", at: null });
   if (o.rejected !== null)
@@ -154,7 +168,7 @@ export interface VersionFacts {
     enabled: boolean;
     running: boolean;
     env?: Env;
-    state: StrategyState;
+    state: Lifecycle;
     registration?: {
       action: "enable" | "disable";
       manifest: string;
@@ -176,6 +190,7 @@ export type VersionStage =
   | { kind: "signing" }
   | { kind: "held"; left: number }
   | { kind: "starting" }
+  | { kind: "restarting"; word: string }
   | { kind: "live" }
   | { kind: "refused"; reason: string }
   | { kind: "off" };
@@ -200,16 +215,33 @@ export function versionStage(v: VersionFacts, now: number): VersionStage {
       decided.hold_ends === undefined
         ? 0
         : Math.max(0, Math.ceil((Date.parse(decided.hold_ends) - now) / 1000));
-    return left > 0 ? { kind: "held", left } : { kind: "starting" };
+    return left > 0 ? { kind: "held", left } : runStage(live, s.state);
   }
-  if (decided?.status === "applied") {
-    return live && s.state.state === "running" ? { kind: "live" } : { kind: "starting" };
-  }
+  if (decided?.status === "applied") return runStage(live, s.state);
   if (live && s.state.state === "running") return { kind: "live" };
   if (enable !== null || v.sent) return { kind: "signing" };
   if (v.overtakenBy !== null) return { kind: "overtaken", by: v.overtakenBy.version };
   if (s.approvedManifest === v.hash) return { kind: "off" };
   return { kind: "waiting" };
+}
+
+/**
+ * A released version by what its strategy's lifecycle stored (contracts/strategy_lifecycle.json):
+ * starting until the supervisor has taken this version up, then as the lifecycle says.
+ */
+function runStage(live: boolean, l: Lifecycle): VersionStage {
+  if (!live) return { kind: "starting" };
+  switch (l.state) {
+    case "running":
+      return { kind: "live" };
+    case "restarting":
+      return { kind: "restarting", word: lifecycleText(l) };
+    case "stopping":
+    case "off":
+      return { kind: "off" };
+    default:
+      return { kind: "starting" };
+  }
 }
 
 export function versionWord(s: VersionStage): string {
@@ -226,6 +258,8 @@ export function versionWord(s: VersionStage): string {
       return "已批准，可撤销";
     case "starting":
       return "启动中";
+    case "restarting":
+      return s.word;
     case "live":
       return "已上线";
     case "refused":
@@ -238,7 +272,8 @@ export function versionWord(s: VersionStage): string {
 export function versionTone(s: VersionStage): Tone {
   if (s.kind === "waiting") return "waiting";
   if (s.kind === "live") return "done";
-  if (s.kind === "signing" || s.kind === "held" || s.kind === "starting") return "moving";
+  if (s.kind === "signing" || s.kind === "held" || s.kind === "starting" || s.kind === "restarting")
+    return "moving";
   return "closed";
 }
 

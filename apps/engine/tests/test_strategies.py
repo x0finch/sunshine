@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from arb.items.codec import body_hash
-from arb.supervisor.strategies import RegistrationRow, Strategy, StrategyBook, plan
+from arb.supervisor.strategies import RegistrationRow, Strategy, StrategyBook
 from tests.test_supervisor import NOW, SoftPasskey
 
 
@@ -92,18 +92,3 @@ def test_a_retired_row_never_runs_and_a_version_1_registration_puts_nothing_live
     assert book.tick() == {}
     assert not tables.by_id["SmaStrike-001"].enabled
     assert "this version is retired" in caplog.text
-
-
-def test_plan_restarts_a_child_whose_approved_manifest_changed() -> None:
-    a = retired(id="A-1", kind="agent", approved_hash="01" * 32)
-    b = retired(id="B-1", kind="agent", approved_hash="02" * 32)
-    stops, starts = plan({"A-1": a, "B-1": b}, {"A-1": "old", "Gone-1": "x"})
-    assert stops == ["A-1", "Gone-1"]
-    assert [s.id for s in starts] == ["A-1", "B-1"]
-    assert plan({"A-1": a}, {"A-1": a.run_hash()}) == ([], [])
-    # The same manifest enabled again for the other environment, or with another read key,
-    # restarts it too.
-    live = dataclasses.replace(a, env="live")
-    assert plan({"A-1": live}, {"A-1": a.run_hash()}) == (["A-1"], [live])
-    other_key = dataclasses.replace(a, read_key="ef" * 32)
-    assert plan({"A-1": other_key}, {"A-1": a.run_hash()}) == (["A-1"], [other_key])

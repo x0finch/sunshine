@@ -216,12 +216,17 @@ export const limitChanges = pgTable(
  * Whether the signer is in tighten-only, and why: written by the signer for the console to know
  * what to offer. The signer never reads it back.
  */
-export const signerStatus = pgTable("signer_status", {
-  one: boolean("one").primaryKey().default(true),
-  state: text("state").notNull(),
-  reason: text("reason").notNull(),
-  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
-});
+export const signerStatus = pgTable(
+  "signer_status",
+  {
+    one: boolean("one").primaryKey().default(true),
+    state: text("state").notNull(),
+    reason: text("reason").notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  // The states of contracts/signer_states.json; a test holds the two to each other.
+  (t) => [check("signer_status_state", sql`${t.state} IN ('normal', 'tighten_only', 'halted')`)],
+);
 
 /**
  * Which approval passkey the signer was deployed with (its credential id, or null when none

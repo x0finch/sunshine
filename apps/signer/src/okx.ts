@@ -397,9 +397,11 @@ export function libraryKeyRefusal(
  * cancel what it placed.
  */
 export class VenueBook implements Venue {
-  private readonly venues = new Map<string, OkxVenue>();
-  /** Keys kept only to query and cancel what they placed: nothing new goes out with them. */
-  private readonly cancelOnly = new Set<string>();
+  /**
+   * Each strategy's key and what it may do: place, or only query and cancel what it placed.
+   * One entry per strategy, so a key is never restricted without being in use.
+   */
+  private readonly venues = new Map<string, { venue: OkxVenue; may: "place" | "cancel" }>();
   private readonly opts: Omit<OkxOptions, "demo">;
 
   /** One book for both environments: each key's client sends to the environment of its key. */
@@ -426,40 +428,40 @@ export class VenueBook implements Venue {
 
   /** Puts `venue` in use for the strategy's orders. */
   set(strategy: string, venue: OkxVenue): void {
-    this.venues.set(strategy, venue);
-    this.cancelOnly.delete(strategy);
+    this.venues.set(strategy, { venue, may: "place" });
   }
 
   /** Takes the strategy's key out of use: its orders are refused, queried and canceled by none. */
   delete(strategy: string): void {
     this.venues.delete(strategy);
-    this.cancelOnly.delete(strategy);
   }
 
   /** The key in use for the strategy, placing or not. */
   get(strategy: string): OkxVenue | undefined {
-    return this.venues.get(strategy);
+    return this.venues.get(strategy)?.venue;
   }
 
   /** The strategy's key places nothing more; it still queries and cancels what is out. */
   restrict(strategy: string): void {
-    if (this.venues.has(strategy)) this.cancelOnly.add(strategy);
+    const e = this.venues.get(strategy);
+    if (e !== undefined) e.may = "cancel";
   }
 
   /** Whether the strategy has a key that may place an order. */
   has(strategy: string): boolean {
-    return this.venues.has(strategy) && !this.cancelOnly.has(strategy);
+    return this.venues.get(strategy)?.may === "place";
   }
 
   /** Whether the strategy has a key that only queries and cancels. */
   restricted(strategy: string): boolean {
-    return this.cancelOnly.has(strategy);
+    return this.venues.get(strategy)?.may === "cancel";
   }
 
   async place(o: VenueOrder): Promise<PlaceResult> {
-    const v = this.venues.get(o.strategy);
-    if (v === undefined) return { kind: "refused", reason: `no trade key for ${o.strategy}` };
-    if (this.cancelOnly.has(o.strategy)) {
+    const e = this.venues.get(o.strategy);
+    if (e === undefined) return { kind: "refused", reason: `no trade key for ${o.strategy}` };
+    const v = e.venue;
+    if (e.may === "cancel") {
       return {
         kind: "refused",
         reason: `the trade key of ${o.strategy} may only query and cancel`,
@@ -475,16 +477,16 @@ export class VenueBook implements Venue {
   }
 
   async query(ref: OrderRef): Promise<QueryResult> {
-    const v = this.venues.get(ref.strategy);
+    const v = this.get(ref.strategy);
     return v ? v.query(ref) : { kind: "failed" };
   }
 
   async cancel(ref: OrderRef): Promise<void> {
-    await this.venues.get(ref.strategy)?.cancel(ref);
+    await this.get(ref.strategy)?.cancel(ref);
   }
 
   async position(ref: PositionRef): Promise<string | null> {
-    const v = this.venues.get(ref.strategy);
+    const v = this.get(ref.strategy);
     return v === undefined ? null : v.positionOf(ref.instrument);
   }
 }

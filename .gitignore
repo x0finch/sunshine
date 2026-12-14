@@ -9,7 +9,6 @@ __pycache__/
 .mypy_cache/
 .ruff_cache/
 dist/
-apps/engine/research/.cache/
 node_modules/
 .vite/
 dist/

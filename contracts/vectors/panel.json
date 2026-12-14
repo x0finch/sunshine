@@ -1,8 +1,8 @@
 {
-  "description": "Strategy panels (contracts/schemas/panel.schema.json): commands in Telegram's shape and a few status lines, as a strategy declares them.",
+  "description": "Strategy panels (contracts/schemas/panel.schema.json): commands in Telegram's shape, as a strategy declares them.",
   "valid": [
     {
-      "name": "defaults, one command and two status lines",
+      "name": "defaults, one command",
       "panel": {
         "defaults": [
           {
@@ -36,16 +36,6 @@
             ],
             "current": "1"
           }
-        ],
-        "status": [
-          {
-            "label": "下次决策",
-            "at": "2026-12-15T09:30:00Z"
-          },
-          {
-            "label": "持仓",
-            "text": "BTC-USD-261226-90000-P 卖 3 张"
-          }
         ]
       }
     },
@@ -53,8 +43,7 @@
       "name": "nothing to show",
       "panel": {
         "defaults": [],
-        "commands": [],
-        "status": []
+        "commands": []
       }
     },
     {
@@ -74,16 +63,6 @@
           {
             "command": "rebalance",
             "description": "调仓"
-          }
-        ],
-        "status": [
-          {
-            "label": "下次决策",
-            "at": "2026-12-15T09:30:00Z"
-          },
-          {
-            "label": "持仓",
-            "text": "BTC-USD-261226-90000-P 卖 3 张"
           }
         ]
       }
@@ -115,16 +94,6 @@
               ]
             ],
             "current": "1"
-          }
-        ],
-        "status": [
-          {
-            "label": "下次决策",
-            "at": "2026-12-15T09:30:00Z"
-          },
-          {
-            "label": "持仓",
-            "text": "BTC-USD-261226-90000-P 卖 3 张"
           }
         ]
       }
@@ -164,16 +133,6 @@
               ]
             ],
             "current": "1"
-          }
-        ],
-        "status": [
-          {
-            "label": "下次决策",
-            "at": "2026-12-15T09:30:00Z"
-          },
-          {
-            "label": "持仓",
-            "text": "BTC-USD-261226-90000-P 卖 3 张"
           }
         ]
       }
@@ -238,16 +197,6 @@
             ],
             "current": "1"
           }
-        ],
-        "status": [
-          {
-            "label": "下次决策",
-            "at": "2026-12-15T09:30:00Z"
-          },
-          {
-            "label": "持仓",
-            "text": "BTC-USD-261226-90000-P 卖 3 张"
-          }
         ]
       }
     },
@@ -271,16 +220,6 @@
             "description": "杠杆",
             "inline_keyboard": [[]],
             "current": "1"
-          }
-        ],
-        "status": [
-          {
-            "label": "下次决策",
-            "at": "2026-12-15T09:30:00Z"
-          },
-          {
-            "label": "持仓",
-            "text": "BTC-USD-261226-90000-P 卖 3 张"
           }
         ]
       }
@@ -311,174 +250,6 @@
               ]
             ],
             "current": "1"
-          }
-        ],
-        "status": [
-          {
-            "label": "下次决策",
-            "at": "2026-12-15T09:30:00Z"
-          },
-          {
-            "label": "持仓",
-            "text": "BTC-USD-261226-90000-P 卖 3 张"
-          }
-        ]
-      }
-    },
-    {
-      "name": "a status line with a local time",
-      "by": "schema",
-      "record": {
-        "defaults": [
-          {
-            "command": "pause",
-            "description": "暂停开仓"
-          },
-          {
-            "command": "close",
-            "description": "立刻平仓"
-          }
-        ],
-        "commands": [
-          {
-            "command": "leverage",
-            "description": "杠杆",
-            "inline_keyboard": [
-              [
-                {
-                  "text": "1 倍",
-                  "callback_data": "1"
-                },
-                {
-                  "text": "1.5 倍",
-                  "callback_data": "1.5"
-                },
-                {
-                  "text": "2 倍",
-                  "callback_data": "2"
-                }
-              ]
-            ],
-            "current": "1"
-          }
-        ],
-        "status": [
-          {
-            "label": "下次决策",
-            "at": "2026-12-15T17:30:00+08:00"
-          }
-        ]
-      }
-    },
-    {
-      "name": "a status line without a label",
-      "by": "schema",
-      "record": {
-        "defaults": [
-          {
-            "command": "pause",
-            "description": "暂停开仓"
-          },
-          {
-            "command": "close",
-            "description": "立刻平仓"
-          }
-        ],
-        "commands": [
-          {
-            "command": "leverage",
-            "description": "杠杆",
-            "inline_keyboard": [
-              [
-                {
-                  "text": "1 倍",
-                  "callback_data": "1"
-                },
-                {
-                  "text": "1.5 倍",
-                  "callback_data": "1.5"
-                },
-                {
-                  "text": "2 倍",
-                  "callback_data": "2"
-                }
-              ]
-            ],
-            "current": "1"
-          }
-        ],
-        "status": [
-          {
-            "text": "x"
-          }
-        ]
-      }
-    },
-    {
-      "name": "seven status lines",
-      "by": "schema",
-      "record": {
-        "defaults": [
-          {
-            "command": "pause",
-            "description": "暂停开仓"
-          },
-          {
-            "command": "close",
-            "description": "立刻平仓"
-          }
-        ],
-        "commands": [
-          {
-            "command": "leverage",
-            "description": "杠杆",
-            "inline_keyboard": [
-              [
-                {
-                  "text": "1 倍",
-                  "callback_data": "1"
-                },
-                {
-                  "text": "1.5 倍",
-                  "callback_data": "1.5"
-                },
-                {
-                  "text": "2 倍",
-                  "callback_data": "2"
-                }
-              ]
-            ],
-            "current": "1"
-          }
-        ],
-        "status": [
-          {
-            "label": "0",
-            "text": "x"
-          },
-          {
-            "label": "1",
-            "text": "x"
-          },
-          {
-            "label": "2",
-            "text": "x"
-          },
-          {
-            "label": "3",
-            "text": "x"
-          },
-          {
-            "label": "4",
-            "text": "x"
-          },
-          {
-            "label": "5",
-            "text": "x"
-          },
-          {
-            "label": "6",
-            "text": "x"
           }
         ]
       }
@@ -520,17 +291,21 @@
             "current": "1"
           }
         ],
+        "title": "x"
+      }
+    },
+    {
+      "name": "status lines, which a report carries now",
+      "by": "schema",
+      "record": {
+        "defaults": [],
+        "commands": [],
         "status": [
           {
             "label": "下次决策",
             "at": "2026-12-15T09:30:00Z"
-          },
-          {
-            "label": "持仓",
-            "text": "BTC-USD-261226-90000-P 卖 3 张"
           }
-        ],
-        "title": "x"
+        ]
       }
     },
     {
@@ -590,16 +365,6 @@
             ],
             "current": "1"
           }
-        ],
-        "status": [
-          {
-            "label": "下次决策",
-            "at": "2026-12-15T09:30:00Z"
-          },
-          {
-            "label": "持仓",
-            "text": "BTC-USD-261226-90000-P 卖 3 张"
-          }
         ]
       }
     },
@@ -638,16 +403,6 @@
               ]
             ],
             "current": "3"
-          }
-        ],
-        "status": [
-          {
-            "label": "下次决策",
-            "at": "2026-12-15T09:30:00Z"
-          },
-          {
-            "label": "持仓",
-            "text": "BTC-USD-261226-90000-P 卖 3 张"
           }
         ]
       }

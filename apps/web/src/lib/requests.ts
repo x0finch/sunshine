@@ -48,6 +48,7 @@ export async function buildCommandRequest(
 /** Who holds a request and appends what became of it (request_outcomes). */
 export type Writer = "signer" | "supervisor";
 
+/** What became of a held request (contracts/request_outcomes.json). */
 export interface Outcome {
   outcome: "applied" | "refused" | "undone" | "expired";
   reason: string | null;
@@ -63,6 +64,8 @@ export interface HeldRequest {
   text: string;
   /** When the console stored it. */
   at: string;
+  /** When the human's signature stops counting: no holder takes it, or says anything of it, after. */
+  expires: string;
   /** Whether a human undid it here or in Telegram (request_undos). */
   undone: boolean;
   /** What each of the signer and the supervisor reported, once it has. */
@@ -76,38 +79,17 @@ export function holdLeft(at: string, holdSecs: number, now: number): number {
   return Math.max(0, Math.ceil((Date.parse(at) + holdSecs * 1000 - now) / 1000));
 }
 
-/**
- * Where an order the human approved stands on the approvals page (#72). Held: this console's
- * estimate of the signer's hold has not run out, and its row counts down and undoes it. Undone:
- * the human undid it and the signer has not voided it yet. Waiting: the estimate ran out and the
- * signer has not placed it yet. Once the signer writes its next receipt the order leaves the list.
- */
-export type ApprovalStage =
-  | { kind: "held"; left: number }
-  | { kind: "undone" }
-  | { kind: "waiting" };
-
-export function approvalStage(
-  a: { approvedAt: string; undone: boolean },
-  holdSecs: number,
-  now: number,
-): ApprovalStage {
-  if (a.undone) return { kind: "undone" };
-  const left = holdLeft(a.approvedAt, holdSecs, now);
-  return left > 0 ? { kind: "held", left } : { kind: "waiting" };
-}
-
 /** Who holds a press: the supervisor, which hands it to the strategy. */
 export const WRITERS: Writer[] = ["supervisor"];
 
-/** How long a request may stay usable (as the signer and the supervisor take it). */
-const LIFETIME_MS = 15 * 60 * 1000;
+/** Whether a request has expired, so no holder that has said nothing ever will. */
+const expired = (r: HeldRequest, now: number): boolean => now >= Date.parse(r.expires);
 
 /**
  * Where a request stands, as its pill shows it. Held: the hold, as this console estimates it, has
  * not ended, nobody has refused it and it was not undone; its pill counts down and undoes it.
  * Waiting: the estimate ran out and the writers named have not said what became of it. Settled:
- * each has, or the request is past its lifetime, after which none ever will.
+ * each has, or the request has expired, after which none ever will.
  */
 export type Stage =
   | { kind: "held"; left: number }
@@ -116,7 +98,7 @@ export type Stage =
 
 export function stage(r: HeldRequest, holdSecs: number, now: number): Stage {
   const missing = WRITERS.filter((w) => r.outcomes[w] === undefined);
-  if (missing.length === 0 || now - Date.parse(r.at) > LIFETIME_MS) return { kind: "settled" };
+  if (missing.length === 0 || expired(r, now)) return { kind: "settled" };
   const ended = Object.values(r.outcomes).some((o) => o.outcome !== "applied");
   const left = holdLeft(r.at, holdSecs, now);
   if (left > 0 && !r.undone && !ended) return { kind: "held", left };
@@ -124,7 +106,7 @@ export function stage(r: HeldRequest, holdSecs: number, now: number): Stage {
 }
 
 const WRITER_WORD: Record<Writer, string> = { signer: "签名机", supervisor: "策略" };
-const OUTCOME_WORD: Record<Outcome["outcome"], string> = {
+export const OUTCOME_WORD: Record<Outcome["outcome"], string> = {
   applied: "已交给策略",
   refused: "已拒绝",
   undone: "已撤销",
@@ -137,10 +119,10 @@ export const waitingWord = (on: Writer[]): string =>
 /**
  * What became of a press, as one word: "已交给策略" or "已拒绝（…）". Only a press with more than
  * one writer names each.
- * A writer that has not said is "等待中", or "没有结果" once the request is past its lifetime.
+ * A writer that has not said is "等待中", or "没有结果" once the request has expired.
  */
 export function outcomeLine(r: HeldRequest, now: number): string {
-  const stale = now - Date.parse(r.at) > LIFETIME_MS;
+  const stale = expired(r, now);
   return WRITERS.map((w) => {
     const o = r.outcomes[w];
     const word =

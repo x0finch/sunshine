@@ -4,7 +4,8 @@ It waits for the token a human issues on the Agents page, proposes a hosted stra
 setup guide's example: a bundle of its file and its settings, and a manifest) and a remote
 one, and a second code version that is never approved. Once a human has enabled both with
 their keys, it trades the remote strategy and watches the hosted one trade, then tries what
-must be refused. Every check is one line on stdout.
+must be refused, and asks for a newer remote version the human approves. Every check is one
+line on stdout.
 
 Run from apps/engine:
     uv run python ../../ops/rehearsal/mcp_agent.py <work directory> <console URL>
@@ -269,6 +270,15 @@ def main() -> None:
     say(f"agent submits an unapproved code version: {'refused ' + str(out) if error else 'stored'}")
     (WORK / "agent-unapproved-code.txt").write_text(body_hash(other))
     (WORK / "agent-orders-done").write_text("done")
+
+    # A newer version of the remote strategy, which the human approves: its host is stopped
+    # and started again on it (#93).
+    newer = {**manifest(REMOTE, "remote", None), "description": "The rehearsal's second version."}
+    error, out = call("submit_manifest", manifest=newer)
+    newer_hash = out["hash"] if not error else ""
+    error, asked = call("request_enable", strategy=REMOTE, manifest=newer_hash)
+    say(f"agent asks for a newer remote version: {'refused ' + str(asked) if error else 'asked'}")
+    (WORK / "agent-remote-newer.txt").write_text(newer_hash)
     wait_file("token-revoked")
     error, out = call("list_strategies")
     say(f"the revoked token: {'refused' if error else 'accepted'} ({str(out)[:80]})")

@@ -6,6 +6,7 @@ import { SignerLine } from "@/components/signer-line";
 import { TakeOffView, canTakeOff, holds, sendTakeOff } from "@/components/take-off";
 import type { AgentStrategy } from "@/lib/server/manifests";
 import { shortCode } from "@/lib/short-code";
+import { takingOff } from "@/lib/strategy-lists";
 import { useAction } from "@/lib/use-action";
 
 type View = "off" | "sent";
@@ -23,7 +24,10 @@ export function useStrategyActions(props: {
   const action = useAction();
   const [view, setView] = useState<View | null>(null);
   const [code, setCode] = useState<string | null>(null);
-  const close = () => setView(null);
+  const close = () => {
+    action.dismiss();
+    setView(null);
+  };
 
   const takeOff = (s: AgentStrategy) =>
     action.run(
@@ -42,10 +46,10 @@ export function useStrategyActions(props: {
       {canTakeOff(a) && (
         <Button
           variant="secondary"
-          disabled={action.busy || holds(a)}
+          disabled={action.busy || holds(a) || takingOff(a.strategy)}
           onClick={() => setView("off")}
         >
-          下线
+          {takingOff(a.strategy) ? "下线已发出" : "下线"}
         </Button>
       )}
     </>

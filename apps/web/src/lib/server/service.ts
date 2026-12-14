@@ -29,16 +29,9 @@ import type { Json } from "../json.ts";
 import type { LibraryKey } from "../library.ts";
 import { positionChange, type ApprovalContext } from "../approval-context.ts";
 import type { StrategyName } from "./manifests.ts";
-import { heldContracts, PUBLISH_SECS, type LiveStrategy } from "../run-board.ts";
-import { curveOf, isRange, midnight, RANGES } from "../run-history.ts";
-import {
-  deriveState,
-  stateText,
-  runs,
-  type Decision,
-  type StateFacts,
-  type StrategyState,
-} from "../strategy-state.ts";
+import { BEAT_SECS, heldContracts, reportedPositions, type LiveStrategy } from "../run-board.ts";
+import type { Decision } from "../approval-state.ts";
+import { live, unstored, type Lifecycle } from "../lifecycle.ts";
 import type {
   Assertion,
   ConsoleTables,
@@ -86,12 +79,6 @@ const MAX_REASON = 500;
 const RECENT = 100;
 /** How many of a strategy's latest command presses its run page follows. */
 const PRESSES_SHOWN = 4;
-/**
- * How long the equity history read for the run pages is kept before it is read again: the
- * trend has a point an hour and the curve's finest step is five minutes, so the 15 s refresh
- * of the pages reads only what changes that fast (accounts, states, orders).
- */
-const HISTORY_KEPT_MS = 5 * 60_000;
 // An order request's answer waits this long for its host; then the agent reads it later.
 const ANSWER_WAIT_MS = 5000;
 const ANSWER_POLL_MS = 200;
@@ -161,8 +148,8 @@ export function approvalHoldSecs(): number {
  */
 export function strategyJson(
   s: StrategyRow,
-  state: StrategyState,
-  running = false,
+  state: Lifecycle,
+  asked = false,
   legacy = false,
   name: string = s.id,
 ): { [key: string]: Json } {
@@ -182,9 +169,11 @@ export function strategyJson(
       subaccountUid: s.subaccountUid,
       keys:
         s.tradeKey === null || s.readKey === null ? null : { trade: s.tradeKey, read: s.readKey },
-      // As the supervisor decides it, from the same facts (contracts/strategy_states.json `runs`).
-      running,
+      // What runs of it, as the supervisor stored it (contracts/strategy_lifecycle.json).
+      running: live(state),
       state: { ...state },
+      // A version its agent asked for waits for a human's approval (the approval machine's).
+      asked,
     };
   }
   return {
@@ -196,11 +185,6 @@ export function strategyJson(
     enabled: false,
     running: false,
   };
-}
-
-/** A retired row is listed apart and never runs. */
-function stateFrom(facts: StateFacts | null): StrategyState {
-  return facts === null ? { state: "taken_off" } : deriveState(facts);
 }
 
 /** The manifest format of #77; older ones are retired. */
@@ -217,7 +201,14 @@ const DECIDED = new Set(["held", "applied", "undone", "refused"]);
 const decisionFact = (d: RegistrationRow["decision"]): Decision | null =>
   d !== null && DECIDED.has(d.status) ? (d as Decision) : null;
 
-function registrationFact(r: RegistrationRow | null): StateFacts["registration"] {
+interface RegistrationFact {
+  action: "enable" | "disable";
+  manifest: string;
+  submittedAt: string;
+  decision: Decision | null;
+}
+
+function registrationFact(r: RegistrationRow | null): RegistrationFact | null {
   const body = r?.body;
   if (r == null || !object(body)) return null;
   const decision = decisionFact(r.decision);
@@ -286,6 +277,7 @@ export type OrderStory = PendingItem & {
   rejected: Rejected | null;
   receipts: ReceiptRow[];
   undone: boolean;
+  approved: boolean;
   holdSecs: number;
   now: string;
   strategy: {
@@ -382,8 +374,6 @@ export class ConsoleService {
   private readonly t: ConsoleTables;
   private readonly limits: Limits;
   private readonly sleep: (ms: number) => Promise<void>;
-  /** Slow reads kept for `HISTORY_KEPT_MS`, by what they read. */
-  private readonly kept = new Map<string, { at: number; value: Promise<unknown> }>();
 
   constructor(
     tables: ConsoleTables,
@@ -393,39 +383,6 @@ export class ConsoleService {
     this.t = tables;
     this.limits = limits;
     this.sleep = sleep;
-  }
-
-  /**
-   * `read()` at most once per `HISTORY_KEPT_MS` for the same `key`, as long as what was read is
-   * `complete`. `complete` is asked again on each use, so a kept read that lacks a host which has
-   * reported since (its first samples) is read again at once. A failed read is not kept.
-   */
-  private async keep<T>(
-    key: string,
-    now: Date,
-    read: () => Promise<T>,
-    complete: (value: T) => boolean,
-  ): Promise<T> {
-    const t = now.getTime();
-    for (const [k, v] of this.kept) {
-      if (t - v.at >= HISTORY_KEPT_MS || t < v.at) this.kept.delete(k);
-    }
-    const hit = this.kept.get(key);
-    if (hit !== undefined) {
-      const seen = await (hit.value as Promise<T>).then(
-        (v) => ({ v }),
-        () => null,
-      );
-      if (seen !== null && complete(seen.v)) return seen.v;
-    }
-    const entry = { at: t, value: read() };
-    this.kept.set(key, entry);
-    try {
-      return (await entry.value) as T;
-    } catch (e) {
-      if (this.kept.get(key) === entry) this.kept.delete(key);
-      throw e;
-    }
   }
 
   // What any reader of a strategy needs ----------------------------------------------------
@@ -498,18 +455,19 @@ export class ConsoleService {
       approved: m.hash === s.approvedHash,
       rejected: rejected(refused.get(m.hash)),
     }));
-    const facts = await this.factsOf(s);
-    const state = stateFrom(facts);
-    const account = (await this.t.accounts()).find((a) => a.strategy === s.id);
+    const { state, asked, legacy } = await this.standing(s);
+    const kept = (await this.t.reports()).find((r) => r.strategy === s.id);
     const name = (await this.names())[s.id]?.name;
     return {
-      ...strategyJson(s, state, facts !== null && runs(facts), facts === null, name),
+      ...strategyJson(s, state, asked, legacy, name),
       state,
+      running: live(state),
+      asked,
       versions,
       // The latest passkey-signed decision about it, for the review page's story.
       registration: registrationView(await this.t.latestRegistration(s.id)),
-      // What its host last reported holding: a strategy is taken off only once it holds none.
-      holds: heldContracts(account?.positions ?? []) > 0,
+      // What it last reported holding: a strategy is taken off only once it holds none.
+      holds: heldContracts(kept?.report ?? null) > 0,
     };
   }
 
@@ -517,41 +475,37 @@ export class ConsoleService {
     const names = await this.names();
     return Promise.all(
       rows.map(async (s) => {
-        const facts = await this.factsOf(s);
-        const name = names[s.id]?.name;
-        return strategyJson(
-          s,
-          stateFrom(facts),
-          facts !== null && runs(facts),
-          facts === null,
-          name,
-        );
+        const { state, asked, legacy } = await this.standing(s);
+        return strategyJson(s, state, asked, legacy, names[s.id]?.name);
       }),
     );
   }
 
   /**
-   * The facts of a strategy's state: the strategy list, its requests and registration; null for
-   * a retired row, or an agent strategy with only manifests of the retired format.
+   * What runs of a strategy, as the supervisor stored it, and whether a version its agent asked
+   * for waits for approval. A retired row, or an agent strategy with only manifests of the
+   * retired format, is legacy and never runs.
    */
-  private async factsOf(s: StrategyRow): Promise<StateFacts | null> {
-    if (s.kind !== "agent") return null;
+  private async standing(
+    s: StrategyRow,
+  ): Promise<{ state: Lifecycle; asked: boolean; legacy: boolean }> {
+    const off: Lifecycle = { state: "off" };
+    if (s.kind !== "agent") return { state: off, asked: false, legacy: true };
     const stored = await this.t.manifestsOf(s.id);
     const readable = new Set(stored.filter((m) => current(m.body)).map((m) => m.hash));
-    if (stored.length > 0 && readable.size === 0) return null;
+    if (stored.length > 0 && readable.size === 0) return { state: off, asked: false, legacy: true };
     const refused = await this.rejectedManifests([...readable]);
-    // A version the human rejected is asked no longer (contracts/strategy_states.json `requests`).
-    const requests = (await this.t.enableRequests())
-      .filter((r) => r.strategy === s.id && readable.has(r.manifest) && !refused.has(r.manifest))
-      .map((r) => ({ manifest: r.manifest, requestedAt: r.requestedAt }));
+    // A version the human rejected is asked for no longer; the latest request is open while it
+    // names a version other than the approved one.
+    let latest: { manifest: string; requestedAt: string } | null = null;
+    for (const r of await this.t.enableRequests()) {
+      if (r.strategy !== s.id || !readable.has(r.manifest) || refused.has(r.manifest)) continue;
+      if (latest === null || Date.parse(r.requestedAt) > Date.parse(latest.requestedAt)) latest = r;
+    }
     return {
-      enabled: s.enabled,
-      approved: s.approvedHash,
-      requests,
-      registration: registrationFact(await this.t.latestRegistration(s.id)),
-      approval: decisionFact(
-        s.approvedRegistration === null ? null : await this.t.decisionOn(s.approvedRegistration),
-      ),
+      state: (await this.t.lifecycle(s.id)) ?? unstored(s.approvedHash),
+      asked: latest !== null && latest.manifest !== s.approvedHash,
+      legacy: false,
     };
   }
 
@@ -656,10 +610,11 @@ export class ConsoleService {
     if (!HASH.test(item)) throw bad("bad item id");
     const found = await this.t.item(item);
     if (found === null) return null;
-    const [[refused], receipts, held] = await Promise.all([
+    const [[refused], receipts, held, approved] = await Promise.all([
       this.t.rejections("item", [item]),
       this.t.receiptsOf([item]),
       this.t.heldItems(),
+      this.t.approved(item),
     ]);
     const id = typeof found.body.strategy === "string" ? found.body.strategy : null;
     const s = id === null ? null : await this.strategy(id);
@@ -681,6 +636,7 @@ export class ConsoleService {
       rejected: rejected(refused),
       receipts: receipts.filter((r) => r.item === item),
       undone: held.find((h) => h.id === item)?.undone ?? false,
+      approved,
       holdSecs: approvalHoldSecs(),
       now: now.toISOString(),
       strategy,
@@ -712,9 +668,9 @@ export class ConsoleService {
     };
     const id = typeof body.strategy === "string" ? body.strategy : null;
     const order = body.action?.order;
-    const account =
-      id === null ? undefined : (await this.t.accounts()).find((a) => a.strategy === id);
-    const position = order === undefined ? null : positionChange(account?.positions ?? [], order);
+    const kept = id === null ? undefined : (await this.t.reports()).find((r) => r.strategy === id);
+    const position =
+      order === undefined ? null : positionChange(reportedPositions(kept?.report ?? null), order);
     return { position };
   }
 
@@ -723,6 +679,7 @@ export class ConsoleService {
     const item = payload.item;
     if (typeof item !== "string" || !HASH.test(item)) throw bad("bad item id");
     const clean = assertion(payload.assertion);
+    if (await this.t.approved(item)) throw bad("already approved");
     const found = await this.getPending(item);
     if (found === null) throw notFound(item);
     if (found.rejected !== null) throw forbidden("a human rejected this item");
@@ -739,10 +696,10 @@ export class ConsoleService {
     const item = payload.item;
     if (typeof item !== "string" || !HASH.test(item)) throw bad("bad item id");
     const reason = rejectionReason(payload.reason);
+    if (await this.t.approved(item)) throw bad("already approved");
     const found = await this.getPending(item);
     if (found === null) throw notFound(item);
     if (found.rejected !== null) throw bad("already rejected");
-    if (await this.t.approved(item)) throw bad("already approved");
     if (!(await this.t.insertRejection("item", item, reason, user))) {
       throw bad("already rejected");
     }
@@ -987,100 +944,60 @@ export class ConsoleService {
 
   // The run board ---------------------------------------------------------------------------
 
-  /** A strategy put live, with its host's publish interval. */
-  private async live(s: StrategyRow): Promise<LiveStrategy> {
-    const facts = await this.factsOf(s);
-    const running = facts !== null && runs(facts);
-    const state = stateFrom(facts);
+  /** A strategy put live, with its warden's heartbeat interval. */
+  private async liveRow(s: StrategyRow): Promise<LiveStrategy> {
+    const { state } = await this.standing(s);
     return {
       id: s.id,
       env: envOf(s.env),
-      running,
-      waiting: running ? null : stateText(state),
-      publishSecs: PUBLISH_SECS,
+      lifecycle: state,
+      beatSecs: BEAT_SECS,
       version: s.approvedHash,
-      held: state.state === "held",
     };
   }
 
   /**
-   * What the run board is made of, read at one instant: the strategies put live, their accounts,
-   * and their equity today and over the week.
+   * What the run board is made of, read at one instant: the strategies put live, and each one's
+   * latest report and heartbeat.
    */
   async runBoard(now: Date = new Date()) {
-    // Live strategies, and those the signer holds in an approval's hold: a version waiting for
-    // review is listed under what needs the human, not as a row.
+    // Strategies put live, and any the supervisor still runs: a version waiting for review is
+    // listed under what needs the human, not as a row.
     const agents = (await this.t.strategies()).filter((s) => s.kind === "agent");
-    const week = new Date(now.getTime() - RANGES["7d"].secs * 1000).toISOString();
-    const day = midnight(now.getTime());
-    const accounts = await this.t.accounts();
-    // A host that published an account since `since` samples its equity at the same time, so a
-    // read of the slow history without it is missing a sample, and is read again next time.
-    const has = (since: string, sampled: (strategy: string) => boolean) =>
-      accounts.every(
-        (a) =>
-          Date.parse(a.ts) < Date.parse(since) ||
-          Date.parse(a.ts) > now.getTime() ||
-          sampled(a.strategy),
-      );
-    const [strategies, opening, trend, names] = await Promise.all([
-      Promise.all(agents.map((s) => this.live(s))).then((all) =>
-        all.filter((l, i) => agents[i].enabled || l.held),
+    const [strategies, reports, names] = await Promise.all([
+      Promise.all(agents.map((s) => this.liveRow(s))).then((all) =>
+        all.filter((l, i) => agents[i].enabled || live(l.lifecycle)),
       ),
-      this.keep(
-        `opening ${day}`,
-        now,
-        () => this.t.equityAt(day),
-        (o) => has(day, (id) => id in o),
-      ),
-      this.keep(
-        "trend",
-        now,
-        () => this.t.equitySince(week, RANGES["7d"].step),
-        (points) => has(week, (id) => points.some((p) => p.strategy === id)),
-      ),
+      this.t.reports(),
       this.names(),
     ]);
     return {
       strategies: strategies.map((l) => ({ ...l, name: names[l.id]?.name ?? l.id })),
-      accounts,
-      opening,
-      trend: trend.map((p) => ({ strategy: p.strategy, equity: p.equity })),
+      reports,
       now: now.toISOString(),
     };
   }
 
-  /**
-   * How one strategy's equity changed: its equity over the range and the first sample since
-   * local midnight, both read at most once per `HISTORY_KEPT_MS`.
-   */
-  async runHistory(id: string, range: unknown, now: Date = new Date()) {
-    const s = STRATEGY_ID.test(id) ? await this.strategy(id) : null;
-    if (s === null) throw notFound(id);
-    const r = isRange(range) ? range : "7d";
-    const since = new Date(now.getTime() - RANGES[r].secs * 1000).toISOString();
-    const day = midnight(now.getTime());
-    const [points, opening] = await Promise.all([
-      this.keep(
-        `curve ${s.id} ${r}`,
-        now,
-        () => this.t.equitySince(since, RANGES[r].step, s.id),
-        (points) => points.length >= 2,
-      ),
-      this.keep(
-        `opening ${day} ${s.id}`,
-        now,
-        () => this.t.equityAt(day),
-        (o) => s.id in o,
-      ),
-    ]);
-    return { range: r, curve: curveOf(points), opening: opening[s.id] ?? null };
+  /** 刷新: asks a strategy for a new report. It moves nothing, so it needs no passkey. */
+  async askReport(id: unknown): Promise<void> {
+    const s = typeof id === "string" && STRATEGY_ID.test(id) ? await this.strategy(id) : null;
+    if (s === null || s.kind !== "agent") throw notFound(String(id));
+    await this.t.askReport(s.id);
   }
 
   /** The latest orders of every strategy, or of one, for the run pages. */
   async recentOrders(strategy?: string): Promise<RecentOrder[]> {
     if (strategy !== undefined && !STRATEGY_ID.test(strategy)) throw notFound(strategy);
-    return this.t.recentOrders(strategy === undefined ? 10 : 20, strategy);
+    const orders = await this.t.recentOrders(strategy === undefined ? 10 : 20, strategy);
+    const rejected = new Set(
+      (
+        await this.t.rejections(
+          "item",
+          orders.map((o) => o.item),
+        )
+      ).map((r) => r.target),
+    );
+    return orders.map((o) => ({ ...o, rejected: rejected.has(o.item) }));
   }
 
   async humanOrders(id: string): Promise<OrderView[]> {

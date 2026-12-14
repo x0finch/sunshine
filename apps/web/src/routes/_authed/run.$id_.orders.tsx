@@ -4,7 +4,8 @@ import { Badge } from "@/components/badge";
 import { RunHead } from "@/components/run-tabs";
 import { Empty, Section } from "@/components/page";
 import { Muted, PHONE, Table, Td, Tr } from "@/components/table";
-import { instrumentName, KIND_WORD, RECEIPT_WORD, SIDE_WORD } from "@/lib/run-board";
+import { isRefusal, statusWord } from "@/lib/receipt-status";
+import { instrumentName, KIND_WORD, SIDE_WORD } from "@/lib/run-board";
 import { stamp } from "@/lib/run-history";
 import { refusalText } from "@/lib/refusal";
 import { listOrderTimeline, listStrategyNames } from "@/lib/server/console-fns";
@@ -23,8 +24,6 @@ export const Route = createFileRoute("/_authed/run/$id_/orders")({
   head,
   component: Orders,
 });
-
-const REFUSED = new Set(["rejected", "refused", "rejected_by_human", "expired"]);
 
 interface Action {
   kind?: string;
@@ -71,14 +70,14 @@ function Orders() {
                     )}
                   </Td>
                   <Td className={PHONE.side}>
-                    <Badge tone={REFUSED.has(e.status) ? "danger" : "neutral"}>
-                      {RECEIPT_WORD[e.status] ?? e.status}
+                    <Badge tone={isRefusal(e.status) ? "danger" : "neutral"}>
+                      {statusWord(e.status)}
                     </Badge>
                   </Td>
                   <Td className={PHONE.hidden}>
                     <Muted className="break-words">
                       <span title={refusalText(e.detail).original}>
-                        {REFUSED.has(e.status) ? refusalText(e.detail).text : "—"}
+                        {isRefusal(e.status) ? refusalText(e.detail).text : "—"}
                       </span>
                     </Muted>
                   </Td>

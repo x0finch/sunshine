@@ -9,10 +9,10 @@ machine verifies the same registration itself before trusting the item key in it
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 import psycopg
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
@@ -28,9 +28,19 @@ from arb.supervisor.agents import (
     check_registration,
     stored_manifest,
 )
-from arb.supervisor.state import Decision, Facts, runs
+from arb.supervisor.library import NO_ANSWER
 
 log = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class Decision:
+    """The latest receipt the signer wrote about a registration."""
+
+    status: Literal["held", "applied", "undone", "refused"]
+    detail: str | None = None
+    hold_ends: str | None = None
+
 
 # The longest a registration may stay usable; matches the signer's rule.
 MAX_LIFETIME = timedelta(minutes=15)
@@ -59,15 +69,8 @@ class Strategy:
         """The environment it is enabled for, or None while it is taken off."""
         return self.env if self.enabled else None
 
-    def run_hash(self) -> str:
-        """What a running child was started with: a change restarts it. The environment and the
-        read key too: a take-off and an enable with others, applied in one pass, keep the
-        manifest's hash."""
-        return f"{self.approved_hash or ''}@{self.env}@{self.read_key or ''}"
-
     def runnable(self) -> bool:
-        # A `rule` row belongs to the retired version 1 path: nothing runs it. Otherwise it
-        # runs exactly when it is enabled with an approved manifest (contracts/strategy_states).
+        # A `rule` row belongs to the retired version 1 path: nothing runs it.
         return self.kind == "agent" and self.enabled and self.approved_hash is not None
 
 
@@ -273,70 +276,85 @@ class StrategyBook:
         self._pos = 0
 
     def tick(self) -> dict[str, Strategy]:
-        """Apply what changed; returns every strategy that should be running now."""
+        """Apply what changed; returns every strategy that runs now: the guard into starting
+        (`runs` in contracts/strategy_lifecycle.json)."""
         rows = {s.id: s for s in self._strategies.rows()}
         for s in rows.values():
             if s.item_public_key is None:
                 self._strategies.set_public_key(s.id, self._make_item_key(s.id))
         for row in self._registrations.after(self._pos):
+            # Read again next round unless decided now: a failure here raises, and the row
+            # is not skipped.
+            if not self._apply(row):
+                break
             self._pos = row.pos
-            if self._used.used(row.id):
-                continue
-            current = {s.id: s for s in self._strategies.rows()}
-            strategy = current.get(str(row.body.get("strategy")))
-            reason: str | None
-            if not isinstance(row.body, dict) or row.body.get("version") != 3:
-                reason = "this version is retired: an enable names the strategy's two keys"
-            elif self._manifests is None:
-                reason = "no manifest store"
-            else:
-                candidate = None
-                if strategy is not None:
-                    candidate = Candidate(
-                        strategy.kind,
-                        strategy.item_public_key,
-                        strategy.approved_hash if strategy.enabled else None,
-                        strategy.live_env(),
-                        {
-                            s.id: s.subaccount_uid
-                            for s in current.values()
-                            if s.enabled and s.kind == "agent" and s.subaccount_uid is not None
-                        },
-                    )
-                reason = check_registration(
-                    row.id,
-                    row.body,
-                    row.assertion,
-                    candidate,
-                    self._manifests,
-                    self._passkey,
-                    self._now(),
-                    MAX_LIFETIME,
-                    self._read_key_refusal,
-                )
-            if reason is not None:
-                log.warning(f"registration {row.id[:12]}: refused: {reason}")
-                continue
-            assert strategy is not None
-            expires = datetime.fromisoformat(row.body["expires_at"].replace("Z", "+00:00"))
-            self._used.mark_used(row.id, expires)
-            if row.body["action"] == "enable":
-                approved = manifest_hash(row.body["manifest"])
-                self._strategies.enable(strategy.id, approved, row.id, row.body)
-                log.warning(
-                    f"registration {row.id[:12]}: {strategy.id} enabled for {row.body['env']}"
-                )
-            else:
-                # The manifest last approved stays named after a disable, for the console.
-                self._strategies.disable(strategy.id)
-                log.warning(f"registration {row.id[:12]}: {strategy.id} off")
         return {s.id: s for s in self._strategies.rows() if s.runnable() and self._runs(s)}
 
+    def _apply(self, row: RegistrationRow) -> bool:
+        """Acts on one registration; False when it must be read again later."""
+        if self._used.used(row.id):
+            return True
+        current = {s.id: s for s in self._strategies.rows()}
+        strategy = current.get(str(row.body.get("strategy")))
+        reason: str | None
+        if not isinstance(row.body, dict) or row.body.get("version") != 3:
+            reason = "this version is retired: an enable names the strategy's two keys"
+        elif self._manifests is None:
+            reason = "no manifest store"
+        else:
+            candidate = None
+            if strategy is not None:
+                candidate = Candidate(
+                    strategy.kind,
+                    strategy.item_public_key,
+                    strategy.approved_hash if strategy.enabled else None,
+                    strategy.live_env(),
+                    {
+                        s.id: s.subaccount_uid
+                        for s in current.values()
+                        if s.enabled and s.kind == "agent" and s.subaccount_uid is not None
+                    },
+                )
+            reason = check_registration(
+                row.id,
+                row.body,
+                row.assertion,
+                candidate,
+                self._manifests,
+                self._passkey,
+                self._now(),
+                MAX_LIFETIME,
+                self._read_key_refusal,
+            )
+        if reason is not None and NO_ANSWER in reason:
+            # The venue did not answer: asked again next round, until it answers or the
+            # registration expires. Rows after it wait, as they come in the human's order.
+            log.warning(f"registration {row.id[:12]}: waits: {reason}")
+            return False
+        if reason is not None:
+            log.warning(f"registration {row.id[:12]}: refused: {reason}")
+            return True
+        assert strategy is not None
+        expires = datetime.fromisoformat(row.body["expires_at"].replace("Z", "+00:00"))
+        if row.body["action"] == "enable":
+            approved = manifest_hash(row.body["manifest"])
+            self._strategies.enable(strategy.id, approved, row.id, row.body)
+            log.warning(f"registration {row.id[:12]}: {strategy.id} enabled for {row.body['env']}")
+        else:
+            # The manifest last approved stays named after a disable, for the console.
+            self._strategies.disable(strategy.id)
+            log.warning(f"registration {row.id[:12]}: {strategy.id} off")
+        # Used up only once applied: a failure in between applies it again next round, as
+        # enable and disable set the same row whatever it held.
+        self._used.mark_used(row.id, expires)
+        return True
+
     def _runs(self, s: Strategy) -> bool:
-        """The signer's word on the registration applied for the approved manifest."""
+        """The signer holds or applied the registration the supervisor applied for the
+        approved manifest. Rows after it change nothing until the supervisor applies one."""
         rid = s.approved_registration
         approval = None if rid is None or self._decisions is None else self._decisions.of(rid)
-        return runs(Facts(enabled=s.enabled, approved=s.approved_hash, approval=approval))
+        return approval is not None and approval.status in ("held", "applied")
 
     def registration_pending(self, strategy: str) -> bool:
         """Whether the item store holds a registration for the strategy that no pass has
@@ -376,16 +394,3 @@ class StrategyBook:
             if s.id == strategy and s.kind == "agent" and s.approved_hash is not None:
                 return stored_manifest(self._manifests, s.approved_hash)
         return None
-
-
-def plan(
-    wanted: Mapping[str, Strategy], running: Mapping[str, str]
-) -> tuple[list[str], list[Strategy]]:
-    """Which children to stop and which to start; `running` maps each to its `run_hash`."""
-    stops = [
-        name
-        for name, approved in running.items()
-        if name not in wanted or wanted[name].run_hash() != approved
-    ]
-    starts = [s for name, s in wanted.items() if name not in running or name in stops]
-    return stops, starts

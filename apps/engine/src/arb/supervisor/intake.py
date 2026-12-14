@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 import psycopg
 
-from arb.runtime.okx_rest import DeadKey, answered_env
+from arb.okx_rest import DeadKey, answered_env
 from arb.supervisor.envelope import ApiKey
 
 if TYPE_CHECKING:

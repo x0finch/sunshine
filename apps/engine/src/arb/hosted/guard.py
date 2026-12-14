@@ -20,8 +20,11 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Protocol
 
-from arb.core.ports import EquitySnapshot, Events, FillRecord, Store
-from arb.core.types import (
+from arb.hosted.desk import OWN_PREFIX
+from arb.hosted.router import Rejection, Routed
+from arb.items.broker import chain
+from arb.items.client import AT_VENUE, FINAL, ItemState, Written
+from arb.orders import (
     Intent,
     OptionContract,
     OptionQuote,
@@ -29,10 +32,7 @@ from arb.core.types import (
     Position,
     new_request_id,
 )
-from arb.hosted.desk import OWN_PREFIX
-from arb.items.client import FINAL, ItemState, Written
-from arb.risk.gate import Rejection
-from arb.risk.router import Routed
+from arb.store.records import FillRecord, Store
 
 log = logging.getLogger(__name__)
 
@@ -43,7 +43,6 @@ SETTLE = timedelta(seconds=10)
 # the signing machine may hold for a human. One not sent yet is never repriced, so a human
 # approving it never has it voided under them.
 REPRICE_EVERY = timedelta(seconds=30)
-AT_VENUE = frozenset({"sent", "working"})
 # A problem the warden cannot fix alone is said once, then again at this pace while it lasts.
 REMIND_EVERY = timedelta(minutes=15)
 # How many of the strategy's latest items are read for its fills and working closes; an
@@ -51,10 +50,13 @@ REMIND_EVERY = timedelta(minutes=15)
 BOOK_ITEMS = 1000
 
 
+class Events(Protocol):
+    def fill(self, fill: FillRecord) -> None: ...
+    def alert(self, message: str) -> None: ...
+
+
 class View(Protocol):
     def positions(self) -> Sequence[Position]: ...
-    def equity(self) -> Decimal | None: ...
-    def margin_ratio(self) -> Decimal | None: ...
     def contract(self, instrument_id: str) -> OptionContract | None: ...
     def quote(self, instrument_id: str) -> OptionQuote | None: ...
 
@@ -68,6 +70,7 @@ class Orders(Protocol):
     """The strategy's items and the signer's receipts, as the broker that signs reads them."""
 
     def states(self) -> Mapping[str, ItemState]: ...
+    def read(self) -> bool: ...
     def history(self, limit: int, kind: str | None = None) -> list[Written]: ...
     def replacing(self, parent: str) -> list[Written]: ...
     def cancel_all(self) -> None: ...
@@ -77,6 +80,8 @@ class Orders(Protocol):
 
 @dataclass
 class _Working:
+    # The close as first sent; `item` is what stands for it now (its chain's last item).
+    first: str
     item: str
     contract: OptionContract
     price: Decimal
@@ -96,29 +101,21 @@ class ForcedClose:
         self.reason: str | None = None
         self._working: _Working | None = None
         self._ended_at: datetime | None = None
-        self._gave_up_at: datetime | None = None
         self._said: dict[str, datetime] = {}
 
     @property
     def active(self) -> bool:
         return self.reason is not None
 
-    def start(self, reason: str, now: datetime, asked: bool = False) -> None:
+    def start(self, reason: str, now: datetime) -> None:
         """Called on every sample while the condition holds; one close runs at a time.
 
-        Each close is an ordinary item: the human approves it at the signer like any other.
-        A human asking (`asked`) tries again at once even if a close gave up a moment ago,
-        and is told again if it gives up.
+        Each close is an ordinary item: the human approves it at the signer like any other. A
+        close never gives up: a refused one is tried again after `SETTLE`, and said again only
+        every `REMIND_EVERY`.
         """
-        if asked and not self.active and self._gave_up_at is not None:
-            self._gave_up_at = None
-            self._said.pop("give-up", None)
         if self.active:
             return
-        if self._gave_up_at is not None and now - self._gave_up_at < REMIND_EVERY:
-            # It could not close last time and said so; it tries, and says, again later.
-            return
-        self._gave_up_at = None
         self.reason = reason
         self._say("start", f"forced close: {reason}", now)
         # What the strategy has working must not add to what is being closed.
@@ -129,6 +126,9 @@ class ForcedClose:
         if self.reason is None:
             return
         if self._working is not None:
+            # A reprice the signer finished with unsent leaves the close it replaced standing.
+            first = Written(self._working.first, None, {})
+            self._working.item = chain(self._orders, first)[-1].id
             state = self._orders.states().get(self._working.item)
             if state is None or state.status not in FINAL:
                 if state is not None and state.status in AT_VENUE:
@@ -161,7 +161,18 @@ class ForcedClose:
             )
             self._ended_at = now
             return
-        self._working = _Working(routed.order_id, position.contract, price, contracts, now)
+        if routed.dry_run:
+            # Nothing reached the signer, so no receipt will ever end it: say what it would have
+            # bought back and end here, or the strategy's orders stay refused for good.
+            self._events.alert(
+                f"forced close done (dry run, nothing placed): {self.reason}; would have "
+                f"bought back {contracts} {position.contract.instrument_id} at {price}"
+            )
+            self.reason, self._ended_at, self._said = None, None, {}
+            return
+        self._working = _Working(
+            routed.order_id, routed.order_id, position.contract, price, contracts, now
+        )
 
     def _say(self, key: str, text: str, now: datetime) -> None:
         """Once, then again only every `REMIND_EVERY` while the same thing goes on."""
@@ -197,7 +208,9 @@ class ForcedClose:
             )
             working.sent_at = now
             return
-        self._working = _Working(routed.order_id, working.contract, price, contracts, now)
+        self._working = _Working(
+            working.first, routed.order_id, working.contract, price, contracts, now
+        )
 
     def _price(self, contract: OptionContract) -> Decimal | None:
         """The ask, or the mark when nobody offers; None without either. The human sees the
@@ -213,35 +226,23 @@ class ForcedClose:
     def _intent(self, contract: OptionContract, contracts: Decimal, price: Decimal) -> OrderIntent:
         rid = f"{OWN_PREFIX}close-{new_request_id()}"
         return OrderIntent(
-            f"{OWN_PREFIX}close", Intent.BUY_CLOSE, contract, contracts, price, True, rid
+            f"{OWN_PREFIX}close", Intent.BUY_CLOSE, contract, contracts, price, request_id=rid
         )
-
-
-def _chain(orders: Orders, first: str) -> list[str]:
-    """An item and the reprices that replaced it, oldest first."""
-    chain = [first]
-    while replaced := orders.replacing(chain[-1]):
-        chain.append(replaced[-1].id)
-    return chain
 
 
 def closes_working(orders: Orders) -> bool:
     """Whether a close of the strategy's, or a reprice of one, is still able to fill."""
     states = orders.states()
     for close in orders.history(BOOK_ITEMS, "close"):
-        last = _chain(orders, close.id)[-1]
+        last = chain(orders, close)[-1].id
         state = states.get(last)
         if state is None or state.status not in FINAL:
             return True
     return False
 
 
-# How often the account is sampled for the run page's equity curve (equity_snapshots).
-SAMPLE_EVERY = timedelta(seconds=60)
-
-
 class Guard:
-    """Fills, equity samples, the pause and the close-all facility, from this process's reads."""
+    """Fills, the pause and the close-all facility, from this process's reads."""
 
     def __init__(
         self,
@@ -250,7 +251,6 @@ class Guard:
         orders: Orders,
         store: Store,
         events: Events,
-        sample_every: timedelta = SAMPLE_EVERY,
     ) -> None:
         self.forced = ForcedClose(view, router, orders, events)
         self._view = view
@@ -261,39 +261,33 @@ class Guard:
         self.paused = False
         # Asked by the strategy's close command on the socket's thread; started on this one.
         self.close_asked = False
+        # Whether the main database holds the close-all as running (`Beside` clears it).
+        self.close_stored = False
         # Cumulative fill and notional of each item, as the receipts last said.
         self._fills: dict[str, tuple[Decimal, Decimal]] | None = None
         self._described: dict[str, tuple[str, str]] = {}
-        self._sample_every = sample_every
-        self._sampled_at: datetime | None = None
 
     def round(self, now: datetime) -> None:
         """One pass; each part is isolated, so a failing read never stops the others."""
-        for part in (self._close_if_asked, self._announce_fills, self._sample, self.forced.tick):
+        for part in (self._close_if_asked, self._announce_fills, self.forced.tick):
             try:
                 part(now)
             except Exception:
                 log.exception(f"warden: {part.__name__} failed")
 
-    def _sample(self, now: datetime) -> None:
-        """The account's equity for the run page's curve; display only, nothing decides on it."""
-        if self._sampled_at is not None and now - self._sampled_at < self._sample_every:
-            return
-        self._sampled_at = now
-        equity = self._view.equity()
-        if equity is not None:
-            self._store.record_equity(EquitySnapshot(now, equity, None, self._view.margin_ratio()))
-
     def _close_if_asked(self, now: datetime) -> None:
         if self.close_asked:
             self.close_asked = False
-            self.forced.start("the strategy's close command", now, asked=True)
+            self.forced.start("the strategy's close command", now)
 
     def _announce_fills(self, now: datetime) -> None:
         """Each new fill the receipts show, recorded and reported once.
 
-        What was filled before this process started is taken as known, not announced again.
+        What was filled before this process started is taken as known, not announced again:
+        that is the first read of the receipts, not an empty answer before any read succeeded.
         """
+        if not self._orders.read():
+            return
         states = self._orders.states()
         seen = self._fills
         self._fills = {}

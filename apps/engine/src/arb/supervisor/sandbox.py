@@ -14,7 +14,7 @@ A hosted strategy's own process gets, on top of that:
   hosted strategy's directory) are empty, and its code is mounted read-only;
 - none of the service's own code or files but the platform interface (`sunshine`): the
   directory the service's code is installed from is replaced by one that holds that package
-  alone, and the release's config and contracts are empty. So `import arb` fails there, and
+  alone, and the release's contracts are empty. So `import arb` fails there, and
   an approved version is all the code that runs: a platform upgrade cannot change a strategy;
 - a control group of its own (`cgroups.py`) bounding the memory and processes of the
   strategy as a whole and its CPU rate, and per-process limits on open files and file size.
@@ -50,7 +50,6 @@ import nautilus_trader
 
 import arb
 import sunshine
-from arb.config import CONFIG_DIR
 from arb.items.contracts import CONTRACTS
 
 if TYPE_CHECKING:
@@ -75,7 +74,7 @@ HIDDEN = ("/tmp", "/var/tmp", "/run", "/dev/shm", "/root", "/home", "/.fly-upper
 SOURCE = Path(arb.__file__).resolve().parent.parent
 INTERFACE = Path(sunshine.__file__).resolve().parent
 # The release's files, empty inside a hosted child like the places above.
-PROJECT_FILES = (CONFIG_DIR.resolve(), CONTRACTS.resolve())
+PROJECT_FILES = (CONTRACTS.resolve(),)
 
 _CLONE_NEWNS = 0x00020000
 _CLONE_NEWUTS = 0x04000000

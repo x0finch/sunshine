@@ -24,7 +24,12 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey,
 
 from arb.items.codec import ChainHead, seal, verify, verify_chain
 
+# How a receipt's status groups, per contracts/receipt_statuses.json (its tests hold these to it):
+# the signer writes nothing more after a final one; at the venue, the order rests there; never
+# placed, the item ended without reaching the venue.
 FINAL = frozenset({"filled", "canceled", "rejected", "expired", "voided"})
+AT_VENUE = frozenset({"sent", "working"})
+NEVER_PLACED = frozenset({"rejected", "expired", "voided"})
 # The item store's unique index over (strategy, request_id), apps/signer/src/store/schema.ts.
 REQUEST_ID_INDEX = "items_strategy_request_id"
 
@@ -65,7 +70,7 @@ class ItemState:
 
     def never_placed(self) -> bool:
         """The signing machine finished with the item without sending it to the venue."""
-        return self.status in ("rejected", "voided", "expired") and "sent" not in self.statuses
+        return self.status in NEVER_PLACED and "sent" not in self.statuses
 
 
 @dataclass(frozen=True, slots=True)

@@ -1,8 +1,8 @@
 // The hold an approval passes through before the signer acts on it, the same for an item, a
-// strategy registration and a trade key: approved by passkey, held for the configured time,
-// then applied, or undone by the human, or applied now, or expired. One state fragment, used
-// by the order, registration and key machines; the Telegram buttons and the hold's timer
-// attach to it here.
+// strategy registration and a resume: approved by passkey, held for the configured time, then
+// applied, or undone by the human, or applied now, or expired. One state fragment, used by the
+// order, registration and resume machines; the Telegram buttons and the hold's timer attach to
+// it here.
 import type { Tap } from "./telegram.ts";
 
 /** The state every machine names its hold by; the runtime times whatever is in it. */

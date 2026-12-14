@@ -8,14 +8,17 @@ a press reaches the strategy whatever it asks, and the strategy decides.
 from __future__ import annotations
 
 import dataclasses
+import json
+import typing
 from datetime import datetime, timedelta
 from typing import Any
 
 import pytest
 
 from arb.items.codec import body_hash
+from arb.items.contracts import CONTRACTS
 from arb.supervisor.commands import CommandPresses
-from arb.supervisor.held import SignedRow
+from arb.supervisor.held import Outcome, SignedRow
 from tests.test_strategies import Used
 from tests.test_supervisor import NOW, SoftPasskey
 
@@ -240,3 +243,29 @@ def test_a_press_the_database_did_not_take_is_tried_again_and_the_human_told_onc
     assert len(failing) == 1 and "main database unreachable" in failing[0]
     p.tick()
     assert w.presses.rows == {rid: (STRATEGY, "leverage", "1.5")}
+
+
+def test_a_press_that_failed_until_it_expired_is_recorded_as_expired_with_what_failed(
+    w: World,
+) -> None:
+    p = w.make()
+    rid = w.sign(expires_at=_at(w.clock[0] + timedelta(seconds=30)))
+    p.tick()
+    w.later()
+    w.presses.failing = 99
+    p.tick()
+    w.later(timedelta(seconds=30))
+    p.tick()
+    assert w.outcomes.rows == [
+        (rid, STRATEGY, "expired", "could not be carried out: main database unreachable")
+    ]
+    # Ended once: nothing more happens to it.
+    w.presses.failing = 0
+    w.later()
+    p.tick()
+    assert w.presses.rows == {}
+
+
+def test_the_outcomes_are_the_contracts_and_the_databases() -> None:
+    contract = json.loads((CONTRACTS / "request_outcomes.json").read_text())
+    assert set(typing.get_args(Outcome)) == {o["id"] for o in contract["outcomes"]}

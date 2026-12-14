@@ -1,46 +1,61 @@
-// The strategies page lists a strategy under 运行中 or 已保存 by its state; a version that only
-// waits for a human's approval is shown on the approvals page and on neither list.
-import { readFileSync } from "node:fs";
+// The strategies page lists a strategy under 运行中 or 已保存 by what the supervisor stored of
+// it; a version that only waits for a human's approval is shown on the approvals page and on
+// neither list.
 import { describe, expect, it } from "vite-plus/test";
-import { strategyList } from "../src/lib/strategy-lists";
-import type { StateId } from "../src/lib/strategy-state";
+import definition from "../../../contracts/strategy_lifecycle.json";
+import type { LifecycleId } from "../src/lib/lifecycle";
+import { strategyList, takingOff } from "../src/lib/strategy-lists";
 
-interface Case {
-  name: string;
-  state: StateId;
-  runs: boolean;
-  facts: { approved: string | null };
-}
-const cases: Case[] = JSON.parse(
-  readFileSync(new URL("../../../contracts/vectors/strategy_state.json", import.meta.url), "utf8"),
-).cases;
-const listed = (c: Case) =>
-  strategyList({ state: { state: c.state }, approvedManifest: c.facts.approved });
+const STATES = definition.states.map((s) => s.id as LifecycleId);
 
 describe("the strategies page's lists", () => {
-  it.each(cases.filter((c) => c.runs).map((c) => [c.name, c] as const))(
-    "lists a strategy the service runs under 运行中: %s",
-    (_, c) => expect(listed(c)).toBe("running"),
+  it.each(["starting", "running", "restarting"] as const)(
+    "lists a strategy the supervisor runs, or is about to start again, under 运行中: %s",
+    (state) => {
+      expect(strategyList({ state: { state }, approvedManifest: "ab" })).toBe("running");
+      expect(strategyList({ state: { state }, approvedManifest: "ab", asked: true })).toBe(
+        "running",
+      );
+    },
   );
 
-  it("keeps an approval the signer or the supervisor has not caught up with under 运行中", () => {
-    const catchingUp = cases.filter((c) => !c.runs && listed(c) === "running");
-    expect(catchingUp.map((c) => c.state).sort()).toEqual(["held", "running"]);
-  });
-
   it("lists nowhere a strategy that only asks for its first version to be enabled", () => {
-    const first = cases.filter((c) => c.state === "enable_requested" && c.facts.approved === null);
-    expect(first.length).toBeGreaterThan(0);
-    for (const c of first) expect(listed(c)).toBeNull();
+    expect(
+      strategyList({ state: { state: "draft" }, approvedManifest: null, asked: true }),
+    ).toBeNull();
   });
 
   it("lists under 已保存 every other strategy that runs nothing", () => {
-    const rest = cases.filter(
-      (c) => !c.runs && !["held", "running"].includes(c.state) && listed(c) !== null,
-    );
-    expect(new Set(rest.map((c) => c.state))).toEqual(
-      new Set(["draft", "taken_off", "refused", "enable_requested"]),
-    );
-    for (const c of rest) expect(listed(c)).toBe("saved");
+    const rest = STATES.filter((s) => !["starting", "running", "restarting"].includes(s));
+    expect(rest).toEqual(["draft", "stopping", "off"]);
+    for (const state of rest) {
+      expect(strategyList({ state: { state }, approvedManifest: null })).toBe("saved");
+      expect(strategyList({ state: { state }, approvedManifest: "ab", asked: true })).toBe("saved");
+    }
+  });
+});
+
+describe("a take-off the signer has not applied yet", () => {
+  const sent = "2026-12-11T10:00:00.000Z";
+  const t = Date.parse(sent);
+  const off = (decision: { status: string } | null, manifest = "ab") => ({
+    approvedManifest: "ab",
+    registration: { action: "disable" as const, manifest, submittedAt: sent, decision },
+  });
+
+  it("waits while the signer has not answered or holds it", () => {
+    expect(takingOff(off(null), t + 60_000)).toBe(true);
+    expect(takingOff(off({ status: "held" }), t + 60_000)).toBe(true);
+  });
+
+  it("offers 下线 again once it was undone or refused, or for another version", () => {
+    expect(takingOff(off({ status: "undone" }), t + 60_000)).toBe(false);
+    expect(takingOff(off({ status: "refused" }), t + 60_000)).toBe(false);
+    expect(takingOff(off(null, "cd"), t + 60_000)).toBe(false);
+    expect(takingOff({ approvedManifest: "ab", registration: null }, t)).toBe(false);
+  });
+
+  it("offers 下线 again once an unanswered take-off's signature expired", () => {
+    expect(takingOff(off(null), t + 10 * 60_000)).toBe(false);
   });
 });

@@ -28,6 +28,7 @@ export function AddKeyDialog(props: { open: boolean; onClose: () => void }) {
   const close = () => {
     setKey(EMPTY);
     setName("");
+    action.dismiss();
     props.onClose();
   };
   const ready = complete(key);

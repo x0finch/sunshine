@@ -2,7 +2,9 @@
 // signer applies it, with the same two buttons. Here the strategy is known only by registration.
 import { generateKeyPairSync } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
+import { FakeVenue } from "./helpers/fakes.ts";
 import { clientOrderId } from "../src/codec.ts";
+import { manifestHash } from "../src/contracts.ts";
 import { shortCode } from "../src/shortcode.ts";
 import type { Signer } from "../src/signer.ts";
 import { MANIFEST, TRADE_KEY, UID, order, rawHex, strategyKey, world } from "./helpers/world.ts";
@@ -167,6 +169,63 @@ describe("the environment of an enable", () => {
   });
 });
 
+describe("an enable whose key changed during its hold", () => {
+  it("is refused as the hold ends, and the strategy is not put live", async () => {
+    const reg = w.register("enable");
+    await s.tick();
+    w.keys.refusal = "the trade key is not in the library";
+    later(HOLD);
+    await s.tick();
+    expect(await registered()).toBe(false);
+    const last = w.store.receiptRows.filter((r) => r.body.registration === reg).at(-1)?.body;
+    expect(last).toMatchObject({
+      status: "refused",
+      detail: "the trade key is not in the library",
+    });
+  });
+});
+
+describe("an enable stored behind another strategy's hold", () => {
+  it("makes its strategy's items wait for it, not refuse them as unregistered", async () => {
+    const other = w.register("disable", {
+      strategy: "Other-1",
+      manifest_hash: manifestHash({ ...MANIFEST, id: "Other-1" }),
+    });
+    await s.tick();
+    w.register("enable");
+    const id = w.open();
+    await s.tick();
+    expect(await w.untouched(id)).toBe(true);
+    await w.tap("now", other);
+    await s.tick();
+    later(HOLD);
+    await s.tick();
+    expect(await w.waiting(id)).toBe(true);
+  });
+});
+
+describe("a strategy whose key the venue refused", () => {
+  it("has its items refused before anyone is asked to approve them, and its cancels taken", async () => {
+    const reg = w.register("enable");
+    await s.tick();
+    await w.tap("now", reg);
+    await s.tick();
+    const working = w.open();
+    w.approve(working);
+    await s.tick();
+    later(HOLD);
+    await s.tick();
+    w.venue.cancelOnly.add("SmaStrike-001");
+    const open = w.open({ price: "0.0157" });
+    await s.tick();
+    expect(w.statuses(open)).toEqual(["rejected"]);
+    expect(detail(open)).toMatch(/may only query and cancel/);
+    const cancel = w.submit({ kind: "cancel", parent: working });
+    await s.tick();
+    expect(w.statuses(cancel).at(-1)).not.toBe("rejected");
+  });
+});
+
 describe("a disable", () => {
   async function live(): Promise<string> {
     const reg = w.register("enable");
@@ -195,6 +254,28 @@ describe("a disable", () => {
     expect(w.venue.calls).toContain(`cancel ${clientOrderId(working)}`);
     expect(w.statuses(during)).toEqual(["rejected"]);
     expect(await registered()).toBe(false);
+  });
+
+  it("cancels an order that reaches the venue only after the strategy is off", async () => {
+    await live();
+    // Sent as the disable applies, but its answer is lost: the signer does not know it is there.
+    const late = w.open({ price: "0.0157" });
+    w.approve(late);
+    await s.tick();
+    later(HOLD);
+    w.venue.nextPlace = "lost-after-create";
+    w.venue.query = async () => ({ kind: "failed" });
+    const reg = w.register("disable");
+    await s.tick();
+    await w.tap("now", reg);
+    await s.tick();
+    expect(await registered()).toBe(false);
+    expect(w.venue.calls).not.toContain(`cancel ${clientOrderId(late)}`);
+    // The venue answers again: the order is there, and it is taken down.
+    w.venue.query = FakeVenue.prototype.query.bind(w.venue);
+    await s.tick();
+    await s.tick();
+    expect(w.venue.calls).toContain(`cancel ${clientOrderId(late)}`);
   });
 
   it("place now takes it off at once", async () => {

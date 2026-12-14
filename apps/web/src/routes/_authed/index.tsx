@@ -1,5 +1,4 @@
 import { Button } from "@sunshine/ui/components/motion/button";
-import { Sparkline } from "@sunshine/ui/components/charts/sparkline";
 import { cn } from "@sunshine/ui/lib/utils";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
@@ -13,16 +12,14 @@ import { StateWord } from "@/components/state-word";
 import { Unread } from "@/components/unread";
 import { Muted, PHONE, RowOpen, Table, Td, TIGHT, Tr } from "@/components/table";
 import { pendingRow } from "@/lib/pending-row";
+import { relativeTime } from "@/lib/commands";
+import { isRefusal, statusWord } from "@/lib/receipt-status";
 import {
-  amount,
   beatText,
-  changeTone,
   needs,
-  RECEIPT_WORD,
   runBoard,
   runState,
   shortInstrument,
-  signedAmount,
   type Need,
   type RunRow,
 } from "@/lib/run-board";
@@ -33,9 +30,9 @@ import {
   listRecentOrders,
   listStrategyNames,
 } from "@/lib/server/console-fns";
-import { TODAY_NOTE, when } from "@/lib/run-history";
+import { when } from "@/lib/run-history";
 import { head } from "@/lib/titles";
-import { soft, STALE_SECS } from "@/lib/soft";
+import { soft } from "@/lib/soft";
 import { useRefresh } from "@/lib/use-refresh";
 import { waits } from "@/lib/waiting";
 
@@ -56,20 +53,16 @@ export const Route = createFileRoute("/_authed/")({
   component: RunBoard,
 });
 
-const NUMBER = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
-
-const REFUSED = new Set(["rejected", "refused"]);
-
 /** How the table is ordered: what needs the human first (#72), or by the header clicked. */
-type Sort = "needs" | "name" | "today" | "beat";
+type Sort = "needs" | "name" | "next" | "beat";
 
 function sorted(rows: RunRow[], sort: Sort, up: boolean): RunRow[] {
   if (sort === "needs") return rows;
   const key = (r: RunRow): number | string =>
     sort === "name"
       ? r.name
-      : sort === "today"
-        ? (r.today ?? Number.POSITIVE_INFINITY)
+      : sort === "next"
+        ? nextAt(r)
         : (r.heartbeat.ageSecs ?? Number.POSITIVE_INFINITY);
   const out = [...rows].sort((a, b) => {
     const x = key(a);
@@ -79,22 +72,23 @@ function sorted(rows: RunRow[], sort: Sort, up: boolean): RunRow[] {
   return up ? out : out.reverse();
 }
 
-/** The positions in a row: the first instrument, and how many more (#72 field definitions). */
-function Positions(props: { row: RunRow }) {
-  const [first, ...rest] = props.row.positions;
-  if (first === undefined) return <Muted>—</Muted>;
+/** When the strategy said it decides next, as a sort key: none last. */
+const nextAt = (r: RunRow): number => {
+  const at = r.report?.next_at;
+  return at == null ? Number.POSITIVE_INFINITY : Date.parse(at);
+};
+
+/** The strategy's next decision, in the viewer's own time; "—" when it gave none. */
+function Next(props: { row: RunRow; now: number }) {
+  const at = props.row.report?.next_at;
+  if (at == null) return <Muted>—</Muted>;
+  const t = relativeTime(at, props.now);
   return (
-    <span className="flex min-w-0 items-baseline gap-2 font-mono tabular-nums">
-      <span className="shrink-0">{signed(first.contracts)}</span>
-      <span className="truncate">{shortInstrument(first.instrument)}</span>
-      {rest.length > 0 && (
-        <span className="shrink-0 font-sans text-muted-foreground">{`等 ${rest.length + 1} 个`}</span>
-      )}
+    <span suppressHydrationWarning title={t.exact}>
+      {t.text}
     </span>
   );
 }
-
-const signed = (contracts: string) => (Number(contracts) > 0 ? `+${contracts}` : contracts);
 
 function RunBoard() {
   const { facts, items, requests, recent, names } = Route.useLoaderData();
@@ -125,15 +119,6 @@ function RunBoard() {
     else void navigate({ to: "/strategies" });
   };
   const f = board.figures;
-  const lost = board.rows.filter((r) => r.heartbeat.lost).length;
-  // The oldest account a figure sums; past STALE_SECS it shows in the secondary colour with
-  // its age (#72 common), and a lost heartbeat says the rest under "needs you".
-  const ages = board.rows.flatMap((r) =>
-    r.heartbeat.ageSecs === null ? [] : [r.heartbeat.ageSecs],
-  );
-  const oldest = ages.length === 0 ? null : Math.max(...ages);
-  const stale = (age: number | null) => age !== null && age > STALE_SECS;
-  const asOf = (age: number) => when(new Date(now - age * 1000).toISOString(), now);
   const rows = sorted(board.rows, sort.by, sort.up);
   const by = (key: Sort, label: string) => (
     <button
@@ -163,7 +148,7 @@ function RunBoard() {
   }));
   const recentItems: RailItem[] = (recent ?? []).map((o) => ({
     key: o.item,
-    dot: REFUSED.has(o.status) ? "bad" : "none",
+    dot: isRefusal(o.status) ? "bad" : "none",
     title: (
       <>
         <span>{nameOf(o.strategy)}</span>
@@ -171,7 +156,7 @@ function RunBoard() {
         {o.instrument !== null && (
           <span className="font-mono">{` ${shortInstrument(o.instrument)}`}</span>
         )}
-        {`  ${RECEIPT_WORD[o.status] ?? o.status}`}
+        {`  ${statusWord(o.status)}`}
         {o.fill !== null && ` ${o.fill.size} @ ${o.fill.avg_price}`}
       </>
     ),
@@ -193,28 +178,12 @@ function RunBoard() {
               <NeedsLine items={needItems} now={now} />
             </div>
           )}
-          <div className="order-2 grid grid-cols-2 gap-x-6 gap-y-8 max-md:order-1 lg:grid-cols-[minmax(0,2fr)_repeat(3,minmax(0,1fr))]">
+          <div className="order-2 grid grid-cols-2 gap-x-6 gap-y-8 max-md:order-1 lg:grid-cols-4">
+            <Figure label="运行中" value={`${f.running}/${f.total}`} />
             <Figure
-              className="max-md:col-span-2"
-              label="总权益（BTC）"
-              value={amount(f.equity)}
-              tone={stale(oldest) ? "text-muted-foreground" : undefined}
-              change={{
-                text: `${f.today === null ? "—" : signedAmount(f.today)}${
-                  oldest !== null && stale(oldest) ? `  ${asOf(oldest)}` : ""
-                }`,
-                tone:
-                  f.today === null || stale(oldest) ? "text-muted-foreground" : changeTone(f.today),
-                title: TODAY_NOTE,
-              }}
-            />
-            <Figure className="max-md:hidden" label="运行中" value={`${f.running}/${f.total}`} />
-            <Figure className="max-md:hidden" label="持仓张数" value={NUMBER.format(f.contracts)} />
-            <Figure
-              className="max-md:hidden"
               label="心跳中断"
-              value={String(lost)}
-              tone={lost > 0 ? "text-destructive" : undefined}
+              value={String(f.lost)}
+              tone={f.lost > 0 ? "text-destructive" : undefined}
             />
           </div>
 
@@ -225,23 +194,28 @@ function RunBoard() {
               <>
                 <ul aria-label="策略" className="flex flex-col gap-8 md:hidden">
                   {rows.map((r) => (
-                    <PhoneRow key={r.id} row={r} onOpen={() => open({ kind: "run", id: r.id })} />
+                    <PhoneRow
+                      key={r.id}
+                      row={r}
+                      now={now}
+                      onOpen={() => open({ kind: "run", id: r.id })}
+                    />
                   ))}
                 </ul>
                 <div className="max-md:hidden">
                   <Table
                     label="策略"
-                    cols="minmax(7.5rem,1fr) 3.5rem 4rem minmax(7.5rem,1.2fr) 4.5rem 3rem 4rem"
-                    midCols="minmax(7.5rem,1fr) 3.5rem 4rem minmax(7.5rem,1.2fr) 4.5rem 4rem"
-                    wideOnly={[5]}
+                    cols="minmax(7.5rem,1fr) 3.5rem 4rem 4.5rem minmax(10rem,2fr) 6rem 4rem"
+                    midCols="minmax(7.5rem,1fr) 3.5rem 4rem 4.5rem 6rem 4rem"
+                    wideOnly={[4]}
                     tight
                     head={[
                       by("name", "策略"),
                       "盘别",
                       "状态",
-                      "持仓",
-                      by("today", "今日"),
-                      "7 天",
+                      "策略状态",
+                      "摘要",
+                      by("next", "下次决策"),
                       by("beat", "心跳"),
                     ]}
                   >
@@ -260,38 +234,24 @@ function RunBoard() {
                           <Td className={PHONE.side}>
                             <StateWord tone={state.tone}>{state.word}</StateWord>
                           </Td>
-                          <Td
-                            className={cn(
-                              PHONE.meta,
-                              stale(r.heartbeat.ageSecs) && "text-muted-foreground",
-                            )}
-                          >
-                            <Positions row={r} />
-                          </Td>
-                          <Td className={cn(PHONE.hidden, "justify-end")}>
-                            <span
-                              className={cn(
-                                "truncate font-mono tabular-nums",
-                                stale(r.heartbeat.ageSecs)
-                                  ? "text-muted-foreground"
-                                  : changeTone(r.today),
-                              )}
-                            >
-                              {signedAmount(r.today)}
-                            </span>
-                          </Td>
-                          <Td className={PHONE.wide}>
-                            {r.trend.length < 2 ? (
+                          <Td className={PHONE.meta}>
+                            {r.report?.state === undefined ? (
                               <Muted>—</Muted>
                             ) : (
-                              <Sparkline
-                                className="w-full"
-                                data={r.trend}
-                                label={`${r.name} 7 天权益`}
-                                color="var(--chart-1)"
-                                height={24}
-                              />
+                              <span className="truncate">{r.report.state}</span>
                             )}
+                          </Td>
+                          <Td className={PHONE.wide}>
+                            {r.report === null ? (
+                              <Muted>—</Muted>
+                            ) : (
+                              <span className="truncate" title={r.report.summary}>
+                                {r.report.summary}
+                              </span>
+                            )}
+                          </Td>
+                          <Td className={PHONE.hidden}>
+                            <Next row={r} now={now} />
                           </Td>
                           <Td className={cn(PHONE.hidden, "justify-end")}>
                             <Muted className={r.heartbeat.lost ? "text-destructive" : undefined}>
@@ -425,8 +385,8 @@ function NeedsLine(props: { items: RailItem[]; now: number }) {
   );
 }
 
-/** A strategy on a phone (#72 phone 1): name and state; today's change and its trend. */
-function PhoneRow(props: { row: RunRow; onOpen: () => void }) {
+/** A strategy on a phone (#72 phone 1): name and state; its own state and next decision. */
+function PhoneRow(props: { row: RunRow; now: number; onOpen: () => void }) {
   const r = props.row;
   const state = runState(r);
   return (
@@ -447,26 +407,11 @@ function PhoneRow(props: { row: RunRow; onOpen: () => void }) {
           {state.word}
         </StateWord>
       </div>
-      <div className="flex w-32 shrink-0 flex-col items-end gap-1">
-        <span
-          className={cn(
-            "font-mono text-base tabular-nums",
-            r.heartbeat.ageSecs !== null && r.heartbeat.ageSecs > STALE_SECS
-              ? "text-muted-foreground"
-              : changeTone(r.today),
-          )}
-        >
-          {signedAmount(r.today)}
+      <div className="flex shrink-0 flex-col items-end gap-1 text-sm">
+        <span>{r.report?.state ?? <Muted>—</Muted>}</span>
+        <span className="text-muted-foreground">
+          <Next row={r} now={props.now} />
         </span>
-        {r.trend.length >= 2 && (
-          <Sparkline
-            className="w-full"
-            data={r.trend}
-            label={`${r.name} 7 天权益`}
-            color="var(--chart-1)"
-            height={20}
-          />
-        )}
       </div>
     </li>
   );

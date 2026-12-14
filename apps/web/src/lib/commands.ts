@@ -1,11 +1,11 @@
-// What the run page's 操作 menu shows of a strategy's declaration (#86, panel.schema.json), and
-// its status lines. The declaration is channel-neutral, in Telegram's shape: a command with an
+// What the run page's 操作 menu shows of a strategy's declaration (#86, panel.schema.json). The
+// declaration is channel-neutral, in Telegram's shape: a command with an
 // inline keyboard of buttons. Here the platform's default commands come first, then the
 // strategy's own; a command with buttons is a submenu of choices, its current one marked. Display
 // only: the strategy decides what a press means, and every press needs the human's passkey.
-import type { Panel, PanelButton, PanelCommand, StatusLine } from "@sunshine/signer/contracts";
+import type { Panel, PanelButton, PanelCommand } from "@sunshine/signer/contracts";
 
-export type { Panel, PanelButton, PanelCommand, StatusLine };
+export type { Panel, PanelButton, PanelCommand };
 
 /** One thing the human can press: the command, the button's data, and the words they saw. */
 export interface Press {
@@ -40,7 +40,6 @@ export const DEFAULT_PANEL: Panel = {
     { command: "close", description: "立刻平仓" },
   ],
   commands: [],
-  status: [],
 };
 
 /** Commands that act on what the strategy holds, tinted as such. */
@@ -138,17 +137,4 @@ export function relativeTime(
   if (days === 1) return { text: `明天 ${clock}`, exact };
   if (days === -1) return { text: `昨天 ${clock}`, exact };
   return { text: `${w.mo}月${w.d}日 ${clock}`, exact };
-}
-
-/** A status line's value: its text, or its time relative to now in the viewer's zone. */
-export function statusValue(
-  s: StatusLine,
-  now: number,
-  tz?: string,
-): { text: string; exact: string | null } {
-  if (s.at !== undefined) {
-    const r = relativeTime(s.at, now, tz);
-    return { text: s.text === undefined ? r.text : `${s.text} ${r.text}`, exact: r.exact };
-  }
-  return { text: s.text ?? "—", exact: null };
 }

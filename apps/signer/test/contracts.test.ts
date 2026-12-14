@@ -8,6 +8,8 @@ import {
   bundleProblems,
   commandRequestProblems,
   panelProblems,
+  reportProblems,
+  signerState,
   keyId,
   libraryKeyProblems,
   libraryStatusProblems,
@@ -106,6 +108,17 @@ describe("command request", () => {
   it.each(requests.invalid as Invalid[])("refuses $name", (c) => {
     expect(commandRequestProblems(c.record)).not.toEqual([]);
     expect(schemaAccepts.command_request(c.record)).toBe(c.by === "code");
+  });
+});
+
+describe("report", () => {
+  const reports = read("report.json");
+  it.each(reports.valid as { name: string; report: unknown }[])("accepts $name", (c) => {
+    expect(reportProblems(c.report)).toEqual([]);
+  });
+  it.each(reports.invalid as Invalid[])("refuses $name", (c) => {
+    expect(reportProblems(c.record)).not.toEqual([]);
+    expect(schemaAccepts.report(c.record)).toBe(c.by === "code");
   });
 });
 
@@ -238,5 +251,35 @@ describe("library status", () => {
   });
   it.each(statuses.invalid as Invalid[])("refuses $name", (c) => {
     expect(libraryStatusProblems(c.record)).not.toEqual([]);
+  });
+});
+
+describe("the signer's state (contracts/signer_states.json)", () => {
+  const definition = JSON.parse(
+    readFileSync(new URL("../../../contracts/signer_states.json", import.meta.url), "utf8"),
+  ) as { states: { id: string }[] };
+
+  it("is derived from its two facts as the contract's rules say, halted first", () => {
+    const cases = [
+      [{ halted: "head mismatch", tightenOnly: "receipt chain broken" }, "halted", "head mismatch"],
+      [
+        { halted: null, tightenOnly: "local storage was lost" },
+        "tighten_only",
+        "local storage was lost",
+      ],
+      [{ halted: null, tightenOnly: null }, "normal", ""],
+    ] as const;
+    for (const [facts, state, reason] of cases)
+      expect(signerState(facts)).toEqual({ state, reason });
+    expect(new Set(cases.map((c) => c[1]))).toEqual(new Set(definition.states.map((s) => s.id)));
+  });
+
+  it("is the only thing the item store lets the signer write as its state", () => {
+    const sql = readFileSync(
+      new URL("../drizzle/0024_signer_status_state.sql", import.meta.url),
+      "utf8",
+    );
+    const allowed = [...(sql.match(/IN \(([^)]*)\)/)?.[1] ?? "").matchAll(/'([a-z_]+)'/g)];
+    expect(new Set(allowed.map((m) => m[1]))).toEqual(new Set(definition.states.map((s) => s.id)));
   });
 });

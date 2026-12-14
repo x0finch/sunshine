@@ -32,7 +32,8 @@ function KeySelect(props: {
   return (
     // beUI's trigger takes no aria-label, so the group carries the name.
     <div role="group" aria-label={props.label}>
-      <Select value={props.value ?? undefined} onValueChange={props.onChange}>
+      {/* Always controlled: a key no longer offered shows as unchosen, not as the last one. */}
+      <Select value={props.value ?? ""} onValueChange={props.onChange}>
         <SelectTrigger className="w-full">
           <SelectValue placeholder="选择密钥" />
         </SelectTrigger>
@@ -46,6 +47,11 @@ function KeySelect(props: {
       </Select>
     </div>
   );
+}
+
+/** The key chosen, or the first one offered while none is; null when the chosen one is gone. */
+function picked(keys: LibraryKey[], id: string | null): LibraryKey | null {
+  return id === null ? (keys[0] ?? null) : (keys.find((k) => k.keyId === id) ?? null);
 }
 
 /**
@@ -76,10 +82,13 @@ export function EnablePage(props: {
   const [tradeId, setTradeId] = useState<string | null>(null);
   const [readId, setReadId] = useState<string | null>(null);
   const choice = props.library === null ? null : enableChoice(props.strategy, env, props.library);
-  const trade = choice?.trade.find((k) => k.keyId === tradeId) ?? choice?.trade[0] ?? null;
+  const trade = choice === null ? null : picked(choice.trade, tradeId);
   const reads = choice === null ? [] : readKeysFor(trade, choice);
-  const read = reads.find((k) => k.keyId === readId) ?? reads[0] ?? null;
-  const ready = trade !== null && read !== null && props.blocked.length === 0;
+  const read = picked(reads, readId);
+  // A key the human chose that the library no longer offers (removed or refused since) is never
+  // swapped for another behind their back: they choose again.
+  const gone = (tradeId !== null && trade === null) || (readId !== null && read === null);
+  const ready = trade !== null && read !== null && !gone && props.blocked.length === 0;
   const label = props.version === null ? props.name : `${props.name} v${props.version}`;
   return (
     <div className="flex flex-col gap-8">
@@ -140,11 +149,12 @@ export function EnablePage(props: {
                 keys={reads}
                 value={read?.keyId ?? null}
                 onChange={setReadId}
-                missing="该子账户没有可用的只读密钥"
+                missing={trade === null ? "先选择交易密钥" : "该子账户没有可用的只读密钥"}
               />
             </dd>
           </dl>
         )}
+        {gone && <p className="text-sm text-neg">选择的密钥已不可用，请重新选择</p>}
       </section>
       <p className="text-sm text-muted-foreground">{`批准后签名机先等 ${props.holdSecs} 秒，这段时间可以在 Telegram 撤销。`}</p>
       <Actions>
