@@ -80,6 +80,48 @@ is defined once in that component.
 - **A child that ignores the request to stop** was forgotten after 60 seconds while it still
   ran, beside the process started next. It is now killed.
 
+## Third pass
+
+A fresh sweep of the three apps, looking only for what the first two passes missed.
+
+- **A restarted warden announced every old fill again.** It judged fills against an empty
+  book before the first read of its orders; it now waits for that read.
+- **A forced close in dry run** waited for a fill that could never come; it ends at once and
+  says nothing was placed. A close it repriced is followed through the whole reprice chain, one
+  shared `chain()` in place of two copies, so a declined reprice no longer leaves two closes.
+- **Close-all did not survive a restart**: the request lived in memory only. It is stored
+  (`strategy_pause.closing_since`, migration 0032) and taken up again by the next warden.
+  Cancel-all now also cancels the open and close orders sent before a restart.
+- **A command press no warden ever took** stayed taken for good; one older than ten minutes is
+  ended as untaken. A default command that could not reach the database said it had acted;
+  it now says it could not.
+- **A remote strategy's dry-run order** was recorded as applied; it is refused with "dry run:
+  nothing was placed".
+- **The supervisor's registrations** skipped a registration the venue did not answer, for good;
+  it is retried on the next pass, and the request is marked used only after it was carried out.
+- **An order the venue no longer knows** stayed working at the signer without end; after five
+  minutes absent it ends with what it filled, and the human is told.
+- **A strategy taken off** kept its waiting orders and its working ones; the signer declines
+  the first and cancels the second, once.
+- **A rebuild cut short** by a crash started over as if nothing were lost; the signer records
+  the rebuild before it starts, and a second start keeps it tightened.
+- **A registration released after its keys changed**, behind another enable's hold, or for a key
+  the venue restricts, was applied without the checks it was taken with; the release checks
+  again and refuses.
+- **An approved order the signer has not taken up** was offered to the human again, and could
+  be approved or rejected twice. It leaves the inbox and its page says 已批准，等签名机下单.
+- **A version taken off or refused** had no way back from its page; it offers 再次启用 unless a
+  newer version replaced it.
+- **Pages waiting on the signer** read again every two or three seconds for as long as the wait
+  lasted, hidden or not. They share `useRefreshWhile`: only while shown, at most three minutes.
+- **A press with no answer** was settled on a guessed fifteen minutes; it is settled when its
+  signature expires.
+- **Back after signing an enable** showed the form again; the version page replaces it.
+- **下线 sent and not yet applied** offered 下线 again; it reads 下线已发出 until the signer
+  answers or the signature expires.
+- **The agents page** froze its clock when it opened, so an agent that expired meanwhile still
+  read as valid.
+
 ## Still implicit
 
 Each of these was looked at and left, with the reason.
@@ -94,3 +136,14 @@ Each of these was looked at and left, with the reason.
    order, so asking again is safe and giving up is not.
 4. Small, not worth a machine: retry counters and alert-once latches, Telegram message
    bookkeeping, the runner's paused flag, the login screen.
+5. **A strategy's pause when the database is down** lets orders through. Kept: the main
+   database is off the order path, and every order still waits for the human's passkey.
+6. **A pause outlives a new enable.** Kept: the pause is the strategy's own command, not the
+   platform's.
+7. **An order's page** names the strategy's version and subaccount as they are now, not as they
+   were when the order was made: the order does not carry them, and the history that would give
+   them back is the signer's. The environment is the order's own.
+8. **The undo of an order's approval** is offered for fifteen minutes after the signer accepted
+   it; an order the signer still holds after that (the signer down) is undone in Telegram.
+9. **The take-off dialog** closes with nothing said if the strategy leaves the page while it is
+   open; the strategy's state on the page says what happened.
