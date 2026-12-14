@@ -156,6 +156,18 @@ function VersionActions(p: VersionPageProps) {
       回到审批
     </Link>
   );
+  // A version not running and not closed may be enabled again: after a take-off, or after the
+  // signer refused or the human undid an enable of it. The signer checks the new enable afresh.
+  const again =
+    p.blocked.length === 0 && p.overtakenBy === null ? (
+      <Link
+        to="/manifest/$hash/enable"
+        params={{ hash: p.hash }}
+        className={buttonVariants({ variant: "secondary" })}
+      >
+        再次启用
+      </Link>
+    ) : null;
   const after = (said: string) =>
     p.nothingElse ? <BarLine action={back}>{`${said}没有别的等你处理。`}</BarLine> : null;
   let body: ReactNode = null;
@@ -206,7 +218,9 @@ function VersionActions(p: VersionPageProps) {
       <BarLine action={back}>{`已拒绝，${p.agent} 会看到理由。`}</BarLine>
     );
   } else if (s.kind === "refused") {
-    body = <BarLine>{`签名机拒绝了：${s.reason}`}</BarLine>;
+    body = <BarLine action={again}>{`签名机拒绝了：${s.reason}`}</BarLine>;
+  } else if (s.kind === "off") {
+    body = <BarLine action={again}>现在没有运行。</BarLine>;
   }
   if (body === null) return null;
   return <Actions>{body}</Actions>;
