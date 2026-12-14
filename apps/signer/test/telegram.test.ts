@@ -26,7 +26,7 @@ describe("the approval digest", () => {
     const id = w.open();
     await s.tick();
     expect(await sent()).toEqual([
-      `SmaStrike-001 卖出 BTC-USD-261218-92000-P 12 张，价格 0.0155（模拟盘 · #0 ${shortCode(id)} · 待批准）`,
+      `SmaStrike-001 卖出 BTC-USD-261218-92000-P 12 张，价格 0.0155（模拟盘 · #1 ${shortCode(id)} · 待批准）`,
     ]);
   });
 
@@ -36,7 +36,7 @@ describe("the approval digest", () => {
     const id = w.open();
     await linked.tick();
     expect((await sent()).at(-1)).toBe(
-      `SmaStrike-001 卖出 BTC-USD-261218-92000-P 12 张，价格 0.0155（模拟盘 · #0 ${shortCode(id)} · 待批准）\n` +
+      `SmaStrike-001 卖出 BTC-USD-261218-92000-P 12 张，价格 0.0155（模拟盘 · #1 ${shortCode(id)} · 待批准）\n` +
         `在控制台批准：https://sunshine-console.fly.dev/approve/${id}`,
     );
   });
@@ -46,7 +46,7 @@ describe("the approval digest", () => {
     const id = w.submit({ kind: "close", order: order({ side: "buy", size: "3", price: "0.02" }) });
     await s.tick();
     expect((await sent()).at(-1)).toBe(
-      `SmaStrike-001 平仓，买入 BTC-USD-261218-92000-P 3 张，价格 0.02（模拟盘 · #0 ${shortCode(id)} · 待批准）`,
+      `SmaStrike-001 平仓，买入 BTC-USD-261218-92000-P 3 张，价格 0.02（模拟盘 · #1 ${shortCode(id)} · 待批准）`,
     );
   });
 
@@ -57,7 +57,7 @@ describe("the approval digest", () => {
     const reprice = w.submit({ kind: "reprice", parent: open, price: "0.0156" });
     await s.tick();
     expect((await sent()).at(-1)).toBe(
-      `SmaStrike-001 改价 BTC-USD-261218-92000-P 卖出单至 0.0156，原单 ${shortCode(open)}（模拟盘 · #1 ${shortCode(reprice)} · 待批准）`,
+      `SmaStrike-001 改价 BTC-USD-261218-92000-P 卖出单至 0.0156，原单 ${shortCode(open)}（模拟盘 · #2 ${shortCode(reprice)} · 待批准）`,
     );
   });
 
@@ -82,7 +82,7 @@ describe("one line for an item that ends without an approval", () => {
     const id = w.submit({ kind: "close", order: order({ side: "buy" }) });
     await s.tick();
     expect(await sent()).toEqual([
-      `#0 ${shortCode(id)}\n已拒绝：a close must reduce a position: the venue holds 0 in BTC-USD-261218-92000-P`,
+      `#1 ${shortCode(id)}\n已拒绝：a close must reduce a position: the venue holds 0 in BTC-USD-261218-92000-P`,
     ]);
   });
 
@@ -105,8 +105,8 @@ describe("one line for an item that ends without an approval", () => {
     await s.tick();
     const lines = (await sent()).filter((t) => !t.includes("待批准"));
     expect(lines).toEqual([
-      `#1 ${shortCode(withdrawn)}\n策略已撤回，未下单`,
-      `#0 ${shortCode(expiring)}\n已过期，未下单`,
+      `#2 ${shortCode(withdrawn)}\n策略已撤回，未下单`,
+      `#1 ${shortCode(expiring)}\n已过期，未下单`,
     ]);
   });
 
@@ -118,7 +118,7 @@ describe("one line for an item that ends without an approval", () => {
     w.approve(id);
     await s.tick();
     expect((await sent()).at(-1)).toMatch(
-      new RegExp(`^#0 ${shortCode(id)}\\n已拒绝：a close must reduce a position`),
+      new RegExp(`^#1 ${shortCode(id)}\\n已拒绝：a close must reduce a position`),
     );
   });
 });
@@ -133,7 +133,7 @@ describe("the approval confirmation", () => {
     const confirmations = w.telegram.calls.filter((c) => c.params.reply_markup !== undefined);
     expect(confirmations).toHaveLength(1);
     expect(String(confirmations[0]?.params.text)).toBe(
-      `#0 ${shortCode(id)}\n已批准。0 秒后下单，可撤销或立即下单。`,
+      `#1 ${shortCode(id)}\n已批准。0 秒后下单，可撤销或立即下单。`,
     );
     expect(w.telegram.buttons(2).map((b) => b.text)).toEqual(["撤销批准", "立即下单"]);
   });
@@ -154,7 +154,7 @@ describe("the approval confirmation", () => {
     w.approve(id);
     await s.tick();
     await w.bot.idle();
-    expect(w.telegram.edits()).toEqual([{ messageId: 2, text: `#0 ${shortCode(id)}\n已下单` }]);
+    expect(w.telegram.edits()).toEqual([{ messageId: 2, text: `#1 ${shortCode(id)}\n已下单` }]);
     const edit = w.telegram.calls.find((c) => c.method === "editMessageText");
     expect(edit?.params.reply_markup).toBeUndefined();
   });

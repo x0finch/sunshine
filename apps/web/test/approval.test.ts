@@ -9,13 +9,13 @@ const [open, reprice] = items;
 describe("the approval page's line for the signer's digest", () => {
   test("an open shows #<nonce> <short code> and no parent", async () => {
     const c = await compare(open.body, open.id);
-    expect(c?.line).toBe(`#7 ${codeOf(open.id)}`);
+    expect(c?.line).toBe(`#8 ${codeOf(open.id)}`);
     expect(c?.parent).toBeNull();
   });
 
   test("a reprice shows its own line and its parent's short code", async () => {
     const c = await compare(reprice.body, reprice.id);
-    expect(c?.line).toBe(`#${String(reprice.body.nonce)} ${codeOf(reprice.id)}`);
+    expect(c?.line).toBe(`#${String(reprice.body.nonce + 1)} ${codeOf(reprice.id)}`);
     expect(c?.parent).toBe(codeOf(open.id));
   });
 

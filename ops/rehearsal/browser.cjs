@@ -163,6 +163,16 @@ async function enableWithKeys(page, env, account) {
   log(`enabled for ${env} with the ${account} keys`);
 }
 
+// The approvals inbox as the human sees it, wide and on a phone.
+async function inboxShots(page, tab, shot) {
+  await page.goto(`${base}/approvals?tab=${tab}`);
+  await page.waitForLoadState("networkidle");
+  await page.screenshot({ path: `${dir}/${shot}.png`, fullPage: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.screenshot({ path: `${dir}/${shot}-phone.png`, fullPage: true });
+  await page.setViewportSize({ width: 1280, height: 800 });
+}
+
 // A row's secondary actions are in its "⋯" menu; a destructive one asks again in a dialog.
 async function rowAction(page, row, item) {
   await page.getByRole("button", { name: `${row} 的操作`, exact: true }).click();
@@ -436,6 +446,7 @@ async function darkPass(page, name, shot, ready) {
       const href = hrefs.find((h) => !done.has(h));
       if (href === undefined) continue;
       done.add(href);
+      if (approved === 0) await inboxShots(page, "orders", "10-inbox-orders");
       await go(page, `${base}${href}`, "An agent strategy's order waits for a human");
       const approve = page.getByRole("button", { name: "用通行密钥批准" });
       await approve.waitFor();
@@ -466,6 +477,7 @@ async function darkPass(page, name, shot, ready) {
 
   const proposed = JSON.parse(await waitFile("agent-proposed.json"));
   log("agent proposed", JSON.stringify(proposed));
+  await inboxShots(page, "strategies", "9-inbox-strategies");
   // One deployment runs both: the hosted agent strategy on demo, the remote one on live
   // (against the fake OKX, which tells a live key from a demo one as OKX does).
   const envs = { hosted: "demo", remote: "live" };

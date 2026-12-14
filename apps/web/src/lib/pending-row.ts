@@ -2,7 +2,7 @@
 // break it: such a row is shown without a number or code and still links to its page, where the
 // comparison refuses it.
 import { describe, describeParts } from "./describe";
-import { shortCode } from "./short-code";
+import { orderNo, shortCode } from "./short-code";
 
 export interface PendingRow {
   /** What the item does, as the approval page names it. */
@@ -25,7 +25,7 @@ export function pendingRow(
   const { strategy, doing, where } = describeParts(item.body, name);
   return {
     text: describe(item.body, name),
-    index: readable ? `#${nonce as number}` : null,
+    index: readable ? orderNo(nonce as number) : null,
     strategy,
     what: doing === null ? strategy : where === null ? doing : `${doing} ${where}`,
     code: readable ? shortCode(item.id) : null,
