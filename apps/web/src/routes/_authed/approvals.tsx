@@ -1,3 +1,4 @@
+import { useRefreshWhile } from "@/lib/use-refresh";
 import { createFileRoute, useNavigate, useRouter } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { Inbox } from "@/components/inbox";
@@ -64,9 +65,8 @@ function Pending() {
       return;
     }
     was.current = true;
-    const timer = setInterval(() => void router.invalidate(), 3000);
-    return () => clearInterval(timer);
   }, [moving, router]);
+  useRefreshWhile(moving ? "moving" : "");
 
   const counts = { orders: items.length, strategies: requests.filter(waits).length };
   // With no tab named, it opens on what waits: orders first, then versions.

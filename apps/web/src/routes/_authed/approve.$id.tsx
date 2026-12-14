@@ -1,3 +1,4 @@
+import { useRefreshWhile } from "@/lib/use-refresh";
 import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { Crumbs } from "@/components/approval-parts";
@@ -59,11 +60,7 @@ function ApproveOrder({ id }: { id: string }) {
     (stage.kind === "held" ||
       stage.kind === "sending" ||
       (stage.kind === "done" && stage.tone === "moving"));
-  useEffect(() => {
-    if (!moving) return;
-    const timer = setInterval(() => void router.invalidate(), 2000);
-    return () => clearInterval(timer);
-  }, [moving, router]);
+  useRefreshWhile(moving ? stage.kind : "");
 
   // Once the hold is over the human's part is done: on to the next thing that waits.
   const moved = useRef(false);

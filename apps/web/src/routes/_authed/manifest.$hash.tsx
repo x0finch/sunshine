@@ -1,3 +1,4 @@
+import { useRefreshWhile } from "@/lib/use-refresh";
 import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { Crumbs } from "@/components/approval-parts";
@@ -79,11 +80,7 @@ function ManifestPage({ hash }: { hash: string }) {
 
   // While the signer and the engine take it up, read again every two seconds.
   const moving = stage !== null && MOVING.has(stage.kind);
-  useEffect(() => {
-    if (!moving) return;
-    const timer = setInterval(() => void router.invalidate(), 2000);
-    return () => clearInterval(timer);
-  }, [moving, router]);
+  useRefreshWhile(moving ? stage.kind : "");
 
   // Once the human's part is over, on to the next thing that waits.
   const moved = useRef(false);
