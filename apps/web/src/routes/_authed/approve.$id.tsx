@@ -35,9 +35,15 @@ export const Route = createFileRoute("/_authed/approve/$id")({
   component: Approve,
 });
 
+// The route keeps its component when the next order opens in it, so each order gets its own:
+// what the human did, the auto-advance and the server clock's offset belong to one order.
 function Approve() {
-  const { order, context, names } = Route.useLoaderData();
   const { id } = Route.useParams();
+  return <ApproveOrder key={id} id={id} />;
+}
+
+function ApproveOrder({ id }: { id: string }) {
+  const { order, context, names } = Route.useLoaderData();
   const router = useRouter();
   const action = useAction();
   const next = useNext({ kind: "order", id });
