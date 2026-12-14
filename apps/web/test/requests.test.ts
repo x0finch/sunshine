@@ -33,6 +33,7 @@ describe("what became of a press", () => {
     data: "2",
     text: "杠杆 2 倍",
     at: stored,
+    expires: "2026-12-11T10:10:00.000Z",
     undone: false,
     outcomes: {},
     reply: null,
@@ -61,6 +62,12 @@ describe("what became of a press", () => {
   test("is settled once past its lifetime, whoever said nothing", () => {
     expect(stage(press(), 10, t + 16 * 60_000)).toEqual({ kind: "settled" });
     expect(outcomeLine(press(), t + 16 * 60_000)).toBe("没有结果");
+  });
+
+  test("is settled once its signature expires, not some minutes later", () => {
+    expect(stage(press(), 10, t + 9 * 60_000).kind).toBe("waiting");
+    expect(stage(press(), 10, t + 10 * 60_000)).toEqual({ kind: "settled" });
+    expect(outcomeLine(press(), t + 11 * 60_000)).toBe("没有结果");
   });
 
   test("is told as one line, the reason of a refusal included", () => {

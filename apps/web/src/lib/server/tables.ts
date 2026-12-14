@@ -843,13 +843,19 @@ export class PgConsoleTables implements ConsoleTables {
     const reply = new Map(answers.map((a) => [a.request, a.reply]));
     return this.withOutcomes(
       presses.map((p) => {
-        const b = p.body as { command: string; data: string | null; text: string };
+        const b = p.body as {
+          command: string;
+          data: string | null;
+          text: string;
+          expires_at: string;
+        };
         return {
           id: p.id,
           command: b.command,
           data: b.data,
           text: b.text,
           at: p.at.toISOString(),
+          expires: b.expires_at,
           undone: p.undone,
           reply: reply.get(p.id) ?? null,
         };
