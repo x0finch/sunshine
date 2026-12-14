@@ -28,7 +28,7 @@ export interface InboxItem {
   line: string;
   tone: Tone | null;
   when: string;
-  /** Still waiting for the human: a dot before the title. */
+  /** Still waiting for the human to decide it. */
   unread: boolean;
 }
 
