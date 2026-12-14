@@ -22,24 +22,26 @@ funds; `sunshine-sandbox` paper-trades candidate strategies on live market data.
    key, and naming a strategy's keys, needs a passkey-signed approval. No other component, the web layer included, ever
    sees a plaintext key. An agent never enters, reads or replaces a key. Each component
    connects to the database with its own role, granted only the tables it needs.
-3. **Every order goes through the risk layer.** A live strategy never calls a trading
-   client; it hands an `OrderIntent` to `OrderRouter`. A paper strategy asks its gate
+3. **Every order goes to the signing machine.** A live strategy never calls a trading
+   client; it hands an `OrderIntent` to `OrderRouter`, which passes it to the signing
+   machine, where a human approves it with a passkey. A paper strategy asks its gate
    (`risk/stake_gate.py`) before every simulated order. An agent strategy is a strategy,
    and its orders follow the same path.
-4. **Only humans change risk limits.** The limits in `config/risk*.yaml` are hard caps,
-   protected by CODEOWNERS and changed only through a pull request a human approves. The
-   console's parameter page may set lower values; raising one within its cap needs a
-   passkey-signed approval, and the engine's risk gate applies the lower of the two. The
-   signing machine has no limits of its own.
+4. **The platform judges no strategy's risk.** A v2 strategy carries no platform limits
+   and no engine trading state: every order waits for a human's passkey at the signing
+   machine, and a strategy's own settings are commands it declares (`sunshine.commands`),
+   each press of which needs a passkey-signed approval. The built-in v1 live node keeps
+   the hard caps in `config/risk*.yaml`, protected by CODEOWNERS and changed only through
+   a pull request a human approves. The signing machine has no limits of its own.
 5. **The live app is human-controlled.** Enabling a strategy (choosing demo or live and its
-   two keys), putting a strategy code version live and resuming from HALTED need a human's
+   two keys), putting a strategy code version live and resuming the signing machine need a human's
    passkey-signed approval every time.
    Deploying a release needs a human reviewer's approval of the GitHub environment `release`
    every time (workflow **Release**); whoever can get a run approved there can deploy to
    every app, the signing machine included. Strategy code an agent submits runs on the service
    only after a human has reviewed that exact version; agents test their code outside the
    service, on machines that hold no key. A live strategy trades only through its own
-   `OrderRouter`, within limits a human approved. The `OrderRouter` hands every order to
+   `OrderRouter`. The `OrderRouter` hands every order to
    the signing machine, the only component that holds a key able to trade. The signing
    machine verifies every signature, says in one Telegram sentence what it received, and
    places every order only after a human's passkey approval, always; there is no automatic
@@ -129,10 +131,10 @@ bundle, never imported.
 - A strategy is independent: it records the orders it placed and the positions it holds in
   its own storage and decides by itself. The platform calls its lifecycle (start, stop,
   resume) and does not cross-check its subaccount for it.
-- The risk gate re-reads positions, equity, quotes and contract terms itself. It does not
-  trust numbers computed by a strategy.
-- The trading state only tightens automatically (ACTIVE → REDUCING → HALTED). Only a human
-  moves it back, with a passkey-signed resume from the console.
+- The v1 risk gate re-reads positions, equity, quotes and contract terms itself. It does
+  not trust numbers computed by a strategy.
+- Only the signing machine tightens automatically (normal → tighten-only, or HALTED). Only a
+  human moves it back, with a passkey-signed resume from the console.
 - The main database, dashboards and alerts sit off the order path: a failure there is
   reported and never blocks or breaks an order. The item store is the one database on it:
   the signing machine trusts nothing there that it cannot verify by signature, and when its
