@@ -139,10 +139,31 @@ describe("the run board", () => {
     expect(board.rows.map((r) => [r.id, runState(r)])).toEqual([
       // On the console's wall clock, to the second.
       ["a", { tone: "warning", word: `重启中：${stamp("2026-12-11T12:00:05Z").slice(6)} 重启` }],
-      ["b", { tone: "neutral", word: "启动中" }],
+      // In motion, in the same colour the strategies page gives it.
+      ["b", { tone: "info", word: "启动中" }],
       ["c", { tone: "success", word: "运行中" }],
     ]);
     expect(board.figures.running).toBe(1);
+  });
+
+  test("counts only the current run's heartbeat, and calls it lost only while running", () => {
+    const board = runBoard({
+      strategies: [
+        // Started again after a minute off: the last beat is the previous run's.
+        live("a", { lifecycle: { state: "starting", since: "2026-12-11T11:59:00Z" } }),
+        live("b", { lifecycle: { state: "restarting", restartAt: "2026-12-11T12:00:05Z" } }),
+        live("c"),
+      ],
+      reports: [account("a", 500), account("b", 500), account("c", 500)],
+      now: NOW,
+    });
+    expect(board.rows.map((r) => [r.id, r.heartbeat.ageSecs, r.heartbeat.lost])).toEqual([
+      ["c", 500, true],
+      ["a", null, false],
+      ["b", null, false],
+    ]);
+    expect(board.figures.lost).toBe(1);
+    expect(needs(board, { orders: [], versions: 0 }).map((n) => n.title)).toEqual(["c 心跳中断"]);
   });
 
   test("lists what waits for the human: silent hosts, orders, then versions", () => {

@@ -5,7 +5,7 @@ import { cn } from "@sunshine/ui/lib/utils";
 import { AlertTriangle, CircleAlert, Fingerprint, Plus } from "@sunshine/ui/icons";
 import { Link, createFileRoute, useNavigate, useRouter } from "@tanstack/react-router";
 import { useState } from "react";
-import { Badge, STATE_TONE, type Tone } from "@/components/badge";
+import { Badge, type Tone } from "@/components/badge";
 import { Parts } from "@/components/parts";
 import { Dialog, DialogView } from "@/components/dialog";
 import { Empty, PageHead } from "@/components/page";
@@ -34,7 +34,7 @@ import { versionLabel } from "@/lib/review";
 import { shortCode } from "@/lib/short-code";
 import { strategyList } from "@/lib/strategy-lists";
 import { SIGNER_LABEL } from "@/lib/health";
-import { lifecycleText } from "@/lib/lifecycle";
+import { lifecycleText, TONE } from "@/lib/lifecycle";
 import { passkeyOver, useAction } from "@/lib/use-action";
 import { head } from "@/lib/titles";
 
@@ -296,7 +296,7 @@ function StrategyTable(props: {
               )}
             </Td>
             <Td className={PHONE.side}>
-              <Badge tone={STATE_TONE[s.state.state]}>{lifecycleText(s.state)}</Badge>
+              <Badge tone={TONE[s.state.state]}>{lifecycleText(s.state)}</Badge>
             </Td>
             <Td className={`${PHONE.hidden} ${ABOVE} justify-end`}>
               {approved !== null && (
@@ -374,9 +374,7 @@ function StrategyPanel(props: {
       open={a !== null}
       onClose={props.onClose}
       title={s === undefined ? "" : (s.name ?? s.id)}
-      badge={
-        s !== undefined && <Badge tone={STATE_TONE[s.state.state]}>{lifecycleText(s.state)}</Badge>
-      }
+      badge={s !== undefined && <Badge tone={TONE[s.state.state]}>{lifecycleText(s.state)}</Badge>}
       actions={
         a !== null && s !== undefined && s.approvedManifest !== null ? (
           <>

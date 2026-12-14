@@ -4,7 +4,8 @@
 // waits for a human's passkey at the signer.
 import type { Report } from "@sunshine/signer/contracts";
 import type { Env } from "./env";
-import { live, lifecycleText, type Lifecycle, type LifecycleId } from "./lifecycle.ts";
+import type { Tone } from "../components/badge.tsx";
+import { live, lifecycleText, TONE, type Lifecycle } from "./lifecycle.ts";
 
 /**
  * How often a strategy's warden beats (`BEAT_EVERY` in the engine's `arb/hosted/beside.py`):
@@ -77,6 +78,26 @@ export function heartbeat(beatAt: string | null, beatSecs: number | null, now: n
   return { ageSecs, lost: beatSecs !== null && ageSecs > 2 * beatSecs, reported: true };
 }
 
+/**
+ * The heartbeat of the run the lifecycle is in. `strategy_reports` keeps the last beat across
+ * runs, so a beat from before the strategy last started is no beat of this run. Lost only while
+ * running: starting and restarting say themselves, and the supervisor moves a running strategy
+ * whose beat stopped to restarting (contracts/strategy_lifecycle.json `beat_lost`).
+ */
+function runBeat(
+  l: Lifecycle,
+  beatAt: string | null,
+  beatSecs: number | null,
+  now: number,
+): Heartbeat {
+  if (!live(l) || l.state === "restarting") return heartbeat(null, null, 0);
+  // Running is entered on the run's first beat, so any beat is this run's.
+  const current =
+    beatAt !== null &&
+    (l.state === "running" || l.since === undefined || Date.parse(beatAt) > Date.parse(l.since));
+  return heartbeat(current ? beatAt : null, l.state === "running" ? beatSecs : null, now);
+}
+
 /** Contracts a report says the strategy holds, counted without sign, across instruments. */
 export const heldContracts = (report: Report | null): number =>
   (report?.positions ?? []).reduce((sum, p) => sum + Math.abs(p.size.value), 0);
@@ -105,9 +126,7 @@ export function runBoard(input: {
       version: s.version ?? null,
       report: kept?.report ?? null,
       madeAt: kept?.madeAt ?? null,
-      heartbeat: live(s.lifecycle)
-        ? heartbeat(kept?.beatAt ?? null, s.beatSecs, input.now)
-        : heartbeat(null, null, 0),
+      heartbeat: runBeat(s.lifecycle, kept?.beatAt ?? null, s.beatSecs, input.now),
     };
   });
   // What needs the human first: a warden that stopped; then by name.
@@ -191,22 +210,9 @@ export function beatText(h: Heartbeat): string {
   return `${Math.floor(h.ageSecs / 3600)} 小时前`;
 }
 
-/** A lifecycle state's colour: green while it runs, amber while it restarts. */
-export const LIFECYCLE_TONE: Record<LifecycleId, "danger" | "warning" | "neutral" | "success"> = {
-  draft: "neutral",
-  starting: "neutral",
-  running: "success",
-  restarting: "warning",
-  stopping: "neutral",
-  off: "neutral",
-};
-
 /** A strategy's state on the board: the label the supervisor stored, restarting with when. */
-export function runState(r: RunRow): {
-  tone: "danger" | "warning" | "neutral" | "success";
-  word: string;
-} {
-  return { tone: LIFECYCLE_TONE[r.lifecycle.state], word: lifecycleText(r.lifecycle) };
+export function runState(r: RunRow): { tone: Tone; word: string } {
+  return { tone: TONE[r.lifecycle.state], word: lifecycleText(r.lifecycle) };
 }
 
 /**
