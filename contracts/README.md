@@ -36,6 +36,11 @@ store. All three must agree byte for byte.
   checked against it (`apps/engine/tests/test_receipt_statuses.py`), and the console names
   every receipt through `apps/web/src/lib/receipt-status.ts`.
 
+- `signer_states.json`: the signing machine's state (normal, tighten-only, halted), each with
+  its one Chinese label, the two facts it is derived from, the transitions and who may make them.
+  The signer derives and publishes it with `signerState` (`apps/signer/src/contracts.ts`); the
+  console shows it by the contract's labels (`apps/web/src/lib/health.ts`).
+
 The approval a human signs with a passkey (P-256, WebAuthn) is a separate record, not yet
 defined here.
 

@@ -33,6 +33,7 @@ import type { AgentStrategy } from "@/lib/server/manifests";
 import { versionLabel } from "@/lib/review";
 import { shortCode } from "@/lib/short-code";
 import { strategyList } from "@/lib/strategy-lists";
+import { SIGNER_LABEL } from "@/lib/health";
 import { LABEL, stateText } from "@/lib/strategy-state";
 import { passkeyOver, useAction } from "@/lib/use-action";
 import { head } from "@/lib/titles";
@@ -117,7 +118,7 @@ function tightenedRows(resumable: Resumable): TightenedRow[] {
           {
             key: "resume-signer",
             name: "签名机",
-            word: "只减仓",
+            word: SIGNER_LABEL.tighten_only,
             tone: "warning" as Tone,
             reason: signer.reason,
             button: "恢复签名机",
@@ -125,7 +126,7 @@ function tightenedRows(resumable: Resumable): TightenedRow[] {
               view: "resume" as const,
               key: "resume-signer",
               name: "签名机",
-              state: "只减仓",
+              state: SIGNER_LABEL.tighten_only,
               tone: "warning" as Tone,
               reason: signer.reason,
               button: "用通行密钥恢复签名机",
@@ -139,7 +140,7 @@ function tightenedRows(resumable: Resumable): TightenedRow[] {
           {
             key: "signer-halted",
             name: "签名机",
-            word: "已停机",
+            word: SIGNER_LABEL.halted,
             tone: "danger" as Tone,
             reason: `${signer.reason}，回执链不一致，不能在此恢复，见 docs/signer.md`,
             button: null,

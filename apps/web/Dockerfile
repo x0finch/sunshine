@@ -14,6 +14,7 @@ COPY contracts/schemas contracts/schemas
 COPY contracts/strategy_states.json contracts/
 COPY contracts/approval_states.json contracts/
 COPY contracts/receipt_statuses.json contracts/
+COPY contracts/signer_states.json contracts/
 # The console bundles the signing machine's contract checks and item-store schema.
 COPY apps/signer/src apps/signer/src
 COPY apps/web apps/web

@@ -4,7 +4,7 @@
 // the reason, undo and apply now; an undo in the console (request_undos, #72) ends it too. Each request acts once: its id is kept with the other used
 // request ids in the signer's own database. A halted signer (receipt chain broken) is never
 // resumed this way.
-import { resumeProblems, type ResumeBody } from "./contracts.ts";
+import { resumeProblems, signerState, type ResumeBody, type SignerState } from "./contracts.ts";
 import { HoldClock, tapped } from "./hold.ts";
 import { verifyApproval, type Assertion, type PasskeyConfig } from "./passkey.ts";
 import type { Alerts } from "./ports.ts";
@@ -23,7 +23,7 @@ export interface StoredResume {
 /** The signer's share of the item store's resumes, and the status it publishes for the console. */
 export interface ResumeStore {
   resumes(): Promise<StoredResume[]>;
-  publishStatus(state: "normal" | "tighten_only" | "halted", reason: string): Promise<void>;
+  publishStatus(state: SignerState, reason: string): Promise<void>;
   /** Of these request ids, the ones a human undid in the console (#72). */
   undone(ids: string[]): Promise<Set<string>>;
   /** Records an undo; a request undone already keeps its first record. */
@@ -182,13 +182,7 @@ export class SignerResumes {
 
   /** The signer's state for the console, written when it changes; never read back here. */
   private async publish(): Promise<void> {
-    const { halted, tightenOnly } = this.deps.signer;
-    const [state, reason] =
-      halted !== null
-        ? (["halted", halted] as const)
-        : tightenOnly !== null
-          ? (["tighten_only", tightenOnly] as const)
-          : (["normal", ""] as const);
+    const { state, reason } = signerState(this.deps.signer);
     const key = `${state}\n${reason}`;
     if (key === this.published) return;
     try {

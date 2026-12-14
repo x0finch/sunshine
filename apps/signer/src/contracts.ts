@@ -60,6 +60,22 @@ const isOrderRequestSchema = validator("order_request");
 /** Hosted strategies bring code that runs on the service; remote ones send order requests. */
 export const isHosted = (m: Manifest): boolean => m.code !== undefined;
 
+/** The signing machine's state (contracts/signer_states.json), as it publishes it. */
+export type SignerState = "normal" | "tighten_only" | "halted";
+
+/**
+ * The signer's state from the two facts it keeps: why the receipt chain did not match at the
+ * last start, and why it tightened; each null when it did not.
+ */
+export function signerState(f: { halted: string | null; tightenOnly: string | null }): {
+  state: SignerState;
+  reason: string;
+} {
+  if (f.halted !== null) return { state: "halted", reason: f.halted };
+  if (f.tightenOnly !== null) return { state: "tighten_only", reason: f.tightenOnly };
+  return { state: "normal", reason: "" };
+}
+
 /**
  * A passkey-approved resume of the signer (resume.schema.json). The engine keeps no trading state
  * of its own since #86, so the signer is the one target.
