@@ -321,7 +321,10 @@ def run() -> None:
             for strategy in starts:
                 running[strategy.id] = strategy.run_hash()
                 if launcher.is_hosted(strategy):
-                    launcher.start(strategy)
+                    # Refused on this machine, or its manifest not stored yet: nothing runs,
+                    # so it must not count as running, or no later pass would start it.
+                    if not launcher.start(strategy):
+                        del running[strategy.id]
                 else:
                     remotes.start(strategy.id, functools.partial(remote_env, strategy))
             intake.tick()
