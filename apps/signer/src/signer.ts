@@ -809,16 +809,20 @@ export class Signer {
   }
 
   /**
-   * What an unchecked item waits for, or null. While an enable for its strategy is in its hold
-   * it stays unchecked: refusing it as unregistered would look like a real refusal to the
+   * What an unchecked item waits for, or null. While an enable for its strategy is in its hold,
+   * or stored behind another registration's hold, it stays unchecked: refusing it as unregistered would look like a real refusal to the
    * strategy. The strategy is read from the unverified record; a record that only claims it is
    * delayed by one hold at most.
    */
-  private waitingFor(t: Tracked): "WAIT_FOR_ENABLE" | null {
+  private async waitingFor(t: Tracked): Promise<"WAIT_FOR_ENABLE" | null> {
     const strategy = (t.record as { body?: { strategy?: unknown } } | null)?.body?.strategy;
     const held = this.heldRegistration?.body;
-    if (held == null || held.action !== "enable") return null;
-    return strategy === held.strategy ? "WAIT_FOR_ENABLE" : null;
+    if (held == null || typeof strategy !== "string") return null;
+    if (held.action === "enable" && held.strategy === strategy) return "WAIT_FOR_ENABLE";
+    // Registrations are applied one at a time: an enable stored behind another one's hold is
+    // waited for too, as long as the strategy is not live already.
+    if (this.live(strategy)) return null;
+    return (await this.registering(strategy)) ? "WAIT_FOR_ENABLE" : null;
   }
 
   /** Taps while halted change nothing, but the human is told why. */
@@ -838,7 +842,7 @@ export class Signer {
 
   private async check(t: Tracked): Promise<void> {
     // Waiting moves only in memory: the row stays `received`, and a restart works it out again.
-    const wait = this.waitingFor(t);
+    const wait = await this.waitingFor(t);
     if (wait !== null) {
       t.state = transition(orderMachine, t.state, { type: wait })[0];
       return;
@@ -922,6 +926,9 @@ export class Signer {
   private async refusal(t: Tracked, held = false): Promise<string | null> {
     if (t.item?.body.action.kind === "cancel") return null;
     if (t.order === null || t.item === null) return "parent order is unknown";
+    if (this.deps.venue.restricted?.(t.item.body.strategy) === true) {
+      return "the strategy's trade key may only query and cancel: add a key the venue allows and enable the strategy with it";
+    }
     if (!held && this.state.tightenOnly !== null && !this.reduces(t)) {
       return `tighten-only: ${this.state.tightenOnly}`;
     }

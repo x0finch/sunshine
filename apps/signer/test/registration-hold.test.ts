@@ -4,6 +4,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 import { FakeVenue } from "./helpers/fakes.ts";
 import { clientOrderId } from "../src/codec.ts";
+import { manifestHash } from "../src/contracts.ts";
 import { shortCode } from "../src/shortcode.ts";
 import type { Signer } from "../src/signer.ts";
 import { MANIFEST, TRADE_KEY, UID, order, rawHex, strategyKey, world } from "./helpers/world.ts";
@@ -181,6 +182,47 @@ describe("an enable whose key changed during its hold", () => {
       status: "refused",
       detail: "the trade key is not in the library",
     });
+  });
+});
+
+describe("an enable stored behind another strategy's hold", () => {
+  it("makes its strategy's items wait for it, not refuse them as unregistered", async () => {
+    const other = w.register("disable", {
+      strategy: "Other-1",
+      manifest_hash: manifestHash({ ...MANIFEST, id: "Other-1" }),
+    });
+    await s.tick();
+    w.register("enable");
+    const id = w.open();
+    await s.tick();
+    expect(await w.untouched(id)).toBe(true);
+    await w.tap("now", other);
+    await s.tick();
+    later(HOLD);
+    await s.tick();
+    expect(await w.waiting(id)).toBe(true);
+  });
+});
+
+describe("a strategy whose key the venue refused", () => {
+  it("has its items refused before anyone is asked to approve them, and its cancels taken", async () => {
+    const reg = w.register("enable");
+    await s.tick();
+    await w.tap("now", reg);
+    await s.tick();
+    const working = w.open();
+    w.approve(working);
+    await s.tick();
+    later(HOLD);
+    await s.tick();
+    w.venue.cancelOnly.add("SmaStrike-001");
+    const open = w.open({ price: "0.0157" });
+    await s.tick();
+    expect(w.statuses(open)).toEqual(["rejected"]);
+    expect(detail(open)).toMatch(/may only query and cancel/);
+    const cancel = w.submit({ kind: "cancel", parent: working });
+    await s.tick();
+    expect(w.statuses(cancel).at(-1)).not.toBe("rejected");
   });
 });
 
