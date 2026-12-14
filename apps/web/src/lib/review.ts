@@ -5,7 +5,8 @@
 import { bundleDiff, type FileDiff } from "./code-diff";
 import type { Env } from "./env";
 import { itemHash } from "./item-hash";
-import type { Decision, StrategyState } from "./strategy-state";
+import type { Decision } from "./approval-state";
+import type { Lifecycle } from "./lifecycle";
 import type { Json } from "./json";
 import { manifestChanges, readManifest, type Change, type Manifest } from "./manifest";
 
@@ -37,8 +38,10 @@ export interface StrategyDetail {
   keys?: { trade: string; read: string } | null;
   /** Whether its host last reported holding a position. */
   holds?: boolean;
-  /** Derived by the server from the databases (strategy-state.ts). */
-  state: StrategyState;
+  /** What runs of it, as the supervisor stored it (lifecycle.ts). */
+  state: Lifecycle;
+  /** A version its agent asked for waits for a human's approval. */
+  asked?: boolean;
   /** Its latest passkey-signed decision, and what the signer said of it. */
   registration?: {
     action: "enable" | "disable";

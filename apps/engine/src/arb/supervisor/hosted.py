@@ -2,8 +2,7 @@
 
 - `<id>/egress`: the proxy that is the code's only way out (OKX's hosts, port 443);
   unprivileged, no secret at all.
-- `<id>/warden`: the strategy's gate, `OrderRouter` and item key; unprivileged, like a
-  built-in strategy's process.
+- `<id>/warden`: the strategy's `OrderRouter` and item key; unprivileged.
 - `<id>`: the hosted code, confined (`sandbox.confine`): its own uid, no network but the two
   sockets, its code read-only at the approved hash, its read-only key and nothing else.
 

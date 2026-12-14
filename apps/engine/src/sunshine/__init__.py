@@ -1,11 +1,11 @@
 """The platform's interface for a hosted strategy: the one package of the service its code sees.
 
 A hosted strategy is a NautilusTrader strategy; its lifecycle is the framework's own
-callbacks (`on_start`, `on_stop`). It may extend the platform with commands a human presses
-and a few status lines (`sunshine.commands`); pause, resume and close are commands every
-strategy inherits. Beside its orders, which leave through its node's execution client, its
-warden offers it these, each asked over its own socket and answered after the warden's own
-checks:
+callbacks (`on_start`, `on_stop`). It may extend the platform with commands a human presses,
+and report itself with `report()` (`sunshine.commands`, contracts/schemas/report.schema.json);
+pause, resume and close are commands every strategy inherits. Beside its orders, which leave
+through its node's execution client, its warden offers it these, each asked over its own
+socket and answered after the warden's own checks:
 
 - `recall` and `remember`: its own storage across restarts, its rows only;
 - `notify`: a short text for the human, rate-limited and length-capped, shown as coming from

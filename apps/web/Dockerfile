@@ -11,7 +11,7 @@ COPY tsconfig.base.json vite.config.ts ./
 COPY packages/ui packages/ui
 COPY contracts/templates contracts/templates
 COPY contracts/schemas contracts/schemas
-COPY contracts/strategy_states.json contracts/
+COPY contracts/strategy_lifecycle.json contracts/
 COPY contracts/approval_states.json contracts/
 COPY contracts/receipt_statuses.json contracts/
 COPY contracts/signer_states.json contracts/

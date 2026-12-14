@@ -90,7 +90,7 @@ def unix(path: str) -> socket.socket:
 
 
 # The service's own code, which no hosted strategy may import.
-PROJECT_MODULES = ("arb", "arb.core", "arb.risk", "arb.config", "arb.supervisor", "arb.hosted")
+PROJECT_MODULES = ("arb", "arb.orders", "arb.config", "arb.supervisor", "arb.hosted")
 
 
 def imports_nothing_of_the_service() -> tuple[bool, list[str]]:

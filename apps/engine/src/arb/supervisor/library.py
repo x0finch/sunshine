@@ -19,7 +19,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 
 from arb.items.contracts import library_key_problems, library_status_problems, opened_key_problem
 from arb.obs import zh
-from arb.runtime.okx_rest import answered_env
+from arb.okx_rest import answered_env
 from arb.supervisor import passkey
 from arb.supervisor.envelope import open_envelope
 from arb.supervisor.intake import KeyAnswer, KeyCheck, KeyRequestRow, library_read_key_refusal

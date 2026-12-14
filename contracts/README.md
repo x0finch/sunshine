@@ -17,15 +17,20 @@ store. All three must agree byte for byte.
   characters), shown by the signer's Telegram digest and the console's approval page. Both
   reproduce every case.
 
-- `strategy_states.json`: a strategy's states, each with its one Chinese label, the facts
-  they are derived from (all already in the main database and the item store; nothing
-  stores a state) and the rules. The console derives them in TypeScript
-  (`apps/web/src/lib/strategy-state.ts`), the supervisor in Python
-  (`arb/supervisor/state.py`); `vectors/strategy_state.json` holds the cases both reproduce.
+- `strategy_lifecycle.json`: what runs of a strategy, the one state machine that starts and
+  stops its processes. Each state has its one Chinese label and what entering it does; each
+  transition names its event, and every way into `starting` is guarded by `runs`. The
+  supervisor is this machine (`arb/supervisor/lifecycle.py`): no other code path starts or
+  stops a strategy's processes. It stores the current state in `strategy_lifecycle` and appends
+  every transition with its event, detail and time to `strategy_transitions` (main database);
+  the console and MCP read what it stored (`apps/web/src/lib/lifecycle.ts`) and derive nothing.
+  An event the contract does not list for the current state changes nothing.
 
 - `approval_states.json`: how a human's approval of a strategy version or an order went,
   each state with its one Chinese label, its section on the approvals list, the transitions
-  between states and the rules. It says nothing of what runs or trades after. The console
+  between states and the rules. It says nothing of what runs or trades after: that is the
+  lifecycle's. A version waiting for approval, the signer's hold, an undone or refused
+  approval are this machine's; the lifecycle only sees whether `runs` holds. The console
   derives it in `apps/web/src/lib/approval-state.ts`; `vectors/approval_state.json` holds the
   cases it reproduces.
 
@@ -123,7 +128,8 @@ state:
 A decision names its `strategy` and the `registration` id; never an `item`, and nothing of a
 key. Receipts naming a `key_request` and a `slot` were written by the retired key requests and
 bindings and stay in the chain. The engine verifies these receipts in the chain and otherwise
-ignores them. The console reads a strategy's state from them (`strategy_states.json`).
+ignores them. The supervisor reads the decision on the enable it applied for `runs`, the guard
+into the lifecycle's `starting`; the console reads them for the approval's course.
 
 Who reads which part of an enable:
 

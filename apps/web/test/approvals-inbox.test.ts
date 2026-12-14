@@ -27,7 +27,7 @@ const asked = (n: number, over: Partial<EnableRequest> = {}): EnableRequest => (
   name: NAME,
   live: false,
   rejected: false,
-  state: { state: "enable_requested" },
+  state: { state: "draft" },
   running: false,
   ...over,
 });
@@ -82,13 +82,13 @@ describe("the strategies tab", () => {
   test("says only how each version's approval went, whatever the strategy does after", () => {
     // v4 waits; v3 was approved and runs; v2 was approved, then v3 replaced it once live;
     // v1 was never decided before v2 came.
-    const v4 = asked(3, { version: 4, state: { state: "new_version" } });
+    const v4 = asked(3, { version: 4, state: { state: "running" } });
     const v3 = asked(2, {
       version: 3,
       live: true,
       running: true,
       approval: { decision: { status: "applied" } },
-      state: { state: "new_version" },
+      state: { state: "running" },
     });
     const v2 = asked(1, { version: 2, approval: { decision: { status: "applied" } } });
     const v1 = asked(1, { version: 1 });
@@ -240,7 +240,7 @@ describe("a version's page", () => {
           approvedManifest: null,
           enabled: false,
           running: false,
-          state: { state: "enable_requested" },
+          state: { state: "draft" },
         },
         keyNames: null,
         sent: false,

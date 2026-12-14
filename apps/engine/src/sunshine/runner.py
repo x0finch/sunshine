@@ -7,7 +7,7 @@ framework, the standard library and this package. What the node needs to know of
 
 The code is a NautilusTrader strategy: the bundle's entry `module:Class` names a `Strategy`
 subclass, and `module:ClassConfig` its `StrategyConfig`, built from the approved settings.
-It is loaded by import path into a live node of its own, like a built-in strategy, so it has
+It is loaded by import path into a live node of its own, so it has
 the framework's subscriptions, instruments, clock, timers, cache and portfolio.
 
 What the node can reach is what the confinement leaves:
@@ -18,8 +18,8 @@ What the node can reach is what the confinement leaves:
 It has no trading client, no item key, no database and no other network.
 
 It runs while its process runs: started with it and stopped with it. Beside it, the platform's
-`Panel` actor declares the strategy's commands and status lines and hands it each press a
-human approved (`sunshine.commands`).
+`Panel` actor declares the strategy's commands, hands it each press a human approved, and
+asks it for its report (`sunshine.commands`).
 
 A node that cannot connect, and an error in the strategy's `on_start`, end the process; the
 supervisor restarts it with backoff.
@@ -51,7 +51,7 @@ from sunshine.relay import Relay
 
 SANDBOX = Path(os.environ.get("HOSTED_SANDBOX", "/sandbox"))
 CONNECT_TIMEOUT_SECS = 60
-# As on the built-in live node: the cache reserves this much history per instrument, and
+# The cache reserves this much history per instrument, and
 # the default of 10,000 costs about 0.7 MB for each option the venue lists.
 CACHE_HISTORY_PER_INSTRUMENT = 16
 

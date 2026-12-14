@@ -4,7 +4,7 @@ import base64
 import hashlib
 import json
 from collections.abc import Mapping, Sequence
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -117,40 +117,8 @@ class FakeProcess:
         return self.code or 0
 
 
-def test_a_child_that_keeps_exiting_is_started_again_every_few_minutes() -> None:
-    now = [NOW]
-    started: list[tuple[Sequence[str], Mapping[str, str]]] = []
-    procs: list[FakeProcess] = []
-
-    def spawn(cmd: Sequence[str], env: Mapping[str, str]) -> Any:
-        started.append((cmd, env))
-        procs.append(FakeProcess())
-        return procs[-1]
-
-    said: list[str] = []
-    sup = Supervisor(lambda: now[0], spawn, said.append)
-    sup.add("S", ["run"], lambda: {"K": "v"})
-    sup.tick()
-    assert len(started) == 1
-    procs[-1].code = 1
-    sup.tick()
-    assert len(started) == 1
-    now[0] += timedelta(seconds=5)
-    sup.tick()
-    assert len(started) == 2
-    # Nothing halts it: there is no engine state to halt (#86); it backs off to five minutes.
-    for _ in range(10):
-        procs[-1].code = 1
-        sup.tick()
-        now[0] += timedelta(minutes=5)
-        sup.tick()
-    assert len(started) == 12
-    assert said[0] == "⚠️ <b>S</b> 进程退出（代码 1），5 秒后重启"
-    waits = [int(s.rsplit("，", 1)[1].removesuffix(" 秒后重启")) for s in said]
-    assert max(waits) == 300 and len(said) == 11
-
-
-def test_waits_for_a_key_and_restarts_on_a_key_change() -> None:
+def test_a_child_waits_for_its_key_and_an_exit_is_reported_not_restarted() -> None:
+    # Whether a strategy restarts is its lifecycle's to decide (test_lifecycle.py).
     procs: list[FakeProcess] = []
 
     def spawn(cmd: Sequence[str], env: Mapping[str, str]) -> Any:
@@ -158,17 +126,22 @@ def test_waits_for_a_key_and_restarts_on_a_key_change() -> None:
         return procs[-1]
 
     key: list[dict[str, str] | None] = [None]
-    sup = Supervisor(lambda: NOW, spawn)
-    sup.add("S", ["run"], lambda: key[0])
-    sup.tick()
-    assert procs == []
-    key[0] = {"OKX_API_KEY": "k"}
+    sup = Supervisor(spawn)
+    sup.add("S/warden", ["run"], lambda: key[0], "S")
+    sup.add("Other", ["run"], lambda: {})
     sup.tick()
     assert len(procs) == 1
-    sup.restart("S")
-    assert procs[0].code == -15
+    key[0] = {"OKX_API_KEY": "k"}
     sup.tick()
     assert len(procs) == 2
+    assert sup.exited("S") is None
+    procs[1].code = 1
+    for _ in range(3):
+        sup.tick()
+    assert len(procs) == 2
+    assert (sup.exited("S"), sup.exited("Other")) == ("S/warden exited with 1", None)
+    sup.remove("S/warden")
+    assert sup.exited("S") is None
 
 
 def test_children_never_inherit_the_supervisors_secrets() -> None:
@@ -200,7 +173,7 @@ def test_taking_a_hosted_strategy_off_stops_its_code_before_its_warden(tmp_path:
             stopped.append(self.name)
             super().terminate()
 
-    sup = Supervisor(lambda: NOW, lambda cmd, env: Named(cmd[0]))
+    sup = Supervisor(lambda cmd, env: Named(cmd[0]))
     # Started in the order the launcher starts them: proxy, warden, then the code.
     for name in ("Agent-001/egress", "Agent-001/warden", "Agent-001"):
         sup.add(name, [name], lambda: {}, "Agent-001")

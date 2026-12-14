@@ -1,16 +1,17 @@
 # Sunshine
 
-A NautilusTrader service that runs arbitrage strategies behind an independent risk
-layer. First strategy: sell a roughly two-week OKX BTC option struck at the 30-day moving
-average (a put above it, a call below), check once a day at 09:00 UTC and buy back when
-spot crosses the strike. The three-year replication is in `apps/engine/research/`.
-
-The engine lives in `apps/engine/`; run every command below from there.
+A light trading platform on NautilusTrader that strategies extend. It ships no strategy of
+its own: each strategy is code a human reviewed and approved, run confined on the engine (a
+hosted strategy) or by an agent elsewhere (a remote strategy). Every order is signed for the
+signing machine, where a human approves it with a passkey.
 
 - Rules for contributors and agents: [CLAUDE.md](CLAUDE.md)
-- Setup, switches, recovery: [docs/operations.md](docs/operations.md)
-- What was verified, what differs from the spec, what is open: [docs/findings.md](docs/findings.md)
-- Strategy records (claim, rules, backtest, targets): [docs/strategies/](docs/strategies/)
+- First setup, the human steps: [docs/v2-setup.md](docs/v2-setup.md)
+- Running it day to day: [docs/operations.md](docs/operations.md)
+- The signing machine: [docs/signer.md](docs/signer.md)
+- What was verified against the framework: [docs/findings.md](docs/findings.md)
+
+The old app (`sunshine-live`, the built-in seller and the validation app) lives on `main`.
 
 ## Run locally
 
@@ -18,22 +19,15 @@ The engine lives in `apps/engine/`; run every command below from there.
 cd apps/engine
 uv sync
 uv run pytest -q
-
-# Dry run on public demo data, no credentials needed:
-DRY_RUN=true TRADING_ENABLED=true PAPER_EQUITY_BTC=1 uv run python -m arb.main
-
-# Independent check of today's decision:
-python scripts/shadow.py --demo
 ```
 
-Locally the service talks to OKX's demo environment (`ARB_ENV=demo`). The deployed app
-`sunshine-live` runs against the live account. Orders are sent only when `DRY_RUN=false` and `TRADING_ENABLED=true`.
+The whole path, from the deploy images against a fake OKX: `ops/rehearsal/run.sh`.
 
 ## How an order leaves the process
 
 ```
-DailyCycle ── OrderIntent ──▶ OrderRouter ──▶ RiskGate ──▶ Broker (NautilusTrader) ──▶ OKX
-   decides                     the only exit     may refuse     second gate: engine rate limits
+strategy code ── order request ──▶ warden: OrderDesk ──▶ OrderRouter ──▶ signed item ──▶ signer ──▶ OKX
+  (confined)       orders.sock       checks the contract   kill switch      item store     a human's passkey
 ```
 
-The database, metrics and Telegram sit beside this path, never on it.
+The main database, metrics and Telegram sit beside this path, never on it.

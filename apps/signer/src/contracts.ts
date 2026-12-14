@@ -136,24 +136,62 @@ export interface PanelCommand {
   current?: string;
 }
 
-/** A status line: a text, or a time (UTC) a channel shows in the viewer's own time. */
-export interface StatusLine {
-  label: string;
-  text?: string;
-  at?: string;
-}
-
 /** What a strategy declares of itself (panel.schema.json), channel-neutral. */
 export interface Panel {
   defaults: PanelCommand[];
   commands: PanelCommand[];
-  status: StatusLine[];
 }
 
 /** A strategy's answer to a press: a text, a new set of buttons, or both. */
 export interface CommandReply {
   text?: string;
   inline_keyboard?: PanelButton[][];
+}
+
+/** How a surface formats a value: `percent` is a fraction, `duration` seconds, `time` Unix seconds. */
+export type ValueKind = "count" | "amount" | "price" | "percent" | "ratio" | "duration" | "time";
+
+export interface ReportValue {
+  value: number;
+  kind: ValueKind;
+  unit?: string;
+}
+
+export interface ReportFigure extends ReportValue {
+  name: string;
+}
+
+export interface ReportPosition {
+  instrument: string;
+  side: "long" | "short";
+  size: ReportValue;
+  expires_at?: string;
+  note?: string;
+}
+
+/** A markdown detail uses bold, code, links and line breaks; a time is written `{at: <UTC>}`. */
+export interface ReportDetail {
+  format: "plain" | "markdown";
+  text: string;
+}
+
+/** What a strategy reports of itself (report.schema.json), in Chinese. */
+export interface Report {
+  version: 1;
+  summary: string;
+  state?: string;
+  next_at?: string | null;
+  positions?: ReportPosition[];
+  pnl?: ReportFigure[];
+  metrics?: ReportFigure[];
+  details?: ReportDetail[];
+}
+
+const isReportSchema = validator<Report>("report");
+
+/** Empty when a strategy's report is well formed and within its caps. */
+export function reportProblems(r: unknown): string[] {
+  return isReportSchema(r) ? [] : [errors(isReportSchema)];
 }
 
 const isPanelSchema = validator<Panel>("panel");
@@ -336,5 +374,6 @@ export const schemaAccepts = {
   resume: (r: unknown) => isResumeSchema(r),
   command_request: (r: unknown) => isCommandRequestSchema(r),
   panel: (p: unknown) => isPanelSchema(p),
+  report: (r: unknown) => isReportSchema(r),
   library_key: (r: unknown) => isLibraryKeySchema(r),
 };

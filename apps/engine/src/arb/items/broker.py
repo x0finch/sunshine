@@ -10,9 +10,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from decimal import Decimal
 
-from arb.core.ports import TradingState
-from arb.core.types import Intent, OrderIntent, new_request_id
 from arb.items.client import FINAL, ItemClient, ItemState, Written, decimal_text
+from arb.orders import Intent, OrderIntent, new_request_id
 
 
 @dataclass(frozen=True)
@@ -28,7 +27,6 @@ class SignerBroker:
         self._live: set[str] = set()
         self._orders: dict[str, SentOrder] = {}
         self._states: dict[str, ItemState] = {}
-        self.state = TradingState.ACTIVE
 
     def submit_limit(self, intent: OrderIntent) -> str:
         order = {
@@ -107,10 +105,6 @@ class SignerBroker:
             )
         elif action["kind"] == "reprice" and action["parent"] in self._orders:
             self._replaced(action["parent"], written.id)
-
-    def set_trading_state(self, state: TradingState) -> None:
-        # The signer enforces its own tighten-only mode; this records the engine's view.
-        self.state = state
 
     def refresh(self) -> dict[str, ItemState]:
         """Read the receipts and forget items the signer has finished with."""

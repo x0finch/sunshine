@@ -34,7 +34,7 @@ import { versionLabel } from "@/lib/review";
 import { shortCode } from "@/lib/short-code";
 import { strategyList } from "@/lib/strategy-lists";
 import { SIGNER_LABEL } from "@/lib/health";
-import { LABEL, stateText } from "@/lib/strategy-state";
+import { lifecycleText } from "@/lib/lifecycle";
 import { passkeyOver, useAction } from "@/lib/use-action";
 import { head } from "@/lib/titles";
 
@@ -296,7 +296,7 @@ function StrategyTable(props: {
               )}
             </Td>
             <Td className={PHONE.side}>
-              <Badge tone={STATE_TONE[s.state.state]}>{LABEL[s.state.state]}</Badge>
+              <Badge tone={STATE_TONE[s.state.state]}>{lifecycleText(s.state)}</Badge>
             </Td>
             <Td className={`${PHONE.hidden} ${ABOVE} justify-end`}>
               {approved !== null && (
@@ -369,14 +369,13 @@ function StrategyPanel(props: {
   const a = props.a;
   const s = a?.strategy;
   const m = a === null ? null : approvedOf(a);
-  const more = s !== undefined && stateText(s.state) !== LABEL[s.state.state];
   return (
     <SidePanel
       open={a !== null}
       onClose={props.onClose}
       title={s === undefined ? "" : (s.name ?? s.id)}
       badge={
-        s !== undefined && <Badge tone={STATE_TONE[s.state.state]}>{LABEL[s.state.state]}</Badge>
+        s !== undefined && <Badge tone={STATE_TONE[s.state.state]}>{lifecycleText(s.state)}</Badge>
       }
       actions={
         a !== null && s !== undefined && s.approvedManifest !== null ? (
@@ -400,7 +399,9 @@ function StrategyPanel(props: {
       {a !== null && s !== undefined && (
         <>
           <Rows narrow>
-            {more && <Row label="状态">{stateText(s.state)}</Row>}
+            {s.asked === true && s.approvedManifest !== null && (
+              <Row label="审批">新版本待审批</Row>
+            )}
             {m !== null && <Row label="模式">{modeOf(m)}</Row>}
             <Row label="提交者">{agentLabel(a.agentName)}</Row>
             {s.enabled && s.env !== undefined && <Row label="环境">{ENV_LABEL[s.env]}</Row>}

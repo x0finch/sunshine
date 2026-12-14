@@ -188,6 +188,11 @@ def panel_problems(panel: Any) -> list[str]:
     return problems
 
 
+def report_problems(report: Any) -> list[str]:
+    """Empty when a strategy's report is well formed and within its caps."""
+    return _schema_problems("report", report)
+
+
 def reply_problems(reply: Any) -> list[str]:
     """Empty when a callback's answer to a press is well formed."""
     return _schema_problems("panel#/$defs/reply", reply)
