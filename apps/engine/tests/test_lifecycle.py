@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import itertools
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -232,6 +232,19 @@ def test_a_strategy_this_machine_refuses_to_start_backs_off_instead_of_waiting_f
     loop.later(5)
     assert loop.tick() == "starting"
     assert loop.tick() == "restarting"
+
+
+def test_a_stop_cut_short_by_a_supervisor_restart_is_finished_on_the_next_pass(
+    loop: Loop,
+) -> None:
+    running(loop)
+    # The supervisor stored stopping and died before it stored off.
+    record = loop.tables.current[SID]
+    loop.tables.current[SID] = replace(record, state="stopping")
+    loop.boot()
+    assert loop.tick() == "off"
+    assert loop.take_calls() == [("stop", SID)]
+    assert loop.moves()[-1] == ("stopping", "off", "stopped")
 
 
 def test_a_lost_heartbeat_restarts_the_strategy(loop: Loop) -> None:

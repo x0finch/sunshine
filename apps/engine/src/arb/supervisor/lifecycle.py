@@ -169,10 +169,15 @@ class Lifecycle:
             record = self._records.setdefault(
                 s.id, Record(s.id, "off" if off else "draft", self._now())
             )
-            found = self._event(record, runs.get(s.id), beats, key_refused)
-            self._booted.discard(s.id)
-            if found is not None:
-                self.fire(record, found[0], found[1], runs.get(s.id))
+            try:
+                found = self._event(record, runs.get(s.id), beats, key_refused)
+                self._booted.discard(s.id)
+                if found is not None:
+                    self.fire(record, found[0], found[1], runs.get(s.id))
+            except Exception:
+                # One strategy's failure never keeps the others from moving; it is tried
+                # again next pass from what is stored.
+                log.exception(f"{s.id}: lifecycle pass failed")
 
     def _event(
         self,
@@ -183,6 +188,11 @@ class Lifecycle:
     ) -> tuple[Event, str | None] | None:
         """What happened to the strategy since the last pass, the most pressing first."""
         sid, state, now = r.strategy, r.state, self._now()
+        if state == "stopping":
+            # Stored mid-stop: the supervisor stopped, or the save of off failed, between
+            # entering stopping and leaving it. Stop again (it is idempotent) and finish.
+            self._processes.stop(sid)
+            return "stopped", None
         if state in ("starting", "running", "restarting") and wanted is None:
             return "withdrawn", None
         if state in ("draft", "off"):
