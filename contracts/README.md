@@ -46,6 +46,11 @@ store. All three must agree byte for byte.
   The signer derives and publishes it with `signerState` (`apps/signer/src/contracts.ts`); the
   console shows it by the contract's labels (`apps/web/src/lib/health.ts`).
 
+- `request_outcomes.json`: how a passkey-signed request a holder held ended (applied, undone,
+  expired or refused), exactly once. The supervisor's holds (`arb/supervisor/held.py`) end
+  through one path that marks it used, tells the human and records the outcome; the console
+  names each outcome (`apps/web/src/lib/requests.ts`); both are tested against this file.
+
 The approval a human signs with a passkey (P-256, WebAuthn) is a separate record, not yet
 defined here.
 

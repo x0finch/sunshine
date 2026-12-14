@@ -48,6 +48,7 @@ export async function buildCommandRequest(
 /** Who holds a request and appends what became of it (request_outcomes). */
 export type Writer = "signer" | "supervisor";
 
+/** What became of a held request (contracts/request_outcomes.json). */
 export interface Outcome {
   outcome: "applied" | "refused" | "undone" | "expired";
   reason: string | null;
@@ -74,27 +75,6 @@ export interface HeldRequest {
 /** Seconds of the hold left for a request stored at `at`; 0 once it has ended. */
 export function holdLeft(at: string, holdSecs: number, now: number): number {
   return Math.max(0, Math.ceil((Date.parse(at) + holdSecs * 1000 - now) / 1000));
-}
-
-/**
- * Where an order the human approved stands on the approvals page (#72). Held: this console's
- * estimate of the signer's hold has not run out, and its row counts down and undoes it. Undone:
- * the human undid it and the signer has not voided it yet. Waiting: the estimate ran out and the
- * signer has not placed it yet. Once the signer writes its next receipt the order leaves the list.
- */
-export type ApprovalStage =
-  | { kind: "held"; left: number }
-  | { kind: "undone" }
-  | { kind: "waiting" };
-
-export function approvalStage(
-  a: { approvedAt: string; undone: boolean },
-  holdSecs: number,
-  now: number,
-): ApprovalStage {
-  if (a.undone) return { kind: "undone" };
-  const left = holdLeft(a.approvedAt, holdSecs, now);
-  return left > 0 ? { kind: "held", left } : { kind: "waiting" };
 }
 
 /** Who holds a press: the supervisor, which hands it to the strategy. */
@@ -124,7 +104,7 @@ export function stage(r: HeldRequest, holdSecs: number, now: number): Stage {
 }
 
 const WRITER_WORD: Record<Writer, string> = { signer: "签名机", supervisor: "策略" };
-const OUTCOME_WORD: Record<Outcome["outcome"], string> = {
+export const OUTCOME_WORD: Record<Outcome["outcome"], string> = {
   applied: "已交给策略",
   refused: "已拒绝",
   undone: "已撤销",

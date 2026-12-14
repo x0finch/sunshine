@@ -4,9 +4,9 @@ import { readFileSync, readdirSync } from "node:fs";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { describe, expect, test } from "vite-plus/test";
 import {
-  approvalStage,
   buildCommandRequest,
   holdLeft,
+  OUTCOME_WORD,
   outcomeLine,
   stage,
   waitingWord,
@@ -98,15 +98,11 @@ describe("a command request", () => {
   );
 });
 
-test("an approved order counts its hold down, then waits for the signer; an undone one says so", () => {
-  const approvedAt = "2026-12-11T10:00:00.000Z";
-  const t = Date.parse(approvedAt);
-  expect(approvalStage({ approvedAt, undone: false }, 10, t + 2_000)).toEqual({
-    kind: "held",
-    left: 8,
-  });
-  expect(approvalStage({ approvedAt, undone: false }, 10, t + 10_000)).toEqual({ kind: "waiting" });
-  expect(approvalStage({ approvedAt, undone: true }, 10, t + 2_000)).toEqual({ kind: "undone" });
+test("names every outcome a holder may record, and no other", () => {
+  const contract = JSON.parse(
+    readFileSync(new URL("../../../contracts/request_outcomes.json", import.meta.url), "utf8"),
+  ) as { outcomes: { id: string }[] };
+  expect(Object.keys(OUTCOME_WORD).sort()).toEqual(contract.outcomes.map((o) => o.id).sort());
 });
 
 test("the hold counts down in whole seconds and stops at zero", () => {
