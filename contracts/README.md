@@ -30,8 +30,8 @@ defined here.
 
 A strategy is described by its manifest and decides everything else by itself: it keeps its
 own orders and positions in its own storage. What a human decides about it is signed with a
-passkey where it is decided: demo or live and its two keys when enabling, its limits on its
-parameter page (`limit_change`), every order at the signer.
+passkey where it is decided: demo or live and its two keys when enabling, each press of one of
+its commands (`command_request`), every order at the signer. The platform sets no limits.
 
 Earlier versions are retired: manifest version 1 (subaccount, key slots, limits, hosts, risk
 file, `previous`), registrations version 1 and 2, key requests, key bindings and items
@@ -64,11 +64,15 @@ The item store keeps the old items and receipts: the receipt chain covers them.
   `OrderRouter`, and the item is made and signed on the service. It is only the wire format
   an agent sends: nothing stores it. Its `request_id` goes into the item; a reprice's or a
   cancel's `parent` is the `request_id` of an earlier open or close.
-- `schemas/pause_request.schema.json`: pause, resume, or close (立刻平仓): close pauses
-  opening and has the strategy send closes for what it holds, each an ordinary order the human
-  approves at the signer.
-- `schemas/limit_change.schema.json`: one of the engine risk gate's limits, set below its cap
-  in `config/risk.yaml`; only a passkey-signed change raises one, never above the cap.
+- `schemas/panel.schema.json`: what a strategy declares for its run page (#86), channel-neutral
+  in Telegram's shape: the platform's default commands, then its own, each a command with a
+  description and an inline keyboard of buttons (text, callback data), the one in force named
+  by `current`; and a few status lines, a time in UTC or a text. `$defs/reply` is a strategy's
+  answer to a press: text, or new buttons.
+- `schemas/command_request.schema.json`: a human's passkey-signed press of one command, with
+  the button's callback data. The supervisor holds it with undo, then hands it to the strategy;
+  the platform judges no command. `pause_request` and `limit_change` are retired; their rows
+  stay in the item store as history.
 
 ### One order, one request id
 
@@ -128,7 +132,7 @@ Rules about what a reader already holds, run by the signer and the supervisor:
   the enable is held (below).
 
 Vectors: `vectors/manifest.json`, `code_bundle.json`, `registration.v3.json`, `item.v3.json`,
-`order_request.json`, `resume.json`, `pause_request.json` and `limit_change.json` (from
+`order_request.json`, `resume.json`, `command_request.json` and `panel.json` (from
 `uv run python scripts/make_manifest_vectors.py` in `apps/engine`, then
 `pnpm exec vp fmt contracts` from the root so the diff shows only what changed). Each file
 lists valid cases with their hashes and invalid cases, each marked with what refuses it: the

@@ -129,8 +129,8 @@ bundle, never imported.
 - `core/` and `risk/` never import `nautilus_trader`. Only `runtime/` and `strategies/` do,
   and on the hosted side `sunshine` and `hosted/`. `sunshine` never imports `arb`.
 - A strategy is independent: it records the orders it placed and the positions it holds in
-  its own storage and decides by itself. The platform calls its lifecycle (start, stop,
-  resume) and does not cross-check its subaccount for it.
+  its own storage and decides by itself. The platform calls its lifecycle (start and
+  stop) and does not cross-check its subaccount for it.
 - The v1 risk gate re-reads positions, equity, quotes and contract terms itself. It does
   not trust numbers computed by a strategy.
 - Only the signing machine tightens automatically (normal → tighten-only, or HALTED). Only a
