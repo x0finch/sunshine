@@ -54,43 +54,21 @@ describe("the count beside 审批", () => {
   });
 });
 
-describe("the health lines", () => {
-  test("say what the signer and the engine last published", () => {
-    expect(healthLines({ engine: [], signer: { state: "normal" } })).toEqual([
+describe("the health line", () => {
+  test("says what the signer last published; the engine keeps no state of its own", () => {
+    expect(healthLines({ signer: { state: "normal" } })).toEqual([
       { name: "签名机", word: "正常", tone: "ok" },
-      { name: "引擎", word: "正常", tone: "ok" },
     ]);
-  });
-
-  test("show a tightened signer and an engine that stopped every strategy", () => {
-    expect(
-      healthLines({
-        engine: [{ strategy: "*", state: "HALTED" }],
-        signer: { state: "tighten_only" },
-      }),
-    ).toEqual([
+    expect(healthLines({ signer: { state: "tighten_only" } })).toEqual([
       { name: "签名机", word: "只减仓", tone: "warn" },
-      { name: "引擎", word: "已停止交易", tone: "bad" },
     ]);
-  });
-
-  test("count the strategies the engine tightened one by one", () => {
-    expect(
-      healthLines({
-        engine: [
-          { strategy: "A-001", state: "HALTED" },
-          { strategy: "B-001", state: "REDUCING" },
-        ],
-        signer: { state: "halted" },
-      }),
-    ).toEqual([
+    expect(healthLines({ signer: { state: "halted" } })).toEqual([
       { name: "签名机", word: "已停机", tone: "bad" },
-      { name: "引擎", word: "2 个策略收紧", tone: "warn" },
     ]);
   });
 
-  test("leave the signer out until it has published anything", () => {
-    expect(healthLines({ engine: [], signer: null }).map((l) => l.name)).toEqual(["引擎"]);
+  test("is left out until the signer has published anything", () => {
+    expect(healthLines({ signer: null })).toEqual([]);
   });
 });
 

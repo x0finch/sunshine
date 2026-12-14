@@ -1,11 +1,11 @@
-"""A hosted strategy's trusted process: its gate, its `OrderRouter`, its item key.
+"""A hosted strategy's trusted process: its `OrderRouter` and its item key.
 
 The hosted code runs in a process of its own, under another uid, and reaches this one only
 through `orders.sock`. Each order request it sends is checked against the contract, turned
-into an `OrderIntent` and handed to this strategy's `OrderRouter`: the gate re-reads
-positions, equity, quotes and contract terms from the venue with the strategy's read-only
-key, and the item is signed here and sent to the signing machine, which checks it again
-against the approved manifest and waits for the human.
+into an `OrderIntent` and handed to this strategy's `OrderRouter`; the item is signed here
+and sent to the signing machine, which checks it again against the approved manifest and
+waits for the human's passkey. The engine judges no risk limit of its own (#86): what a
+strategy may do is its own business, and the human approves every order.
 
 Run by the supervisor as an unprivileged child: `python -m arb.hosted.warden`.
 """
@@ -20,16 +20,17 @@ import threading
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from decimal import Decimal
 from functools import partial
 from pathlib import Path
 from typing import Any, Protocol
 
-from arb.config import CONFIG_DIR, env_flag, load_risk, trading_enabled
-from arb.core.ports import Store, TradingState
+from arb.config import PLATFORM_FAMILIES, PLATFORM_VENUE, env_flag, trading_enabled
+from arb.core.ports import Store
 from arb.core.types import OrderIntent, Position
 from arb.hosted.beside import Beside
+from arb.hosted.commands import Commands
 from arb.hosted.desk import OrderDesk, Outcome
 from arb.hosted.facilities import Facilities
 from arb.hosted.guard import Guard
@@ -38,7 +39,6 @@ from arb.items.broker import SignerBroker
 from arb.obs.events import EventFanout
 from arb.obs.metrics import Metrics
 from arb.obs.outbox import Outbox
-from arb.risk.gate import RiskGate
 from arb.risk.router import OrderRouter
 from arb.runtime.okx_rest import OkxRest
 from arb.runtime.signer_route import signer_from_env
@@ -50,9 +50,6 @@ from sunshine.wire import Lines, WireError
 
 log = logging.getLogger("arb.hosted.warden")
 REFRESH_SECS = 2.0
-# Every agent strategy trades under the release's risk file: its values are the caps of what
-# a human sets on the strategy's parameter page.
-RISK_FILE = "risk.yaml"
 
 
 class VenueIds:
@@ -80,9 +77,6 @@ class VenueIds:
     def cancel_all(self) -> None:
         self._broker.cancel_all()
 
-    def set_trading_state(self, state: TradingState) -> None:
-        self._broker.set_trading_state(state)
-
 
 Account = Callable[[], dict[str, Any]]
 
@@ -105,15 +99,15 @@ def serve(
     account: Account,
     lock: threading.Lock | None = None,
     facilities: Facilities | None = None,
-    halted: Callable[[], bool] = lambda: False,
+    commands: Commands | None = None,
 ) -> socket.socket:
     """Order requests over `path`, one at a time: one live order path per strategy.
 
     The peer may also ask what became of a request (`status`), for the strategy's latest
     orders (`recent`), for its orders still working (`book`) and what this process reads of
-    the account (`account`) and whether the strategy is HALTED (`lifecycle`, which the code's
-    runner stops and resumes it by); none of these changes anything. With `facilities`, the
-    socket also answers `state` and `notify` (`arb.hosted.facilities`, asked by `sunshine`).
+    the account (`account`); none of these changes anything. With `facilities`, the socket
+    also answers `state` and `notify` (`arb.hosted.facilities`, asked by `sunshine`); with
+    `commands`, the strategy's commands (`arb.hosted.commands`, asked by `sunshine.commands`).
     """
     if os.path.exists(path):
         os.unlink(path)
@@ -152,8 +146,10 @@ def serve(
                     answer = facilities.state if op == "state" else facilities.notify
                     lines.write(_answer(partial(answer, message)))
                     continue
-                if op == "lifecycle":
-                    lines.write(_answer(lambda: {"halted": halted()}))
+                if commands is not None and op in COMMAND_OPS:
+                    # Beside the order path too: a press never waits for an order.
+                    answer = getattr(commands, COMMAND_OPS[op])
+                    lines.write(_answer(partial(answer, message)))
                     continue
                 if op == "book":
                     with lock:
@@ -179,6 +175,16 @@ def serve(
     return server
 
 
+# The socket's ops for a strategy's commands, each a method of `Commands`.
+COMMAND_OPS = {
+    "panel": "panel",
+    "presses": "presses",
+    "answer": "answer",
+    "opens": "opens",
+    "close_all": "close_all",
+}
+
+
 def _answer(read: Callable[[], dict[str, Any]]) -> dict[str, Any]:
     try:
         return read()
@@ -188,7 +194,7 @@ def _answer(read: Callable[[], dict[str, Any]]) -> dict[str, Any]:
 
 
 def account_reader(view: RestRiskView, desk: OrderDesk, currency: str) -> Account:
-    """Equity and positions as the gate reads them.
+    """Equity and positions as the warden reads them.
 
     The code holds the same read-only key, so this tells it nothing it could not read.
     """
@@ -202,7 +208,7 @@ def account_reader(view: RestRiskView, desk: OrderDesk, currency: str) -> Accoun
             ]
             out["equity"] = None if equity is None else str(equity)
         except Exception as e:
-            # The venue did not answer: the code learns that, and the gate refuses orders.
+            # The venue did not answer: the code learns that.
             out["detail"] = f"the account could not be read ({type(e).__name__})"
         return out
 
@@ -217,10 +223,10 @@ def _held(position: Position, avg_price: Decimal | None) -> dict[str, str]:
 
 
 def _store(strategy: str) -> tuple[Store, MirroredStore | None]:
-    """Risk state in memory, written through to the main database off the order path."""
+    """Orders and fills in memory, written through to the main database off the order path."""
     dsn = os.environ.get("DATABASE_URL")
     if not dsn:
-        log.warning(f"{strategy}: no DATABASE_URL: risk state is kept in memory only")
+        log.warning(f"{strategy}: no DATABASE_URL: orders and fills are kept in memory only")
         return MemoryStore(), None
     mirrored = MirroredStore(
         PostgresStore(dsn, strategy), on_error=lambda m: log.warning(f"{strategy}: {m}")
@@ -237,32 +243,29 @@ class Trusted:
     broker: SignerBroker
     dry_run: bool
     account: Account
-    # The risk layer: monitor, trading state and forced close, from this process's reads.
+    # Fills, the pause and the close-all facility, from this process's reads.
     guard: Guard
-    # The copy of the main database's risk state the gate reads; None without a database.
+    # The copy of the main database's orders and fills; None without a database.
     mirrored: MirroredStore | None = None
     # What it does for the operator beside the order path; its socket's state and notify.
     beside: Beside | None = None
     facilities: Facilities | None = None
-    # The gate and where the limits set on the parameter page are read; None in tests that
-    # build a process without them.
-    gate: RiskGate | None = None
-    tables: WardenTables | None = None
+    # The strategy's commands: its panel, the presses and the answers.
+    commands: Commands | None = None
 
 
 def trusted(strategy: str, manifest: Mapping[str, Any]) -> Trusted:
-    """Gate, router and item key of one agent strategy, from the environment."""
+    """Router and item key of one agent strategy, from the environment."""
     # Set by the supervisor to the environment the human enabled the strategy for.
     environment = os.environ.get("OKX_ENV", "")
     if environment not in ("demo", "live"):
         raise SystemExit(f"{strategy}: OKX_ENV must be demo or live, got {environment!r}")
-    risk = load_risk(CONFIG_DIR / RISK_FILE)
-    family = risk.limits.allowed_families[0]
+    family = PLATFORM_FAMILIES[0]
     store, mirrored = _store(strategy)
     broker = signer_from_env(strategy, environment, os.environ.get("DATABASE_URL"))
     if broker is None:
         raise SystemExit(f"{strategy}: ITEM_STORE_URL is required")
-    venue = risk.limits.venue
+    venue = PLATFORM_VENUE
     okx = OkxRest(demo=environment != "live", check_time_ms=0)
     view = RestRiskView(
         okx, family, venue, broker.working_sell_contracts, lambda: datetime.now(UTC)
@@ -274,21 +277,10 @@ def trusted(strategy: str, manifest: Mapping[str, Any]) -> Trusted:
         metrics.serve(int(port))
     outbox = Outbox(os.environ.get("TELEGRAM_BOT_TOKEN"), os.environ.get("TELEGRAM_CHAT_ID"))
     outbox.start()
-    # Alerts, fills, risk refusals and state changes, named by strategy in a shared chat.
+    # Alerts and fills, named by strategy in a shared chat.
     events = EventFanout(metrics, outbox, None, dry_run, label=strategy)
-    gate = RiskGate(risk.limits, view, store, trading_enabled)
-    router = OrderRouter(gate, VenueIds(broker, venue), store, events, dry_run)
-    guard = Guard(
-        risk.limits,
-        view,
-        router,
-        broker,
-        store,
-        events,
-        timedelta(seconds=risk.sample_interval_secs),
-    )
-    # A restart never resumes trading: the persisted state applies before any order.
-    guard.start()
+    router = OrderRouter(None, VenueIds(broker, venue), store, events, dry_run, trading_enabled)
+    guard = Guard(view, router, broker, store, events)
     desk = OrderDesk(
         manifest,
         router,
@@ -305,41 +297,26 @@ def trusted(strategy: str, manifest: Mapping[str, Any]) -> Trusted:
         tables,
         guard,
         view,
-        store,
         metrics,
         outbox,
         os.environ.get("HEARTBEAT_ALIVE_URL") or None,
-        timedelta(seconds=risk.sample_interval_secs),
     )
     facilities = Facilities(strategy, tables, outbox.message)
-    return Trusted(
-        desk, broker, dry_run, account, guard, mirrored, beside, facilities, gate, tables
-    )
+    commands = Commands(tables, guard)
+    return Trusted(desk, broker, dry_run, account, guard, mirrored, beside, facilities, commands)
 
 
 def follow(t: Trusted) -> None:
     """What the process reads beside the order path, every round; never raises.
 
-    The signer's receipts, which every order's state comes from, and a halt written to the
-    main database by the supervisor or a human. Neither failing stops an order. Then what
-    it does for the operator (account, metrics, heartbeat, pause, close requests) and the
-    risk layer's round: its samples and a forced close.
+    The signer's receipts, which every order's state comes from; then what it does for the
+    operator (account, metrics, heartbeat) and its own round: fills and a close the strategy
+    asked for. Nothing failing here stops an order.
     """
     try:
         t.broker.refresh()
     except Exception:
         log.exception("receipts could not be read")
-    if t.mirrored is not None:
-        try:
-            t.mirrored.pull_trading_state()
-        except Exception:
-            log.exception("the trading state could not be read from the main database")
-    if t.gate is not None and t.tables is not None:
-        try:
-            t.gate.set_limits(t.tables.limits())
-        except Exception:
-            # The gate keeps the limits it last read, never above the caps.
-            log.exception("the limits set on the parameter page could not be read")
     now = datetime.now(UTC)
     if t.beside is not None:
         t.beside.round(now)
@@ -361,7 +338,7 @@ def main() -> None:
         t.account,
         lock=lock,
         facilities=t.facilities,
-        halted=t.guard.halted,
+        commands=t.commands,
     )
     log.info(f"{strategy}: warden ready; dry run {t.dry_run}")
     while True:

@@ -13,3 +13,6 @@ apps/engine/research/.cache/
 node_modules/
 .vite/
 dist/
+
+# Console preview pages for screenshots; never committed.
+apps/web/src/routes/zz-*.tsx

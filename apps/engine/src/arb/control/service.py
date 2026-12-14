@@ -482,7 +482,10 @@ class ControlService:
             title += "（演练，不下单）"
         state = STATE_NAMES.get(status.trading_state, status.trading_state)
         if status.accounts:
-            # Each strategy's own account is on its line; this is the state for them all.
+            # Each strategy's own account is on its line; this is the state for them all, if
+            # the node keeps one (the supervisor's bot does not, #86).
+            if not state:
+                return [title]
             return [title, f"<blockquote>全部策略：<b>{state}</b></blockquote>"]
         equity = "—" if status.equity is None else f"{status.equity:.5f}"
         margin = "—" if status.margin_ratio is None else f"{status.margin_ratio:.2f}"

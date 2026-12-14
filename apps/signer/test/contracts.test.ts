@@ -6,8 +6,8 @@ import { bodyHash, clientOrderId, privateKeyFromSeedHex, seal } from "../src/cod
 import {
   bundleHash,
   bundleProblems,
-  pauseRequestProblems,
-  limitChangeProblems,
+  commandRequestProblems,
+  panelProblems,
   keyId,
   libraryKeyProblems,
   libraryStatusProblems,
@@ -98,25 +98,25 @@ describe("resume", () => {
   });
 });
 
-describe("pause request", () => {
-  const requests = read("pause_request.json");
-  it.each(requests.valid as { name: string; pause_request: unknown }[])("accepts $name", (c) => {
-    expect(pauseRequestProblems(c.pause_request)).toEqual([]);
+describe("command request", () => {
+  const requests = read("command_request.json");
+  it.each(requests.valid as { name: string; command_request: unknown }[])("accepts $name", (c) => {
+    expect(commandRequestProblems(c.command_request)).toEqual([]);
   });
   it.each(requests.invalid as Invalid[])("refuses $name", (c) => {
-    expect(pauseRequestProblems(c.record)).not.toEqual([]);
-    expect(schemaAccepts.pause_request(c.record)).toBe(c.by === "code");
+    expect(commandRequestProblems(c.record)).not.toEqual([]);
+    expect(schemaAccepts.command_request(c.record)).toBe(c.by === "code");
   });
 });
 
-describe("limit change", () => {
-  const changes = read("limit_change.json");
-  it.each(changes.valid as { name: string; limit_change: unknown }[])("accepts $name", (c) => {
-    expect(limitChangeProblems(c.limit_change)).toEqual([]);
+describe("panel", () => {
+  const panels = read("panel.json");
+  it.each(panels.valid as { name: string; panel: unknown }[])("accepts $name", (c) => {
+    expect(panelProblems(c.panel)).toEqual([]);
   });
-  it.each(changes.invalid as Invalid[])("refuses $name", (c) => {
-    expect(limitChangeProblems(c.record)).not.toEqual([]);
-    expect(schemaAccepts.limit_change(c.record)).toBe(c.by === "code");
+  it.each(panels.invalid as Invalid[])("refuses $name", (c) => {
+    expect(panelProblems(c.record)).not.toEqual([]);
+    expect(schemaAccepts.panel(c.record)).toBe(c.by === "code");
   });
 });
 

@@ -97,8 +97,8 @@ docker run -d --name sim-sup --network host $CONFINE --cap-add SYS_ADMIN --cap-a
   -e CONSOLE_URL=http://localhost:3210 \
   -e ARB_ENV=rehearsal -e DRY_RUN=false -e TRADING_ENABLED=true sunshine-engine-v2 >/dev/null
 
-# The supervisor is up once it has published the release's risk files for the console.
-for i in $(seq 60); do [ "$(psql $PG/mainsim -tAc 'SELECT count(*) FROM risk_files')" != 0 ] && break; sleep 1; done
+# The supervisor is up once it has read its key library.
+for i in $(seq 60); do docker logs sim-sup 2>&1 | grep -q "key library" && break; sleep 1; done
 # The signer starts knowing no strategy: each is registered later by a human's passkey.
 node -e '
 const [, passkeyPath, out] = process.argv;
@@ -189,12 +189,11 @@ docker logs sim-sup > $S/supervisor.log 2>&1; docker logs sim-signer > $S/signer
   again=$(env $OWNERS bash $R/ops/db/migrate.sh $S/db-urls-again.txt 2>&1 | grep "^roles given a login")
   same=$([ "$(passwords)" = "$before" ] && echo unchanged || echo CHANGED)
   echo "migrations run again (#50): $again; component passwords: $same; console schema owner can log in: $(psql $PG/mainsim -tAc "SELECT rolcanlogin FROM pg_roles WHERE rolname = 'console_owner'")"
-  echo "pills on a run page (#72):"
-  grep -oE "[A-Za-z]+-[A-Za-z]*-?001 (paused from its page|resumed from its page|pause undone in its hold|closed from its page|sell discount lowered from its page|unsigned sell discount raise|sell discount raised back with the passkey):.*" $S/human.log | sed 's/^/  /'
+  echo "commands on a run page (#72, #86):"
+  grep -oE "[A-Za-z]+-[A-Za-z]*-?001 (paused from its page|resumed from its page|pause undone in its hold|leverage chosen from its page|closed from its page):.*" $S/human.log | sed 's/^/  /'
   echo "dark mode (#72):"
   grep -oE "dark mode \(#72\) .*" $S/human.log | sed 's/^/  /'
   grep -oE "(the seller took over the venue's position: .*|the seller holds a position: its 下线 is .*|Agent-Remote-001 taken off once flat)" $S/human.log | sed 's/^/  /'
-  echo "resume with a passkey (#48 A4): $(grep -o "Agent-Hosted-001 after the passkey resume: [A-Z]*" $S/human.log | tail -1); supervisor: $(docker logs sim-sup 2>&1 | grep -c "Agent-Hosted-001 ACTIVE") resumes"
   echo "  strategies in the list (id | kind | enabled | approved): $(psql $PG/mainsim -tAc "SELECT string_agg(id || ' | ' || kind || ' | ' || enabled || ' | ' || (approved_hash IS NOT NULL), '; ' ORDER BY id) FROM strategies")"
   echo "  version 1 registrations and items: $(psql $PG/itemsim -tAc "SELECT (SELECT count(*) FROM registrations WHERE (body->>'version')::int = 1) || ' registrations, ' || (SELECT count(*) FROM items WHERE (body->>'version')::int = 1) || ' items'")"
   # Last, because it takes logins away: the console's staging succeeded, the signer's failed.

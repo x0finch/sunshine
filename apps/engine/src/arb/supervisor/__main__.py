@@ -2,8 +2,7 @@
 
 The supervisor opens no port and reaches only the databases. It starts one live node per
 strategy a human put live from the console, each with its own read-only key and item signing
-key, and nothing else of its own secrets. At start it writes the release's risk files to the
-main database for the console.
+key, and nothing else of its own secrets.
 """
 
 from __future__ import annotations
@@ -20,10 +19,9 @@ from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 
-import psycopg
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-from arb.config import CONFIG_DIR, Runtime, approval_hold, load_risk
+from arb.config import Runtime, approval_hold
 from arb.control.operator_bot import OperatorBot, PgOperatorTables
 from arb.control.telegram import TelegramControl
 from arb.obs.outbox import Outbox
@@ -35,20 +33,17 @@ from arb.supervisor.agents import (
     PgManifestStore,
     prepare,
     publish_approval_passkey,
-    publish_risk_files,
 )
 from arb.supervisor.cgroups import Cgroups
+from arb.supervisor.commands import CommandPresses, PgPresses
 from arb.supervisor.envelope import ApiKey, intake_key
-from arb.supervisor.held import PgOutcomes, PgSignedRows, PgUndos, strategy_of
-from arb.supervisor.hosted import OKX_ENV, RISK_FILE, HostedLauncher, read_key_env
+from arb.supervisor.held import PgOutcomes, PgSignedRows, PgUndos
+from arb.supervisor.hosted import OKX_ENV, HostedLauncher, read_key_env
 from arb.supervisor.intake import KeyAnswer, KeyRequests, PgKeyRequestTables
 from arb.supervisor.library import LibraryIntake, PgLibraryTables
-from arb.supervisor.limits import EngineLimits, PgLimitTables
-from arb.supervisor.pauses import EnginePauses, PgPausing
 from arb.supervisor.procs import Supervisor, child_env
 from arb.supervisor.readkeys import ReadKeys
 from arb.supervisor.remote import RemoteLauncher
-from arb.supervisor.resume import EngineResumes, PgTradingStates, to_restart
 from arb.supervisor.reviews import PgReviewTables, ReviewNotices, console_url
 from arb.supervisor.secrets import PgSecretTables, SecretStore
 from arb.supervisor.strategies import (
@@ -86,27 +81,6 @@ def _required(name: str) -> str:
     if not value:
         raise RuntimeError(f"{name} is not set")
     return value
-
-
-class PgHalts:
-    def __init__(self, dsn: str) -> None:
-        self._dsn = dsn
-
-    def halted(self, strategy: str) -> bool:
-        with psycopg.connect(self._dsn) as conn:
-            r = conn.execute(
-                "SELECT state FROM trading_state WHERE strategy=%s", (strategy,)
-            ).fetchone()
-        return r is not None and r[0] == "HALTED"
-
-    def halt(self, strategy: str, reason: str) -> None:
-        with psycopg.connect(self._dsn) as conn:
-            conn.execute(
-                "INSERT INTO trading_state (strategy, state, reason) VALUES (%s,'HALTED',%s) "
-                "ON CONFLICT (strategy) DO UPDATE SET state='HALTED', reason=EXCLUDED.reason, "
-                "updated_at=now()",
-                (strategy, f"supervisor: {reason}"),
-            )
 
 
 def operator_bot(
@@ -164,11 +138,6 @@ def run() -> None:
         log.warning("APPROVAL_PASSKEY is not set: every approval is refused")
     now = lambda: datetime.now(UTC)  # noqa: E731
     item_store = _required("ITEM_STORE_SUPERVISOR_URL")
-    try:
-        log.info(f"risk files for the console: {', '.join(publish_risk_files(main_dsn))}")
-    except Exception:
-        # Off the order path: until they are there, the console approves no manifest.
-        log.exception("the risk files could not be written to the main database")
     try:
         publish_approval_passkey(
             main_dsn, approval_passkey.credential_id if approval_passkey else None
@@ -235,7 +204,7 @@ def run() -> None:
     except Exception:
         # Reported only: a key that does not open fills no slot (`ReadKeys`).
         log.exception("the key library could not be read")
-    supervisor = Supervisor(PgHalts(main_dsn), now, sandbox.unprivileged_spawn, outbox.message)
+    supervisor = Supervisor(now, sandbox.unprivileged_spawn, outbox.message)
     metrics_port = int(os.environ.get("METRICS_PORT", "9091"))
     ports: dict[str, int] = {}
 
@@ -315,23 +284,11 @@ def run() -> None:
     undos = PgUndos(item_store)
     # What became of each request, for the console's run page; display only.
     outcomes = PgOutcomes(item_store)
-    resumes = EngineResumes(
-        PgSignedRows(item_store, "resumes"),
+    # A human's signed press of a strategy's command: held, then handed to the strategy.
+    presses = CommandPresses(
+        PgSignedRows(item_store, "command_requests"),
         undos,
-        PgTradingStates(main_dsn),
-        tables,
-        approval_passkey,
-        hold,
-        now,
-        outbox.message,
-        outcomes,
-    )
-    # A human's change of a limit on the strategy's parameter page.
-    limits = EngineLimits(
-        PgSignedRows(item_store, "limit_changes"),
-        undos,
-        PgLimitTables(main_dsn),
-        load_risk(CONFIG_DIR / RISK_FILE).limits,
+        PgPresses(main_dsn),
         tables,
         approval_passkey,
         hold,
@@ -339,20 +296,6 @@ def run() -> None:
         now,
         outbox.message,
         outcomes,
-    )
-    # A human's signed pause, resume or close: held, then strategy_pause (and a close request).
-    pauses = EnginePauses(
-        PgSignedRows(item_store, "pause_requests"),
-        undos,
-        PgPausing(main_dsn),
-        tables,
-        approval_passkey,
-        hold,
-        lambda strategy: strategy in running,
-        now,
-        outbox.message,
-        outcomes,
-        book.put_live,
     )
     bot = operator_bot(main_dsn, now, outbox.message)
     # An agent's request for review, told once on Telegram with a link to the console's page.
@@ -382,17 +325,9 @@ def run() -> None:
                 else:
                     remotes.start(strategy.id, functools.partial(remote_env, strategy))
             intake.tick()
-            # A resumed state is read when a warden starts: a hosted strategy's warden starts
-            # again and its code, stopped while HALTED, resumes (`sunshine.lifecycle`); a
-            # remote strategy's host starts again.
-            for name in to_restart([strategy_of(r.body) for r in resumes.tick()], running):
-                if not launcher.restart_warden(name):
-                    remotes.stop(name)
-                    waiting.pop(name, None)
-                    del running[name]
             # A read key the venue refused stops every process of its strategy; the next pass
             # starts them, and they wait until it has a read key in use again.
-            for name in to_restart(read_keys.tick(), running):
+            for name in sorted(set(read_keys.tick()) & set(running)):
                 launcher.stop(name)
                 remotes.stop(name)
                 ports.pop(name, None)
@@ -404,16 +339,12 @@ def run() -> None:
             # The strategy list and key intake are off the order path: report it and keep
             # what runs running.
             log.exception("strategy list or key intake failed")
-        # A human's limit change and pause each in their own try, so a failure elsewhere in this
-        # round never keeps them waiting.
+        # A human's press in its own try, so a failure elsewhere in this round never keeps it
+        # waiting.
         try:
-            limits.tick()
+            presses.tick()
         except Exception:
-            log.exception("limit changes failed")
-        try:
-            pauses.tick()
-        except Exception:
-            log.exception("pause requests failed")
+            log.exception("command presses failed")
         try:
             reviews.tick()
         except Exception:

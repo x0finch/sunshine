@@ -78,7 +78,7 @@ export const getOrder = createServerFn({ method: "GET" })
     return shown(() => consoleService().order(data));
   });
 
-/** The position a pending order moves and its strategy's opens today, beside the order. */
+/** The position a pending order moves, beside the order. */
 export const getPendingContext = createServerFn({ method: "GET" })
   .validator((id: string) => {
     if (!/^[0-9a-f]{64}$/.test(id)) throw new Error("订单 ID 格式不对");
@@ -187,12 +187,13 @@ export const getAgentStrategy = createServerFn({ method: "GET" })
     return shown(async () => gatherAgentStrategy(humanReads(), await identityNames(), data));
   });
 
-/** The engine's halted or reducing strategies and the signer's state, for a resume. */
+/** Which approval passkey the engine and the signer each say they have. */
 export const getApprovalPasskeys = createServerFn({ method: "GET" }).handler(async () => {
   await signedIn();
   return shown(() => consoleService().approvalPasskeys());
 });
 
+/** The signer's state, for a resume from tighten-only. */
 export const listResumable = createServerFn({ method: "GET" }).handler(async () => {
   await signedIn();
   return shown(() => consoleService().resumable());
@@ -205,35 +206,20 @@ export const submitResume = createServerFn({ method: "POST" })
     await shown(() => consoleService().resume(data));
   });
 
-/** Whether a live strategy is paused, and its close, pause and resume requests in the hold. */
-export const getControls = createServerFn({ method: "GET" })
+/** What a live strategy declares of its commands and status lines, and its latest presses. */
+export const getCommands = createServerFn({ method: "GET" })
   .validator((strategy: string) => strategy)
   .handler(async ({ data }) => {
     await signedIn();
-    return shown(() => consoleService().controls(data));
+    return shown(() => consoleService().commands(data));
   });
 
-export const submitPauseRequest = createServerFn({ method: "POST" })
+/** A passkey-signed press of a strategy's command, stored for the supervisor (#86). */
+export const submitCommandRequest = createServerFn({ method: "POST" })
   .validator((input: { request: { [key: string]: Json }; assertion: Assertion }) => input)
   .handler(async ({ data }) => {
     await signedIn();
-    await shown(() => consoleService().pauseRequest(data));
-  });
-
-/** One strategy's tunable limits: cap, value in force and who set it, and the latest changes. */
-export const getTunables = createServerFn({ method: "GET" })
-  .validator((strategy: string) => strategy)
-  .handler(async ({ data }) => {
-    await signedIn();
-    return shown(() => consoleService().tunables(data));
-  });
-
-/** A change to one tunable limit: unsigned to lower it, with the passkey's assertion to raise it. */
-export const submitLimitChange = createServerFn({ method: "POST" })
-  .validator((input: { request: { [key: string]: Json }; assertion: Assertion | null }) => input)
-  .handler(async ({ data }) => {
-    await signedIn();
-    await shown(() => consoleService().limitChange(data));
+    await shown(() => consoleService().commandRequest(data));
   });
 
 /** No passkey: an undo in the hold only keeps things as they were. Recorded with who did it. */

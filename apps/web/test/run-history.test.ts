@@ -68,7 +68,6 @@ describe("a history row's time", () => {
 describe("the order timeline", () => {
   test("has its own title", () => {
     expect(titleOf("/run/a/orders")).toBe("订单和回执");
-    expect(titleOf("/run/a/limits")).toBe("参数");
     expect(titleOf("/run/a")).toBe("策略运行");
   });
 });

@@ -1,7 +1,8 @@
-"""The operator's bot in the supervisor: what it shows and the rows its buttons write.
+"""The operator's bot in the supervisor: it shows each strategy's account and changes nothing.
 
-Every action is a row the strategies' wardens read (`tests/test_hosted.py` follows a row
-from there to an order); the bot itself never reaches a key or an order.
+Every press of a strategy's command needs a human's passkey on the console (#86), so the bot
+has no pause, close or halt of its own; Telegram can render a strategy's commands later from
+the same declaration.
 """
 
 from __future__ import annotations
@@ -59,7 +60,11 @@ def _bot(rows: Rows, *names: str) -> OperatorBot:
 
 def _press(bot: OperatorBot, page: Reply, label: str, user: int = ME) -> Reply:
     data = next(b.data for row in page.buttons for b in row if label in b.text)
-    return bot.handle_button(user, "alice", data, GROUP if user != ME else None)
+    return bot.handle_button(user, "alice", data, GROUP if user != ME else ME)
+
+
+def _labels(page: Reply) -> list[str]:
+    return [b.text for row in page.buttons for b in row]
 
 
 def test_the_overview_shows_each_strategys_own_account_as_its_warden_published_it() -> None:
@@ -70,39 +75,30 @@ def test_the_overview_shows_each_strategys_own_account_as_its_warden_published_i
         Decimal("8.5"),
         (("BTC-USD-261218-90000-P", Decimal(-2)),),
     )
-    rows.trading["Agent-002"] = (TradingState.REDUCING, "floating loss")
-    page = _bot(rows, "Agent-001", "Agent-002").handle_command(ME, "alice", "/status")
+    page = _bot(rows, "Agent-001", "Agent-002").handle_command(ME, "alice", "/status", ME)
     assert page is not None
-    assert "全部策略：<b>正常</b>" in page.text
     assert "Agent-001</b> · 运行中 · BTC-USD-261218-90000-P <code>-2</code>" in page.text
     assert "权益：<code>1.23456</code>　保证金率：<code>8.50</code>　（09:59:20 UTC 读取）" in (
         page.text
     )
-    assert "交易状态：<b>只许平仓</b>　账户：还没读到" in page.text
+    assert "账户：还没读到" in page.text
+    # No engine state to show (#86).
+    assert "全部策略" not in page.text and "交易状态" not in page.text
 
 
-def test_pause_close_and_halt_become_the_rows_the_wardens_read() -> None:
+def test_the_operator_may_look_but_the_bot_offers_no_pause_close_or_halt() -> None:
     rows = Rows()
     bot = _bot(rows, "Agent-001", "Agent-002")
-    home = bot.handle_command(ME, "alice", "/status")
+    home = bot.handle_command(ME, "alice", "/status", ME)
     assert home is not None
     page = _press(bot, home, "Agent-001")
-    paused = _press(bot, page, "暂停开仓")
-    assert rows.pause == {"Agent-001"} and "已暂停开仓" in paused.text
-    # A close asks first, then pauses the strategy's opens and leaves a request for its warden.
-    ask = _press(bot, paused, "立刻平仓")
-    assert rows.closes == []
-    done = _press(bot, ask, "确认")
-    assert rows.closes == [("Agent-001", "telegram")] and "已发出平仓指令" in done.text
-    # A halt is one row for every strategy; only a human on the server moves it back.
-    ask = _press(bot, home, "全部停机")
-    _press(bot, ask, "确认")
-    assert rows.trading["*"] == (TradingState.HALTED, "operator: halt from Telegram")
-    assert rows.log == [
-        ("alice", "pause Agent-001"),
-        ("alice", "close Agent-001"),
-        ("alice", "halt"),
-    ]
+    for shown in (home, page):
+        assert not any(w in t for t in _labels(shown) for w in ("暂停", "平仓", "停机"))
+    for typed in ("/pause Agent-001", "/close Agent-001", "/halt"):
+        answer = bot.handle_command(ME, "alice", typed, ME)
+        assert answer is not None and "仅管理员可操作" in answer.text
+    assert rows.pause == set() and rows.closes == [] and rows.trading == {}
+    assert rows.log == []
 
 
 def test_the_group_may_look_and_a_stranger_gets_nothing() -> None:
@@ -110,41 +106,16 @@ def test_the_group_may_look_and_a_stranger_gets_nothing() -> None:
     bot = _bot(rows, "Agent-001")
     page = bot.handle_command(MEMBER, "m", "/status", GROUP)
     assert page is not None and "Agent-001" in page.text
-    refused = _press(bot, page, "暂停开仓", MEMBER)
-    assert refused.notice == "仅管理员可操作" and rows.pause == set()
     assert bot.handle_command(STRANGER, "s", "/status", 12345) is None
 
 
 def test_a_strategy_put_live_later_appears_and_earlier_pages_still_work() -> None:
     rows = Rows()
     bot = _bot(rows, "Agent-001")
-    page = bot.handle_command(ME, "alice", "/status")
+    page = bot.handle_command(ME, "alice", "/status", ME)
     assert page is not None and "Agent-002" not in page.text
     bot.live(["Agent-001", "Agent-002"])
-    refreshed = _press(bot, page, "暂停开仓")
-    assert rows.pause == {"Agent-001"} and "Agent-001" in refreshed.text
-    home = bot.handle_command(ME, "alice", "/status")
+    refreshed = _press(bot, page, "刷新")
+    assert "Agent-001" in refreshed.text and refreshed.notice == "已刷新"
+    home = bot.handle_command(ME, "alice", "/status", ME)
     assert home is not None and "Agent-002" in home.text
-
-
-def test_a_held_pause_can_be_undone_after_the_bot_is_rebuilt() -> None:
-    rows = Rows()
-    notices: list[str] = []
-    bot = OperatorBot(
-        rows,
-        frozenset({ME}),
-        frozenset({GROUP}),
-        False,
-        lambda: NOW,
-        hold=timedelta(seconds=60),
-        notify=notices.append,
-    )
-    bot.live(["Agent-001"])
-    page = bot.handle_command(ME, "alice", "/status")
-    assert page is not None
-    held = _press(bot, page, "暂停开仓")
-    assert "60 秒后暂停开仓" in held.text and rows.pause == set()
-    bot.live(["Agent-001", "Agent-002"])
-    undone = _press(bot, held, "撤销")
-    assert "已撤销暂停开仓" in undone.text and rows.pause == set() and notices == []
-    assert rows.log == [("alice", "pause Agent-001"), ("alice", "undo pause Agent-001")]

@@ -1,12 +1,10 @@
 """The operator's Telegram bot for every live strategy, run by the supervisor.
 
 A bot token allows one poller, so the bot runs once, in the supervisor, rather than in each
-strategy's process. It acts only through rows in the main database that each strategy's warden reads
-beside its order path: a pause (`strategy_pause`), a request to close (`strategy_close_requests`)
-and a halt of every strategy (`trading_state` "*"). Nothing here holds a key or places an
-order: a warden closes through its own gate and `OrderRouter`, and only a human's resume on
-the server moves a halt back. What it shows is what each warden last published of its own
-account (`strategy_accounts`).
+strategy's process. It only shows: what each warden last published of its own account
+(`strategy_accounts`) and whether its opens are paused. A strategy is controlled by its
+commands (#86), each press approved with a passkey on the console; the same declaration can
+be rendered here later. Nothing here holds a key, places an order or changes a row.
 """
 
 from __future__ import annotations
@@ -23,13 +21,10 @@ from typing import Any, Protocol
 
 import psycopg
 
-from arb.control.service import STATE_NAMES, ControlService, HeldActions, StrategyControl
+from arb.control.service import ControlService, HeldActions, StrategyControl
 from arb.control.types import Action, Reply, Status
-from arb.core.ports import TradingState, tighter
 
 log = logging.getLogger(__name__)
-
-ALL = "*"
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,11 +37,7 @@ class Account:
 
 class OperatorTables(Protocol):
     def accounts(self) -> dict[str, Account]: ...
-    def states(self) -> dict[str, tuple[TradingState, str]]: ...
     def paused(self) -> set[str]: ...
-    def set_paused(self, strategy: str, paused: bool) -> None: ...
-    def request_close(self, strategy: str, by: str) -> None: ...
-    def halt_all(self, reason: str) -> None: ...
     def record_control(self, ts: datetime, user: str, command: str, outcome: str) -> None: ...
 
 
@@ -76,35 +67,8 @@ class PgOperatorTables:
             for strategy, ts, equity, margin, positions in rows
         }
 
-    def states(self) -> dict[str, tuple[TradingState, str]]:
-        rows = self._run("SELECT strategy, state, reason FROM trading_state")
-        return {strategy: (TradingState(state), reason) for strategy, state, reason in rows}
-
     def paused(self) -> set[str]:
         return {str(r[0]) for r in self._run("SELECT strategy FROM strategy_pause")}
-
-    def set_paused(self, strategy: str, paused: bool) -> None:
-        if paused:
-            self._run(
-                "INSERT INTO strategy_pause (strategy) VALUES (%s) ON CONFLICT DO NOTHING",
-                (strategy,),
-            )
-        else:
-            self._run("DELETE FROM strategy_pause WHERE strategy = %s", (strategy,))
-
-    def request_close(self, strategy: str, by: str) -> None:
-        self._run(
-            "INSERT INTO strategy_close_requests (strategy, requested_by) VALUES (%s, %s)",
-            (strategy, by),
-        )
-
-    def halt_all(self, reason: str) -> None:
-        self._run(
-            "INSERT INTO trading_state (strategy, state, reason) VALUES (%s, 'HALTED', %s) "
-            "ON CONFLICT (strategy) DO UPDATE SET state = 'HALTED', reason = EXCLUDED.reason, "
-            "updated_at = now()",
-            (ALL, reason),
-        )
 
     def record_control(self, ts: datetime, user: str, command: str, outcome: str) -> None:
         self._run(
@@ -135,29 +99,26 @@ class _ControlStore:
         return self._tables.paused()
 
     def set_paused(self, strategy: str, paused: bool) -> None:
-        self._tables.set_paused(strategy, paused)
+        raise RuntimeError("a strategy is paused by its own command, on the console")
 
     def record_control(self, ts: datetime, user: str, command: str, outcome: str) -> None:
         self._tables.record_control(ts, user, command, outcome)
 
 
 def status(tables: OperatorTables, names: Sequence[str], dry_run: bool, now: datetime) -> Status:
-    """Each strategy's own account as its warden last read it; one trading state for all."""
-    accounts, states = tables.accounts(), tables.states()
-    every = states.get(ALL, (TradingState.ACTIVE, ""))
+    """Each strategy's own account as its warden last read it."""
+    accounts = tables.accounts()
     positions: dict[str, str] = {}
     lines: dict[str, str] = {}
     for name in names:
-        own = tighter(states.get(name, (TradingState.ACTIVE, "")), every)
-        state = STATE_NAMES.get(own[0].value, own[0].value)
         account = accounts.get(name)
         if account is None:
-            lines[name] = f"交易状态：<b>{state}</b>　账户：还没读到"
+            lines[name] = "账户：还没读到"
             continue
         equity = "—" if account.equity is None else f"{account.equity:.5f}"
         margin = "—" if account.margin_ratio is None else f"{account.margin_ratio:.2f}"
         lines[name] = (
-            f"交易状态：<b>{state}</b>　权益：<code>{equity}</code>　"
+            f"权益：<code>{equity}</code>　"
             f"保证金率：<code>{margin}</code>　（{account.ts:%H:%M:%S} UTC 读取）"
         )
         held = [f"{escape(i)} <code>{c.normalize():f}</code>" for i, c in account.positions]
@@ -169,7 +130,7 @@ def status(tables: OperatorTables, names: Sequence[str], dry_run: bool, now: dat
         margin_ratio=None,
         positions=positions,
         notes={},
-        trading_state=every[0].value,
+        trading_state="",
         dry_run=dry_run,
         accounts=lines,
     )
@@ -193,8 +154,9 @@ class OperatorBot:
         self._notify = notify
         # Held actions outlive a rebuild, so an undo pressed after one still finds its action.
         self._held = HeldActions()
-        self._admins = admins
-        self._viewers = viewer_chats
+        # Only shows: an operator's chat is a viewer's, and nobody may act here.
+        self._admins: frozenset[int] = frozenset()
+        self._viewers = viewer_chats | admins
         self._dry_run = dry_run
         self._now = now
         # Kept across rebuilds, so a page's buttons stay valid when a strategy is added.
@@ -227,10 +189,7 @@ class OperatorBot:
         )
 
     def _enqueue(self, action: Action) -> None:
-        if action.kind == "halt":
-            self._tables.halt_all("operator: halt from Telegram")
-        else:
-            self._tables.request_close(action.strategy, "telegram")
+        raise RuntimeError("the bot only shows; a strategy acts on its own commands")
 
     def handle_command(
         self, user_id: int, user: str, text: str, chat_id: int | None = None

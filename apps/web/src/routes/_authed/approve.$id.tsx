@@ -115,7 +115,6 @@ function Approve() {
   const name = s?.name ?? parts.strategy;
   const env = envOf(order.body.env);
   const position = context?.position ?? null;
-  const today = context?.today ?? null;
   return (
     <OrderPage
       index={row.index}
@@ -125,11 +124,6 @@ function Approve() {
       env={ENV_LABEL[env]}
       subaccount={s?.subaccountUid == null ? null : subaccountTitle(s.subaccountUid, names)}
       position={position === null ? null : `${position.before} → ${position.after}`}
-      risk={
-        today === null
-          ? null
-          : `今日开单 ${today.used}/${today.cap}，${today.used < today.cap ? "在上限内" : "已到上限"}`
-      }
       stage={stage}
       activity={orderActivity(order, name)}
       now={now}

@@ -17,6 +17,11 @@ from arb.core.trend import TrendParams
 from arb.risk.limits import RiskLimits
 
 CONFIG_DIR = Path(os.environ.get("ARB_CONFIG_DIR", "config"))
+# Where hosted and remote strategies trade: the venue whose ids the engine's instruments carry
+# and the option families their nodes load. Not limits: what a strategy does there is its own,
+# and a human approves each order at the signer (#86).
+PLATFORM_VENUE = "OKX"
+PLATFORM_FAMILIES = ("BTC-USD",)
 TRUE_VALUES = {"1", "true", "yes", "on"}
 
 

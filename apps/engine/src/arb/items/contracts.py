@@ -28,16 +28,17 @@ MAX_BUNDLE_BYTES = 1_048_576
 
 
 @functools.cache
+def _registry() -> Registry[Any]:
+    schemas = [json.loads(p.read_text()) for p in (CONTRACTS / "schemas").glob("*.json")]
+    return Registry().with_resources((s["$id"], Resource.from_contents(s)) for s in schemas)
+
+
+@functools.cache
 def validator(name: str) -> jsonschema.Draft202012Validator:
-    schemas = {
-        s["$id"]: s
-        for s in (json.loads(p.read_text()) for p in (CONTRACTS / "schemas").glob("*.json"))
-    }
-    registry: Registry[Any] = Registry().with_resources(
-        (i, Resource.from_contents(s)) for i, s in schemas.items()
-    )
-    root = schemas[f"https://sunshine.local/contracts/{name}.schema.json"]
-    return jsonschema.Draft202012Validator(root, registry=registry)
+    """A contract's schema, by file name; `panel#/$defs/reply` names one of its parts."""
+    path, _, part = name.partition("#")
+    ref = f"https://sunshine.local/contracts/{path}.schema.json" + (f"#{part}" if part else "")
+    return jsonschema.Draft202012Validator({"$ref": ref}, registry=_registry())
 
 
 @functools.cache
@@ -162,17 +163,31 @@ def resume_problems(resume: Any) -> list[str]:
     return problems
 
 
-def limit_change_problems(change: Any) -> list[str]:
-    """Empty when the limit change is well formed and its id is its body's hash."""
-    problems = _schema_problems("limit_change", change)
-    if not problems and body_hash(change["body"]) != change["id"]:
-        problems.append("id: not the hash of the body")
-    return problems
-
-
-def pause_request_problems(request: Any) -> list[str]:
-    """Empty when the pause request is well formed and its id is its body's hash."""
-    problems = _schema_problems("pause_request", request)
+def command_request_problems(request: Any) -> list[str]:
+    """Empty when the command press is well formed and its id is its body's hash."""
+    problems = _schema_problems("command_request", request)
     if not problems and body_hash(request["body"]) != request["id"]:
         problems.append("id: not the hash of the body")
     return problems
+
+
+def panel_problems(panel: Any) -> list[str]:
+    """Empty when a strategy's panel (its commands and status lines) is well formed: each
+    command named once, and the button in force one of its own."""
+    problems = _schema_problems("panel", panel)
+    if problems:
+        return problems
+    seen: set[str] = set()
+    for c in [*panel["defaults"], *panel["commands"]]:
+        if c["command"] in seen:
+            problems.append(f"command {c['command']} is declared twice")
+        seen.add(c["command"])
+        data = {b["callback_data"] for row in c.get("inline_keyboard", []) for b in row}
+        if "current" in c and c["current"] not in data:
+            problems.append(f"command {c['command']}: current is none of its buttons")
+    return problems
+
+
+def reply_problems(reply: Any) -> list[str]:
+    """Empty when a callback's answer to a press is well formed."""
+    return _schema_problems("panel#/$defs/reply", reply)

@@ -60,27 +60,19 @@ const isOrderRequestSchema = validator("order_request");
 /** Hosted strategies bring code that runs on the service; remote ones send order requests. */
 export const isHosted = (m: Manifest): boolean => m.code !== undefined;
 
-/** A passkey-approved resume of the engine's trading state or of the signer (resume.schema.json). */
-export type ResumeBody =
-  | {
-      version: 1;
-      type: "resume";
-      target: "engine";
-      strategy: string;
-      from: "HALTED" | "REDUCING";
-      seen: string;
-      nonce: string;
-      expires_at: string;
-    }
-  | {
-      version: 1;
-      type: "resume";
-      target: "signer";
-      from: "tighten_only";
-      seen: string;
-      nonce: string;
-      expires_at: string;
-    };
+/**
+ * A passkey-approved resume of the signer (resume.schema.json). The engine keeps no trading state
+ * of its own since #86, so the signer is the one target.
+ */
+export interface ResumeBody {
+  version: 1;
+  type: "resume";
+  target: "signer";
+  from: "tighten_only";
+  seen: string;
+  nonce: string;
+  expires_at: string;
+}
 const isResumeSchema = validator<{ id: string; body: ResumeBody }>("resume");
 
 /** Empty when the resume request is well formed and its id is its body's hash. */
@@ -90,50 +82,87 @@ export function resumeProblems(r: unknown): string[] {
 }
 
 /**
- * A human's passkey-signed pause or resume of one strategy's new positions, or a close of all it
- * holds (pause_request.schema.json).
+ * A human's passkey-signed press of one strategy's command (command_request.schema.json): the
+ * command's name and the button's callback data, as the strategy declared them, and the words
+ * the human saw.
  */
-export interface PauseRequestBody {
+export interface CommandRequestBody {
   version: 1;
-  type: "pause_request";
+  type: "command_request";
   strategy: string;
-  action: "pause" | "resume" | "close";
+  command: string;
+  data: string | null;
+  text: string;
   nonce: string;
   expires_at: string;
 }
-const isPauseRequestSchema = validator<{ id: string; body: PauseRequestBody }>("pause_request");
+const isCommandRequestSchema = validator<{ id: string; body: CommandRequestBody }>(
+  "command_request",
+);
 
-/** Empty when the pause request is well formed and its id is its body's hash. */
-export function pauseRequestProblems(r: unknown): string[] {
-  if (!isPauseRequestSchema(r)) return [errors(isPauseRequestSchema)];
+/** Empty when the press is well formed and its id is its body's hash. */
+export function commandRequestProblems(r: unknown): string[] {
+  if (!isCommandRequestSchema(r)) return [errors(isCommandRequestSchema)];
   return bodyHash({ ...r.body }) === r.id ? [] : ["id: not the hash of the body"];
 }
 
-/** The risk gate's limits a human may set below their caps in config/risk.yaml. */
-export const TUNABLE = [
-  "max_leverage",
-  "max_open_cycles_per_day",
-  "max_orders_per_day",
-  "max_sell_discount_to_mark",
-] as const;
-export type Tunable = (typeof TUNABLE)[number];
-
-/** A human's change to one limit of one live strategy (limit_change.schema.json). */
-export interface LimitChangeBody {
-  version: 2;
-  type: "limit_change";
-  strategy: string;
-  limit: Tunable;
-  value: string;
-  nonce: string;
-  expires_at: string;
+/** One inline button, in Telegram's shape. */
+export interface PanelButton {
+  text: string;
+  callback_data: string;
 }
-const isLimitChangeSchema = validator<{ id: string; body: LimitChangeBody }>("limit_change");
 
-/** Empty when the limit change is well formed and its id is its body's hash. */
-export function limitChangeProblems(r: unknown): string[] {
-  if (!isLimitChangeSchema(r)) return [errors(isLimitChangeSchema)];
-  return bodyHash({ ...r.body }) === r.id ? [] : ["id: not the hash of the body"];
+/** A command, in Telegram's shape; `current` is the callback data of the button in force. */
+export interface PanelCommand {
+  command: string;
+  description: string;
+  inline_keyboard?: PanelButton[][];
+  current?: string;
+}
+
+/** A status line: a text, or a time (UTC) a channel shows in the viewer's own time. */
+export interface StatusLine {
+  label: string;
+  text?: string;
+  at?: string;
+}
+
+/** What a strategy declares of itself (panel.schema.json), channel-neutral. */
+export interface Panel {
+  defaults: PanelCommand[];
+  commands: PanelCommand[];
+  status: StatusLine[];
+}
+
+/** A strategy's answer to a press: a text, a new set of buttons, or both. */
+export interface CommandReply {
+  text?: string;
+  inline_keyboard?: PanelButton[][];
+}
+
+const isPanelSchema = validator<Panel>("panel");
+const isReplySchema = validator<CommandReply>("panel#/$defs/reply");
+
+/** Empty when a strategy's declaration is well formed: the schema, one command per name, and a
+ * current value that is one of its command's buttons. */
+export function panelProblems(p: unknown): string[] {
+  if (!isPanelSchema(p)) return [errors(isPanelSchema)];
+  const problems: string[] = [];
+  const seen = new Set<string>();
+  for (const c of [...p.defaults, ...p.commands]) {
+    if (seen.has(c.command)) problems.push(`${c.command}: declared twice`);
+    seen.add(c.command);
+    const data = (c.inline_keyboard ?? []).flat().map((b) => b.callback_data);
+    if (c.current !== undefined && !data.includes(c.current)) {
+      problems.push(`${c.command}: current is none of its buttons`);
+    }
+  }
+  return problems;
+}
+
+/** Empty when a strategy's answer to a press is well formed. */
+export function replyProblems(r: unknown): string[] {
+  return isReplySchema(r) ? [] : [errors(isReplySchema)];
 }
 
 export const manifestHash = (m: Manifest): string => bodyHash({ ...m });
@@ -289,7 +318,7 @@ export const schemaAccepts = {
   code_bundle: (b: unknown) => isBundleSchema(b),
   "registration.v3": (r: unknown) => isRegistrationSchema(r),
   resume: (r: unknown) => isResumeSchema(r),
-  pause_request: (r: unknown) => isPauseRequestSchema(r),
-  limit_change: (r: unknown) => isLimitChangeSchema(r),
+  command_request: (r: unknown) => isCommandRequestSchema(r),
+  panel: (p: unknown) => isPanelSchema(p),
   library_key: (r: unknown) => isLibraryKeySchema(r),
 };

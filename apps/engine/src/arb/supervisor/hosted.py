@@ -22,7 +22,7 @@ import sys
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
-from arb.config import CONFIG_DIR, load_risk
+from arb.config import PLATFORM_FAMILIES, PLATFORM_VENUE
 from arb.hosted.fake_okx import WS_URL
 from arb.items.contracts import is_hosted
 from arb.rehearsal import REHEARSAL, refuse_outside_rehearsal
@@ -41,8 +41,6 @@ log = logging.getLogger(__name__)
 OKX_ENV = "OKX_ENV"
 # The only hosts hosted code reaches: OKX's REST and WebSocket endpoints, demo's included.
 OKX_HOSTS = ("www.okx.com", "ws.okx.com", "wspap.okx.com")
-# The risk file every hosted strategy runs under; its parameter page sets limits below it.
-RISK_FILE = "risk.yaml"
 
 
 class HostedLauncher:
@@ -235,18 +233,9 @@ class HostedLauncher:
         self._said.pop(strategy, None)
         shutil.rmtree(self._base / strategy, ignore_errors=True)
 
-    def restart_warden(self, strategy: str) -> bool:
-        """After a resume: the warden starts again and reads the resumed state, while the code
-        keeps running; False when the strategy has no warden here."""
-        name = f"{strategy}/warden"
-        if name not in self._supervisor.of(strategy):
-            return False
-        self._supervisor.restart(name)
-        return True
-
 
 def read_key_env(read_keys: ReadKeys | None, strategy: Strategy) -> dict[str, str]:
-    """What a strategy's process is handed of its keys: its read-only key, for the gate's own
+    """What a strategy's process is handed of its keys: its read-only key, for the warden's own
     reads and the code's market data; nothing while it has none in use."""
     key = None if read_keys is None else read_keys.read_key(strategy)
     if key is None:
@@ -259,10 +248,9 @@ def read_key_env(read_keys: ReadKeys | None, strategy: Strategy) -> dict[str, st
 
 
 def node_terms() -> dict[str, str]:
-    """The venue and option families of the risk file every hosted strategy runs under, for
-    its node to load: the code cannot read the release's config (`sandbox`)."""
-    limits = load_risk(CONFIG_DIR / RISK_FILE).limits
-    return {"HOSTED_VENUE": limits.venue, "HOSTED_FAMILIES": ",".join(limits.allowed_families)}
+    """The venue and option families the platform offers, for the code's node to load: the
+    code cannot read the release's config (`sandbox`)."""
+    return {"HOSTED_VENUE": PLATFORM_VENUE, "HOSTED_FAMILIES": ",".join(PLATFORM_FAMILIES)}
 
 
 CA = "venue-ca.pem"

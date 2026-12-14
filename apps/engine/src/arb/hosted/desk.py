@@ -4,19 +4,20 @@ A hosted strategy's code, or a remote strategy's agent, sends order requests
 (contracts/schemas/order_request.schema.json). The desk runs in the strategy's trusted
 process (the warden of a hosted strategy, the host of a remote one), the process that holds
 its item key; it turns each request into an `OrderIntent` for that strategy's
-`OrderRouter`, so the order passes the same gate as any other and is signed there. What sent
-the request never holds the gate, the router or the key.
+`OrderRouter`, where it is signed for the signing machine and waits for the human's passkey.
+What sent the request never holds the router or the key.
 
-The risk layer takes sell-to-open and buy-to-close only: an agent strategy can sell options,
-reprice what it sold, buy them back and cancel, and nothing else.
+The order request contract takes sell-to-open and buy-to-close only: an agent strategy can
+sell options, reprice what it sold, buy them back and cancel, and nothing else. The desk
+judges no risk limit (#86).
 
 A request is not stored anywhere: it is the order's first state. The item written for it
 carries its request id, and the item store takes one item per strategy and request id. So
 the desk looks the item up before it acts. An item found is the answer, whatever restarted
-in between, and nothing is placed twice. None found, the gate judges the request now and
-the item is written. While the item store does not answer, nothing is placed and the caller
-is told to send the same request again. What the gate refuses leaves nothing behind but a
-risk event, and the same request id sent again is judged again.
+in between, and nothing is placed twice. None found, the item is written now. While the item
+store does not answer, nothing is placed and the caller is told to send the same request
+again. What the desk refuses leaves nothing behind, and the same request id sent again is
+judged again.
 
 What became of an order is read the same way: the item by its request id, and the signing
 machine's receipts for it.
@@ -233,12 +234,12 @@ class OrderDesk:
         contract = self._contract(order["instrument"])
         if contract is None:
             return Outcome(rid, "refused", f"{order['instrument']} is not a listed option")
-        # The risk layer takes sell opens and buy closes only; anything else it refuses. A
-        # close names no open: the gate and the signer hold it to the position the venue holds.
+        # The contract takes sell opens and buy closes only; anything else is refused. A
+        # close names no open: the signer holds it to the position the venue holds.
         intent = Intent.SELL_OPEN if kind == "open" else Intent.BUY_CLOSE
         side = "sell" if kind == "open" else "buy"
         if order["side"] != side:
-            return Outcome(rid, "refused", f"the risk layer allows only {side} here")
+            return Outcome(rid, "refused", f"an order request allows only {side} here")
         routed = self._router.submit(
             self._intent(
                 rid, rid, intent, contract, Decimal(order["size"]), Decimal(order["price"])
@@ -248,7 +249,7 @@ class OrderDesk:
         return _outcome(rid, routed)
 
     def _reprice(self, rid: str, parent: _Open, price: Decimal) -> Outcome:
-        # Checked by the gate as the order it replaces, at the new price, in the same cycle.
+        # The order it replaces, at the new price, in the same cycle.
         intent = self._intent(
             rid,
             parent.request_id,
@@ -366,5 +367,5 @@ def _same(action: Mapping[str, Any], written: Mapping[str, Any]) -> bool:
 
 def _outcome(rid: str, routed: Routed | Rejection) -> Outcome:
     if isinstance(routed, Rejection):
-        return Outcome(rid, "refused", f"risk gate: {routed.rule}: {routed.detail}")
+        return Outcome(rid, "refused", f"{routed.rule}: {routed.detail}")
     return Outcome(rid, "submitted", "dry run" if routed.dry_run else "", routed.order_id)

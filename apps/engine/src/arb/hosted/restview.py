@@ -1,8 +1,8 @@
-"""What the warden's gate reads, straight from the venue with the strategy's read-only key.
+"""What the warden reads, straight from the venue with the strategy's read-only key.
 
-The gate trusts nothing the strategy computed, and a hosted strategy's own process is not
-trusted at all: the warden reads positions, equity, quotes and contract terms itself. Reads
-are kept for a few seconds so one gate check does not ask the venue the same thing twice.
+The warden trusts nothing the strategy computed for what it reports and closes: it reads
+positions, equity, quotes and contract terms itself. Reads are kept for a few seconds so one
+round does not ask the venue the same thing twice.
 """
 
 from __future__ import annotations
@@ -81,7 +81,7 @@ class RestRiskView:
         return replace(quote, contract=self._with_suffix(contract))
 
     def index_ts(self) -> datetime | None:
-        # The venue answered for the index just now; a failure raises and the gate refuses.
+        # The venue answered for the index just now; a failure raises.
         self._fresh(("index", self._family), lambda: self._venue.index_price(self._family))
         return self._now()
 

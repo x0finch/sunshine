@@ -15,7 +15,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 
 from arb.supervisor import passkey
 from arb.supervisor.intake import KeyRequestRow
-from arb.supervisor.procs import CHILD_HOME, CRASH_LIMIT, PRIVATE_ENV, Supervisor, child_env
+from arb.supervisor.procs import CHILD_HOME, PRIVATE_ENV, Supervisor, child_env
 from arb.supervisor.secrets import Row, SecretStore
 
 NOW = datetime(2026, 12, 8, 9, 0, tzinfo=UTC)
@@ -117,18 +117,7 @@ class FakeProcess:
         return self.code or 0
 
 
-class Halts:
-    def __init__(self) -> None:
-        self.states: dict[str, str] = {}
-
-    def halted(self, strategy: str) -> bool:
-        return self.states.get(strategy) == "HALTED"
-
-    def halt(self, strategy: str, reason: str) -> None:
-        self.states[strategy] = "HALTED"
-
-
-def test_restarts_with_backoff_then_halts_until_a_human_resumes() -> None:
+def test_a_child_that_keeps_exiting_is_started_again_every_few_minutes() -> None:
     now = [NOW]
     started: list[tuple[Sequence[str], Mapping[str, str]]] = []
     procs: list[FakeProcess] = []
@@ -138,8 +127,8 @@ def test_restarts_with_backoff_then_halts_until_a_human_resumes() -> None:
         procs.append(FakeProcess())
         return procs[-1]
 
-    halts, said = Halts(), []
-    sup = Supervisor(halts, lambda: now[0], spawn, said.append)
+    said: list[str] = []
+    sup = Supervisor(lambda: now[0], spawn, said.append)
     sup.add("S", ["run"], lambda: {"K": "v"})
     sup.tick()
     assert len(started) == 1
@@ -149,24 +138,16 @@ def test_restarts_with_backoff_then_halts_until_a_human_resumes() -> None:
     now[0] += timedelta(seconds=5)
     sup.tick()
     assert len(started) == 2
-    for _ in range(CRASH_LIMIT - 1):
-        assert not halts.halted("S")
+    # Nothing halts it: there is no engine state to halt (#86); it backs off to five minutes.
+    for _ in range(10):
         procs[-1].code = 1
         sup.tick()
         now[0] += timedelta(minutes=5)
         sup.tick()
-    assert halts.halted("S")
-    # The operator hears of every exit, and of the halt.
+    assert len(started) == 12
     assert said[0] == "⚠️ <b>S</b> 进程退出（代码 1），5 秒后重启"
-    assert said[-1] == f"🛑 <b>S</b> 进程 {CRASH_LIMIT} 次退出，已停机（S），需在服务器上人工恢复"
-    assert len(said) == CRASH_LIMIT
-    count = len(started)
-    now[0] += timedelta(hours=1)
-    sup.tick()
-    assert len(started) == count
-    halts.states["S"] = "ACTIVE"
-    sup.tick()
-    assert len(started) == count + 1
+    waits = [int(s.rsplit("，", 1)[1].removesuffix(" 秒后重启")) for s in said]
+    assert max(waits) == 300 and len(said) == 11
 
 
 def test_waits_for_a_key_and_restarts_on_a_key_change() -> None:
@@ -177,7 +158,7 @@ def test_waits_for_a_key_and_restarts_on_a_key_change() -> None:
         return procs[-1]
 
     key: list[dict[str, str] | None] = [None]
-    sup = Supervisor(Halts(), lambda: NOW, spawn)
+    sup = Supervisor(lambda: NOW, spawn)
     sup.add("S", ["run"], lambda: key[0])
     sup.tick()
     assert procs == []
@@ -219,7 +200,7 @@ def test_taking_a_hosted_strategy_off_stops_its_code_before_its_warden(tmp_path:
             stopped.append(self.name)
             super().terminate()
 
-    sup = Supervisor(Halts(), lambda: NOW, lambda cmd, env: Named(cmd[0]))
+    sup = Supervisor(lambda: NOW, lambda cmd, env: Named(cmd[0]))
     # Started in the order the launcher starts them: proxy, warden, then the code.
     for name in ("Agent-001/egress", "Agent-001/warden", "Agent-001"):
         sup.add(name, [name], lambda: {}, "Agent-001")

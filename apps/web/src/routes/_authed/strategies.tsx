@@ -20,7 +20,7 @@ import { TemplateFormView } from "@/components/template-form";
 import { agentLabel } from "@/lib/enable-row";
 import { modeOf } from "@/lib/manifest";
 import { ENV_LABEL } from "@/lib/env";
-import { buildEngineResume, buildSignerResume, type Resume } from "@/lib/resume";
+import { buildSignerResume, type Resume } from "@/lib/resume";
 import {
   listAgentStrategies,
   listResumable,
@@ -93,7 +93,7 @@ type Open =
   | { view: "tightened"; rows: TightenedRow[] }
   | { view: "sent"; title: string; code: string; rows: [string, string][] };
 
-/** One thing the engine or the signer has tightened, and the resume a human can sign for it. */
+/** What the signer has tightened, and the resume a human can sign for it. */
 interface TightenedRow {
   key: string;
   name: string;
@@ -104,42 +104,14 @@ interface TightenedRow {
   open: Extract<Open, { view: "resume" }> | null;
 }
 
-const TIGHTENED: Record<string, [string, Tone]> = {
-  HALTED: ["已停止交易", "danger"],
-  REDUCING: ["只减仓", "warning"],
-  tighten_only: ["只减仓", "warning"],
-};
-
 /**
- * What the engine and the signer have tightened, with the reason they gave. Only a human's
- * passkey moves either back; the dialog names the state and reason the page shows, so a resume
- * signed for an older one is refused.
+ * What the signer has tightened, with the reason it gave. Only a human's passkey moves it back;
+ * the dialog names the reason the page shows, so a resume signed for an older one is refused.
+ * The engine keeps no trading state of its own since #86.
  */
-function tightenedRows(resumable: Resumable, nameOf: (id: string) => string): TightenedRow[] {
-  const { engine, signer } = resumable;
+function tightenedRows(resumable: Resumable): TightenedRow[] {
+  const { signer } = resumable;
   const rows: TightenedRow[] = [
-    ...engine.map((t): TightenedRow => {
-      const name = t.strategy === "*" ? "全部策略" : nameOf(t.strategy);
-      const [word, tone] = TIGHTENED[t.state] ?? [t.state, "warning" as Tone];
-      return {
-        key: `resume:${t.strategy}`,
-        name,
-        word,
-        tone,
-        reason: t.reason,
-        button: "恢复交易",
-        open: {
-          view: "resume",
-          key: `resume:${t.strategy}`,
-          name,
-          state: word,
-          tone,
-          reason: t.reason,
-          button: "用通行密钥恢复交易",
-          build: () => buildEngineResume(t.strategy, t.state, t.reason),
-        },
-      };
-    }),
     ...(signer?.state === "tighten_only"
       ? [
           {
@@ -456,8 +428,7 @@ function Strategies() {
   const action = useAction();
   const [open, setOpen] = useState<Open | null>(null);
   const [panel, setPanel] = useState<string | null>(null);
-  const named = new Map(agents.map((a) => [a.strategy.id, a.strategy.name ?? a.strategy.id]));
-  const tightened = tightenedRows(resumable, (id) => named.get(id) ?? id);
+  const tightened = tightenedRows(resumable);
 
   const lists: Record<Tab, AgentStrategy[]> = {
     running: agents.filter((a) => strategyList(a.strategy) === "running"),

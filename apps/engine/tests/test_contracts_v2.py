@@ -13,15 +13,15 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from arb.items.codec import body_hash, client_order_id, seal
 from arb.items.contracts import (
     bundle_problems,
+    command_request_problems,
     is_hosted,
     key_id,
     library_key_problems,
     library_status_problems,
-    limit_change_problems,
     manifest_problems,
     opened_key_problem,
     order_request_problems,
-    pause_request_problems,
+    panel_problems,
     registration_problems,
     resume_problems,
     subaccount_uid_problem,
@@ -88,32 +88,32 @@ def test_an_invalid_bundle_is_refused(case: dict[str, Any]) -> None:
     assert validator("code_bundle").is_valid(bundle) == (case["by"] == "code")
 
 
-PAUSE_REQUESTS = load("pause_request.json")
+COMMAND_REQUESTS = load("command_request.json")
 
 
-@named(PAUSE_REQUESTS["valid"])
-def test_a_valid_pause_request_is_accepted(case: dict[str, Any]) -> None:
-    assert pause_request_problems(case["pause_request"]) == []
+@named(COMMAND_REQUESTS["valid"])
+def test_a_valid_command_press_is_accepted(case: dict[str, Any]) -> None:
+    assert command_request_problems(case["command_request"]) == []
 
 
-@named(PAUSE_REQUESTS["invalid"])
-def test_an_invalid_pause_request_is_refused(case: dict[str, Any]) -> None:
-    assert pause_request_problems(case["record"]) != []
-    assert validator("pause_request").is_valid(case["record"]) == (case["by"] == "code")
+@named(COMMAND_REQUESTS["invalid"])
+def test_an_invalid_command_press_is_refused(case: dict[str, Any]) -> None:
+    assert command_request_problems(case["record"]) != []
+    assert validator("command_request").is_valid(case["record"]) == (case["by"] == "code")
 
 
-LIMIT_CHANGES = load("limit_change.json")
+PANELS = load("panel.json")
 
 
-@named(LIMIT_CHANGES["valid"])
-def test_a_valid_limit_change_is_accepted(case: dict[str, Any]) -> None:
-    assert limit_change_problems(case["limit_change"]) == []
+@named(PANELS["valid"])
+def test_a_valid_panel_is_accepted(case: dict[str, Any]) -> None:
+    assert panel_problems(case["panel"]) == []
 
 
-@named(LIMIT_CHANGES["invalid"])
-def test_an_invalid_limit_change_is_refused(case: dict[str, Any]) -> None:
-    assert limit_change_problems(case["record"]) != []
-    assert validator("limit_change").is_valid(case["record"]) == (case["by"] == "code")
+@named(PANELS["invalid"])
+def test_an_invalid_panel_is_refused(case: dict[str, Any]) -> None:
+    assert panel_problems(case["record"]) != []
+    assert validator("panel").is_valid(case["record"]) == (case["by"] == "code")
 
 
 RESUMES = load("resume.json")
