@@ -23,6 +23,7 @@ from arb.items.contracts import (
     order_request_problems,
     panel_problems,
     registration_problems,
+    report_problems,
     resume_problems,
     subaccount_uid_problem,
     validator,
@@ -114,6 +115,20 @@ def test_a_valid_panel_is_accepted(case: dict[str, Any]) -> None:
 def test_an_invalid_panel_is_refused(case: dict[str, Any]) -> None:
     assert panel_problems(case["record"]) != []
     assert validator("panel").is_valid(case["record"]) == (case["by"] == "code")
+
+
+REPORTS = load("report.json")
+
+
+@named(REPORTS["valid"])
+def test_a_valid_report_is_accepted(case: dict[str, Any]) -> None:
+    assert report_problems(case["report"]) == []
+
+
+@named(REPORTS["invalid"])
+def test_an_invalid_report_is_refused(case: dict[str, Any]) -> None:
+    assert report_problems(case["record"]) != []
+    assert validator("report").is_valid(case["record"]) == (case["by"] == "code")
 
 
 RESUMES = load("resume.json")

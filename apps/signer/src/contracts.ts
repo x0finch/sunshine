@@ -140,6 +140,52 @@ export interface CommandReply {
   inline_keyboard?: PanelButton[][];
 }
 
+/** How a surface formats a value: `percent` is a fraction, `duration` seconds, `time` Unix seconds. */
+export type ValueKind = "count" | "amount" | "price" | "percent" | "ratio" | "duration" | "time";
+
+export interface ReportValue {
+  value: number;
+  kind: ValueKind;
+  unit?: string;
+}
+
+export interface ReportFigure extends ReportValue {
+  name: string;
+}
+
+export interface ReportPosition {
+  instrument: string;
+  side: "long" | "short";
+  size: ReportValue;
+  expires_at?: string;
+  note?: string;
+}
+
+/** A markdown detail uses bold, code, links and line breaks; a time is written `{at: <UTC>}`. */
+export interface ReportDetail {
+  format: "plain" | "markdown";
+  text: string;
+}
+
+/** What a strategy reports of itself (report.schema.json), in Chinese. */
+export interface Report {
+  version: 1;
+  summary: string;
+  state?: string;
+  next_at?: string | null;
+  positions?: ReportPosition[];
+  pnl?: ReportFigure[];
+  metrics?: ReportFigure[];
+  details?: ReportDetail[];
+}
+
+const isReportSchema = validator<Report>("report");
+
+/** Empty when a strategy's report is well formed and within its caps. */
+export function reportProblems(r: unknown): string[] {
+  return isReportSchema(r) ? [] : [errors(isReportSchema)];
+}
+
 const isPanelSchema = validator<Panel>("panel");
 const isReplySchema = validator<CommandReply>("panel#/$defs/reply");
 
@@ -320,5 +366,6 @@ export const schemaAccepts = {
   resume: (r: unknown) => isResumeSchema(r),
   command_request: (r: unknown) => isCommandRequestSchema(r),
   panel: (p: unknown) => isPanelSchema(p),
+  report: (r: unknown) => isReportSchema(r),
   library_key: (r: unknown) => isLibraryKeySchema(r),
 };
