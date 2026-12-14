@@ -148,7 +148,7 @@ async function enableWithKeys(page, env, account) {
   // The trade key by its name; the read-only keys offered are those of its subaccount.
   const choose = async (label, name) => {
     // beUI's select opens from a button that has a listbox popup.
-    await page.locator(`[aria-haspopup="listbox"][aria-label="${label}"]`).click();
+    await page.getByRole("group", { name: label }).locator('[aria-haspopup="listbox"]').click();
     await page.getByRole("option", { name, exact: true }).click();
   };
   await choose("交易密钥", `${account} 交易`);

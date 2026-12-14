@@ -30,18 +30,21 @@ function KeySelect(props: {
 }) {
   if (props.keys.length === 0) return <span className="text-neg">{props.missing}</span>;
   return (
-    <Select value={props.value ?? undefined} onValueChange={props.onChange}>
-      <SelectTrigger className="w-full" aria-label={props.label}>
-        <SelectValue placeholder="选择密钥" />
-      </SelectTrigger>
-      <SelectContent>
-        {props.keys.map((k) => (
-          <SelectItem key={k.keyId} value={k.keyId}>
-            {keyName(k)}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
+    // beUI's trigger takes no aria-label, so the group carries the name.
+    <div role="group" aria-label={props.label}>
+      <Select value={props.value ?? undefined} onValueChange={props.onChange}>
+        <SelectTrigger className="w-full">
+          <SelectValue placeholder="选择密钥" />
+        </SelectTrigger>
+        <SelectContent>
+          {props.keys.map((k) => (
+            <SelectItem key={k.keyId} value={k.keyId}>
+              {keyName(k)}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
   );
 }
 

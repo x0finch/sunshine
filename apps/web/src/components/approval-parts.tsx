@@ -10,6 +10,7 @@ import {
   BreadcrumbSeparator,
 } from "@sunshine/ui/components/motion/breadcrumb";
 import { cn } from "@sunshine/ui/lib/utils";
+import { BarChart3 } from "@sunshine/ui/icons";
 import { Link, type LinkProps } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { ago } from "@/lib/ago";
@@ -116,7 +117,8 @@ export function Who(props: {
           props.actor === "human" && "bg-foreground text-background",
         )}
       >
-        {letter}
+        {/* A name's first letter can be a digit's neighbour ("30 日均线…" gives 日), so a strategy shows a mark of its own. */}
+        {props.actor === "strategy" ? <BarChart3 aria-hidden className="size-4" /> : letter}
       </AvatarFallback>
       {props.badge !== undefined && (
         <AvatarBadge className="-right-1 -bottom-1 size-5 bg-background text-muted-foreground [&_span]:size-4">
