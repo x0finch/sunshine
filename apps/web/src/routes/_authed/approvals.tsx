@@ -26,6 +26,7 @@ import {
 import type { HeldItem } from "@/lib/server/tables";
 import { useAction } from "@/lib/use-action";
 import { head } from "@/lib/titles";
+import { waits } from "@/lib/waiting";
 
 type Tab = "orders" | "strategies";
 
@@ -167,6 +168,7 @@ function Pending() {
 
   // What still needs the human comes first; versions a newer one replaced follow, dimmed.
   const requestRows = requests
+    .filter((r) => !r.live && !r.rejected)
     .map((r) => ({ r, one: rows.get(r.manifest) }))
     .sort((a, b) => Number(a.one?.state === "已过期") - Number(b.one?.state === "已过期"));
   const strategyRows = requestRows.map(({ r, one }) => {
@@ -194,9 +196,7 @@ function Pending() {
       dim: state === "已过期",
     });
   });
-  const waitingVersions = requests.filter(
-    (r) => r.latest || r.approvedManifest === r.manifest,
-  ).length;
+  const waitingVersions = requests.filter(waits).length;
   // With no tab named, it opens on what waits: orders first, then versions.
   const tab: Tab = asked ?? (items.length === 0 && waitingVersions > 0 ? "strategies" : "orders");
 
