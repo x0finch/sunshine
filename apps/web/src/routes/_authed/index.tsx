@@ -33,23 +33,25 @@ import {
   listEnableRequests,
   listPending,
   listRecentOrders,
+  listStrategyNames,
 } from "@/lib/server/console-fns";
 import { TODAY_NOTE, when } from "@/lib/run-history";
 import { head } from "@/lib/titles";
 import { soft, STALE_SECS } from "@/lib/soft";
 import { useRefresh } from "@/lib/use-refresh";
-import { overtaken } from "@/lib/waiting";
+import { waits } from "@/lib/waiting";
 
 export const Route = createFileRoute("/_authed/")({
   loader: async () => {
     // The board itself is the page; the rest are blocks that may fail on their own.
-    const [facts, items, requests, recent] = await Promise.all([
+    const [facts, items, requests, recent, names] = await Promise.all([
       getRunBoard(),
       soft(listPending()),
       soft(listEnableRequests()),
       soft(listRecentOrders({ data: undefined })),
+      soft(listStrategyNames()),
     ]);
-    return { facts, items, requests, recent };
+    return { facts, items, requests, recent, names };
   },
   head,
   pendingComponent: BoardPending,
@@ -67,7 +69,7 @@ function sorted(rows: RunRow[], sort: Sort, up: boolean): RunRow[] {
   if (sort === "needs") return rows;
   const key = (r: RunRow): number | string =>
     sort === "name"
-      ? r.id
+      ? r.name
       : sort === "today"
         ? (r.today ?? Number.POSITIVE_INFINITY)
         : (r.heartbeat.ageSecs ?? Number.POSITIVE_INFINITY);
@@ -97,7 +99,8 @@ function Positions(props: { row: RunRow }) {
 const signed = (contracts: string) => (Number(contracts) > 0 ? `+${contracts}` : contracts);
 
 function RunBoard() {
-  const { facts, items, requests, recent } = Route.useLoaderData();
+  const { facts, items, requests, recent, names } = Route.useLoaderData();
+  const nameOf = (id: string) => names?.[id]?.name ?? id;
   const navigate = useNavigate();
   const [sort, setSort] = useState<{ by: Sort; up: boolean }>({ by: "needs", up: true });
   useRefresh();
@@ -108,10 +111,13 @@ function RunBoard() {
   const waiting = needs(board, {
     orders: (items ?? []).map((item) => ({
       id: item.id,
-      title: pendingRow(item).text,
+      title: pendingRow(
+        item,
+        typeof item.body.strategy === "string" ? nameOf(item.body.strategy) : undefined,
+      ).text,
       at: item.submittedAt,
     })),
-    versions: (requests ?? []).filter((r) => !overtaken(r)).length,
+    versions: (requests ?? []).filter(waits).length,
   });
   const open = (to: Need["to"]) => {
     if (to.kind === "approve") void navigate({ to: "/approve/$id", params: { id: to.id } });
@@ -161,7 +167,7 @@ function RunBoard() {
     dot: REFUSED.has(o.status) ? "bad" : "none",
     title: (
       <>
-        <span className="font-mono">{o.strategy}</span>
+        <span>{nameOf(o.strategy)}</span>
         {` ${trade(o)}`}
         {o.instrument !== null && (
           <span className="font-mono">{` ${shortInstrument(o.instrument)}`}</span>
@@ -247,7 +253,9 @@ function RunBoard() {
                       return (
                         <Tr key={r.id} className={cn("lg:min-h-16", TIGHT)}>
                           <Td className={PHONE.title}>
-                            <RowOpen onOpen={() => open({ kind: "run", id: r.id })}>{r.id}</RowOpen>
+                            <RowOpen onOpen={() => open({ kind: "run", id: r.id })}>
+                              {r.name}
+                            </RowOpen>
                           </Td>
                           <Td className={PHONE.hidden}>
                             <EnvBadge env={r.env} />
@@ -282,7 +290,7 @@ function RunBoard() {
                               <Sparkline
                                 className="w-full"
                                 data={r.trend}
-                                label={`${r.id} 7 天权益`}
+                                label={`${r.name} 7 天权益`}
                                 color="var(--chart-1)"
                                 height={24}
                               />
@@ -453,7 +461,7 @@ function PhoneRow(props: { row: RunRow; onOpen: () => void }) {
             onClick={props.onOpen}
             className="truncate text-left text-base font-semibold outline-none after:absolute after:-inset-3 after:rounded-2xl focus-visible:after:outline-2 focus-visible:after:outline-ring"
           >
-            {r.id}
+            {r.name}
           </button>
           <EnvBadge env={r.env} />
         </div>
@@ -476,7 +484,7 @@ function PhoneRow(props: { row: RunRow; onOpen: () => void }) {
           <Sparkline
             className="w-full"
             data={r.trend}
-            label={`${r.id} 7 天权益`}
+            label={`${r.name} 7 天权益`}
             color="var(--chart-1)"
             height={20}
           />

@@ -68,6 +68,24 @@ describe("the run board", () => {
     expect(board.figures).toMatchObject({ running: 3, total: 4, notActive: 2, equity: 400 });
   });
 
+  test("calls each strategy by its name, in its row and in what needs you", () => {
+    const board = runBoard({
+      strategies: [
+        live("SmaStrike-001", { name: "30 日均线卖期权" }),
+        live("Grid-002", { name: "网格" }),
+        live("Plain-003"),
+      ],
+      accounts: [account("SmaStrike-001", 1), account("Grid-002", 1), account("Plain-003", 1)],
+      tightened: [{ strategy: "SmaStrike-001", state: "HALTED", reason: "reconciliation" }],
+      ordersToday: {},
+      now: NOW,
+    });
+    expect(board.rows.map((r) => r.name)).toEqual(["30 日均线卖期权", "Plain-003", "网格"]);
+    expect(needs(board, { orders: [], versions: 0 }).map((n) => n.title)).toEqual([
+      "30 日均线卖期权 已停止交易，reconciliation",
+    ]);
+  });
+
   test("a host is silent after two publish intervals without a word", () => {
     const at = (secs: number) =>
       runBoard({

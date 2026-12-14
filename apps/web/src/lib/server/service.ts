@@ -1134,7 +1134,7 @@ export class ConsoleService {
           Date.parse(a.ts) > now.getTime() ||
           sampled(a.strategy),
       );
-    const [strategies, tightened, ordersToday, opening, trend] = await Promise.all([
+    const [strategies, tightened, ordersToday, opening, trend, names] = await Promise.all([
       Promise.all(agents.map((s) => this.live(s))).then((all) =>
         all.filter((l, i) => agents[i].enabled || l.held),
       ),
@@ -1152,9 +1152,10 @@ export class ConsoleService {
         () => this.t.equitySince(week, RANGES["7d"].step),
         (points) => has(week, (id) => points.some((p) => p.strategy === id)),
       ),
+      this.names(),
     ]);
     return {
-      strategies,
+      strategies: strategies.map((l) => ({ ...l, name: names[l.id]?.name ?? l.id })),
       accounts,
       tightened,
       ordersToday,

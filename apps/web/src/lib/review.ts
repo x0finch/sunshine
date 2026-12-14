@@ -61,6 +61,12 @@ export interface StrategyDetail {
   }[];
 }
 
+/** A version as a person reads it: "v3", its place in the strategy's submissions. */
+export function versionLabel(s: Pick<StrategyDetail, "versions">, hash: string): string {
+  const at = s.versions.findIndex((v) => v.hash === hash);
+  return at === -1 ? "未知版本" : `v${at + 1}`;
+}
+
 /** What the server gave for one manifest version; nothing in it is trusted as it comes. */
 export interface ReviewInput {
   manifest: StoredManifest;

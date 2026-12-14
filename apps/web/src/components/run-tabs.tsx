@@ -44,6 +44,8 @@ export function RunTabs(props: { id: string; current: Tab; version?: string | nu
  */
 export function RunHead(props: {
   id: string;
+  /** What a person calls it; the id when it has no name. */
+  name?: string;
   current: Tab;
   /** Where it trades; shown beside its name. */
   env?: Env;
@@ -55,7 +57,7 @@ export function RunHead(props: {
     <div className="flex flex-col gap-8">
       <div className="flex min-h-10 flex-wrap items-center justify-between gap-x-6 gap-y-3">
         <div className="flex min-w-0 items-center gap-4">
-          <h1 className="min-w-0 truncate font-mono text-lg font-semibold">{props.id}</h1>
+          <h1 className="min-w-0 truncate text-lg font-semibold">{props.name ?? props.id}</h1>
           {props.env !== undefined && <EnvBadge env={props.env} />}
           {props.state}
         </div>
