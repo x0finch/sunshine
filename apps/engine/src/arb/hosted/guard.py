@@ -155,6 +155,15 @@ class ForcedClose:
             )
             self._ended_at = now
             return
+        if routed.dry_run:
+            # Nothing reached the signer, so no receipt will ever end it: say what it would have
+            # bought back and end here, or the strategy's orders stay refused for good.
+            self._events.alert(
+                f"forced close done (dry run, nothing placed): {self.reason}; would have "
+                f"bought back {contracts} {position.contract.instrument_id} at {price}"
+            )
+            self.reason, self._ended_at, self._said = None, None, {}
+            return
         self._working = _Working(routed.order_id, position.contract, price, contracts, now)
 
     def _say(self, key: str, text: str, now: datetime) -> None:

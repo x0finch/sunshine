@@ -1067,6 +1067,19 @@ def test_a_close_asked_by_the_strategys_command_buys_back_every_short_at_the_ask
     assert len(tables.items) == 5
 
 
+def test_a_close_asked_in_a_dry_run_ends_and_leaves_the_strategys_orders_free(
+    world: FakeWorld,
+) -> None:
+    tables = MemoryItemTables()
+    p = _process(world, tables, dry_run=True)
+    p.broker.refresh()
+    world.fill(PUT, Decimal(-1))
+    _close_all(p)
+    assert p.events.alerts[-1].startswith("forced close done (dry run, nothing placed)")
+    assert not p.guard.forced.active
+    assert p.desk.handle(_request("close-0001", _close())).status == "submitted"
+
+
 def test_a_close_left_unfilled_follows_the_ask_or_the_mark_when_nobody_offers(
     world: FakeWorld,
 ) -> None:
