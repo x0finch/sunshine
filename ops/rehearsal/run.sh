@@ -2,7 +2,7 @@
 # Local rehearsal of the whole v2 path, every component as its own process and DB role:
 # fake OKX, console, a human with a virtual passkey, supervisor (with each strategy's warden and
 # confined node as its children), signer. The console and the engine share no port: they hand
-# over through the main database and the item store only (decision D12).
+# over through the main database and the item store only.
 #
 # Needs: Docker, Node 26 with Playwright's Chromium, and a scratch PostgreSQL superuser URL:
 #   docker build -t sunshine-signer -f apps/signer/Dockerfile .
@@ -39,7 +39,7 @@ set -a; . "$S/keys.env"; set +a
 echo "work directory: $S"
 pkill -f "fake-okx.mjs"; docker rm -f sim-web sim-sup sim-signer >/dev/null 2>&1; sleep 1
 for d in itemsim mainsim signersim; do psql -q $PG/postgres -c "DROP DATABASE IF EXISTS $d" -c "CREATE DATABASE $d" 2>/dev/null; done
-# The same script the Release workflow runs (#50); the URLs it hands out are the only
+# The same script the Release workflow runs; the URLs it hands out are the only
 # passwords the components get.
 DBURLS=$S/db-urls.txt; rm -f $DBURLS
 # Every statement is logged, so the report can show no generated password reaches the server.

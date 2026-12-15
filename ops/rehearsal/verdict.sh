@@ -72,7 +72,7 @@ has '^  dark mode \(#72\) run page: .*readable: yes$' \
 has '^review requests told on Telegram: ([1-9][0-9]*) requests, \1 told once each with their review link, 0 not$' \
   "a review request was not told on Telegram exactly once with its link to the console"
 has "^signer's link to the console's approval page: on$" "the signer started without the console's URL"
-# The lifecycle (#93): a strategy starts on its approval and runs from its first heartbeat; a
+# The lifecycle: a strategy starts on its approval and runs from its first heartbeat; a
 # crash restarts it after its backoff; a newer version restarts it on that version; a take-off
 # stops it.
 has '^  SmaStrike-001: draft>starting\(approved\) starting>running\(heartbeat\)' \

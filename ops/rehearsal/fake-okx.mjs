@@ -32,7 +32,7 @@ const EQUITY = { sma: "0.01" };
 // venue suffix: a stand-in that accepted any id let such a bug through once.
 const UNKNOWN = { code: "51001", msg: "Instrument ID does not exist", data: [] };
 // The position the old app left on the seller's subaccount: one put sold before the seller
-// started from its template, which takes it over on its first start (#77).
+// started from its template, which takes it over on its first start.
 positions.set("sma", new Map([[OPTIONS[0], -1]]));
 
 const option = (instId) => ({

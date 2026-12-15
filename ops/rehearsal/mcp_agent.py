@@ -100,7 +100,7 @@ def submit(request: dict[str, Any]) -> tuple[bool, Any]:
 
 
 def manifest(strategy: str, mode: str, code: dict[str, Any] | None) -> dict[str, Any]:
-    """Name, title, description and, for a hosted strategy, its code: nothing else (#77)."""
+    """Name, title, description and, for a hosted strategy, its code: nothing else."""
     m: dict[str, Any] = {
         "version": 2,
         "type": "strategy_manifest",
@@ -202,8 +202,8 @@ def main() -> None:
         f" ({reused.get('detail') if isinstance(reused, dict) else ''})"
     )
 
-    # A close of what is held goes through, signed by the human like any order (#77). The
-    # platform judges no order since #86; the signer's own floor (a close never passes the
+    # A close of what is held goes through, signed by the human like any order. The
+    # platform judges no order; the signer's own floor (a close never passes the
     # venue's position) is proved by its unit tests.
     def close(rid: str, size: str) -> dict[str, Any]:
         return order(
@@ -269,7 +269,7 @@ def main() -> None:
     (WORK / "agent-orders-done").write_text("done")
 
     # A newer version of the remote strategy, which the human approves: its host is stopped
-    # and started again on it (#93).
+    # and started again on it.
     newer = {**manifest(REMOTE, "remote", None), "description": "The rehearsal's second version."}
     error, out = call("submit_manifest", manifest=newer)
     newer_hash = out["hash"] if not error else ""
