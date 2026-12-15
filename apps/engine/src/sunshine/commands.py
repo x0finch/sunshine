@@ -52,6 +52,7 @@ __all__ = [
     "Command",
     "Commands",
     "Reply",
+    "Status",
     "close_all",
     "opens_paused",
     "pause_opens",
@@ -103,6 +104,17 @@ class Reply:
         if self.buttons:
             out["inline_keyboard"] = _keyboard(self.buttons)
         return out
+
+
+@dataclass(frozen=True)
+class Status:
+    """A status line, from before strategies reported themselves (#92). Kept because a bundle
+    approved then imports it, and a platform upgrade must never stop an approved strategy
+    starting; the platform no longer shows these lines, so `status_lines` is not called."""
+
+    label: str
+    text: str | None = None
+    at: datetime | None = None
 
 
 def utc(at: datetime) -> str:
