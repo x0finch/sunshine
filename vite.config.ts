@@ -25,7 +25,6 @@ export default defineConfig({
     // Prose and the Python engine keep their own formatting.
     ignorePatterns: [
       "apps/engine/**",
-      "docs/**",
       "ops/**",
       "**/*.md",
       "**/drizzle/**",

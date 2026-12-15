@@ -6,7 +6,6 @@
 **/.vite
 .git
 .github
-docs
 ops
 **/.env
 **/.env.*
