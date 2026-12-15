@@ -5,6 +5,8 @@
 // cached at all, so a deploy can leave nothing stale behind. Only page navigations are handled;
 // requests to /api/ (sign-in, the MCP endpoint), server functions and assets go straight to the
 // network, untouched.
+// To retire it, ship one here that calls self.registration.unregister(): browsers keep the last
+// worker they were given, so deleting this file leaves it running.
 const SHELL_AFTER_MS = 1500;
 // After the server has answered, a slow page is only slow: it is not answered with the shell.
 const AWAKE_MS = 30_000;
