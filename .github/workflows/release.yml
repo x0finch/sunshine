@@ -4,7 +4,12 @@ name: Release
 # component role's password, staged as a secret of the Fly app that uses it; #50), then a
 # deploy of the signer, the engine and the console, in that order. Started by hand. The
 # `release` environment must require a human reviewer and limit itself to the release
-# branches: it alone holds the databases' owner URLs and the apps' deploy tokens.
+# branches: it alone holds the databases' owner URLs and the apps' deploy tokens. A human gives
+# it MAIN_DB_ADMIN_URL, HANDOFF_DB_ADMIN_URL and SIGNER_DB_ADMIN_URL, each database's owner
+# address, direct and not pooled, and FLY_TOKEN_ENGINE, FLY_TOKEN_SIGNER and FLY_TOKEN_CONSOLE,
+# each a deploy token of that one app (`fly tokens create deploy -a <app>`), never an
+# organization token. Whoever gets a run approved there can deploy any image to the three
+# apps, set their secrets and read the owner addresses.
 on:
   workflow_dispatch:
     inputs:
