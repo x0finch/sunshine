@@ -17,7 +17,11 @@ import type { LibraryEntry, StateDb, TradeKeyUse } from "./state/db.ts";
 import type { Env } from "./types.ts";
 import { masterKey, openLibraryKey } from "./vault.ts";
 
-/** How often every library key is asked about again: an hour. */
+/**
+ * How often every library key is asked about again: an hour. The ask is a private call made
+ * with the key, which also keeps OKX from deleting a key bound to no IP: it deletes one of
+ * those after 14 days without use.
+ */
 export const DEFAULT_RECHECK_MS = 60 * 60 * 1000;
 
 const NO_ANSWER = "OKX did not answer the key check";
