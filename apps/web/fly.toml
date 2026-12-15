@@ -1,12 +1,19 @@
-# The console. Deploy from the repository root (a human, see docs/v2-setup.md):
+# The console. Deploy from the repository root (a human):
 #   flyctl deploy . --config apps/web/fly.toml --dockerfile apps/web/Dockerfile
+#
+# Secrets, set by a human. ops/keys/sunshine-keys.sh prints them; the Release workflow stages
+# the two database URLs.
+#   BETTER_AUTH_SECRET, SIGNER_INTAKE_PUBLIC_KEY, SUPERVISOR_INTAKE_PUBLIC_KEY   from the script
+#   BETTER_AUTH_URL      the console's public address
+# Open the console right after its first deploy and create the passkey: whoever opens it first
+# owns it. The page then shows APPROVAL_PASSKEY once; set it on the engine and the signer.
 app = "sunshine-console"
 primary_region = "sin"
 
 [env]
 PORT = "3000"
-# MAIN_DATABASE_URL (as arb_console) and ITEM_STORE_URL (as item_console) are secrets, set by a
-# human (docs/v2-setup.md). The console reaches no engine port: the two hand over through them.
+# MAIN_DATABASE_URL (as arb_console) and ITEM_STORE_URL (as item_console) are secrets. The
+# console reaches no engine port: the two hand over through them.
 
 [http_service]
 internal_port = 3000
