@@ -325,8 +325,8 @@ export class Signer {
   }
 
   /**
-   * Rebuild every item's state from its last receipt: once after importing state.json, or
-   * after the signer's own database was lost (then tighten-only).
+   * Rebuild every item's state from its last receipt: on the first start with an empty
+   * database, or after the signer's own database was lost (then tighten-only).
    */
   private async rebuild(receipts: Sealed<ReceiptBody>[], rb: Rebuild, lost: boolean) {
     const last = new Map<string, ReceiptBody>();

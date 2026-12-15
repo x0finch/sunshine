@@ -16,7 +16,7 @@ interface ConfigFile {
   approval_hold_seconds?: number;
   /**
    * The addresses the signer reaches OKX from. A key added to the key library must be bound to
-   * exactly these; absent, every library add is refused.
+   * exactly these; absent, only a key bound to no IP is taken.
    */
   egress_ips?: string[];
 }
@@ -25,7 +25,7 @@ export interface SignerConfig {
   /** Null until the human's passkey is configured: every approval is then refused. */
   passkey: PasskeyConfig | null;
   holdMs: number;
-  /** Null when not configured: then no key enters the key library. */
+  /** Null when not configured: then only a key bound to no IP enters the key library. */
   egressIps: string[] | null;
 }
 

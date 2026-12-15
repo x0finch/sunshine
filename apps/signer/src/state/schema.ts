@@ -27,8 +27,8 @@ export const meta = pgTable(
     /** The last registration read from the item store; each is acted on once. */
     registrationPos: bigint("registration_pos", { mode: "number" }).notNull().default(0),
     /**
-     * Set by the one-time import of state.json: the items it listed as waiting or being
-     * placed. The next start rebuilds the item rows from the receipts once, then clears it.
+     * Set by a start that found this database empty. That start, or the next one if it
+     * crashed, rebuilds the item rows from the receipts once, then clears it.
      */
     rebuild: jsonb("rebuild"),
   },
