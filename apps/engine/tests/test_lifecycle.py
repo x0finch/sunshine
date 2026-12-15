@@ -281,6 +281,37 @@ def test_a_newer_versions_approval_stops_the_old_process_and_starts_the_new(loop
     assert loop.tables.current[SID].version == h2
 
 
+def test_a_newer_version_the_signer_has_not_decided_keeps_the_old_one_running(loop: Loop) -> None:
+    # The supervisor can read the human's enable before the signer has held it: the version
+    # running keeps running until the signer decides, and is never taken off in between.
+    h1 = running(loop)
+    v2 = manifest(description="Sells one call, now two weeks out.")
+    loop.w.propose(v2)
+    rid = loop.w.sign(loop.w.registration("enable", v2), decision=None)
+    assert loop.tick() == "running"
+    assert loop.take_calls() == []
+    loop.w.receipts.decide(rid, SID, "held")
+    assert loop.tick() == "starting"
+    h2 = loop.w.db.by_id[SID].approved_hash
+    assert h2 != h1
+    assert loop.take_calls() == [("stop", SID), ("start", SID, h2)]
+    assert loop.moves()[-1] == ("running", "starting", "newer_approval")
+
+
+def test_a_newer_version_the_signer_refused_takes_the_strategy_off(loop: Loop) -> None:
+    running(loop)
+    v2 = manifest(description="Sells one call, now two weeks out.")
+    loop.w.propose(v2)
+    rid = loop.w.sign(loop.w.registration("enable", v2), decision=None)
+    assert loop.tick() == "running"
+    loop.w.receipts.decide(rid, SID, "refused")
+    assert loop.tick() == "off"
+    assert loop.moves()[-2:] == [
+        ("running", "stopping", "withdrawn"),
+        ("stopping", "off", "stopped"),
+    ]
+
+
 def test_a_take_off_and_an_enable_for_live_in_one_pass_restart_it_in_live(loop: Loop) -> None:
     h = running(loop)
     loop.w.sign(loop.w.registration("disable", manifest()))

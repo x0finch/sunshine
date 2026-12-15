@@ -274,6 +274,8 @@ class StrategyBook:
         self._passkey = passkey_config
         self._now = now
         self._pos = 0
+        # The strategies the last pass let run, as they were then (see `tick`).
+        self._ran: dict[str, Strategy] = {}
 
     def tick(self) -> dict[str, Strategy]:
         """Apply what changed; returns every strategy that runs now: the guard into starting
@@ -288,7 +290,20 @@ class StrategyBook:
             if not self._apply(row):
                 break
             self._pos = row.pos
-        return {s.id: s for s in self._strategies.rows() if s.runnable() and self._runs(s)}
+        runs: dict[str, Strategy] = {}
+        for s in self._strategies.rows():
+            if not s.runnable():
+                continue
+            status = self._signer_says(s)
+            if status in ("held", "applied"):
+                runs[s.id] = s
+            elif status is None and s.id in self._ran and not self._chain_broken():
+                # The human's newer enable was read before the signer decided it: the version
+                # the signer let run keeps running until it decides, instead of being taken off
+                # and started again a moment later.
+                runs[s.id] = self._ran[s.id]
+        self._ran = dict(runs)
+        return runs
 
     def _apply(self, row: RegistrationRow) -> bool:
         """Acts on one registration; False when it must be read again later."""
@@ -349,12 +364,16 @@ class StrategyBook:
         self._used.mark_used(row.id, expires)
         return True
 
-    def _runs(self, s: Strategy) -> bool:
-        """The signer holds or applied the registration the supervisor applied for the
-        approved manifest. Rows after it change nothing until the supervisor applies one."""
+    def _chain_broken(self) -> bool:
+        return self._decisions is not None and self._decisions.broken is not None
+
+    def _signer_says(self, s: Strategy) -> str | None:
+        """What the signer decided of the registration the supervisor applied for the approved
+        manifest; None while it has decided nothing. It runs once the signer holds or applied
+        it. Rows after it change nothing until the supervisor applies one."""
         rid = s.approved_registration
         approval = None if rid is None or self._decisions is None else self._decisions.of(rid)
-        return approval is not None and approval.status in ("held", "applied")
+        return None if approval is None else approval.status
 
     def registration_pending(self, strategy: str) -> bool:
         """Whether the item store holds a registration for the strategy that no pass has
