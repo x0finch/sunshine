@@ -206,6 +206,11 @@ with https://beui.dev in a screenshot before calling it done.
   way; it follows the reviewed-version flow.
 - `v2` collects the platform described in the design doc. The old apps live on `main`,
   and its `sandbox` and `live` branches keep deploying them; nothing on `v2` builds them.
+- To deploy v2: merge `v2` into the `release` branch ("Merge v2 into release", a merge commit,
+  never a rebase or force-push), push it, then start the **Release** workflow on `release`.
+  The `release` environment refuses every other branch, `v2` included. A human then approves
+  the environment in the run; an agent never does. Release deploys whatever `v2` holds, so
+  say which merged pull requests a release ships before starting it.
 - Each commit passes tests, lint and types.
 - A console preview for screenshots lives in `apps/web/src/routes/zz-preview.tsx`, ignored by
   git; it and the `routeTree.gen.ts` change it causes are never committed. Delete it and
