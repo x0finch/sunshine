@@ -6,10 +6,9 @@ hosted strategy) or by an agent elsewhere (a remote strategy). Every order is si
 signing machine, where a human approves it with a passkey.
 
 - Rules for contributors and agents: [CLAUDE.md](CLAUDE.md)
-- First setup, the human steps: [docs/v2-setup.md](docs/v2-setup.md)
-- Running it day to day: [docs/operations.md](docs/operations.md)
-- The signing machine: [docs/signer.md](docs/signer.md)
-- What was verified against the framework: [docs/findings.md](docs/findings.md)
+- The contracts every component implements: [contracts/README.md](contracts/README.md)
+- A human's first setup starts at `ops/keys/sunshine-keys.sh`; each app's Fly config lists
+  what it needs.
 
 The old app (`sunshine-live`, the built-in seller and the validation app) lives on `main`.
 

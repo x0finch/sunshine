@@ -65,7 +65,12 @@ seller and the validation app) lives on the `main` branch and deploys from there
 - Talk to the maintainer in Chinese, every reply: plain words, one thing per sentence.
 - Everything in the repository is English: code, comments, docs, test names, commits.
 - The console's user-facing text is Chinese; everything else in the repository stays English.
-- Comments say only what the code cannot: the reason behind a non-obvious choice.
+- What code can say gets no comment. A comment says only what the code cannot: the reason
+  behind a non-obvious choice, beside the line that depends on it.
+- What a comment can say gets no document. There is no `docs/` directory.
+- A step only a human can take is written where the human meets it: a script's output, a
+  config file's comment, a page or a message.
+- What a change fixed goes in its pull request, never in a file.
 
 ## Layout
 
@@ -93,12 +98,11 @@ apps/signer/       the signing machine (TypeScript): item checks, XState order m
 apps/web/          the console (TanStack Start): Better Auth sign-in, passkey approvals
 packages/ui/       beUI components vendored from folio2; never edit them, compose them
 contracts/         item and receipt schemas, shared test vectors, the release's templates
-docs/              findings, operations, the signer; `v2-setup.md` for the human steps
 ops/rehearsal/     the whole v2 path locally against a fake OKX, from the deploy images
 ```
 
 A strategy is never added to the platform's code. An agent submits it, a human reviews that
-exact version and puts it live from the console (`docs/v2-setup.md`); a template the release
+exact version and puts it live from the console; a template the release
 ships (`templates/`, `contracts/templates/`) is strategy code too, approved the same way, and
 imports nothing from `arb`. A hosted strategy's approved bundle is all of its code: in its
 sandbox it can import NautilusTrader, the standard library, the installed libraries and the
@@ -159,14 +163,13 @@ Checked against the installed `2.0.0rc9` stubs. Look here before building anythi
 | Adding or stopping strategies at runtime | `trading.Controller`, `LiveNodeBuilder.with_controller` | no |
 | Backtests | `backtest.BacktestEngine`, option fee models | yes |
 | Account equity and floating profit, computed | `Portfolio.equity`, `Portfolio.unrealized_pnls` (balance plus positions at mark; not the venue's own figure) | yes |
-| Strategy state across restarts | `on_save` / `on_load` with `with_save_state`; needs a cache database (Redis with TLS, or Postgres without), so a confined hosted strategy keeps its book through its warden instead (`docs/findings.md`) | yes |
+| Strategy state across restarts | `on_save` / `on_load` with `with_save_state`; needs a cache database (Redis with TLS, or Postgres without), so a confined hosted strategy keeps its book through its warden instead | yes |
 
 Undocumented parts of a pre-release may be incomplete: prove them with a small experiment
 before a design depends on them.
 
-Known gaps that forced our own code, each checked against the source at the pinned tag
-(evidence in `docs/findings.md`): no venue equity in the OKX adapter (`okx_rest.py` reads
-it for a strategy's `account()`); no event at option expiry on a live venue; no TLS in the
+Known gaps that forced our own code, each checked against the source at the pinned tag: no
+venue equity in the OKX adapter (`okx_rest.py` reads it for a strategy's `account()`); no event at option expiry on a live venue; no TLS in the
 framework's PostgreSQL client; the cache reserves full history for every instrument it hears
 a status for (`sunshine/runner.py` lowers it).
 
