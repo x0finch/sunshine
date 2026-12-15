@@ -265,7 +265,9 @@ export class SignerResumes {
 
   private haltedReason(): string | null {
     const halted = this.deps.signer.halted;
-    return halted === null ? null : `the signer is halted (${halted}); see docs/signer.md`;
+    return halted === null
+      ? null
+      : `the signer is halted (${halted}): stop it, repair the receipt chain, start it again`;
   }
 
   /** Every check before the hold: why the request may not be held, or null. */

@@ -142,7 +142,7 @@ function tightenedRows(resumable: Resumable): TightenedRow[] {
             name: "签名机",
             word: SIGNER_LABEL.halted,
             tone: "danger" as Tone,
-            reason: `${signer.reason}，回执链不一致，不能在此恢复，见 docs/signer.md`,
+            reason: `${signer.reason}，回执链不一致，不能在此恢复：先停签名机，修复回执链后再启动`,
             button: null,
             open: null,
           },

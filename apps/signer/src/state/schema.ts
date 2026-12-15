@@ -13,8 +13,8 @@ import {
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 
-// One row. Its absence means the database is new: the signer then imports the old files or,
-// with receipts already in the item store, knows it lost its state and only tightens.
+// One row. Its absence means the database is new: with receipts already in the item store,
+// the signer knows it lost its state and only tightens.
 export const meta = pgTable(
   "meta",
   {

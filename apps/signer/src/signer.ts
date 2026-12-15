@@ -238,6 +238,11 @@ export class Signer {
       this.state.head = verifyChain(receipts, createPublicKey(receiptKey), this.state.head);
     } catch (error) {
       if (!(error instanceof ChainBroken)) throw error;
+      // No resume ends a halt. A human stops the signer so it places nothing, then repairs
+      // what the message names with a database owner's connection: the item store's receipts
+      // put back so the chain verifies up to the remembered head, or, if the signer's own
+      // database is the one that is wrong, that database emptied. A start on an empty one
+      // rebuilds from the receipts and is tighten-only, which a passkey resume ends.
       this.halted = error.message;
       await this.save({
         meta: { ...this.metaOf(), tightenOnly: `receipt chain broken: ${error.message}` },
