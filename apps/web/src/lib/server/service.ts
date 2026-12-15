@@ -657,7 +657,7 @@ export class ConsoleService {
 
   /**
    * What the approval page shows beside a pending order: the position it moves, as the
-   * strategy's host last reported it, and its opens today against the cap in force.
+   * strategy's host last reported it.
    */
   async pendingContext(item: string): Promise<ApprovalContext> {
     const found = await this.getPending(item);

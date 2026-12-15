@@ -388,8 +388,8 @@ Spawner = Callable[[Sequence[str], Mapping[str, str]], subprocess.Popen[bytes]]
 def child_only_dir(path: Path) -> None:
     """A directory only the unprivileged children's uid may enter.
 
-    Remote strategies' hosts listen there for the control API; hosted code runs under a uid
-    of its own and cannot.
+    Remote strategies' hosts keep their sockets there (remote.py); hosted code runs
+    under a uid of its own and cannot enter.
     """
     path.mkdir(parents=True, exist_ok=True)
     if os.getuid() == 0:

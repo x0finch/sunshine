@@ -68,14 +68,14 @@ const CONTRACTS = process.env.CONTRACTS_DIR
   ? pathToFileURL(`${process.env.CONTRACTS_DIR.replace(/\/$/, "")}/`)
   : new URL(["..", "..", "..", "contracts", ""].join("/"), import.meta.url);
 
+/** OKX's answer to a key used on the other environment (contracts/okx_key_errors.json). */
+export const WRONG_ENVIRONMENT = "50101";
+
 /**
  * OKX's error codes that say a key cannot be used (contracts/okx_key_errors.json, quoted from
  * https://www.okx.com/docs-v5/en/#error-code-rest-api-public, "API Class" and "General
  * Class"), each with the reason given. Any other code is no answer.
  */
-/** OKX's answer to a key used on the other environment (contracts/okx_key_errors.json). */
-export const WRONG_ENVIRONMENT = "50101";
-
 export const DEAD_KEY_CODES: ReadonlyMap<string, string> = new Map(
   Object.entries(
     (
@@ -330,7 +330,7 @@ export class OkxVenue implements Venue {
   }
 }
 
-/** Why a trade key must not be used, or null: it may trade, never withdraw, only from bound IPs. */
+/** What OKX answers about the key that asks: its permissions, bound IPs and account. */
 export interface KeyConfig {
   perm: string;
   ip: string;

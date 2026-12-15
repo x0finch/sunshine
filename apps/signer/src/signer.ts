@@ -941,7 +941,7 @@ export class Signer {
   }
 
   private async approve(t: Tracked): Promise<void> {
-    // The mark may have moved while the item waited.
+    // The key, tighten-only or the venue's position may have changed while the item waited.
     const refusal = await this.refusal(t);
     if (refusal !== null) {
       await this.dispatch(t, { type: "DECLINE", reason: refusal });
