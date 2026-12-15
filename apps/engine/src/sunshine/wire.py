@@ -6,7 +6,7 @@ holds the strategy's router and item key; its code is the client.
     {"op": "order", "request": <order request>}  ->  the desk's outcome
     {"op": "status", "request_id": ...}          ->  that order and its events, from receipts
     {"op": "recent"}                             ->  the strategy's latest orders
-    {"op": "account"}                            ->  equity, positions and placed opens
+    {"op": "account"}                            ->  equity and positions
 """
 
 from __future__ import annotations

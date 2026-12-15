@@ -127,7 +127,6 @@ def test_a_key_whose_live_check_answers_50101_is_found_to_be_a_demo_key(at_okx: 
     at_okx.envs = {"demo-key": "demo", "live-key": "live"}
     demo = key_config_either_env("demo-key", "s", "p")
     assert isinstance(demo, dict) and okx_rest.answered_env(demo) == "demo"
-    # Live first, then demo.
     assert [env for _, _, env in at_okx.seen] == ["live", "demo"]
     at_okx.seen.clear()
     live = key_config_either_env("live-key", "s", "p")

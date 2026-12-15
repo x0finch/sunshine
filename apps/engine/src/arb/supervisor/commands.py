@@ -1,4 +1,4 @@
-"""A human's passkey-signed press of one of a strategy's commands (#86).
+"""A human's passkey-signed press of one of a strategy's commands.
 
 The console stores the press (command_request.schema.json) in the item store's
 `command_requests`; the supervisor verifies it itself, holds it (`arb.supervisor.held`), and
@@ -56,8 +56,6 @@ class PgPresses:
 
 
 class CommandPresses(HeldRequests):
-    """Holds each signed press once, then hands it to the strategy."""
-
     what = "command press"
     words = "策略命令"
 

@@ -1,6 +1,6 @@
 """Tells the human on Telegram when an agent asks for a strategy version to be reviewed.
 
-The console stores the request (`enable_requests`) and holds no Telegram token (#72), so the
+The console stores the request (`enable_requests`) and holds no Telegram token, so the
 supervisor reads the new rows and sends one message for each, with a link to the console's
 review page when `CONSOLE_URL` is set. A strategy is named by its newest version's title and
 each version by its number in the order they were submitted; when a newer version closes one

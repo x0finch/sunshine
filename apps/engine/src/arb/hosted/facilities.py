@@ -32,8 +32,6 @@ UNAVAILABLE = "the strategy's memory cannot be read now; do not act on what it w
 
 
 class Facilities:
-    """The warden's side: answers `state` and `notify` for one strategy."""
-
     def __init__(
         self,
         strategy: str,

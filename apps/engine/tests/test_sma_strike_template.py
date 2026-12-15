@@ -1,7 +1,7 @@
 """The option seller's template: the bundle the console offers, its rule and its chaser.
 
 Its bundle carries all its code (`templates/sma_strike`); how it runs in a hosted node is in
-`tests/test_hosted_seller.py`. Here: that what the console offers is that code, that it
+`tests/test_hosted_seller.py`. Here: that what the console offers is that code,
 and how its chaser treats an order that waits for a human's approval.
 """
 

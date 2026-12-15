@@ -9,7 +9,7 @@ What sent the request never holds the router or the key.
 
 The order request contract takes sell-to-open and buy-to-close only: an agent strategy can
 sell options, reprice what it sold, buy them back and cancel, and nothing else. The desk
-judges no risk limit (#86).
+judges no risk limit.
 
 A request is not stored anywhere: it is the order's first state. The item written for it
 carries its request id, and the item store takes one item per strategy and request id. So

@@ -217,8 +217,7 @@ class Chaser:
         self._wait_ends(now)
         if self.intent is Intent.SELL_OPEN:
             return [self._finish(False, f"rejected: {reason}")]
-        # A close must not be given up; try again on the next step. The gate's daily order
-        # cap bounds how often this can repeat.
+        # A close must not be given up; try again on the next step.
         self._retry_step = self._step(now) + 1
         return [Alert(f"close order rejected, will retry: {reason}")]
 

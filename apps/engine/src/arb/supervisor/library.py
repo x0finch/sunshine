@@ -31,7 +31,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 # The longest a library add or remove may stay usable, as for registrations and
-# resumes (strategies.py, resume.py): one the console held back is not acted on much later.
+# resumes (strategies.py): one the console held back is not acted on much later.
 MAX_LIFETIME = timedelta(minutes=15)
 NO_ANSWER = "OKX did not answer the key check"
 
@@ -242,8 +242,6 @@ class PgLibraryTables:
 
 
 class LibraryIntake:
-    """Adds and removes read-only keys addressed to the supervisor, each signed by the human."""
-
     def __init__(
         self,
         tables: LibraryTables,

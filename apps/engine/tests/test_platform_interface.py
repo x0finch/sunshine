@@ -9,7 +9,7 @@ from sunshine.commands import Command, Commands
 
 
 def test_a_bundle_approved_with_status_lines_still_imports_and_declares_its_panel() -> None:
-    # The import line of the sma_strike template approved before #92.
+    # The import line of an sma_strike template approved earlier.
     namespace: dict[str, object] = {}
     exec("from sunshine.commands import Button, Command, Reply, Status", namespace)
     status = namespace["Status"]

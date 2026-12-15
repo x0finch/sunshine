@@ -24,7 +24,6 @@ from arb.supervisor.strategies import Strategy
 
 log = logging.getLogger(__name__)
 
-# The design's default: every held key is asked about again once an hour.
 DEFAULT_RECHECK = timedelta(hours=1)
 NO_ANSWER = "OKX did not answer the key check"
 NOT_ANSWERED = "OKX did not answer the last re-check"
@@ -69,7 +68,6 @@ class ReadKeys:
         return None if s is None else s.id
 
     def removal_refusal(self, key_id: str) -> str | None:
-        """Why the key may not be removed: it serves an enabled strategy."""
         strategy = self.serving(key_id)
         if strategy is None:
             return None

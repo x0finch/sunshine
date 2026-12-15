@@ -1,4 +1,4 @@
-"""A human's signed press of a strategy's command, verified and held by the supervisor (#86).
+"""A human's signed press of a strategy's command, verified and held by the supervisor.
 
 The supervisor verifies the passkey itself, holds the press, and hands it to the strategy only
 when the hold ends; a human can undo it in the hold without a signature. It judges no command:

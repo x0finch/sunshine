@@ -103,7 +103,6 @@ class Egress:
         self._slots = threading.BoundedSemaphore(MAX_TUNNELS)
 
     def serve(self, path: str) -> socket.socket:
-        """Listen on `path` and serve each connection on its own thread."""
         if os.path.exists(path):
             os.unlink(path)
         server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)

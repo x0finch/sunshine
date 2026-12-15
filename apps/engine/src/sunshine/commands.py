@@ -1,4 +1,4 @@
-"""A strategy's commands and report, and the platform's default commands (#86, #92).
+"""A strategy's commands and report, and the platform's default commands.
 
 A strategy extends the platform with commands in Telegram's shape: a command (`name`,
 `description`) with inline buttons (`text`, `data`, Telegram's `callback_data`). A human
@@ -108,7 +108,7 @@ class Reply:
 
 @dataclass(frozen=True)
 class Status:
-    """A status line, from before strategies reported themselves (#92). Kept because a bundle
+    """A status line, from before strategies reported themselves. Kept because a bundle
     approved then imports it, and a platform upgrade must never stop an approved strategy
     starting; the platform no longer shows these lines, so `status_lines` is not called."""
 

@@ -198,8 +198,8 @@ def test_the_console_role_reads_and_appends_what_it_shows_and_the_control_api_ro
             "SELECT public_info FROM strategy_secrets WHERE strategy = 'Agent-001'"
         ).fetchone()
         conn.execute("SELECT count(*) FROM strategy_accounts")
-        # It shows how equity changed (#72 phase 2), and a strategy's commands, status lines
-        # and the answers to each press (#86).
+        # It shows how equity changed, and a strategy's commands, status lines
+        # and the answers to each press.
         conn.execute("SELECT count(*) FROM equity_snapshots")
         conn.execute("SELECT panel FROM strategy_panels")
         conn.execute("SELECT request, reply FROM strategy_commands")
@@ -394,7 +394,7 @@ def test_a_strategy_process_role_keeps_its_records_and_reaches_nothing_else(
             conn.execute(f"SELECT count(*) FROM {table}")
     with psycopg.connect(url) as conn, pytest.raises(psycopg.errors.InsufficientPrivilege):
         conn.execute("CREATE TABLE mine (x int)")
-    # What it read of the account for display before #92 stays as history it cannot write.
+    # What it once read of the account for display stays as history it cannot write.
     for statement in (
         "INSERT INTO equity_snapshots (strategy, ts, equity) VALUES ('Agent-001', now(), 1)",
         "UPDATE strategy_accounts SET equity = 0",

@@ -4,7 +4,7 @@ The hosted code runs in a process of its own, under another uid, and reaches thi
 through `orders.sock`. Each order request it sends is checked against the contract, turned
 into an `OrderIntent` and handed to this strategy's `OrderRouter`; the item is signed here
 and sent to the signing machine, which checks it again against the approved manifest and
-waits for the human's passkey. The engine judges no risk limit of its own (#86): what a
+waits for the human's passkey. The engine judges no risk limit of its own: what a
 strategy may do is its own business, and the human approves every order.
 
 Run by the supervisor as an unprivileged child: `python -m arb.hosted.warden`.
@@ -244,14 +244,11 @@ class Trusted:
     broker: SignerBroker
     dry_run: bool
     account: Account
-    # Fills, the pause and the close-all facility, from this process's reads.
     guard: Guard
     # The copy of the main database's orders and fills; None without a database.
     mirrored: MirroredStore | None = None
-    # What it does for the operator beside the order path; its socket's state and notify.
     beside: Beside | None = None
     facilities: Facilities | None = None
-    # The strategy's commands: its panel, the presses and the answers.
     commands: Commands | None = None
 
 
