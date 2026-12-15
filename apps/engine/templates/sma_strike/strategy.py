@@ -469,7 +469,8 @@ class SmaStrike(Strategy):
         return symbol.startswith(f"{self._settings.family}-") and symbol.endswith(("-C", "-P"))
 
     def position(self) -> Position | None:
-        """The option it holds, by its own book; an expired one is held no more."""
+        """The option it holds, by its own book; an expired one is held no more: the framework
+        sends no event when an option expires on a live venue."""
         if self._book is None:
             raise sunshine.VenueUnread("the book is not read yet")
         now = self._now()

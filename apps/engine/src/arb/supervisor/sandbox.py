@@ -179,7 +179,11 @@ def project_refusal() -> str | None:
 
 
 def hide_project(limits: Limits) -> None:
-    """In the forked child: the service's code directory replaced by the interface alone."""
+    """In the forked child: the service's code directory replaced by the interface alone.
+
+    NautilusTrader imports a strategy by path in the node's own interpreter and restricts
+    nothing of what that module imports, so the mount namespace does.
+    """
     # A descriptor of the interface reaches it once the tmpfs below covers its path.
     interface = os.open(INTERFACE, os.O_PATH | os.O_DIRECTORY)
     try:

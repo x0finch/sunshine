@@ -286,8 +286,9 @@ export class OkxVenue implements Venue {
   }
 
   /**
-   * The key's own permissions, bound IPs and account (docs/findings.md): `uid` is the account
-   * the key belongs to, `mainUid` its main account. Null if unreadable.
+   * The key's own permissions, bound IPs and account: `uid` is the account the key belongs
+   * to, `mainUid` its main account. OKX tells a subaccount's key no subaccount name (the list
+   * of names is a main-account call), so a subaccount is known by its uid. Null if unreadable.
    */
   async accountConfig(): Promise<KeyConfig | null> {
     const a = await this.keyCheck();
