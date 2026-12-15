@@ -583,12 +583,11 @@ def test_a_strategy_that_fails_to_start_ends_its_process(hosted: Hosted) -> None
     assert node.ended() != 0
 
 
-def test_the_example_in_the_setup_guide_sells_at_the_ask_through_its_warden(
+def test_the_rehearsal_agents_example_sells_at_the_ask_through_its_warden(
     hosted: Hosted,
 ) -> None:
-    guide = (Path(__file__).resolve().parents[3] / "docs" / "v2-setup.md").read_text()
-    section = guide.split("### Writing a hosted strategy", 1)[1]
-    example = section.split("```python\n", 1)[1].split("```", 1)[0]
+    rehearsal = Path(__file__).resolve().parents[3] / "ops" / "rehearsal"
+    example = (rehearsal / "example_strategy.py").read_text()
     settings = {"instrument": PUT.instrument_id, "contracts": "1"}
     node = HostedNode(
         hosted.directory, {"strategy.py": example}, "strategy:Seller", settings, hosted.okx

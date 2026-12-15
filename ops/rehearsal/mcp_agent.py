@@ -27,12 +27,9 @@ from arb.hosted.fake_okx import rehearsal_option
 from arb.items.codec import body_hash
 
 WORK, CONSOLE = Path(sys.argv[1]), sys.argv[2]
-ROOT = Path(__file__).resolve().parents[2]
 STARTED = datetime.now(UTC)
 OPTION = rehearsal_option(STARTED)
-# The hosted strategy's code: the example in the setup guide, as an agent would copy it.
-_GUIDE = (ROOT / "docs" / "v2-setup.md").read_text().split("### Writing a hosted strategy", 1)[1]
-EXAMPLE = _GUIDE.split("```python\n", 1)[1].split("```", 1)[0]
+EXAMPLE = (Path(__file__).parent / "example_strategy.py").read_text()
 ENTRY = "strategy:Seller"
 HOSTED, REMOTE = "Agent-Hosted-001", "Agent-Remote-001"
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
