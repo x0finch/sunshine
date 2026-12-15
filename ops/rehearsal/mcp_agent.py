@@ -1,7 +1,7 @@
 """The rehearsal's outside agent: everything it does goes through the console's MCP endpoint.
 
 It waits for the token a human issues on the Agents page, proposes a hosted strategy (the
-setup guide's example: a bundle of its file and its settings, and a manifest) and a remote
+example beside this file: a bundle of its file and its settings, and a manifest) and a remote
 one, and a second code version that is never approved. Once a human has enabled both with
 their keys, it trades the remote strategy and watches the hosted one trade, then tries what
 must be refused, and asks for a newer remote version the human approves. Every check is one

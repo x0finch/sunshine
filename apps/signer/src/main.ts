@@ -62,7 +62,7 @@ if (consoleBase === null) {
   console.error("CONSOLE_URL is not set or not an http(s) URL: pending orders carry no link");
 }
 const alerts = bot ?? { alert: (message: string) => console.error(`ALERT ${message}`) };
-// The signer's own database, reached only with its own role (docs/v2-setup.md).
+// The signer's own database, reached only with its own role, signer_state.
 const statePool = new pg.Pool({ connectionString: required("SIGNER_DB_URL"), max: 2 });
 const db = new StateDb(drizzle(statePool));
 // Trade keys come only from the key library, each checked with OKX before use.
