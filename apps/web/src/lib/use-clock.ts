@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 
-/** This browser's clock, read again every second while `ticking`. */
 export function useClock(ticking = true): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {

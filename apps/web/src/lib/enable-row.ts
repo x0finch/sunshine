@@ -23,17 +23,14 @@ export interface EnableRequest {
   latest: boolean;
   /** Its version's number, v1 the first submitted. */
   version: number | null;
-  /** The strategy's newest version. */
   newest: { manifest: string; version: number } | null;
   /** What a person calls the strategy. */
   name: string;
   /** The version runs now. */
   live: boolean;
-  /** A human rejected the version. */
   rejected: boolean;
   /** The human signed an enable for it; null while nobody has. */
   approval?: Approval | null;
-  /** The strategy's state now, and whether its processes run. */
   state: Lifecycle | null;
   running: boolean;
 }

@@ -1,7 +1,7 @@
 // The console's service against a real main database and item store, through the console's
-// own roles: the checks the engine's control API made before decision D12, now made by the
-// console, and what the console's roles can and cannot do in either database. A strategy's
-// host and the supervisor are the outside world and are played by writing their rows.
+// own roles: the checks the console makes, and what the console's roles can and cannot do in
+// either database. A strategy's host and the supervisor are the outside world and are played by
+// writing their rows.
 import { readdirSync, readFileSync } from "node:fs";
 import canonicalize from "canonicalize";
 import pg from "pg";
@@ -72,7 +72,6 @@ const id = (prefix: string) => `${prefix}-${++n}`;
 const hex = (c: string) => c.repeat(64);
 const main = (text: string, values: unknown[] = []) => asAdmin(store.mainAdmin, text, values);
 const items = (text: string, values: unknown[] = []) => asAdmin(store.itemsAdmin, text, values);
-/** A statement as one role, refused or not. */
 const asRole = (url: string, role: string, text: string) => asAdmin(as(url, role), text);
 
 beforeAll(async () => {

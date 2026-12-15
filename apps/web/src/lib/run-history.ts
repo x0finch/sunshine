@@ -1,9 +1,7 @@
 // When things happened, on the console's wall clock, for the run pages.
 
-/** The wall clock the run pages' history rows are read on. */
 export const DISPLAY_TZ = "America/Vancouver";
 
-/** The parts of an instant on the wall clock of a time zone. */
 function wall(
   t: number,
   tz: string,
@@ -40,7 +38,7 @@ export function stamp(ts: string, tz: string = DISPLAY_TZ): string {
 }
 
 /**
- * When something happened, as the run pages show it (#72 common): within the hour "N 分钟前",
+ * When something happened, as the run pages show it: within the hour "N 分钟前",
  * earlier today "09:42", another day "12-10 09:42", on the console's wall clock.
  */
 export function when(ts: string, now: number, tz: string = DISPLAY_TZ): string {

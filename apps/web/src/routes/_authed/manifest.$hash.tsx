@@ -78,7 +78,7 @@ function ManifestPage({ hash }: { hash: string }) {
   const facts = loaded && checked?.hash === hash ? factsOf(loaded, hash, checked.r, sent) : null;
   const stage = facts === null ? null : versionStage(facts, now);
 
-  // While the signer and the engine take it up, read again every two seconds.
+  // While the signer and the engine take it up, read again every few seconds.
   const moving = stage !== null && MOVING.has(stage.kind);
   useRefreshWhile(moving ? stage.kind : "");
 

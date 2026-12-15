@@ -1,7 +1,7 @@
 // A human's resume of the signer from tighten-only, built and hashed in this browser before the
 // passkey signs its id (contracts/schemas/resume.schema.json). It names the reason the page
 // showed, so the signer refuses it once that has changed. The engine keeps no trading state of
-// its own since #86, so the signer is the one thing resumed.
+// its own, so the signer is the one thing resumed.
 import { itemHash } from "./item-hash";
 import { freshNonce, tenMinutesFrom, type Fresh } from "./registration";
 

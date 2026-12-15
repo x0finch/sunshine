@@ -12,7 +12,6 @@ const PATTERNS: [RegExp, (m: RegExpMatchArray) => string][] = [
   [/^the venue did not say its position in (\S+)$/, (m) => `交易所未返回 ${m[1]} 的持仓`],
 ];
 
-/** A refusal reason in Chinese, and the signer's words when they were not recognised. */
 export function refusalText(detail: string | null | undefined): {
   text: string;
   original?: string;

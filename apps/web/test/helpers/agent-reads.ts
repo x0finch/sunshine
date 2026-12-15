@@ -27,7 +27,6 @@ export const AGENT = "agt_0123456789abcdef01234567";
 
 type AnyManifest = Record<string, any>;
 
-/** The vectors' hosted manifest. */
 export function hosted(over: AnyManifest = {}): AnyManifest {
   return { ...MANIFESTS.valid[0].manifest, ...over };
 }
@@ -148,7 +147,7 @@ export class MemoryReads {
     });
   }
 
-  /** An agent's whole submission of a hosted version, as batch 3 stores it. */
+  /** An agent's whole submission of a hosted version. */
   propose(m: AnyManifest, bundle: unknown = BUNDLE): string {
     this.bundle(bundle);
     this.asked(m);

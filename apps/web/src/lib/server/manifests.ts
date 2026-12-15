@@ -75,7 +75,6 @@ export interface EnableRequestRow {
   name: string;
   /** The version runs now: the strategy is enabled with it. */
   live: boolean;
-  /** A human rejected the version. */
   rejected: boolean;
   /** The human signed an enable for it; null while nobody has. */
   approval: Approval | null;

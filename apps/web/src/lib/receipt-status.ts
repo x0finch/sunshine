@@ -18,7 +18,6 @@ export type ReceiptStatus =
   | "refused"
   | "chain_head";
 
-/** The console's own steps of an order's timeline, before or beside the signer's receipts. */
 export type ConsoleStep = "requested" | "submitted" | "rejected_by_human";
 
 interface Entry {

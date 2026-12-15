@@ -1,4 +1,3 @@
-// The console's one service over its two databases.
 import { itemStore, mainPool } from "./db.ts";
 import { ConsoleService } from "./service.ts";
 import { PgConsoleTables } from "./tables.ts";

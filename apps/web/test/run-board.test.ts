@@ -1,4 +1,4 @@
-// The run board (#72): how each live strategy is doing, put together from what the databases
+// The run board: how each live strategy is doing, put together from what the databases
 // hold, and what on it waits for the human.
 import { describe, expect, test } from "vite-plus/test";
 import { capped, RAIL_CAP } from "@/components/rail-list";

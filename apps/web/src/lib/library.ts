@@ -82,7 +82,6 @@ export interface KeyGroup {
   keys: LibraryKey[];
 }
 
-/** A sub-account as the console names it: its name if it has one, else its uid. */
 export const subaccountTitle = (uid: string, names: Record<string, string>): string =>
   names[uid] ?? uid;
 
@@ -135,7 +134,6 @@ export function enableChoice(strategy: string, env: Env, library: LibraryKey[]):
   return { trade: fits("signer"), read: fits("supervisor") };
 }
 
-/** The read-only keys of the trade key's subaccount, from those an enable may name. */
 export const readKeysFor = (trade: LibraryKey | null, choice: EnableChoice): LibraryKey[] =>
   trade === null ? [] : choice.read.filter((k) => k.uid === trade.uid);
 

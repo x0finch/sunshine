@@ -1,4 +1,4 @@
-// A live strategy's 操作 menu (#86): the platform's default commands (pause or resume opens, close
+// A live strategy's 操作 menu: the platform's default commands (pause or resume opens, close
 // now), then the strategy's own, each a submenu of its buttons with the one in force marked.
 // Every press is signed with the passkey once and stored for the supervisor, which holds it; in
 // the hold a pill beside the menu counts down and undoes it, with no signature. Once this

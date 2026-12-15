@@ -5,7 +5,6 @@ import { redirect } from "@tanstack/react-router";
 import { getRequestHeaders } from "@tanstack/react-start/server";
 import { auth } from "./auth.ts";
 
-/** The signed-in human's user id. */
 export async function requireHuman(): Promise<string> {
   const session = await auth().api.getSession({ headers: getRequestHeaders() });
   if (!session) throw redirect({ to: "/login" });

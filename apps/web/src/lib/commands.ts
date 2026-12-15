@@ -1,4 +1,4 @@
-// What the run page's 操作 menu shows of a strategy's declaration (#86, panel.schema.json). The
+// What the run page's 操作 menu shows of a strategy's declaration (panel.schema.json). The
 // declaration is channel-neutral, in Telegram's shape: a command with an
 // inline keyboard of buttons. Here the platform's default commands come first, then the
 // strategy's own; a command with buttons is a submenu of choices, its current one marked. Display
@@ -7,7 +7,6 @@ import type { Panel, PanelButton, PanelCommand } from "@sunshine/signer/contract
 
 export type { Panel, PanelButton, PanelCommand };
 
-/** One thing the human can press: the command, the button's data, and the words they saw. */
 export interface Press {
   command: string;
   data: string | null;
@@ -15,7 +14,6 @@ export interface Press {
   text: string;
 }
 
-/** A command as the menu shows it: a plain item, or a submenu of its buttons. */
 export type MenuEntry =
   | { kind: "item"; command: string; label: string; destructive: boolean; press: Press }
   | {
@@ -81,7 +79,6 @@ export function menuOf(panel: Panel | null): Menu {
   return { defaults: p.defaults.map(entry), commands: p.commands.map(entry) };
 }
 
-/** The parts of an instant on the viewer's wall clock. */
 function wall(t: number, tz: string | undefined) {
   const parts = Object.fromEntries(
     new Intl.DateTimeFormat("en-US", {

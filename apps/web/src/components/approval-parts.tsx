@@ -100,7 +100,6 @@ const ACTOR_LETTER: Partial<Record<Actor, string>> = {
   venue: "O",
 };
 
-/** Who did something, as a small avatar. */
 export function Who(props: {
   actor: Actor;
   name: string;
@@ -155,9 +154,9 @@ export function ActivityList(props: { items: Activity[]; now: number }) {
 }
 
 /**
- * The page's actions at its bottom, kept in view: on a phone fixed above the navigation bar, as
- * the review screens of #72 keep the approval under the thumb; on a wide screen at the end of
- * the page, held at the bottom while the page scrolls.
+ * The page's actions at its bottom, kept in view: on a phone fixed above the navigation bar,
+ * keeping the approval under the thumb; on a wide screen at the end of the page, held at the
+ * bottom while the page scrolls.
  */
 export function Actions(props: { children: ReactNode }) {
   return (

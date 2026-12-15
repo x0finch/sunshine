@@ -8,7 +8,7 @@ export const Route = createFileRoute("/_authed/me")({
   component: Me,
 });
 
-// 我 on a phone (#72): the sections the bottom bar leaves out, the signer's and the engine's
+// 我 on a phone: the sections the bottom bar leaves out, the signer's and the engine's
 // state, and sign-out. From a tablet up the sidebar shows all of this.
 function Me() {
   const nav = useNav();

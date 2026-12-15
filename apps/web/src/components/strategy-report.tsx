@@ -23,7 +23,6 @@ export function Block(props: { title: string; aside?: ReactNode; children: React
   );
 }
 
-/** Label and value on one line, the value at the right. */
 export function Line(props: { label: string; children: ReactNode; mono?: boolean }) {
   return (
     <div className="flex min-h-8 items-center justify-between gap-6 text-sm">
@@ -151,7 +150,7 @@ function Refresh(props: { strategy: string; madeAt: string | null }) {
 }
 
 /**
- * What the strategy says of itself (#92): its report, kept with when it was made, marked as its
+ * What the strategy says of itself: its report, kept with when it was made, marked as its
  * own word. Its state and next decision, then its positions, profit, figures and details apart.
  */
 export function StrategyReport(props: {

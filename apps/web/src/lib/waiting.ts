@@ -29,7 +29,6 @@ export function versionApproval(r: EnableRequest, now: number): ApprovalState {
   });
 }
 
-/** Whether the version still waits for the human to decide it. */
 export const waits = (r: EnableRequest): boolean =>
   versionApproval(r, Date.now()).state === "waiting";
 

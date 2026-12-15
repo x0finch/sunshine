@@ -9,7 +9,6 @@ const same = (a: Waiting, b: Waiting) =>
   a.kind === b.kind &&
   (a.kind === "order" ? a.id === (b as typeof a).id : a.hash === (b as typeof a).hash);
 
-/** The next waiting item other than `here`; null when nothing else waits. */
 export function nextWaiting(
   here: Waiting,
   orders: readonly { id: string }[],

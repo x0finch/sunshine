@@ -124,7 +124,7 @@ export interface RecentOrder {
   rejected: boolean;
 }
 
-/** An order the human approved that the signer still holds before placing it (#72). */
+/** An order the human approved that the signer still holds before placing it. */
 export interface HeldItem extends PendingItem {
   /** When the signer wrote its `accepted` receipt, by the signer's clock. */
   approvedAt: string;
@@ -176,7 +176,6 @@ export interface ConsoleTables {
   manifestsOf(strategy: string): Promise<StoredManifest[]>;
   /** Every manifest's hash by strategy, each strategy's in the order they were submitted. */
   versionOrder(): Promise<{ strategy: string; hash: string }[]>;
-  /** Each strategy's newest manifest, as stored. */
   newestManifests(): Promise<StoredManifest[]>;
   insertContent(kind: ContentKind, hash: string, body: Json, agent: string): Promise<void>;
   content(kind: ContentKind, hash: string): Promise<Json | null>;
@@ -197,7 +196,6 @@ export interface ConsoleTables {
   /** Whether an approval names the item: the signer acts on it whatever the console says. */
   approved(item: string): Promise<boolean>;
   insertApproval(item: string, a: Assertion): Promise<void>;
-  /** The human's rejections of these items or versions. */
   rejections(kind: RejectionKind, targets: string[]): Promise<Rejection[]>;
   /** Writes the rejection unless one is there already; whether this call wrote it. */
   insertRejection(
@@ -527,7 +525,6 @@ export class PgConsoleTables implements ConsoleTables {
         };
   }
 
-  /** The key library as each holder reported it, and as the human added it here since. */
   async libraryKeys(): Promise<LibraryKey[]> {
     type Row = {
       key_id: string;

@@ -2,7 +2,7 @@
 // (an approval, a registration, a key request) is a passkey's assertion the signing machine or
 // the supervisor verifies itself, so the session alone moves nothing. A rejection is the one
 // write the session alone makes: it only takes something off the list, and no holder reads it.
-// An undo of a request in its hold (#72) is the other: it only keeps things as they were.
+// An undo of a request in its hold is the other: it only keeps things as they were.
 import { createServerFn } from "@tanstack/react-start";
 import { getRequestHeaders } from "@tanstack/react-start/server";
 import { identityNames } from "./agents.ts";
@@ -39,7 +39,6 @@ async function shown<T>(work: () => Promise<T>): Promise<T> {
   }
 }
 
-/** What the human's pages read, from the databases. */
 function humanReads(): Reads {
   const s = consoleService();
   return {
@@ -67,7 +66,6 @@ export const getPending = createServerFn({ method: "GET" })
     return shown(() => consoleService().getPending(data));
   });
 
-/** One order for its page, whatever became of it. */
 export const getOrder = createServerFn({ method: "GET" })
   .validator((id: string) => {
     if (!/^[0-9a-f]{64}$/.test(id)) throw new Error("订单 ID 格式不对");
@@ -78,7 +76,6 @@ export const getOrder = createServerFn({ method: "GET" })
     return shown(() => consoleService().order(data));
   });
 
-/** The position a pending order moves, beside the order. */
 export const getPendingContext = createServerFn({ method: "GET" })
   .validator((id: string) => {
     if (!/^[0-9a-f]{64}$/.test(id)) throw new Error("订单 ID 格式不对");
@@ -104,7 +101,6 @@ export const rejectPending = createServerFn({ method: "POST" })
     await shown(() => consoleService().rejectItem(user, data));
   });
 
-/** The human refuses a version an agent asked to have enabled. */
 export const rejectManifest = createServerFn({ method: "POST" })
   .validator((input: { manifest: string; reason?: string }) => input)
   .handler(async ({ data }) => {
@@ -169,7 +165,6 @@ export const getReview = createServerFn({ method: "GET" })
     });
   });
 
-/** What a person calls each agent strategy: its newest version's title. */
 export const listStrategyNames = createServerFn({ method: "GET" }).handler(async () => {
   await signedIn();
   return shown(() => consoleService().names());
@@ -187,7 +182,6 @@ export const getAgentStrategy = createServerFn({ method: "GET" })
     return shown(async () => gatherAgentStrategy(humanReads(), await identityNames(), data));
   });
 
-/** Which approval passkey the engine and the signer each say they have. */
 export const getApprovalPasskeys = createServerFn({ method: "GET" }).handler(async () => {
   await signedIn();
   return shown(() => consoleService().approvalPasskeys());
@@ -206,7 +200,6 @@ export const submitResume = createServerFn({ method: "POST" })
     await shown(() => consoleService().resume(data));
   });
 
-/** What a live strategy declares of its commands, and its latest presses. */
 export const getCommands = createServerFn({ method: "GET" })
   .validator((strategy: string) => strategy)
   .handler(async ({ data }) => {
@@ -214,7 +207,7 @@ export const getCommands = createServerFn({ method: "GET" })
     return shown(() => consoleService().commands(data));
   });
 
-/** A passkey-signed press of a strategy's command, stored for the supervisor (#86). */
+/** A passkey-signed press of a strategy's command, stored for the supervisor. */
 export const submitCommandRequest = createServerFn({ method: "POST" })
   .validator((input: { request: { [key: string]: Json }; assertion: Assertion }) => input)
   .handler(async ({ data }) => {
@@ -230,13 +223,13 @@ export const undoRequest = createServerFn({ method: "POST" })
     await shown(() => consoleService().undoRequest(data, `console:${user}`));
   });
 
-/** Orders the human approved that the signer still holds, to count down and undo (#72). */
+/** Orders the human approved that the signer still holds, to count down and undo. */
 export const listHeld = createServerFn({ method: "GET" }).handler(async () => {
   await signedIn();
   return shown(() => consoleService().held());
 });
 
-/** No passkey: undoing an order's approval in its hold keeps it off the venue (#72). */
+/** No passkey: undoing an order's approval in its hold keeps it off the venue. */
 export const undoApproval = createServerFn({ method: "POST" })
   .validator((id: string) => id)
   .handler(async ({ data }) => {
@@ -298,7 +291,6 @@ export const renameLibraryKey = createServerFn({ method: "POST" })
     await shown(() => consoleService().renameLibraryKey(user, data));
   });
 
-/** The names given to OKX sub-accounts on this console, by uid. */
 export const listSubaccountNames = createServerFn({ method: "GET" }).handler(async () => {
   await signedIn();
   return shown(() => consoleService().subaccountNames());

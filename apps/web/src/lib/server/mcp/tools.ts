@@ -31,8 +31,8 @@ const requestId = z
   .string()
   .regex(/^[A-Za-z0-9_-]{8,64}$/)
   .describe("The request_id you chose for the order request.");
-// The console checks these records against the shared contract and says what is wrong; the
-// console only passes them on.
+// The console checks these records against the shared contract and says what is wrong; this
+// schema only passes them on.
 const record = (what: string) => z.record(z.string(), z.unknown()).describe(what);
 
 function tool<S extends z.ZodObject>(
@@ -41,7 +41,6 @@ function tool<S extends z.ZodObject>(
   return spec as unknown as ToolSpec;
 }
 
-// What hosted code can import where it runs: the rest of the service is not on disk there.
 const HOSTED_CODE =
   "A hosted strategy is a NautilusTrader 2.0.0rc9 Strategy (code.entry names the class; its config class is the same name with Config appended). Its code can import only NautilusTrader, the Python standard library, the service's installed libraries and the platform interface `sunshine` (recall and remember for its own storage, notify for a message to the human, account and items to read its subaccount and its orders); nothing else of the service exists where it runs, so every other module it needs is a file of its bundle.";
 

@@ -1,4 +1,3 @@
-/** What a failed action shows: the error's own words, or one line when it has none. */
 export function errorText(e: unknown): string {
   // The browser's own wording for a dismissed or timed-out passkey prompt is English.
   if (e instanceof Error && e.name === "NotAllowedError") return "通行密钥验证已取消或超时";

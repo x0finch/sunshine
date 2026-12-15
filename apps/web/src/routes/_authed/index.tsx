@@ -53,7 +53,7 @@ export const Route = createFileRoute("/_authed/")({
   component: RunBoard,
 });
 
-/** How the table is ordered: what needs the human first (#72), or by the header clicked. */
+/** How the table is ordered: what needs the human first, or by the header clicked. */
 type Sort = "needs" | "name" | "next" | "beat";
 
 function sorted(rows: RunRow[], sort: Sort, up: boolean): RunRow[] {
@@ -166,10 +166,10 @@ function RunBoard() {
 
   return (
     <>
-      {/* The board opens on its figures, as #72 desktop 1 draws it; the title is for readers. */}
+      {/* The board opens on its figures; the title is for readers. */}
       <h1 className="sr-only">运行</h1>
       {/* ≥1280 px: the board, and what needs you and what happened in a right rail beside it,
-          set off by the one hairline (#72 common). Narrower, what needs you folds into one line
+          set off by the one hairline. Narrower, what needs you folds into one line
           above the board, and what happened follows it; a phone leaves what happened out. */}
       <div className="grid gap-12 xl:grid-cols-[minmax(0,1fr)_17.5rem] xl:gap-0">
         <div className="flex min-w-0 flex-col gap-12 xl:pr-10">
@@ -295,7 +295,6 @@ function RunBoard() {
   );
 }
 
-/** A titled list of the right rail. */
 function Rail(props: {
   title: string;
   items: RailItem[];
@@ -360,8 +359,8 @@ function RailEntry(props: { item: RailItem; now: number }) {
 }
 
 /**
- * Below 1280 px what needs you is one line above the board (#72 common, phone 1): the one thing,
- * or how many there are; a press shows them all.
+ * Below 1280 px what needs you is one line above the board: the one thing, or how many there
+ * are; a press shows them all.
  */
 function NeedsLine(props: { items: RailItem[]; now: number }) {
   const [openList, setOpen] = useState(false);
@@ -385,7 +384,7 @@ function NeedsLine(props: { items: RailItem[]; now: number }) {
   );
 }
 
-/** A strategy on a phone (#72 phone 1): name and state; its own state and next decision. */
+/** A strategy on a phone: name and state; its own state and next decision. */
 function PhoneRow(props: { row: RunRow; now: number; onOpen: () => void }) {
   const r = props.row;
   const state = runState(r);

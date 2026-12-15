@@ -1,4 +1,4 @@
-// What the passkey signs for a press of a strategy's command (#86): the shared contract's
+// What the passkey signs for a press of a strategy's command: the shared contract's
 // vectors, built the same way in this browser, and how the run page tells what became of each.
 import { readFileSync, readdirSync } from "node:fs";
 import { Ajv2020 } from "ajv/dist/2020.js";

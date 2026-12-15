@@ -89,7 +89,6 @@ export function Reject(props: {
   );
 }
 
-/** A rejected thing's rows on its review page: when, and the reason when one was given. */
 export function RejectedRows(props: { rejected: { at: string; reason: string | null } }) {
   return (
     <>

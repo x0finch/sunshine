@@ -24,7 +24,6 @@ export interface Identity {
   lastUsedAt: string | null;
 }
 
-/** What a valid token stands for. */
 export interface Verified {
   agent: string;
   token: string;

@@ -49,7 +49,6 @@ function stateOf(a: Identity, now: number): [string, Tone] {
 
 const until = (a: Identity) => (a.expiresAt === null ? "—" : day(a.expiresAt));
 
-/** What the dialog shows. */
 type Open =
   | { view: "create" }
   | { view: "renew"; a: Identity }

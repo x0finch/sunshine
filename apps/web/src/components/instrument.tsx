@@ -3,7 +3,7 @@ import { instrumentName } from "@/lib/run-board";
 
 /**
  * An instrument's name, always on one line: a strike cut across two lines can be misread, so
- * the column that holds it is made wide enough instead (#72 review).
+ * the column that holds it is made wide enough instead.
  */
 export function Instrument(props: { name: string; className?: string }) {
   return (
