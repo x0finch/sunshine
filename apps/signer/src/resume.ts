@@ -51,6 +51,8 @@ export interface ResumeDeps {
   holdMs: number;
 }
 
+// Also the bound on a replay once the signer's own database, and the used request ids in it,
+// were lost.
 const MAX_LIFETIME_MS = 15 * 60 * 1000;
 // A row with no expiry of its own keeps its used mark for good: a mark that was pruned would let
 // the same row be refused and alerted again.

@@ -34,7 +34,9 @@ interface Envelope<T> {
   data: T[];
 }
 
-// The venue's word for "no order with this id".
+// The venue's word for "no order with this id". OKX also gives it for a canceled order with no
+// fill once that order is 2 hours old (any other order: 21 days), so it means "never placed"
+// only for an order asked about within 2 hours of sending.
 const ORDER_DOES_NOT_EXIST = "51603";
 // OKX's General Class codes for "the service did not finish": an order sent and answered so
 // may or may not exist.
@@ -179,6 +181,8 @@ export class OkxVenue implements Venue {
   async place(o: VenueOrder): Promise<PlaceResult> {
     let r: unknown;
     try {
+      // No reduceOnly: OKX's documentation does not confirm it for options in this account mode.
+      // What holds a close to the position is the signer's own read of the venue (overVenue).
       r = await this.call("POST", "/api/v5/trade/order", {
         instId: o.instrument,
         tdMode: "cross",
