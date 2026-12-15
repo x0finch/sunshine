@@ -16,7 +16,7 @@ The request id of a submit is the order's client order id; of a modify or cancel
 command's id. The item the warden writes carries it, and a request id that has an item is
 answered with that order, so a request sent again after a lost answer is never placed twice.
 
-The risk layer takes sell-to-open and buy-to-close only (the warden's desk): anything else is
+The warden's desk takes sell-to-open and buy-to-close only: anything else is
 rejected, here when it cannot be said as an order request, otherwise by the warden.
 
 Built on the framework's own base for Python adapters (`nautilus_trader.live.clients`,
@@ -146,7 +146,8 @@ class WardenExecutionClient(ExecutionClient):
     # Lifecycle -----------------------------------------------------------------------------
 
     async def _connect(self) -> None:
-        # Without its warden the strategy could not trade: the node does not start.
+        # Without its warden the strategy could not trade: the node does not start. And until
+        # an account state is reported, the framework's risk engine denies every order.
         await self._report_account()
         self.create_task(self._follow(), "receipts")
 

@@ -276,6 +276,7 @@ class SmaStrike(Strategy):
         self._okx.close()
 
     def _on_clock(self, _event: TimeEvent) -> None:
+        # The framework does not cancel a strategy's timers when it stops.
         if not self.is_running():
             return
         self._tick(self._cycle.on_clock if self._begun else self._begin)
