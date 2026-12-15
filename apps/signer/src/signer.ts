@@ -290,7 +290,6 @@ export class Signer {
     return receipts;
   }
 
-  /** A row of the signer's own database, back in memory. */
   private load(row: ItemRow): void {
     const t = this.adopt(row.pos, row.id, row.record);
     t.state = orderMachine.resolveState({
@@ -303,7 +302,6 @@ export class Signer {
     }
   }
 
-  /** Picks up where the last process stopped, from the signer's own rows. */
   private async resume(): Promise<void> {
     for (const t of [...this.rows.values()]) {
       if (t.state.matches("received")) {
@@ -570,7 +568,6 @@ export class Signer {
     return out;
   }
 
-  /** The approved manifest of a live strategy, or null. */
   manifest(name: string): Manifest | null {
     return this.state.registry[name]?.manifest ?? null;
   }
@@ -1271,7 +1268,7 @@ export class Signer {
   }
 
   /**
-   * Whether any order of the strategy is at the venue or may be: being sent, uncertain, working,
+   * How many orders of the strategy are at the venue or may be: being sent, uncertain, working,
    * being canceled or stuck. Such an order is queried and canceled with the key that placed it.
    */
   ordersAtVenue(strategy: string): number {
@@ -1317,7 +1314,6 @@ export class Signer {
 const requestKey = (r: Pick<UsedRequest, "strategy" | "requestId">) =>
   `${r.strategy} ${r.requestId}`;
 
-/** The request id an item uses. */
 function usedRequest(item: Sealed<ItemBody>): UsedRequest {
   const { strategy, request_id: requestId } = item.body;
   return { strategy, requestId, item: item.id };

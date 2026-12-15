@@ -1,4 +1,4 @@
-// B7: every approved item is held before it reaches the venue, and two buttons in the signer's
+// Every approved item is held before it reaches the venue, and two buttons in the signer's
 // own Telegram chat act on it: undo the approval, or place now. A fake clock and a fake Bot API.
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 import { clientOrderId } from "../src/codec.ts";
@@ -50,7 +50,6 @@ describe("the hold", () => {
     const reprice = await held(() => w.submit({ kind: "reprice", parent: open, price: "0.0156" }));
     later(HOLD - 1000);
     await s.tick();
-    // The parent is not canceled during the hold either.
     expect(w.venue.calls.filter((c) => c.startsWith("cancel"))).toEqual([]);
     later(1000);
     await s.tick();

@@ -78,7 +78,7 @@ export function signerState(f: { halted: string | null; tightenOnly: string | nu
 
 /**
  * A passkey-approved resume of the signer (resume.schema.json). The engine keeps no trading state
- * of its own since #86, so the signer is the one target.
+ * of its own, so the signer is the one target.
  */
 export interface ResumeBody {
   version: 1;

@@ -1,4 +1,4 @@
-// #48 A4: the signer leaves tighten-only only through a human's passkey-approved resume, held like
+// The signer leaves tighten-only only through a human's passkey-approved resume, held like
 // every other approval, once; a halted signer is never resumed this way, and an opening order
 // tighten-only stopped is not sent afterwards.
 import { beforeEach, describe, expect, it } from "vite-plus/test";

@@ -8,7 +8,6 @@ import type { StateDb } from "./state/db.ts";
 /** Passkey-signed request ids already used, until they expire: each request acts once. */
 export interface Vault {
   used(request: string): Promise<boolean>;
-  /** Marks a request used: it can never be applied again. */
   markUsed(request: string, expiresAt: string): Promise<void>;
 }
 

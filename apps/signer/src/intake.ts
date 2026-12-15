@@ -87,7 +87,6 @@ export function openEnvelope(e: Envelope, own: KeyObject, recipient: Recipient):
   return parsed as ApiKey;
 }
 
-/** The intake private key arrives as base64 PKCS#8 DER. */
 export function intakeKeyFromBase64(pkcs8: string): KeyObject {
   return createPrivateKey({ key: Buffer.from(pkcs8, "base64"), format: "der", type: "pkcs8" });
 }

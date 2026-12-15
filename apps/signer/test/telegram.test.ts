@@ -1,4 +1,4 @@
-// B7: what the signer's own bot sends, and that sending never touches the order path.
+// What the signer's own bot sends, and that sending never touches the order path.
 import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 import { clientOrderId } from "../src/codec.ts";

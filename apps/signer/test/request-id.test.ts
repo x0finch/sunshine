@@ -1,4 +1,4 @@
-// Epic #40, D11: the item is the one record of an order, and a request becomes one item at
+// The item is the one record of an order, and a request becomes one item at
 // most. An item carries its strategy's request_id; the signer refuses a second item
 // of the same strategy with the same one, from its own database, whatever the item store let in.
 import { generateKeyPairSync } from "node:crypto";

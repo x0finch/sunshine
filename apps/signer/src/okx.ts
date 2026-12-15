@@ -369,7 +369,7 @@ export const listOf = (text: string): string[] => [
  * Why a key sealed to the signer must not enter the key library, or null. It must be a
  * subaccount's, trade, never withdraw. With the signer's egress IPs configured it must be bound
  * to exactly those: a key also bound elsewhere could trade from there. Without them the IP
- * binding is the human's choice (maintainer, 2026-12-12): a key bound to no IP is taken, and one
+ * binding is the human's choice: a key bound to no IP is taken, and one
  * bound to some IP is refused, since the signer cannot tell that it would be let through. Nothing
  * of the key, nor any value the venue reported, is in the reason.
  */
@@ -431,7 +431,6 @@ export class VenueBook implements Venue {
     return { venue: demo, answer: await demo.keyCheck() };
   }
 
-  /** Puts `venue` in use for the strategy's orders. */
   set(strategy: string, venue: OkxVenue): void {
     this.venues.set(strategy, { venue, may: "place" });
   }
@@ -457,7 +456,6 @@ export class VenueBook implements Venue {
     return this.venues.get(strategy)?.may === "place";
   }
 
-  /** Whether the strategy has a key that only queries and cancels. */
   restricted(strategy: string): boolean {
     return this.venues.get(strategy)?.may === "cancel";
   }

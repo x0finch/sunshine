@@ -71,7 +71,6 @@ export class FakeVenue implements Venue {
   restricted(strategy: string): boolean {
     return this.cancelOnly.has(strategy);
   }
-  /** How the next place call behaves. */
   nextPlace: "ok" | "refuse" | "lost-after-create" | "lost-before-create" = "ok";
 
   async place(o: VenueOrder): Promise<PlaceResult> {
@@ -144,12 +143,10 @@ export class FakeTelegram {
     return true;
   };
 
-  /** Texts of new messages, in order. */
   sent(): string[] {
     return this.calls.filter((c) => c.method === "sendMessage").map((c) => String(c.params.text));
   }
 
-  /** Edits: the message they change and its new text. */
   edits(): { messageId: unknown; text: string }[] {
     return this.calls
       .filter((c) => c.method === "editMessageText")
@@ -162,7 +159,6 @@ export class FakeTelegram {
       .map((c) => String(c.params.text));
   }
 
-  /** The buttons of the message with this id, as sent. */
   buttons(messageId: number): { text: string; callback_data: string }[] {
     const sent = this.calls.filter((c) => c.method === "sendMessage")[messageId - 1];
     const markup = sent?.params.reply_markup as

@@ -437,7 +437,7 @@ describe("resumes and the signer's status", () => {
       "signer",
       { target: "signer" },
     ]);
-    // The engine keeps no trading state since #86: nothing resumes it.
+    // The engine keeps no trading state: nothing resumes it.
     await expect(
       asRole(store.url, "item_console", insert, ["e".repeat(64), "engine", { target: "engine" }]),
     ).rejects.toThrow(/resumes_signer_only/);

@@ -1,4 +1,4 @@
-// B2: a cancel withdraws an item that still waits for approval, without anyone's approval.
+// A cancel withdraws an item that still waits for approval, without anyone's approval.
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 import { clientOrderId } from "../src/codec.ts";
 import { world } from "./helpers/world.ts";
