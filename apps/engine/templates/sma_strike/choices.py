@@ -97,8 +97,8 @@ def words(choice: Choice, data: str) -> str:
 
 
 def next_decision(now: datetime, check_time: time, decided_today: bool) -> datetime:
-    """When the seller next decides: today's check time if still ahead and not done, else
-    tomorrow's."""
+    """When the seller next decides: today's check time if still ahead, now if it has passed
+    and today is undecided, else tomorrow's."""
     today: date = now.astimezone(UTC).date()
     due = datetime.combine(today, check_time, tzinfo=UTC)
     if now < due and not decided_today:

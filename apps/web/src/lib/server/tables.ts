@@ -1,8 +1,8 @@
 // Every row the console reads or writes, in one place. The main database holds the strategy
 // list, what agents submitted, what each strategy declares of itself and the answers to presses;
-// the item store holds items, the
-// signing machine's receipts and what the console appends there (approvals, registrations,
-// key requests, order requests). Nothing here decides anything: `service.ts` does.
+// the item store holds items, the signing machine's receipts and what the console appends there
+// (approvals, registrations, key requests, order requests, resumes, command requests, undos).
+// Nothing here decides anything: `service.ts` does.
 import { and, asc, desc, eq, inArray, isNull, notExists, sql } from "drizzle-orm";
 import type pg from "pg";
 import {

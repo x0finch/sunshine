@@ -6,7 +6,7 @@ import type { ItemBody, Order } from "./types.ts";
 
 const SIDE = { buy: "买入", sell: "卖出" } as const;
 
-/** `#128 7Hq3vKxP`: the nonce, then the short code. */
+/** `#128 7Hq3vKxP`: the order's number, then the short code. */
 // People count orders from 1; the nonce starts at 0. The console prints the same number.
 export const head = (nonce: number, code: string) => `#${nonce + 1} ${code}`;
 

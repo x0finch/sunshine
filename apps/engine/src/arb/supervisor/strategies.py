@@ -264,7 +264,6 @@ class StrategyBook:
         self._read_key_refusal = read_key_refusal
         self._strategies = strategies
         self._decisions = decisions
-        # Each strategy's latest registration, whether or not this supervisor applied it.
         self._manifests = manifests
         self._registrations = registrations
         self._used = used

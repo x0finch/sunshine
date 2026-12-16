@@ -108,7 +108,7 @@ class ForcedClose:
         return self.reason is not None
 
     def start(self, reason: str, now: datetime) -> None:
-        """Called on every sample while the condition holds; one close runs at a time.
+        """One close runs at a time: a call while one is active does nothing.
 
         Each close is an ordinary item: the human approves it at the signer like any other. A
         close never gives up: a refused one is tried again after `SETTLE`, and said again only

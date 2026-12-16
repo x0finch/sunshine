@@ -194,7 +194,7 @@ export class FakeTelegram {
 /**
  * A test's fake OKX as OKX treats demo trading keys: a private call without the demo header
  * gets 50101 ("APIKey does not match current environment"). The signer asks live first, so its
- * keys come out as demo keys, as every key was before strategies chose their environment.
+ * keys come out as demo keys.
  */
 export function demoKeys(opts: { demo?: boolean; fetch?: typeof fetch; baseUrl?: string }): {
   fetch?: typeof fetch;

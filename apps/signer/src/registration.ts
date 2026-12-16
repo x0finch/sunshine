@@ -104,10 +104,6 @@ export type RegistrationEvent =
 /** What the human reads of a registration, in the message with the buttons and its edits. */
 export type RegistrationNotice = "confirm" | "applied" | "undone" | "refused";
 
-/**
- * One registration at the signer, from the item store to applied, undone or refused. Pure, like
- * the order machine: the runtime performs the named effects.
- */
 const held = holding({
   RELEASE: {
     target: "applied",
@@ -133,6 +129,10 @@ const held = holding({
   },
 });
 
+/**
+ * One registration at the signer, from the item store to applied, undone or refused. Pure, like
+ * the order machine: the runtime performs the named effects.
+ */
 export const registrationMachine = setup({
   types: {
     events: {} as RegistrationEvent,

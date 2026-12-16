@@ -462,8 +462,8 @@ def kill_uid(uid: int) -> None:
     os.waitpid(pid, 0)
 
 
-# Names of the supervisor's variables that hold a secret; a value shorter than this is too
-# common to mean anything when found.
+# Names of the supervisor's variables that hold a secret; a value shorter than `MIN_SECRET` is
+# too common to mean anything when found.
 SECRET_NAME = re.compile(r"(KEY|SECRET|TOKEN|PASSWORD|PASSPHRASE|SEED|_URL)$")
 PUBLIC_NAME = re.compile(r"PUBLIC_KEY$")
 MIN_SECRET = 12

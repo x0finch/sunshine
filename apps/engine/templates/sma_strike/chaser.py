@@ -211,7 +211,7 @@ class Chaser:
         self._venue_since = now
 
     def on_rejected(self, now: datetime, reason: str) -> list[Action]:
-        """A submit refused by the risk gate or the venue, or never approved."""
+        """A submit that was refused or never approved."""
         self._awaiting_ack = False
         self._order_id = None
         self._wait_ends(now)

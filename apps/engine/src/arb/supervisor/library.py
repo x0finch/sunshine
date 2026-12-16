@@ -30,8 +30,8 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-# The longest a library add or remove may stay usable, as for registrations and
-# resumes (strategies.py): one the console held back is not acted on much later.
+# The longest a library add or remove may stay usable, as for registrations
+# (strategies.py): one the console held back is not acted on much later.
 MAX_LIFETIME = timedelta(minutes=15)
 NO_ANSWER = "OKX did not answer the key check"
 

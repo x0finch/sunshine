@@ -268,7 +268,7 @@ def run() -> None:
     waiting: dict[str, str] = {}
 
     def remote_env(strategy: Strategy) -> dict[str, str] | None:
-        """A remote strategy's host: its gate, router, item key and read-only key."""
+        """The environment of a remote strategy's host; None while it cannot start."""
         assert strategy.approved_hash is not None
         run = prepare(strategy.approved_hash, manifests)
         key = read_key_env(read_keys, strategy)

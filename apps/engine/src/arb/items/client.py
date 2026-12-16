@@ -4,7 +4,7 @@ The signing machine trusts nothing here it cannot verify, and neither does the e
 receipt is checked against the signer's public key and the head remembered in the main
 database, which whoever edits the item store cannot reach.
 
-An item is the one record of an order. A version 2 item carries the request id of the
+An item is the one record of an order. An item carries the request id of the
 request it answers, and the item store takes one item per strategy and request id: whoever
 must not place a request twice looks the item up by that id (`ItemClient.find`) and writes
 only when there is none.

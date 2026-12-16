@@ -826,7 +826,7 @@ export class ConsoleService {
     await this.t.insertResume(r.id, r.body.target, r.body as unknown as Json, clean);
   }
 
-  // A strategy's commands (#86) -------------------------------------------------------------
+  // A strategy's commands -------------------------------------------------------------------
 
   /**
    * What a run page's 操作 menu needs: what the strategy declared of its commands and status

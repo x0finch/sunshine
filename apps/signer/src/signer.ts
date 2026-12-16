@@ -422,7 +422,7 @@ export class Signer {
     });
   }
 
-  /** Takes a record into memory as it came, in `received`. */
+  /** Takes a record into memory in `received`; one over the size limit as its size only. */
   private arrive(s: StoredItem): Tracked {
     const raw = s.record as { id?: unknown };
     const id = typeof raw.id === "string" && /^[0-9a-f]{64}$/.test(raw.id) ? raw.id : null;

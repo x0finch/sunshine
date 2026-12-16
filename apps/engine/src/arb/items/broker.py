@@ -134,8 +134,8 @@ class SignerBroker:
     def adopt(self, written: Written) -> None:
         """Count an order found in the item store that this process did not hear it wrote.
 
-        A write whose reply was lost left the item there; the gate's working sells must
-        include it once the retry finds it.
+        A write whose reply was lost left the item there; `cancel_all` must reach it
+        once the retry finds it.
         """
         if written.id in self._orders:
             return
