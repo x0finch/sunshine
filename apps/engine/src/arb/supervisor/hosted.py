@@ -248,7 +248,7 @@ def read_key_env(read_keys: ReadKeys | None, strategy: Strategy) -> dict[str, st
 
 
 def node_terms() -> dict[str, str]:
-    """The venue and option families the platform offers, for the code's node to load: the
+    """The venue and instrument families the platform offers, for the code's node to load: the
     code cannot read the release's config (`sandbox`)."""
     return {"HOSTED_VENUE": PLATFORM_VENUE, "HOSTED_FAMILIES": ",".join(PLATFORM_FAMILIES)}
 

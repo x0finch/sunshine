@@ -26,7 +26,6 @@ from arb.supervisor.agents import (
     ManifestStore,
     ReadKeyCheck,
     check_registration,
-    stored_manifest,
 )
 from arb.supervisor.library import NO_ANSWER
 
@@ -353,14 +352,6 @@ class StrategyBook:
         approval = None if rid is None or self._decisions is None else self._decisions.of(rid)
         return approval is not None and approval.status in ("held", "applied")
 
-    def registration_pending(self, strategy: str) -> bool:
-        """Whether the item store holds a registration for the strategy that no pass has
-        decided yet: one stored after the last `tick` read the registrations."""
-        return any(
-            isinstance(r.body, dict) and r.body.get("strategy") == strategy
-            for r in self._registrations.after(self._pos)
-        )
-
     def env_of(self, strategy: str) -> str | None:
         """The OKX environment an enabled agent strategy trades in; None while it is off."""
         for s in self._strategies.rows():
@@ -373,21 +364,3 @@ class StrategyBook:
         return any(
             s.id == strategy and s.kind == "agent" and s.enabled for s in self._strategies.rows()
         )
-
-    def live_manifest(self, strategy: str) -> dict[str, Any] | None:
-        """The approved manifest of an enabled agent strategy; None when it is off."""
-        if self._manifests is None:
-            return None
-        for s in self._strategies.rows():
-            if s.id == strategy and s.kind == "agent" and s.enabled and s.approved_hash:
-                return stored_manifest(self._manifests, s.approved_hash)
-        return None
-
-    def approved_manifest(self, strategy: str) -> dict[str, Any] | None:
-        """The manifest last approved for an agent strategy, as stored under its hash."""
-        if self._manifests is None:
-            return None
-        for s in self._strategies.rows():
-            if s.id == strategy and s.kind == "agent" and s.approved_hash is not None:
-                return stored_manifest(self._manifests, s.approved_hash)
-        return None
