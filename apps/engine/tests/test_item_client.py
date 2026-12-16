@@ -10,7 +10,7 @@ from arb.items.broker import SignerBroker
 from arb.items.client import DuplicateRequest, ItemClient, decimal_text, timestamp
 from arb.items.codec import ChainBroken, seal, verify
 from arb.items.contracts import validator
-from arb.orders import Intent, OptionContract, OptionKind, OrderIntent
+from arb.orders import Instrument, Intent, OrderIntent
 from tests.fakes import RECEIPT_KEY
 from tests.fakes import MemoryItemTables as MemoryTables
 
@@ -25,18 +25,8 @@ def client(tables: MemoryTables, strategy: str = "SmaStrike-001") -> ItemClient:
 
 
 def intent(kind: Intent, contracts: str = "12", price: str = "0.01550") -> OrderIntent:
-    contract = OptionContract(
-        instrument_id="BTC-USD-261218-92000-P",
-        family="BTC-USD",
-        kind=OptionKind.PUT,
-        strike=Decimal(92000),
-        expiry=datetime(2026, 12, 18, 8, tzinfo=UTC),
-        multiplier=Decimal("0.01"),
-        lot_size=Decimal(1),
-        min_quantity=Decimal(1),
-        price_tick=Decimal("0.0005"),
-    )
-    return OrderIntent("c1", kind, contract, Decimal(contracts), Decimal(price))
+    put = Instrument("BTC-USD-261218-92000-P", Decimal("0.0005"))
+    return OrderIntent("c1", kind, put, Decimal(contracts), Decimal(price))
 
 
 def test_items_are_signed_numbered_and_valid() -> None:

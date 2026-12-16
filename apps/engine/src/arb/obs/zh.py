@@ -10,7 +10,12 @@ from __future__ import annotations
 import re
 from html import escape
 
-INTENTS = {"SELL_OPEN": "卖出开仓", "BUY_CLOSE": "买回平仓"}
+INTENTS = {
+    "BUY_OPEN": "买入开仓",
+    "SELL_OPEN": "卖出开仓",
+    "BUY_CLOSE": "买入平仓",
+    "SELL_CLOSE": "卖出平仓",
+}
 SIDES = {"SELL": "卖出", "BUY": "买入"}
 RULES = {"kill_switch": "总开关"}
 

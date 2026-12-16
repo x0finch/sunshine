@@ -61,11 +61,11 @@ class EventFanout:
             [
                 f"<b>{zh.SIDES.get(fill.side, escape(fill.side))}</b> "
                 f"{_contracts(fill.contracts)} 张 {_code(_symbol(fill.instrument_id))}",
-                f"价格：{_code(fill.price)} BTC",
+                f"价格：{_code(fill.price)}",
                 (
                     "手续费：回执不含，见账户"
                     if fill.fee is None
-                    else f"手续费：{_code(f'{abs(fill.fee):f}')} BTC"
+                    else f"手续费：{_code(f'{abs(fill.fee):f}')}"
                 ),
             ],
         )
@@ -79,15 +79,15 @@ class EventFanout:
         self._metrics.orders_rejected.labels(rule=rule).inc()
         log.warning(
             "Refused [%s]: %s %s %s @ %s: %s",
-            rule, intent.intent.value, intent.contracts,
-            intent.contract.instrument_id, intent.limit_price, detail,
+            rule, intent.intent.value, intent.size,
+            intent.instrument.instrument_id, intent.limit_price, detail,
         )  # fmt: skip
         self._send(
             "🚫 拒单",
             [
                 f"规则：<b>{zh.RULES.get(rule, escape(rule))}</b>",
-                f"订单：{zh.INTENTS[intent.intent.value]} {_contracts(intent.contracts)} 张 "
-                f"{_code(_symbol(intent.contract.instrument_id))} @ {_code(intent.limit_price)}",
+                f"订单：{zh.INTENTS[intent.intent.value]} {_contracts(intent.size)} 张 "
+                f"{_code(_symbol(intent.instrument.instrument_id))} @ {_code(intent.limit_price)}",
                 f"详情：{_text(detail)}",
             ],
         )
@@ -96,8 +96,8 @@ class EventFanout:
         if dry_run:
             log.info(
                 "DRY RUN, not sent: %s %s %s @ %s",
-                intent.intent.value, intent.contracts,
-                intent.contract.instrument_id, intent.limit_price,
+                intent.intent.value, intent.size,
+                intent.instrument.instrument_id, intent.limit_price,
             )  # fmt: skip
             return
         self._metrics.orders_submitted.inc()

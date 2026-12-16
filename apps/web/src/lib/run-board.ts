@@ -217,13 +217,6 @@ export function runState(r: RunRow): { tone: Tone; word: string } {
  */
 export const instrumentName = (name: string): string => name.replace(/\.[A-Za-z]+$/, "");
 
-/**
- * An instrument as a narrow place shows it: without the venue suffix and without the
- * underlying, which every strategy here shares (`261225-90000-P`).
- */
-export const shortInstrument = (name: string): string =>
-  instrumentName(name).replace(/^[A-Z]+-[A-Z]+-/, "");
-
 /** The colour of a change: gain, loss, or none for zero and missing. */
 export const changeTone = (amount: number | null): string | undefined =>
   amount === null || amount === 0

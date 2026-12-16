@@ -12,7 +12,7 @@ export const head = (nonce: number, code: string) => `#${nonce + 1} ${code}`;
 
 /**
  * What a strategy sent, in one sentence, as it waits for the human's approval: e.g.
- * `SmaStrike-001 卖出 BTC-USD-261225-100000-C 3 张，价格 0.0215（实盘 · #128 7Hq3vKxP · 待批准）`,
+ * `example-001 卖出 BTC-USD-261225-100000-C 3 张，价格 0.0215（实盘 · #128 7Hq3vKxP · 待批准）`,
  * then, when the console's URL is configured, a line with the link to its approval page.
  */
 export function digest(
@@ -84,8 +84,6 @@ export const wrongSender = (who: string) => `来自未授权的聊天或用户�
 export const ENV: Record<string, string> = {
   demo: "模拟盘",
   live: "实盘",
-  preview: "模拟盘（旧名）",
-  release: "实盘（旧名）",
 };
 const envName = (env: string) => ENV[env] ?? env;
 

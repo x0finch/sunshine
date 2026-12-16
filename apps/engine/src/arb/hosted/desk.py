@@ -7,9 +7,9 @@ its item key; it turns each request into an `OrderIntent` for that strategy's
 `OrderRouter`, where it is signed for the signing machine and waits for the human's passkey.
 What sent the request never holds the router or the key.
 
-The order request contract takes sell-to-open and buy-to-close only: an agent strategy can
-sell options, reprice what it sold, buy them back and cancel, and nothing else. The desk
-judges no risk limit.
+An order request opens or closes on either side, in any instrument the venue lists, or
+reprices or cancels an order it placed. Which of these a strategy sends is its own business:
+the desk judges no limit, and a human approves each order at the signer.
 
 A request is not stored anywhere: it is the order's first state. The item written for it
 carries its request id, and the item store takes one item per strategy and request id. So
@@ -38,7 +38,7 @@ from arb.hosted.router import Rejection, Routed
 from arb.items.broker import chain
 from arb.items.client import FINAL, DuplicateRequest, ItemNotVerified, ItemState, Written
 from arb.items.contracts import order_request_problems
-from arb.orders import Intent, OptionContract, OrderIntent
+from arb.orders import Instrument, Intent, OrderIntent
 from sunshine.wire import RETRY
 
 log = logging.getLogger(__name__)
@@ -89,10 +89,10 @@ class _Open:
     """An open or close request that became an order: what a reprice or cancel acts on."""
 
     request_id: str
-    contract: OptionContract
+    instrument: Instrument
     size: Decimal
     live_order: str
-    close: bool = False
+    intent: Intent
 
 
 class OrderDesk:
@@ -100,17 +100,16 @@ class OrderDesk:
         self,
         manifest: Mapping[str, Any],
         router: Router,
-        contract: Callable[[str], OptionContract | None],
+        instrument: Callable[[str], Instrument | None],
         venue: str,
         now: Callable[[], datetime],
         orders: Orders,
         blocked: Callable[[str], str | None] = lambda kind: None,
     ) -> None:
-        self._manifest = manifest
         self._strategy: str = manifest["id"]
         self._router = router
-        # Contract terms from the venue's instrument definition, keyed by the venue's id.
-        self._contract = contract
+        # The venue's own definition of an instrument, by the venue's id; None if not listed.
+        self._instrument = instrument
         self._venue = venue
         self._now = now
         self._orders = orders
@@ -186,15 +185,15 @@ class OrderDesk:
         if found is None or found.action["kind"] not in ("open", "close"):
             return f"no open or close request {parent} on record"
         order = found.action["order"]
-        contract = self._contract(order["instrument"])
-        if contract is None:
-            return f"{order['instrument']} is no longer a listed option"
+        instrument = self._instrument(order["instrument"])
+        if instrument is None:
+            return f"{order['instrument']} is no longer listed at the venue"
         return _Open(
             parent,
-            contract,
+            instrument,
             Decimal(order["size"]),
             self._live(found.id),
-            found.action["kind"] == "close",
+            Intent.of(found.action["kind"], order["side"]),
         )
 
     def _live(self, order_id: str) -> str:
@@ -211,28 +210,24 @@ class OrderDesk:
         rid: str,
         cycle: str,
         intent: Intent,
-        contract: OptionContract,
+        instrument: Instrument,
         size: Decimal,
         price: Decimal,
     ) -> OrderIntent:
-        venue_contract = dataclasses.replace(
-            contract, instrument_id=f"{contract.instrument_id}.{self._venue}"
+        with_venue = dataclasses.replace(
+            instrument, instrument_id=f"{instrument.instrument_id}.{self._venue}"
         )
-        return OrderIntent(cycle, intent, venue_contract, size, price, request_id=rid)
+        return OrderIntent(cycle, intent, with_venue, size, price, request_id=rid)
 
     def _order(self, rid: str, kind: str, order: Mapping[str, str]) -> Outcome:
-        contract = self._contract(order["instrument"])
-        if contract is None:
-            return Outcome(rid, "refused", f"{order['instrument']} is not a listed option")
-        # The contract takes sell opens and buy closes only; anything else is refused. A
-        # close names no open: the signer holds it to the position the venue holds.
-        intent = Intent.SELL_OPEN if kind == "open" else Intent.BUY_CLOSE
-        side = "sell" if kind == "open" else "buy"
-        if order["side"] != side:
-            return Outcome(rid, "refused", f"an order request allows only {side} here")
+        instrument = self._instrument(order["instrument"])
+        if instrument is None:
+            return Outcome(rid, "refused", f"{order['instrument']} is not listed at the venue")
+        # A close names no open: the signer holds it to the position the venue holds.
+        intent = Intent.of(kind, order["side"])
         routed = self._router.submit(
             self._intent(
-                rid, rid, intent, contract, Decimal(order["size"]), Decimal(order["price"])
+                rid, rid, intent, instrument, Decimal(order["size"]), Decimal(order["price"])
             ),
             self._now(),
         )
@@ -243,8 +238,8 @@ class OrderDesk:
         intent = self._intent(
             rid,
             parent.request_id,
-            Intent.BUY_CLOSE if parent.close else Intent.SELL_OPEN,
-            parent.contract,
+            parent.intent,
+            parent.instrument,
             parent.size,
             price,
         )

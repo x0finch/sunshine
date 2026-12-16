@@ -22,10 +22,10 @@ word: the platform reads nothing of the venue to show beside it.
 
 Pause, resume and close (暂停开仓, 恢复开仓, 立刻平仓) are the platform's default commands,
 which every strategy inherits: pause keeps the strategy's opens from leaving its warden, resume
-lets them go again, and close pauses opens and has the warden buy back every short, one order
-at a time, each approved by the human. A strategy overrides one by declaring a command of the
-same name in `commands()`: its `on_command` then answers it, and `pause_opens` and
-`close_all` are here for it to use.
+lets them go again, and close pauses opens and has the warden close every position the venue
+shows, one order at a time, each approved by the human. A strategy overrides one by declaring
+a command of the same name in `commands()`: its `on_command` then answers it, and
+`pause_opens` and `close_all` are here for it to use.
 """
 
 from __future__ import annotations
@@ -156,8 +156,8 @@ def opens_paused(asker: Ask = _default_ask) -> bool:
 
 
 def close_all(asker: Ask = _default_ask) -> None:
-    """Pause opens and have the warden buy back every short the venue shows, one order at a
-    time, each at the ask and approved by the human at the signer."""
+    """Pause opens and have the warden close every position the venue shows, one order at a
+    time, each approved by the human at the signer."""
     _asked(asker({"op": "close_all"}))
 
 

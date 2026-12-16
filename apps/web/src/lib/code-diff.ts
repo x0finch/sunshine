@@ -89,16 +89,3 @@ export function bundleDiff(next: Files, approved: Files | null): FileDiff[] {
   });
   return [...out.filter((f) => f.state !== "same"), ...out.filter((f) => f.state === "same")];
 }
-
-function sorted(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(sorted);
-  if (value === null || typeof value !== "object") return value;
-  return Object.fromEntries(
-    Object.entries(value)
-      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-      .map(([k, v]) => [k, sorted(v)]),
-  );
-}
-
-/** A settings object as text with a fixed key order, so equal objects read and diff equal. */
-export const settingsText = (settings: unknown) => `${JSON.stringify(sorted(settings), null, 2)}\n`;

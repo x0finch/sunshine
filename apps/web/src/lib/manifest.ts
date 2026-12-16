@@ -33,12 +33,6 @@ export const modeOf = (m: Manifest): string => (hosted(m) ? MODE.hosted : MODE.r
 
 export const ACCESS = { trade: "交易", read: "只读" } as const;
 
-/** `0.05` as `5%`, without the noise binary fractions add. */
-export function percent(fraction: string): string {
-  const n = Number(fraction);
-  return Number.isFinite(n) ? `${Number((n * 100).toFixed(8))}%` : fraction;
-}
-
 export interface Change {
   label: string;
   before: string;

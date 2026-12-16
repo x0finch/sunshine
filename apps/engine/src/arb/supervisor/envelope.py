@@ -15,8 +15,6 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-RECIPIENT = {"trade": "signer", "read": "supervisor"}
-
 
 @dataclass(frozen=True)
 class ApiKey:
@@ -38,10 +36,6 @@ def _hash(value: Mapping[str, Any]) -> str:
 
 def envelope_hash(envelope: Mapping[str, Any]) -> str:
     return _hash(envelope)
-
-
-def request_id(body: Mapping[str, Any]) -> str:
-    return _hash(body)
 
 
 def open_envelope(

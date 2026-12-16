@@ -32,7 +32,7 @@ from arb.hosted.commands import Commands
 from arb.hosted.desk import OrderDesk, Outcome
 from arb.hosted.facilities import Facilities
 from arb.hosted.guard import Guard
-from arb.hosted.restview import RestRiskView
+from arb.hosted.restview import VenueView
 from arb.hosted.router import OrderRouter
 from arb.items.broker import SignerBroker
 from arb.items.route import signer_from_env
@@ -59,17 +59,15 @@ class VenueIds:
         self._broker = broker
         self._suffix = f".{venue}"
 
+    def _bare(self, intent: OrderIntent) -> OrderIntent:
+        bare = intent.instrument.instrument_id.removesuffix(self._suffix)
+        return replace(intent, instrument=replace(intent.instrument, instrument_id=bare))
+
     def submit_limit(self, intent: OrderIntent) -> str:
-        bare = intent.contract.instrument_id.removesuffix(self._suffix)
-        return self._broker.submit_limit(
-            replace(intent, contract=replace(intent.contract, instrument_id=bare))
-        )
+        return self._broker.submit_limit(self._bare(intent))
 
     def reprice(self, order_id: str, intent: OrderIntent) -> str:
-        bare = intent.contract.instrument_id.removesuffix(self._suffix)
-        return self._broker.reprice(
-            order_id, replace(intent, contract=replace(intent.contract, instrument_id=bare))
-        )
+        return self._broker.reprice(order_id, self._bare(intent))
 
     def cancel(self, order_id: str, request_id: str | None = None) -> None:
         self._broker.cancel(order_id, request_id)
@@ -78,7 +76,8 @@ class VenueIds:
         self._broker.cancel_all()
 
 
-Account = Callable[[], dict[str, Any]]
+# Called with a currency when the asker named one, with nothing otherwise.
+Account = Callable[..., dict[str, Any]]
 
 
 class Desk(Protocol):
@@ -138,8 +137,10 @@ def serve(
                         lines.write(_answer(desk.recent))
                     continue
                 if op == "account":
+                    currency = message.get("currency")
+                    read = partial(account, currency) if isinstance(currency, str) else account
                     with lock:
-                        lines.write(_answer(account))
+                        lines.write(_answer(read))
                     continue
                 if op in ("state", "notify") and facilities is not None:
                     # Beside the order path: no lock, an order never waits for these.
@@ -194,18 +195,19 @@ def _answer(read: Callable[[], dict[str, Any]]) -> dict[str, Any]:
         return {"error": type(e).__name__}
 
 
-def account_reader(view: RestRiskView, desk: OrderDesk, currency: str) -> Account:
-    """Equity and positions as the warden reads them.
+def account_reader(view: VenueView, default: str) -> Account:
+    """Equity in the currency asked for, and every position, as the warden reads them.
 
     The code holds the same read-only key, so this tells it nothing it could not read.
     """
 
-    def read() -> dict[str, Any]:
+    def read(currency: str | None = None) -> dict[str, Any]:
+        currency = currency or default
         out: dict[str, Any] = {"currency": currency, "equity": None, "positions": []}
         try:
-            equity = view.equity()
+            equity = view.equity(currency)
             out["positions"] = [
-                _held(p, view.avg_open_price(p.contract.instrument_id)) for p in view.positions()
+                _held(p, view.avg_open_price(p.instrument.instrument_id)) for p in view.positions()
             ]
             out["equity"] = None if equity is None else str(equity)
         except Exception as e:
@@ -217,7 +219,7 @@ def account_reader(view: RestRiskView, desk: OrderDesk, currency: str) -> Accoun
 
 
 def _held(position: Position, avg_price: Decimal | None) -> dict[str, str]:
-    held = {"instrument": position.contract.instrument_id, "contracts": str(position.contracts)}
+    held = {"instrument": position.instrument.instrument_id, "contracts": str(position.size)}
     if avg_price is not None:
         held["avg_price"] = str(avg_price)
     return held
@@ -258,16 +260,15 @@ def trusted(strategy: str, manifest: Mapping[str, Any]) -> Trusted:
     environment = os.environ.get("OKX_ENV", "")
     if environment not in ("demo", "live"):
         raise SystemExit(f"{strategy}: OKX_ENV must be demo or live, got {environment!r}")
-    family = PLATFORM_FAMILIES[0]
+    # The currency equity is read in for code that names none: the first family's coin.
+    currency = PLATFORM_FAMILIES[0].split("-")[0]
     store, mirrored = _store(strategy)
     broker = signer_from_env(strategy, environment, os.environ.get("DATABASE_URL"))
     if broker is None:
         raise SystemExit(f"{strategy}: ITEM_STORE_URL is required")
     venue = PLATFORM_VENUE
     okx = OkxRest(demo=environment != "live")
-    view = RestRiskView(
-        okx, family, venue, broker.working_sell_contracts, lambda: datetime.now(UTC)
-    )
+    view = VenueView(okx, venue, currency)
     dry_run = env_flag("DRY_RUN", True)
     metrics = Metrics()
     port = os.environ.get("METRICS_PORT")
@@ -282,13 +283,13 @@ def trusted(strategy: str, manifest: Mapping[str, Any]) -> Trusted:
     desk = OrderDesk(
         manifest,
         router,
-        view.venue_contract,
+        view.venue_instrument,
         venue,
         lambda: datetime.now(UTC),
         broker,
         guard.blocked,
     )
-    account = account_reader(view, desk, family.split("-")[0])
+    account = account_reader(view, currency)
     dsn = os.environ.get("DATABASE_URL")
     tables: WardenTables = PgWardenTables(dsn, strategy) if dsn else MemoryWardenTables()
     beside = Beside(tables, guard, outbox, os.environ.get("HEARTBEAT_ALIVE_URL") or None)

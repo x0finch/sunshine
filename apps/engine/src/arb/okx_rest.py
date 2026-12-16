@@ -13,7 +13,7 @@ from typing import Any
 import httpx
 
 from arb.items.contracts import okx_dead_key_codes
-from arb.orders import OptionContract, OptionKind, OptionQuote
+from arb.orders import Instrument, Quote
 
 BASE_URL = "https://www.okx.com"
 HTTP_TIMEOUT_SECS = 10.0
@@ -34,7 +34,7 @@ UNKNOWN_INSTRUMENT = "51001"
 
 @dataclass(frozen=True, slots=True)
 class Snapshot:
-    """One contract's book and mark, read from the venue in a single request."""
+    """One instrument's book and mark, as the venue has them now."""
 
     bid: Decimal | None
     ask: Decimal | None
@@ -47,9 +47,9 @@ class AccountSnapshot:
     ts: datetime
     equity: Decimal | None
     margin_ratio: Decimal | None
-    # Signed contracts by venue instrument id, e.g. "BTC-USD-261204-90000-P".
+    # Signed size by venue instrument id, of every instrument type; negative when short.
     positions: dict[str, Decimal]
-    # Venue-reported floating profit on the option positions, in coin.
+    # Venue-reported floating profit on the positions.
     unrealized: Decimal = Decimal(0)
     # The venue's average open price of each position, where it reports one.
     avg_prices: dict[str, Decimal] = field(default_factory=dict)
@@ -59,18 +59,25 @@ def _decimal(raw: Any) -> Decimal | None:
     return Decimal(raw) if raw not in (None, "") else None
 
 
-def _contract(row: dict[str, Any], family: str) -> OptionContract:
-    return OptionContract(
-        instrument_id=row["instId"],
-        family=family,
-        kind=OptionKind.PUT if row["optType"] == "P" else OptionKind.CALL,
-        strike=Decimal(row["stk"]),
-        expiry=datetime.fromtimestamp(int(row["expTime"]) / 1000, UTC),
-        multiplier=Decimal(row["ctVal"]) * Decimal(row["ctMult"]),
-        lot_size=Decimal(row["lotSz"]),
-        min_quantity=Decimal(row["minSz"]),
-        price_tick=Decimal(row["tickSz"]),
-    )
+def inst_type(symbol: str) -> str:
+    """OKX's instrument type, which its public endpoints ask for, from the id's own form:
+    `BTC-USDT` is SPOT, `BTC-USD-SWAP` a SWAP, `BTC-USD-261225` FUTURES and
+    `BTC-USD-261225-90000-P` an OPTION."""
+    parts = symbol.split("-")
+    if len(parts) == 5:
+        return "OPTION"
+    if len(parts) == 3:
+        return "SWAP" if parts[2] == "SWAP" else "FUTURES"
+    return "SPOT"
+
+
+def _signed(row: dict[str, Any]) -> Decimal | None:
+    """A position row's size, negative when short: in long/short mode OKX gives `pos`
+    unsigned with `posSide`."""
+    size = _decimal(row.get("pos"))
+    if size is None:
+        return None
+    return -abs(size) if row.get("posSide") == "short" else size
 
 
 def auth_headers(api_key: str, secret: str, passphrase: str, request_path: str) -> dict[str, str]:
@@ -214,14 +221,15 @@ class OkxRest:
         rows = self._get("/api/v5/market/index-tickers", {"instId": index_symbol}, signed=False)
         return Decimal(rows[0]["idxPx"])
 
-    def instrument(self, symbol: str, family: str) -> OptionContract | None:
-        """One option's terms from the venue's definition, or None if it is not listed."""
+    def instrument(self, symbol: str) -> Instrument | None:
+        """One instrument's terms from the venue's definition, or None if it is not listed."""
+        kind = inst_type(symbol)
+        params = {"instType": kind, "instId": symbol}
+        if kind == "OPTION":
+            # OKX answers for options only with their family or underlying named.
+            params["instFamily"] = "-".join(symbol.split("-")[:2])
         try:
-            rows = self._get(
-                "/api/v5/public/instruments",
-                {"instType": "OPTION", "instFamily": family, "instId": symbol},
-                signed=False,
-            )
+            rows = self._get("/api/v5/public/instruments", params, signed=False)
         except OkxError as error:
             # Asked for one id, OKX answers an error, not an empty list, when it lists none.
             if error.code == UNKNOWN_INSTRUMENT:
@@ -230,37 +238,27 @@ class OkxRest:
         row = next((r for r in rows if r.get("instId") == symbol), None)
         if row is None or row.get("state", "live") != "live":
             return None
-        return _contract(row, family)
+        return Instrument(row["instId"], Decimal(row["tickSz"]))
 
-    def option_quote(self, contract: OptionContract) -> OptionQuote:
-        """Book, mark and Black-Scholes delta of one option, as the venue has them now."""
-        snap = self.snapshot(contract.instrument_id)
-        greeks = self._get(
-            "/api/v5/public/opt-summary", {"instFamily": contract.family}, signed=False
-        )
-        row: dict[str, Any] = next(
-            (r for r in greeks if r.get("instId") == contract.instrument_id), {}
-        )
-        delta = _decimal(row.get("deltaBS"))
-        return OptionQuote(
-            contract=contract,
-            bid=snap.bid,
-            ask=snap.ask,
-            delta=delta,
-            mark=snap.mark,
-            ts=snap.ts,
-            greeks_ts=snap.ts if delta is not None else None,
-        )
+    def quote(self, instrument: Instrument) -> Quote:
+        snap = self.snapshot(instrument.instrument_id)
+        return Quote(instrument, snap.bid, snap.ask, snap.mark, snap.ts)
 
     def snapshot(self, symbol: str) -> Snapshot:
-        """Top of book and mark of one contract, as the venue has them right now.
+        """Top of book and mark of one instrument, as the venue has them right now.
 
         Demo and live have separate books, so the demo header applies to these public
         endpoints too.
         """
         ticker = self._get("/api/v5/market/ticker", {"instId": symbol}, signed=False)
-        marks = self._get(
-            "/api/v5/public/mark-price", {"instType": "OPTION", "instId": symbol}, signed=False
+        kind = inst_type(symbol)
+        # OKX marks what is traded on margin; a spot pair has its book only.
+        marks = (
+            []
+            if kind == "SPOT"
+            else self._get(
+                "/api/v5/public/mark-price", {"instType": kind, "instId": symbol}, signed=False
+            )
         )
         row = ticker[0] if ticker else {}
         bid, ask = _decimal(row.get("bidPx")), _decimal(row.get("askPx"))
@@ -271,7 +269,8 @@ class OkxRest:
             ts=datetime.now(UTC),
         )
 
-    def account(self, currency: str, family: str) -> AccountSnapshot:
+    def account(self, currency: str) -> AccountSnapshot:
+        """Equity in one currency, and every position the subaccount holds."""
         balance = self._get("/api/v5/account/balance", {"ccy": currency}, signed=True)
         equity: Decimal | None = None
         margin_ratio: Decimal | None = None
@@ -283,14 +282,12 @@ class OkxRest:
                     equity = _decimal(detail.get("eq"))
                     # Single-currency margin accounts report the ratio per currency.
                     margin_ratio = _decimal(detail.get("mgnRatio")) or margin_ratio
-        rows = self._get(
-            "/api/v5/account/positions", {"instType": "OPTION", "instFamily": family}, signed=True
-        )
+        rows = self._get("/api/v5/account/positions", {}, signed=True)
         positions: dict[str, Decimal] = {}
         cost: dict[str, Decimal] = {}
         unrealized = Decimal(0)
         for row in rows:
-            size = _decimal(row.get("pos"))
+            size = _signed(row)
             if size:
                 positions[row["instId"]] = positions.get(row["instId"], Decimal(0)) + size
                 unrealized += _decimal(row.get("upl")) or Decimal(0)

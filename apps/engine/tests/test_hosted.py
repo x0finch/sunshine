@@ -37,7 +37,7 @@ from arb.items.broker import SignerBroker
 from arb.items.client import ItemClient
 from arb.items.codec import seal
 from arb.items.contracts import validator
-from arb.orders import OptionKind, Position
+from arb.orders import Instrument, Position
 from arb.store.memory import MemoryStore
 from arb.store.mirrored import MirroredStore
 from arb.store.records import Store
@@ -54,15 +54,18 @@ from tests.fakes import (
     Crash,
     FakeWorld,
     MemoryItemTables,
+    OptionKind,
     RecordingEvents,
     contract,
     quote,
     utc,
 )
-from tests.hosted_node import SCRIPTED, HostedNode, temporary_directory
+from tests.hosted_node import DECLARED, SCRIPTED, HostedNode, temporary_directory
 
 NOW = utc(2026, 11, 2)
 PUT = contract(utc(2026, 11, 13), 90000, OptionKind.PUT)
+PERP_SYMBOL = "BTC-USD-SWAP"
+PERP = Instrument(f"{PERP_SYMBOL}.OKX", Decimal("0.1"))
 SYMBOL = PUT.instrument_id.removesuffix(".OKX")
 MANIFEST = {"id": "Agent-001"}
 ITEM_KEY = Ed25519PrivateKey.generate()
@@ -101,24 +104,24 @@ def _process(
 
 def _venue_contract(world: FakeWorld):  # type: ignore[no-untyped-def]
     def lookup(symbol: str):  # type: ignore[no-untyped-def]
-        found = world.contract(f"{symbol}.OKX")
+        found = world.instrument(f"{symbol}.OKX")
         return None if found is None else dataclasses.replace(found, instrument_id=symbol)
 
     return lookup
 
 
-def _account(world: FakeWorld, desk: OrderDesk) -> Callable[[], dict[str, Any]]:
+def _account(world: FakeWorld, desk: OrderDesk) -> Callable[..., dict[str, Any]]:
     """What the warden reads of the account, over the fake venue."""
 
-    def read() -> dict[str, Any]:
+    def read(currency: str | None = None) -> dict[str, Any]:
         return {
-            "currency": "BTC",
+            "currency": currency or "BTC",
             "equity": None if world.equity_value is None else str(world.equity_value),
             "positions": [
                 # The fake venue opened every position at the same price.
                 {
-                    "instrument": p.contract.instrument_id,
-                    "contracts": str(p.contracts),
+                    "instrument": p.instrument.instrument_id,
+                    "contracts": str(p.size),
                     "avg_price": "0.015",
                 }
                 for p in world.held
@@ -168,11 +171,13 @@ class Hosted:
         request = {**_request(request_id, action), "strategy": strategy}
         return self.ask({"op": "order", "request": request})
 
-    def run(self, *steps: dict[str, str]) -> HostedNode:
+    def run(
+        self, *steps: dict[str, Any], code: str = SCRIPTED, instrument: Instrument = PUT
+    ) -> HostedNode:
         """Start the strategy's node; it takes `steps` one after another."""
-        settings = {"instrument": PUT.instrument_id, "steps": list(steps)}
+        settings = {"instrument": instrument.instrument_id, "steps": list(steps)}
         node = HostedNode(
-            self.directory, {"strategy.py": SCRIPTED}, "strategy:Scripted", settings, self.okx
+            self.directory, {"strategy.py": code}, "strategy:Scripted", settings, self.okx
         )
         self.nodes.append(node)
         return node
@@ -321,6 +326,41 @@ def test_a_buy_closes_what_a_sell_opened_and_a_cancel_withdraws_an_order(hosted:
     # Four requests, four items, each under a request id of its own.
     assert len({item["body"]["request_id"] for item, _, _ in hosted.tables.items}) == 4
     assert bought != sold
+
+
+def test_a_strategy_that_declares_its_market_buys_a_perpetual_to_open_and_sells_it_to_close(
+    hosted: Hosted,
+) -> None:
+    hosted.world.add(quote(PERP, "0", bid="99990", ask="100010"))
+    node = hosted.run(
+        {"do": "buy", "name": "a", "size": "2", "price": "100000"},
+        {"wait": "OrderFilled"},
+        {"do": "sell", "name": "b", "size": "2", "price": "100500", "reduce_only": True},
+        code=DECLARED,
+        instrument=PERP,
+    )
+    # Its node loaded the perpetual it declared, and no option.
+    assert node.expect("started")["instruments"] == 1
+    node.expect("OrderSubmitted", order="a")
+    [bought] = hosted.items(1)
+    bought_order = {"instrument": PERP_SYMBOL, "side": "buy", "size": "2", "price": "100000"}
+    assert _actions(hosted.tables) == [{"kind": "open", "order": bought_order}]
+    hosted.world.fill(PERP, Decimal(2))
+    hosted.receipts(bought, "working", "filled", fill="2")
+    node.expect("OrderFilled", order="a")
+    node.expect("OrderSubmitted", order="b")
+    hosted.items(2)
+    assert _actions(hosted.tables)[1] == {
+        "kind": "close",
+        "order": {**bought_order, "side": "sell", "price": "100500"},
+    }
+
+
+def test_a_strategy_written_for_a_newer_interface_does_not_start(hosted: Hosted) -> None:
+    newer = DECLARED.replace("INTERFACE_VERSION = 2", "INTERFACE_VERSION = 99")
+    node = hosted.run(code=newer, instrument=PERP)
+    assert node.ended() != 0
+    assert "written for platform interface 99" in node.tail()
 
 
 def test_a_new_price_reaches_the_signer_and_the_order_lives_on_under_it(hosted: Hosted) -> None:
@@ -623,17 +663,43 @@ def test_a_request_sent_again_is_answered_with_its_order_and_never_placed_twice(
 def test_what_the_warden_refuses_leaves_nothing_behind_and_the_same_request_is_judged_again(
     hosted: Hosted,
 ) -> None:
-    buy = hosted.submit("open-0003", {**sell(), "order": {**sell()["order"], "side": "buy"}})  # type: ignore[dict-item]
-    assert buy["status"] == "refused" and "only sell" in buy["detail"]
     del hosted.world.chain[PUT.instrument_id]
     gone = hosted.submit("open-0002", sell(price="0.005"))
-    assert gone["status"] == "refused" and "not a listed option" in gone["detail"]
+    assert gone["status"] == "refused" and "not listed at the venue" in gone["detail"]
     assert hosted.tables.items == []
     assert hosted.ask({"op": "status", "request_id": "open-0002"})["events"] == []
     # Listed again: the same request id is judged again and becomes the one order.
     hosted.world.add(quote(PUT, "-0.2", bid="0.0045", ask="0.0055"))
     placed = hosted.submit("open-0002", sell(price="0.005"))
     assert placed["status"] == "submitted" and [placed["order_id"]] == _ids(hosted.tables)
+
+
+def test_an_open_may_buy_and_a_close_may_sell_in_any_instrument_the_venue_lists(
+    hosted: Hosted,
+) -> None:
+    # A perpetual, bought to open and sold to close: the side and the instrument are the
+    # strategy's own choice.
+    hosted.world.add(quote(PERP, "0", bid="99990", ask="100010"))
+    bought = {"instrument": PERP_SYMBOL, "side": "buy", "size": "2", "price": "100000"}
+    sold = {**bought, "side": "sell", "price": "100500"}
+    assert hosted.submit("open-0001", {"kind": "open", "order": bought})["status"] == "submitted"
+    assert hosted.submit("close-0001", {"kind": "close", "order": sold})["status"] == "submitted"
+    assert _actions(hosted.tables) == [
+        {"kind": "open", "order": bought},
+        {"kind": "close", "order": sold},
+    ]
+    # A reprice keeps the side of the order it replaces.
+    assert (
+        hosted.submit("repr-0001", {"kind": "reprice", "parent": "close-0001", "price": "100400"})[
+            "status"
+        ]
+        == "submitted"
+    )
+    assert [i.intent.value for i in hosted.process.events.intents] == [
+        "BUY_OPEN",
+        "SELL_CLOSE",
+        "SELL_CLOSE",
+    ]
 
 
 def test_a_close_buys_back_what_its_open_sold_and_a_cancel_names_it(hosted: Hosted) -> None:
@@ -664,7 +730,7 @@ def test_a_close_buys_back_what_its_open_sold_and_a_cancel_names_it(hosted: Host
         (
             "open-0007",
             {**sell(), "order": {**sell()["order"], "instrument": "BTC-USD-X"}},
-            "not a listed option",
+            "not listed at the venue",
         ),  # type: ignore[dict-item]
         (
             "repr-0001",
@@ -1066,6 +1132,36 @@ def test_a_close_asked_by_the_strategys_command_buys_back_every_short_at_the_ask
     assert len(tables.items) == 5
 
 
+def test_a_close_asked_sells_a_long_at_the_bid_and_is_done_only_once_the_venue_is_flat(
+    world: FakeWorld,
+) -> None:
+    tables = MemoryItemTables()
+    p = _process(world, tables)
+    world.add(quote(PERP, "0", bid="99990", ask="100010"))
+    world.fill(PERP, Decimal(3))
+    _close_all(p)
+    [own] = [item for item, _, _ in tables.items]
+    assert own["body"]["action"] == {
+        "kind": "close",
+        "order": {"instrument": PERP_SYMBOL, "side": "sell", "size": "3", "price": "99990"},
+    }
+    # Nobody bids: the long's close follows the mark.
+    world.add(quote(PERP, "0", bid="0", ask="100010", mark="99950"))
+    tables.sign("working", own["id"])
+    p.broker.refresh()
+    p.guard.round(NOW + timedelta(seconds=40))
+    assert _actions(tables)[-1] == {"kind": "reprice", "parent": own["id"], "price": "99950"}
+    assert not any(a.startswith("forced close done") for a in p.events.alerts)
+    [_, repriced] = [item for item, _, _ in tables.items]
+    tables.sign("canceled", own["id"])
+    tables.sign("filled", repriced["id"], fill={"size": "3", "avg_price": "99950"})
+    p.broker.refresh()
+    world.fill(PERP, Decimal(-3))
+    p.guard.round(NOW + timedelta(seconds=60))
+    p.guard.round(NOW + timedelta(seconds=75))
+    assert p.events.alerts[-1].startswith("forced close done")
+
+
 def test_a_close_asked_in_a_dry_run_ends_and_leaves_the_strategys_orders_free(
     world: FakeWorld,
 ) -> None:
@@ -1151,7 +1247,7 @@ def test_a_close_reprice_asks_only_for_what_the_close_it_replaces_has_left(
     _ask_at(world, "0.0162", NOW + timedelta(seconds=31))
     p.guard.round(NOW + timedelta(seconds=31))
     assert _actions(tables)[-1] == {"kind": "reprice", "parent": own, "price": "0.0162"}
-    assert [i.contracts for i in p.events.intents[-2:]] == [Decimal(2), Decimal(1)]
+    assert [i.size for i in p.events.intents[-2:]] == [Decimal(2), Decimal(1)]
 
 
 def test_a_close_reprice_the_human_declines_leaves_one_close_working_not_two(
