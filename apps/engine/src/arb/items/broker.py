@@ -12,7 +12,7 @@ from decimal import Decimal
 from typing import Protocol
 
 from arb.items.client import FINAL, ItemClient, ItemState, Written, decimal_text
-from arb.orders import Intent, OrderIntent, new_request_id
+from arb.orders import OrderIntent, new_request_id
 
 
 class Chained(Protocol):
@@ -59,17 +59,17 @@ class SignerBroker:
 
     def submit_limit(self, intent: OrderIntent) -> str:
         order = {
-            "instrument": intent.contract.instrument_id,
+            "instrument": intent.instrument.instrument_id,
             "side": intent.side.value.lower(),
-            "size": decimal_text(intent.contracts),
+            "size": decimal_text(intent.size),
             "price": decimal_text(intent.limit_price),
         }
-        instrument = intent.contract.instrument_id
+        instrument = intent.instrument.instrument_id
         # A close names no open: the signer checks it against the position the venue holds.
-        kind = "open" if intent.intent is Intent.SELL_OPEN else "close"
-        item = self._client.submit({"kind": kind, "order": order}, intent.request_id)
+        action = {"kind": intent.intent.kind, "order": order}
+        item = self._client.submit(action, intent.request_id)
         self._live.add(item)
-        self._orders[item] = SentOrder(instrument, order["side"], intent.contracts)
+        self._orders[item] = SentOrder(instrument, order["side"], intent.size)
         return item
 
     def reprice(self, order_id: str, intent: OrderIntent) -> str:

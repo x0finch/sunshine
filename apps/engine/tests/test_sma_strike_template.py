@@ -13,8 +13,7 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
-from arb import orders as core
-from tests.fakes import D, contract, utc
+from tests.fakes import D, utc
 
 SOURCE = Path(__file__).resolve().parents[1] / "templates" / "sma_strike"
 TEMPLATE = Path(__file__).resolve().parents[3] / "contracts" / "templates" / "sma_strike.json"
@@ -36,16 +35,17 @@ def test_the_template_the_console_offers_is_the_code_kept_here() -> None:
     )
 
 
-def _contract(c: core.OptionContract) -> rule.OptionContract:
+def _put(expiry: Any, strike: int) -> rule.OptionContract:
+    """A put in the template's own terms: the bundle shares no type with the platform."""
     return rule.OptionContract(
-        c.instrument_id,
-        rule.OptionKind(c.kind.value),
-        c.strike,
-        c.expiry,
-        c.multiplier,
-        c.lot_size,
-        c.min_quantity,
-        c.price_tick,
+        f"BTC-USD-{expiry:%y%m%d}-{strike}-P.OKX",
+        rule.OptionKind.PUT,
+        D(strike),
+        expiry,
+        D("0.01"),
+        D(1),
+        D(1),
+        D("0.0001"),
     )
 
 
@@ -69,7 +69,7 @@ def test_an_order_waiting_for_approval_neither_steps_nor_spends_the_opens_patien
         step_spread_fraction=D("0.25"),
         close_cap_mark_ratio=D("1.5"),
     )
-    put = _contract(contract(utc(2026, 11, 6), 92000, core.OptionKind.PUT))
+    put = _put(utc(2026, 11, 6), 92000)
     chaser = bundle_chaser.Chaser(bundle_chaser.Intent.SELL_OPEN, put, D(10), params, T0)
     Submit, Cancel, Alert = bundle_chaser.Submit, bundle_chaser.Cancel, bundle_chaser.Alert
     first = only(chaser.on_tick(at(0), BID, ASK, MARK), Submit)

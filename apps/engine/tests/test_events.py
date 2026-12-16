@@ -3,9 +3,9 @@ from __future__ import annotations
 from arb.obs import zh
 from arb.obs.events import EventFanout
 from arb.obs.metrics import Metrics
-from arb.orders import Intent, OptionKind, OrderIntent
+from arb.orders import Intent, OrderIntent
 from arb.store.records import FillRecord
-from tests.fakes import D, contract, utc
+from tests.fakes import D, OptionKind, contract, utc
 
 CALL = contract(utc(2026, 12, 11), 70000, OptionKind.CALL)
 
@@ -42,8 +42,8 @@ def test_fill_refusal_and_alert_messages() -> None:
     assert fill == (
         "<b>✅ 成交</b>\n"
         "<b>卖出</b> 10 张 <code>BTC-USD-261211-70000-C</code>\n"
-        "价格：<code>0.0048</code> BTC\n"
-        "手续费：<code>0.00003</code> BTC"
+        "价格：<code>0.0048</code>\n"
+        "手续费：<code>0.00003</code>"
     )
     assert "规则：<b>总开关</b>" in refusal and "卖出开仓 10 张" in refusal
     assert "详情：交易总开关未打开" in refusal

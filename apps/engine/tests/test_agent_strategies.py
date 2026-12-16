@@ -27,7 +27,6 @@ from arb.hosted.warden import VenueIds
 from arb.items.broker import SignerBroker
 from arb.items.client import ItemClient
 from arb.items.codec import GENESIS, body_hash, seal
-from arb.orders import OptionKind
 from arb.store.memory import MemoryStore
 from arb.supervisor.agents import AgentRun, prepare
 from arb.supervisor.library import NO_ANSWER
@@ -37,6 +36,7 @@ from tests.fakes import (
     RECEIPT_KEY,
     FakeWorld,
     MemoryItemTables,
+    OptionKind,
     RecordingEvents,
     contract,
     quote,
@@ -606,7 +606,7 @@ class RemoteHost:
         router = OrderRouter(VenueIds(self.broker, "OKX"), self.store, RecordingEvents(), dry_run)
 
         def lookup(symbol: str):  # type: ignore[no-untyped-def]
-            found = venue.contract(f"{symbol}.OKX")
+            found = venue.instrument(f"{symbol}.OKX")
             return None if found is None else dataclasses.replace(found, instrument_id=symbol)
 
         self.desk = OrderDesk(m, router, lookup, "OKX", lambda: NOW, self.broker)
@@ -672,7 +672,7 @@ def test_a_request_the_host_cannot_turn_into_an_order_is_refused_once_and_become
     rows.ask(unlisted)
     assert host.round(rows) == [("open-0002", "refused")]
     refused = rows.rows["open-0002"]
-    assert refused.outcome == "refused" and "is not a listed option" in (refused.detail or "")
+    assert refused.outcome == "refused" and "is not listed at the venue" in (refused.detail or "")
     assert tables.items == []
     # Decided once: it is not judged again.
     assert host.round(rows) == [] and host.judged == 1

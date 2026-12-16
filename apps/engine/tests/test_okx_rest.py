@@ -43,7 +43,7 @@ def test_account_is_signed_and_parsed(monkeypatch: pytest.MonkeyPatch) -> None:
             ]
         )
 
-    snapshot = rest_with(handler).account("BTC", "BTC-USD")
+    snapshot = rest_with(handler).account("BTC")
     assert snapshot.equity == Decimal("1.5") and snapshot.margin_ratio == Decimal("12")
     assert snapshot.positions == {"BTC-USD-261204-62000-C": Decimal(-100)}
     assert snapshot.unrealized == Decimal("-0.02")
@@ -74,12 +74,12 @@ def test_venue_error_code_raises() -> None:
 
 def test_snapshot_reads_one_contract_and_treats_an_empty_side_as_missing() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
-        assert request.url.params["instId"] == "A"
+        assert request.url.params["instId"] == "BTC-USD-SWAP"
         if request.url.path.endswith("/ticker"):
-            return ok([{"instId": "A", "bidPx": "", "askPx": "0.012"}])
-        return ok([{"instId": "A", "markPx": "0.011"}])
+            return ok([{"instId": "BTC-USD-SWAP", "bidPx": "", "askPx": "0.012"}])
+        return ok([{"instId": "BTC-USD-SWAP", "markPx": "0.011"}])
 
-    snapshot = rest_with(handler).snapshot("A")
+    snapshot = rest_with(handler).snapshot("BTC-USD-SWAP")
     assert snapshot.bid is None and snapshot.ask == Decimal("0.012")
     assert snapshot.mark == Decimal("0.011")
 
@@ -92,9 +92,9 @@ def test_an_instrument_id_the_venue_does_not_list_is_unknown_not_an_outage() -> 
         return httpx.Response(200, json={"code": code, "msg": "no", "data": []})
 
     rest = rest_with(handler)
-    assert rest.instrument("BTC-USD-261223-90000-P.OKX", "BTC-USD") is None
+    assert rest.instrument("BTC-USD-261223-90000-P.OKX") is None
     with pytest.raises(OkxError):
-        rest.instrument("BTC-USD-261223-90000-P", "BTC-USD")
+        rest.instrument("BTC-USD-261223-90000-P")
 
 
 @pytest.mark.parametrize(
@@ -164,3 +164,66 @@ def test_a_key_check_without_a_connection_is_no_answer(monkeypatch: pytest.Monke
 
     monkeypatch.setattr(okx_rest.httpx, "get", get)
     assert key_config("k", "s", "p", demo=True) is None
+
+
+@pytest.mark.parametrize(
+    ("symbol", "asked"),
+    [
+        ("ETH-USDT", {"instType": "SPOT", "instId": "ETH-USDT"}),
+        ("ETH-USDT-SWAP", {"instType": "SWAP", "instId": "ETH-USDT-SWAP"}),
+        ("BTC-USD-261225", {"instType": "FUTURES", "instId": "BTC-USD-261225"}),
+        (
+            "BTC-USD-261225-90000-P",
+            {"instType": "OPTION", "instFamily": "BTC-USD", "instId": "BTC-USD-261225-90000-P"},
+        ),
+    ],
+)
+def test_an_instrument_of_any_type_is_asked_for_as_the_venue_wants_it(
+    symbol: str, asked: dict[str, str]
+) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert dict(request.url.params) == asked
+        return ok([{"instId": symbol, "tickSz": "0.1", "state": "live"}])
+
+    found = rest_with(handler).instrument(symbol)
+    assert found is not None
+    assert (found.instrument_id, found.price_tick) == (symbol, Decimal("0.1"))
+
+
+def test_a_spot_pair_has_a_book_and_no_mark() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path.endswith("/ticker"), "the venue marks no spot pair"
+        return ok([{"instId": "ETH-USDT", "bidPx": "3000", "askPx": "3001"}])
+
+    snapshot = rest_with(handler).snapshot("ETH-USDT")
+    assert (snapshot.bid, snapshot.ask, snapshot.mark) == (Decimal(3000), Decimal(3001), None)
+
+
+def test_the_account_holds_positions_of_every_type_signed_by_their_side(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("OKX_API_KEY", "key")
+    monkeypatch.setenv("OKX_API_SECRET", SECRET)
+    monkeypatch.setenv("OKX_API_PASSPHRASE", "phrase")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/balance"):
+            assert request.url.params["ccy"] == "USDT"
+            return ok([{"details": [{"ccy": "USDT", "eq": "2500"}]}])
+        assert dict(request.url.params) == {}, "no instrument type narrows the positions"
+        return ok(
+            [
+                {"instId": "ETH-USDT-SWAP", "pos": "3", "posSide": "net", "avgPx": "3000"},
+                {"instId": "BTC-USDT-SWAP", "pos": "2", "posSide": "short", "avgPx": "90000"},
+                {"instId": "BTC-USD-261204-62000-C", "pos": "-1", "posSide": "net"},
+            ]
+        )
+
+    snapshot = rest_with(handler).account("USDT")
+    assert snapshot.equity == Decimal(2500)
+    assert snapshot.positions == {
+        "ETH-USDT-SWAP": Decimal(3),
+        "BTC-USDT-SWAP": Decimal(-2),
+        "BTC-USD-261204-62000-C": Decimal(-1),
+    }
+    assert snapshot.avg_prices["BTC-USDT-SWAP"] == Decimal(90000)

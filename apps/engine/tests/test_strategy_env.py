@@ -27,12 +27,12 @@ from arb.hosted import warden
 from arb.items import route as signer_route
 from arb.items.contracts import library_status_problems
 from arb.okx_rest import DeadKey, key_config_either_env
-from arb.orders import Intent, OptionKind, OrderIntent
+from arb.orders import Intent, OrderIntent
 from arb.supervisor.envelope import ApiKey
 from arb.supervisor.hosted import HostedLauncher
 from arb.supervisor.procs import Supervisor
 from arb.supervisor.strategies import Strategy
-from tests.fakes import RECEIPT_KEY, MemoryItemTables, contract, utc
+from tests.fakes import RECEIPT_KEY, MemoryItemTables, OptionKind, contract, utc
 from tests.test_agent_strategies import World, manifest
 from tests.test_agent_strategies import w as w
 from tests.test_key_library import READ_KEY_ID, Venue
