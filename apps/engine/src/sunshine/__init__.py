@@ -22,13 +22,17 @@ that starts the strategy's node and speaks to its warden.
 from __future__ import annotations
 
 import os
+from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from sunshine.wire import ask
 
 __all__ = [
+    "INTERFACE_VERSION",
     "MAX_TEXT",
+    "Market",
     "MemoryUnavailable",
     "VenueUnread",
     "account",
@@ -37,6 +41,30 @@ __all__ = [
     "recall",
     "remember",
 ]
+
+# What this package offers a strategy. A strategy class may state the version it was written
+# for as its own `INTERFACE_VERSION`; its node does not start under an older interface.
+INTERFACE_VERSION = 2
+
+
+@dataclass(frozen=True)
+class Market:
+    """What a strategy trades, declared as its class's `MARKET`.
+
+    Its node loads these instruments, its account is read in `currency`, and each of its
+    orders opens unless it is reduce-only, which closes: on either side.
+
+    A strategy that declares none is one written before this declaration: its node loads the
+    options and the perpetual of the platform's first family, and its sells open and its buys
+    close.
+    """
+
+    # The venue's instrument types (`OPTION`, `SWAP`, `FUTURES`, `SPOT`) and the families of
+    # them to load (`ETH-USDT`).
+    instrument_types: Sequence[str]
+    families: Sequence[str]
+    currency: str
+
 
 # The longest notice the warden takes.
 MAX_TEXT = 1000
@@ -83,10 +111,13 @@ class VenueUnread(Exception):
     """The warden could not read the venue's account just now: nothing is known of it."""
 
 
-def account() -> dict[str, Any]:
-    """The subaccount's equity and positions as the warden read them from the venue just now;
-    raises VenueUnread when that read failed, so an empty list always means flat."""
-    answer = _ask({"op": "account"})
+def account(currency: str | None = None) -> dict[str, Any]:
+    """The subaccount's equity (in `currency`; the platform's first family's coin when None)
+    and every position, as the warden read them from the venue just now; raises VenueUnread
+    when that read failed, so an empty list always means flat."""
+    answer = _ask(
+        {"op": "account"} if currency is None else {"op": "account", "currency": currency}
+    )
     if "error" in answer or answer.get("detail") or not isinstance(answer.get("positions"), list):
         raise VenueUnread(str(answer.get("detail") or answer.get("error") or "no positions"))
     return answer

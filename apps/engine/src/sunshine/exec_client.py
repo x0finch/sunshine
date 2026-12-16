@@ -7,17 +7,21 @@ this process can reach a trading client. What the warden answers, and what the s
 machine's receipts later say, come back to the strategy as the framework's order events.
 
     strategy call                  order request            events the strategy sees
-    submit_order(limit SELL)       open                     submitted, then rejected, or accepted
-    submit_order(limit BUY)        close of an earlier open   and later filled / canceled / expired
-    modify_order(price=...)        reprice of that open     updated, or modify rejected
-    cancel_order(...)              cancel of that open      canceled, or cancel rejected
+    submit_order(limit)            open                     submitted, then rejected, or accepted
+    submit_order(limit,            close                      and later filled / canceled / expired
+                 reduce_only)
+    modify_order(price=...)        reprice of that order    updated, or modify rejected
+    cancel_order(...)              cancel of that order     canceled, or cancel rejected
+
+A strategy that declares no `sunshine.Market` was written when a sell opened and a buy closed,
+and its orders are still read that way.
 
 The request id of a submit is the order's client order id; of a modify or cancel, the
 command's id. The item the warden writes carries it, and a request id that has an item is
 answered with that order, so a request sent again after a lost answer is never placed twice.
 
-The warden's desk takes sell-to-open and buy-to-close only: anything else is
-rejected, here when it cannot be said as an order request, otherwise by the warden.
+What cannot be said as an order request (an order that is not a limit order, an order list,
+a change of size) is rejected here; the warden answers for the rest.
 
 Built on the framework's own base for Python adapters (`nautilus_trader.live.clients`,
 documented under "Python Adapter Interface").
@@ -91,11 +95,21 @@ DRY_RUN = "dry run: the order was not sent"
 
 
 class WardenExecConfig(ExecutionClientConfig):
-    def __init__(self, *, strategy: str, socket: str, venue: str, **_kwargs: Any) -> None:
+    def __init__(
+        self,
+        *,
+        strategy: str,
+        socket: str,
+        venue: str,
+        currency: str | None = None,
+        **_kwargs: Any,
+    ) -> None:
         super().__init__()
         self.strategy = strategy
         self.socket = socket
         self.venue = venue
+        # The currency of the strategy's declared `Market`; None for one that declares none.
+        self.currency = currency
 
 
 @dataclass(slots=True)
@@ -139,6 +153,7 @@ class WardenExecutionClient(ExecutionClient):
         )
         self._suffix = f".{config.venue}"
         self._venue = config.venue
+        self._currency = config.currency
         self._link = WardenLink(config.socket, config.strategy)
         self._following: dict[str, _Followed] = {}
         self._unanswered: list[_Unanswered] = []
@@ -162,7 +177,7 @@ class WardenExecutionClient(ExecutionClient):
         finds its working orders, under the client order ids it gave them, and its positions.
         """
         orders = await self._link.book()
-        book = await self._link.account()
+        book = await self._link.account(self._currency)
         now = self.clock.timestamp_ns()
         mass = ExecutionMassStatus(self.client_id, self.account_id, Venue(self._venue), now)
         reports = []
@@ -223,7 +238,7 @@ class WardenExecutionClient(ExecutionClient):
         return mass
 
     async def _report_account(self) -> None:
-        book = await self._link.account()
+        book = await self._link.account(self._currency)
         currency = Currency.from_str(book["currency"])
         # Unknown while the venue cannot be read.
         total = Money.from_str(f"{book.get('equity') or 0} {currency.code}")
@@ -248,12 +263,13 @@ class WardenExecutionClient(ExecutionClient):
         if order.order_type != OrderType.LIMIT:
             self._reject(order, "only limit orders can be handed to the warden")
             return
-        # A sell opens, a buy closes; a close names no open, the signer holds it to the
-        # position the venue holds.
+        side = "sell" if order.side == OrderSide.SELL else "buy"
+        # A close names no open: the signer holds it to the position the venue holds.
+        closes = order.is_reduce_only if self._currency is not None else side == "buy"
         action: dict[str, Any] = (
-            open_action(self._symbol(order), "sell", order.quantity, order.price)
-            if order.side == OrderSide.SELL
-            else close_action(self._symbol(order), order.quantity, order.price)
+            close_action(self._symbol(order), order.quantity, order.price, side)
+            if closes
+            else open_action(self._symbol(order), side, order.quantity, order.price)
         )
         self.generate_order_submitted(order)
         asked = _Unanswered(str(order.client_order_id), action, str(order.client_order_id))

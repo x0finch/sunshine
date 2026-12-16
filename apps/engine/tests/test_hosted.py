@@ -60,7 +60,7 @@ from tests.fakes import (
     quote,
     utc,
 )
-from tests.hosted_node import SCRIPTED, HostedNode, temporary_directory
+from tests.hosted_node import DECLARED, SCRIPTED, HostedNode, temporary_directory
 
 NOW = utc(2026, 11, 2)
 PUT = contract(utc(2026, 11, 13), 90000, OptionKind.PUT)
@@ -110,12 +110,12 @@ def _venue_contract(world: FakeWorld):  # type: ignore[no-untyped-def]
     return lookup
 
 
-def _account(world: FakeWorld, desk: OrderDesk) -> Callable[[], dict[str, Any]]:
+def _account(world: FakeWorld, desk: OrderDesk) -> Callable[..., dict[str, Any]]:
     """What the warden reads of the account, over the fake venue."""
 
-    def read() -> dict[str, Any]:
+    def read(currency: str | None = None) -> dict[str, Any]:
         return {
-            "currency": "BTC",
+            "currency": currency or "BTC",
             "equity": None if world.equity_value is None else str(world.equity_value),
             "positions": [
                 # The fake venue opened every position at the same price.
@@ -171,11 +171,13 @@ class Hosted:
         request = {**_request(request_id, action), "strategy": strategy}
         return self.ask({"op": "order", "request": request})
 
-    def run(self, *steps: dict[str, str]) -> HostedNode:
+    def run(
+        self, *steps: dict[str, Any], code: str = SCRIPTED, instrument: Instrument = PUT
+    ) -> HostedNode:
         """Start the strategy's node; it takes `steps` one after another."""
-        settings = {"instrument": PUT.instrument_id, "steps": list(steps)}
+        settings = {"instrument": instrument.instrument_id, "steps": list(steps)}
         node = HostedNode(
-            self.directory, {"strategy.py": SCRIPTED}, "strategy:Scripted", settings, self.okx
+            self.directory, {"strategy.py": code}, "strategy:Scripted", settings, self.okx
         )
         self.nodes.append(node)
         return node
@@ -324,6 +326,41 @@ def test_a_buy_closes_what_a_sell_opened_and_a_cancel_withdraws_an_order(hosted:
     # Four requests, four items, each under a request id of its own.
     assert len({item["body"]["request_id"] for item, _, _ in hosted.tables.items}) == 4
     assert bought != sold
+
+
+def test_a_strategy_that_declares_its_market_buys_a_perpetual_to_open_and_sells_it_to_close(
+    hosted: Hosted,
+) -> None:
+    hosted.world.add(quote(PERP, "0", bid="99990", ask="100010"))
+    node = hosted.run(
+        {"do": "buy", "name": "a", "size": "2", "price": "100000"},
+        {"wait": "OrderFilled"},
+        {"do": "sell", "name": "b", "size": "2", "price": "100500", "reduce_only": True},
+        code=DECLARED,
+        instrument=PERP,
+    )
+    # Its node loaded the perpetual it declared, and no option.
+    assert node.expect("started")["instruments"] == 1
+    node.expect("OrderSubmitted", order="a")
+    [bought] = hosted.items(1)
+    bought_order = {"instrument": PERP_SYMBOL, "side": "buy", "size": "2", "price": "100000"}
+    assert _actions(hosted.tables) == [{"kind": "open", "order": bought_order}]
+    hosted.world.fill(PERP, Decimal(2))
+    hosted.receipts(bought, "working", "filled", fill="2")
+    node.expect("OrderFilled", order="a")
+    node.expect("OrderSubmitted", order="b")
+    hosted.items(2)
+    assert _actions(hosted.tables)[1] == {
+        "kind": "close",
+        "order": {**bought_order, "side": "sell", "price": "100500"},
+    }
+
+
+def test_a_strategy_written_for_a_newer_interface_does_not_start(hosted: Hosted) -> None:
+    newer = DECLARED.replace("INTERFACE_VERSION = 2", "INTERFACE_VERSION = 99")
+    node = hosted.run(code=newer, instrument=PERP)
+    assert node.ended() != 0
+    assert "written for platform interface 99" in node.tail()
 
 
 def test_a_new_price_reaches_the_signer_and_the_order_lives_on_under_it(hosted: Hosted) -> None:

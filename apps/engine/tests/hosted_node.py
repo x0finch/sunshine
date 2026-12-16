@@ -101,6 +101,7 @@ class Scripted(Strategy):
             self._instrument.make_qty(Decimal(step["size"])),
             self._instrument.make_price(Decimal(step["price"])),
             time_in_force=TimeInForce.GTC,
+            reduce_only=bool(step.get("reduce_only")),
         )
 
     def _step(self, _event):
@@ -186,6 +187,15 @@ class Scripted(Strategy):
         )
         self._seen.append(kind)
 """
+
+
+# The same strategy, declaring what it trades: its orders open unless they are reduce-only.
+DECLARED = SCRIPTED.replace(
+    "class Scripted(Strategy):",
+    "class Scripted(Strategy):\n"
+    "    INTERFACE_VERSION = 2\n"
+    "    MARKET = __import__('sunshine').Market(['SWAP'], ['BTC-USD'], 'BTC')\n",
+)
 
 
 class HostedNode:
