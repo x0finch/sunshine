@@ -116,7 +116,7 @@ export function Who(props: {
           props.actor === "human" && "bg-foreground text-background",
         )}
       >
-        {/* A name's first letter can be a digit's neighbour ("30 日均线…" gives 日), so a strategy shows a mark of its own. */}
+        {/* A name's first letter can be a digit's neighbour ("30 日…" gives 日), so a strategy shows a mark of its own. */}
         {props.actor === "strategy" ? <BarChart3 aria-hidden className="size-4" /> : letter}
       </AvatarFallback>
       {props.badge !== undefined && (

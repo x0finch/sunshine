@@ -39,8 +39,6 @@ export interface StrategyRow {
   itemPublicKey: string | null;
   enabled: boolean;
   approvedHash: string | null;
-  /** The registration the supervisor applied for `approvedHash`. */
-  approvedRegistration: string | null;
   /** The environment its last enable chose, as the engine records it; null before it did. */
   env: Env | null;
   /** The library keys its last enable named, and the subaccount uid both belong to. */
@@ -310,7 +308,6 @@ export class PgConsoleTables implements ConsoleTables {
       item_public_key: string | null;
       enabled: boolean;
       approved_hash: string | null;
-      approved_registration: string | null;
       env: string | null;
       trade_key: string | null;
       read_key: string | null;
@@ -319,7 +316,7 @@ export class PgConsoleTables implements ConsoleTables {
       // The columns an enable sets are read from the row as JSON, so a database the engine has
       // not given them yet reads as null rather than failing.
       "SELECT id, subaccount, kind, agent, config, item_public_key, enabled, approved_hash, " +
-        "approved_registration, to_jsonb(s) ->> 'env' AS env, " +
+        "to_jsonb(s) ->> 'env' AS env, " +
         "to_jsonb(s) ->> 'trade_key' AS trade_key, to_jsonb(s) ->> 'read_key' AS read_key, " +
         "to_jsonb(s) ->> 'subaccount_uid' AS subaccount_uid FROM strategies s ORDER BY id",
     );
@@ -332,7 +329,6 @@ export class PgConsoleTables implements ConsoleTables {
       itemPublicKey: r.item_public_key,
       enabled: r.enabled,
       approvedHash: r.approved_hash,
-      approvedRegistration: r.approved_registration,
       env: reportedEnv(r.env),
       tradeKey: r.trade_key,
       readKey: r.read_key,
@@ -860,7 +856,7 @@ export class PgConsoleTables implements ConsoleTables {
     );
   }
 
-  /** What the signer and the supervisor each reported became of these requests. */
+  /** What the supervisor reported became of these requests. */
   private async withOutcomes<R extends { id: string }>(
     latest: R[],
   ): Promise<(R & Pick<HeldRequest, "outcomes">)[]> {
@@ -885,7 +881,7 @@ export class PgConsoleTables implements ConsoleTables {
     return latest.map((r) => {
       const outcomes: HeldRequest["outcomes"] = {};
       for (const o of said) {
-        if (o.request !== r.id || (o.writer !== "signer" && o.writer !== "supervisor")) continue;
+        if (o.request !== r.id || o.writer !== "supervisor") continue;
         outcomes[o.writer] = {
           outcome: o.outcome as Outcome["outcome"],
           reason: o.reason,

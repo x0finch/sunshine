@@ -9,7 +9,6 @@ import {
   needs,
   instrumentName,
   reportedPositions,
-  shortInstrument,
   runBoard,
   runState,
   type LiveStrategy,
@@ -193,9 +192,9 @@ describe("an instrument as the console shows it", () => {
 });
 
 describe("an instrument in a narrow place (#72)", () => {
-  test("drops the venue and the underlying every strategy here shares", () => {
-    expect(shortInstrument("BTC-USD-261225-90000-P.OKX")).toBe("261225-90000-P");
-    expect(shortInstrument("BTC-USD-PERP")).toBe("PERP");
+  test("keeps the underlying, which no two strategies need share", () => {
+    expect(instrumentName("ETH-USDT-SWAP.OKX")).toBe("ETH-USDT-SWAP");
+    expect(instrumentName("BTC-USDT.OKX")).toBe("BTC-USDT");
   });
 });
 

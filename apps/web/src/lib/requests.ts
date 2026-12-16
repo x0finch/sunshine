@@ -46,7 +46,7 @@ export async function buildCommandRequest(
 }
 
 /** Who holds a request and appends what became of it (request_outcomes). */
-export type Writer = "signer" | "supervisor";
+export type Writer = "supervisor";
 
 /** What became of a held request (contracts/request_outcomes.json). */
 export interface Outcome {
@@ -68,7 +68,7 @@ export interface HeldRequest {
   expires: string;
   /** Whether a human undid it here or in Telegram (request_undos). */
   undone: boolean;
-  /** What each of the signer and the supervisor reported, once it has. */
+  /** What the supervisor reported, once it has. */
   outcomes: Partial<Record<Writer, Outcome>>;
   /** The strategy's answer, once its callback gave one. */
   reply: CommandReply | null;
@@ -105,34 +105,31 @@ export function stage(r: HeldRequest, holdSecs: number, now: number): Stage {
   return { kind: "waiting", on: missing };
 }
 
-const WRITER_WORD: Record<Writer, string> = { signer: "签名机", supervisor: "策略" };
+const WRITER_WORD: Record<Writer, string> = { supervisor: "策略" };
 export const OUTCOME_WORD: Record<Outcome["outcome"], string> = {
   applied: "已交给策略",
   refused: "已拒绝",
   undone: "已撤销",
   expired: "已过期",
 };
-/** "等待签名机" / "等待策略" / "等待签名机和策略": what a request waits for once its hold is over. */
+/** "等待策略": what a request waits for once its hold is over. */
 export const waitingWord = (on: Writer[]): string =>
   `等待${on.map((w) => WRITER_WORD[w]).join("和")}`;
 
 /**
- * What became of a press, as one word: "已交给策略" or "已拒绝（…）". Only a press with more than
- * one writer names each.
+ * What became of a press, as one word: "已交给策略" or "已拒绝（…）".
  * A writer that has not said is "等待中", or "没有结果" once the request has expired.
  */
 export function outcomeLine(r: HeldRequest, now: number): string {
   const stale = expired(r, now);
   return WRITERS.map((w) => {
     const o = r.outcomes[w];
-    const word =
-      o === undefined
-        ? stale
-          ? "没有结果"
-          : "等待中"
-        : o.outcome === "refused" && o.reason !== null
-          ? `${OUTCOME_WORD.refused}（${o.reason}）`
-          : OUTCOME_WORD[o.outcome];
-    return WRITERS.length > 1 ? `${WRITER_WORD[w]}：${word}` : word;
+    return o === undefined
+      ? stale
+        ? "没有结果"
+        : "等待中"
+      : o.outcome === "refused" && o.reason !== null
+        ? `${OUTCOME_WORD.refused}（${o.reason}）`
+        : OUTCOME_WORD[o.outcome];
   }).join("，");
 }

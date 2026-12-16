@@ -94,7 +94,7 @@ export function BoardPending() {
   );
 }
 
-/** A strategy's run page while it is read: its head, figure, curve and blocks. */
+/** A strategy's run page while it is read: its head, figure and blocks. */
 export function RunPending() {
   return (
     <div className="flex flex-col gap-10">

@@ -16,10 +16,10 @@ import { relativeTime } from "@/lib/commands";
 import { isRefusal, statusWord } from "@/lib/receipt-status";
 import {
   beatText,
+  instrumentName,
   needs,
   runBoard,
   runState,
-  shortInstrument,
   type Need,
   type RunRow,
 } from "@/lib/run-board";
@@ -154,7 +154,7 @@ function RunBoard() {
         <span>{nameOf(o.strategy)}</span>
         {` ${trade(o)}`}
         {o.instrument !== null && (
-          <span className="font-mono">{` ${shortInstrument(o.instrument)}`}</span>
+          <span className="font-mono">{` ${instrumentName(o.instrument)}`}</span>
         )}
         {`  ${statusWord(o.status)}`}
         {o.fill !== null && ` ${o.fill.size} @ ${o.fill.avg_price}`}
