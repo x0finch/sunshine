@@ -1,4 +1,4 @@
-// B9: the signer's state, its keys and its copy of every item live in its own PostgreSQL database.
+// The signer's state, its keys and its copy of every item live in its own PostgreSQL database.
 import { createPublicKey, generateKeyPairSync } from "node:crypto";
 import { sql } from "drizzle-orm";
 import type { PGlite } from "@electric-sql/pglite";
@@ -124,7 +124,7 @@ describe("the signer's own database", () => {
     const again = w.signer();
     await again.start();
     expect(again.halted).toBeNull();
-    // The approval was in its hold when the process stopped: the hold starts again (B7).
+    // The approval was in its hold when the process stopped: the hold starts again.
     expect(w.statuses(id)).toEqual(["accepted"]);
     expect(w.venue.placed()).toEqual([]);
     await again.tick();

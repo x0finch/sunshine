@@ -6,7 +6,7 @@ facility (立刻平仓, `sunshine.close_all`): one buy at a time for each short 
 shows, at the ask. Each close is an ordinary order the human approves at the signer; while
 one runs, the desk takes no order of the strategy's but a cancel.
 
-It judges no risk (#86): every order is approved by a human with a passkey, and what a
+It judges no risk: every order is approved by a human with a passkey, and what a
 strategy may do is its own business. It does not hold the venue's positions against the
 strategy's own orders: a strategy keeps its own book, and the subaccount is its alone.
 """
@@ -108,7 +108,7 @@ class ForcedClose:
         return self.reason is not None
 
     def start(self, reason: str, now: datetime) -> None:
-        """Called on every sample while the condition holds; one close runs at a time.
+        """One close runs at a time: a call while one is active does nothing.
 
         Each close is an ordinary item: the human approves it at the signer like any other. A
         close never gives up: a refused one is tried again after `SETTLE`, and said again only

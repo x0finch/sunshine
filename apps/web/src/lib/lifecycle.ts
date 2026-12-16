@@ -16,7 +16,6 @@ export interface Lifecycle {
   restartAt?: string;
 }
 
-/** Each state's one Chinese label, from the contract. */
 export const LABEL = Object.fromEntries(definition.states.map((s) => [s.id, s.label])) as Record<
   LifecycleId,
   string

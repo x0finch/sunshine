@@ -1,26 +1,19 @@
 """Sells two-week BTC coin-margined options struck at the 30-day average, as a hosted strategy.
 
-The bundle is all its code: the daily rule (`rule`), the daily cycle (`cycle`), the chaser's
-pricing (`chaser`) and its reads of the venue's public endpoints (`market`). It imports
-nothing of the service but the platform interface (`sunshine`). Its settings are the
-bundle's `settings.json` (`SmaStrikeConfig`).
+The bundle is all its code. It imports nothing of the service but the platform interface
+(`sunshine`).
 
 What it decides is its own; its orders leave through the node's only execution client to its
 warden and each waits for a human's approval at the signer. The platform's default commands
 (pause opens, resume, close now) act at the warden; its own commands (`choices`: 杠杆, 到期天数,
-价差上限) set the terms of its next open, kept in its storage. Its report (`report`) says what it
-holds, what that bets on and how much room is left, its size, and when it decides next.
+价差上限) set the terms of its next open, kept in its storage.
 
-What it reads: the account the warden reports to the node; the index, the option chain and
-the book of the contract being worked from the venue's public REST endpoints, through the
-node's egress proxy. It remembers which day was decided and the positions it holds (its
-book), and decides from its own book. On every start and before each decision, it sets its
-book to the family's short options the venue holds (it only sells to open), from a read the
-warden confirms: that is how it inherits a position opened before it ran, and how fills it
-did not see (while it was down, or the warden's close of every short) reach its book. Until
-such a read, and while its memory cannot be read, it does not decide; why is said in the chat
-once, then every 15 minutes. Its decisions and its own alerts reach the human through
-`notify`.
+It remembers which day was decided and the positions it holds (its book), and decides from
+its own book. On every start and before each decision, it sets its book to the family's short
+options the venue holds (it only sells to open), from a read the warden confirms: that is how
+it inherits a position opened before it ran, and how fills it did not see (while it was down,
+or the warden's close of every short) reach its book. Until such a read, and while its memory
+cannot be read, it does not decide.
 
 Each of its orders may wait for a human's approval before it reaches the venue. The chaser
 steps, and spends its patience, only while the order is at the venue: the seller reads that
@@ -276,6 +269,7 @@ class SmaStrike(Strategy):
         self._okx.close()
 
     def _on_clock(self, _event: TimeEvent) -> None:
+        # The framework does not cancel a strategy's timers when it stops.
         if not self.is_running():
             return
         self._tick(self._cycle.on_clock if self._begun else self._begin)
@@ -468,7 +462,8 @@ class SmaStrike(Strategy):
         return symbol.startswith(f"{self._settings.family}-") and symbol.endswith(("-C", "-P"))
 
     def position(self) -> Position | None:
-        """The option it holds, by its own book; an expired one is held no more."""
+        """The option it holds, by its own book; an expired one is held no more: the framework
+        sends no event when an option expires on a live venue."""
         if self._book is None:
             raise sunshine.VenueUnread("the book is not read yet")
         now = self._now()
@@ -733,7 +728,6 @@ class SmaStrike(Strategy):
         self._settle(self._now())
 
     def _record_fill(self, event: Any) -> None:
-        """The fill in its book: a sell adds to the short, a buy takes from it."""
         if self._book is None:
             # Before the book is read: the venue read it is set from waits for this fill.
             self._last_fill = self._now()

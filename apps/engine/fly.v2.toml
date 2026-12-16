@@ -1,6 +1,19 @@
 # The v2 engine machine: the supervisor and one live node per strategy.
 # One machine only: two would both trade. Deploy from the repository root (a human):
 #   flyctl deploy . --config apps/engine/fly.v2.toml --dockerfile apps/engine/Dockerfile.v2 --ha=false
+#
+# Secrets, set by a human. ops/keys/sunshine-keys.sh prints the generated ones; the Release
+# workflow stages the four database URLs.
+#   SUPERVISOR_MASTER_KEY, SUPERVISOR_INTAKE_KEY, SIGNER_RECEIPT_PUBLIC_KEY   from the script
+#   APPROVAL_PASSKEY     shown once by the console, right after its passkey is created
+#   TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID   a bot from @BotFather and the chat it posts to;
+#                        without them every notice only reaches the logs
+#   HEARTBEAT_ALIVE_URL  a healthchecks.io check (period 5 minutes, grace 5) alerting on Telegram
+# Switches, set the same way when a human chooses to trade:
+#   DRY_RUN          default true: a warden logs each order and hands nothing to the signer
+#   TRADING_ENABLED  default false: the kill switch, read by every warden on every order
+# Before real funds: restart this machine while a strategy holds a position (no duplicate
+# order), and stop it (the heartbeat alert must arrive).
 app = "sunshine-engine"
 primary_region = "sin"
 kill_signal = "SIGTERM"

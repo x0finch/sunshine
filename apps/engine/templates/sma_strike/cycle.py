@@ -261,7 +261,6 @@ class DailyCycle:
 
     @property
     def working_contract(self) -> str | None:
-        """The contract an order is being worked on, if any."""
         return self._chaser.contract.instrument_id if self._chaser is not None else None
 
     def on_stop(self) -> None:

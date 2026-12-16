@@ -1,7 +1,7 @@
 """A strategy's `OrderRouter`: the single way its orders leave the warden.
 
 Every order goes to the broker, which signs it as an item for the signing machine, where a
-human approves it with a passkey. The engine judges no limit of its own (#86): only the kill
+human approves it with a passkey. The engine judges no limit of its own: only the kill
 switch (`TRADING_ENABLED`) and the dry run are checked here.
 """
 
@@ -83,7 +83,6 @@ class OrderRouter:
         return Routed(order_id, False)
 
     def reprice(self, order_id: str, intent: OrderIntent, now: datetime) -> Routed | Rejection:
-        """A new price for a working order."""
         reprice = getattr(self._broker, "reprice", None)
         if reprice is None:
             return Rejection("action", "this broker cannot reprice; cancel and open again")

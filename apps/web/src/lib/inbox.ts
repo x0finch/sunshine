@@ -24,7 +24,6 @@ export interface InboxItem {
   /** `v3` or `#7`, before the title. */
   index: string | null;
   title: string;
-  /** What happened, in a line. */
   line: string;
   tone: Tone | null;
   when: string;

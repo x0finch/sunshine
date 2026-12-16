@@ -238,6 +238,11 @@ export class Signer {
       this.state.head = verifyChain(receipts, createPublicKey(receiptKey), this.state.head);
     } catch (error) {
       if (!(error instanceof ChainBroken)) throw error;
+      // No resume ends a halt. A human stops the signer so it places nothing, then repairs
+      // what the message names with a database owner's connection: the item store's receipts
+      // put back so the chain verifies up to the remembered head, or, if the signer's own
+      // database is the one that is wrong, that database emptied. A start on an empty one
+      // rebuilds from the receipts and is tighten-only, which a passkey resume ends.
       this.halted = error.message;
       await this.save({
         meta: { ...this.metaOf(), tightenOnly: `receipt chain broken: ${error.message}` },
@@ -285,7 +290,6 @@ export class Signer {
     return receipts;
   }
 
-  /** A row of the signer's own database, back in memory. */
   private load(row: ItemRow): void {
     const t = this.adopt(row.pos, row.id, row.record);
     t.state = orderMachine.resolveState({
@@ -298,7 +302,6 @@ export class Signer {
     }
   }
 
-  /** Picks up where the last process stopped, from the signer's own rows. */
   private async resume(): Promise<void> {
     for (const t of [...this.rows.values()]) {
       if (t.state.matches("received")) {
@@ -325,8 +328,8 @@ export class Signer {
   }
 
   /**
-   * Rebuild every item's state from its last receipt: once after importing state.json, or
-   * after the signer's own database was lost (then tighten-only).
+   * Rebuild every item's state from its last receipt: on the first start with an empty
+   * database, or after the signer's own database was lost (then tighten-only).
    */
   private async rebuild(receipts: Sealed<ReceiptBody>[], rb: Rebuild, lost: boolean) {
     const last = new Map<string, ReceiptBody>();
@@ -419,7 +422,7 @@ export class Signer {
     });
   }
 
-  /** Takes a record into memory as it came, in `received`. */
+  /** Takes a record into memory in `received`; one over the size limit as its size only. */
   private arrive(s: StoredItem): Tracked {
     const raw = s.record as { id?: unknown };
     const id = typeof raw.id === "string" && /^[0-9a-f]{64}$/.test(raw.id) ? raw.id : null;
@@ -565,7 +568,6 @@ export class Signer {
     return out;
   }
 
-  /** The approved manifest of a live strategy, or null. */
   manifest(name: string): Manifest | null {
     return this.state.registry[name]?.manifest ?? null;
   }
@@ -936,7 +938,7 @@ export class Signer {
   }
 
   private async approve(t: Tracked): Promise<void> {
-    // The mark may have moved while the item waited.
+    // The key, tighten-only or the venue's position may have changed while the item waited.
     const refusal = await this.refusal(t);
     if (refusal !== null) {
       await this.dispatch(t, { type: "DECLINE", reason: refusal });
@@ -1266,7 +1268,7 @@ export class Signer {
   }
 
   /**
-   * Whether any order of the strategy is at the venue or may be: being sent, uncertain, working,
+   * How many orders of the strategy are at the venue or may be: being sent, uncertain, working,
    * being canceled or stuck. Such an order is queried and canceled with the key that placed it.
    */
   ordersAtVenue(strategy: string): number {
@@ -1312,7 +1314,6 @@ export class Signer {
 const requestKey = (r: Pick<UsedRequest, "strategy" | "requestId">) =>
   `${r.strategy} ${r.requestId}`;
 
-/** The request id an item uses. */
 function usedRequest(item: Sealed<ItemBody>): UsedRequest {
   const { strategy, request_id: requestId } = item.body;
   return { strategy, requestId, item: item.id };

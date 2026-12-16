@@ -65,40 +65,35 @@ seller and the validation app) lives on the `main` branch and deploys from there
 - Talk to the maintainer in Chinese, every reply: plain words, one thing per sentence.
 - Everything in the repository is English: code, comments, docs, test names, commits.
 - The console's user-facing text is Chinese; everything else in the repository stays English.
-- Comments say only what the code cannot: the reason behind a non-obvious choice.
+- What code can say gets no comment. A comment says only what the code cannot: the reason
+  behind a non-obvious choice, beside the line that depends on it.
+- What a comment can say gets no document. There is no `docs/` directory.
+- A step only a human can take is written where the human meets it: a script's output, a
+  config file's comment, a page or a message.
+- What a change fixed goes in its pull request, never in a file.
 
 ## Layout
 
 ```
 apps/engine/       the NautilusTrader engine; every command below runs here
   src/arb/
-    orders.py    the order intent a warden hands to the signer, its contract and position
-    okx_rest.py  the warden's and the supervisor's reads of OKX with a read-only key
-    store/       what a warden records (fills, orders, reports), warden tables, SQL migrations
-    items/       hashing, signing and chain checks for items and receipts; the signer route
-    obs/         metrics, Telegram and heartbeat outbox, the platform's own notices
-    supervisor/  the process manager: key intake for read-only keys, item keys, each
-                 strategy's lifecycle (the one machine that starts, restarts and stops its
-                 processes); strategy commands; hosted confinement
-    hosted/      a hosted strategy's warden (desk, router, guard, facilities, commands),
-                 egress proxy, self-test
-  src/sunshine/  the platform interface, the only service code a hosted strategy can import:
-                 its storage, notify and account reads, commands and report, and the
-                 in-sandbox runner
-  templates/     hosted strategy templates as source files (`scripts/make_templates.py`
-                 writes them to contracts/templates)
-  tests/         tests on fakes for the venue, network and clock
-apps/signer/       the signing machine (TypeScript): item checks, XState order machine,
-                   receipt chain, OKX client, Drizzle item-store schema and migrations
-apps/web/          the console (TanStack Start): Better Auth sign-in, passkey approvals
+    supervisor/  the process manager: read-only keys, each strategy's lifecycle, confinement
+    hosted/      a hosted strategy's warden, its egress proxy, the self-test
+    items/       hashing, signing and chain checks for items and receipts
+    store/       what a warden records; SQL migrations
+    obs/         metrics, Telegram, heartbeat
+    okx_rest.py  reads of OKX with a read-only key
+  src/sunshine/  the platform interface, the only service code a hosted strategy can import
+  templates/     hosted strategy templates (`scripts/make_templates.py` writes contracts/templates)
+apps/signer/       the signing machine (TypeScript, XState, Drizzle)
+apps/web/          the console (TanStack Start, Better Auth)
 packages/ui/       beUI components vendored from folio2; never edit them, compose them
-contracts/         item and receipt schemas, shared test vectors, the release's templates
-docs/              findings, operations, the signer; `v2-setup.md` for the human steps
+contracts/         what the three apps must agree on: schemas, state machines, shared vectors
 ops/rehearsal/     the whole v2 path locally against a fake OKX, from the deploy images
 ```
 
 A strategy is never added to the platform's code. An agent submits it, a human reviews that
-exact version and puts it live from the console (`docs/v2-setup.md`); a template the release
+exact version and puts it live from the console; a template the release
 ships (`templates/`, `contracts/templates/`) is strategy code too, approved the same way, and
 imports nothing from `arb`. A hosted strategy's approved bundle is all of its code: in its
 sandbox it can import NautilusTrader, the standard library, the installed libraries and the
@@ -106,21 +101,15 @@ platform interface (`sunshine`); the rest of the service is not on disk there, s
 upgrade never changes a strategy. Logic it shares with another strategy is copied into its
 bundle, never imported.
 
-A strategy reports itself: its `report()` returns a report in the shape of
-`contracts/schemas/report.schema.json` (summary, state, next decision, positions, profit,
-figures and details; every text in Chinese, every time in UTC, each value with its kind). The
-platform asks for it after the strategy starts, after each command it answers and when a
-human presses 刷新, keeps the last good one, and shows it as the strategy's own word. The
-platform reads nothing of the venue to show a strategy's account.
+A strategy reports itself through `report()` (`contracts/schemas/report.schema.json`). The
+platform keeps the last good report and shows it as the strategy's own word; it reads nothing
+of the venue to show a strategy's account.
 
-Two state machines say where a strategy stands, each owning its part. The approval machine
-(`contracts/approval_states.json`) is how a human's approval of a version went: waiting, the
-signer's hold, applied, undone, refused or rejected. The lifecycle
-(`contracts/strategy_lifecycle.json`: draft, starting, running, restarting, stopping, off) is
-what runs: the supervisor is that machine, entering a state starts, restarts or stops the
-processes, and no other code path does. Its guard into starting is `runs` (enabled, with the
-signer holding or having applied the enable the supervisor applied). The supervisor stores the
-current state and every transition; the console and MCP read them and derive nothing.
+Two state machines say where a strategy stands, each defined in `contracts/`:
+`approval_states.json` is how a human's approval of a version went, and
+`strategy_lifecycle.json` is what runs. The supervisor is the lifecycle: entering a state
+starts, restarts or stops the processes, and no other code path does. The console and MCP read
+the stored state and derive nothing.
 
 ## Design rules
 
@@ -159,16 +148,16 @@ Checked against the installed `2.0.0rc9` stubs. Look here before building anythi
 | Adding or stopping strategies at runtime | `trading.Controller`, `LiveNodeBuilder.with_controller` | no |
 | Backtests | `backtest.BacktestEngine`, option fee models | yes |
 | Account equity and floating profit, computed | `Portfolio.equity`, `Portfolio.unrealized_pnls` (balance plus positions at mark; not the venue's own figure) | yes |
-| Strategy state across restarts | `on_save` / `on_load` with `with_save_state`; needs a cache database (Redis with TLS, or Postgres without), so a confined hosted strategy keeps its book through its warden instead (`docs/findings.md`) | yes |
+| Strategy state across restarts | `on_save` / `on_load` with `with_save_state`; needs a cache database (Redis with TLS, or Postgres without), so a confined hosted strategy keeps its book through its warden instead | yes |
 
 Undocumented parts of a pre-release may be incomplete: prove them with a small experiment
 before a design depends on them.
 
-Known gaps that forced our own code, each checked against the source at the pinned tag
-(evidence in `docs/findings.md`): no venue equity in the OKX adapter (`okx_rest.py` reads
-it for a strategy's `account()`); no event at option expiry on a live venue; no TLS in the
-framework's PostgreSQL client; the cache reserves full history for every instrument it hears
-a status for (`sunshine/runner.py` lowers it).
+Known gaps that forced our own code, each checked against the source at the pinned tag: no
+venue equity in the OKX adapter (`okx_rest.py` reads it for a strategy's `account()`); no
+event at option expiry on a live venue; no TLS in the framework's PostgreSQL client; the cache
+reserves full history for every instrument it hears a status for (`sunshine/runner.py` lowers
+it).
 
 ## Commands
 

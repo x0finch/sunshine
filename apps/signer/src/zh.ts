@@ -6,7 +6,7 @@ import type { ItemBody, Order } from "./types.ts";
 
 const SIDE = { buy: "买入", sell: "卖出" } as const;
 
-/** `#128 7Hq3vKxP`: the nonce, then the short code. */
+/** `#128 7Hq3vKxP`: the order's number, then the short code. */
 // People count orders from 1; the nonce starts at 0. The console prints the same number.
 export const head = (nonce: number, code: string) => `#${nonce + 1} ${code}`;
 
@@ -35,7 +35,7 @@ export const confirm = (first: string, holdSeconds: number, restarted: boolean) 
   `${first}\n${restarted ? "签名机重启，等待期重新开始。" : "已批准。"}${holdSeconds} 秒后下单，可撤销或立即下单。`;
 
 export const BUTTONS = { undo: "撤销批准", now: "立即下单" } as const;
-/** The same two buttons on a registration or a key request. */
+/** The same two buttons on a registration or a resume. */
 export const REQUEST_BUTTONS = { undo: "撤销", now: "立即生效" } as const;
 
 const OUTCOME: Record<Exclude<NoticeKind, "digest" | "confirm">, string> = {

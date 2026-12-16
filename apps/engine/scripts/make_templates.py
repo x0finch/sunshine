@@ -17,7 +17,6 @@ OUT = ENGINE.parents[1] / "contracts" / "templates"
 
 
 def bundle_files(source: pathlib.Path) -> dict[str, str]:
-    """The files of a template's bundle: its Python modules and its settings, by name."""
     files = sorted([*source.glob("*.py"), source / "settings.json"])
     return {f.name: f.read_text() for f in files}
 

@@ -1,4 +1,4 @@
-// B7: the signer's own database or the item store unreachable: one alert when it starts
+// The signer's own database or the item store unreachable: one alert when it starts
 // failing, one when it recovers, nothing placed in between, and the work picked up after.
 import { describe, expect, it } from "vite-plus/test";
 import { Runner } from "../src/runner.ts";

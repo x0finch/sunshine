@@ -38,7 +38,7 @@ const heartbeat = process.env.SIGNER_HEARTBEAT_URL;
 // The direct (non-pooled) address: LISTEN does not pass through a transaction pooler.
 const pool = new pg.Pool({ connectionString: required("ITEM_STORE_URL"), max: 3 });
 const store = new PgItemStore(pool);
-// The signer's own bot (#39 B7): token, chat and the one user whose taps count, set by a human.
+// The signer's own bot: token, chat and the one user whose taps count, set by a human.
 const token = process.env.SIGNER_TELEGRAM_TOKEN;
 const chatId = process.env.SIGNER_TELEGRAM_CHAT_ID;
 const userId = process.env.SIGNER_TELEGRAM_USER_ID;
@@ -56,13 +56,12 @@ if (token && chatId) {
     "Telegram is off (SIGNER_TELEGRAM_TOKEN or SIGNER_TELEGRAM_CHAT_ID not set): alerts go to standard error only",
   );
 }
-// The console's address, for the link in the pending-order message; without it, no link.
 const consoleBase = consoleUrl(process.env.CONSOLE_URL);
 if (consoleBase === null) {
   console.error("CONSOLE_URL is not set or not an http(s) URL: pending orders carry no link");
 }
 const alerts = bot ?? { alert: (message: string) => console.error(`ALERT ${message}`) };
-// The signer's own database, reached only with its own role (docs/v2-setup.md).
+// The signer's own database, reached only with its own role, signer_state.
 const statePool = new pg.Pool({ connectionString: required("SIGNER_DB_URL"), max: 2 });
 const db = new StateDb(drizzle(statePool));
 // Trade keys come only from the key library, each checked with OKX before use.

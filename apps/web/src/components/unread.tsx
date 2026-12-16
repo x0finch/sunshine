@@ -1,6 +1,6 @@
 import { useRouter } from "@tanstack/react-router";
 
-/** What a block shows when it could not be read; the rest of the page stays (#72 common). */
+/** What a block shows when it could not be read; the rest of the page stays. */
 export function Unread() {
   const router = useRouter();
   return (

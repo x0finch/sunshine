@@ -20,7 +20,6 @@ export function titleOf(pathname: string): string {
   return name ?? "Sunshine";
 }
 
-/** A route's `head`: its title, from its path. */
 export const head = ({ match }: { match: { pathname: string } }) => ({
   meta: [{ title: titleOf(match.pathname) }],
 });

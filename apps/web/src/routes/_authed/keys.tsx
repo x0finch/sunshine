@@ -33,7 +33,6 @@ export const Route = createFileRoute("/_authed/keys")({
 
 const REFUSED = new Set(["refused", "venue_refused"]);
 
-/** What a rename dialog renames: a key, or a sub-account by its uid. */
 type Renaming =
   | { kind: "key"; key: LibraryKey }
   | { kind: "subaccount"; uid: string; name: string | null };

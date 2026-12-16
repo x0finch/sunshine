@@ -7,9 +7,8 @@ import type { Env } from "@/lib/env";
 type Tab = "run" | "orders";
 
 /**
- * A strategy's pages as tabs under its name (#72 desktop 2): how it runs, its orders, its
- * approved version and review. A phone keeps run and orders (#72 phone 2); the version stays on
- * its own page there.
+ * A strategy's pages as tabs under its name: how it runs, its orders, its approved version and
+ * review. A phone keeps run and orders; the version stays on its own page there.
  */
 export function RunTabs(props: { id: string; current: Tab; version?: string | null }) {
   const navigate = useNavigate();
@@ -36,9 +35,9 @@ export function RunTabs(props: { id: string; current: Tab; version?: string | nu
 }
 
 /**
- * A strategy's head on its run pages (#72 desktop 2): its name and state on the left, the
- * operator actions on the right, its tabs below. No breadcrumb: the tabs and the navigation's
- * 运行 are the way around.
+ * A strategy's head on its run pages: its name and state on the left, the operator actions on
+ * the right, its tabs below. No breadcrumb: the tabs and the navigation's 运行 are the way
+ * around.
  */
 export function RunHead(props: {
   id: string;

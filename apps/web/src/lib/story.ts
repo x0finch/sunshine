@@ -12,7 +12,6 @@ export type Actor = "agent" | "human" | "signer" | "engine" | "strategy" | "venu
 
 export interface Activity {
   actor: Actor;
-  /** Who, as the entry names them. */
   who: string;
   what: string;
   /** When, as an ISO time; null when no row says. */
@@ -83,7 +82,6 @@ export function orderStage(o: OrderFacts, now: number): OrderStage {
   }
 }
 
-/** The state's word on the order page and in the list. */
 export function orderWord(s: OrderStage): string {
   if (s.kind === "waiting") return "等你批准";
   if (s.kind === "held") return "已批准，可撤销";

@@ -398,7 +398,6 @@ def test_a_passkey_signed_enable_of_a_version_a_newer_one_overtook_is_refused(
     assert w.book.tick() == {}
     assert not w.db.by_id["Agent-001"].enabled
     assert "is v1 of Agent-001, overtaken by v2" in caplog.text
-    # The newest version goes live.
     w.sign(w.registration("enable", v2))
     live = w.book.tick()
     assert live["Agent-001"].approved_hash == h2
@@ -447,7 +446,7 @@ def test_an_enable_the_signer_undid_or_refused_stops_the_strategy_and_its_read_k
 def test_an_undone_enable_stays_stopped_whatever_row_the_supervisor_refuses_after_it(
     w: World, later: str
 ) -> None:
-    # Review of batch 1: the console's database account can write any registration row; only
+    # The console's database account can write any registration row; only
     # one the supervisor itself applies may change whether the strategy runs.
     m = manifest()
     w.propose(m)
@@ -682,7 +681,7 @@ def test_a_request_the_host_cannot_turn_into_an_order_is_refused_once_and_become
 def test_a_price_far_from_the_market_goes_to_the_signer_for_the_human_to_judge(
     venue: FakeWorld,
 ) -> None:
-    # No engine limit judges a price (#86): the human approving it at the signer does.
+    # No engine limit judges a price: the human approving it at the signer does.
     tables = MemoryItemTables()
     rows = RequestRows(tables)
     host = RemoteHost(REMOTE, tables, venue)

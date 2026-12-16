@@ -1,4 +1,4 @@
-// A human's press of a strategy's command (#86), built and hashed in this browser before the
+// A human's press of a strategy's command, built and hashed in this browser before the
 // passkey signs its id (contracts/schemas/command_request.schema.json). The supervisor verifies
 // the passkey itself, holds the press for undo, then hands it to the strategy, whose callback
 // decides what it means and answers; any order it places waits for the human at the signer. The

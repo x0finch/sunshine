@@ -66,7 +66,6 @@ def config_path(entry: str) -> str:
 
 
 def load_strategy(entry: str, settings: dict[str, Any]) -> Any:
-    """The entry's strategy, configured by its config class from the bundle's settings."""
     module_name, class_name = entry.split(":")
     module = importlib.import_module(module_name)
     config_class = getattr(module, config_path(entry).split(":")[1])

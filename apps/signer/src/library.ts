@@ -124,7 +124,6 @@ export function libraryStatus(
   return libraryStatusProblems(bare).length === 0 ? bare : null;
 }
 
-/** The status of an entry of the signer's own table, with the strategy it serves. */
 export const entryStatus = (e: LibraryEntry, bound: Bound | null): LibraryStatus | null =>
   libraryStatus(e.keyId, e.state, e.reason ?? null, e.request, e.reported, e.checkedAt, bound);
 

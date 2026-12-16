@@ -93,7 +93,6 @@ export function Section(props: { title: string; aside?: string; children: ReactN
   );
 }
 
-/** What a list says when it has nothing in it. */
 export function Empty(props: { children: ReactNode }) {
   return <p className="py-12 text-center text-sm text-muted-foreground">{props.children}</p>;
 }

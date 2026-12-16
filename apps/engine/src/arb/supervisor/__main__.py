@@ -172,7 +172,6 @@ def run() -> None:
 
     strategy_tables = PgStrategyTables(main_dsn)
     library_tables = PgLibraryTables(main_dsn)
-    # Each strategy reads with the library key its enable names.
     read_keys = ReadKeys(
         library_tables,
         secrets,
@@ -211,7 +210,6 @@ def run() -> None:
     )
     intake = KeyRequests(PgKeyRequestTables(item_store), library)
     engine_item_store = _required("ITEM_STORE_ENGINE_URL")
-    # Root only to start children: every child drops to an unprivileged uid first.
     outbox = Outbox(os.environ.get("TELEGRAM_BOT_TOKEN"), os.environ.get("TELEGRAM_CHAT_ID"))
     outbox.start()
     try:
@@ -220,6 +218,7 @@ def run() -> None:
     except Exception:
         # Reported only: a key that does not open fills no slot (`ReadKeys`).
         log.exception("the key library could not be read")
+    # Root only to start children: every child drops to an unprivileged uid first.
     supervisor = Supervisor(sandbox.unprivileged_spawn)
     metrics_port = int(os.environ.get("METRICS_PORT", "9091"))
     ports: dict[str, int] = {}
@@ -269,7 +268,7 @@ def run() -> None:
     waiting: dict[str, str] = {}
 
     def remote_env(strategy: Strategy) -> dict[str, str] | None:
-        """A remote strategy's host: its gate, router, item key and read-only key."""
+        """The environment of a remote strategy's host; None while it cannot start."""
         assert strategy.approved_hash is not None
         run = prepare(strategy.approved_hash, manifests)
         key = read_key_env(read_keys, strategy)
@@ -295,12 +294,11 @@ def run() -> None:
             },
         )
 
-    # Every passkey-signed operator action is held, and can be undone, before it acts (#72).
+    # Every passkey-signed operator action is held, and can be undone, before it acts.
     hold = approval_hold()
     undos = PgUndos(item_store)
     # What became of each request, for the console's run page; display only.
     outcomes = PgOutcomes(item_store)
-    # A human's signed press of a strategy's command: held, then handed to the strategy.
     presses = CommandPresses(
         PgSignedRows(item_store, "command_requests"),
         undos,
@@ -313,7 +311,6 @@ def run() -> None:
         outbox.message,
         outcomes,
     )
-    # An agent's request for review, told once on Telegram with a link to the console's page.
     console = console_url(os.environ.get("CONSOLE_URL"))
     if console is None:
         log.warning("CONSOLE_URL is not set or not an http(s) URL: review messages carry no link")

@@ -1,5 +1,5 @@
 // What the console does with the databases, for a signed-in human and for an agent it has
-// authenticated: the checks the engine's control API made before (decision D12 of epic #40),
+// authenticated: the checks the engine's control API made before,
 // over the rows of `tables.ts`. Nothing here approves, puts live or enters a key: the
 // supervisor and the signing machine verify every passkey over every row themselves, and every
 // order waits for a human's passkey at the signing machine.
@@ -187,7 +187,7 @@ export function strategyJson(
   };
 }
 
-/** The manifest format of #77; older ones are retired. */
+/** Older manifest formats are retired. */
 const current = (body: Json): boolean =>
   typeof body === "object" && body !== null && !Array.isArray(body) && body.version === 2;
 
@@ -272,7 +272,6 @@ export interface Rejected {
 const rejected = (r: Rejection | undefined): Rejected | null =>
   r === undefined ? null : { at: r.at, reason: r.reason };
 
-/** One order for its page, whatever became of it (`ConsoleService.order`). */
 export type OrderStory = PendingItem & {
   rejected: Rejected | null;
   receipts: ReceiptRow[];
@@ -574,7 +573,7 @@ export class ConsoleService {
   }
 
   /**
-   * Orders the human approved that the signer still holds (#72), with the hold as this console
+   * Orders the human approved that the signer still holds, with the hold as this console
    * estimates it and the server's clock, for the approvals page to count down and undo.
    */
   async held(
@@ -588,7 +587,7 @@ export class ConsoleService {
   }
 
   /**
-   * An undo of an order's approval in its hold, by the human named (#72): recorded in
+   * An undo of an order's approval in its hold, by the human named: recorded in
    * request_undos under the item's id, with no signature, and the signer voids the order if it
    * still holds it. Only an order the signer still holds can be undone here.
    */
@@ -657,7 +656,7 @@ export class ConsoleService {
 
   /**
    * What the approval page shows beside a pending order: the position it moves, as the
-   * strategy's host last reported it, and its opens today against the cap in force.
+   * strategy's host last reported it.
    */
   async pendingContext(item: string): Promise<ApprovalContext> {
     const found = await this.getPending(item);
@@ -802,7 +801,6 @@ export class ConsoleService {
     await this.t.insertRegistration(r.id, s.id, r.body as unknown as Json, clean);
   }
 
-  /** Which approval passkey the engine and the signer each say they have. */
   approvalPasskeys() {
     return this.t.approvalPasskeys();
   }
@@ -828,7 +826,7 @@ export class ConsoleService {
     await this.t.insertResume(r.id, r.body.target, r.body as unknown as Json, clean);
   }
 
-  // A strategy's commands (#86) -------------------------------------------------------------
+  // A strategy's commands -------------------------------------------------------------------
 
   /**
    * What a run page's 操作 menu needs: what the strategy declared of its commands and status
@@ -886,13 +884,11 @@ export class ConsoleService {
 
   // The key library --------------------------------------------------------------------------
 
-  /** Every library key its holders reported on, and the names given to sub-accounts here. */
   async library(): Promise<{ keys: LibraryKey[]; subaccounts: Record<string, string> }> {
     const [keys, subaccounts] = await Promise.all([this.t.libraryKeys(), this.t.subaccountNames()]);
     return { keys, subaccounts };
   }
 
-  /** The names given to OKX sub-accounts on this console, by uid. */
   subaccountNames(): Promise<Record<string, string>> {
     return this.t.subaccountNames();
   }
@@ -944,7 +940,6 @@ export class ConsoleService {
 
   // The run board ---------------------------------------------------------------------------
 
-  /** A strategy put live, with its warden's heartbeat interval. */
   private async liveRow(s: StrategyRow): Promise<LiveStrategy> {
     const { state } = await this.standing(s);
     return {

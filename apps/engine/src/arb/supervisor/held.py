@@ -1,4 +1,4 @@
-"""Passkey-signed requests the supervisor carries out after the approval hold (#72 phase 3).
+"""Passkey-signed requests the supervisor carries out after the approval hold.
 
 Every operator action from the console follows one pattern: the console stores a request signed
 with the passkey in the item store; the supervisor checks it in full and verifies the passkey
@@ -96,7 +96,7 @@ class Outcomes(Protocol):
 
 
 class PgOutcomes:
-    """`request_outcomes` in the item store, appended as `item_supervisor` (#72).
+    """`request_outcomes` in the item store, appended as `item_supervisor`.
 
     Display only: the console shows the human what became of a request; nothing reads it to
     decide anything.
@@ -139,8 +139,6 @@ class _Held:
 
 
 class HeldRequests(ABC):
-    """Takes signed requests into the hold, drops undone ones and acts on the rest once."""
-
     # How the log names one request, such as "close request".
     what = "request"
     # How the notices name what it does, such as "平仓".

@@ -1,7 +1,7 @@
 import { cn } from "@sunshine/ui/lib/utils";
 
 /**
- * One key figure of a run page (#72): what it is, then its value large in Geist Mono, with a
+ * One key figure of a run page: what it is, then its value large in Geist Mono, with a
  * change beside it when it has one. `size` "hero" is the page's lead figure.
  */
 export function Figure(props: {

@@ -66,7 +66,6 @@ class Strategy:
     subaccount_uid: str | None = None
 
     def live_env(self) -> str | None:
-        """The environment it is enabled for, or None while it is taken off."""
         return self.env if self.enabled else None
 
     def runnable(self) -> bool:
@@ -90,8 +89,7 @@ class StrategyTables(Protocol):
     def rows(self) -> list[Strategy]: ...
     def set_public_key(self, strategy: str, public_key: str) -> None: ...
     def enable(self, strategy: str, approved_hash: str, registration: str, body: Any) -> None:
-        """Puts the enable's manifest live with its environment and keys; its limits start
-        from the caps."""
+        """Puts the enable's manifest live with its environment and keys."""
         ...
 
     def disable(self, strategy: str) -> None: ...
@@ -266,7 +264,6 @@ class StrategyBook:
         self._read_key_refusal = read_key_refusal
         self._strategies = strategies
         self._decisions = decisions
-        # Each strategy's latest registration, whether or not this supervisor applied it.
         self._manifests = manifests
         self._registrations = registrations
         self._used = used

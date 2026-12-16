@@ -54,7 +54,7 @@ export const Route = createFileRoute("/_authed/strategies")({
       listSubaccountNames().catch(() => null),
     ]);
     // Rows of the retired version 1 path, and agent strategies registered with a retired
-    // manifest format (#77): they can no longer run and are only listed.
+    // manifest format: they can no longer run and are only listed.
     const retired = all.filter(
       (s) => s.kind === "rule" || s.legacy === true,
     ) as unknown as RetiredRow[];
@@ -77,7 +77,6 @@ interface RetiredRow {
 
 type Resumable = Awaited<ReturnType<typeof listResumable>>;
 
-/** What the dialog shows. */
 type Open =
   | { view: "template" }
   | { view: "off"; a: AgentStrategy }
@@ -108,7 +107,7 @@ interface TightenedRow {
 /**
  * What the signer has tightened, with the reason it gave. Only a human's passkey moves it back;
  * the dialog names the reason the page shows, so a resume signed for an older one is refused.
- * The engine keeps no trading state of its own since #86.
+ * The engine keeps no trading state of its own.
  */
 function tightenedRows(resumable: Resumable): TightenedRow[] {
   const { signer } = resumable;
@@ -142,7 +141,7 @@ function tightenedRows(resumable: Resumable): TightenedRow[] {
             name: "签名机",
             word: SIGNER_LABEL.halted,
             tone: "danger" as Tone,
-            reason: `${signer.reason}，回执链不一致，不能在此恢复，见 docs/signer.md`,
+            reason: `${signer.reason}，回执链不一致，不能在此恢复：先停签名机，修复回执链后再启动`,
             button: null,
             open: null,
           },

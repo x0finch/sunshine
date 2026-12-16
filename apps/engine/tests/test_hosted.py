@@ -281,7 +281,7 @@ def test_the_strategy_is_told_what_the_warden_refuses_and_any_limit_order_goes_t
         {**SELL, "price": "0.005"},
     )
     assert "only limit orders" in node.expect("OrderRejected", order="m")["reason"]
-    # No price band and no limit of the engine's own (#86): the human sees the price when
+    # No price band and no limit of the engine's own: the human sees the price when
     # approving it at the signer.
     node.expect("OrderSubmitted", order="a")
     hosted.items(1)
@@ -583,12 +583,11 @@ def test_a_strategy_that_fails_to_start_ends_its_process(hosted: Hosted) -> None
     assert node.ended() != 0
 
 
-def test_the_example_in_the_setup_guide_sells_at_the_ask_through_its_warden(
+def test_the_rehearsal_agents_example_sells_at_the_ask_through_its_warden(
     hosted: Hosted,
 ) -> None:
-    guide = (Path(__file__).resolve().parents[3] / "docs" / "v2-setup.md").read_text()
-    section = guide.split("### Writing a hosted strategy", 1)[1]
-    example = section.split("```python\n", 1)[1].split("```", 1)[0]
+    rehearsal = Path(__file__).resolve().parents[3] / "ops" / "rehearsal"
+    example = (rehearsal / "example_strategy.py").read_text()
     settings = {"instrument": PUT.instrument_id, "contracts": "1"}
     node = HostedNode(
         hosted.directory, {"strategy.py": example}, "strategy:Seller", settings, hosted.okx
@@ -1090,7 +1089,7 @@ def test_a_close_left_unfilled_follows_the_ask_or_the_mark_when_nobody_offers(
     own = _ids(tables)[-1]
     tables.sign("working", own)
     p.broker.refresh()
-    # The ask runs away: no ceiling of the engine's own, the human sees the price (#86).
+    # The ask runs away: no ceiling of the engine's own, the human sees the price.
     world.add(quote(PUT, "-0.2", bid="0.0150", ask="0.0400", mark="0.0155"))
     world.touch(NOW)
     p.guard.round(NOW + timedelta(seconds=31))
@@ -1521,7 +1520,7 @@ def test_the_stand_in_venue_refuses_an_instrument_id_it_does_not_list() -> None:
     assert [(r["code"], r["data"]) for r in refused] == [("51001", [])] * 3
 
 
-# A strategy's commands (#86) ---------------------------------------------------------------------
+# A strategy's commands ---------------------------------------------------------------------
 # The code's side (`sunshine.commands`) over the warden's real socket; the presses are the rows
 # the supervisor writes once a human's passkey and the hold let them through.
 

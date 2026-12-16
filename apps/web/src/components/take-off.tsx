@@ -24,7 +24,6 @@ export const canTakeOff = (a: AgentStrategy) =>
  */
 export const holds = (a: AgentStrategy) => a.strategy.holds === true;
 
-/** Signs and sends the disable of the live manifest. */
 export async function sendTakeOff(step: (s: Step) => void, a: AgentStrategy): Promise<Disable> {
   const manifest = approvedOf(a);
   if (manifest === null) throw new Error("无法读取已上线的策略描述");

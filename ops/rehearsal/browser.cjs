@@ -93,7 +93,7 @@ async function type(locator, text) {
   else await locator.fill(text);
 }
 
-// The key library (#74): one key at a time, trade or read-only. `env` is `sim` for a demo
+// The key library: one key at a time, trade or read-only. `env` is `sim` for a demo
 // trading key or `live` for a live one (fake-okx.mjs); nobody types which: the key's holder
 // asks OKX and the page shows what it found. Waits, without reloading, until the page reads
 // again by itself and shows the key usable. A key added with no name (`name` null) is shown
@@ -134,7 +134,7 @@ async function rename(page, menu, name) {
 }
 
 // On a reviewed version: 启用 opens its enable page, where the environment and the strategy's
-// two library keys are chosen and signed once with the passkey (#77).
+// two library keys are chosen and signed once with the passkey.
 async function enableWithKeys(page, env, account) {
   const open = page.getByRole("link", { name: "启用", exact: true });
   for (let i = 0; i < 30 && !(await open.isVisible()); i++) {
@@ -179,8 +179,8 @@ async function rowAction(page, row, item) {
   return page.getByRole("dialog");
 }
 
-// The run board, then one strategy's run page from its row, which shows its name (#72). With
-// `report`, 刷新 asks the strategy for a new report, and the page must show it (#92).
+// The run board, then one strategy's run page from its row, which shows its name. With
+// `report`, 刷新 asks the strategy for a new report, and the page must show it.
 async function runBoard(page, strategy, name, shot, report = false) {
   await go(page, `${base}/`, "The run board: what runs, each strategy's state and next decision");
   await page.getByRole("table", { name: "策略" }).waitFor({ timeout: 15000 });
@@ -217,7 +217,7 @@ async function runBoard(page, strategy, name, shot, report = false) {
   await page.getByRole("button", { name: "操作" }).first().waitFor({ timeout: 15000 });
   await page.screenshot({ path: `${dir}/${shot}-run-page-phone.png`, fullPage: true });
   await page.goto(`${base}/`);
-  // A phone lists the strategies instead of the table (#72 phone 1).
+  // A phone lists the strategies instead of the table.
   await page.getByRole("list", { name: "策略" }).waitFor({ timeout: 15000 });
   await page.screenshot({ path: `${dir}/${shot}-run-board-phone.png`, fullPage: true });
   // The phone's bar has three labelled tabs; the other sections and sign-out are under 我.
@@ -228,7 +228,7 @@ async function runBoard(page, strategy, name, shot, report = false) {
   await page.setViewportSize({ width: 1280, height: 800 });
 }
 
-// Dark mode (#72): the console follows the system's setting. A page is shown dark at desktop and
+// Dark mode: the console follows the system's setting. A page is shown dark at desktop and
 // phone size, and must switch: the dark class on, its background darker than in light mode, and
 // its body text readable on that background (WCAG AA, 4.5:1).
 async function darkPass(page, name, shot, ready) {
@@ -376,7 +376,7 @@ async function darkPass(page, name, shot, ready) {
 
   // The built-in option seller is a template the release ships: a human starts it as a
   // submission of its own. The manifest is a name, a title and a description; the template
-  // fills in the code (#77).
+  // fills in the code.
   await go(page, `${base}/strategies`, "3. Start the option seller from its template: no deploy, no agent");
   await page.getByRole("button", { name: "新建策略", exact: true }).click();
   await type(page.getByLabel("策略 ID", { exact: true }), "SmaStrike-001");
@@ -414,7 +414,7 @@ async function darkPass(page, name, shot, ready) {
   ], 6000);
 
   // The subaccount already holds the old app's sold put (fake-okx.mjs): on its first start,
-  // with empty storage, the seller records it as its own (#77 item 5).
+  // with empty storage, the seller records it as its own.
   const mainSql = (q) =>
     execFileSync("psql", ["-tAc", q, `${process.env.REHEARSAL_PG}/mainsim`], { encoding: "utf8" }).trim();
   let book = "";
@@ -505,7 +505,7 @@ async function darkPass(page, name, shot, ready) {
   log("agent orders approved:", approved);
   await runBoard(page, "Agent-Remote-001", "Rehearsal remote strategy", "11b");
 
-  // ---- A strategy's commands (#86): pause, resume, undo in the hold, its own, close now. ----
+  // ---- A strategy's commands: pause, resume, undo in the hold, its own, close now. ----
   // Each press is signed with the passkey once and held, by the console's estimate, for the
   // hold; the pill counts it down, then waits until the supervisor says what became of it, and
   // the strategy answers.
@@ -594,7 +594,7 @@ async function darkPass(page, name, shot, ready) {
   log(`${pausing} pause undone in its hold: ${line}; strategy_pause row: ${isPaused(pausing)}`);
   await page.screenshot({ path: `${dir}/11d-undone.png`, fullPage: true });
 
-  // A crash (#93): the remote strategy's host is killed (a hosted strategy would trade again on
+  // A crash: the remote strategy's host is killed (a hosted strategy would trade again on
   // its restart); the supervisor's lifecycle restarts it after its backoff, and every page shows
   // the state it stored, 重启中 with when it restarts.
   const crashing = "Agent-Remote-001";
@@ -642,7 +642,7 @@ async function darkPass(page, name, shot, ready) {
   await page.getByRole("button", { name: /的操作$/ }).first().waitFor({ timeout: 15000 });
   await page.screenshot({ path: `${dir}/11f-strategies-running.png`, fullPage: true });
 
-  // A strategy that still holds a position cannot be taken off (#74): the seller holds the put
+  // A strategy that still holds a position cannot be taken off: the seller holds the put
   // it took over, so its 下线 is disabled.
   await go(page, `${base}/strategies`, "12. Taking off needs a flat strategy");
   await page.getByRole("button", { name: `${SELLER} 的操作`, exact: true }).click();
@@ -652,7 +652,7 @@ async function darkPass(page, name, shot, ready) {
   await page.screenshot({ path: `${dir}/7-off-held.png` });
   await page.keyboard.press("Escape");
 
-  // The seller's own command (#86): a leverage the human chooses, kept in the strategy's
+  // The seller's own command: a leverage the human chooses, kept in the strategy's
   // storage and used on its next open. Its sub-trigger shows the value in force.
   const closing = "SmaStrike-001";
   await go(page, `${base}/run/${closing}`, "11h. The seller's own commands: choose its leverage");
@@ -691,7 +691,7 @@ async function darkPass(page, name, shot, ready) {
   await page.screenshot({ path: `${dir}/11h-leverage-answered.png`, fullPage: true });
   fs.writeFileSync(`${dir}/command-pressed`, `${answered}\n${shown}\n`);
 
-  // Close now (#77 item 12), on the position the seller took over: opening is paused and the
+  // Close now, on the position the seller took over: opening is paused and the
   // strategy's closes go out, each an ordinary order the human approves with the passkey.
   const venueCloses = () =>
     fs.readFileSync(`${dir}/okx.log`, "utf8").split("\n").filter((l) => / placed .* buy .* on sma (demo|live)$/.test(l));
@@ -743,7 +743,7 @@ async function darkPass(page, name, shot, ready) {
     ["Supervisor", logLines("supervisor.log", /close|pause/i, 6)],
   ], 6000);
 
-  // A newer version of the remote strategy (#93): approved with the same keys, the supervisor
+  // A newer version of the remote strategy: approved with the same keys, the supervisor
   // stops the old host and starts the new one.
   const remote = crashing;
   const newer = (await waitFile("agent-remote-newer.txt")).trim();
@@ -797,9 +797,9 @@ async function darkPass(page, name, shot, ready) {
     ["Supervisor", logLines("supervisor.log", new RegExp(`registration|stopped ${flat}`))],
   ], 6000);
 
-  // The run board and a run page, dark; the approval page was shown dark at step 7.
+  // The run board and a run page, dark; the approval page was shown dark at its first order.
   await go(page, `${base}/`, "The console in dark mode follows the system's setting");
-  // The table on a desktop, the list of strategies on a phone (#72 phone 1).
+  // The table on a desktop, the list of strategies on a phone.
   const board = () =>
     page.locator('[aria-label="策略"]:visible').first().waitFor({ timeout: 15000 });
   await board();

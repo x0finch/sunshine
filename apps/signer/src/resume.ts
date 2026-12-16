@@ -1,7 +1,7 @@
 // A human's passkey-approved resume of the signer from tighten-only (resume.schema.json, target
 // "signer"). Tighten-only has no other way back. A resume loosens, so it passes through the same
 // hold as every other passkey-approved act here: the Telegram message with the short code and
-// the reason, undo and apply now; an undo in the console (request_undos, #72) ends it too. Each request acts once: its id is kept with the other used
+// the reason, undo and apply now; an undo in the console (request_undos) ends it too. Each request acts once: its id is kept with the other used
 // request ids in the signer's own database. A halted signer (receipt chain broken) is never
 // resumed this way.
 import { setup, transition, type SnapshotFrom } from "xstate";
@@ -25,7 +25,7 @@ export interface StoredResume {
 export interface ResumeStore {
   resumes(): Promise<StoredResume[]>;
   publishStatus(state: SignerState, reason: string): Promise<void>;
-  /** Of these request ids, the ones a human undid in the console (#72). */
+  /** Of these request ids, the ones a human undid in the console. */
   undone(ids: string[]): Promise<Set<string>>;
   /** Records an undo; a request undone already keeps its first record. */
   recordUndo(id: string, by: string): Promise<void>;
@@ -51,6 +51,8 @@ export interface ResumeDeps {
   holdMs: number;
 }
 
+// Also the bound on a replay once the signer's own database, and the used request ids in it,
+// were lost.
 const MAX_LIFETIME_MS = 15 * 60 * 1000;
 // A row with no expiry of its own keeps its used mark for good: a mark that was pruned would let
 // the same row be refused and alerted again.
@@ -263,7 +265,9 @@ export class SignerResumes {
 
   private haltedReason(): string | null {
     const halted = this.deps.signer.halted;
-    return halted === null ? null : `the signer is halted (${halted}); see docs/signer.md`;
+    return halted === null
+      ? null
+      : `the signer is halted (${halted}): stop it, repair the receipt chain, start it again`;
   }
 
   /** Every check before the hold: why the request may not be held, or null. */

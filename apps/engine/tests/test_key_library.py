@@ -220,7 +220,7 @@ def remove_request(kid: str = READ_KEY_ID, nonce: str = "f" * 32) -> dict[str, A
 def test_an_added_read_only_key_is_held_and_reported_with_the_venues_labels() -> None:
     s = supervisor()
     s.ask(READ_ADD["request"])
-    # No strategy changes: nothing hands a library key to a strategy process.
+    # Adding a key to the library leaves no key request of a strategy.
     s.intake.tick()
     assert s.requests.items == []
     held = s.held_key()
@@ -272,7 +272,6 @@ def test_a_key_the_venue_does_not_call_a_subaccounts_read_only_key_is_not_held(c
         assert status["reported"]["is_main"] is (uid == "448800")
     assert len(s.alerts) == 1 and reason in s.alerts[0]
     assert READ_ADD["opened"]["secret"] not in s.alerts[0] + json.dumps(status)
-    # Not a key request for a strategy's slot: nothing for the key page's refusal list.
 
 
 def test_an_envelope_holding_another_key_than_the_signed_id_is_not_held() -> None:

@@ -6,8 +6,8 @@ is a question the warden answers after its own checks. One question at a time, i
     {"op": "order", "request": <order request>}  ->  the desk's outcome
     {"op": "status", "request_id": ...}          ->  that order's events: the desk's answer,
                                                      then the signer's receipts
-    {"op": "account"}                            ->  equity, positions and placed opens, as the
-                                                     warden reads them with the read-only key
+    {"op": "account"}                            ->  equity and positions, as the warden reads
+                                                     them with the read-only key
     {"op": "book"}                               ->  the strategy's orders still working, for
                                                      the node to know them again after a restart
 """

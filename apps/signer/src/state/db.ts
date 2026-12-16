@@ -70,7 +70,6 @@ export interface ItemRow {
   order: unknown;
 }
 
-/** A request id a strategy used, and the item that used it. */
 export interface UsedRequest {
   strategy: string;
   requestId: string;
@@ -223,7 +222,6 @@ export class StateDb {
     return rows.length > 0;
   }
 
-  /** Marks a request used, dropping the marks that expired before `now`. */
   async vaultMarkUsed(request: string, expiresAt: string, now: Date): Promise<void> {
     await this.commit({ vault: { used: [{ request, expiresAt }], now } });
   }

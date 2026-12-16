@@ -1,5 +1,5 @@
 // Where a strategy trades: OKX demo trading or real funds. The human chooses it when signing an
-// enable (contracts/schemas/registration.v2.schema.json); a key's holder detects a library key's.
+// enable (contracts/schemas/registration.v3.schema.json); a key's holder detects a library key's.
 
 export type Env = "demo" | "live";
 

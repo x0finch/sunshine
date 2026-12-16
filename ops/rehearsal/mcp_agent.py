@@ -1,7 +1,7 @@
 """The rehearsal's outside agent: everything it does goes through the console's MCP endpoint.
 
 It waits for the token a human issues on the Agents page, proposes a hosted strategy (the
-setup guide's example: a bundle of its file and its settings, and a manifest) and a remote
+example beside this file: a bundle of its file and its settings, and a manifest) and a remote
 one, and a second code version that is never approved. Once a human has enabled both with
 their keys, it trades the remote strategy and watches the hosted one trade, then tries what
 must be refused, and asks for a newer remote version the human approves. Every check is one
@@ -27,12 +27,9 @@ from arb.hosted.fake_okx import rehearsal_option
 from arb.items.codec import body_hash
 
 WORK, CONSOLE = Path(sys.argv[1]), sys.argv[2]
-ROOT = Path(__file__).resolve().parents[2]
 STARTED = datetime.now(UTC)
 OPTION = rehearsal_option(STARTED)
-# The hosted strategy's code: the example in the setup guide, as an agent would copy it.
-_GUIDE = (ROOT / "docs" / "v2-setup.md").read_text().split("### Writing a hosted strategy", 1)[1]
-EXAMPLE = _GUIDE.split("```python\n", 1)[1].split("```", 1)[0]
+EXAMPLE = (Path(__file__).parent / "example_strategy.py").read_text()
 ENTRY = "strategy:Seller"
 HOSTED, REMOTE = "Agent-Hosted-001", "Agent-Remote-001"
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -103,7 +100,7 @@ def submit(request: dict[str, Any]) -> tuple[bool, Any]:
 
 
 def manifest(strategy: str, mode: str, code: dict[str, Any] | None) -> dict[str, Any]:
-    """Name, title, description and, for a hosted strategy, its code: nothing else (#77)."""
+    """Name, title, description and, for a hosted strategy, its code: nothing else."""
     m: dict[str, Any] = {
         "version": 2,
         "type": "strategy_manifest",
@@ -205,8 +202,8 @@ def main() -> None:
         f" ({reused.get('detail') if isinstance(reused, dict) else ''})"
     )
 
-    # A close of what is held goes through, signed by the human like any order (#77). The
-    # platform judges no order since #86; the signer's own floor (a close never passes the
+    # A close of what is held goes through, signed by the human like any order. The
+    # platform judges no order; the signer's own floor (a close never passes the
     # venue's position) is proved by its unit tests.
     def close(rid: str, size: str) -> dict[str, Any]:
         return order(
@@ -272,7 +269,7 @@ def main() -> None:
     (WORK / "agent-orders-done").write_text("done")
 
     # A newer version of the remote strategy, which the human approves: its host is stopped
-    # and started again on it (#93).
+    # and started again on it.
     newer = {**manifest(REMOTE, "remote", None), "description": "The rehearsal's second version."}
     error, out = call("submit_manifest", manifest=newer)
     newer_hash = out["hash"] if not error else ""

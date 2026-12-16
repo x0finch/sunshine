@@ -1,5 +1,6 @@
 // A human's approval: a WebAuthn assertion whose challenge is the 32 bytes of an item id. The
-// public key is fixed in the signer's deploy config, never read from the item store.
+// public key is fixed in the signer's deploy config, never read from the item store. An iPhone's
+// passkey comes with no attestation, so nothing here can tell which device made it.
 import { verifyAuthenticationResponse } from "@simplewebauthn/server";
 import { createPublicKey } from "node:crypto";
 import { isoBase64URL, isoCBOR } from "@simplewebauthn/server/helpers";

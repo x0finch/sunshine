@@ -15,7 +15,7 @@ export function describe(body: Record<string, unknown>, name?: string): string {
 }
 
 /**
- * The same words in parts, as the approval sheet sets them (#72 phone 3): the strategy, what it
+ * The same words in parts, as the approval sheet sets them: the strategy, what it
  * does, then the contract and the price (null when the order names none).
  */
 export function describeParts(

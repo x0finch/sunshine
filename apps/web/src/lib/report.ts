@@ -1,4 +1,4 @@
-// A strategy's report (#92, report.schema.json) as the console shows it. The strategy says what
+// A strategy's report (report.schema.json) as the console shows it. The strategy says what
 // is true; this decides how it reads: a value by its kind, a time in the viewer's own zone, a
 // markdown detail with bold, code, links and line breaks only.
 import type { Report, ReportValue } from "@sunshine/signer/contracts";
@@ -62,7 +62,6 @@ export function valueText(
   return { text: `${sign}${body}${v.unit === undefined ? "" : ` ${v.unit}`}` };
 }
 
-/** One piece of a detail's text. */
 export type Piece =
   | { kind: "text"; text: string }
   | { kind: "bold"; text: string }

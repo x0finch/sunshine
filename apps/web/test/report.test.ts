@@ -1,4 +1,4 @@
-// A strategy's report as the console shows it (#92): each value by its kind, times in the
+// A strategy's report as the console shows it: each value by its kind, times in the
 // viewer's zone, and a markdown detail that can be no more than bold, code, links and breaks.
 import { describe, expect, test } from "vite-plus/test";
 import { knows, pieces, valueText } from "@/lib/report";

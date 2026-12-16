@@ -1,4 +1,4 @@
-"""The warden's side of a strategy's commands and report (#86, #92).
+"""The warden's side of a strategy's commands and report.
 
 A strategy declares commands in Telegram's shape (panel.schema.json); a human presses one on
 the console, approved with a passkey and held by the supervisor, which adds the press to

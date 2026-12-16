@@ -24,7 +24,6 @@ export interface ReportRow {
   beatAt: string | null;
 }
 
-/** A strategy put live, with what its approved version allows. */
 export interface LiveStrategy {
   id: string;
   /** What a person calls it: its newest version's title; the id when it has none. */
@@ -33,7 +32,6 @@ export interface LiveStrategy {
   env?: Env;
   /** What runs of it, as the supervisor stored it (contracts/strategy_lifecycle.json). */
   lifecycle: Lifecycle;
-  /** How often its warden beats. */
   beatSecs: number | null;
   /** The approved version's hash, for its review page; null without one. */
   version?: string | null;
@@ -202,7 +200,6 @@ export const KIND_WORD: Record<string, string> = {
   cancel: "撤单",
 };
 
-/** A heartbeat in words: how long ago the warden last beat. */
 export function beatText(h: Heartbeat): string {
   if (h.ageSecs === null) return "—";
   if (h.ageSecs < 60) return `${h.ageSecs} 秒前`;
@@ -210,7 +207,6 @@ export function beatText(h: Heartbeat): string {
   return `${Math.floor(h.ageSecs / 3600)} 小时前`;
 }
 
-/** A strategy's state on the board: the label the supervisor stored, restarting with when. */
 export function runState(r: RunRow): { tone: Tone; word: string } {
   return { tone: TONE[r.lifecycle.state], word: lifecycleText(r.lifecycle) };
 }
@@ -222,7 +218,7 @@ export function runState(r: RunRow): { tone: Tone; word: string } {
 export const instrumentName = (name: string): string => name.replace(/\.[A-Za-z]+$/, "");
 
 /**
- * An instrument as a narrow place shows it (#72): without the venue suffix and without the
+ * An instrument as a narrow place shows it: without the venue suffix and without the
  * underlying, which every strategy here shares (`261225-90000-P`).
  */
 export const shortInstrument = (name: string): string =>

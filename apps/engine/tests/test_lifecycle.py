@@ -393,7 +393,6 @@ def test_the_contract_lists_every_move_the_issue_names() -> None:
             ("stopping", "stopped", "off"),
         ]
     )
-    # Every way into starting is guarded by `runs`, exactly as strict as before (#93).
     assert all(t.guard == "runs" for t in TRANSITIONS.values() if t.to == "starting")
 
 

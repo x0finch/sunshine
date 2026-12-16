@@ -146,7 +146,6 @@ class HostedLauncher:
                 **_plain_env(),
                 "ARB_STRATEGY_ID": strategy.id,
                 "HOSTED_ENTRY": run.manifest["code"]["entry"],
-                # Which venue and option families the node loads: the risk file's.
                 **node_terms(),
                 # The name hosted code has always read its environment under.
                 "ARB_ENV": strategy.env,

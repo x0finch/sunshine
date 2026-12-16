@@ -1,6 +1,6 @@
 // A human reviewing a manifest version an agent asked to enable: what the page shows from
-// what the engine holds, and what stops the passkey from being offered. The engine is the
-// outside world and is faked; hashing, wording and diffs are the console's own.
+// what the databases hold, and what stops the passkey from being offered. The databases are
+// the outside world and are faked; hashing, wording and diffs are the console's own.
 import { beforeEach, describe, expect, test } from "vite-plus/test";
 import { fullDiff } from "@/lib/code-diff";
 import { review, type Review } from "@/lib/review";

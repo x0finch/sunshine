@@ -1,8 +1,7 @@
 // A strategy a human starts from one of the release's templates (contracts/templates): the
 // same code bundle and manifest an agent would submit, built from the console's form. A
 // strategy is its name, title, description and code; the code bundle carries its settings
-// (`settings.json`). Where it trades, its keys and its limits are chosen when it is enabled
-// and on its parameter page.
+// (`settings.json`). Where it trades and its keys are chosen when it is enabled.
 import sma from "../../../../contracts/templates/sma_strike.json";
 import { itemHash } from "./item-hash";
 import type { Json } from "./json";
