@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://sunshine.local/contracts/manifest.schema.json",
   "title": "Strategy manifest",
-  "description": "One strategy's description: its name, what it is and, for a strategy whose code runs on the service, that code. Its hash (SHA-256 of its RFC 8785 encoding) is what a human approves with a passkey when enabling it. Nothing else of a strategy is here: demo or live and its two keys are chosen when it is enabled, its limits on its parameter page. A manifest with code is hosted (the code runs on the service); one without is remote (its orders arrive as order requests over MCP). Version 1, which also named a subaccount, key slots, limits, hosts, a risk file and a previous manifest, is retired.",
+  "description": "One strategy's description: its name, what it is and, for a strategy whose code runs on the service, that code. Its hash (SHA-256 of its RFC 8785 encoding) is what a human approves with a passkey when enabling it. Nothing else of a strategy is here: demo or live and its two keys are chosen when it is enabled, its settings are commands its code declares. A manifest with code is hosted (the code runs on the service); one without is remote (its orders arrive as order requests over MCP). Version 1, which also named a subaccount, key slots, limits, hosts, a risk file and a previous manifest, is retired.",
   "type": "object",
   "additionalProperties": false,
   "required": ["version", "type", "id", "title", "description"],

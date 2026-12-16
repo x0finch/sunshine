@@ -195,7 +195,6 @@ export function reportProblems(r: unknown): string[] {
 }
 
 const isPanelSchema = validator<Panel>("panel");
-const isReplySchema = validator<CommandReply>("panel#/$defs/reply");
 
 /** Empty when a strategy's declaration is well formed: the schema, one command per name, and a
  * current value that is one of its command's buttons. */
@@ -212,11 +211,6 @@ export function panelProblems(p: unknown): string[] {
     }
   }
   return problems;
-}
-
-/** Empty when a strategy's answer to a press is well formed. */
-export function replyProblems(r: unknown): string[] {
-  return isReplySchema(r) ? [] : [errors(isReplySchema)];
 }
 
 export const manifestHash = (m: Manifest): string => bodyHash({ ...m });

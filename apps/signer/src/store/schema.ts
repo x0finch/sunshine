@@ -154,7 +154,7 @@ export const requestUndos = pgTable("request_undos", {
 
 /**
  * What became of each passkey-signed request, for the console's run page to show: the
- * signer and the supervisor each append the outcome of a request they held, once each.
+ * supervisor appends the outcome of a request it held, once. The signer appends none.
  * Display only: nothing reads it to decide anything. `reason` says why it was refused.
  */
 export const requestOutcomes = pgTable(
@@ -296,7 +296,7 @@ export const libraryStatus = pgTable(
 /**
  * A remote strategy's order in its first state: the console writes the agent's request, and
  * the strategy's host takes it up. The host either writes the signed item (same strategy and
- * request id) or sets `outcome` once: `refused` with the gate's reason, or `expired` when it
+ * request id) or sets `outcome` once: `refused` with the host's reason, or `expired` when it
  * was not taken up within `order_request_ttl()`. The database refuses an item for a request
  * that has an outcome or is older than that, so a request is never placed late
  * (drizzle/0009_order_requests_roles.sql).

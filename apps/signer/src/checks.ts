@@ -88,17 +88,3 @@ export function compareDecimal(a: string, b: string): number {
   const y = bi + bf.padEnd(width, "0");
   return x === y ? 0 : x < y ? -1 : 1;
 }
-
-/** a * b for decimal strings, exactly. */
-export function multiplyDecimal(a: string, b: string): string {
-  const parse = (s: string) => {
-    const [i = "0", f = ""] = s.split(".");
-    return { n: BigInt(i + f), scale: f.length };
-  };
-  const x = parse(a);
-  const y = parse(b);
-  const scale = x.scale + y.scale;
-  const digits = (x.n * y.n).toString().padStart(scale + 1, "0");
-  const whole = scale === 0 ? digits : `${digits.slice(0, -scale)}.${digits.slice(-scale)}`;
-  return whole.includes(".") ? whole.replace(/\.?0+$/, "") : whole;
-}
