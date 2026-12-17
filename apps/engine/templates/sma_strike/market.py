@@ -236,4 +236,4 @@ class Poller:
             self._failures += 1
             log.warning("venue poll failed: %s", type(exc).__name__)
             if self._failures == FAILURES_BEFORE_ALERT:
-                self._on_error(f"venue polling has failed {self._failures} times in a row")
+                self._on_error(f"连续 {self._failures} 次读不到交易所行情")
