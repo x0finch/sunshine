@@ -53,6 +53,7 @@ known-local-folder = [
     "chaser", "choices", "cycle", "market", "rule",
     "trend_advisor", "trend_market", "trend_rule", "trend_words",
     "collar_advisor", "collar_market", "collar_rule", "collar_settings", "collar_words",
+    "offers_market", "offers_rule", "offers_words",
 ]
 
 [tool.ruff.lint.per-file-ignores]
@@ -72,6 +73,8 @@ known-local-folder = [
 "tests/test_trend_options_template.py" = ["RUF001", "RUF002", "RUF003"]
 "templates/collar/*.py" = ["RUF001", "RUF002", "RUF003"]
 "tests/test_collar_template.py" = ["RUF001", "RUF002", "RUF003"]
+"templates/collar_offers/*.py" = ["RUF001", "RUF002", "RUF003"]
+"tests/test_collar_offers_template.py" = ["RUF001", "RUF002", "RUF003"]
 "tests/test_hosted.py" = ["RUF001", "RUF002", "RUF003"]
 "tests/test_hosted_seller.py" = ["RUF001", "RUF002", "RUF003"]
 # What a warden, the supervisor or the platform interface answers reaches the human inside a
@@ -85,7 +88,13 @@ known-local-folder = [
 [tool.mypy]
 python_version = "3.13"
 strict = true
-files = ["src", "templates/sma_strike", "templates/trend_options", "templates/collar"]
+files = [
+    "src",
+    "templates/sma_strike",
+    "templates/trend_options",
+    "templates/collar",
+    "templates/collar_offers",
+]
 
 [[tool.mypy.overrides]]
 module = ["httpx"]
