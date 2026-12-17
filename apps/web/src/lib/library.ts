@@ -125,7 +125,10 @@ export function libraryGroups(keys: LibraryKey[], names: Record<string, string>)
   }
   return [...groups.values()]
     .sort((a, b) => (a.uid === null ? 1 : b.uid === null ? -1 : a.uid.localeCompare(b.uid)))
-    .map((g) => ({ ...g, keys: g.keys.sort((a, b) => keyName(a).localeCompare(keyName(b))) }));
+    .map((g) => ({
+      ...g,
+      keys: g.keys.sort((a, b) => keyName(a).localeCompare(keyName(b), "en")),
+    }));
 }
 
 /** The library keys an enable may name for its strategy, by permission. */
@@ -151,7 +154,9 @@ export function enableChoice(strategy: string, env: Env, library: LibraryKey[]):
           k.uid !== null &&
           (k.bound === null || here(k)),
       )
-      .sort((a, b) => Number(here(b)) - Number(here(a)) || keyName(a).localeCompare(keyName(b)));
+      .sort(
+        (a, b) => Number(here(b)) - Number(here(a)) || keyName(a).localeCompare(keyName(b), "en"),
+      );
   return { trade: fits("signer"), read: fits("supervisor") };
 }
 

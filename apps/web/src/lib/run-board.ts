@@ -134,7 +134,8 @@ export function runBoard(input: {
   });
   // What needs the human first: a warden that stopped; then by name.
   const rank = (r: RunRow) => (r.heartbeat.lost ? 0 : 1);
-  rows.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+  // A named locale: the server and the browser must put the rows in the same order.
+  rows.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name, "en"));
   return {
     figures: {
       // In the supervisor's running state: started and heard from since.
