@@ -4,6 +4,7 @@ const PAGES: [RegExp, string][] = [
   [/^\/$/, "运行"],
   [/^\/run\/[^/]+\/orders$/, "订单和回执"],
   [/^\/run\//, "策略运行"],
+  [/^\/dashboard\/?$/, "看板"],
   [/^\/approvals\/?$/, "审批"],
   [/^\/approve\//, "审批订单"],
   [/^\/manifest\//, "审核策略"],

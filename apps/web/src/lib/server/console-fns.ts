@@ -255,6 +255,12 @@ export const getRunBoard = createServerFn({ method: "GET" }).handler(async () =>
   return shown(() => consoleService().runBoard());
 });
 
+/** The dashboard's facts; the page puts them together (lib/dashboard.ts). */
+export const getDashboard = createServerFn({ method: "GET" }).handler(async () => {
+  await signedIn();
+  return shown(() => consoleService().dashboard());
+});
+
 /** The latest orders, of every strategy or of the one named. */
 export const listRecentOrders = createServerFn({ method: "GET" })
   .validator((strategy: string | undefined) => strategy)

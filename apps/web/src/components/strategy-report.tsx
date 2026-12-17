@@ -1,7 +1,6 @@
 import { Button } from "@sunshine/ui/components/motion/button";
 import { cn } from "@sunshine/ui/lib/utils";
-import { useRouter } from "@tanstack/react-router";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { Instrument } from "@/components/instrument";
 import { Muted, PHONE, Table, Td, Tr } from "@/components/table";
 import type {
@@ -13,8 +12,16 @@ import type {
 import { relativeTime } from "@/lib/commands";
 import { changeTone } from "@/lib/run-board";
 import { KIND } from "@/lib/manifest";
-import { knows, pieces, valueText, type Piece } from "@/lib/report";
-import { refreshReport } from "@/lib/server/console-fns";
+import {
+  ASK_FAILED,
+  knows,
+  pieces,
+  reportedBy,
+  unanswered,
+  valueText,
+  type Piece,
+} from "@/lib/report";
+import { useReportRefresh } from "@/lib/use-report-refresh";
 
 /** One block of the run page: a title and what it holds, set apart by spacing alone. */
 export function Block(props: { title: string; aside?: ReactNode; children: ReactNode }) {
@@ -153,55 +160,17 @@ export function Details(props: { details: ReportDetail[]; now: number }) {
   ));
 }
 
-/**
- * 刷新 as it goes: asked, then read again while the strategy answers. It has answered when the
- * kept report is newer than the one shown when the human pressed; when none comes in time, or
- * the ask could not be stored, the page says so instead of falling silent.
- */
-type RefreshState =
-  | { kind: "idle" }
-  | { kind: "asking" }
-  | { kind: "unanswered" }
-  | { kind: "failed" };
-
 function Refresh(props: { strategy: string; madeAt: string | null; noun: string }) {
-  const router = useRouter();
-  const [state, setState] = useState<RefreshState>({ kind: "idle" });
-  const latest = useRef(props.madeAt);
-  useEffect(() => {
-    latest.current = props.madeAt;
-  }, [props.madeAt]);
-  const press = async () => {
-    const before = latest.current;
-    setState({ kind: "asking" });
-    try {
-      await refreshReport({ data: props.strategy });
-    } catch {
-      setState({ kind: "failed" });
-      return;
-    }
-    // The strategy's node takes the request within a few seconds.
-    for (const ms of [2000, 3000, 5000, 5000]) {
-      await new Promise((done) => setTimeout(done, ms));
-      await router.invalidate();
-      if (latest.current !== before) {
-        setState({ kind: "idle" });
-        return;
-      }
-    }
-    setState({ kind: "unanswered" });
-  };
+  const { state, ask } = useReportRefresh(props.strategy, props.madeAt);
   return (
     <span className="flex items-center gap-3">
-      {state.kind === "unanswered" && <Muted>{`${props.noun}暂未回应`}</Muted>}
-      {state.kind === "failed" && (
-        <span className="text-sm text-destructive">未能发出刷新请求</span>
-      )}
+      {state.kind === "unanswered" && <Muted>{unanswered(props.noun)}</Muted>}
+      {state.kind === "failed" && <span className="text-sm text-destructive">{ASK_FAILED}</span>}
       <Button
         size="sm"
         variant="secondary"
         disabled={state.kind === "asking"}
-        onClick={() => void press()}
+        onClick={() => void ask()}
       >
         {state.kind === "asking" ? "刷新中" : "刷新"}
       </Button>
@@ -227,9 +196,7 @@ export function StrategyReport(props: {
   const aside = (
     <div className="flex items-center gap-4">
       <span suppressHydrationWarning className="text-xs text-muted-foreground">
-        {props.madeAt === null
-          ? `${noun}自报`
-          : `${noun}自报 ${relativeTime(props.madeAt, now).text}`}
+        {reportedBy(noun, props.madeAt, now)}
       </span>
       <Refresh strategy={props.strategy} madeAt={props.madeAt} noun={noun} />
     </div>

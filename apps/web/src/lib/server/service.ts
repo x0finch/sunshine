@@ -23,12 +23,14 @@ import {
   type LibraryKeyRequest,
   type Manifest,
   type RegistrationBody,
+  type Report,
   type CommandRequestBody,
   type ResumeBody,
   type SourceEnableBody,
   type SourceManifest,
 } from "@sunshine/signer/contracts";
 import { DEFAULT_PANEL, NO_PANEL } from "../commands.ts";
+import { TREND_DAYS, TREND_POINTS, figuresOf, type History } from "../dashboard.ts";
 import { envOf, type Env } from "../env.ts";
 import type { Json } from "../json.ts";
 import type { LibraryKey } from "../library.ts";
@@ -1207,6 +1209,52 @@ export class ConsoleService {
       })),
       reports,
       now: now.toISOString(),
+    };
+  }
+
+  // The dashboard ---------------------------------------------------------------------------
+
+  /** The figures the reports kept of one strategy or source carried over the last `days`. */
+  private async history(strategy: string, days: number, now: Date): Promise<History> {
+    const since = new Date(now.getTime() - days * 86_400_000);
+    const kept = await this.t.reportHistory(strategy, since, TREND_POINTS);
+    return {
+      strategy,
+      days,
+      samples: kept.map((k) => ({
+        at: k.madeAt,
+        figures: figuresOf(object(k.report) ? (k.report as unknown as Report) : null),
+      })),
+    };
+  }
+
+  /**
+   * What the dashboard is made of, read at one instant: every enabled strategy and data source
+   * with its latest report, how old a source lets its reading get, and the history its trends
+   * are drawn from.
+   */
+  async dashboard(now: Date = new Date()) {
+    const [board, all] = await Promise.all([this.runBoard(now), this.t.strategies()]);
+    const enabled = new Set(all.filter((s) => s.enabled).map((s) => s.id));
+    const strategies = board.strategies.filter((s) => enabled.has(s.id));
+    const maxAge: Record<string, number> = {};
+    await Promise.all(
+      strategies
+        .filter((s) => s.source === true && typeof s.version === "string")
+        .map(async (s) => {
+          const body = (await this.t.manifest(s.version as string))?.body;
+          if (!sourceBody(body) || sourceManifestProblems(body).length > 0) return;
+          const age = (body as unknown as SourceManifest).run.max_age_secs;
+          if (age !== undefined) maxAge[s.id] = age;
+        }),
+    );
+    const history = await Promise.all(strategies.map((s) => this.history(s.id, TREND_DAYS, now)));
+    return {
+      strategies,
+      reports: board.reports.filter((r) => enabled.has(r.strategy)),
+      maxAge,
+      history,
+      now: board.now,
     };
   }
 

@@ -125,8 +125,11 @@ function Layout() {
             "mx-auto flex w-full flex-col gap-10 px-5 pt-8 pb-[calc(8rem+env(safe-area-inset-bottom)+var(--phone-strip,0px))] md:px-12 md:py-10 xl:px-10",
             // --phone-strip: the height of a run page's fixed strip of controls on a phone
             // (command-menu.tsx), so the last row scrolls clear of it.
-            // The run board and a strategy's run page have two columns on a wide screen.
-            pathname === "/" || pathname.startsWith("/run/") ? "max-w-7xl" : "max-w-4xl",
+            // The run board, a strategy's run page and the dashboard have two columns on a wide
+            // screen.
+            pathname === "/" || pathname.startsWith("/run/") || pathname === "/dashboard"
+              ? "max-w-7xl"
+              : "max-w-4xl",
           )}
         >
           <NavContext.Provider value={nav}>

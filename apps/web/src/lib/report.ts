@@ -62,6 +62,14 @@ export function valueText(
   return { text: `${sign}${body}${v.unit === undefined ? "" : ` ${v.unit}`}` };
 }
 
+/** Whose word a report is, and how long ago it was made: "数据源自报 3 分钟前". */
+export const reportedBy = (noun: string, madeAt: string | null, now: number): string =>
+  madeAt === null ? `${noun}自报` : `${noun}自报 ${relativeTime(madeAt, now).text}`;
+
+/** A refresh was asked and no newer report came in time. */
+export const unanswered = (noun: string): string => `${noun}暂未回应`;
+export const ASK_FAILED = "未能发出刷新请求";
+
 export type Piece =
   | { kind: "text"; text: string }
   | { kind: "bold"; text: string }

@@ -306,6 +306,15 @@ export interface ConsoleTables {
   lifecycle(strategy: string): Promise<Lifecycle | null>;
   /** A human asked for a new report (刷新); it moves nothing, so it needs no passkey. */
   askReport(strategy: string): Promise<void>;
+  /**
+   * The reports a strategy's warden kept since `since`, oldest first: at most `points`, the
+   * latest of each equal stretch of the time, so a long history reads as fast as a short one.
+   */
+  reportHistory(
+    strategy: string,
+    since: Date,
+    points: number,
+  ): Promise<{ madeAt: string; report: Json }[]>;
   /** The latest orders, one row each with its latest receipt, of one strategy or of all. */
   recentOrders(limit: number, strategy?: string): Promise<RecentOrder[]>;
 }
@@ -1147,6 +1156,23 @@ export class PgConsoleTables implements ConsoleTables {
         "ON CONFLICT (strategy) DO UPDATE SET refresh_asked_at = EXCLUDED.refresh_asked_at",
       [strategy],
     );
+  }
+
+  async reportHistory(
+    strategy: string,
+    since: Date,
+    points: number,
+  ): Promise<{ madeAt: string; report: Json }[]> {
+    const stretch = Math.max(1, (Date.now() - since.getTime()) / 1000 / points);
+    const rows = await this.rows<{ made_at: Date; report: Json }>(
+      "SELECT made_at, report FROM (" +
+        "SELECT DISTINCT ON (stretch) made_at, report FROM (" +
+        "SELECT made_at, report, floor(extract(epoch FROM made_at - $2) / $3) AS stretch " +
+        "FROM strategy_report_history WHERE strategy = $1 AND made_at >= $2) h " +
+        "ORDER BY stretch, made_at DESC) latest ORDER BY made_at",
+      [strategy, since, stretch],
+    );
+    return rows.map((r) => ({ madeAt: iso(r.made_at), report: r.report }));
   }
 
   async recentOrders(limit: number, strategy?: string): Promise<RecentOrder[]> {

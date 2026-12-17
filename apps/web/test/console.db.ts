@@ -1987,6 +1987,108 @@ describe("a data source (2026-12-17)", () => {
   });
 });
 
+describe("the dashboard (2026-12-17)", () => {
+  const AGENT = "agent-dashboard";
+  /** A report its warden accepted and kept, as the warden's role writes it. */
+  const kept = (strategy: string, minutesAgo: number, value: number) =>
+    asAdmin(
+      as(store.mainAdmin, "arb_strategy"),
+      "INSERT INTO strategy_report_history (strategy, made_at, report) VALUES ($1, now() - $2 * interval '1 minute', $3)",
+      [
+        strategy,
+        minutesAgo,
+        JSON.stringify({
+          version: 1,
+          summary: "领口报价",
+          metrics: [{ name: "隐含波动率", value, kind: "percent" }],
+          pnl: [{ name: "今日", value: value * 10, kind: "amount", unit: "USDT" }],
+          details: [{ format: "plain", text: "不进趋势" }],
+        }),
+      ],
+    );
+  const liveSource = async (run: Record<string, number>) => {
+    const raw = source({ id: id("Board"), run });
+    await console_.submitBundle(AGENT, { bundle: BUNDLE });
+    const { hash } = await console_.submitManifest(AGENT, { manifest: raw });
+    await main("UPDATE strategies SET enabled = true, approved_hash = $2 WHERE id = $1", [
+      raw.id,
+      hash,
+    ]);
+    return raw.id as string;
+  };
+
+  test("reads every enabled strategy and source, how old a source lets its reading get, and its kept readings", async () => {
+    const looked = await liveSource({ every_secs: 300, max_age_secs: 60 });
+    const scheduled = await liveSource({ every_secs: 300 });
+    const strategy = id("Live");
+    await agentStrategy(store.mainAdmin, { id: strategy, agent: "agent-a" });
+    await main("UPDATE strategies SET enabled = true WHERE id = $1", [strategy]);
+    const off = id("Off");
+    await agentStrategy(store.mainAdmin, { id: off, agent: "agent-a" });
+    await kept(looked, 600, 0.48);
+    await kept(looked, 10, 0.52);
+    // Older than the week a default card's trend covers.
+    await kept(looked, 8 * 24 * 60, 0.1);
+    await kept(strategy, 5, 0.3);
+
+    const d = await console_.dashboard();
+    const ids = d.strategies.map((s) => s.id);
+    expect(ids).toEqual(expect.arrayContaining([looked, scheduled, strategy]));
+    expect(ids).not.toContain(off);
+    expect(d.strategies.find((s) => s.id === looked)).toMatchObject({ source: true });
+    expect(d.maxAge[looked]).toBe(60);
+    expect(looked in d.maxAge && !(scheduled in d.maxAge) && !(strategy in d.maxAge)).toBe(true);
+
+    const of = (s: string) => d.history.find((h) => h.strategy === s);
+    expect(of(looked)).toMatchObject({ days: 7 });
+    expect(of(looked)?.samples.map((x) => x.figures)).toEqual([
+      [
+        { name: "隐含波动率", value: 0.48, kind: "percent" },
+        { name: "今日", value: 4.8, kind: "amount", unit: "USDT" },
+      ],
+      [
+        { name: "隐含波动率", value: 0.52, kind: "percent" },
+        { name: "今日", value: 5.2, kind: "amount", unit: "USDT" },
+      ],
+    ]);
+    expect(of(strategy)?.samples).toHaveLength(1);
+    expect(of(scheduled)?.samples).toEqual([]);
+    expect(of(off)).toBeUndefined();
+  });
+
+  test("reads a long history as a bounded number of readings, the latest of each stretch", async () => {
+    const busy = await liveSource({ every_secs: 60 });
+    await main(
+      "INSERT INTO strategy_report_history (strategy, made_at, report) " +
+        "SELECT $1, now() - g * interval '5 minutes', jsonb_build_object('version', 1, 'summary', 's', " +
+        "'metrics', jsonb_build_array(jsonb_build_object('name', 'n', 'value', g, 'kind', 'count'))) " +
+        "FROM generate_series(0, 1999) g",
+      [busy],
+    );
+    const samples = (await console_.dashboard()).history.find((h) => h.strategy === busy)!.samples;
+    expect(samples.length).toBeGreaterThan(100);
+    expect(samples.length).toBeLessThanOrEqual(121);
+    const values = samples.map((x) => x.figures[0].value);
+    expect(values).toEqual([...values].sort((a, b) => b - a));
+    // The newest reading is always one of them.
+    expect(values.at(-1)).toBe(0);
+  });
+
+  test("the console only reads the kept readings", async () => {
+    const one = await liveSource({ every_secs: 300 });
+    await expect(
+      asRole(
+        store.main,
+        "arb_console",
+        `INSERT INTO strategy_report_history (strategy, made_at, report) VALUES ('${one}', now(), '{}')`,
+      ),
+    ).rejects.toThrow(/permission denied/);
+    await expect(
+      asRole(store.main, "arb_console", "DELETE FROM strategy_report_history"),
+    ).rejects.toThrow(/permission denied/);
+  });
+});
+
 describe("the console shutting down", () => {
   test("holds no connection to either database once it has closed them", async () => {
     // Every connection both pools can hold, so closing has some to end.

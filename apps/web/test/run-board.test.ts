@@ -242,8 +242,9 @@ describe("where the run board sits", () => {
     expect(titleOf("/approvals")).toBe("审批");
     expect(titleOf("/run/a")).toBe("策略运行");
   });
-  test("a phone's bar has 运行, 审批 and 我; every other section is under 我", () => {
+  test("a phone's bar has 运行, 看板, 审批 and 我; every other section is under 我", () => {
     expect(tabOf("/")).toBe("/");
+    expect(tabOf("/dashboard")).toBe("/dashboard");
     expect(tabOf("/run/a/orders")).toBe("/");
     expect(tabOf("/approve/abc")).toBe("/approvals");
     expect(tabOf("/manifest/abc")).toBe("/approvals");
