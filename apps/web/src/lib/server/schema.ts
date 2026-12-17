@@ -264,3 +264,25 @@ export const dashboardCard = web.table(
     ),
   ],
 );
+
+/**
+ * Where a human put the dashboard's cards, one layout for each breakpoint they arranged
+ * (lib/dashboard-layout.ts): for each card its key, cell and size. A view preference of that
+ * human alone; it moves nothing.
+ */
+export const dashboardLayout = web.table(
+  "dashboard_layout",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    breakpoint: text("breakpoint").notNull(),
+    items: jsonb("items").notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.userId, t.breakpoint] }),
+    check("dashboard_layout_breakpoint", sql`${t.breakpoint} IN ('lg', 'md')`),
+    check("dashboard_layout_items", sql`jsonb_typeof(${t.items}) = 'array'`),
+  ],
+);

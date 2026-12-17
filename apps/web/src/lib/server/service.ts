@@ -32,6 +32,13 @@ import {
   type SourceManifest,
 } from "@sunshine/signer/contracts";
 import { DEFAULT_PANEL, NO_PANEL } from "../commands.ts";
+import {
+  BAD_LAYOUT,
+  isArranged,
+  readPlaced,
+  readSave,
+  type StoredLayouts,
+} from "../dashboard-layout.ts";
 import { HISTORY_DAYS, TREND_DAYS, TREND_POINTS, figuresOf, type History } from "../dashboard.ts";
 import { envOf, type Env } from "../env.ts";
 import type { Json } from "../json.ts";
@@ -1301,6 +1308,32 @@ export class ConsoleService {
   async removeCard(id: unknown): Promise<void> {
     if (typeof id !== "string" || !STRATEGY_ID.test(id)) throw notFound(String(id));
     if (!(await this.t.removeCard(id))) throw bad("no card of this id", "这张卡片已不在看板上");
+  }
+
+  /**
+   * Where this human put the dashboard's cards. What is kept and is no layout (a hand-made row,
+   * a breakpoint since renamed) reads as none, so the page falls back to its default.
+   */
+  async dashboardLayout(user: string): Promise<StoredLayouts> {
+    const out: StoredLayouts = {};
+    for (const row of await this.t.layouts(user)) {
+      if (!isArranged(row.breakpoint)) continue;
+      const items = readPlaced(row.items, row.breakpoint);
+      if (items !== null) out[row.breakpoint] = items;
+    }
+    return out;
+  }
+
+  /** A view preference of the human's own: it moves nothing, so it needs no passkey. */
+  async saveDashboardLayout(user: string, payload: unknown): Promise<void> {
+    const save = readSave(payload);
+    if (save === null) throw bad("not a dashboard layout", BAD_LAYOUT);
+    await this.t.saveLayout(user, save.breakpoint, save.items as unknown as Json);
+  }
+
+  /** 恢复默认布局: every card goes back to its default place, on every breakpoint. */
+  async resetDashboardLayout(user: string): Promise<void> {
+    await this.t.clearLayouts(user);
   }
 
   /** 刷新: asks a strategy for a new report. It moves nothing, so it needs no passkey. */

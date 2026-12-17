@@ -2311,6 +2311,99 @@ describe("a dashboard card (2026-12-17)", () => {
   });
 });
 
+describe("a human's dashboard layout (2026-12-17)", () => {
+  const human = async () => {
+    const user = id("human");
+    await main('INSERT INTO web."user" (id, name, email) VALUES ($1, $1, $2)', [
+      user,
+      `${user}@example.test`,
+    ]);
+    return user;
+  };
+  const wide = [
+    { key: "Collars-001", x: 6, y: 0, w: 6, h: 46 },
+    { key: "card:collars-apr", x: 0, y: 0, w: 6, h: 30 },
+  ];
+
+  test("is kept for each breakpoint and read back as it was saved, the latest save standing", async () => {
+    const user = await human();
+    expect(await console_.dashboardLayout(user)).toEqual({});
+    await console_.saveDashboardLayout(user, { breakpoint: "lg", items: wide });
+    await console_.saveDashboardLayout(user, {
+      breakpoint: "md",
+      items: [{ key: "Collars-001", x: 3, y: 0, w: 3, h: 46 }],
+    });
+    expect(await console_.dashboardLayout(user)).toEqual({
+      lg: wide,
+      md: [{ key: "Collars-001", x: 3, y: 0, w: 3, h: 46 }],
+    });
+    const moved = [{ key: "Collars-001", x: 0, y: 0, w: 8, h: 46 }];
+    await console_.saveDashboardLayout(user, { breakpoint: "lg", items: moved });
+    expect((await console_.dashboardLayout(user)).lg).toEqual(moved);
+    expect(
+      await main("SELECT count(*)::int AS n FROM web.dashboard_layout WHERE user_id = $1", [user]),
+    ).toEqual([{ n: 2 }]);
+  });
+
+  test("is one human's own: another's is untouched by a save or a reset", async () => {
+    const [mine, theirs] = [await human(), await human()];
+    await console_.saveDashboardLayout(mine, { breakpoint: "lg", items: wide });
+    await console_.saveDashboardLayout(theirs, { breakpoint: "lg", items: [] });
+    expect(await console_.dashboardLayout(theirs)).toEqual({ lg: [] });
+    await console_.resetDashboardLayout(theirs);
+    expect(await console_.dashboardLayout(theirs)).toEqual({});
+    expect(await console_.dashboardLayout(mine)).toEqual({ lg: wide });
+  });
+
+  test("refuses what is no layout and keeps what was there", async () => {
+    const user = await human();
+    await console_.saveDashboardLayout(user, { breakpoint: "lg", items: wide });
+    for (const payload of [
+      { breakpoint: "sm", items: wide },
+      { breakpoint: "lg", items: [{ ...wide[0], w: 13 }] },
+      { breakpoint: "lg", items: [{ ...wide[0], html: "<b>" }] },
+      { breakpoint: "lg", items: [wide[0], wide[0]] },
+      {
+        breakpoint: "lg",
+        items: Array.from({ length: 201 }, (_, n) => ({ ...wide[0], key: `K${n}` })),
+      },
+      { breakpoint: "lg" },
+      null,
+    ])
+      expect(await told(console_.saveDashboardLayout(user, payload))).toBe("布局的格式不对");
+    expect(await console_.dashboardLayout(user)).toEqual({ lg: wide });
+  });
+
+  test("reads a row that is no layout as none, and goes with its human", async () => {
+    const user = await human();
+    await main(
+      "INSERT INTO web.dashboard_layout (user_id, breakpoint, items) VALUES ($1, 'lg', $2)",
+      [user, JSON.stringify([{ key: "A", x: 40, y: 0, w: 6, h: 10 }])],
+    );
+    expect(await console_.dashboardLayout(user)).toEqual({});
+    await expect(
+      main(
+        "INSERT INTO web.dashboard_layout (user_id, breakpoint, items) VALUES ($1, 'sm', '[]')",
+        [user],
+      ),
+    ).rejects.toThrow(/dashboard_layout_breakpoint/);
+    await expect(
+      main(
+        "INSERT INTO web.dashboard_layout (user_id, breakpoint, items) VALUES ($1, 'md', '{}')",
+        [user],
+      ),
+    ).rejects.toThrow(/dashboard_layout_items/);
+    await main('DELETE FROM web."user" WHERE id = $1', [user]);
+    expect(await main("SELECT 1 FROM web.dashboard_layout WHERE user_id = $1", [user])).toEqual([]);
+  });
+
+  test("no engine role reads a layout", async () => {
+    await expect(
+      asAdmin(as(store.mainAdmin, "arb_strategy"), "SELECT 1 FROM web.dashboard_layout"),
+    ).rejects.toThrow(/permission denied/);
+  });
+});
+
 describe("the console shutting down", () => {
   test("holds no connection to either database once it has closed them", async () => {
     // Every connection both pools can hold, so closing has some to end.
