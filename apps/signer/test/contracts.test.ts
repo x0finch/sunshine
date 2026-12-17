@@ -6,6 +6,7 @@ import { bodyHash, clientOrderId, privateKeyFromSeedHex, seal } from "../src/cod
 import {
   bundleHash,
   bundleProblems,
+  cardProblems,
   isSource,
   sourceEnableProblems,
   sourceManifestProblems,
@@ -168,6 +169,17 @@ describe("report", () => {
   it.each(reports.invalid as Invalid[])("refuses $name", (c) => {
     expect(reportProblems(c.record)).not.toEqual([]);
     expect(schemaAccepts.report(c.record)).toBe(c.by === "code");
+  });
+});
+
+describe("dashboard card", () => {
+  const cards = read("card.json");
+  it.each(cards.valid as { name: string; card: unknown }[])("accepts $name", (c) => {
+    expect(cardProblems(c.card)).toEqual([]);
+  });
+  it.each(cards.invalid as Invalid[])("refuses $name", (c) => {
+    expect(cardProblems(c.record)).not.toEqual([]);
+    expect(schemaAccepts.card(c.record)).toBe(c.by === "code");
   });
 });
 

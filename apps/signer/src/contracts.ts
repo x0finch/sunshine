@@ -246,6 +246,32 @@ export function reportProblems(r: unknown): string[] {
   return isReportSchema(r) ? [] : [errors(isReportSchema)];
 }
 
+/** What a dashboard card draws, one of the catalog the console can draw (card.schema.json). */
+export type CardView =
+  | { kind: "figures"; metrics: string[] }
+  | { kind: "line"; metric: string; days: number }
+  | { kind: "sparkline"; metric: string; days: number }
+  | { kind: "donut"; metrics: string[] }
+  | { kind: "positions" }
+  | { kind: "details" };
+
+/** A dashboard card an agent proposes; `source` is the strategy or data source it draws from. */
+export interface DashboardCard {
+  version: 1;
+  type: "dashboard_card";
+  id: string;
+  title: string;
+  source: string;
+  view: CardView;
+}
+
+const isCardSchema = validator<DashboardCard>("card");
+
+/** Empty when a dashboard card is well formed; the schema says it all. */
+export function cardProblems(c: unknown): string[] {
+  return isCardSchema(c) ? [] : [errors(isCardSchema)];
+}
+
 const isPanelSchema = validator<Panel>("panel");
 
 /** Empty when a strategy's declaration is well formed: the schema, one command per name, and a
@@ -431,5 +457,6 @@ export const schemaAccepts = {
   source_enable: (r: unknown) => isSourceEnableSchema(r),
   panel: (p: unknown) => isPanelSchema(p),
   report: (r: unknown) => isReportSchema(r),
+  card: (c: unknown) => isCardSchema(c),
   library_key: (r: unknown) => isLibraryKeySchema(r),
 };

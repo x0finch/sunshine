@@ -129,6 +129,19 @@ def test_a_registration_and_a_source_enable_never_pass_as_each_other() -> None:
         assert registration_problems(case["source_enable"]) != []
 
 
+CARDS = load("card.json")
+
+
+@named(CARDS["valid"])
+def test_a_valid_dashboard_card_is_accepted(case: dict[str, Any]) -> None:
+    assert validator("card").is_valid(case["card"])
+
+
+@named(CARDS["invalid"])
+def test_an_invalid_dashboard_card_is_refused(case: dict[str, Any]) -> None:
+    assert not validator("card").is_valid(case["record"])
+
+
 def built(case: dict[str, Any]) -> Any:
     if "generate" not in case:
         return case["record"]

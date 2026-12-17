@@ -1,5 +1,5 @@
-"""Write the data source contract vectors to /contracts/vectors: source_manifest.json and
-source_enable.json.
+"""Write the data source contract vectors to /contracts/vectors: source_manifest.json,
+source_enable.json and card.json.
 
 Run after a change to one of their schemas; review the diff. The cases are read as those of
 make_manifest_vectors.py are: every implementation accepts each valid case, reproduces its
@@ -132,9 +132,89 @@ def source_enables() -> dict[str, Any]:
     }
 
 
+def cards() -> dict[str, Any]:
+    card = {
+        "version": 1,
+        "type": "dashboard_card",
+        "id": "collars-apr",
+        "title": "领口组合年化",
+        "source": source()["id"],
+        "view": {"kind": "figures", "metrics": ["最高年化", "可做组合"]},
+    }
+
+    def view(v: dict[str, Any]) -> dict[str, Any]:
+        return card | {"view": v}
+
+    names = [f"指标{i}" for i in range(9)]
+    valid = [
+        ("named figures", card),
+        ("one figure", view({"kind": "figures", "metrics": ["最高年化"]})),
+        ("eight figures", view({"kind": "figures", "metrics": names[:8]})),
+        ("a line over 30 days", view({"kind": "line", "metric": "账户权益", "days": 30})),
+        ("a line over 90 days", view({"kind": "line", "metric": "账户权益", "days": 90})),
+        ("a sparkline over a day", view({"kind": "sparkline", "metric": "最高年化", "days": 1})),
+        ("a donut of two", view({"kind": "donut", "metrics": ["现货", "期权"]})),
+        ("a donut of eight", view({"kind": "donut", "metrics": names[:8]})),
+        ("positions", view({"kind": "positions"})),
+        ("details", view({"kind": "details"})),
+        ("a title of 40 characters", card | {"title": "领" * 40}),
+        ("drawn from a strategy", card | {"source": "SmaStrike-002"}),
+    ]
+    return {
+        "description": (
+            "Dashboard cards (contracts/schemas/card.schema.json): each view of the catalog, "
+            "at its bounds. Not signed and not hashed."
+        ),
+        "valid": [{"name": n, "card": c} for n, c in valid],
+        "invalid": [
+            invalid("no view", changed(card, "view", ...)),
+            invalid("a view the console cannot draw", view({"kind": "bar", "metrics": names[:2]})),
+            invalid("a view without a kind", view({"metrics": names[:2]})),
+            invalid("figures naming nothing", view({"kind": "figures", "metrics": []})),
+            invalid("nine figures", view({"kind": "figures", "metrics": names})),
+            invalid("a figure twice", view({"kind": "figures", "metrics": ["年化", "年化"]})),
+            invalid("a figure with an empty name", view({"kind": "figures", "metrics": [""]})),
+            invalid(
+                "a figure with a name over 32 characters",
+                view({"kind": "figures", "metrics": ["年" * 33]}),
+            ),
+            invalid("figures over days", view({"kind": "figures", "metrics": ["年化"], "days": 7})),
+            invalid("a line without days", view({"kind": "line", "metric": "账户权益"})),
+            invalid("a line over no days", view({"kind": "line", "metric": "账户权益", "days": 0})),
+            invalid(
+                "a line over 91 days", view({"kind": "line", "metric": "账户权益", "days": 91})
+            ),
+            invalid(
+                "a line over half a day", view({"kind": "line", "metric": "账户权益", "days": 0.5})
+            ),
+            invalid(
+                "a line of two metrics", view({"kind": "line", "metrics": names[:2], "days": 7})
+            ),
+            invalid("a sparkline without a metric", view({"kind": "sparkline", "days": 7})),
+            invalid("a donut of one", view({"kind": "donut", "metrics": ["现货"]})),
+            invalid("a donut of nine", view({"kind": "donut", "metrics": names})),
+            invalid(
+                "positions of one instrument", view({"kind": "positions", "instrument": "BTC"})
+            ),
+            invalid("details with a text of its own", view({"kind": "details", "text": "x"})),
+            invalid("markup to draw", view({"kind": "html", "html": "<b>x</b>"})),
+            invalid("no title", changed(card, "title", ...)),
+            invalid("an empty title", card | {"title": ""}),
+            invalid("a title of 41 characters", card | {"title": "领" * 41}),
+            invalid("no source", changed(card, "source", ...)),
+            invalid("a source that is a path", card | {"source": "../Collars"}),
+            invalid("every source", card | {"source": "*"}),
+            invalid("an id that is a path", card | {"id": "../card"}),
+            invalid("version 2", card | {"version": 2}),
+            invalid("an unknown field", card | {"script": "fetch('/')"}),
+        ],
+    }
+
+
 def main() -> None:
     write("source_manifest.json", source_manifests())
     write("source_enable.json", source_enables())
+    write("card.json", cards())
 
 
 if __name__ == "__main__":
