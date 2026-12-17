@@ -206,8 +206,8 @@ function RunBoard() {
                 <div className="max-md:hidden">
                   <Table
                     label="策略"
-                    cols="minmax(7.5rem,1fr) 3.5rem 4rem 4.5rem minmax(10rem,2fr) 6rem 4rem"
-                    midCols="minmax(7.5rem,1fr) 3.5rem 4rem 4.5rem 6rem 4rem"
+                    cols="minmax(10rem,1fr) 3.5rem 4rem 4.5rem minmax(7.5rem,2fr) 6rem 4rem"
+                    midCols="minmax(10rem,1fr) 3.5rem 4rem 4.5rem 6rem 4rem"
                     wideOnly={[4]}
                     tight
                     head={[
