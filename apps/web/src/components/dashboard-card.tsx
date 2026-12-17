@@ -3,6 +3,7 @@ import { cn } from "@sunshine/ui/lib/utils";
 import { Link } from "@tanstack/react-router";
 import { useEffect, useRef, type ReactNode } from "react";
 import { Badge } from "@/components/badge";
+import { CARD_HANDLE, useMovable } from "@/components/dashboard-grid";
 import { StateWord } from "@/components/state-word";
 import { Muted } from "@/components/table";
 import {
@@ -12,6 +13,7 @@ import {
   type CardMetric,
   type DefaultCard,
 } from "@/lib/dashboard";
+import { MOVE_CARD } from "@/lib/dashboard-layout";
 import { valueText } from "@/lib/report";
 import { useReportRefresh } from "@/lib/use-report-refresh";
 
@@ -22,9 +24,14 @@ export function CardFrame(props: {
   aside?: ReactNode;
   children: ReactNode;
 }) {
+  const movable = useMovable();
   return (
     <section className="group/card flex min-w-0 flex-col gap-6">
-      <div className="flex min-h-8 items-center justify-between gap-4">
+      <div
+        role={movable ? "group" : undefined}
+        aria-label={movable ? MOVE_CARD : undefined}
+        className={cn(CARD_HANDLE, "flex min-h-8 items-center justify-between gap-4")}
+      >
         <div className="flex min-w-0 items-center gap-2">
           <h2 className="truncate text-lg font-semibold">{props.title}</h2>
           {props.label != null && <Badge>{props.label}</Badge>}
@@ -93,15 +100,15 @@ export function TrendFigures(props: { metrics: CardMetric[]; days: number; now: 
  * How fresh a card's reading is. A source whose reading is older than it allows is asked to read
  * again as the page opens, once for each reading, and the previous one stays on show meanwhile.
  */
-function Fresh(props: { card: DefaultCard; now: number }) {
-  const { card } = props;
+function Fresh(props: { card: DefaultCard; now: number; open: boolean }) {
+  const { card, open } = props;
   const { state, ask } = useReportRefresh(card.id, card.madeAt);
   const asked = useRef<string | null | undefined>(undefined);
   useEffect(() => {
-    if (!card.stale || asked.current === card.madeAt) return;
+    if (!open || !card.stale || asked.current === card.madeAt) return;
     asked.current = card.madeAt;
     void ask();
-  }, [card.stale, card.madeAt, ask]);
+  }, [open, card.stale, card.madeAt, ask]);
   const f = freshness(state.kind, card, props.now);
   return (
     <span
@@ -115,7 +122,15 @@ function Fresh(props: { card: DefaultCard; now: number }) {
 }
 
 /** The card every enabled strategy and data source has: what it last said of itself. */
-export function DefaultCardView(props: { card: DefaultCard; now: number }) {
+export function DefaultCardView(props: {
+  card: DefaultCard;
+  now: number;
+  /**
+   * False in the markup drawn before the grid has its width, which the grid then replaces: a
+   * card asks its source only once it is in the grid, or it would ask twice.
+   */
+  open: boolean;
+}) {
   const { card, now } = props;
   return (
     <CardFrame
@@ -127,7 +142,7 @@ export function DefaultCardView(props: { card: DefaultCard; now: number }) {
       label={card.label}
       aside={
         <>
-          <Fresh card={card} now={now} />
+          <Fresh card={card} now={now} open={props.open} />
           <StateWord tone={card.state.tone}>{card.state.word}</StateWord>
         </>
       }
