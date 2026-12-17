@@ -3,7 +3,7 @@ import { Fingerprint } from "@sunshine/ui/icons";
 import { DialogView } from "@/components/dialog";
 import { Row, Rows } from "@/components/rows";
 import { Subaccount } from "@/components/subaccount";
-import { isSource, readAnyManifest, type AnyManifest } from "@/lib/manifest";
+import { isSource, KIND, readAnyManifest, type AnyManifest } from "@/lib/manifest";
 import { buildDisable } from "@/lib/registration";
 import { submitRegistration, submitSourceEnable, type Json } from "@/lib/server/console-fns";
 import { buildSourceDisable } from "@/lib/source-enable";
@@ -58,6 +58,8 @@ export function TakeOffView(props: {
 }) {
   const { a, action } = props;
   const key = `off:${a.strategy.id}`;
+  const manifest = approvedOf(a);
+  const kind = manifest !== null && isSource(manifest) ? KIND.source : KIND.strategy;
   return (
     <DialogView
       title={`下线 ${a.strategy.name ?? a.strategy.id}`}
@@ -85,7 +87,7 @@ export function TakeOffView(props: {
           </Row>
         )}
         {a.strategy.approvedManifest !== null && (
-          <Row label="策略描述" mono>
+          <Row label={`${kind}描述`} mono>
             {shortCode(a.strategy.approvedManifest)}
           </Row>
         )}
