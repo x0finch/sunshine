@@ -11,13 +11,21 @@ import { useState } from "react";
 import { CodeHosts } from "@/components/code-hosts";
 import { DialogView } from "@/components/dialog";
 import { Field } from "@/components/field";
+import { Line } from "@/components/strategy-report";
 import { startFromTemplate } from "@/lib/server/template-fns";
-import { TEMPLATES, exampleId, formProblem, type TemplateForm } from "@/lib/template";
+import {
+  TEMPLATES,
+  exampleId,
+  formProblem,
+  templateFacts,
+  templateKind,
+  type TemplateForm,
+} from "@/lib/template";
 import type { useAction } from "@/lib/use-action";
 
 const START: TemplateForm = { template: "", id: "", title: "", description: "" };
 
-/** A strategy from a template, as a dialog view; submitting it opens its review page. */
+/** A strategy or a data source from a template, as a dialog view; submitting it opens its review page. */
 export function TemplateFormView(props: {
   action: ReturnType<typeof useAction>;
   onCancel: () => void;
@@ -91,14 +99,26 @@ export function TemplateFormView(props: {
           {picked !== undefined && (
             <>
               <Field
-                label="策略 ID"
+                label={`${templateKind(picked)} ID`}
                 value={form.id}
                 onChange={set("id")}
                 placeholder={exampleId(picked.id)}
               />
               <Field label="标题" value={form.title} onChange={set("title")} />
               <Field label="说明" value={form.description} onChange={set("description")} />
-              <CodeHosts hosts={(picked.hosts ?? []).map((name) => ({ name, added: false }))} />
+              {templateFacts(picked).length > 0 && (
+                <dl className="flex flex-col gap-2">
+                  {templateFacts(picked).map((f) => (
+                    <Line key={f.label} label={f.label}>
+                      {f.value}
+                    </Line>
+                  ))}
+                </dl>
+              )}
+              <CodeHosts
+                hosts={(picked.hosts ?? []).map((name) => ({ name, added: false }))}
+                holdsKey={picked.type !== "source" || picked.read_key === true}
+              />
             </>
           )}
         </div>

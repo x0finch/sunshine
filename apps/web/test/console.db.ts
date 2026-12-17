@@ -1060,6 +1060,50 @@ describe("starting a strategy from a template (#48 B5)", () => {
   });
 });
 
+describe("starting a data source from a template (2026-12-17)", () => {
+  test("stores a source manifest as the signed-in human, waiting for review as a data source", async () => {
+    const by = humanSubmitter("user_src");
+    const templates = {
+      quotes: {
+        id: "quotes",
+        type: "source" as const,
+        title: "领口报价",
+        description: "每五分钟读一次期权报价",
+        entry: "quotes:Quotes",
+        files: { "quotes.py": "class Quotes: ...\n" },
+        hosts: ["www.deribit.com"],
+        run: { every_secs: 300 },
+      },
+    };
+    const f = { template: "quotes", id: id("Quotes"), title: "领口报价", description: "" };
+    const { hash } = await startFromTemplateAs(console_, by, f, templates);
+
+    const [stored] = await main("SELECT body, submitted_by FROM manifests WHERE hash = $1", [hash]);
+    expect(stored).toMatchObject({
+      submitted_by: by,
+      body: {
+        type: "source_manifest",
+        id: f.id,
+        run: { every_secs: 300 },
+        code: { entry: "quotes:Quotes", hosts: ["www.deribit.com"] },
+      },
+    });
+    expect(stored?.body).not.toHaveProperty("read_key");
+    expect(
+      await main("SELECT kind, agent, item_public_key, enabled FROM strategies WHERE id = $1", [
+        f.id,
+      ]),
+    ).toEqual([{ kind: "agent", agent: by, item_public_key: null, enabled: false }]);
+    expect((await console_.listStrategies()).find((s) => s.id === f.id)).toMatchObject({
+      source: true,
+      asked: true,
+    });
+    expect(await console_.enableRequests()).toContainEqual(
+      expect.objectContaining({ strategy: f.id, manifest: hash, live: false }),
+    );
+  });
+});
+
 describe("a human's resume, from the strategies page", () => {
   test("shows what the signer tightened, and writes a resume only for what it shows", async () => {
     await items(
