@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 import psycopg
 
+from arb.obs import zh
 from arb.okx_rest import DeadKey, answered_env
 from arb.supervisor.envelope import ApiKey
 
@@ -16,6 +17,8 @@ if TYPE_CHECKING:
     from arb.supervisor.library import LibraryIntake
 
 log = logging.getLogger(__name__)
+
+NO_ANSWER = "OKX 没有应答密钥检查"
 
 
 @dataclass(frozen=True)
@@ -82,9 +85,9 @@ def env_refusal(config: KeyAnswer, strategy_env: str | None) -> str | None:
         return None
     key_env = answered_env(config)
     if key_env is None:
-        return "OKX's answer does not say which environment the key is for"
+        return "OKX 的应答没说明密钥属于实盘还是模拟盘"
     if key_env != strategy_env:
-        return f"the key is a {key_env} key and the strategy is enabled for {strategy_env}"
+        return f"密钥是{zh.env(key_env)}的，策略启用的是{zh.env(strategy_env)}"
     return None
 
 
@@ -95,19 +98,19 @@ def library_read_key_refusal(config: KeyAnswer) -> str | None:
     checked when a slot is bound to it.
     """
     if config is None:
-        return "OKX did not answer the key check"
+        return NO_ANSWER
     if isinstance(config, DeadKey):
         return config.reason
     perms = {p.strip() for p in str(config.get("perm", "")).split(",")}
     if "withdraw" in perms:
-        return "the key can withdraw"
+        return "密钥可以提币"
     if "trade" in perms:
-        return "the key can trade"
+        return "密钥可以交易"
     if "read_only" not in perms:
-        return "the key is not read-only"
+        return "密钥不是只读的"
     uid = str(config.get("uid", ""))
     if uid == "" or uid == str(config.get("mainUid", "")):
-        return "the key is a main account's key"
+        return "密钥是主账户的"
     return None
 
 

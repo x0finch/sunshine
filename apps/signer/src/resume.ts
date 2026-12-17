@@ -76,12 +76,14 @@ export type ResumeEvent =
 /** How a resume ended, as the request's Telegram message is edited to say. */
 export type ResumeOutcome = "applied" | "undone" | "refused";
 
+const WHERE = { Telegram: " Telegram ", "the console": "控制台" } as const;
+
 const held = holding({
   RELEASE: {
     target: "applied",
     actions: {
       type: "end",
-      params: { outcome: "applied", detail: "the signer left tighten-only" },
+      params: { outcome: "applied", detail: "签名机已解除只减仓" },
     },
   },
   UNDO: {
@@ -90,13 +92,13 @@ const held = holding({
       type: "end",
       params: ({ event }: { event: ResumeEvent }) => ({
         outcome: "undone" as const,
-        detail: event.type === "UNDO" ? `undone in ${event.where}` : "undone",
+        detail: event.type === "UNDO" ? `在${WHERE[event.where]}撤销` : "已撤销",
       }),
     },
   },
   EXPIRE: {
     target: "refused",
-    actions: { type: "end", params: { outcome: "refused", detail: "expired" } },
+    actions: { type: "end", params: { outcome: "refused", detail: "已过期" } },
   },
 } as const);
 
@@ -189,7 +191,7 @@ export class SignerResumes {
           await this.deps.store.recordUndo(t.row.id, "telegram");
         } catch (e) {
           this.deps.alerts.alert(
-            `resume ${t.row.id.slice(0, 12)}: undo not recorded: ${e instanceof Error ? e.message : String(e)}`,
+            `恢复请求 ${t.row.id.slice(0, 12)}：撤销没有记录下来：${e instanceof Error ? e.message : String(e)}`,
           );
         }
         await this.step(t, { type: "UNDO", where: "Telegram" });
@@ -243,7 +245,7 @@ export class SignerResumes {
         const { reason } = a.params as { reason: string };
         // Marked used: a refused request is never retried; the human asks again with a new one.
         await this.deps.vault.markUsed(id, this.expiry(t.row));
-        this.deps.alerts.alert(`resume ${id.slice(0, 12)}: refused: ${reason}`);
+        this.deps.alerts.alert(`恢复请求 ${id.slice(0, 12)} 已拒绝：${reason}`);
       } else if (a.type === "notify") {
         const text = zh.resumeConfirm(shortCode(id), this.signed(t).body.seen, this.clock.seconds);
         if (bot != null) bot.confirm(id, text, zh.REQUEST_BUTTONS);
@@ -253,7 +255,7 @@ export class SignerResumes {
         await this.deps.vault.markUsed(id, this.signed(t).body.expires_at);
         const text = zh.requestOutcome(shortCode(id), outcome, detail);
         if (bot != null && bot.confirmed(id)) bot.settle(id, text);
-        else this.deps.alerts.alert(`resume ${id.slice(0, 12)}: ${outcome}: ${detail}`);
+        else this.deps.alerts.alert(text);
       }
     }
   }
@@ -265,28 +267,26 @@ export class SignerResumes {
 
   private haltedReason(): string | null {
     const halted = this.deps.signer.halted;
-    return halted === null
-      ? null
-      : `the signer is halted (${halted}): stop it, repair the receipt chain, start it again`;
+    return halted === null ? null : `签名机已停止（${halted}）：先停签名机，修复回执链后再启动`;
   }
 
   /** Every check before the hold: why the request may not be held, or null. */
   private async verify(row: StoredResume): Promise<string | null> {
     const problems = resumeProblems({ id: row.id, body: row.body });
-    if (problems.length > 0) return `does not match the contract (${problems[0]})`;
+    if (problems.length > 0) return `请求格式不对（${zh.problem(problems[0] ?? "")}）`;
     const body = row.body as ResumeBody;
-    if (body.target !== "signer") return "is not for the signer";
+    if (body.target !== "signer") return "不是发给签名机的";
     const expires = Date.parse(body.expires_at);
     const now = this.deps.now().getTime();
-    if (expires <= now) return "expired";
-    if (expires - now > MAX_LIFETIME_MS) return "expires too late";
+    if (expires <= now) return "已过期";
+    if (expires - now > MAX_LIFETIME_MS) return "有效期过长";
     const halted = this.haltedReason();
     if (halted !== null) return halted;
     const current = this.deps.signer.tightenOnly;
-    if (current === null) return "the signer is not in tighten-only";
-    if (current !== body.seen) return `tighten-only is now for: ${current}`;
+    if (current === null) return "签名机不在只减仓状态";
+    if (current !== body.seen) return `只减仓的原因已变为：${current}`;
     if (!(await verifyApproval(row.id, row.assertion, this.deps.passkey))) {
-      return "passkey did not verify";
+      return "通行密钥验证不通过";
     }
     return null;
   }

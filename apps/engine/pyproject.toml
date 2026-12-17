@@ -74,6 +74,13 @@ known-local-folder = [
 "tests/test_collar_template.py" = ["RUF001", "RUF002", "RUF003"]
 "tests/test_hosted.py" = ["RUF001", "RUF002", "RUF003"]
 "tests/test_hosted_seller.py" = ["RUF001", "RUF002", "RUF003"]
+# What a warden, the supervisor or the platform interface answers reaches the human inside a
+# notice, the console or a strategy's own sentence, in Chinese; the tests assert those words.
+"src/arb/hosted/*.py" = ["RUF001", "RUF002", "RUF003"]
+"src/arb/supervisor/*.py" = ["RUF001", "RUF002", "RUF003"]
+"src/arb/items/client.py" = ["RUF001", "RUF002", "RUF003"]
+"src/sunshine/*.py" = ["RUF001", "RUF002", "RUF003"]
+"tests/*.py" = ["RUF001", "RUF002", "RUF003"]
 
 [tool.mypy]
 python_version = "3.13"

@@ -14,7 +14,7 @@ export const startFromTemplate = createServerFn({ method: "POST" })
     try {
       return await startFromTemplateAs(consoleService(), by, data);
     } catch (e) {
-      if (e instanceof Refusal) throw new Error(e.message);
+      if (e instanceof Refusal) throw new Error(e.shown);
       throw e;
     }
   });

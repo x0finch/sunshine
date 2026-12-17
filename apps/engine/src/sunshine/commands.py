@@ -140,7 +140,7 @@ def _default_ask(message: dict[str, Any]) -> Any:
 def _asked(answer: Any) -> dict[str, Any]:
     if not isinstance(answer, dict) or "error" in answer or answer.get("status") == "refused":
         detail = answer.get("detail") if isinstance(answer, dict) else None
-        raise RuntimeError(str(detail or "the warden refused"))
+        raise RuntimeError(str(detail or "平台拒绝了"))
     return answer
 
 

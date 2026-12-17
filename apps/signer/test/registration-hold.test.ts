@@ -46,7 +46,7 @@ const detail = (id: string) =>
 async function registered(): Promise<boolean> {
   const id = w.open();
   await s.tick();
-  return !/not registered/.test(detail(id) ?? "");
+  return !/未启用$/.test(detail(id) ?? "");
 }
 
 describe("an enable", () => {
@@ -92,7 +92,7 @@ describe("an enable", () => {
     await w.bot.idle();
     expect(w.telegram.sent().filter((t) => t.includes("待批准"))).toHaveLength(1);
     expect(w.telegram.edits()[0]?.text).toBe(
-      `${shortCode(reg)} 已生效：SmaStrike-001 is live on uid ${UID}`,
+      `${shortCode(reg)} 已生效：SmaStrike-001 已启用，子账户 UID ${UID}`,
     );
   });
 
@@ -104,7 +104,7 @@ describe("an enable", () => {
     await w.tap("undo", reg);
     await s.tick();
     expect(w.statuses(id)).toEqual(["rejected"]);
-    expect(detail(id)).toBe("strategy SmaStrike-001 is not registered");
+    expect(detail(id)).toBe("策略 SmaStrike-001 未启用");
     later(HOLD);
     const again = w.signer({ holdMs: HOLD });
     await again.start();
@@ -112,7 +112,7 @@ describe("an enable", () => {
     s = again;
     const after = w.open({ price: "0.0156" });
     await s.tick();
-    expect(detail(after)).toBe("strategy SmaStrike-001 is not registered");
+    expect(detail(after)).toBe("策略 SmaStrike-001 未启用");
   });
 
   it("does not delay another strategy's items", async () => {
@@ -163,7 +163,7 @@ describe("the environment of an enable", () => {
     await s.tick();
     const id = w.open();
     await s.tick();
-    expect(detail(id)).toMatch(/item is for demo, SmaStrike-001 is enabled for live/);
+    expect(detail(id)).toMatch(/订单是模拟盘的，SmaStrike-001 启用的是实盘/);
   });
 
   it("cannot change while the strategy is live: it is taken off first", async () => {
@@ -173,9 +173,7 @@ describe("the environment of an enable", () => {
     await s.tick();
     w.register("enable", { env: "live" });
     await s.tick();
-    expect(w.alerts.join("\n")).toMatch(
-      /is live for demo: take it off before enabling it for live/,
-    );
+    expect(w.alerts.join("\n")).toMatch(/正在模拟盘运行：先停用，再启用到实盘/);
     // Still live for demo: its demo items are taken.
     expect(await registered()).toBe(true);
   });
@@ -231,7 +229,7 @@ describe("a strategy whose key the venue refused", () => {
     const open = w.open({ price: "0.0157" });
     await s.tick();
     expect(w.statuses(open)).toEqual(["rejected"]);
-    expect(detail(open)).toMatch(/may only query and cancel/);
+    expect(detail(open)).toMatch(/^策略的交易密钥只能查询和撤单：/);
     const cancel = w.submit({ kind: "cancel", parent: working });
     await s.tick();
     expect(w.statuses(cancel).at(-1)).not.toBe("rejected");
@@ -316,7 +314,7 @@ describe("a disable", () => {
 it("a registration that fails verification is an alert, and nothing is held", async () => {
   const reg = w.register("enable", { expires_at: "2026-12-08T10:00:00Z" });
   await s.tick();
-  expect(w.alerts).toEqual([`registration ${reg.slice(0, 12)}: refused: expires too late`]);
+  expect(w.alerts).toEqual([`启用或停用请求 ${reg.slice(0, 12)}：已拒绝：有效期过长`]);
   await w.bot.idle();
   expect(w.telegram.calls.filter((c) => c.params.reply_markup !== undefined)).toEqual([]);
 });

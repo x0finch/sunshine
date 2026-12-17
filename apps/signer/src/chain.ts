@@ -26,19 +26,19 @@ export function verifyChain(
   let head: ChainHead | null = null;
   for (const receipt of receipts) {
     const { seq } = receipt.body;
-    if (!verify(receipt, key)) throw new ChainBroken(`receipt ${seq}: bad signature or id`);
+    if (!verify(receipt, key)) throw new ChainBroken(`回执 ${seq}：签名或编号不对`);
     if (seq !== expected || receipt.body.prev !== prev) {
-      throw new ChainBroken(`receipt ${seq}: expected seq ${expected} after ${prev}`);
+      throw new ChainBroken(`回执 ${seq}：应为第 ${expected} 条，接在 ${prev} 之后`);
     }
     if (known !== null && seq === known.seq && receipt.id !== known.id) {
-      throw new ChainBroken(`receipt ${seq}: differs from the remembered head`);
+      throw new ChainBroken(`回执 ${seq}：与签名机记住的链头不同`);
     }
     prev = receipt.id;
     expected += 1;
     head = { seq, id: receipt.id };
   }
   if (known !== null && (head === null || head.seq < known.seq)) {
-    throw new ChainBroken(`chain ends before the remembered head ${known.seq}`);
+    throw new ChainBroken(`回执链在签名机记住的链头 ${known.seq} 之前就断了`);
   }
   return head;
 }

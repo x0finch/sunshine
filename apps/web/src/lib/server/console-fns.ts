@@ -33,7 +33,11 @@ async function shown<T>(work: () => Promise<T>): Promise<T> {
   try {
     return await work();
   } catch (e) {
-    if (e instanceof Refusal) throw new Error(e.message);
+    if (e instanceof Refusal) {
+      // What an agent would be told, kept for whoever reads the log.
+      console.error("console refused:", e.message);
+      throw new Error(e.shown);
+    }
     console.error("console:", e instanceof Error ? e.message : e);
     throw new Error("数据库暂时无法访问，请稍后再试");
   }

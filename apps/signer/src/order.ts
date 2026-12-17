@@ -65,7 +65,7 @@ const held = holding({
   UNDO: {
     target: "voided",
     actions: [
-      { type: "receipt", params: { status: "voided", detail: "approval undone" } },
+      { type: "receipt", params: { status: "voided", detail: "批准已撤销" } },
       { type: "notify", params: { kind: "voided" } },
     ],
   },
@@ -254,15 +254,18 @@ export const orderMachine = setup({
               actions: [
                 {
                   type: "receipt",
-                  params: ({ event }) => ({ status: "rejected", detail: `venue: ${event.reason}` }),
+                  params: ({ event }) => ({
+                    status: "rejected",
+                    detail: `交易所：${event.reason}`,
+                  }),
                 },
                 {
                   type: "notify",
-                  params: ({ event }) => ({ kind: "notPlaced", detail: `venue: ${event.reason}` }),
+                  params: ({ event }) => ({ kind: "notPlaced", detail: `交易所：${event.reason}` }),
                 },
                 {
                   type: "alert",
-                  params: ({ event }) => ({ message: `venue refused the order: ${event.reason}` }),
+                  params: ({ event }) => ({ message: `交易所拒绝了订单：${event.reason}` }),
                 },
               ],
             },
@@ -298,14 +301,14 @@ export const orderMachine = setup({
               { guard: "retriesLeft", target: "sending" },
               {
                 target: "stuck",
-                actions: { type: "alert", params: { message: "order not placed after retries" } },
+                actions: { type: "alert", params: { message: "重试后仍未下单" } },
               },
             ],
             QUERY_FAILED: {
               target: "stuck",
               actions: {
                 type: "alert",
-                params: { message: "cannot tell whether the order exists" },
+                params: { message: "无法确认订单是否已在交易所" },
               },
             },
           },

@@ -157,7 +157,7 @@ def serve(
                         lines.write(_answer(desk.book))
                     continue
                 if op != "order":
-                    lines.write({"status": "refused", "detail": "expected an order"})
+                    lines.write({"status": "refused", "detail": "这里只接下单请求"})
                     continue
                 with lock:
                     outcome = desk.handle(message.get("request"))
@@ -212,7 +212,7 @@ def account_reader(view: VenueView, default: str) -> Account:
             out["equity"] = None if equity is None else str(equity)
         except Exception as e:
             # The venue did not answer: the code learns that.
-            out["detail"] = f"the account could not be read ({type(e).__name__})"
+            out["detail"] = f"读不到交易所账户（{type(e).__name__}）"
         return out
 
     return read

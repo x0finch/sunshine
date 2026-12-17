@@ -47,20 +47,18 @@ describe("a close", () => {
     const over = close("4");
     await s.tick();
     expect(w.statuses(over)).toEqual(["rejected"]);
-    expect(detail(over)).toBe(`closes of 4 would pass the 3 the venue holds in ${INSTRUMENT}`);
+    expect(detail(over)).toBe(`平仓单合计 4 张，超过交易所的 ${INSTRUMENT} 持仓 3 张`);
   });
 
   it("that would add to the position, or trade where there is none, is refused", async () => {
     w.venue.positions.set(INSTRUMENT, "-3");
     const adds = close("1", "sell");
     await s.tick();
-    expect(detail(adds)).toBe(
-      `a close must reduce a position: the venue holds -3 in ${INSTRUMENT}`,
-    );
+    expect(detail(adds)).toBe(`平仓单必须减仓：交易所的 ${INSTRUMENT} 持仓是 -3`);
     w.venue.positions.set(INSTRUMENT, "0");
     const none = close("1");
     await s.tick();
-    expect(detail(none)).toBe(`a close must reduce a position: the venue holds 0 in ${INSTRUMENT}`);
+    expect(detail(none)).toBe(`平仓单必须减仓：交易所的 ${INSTRUMENT} 持仓是 0`);
     expect(w.venue.placed()).toEqual([]);
   });
 
@@ -68,7 +66,7 @@ describe("a close", () => {
     w.venue.positions.set(INSTRUMENT, null);
     const unknown = close("1");
     await s.tick();
-    expect(detail(unknown)).toBe(`the venue did not say its position in ${INSTRUMENT}`);
+    expect(detail(unknown)).toBe(`交易所未返回 ${INSTRUMENT} 的持仓`);
   });
 
   it("counts what the strategy's approved closes may still fill", async () => {
@@ -79,7 +77,7 @@ describe("a close", () => {
     expect(w.statuses(first)).toEqual(["accepted", "sent"]);
     const second = close("8");
     await s.tick();
-    expect(detail(second)).toBe(`closes of 16 would pass the 12 the venue holds in ${INSTRUMENT}`);
+    expect(detail(second)).toBe(`平仓单合计 16 张，超过交易所的 ${INSTRUMENT} 持仓 12 张`);
     const rest = close("4");
     await s.tick();
     expect(await w.waiting(rest)).toBe(true);
@@ -111,7 +109,7 @@ describe("a close", () => {
     expect(w.statuses(reprice)).toEqual(["accepted", "sent"]);
     const more = close("1");
     await s.tick();
-    expect(detail(more)).toBe(`closes of 11 would pass the 10 the venue holds in ${INSTRUMENT}`);
+    expect(detail(more)).toBe(`平仓单合计 11 张，超过交易所的 ${INSTRUMENT} 持仓 10 张`);
   });
 
   it("goes out while the signer is tighten-only, when an open does not", async () => {
@@ -121,7 +119,7 @@ describe("a close", () => {
     w.register("enable");
     const again = w.signer();
     await again.start();
-    expect(again.tightenOnly).toMatch(/lost/);
+    expect(again.tightenOnly).toBe("签名机本地存储丢失");
     const reduce = close("12");
     const add = w.open();
     w.approve(reduce);

@@ -154,7 +154,7 @@ describe("the signer's own database", () => {
     const [row] = await copies(w.db);
     expect(row?.record).toEqual({ oversize: expect.any(Number) });
     expect(w.statuses("ab".repeat(32))).toEqual(["rejected"]);
-    expect(w.store.receiptRows.at(-1)?.body.detail).toMatch(/over 16384/);
+    expect(w.store.receiptRows.at(-1)?.body.detail).toMatch(/^记录有 \d+ 字节，超过上限 16384$/);
   });
 });
 
@@ -198,7 +198,7 @@ describe("restarts and lost state at the venue", () => {
     await lose();
     const lost = w.signer();
     await lost.start();
-    expect(lost.tightenOnly).toMatch(/lost/);
+    expect(lost.tightenOnly).toBe("签名机本地存储丢失");
     return { id, lost };
   }
 
@@ -222,7 +222,7 @@ describe("restarts and lost state at the venue", () => {
     expect(w.venue.placed().filter((p) => p.includes(clientOrderId(open)))).toEqual([]);
     expect(w.statuses(open)).toEqual(["accepted", "rejected"]);
     expect(w.store.receiptRows.at(-1)?.body.detail).toMatch(
-      /approved but not placed.*tighten-only/,
+      /^已批准但未下单：签名机只减仓中（签名机本地存储丢失）$/,
     );
 
     const { id: close } = await approvedThenLost(
@@ -245,7 +245,7 @@ describe("a tighten-only signer and a working order (#48 B1)", () => {
     await lose();
     const lost = w.signer();
     await lost.start();
-    expect(lost.tightenOnly).toMatch(/lost/);
+    expect(lost.tightenOnly).toBe("签名机本地存储丢失");
     const before = [...w.venue.calls];
 
     const reprice = w.submit({ kind: "reprice", parent: working, price: "0.0175" });
@@ -255,7 +255,7 @@ describe("a tighten-only signer and a working order (#48 B1)", () => {
     // Refused at its first check, before anything else is done with it.
     expect(w.statuses(reprice)).toEqual(["rejected"]);
     const about = w.store.receiptRows.filter((r) => r.body.item === reprice);
-    expect(about.map((r) => r.body.detail)).toEqual(["tighten-only: local storage was lost"]);
+    expect(about.map((r) => r.body.detail)).toEqual(["签名机只减仓中：签名机本地存储丢失"]);
     // Nothing reached the venue but status queries: the working order is neither cancelled
     // nor replaced.
     const acted = () => w.venue.calls.slice(before.length).filter((c) => !c.startsWith("query"));
@@ -312,7 +312,7 @@ describe("a rebuild cut short", () => {
     const again = w.signer();
     await again.start();
     await again.tick();
-    expect(again.tightenOnly).toMatch(/lost/);
+    expect(again.tightenOnly).toBe("签名机本地存储丢失");
     expect(w.statuses(working)).toEqual(["accepted", "sent"]);
   });
 });

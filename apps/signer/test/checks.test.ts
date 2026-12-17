@@ -48,17 +48,17 @@ describe("checkItem", () => {
   });
 
   it("rejects what fails the schema, the key or the registration", () => {
-    expect(reason({ id: "x" })).toMatch(/^schema/);
-    expect(reason(seal({ ...OPEN, strategy: "Other-1" }, KEY))).toMatch(/not registered/);
+    expect(reason({ id: "x" })).toMatch(/^格式不对：/);
+    expect(reason(seal({ ...OPEN, strategy: "Other-1" }, KEY))).toMatch(/^策略 Other-1 未启用$/);
     const sealed = seal(OPEN, KEY);
     const forged = { ...sealed, body: { ...OPEN, nonce: 8 } };
-    expect(reason(forged)).toMatch(/signature/);
+    expect(reason(forged)).toBe("签名或编号不对");
     const other = context({
       publicKey: publicKeyFromHex(
         "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
       ),
     });
-    expect(reason(seal(OPEN, KEY), other)).toMatch(/signature/);
+    expect(reason(seal(OPEN, KEY), other)).toBe("签名或编号不对");
   });
 
   it("refuses an item of version 1 or 2", () => {
@@ -67,15 +67,15 @@ describe("checkItem", () => {
   });
 
   it("rejects replays, gaps, other environments and expired items", () => {
-    expect(reason(seal(OPEN, KEY), context({ nextNonce: 8 }))).toMatch(/nonce 7, expected 8/);
-    expect(reason(seal(OPEN, KEY), context({ nextNonce: 6 }))).toMatch(/nonce/);
+    expect(reason(seal(OPEN, KEY), context({ nextNonce: 8 }))).toMatch(/^序号是 7，应为 8$/);
+    expect(reason(seal(OPEN, KEY), context({ nextNonce: 6 }))).toMatch(/^序号是 7，应为 6$/);
     expect(reason(seal({ ...OPEN, env: "live" }, KEY))).toMatch(
-      /item is for live, SmaStrike-001 is enabled for demo/,
+      /^订单是实盘的，SmaStrike-001 启用的是模拟盘$/,
     );
     expect(reason(seal(OPEN, KEY), context({ env: "live" }))).toMatch(
-      /item is for demo, SmaStrike-001 is enabled for live/,
+      /订单是模拟盘的，SmaStrike-001 启用的是实盘/,
     );
-    expect(reason(seal({ ...OPEN, expires_at: "2026-12-08T09:00:00Z" }, KEY))).toBe("expired");
+    expect(reason(seal({ ...OPEN, expires_at: "2026-12-08T09:00:00Z" }, KEY))).toBe("已过期");
   });
 
   const parentId = bodyHash(OPEN);
@@ -102,12 +102,14 @@ describe("checkItem", () => {
 
   it("ties reprices, cancels and closes to an approved parent of the same strategy", () => {
     expect(reason(seal(reprice, KEY), withParent())).toBe("ok");
-    expect(reason(seal(reprice, KEY))).toMatch(/unknown/);
+    expect(reason(seal(reprice, KEY))).toMatch(/^找不到原单 [0-9a-f]{64}$/);
     expect(reason(seal(reprice, KEY), withParent({ strategy: "Other-1" }))).toMatch(
-      /another strategy/,
+      /^原单属于另一个策略$/,
     );
-    expect(reason(seal(reprice, KEY), withParent({ approved: false }))).toMatch(/never approved/);
-    expect(reason(seal(reprice, KEY), withParent({ live: false }))).toMatch(/no live order/);
+    expect(reason(seal(reprice, KEY), withParent({ approved: false }))).toMatch(/^原单从未获批准$/);
+    expect(reason(seal(reprice, KEY), withParent({ live: false }))).toMatch(
+      /^原单在交易所没有挂单$/,
+    );
   });
 
   it("takes a close that names no parent: the venue's position bounds it, not an open", () => {

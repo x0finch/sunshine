@@ -187,12 +187,11 @@ export class Signer {
    * A halted signer stays halted. Orders tighten-only withheld stay as they ended.
    */
   async leaveTightenOnly(seen: string): Promise<string | null> {
-    if (this.halted !== null) return `the signer is halted (${this.halted})`;
-    if (this.state.tightenOnly === null) return "the signer is not in tighten-only";
-    if (this.state.tightenOnly !== seen)
-      return `tighten-only is now for: ${this.state.tightenOnly}`;
+    if (this.halted !== null) return `签名机已停止（${this.halted}）`;
+    if (this.state.tightenOnly === null) return "签名机不在只减仓状态";
+    if (this.state.tightenOnly !== seen) return `只减仓的原因已变为：${this.state.tightenOnly}`;
     await this.save({ meta: { tightenOnly: null } });
-    this.deps.alerts.alert(`signer resumed from tighten-only (${seen})`);
+    this.deps.alerts.alert(`签名机已解除只减仓（${seen}）`);
     return null;
   }
 
@@ -214,8 +213,8 @@ export class Signer {
       if ((await store.receipts()).length > 0) {
         lost = true;
         rebuild.lost = true;
-        this.state.tightenOnly = "local storage was lost";
-        alerts.alert("signer local storage was lost: tighten-only until a human resumes");
+        this.state.tightenOnly = "签名机本地存储丢失";
+        alerts.alert("签名机本地存储丢失：进入只减仓，等人工恢复");
       }
     } else {
       const { meta } = loaded;
@@ -245,11 +244,11 @@ export class Signer {
       // rebuilds from the receipts and is tighten-only, which a passkey resume ends.
       this.halted = error.message;
       await this.save({
-        meta: { ...this.metaOf(), tightenOnly: `receipt chain broken: ${error.message}` },
+        meta: { ...this.metaOf(), tightenOnly: `回执链不一致：${error.message}` },
       });
-      alerts.alert(`receipt chain broken, signer halted: ${error.message}`);
+      alerts.alert(`回执链不一致，签名机已停止：${error.message}`);
       for (const t of this.rows.values()) {
-        if (t.state.matches("holding")) this.notice(t, "notPlaced", "signer halted");
+        if (t.state.matches("holding")) this.notice(t, "notPlaced", "签名机已停止");
       }
       return;
     }
@@ -278,12 +277,12 @@ export class Signer {
       const there = receipts.find((x) => x.body.seq === seq);
       if (there === undefined) {
         if (receipts.length !== seq) {
-          throw new ChainBroken(`receipt ${seq}: the item store's chain does not end before it`);
+          throw new ChainBroken(`回执 ${seq}：订单库里的回执链不是到它之前为止`);
         }
         await this.deps.store.appendReceipt(r);
         receipts.push(r);
       } else if (there.id !== r.id) {
-        throw new ChainBroken(`receipt ${seq}: differs from the one sealed here`);
+        throw new ChainBroken(`回执 ${seq}：与签名机自己签发的不同`);
       }
       await this.deps.db.delivered(seq);
     }
@@ -504,11 +503,11 @@ export class Signer {
     const { strategy } = item.body;
     const { instrument, side } = t.order;
     const held = await this.deps.venue.position({ strategy, instrument });
-    if (held === null) return `the venue did not say its position in ${instrument}`;
+    if (held === null) return `交易所未返回 ${instrument} 的持仓`;
     const short = held.startsWith("-");
     const size = short ? held.slice(1) : held;
     if (compareDecimal(size, "0") === 0 || short !== (side === "buy")) {
-      return `a close must reduce a position: the venue holds ${held} in ${instrument}`;
+      return `平仓单必须减仓：交易所的 ${instrument} 持仓是 ${held}`;
     }
     const action = item.body.action;
     const replaced = action.kind === "reprice" ? action.parent : null;
@@ -520,7 +519,7 @@ export class Signer {
       working = add(working, this.mayFill(c));
     }
     if (compareDecimal(working, size) <= 0) return null;
-    return `closes of ${working} would pass the ${size} the venue holds in ${instrument}`;
+    return `平仓单合计 ${working} 张，超过交易所的 ${instrument} 持仓 ${size} 张`;
   }
 
   /** What an order may still fill; a reprice not yet placed takes over its parent's. */
@@ -582,18 +581,18 @@ export class Signer {
     if (d.action === "disable") {
       const live = this.manifest(d.strategy);
       const liveHash = live === null ? null : manifestHash(live);
-      return liveHash === d.manifestHash ? null : "names a manifest that is not the live one";
+      return liveHash === d.manifestHash ? null : "写的策略描述不是正在运行的那一版";
     }
     const now = this.state.registry[d.strategy];
     if (now != null && now.env !== d.env) {
-      return `${d.strategy} is live for ${now.env}: take it off before enabling it for ${d.env}`;
+      return `${d.strategy} 正在${zh.envName(now.env)}运行：先停用，再启用到${zh.envName(d.env)}`;
     }
     const held: Record<string, string> = {};
     for (const [name, r] of Object.entries(this.state.registry)) if (r != null) held[name] = r.uid;
     const uid = subaccountUidProblem({ strategy: d.strategy, subaccount_uid: d.uid }, held);
-    if (uid !== null) return uid;
+    if (uid !== null) return zh.problem(uid);
     const keys = this.deps.keys;
-    if (keys == null) return "the signer holds no trade keys";
+    if (keys == null) return "签名机没有交易密钥";
     return keys.enableRefusal(d.strategy, d.tradeKey, d.uid, d.env);
   }
 
@@ -664,8 +663,8 @@ export class Signer {
       d === null
         ? ""
         : d.action === "enable"
-          ? `${d.strategy} is live on uid ${d.uid}`
-          : `${d.strategy} is off`;
+          ? `${d.strategy} 已启用，子账户 UID ${d.uid}`
+          : `${d.strategy} 已停用`;
     // One transaction: the decision's receipt, the position passed and what applying changes.
     const change: Change = {};
     if (next.status === "done") change.meta = { registrationPos: reg.pos };
@@ -694,7 +693,7 @@ export class Signer {
     for (const action of actions) {
       const params = action.params as { message?: string; kind?: string; detail?: string };
       if (action.type === "alert") {
-        this.deps.alerts.alert(`registration ${reg.id.slice(0, 12)}: ${params.message}`);
+        this.deps.alerts.alert(`启用或停用请求 ${reg.id.slice(0, 12)}：${params.message}`);
       } else if (action.type === "notify" && params.kind === "confirm" && d !== null) {
         this.deps.telegram?.confirm(
           reg.id,
@@ -703,21 +702,17 @@ export class Signer {
         );
       } else if (action.type === "notify" && d !== null) {
         if (params.kind === "applied") this.settleRequest(reg.id, "applied", outcome);
-        else if (params.kind === "undone")
-          this.settleRequest(reg.id, "undone", "undone in Telegram");
-        else this.settleRequest(reg.id, "refused", params.detail ?? "refused");
+        else if (params.kind === "undone") this.settleRequest(reg.id, "undone");
+        else this.settleRequest(reg.id, "refused", params.detail);
       }
     }
   }
 
-  private settleRequest(id: string, kind: "applied" | "undone" | "refused", outcome: string) {
+  private settleRequest(id: string, kind: "applied" | "undone" | "refused", detail?: string) {
     const bot = this.deps.telegram;
-    const detail = kind === "undone" ? undefined : outcome;
-    if (bot != null && bot.confirmed(id)) {
-      bot.settle(id, zh.requestOutcome(shortCode(id), kind, detail));
-    } else {
-      this.deps.alerts.alert(`registration ${id.slice(0, 12)}: ${outcome}`);
-    }
+    const text = zh.requestOutcome(shortCode(id), kind, detail === "" ? undefined : detail);
+    if (bot != null && bot.confirmed(id)) bot.settle(id, text);
+    else this.deps.alerts.alert(text);
   }
 
   /** Taken off: its key only queries and cancels, and its items are swept (`offline`). */
@@ -738,7 +733,7 @@ export class Signer {
       const strategy = t.item?.body.strategy;
       if (strategy === undefined || this.live(strategy)) continue;
       if (t.state.matches("awaitingApproval") || t.state.matches("holding")) {
-        await this.dispatch(t, { type: "DECLINE", reason: "strategy taken offline" });
+        await this.dispatch(t, { type: "DECLINE", reason: "策略已停用" });
       } else if (t.state.matches({ atVenue: "working" }) && t.order !== null) {
         const id = t.id ?? "";
         if (this.canceledOffline.has(id)) continue;
@@ -804,7 +799,7 @@ export class Signer {
   private async approval(t: Tracked, a: StoredApproval): Promise<void> {
     if (!t.state.matches("awaitingApproval")) return;
     if (!(await verifyApproval(a.item, a.assertion, this.deps.passkey))) {
-      this.deps.alerts.alert(`approval for ${a.item} failed verification`);
+      this.deps.alerts.alert(`对订单 ${a.item} 的批准验证不通过`);
       return;
     }
     await this.approve(t);
@@ -862,12 +857,12 @@ export class Signer {
 
   private async checkNow(t: Tracked): Promise<void> {
     if (t.id !== null && !t.canonical) {
-      await this.dispatch(t, { type: "CHECK_FAILED", reason: "an earlier record has this id" });
+      await this.dispatch(t, { type: "CHECK_FAILED", reason: "已有更早的记录用了这个编号" });
       return;
     }
     const oversize = (t.record as { oversize?: unknown }).oversize;
     if (typeof oversize === "number") {
-      const reason = `record of ${oversize} bytes is over ${MAX_RECORD_BYTES}`;
+      const reason = `记录有 ${oversize} 字节，超过上限 ${MAX_RECORD_BYTES}`;
       await this.dispatch(t, { type: "CHECK_FAILED", reason });
       return;
     }
@@ -927,12 +922,12 @@ export class Signer {
    */
   private async refusal(t: Tracked, held = false): Promise<string | null> {
     if (t.item?.body.action.kind === "cancel") return null;
-    if (t.order === null || t.item === null) return "parent order is unknown";
+    if (t.order === null || t.item === null) return "找不到原单";
     if (this.deps.venue.restricted?.(t.item.body.strategy) === true) {
-      return "the strategy's trade key may only query and cancel: add a key the venue allows and enable the strategy with it";
+      return "策略的交易密钥只能查询和撤单：请加一把交易所接受的密钥，再用它启用策略";
     }
     if (!held && this.state.tightenOnly !== null && !this.reduces(t)) {
-      return `tighten-only: ${this.state.tightenOnly}`;
+      return `签名机只减仓中：${this.state.tightenOnly}`;
     }
     return this.overVenue(t);
   }
@@ -1106,7 +1101,7 @@ export class Signer {
           await this.query(t);
           break;
         case "alert":
-          this.deps.alerts.alert(`${t.id ?? `record ${t.pos}`}: ${params.message}`);
+          this.deps.alerts.alert(`${t.id ?? `记录 ${t.pos}`}：${params.message}`);
           break;
       }
     }
@@ -1119,7 +1114,7 @@ export class Signer {
       const parent = this.byItem(action.parent);
       if (parent.state.matches("awaitingApproval") || parent.state.matches("holding")) {
         // Withdrawn before it was placed: it never reaches the venue.
-        await this.dispatch(parent, { type: "VOID", reason: `withdrawn by cancel ${t.id}` });
+        await this.dispatch(parent, { type: "VOID", reason: `已被撤单请求 ${t.id} 撤回` });
       } else if (parent.state.matches("atVenue")) {
         await this.deps.venue.cancel(this.ref(parent));
       }
@@ -1127,7 +1122,7 @@ export class Signer {
       return;
     }
     if (this.state.tightenOnly !== null && !this.reduces(t)) {
-      const reason = `approved but not placed: the signer is tighten-only (${this.state.tightenOnly})`;
+      const reason = `已批准但未下单：签名机只减仓中（${this.state.tightenOnly}）`;
       await this.dispatch(t, { type: "WITHHOLD", reason });
       return;
     }
@@ -1137,13 +1132,13 @@ export class Signer {
       await this.deps.venue.cancel(this.ref(parent));
       const q = await this.deps.venue.query(this.ref(parent));
       if (q.kind !== "done") {
-        await this.dispatch(t, { type: "SEND_REFUSED", reason: "parent order is still live" });
+        await this.dispatch(t, { type: "SEND_REFUSED", reason: "原单仍在交易所挂着" });
         return;
       }
       await this.dispatch(parent, { type: "DONE", filled: q.filled, avgPrice: q.avgPrice });
       const left = subtract(parent.order?.size ?? "0", q.filled);
       if (left === "0") {
-        await this.dispatch(t, { type: "SEND_REFUSED", reason: "parent order filled" });
+        await this.dispatch(t, { type: "SEND_REFUSED", reason: "原单已全部成交" });
         return;
       }
       if (t.order !== null) t.order = { ...t.order, size: left };
@@ -1217,8 +1212,8 @@ export class Signer {
     this.absentSince.delete(id);
     const { filled, avgPrice } = t.state.context;
     this.deps.alerts.alert(
-      `order ${id.slice(0, 12)} of ${t.item?.body.strategy ?? "?"}: the venue has had no such ` +
-        `order for ${ABSENT_ENDS_MS / 60_000} minutes; ended with what it filled (${filled})`,
+      `${t.item?.body.strategy ?? "?"} 的订单 ${id.slice(0, 12)}：交易所已有 ` +
+        `${ABSENT_ENDS_MS / 60_000} 分钟查不到这张单；按已成交的 ${filled} 张结束`,
     );
     await this.dispatch(t, { type: "DONE", filled, avgPrice });
   }
@@ -1238,8 +1233,8 @@ export class Signer {
     this.queryFailures.set(id, n);
     if (n === QUERY_FAILURES_TOLD && t.state.matches("atVenue")) {
       this.deps.alerts.alert(
-        `order ${id.slice(0, 12)} of ${t.item?.body.strategy ?? "?"}: the venue has not ` +
-          `answered about it ${n} times; it stays at the venue as far as the signer knows`,
+        `${t.item?.body.strategy ?? "?"} 的订单 ${id.slice(0, 12)}：交易所已 ${n} 次` +
+          `没有应答；签名机仍当它在交易所挂着`,
       );
     }
   }

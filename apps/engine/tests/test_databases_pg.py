@@ -556,7 +556,7 @@ def test_the_key_library_is_held_across_a_restart_and_the_console_reads_only_its
             (key_id("test-library-trading-key"), "refused", "448811", "sun-read"),
         ]
     )
-    assert reason == ("the key can trade",)
+    assert reason == ("密钥可以交易",)
     assert len(refused) == 7
 
 

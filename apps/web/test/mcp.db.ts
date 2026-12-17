@@ -461,7 +461,7 @@ describe("an identity that is no longer good", () => {
     const a = await identity();
     await revokeIdentity(HUMAN, a.id);
 
-    await expect(renewToken(HUMAN, a.id)).rejects.toThrow("revoked");
+    await expect(renewToken(HUMAN, a.id)).rejects.toThrow("没有这个 Agent，或它已吊销");
   });
 
   test("is refused without a token, with a made-up token, and with the token in the address", async () => {
@@ -1053,19 +1053,19 @@ describe("the console around the endpoint", () => {
       .name;
 
     await expect(createIdentity(HUMAN, { name: "n1", scopes: [], days: 30 })).rejects.toThrow(
-      "scopes",
+      "权限须从 read、propose、trade 中选至少一项",
     );
     await expect(
       createIdentity(HUMAN, { name: "n2", scopes: ["read", "approve"], days: 30 }),
-    ).rejects.toThrow("scopes");
+    ).rejects.toThrow("权限须从 read、propose、trade 中选至少一项");
     await expect(
       createIdentity(HUMAN, { name: taken, scopes: ["read"], days: 30 }),
-    ).rejects.toThrow("name");
+    ).rejects.toThrow(`名称 ${taken} 已被别的 Agent 用过`);
     await expect(createIdentity(HUMAN, { name: "n3", scopes: ["read"], days: 0 })).rejects.toThrow(
-      "expiry",
+      "有效期须为 1 到 365 的整数天数",
     );
     await expect(
       createIdentity(HUMAN, { name: "n4", scopes: ["read"], days: 366 }),
-    ).rejects.toThrow("expiry");
+    ).rejects.toThrow("有效期须为 1 到 365 的整数天数");
   });
 });

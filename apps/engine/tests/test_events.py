@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import json
+import re
+
+from arb.items.contracts import CONTRACTS
 from arb.obs import zh
 from arb.obs.events import EventFanout
 from arb.obs.metrics import Metrics
@@ -58,6 +62,20 @@ def test_a_dry_run_says_so_in_every_message() -> None:
 
 def test_unknown_text_passes_through_untranslated() -> None:
     assert zh.translate("something new") == "something new"
+
+
+def test_every_reason_the_contract_gives_for_a_dead_key_is_told_in_chinese() -> None:
+    codes = json.loads((CONTRACTS / "okx_key_errors.json").read_text())["codes"]
+    for code in codes.values():
+        told = zh.library_key_venue_refused("3ae51df61f2d", code["reason"])
+        assert told.startswith("🔑 密钥库只读密钥复查未通过，已停用 · 3ae51df61f2d\n")
+        assert not re.search(r"[a-z]{2}", told.split("\n")[1]), told
+
+
+def test_a_contract_problem_a_human_can_cause_is_told_in_chinese() -> None:
+    told = zh.library_key_refused("3ae51df61f2d", "subaccount uid 448811 belongs to Other-001")
+    assert told.endswith("\n子账户 UID 448811 已属于策略 Other-001")
+    assert zh.problem("keys: one key as both") == "交易密钥和只读密钥是同一把"
 
 
 def test_venue_text_is_escaped_so_it_cannot_break_the_markup() -> None:

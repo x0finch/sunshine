@@ -27,7 +27,7 @@ from arb.supervisor.agents import (
     ReadKeyCheck,
     check_registration,
 )
-from arb.supervisor.library import NO_ANSWER
+from arb.supervisor.intake import NO_ANSWER
 
 log = logging.getLogger(__name__)
 
@@ -228,7 +228,9 @@ class Decisions:
             if not verify(receipt, self._key) or body.get("prev") != self._prev:
                 self.broken = f"receipt {body.get('seq')} does not verify or follow the chain"
                 log.error(f"the signer's receipts: {self.broken}; no strategy runs")
-                self._alert(zh.receipts_broken(self.broken))
+                self._alert(
+                    zh.receipts_broken(f"回执 {body.get('seq')} 验签不通过，或接不上前一条")
+                )
                 return
             self._seq, self._prev = body["seq"], receipt["id"]
             if body.get("registration") and body.get("status") in DECISIONS:

@@ -82,7 +82,7 @@ class CommandPresses(HeldRequests):
     def refusal(self, row: SignedRow) -> str | None:
         strategy = strategy_of(row.body)
         if not self._put_live(strategy):
-            return f"{strategy} is not a strategy put live"
+            return f"{strategy} 不是已上线的策略"
         return None
 
     def act(self, row: SignedRow) -> str | None:

@@ -30,7 +30,7 @@ def ask(path: str, message: Any, timeout: float) -> Any:
         lines.write(message)
         answer = lines.read()
     if answer is None:
-        raise WireError("the connection closed before an answer")
+        raise WireError("平台没有应答就断开了连接")
     return answer
 
 

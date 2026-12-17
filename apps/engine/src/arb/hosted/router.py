@@ -65,7 +65,7 @@ class OrderRouter:
     def _refused(self, intent: OrderIntent, now: datetime) -> Rejection | None:
         if self._enabled():
             return None
-        rejection = Rejection("kill_switch", "TRADING_ENABLED is not true")
+        rejection = Rejection("kill_switch", "交易总开关未打开")
         self._store.record_risk_event(now, rejection.rule, rejection.detail, "rejected")
         self._events.refused(rejection.rule, intent, rejection.detail)
         return rejection
@@ -85,7 +85,7 @@ class OrderRouter:
     def reprice(self, order_id: str, intent: OrderIntent, now: datetime) -> Routed | Rejection:
         reprice = getattr(self._broker, "reprice", None)
         if reprice is None:
-            return Rejection("action", "this broker cannot reprice; cancel and open again")
+            return Rejection("action", "这条下单通道不能改价；请撤单后重新下单")
         rejection = self._refused(intent, now)
         if rejection is not None:
             return rejection

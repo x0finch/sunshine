@@ -25,6 +25,7 @@ from arb.hosted.desk import OWN_PREFIX
 from arb.hosted.router import Rejection, Routed
 from arb.items.broker import chain
 from arb.items.client import AT_VENUE, FINAL, ItemState, Written
+from arb.obs import zh
 from arb.orders import Instrument, Intent, OrderIntent, Position, Quote, new_request_id
 from arb.store.records import FillRecord, Store
 
@@ -109,7 +110,7 @@ class ForcedClose:
         if self.active:
             return
         self.reason = reason
-        self._say("start", f"forced close: {reason}", now)
+        self._say("start", f"开始平仓：{reason}", now)
         # What the strategy has working must not add to what is being closed.
         self._orders.cancel_all()
         self.tick(now)
@@ -131,7 +132,7 @@ class ForcedClose:
             return
         held = [p for p in self._view.positions() if p.size != 0]
         if not held:
-            self._events.alert(f"forced close done: {self.reason}")
+            self._events.alert(f"平仓完成：{self.reason}")
             self.reason, self._ended_at, self._said = None, None, {}
             return
         position = held[0]
@@ -148,7 +149,7 @@ class ForcedClose:
         if isinstance(routed, Rejection):
             self._say(
                 f"refused {routed.rule}",
-                f"forced close refused, will retry: {routed.rule}: {routed.detail}",
+                f"平仓单被拒绝，稍后重试：{zh.rule(routed.rule)}：{routed.detail}",
                 now,
             )
             self._ended_at = now
@@ -157,8 +158,8 @@ class ForcedClose:
             # Nothing reached the signer, so no receipt will ever end it: say what it would have
             # closed and end here, or the strategy's orders stay refused for good.
             self._events.alert(
-                f"forced close done (dry run, nothing placed): {self.reason}; would have "
-                f"closed {position.size} {position.instrument.instrument_id} at {price}"
+                f"平仓结束（演练，没有下单）：{self.reason}。本应平掉 "
+                f"{position.instrument.instrument_id} {position.size} 张，价格 {price}"
             )
             self.reason, self._ended_at, self._said = None, None, {}
             return
@@ -178,7 +179,7 @@ class ForcedClose:
         if said is not None and now - said < REMIND_EVERY:
             return
         self._said[key] = now
-        self._events.alert(text if said is None else f"still: {text}")
+        self._events.alert(text if said is None else f"仍未解决：{text}")
 
     def _reprice_if_moved(self, now: datetime) -> None:
         working = self._working
@@ -202,7 +203,7 @@ class ForcedClose:
         if isinstance(routed, Rejection):
             self._say(
                 f"reprice refused {routed.rule}",
-                f"forced close reprice refused: {routed.rule}: {routed.detail}",
+                f"平仓单改价被拒绝：{zh.rule(routed.rule)}：{routed.detail}",
                 now,
             )
             working.sent_at = now
@@ -279,7 +280,7 @@ class Guard:
     def _close_if_asked(self, now: datetime) -> None:
         if self.close_asked:
             self.close_asked = False
-            self.forced.start("the strategy's close command", now)
+            self.forced.start("策略的平仓命令", now)
 
     def _announce_fills(self, now: datetime) -> None:
         """Each new fill the receipts show, recorded and reported once.
@@ -349,7 +350,7 @@ class Guard:
         if kind == "cancel":
             return None
         if self.forced.reason is not None:
-            return f"the warden is closing the position ({self.forced.reason})"
+            return f"平台正在平仓（{self.forced.reason}）"
         if kind == "open" and self.paused:
-            return "this strategy's opens are paused"
+            return "这个策略已暂停开仓"
         return None

@@ -222,7 +222,7 @@ def test_what_became_of_each_press_is_recorded_for_the_console(w: World) -> None
     p.tick()
     assert w.outcomes.rows == [
         (applied, STRATEGY, "applied", None),
-        (refused, STRATEGY, "refused", f"{STRATEGY} is not a strategy put live"),
+        (refused, STRATEGY, "refused", f"{STRATEGY} 不是已上线的策略"),
         (undone, STRATEGY, "undone", None),
         (expired, STRATEGY, "expired", None),
     ]
@@ -256,9 +256,7 @@ def test_a_press_that_failed_until_it_expired_is_recorded_as_expired_with_what_f
     p.tick()
     w.later(timedelta(seconds=30))
     p.tick()
-    assert w.outcomes.rows == [
-        (rid, STRATEGY, "expired", "could not be carried out: main database unreachable")
-    ]
+    assert w.outcomes.rows == [(rid, STRATEGY, "expired", "未能执行：main database unreachable")]
     # Ended once: nothing more happens to it.
     w.presses.failing = 0
     w.later()

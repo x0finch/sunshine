@@ -470,6 +470,10 @@ describe("a human rejecting what waits on the approvals page", () => {
       403,
       "a human rejected this item",
     ]);
+    // The page is told in Chinese what an agent is told in English.
+    await expect(console_.approve({ item, assertion: ASSERTION })).rejects.toMatchObject({
+      shown: "这张单已被拒绝",
+    });
     expect(await items("SELECT 1 FROM approvals WHERE item = $1", [item])).toEqual([]);
     const read = await console_.agentOrder("agent-r", strategy, requestId);
     expect(read).toMatchObject({ status: "rejected_by_human", order_id: item });

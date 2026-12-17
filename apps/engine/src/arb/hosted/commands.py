@@ -91,7 +91,7 @@ class Commands:
         panel = message.get("panel")
         problems = panel_problems(panel)
         if problems:
-            return _refused(f"not a panel: {problems[0]}")
+            return _refused(f"不是合格的命令面板：{problems[0]}")
         assert isinstance(panel, dict)
         if panel != self._published:
             try:
@@ -123,7 +123,7 @@ class Commands:
         report = message.get("report")
         problems = report_problems(report)
         if problems:
-            return _refused(f"not a report: {problems[0]}")
+            return _refused(f"不是合格的报告：{problems[0]}")
         assert isinstance(report, dict)
         try:
             self._tables.publish_report(report, self._clock())
@@ -134,10 +134,10 @@ class Commands:
     def answer(self, message: dict[str, Any]) -> dict[str, Any]:
         request, reply = message.get("request"), message.get("reply")
         if not isinstance(request, str):
-            return _refused("an answer names the press's request")
+            return _refused("回应须写明是哪次按键的请求")
         problems = reply_problems(reply)
         if problems:
-            return _refused(f"not a reply: {problems[0]}")
+            return _refused(f"不是合格的回应：{problems[0]}")
         assert isinstance(reply, dict)
         try:
             self._tables.answer(request, reply)
@@ -150,7 +150,7 @@ class Commands:
         if "paused" in message:
             paused = message["paused"]
             if not isinstance(paused, bool):
-                return _refused("paused is true or false")
+                return _refused("paused 须为 true 或 false")
             try:
                 self._tables.set_paused(paused)
             except Exception as e:
@@ -206,5 +206,5 @@ def _refused(detail: str) -> dict[str, Any]:
 
 def _unavailable(e: Exception) -> dict[str, Any]:
     log.warning(f"commands: the main database did not answer: {e!r}")
-    detail = f"the main database did not answer ({type(e).__name__})"
+    detail = f"主数据库没有应答（{type(e).__name__}）"
     return {"error": "unavailable", "detail": detail}

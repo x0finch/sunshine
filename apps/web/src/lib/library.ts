@@ -13,6 +13,27 @@ export type Holder = "signer" | "supervisor";
 
 export const ROLE_OF: Record<Holder, Role> = { signer: "trade", supervisor: "read" };
 
+// The reason a holder gives for each OKX answer that rules a key out, stored as the contract
+// spells it (contracts/okx_key_errors.json) and said in Chinese here. Every other reason a
+// holder writes is Chinese already.
+const KEY_REASON: Record<string, string> = {
+  "OKX blocked the key's account": "OKX 封禁了密钥所属的账户",
+  "OKX says the key's account does not exist": "OKX 说密钥所属的账户不存在",
+  "OKX froze the key": "OKX 冻结了这把密钥",
+  "the key is not for this OKX environment (live or demo)":
+    "密钥不属于这个 OKX 环境（实盘或模拟盘）",
+  "OKX says the key's passphrase is wrong": "OKX 说密钥的口令不对",
+  "the key's IP whitelist does not admit this machine": "密钥的 IP 白名单不包含这台机器",
+  "OKX does not know the key": "OKX 不认识这把密钥",
+  "OKX says the key's secret does not sign": "OKX 说密钥的私钥签名无效",
+  "OKX says the key does not exist": "OKX 说这把密钥不存在",
+  "OKX says the key may not read its account": "OKX 说这把密钥无权读取账户",
+};
+
+/** Why a holder refused a key or took it out of use, as the page says it. */
+export const keyReason = (reason: string | null): string | undefined =>
+  reason === null ? undefined : (KEY_REASON[reason] ?? reason);
+
 /**
  * One library key: what its holder last reported, under the name the human gave it here, if any.
  * `pending` is a key the human added that its holder has not reported on yet.

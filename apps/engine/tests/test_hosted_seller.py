@@ -391,7 +391,7 @@ def test_a_failed_read_of_the_venue_is_never_taken_as_flat_and_is_tried_again(
     seller: Seller,
 ) -> None:
     seller.warden.positions.append(_short(seller, "-3"))
-    seller.warden.unread = "the account could not be read (ReadTimeout)"
+    seller.warden.unread = "读不到交易所账户（ReadTimeout）"
     node = seller.start()
     seller.wait(lambda: "the venue's positions are not known" in node.tail(200))
     time.sleep(5)

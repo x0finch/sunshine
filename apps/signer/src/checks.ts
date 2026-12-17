@@ -6,6 +6,7 @@ import { verify } from "./codec.ts";
 import type { Sealed } from "./codec.ts";
 import { errors, isItem } from "./schema.ts";
 import type { Env, ItemBody } from "./types.ts";
+import { envName } from "./zh.ts";
 
 export interface Registration {
   /** Registered with the human's passkey-signed enable; the item store's word is not enough. */
@@ -45,36 +46,36 @@ export type CheckResult =
 const reject = (reason: string): CheckResult => ({ ok: false, reason, spent: false });
 const spend = (reason: string): CheckResult => ({ ok: false, reason, spent: true });
 
-export const RETIRED = "versions 1 and 2 are retired: an item is version 3";
+export const RETIRED = "第 1、2 版已停用：订单须为第 3 版";
 
 export function checkItem(raw: unknown, ctx: CheckContext): CheckResult {
   const version = (raw as { body?: { version?: unknown } } | null)?.body?.version;
   if (version === 1 || version === 2) return reject(RETIRED);
-  if (!isItem(raw)) return reject(`schema: ${errors(isItem)}`);
+  if (!isItem(raw)) return reject(`格式不对：${errors(isItem)}`);
   const item = raw;
   const body = item.body;
   const reg = ctx.registration(body.strategy);
-  if (reg === undefined) return reject(`strategy ${body.strategy} is not registered`);
-  if (!verify(item, reg.publicKey)) return reject("signature or id does not match");
-  if (body.nonce !== reg.nextNonce) return reject(`nonce ${body.nonce}, expected ${reg.nextNonce}`);
+  if (reg === undefined) return reject(`策略 ${body.strategy} 未启用`);
+  if (!verify(item, reg.publicKey)) return reject("签名或编号不对");
+  if (body.nonce !== reg.nextNonce) return reject(`序号是 ${body.nonce}，应为 ${reg.nextNonce}`);
   // From here on the nonce is spent: the strategy signed it and has moved past it.
   const first = ctx.requestUsedBy(body.strategy, body.request_id);
   if (first !== undefined && first !== item.id) {
-    return spend(`request id ${body.request_id} was used before, by item ${first}`);
+    return spend(`请求编号 ${body.request_id} 已被订单 ${first} 用过`);
   }
   if (body.env !== reg.env) {
-    return spend(`item is for ${body.env}, ${body.strategy} is enabled for ${reg.env}`);
+    return spend(`订单是${envName(body.env)}的，${body.strategy} 启用的是${envName(reg.env)}`);
   }
-  if (Date.parse(body.expires_at) <= ctx.now.getTime()) return spend("expired");
+  if (Date.parse(body.expires_at) <= ctx.now.getTime()) return spend("已过期");
   const action = body.action;
   if (action.kind === "open" || action.kind === "close") return { ok: true, item };
   const parent = ctx.parent(action.parent);
-  if (parent === undefined) return spend(`parent ${action.parent} is unknown`);
-  if (parent.strategy !== body.strategy) return spend("parent belongs to another strategy");
+  if (parent === undefined) return spend(`找不到原单 ${action.parent}`);
+  if (parent.strategy !== body.strategy) return spend("原单属于另一个策略");
   // A cancel withdraws an item that still waits for approval.
   if (action.kind === "cancel" && parent.waiting) return { ok: true, item };
-  if (!parent.approved) return spend("parent was never approved");
-  if (!parent.live) return spend("parent has no live order");
+  if (!parent.approved) return spend("原单从未获批准");
+  if (!parent.live) return spend("原单在交易所没有挂单");
   return { ok: true, item };
 }
 

@@ -174,7 +174,7 @@ def test_a_crashed_process_restarts_after_its_backoff_and_backs_off_further_each
     stored = loop.tables.current[SID]
     assert stored.restart_at == loop.now[0] + timedelta(seconds=5)
     assert loop.tables.moves[-1].detail == f"{SID}/warden exited with 1"
-    assert loop.told == [f"⚠️ <b>{SID}</b> 进程退出（{SID}/warden exited with 1），5 秒后重启"]
+    assert loop.told == [f"⚠️ <b>{SID}</b> 进程退出（{SID}/warden 退出，退出码 1），5 秒后重启"]
     loop.later(4)
     assert loop.tick() == "restarting"
     assert loop.take_calls() == []
@@ -229,6 +229,9 @@ def test_a_strategy_this_machine_refuses_to_start_backs_off_instead_of_waiting_f
     # Nothing runs, so no heartbeat will come: the refusal is told as an exit.
     assert loop.tick() == "restarting"
     assert loop.tables.moves[-1].detail == "not started: hosted mode refused: no cgroups"
+    assert loop.told == [
+        f"⚠️ <b>{SID}</b> 进程退出（未启动：本机不能隔离托管代码：no cgroups），5 秒后重启"
+    ]
     loop.later(5)
     assert loop.tick() == "starting"
     assert loop.tick() == "restarting"

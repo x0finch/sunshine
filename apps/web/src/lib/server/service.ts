@@ -51,19 +51,31 @@ export type Status = 400 | 403 | 404;
 
 export type { StrategyName } from "./manifests.ts";
 
-/** A request refused, with what the caller may be told. */
+/**
+ * A request refused, with what the caller may be told: `message` an agent, in English, and
+ * `shown` the human on the console, in Chinese. A refusal only a malformed call can meet has
+ * no words of its own for the human.
+ */
 export class Refusal extends Error {
   readonly status: Status;
+  readonly shown: string;
 
-  constructor(status: Status, message: string) {
+  constructor(status: Status, message: string, shown = "请求被拒绝，未执行") {
     super(message);
     this.status = status;
+    this.shown = shown;
   }
 }
 
-const bad = (m: string) => new Refusal(400, m);
-const forbidden = (m: string) => new Refusal(403, m);
-const notFound = (m: string) => new Refusal(404, `not found: ${m}`);
+const bad = (m: string, shown?: string) => new Refusal(400, m, shown);
+const forbidden = (m: string, shown?: string) => new Refusal(403, m, shown);
+const notFound = (m: string) => new Refusal(404, `not found: ${m}`, `找不到 ${m}`);
+
+const ROLE = { trade: "交易密钥", read: "只读密钥" } as const;
+
+/** A contract problem a human's enable can meet, as the console says it. */
+const takenText = (problem: string) =>
+  problem.replace(/^subaccount uid (\S+) belongs to (.+)$/, "子账户 UID $1 已属于策略 $2");
 
 const HASH = /^[0-9a-f]{64}$/;
 const STRATEGY_ID = /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/;
@@ -102,7 +114,7 @@ const object = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
 function hash(value: unknown): string {
-  if (typeof value !== "string" || !HASH.test(value)) throw bad("bad hash");
+  if (typeof value !== "string" || !HASH.test(value)) throw bad("bad hash", "哈希格式不对");
   return value;
 }
 
@@ -112,12 +124,12 @@ export function agentId(value: unknown): string {
 }
 
 export function assertion(value: unknown): Assertion {
-  if (!object(value)) throw bad("missing assertion");
+  if (!object(value)) throw bad("missing assertion", "缺少通行密钥签名");
   const clean = {} as Assertion;
   for (const f of ASSERTION_FIELDS) {
     const v = value[f];
     if (typeof v !== "string" || v === "" || v.length > MAX_FIELD) {
-      throw bad(`bad assertion field ${f}`);
+      throw bad(`bad assertion field ${f}`, "通行密钥签名格式不对");
     }
     clean[f] = v;
   }
@@ -127,9 +139,13 @@ export function assertion(value: unknown): Assertion {
 /** The human's optional reason for a rejection: trimmed, and null when there is none. */
 export function rejectionReason(value: unknown): string | null {
   if (value === undefined || value === null) return null;
-  if (typeof value !== "string") throw bad("bad reason");
+  if (typeof value !== "string") throw bad("bad reason", "拒绝理由格式不对");
   const reason = value.trim();
-  if (reason.length > MAX_REASON) throw bad(`reason: more than ${MAX_REASON} characters`);
+  if (reason.length > MAX_REASON)
+    throw bad(
+      `reason: more than ${MAX_REASON} characters`,
+      `拒绝理由不能超过 ${MAX_REASON} 个字符`,
+    );
   return reason === "" ? null : reason;
 }
 
@@ -592,10 +608,10 @@ export class ConsoleService {
    * still holds it. Only an order the signer still holds can be undone here.
    */
   async undoApproval(item: unknown, by: string): Promise<void> {
-    if (typeof item !== "string" || !HASH.test(item)) throw bad("bad item id");
-    if (by.trim() === "") throw bad("an undo names who undid it");
+    if (typeof item !== "string" || !HASH.test(item)) throw bad("bad item id", "订单 ID 格式不对");
+    if (by.trim() === "") throw bad("an undo names who undid it", "撤销须写明是谁撤销的");
     if (!(await this.t.heldItems()).some((h) => h.id === item)) {
-      throw bad("this order is no longer in its hold");
+      throw bad("this order is no longer in its hold", "这张单已不在等待期内");
     }
     await this.t.insertUndo(item, by);
   }
@@ -606,7 +622,7 @@ export class ConsoleService {
    * estimates it, and the strategy it belongs to as a person names it.
    */
   async order(item: string, now: Date = new Date()): Promise<OrderStory | null> {
-    if (!HASH.test(item)) throw bad("bad item id");
+    if (!HASH.test(item)) throw bad("bad item id", "订单 ID 格式不对");
     const found = await this.t.item(item);
     if (found === null) return null;
     const [[refused], receipts, held, approved] = await Promise.all([
@@ -644,7 +660,7 @@ export class ConsoleService {
 
   /** An item waiting for approval, or one the human rejected; null for anything else. */
   async getPending(item: string): Promise<ReviewedItem | null> {
-    if (!HASH.test(item)) throw bad("bad item id");
+    if (!HASH.test(item)) throw bad("bad item id", "订单 ID 格式不对");
     const [refused] = await this.t.rejections("item", [item]);
     if (refused !== undefined) {
       const found = await this.t.item(item);
@@ -674,14 +690,14 @@ export class ConsoleService {
   }
 
   async approve(payload: unknown): Promise<void> {
-    if (!object(payload)) throw bad("expected an object");
+    if (!object(payload)) throw bad("expected an object", "请求格式不对");
     const item = payload.item;
-    if (typeof item !== "string" || !HASH.test(item)) throw bad("bad item id");
+    if (typeof item !== "string" || !HASH.test(item)) throw bad("bad item id", "订单 ID 格式不对");
     const clean = assertion(payload.assertion);
-    if (await this.t.approved(item)) throw bad("already approved");
+    if (await this.t.approved(item)) throw bad("already approved", "已批准过");
     const found = await this.getPending(item);
     if (found === null) throw notFound(item);
-    if (found.rejected !== null) throw forbidden("a human rejected this item");
+    if (found.rejected !== null) throw forbidden("a human rejected this item", "这张单已被拒绝");
     await this.t.insertApproval(item, clean);
   }
 
@@ -691,16 +707,16 @@ export class ConsoleService {
    * once anything was decided about it.
    */
   async rejectItem(user: string, payload: unknown): Promise<void> {
-    if (!object(payload)) throw bad("expected an object");
+    if (!object(payload)) throw bad("expected an object", "请求格式不对");
     const item = payload.item;
-    if (typeof item !== "string" || !HASH.test(item)) throw bad("bad item id");
+    if (typeof item !== "string" || !HASH.test(item)) throw bad("bad item id", "订单 ID 格式不对");
     const reason = rejectionReason(payload.reason);
-    if (await this.t.approved(item)) throw bad("already approved");
+    if (await this.t.approved(item)) throw bad("already approved", "已批准过");
     const found = await this.getPending(item);
     if (found === null) throw notFound(item);
-    if (found.rejected !== null) throw bad("already rejected");
+    if (found.rejected !== null) throw bad("already rejected", "已拒绝过");
     if (!(await this.t.insertRejection("item", item, reason, user))) {
-      throw bad("already rejected");
+      throw bad("already rejected", "已拒绝过");
     }
   }
 
@@ -710,27 +726,28 @@ export class ConsoleService {
    * approval of it is with the signer, or when nothing asks for it.
    */
   async rejectManifest(user: string, payload: unknown): Promise<void> {
-    if (!object(payload)) throw bad("expected an object");
+    if (!object(payload)) throw bad("expected an object", "请求格式不对");
     const h = payload.manifest;
-    if (typeof h !== "string" || !HASH.test(h)) throw bad("bad manifest hash");
+    if (typeof h !== "string" || !HASH.test(h))
+      throw bad("bad manifest hash", "策略描述哈希格式不对");
     const reason = rejectionReason(payload.reason);
     const stored = await this.t.manifest(h);
     const s = stored === null ? null : await this.strategy(stored.strategy);
     if (stored === null || s === null || s.kind !== "agent") throw notFound(h);
-    if (await this.rejectedManifest(h)) throw bad("already rejected");
+    if (await this.rejectedManifest(h)) throw bad("already rejected", "已拒绝过");
     const waiting = (await this.enableRequests()).some(
       (r) => r.strategy === s.id && r.manifest === h && !r.live && r.latest && !r.rejected,
     );
-    if (!waiting) throw bad("no request waits for this version");
+    if (!waiting) throw bad("no request waits for this version", "这个版本没有待审核的请求");
     const signed = registrationFact(await this.t.latestRegistration(s.id));
     // A passkey approval the signer has not refused or undone goes ahead whatever the console
     // says: the version is decided.
     const ahead = signed?.decision == null || ["held", "applied"].includes(signed.decision.status);
     if (signed?.action === "enable" && signed.manifest === h && ahead) {
-      throw bad("already approved");
+      throw bad("already approved", "已批准过");
     }
     if (!(await this.t.insertRejection("manifest", h, reason, user))) {
-      throw bad("already rejected");
+      throw bad("already rejected", "已拒绝过");
     }
   }
 
@@ -740,29 +757,35 @@ export class ConsoleService {
    * other enabled strategy trades on.
    */
   async register(payload: unknown): Promise<void> {
-    if (!object(payload)) throw bad("expected an object");
+    if (!object(payload)) throw bad("expected an object", "请求格式不对");
     const registration = payload.registration;
     const clean = assertion(payload.assertion);
     const body = object(registration) ? registration.body : undefined;
     if (!object(body) || body.version !== 3) {
-      throw bad("this version is retired: an enable names the strategy's env and two keys");
+      throw bad(
+        "this version is retired: an enable names the strategy's env and two keys",
+        "这个版本的请求格式已停用：启用须写明环境和两把密钥",
+      );
     }
     const problems = registrationProblems(registration);
-    if (problems.length > 0) throw bad(`not a registration: ${problems[0]}`);
+    if (problems.length > 0)
+      throw bad(`not a registration: ${problems[0]}`, `启用或停用请求格式不对：${problems[0]}`);
     const r = registration as { id: string; body: RegistrationBody };
     const all = await this.t.strategies();
     const s = all.find((x) => x.id === r.body.strategy) ?? null;
     if (s === null || s.kind !== "agent") throw notFound(r.body.strategy);
     if (r.body.action === "enable") {
       if (r.body.item_public_key !== s.itemPublicKey) {
-        throw bad("item key does not match the strategy's");
+        throw bad("item key does not match the strategy's", "订单签名公钥与策略的不一致");
       }
       const h = manifestHash(r.body.manifest);
-      if (await this.rejectedManifest(h)) throw forbidden("a human rejected this version");
+      if (await this.rejectedManifest(h))
+        throw forbidden("a human rejected this version", "这个版本已被拒绝");
       const versions = (await this.versions()).get(s.id) ?? [];
       if (versions.includes(h) && versions.at(-1) !== h) {
         throw forbidden(
           `v${versions.indexOf(h) + 1} was overtaken by v${versions.length}: only the newest version may be enabled`,
+          `v${versions.indexOf(h) + 1} 已被 v${versions.length} 取代：只能启用最新版本`,
         );
       }
       const stored = await this.t.manifest(h);
@@ -771,7 +794,7 @@ export class ConsoleService {
         stored.strategy !== s.id ||
         canonicalize(stored.body) !== canonicalize(r.body.manifest)
       ) {
-        throw bad("manifest is not the one stored");
+        throw bad("manifest is not the one stored", "策略描述与存档的不一致");
       }
       const held = Object.fromEntries(
         all
@@ -779,7 +802,7 @@ export class ConsoleService {
           .map((x) => [x.id, x.subaccountUid as string]),
       );
       const taken = subaccountUidProblem(r.body, held);
-      if (taken !== null) throw bad(taken);
+      if (taken !== null) throw bad(taken, takenText(taken));
       const keys = await this.t.libraryKeys();
       const enable = r.body;
       for (const [role, holder] of [
@@ -787,16 +810,23 @@ export class ConsoleService {
         ["read", "supervisor"],
       ] as const) {
         const k = keys.find((x) => x.holder === holder && x.keyId === enable.keys[role]);
-        if (k === undefined || k.state !== "stored") throw bad(`${role} key: not in the library`);
+        if (k === undefined || k.state !== "stored")
+          throw bad(`${role} key: not in the library`, `${ROLE[role]}不在密钥库里`);
         if (k.uid !== r.body.subaccount_uid) {
-          throw bad(`${role} key: not of subaccount uid ${r.body.subaccount_uid}`);
+          throw bad(
+            `${role} key: not of subaccount uid ${r.body.subaccount_uid}`,
+            `${ROLE[role]}不属于子账户 UID ${r.body.subaccount_uid}`,
+          );
         }
         if (k.bound !== null && k.bound.strategy !== s.id) {
-          throw bad(`${role} key: serves ${k.bound.strategy}`);
+          throw bad(
+            `${role} key: serves ${k.bound.strategy}`,
+            `${ROLE[role]}正在给 ${k.bound.strategy} 用`,
+          );
         }
       }
     } else if (r.body.manifest_hash !== s.approvedHash) {
-      throw bad("names a manifest that is not the live one");
+      throw bad("names a manifest that is not the live one", "写的策略描述不是正在运行的那一版");
     }
     await this.t.insertRegistration(r.id, s.id, r.body as unknown as Json, clean);
   }
@@ -815,14 +845,17 @@ export class ConsoleService {
    * the one shown; the signer verifies the passkey and checks the state again.
    */
   async resume(payload: unknown): Promise<void> {
-    if (!object(payload)) throw bad("expected an object");
+    if (!object(payload)) throw bad("expected an object", "请求格式不对");
     const clean = assertion(payload.assertion);
     const problems = resumeProblems(payload.resume);
-    if (problems.length > 0) throw bad(`not a resume: ${problems[0]}`);
+    if (problems.length > 0)
+      throw bad(`not a resume: ${problems[0]}`, `恢复请求格式不对：${problems[0]}`);
     const r = payload.resume as { id: string; body: ResumeBody };
     const now = await this.t.signerStatus();
-    if (now?.state !== "tighten_only") throw bad("the signer is not in tighten-only");
-    if (now.reason !== r.body.seen) throw bad("the state has changed since");
+    if (now?.state !== "tighten_only")
+      throw bad("the signer is not in tighten-only", "签名机不在只减仓状态");
+    if (now.reason !== r.body.seen)
+      throw bad("the state has changed since", "签名机的状态已变，请刷新后再试");
     await this.t.insertResume(r.id, r.body.target, r.body as unknown as Json, clean);
   }
 
@@ -850,10 +883,11 @@ export class ConsoleService {
    * supervisor verifies the passkey and holds the press before the strategy gets it.
    */
   async commandRequest(payload: unknown): Promise<void> {
-    if (!object(payload)) throw bad("expected an object");
+    if (!object(payload)) throw bad("expected an object", "请求格式不对");
     const clean = assertion(payload.assertion);
     const problems = commandRequestProblems(payload.request);
-    if (problems.length > 0) throw bad(`not a command request: ${problems[0]}`);
+    if (problems.length > 0)
+      throw bad(`not a command request: ${problems[0]}`, `命令请求格式不对：${problems[0]}`);
     const r = payload.request as { id: string; body: CommandRequestBody };
     await this.liveStrategy(r.body.strategy);
     const panel = (await this.t.panel(r.body.strategy)) ?? DEFAULT_PANEL;
@@ -861,7 +895,11 @@ export class ConsoleService {
     const declared = [...DEFAULT_PANEL.defaults, ...panel.defaults, ...panel.commands].some(
       (c) => c.command === r.body.command,
     );
-    if (!declared) throw bad(`${r.body.strategy} has no command ${r.body.command}`);
+    if (!declared)
+      throw bad(
+        `${r.body.strategy} has no command ${r.body.command}`,
+        `${r.body.strategy} 没有命令 ${r.body.command}`,
+      );
     await this.t.insertCommandRequest(r.id, r.body.strategy, r.body as unknown as Json, clean);
   }
 
@@ -871,15 +909,16 @@ export class ConsoleService {
    */
   async undoRequest(request: unknown, by: string): Promise<void> {
     if (typeof request !== "string" || !/^[0-9a-f]{64}$/.test(request)) {
-      throw bad("not a request id");
+      throw bad("not a request id", "请求 ID 格式不对");
     }
-    if (by.trim() === "") throw bad("an undo names who undid it");
+    if (by.trim() === "") throw bad("an undo names who undid it", "撤销须写明是谁撤销的");
     await this.t.insertUndo(request, by);
   }
 
   private async liveStrategy(id: string): Promise<void> {
     const s = await this.strategy(id);
-    if (s === null || s.kind !== "agent" || !s.enabled) throw bad(`${id} is not a live strategy`);
+    if (s === null || s.kind !== "agent" || !s.enabled)
+      throw bad(`${id} is not a live strategy`, `${id} 不是已上线的策略`);
   }
 
   // The key library --------------------------------------------------------------------------
@@ -898,18 +937,20 @@ export class ConsoleService {
    * empty name takes the name away; the key then shows its note at OKX, else its fingerprint.
    */
   async renameLibraryKey(user: string, payload: unknown): Promise<void> {
-    if (!object(payload)) throw bad("expected an object");
+    if (!object(payload)) throw bad("expected an object", "请求格式不对");
     const { keyId, holder } = payload;
-    if (typeof keyId !== "string" || !/^[0-9a-f]{64}$/.test(keyId)) throw bad("not a key id");
-    if (holder !== "signer" && holder !== "supervisor") throw bad("not a holder");
+    if (typeof keyId !== "string" || !/^[0-9a-f]{64}$/.test(keyId))
+      throw bad("not a key id", "密钥 ID 格式不对");
+    if (holder !== "signer" && holder !== "supervisor") throw bad("not a holder", "密钥持有方不对");
     await this.t.renameLibraryKey(keyId, holder, labelOf(payload.name), user);
   }
 
   /** A sub-account named on the key library page: this console's label only. */
   async nameSubaccount(user: string, payload: unknown): Promise<void> {
-    if (!object(payload)) throw bad("expected an object");
+    if (!object(payload)) throw bad("expected an object", "请求格式不对");
     const { uid } = payload;
-    if (typeof uid !== "string" || !/^[0-9]{1,32}$/.test(uid)) throw bad("not a sub-account uid");
+    if (typeof uid !== "string" || !/^[0-9]{1,32}$/.test(uid))
+      throw bad("not a sub-account uid", "子账户 UID 格式不对");
     await this.t.nameSubaccount(uid, labelOf(payload.name), user);
   }
 
@@ -920,13 +961,15 @@ export class ConsoleService {
    * name is this console's label for the key and goes nowhere else.
    */
   async addLibraryKey(user: string, payload: unknown): Promise<void> {
-    if (!object(payload)) throw bad("expected an object");
+    if (!object(payload)) throw bad("expected an object", "请求格式不对");
     const clean = assertion(payload.assertion);
     const name = labelOf(payload.name ?? "");
     const problems = libraryKeyProblems(payload.request);
-    if (problems.length > 0) throw bad(`not a library key request: ${problems[0]}`);
+    if (problems.length > 0)
+      throw bad(`not a library key request: ${problems[0]}`, `密钥库请求格式不对：${problems[0]}`);
     const r = payload.request as LibraryKeyRequest;
-    if (r.body.action !== "add" || !("envelope" in r)) throw bad("only an add is taken here");
+    if (r.body.action !== "add" || !("envelope" in r))
+      throw bad("only an add is taken here", "这里只接受添加密钥");
     await this.t.insertKeyRequest(
       r.id,
       "library",
@@ -1032,6 +1075,7 @@ export class ConsoleService {
     if ((await this.t.storedBy(agent)) >= this.limits.maxStored) {
       throw forbidden(
         `this agent has stored ${this.limits.maxStored} versions, the most it may; ask a human to raise AGENT_MAX_STORED`,
+        `已存的版本数已到上限 ${this.limits.maxStored} 个（AGENT_MAX_STORED）`,
       );
     }
   }
@@ -1039,7 +1083,8 @@ export class ConsoleService {
   async submitBundle(agent: string, payload: unknown) {
     const bundle = object(payload) ? payload.bundle : undefined;
     const problems = bundleProblems(bundle);
-    if (problems.length > 0) throw bad(`not a code bundle: ${problems[0]}`);
+    if (problems.length > 0)
+      throw bad(`not a code bundle: ${problems[0]}`, `代码包格式不对：${problems[0]}`);
     const h = bundleHash(bundle as CodeBundle);
     if (!(await this.t.submitted("code_bundle", h, agent))) await this.room(agent);
     await this.t.insertContent("code_bundle", h, bundle as Json, agent);
@@ -1052,14 +1097,15 @@ export class ConsoleService {
    * enables it.
    */
   async submitManifest(agent: string, payload: unknown) {
-    if (!object(payload)) throw bad("expected an object");
+    if (!object(payload)) throw bad("expected an object", "请求格式不对");
     const problems = manifestProblems(payload.manifest);
-    if (problems.length > 0) throw bad(`not a manifest: ${problems[0]}`);
+    if (problems.length > 0)
+      throw bad(`not a manifest: ${problems[0]}`, `策略描述格式不对：${problems[0]}`);
     const m = payload.manifest as Manifest;
     const all = await this.t.strategies();
     const existing = all.find((s) => s.id === m.id) ?? null;
     if (existing !== null && (existing.kind !== "agent" || existing.agent !== agent)) {
-      throw forbidden(`strategy id ${m.id} is taken`);
+      throw forbidden(`strategy id ${m.id} is taken`, `策略 ID ${m.id} 已被占用`);
     }
     if (
       existing === null &&
@@ -1067,18 +1113,19 @@ export class ConsoleService {
     ) {
       throw forbidden(
         `this agent has ${this.limits.maxStrategies} strategies, the most it may; ask a human to raise AGENT_MAX_STRATEGIES`,
+        `策略数量已到上限 ${this.limits.maxStrategies} 个（AGENT_MAX_STRATEGIES）`,
       );
     }
     const h = manifestHash(m);
     if ((await this.t.manifest(h)) === null) await this.room(agent);
     if (isHosted(m) && !(await this.t.submitted("code_bundle", m.code?.hash ?? "", agent))) {
-      throw bad("code: submit the code bundle first");
+      throw bad("code: submit the code bundle first", "须先提交代码包");
     }
     if (existing === null) {
       await this.t.createAgentStrategy(m.id, agent);
       const created = await this.strategy(m.id);
       if (created === null || created.agent !== agent)
-        throw forbidden(`strategy id ${m.id} is taken`);
+        throw forbidden(`strategy id ${m.id} is taken`, `策略 ID ${m.id} 已被占用`);
     }
     await this.t.insertManifest(h, m.id, m as unknown as Json, agent);
     return { hash: h };
@@ -1086,21 +1133,28 @@ export class ConsoleService {
 
   /** Ask a human to look at a manifest; this enables nothing. */
   async requestEnable(agent: string, payload: unknown) {
-    if (!object(payload)) throw bad("expected an object");
+    if (!object(payload)) throw bad("expected an object", "请求格式不对");
     const { strategy, manifest } = payload;
     if (
       typeof strategy !== "string" ||
       !STRATEGY_ID.test(strategy) ||
       typeof manifest !== "string"
     ) {
-      throw bad("expected strategy and manifest");
+      throw bad("expected strategy and manifest", "请求须写明策略和策略描述");
     }
     const s = await this.owned(strategy, agent);
     const stored = await this.t.manifest(hash(manifest));
     if (stored === null || stored.strategy !== s.id) throw notFound(manifest);
-    if (!current(stored.body)) throw bad("this manifest's format is retired; submit a new one");
+    if (!current(stored.body))
+      throw bad(
+        "this manifest's format is retired; submit a new one",
+        "这个策略描述的格式已停用，请提交新的",
+      );
     if (await this.rejectedManifest(manifest as string)) {
-      throw forbidden("a human rejected this version; submit a new one to be reviewed");
+      throw forbidden(
+        "a human rejected this version; submit a new one to be reviewed",
+        "这个版本已被拒绝，请提交新版本再审核",
+      );
     }
     await this.t.insertEnableRequest(s.id, manifest, agent);
     return { strategy: s.id, manifest };
@@ -1192,8 +1246,8 @@ export class ConsoleService {
 
 /** A console label: trimmed, at most 64 characters; empty is none. */
 function labelOf(raw: unknown): string | null {
-  if (typeof raw !== "string") throw bad("a name is text");
+  if (typeof raw !== "string") throw bad("a name is text", "名称须为文本");
   const name = raw.trim();
-  if (name.length > 64) throw bad("a name is at most 64 characters");
+  if (name.length > 64) throw bad("a name is at most 64 characters", "名称最多 64 个字符");
   return name === "" ? null : name;
 }

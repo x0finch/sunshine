@@ -78,8 +78,15 @@ def _socket() -> str:
 def _ask(message: dict[str, Any]) -> dict[str, Any]:
     answer = ask(_socket(), message, ANSWER_SECS)
     if not isinstance(answer, dict):
-        raise RuntimeError("the warden's answer is not an object")
+        raise RuntimeError("平台的应答格式不对")
     return answer
+
+
+def _why(answer: dict[str, Any], otherwise: str = "平台没有照办") -> str:
+    """Why the warden did not do what was asked, in words a strategy can pass on to the human."""
+    if answer.get("detail"):
+        return str(answer["detail"])
+    return f"平台出错（{answer['error']}）" if answer.get("error") else otherwise
 
 
 class MemoryUnavailable(Exception):
@@ -90,7 +97,7 @@ def recall(key: str) -> str | None:
     """What this strategy remembered under `key`, or None; raises when it cannot be told."""
     answer = _ask({"op": "state", "key": key})
     if "error" in answer or answer.get("status") == "refused":
-        raise MemoryUnavailable(str(answer.get("detail") or answer.get("error")))
+        raise MemoryUnavailable(_why(answer))
     value = answer.get("value")
     return value if isinstance(value, str) else None
 
@@ -99,7 +106,7 @@ def remember(key: str, value: str | None) -> None:
     """Keep `value` under `key` across restarts (None forgets it); raises when not kept."""
     answer = _ask({"op": "state", "key": key, "value": value})
     if not answer.get("stored"):
-        raise MemoryUnavailable(str(answer.get("detail") or answer.get("error")))
+        raise MemoryUnavailable(_why(answer))
 
 
 def notify(text: str) -> bool:
@@ -119,7 +126,7 @@ def account(currency: str | None = None) -> dict[str, Any]:
         {"op": "account"} if currency is None else {"op": "account", "currency": currency}
     )
     if "error" in answer or answer.get("detail") or not isinstance(answer.get("positions"), list):
-        raise VenueUnread(str(answer.get("detail") or answer.get("error") or "no positions"))
+        raise VenueUnread(_why(answer, "应答里没有持仓"))
     return answer
 
 
@@ -128,5 +135,5 @@ def items() -> dict[str, dict[str, Any]]:
     (the `recent` call); raises when the warden does not answer."""
     orders = _ask({"op": "recent"}).get("orders")
     if not isinstance(orders, list):
-        raise RuntimeError("the warden's recent orders are not a list")
+        raise RuntimeError("平台应答里的订单不是列表")
     return {str(o["order_id"]): o for o in orders if isinstance(o, dict) and "order_id" in o}

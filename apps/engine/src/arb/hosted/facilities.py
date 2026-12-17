@@ -28,7 +28,7 @@ MAX_KEY = 64
 MAX_VALUE = 4096
 KEY = re.compile(r"^[A-Za-z0-9._-]+$")
 NOTICES_PER_HOUR = 20
-UNAVAILABLE = "the strategy's memory cannot be read now; do not act on what it would say"
+UNAVAILABLE = "策略的记忆现在读不到；不要当作没有记录"
 
 
 class Facilities:
@@ -49,38 +49,38 @@ class Facilities:
     def state(self, message: dict[str, Any]) -> dict[str, Any]:
         key = message.get("key")
         if not isinstance(key, str) or len(key) > MAX_KEY or not KEY.match(key):
-            return _refused(f"a key is 1 to {MAX_KEY} of A-Z a-z 0-9 . _ -")
+            return _refused(f"键名须为 1 到 {MAX_KEY} 个字符，只用 A-Z a-z 0-9 . _ -")
         writing = "value" in message
         value = message.get("value")
         if writing and value is not None and (not isinstance(value, str) or len(value) > MAX_VALUE):
-            return _refused(f"a value is text of at most {MAX_VALUE} characters, or null")
+            return _refused(f"值须为不超过 {MAX_VALUE} 个字符的文本，或为空")
         try:
             if not writing:
                 return {"key": key, "value": self._tables.recall(key)}
             adding = value is not None and self._tables.recall(key) is None
             if adding and self._tables.keys() >= MAX_KEYS:
-                return _refused(f"at most {MAX_KEYS} keys per strategy")
+                return _refused(f"每个策略最多存 {MAX_KEYS} 个键")
             self._tables.remember(key, value)
             return {"key": key, "stored": True}
         except Exception as e:
             return {
                 "key": key,
                 "error": "unavailable",
-                "detail": f"{UNAVAILABLE} ({type(e).__name__})",
+                "detail": f"{UNAVAILABLE}（{type(e).__name__}）",
             }
 
     def notify(self, message: dict[str, Any]) -> dict[str, Any]:
         text = message.get("text")
         if not isinstance(text, str) or not text.strip():
-            return _refused("a notice is non-empty text")
+            return _refused("通知须为非空文本")
         if len(text) > MAX_TEXT:
-            return _refused(f"a notice is at most {MAX_TEXT} characters")
+            return _refused(f"通知最多 {MAX_TEXT} 个字符")
         with self._lock:
             now = self._clock()
             while self._sent and now - self._sent[0] >= 3600:
                 self._sent.popleft()
             if len(self._sent) >= NOTICES_PER_HOUR:
-                return _refused(f"at most {NOTICES_PER_HOUR} notices an hour")
+                return _refused(f"每小时最多 {NOTICES_PER_HOUR} 条通知")
             self._sent.append(now)
         # Marked as the code's own words; the platform's alerts never look like this.
         self._send(f"<b>📝 策略代码的消息 · {escape(self._strategy)}</b>\n{escape(text)}")
