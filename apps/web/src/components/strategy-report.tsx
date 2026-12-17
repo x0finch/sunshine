@@ -2,7 +2,7 @@ import { Button } from "@sunshine/ui/components/motion/button";
 import { cn } from "@sunshine/ui/lib/utils";
 import type { ReactNode } from "react";
 import { Instrument } from "@/components/instrument";
-import { Muted, PHONE, Table, Td, Tr } from "@/components/table";
+import { Muted, PHONE, TIGHT, Table, Td, Tr } from "@/components/table";
 import type {
   Report,
   ReportDetail,
@@ -114,12 +114,20 @@ export function Figures(props: { figures: ReportFigure[]; now: number; signed?: 
 }
 
 /** A report's positions as a table: what it holds, which way, how much and until when. */
-export function PositionsTable(props: { positions: ReportPosition[]; now: number }) {
+export function PositionsTable(props: {
+  positions: ReportPosition[];
+  now: number;
+  /** In a dashboard card, half a page wide: narrower columns and gaps, so nothing runs past it. */
+  narrow?: boolean;
+}) {
   const { positions, now } = props;
   return (
     <Table
       label="持仓"
-      cols="minmax(14rem,1fr) 3.5rem 5rem 9rem"
+      cols={
+        props.narrow ? "minmax(0,1fr) 2rem 4.5rem 6.5rem" : "minmax(14rem,1fr) 3.5rem 5rem 9rem"
+      }
+      tight={props.narrow}
       head={[
         "合约",
         "方向",
@@ -132,11 +140,11 @@ export function PositionsTable(props: { positions: ReportPosition[]; now: number
       ]}
     >
       {positions.map((p, i) => (
-        <Tr key={`${p.instrument}${i}`} className="lg:min-h-16">
+        <Tr key={`${p.instrument}${i}`} className={cn("lg:min-h-16", props.narrow && TIGHT)}>
           <Td className={cn(PHONE.title, "flex-col items-start gap-1")}>
-            <Instrument name={p.instrument} />
+            <Instrument name={p.instrument} className="max-w-full truncate" />
             {p.note !== undefined && (
-              <span className="text-sm text-muted-foreground">{p.note}</span>
+              <span className="max-w-full text-sm text-muted-foreground">{p.note}</span>
             )}
           </Td>
           <Td className={PHONE.hidden}>{p.side === "short" ? "空" : "多"}</Td>

@@ -155,7 +155,7 @@ function Drawn(props: { drawing: Drawing; now: number }) {
       return d.positions.length === 0 ? (
         <p className="text-sm text-muted-foreground">无持仓</p>
       ) : (
-        <PositionsTable positions={d.positions} now={now} />
+        <PositionsTable positions={d.positions} now={now} narrow />
       );
     case "details":
       return d.details === null ? <Missing /> : <Details details={d.details} now={now} />;
