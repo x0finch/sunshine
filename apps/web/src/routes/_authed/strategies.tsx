@@ -280,7 +280,14 @@ function StrategyTable(props: {
             </Td>
             <Td className={`${PHONE.meta} ${PHONE.only}`}>
               {uid === null ? (
-                <Muted>{agentLabel(a.agentName)}</Muted>
+                <Muted>
+                  {/* A data source with no key has no subaccount to stand beside its kind. */}
+                  {s.source === true ? (
+                    <Parts>{[mode, agentLabel(a.agentName)]}</Parts>
+                  ) : (
+                    agentLabel(a.agentName)
+                  )}
+                </Muted>
               ) : (
                 <Muted>
                   <Parts>
