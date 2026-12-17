@@ -1,5 +1,4 @@
 """A hosted strategy's process for the tests: the real runner, started as the supervisor does.
-A data source's too (`SourceProcess`), with the warden a source has (`SourceWarden`).
 
 Only the outside world is stood in for: the venue's public API (`FakeOkx`, reached through
 the real egress proxy) and whatever warden the test serves on `orders.sock`. The confinement
@@ -17,18 +16,12 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import sunshine
-from arb.hosted import source as source_warden
 from arb.hosted.egress import Egress
-from arb.hosted.facilities import SOURCE_NOTICE, Facilities
 from arb.hosted.fake_okx import HOSTS, WS_URL, FakeOkx
-from arb.hosted.services import Account, CodeCommands, Services
-from arb.store.warden_tables import WardenTables
 
 EVENT = "EVENT "
 INTERFACE = Path(sunshine.__file__).resolve().parent
@@ -299,55 +292,6 @@ class HostedNode:
         self._process.kill()
         self._process.wait()
         self._egress.close()
-
-
-def off_its_check_hour(settings: dict[str, Any]) -> dict[str, Any]:
-    """An advisor's shipped settings with its daily check twelve hours from now. A source's
-    process runs on the real clock: at the shipped hour it would also make its daily check
-    against the stand-in venue and say how that went, so what it said would turn on the hour
-    the test ran at."""
-    far = datetime.now(UTC) + timedelta(hours=12)
-    return {**settings, "check_time_utc": f"{far:%H:%M}"}
-
-
-class SourceProcess(HostedNode):
-    """A data source's process: the light runner, with what `run.every_secs` of its manifest
-    says in `env` as `SOURCE_EVERY_SECS`."""
-
-    runner = "sunshine.source"
-
-
-class SourceWarden:
-    """A data source's warden on `sock/orders.sock`: the common services over the test's
-    tables and no order part. `order_asks` is every request for the order path it refused."""
-
-    def __init__(
-        self,
-        directory: Path,
-        source: str,
-        tables: WardenTables,
-        said: list[str],
-        account: Account | None = None,
-        seconds: Callable[[], float] = time.monotonic,
-    ) -> None:
-        self.order_asks: list[Any] = []
-        common = Services(
-            Facilities(source, tables, said.append, seconds, SOURCE_NOTICE),
-            CodeCommands(tables, source_warden.ENDED),
-            account,
-        )
-        answer = source_warden.answerer(common)
-
-        def recorded(message: Any) -> dict[str, Any]:
-            if isinstance(message, dict) and message.get("op") in source_warden.ORDER_OPS:
-                self.order_asks.append(message)
-            return answer(message)
-
-        (directory / "sock").mkdir(exist_ok=True)
-        self._server = source_warden.listen(str(directory / "sock" / "orders.sock"), recorded)
-
-    def close(self) -> None:
-        self._server.close()
 
 
 def temporary_directory() -> tempfile.TemporaryDirectory[str]:
