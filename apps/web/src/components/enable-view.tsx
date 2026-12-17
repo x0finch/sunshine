@@ -10,6 +10,7 @@ import { Tabs, TabsList, TabsTrigger } from "@sunshine/ui/components/motion/tabs
 import { Fingerprint } from "@sunshine/ui/icons";
 import { useState } from "react";
 import { Actions, Crumbs } from "@/components/approval-parts";
+import { CodeHosts } from "@/components/code-hosts";
 import { ENV_LABEL, ENVS, type Env } from "@/lib/env";
 import {
   enableChoice,
@@ -70,6 +71,8 @@ export function EnablePage(props: {
   /** The key library page's sub-account names. */
   names: Record<string, string>;
   holdSecs: number;
+  /** The hosts the code may send data to besides the venue; `added` since the approved version. */
+  hosts: { name: string; added: boolean }[];
   /** Why it may not be enabled; the passkey is offered only when there is none. */
   blocked: string[];
   action: ReturnType<typeof useAction>;
@@ -156,6 +159,7 @@ export function EnablePage(props: {
         )}
         {gone && <p className="text-sm text-neg">选择的密钥已不可用，请重新选择</p>}
       </section>
+      <CodeHosts hosts={props.hosts} />
       <p className="text-sm text-muted-foreground">{`批准后签名机先等 ${props.holdSecs} 秒，这段时间可以在 Telegram 撤销。`}</p>
       <Actions>
         {props.blocked.length > 0 && (

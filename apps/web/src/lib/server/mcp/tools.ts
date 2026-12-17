@@ -42,7 +42,7 @@ function tool<S extends z.ZodObject>(
 }
 
 const HOSTED_CODE =
-  "A hosted strategy is a NautilusTrader 2.0.0rc9 Strategy (code.entry names the class; its config class is the same name with Config appended). Its code can import only NautilusTrader, the Python standard library, the service's installed libraries and the platform interface `sunshine` (recall and remember for its own storage, notify for a message to the human, account and items to read its subaccount and its orders); nothing else of the service exists where it runs, so every other module it needs is a file of its bundle.";
+  "A hosted strategy is a NautilusTrader 2.0.0rc9 Strategy (code.entry names the class; its config class is the same name with Config appended). Its code can import only NautilusTrader, the Python standard library, the service's installed libraries and the platform interface `sunshine` (recall and remember for its own storage, notify for a message to the human, account and items to read its subaccount and its orders); nothing else of the service exists where it runs, so every other module it needs is a file of its bundle. Its only network is HTTPS (port 443) to OKX and to the hosts its manifest declares in code.hosts, through the proxy named in HTTPS_PROXY; the human approving the version sees those hosts, and every other host is refused.";
 
 const HUMAN =
   "Nothing you send here takes effect by itself: a human reads it in the console and approves it with a passkey, and you cannot approve, enable or disable anything, enter a key or press a strategy's command.";
@@ -119,7 +119,7 @@ export const TOOLS: ToolSpec[] = [
     description: `Store a manifest version and get its hash. The first manifest with a new id creates the strategy, owned by this identity; a changed manifest is a new version with a new hash, and the running strategy keeps the approved one until a human approves the new one. Where it trades (demo or live) and its two keys are chosen by the human who enables it; neither is in the manifest. The platform sets no risk limits: a strategy declares its own commands (the platform interface's sunshine.commands), and every order waits for the human's passkey. Storing a manifest starts nothing; call request_enable to ask the human to look at it. ${HUMAN}`,
     input: z.object({
       manifest: record(
-        'A strategy manifest: {"version": 2, "type": "strategy_manifest", "id", "title", "description"}, and for a hosted strategy also "code": {"hash" (of a code bundle you submitted), "entry" ("module:Class")}. Settings a hosted strategy reads go in its code bundle.',
+        'A strategy manifest: {"version": 2, "type": "strategy_manifest", "id", "title", "description"}, and for a hosted strategy also "code": {"hash" (of a code bundle you submitted), "entry" ("module:Class"), and optionally "hosts"}. code.hosts lists the hosts the code reaches besides OKX: at most 8 lower-case DNS names (no scheme, port, path, wildcard or IP address), reached on port 443 only; leave it out when the code reaches OKX only. Settings a hosted strategy reads go in its code bundle.',
       ),
     }),
     call: (a) => (s, agent) => s.submitManifest(agent, { manifest: a.manifest }),

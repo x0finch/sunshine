@@ -96,7 +96,8 @@ const holdLine = (holdSeconds: number) => `${holdSeconds} 秒后生效，可撤�
 
 /**
  * A strategy registration in one sentence: never any key material, only what the signer itself
- * checked: the trade key's fingerprint and the uid. The request's own code ties it to the
+ * checked: the trade key's fingerprint and the uid, and the hosts the approved code may reach
+ * besides the venue. The request's own code ties it to the
  * outcome message that follows.
  */
 export function registrationConfirm(code: string, d: Decision, holdSeconds: number): string {
@@ -104,7 +105,9 @@ export function registrationConfirm(code: string, d: Decision, holdSeconds: numb
     return `停用 ${d.strategy}（${code}），${holdLine(holdSeconds)}。`;
   }
   const kind = d.manifest.code === undefined ? "远程策略，" : "";
-  return `启用 ${d.strategy}（${envName(d.env)}）：${kind}交易密钥 ${d.tradeKey.slice(0, 12)}，子账户 UID ${d.uid}（${code}），${holdLine(holdSeconds)}。`;
+  const hosts = d.manifest.code?.hosts ?? [];
+  const reach = hosts.length === 0 ? "" : `代码可向 ${hosts.join("、")} 发送数据，`;
+  return `启用 ${d.strategy}（${envName(d.env)}）：${kind}${reach}交易密钥 ${d.tradeKey.slice(0, 12)}，子账户 UID ${d.uid}（${code}），${holdLine(holdSeconds)}。`;
 }
 
 export const resumeConfirm = (code: string, seen: string, holdSeconds: number) =>

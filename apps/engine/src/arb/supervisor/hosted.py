@@ -1,6 +1,7 @@
 """Starting an approved hosted strategy: three children, each with only what it needs.
 
-- `<id>/egress`: the proxy that is the code's only way out (OKX's hosts, port 443);
+- `<id>/egress`: the proxy that is the code's only way out (OKX's hosts and those the
+  approved manifest declares, port 443);
   unprivileged, no secret at all.
 - `<id>/warden`: the strategy's `OrderRouter` and item key; unprivileged.
 - `<id>`: the hosted code, confined (`sandbox.confine`): its own uid, no network but the two
@@ -38,7 +39,8 @@ log = logging.getLogger(__name__)
 # The OKX environment a strategy's warden or remote host reads the venue in and names in its
 # items: the one its enable chose (`arb.hosted.warden`).
 OKX_ENV = "OKX_ENV"
-# The only hosts hosted code reaches: OKX's REST and WebSocket endpoints, demo's included.
+# What every hosted strategy reaches: OKX's REST and WebSocket endpoints, demo's included.
+# Anything more is a host its approved manifest declares (`code.hosts`).
 OKX_HOSTS = ("www.okx.com", "ws.okx.com", "wspap.okx.com")
 
 
@@ -102,7 +104,7 @@ class HostedLauncher:
             return why
         own = self._base / strategy.id
         sock = own / "sock"
-        hosts = ",".join(OKX_HOSTS)
+        hosts = ",".join(dict.fromkeys([*OKX_HOSTS, *manifest.get("code", {}).get("hosts", [])]))
         py = [self._python, "-I", "-B", "-m"]
         # A local rehearsal's venue stand-in (`arb.hosted.egress.stand_in`); never live.
         stand_in = stand_in_venue(self._base_env)

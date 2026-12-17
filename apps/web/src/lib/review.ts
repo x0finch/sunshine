@@ -8,7 +8,7 @@ import { itemHash } from "./item-hash";
 import type { Decision } from "./approval-state";
 import type { Lifecycle } from "./lifecycle";
 import type { Json } from "./json";
-import { manifestChanges, readManifest, type Change, type Manifest } from "./manifest";
+import { hostsOf, manifestChanges, readManifest, type Change, type Manifest } from "./manifest";
 
 export interface StoredManifest {
   hash: string;
@@ -91,6 +91,11 @@ export interface Review {
   /** Null for a strategy's first version or for the approved version itself. */
   changes: Change[] | null;
   files: FileDiff[] | null;
+  /**
+   * The hosts the code may send data to besides the venue; `added` when the approved version
+   * did not declare it.
+   */
+  hosts: { name: string; added: boolean }[];
   /** The version's number, v1 the first submitted; null when the strategy does not list it. */
   version: number | null;
   /** The next version of the same strategy, which closed this one: it can only be read. */
@@ -184,6 +189,10 @@ export async function review(pageHash: string, input: ReviewInput): Promise<Revi
     isApproved,
     changes: approved === null ? null : manifestChanges(manifest, approved),
     files: fileDiffs,
+    hosts: hostsOf(manifest).map((name) => ({
+      name,
+      added: approved !== null && !hostsOf(approved).includes(name),
+    })),
     version,
     overtakenBy,
     replaces,

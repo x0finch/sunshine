@@ -15,6 +15,7 @@ import {
   Props,
   Who,
 } from "@/components/approval-parts";
+import { CodeHosts } from "@/components/code-hosts";
 import { CodeViewer } from "@/components/code-viewer";
 import { Reject } from "@/components/reject";
 import type { FileDiff } from "@/lib/code-diff";
@@ -38,6 +39,8 @@ export interface VersionPageProps {
   now: number;
   /** The code, file by file, and the file to open first; null for a version without code. */
   code: { files: FileDiff[] | null; first: string; note: string } | null;
+  /** The hosts the code may send data to besides the venue; `added` since the approved version. */
+  hosts: { name: string; added: boolean }[];
   /** Why it cannot be enabled, besides being closed by a newer version. */
   blocked: string[];
   /** Whether a request for it waits on the approvals list: only then may it be rejected. */
@@ -101,6 +104,7 @@ export function VersionPage(p: VersionPageProps) {
         {p.run !== null && <Prop label="运行">{p.run}</Prop>}
       </Props>
       {closed && <p className="text-sm text-muted-foreground">只能查看，不能启用。</p>}
+      <CodeHosts hosts={p.hosts} />
 
       {p.code === null ? (
         <ActivityList items={p.activity} now={p.now} />

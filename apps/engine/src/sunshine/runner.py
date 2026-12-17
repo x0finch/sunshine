@@ -12,7 +12,7 @@ the framework's subscriptions, instruments, clock, timers, cache and portfolio.
 
 What the node can reach is what the confinement leaves:
 - market data: the OKX data client, with the strategy's read-only key (OKX_API_*), through
-  the egress proxy, which opens tunnels to the manifest's hosts only;
+  the egress proxy, which opens tunnels only to OKX's hosts and those the manifest declares;
 - orders: one execution client (`exec_client`), which turns every order command into an
   order request to the warden. The `OrderRouter` and the item key are there.
 It has no trading client, no item key, no database and no other network.

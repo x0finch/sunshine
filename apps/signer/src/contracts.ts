@@ -14,7 +14,8 @@ export interface Manifest {
   id: string;
   title: string;
   description: string;
-  code?: { hash: string; entry: string };
+  /** `hosts`: what the code reaches besides the venue; absent when nothing. */
+  code?: { hash: string; entry: string; hosts?: string[] };
 }
 
 export interface CodeBundle {

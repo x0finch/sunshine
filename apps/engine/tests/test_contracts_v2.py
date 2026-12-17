@@ -63,7 +63,7 @@ def test_an_invalid_manifest_is_refused(case: dict[str, Any]) -> None:
 
 
 def test_a_manifest_with_code_is_hosted_and_names_the_vector_bundle() -> None:
-    hosted, remote = (c["manifest"] for c in MANIFESTS["valid"])
+    hosted, remote = (c["manifest"] for c in MANIFESTS["valid"][:2])
     assert is_hosted(hosted) and not is_hosted(remote)
     assert hosted["code"]["hash"] == BUNDLES["valid"][0]["hash"]
 

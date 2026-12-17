@@ -63,6 +63,18 @@ describe("an enable", () => {
     for (const text of confirmations) expect(text).not.toContain(rawHex(strategyKey));
   });
 
+  it("names the hosts its code may send data to, besides the venue", async () => {
+    const hosts = ["www.deribit.com", "api.alternative.me"];
+    const reg = w.register("enable", {
+      manifest: { ...MANIFEST, code: { hash: "ab".repeat(32), entry: "strategy:Strategy", hosts } },
+    });
+    await s.tick();
+    await w.bot.idle();
+    expect(w.telegram.calls.map((c) => String(c.params.text))).toContain(
+      `启用 SmaStrike-001（模拟盘）：代码可向 www.deribit.com、api.alternative.me 发送数据，交易密钥 ${TRADE_KEY.slice(0, 12)}，子账户 UID ${UID}（${shortCode(reg)}），10 秒后生效，可撤销或立即生效。`,
+    );
+  });
+
   it("makes its strategy's items wait, with no receipt, until its hold ends", async () => {
     const reg = w.register("enable");
     await s.tick();

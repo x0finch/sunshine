@@ -5,6 +5,17 @@ import { shortCode } from "./short-code";
 
 const hash = z.string().regex(/^[0-9a-f]{64}$/);
 
+// As the contract has it: a name the egress proxy would take, never an address or a pattern.
+const host = z
+  .string()
+  .max(253)
+  .regex(/^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$/);
+const hosts = z
+  .array(host)
+  .min(1)
+  .max(8)
+  .refine((h) => new Set(h).size === h.length);
+
 // Strict on purpose: the passkey signs the hash of every field, so a field this page does not
 // know, and so would not show, must stop the review.
 const manifest = z.strictObject({
@@ -13,7 +24,7 @@ const manifest = z.strictObject({
   id: z.string().min(1),
   title: z.string(),
   description: z.string(),
-  code: z.strictObject({ hash, entry: z.string() }).optional(),
+  code: z.strictObject({ hash, entry: z.string(), hosts: hosts.optional() }).optional(),
 });
 
 export type Manifest = z.infer<typeof manifest>;
@@ -32,6 +43,9 @@ export const MODE = { hosted: "托管", remote: "远程" } as const;
 export const modeOf = (m: Manifest): string => (hosted(m) ? MODE.hosted : MODE.remote);
 
 export const ACCESS = { trade: "交易", read: "只读" } as const;
+
+/** The hosts the code reaches besides the venue, holding the strategy's read-only key. */
+export const hostsOf = (m: Manifest): string[] => m.code?.hosts ?? [];
 
 export interface Change {
   label: string;
@@ -56,5 +70,6 @@ export function manifestChanges(next: Manifest, approved: Manifest): Change[] {
     next.code ? shortCode(next.code.hash) : NONE,
   );
   add("代码入口", approved.code?.entry ?? NONE, next.code?.entry ?? NONE);
+  add("可发送数据到", hostsOf(approved).join("、") || NONE, hostsOf(next).join("、") || NONE);
   return out;
 }

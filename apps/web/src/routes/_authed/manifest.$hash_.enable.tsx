@@ -100,6 +100,7 @@ function Enable() {
       library={loaded.library as LibraryKey[] | null}
       names={loaded.names}
       holdSecs={loaded.holdSecs}
+      hosts={r.hosts}
       blocked={r.blocked}
       action={action}
       onEnable={sign}

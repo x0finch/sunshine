@@ -159,6 +159,7 @@ function ManifestPage({ hash }: { hash: string }) {
                   : `和已批准的 v${approvedAt + 1} 比`,
             }
       }
+      hosts={r.hosts}
       blocked={r.blocked.filter((b) => !b.startsWith("已被 "))}
       rejectable={loaded.waiting}
       action={action}
