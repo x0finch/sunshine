@@ -101,6 +101,18 @@ export const TOOLS: ToolSpec[] = [
     call: (a) => (s, agent) => s.agentOrder(agent, a.strategy, a.request_id),
   }),
   tool({
+    name: "get_report",
+    scope: "read",
+    title: "Read what a strategy or source reported",
+    description:
+      "What one of your strategies or data sources last reported of itself (report, in the shape of contracts/schemas/report.schema.json, with made_at; null before its first report) and history: the reports kept of it over the last days (1 to 90, 7 when left out), oldest first, each with made_at. A long history is thinned to at most 120 reports, the latest of each equal stretch of the time. Reports are kept for 90 days. Use it to see which metric names a dashboard card can draw.",
+    input: z.object({
+      strategy,
+      days: z.number().int().min(1).max(90).optional().describe("How many days back to read."),
+    }),
+    call: (a) => (s, agent) => s.agentReport(agent, a.strategy, a.days),
+  }),
+  tool({
     name: "submit_code_bundle",
     scope: "propose",
     title: "Submit a code bundle",
@@ -116,13 +128,26 @@ export const TOOLS: ToolSpec[] = [
     name: "submit_manifest",
     scope: "propose",
     title: "Submit a manifest version",
-    description: `Store a manifest version and get its hash. The first manifest with a new id creates the strategy, owned by this identity; a changed manifest is a new version with a new hash, and the running strategy keeps the approved one until a human approves the new one. Where it trades (demo or live) and its two keys are chosen by the human who enables it; neither is in the manifest. The platform sets no risk limits: a strategy declares its own commands (the platform interface's sunshine.commands), and every order waits for the human's passkey. Storing a manifest starts nothing; call request_enable to ask the human to look at it. ${HUMAN}`,
+    description: `Store a manifest version and get its hash. The first manifest with a new id creates the strategy, owned by this identity; a changed manifest is a new version with a new hash, and the running strategy keeps the approved one until a human approves the new one. Where it trades (demo or live) and its two keys are chosen by the human who enables it; neither is in the manifest. The platform sets no risk limits: a strategy declares its own commands (the platform interface's sunshine.commands), and every order waits for the human's passkey. Storing a manifest starts nothing; call request_enable to ask the human to look at it. A data source's manifest is taken here too: hosted code that only reads and reports (it defines report() and places no order), run on the schedule in run, with a read-only key only when read_key is true; an id stays a strategy or a data source for good. ${HUMAN}`,
     input: z.object({
       manifest: record(
-        'A strategy manifest: {"version": 2, "type": "strategy_manifest", "id", "title", "description"}, and for a hosted strategy also "code": {"hash" (of a code bundle you submitted), "entry" ("module:Class"), and optionally "hosts"}. code.hosts lists the hosts the code reaches besides OKX: at most 8 lower-case DNS names (no scheme, port, path, wildcard or IP address), reached on port 443 only; leave it out when the code reaches OKX only. Settings a hosted strategy reads go in its code bundle.',
+        'A strategy manifest: {"version": 2, "type": "strategy_manifest", "id", "title", "description"}, and for a hosted strategy also "code": {"hash" (of a code bundle you submitted), "entry" ("module:Class"), and optionally "hosts"}. code.hosts lists the hosts the code reaches besides OKX: at most 8 lower-case DNS names (no scheme, port, path, wildcard or IP address), reached on port 443 only; leave it out when the code reaches OKX only. Settings a hosted strategy reads go in its code bundle. Or a data source manifest: {"version": 1, "type": "source_manifest", "id", "title", "description", "code" (as for a hosted strategy), "run", and optionally "read_key"}. run says when its report is read again: {"every_secs": 60 to 86400} on a schedule, {"max_age_secs": 10 to 86400} when a human opens the dashboard and the last report is older than that, or both; at least one. read_key: true asks for one read-only OKX key, which the human chooses when enabling it; left out, the source holds no key.',
       ),
     }),
     call: (a) => (s, agent) => s.submitManifest(agent, { manifest: a.manifest }),
+  }),
+  tool({
+    name: "submit_card",
+    scope: "propose",
+    title: "Propose a dashboard card",
+    description:
+      "Propose a card for the console's dashboard, drawn from what one of your own strategies or data sources reports. It is stored as proposed and draws nothing: a human decides on the console whether the card is shown, and can remove it at any time. A card runs no code and reads nothing but its source's reports. Sending an id of yours again replaces that proposal, unless the human is showing it: then only they can remove it. You may keep a bounded number of cards.",
+    input: z.object({
+      card: record(
+        'A dashboard card: {"version": 1, "type": "dashboard_card", "id" (the card\'s own name, like a strategy id), "title" (Chinese, at most 40 characters), "source" (the id of your strategy or data source), "view"}. view is one of {"kind": "figures", "metrics": [1 to 8 names]} (latest values), {"kind": "line", "metric", "days"} (one metric over 1 to 90 days), {"kind": "sparkline", "metric", "days"} (a small line beside the latest value), {"kind": "donut", "metrics": [2 to 8 names]} (latest values as shares of their sum), {"kind": "positions"} or {"kind": "details"}. A metric is named as the report names it: a figure\'s name in the report\'s metrics, or else in its pnl; a name the report lacks is shown as missing.',
+      ),
+    }),
+    call: (a) => (s, agent) => s.submitCard(agent, { card: a.card }),
   }),
   tool({
     name: "request_enable",
@@ -157,6 +182,7 @@ export const INSTRUCTIONS =
   "Hosted code imports nothing of the service but the platform interface `sunshine`; it carries all of its own logic in its bundle. " +
   "A hosted strategy may declare commands in Telegram's shape (a command and a description, with inline buttons of text and callback data) through `sunshine.commands`; a human presses a button on the console with a passkey, and the strategy's `on_command` gets the callback data and answers with a text or new buttons. Pause opens, resume and close now are default commands every strategy inherits and may override. " +
   "A hosted strategy reports itself with `report()`, returning a report in the shape of contracts/schemas/report.schema.json (version 1: summary, state, next_at, positions, pnl, metrics, details; each value with its kind and unit, times in UTC, a time in a detail written {at: <UTC>}); the platform asks for it after the strategy starts, after each command it answers and when a human presses 刷新, refuses one over the schema's caps and keeps the last good one. The console shows only this report of what the strategy holds and earns. Every text in a report is written in Chinese; parameters do not go in it, the command menu shows them. " +
+  "Data source: the same three steps with a source manifest; it only reports, and its report is what the dashboard shows. submit_card proposes a dashboard card over your own strategy's or source's report, and a human decides whether it is shown; get_report reads the report and its history. " +
   "Remote strategy: submit_manifest (no code), then request_enable; once a human has enabled it, send orders with submit_order_request and read outcomes with get_order_request. " +
   "A human approves each manifest version and each order with a passkey; until then nothing runs and nothing trades. " +
   "You see only what this identity owns, and never a key.";
