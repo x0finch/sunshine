@@ -19,7 +19,8 @@ R=$(cd "$(dirname "$0")/../.." && pwd)
 HERE=$R/ops/rehearsal
 S=${REHEARSAL_DIR:-$(mktemp -d)}
 chmod 755 "$S"
-cp $HERE/fake-okx.mjs $HERE/browser.cjs "$S"/
+# The browser runs from the work directory: the template whose title it picks goes with it.
+cp $HERE/fake-okx.mjs $HERE/browser.cjs $R/contracts/templates/sma_strike.json "$S"/
 export NO_PROXY=localhost,127.0.0.1,::1 no_proxy=localhost,127.0.0.1,::1
 PG=${REHEARSAL_PG:?set REHEARSAL_PG to a scratch PostgreSQL superuser URL}
 H=${PG#postgresql://*@}

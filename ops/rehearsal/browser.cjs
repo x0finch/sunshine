@@ -380,7 +380,7 @@ async function darkPass(page, name, shot, ready) {
   await go(page, `${base}/strategies`, "3. Start the option seller from its template: no deploy, no agent");
   await page.getByRole("button", { name: "新建策略", exact: true }).click();
   // The form lists every template the release ships, each by its own title.
-  const template = JSON.parse(fs.readFileSync(`${dir}/../../contracts/templates/sma_strike.json`, "utf8"));
+  const template = JSON.parse(fs.readFileSync(`${dir}/sma_strike.json`, "utf8"));
   await page.getByRole("group", { name: "模板" }).locator('[aria-haspopup="listbox"]').click();
   await page.getByRole("option", { name: template.title, exact: true }).click();
   await type(page.getByLabel("策略 ID", { exact: true }), "SmaStrike-001");
