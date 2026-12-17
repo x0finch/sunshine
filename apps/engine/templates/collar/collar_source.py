@@ -30,6 +30,9 @@ from collar_market import Reads
 from collar_settings import Settings, refuse_unknown
 
 OFFERS = "offers"
+# The look at a start reads four years of closes, a few seconds of requests; the runner asks
+# for the first report at once and for the next only a schedule's period later.
+FIRST_LOOK_WAIT_SECS = 20.0
 
 
 class CollarAdvisor:
@@ -56,9 +59,10 @@ class CollarAdvisor:
         refuse_unknown(settings)
         self._reads = Reads(os.environ.get("ARB_ENV", "demo") != "live")
         self._advisor = Advisor(Settings(settings), self._reads)
-        # It looks and sends on a thread of its own, so a press is answered at once and a
-        # report never waits for the venue.
+        # It looks and sends on a thread of its own, so a press is answered at once and no
+        # report but the first waits for the venue.
         self._advisor.start()
+        self._reported = False
 
     def close(self) -> None:
         self._advisor.close()
@@ -76,4 +80,7 @@ class CollarAdvisor:
         return Reply("已开始计算领口方案。结果稍后发到 Telegram。只提示，不下单。")
 
     def read(self) -> dict[str, Any]:
+        if not self._reported:
+            self._advisor.await_first_look(FIRST_LOOK_WAIT_SECS)
+            self._reported = True
         return self._advisor.report()

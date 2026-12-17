@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import sys
+import threading
 import time
 from collections.abc import Callable, Iterator
 from datetime import UTC, date, datetime, timedelta
@@ -39,6 +40,8 @@ TEMPLATE = json.loads(
 )
 # The bundle's modules import each other by their file names, as in its sandbox.
 sys.path.append(str(SOURCE))
+
+import collar_source  # noqa: E402
 
 import collar_advisor  # noqa: E402
 import collar_market  # noqa: E402
@@ -235,6 +238,9 @@ class Venue:
         self.level = level
         self.down = False
         self.mood_down = False
+        # Cleared, OKX takes a request and does not answer until it is set again.
+        self.answering = threading.Event()
+        self.answering.set()
         self.requests: list[httpx.Request] = []
         # symbol -> (bid, ask)
         self.book: dict[str, tuple[str, str]] = {
@@ -255,6 +261,7 @@ class Venue:
             row = {"value": "81", "value_classification": "Extreme Greed", "timestamp": at}
             return httpx.Response(200, json={"data": [row]})
         assert request.url.host == "www.okx.com"
+        self.answering.wait()
         if self.down:
             raise httpx.ConnectError("down")
         query, path = request.url.params, request.url.path
@@ -635,6 +642,46 @@ def test_started_on_a_day_of_a_signal_the_source_sends_it_and_reports_itself(
     # Its only requests are reads: the venue's public data and the mood index.
     assert {r.method for r in rig.venue.requests} == {"GET"}
     assert {r.url.host for r in rig.venue.requests} == {"www.okx.com", "api.alternative.me"}
+
+
+def test_the_first_report_after_a_start_already_carries_the_days_figures(hosted: Hosted) -> None:
+    rig = hosted.rig
+    # The venue is slower than the runner, which asks the moment the source is loaded.
+    rig.venue.answering.clear()
+    slow = threading.Timer(0.3, rig.venue.answering.set)
+    slow.start()
+    try:
+        hosted.loop(hosted.start()).tick()
+    finally:
+        slow.cancel()
+        rig.venue.answering.set()
+    report = rig.tables.report
+    assert report is not None and report_problems(report) == []
+    assert report["state"] == "已触发"
+    assert report["summary"] == f"🟢 信号已触发（{rig.now:%m-%d}）。只提示，不下单。"
+    assert figures(report)["BTC 现价"] == 100.0 and figures(report)["4 年高点"] == 100.0
+
+
+def test_a_first_look_that_hangs_still_yields_a_report_after_the_bound(
+    hosted: Hosted, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = hosted.rig
+    monkeypatch.setattr(collar_source, "FIRST_LOOK_WAIT_SECS", 0.2)
+    rig.venue.answering.clear()
+    try:
+        panel = hosted.loop(hosted.start())
+        panel.tick()
+        report = rig.tables.report
+        assert report is not None and report_problems(report) == []
+        assert report["state"] == "读取中"
+        assert report["summary"] == "程序刚启动，正在读取数据。只提示，不下单。"
+        # Only the first report waits: a press during the same look is answered at once.
+        monkeypatch.setattr(collar_source, "FIRST_LOOK_WAIT_SECS", 3600.0)
+        rig.tables.presses.append(Press("press-1", "offers", None))
+        panel.tick()
+        assert "已开始计算领口方案" in rig.tables.answers["press-1"]["text"]
+    finally:
+        rig.venue.answering.set()
 
 
 def test_a_press_of_its_command_is_answered_at_once_and_the_list_follows(hosted: Hosted) -> None:

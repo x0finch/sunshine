@@ -79,6 +79,7 @@ class Advisor:
         self._pushed: date | None = None
         self._failed = False
         self._asked: queue.Queue[bool] = queue.Queue()
+        self._looked = threading.Event()
         self._thread = threading.Thread(target=self._run, name="collar-advisor", daemon=True)
 
     def start(self) -> None:
@@ -86,6 +87,10 @@ class Advisor:
 
     def close(self) -> None:
         self._asked.put(False)
+
+    def await_first_look(self, secs: float) -> None:
+        """Returns once the look it takes at its start has ended, or after `secs`."""
+        self._looked.wait(secs)
 
     def ask(self) -> None:
         """A human asked for the list: it is worked out on the advisor's thread and sent."""
@@ -117,6 +122,8 @@ class Advisor:
                 self._failed = True
         except Exception:
             log.exception("collar advisor failed at start")
+        finally:
+            self._looked.set()
         while True:
             try:
                 asked = self._asked.get(timeout=POLL_SECS)
