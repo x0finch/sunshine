@@ -26,6 +26,7 @@ from arb.supervisor.agents import (
     ManifestStore,
     ReadKeyCheck,
     check_registration,
+    is_source_id,
 )
 from arb.supervisor.intake import NO_ANSWER
 
@@ -272,13 +273,28 @@ class StrategyBook:
         self._passkey = passkey_config
         self._now = now
         self._pos = 0
+        # Ids known to be data sources; an id never becomes a strategy's afterwards.
+        self._sources: set[str] = set()
+
+    def _is_source(self, s: Strategy) -> bool:
+        """Whether the row is a data source's: its approved manifest's type, or, before any
+        approval, that of the newest manifest submitted under its id."""
+        if s.id in self._sources:
+            return True
+        if s.kind != "agent" or self._manifests is None:
+            return False
+        if is_source_id(self._manifests, s.id, s.approved_hash):
+            self._sources.add(s.id)
+            return True
+        return False
 
     def tick(self) -> dict[str, Strategy]:
         """Apply what changed; returns every strategy that runs now: the guard into starting
         (`runs` in contracts/strategy_lifecycle.json)."""
         rows = {s.id: s for s in self._strategies.rows()}
         for s in rows.values():
-            if s.item_public_key is None:
+            # A data source signs no item: it has no item key.
+            if s.item_public_key is None and not self._is_source(s):
                 self._strategies.set_public_key(s.id, self._make_item_key(s.id))
         for row in self._registrations.after(self._pos):
             # Read again next round unless decided now: a failure here raises, and the row

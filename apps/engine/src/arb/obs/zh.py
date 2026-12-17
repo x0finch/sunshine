@@ -121,6 +121,57 @@ def press_done(strategy: str, text: str, code: str) -> str:
     return f"🎛️ 命令「{escape(text)}」已交给策略 {escape(strategy)}\n请求 {code}"
 
 
+_SOURCE_ACTIONS = {"enable": "启用", "disable": "停用"}
+
+
+def _source_asked(action: str, env_name: str | None = None) -> str:
+    where = f"（{env(env_name)}）" if action == "enable" and env_name else ""
+    return f"{_SOURCE_ACTIONS.get(action, action)}数据源{where}"
+
+
+def source_enable_held(
+    source: str, action: str, env_name: str | None, code: str, seconds: int
+) -> str:
+    return (
+        f"🛰️ 已收到{_source_asked(action, env_name)} {escape(source)}\n"
+        f"请求 {code}，{seconds} 秒后生效，之前可在控制台撤销"
+    )
+
+
+def source_enable_refused(source: str, action: str, refusal: str) -> str:
+    return f"🛰️ {_source_asked(action)}被拒绝 {escape(source)}\n{escape(refusal)}"
+
+
+def source_enable_undone(source: str, action: str, code: str) -> str:
+    return f"↩️ {_source_asked(action)}已撤销 {escape(source)}\n请求 {code}，没有生效"
+
+
+def source_enable_done(source: str, action: str, env_name: str | None, code: str) -> str:
+    done = "已启用，开始读数据" if action == "enable" else "已停用，不再读数据"
+    where = f"（{env(env_name)}）" if action == "enable" and env_name else ""
+    return f"🛰️ 数据源 {escape(source)} {done}{where}\n请求 {code}"
+
+
+# Why the key library would not let a read-only key serve (`ReadKeys.enable_refusal`), which
+# says it in English for the log.
+_READ_KEY: list[tuple[re.Pattern[str], str]] = [
+    (re.compile(r"^read key (\S+) is not in the library$"), r"只读密钥 \1 不在密钥库里"),
+    (re.compile(r"^read key (\S+) serves (.+)$"), r"只读密钥 \1 正在给 \2 用"),
+    (re.compile(r"^read key (\S+) does not open$"), r"只读密钥 \1 解不开"),
+]
+_READ_KEY_REFUSED = re.compile(r"^read key (\S+) refused: (.*)$")
+
+
+def read_key_refusal(text: str) -> str:
+    refused = _READ_KEY_REFUSED.match(text)
+    if refused is not None:
+        return f"只读密钥 {refused[1]} 被拒绝：{key_reason(refused[2])}"
+    for pattern, said in _READ_KEY:
+        if pattern.match(text):
+            return pattern.sub(said, text)
+    return text
+
+
 _WHY = {"exited": "进程退出", "key_refused": "只读密钥被拒", "beat_lost": "心跳中断"}
 
 # A transition's detail is stored and logged in English (`strategy_transitions.detail`); each

@@ -118,6 +118,25 @@ class MainDb:
             subaccount_uid=body["subaccount_uid"],
         )
 
+    def enable_source(
+        self,
+        sid: str,
+        approved_hash: str,
+        enable: str,
+        env: str,
+        read_key: str | None,
+        subaccount_uid: str | None,
+    ) -> None:
+        self.by_id[sid] = dataclasses.replace(
+            self.by_id[sid],
+            enabled=True,
+            approved_hash=approved_hash,
+            approved_registration=enable,
+            env=env,
+            read_key=read_key,
+            subaccount_uid=subaccount_uid,
+        )
+
     def disable(self, sid: str) -> None:
         self.by_id[sid] = dataclasses.replace(self.by_id[sid], enabled=False)
 

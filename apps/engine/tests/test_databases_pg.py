@@ -11,6 +11,7 @@ database from the engine's, and each is reached as the role the engine's process
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import threading
@@ -763,6 +764,75 @@ def test_the_supervisor_reads_command_presses_and_undos_and_alone_hands_them_ove
             "INSERT INTO strategy_commands (request, strategy, command) "
             f"VALUES ('{'d' * 64}', 'SmaStrike-002', 'Close')"
         )
+
+
+def test_the_supervisor_reads_source_enables_and_alone_puts_a_data_source_live(
+    item_store: str, main_db: str
+) -> None:
+    from arb.supervisor.held import PgSignedRows
+    from arb.supervisor.sources import PgSourceTables
+    from arb.supervisor.strategies import PgStrategyTables
+
+    rid = "a" * 64
+    body = {"type": "source_enable", "strategy": "Funding-001", "action": "enable"}
+    insert = (
+        "INSERT INTO source_enables (id, strategy, body, credential_id, authenticator_data, "
+        "client_data_json, signature) VALUES (%s, 'Funding-001', %s, 'c', 'a', 'd', 's')"
+    )
+    with psycopg.connect(_as(item_store, "item_console"), autocommit=True) as conn:
+        conn.execute(insert, (rid, psycopg.types.json.Jsonb(body)))
+    rows = PgSignedRows(_as(item_store, "item_supervisor"), "source_enables").after(0)
+    assert [(r.id, r.body["action"], r.assertion["credentialId"]) for r in rows] == [
+        (rid, "enable", "c")
+    ]
+    # The supervisor only reads them, and the signing machine's and the engine's roles not even.
+    for role in ("item_supervisor", "item_engine", "item_signer"):
+        with (
+            pytest.raises(psycopg.errors.InsufficientPrivilege),
+            psycopg.connect(_as(item_store, role)) as conn,
+        ):
+            conn.execute(insert, ("b" * 64, psycopg.types.json.Jsonb(body)))
+    for role in ("item_engine", "item_signer"):
+        with (
+            pytest.raises(psycopg.errors.InsufficientPrivilege),
+            psycopg.connect(_as(item_store, role)) as conn,
+        ):
+            conn.execute("SELECT count(*) FROM source_enables")
+
+    migrate(main_db)
+    with psycopg.connect(_as(main_db, "arb_console"), autocommit=True) as conn:
+        # The row the console writes when a source is submitted, as for a strategy.
+        conn.execute(
+            "INSERT INTO strategies (id, strategy_path, config_path, config, kind, agent) "
+            "VALUES ('Funding-001', 'agent', 'agent', '{}', 'agent', 'agt_1')"
+        )
+    strategies = PgStrategyTables(_as(main_db, "arb_supervisor"))
+    sources = PgSourceTables(_as(main_db, "arb_supervisor"), strategies.rows)
+    sources.enable_source("Funding-001", "ab" * 32, rid, "live", "b2" * 32, "448811")
+    [row] = sources.rows()
+    assert row == dataclasses.replace(
+        row,
+        enabled=True,
+        approved_hash="ab" * 32,
+        approved_registration=rid,
+        env="live",
+        read_key="b2" * 32,
+        subaccount_uid="448811",
+        item_public_key=None,
+    )
+    # Enabled again without a key, it holds none; a disable keeps the version named.
+    sources.enable_source("Funding-001", "ab" * 32, "c" * 64, "demo", None, None)
+    sources.disable("Funding-001")
+    [row] = sources.rows()
+    assert (row.enabled, row.approved_hash, row.env, row.read_key, row.subaccount_uid) == (
+        False,
+        "ab" * 32,
+        "demo",
+        None,
+        None,
+    )
+    with psycopg.connect(main_db) as conn:
+        assert conn.execute("SELECT trade_key FROM strategies").fetchall() == [(None,)]
 
 
 def test_a_review_request_the_console_stores_is_told_once_across_a_supervisor_restart(
