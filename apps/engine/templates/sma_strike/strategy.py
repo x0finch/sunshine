@@ -1,26 +1,19 @@
 """Sells two-week BTC coin-margined options struck at the 30-day average, as a hosted strategy.
 
-The bundle is all its code: the daily rule (`rule`), the daily cycle (`cycle`), the chaser's
-pricing (`chaser`) and its reads of the venue's public endpoints (`market`). It imports
-nothing of the service but the platform interface (`sunshine`). Its settings are the
-bundle's `settings.json` (`SmaStrikeConfig`).
+The bundle is all its code. It imports nothing of the service but the platform interface
+(`sunshine`).
 
 What it decides is its own; its orders leave through the node's only execution client to its
 warden and each waits for a human's approval at the signer. The platform's default commands
 (pause opens, resume, close now) act at the warden; its own commands (`choices`: 杠杆, 到期天数,
-价差上限) set the terms of its next open, kept in its storage. Its report (`report`) says what it
-holds, what that bets on and how much room is left, its size, and when it decides next.
+价差上限) set the terms of its next open, kept in its storage.
 
-What it reads: the account the warden reports to the node; the index, the option chain and
-the book of the contract being worked from the venue's public REST endpoints, through the
-node's egress proxy. It remembers which day was decided and the positions it holds (its
-book), and decides from its own book. On every start and before each decision, it sets its
-book to the family's short options the venue holds (it only sells to open), from a read the
-warden confirms: that is how it inherits a position opened before it ran, and how fills it
-did not see (while it was down, or the warden's close of every short) reach its book. Until
-such a read, and while its memory cannot be read, it does not decide; why is said in the chat
-once, then every 15 minutes. Its decisions and its own alerts reach the human through
-`notify`.
+It remembers which day was decided and the positions it holds (its book), and decides from
+its own book. On every start and before each decision, it sets its book to the family's short
+options the venue holds (it only sells to open), from a read the warden confirms: that is how
+it inherits a position opened before it ran, and how fills it did not see (while it was down,
+or the warden's close of every short) reach its book. Until such a read, and while its memory
+cannot be read, it does not decide.
 
 Each of its orders may wait for a human's approval before it reaches the venue. The chaser
 steps, and spends its patience, only while the order is at the venue: the seller reads that
@@ -195,6 +188,26 @@ def _symbol(instrument_id: str) -> str:
     return instrument_id.split(".", 1)[0]
 
 
+def _holding(instrument_id: str, contracts: Decimal) -> str:
+    return f"{instrument_id} {'空' if contracts < 0 else '多'} {abs(contracts).normalize():f} 张"
+
+
+def _holdings(book: dict[str, Decimal]) -> str:
+    return "、".join(_holding(i, c) for i, c in sorted(book.items())) or "空仓"
+
+
+# A decision's action is kept in storage as the rule's own value; the human reads these.
+ACTION_WORDS = {
+    "HOLD": "继续持有",
+    "AWAIT_SETTLEMENT": "等待交割",
+    "CLOSE": "买回平仓",
+    "OPEN": "卖出开仓",
+    "SKIP": "今天不开仓",
+}
+# A receipt's last status, as the human reads it.
+STATUS_WORDS = {"voided": "已撤销", "expired": "过期未批", "rejected": "被拒", "canceled": "已取消"}
+
+
 class SmaStrike(Strategy):
     def __init__(self, config: SmaStrikeConfig) -> None:
         # The framework, refused by the config class, makes it without arguments and sets
@@ -276,6 +289,7 @@ class SmaStrike(Strategy):
         self._okx.close()
 
     def _on_clock(self, _event: TimeEvent) -> None:
+        # The framework does not cancel a strategy's timers when it stops.
         if not self.is_running():
             return
         self._tick(self._cycle.on_clock if self._begun else self._begin)
@@ -325,12 +339,11 @@ class SmaStrike(Strategy):
         kept = None if raw is None else {i: Decimal(c) for i, c in json.loads(raw).items()}
         if kept != book:
             self._save_book(book)
-            held = ", ".join(f"{c} {i}" for i, c in sorted(book.items())) or "nothing"
+            held = _holdings(book)
             if kept is None:
-                _say(f"first start: holding {held} at the venue, recorded as this strategy's")
+                _say(f"首次启动。交易所持仓：{held}。已记为本策略的持仓。")
             else:
-                was = ", ".join(f"{c} {i}" for i, c in sorted(kept.items())) or "nothing"
-                _say(f"the venue holds {held}; its book said {was}; it now holds that")
+                _say(f"交易所实际持仓：{held}；策略原来记的：{_holdings(kept)}。已按交易所的改。")
         self._book_read = self._now()
         self._stuck_said = None
         return book
@@ -345,7 +358,12 @@ class SmaStrike(Strategy):
         this strategy trades, since it only sells to open. Anything else is not its own."""
         now = self._now()
         book: dict[str, Decimal] = {}
-        for held in sunshine.account()["positions"]:
+        try:
+            positions = sunshine.account()["positions"]
+        except sunshine.VenueUnread as error:
+            # The warden's own words follow, as it gave them.
+            raise sunshine.VenueUnread(f"读不到账户持仓（{error}）") from error
+        for held in positions:
             symbol = _symbol(str(held["instrument"]))
             contracts = Decimal(str(held["contracts"]))
             if not self._is_option(symbol) or contracts >= 0:
@@ -354,12 +372,13 @@ class SmaStrike(Strategy):
             contract = self._contract(iid)
             if contract is None:
                 # A position of its kind it cannot judge is not taken as nothing.
-                raise sunshine.VenueUnread(f"{iid} is held but not loaded")
+                raise sunshine.VenueUnread(f"账户持有 {iid}，但读不到这个合约的资料")
             if contract.expiry > now:
                 book[iid] = contracts
         if len(book) > 1:
-            held = ", ".join(f"{c} {i}" for i, c in sorted(book.items()))
-            raise Ambiguous(f"the venue holds more than one short of its kind ({held})")
+            raise Ambiguous(
+                f"账户里有不止一个同类空头持仓（{_holdings(book)}），分不清哪个是本策略的"
+            )
         return book
 
     def _tick(self, step: Any) -> None:
@@ -373,7 +392,7 @@ class SmaStrike(Strategy):
             log.warning(f"memory unavailable, not deciding: {error}")
         except sunshine.VenueUnread as error:
             log.warning(f"the venue's positions are not known, not deciding: {error}")
-            self._stuck(f"not deciding: {error}")
+            self._stuck(f"暂不决策：{error}")
         except Exception:
             log.exception("tick failed")
 
@@ -420,8 +439,9 @@ class SmaStrike(Strategy):
             self._own_cancels.add(order_id)
             self.cancel_order(order.client_order_id)
         self._repricing.discard(order_id)
-        why = "not approved" if status in ("voided", "expired") else "refused"
-        said = f"{why} ({status}{': ' + detail if detail else ''}); no other open today"
+        why = "没有获批" if status in ("voided", "expired") else "被拒绝"
+        how = STATUS_WORDS.get(status, status)
+        said = f"{why}（{how}{'：' + detail if detail else ''}）；今天不再开仓"
         self._cycle.on_order_rejected(said, now)
 
     def _settle(self, now: datetime) -> None:
@@ -468,9 +488,10 @@ class SmaStrike(Strategy):
         return symbol.startswith(f"{self._settings.family}-") and symbol.endswith(("-C", "-P"))
 
     def position(self) -> Position | None:
-        """The option it holds, by its own book; an expired one is held no more."""
+        """The option it holds, by its own book; an expired one is held no more: the framework
+        sends no event when an option expires on a live venue."""
         if self._book is None:
-            raise sunshine.VenueUnread("the book is not read yet")
+            raise sunshine.VenueUnread("还没读到持仓")
         now = self._now()
         live = []
         for iid, contracts in self._book.items():
@@ -555,10 +576,15 @@ class SmaStrike(Strategy):
 
     def decided(self, record: DecisionRecord, position: Position | None) -> None:
         held = (
-            f"; holding {position.contracts} {position.contract.instrument_id}" if position else ""
+            f"；现在持有 {_holding(position.contract.instrument_id, position.contracts)}"
+            if position
+            else ""
         )
-        what = f" {record.contracts} {record.instrument_id}" if record.instrument_id else ""
-        _say(f"{record.day} {record.action}{what}: {record.reason}{held}")
+        what = f" {record.instrument_id}" if record.instrument_id else ""
+        if record.contracts:
+            what += f" {record.contracts.normalize():f} 张"
+        action = ACTION_WORDS.get(record.action, record.action)
+        _say(f"{record.day} {action}{what}：{record.reason}{held}")
 
     # -- its commands and report (`sunshine.commands`) ------------------------------------
 
@@ -670,7 +696,7 @@ class SmaStrike(Strategy):
     def submit(self, order: Submit, now: datetime) -> str:
         instrument = self.cache.instrument(InstrumentId.from_str(order.contract.instrument_id))
         if instrument is None:
-            raise Refused(f"instrument: {order.contract.instrument_id} is not loaded")
+            raise Refused(f"读不到合约 {order.contract.instrument_id} 的资料")
         side = OrderSide.SELL if order.intent is Intent.SELL_OPEN else OrderSide.BUY
         working = self.cache.order(ClientOrderId(self._folding)) if self._folding else None
         if (
@@ -733,7 +759,6 @@ class SmaStrike(Strategy):
         self._settle(self._now())
 
     def _record_fill(self, event: Any) -> None:
-        """The fill in its book: a sell adds to the short, a buy takes from it."""
         if self._book is None:
             # Before the book is read: the venue read it is set from waits for this fill.
             self._last_fill = self._now()
@@ -750,7 +775,7 @@ class SmaStrike(Strategy):
         try:
             self._save_book(self._book)
         except Exception as error:
-            _say(f"the book could not be kept after a fill: {error}")
+            _say(f"成交后没能保存持仓记录：{error}")
 
     def on_order_canceled(self, event: Any) -> None:
         order_id = str(event.client_order_id)

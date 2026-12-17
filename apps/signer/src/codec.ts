@@ -11,7 +11,10 @@ import type { KeyObject } from "node:crypto";
 import canonicalize from "canonicalize";
 
 export const GENESIS = "0".repeat(64);
-// OKX accepts at most 32 alphanumerics in clOrdId.
+// OKX accepts at most 32 alphanumerics in clOrdId, and holds it unique only among pending
+// orders: once an order is filled or canceled the same id is accepted again. It is no
+// idempotency key by itself, so the signer marks an order sent before the venue sees it and
+// asks by clOrdId before any resend.
 const CLIENT_ORDER_ID_LENGTH = 32;
 // DER prefixes that wrap a raw 32-byte Ed25519 key.
 const SPKI_PREFIX = Buffer.from("302a300506032b6570032100", "hex");

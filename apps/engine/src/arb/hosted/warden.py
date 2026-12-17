@@ -4,7 +4,7 @@ The hosted code runs in a process of its own, under another uid, and reaches thi
 through `orders.sock`. Each order request it sends is checked against the contract, turned
 into an `OrderIntent` and handed to this strategy's `OrderRouter`; the item is signed here
 and sent to the signing machine, which checks it again against the approved manifest and
-waits for the human's passkey. The engine judges no risk limit of its own (#86): what a
+waits for the human's passkey. The engine judges no risk limit of its own: what a
 strategy may do is its own business, and the human approves every order.
 
 Run by the supervisor as an unprivileged child: `python -m arb.hosted.warden`.
@@ -18,10 +18,9 @@ import os
 import socket
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
-from decimal import Decimal
 from functools import partial
 from pathlib import Path
 from typing import Any, Protocol
@@ -32,21 +31,21 @@ from arb.hosted.commands import Commands
 from arb.hosted.desk import OrderDesk, Outcome
 from arb.hosted.facilities import Facilities
 from arb.hosted.guard import Guard
-from arb.hosted.restview import RestRiskView
+from arb.hosted.restview import VenueView
 from arb.hosted.router import OrderRouter
+from arb.hosted.services import Account, Services, account_reader, listen, safely
 from arb.items.broker import SignerBroker
 from arb.items.route import signer_from_env
 from arb.obs.events import EventFanout
 from arb.obs.metrics import Metrics
 from arb.obs.outbox import Outbox
 from arb.okx_rest import OkxRest
-from arb.orders import OrderIntent, Position
+from arb.orders import OrderIntent
 from arb.store.memory import MemoryStore
 from arb.store.mirrored import MirroredStore
 from arb.store.postgres import PostgresStore
 from arb.store.records import Store
 from arb.store.warden_tables import MemoryWardenTables, PgWardenTables, WardenTables
-from sunshine.wire import Lines, WireError
 
 log = logging.getLogger("arb.hosted.warden")
 REFRESH_SECS = 2.0
@@ -59,26 +58,21 @@ class VenueIds:
         self._broker = broker
         self._suffix = f".{venue}"
 
+    def _bare(self, intent: OrderIntent) -> OrderIntent:
+        bare = intent.instrument.instrument_id.removesuffix(self._suffix)
+        return replace(intent, instrument=replace(intent.instrument, instrument_id=bare))
+
     def submit_limit(self, intent: OrderIntent) -> str:
-        bare = intent.contract.instrument_id.removesuffix(self._suffix)
-        return self._broker.submit_limit(
-            replace(intent, contract=replace(intent.contract, instrument_id=bare))
-        )
+        return self._broker.submit_limit(self._bare(intent))
 
     def reprice(self, order_id: str, intent: OrderIntent) -> str:
-        bare = intent.contract.instrument_id.removesuffix(self._suffix)
-        return self._broker.reprice(
-            order_id, replace(intent, contract=replace(intent.contract, instrument_id=bare))
-        )
+        return self._broker.reprice(order_id, self._bare(intent))
 
     def cancel(self, order_id: str, request_id: str | None = None) -> None:
         self._broker.cancel(order_id, request_id)
 
     def cancel_all(self) -> None:
         self._broker.cancel_all()
-
-
-Account = Callable[[], dict[str, Any]]
 
 
 class Desk(Protocol):
@@ -93,6 +87,10 @@ class Desk(Protocol):
     def book(self) -> dict[str, Any]: ...
 
 
+# The socket's ops only a strategy's commands answer: they act on its orders.
+ORDER_COMMAND_OPS = {"opens": "opens", "close_all": "close_all"}
+
+
 def serve(
     desk: Desk,
     path: str,
@@ -105,122 +103,44 @@ def serve(
 
     The peer may also ask what became of a request (`status`), for the strategy's latest
     orders (`recent`), for its orders still working (`book`) and what this process reads of
-    the account (`account`); none of these changes anything. With `facilities`, the socket
-    also answers `state` and `notify` (`arb.hosted.facilities`, asked by `sunshine`); with
-    `commands`, the strategy's commands (`arb.hosted.commands`, asked by `sunshine.commands`).
+    the account (`account`); none of these changes anything. Beside them the socket answers
+    what every hosted code is offered (`arb.hosted.services`): with `facilities`, `state` and
+    `notify`; with `commands`, the code's commands and report, and the strategy's own two
+    (`opens`, `close_all`).
     """
-    if os.path.exists(path):
-        os.unlink(path)
-    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    server.bind(path)
-    os.chmod(path, 0o660)
-    server.listen(4)
     lock = lock or threading.Lock()
+    # Beside the order path: no lock, an order or a press never waits for these.
+    common = Services(facilities, commands)
 
-    def session(conn: socket.socket) -> None:
-        lines = Lines(conn)
-        with conn:
-            while True:
-                try:
-                    message = lines.read()
-                except (WireError, OSError) as e:
-                    log.warning(f"orders socket: {e}")
-                    return
-                if message is None:
-                    return
-                op = message.get("op") if isinstance(message, dict) else None
-                if op == "status":
-                    with lock:
-                        lines.write(_answer(partial(desk.status, message.get("request_id"))))
-                    continue
-                if op == "recent":
-                    with lock:
-                        lines.write(_answer(desk.recent))
-                    continue
-                if op == "account":
-                    with lock:
-                        lines.write(_answer(account))
-                    continue
-                if op in ("state", "notify") and facilities is not None:
-                    # Beside the order path: no lock, an order never waits for these.
-                    answer = facilities.state if op == "state" else facilities.notify
-                    lines.write(_answer(partial(answer, message)))
-                    continue
-                if commands is not None and op in COMMAND_OPS:
-                    # Beside the order path too: a press never waits for an order.
-                    answer = getattr(commands, COMMAND_OPS[op])
-                    lines.write(_answer(partial(answer, message)))
-                    continue
-                if op == "book":
-                    with lock:
-                        lines.write(_answer(desk.book))
-                    continue
-                if op != "order":
-                    lines.write({"status": "refused", "detail": "expected an order"})
-                    continue
-                with lock:
-                    outcome = desk.handle(message.get("request"))
-                log.info(f"order request {outcome.request_id}: {outcome.status} {outcome.detail}")
-                lines.write(outcome.to_json())
+    def answer(message: Any) -> dict[str, Any]:
+        op = message.get("op") if isinstance(message, dict) else None
+        if op == "status":
+            with lock:
+                return safely(partial(desk.status, message.get("request_id")))
+        if op == "recent":
+            with lock:
+                return safely(desk.recent)
+        if op == "account":
+            currency = message.get("currency")
+            read = partial(account, currency) if isinstance(currency, str) else account
+            with lock:
+                return safely(read)
+        beside = common.answer(message)
+        if beside is not None:
+            return beside
+        if commands is not None and op in ORDER_COMMAND_OPS:
+            return safely(partial(getattr(commands, ORDER_COMMAND_OPS[op]), message))
+        if op == "book":
+            with lock:
+                return safely(desk.book)
+        if op != "order":
+            return {"status": "refused", "detail": "这里只接下单请求"}
+        with lock:
+            outcome = desk.handle(message.get("request"))
+        log.info(f"order request {outcome.request_id}: {outcome.status} {outcome.detail}")
+        return outcome.to_json()
 
-    def accept() -> None:
-        while True:
-            try:
-                conn, _ = server.accept()
-            except OSError:
-                return
-            threading.Thread(target=session, args=(conn,), daemon=True).start()
-
-    threading.Thread(target=accept, daemon=True).start()
-    return server
-
-
-# The socket's ops for a strategy's commands, each a method of `Commands`.
-COMMAND_OPS = {
-    "panel": "panel",
-    "presses": "presses",
-    "answer": "answer",
-    "opens": "opens",
-    "close_all": "close_all",
-    "report": "report",
-}
-
-
-def _answer(read: Callable[[], dict[str, Any]]) -> dict[str, Any]:
-    try:
-        return read()
-    except Exception as e:
-        log.warning(f"orders socket: {e!r}")
-        return {"error": type(e).__name__}
-
-
-def account_reader(view: RestRiskView, desk: OrderDesk, currency: str) -> Account:
-    """Equity and positions as the warden reads them.
-
-    The code holds the same read-only key, so this tells it nothing it could not read.
-    """
-
-    def read() -> dict[str, Any]:
-        out: dict[str, Any] = {"currency": currency, "equity": None, "positions": []}
-        try:
-            equity = view.equity()
-            out["positions"] = [
-                _held(p, view.avg_open_price(p.contract.instrument_id)) for p in view.positions()
-            ]
-            out["equity"] = None if equity is None else str(equity)
-        except Exception as e:
-            # The venue did not answer: the code learns that.
-            out["detail"] = f"the account could not be read ({type(e).__name__})"
-        return out
-
-    return read
-
-
-def _held(position: Position, avg_price: Decimal | None) -> dict[str, str]:
-    held = {"instrument": position.contract.instrument_id, "contracts": str(position.contracts)}
-    if avg_price is not None:
-        held["avg_price"] = str(avg_price)
-    return held
+    return listen(path, answer)
 
 
 def _store(strategy: str) -> tuple[Store, MirroredStore | None]:
@@ -244,14 +164,11 @@ class Trusted:
     broker: SignerBroker
     dry_run: bool
     account: Account
-    # Fills, the pause and the close-all facility, from this process's reads.
     guard: Guard
     # The copy of the main database's orders and fills; None without a database.
     mirrored: MirroredStore | None = None
-    # What it does for the operator beside the order path; its socket's state and notify.
     beside: Beside | None = None
     facilities: Facilities | None = None
-    # The strategy's commands: its panel, the presses and the answers.
     commands: Commands | None = None
 
 
@@ -261,16 +178,15 @@ def trusted(strategy: str, manifest: Mapping[str, Any]) -> Trusted:
     environment = os.environ.get("OKX_ENV", "")
     if environment not in ("demo", "live"):
         raise SystemExit(f"{strategy}: OKX_ENV must be demo or live, got {environment!r}")
-    family = PLATFORM_FAMILIES[0]
+    # The currency equity is read in for code that names none: the first family's coin.
+    currency = PLATFORM_FAMILIES[0].split("-")[0]
     store, mirrored = _store(strategy)
     broker = signer_from_env(strategy, environment, os.environ.get("DATABASE_URL"))
     if broker is None:
         raise SystemExit(f"{strategy}: ITEM_STORE_URL is required")
     venue = PLATFORM_VENUE
     okx = OkxRest(demo=environment != "live")
-    view = RestRiskView(
-        okx, family, venue, broker.working_sell_contracts, lambda: datetime.now(UTC)
-    )
+    view = VenueView(okx, venue, currency)
     dry_run = env_flag("DRY_RUN", True)
     metrics = Metrics()
     port = os.environ.get("METRICS_PORT")
@@ -285,13 +201,13 @@ def trusted(strategy: str, manifest: Mapping[str, Any]) -> Trusted:
     desk = OrderDesk(
         manifest,
         router,
-        view.venue_contract,
+        view.venue_instrument,
         venue,
         lambda: datetime.now(UTC),
         broker,
         guard.blocked,
     )
-    account = account_reader(view, desk, family.split("-")[0])
+    account = account_reader(view, currency)
     dsn = os.environ.get("DATABASE_URL")
     tables: WardenTables = PgWardenTables(dsn, strategy) if dsn else MemoryWardenTables()
     beside = Beside(tables, guard, outbox, os.environ.get("HEARTBEAT_ALIVE_URL") or None)

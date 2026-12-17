@@ -6,7 +6,7 @@ import { shortCode, signerLine } from "./short-code";
 
 export interface Comparison {
   hash: string;
-  /** `#<nonce> <short code>`, the digest's first line. */
+  /** `#<nonce + 1> <short code>`, the digest's first line. */
   line: string;
   /** The parent's short code for a close, reprice or cancel (`原单 <code>` in the digest). */
   parent: string | null;

@@ -10,6 +10,8 @@ import type { Approval } from "../enable-row.ts";
 export interface StrategyName {
   name: string;
   newest: number;
+  /** A data source: hosted code that only reads and reports. */
+  source?: true;
 }
 
 /** What a human's pages may read; `service.ts` answers it from the databases. */
@@ -75,7 +77,6 @@ export interface EnableRequestRow {
   name: string;
   /** The version runs now: the strategy is enabled with it. */
   live: boolean;
-  /** A human rejected the version. */
   rejected: boolean;
   /** The human signed an enable for it; null while nobody has. */
   approval: Approval | null;

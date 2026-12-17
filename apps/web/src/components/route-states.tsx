@@ -60,8 +60,7 @@ export function Failed({ error }: ErrorComponentProps) {
 }
 
 /**
- * The run board while it is read (#72 common): blocks the size of its figures and rows, no
- * spinner.
+ * The run board while it is read: blocks the size of its figures and rows, no spinner.
  */
 export function BoardPending() {
   return (
@@ -95,7 +94,7 @@ export function BoardPending() {
   );
 }
 
-/** A strategy's run page while it is read (#72 common): its head, figure, curve and blocks. */
+/** A strategy's run page while it is read: its head, figure and blocks. */
 export function RunPending() {
   return (
     <div className="flex flex-col gap-10">

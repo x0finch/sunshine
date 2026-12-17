@@ -4,10 +4,11 @@
 import type { LinkProps } from "@tanstack/react-router";
 import { ago } from "./ago";
 import type { EnableRequest, EnableRow } from "./enable-row";
+import { KIND } from "./manifest";
 import { pendingRow } from "./pending-row";
 import { orderNo } from "./short-code";
 import type { HeldItem, RecentOrder } from "./server/tables";
-import type { Actor, Tone } from "./story";
+import { HOLDER_NAME, type Actor, type Tone } from "./story";
 import { versionApproval } from "./waiting";
 import { deriveApproval, LABEL, orderSigner, todo, type ApprovalState } from "./approval-state";
 import { KIND_WORD, SIDE_WORD } from "./run-board";
@@ -24,12 +25,13 @@ export interface InboxItem {
   /** `v3` or `#7`, before the title. */
   index: string | null;
   title: string;
-  /** What happened, in a line. */
   line: string;
   tone: Tone | null;
   when: string;
   /** Still waiting for the human to decide it. */
   unread: boolean;
+  /** What kind of thing it is when the list holds more than one: 数据源 on a source's version. */
+  label?: string;
 }
 
 /** What a person calls a strategy, from the names the console keeps; its id until it has one. */
@@ -57,6 +59,7 @@ export function versionItems(
       index: r.version === null ? null : `v${r.version}`,
       title: r.name,
       when: ago(r.requestedAt, now),
+      ...(one?.mode === "source" ? { label: KIND.source } : {}),
     };
     // Only how its approval went (contracts/approval_states.json): whether the strategy then
     // runs is the run page's to say.
@@ -71,7 +74,9 @@ export function versionItems(
           ? `你已批准，${a.left} 秒内可撤销`
           : a.state === "closed"
             ? a.line
-            : LABEL[a.state];
+            : a.state === "refused" && one?.mode === "source"
+              ? `${HOLDER_NAME.supervisor}拒绝`
+              : LABEL[a.state];
     (todo(a) ? waiting : history).push({
       ...base,
       line,

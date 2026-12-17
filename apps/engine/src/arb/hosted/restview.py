@@ -1,7 +1,7 @@
 """What the warden reads, straight from the venue with the strategy's read-only key.
 
 The warden trusts nothing the strategy computed for what it reports and closes: it reads
-positions, equity, quotes and contract terms itself. Reads are kept for a few seconds so one
+positions, equity, quotes and instrument terms itself. Reads are kept for a few seconds so one
 round does not ask the venue the same thing twice.
 """
 
@@ -10,42 +10,37 @@ from __future__ import annotations
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import replace
-from datetime import datetime
 from decimal import Decimal
 from typing import Any, Protocol
 
 from arb.okx_rest import AccountSnapshot
-from arb.orders import OptionContract, OptionQuote, Position
+from arb.orders import Instrument, Position, Quote
 
 FRESH_SECS = 3.0
 
 
 class Venue(Protocol):
-    def instrument(self, symbol: str, family: str) -> OptionContract | None: ...
-    def option_quote(self, contract: OptionContract) -> OptionQuote: ...
-    def index_price(self, index_symbol: str) -> Decimal: ...
-    def account(self, currency: str, family: str) -> AccountSnapshot: ...
+    def instrument(self, symbol: str) -> Instrument | None: ...
+    def quote(self, instrument: Instrument) -> Quote: ...
+    def account(self, currency: str) -> AccountSnapshot: ...
 
 
-class RestRiskView:
+class VenueView:
     def __init__(
         self,
         venue: Venue,
-        family: str,
         suffix: str,
-        working_sells: Callable[[], Decimal],
-        now: Callable[[], datetime],
+        currency: str,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._venue = venue
-        self._family = family
-        # The engine's instrument ids carry the venue, e.g. "BTC-USD-261218-92000-P.OKX".
+        # The engine's instrument ids carry the venue, e.g. "BTC-USD-SWAP.OKX".
         self._suffix = f".{suffix}"
-        self._working_sells = working_sells
-        self._now = now
+        # The currency equity is read in when the asker names none.
+        self._currency = currency
         self._clock = clock
         self._kept: dict[tuple[str, str], tuple[float, Any]] = {}
-        self._contracts: dict[str, OptionContract | None] = {}
+        self._instruments: dict[str, Instrument | None] = {}
 
     def _fresh(self, key: tuple[str, str], read: Callable[[], Any]) -> Any:
         hit = self._kept.get(key)
@@ -58,54 +53,43 @@ class RestRiskView:
     def _symbol(self, instrument_id: str) -> str:
         return instrument_id.removesuffix(self._suffix)
 
-    def venue_contract(self, symbol: str) -> OptionContract | None:
-        # Contract terms do not change for an instrument's life.
-        if symbol not in self._contracts:
-            self._contracts[symbol] = self._venue.instrument(symbol, self._family)
-        return self._contracts[symbol]
+    def venue_instrument(self, symbol: str) -> Instrument | None:
+        # An instrument's terms do not change for its life.
+        if symbol not in self._instruments:
+            self._instruments[symbol] = self._venue.instrument(symbol)
+        return self._instruments[symbol]
 
-    def _with_suffix(self, contract: OptionContract) -> OptionContract:
-        return replace(contract, instrument_id=contract.instrument_id + self._suffix)
+    def _with_suffix(self, instrument: Instrument) -> Instrument:
+        return replace(instrument, instrument_id=instrument.instrument_id + self._suffix)
 
-    def contract(self, instrument_id: str) -> OptionContract | None:
-        found = self.venue_contract(self._symbol(instrument_id))
-        return None if found is None else self._with_suffix(found)
-
-    def quote(self, instrument_id: str) -> OptionQuote | None:
-        contract = self.venue_contract(self._symbol(instrument_id))
-        if contract is None:
+    def quote(self, instrument_id: str) -> Quote | None:
+        instrument = self.venue_instrument(self._symbol(instrument_id))
+        if instrument is None:
             return None
-        quote: OptionQuote = self._fresh(
-            ("quote", contract.instrument_id), lambda: self._venue.option_quote(contract)
+        quote: Quote = self._fresh(
+            ("quote", instrument.instrument_id), lambda: self._venue.quote(instrument)
         )
-        return replace(quote, contract=self._with_suffix(contract))
+        return replace(quote, instrument=self._with_suffix(instrument))
 
-    def index_ts(self) -> datetime | None:
-        # The venue answered for the index just now; a failure raises.
-        self._fresh(("index", self._family), lambda: self._venue.index_price(self._family))
-        return self._now()
-
-    def _account(self) -> AccountSnapshot:
-        currency = self._family.split("-")[0]
+    def _account(self, currency: str | None = None) -> AccountSnapshot:
+        currency = currency or self._currency
         snapshot: AccountSnapshot = self._fresh(
-            ("account", self._family), lambda: self._venue.account(currency, self._family)
+            ("account", currency), lambda: self._venue.account(currency)
         )
         return snapshot
 
     def positions(self) -> Sequence[Position]:
+        """Every position the subaccount holds, of any instrument type."""
         out = []
-        for symbol, contracts in self._account().positions.items():
-            contract = self.venue_contract(symbol)
-            if contract is not None:
-                out.append(Position(self._with_suffix(contract), contracts))
+        for symbol, size in self._account().positions.items():
+            instrument = self.venue_instrument(symbol)
+            if instrument is not None:
+                out.append(Position(self._with_suffix(instrument), size))
         return out
 
     def avg_open_price(self, instrument_id: str) -> Decimal | None:
         """The venue's average open price of a position; None where it reports none."""
         return self._account().avg_prices.get(self._symbol(instrument_id))
 
-    def working_sell_contracts(self) -> Decimal:
-        return self._working_sells()
-
-    def equity(self) -> Decimal | None:
-        return self._account().equity
+    def equity(self, currency: str | None = None) -> Decimal | None:
+        return self._account(currency).equity

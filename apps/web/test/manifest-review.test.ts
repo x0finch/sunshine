@@ -1,6 +1,6 @@
 // A human reviewing a manifest version an agent asked to enable: what the page shows from
-// what the engine holds, and what stops the passkey from being offered. The engine is the
-// outside world and is faked; hashing, wording and diffs are the console's own.
+// what the databases hold, and what stops the passkey from being offered. The databases are
+// the outside world and are faked; hashing, wording and diffs are the console's own.
 import { beforeEach, describe, expect, test } from "vite-plus/test";
 import { fullDiff } from "@/lib/code-diff";
 import { review, type Review } from "@/lib/review";
@@ -33,6 +33,54 @@ describe("a first hosted version", () => {
       ["lib/notes.md", "added"],
     ]);
     expect(r!.files![0]!.text).toBe(BUNDLE.files["strategy.py"]);
+  });
+});
+
+describe("a version whose code reaches hosts besides the venue", () => {
+  const code = hosted().code as { hash: string; entry: string };
+  const reaching = (...hosts: string[]) => hosted({ code: { ...code, hosts } });
+
+  test("shows each host, and none for a version that declares none", async () => {
+    const m = reaching("www.deribit.com", "api.alternative.me");
+    e.strategy(m);
+    const r = await open(e.propose(m));
+    expect(r?.blocked).toEqual([]);
+    expect(r?.hash).toBe(hashOf(m));
+    expect(r?.hosts).toEqual([
+      { name: "www.deribit.com", added: false },
+      { name: "api.alternative.me", added: false },
+    ]);
+    const plain = new MemoryReads();
+    plain.strategy(hosted());
+    const input = await gatherReview(plain.reads, plain.propose(hosted()));
+    expect((await review(hashOf(hosted()), input!))?.hosts).toEqual([]);
+  });
+
+  test("marks a host the approved version did not reach, and lists the change", async () => {
+    const first = reaching("www.deribit.com");
+    const second = reaching("www.deribit.com", "api.alternative.me");
+    e.propose(first);
+    e.strategy(first, { approvedManifest: hashOf(first), enabled: true, running: true });
+    const r = await open(e.propose(second));
+    expect(r?.hosts).toEqual([
+      { name: "www.deribit.com", added: false },
+      { name: "api.alternative.me", added: true },
+    ]);
+    expect(r?.changes).toEqual([
+      {
+        label: "可发送数据到",
+        before: "www.deribit.com",
+        after: "www.deribit.com、api.alternative.me",
+      },
+    ]);
+  });
+
+  test("is not shown at all when a host is not a name the proxy would take", async () => {
+    for (const host of ["10.0.0.1", "*.deribit.com", "https://www.deribit.com", "localhost"]) {
+      const m = reaching(host);
+      e.strategy(m);
+      expect(await open(e.propose(m))).toBeNull();
+    }
   });
 });
 

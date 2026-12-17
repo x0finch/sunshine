@@ -17,19 +17,16 @@ from datetime import datetime, timedelta
 
 from arb.obs import zh
 from arb.supervisor.envelope import ApiKey
-from arb.supervisor.intake import KeyCheck, env_refusal, library_read_key_refusal
-from arb.supervisor.library import LibraryTables, Status, reported
+from arb.supervisor.intake import NO_ANSWER, KeyCheck, env_refusal, library_read_key_refusal
+from arb.supervisor.library import UNREPORTABLE, LibraryTables, Status, reported
 from arb.supervisor.secrets import SecretStore
 from arb.supervisor.strategies import Strategy
 
 log = logging.getLogger(__name__)
 
-# The design's default: every held key is asked about again once an hour.
 DEFAULT_RECHECK = timedelta(hours=1)
-NO_ANSWER = "OKX did not answer the key check"
-NOT_ANSWERED = "OKX did not answer the last re-check"
-OTHER_UID = "the key is not of the enable's subaccount (uid)"
-UNREPORTABLE = "OKX's answer about the key does not fit the status contract"
+NOT_ANSWERED = "上次复查时 OKX 没有应答"
+OTHER_UID = "密钥不属于启用时写明的子账户（UID）"
 
 
 class ReadKeys:
@@ -69,11 +66,10 @@ class ReadKeys:
         return None if s is None else s.id
 
     def removal_refusal(self, key_id: str) -> str | None:
-        """Why the key may not be removed: it serves an enabled strategy."""
         strategy = self.serving(key_id)
         if strategy is None:
             return None
-        return f"the key serves {strategy}, an enabled strategy: take it off first"
+        return f"密钥正在给已启用的策略 {strategy} 用：先停用该策略"
 
     def enable_refusal(self, strategy: str, key_id: str, uid: str, env: str) -> str | None:
         """Why the key may not serve the strategy an enable puts live, or None; on None the
@@ -179,7 +175,7 @@ class ReadKeys:
                 uid = str(config.get("uid", ""))
                 before = None if status.reported is None else status.reported.uid
                 if before is not None and uid != before:
-                    refusal = "the key's account (uid) changed"
+                    refusal = "密钥所属的账户（UID）变了"
                 elif serves is not None and uid != serves.subaccount_uid:
                     refusal = OTHER_UID
             if refusal is None and labels is None:

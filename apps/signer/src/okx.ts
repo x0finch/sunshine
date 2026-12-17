@@ -5,6 +5,7 @@ import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import type { Env } from "./types.ts";
+import { envName } from "./zh.ts";
 import type {
   OrderRef,
   PlaceResult,
@@ -34,7 +35,9 @@ interface Envelope<T> {
   data: T[];
 }
 
-// The venue's word for "no order with this id".
+// The venue's word for "no order with this id". OKX also gives it for a canceled order with no
+// fill once that order is 2 hours old (any other order: 21 days), so it means "never placed"
+// only for an order asked about within 2 hours of sending.
 const ORDER_DOES_NOT_EXIST = "51603";
 // OKX's General Class codes for "the service did not finish": an order sent and answered so
 // may or may not exist.
@@ -66,14 +69,14 @@ const CONTRACTS = process.env.CONTRACTS_DIR
   ? pathToFileURL(`${process.env.CONTRACTS_DIR.replace(/\/$/, "")}/`)
   : new URL(["..", "..", "..", "contracts", ""].join("/"), import.meta.url);
 
+/** OKX's answer to a key used on the other environment (contracts/okx_key_errors.json). */
+export const WRONG_ENVIRONMENT = "50101";
+
 /**
  * OKX's error codes that say a key cannot be used (contracts/okx_key_errors.json, quoted from
  * https://www.okx.com/docs-v5/en/#error-code-rest-api-public, "API Class" and "General
  * Class"), each with the reason given. Any other code is no answer.
  */
-/** OKX's answer to a key used on the other environment (contracts/okx_key_errors.json). */
-export const WRONG_ENVIRONMENT = "50101";
-
 export const DEAD_KEY_CODES: ReadonlyMap<string, string> = new Map(
   Object.entries(
     (
@@ -179,6 +182,8 @@ export class OkxVenue implements Venue {
   async place(o: VenueOrder): Promise<PlaceResult> {
     let r: unknown;
     try {
+      // No reduceOnly: OKX's documentation does not confirm it for options in this account mode.
+      // What holds a close to the position is the signer's own read of the venue (overVenue).
       r = await this.call("POST", "/api/v5/trade/order", {
         instId: o.instrument,
         tdMode: "cross",
@@ -282,15 +287,11 @@ export class OkxVenue implements Venue {
   }
 
   /**
-   * The key's own permissions, bound IPs and account (docs/findings.md): `uid` is the account
-   * the key belongs to, `mainUid` its main account. Null if unreadable.
+   * The key's own permissions, bound IPs and account: `uid` is the account the key belongs
+   * to, `mainUid` its main account. OKX tells a subaccount's key no subaccount name (the list
+   * of names is a main-account call), so a subaccount is known by its uid. Tells a definite
+   * "this key cannot be used" from no answer.
    */
-  async accountConfig(): Promise<KeyConfig | null> {
-    const a = await this.keyCheck();
-    return a.kind === "config" ? a.config : null;
-  }
-
-  /** The same question, telling a definite "this key cannot be used" from no answer. */
   async keyCheck(): Promise<KeyAnswer> {
     let r: unknown;
     try {
@@ -325,7 +326,7 @@ export class OkxVenue implements Venue {
   }
 }
 
-/** Why a trade key must not be used, or null: it may trade, never withdraw, only from bound IPs. */
+/** What OKX answers about the key that asks: its permissions, bound IPs and account. */
 export interface KeyConfig {
   perm: string;
   ip: string;
@@ -344,9 +345,8 @@ export interface KeyConfig {
  * uid the venue reported, is in the reason.
  */
 export function accountRefusal(config: KeyConfig, subaccountUid: string): string | null {
-  if (config.uid === "" || config.uid === config.mainUid) return "the key is a main account's key";
-  if (config.uid !== subaccountUid)
-    return "the key is not of the subaccount the enable names (uid)";
+  if (config.uid === "" || config.uid === config.mainUid) return "密钥是主账户的";
+  if (config.uid !== subaccountUid) return "密钥不属于启用时写明的子账户（UID）";
   return null;
 }
 
@@ -364,7 +364,7 @@ export const listOf = (text: string): string[] => [
  * Why a key sealed to the signer must not enter the key library, or null. It must be a
  * subaccount's, trade, never withdraw. With the signer's egress IPs configured it must be bound
  * to exactly those: a key also bound elsewhere could trade from there. Without them the IP
- * binding is the human's choice (maintainer, 2026-12-12): a key bound to no IP is taken, and one
+ * binding is the human's choice: a key bound to no IP is taken, and one
  * bound to some IP is refused, since the signer cannot tell that it would be let through. Nothing
  * of the key, nor any value the venue reported, is in the reason.
  */
@@ -372,21 +372,19 @@ export function libraryKeyRefusal(
   config: KeyConfig | null,
   egressIps: readonly string[] | null,
 ): string | null {
-  if (config === null) return "OKX did not answer the key check";
-  if (config.uid === "" || config.uid === config.mainUid) return "the key is a main account's key";
+  if (config === null) return "OKX 没有应答密钥检查";
+  if (config.uid === "" || config.uid === config.mainUid) return "密钥是主账户的";
   const perms = listOf(config.perm);
-  if (perms.includes("withdraw")) return "the key can withdraw";
-  if (!perms.includes("trade")) return "the key cannot trade";
+  if (perms.includes("withdraw")) return "密钥可以提币";
+  if (!perms.includes("trade")) return "密钥不能交易";
   const bound = listOf(config.ip.toLowerCase());
   if (egressIps === null || egressIps.length === 0) {
-    return bound.length === 0
-      ? null
-      : "the key is bound to an IP, but the signer's egress IPs are not configured";
+    return bound.length === 0 ? null : "密钥绑定了 IP，但签名机没有配置出口 IP";
   }
-  if (bound.length === 0) return "the key is not bound to an IP";
+  if (bound.length === 0) return "密钥没有绑定 IP";
   const egress = new Set(egressIps.map((ip) => ip.toLowerCase()));
   if (bound.length !== egress.size || !bound.every((ip) => egress.has(ip))) {
-    return "the key's bound IPs are not the signer's egress IPs";
+    return "密钥绑定的 IP 不是签名机的出口 IP";
   }
   return null;
 }
@@ -426,7 +424,6 @@ export class VenueBook implements Venue {
     return { venue: demo, answer: await demo.keyCheck() };
   }
 
-  /** Puts `venue` in use for the strategy's orders. */
   set(strategy: string, venue: OkxVenue): void {
     this.venues.set(strategy, { venue, may: "place" });
   }
@@ -452,25 +449,24 @@ export class VenueBook implements Venue {
     return this.venues.get(strategy)?.may === "place";
   }
 
-  /** Whether the strategy has a key that only queries and cancels. */
   restricted(strategy: string): boolean {
     return this.venues.get(strategy)?.may === "cancel";
   }
 
   async place(o: VenueOrder): Promise<PlaceResult> {
     const e = this.venues.get(o.strategy);
-    if (e === undefined) return { kind: "refused", reason: `no trade key for ${o.strategy}` };
+    if (e === undefined) return { kind: "refused", reason: `${o.strategy} 还没有交易密钥` };
     const v = e.venue;
     if (e.may === "cancel") {
       return {
         kind: "refused",
-        reason: `the trade key of ${o.strategy} may only query and cancel`,
+        reason: `${o.strategy} 的交易密钥只能查询和撤单`,
       };
     }
     if (v.env !== o.env) {
       return {
         kind: "refused",
-        reason: `the trade key of ${o.strategy} is a ${v.env} key, the order is for ${o.env}`,
+        reason: `${o.strategy} 的交易密钥是${envName(v.env)}的，订单是${envName(o.env)}的`,
       };
     }
     return v.place(o);

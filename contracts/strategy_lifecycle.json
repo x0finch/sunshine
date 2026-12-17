@@ -1,5 +1,5 @@
 {
-  "description": "What runs of a strategy, defined once. The supervisor is this machine: entering a state does what `on_enter` says, and no other code path starts or stops a strategy's processes. It stores the current state and appends every transition with its reason and time (main database strategy_lifecycle and strategy_transitions); the console and MCP read what it stored and derive nothing. An event that no transition lists for the current state changes nothing. Whether a human approved a version, and whether the signer holds, applied, undid or refused it, is the approval machine's (approval_states.json); this one starts from what that ends in. A state has one Chinese label, used everywhere the console shows it; restarting adds when it restarts.",
+  "description": "What runs of a strategy or a data source, defined once; a source is read as a strategy wherever this file says strategy, and only its guard (`runs`) differs. The supervisor is this machine: entering a state does what `on_enter` says, and no other code path starts or stops a strategy's processes. It stores the current state and appends every transition with its reason and time (main database strategy_lifecycle and strategy_transitions); the console and MCP read what it stored and derive nothing. An event that no transition lists for the current state changes nothing. Whether a human approved a version, and whether the signer holds, applied, undid or refused it, is the approval machine's (approval_states.json); this one starts from what that ends in. A state has one Chinese label, used everywhere the console shows it; restarting adds when it restarts.",
   "states": [
     {
       "id": "draft",
@@ -39,15 +39,15 @@
     }
   ],
   "events": {
-    "approved": "The strategy runs (`runs` below) while nothing of it does: a version's approval completed.",
+    "approved": "The strategy runs (`runs` below, by its kind) while nothing of it does: a version's approval completed, or a source's enable was applied.",
     "heartbeat": "Its warden beat (strategy_reports.beat_at) after it entered starting.",
     "exited": "One of its processes exited.",
     "key_refused": "The venue refused its read-only key; it starts again and waits until it has one in use.",
     "beat_lost": "No beat for longer than `beat_lost_secs`.",
     "backoff_ended": "The time restarting recorded has come.",
-    "newer_approval": "The registration the supervisor applied for the strategy is not the one its processes were started with: a newer version's approval, or a new enable of the same version with another environment or keys, completed.",
+    "newer_approval": "The registration the supervisor applied for the strategy is not the one its processes were started with: a newer version's approval, or a new enable of the same version with another environment or keys, completed. For a source, the same of the source enable the supervisor applied.",
     "supervisor_started": "The supervisor started while the stored state says processes ran; they died with the supervisor before it.",
-    "withdrawn": "The strategy no longer runs (`runs` below): the human took it off, or the signer undid or refused its approval.",
+    "withdrawn": "The strategy no longer runs (`runs` below): the human took it off, or the signer undid or refused its approval; a source's disable was applied.",
     "stopped": "Its processes have exited after a stop."
   },
   "transitions": [
@@ -72,7 +72,11 @@
     { "from": ["starting", "running", "restarting"], "event": "withdrawn", "to": "stopping" },
     { "from": ["stopping"], "event": "stopped", "to": "off" }
   ],
-  "runs": "The guard into starting: the strategy is an agent strategy enabled with an approved manifest, and the signer's latest receipt on the registration the supervisor applied for that manifest is `held` or `applied`. Undone, refused, undecided or unrecorded runs nothing. Any later registration row, one the supervisor refused included, changes nothing until the supervisor applies it.",
+  "runs": {
+    "description": "The guard into starting, one per kind. The approved manifest's `type` says whether it is a strategy or a data source.",
+    "strategy": "A strategy is an agent strategy enabled with an approved manifest (manifest.schema.json), and the signer's latest receipt on the registration the supervisor applied for that manifest is `held` or `applied`. Undone, refused, undecided or unrecorded runs nothing. Any later registration row, one the supervisor refused included, changes nothing until the supervisor applies it.",
+    "source": "A data source has an approved source manifest (source_manifest.schema.json), and the latest source enable (source_enable.schema.json) the supervisor applied for it, after its own hold, has the action `enable` and names that manifest. One it applied with the action `disable`, or none, runs nothing; a request still held, undone, expired or refused changes nothing. The signer takes no part."
+  },
   "backoff": {
     "first_secs": 5,
     "max_secs": 300,

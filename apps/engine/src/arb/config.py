@@ -5,8 +5,8 @@ import os
 from datetime import timedelta
 
 # Where hosted and remote strategies trade: the venue whose ids the engine's instruments carry
-# and the option families their nodes load. Not limits: what a strategy does there is its own,
-# and a human approves each order at the signer (#86).
+# and the families a node loads when its strategy declares no market. Not limits: what a
+# strategy does there is its own, and a human approves each order at the signer.
 PLATFORM_VENUE = "OKX"
 PLATFORM_FAMILIES = ("BTC-USD",)
 TRUE_VALUES = {"1", "true", "yes", "on"}
@@ -14,7 +14,7 @@ TRUE_VALUES = {"1", "true", "yes", "on"}
 
 def approval_hold() -> timedelta:
     """How long an approved act waits before it takes effect, and can be undone meanwhile:
-    `APPROVAL_HOLD_SECONDS`, 10 by default, as the signer's `approval_hold_seconds` (#72).
+    `APPROVAL_HOLD_SECONDS`, 10 by default, as the signer's `approval_hold_seconds`.
 
     The supervisor holds passkey-signed requests for it."""
     raw = os.environ.get("APPROVAL_HOLD_SECONDS", "10")

@@ -61,6 +61,7 @@ function Run() {
         current="run"
         env={r.env}
         version={r.version}
+        orders={!r.source}
         state={<StateWord tone={state.tone}>{state.word}</StateWord>}
         actions={
           commands === null ? (
@@ -79,7 +80,13 @@ function Run() {
           health on the right. */}
       <div className="grid gap-12 xl:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)] xl:gap-x-16">
         <div className="flex min-w-0 flex-col gap-12">
-          <StrategyReport strategy={id} report={r.report} madeAt={r.madeAt} now={now} />
+          <StrategyReport
+            strategy={id}
+            report={r.report}
+            madeAt={r.madeAt}
+            now={now}
+            source={r.source}
+          />
         </div>
 
         <div className="flex min-w-0 flex-col gap-12">

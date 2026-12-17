@@ -4,7 +4,7 @@ import canonicalize from "canonicalize";
 
 export async function itemHash(body: Record<string, unknown>): Promise<string> {
   const text = canonicalize(body);
-  if (text === undefined) throw new Error("body cannot be encoded");
+  if (text === undefined) throw new Error("内容无法编码");
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }

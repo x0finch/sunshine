@@ -1,0 +1,437 @@
+{
+  "description": "Source enables (contracts/schemas/source_enable.schema.json): the passkey signs the id. Each names the first manifest of source_manifest.json by its hash. Whether an enable must name a read-only key is the manifest's to say, which the supervisor checks from the manifest it holds; no case here covers it.",
+  "valid": [
+    {
+      "name": "enable a source that holds no key",
+      "source_enable": {
+        "id": "26a680731c15b502dd7cf8e1973b0fa27ceea72aa95d68ddfc24da38345ac223",
+        "body": {
+          "version": 1,
+          "type": "source_enable",
+          "action": "enable",
+          "strategy": "Collars-001",
+          "manifest_hash": "6648ad1806793c6f4f07be1619838feffccf02a51cea21d71e511a258b47a83f",
+          "env": "demo",
+          "nonce": "0123456789abcdef0123456789abcdef",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    },
+    {
+      "name": "enable a source with its read-only key",
+      "source_enable": {
+        "id": "5ddc1a42cb2b6f760ae5000386c4d72c08fa38e3e5701b4db1bb7b1e772e4dd4",
+        "body": {
+          "version": 1,
+          "type": "source_enable",
+          "action": "enable",
+          "strategy": "Collars-001",
+          "manifest_hash": "6648ad1806793c6f4f07be1619838feffccf02a51cea21d71e511a258b47a83f",
+          "env": "demo",
+          "nonce": "0123456789abcdef0123456789abcdef",
+          "expires_at": "2026-12-09T09:10:00Z",
+          "read_key": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "subaccount_uid": "448811"
+        }
+      }
+    },
+    {
+      "name": "enable for live",
+      "source_enable": {
+        "id": "a2cf3194ba680eadc98284c4af0e3611bc7a6b2701ad855b8eed3dd5fe1c802a",
+        "body": {
+          "version": 1,
+          "type": "source_enable",
+          "action": "enable",
+          "strategy": "Collars-001",
+          "manifest_hash": "6648ad1806793c6f4f07be1619838feffccf02a51cea21d71e511a258b47a83f",
+          "env": "live",
+          "nonce": "0123456789abcdef0123456789abcdef",
+          "expires_at": "2026-12-09T09:10:00Z",
+          "read_key": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "subaccount_uid": "448811"
+        }
+      }
+    },
+    {
+      "name": "disable",
+      "source_enable": {
+        "id": "2f4c00a688986229d7ad421948a3e0abab7919615b1eb869bfc90cc48f603552",
+        "body": {
+          "version": 1,
+          "type": "source_enable",
+          "action": "disable",
+          "strategy": "Collars-001",
+          "manifest_hash": "6648ad1806793c6f4f07be1619838feffccf02a51cea21d71e511a258b47a83f",
+          "nonce": "fedcba9876543210fedcba9876543210",
+          "expires_at": "2026-12-09T09:20:00Z"
+        }
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "a read key without its uid",
+      "by": "schema",
+      "record": {
+        "id": "5f5019dcc812e81faedfb10666a319b537a06b577d9ef4f7bdf20721a7284e81",
+        "body": {
+          "version": 1,
+          "type": "source_enable",
+          "action": "enable",
+          "strategy": "Collars-001",
+          "manifest_hash": "6648ad1806793c6f4f07be1619838feffccf02a51cea21d71e511a258b47a83f",
+          "env": "demo",
+          "nonce": "0123456789abcdef0123456789abcdef",
+          "expires_at": "2026-12-09T09:10:00Z",
+          "read_key": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+        }
+      }
+    },
+    {
+      "name": "a uid without a read key",
+      "by": "schema",
+      "record": {
+        "id": "644b0736aa3965c2397dc4078fe45ab169e2894435889ca574693dc55b912517",
+        "body": {
+          "version": 1,
+          "type": "source_enable",
+          "action": "enable",
+          "strategy": "Collars-001",
+          "manifest_hash": "6648ad1806793c6f4f07be1619838feffccf02a51cea21d71e511a258b47a83f",
+          "env": "demo",
+          "nonce": "0123456789abcdef0123456789abcdef",
+          "expires_at": "2026-12-09T09:10:00Z",
+          "subaccount_uid": "448811"
+        }
+      }
+    },
+    {
+      "name": "a uid that is not digits",
+      "by": "schema",
+      "record": {
+        "id": "16dfed8282d4407f9b46ad584414c01a34832bbe17ce7532c41c98f6668eb763",
+        "body": {
+          "version": 1,
+          "type": "source_enable",
+          "action": "enable",
+          "strategy": "Collars-001",
+          "manifest_hash": "6648ad1806793c6f4f07be1619838feffccf02a51cea21d71e511a258b47a83f",
+          "env": "demo",
+          "nonce": "0123456789abcdef0123456789abcdef",
+          "expires_at": "2026-12-09T09:10:00Z",
+          "read_key": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "subaccount_uid": "sub-01"
+        }
+      }
+    },
+    {
+      "name": "a read key that is not a key id",
+      "by": "schema",
+      "record": {
+        "id": "eb7288ab13ba13ac252bc77e279889e2e0ab2908f82bad83c00368dcc5433b4f",
+        "body": {
+          "version": 1,
+          "type": "source_enable",
+          "action": "enable",
+          "strategy": "Collars-001",
+          "manifest_hash": "6648ad1806793c6f4f07be1619838feffccf02a51cea21d71e511a258b47a83f",
+          "env": "demo",
+          "nonce": "0123456789abcdef0123456789abcdef",
+          "expires_at": "2026-12-09T09:10:00Z",
+          "read_key": "main-read",
+          "subaccount_uid": "448811"
+        }
+      }
+    },
+    {
+      "name": "a trade key",
+      "by": "schema",
+      "record": {
+        "id": "1e27ae650890c998b15d74397ef9d66d30ce06cf4e8ab75ecb94dcf7dff1a967",
+        "body": {
+          "version": 1,
+          "type": "source_enable",
+          "action": "enable",
+          "strategy": "Collars-001",
+          "manifest_hash": "6648ad1806793c6f4f07be1619838feffccf02a51cea21d71e511a258b47a83f",
+          "env": "demo",
+          "nonce": "0123456789abcdef0123456789abcdef",
+          "expires_at": "2026-12-09T09:10:00Z",
+          "read_key": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "subaccount_uid": "448811",
+          "keys": {
+            "trade": "abababababababababababababababababababababababababababababababab",
+            "read": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+          }
+        }
+      }
+    },
+    {
+      "name": "an item key",
+      "by": "schema",
+      "record": {
+        "id": "197d573ffe5d20b455e55dc22ee71189ef2da5b2302abccd579ce607fc1e1b11",
+        "body": {
+          "version": 1,
+          "type": "source_enable",
+          "action": "enable",
+          "strategy": "Collars-001",
+          "manifest_hash": "6648ad1806793c6f4f07be1619838feffccf02a51cea21d71e511a258b47a83f",
+          "env": "demo",
+          "nonce": "0123456789abcdef0123456789abcdef",
+          "expires_at": "2026-12-09T09:10:00Z",
+          "item_public_key": "abababababababababababababababababababababababababababababababab"
+        }
+      }
+    },
+    {
+      "name": "an enable carrying the manifest",
+      "by": "schema",
+      "record": {
+        "id": "0a9385cd5e86e942e3e6a964e343d64980f3ba905f3cb41f4bed9bd33e8614bd",
+        "body": {
+          "version": 1,
+          "type": "source_enable",
+          "action": "enable",
+          "strategy": "Collars-001",
+          "manifest_hash": "6648ad1806793c6f4f07be1619838feffccf02a51cea21d71e511a258b47a83f",
+          "env": "demo",
+          "nonce": "0123456789abcdef0123456789abcdef",
+          "expires_at": "2026-12-09T09:10:00Z",
+          "manifest": {
+            "version": 1,
+            "type": "source_manifest",
+            "id": "Collars-001",
+            "title": "领口期权报价",
+            "description": "每五分钟读一次期权报价并列出当前可做的领口组合。",
+            "code": {
+              "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
+              "entry": "source:Source"
+            },
+            "run": {
+              "every_secs": 300
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "an enable without a manifest hash",
+      "by": "schema",
+      "record": {
+        "id": "97fc9799b87400953fca76e1143373043518365bb2d7cd181b799b67cb7abd40",
+        "body": {
+          "version": 1,
+          "type": "source_enable",
+          "action": "enable",
+          "strategy": "Collars-001",
+          "env": "demo",
+          "nonce": "0123456789abcdef0123456789abcdef",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    },
+    {
+      "name": "an enable without an environment",
+      "by": "schema",
+      "record": {
+        "id": "4ee4c5eb562d2acd445b84ebc562bb1a1d67fa9a218284d34f545d900e8f99b4",
+        "body": {
+          "version": 1,
+          "type": "source_enable",
+          "action": "enable",
+          "strategy": "Collars-001",
+          "manifest_hash": "6648ad1806793c6f4f07be1619838feffccf02a51cea21d71e511a258b47a83f",
+          "nonce": "0123456789abcdef0123456789abcdef",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    },
+    {
+      "name": "an enable for a legacy environment name",
+      "by": "schema",
+      "record": {
+        "id": "4c61e8f15b5850cef87b4043b158a4db79340d1bc1e42d9ff5b93faa6dba87de",
+        "body": {
+          "version": 1,
+          "type": "source_enable",
+          "action": "enable",
+          "strategy": "Collars-001",
+          "manifest_hash": "6648ad1806793c6f4f07be1619838feffccf02a51cea21d71e511a258b47a83f",
+          "env": "release",
+          "nonce": "0123456789abcdef0123456789abcdef",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    },
+    {
+      "name": "a disable naming an environment",
+      "by": "schema",
+      "record": {
+        "id": "0a07b6e6d323d74f73dc82f2dae2dc6a16c054b78edf9b491d6ef0ed088e8fc1",
+        "body": {
+          "version": 1,
+          "type": "source_enable",
+          "action": "disable",
+          "strategy": "Collars-001",
+          "manifest_hash": "6648ad1806793c6f4f07be1619838feffccf02a51cea21d71e511a258b47a83f",
+          "nonce": "fedcba9876543210fedcba9876543210",
+          "expires_at": "2026-12-09T09:20:00Z",
+          "env": "demo"
+        }
+      }
+    },
+    {
+      "name": "a disable naming a read key",
+      "by": "schema",
+      "record": {
+        "id": "68df33a0777bce693e1f286ada6d89f297708818392ae23299f1453423a60533",
+        "body": {
+          "version": 1,
+          "type": "source_enable",
+          "action": "disable",
+          "strategy": "Collars-001",
+          "manifest_hash": "6648ad1806793c6f4f07be1619838feffccf02a51cea21d71e511a258b47a83f",
+          "nonce": "fedcba9876543210fedcba9876543210",
+          "expires_at": "2026-12-09T09:20:00Z",
+          "read_key": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+        }
+      }
+    },
+    {
+      "name": "no source",
+      "by": "schema",
+      "record": {
+        "id": "4fe9ad1c7755305bdc551647225a4c6e38eca182f551af4f126f7807463e8dfe",
+        "body": {
+          "version": 1,
+          "type": "source_enable",
+          "action": "enable",
+          "manifest_hash": "6648ad1806793c6f4f07be1619838feffccf02a51cea21d71e511a258b47a83f",
+          "env": "demo",
+          "nonce": "0123456789abcdef0123456789abcdef",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    },
+    {
+      "name": "every source",
+      "by": "schema",
+      "record": {
+        "id": "9588d1494d4844b240c924dbc8590579d57b70b021289d9e04793309ed27a2e8",
+        "body": {
+          "version": 1,
+          "type": "source_enable",
+          "action": "enable",
+          "strategy": "*",
+          "manifest_hash": "6648ad1806793c6f4f07be1619838feffccf02a51cea21d71e511a258b47a83f",
+          "env": "demo",
+          "nonce": "0123456789abcdef0123456789abcdef",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    },
+    {
+      "name": "an unknown action",
+      "by": "schema",
+      "record": {
+        "id": "ff331fc22ba2136bcf4af6b0fdbaf53f1afceb97346c9dd32e6481052926c3b1",
+        "body": {
+          "version": 1,
+          "type": "source_enable",
+          "action": "restart",
+          "strategy": "Collars-001",
+          "manifest_hash": "6648ad1806793c6f4f07be1619838feffccf02a51cea21d71e511a258b47a83f",
+          "env": "demo",
+          "nonce": "0123456789abcdef0123456789abcdef",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    },
+    {
+      "name": "no expiry",
+      "by": "schema",
+      "record": {
+        "id": "2e5631ce14d78badacbeaae34489f8959757f827d922da289c5fbdee3c117f1f",
+        "body": {
+          "version": 1,
+          "type": "source_enable",
+          "action": "enable",
+          "strategy": "Collars-001",
+          "manifest_hash": "6648ad1806793c6f4f07be1619838feffccf02a51cea21d71e511a258b47a83f",
+          "env": "demo",
+          "nonce": "0123456789abcdef0123456789abcdef"
+        }
+      }
+    },
+    {
+      "name": "a nonce too short",
+      "by": "schema",
+      "record": {
+        "id": "45b2426f6a158b7bdca6bbd04bb3996f223ff4a78e5f5744b05d9811fcd7389f",
+        "body": {
+          "version": 1,
+          "type": "source_enable",
+          "action": "enable",
+          "strategy": "Collars-001",
+          "manifest_hash": "6648ad1806793c6f4f07be1619838feffccf02a51cea21d71e511a258b47a83f",
+          "env": "demo",
+          "nonce": "0011",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    },
+    {
+      "name": "a strategy registration",
+      "by": "schema",
+      "record": {
+        "id": "777745de3109f70dcef9cbcdf68425cca0130523924d2e4d4ed61254c9b0fdfe",
+        "body": {
+          "version": 1,
+          "type": "strategy_registration",
+          "action": "enable",
+          "strategy": "Collars-001",
+          "manifest_hash": "6648ad1806793c6f4f07be1619838feffccf02a51cea21d71e511a258b47a83f",
+          "env": "demo",
+          "nonce": "0123456789abcdef0123456789abcdef",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    },
+    {
+      "name": "version 2",
+      "by": "schema",
+      "record": {
+        "id": "ea4037daa14f0cf556a1a6b7872ddf76bb9fc5ecf9b548cd2b55ef7e8c87456e",
+        "body": {
+          "version": 2,
+          "type": "source_enable",
+          "action": "enable",
+          "strategy": "Collars-001",
+          "manifest_hash": "6648ad1806793c6f4f07be1619838feffccf02a51cea21d71e511a258b47a83f",
+          "env": "demo",
+          "nonce": "0123456789abcdef0123456789abcdef",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    },
+    {
+      "name": "an id that is not the body's hash",
+      "by": "code",
+      "record": {
+        "id": "0000000000000000000000000000000000000000000000000000000000000000",
+        "body": {
+          "version": 1,
+          "type": "source_enable",
+          "action": "enable",
+          "strategy": "Collars-001",
+          "manifest_hash": "6648ad1806793c6f4f07be1619838feffccf02a51cea21d71e511a258b47a83f",
+          "env": "demo",
+          "nonce": "0123456789abcdef0123456789abcdef",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
+    }
+  ]
+}

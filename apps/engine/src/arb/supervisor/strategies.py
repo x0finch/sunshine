@@ -26,9 +26,9 @@ from arb.supervisor.agents import (
     ManifestStore,
     ReadKeyCheck,
     check_registration,
-    stored_manifest,
+    is_source_id,
 )
-from arb.supervisor.library import NO_ANSWER
+from arb.supervisor.intake import NO_ANSWER
 
 log = logging.getLogger(__name__)
 
@@ -66,7 +66,6 @@ class Strategy:
     subaccount_uid: str | None = None
 
     def live_env(self) -> str | None:
-        """The environment it is enabled for, or None while it is taken off."""
         return self.env if self.enabled else None
 
     def runnable(self) -> bool:
@@ -90,8 +89,7 @@ class StrategyTables(Protocol):
     def rows(self) -> list[Strategy]: ...
     def set_public_key(self, strategy: str, public_key: str) -> None: ...
     def enable(self, strategy: str, approved_hash: str, registration: str, body: Any) -> None:
-        """Puts the enable's manifest live with its environment and keys; its limits start
-        from the caps."""
+        """Puts the enable's manifest live with its environment and keys."""
         ...
 
     def disable(self, strategy: str) -> None: ...
@@ -231,7 +229,9 @@ class Decisions:
             if not verify(receipt, self._key) or body.get("prev") != self._prev:
                 self.broken = f"receipt {body.get('seq')} does not verify or follow the chain"
                 log.error(f"the signer's receipts: {self.broken}; no strategy runs")
-                self._alert(zh.receipts_broken(self.broken))
+                self._alert(
+                    zh.receipts_broken(f"回执 {body.get('seq')} 验签不通过，或接不上前一条")
+                )
                 return
             self._seq, self._prev = body["seq"], receipt["id"]
             if body.get("registration") and body.get("status") in DECISIONS:
@@ -266,7 +266,6 @@ class StrategyBook:
         self._read_key_refusal = read_key_refusal
         self._strategies = strategies
         self._decisions = decisions
-        # Each strategy's latest registration, whether or not this supervisor applied it.
         self._manifests = manifests
         self._registrations = registrations
         self._used = used
@@ -274,13 +273,28 @@ class StrategyBook:
         self._passkey = passkey_config
         self._now = now
         self._pos = 0
+        # Ids known to be data sources; an id never becomes a strategy's afterwards.
+        self._sources: set[str] = set()
+
+    def _is_source(self, s: Strategy) -> bool:
+        """Whether the row is a data source's: its approved manifest's type, or, before any
+        approval, that of the newest manifest submitted under its id."""
+        if s.id in self._sources:
+            return True
+        if s.kind != "agent" or self._manifests is None:
+            return False
+        if is_source_id(self._manifests, s.id, s.approved_hash):
+            self._sources.add(s.id)
+            return True
+        return False
 
     def tick(self) -> dict[str, Strategy]:
         """Apply what changed; returns every strategy that runs now: the guard into starting
         (`runs` in contracts/strategy_lifecycle.json)."""
         rows = {s.id: s for s in self._strategies.rows()}
         for s in rows.values():
-            if s.item_public_key is None:
+            # A data source signs no item: it has no item key.
+            if s.item_public_key is None and not self._is_source(s):
                 self._strategies.set_public_key(s.id, self._make_item_key(s.id))
         for row in self._registrations.after(self._pos):
             # Read again next round unless decided now: a failure here raises, and the row
@@ -312,7 +326,12 @@ class StrategyBook:
                     {
                         s.id: s.subaccount_uid
                         for s in current.values()
-                        if s.enabled and s.kind == "agent" and s.subaccount_uid is not None
+                        if s.enabled
+                        and s.kind == "agent"
+                        and s.subaccount_uid is not None
+                        # Only code that trades holds a subaccount for itself: a data source
+                        # may read the one a strategy trades.
+                        and not self._is_source(s)
                     },
                 )
             reason = check_registration(
@@ -356,14 +375,6 @@ class StrategyBook:
         approval = None if rid is None or self._decisions is None else self._decisions.of(rid)
         return approval is not None and approval.status in ("held", "applied")
 
-    def registration_pending(self, strategy: str) -> bool:
-        """Whether the item store holds a registration for the strategy that no pass has
-        decided yet: one stored after the last `tick` read the registrations."""
-        return any(
-            isinstance(r.body, dict) and r.body.get("strategy") == strategy
-            for r in self._registrations.after(self._pos)
-        )
-
     def env_of(self, strategy: str) -> str | None:
         """The OKX environment an enabled agent strategy trades in; None while it is off."""
         for s in self._strategies.rows():
@@ -371,26 +382,12 @@ class StrategyBook:
                 return s.live_env()
         return None
 
+    def is_source(self, strategy: str) -> bool:
+        """Whether this id in the list is a data source's."""
+        return any(s.id == strategy and self._is_source(s) for s in self._strategies.rows())
+
     def put_live(self, strategy: str) -> bool:
         """Whether this is an agent strategy put live, running or not."""
         return any(
             s.id == strategy and s.kind == "agent" and s.enabled for s in self._strategies.rows()
         )
-
-    def live_manifest(self, strategy: str) -> dict[str, Any] | None:
-        """The approved manifest of an enabled agent strategy; None when it is off."""
-        if self._manifests is None:
-            return None
-        for s in self._strategies.rows():
-            if s.id == strategy and s.kind == "agent" and s.enabled and s.approved_hash:
-                return stored_manifest(self._manifests, s.approved_hash)
-        return None
-
-    def approved_manifest(self, strategy: str) -> dict[str, Any] | None:
-        """The manifest last approved for an agent strategy, as stored under its hash."""
-        if self._manifests is None:
-            return None
-        for s in self._strategies.rows():
-            if s.id == strategy and s.kind == "agent" and s.approved_hash is not None:
-                return stored_manifest(self._manifests, s.approved_hash)
-        return None

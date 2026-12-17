@@ -7,7 +7,7 @@ import { orderNo, shortCode } from "./short-code";
 export interface PendingRow {
   /** What the item does, as the approval page names it. */
   text: string;
-  /** `#<nonce>`, the order's number in Telegram; null when the row cannot give one. */
+  /** `#<nonce + 1>`, the order's number in Telegram; null when the row cannot give one. */
   index: string | null;
   strategy: string;
   /** What it does without the strategy's name: the side, size, contract and price. */

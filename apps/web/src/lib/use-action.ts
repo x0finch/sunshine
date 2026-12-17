@@ -51,11 +51,8 @@ export function useAction() {
     run,
     dismiss,
     busy: running !== null,
-    /** Whether `key` is the action under way. */
     active: (key: string) => running?.key === key,
-    /** Why the last action failed, if it did. */
     error: failed?.text ?? null,
-    /** Why `key` failed, if it was the last action and it did. */
     errorOf: (key: string) => (failed?.key === key ? failed.text : null),
     /** The props of the StatefulButton that starts `key`. */
     button: (key: string): { state: ButtonState; loadingText?: string; disabled: boolean } =>

@@ -2,7 +2,7 @@ import { Button } from "@sunshine/ui/components/motion/button";
 import { cn } from "@sunshine/ui/lib/utils";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
-import { EnvBadge } from "@/components/badge";
+import { Badge, EnvBadge } from "@/components/badge";
 import { Figure } from "@/components/figure";
 import { trade } from "@/components/order-list";
 import { capped, RailDot, type RailItem } from "@/components/rail-list";
@@ -11,15 +11,16 @@ import { BoardPending } from "@/components/route-states";
 import { StateWord } from "@/components/state-word";
 import { Unread } from "@/components/unread";
 import { Muted, PHONE, RowOpen, Table, Td, TIGHT, Tr } from "@/components/table";
+import { KIND } from "@/lib/manifest";
 import { pendingRow } from "@/lib/pending-row";
 import { relativeTime } from "@/lib/commands";
 import { isRefusal, statusWord } from "@/lib/receipt-status";
 import {
   beatText,
+  instrumentName,
   needs,
   runBoard,
   runState,
-  shortInstrument,
   type Need,
   type RunRow,
 } from "@/lib/run-board";
@@ -53,7 +54,7 @@ export const Route = createFileRoute("/_authed/")({
   component: RunBoard,
 });
 
-/** How the table is ordered: what needs the human first (#72), or by the header clicked. */
+/** How the table is ordered: what needs the human first, or by the header clicked. */
 type Sort = "needs" | "name" | "next" | "beat";
 
 function sorted(rows: RunRow[], sort: Sort, up: boolean): RunRow[] {
@@ -154,7 +155,7 @@ function RunBoard() {
         <span>{nameOf(o.strategy)}</span>
         {` ${trade(o)}`}
         {o.instrument !== null && (
-          <span className="font-mono">{` ${shortInstrument(o.instrument)}`}</span>
+          <span className="font-mono">{` ${instrumentName(o.instrument)}`}</span>
         )}
         {`  ${statusWord(o.status)}`}
         {o.fill !== null && ` ${o.fill.size} @ ${o.fill.avg_price}`}
@@ -166,10 +167,10 @@ function RunBoard() {
 
   return (
     <>
-      {/* The board opens on its figures, as #72 desktop 1 draws it; the title is for readers. */}
+      {/* The board opens on its figures; the title is for readers. */}
       <h1 className="sr-only">运行</h1>
       {/* ≥1280 px: the board, and what needs you and what happened in a right rail beside it,
-          set off by the one hairline (#72 common). Narrower, what needs you folds into one line
+          set off by the one hairline. Narrower, what needs you folds into one line
           above the board, and what happened follows it; a phone leaves what happened out. */}
       <div className="grid gap-12 xl:grid-cols-[minmax(0,1fr)_17.5rem] xl:gap-0">
         <div className="flex min-w-0 flex-col gap-12 xl:pr-10">
@@ -205,8 +206,8 @@ function RunBoard() {
                 <div className="max-md:hidden">
                   <Table
                     label="策略"
-                    cols="minmax(7.5rem,1fr) 3.5rem 4rem 4.5rem minmax(10rem,2fr) 6rem 4rem"
-                    midCols="minmax(7.5rem,1fr) 3.5rem 4rem 4.5rem 6rem 4rem"
+                    cols="minmax(10rem,1fr) 3.5rem 4rem 4.5rem minmax(7.5rem,2fr) 6rem 4rem"
+                    midCols="minmax(10rem,1fr) 3.5rem 4rem 4.5rem 6rem 4rem"
                     wideOnly={[4]}
                     tight
                     head={[
@@ -223,10 +224,11 @@ function RunBoard() {
                       const state = runState(r);
                       return (
                         <Tr key={r.id} className={cn("lg:min-h-16", TIGHT)}>
-                          <Td className={PHONE.title}>
+                          <Td className={cn(PHONE.title, "gap-2")}>
                             <RowOpen onOpen={() => open({ kind: "run", id: r.id })}>
                               {r.name}
                             </RowOpen>
+                            {r.source && <Badge>{KIND.source}</Badge>}
                           </Td>
                           <Td className={PHONE.hidden}>
                             <EnvBadge env={r.env} />
@@ -295,7 +297,6 @@ function RunBoard() {
   );
 }
 
-/** A titled list of the right rail. */
 function Rail(props: {
   title: string;
   items: RailItem[];
@@ -360,8 +361,8 @@ function RailEntry(props: { item: RailItem; now: number }) {
 }
 
 /**
- * Below 1280 px what needs you is one line above the board (#72 common, phone 1): the one thing,
- * or how many there are; a press shows them all.
+ * Below 1280 px what needs you is one line above the board: the one thing, or how many there
+ * are; a press shows them all.
  */
 function NeedsLine(props: { items: RailItem[]; now: number }) {
   const [openList, setOpen] = useState(false);
@@ -385,7 +386,7 @@ function NeedsLine(props: { items: RailItem[]; now: number }) {
   );
 }
 
-/** A strategy on a phone (#72 phone 1): name and state; its own state and next decision. */
+/** A strategy on a phone: name and state; its own state and next decision. */
 function PhoneRow(props: { row: RunRow; now: number; onOpen: () => void }) {
   const r = props.row;
   const state = runState(r);
@@ -401,6 +402,7 @@ function PhoneRow(props: { row: RunRow; now: number; onOpen: () => void }) {
           >
             {r.name}
           </button>
+          {r.source && <Badge>{KIND.source}</Badge>}
           <EnvBadge env={r.env} />
         </div>
         <StateWord tone={state.tone} className="text-sm">

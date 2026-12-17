@@ -1,5 +1,5 @@
 {
-  "description": "OKX error codes that are a definite answer that an API key cannot be used: a holder that gets one when it asks about a key (`GET /api/v5/account/config`) refuses the key as it refuses one that can withdraw. Every other non-zero code, a timeout, a dropped connection or an HTTP 5xx is no answer. Each code is quoted from the source with the reason a holder gives; a reason names the check and nothing of the key.",
+  "description": "OKX error codes that are a definite answer that an API key cannot be used: a holder that gets one when it asks about a key (`GET /api/v5/account/config`) refuses the key as it refuses one that can withdraw. Every other non-zero code, a timeout, a dropped connection or an HTTP 5xx is no answer. Codes that can be the holder's own fault are left out (50102 and 50112, its clock), and so is a venue-wide restriction. OKX does not document which code a key expired after long disuse gets, so both 50111 and 50119 are listed. Each code is quoted from the source with the reason a holder gives; a reason names the check and nothing of the key.",
   "source": "https://www.okx.com/docs-v5/en/#error-code-rest-api-public — Error Code > REST API > Public > API Class and General Class, read 2026-12-11",
   "codes": {
     "50007": { "okx": "User blocked.", "reason": "OKX blocked the key's account" },

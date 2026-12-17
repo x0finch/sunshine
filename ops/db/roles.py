@@ -39,7 +39,11 @@ ROLES = (
     ("arb_console", "main", "sunshine-console", "MAIN_DATABASE_URL"),
     ("item_console", "items", "sunshine-console", "ITEM_STORE_URL"),
 )
-RECOVER = "docs/v2-setup.md section 2, 'A lost URL'"
+# A run that died between giving a role its login and staging its URL leaves a role no app
+# can use; later runs cannot tell it from one that works.
+RECOVER = (
+    "as the database's owner run `ALTER ROLE <role> NOLOGIN PASSWORD NULL;`, then Release again"
+)
 
 
 def owner(db: str) -> str:
@@ -118,9 +122,7 @@ def grant(out: Path) -> None:
         url = owner(db)
         with psycopg.connect(url, autocommit=True) as conn:
             if can_login(conn, role):
-                print(
-                    f"skipped {role}: it can already log in. If no app holds its URL, see {RECOVER}"
-                )
+                print(f"skipped {role}: it can already log in. If no app holds its URL: {RECOVER}")
                 continue
             password = set_login(conn, role)
         with out.open("a") as f:

@@ -4,7 +4,7 @@ import { Row, Rows } from "./rows";
 
 /**
  * The short code the signer's Telegram message shows for the same thing, as the page's key
- * figure. What the human does with it is in docs/v2-setup.md.
+ * figure. The human compares the two during the hold and, if they differ, undoes in Telegram.
  */
 export function SignerLine(props: {
   line: string;

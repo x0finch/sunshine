@@ -71,7 +71,7 @@ type Outcome =
     };
 
 const HASH = /^[0-9a-f]{64}$/;
-const NO_ANSWER = "OKX did not answer the key check";
+const NO_ANSWER = "OKX 没有应答密钥检查";
 
 /** UTC, whole seconds, as every timestamp of the contracts. */
 const stamp = (d: Date): string => d.toISOString().replace(/\.\d{3}Z$/, "Z");
@@ -124,7 +124,6 @@ export function libraryStatus(
   return libraryStatusProblems(bare).length === 0 ? bare : null;
 }
 
-/** The status of an entry of the signer's own table, with the strategy it serves. */
 export const entryStatus = (e: LibraryEntry, bound: Bound | null): LibraryStatus | null =>
   libraryStatus(e.keyId, e.state, e.reason ?? null, e.request, e.reported, e.checkedAt, bound);
 
@@ -145,7 +144,7 @@ export class LibraryIntake {
     for (const e of await this.deps.db.libraryEntries()) {
       const status = entryStatus(e, this.boundOf(e.keyId));
       if (status !== null) await this.deps.store.publishLibraryStatus(status);
-      else this.deps.alerts.alert(`library key ${e.keyId.slice(0, 12)}: its status is not valid`);
+      else this.deps.alerts.alert(`密钥库密钥 ${e.keyId.slice(0, 12)}：状态无法显示`);
     }
   }
 
@@ -173,7 +172,7 @@ export class LibraryIntake {
       }
       if (o.markUsed) await this.deps.db.vaultMarkUsed(r.id, expiresAt(), this.deps.now());
       await this.deps.store.deleteKeyRequest(r.pos);
-      this.deps.alerts.alert(`library key request ${id}: refused: ${o.reason}`);
+      this.deps.alerts.alert(`密钥库请求 ${id} 已拒绝：${zh.keyReason(o.reason)}`);
       return;
     }
     const change = {
@@ -190,6 +189,7 @@ export class LibraryIntake {
     if (bot != null) {
       bot.send(zh.libraryOutcome(shortCode(r.id), fp, o.kind, o.status.reported));
     } else {
+      // Without a bot an alert is a log line: no UID or OKX note in it.
       this.deps.alerts.alert(`library key request ${id}: trade key ${fp} ${o.kind}`);
     }
   }
@@ -228,18 +228,19 @@ export class LibraryIntake {
     const record =
       r.envelope == null ? { id: r.id, body } : { id: r.id, body, envelope: r.envelope };
     const problems = libraryKeyProblems(record);
-    if (problems.length > 0) return refuse(problems.join("; ").slice(0, 400));
+    if (problems.length > 0)
+      return refuse(`请求格式不对：${problems.map(zh.problem).join("；")}`.slice(0, 400));
     const valid = body as LibraryKeyAdd | LibraryKeyRemove;
-    if (valid.recipient !== "signer") return refuse(`addressed to the ${valid.recipient}`);
-    if (Date.parse(valid.expires_at) <= now.getTime()) return refuse("expired");
+    if (valid.recipient !== "signer") return refuse(`请求是发给${zh.holder(valid.recipient)}的`);
+    if (Date.parse(valid.expires_at) <= now.getTime()) return refuse("已过期");
     // As for a registration: a signed record held back by the console and delivered much later
     // is not acted on.
     if (Date.parse(valid.expires_at) - now.getTime() > MAX_LIFETIME_MS) {
-      return refuse("expires too late");
+      return refuse("有效期过长");
     }
-    if (await this.deps.db.vaultUsed(r.id)) return refuse("request already used");
+    if (await this.deps.db.vaultUsed(r.id)) return refuse("请求已用过");
     if (!(await verifyApproval(r.id, r.assertion, this.deps.passkey))) {
-      return refuse("passkey did not verify");
+      return refuse("通行密钥验证不通过");
     }
     // The human signed it: from here a refusal uses the request up, unless OKX did not answer.
     if (valid.action === "remove") return this.remove(r.id, valid, now, refuse);
@@ -255,11 +256,11 @@ export class LibraryIntake {
     const held = (await this.deps.db.libraryEntries()).find(
       (e) => e.keyId === body.key_id && e.state !== "removed",
     );
-    if (held === undefined) return refuse("the key is not in the library", true);
+    if (held === undefined) return refuse("密钥不在密钥库里", true);
     const bound = this.boundKeyRefusal(body.key_id);
     if (bound !== null) return refuse(bound, true);
     const status = libraryStatus(body.key_id, "removed", null, request, held.reported, now);
-    if (status === null) return refuse("the key's status is not valid", true);
+    if (status === null) return refuse("密钥的状态无法显示", true);
     const entry: LibraryEntry = {
       keyId: body.key_id,
       state: "removed",
@@ -292,10 +293,10 @@ export class LibraryIntake {
     try {
       key = openEnvelope(envelope, this.deps.intakeKey, "signer");
     } catch {
-      return refuse("envelope did not open", true);
+      return refuse("密钥信封打不开", true);
     }
     const opened = openedKeyProblem(body, key.apiKey);
-    if (opened !== null) return refuse(opened, true);
+    if (opened !== null) return refuse(zh.problem(opened), true);
     // Live first, then demo on 50101: the status records the environment that answered.
     const { answer } = await this.deps.venues.detect(key);
     if (answer.kind === "none") return refuse(NO_ANSWER);
@@ -315,7 +316,7 @@ export class LibraryIntake {
       this.boundOf(body.key_id),
     );
     if (status === null) {
-      return refuse("OKX's answer about the key is not one the library can report", true);
+      return refuse("OKX 对这把密钥的应答无法显示", true);
     }
     const entry: LibraryEntry = {
       keyId: body.key_id,

@@ -1,4 +1,4 @@
-// A strategy's report (#92, report.schema.json) as the console shows it. The strategy says what
+// A strategy's report (report.schema.json) as the console shows it. The strategy says what
 // is true; this decides how it reads: a value by its kind, a time in the viewer's own zone, a
 // markdown detail with bold, code, links and line breaks only.
 import type { Report, ReportValue } from "@sunshine/signer/contracts";
@@ -62,7 +62,17 @@ export function valueText(
   return { text: `${sign}${body}${v.unit === undefined ? "" : ` ${v.unit}`}` };
 }
 
-/** One piece of a detail's text. */
+/** Whose word a report is, and how long ago it was made: "数据源自报 3 分钟前". */
+export const reportedBy = (noun: string, madeAt: string | null, now: number): string =>
+  madeAt === null ? `${noun}自报` : `${noun}自报 ${relativeTime(madeAt, now).text}`;
+
+/** What a report's `next_at` is called: a strategy decides next, a data source reads next. */
+export const nextWord = (source: boolean): string => (source ? "下次读取" : "下次决策");
+
+/** A refresh was asked and no newer report came in time. */
+export const unanswered = (noun: string): string => `${noun}暂未回应`;
+export const ASK_FAILED = "未能发出刷新请求";
+
 export type Piece =
   | { kind: "text"; text: string }
   | { kind: "bold"; text: string }

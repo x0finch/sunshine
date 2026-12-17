@@ -1,4 +1,4 @@
-// B7: what the signer's own bot sends, and that sending never touches the order path.
+// What the signer's own bot sends, and that sending never touches the order path.
 import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 import { clientOrderId } from "../src/codec.ts";
@@ -82,7 +82,7 @@ describe("one line for an item that ends without an approval", () => {
     const id = w.submit({ kind: "close", order: order({ side: "buy" }) });
     await s.tick();
     expect(await sent()).toEqual([
-      `#1 ${shortCode(id)}\n已拒绝：a close must reduce a position: the venue holds 0 in BTC-USD-261218-92000-P`,
+      `#1 ${shortCode(id)}\n已拒绝：平仓单必须减仓：交易所的 BTC-USD-261218-92000-P 持仓是 0`,
     ]);
   });
 
@@ -118,7 +118,7 @@ describe("one line for an item that ends without an approval", () => {
     w.approve(id);
     await s.tick();
     expect((await sent()).at(-1)).toMatch(
-      new RegExp(`^#1 ${shortCode(id)}\\n已拒绝：a close must reduce a position`),
+      new RegExp(`^#1 ${shortCode(id)}\\n已拒绝：平仓单必须减仓`),
     );
   });
 });
@@ -145,7 +145,7 @@ describe("the approval confirmation", () => {
     await s.tick();
     await w.bot.idle();
     expect(w.telegram.calls.filter((c) => c.params.reply_markup !== undefined)).toEqual([]);
-    expect(w.alerts).toEqual([`approval for ${id} failed verification`]);
+    expect(w.alerts).toEqual([`对订单 ${id} 的批准验证不通过`]);
     expect(await w.waiting(id)).toBe(true);
   });
 
@@ -227,7 +227,7 @@ describe("a flood of bad records", () => {
     await s.tick();
     const lines = await sent();
     expect(lines.slice(5)).toEqual(["前一分钟另有 15 条记录被拒绝，未逐条发送。", lines[6]]);
-    expect(lines[6]).toMatch(/^记录 21\n已拒绝：schema/);
+    expect(lines[6]).toMatch(/^记录 21\n已拒绝：格式不对：/);
   });
 
   it("fills the queue only so far: plain lines are dropped, buttons and their edits never", async () => {

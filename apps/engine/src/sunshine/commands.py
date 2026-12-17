@@ -1,4 +1,4 @@
-"""A strategy's commands and report, and the platform's default commands (#86, #92).
+"""A strategy's commands and report, and the platform's default commands.
 
 A strategy extends the platform with commands in Telegram's shape: a command (`name`,
 `description`) with inline buttons (`text`, `data`, Telegram's `callback_data`). A human
@@ -16,29 +16,34 @@ A strategy opts in with up to three methods, each called on its node's thread:
 
 `report()` returns a report in the shape of contracts/schemas/report.schema.json, every text in
 Chinese and every time in UTC (`utc`). The platform asks for one after the strategy starts,
-after each press it answered, and when a human presses 刷新 on the run page; it keeps the last
-good one and refuses one that breaks the schema or its caps. The report is the strategy's own
-word: the platform reads nothing of the venue to show beside it.
+after each press it answered, when a human presses 刷新 on the run page, and every five
+minutes; it keeps the last good one and refuses one that breaks the schema or its caps. The
+report is the strategy's own word: the platform reads nothing of the venue to show beside it.
 
 Pause, resume and close (暂停开仓, 恢复开仓, 立刻平仓) are the platform's default commands,
 which every strategy inherits: pause keeps the strategy's opens from leaving its warden, resume
-lets them go again, and close pauses opens and has the warden buy back every short, one order
-at a time, each approved by the human. A strategy overrides one by declaring a command of the
-same name in `commands()`: its `on_command` then answers it, and `pause_opens` and
-`close_all` are here for it to use.
+lets them go again, and close pauses opens and has the warden close every position the venue
+shows, one order at a time, each approved by the human. A strategy overrides one by declaring
+a command of the same name in `commands()`: its `on_command` then answers it, and
+`pause_opens` and `close_all` are here for it to use.
+
+A data source (`sunshine.source`) declares commands the same way and has no defaults: it
+places no order, so there is nothing to pause or close. Its report is what its `read()` returns.
+
+The loop here (`Commands.tick`) knows no clock of its own driver: a strategy's node calls it
+from a timer (`sunshine.panel`), a source's runner from its own loop.
 """
 
 from __future__ import annotations
 
 import logging
 import os
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
-
-from nautilus_trader.common import DataActor, DataActorConfig
 
 from sunshine.wire import WireError, ask
 
@@ -61,6 +66,8 @@ __all__ = [
 
 PAUSE, RESUME, CLOSE = "pause", "resume", "close"
 EVERY = timedelta(seconds=2)
+# A strategy reports at least this often, so its history has a point even when nobody looks.
+REPORT_EVERY = timedelta(seconds=300)
 ANSWER_SECS = 5.0
 
 
@@ -108,7 +115,7 @@ class Reply:
 
 @dataclass(frozen=True)
 class Status:
-    """A status line, from before strategies reported themselves (#92). Kept because a bundle
+    """A status line, from before strategies reported themselves. Kept because a bundle
     approved then imports it, and a platform upgrade must never stop an approved strategy
     starting; the platform no longer shows these lines, so `status_lines` is not called."""
 
@@ -140,7 +147,7 @@ def _default_ask(message: dict[str, Any]) -> Any:
 def _asked(answer: Any) -> dict[str, Any]:
     if not isinstance(answer, dict) or "error" in answer or answer.get("status") == "refused":
         detail = answer.get("detail") if isinstance(answer, dict) else None
-        raise RuntimeError(str(detail or "the warden refused"))
+        raise RuntimeError(str(detail or "平台拒绝了"))
     return answer
 
 
@@ -156,8 +163,8 @@ def opens_paused(asker: Ask = _default_ask) -> bool:
 
 
 def close_all(asker: Ask = _default_ask) -> None:
-    """Pause opens and have the warden buy back every short the venue shows, one order at a
-    time, each at the ask and approved by the human at the signer."""
+    """Pause opens and have the warden close every position the venue shows, one order at a
+    time, each approved by the human at the signer."""
     _asked(asker({"op": "close_all"}))
 
 
@@ -166,10 +173,11 @@ DEFAULT_WORDS = {PAUSE: "暂停开仓", RESUME: "恢复开仓", CLOSE: "立刻�
 
 @dataclass
 class Commands:
-    """The strategy's side of its commands: declares its panel and answers each press.
+    """The code's side of its commands and report: declares its panel, answers each press and
+    reports when one is due.
 
-    `tick` is called on the node's thread (the `Panel` actor's timer), so a callback may use
-    the strategy as in any of its handlers.
+    `tick` is called on the thread the code runs on (a strategy's node: the `Panel` actor's
+    timer), so a callback may use the strategy as in any of its handlers.
     """
 
     strategy: Any
@@ -177,6 +185,16 @@ class Commands:
     paused: bool = False
     _declared: dict[str, Any] | None = field(default=None, repr=False)
     _reported: bool = field(default=False, repr=False)
+    # A report is also made this long after the last one; None reports only when asked.
+    every: timedelta | None = REPORT_EVERY
+    # The method that makes the report: a strategy's `report`, a source's `read`.
+    reporter: str = "report"
+    # Whether pause, resume and close are offered; a source places no order and has none.
+    defaults: bool = True
+    # What the code is called in an answer to the human.
+    noun: str = "策略"
+    clock: Callable[[], float] = time.monotonic
+    _reported_at: float | None = field(default=None, repr=False)
 
     def tick(self) -> None:
         try:
@@ -185,7 +203,7 @@ class Commands:
             # The warden restarting, or the main database down: the presses wait there.
             log.warning(f"commands: presses not read: {e}")
             taken = None
-        due = not self._reported
+        due = not self._reported or self._period_passed()
         if taken is not None:
             self.paused = bool(taken.get("paused"))
             presses = taken.get("presses", [])
@@ -196,10 +214,17 @@ class Commands:
         if due:
             self._report()
 
+    def _period_passed(self) -> bool:
+        if self.every is None or self._reported_at is None:
+            return False
+        return self.clock() - self._reported_at >= self.every.total_seconds()
+
     def panel(self) -> dict[str, Any]:
         """The declaration: the defaults, as the strategy kept or overrode them, then its own
         commands."""
         own = self._call("commands") or []
+        if not self.defaults:
+            return {"defaults": [], "commands": [c.to_json() for c in own]}
         named = {c.name: c for c in own}
         toggle = [named[n] for n in (PAUSE, RESUME) if n in named]
         if not toggle:
@@ -221,14 +246,15 @@ class Commands:
             log.warning(f"commands: panel not declared: {e!r}")
 
     def _report(self) -> None:
-        if not callable(getattr(self.strategy, "report", None)):
+        self._reported_at = self.clock()
+        if not callable(getattr(self.strategy, self.reporter, None)):
             self._reported = True
             return
         try:
-            report = self._call("report")
+            report = self._call(self.reporter)
         except Exception:
-            # The warden keeps the last good report; the next press or 刷新 asks again.
-            log.exception("report: the callback failed")
+            # The warden keeps the last good report; the next press, 刷新 or period asks again.
+            log.exception(f"{self.reporter}: the callback failed")
             self._reported = True
             return
         try:
@@ -259,6 +285,8 @@ class Commands:
         handler = getattr(self.strategy, "on_command", None)
         if command in own and handler is not None:
             return _as_reply(handler(command, data))
+        if not self.defaults:
+            return Reply(f"这个{self.noun}没有命令 {command}")
         if command in (PAUSE, RESUME):
             self.paused = pause_opens(command == PAUSE, self.asker)
             return Reply(f"已{DEFAULT_WORDS[command]}")
@@ -266,7 +294,7 @@ class Commands:
             close_all(self.asker)
             self.paused = True
             return Reply("已暂停开仓，开始平仓；每笔平仓仍需你批准")
-        return Reply(f"这个策略没有命令 {command}")
+        return Reply(f"这个{self.noun}没有命令 {command}")
 
     def _call(self, name: str) -> Any:
         method = getattr(self.strategy, name, None)
@@ -285,19 +313,11 @@ def _as_reply(value: object) -> Reply:
     return Reply("已收到")
 
 
-class Panel(DataActor):
-    """Runs `Commands.tick` every few seconds on the strategy's node."""
+def __getattr__(name: str) -> Any:
+    # The node's actor lives in `sunshine.panel`, so that this module, which a data source
+    # imports too, never loads the framework. A bundle approved earlier may still name it here.
+    if name == "Panel":
+        from sunshine.panel import Panel
 
-    # The native base takes at most its config when it is created; the rest is set in __init__.
-    def __new__(cls, *_args: Any) -> Panel:
-        return super().__new__(cls)
-
-    def __init__(self, commands: Commands) -> None:
-        super().__init__(DataActorConfig())
-        self._commands = commands
-
-    def on_start(self) -> None:
-        self.clock.set_timer("platform-commands", EVERY, callback=self.tick)
-
-    def tick(self, _event: object = None) -> None:
-        self._commands.tick()
+        return Panel
+    raise AttributeError(name)

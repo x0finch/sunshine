@@ -1,0 +1,630 @@
+{
+  "description": "Dashboard cards (contracts/schemas/card.schema.json): each view of the catalog, at its bounds. Not signed and not hashed.",
+  "valid": [
+    {
+      "name": "named figures",
+      "card": {
+        "version": 1,
+        "type": "dashboard_card",
+        "id": "collars-apr",
+        "title": "领口组合年化",
+        "source": "Collars-001",
+        "view": {
+          "kind": "figures",
+          "metrics": ["最高年化", "可做组合"]
+        }
+      }
+    },
+    {
+      "name": "one figure",
+      "card": {
+        "version": 1,
+        "type": "dashboard_card",
+        "id": "collars-apr",
+        "title": "领口组合年化",
+        "source": "Collars-001",
+        "view": {
+          "kind": "figures",
+          "metrics": ["最高年化"]
+        }
+      }
+    },
+    {
+      "name": "eight figures",
+      "card": {
+        "version": 1,
+        "type": "dashboard_card",
+        "id": "collars-apr",
+        "title": "领口组合年化",
+        "source": "Collars-001",
+        "view": {
+          "kind": "figures",
+          "metrics": ["指标0", "指标1", "指标2", "指标3", "指标4", "指标5", "指标6", "指标7"]
+        }
+      }
+    },
+    {
+      "name": "a line over 30 days",
+      "card": {
+        "version": 1,
+        "type": "dashboard_card",
+        "id": "collars-apr",
+        "title": "领口组合年化",
+        "source": "Collars-001",
+        "view": {
+          "kind": "line",
+          "metric": "账户权益",
+          "days": 30
+        }
+      }
+    },
+    {
+      "name": "a line over 90 days",
+      "card": {
+        "version": 1,
+        "type": "dashboard_card",
+        "id": "collars-apr",
+        "title": "领口组合年化",
+        "source": "Collars-001",
+        "view": {
+          "kind": "line",
+          "metric": "账户权益",
+          "days": 90
+        }
+      }
+    },
+    {
+      "name": "a sparkline over a day",
+      "card": {
+        "version": 1,
+        "type": "dashboard_card",
+        "id": "collars-apr",
+        "title": "领口组合年化",
+        "source": "Collars-001",
+        "view": {
+          "kind": "sparkline",
+          "metric": "最高年化",
+          "days": 1
+        }
+      }
+    },
+    {
+      "name": "a donut of two",
+      "card": {
+        "version": 1,
+        "type": "dashboard_card",
+        "id": "collars-apr",
+        "title": "领口组合年化",
+        "source": "Collars-001",
+        "view": {
+          "kind": "donut",
+          "metrics": ["现货", "期权"]
+        }
+      }
+    },
+    {
+      "name": "a donut of eight",
+      "card": {
+        "version": 1,
+        "type": "dashboard_card",
+        "id": "collars-apr",
+        "title": "领口组合年化",
+        "source": "Collars-001",
+        "view": {
+          "kind": "donut",
+          "metrics": ["指标0", "指标1", "指标2", "指标3", "指标4", "指标5", "指标6", "指标7"]
+        }
+      }
+    },
+    {
+      "name": "positions",
+      "card": {
+        "version": 1,
+        "type": "dashboard_card",
+        "id": "collars-apr",
+        "title": "领口组合年化",
+        "source": "Collars-001",
+        "view": {
+          "kind": "positions"
+        }
+      }
+    },
+    {
+      "name": "details",
+      "card": {
+        "version": 1,
+        "type": "dashboard_card",
+        "id": "collars-apr",
+        "title": "领口组合年化",
+        "source": "Collars-001",
+        "view": {
+          "kind": "details"
+        }
+      }
+    },
+    {
+      "name": "a title of 40 characters",
+      "card": {
+        "version": 1,
+        "type": "dashboard_card",
+        "id": "collars-apr",
+        "title": "领领领领领领领领领领领领领领领领领领领领领领领领领领领领领领领领领领领领领领领领",
+        "source": "Collars-001",
+        "view": {
+          "kind": "figures",
+          "metrics": ["最高年化", "可做组合"]
+        }
+      }
+    },
+    {
+      "name": "drawn from a strategy",
+      "card": {
+        "version": 1,
+        "type": "dashboard_card",
+        "id": "collars-apr",
+        "title": "领口组合年化",
+        "source": "SmaStrike-002",
+        "view": {
+          "kind": "figures",
+          "metrics": ["最高年化", "可做组合"]
+        }
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "no view",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "dashboard_card",
+        "id": "collars-apr",
+        "title": "领口组合年化",
+        "source": "Collars-001"
+      }
+    },
+    {
+      "name": "a view the console cannot draw",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "dashboard_card",
+        "id": "collars-apr",
+        "title": "领口组合年化",
+        "source": "Collars-001",
+        "view": {
+          "kind": "bar",
+          "metrics": ["指标0", "指标1"]
+        }
+      }
+    },
+    {
+      "name": "a view without a kind",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "dashboard_card",
+        "id": "collars-apr",
+        "title": "领口组合年化",
+        "source": "Collars-001",
+        "view": {
+          "metrics": ["指标0", "指标1"]
+        }
+      }
+    },
+    {
+      "name": "figures naming nothing",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "dashboard_card",
+        "id": "collars-apr",
+        "title": "领口组合年化",
+        "source": "Collars-001",
+        "view": {
+          "kind": "figures",
+          "metrics": []
+        }
+      }
+    },
+    {
+      "name": "nine figures",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "dashboard_card",
+        "id": "collars-apr",
+        "title": "领口组合年化",
+        "source": "Collars-001",
+        "view": {
+          "kind": "figures",
+          "metrics": [
+            "指标0",
+            "指标1",
+            "指标2",
+            "指标3",
+            "指标4",
+            "指标5",
+            "指标6",
+            "指标7",
+            "指标8"
+          ]
+        }
+      }
+    },
+    {
+      "name": "a figure twice",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "dashboard_card",
+        "id": "collars-apr",
+        "title": "领口组合年化",
+        "source": "Collars-001",
+        "view": {
+          "kind": "figures",
+          "metrics": ["年化", "年化"]
+        }
+      }
+    },
+    {
+      "name": "a figure with an empty name",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "dashboard_card",
+        "id": "collars-apr",
+        "title": "领口组合年化",
+        "source": "Collars-001",
+        "view": {
+          "kind": "figures",
+          "metrics": [""]
+        }
+      }
+    },
+    {
+      "name": "a figure with a name over 32 characters",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "dashboard_card",
+        "id": "collars-apr",
+        "title": "领口组合年化",
+        "source": "Collars-001",
+        "view": {
+          "kind": "figures",
+          "metrics": ["年年年年年年年年年年年年年年年年年年年年年年年年年年年年年年年年年"]
+        }
+      }
+    },
+    {
+      "name": "figures over days",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "dashboard_card",
+        "id": "collars-apr",
+        "title": "领口组合年化",
+        "source": "Collars-001",
+        "view": {
+          "kind": "figures",
+          "metrics": ["年化"],
+          "days": 7
+        }
+      }
+    },
+    {
+      "name": "a line without days",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "dashboard_card",
+        "id": "collars-apr",
+        "title": "领口组合年化",
+        "source": "Collars-001",
+        "view": {
+          "kind": "line",
+          "metric": "账户权益"
+        }
+      }
+    },
+    {
+      "name": "a line over no days",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "dashboard_card",
+        "id": "collars-apr",
+        "title": "领口组合年化",
+        "source": "Collars-001",
+        "view": {
+          "kind": "line",
+          "metric": "账户权益",
+          "days": 0
+        }
+      }
+    },
+    {
+      "name": "a line over 91 days",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "dashboard_card",
+        "id": "collars-apr",
+        "title": "领口组合年化",
+        "source": "Collars-001",
+        "view": {
+          "kind": "line",
+          "metric": "账户权益",
+          "days": 91
+        }
+      }
+    },
+    {
+      "name": "a line over half a day",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "dashboard_card",
+        "id": "collars-apr",
+        "title": "领口组合年化",
+        "source": "Collars-001",
+        "view": {
+          "kind": "line",
+          "metric": "账户权益",
+          "days": 0.5
+        }
+      }
+    },
+    {
+      "name": "a line of two metrics",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "dashboard_card",
+        "id": "collars-apr",
+        "title": "领口组合年化",
+        "source": "Collars-001",
+        "view": {
+          "kind": "line",
+          "metrics": ["指标0", "指标1"],
+          "days": 7
+        }
+      }
+    },
+    {
+      "name": "a sparkline without a metric",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "dashboard_card",
+        "id": "collars-apr",
+        "title": "领口组合年化",
+        "source": "Collars-001",
+        "view": {
+          "kind": "sparkline",
+          "days": 7
+        }
+      }
+    },
+    {
+      "name": "a donut of one",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "dashboard_card",
+        "id": "collars-apr",
+        "title": "领口组合年化",
+        "source": "Collars-001",
+        "view": {
+          "kind": "donut",
+          "metrics": ["现货"]
+        }
+      }
+    },
+    {
+      "name": "a donut of nine",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "dashboard_card",
+        "id": "collars-apr",
+        "title": "领口组合年化",
+        "source": "Collars-001",
+        "view": {
+          "kind": "donut",
+          "metrics": [
+            "指标0",
+            "指标1",
+            "指标2",
+            "指标3",
+            "指标4",
+            "指标5",
+            "指标6",
+            "指标7",
+            "指标8"
+          ]
+        }
+      }
+    },
+    {
+      "name": "positions of one instrument",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "dashboard_card",
+        "id": "collars-apr",
+        "title": "领口组合年化",
+        "source": "Collars-001",
+        "view": {
+          "kind": "positions",
+          "instrument": "BTC"
+        }
+      }
+    },
+    {
+      "name": "details with a text of its own",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "dashboard_card",
+        "id": "collars-apr",
+        "title": "领口组合年化",
+        "source": "Collars-001",
+        "view": {
+          "kind": "details",
+          "text": "x"
+        }
+      }
+    },
+    {
+      "name": "markup to draw",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "dashboard_card",
+        "id": "collars-apr",
+        "title": "领口组合年化",
+        "source": "Collars-001",
+        "view": {
+          "kind": "html",
+          "html": "<b>x</b>"
+        }
+      }
+    },
+    {
+      "name": "no title",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "dashboard_card",
+        "id": "collars-apr",
+        "source": "Collars-001",
+        "view": {
+          "kind": "figures",
+          "metrics": ["最高年化", "可做组合"]
+        }
+      }
+    },
+    {
+      "name": "an empty title",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "dashboard_card",
+        "id": "collars-apr",
+        "title": "",
+        "source": "Collars-001",
+        "view": {
+          "kind": "figures",
+          "metrics": ["最高年化", "可做组合"]
+        }
+      }
+    },
+    {
+      "name": "a title of 41 characters",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "dashboard_card",
+        "id": "collars-apr",
+        "title": "领领领领领领领领领领领领领领领领领领领领领领领领领领领领领领领领领领领领领领领领领",
+        "source": "Collars-001",
+        "view": {
+          "kind": "figures",
+          "metrics": ["最高年化", "可做组合"]
+        }
+      }
+    },
+    {
+      "name": "no source",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "dashboard_card",
+        "id": "collars-apr",
+        "title": "领口组合年化",
+        "view": {
+          "kind": "figures",
+          "metrics": ["最高年化", "可做组合"]
+        }
+      }
+    },
+    {
+      "name": "a source that is a path",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "dashboard_card",
+        "id": "collars-apr",
+        "title": "领口组合年化",
+        "source": "../Collars",
+        "view": {
+          "kind": "figures",
+          "metrics": ["最高年化", "可做组合"]
+        }
+      }
+    },
+    {
+      "name": "every source",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "dashboard_card",
+        "id": "collars-apr",
+        "title": "领口组合年化",
+        "source": "*",
+        "view": {
+          "kind": "figures",
+          "metrics": ["最高年化", "可做组合"]
+        }
+      }
+    },
+    {
+      "name": "an id that is a path",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "dashboard_card",
+        "id": "../card",
+        "title": "领口组合年化",
+        "source": "Collars-001",
+        "view": {
+          "kind": "figures",
+          "metrics": ["最高年化", "可做组合"]
+        }
+      }
+    },
+    {
+      "name": "version 2",
+      "by": "schema",
+      "record": {
+        "version": 2,
+        "type": "dashboard_card",
+        "id": "collars-apr",
+        "title": "领口组合年化",
+        "source": "Collars-001",
+        "view": {
+          "kind": "figures",
+          "metrics": ["最高年化", "可做组合"]
+        }
+      }
+    },
+    {
+      "name": "an unknown field",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "dashboard_card",
+        "id": "collars-apr",
+        "title": "领口组合年化",
+        "source": "Collars-001",
+        "view": {
+          "kind": "figures",
+          "metrics": ["最高年化", "可做组合"]
+        },
+        "script": "fetch('/')"
+      }
+    }
+  ]
+}

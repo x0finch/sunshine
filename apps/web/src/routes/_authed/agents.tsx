@@ -25,7 +25,8 @@ export const Route = createFileRoute("/_authed/agents")({
   component: Agents,
 });
 
-// What each scope lets an agent do is in docs/v2-setup.md.
+// read: its own strategies, versions and order outcomes. propose: submit code and manifests and
+// ask for enabling. trade: order requests for an approved remote strategy.
 const SCOPES = [
   { id: "read", label: "读取" },
   { id: "propose", label: "提交" },
@@ -48,7 +49,6 @@ function stateOf(a: Identity, now: number): [string, Tone] {
 
 const until = (a: Identity) => (a.expiresAt === null ? "—" : day(a.expiresAt));
 
-/** What the dialog shows. */
 type Open =
   | { view: "create" }
   | { view: "renew"; a: Identity }

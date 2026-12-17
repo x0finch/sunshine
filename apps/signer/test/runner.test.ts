@@ -1,4 +1,4 @@
-// B7: the signer's own database or the item store unreachable: one alert when it starts
+// The signer's own database or the item store unreachable: one alert when it starts
 // failing, one when it recovers, nothing placed in between, and the work picked up after.
 import { describe, expect, it } from "vite-plus/test";
 import { Runner } from "../src/runner.ts";
@@ -43,8 +43,8 @@ describe("an unreachable item store", () => {
     await runner.run();
     expect(pauses).toEqual([2000, 4000, 8000]);
     expect(w.alerts).toEqual([
-      "signer paused, placing nothing until it can reach its data: connect ECONNREFUSED item store",
-      "signer resumed: its database and the item store answer again",
+      "签名机已暂停，连上数据前不下单：connect ECONNREFUSED item store",
+      "签名机已恢复：它的数据库和订单库又有应答了",
     ]);
     expect(w.venue.calls).toEqual([]);
     await runner.run();
@@ -89,8 +89,8 @@ describe("the signer's own database unreachable (#48 B4)", () => {
     await runner.run();
     expect(pauses).toEqual([2000, 4000, 8000]);
     expect(w.alerts).toEqual([
-      "signer paused, placing nothing until it can reach its data: connect ECONNREFUSED signer database",
-      "signer resumed: its database and the item store answer again",
+      "签名机已暂停，连上数据前不下单：connect ECONNREFUSED signer database",
+      "签名机已恢复：它的数据库和订单库又有应答了",
     ]);
     expect(w.venue.calls).toEqual([]);
     expect(w.statuses(id)).toEqual([]);

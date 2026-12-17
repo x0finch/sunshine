@@ -16,6 +16,7 @@ import {
   Key,
   ListChecks,
   LogOut,
+  Monitor,
   SquareTerminal,
   type Icon,
 } from "@sunshine/ui/icons";
@@ -27,6 +28,7 @@ import type { HealthLine } from "@/lib/health";
 // public/sw.js draws the same navigation while the server wakes: keep the two in step.
 export const NAV: readonly (readonly [to: Section, label: string, icon: Icon])[] = [
   ["/", "运行", Home],
+  ["/dashboard", "看板", Monitor],
   ["/approvals", "审批", ListChecks],
   ["/strategies", "策略", BarChart3],
   ["/keys", "密钥", Key],
@@ -34,7 +36,14 @@ export const NAV: readonly (readonly [to: Section, label: string, icon: Icon])[]
   ["/passkey", "通行密钥", Fingerprint],
 ];
 
-export type Section = "/" | "/approvals" | "/strategies" | "/keys" | "/agents" | "/passkey";
+export type Section =
+  | "/"
+  | "/dashboard"
+  | "/approvals"
+  | "/strategies"
+  | "/keys"
+  | "/agents"
+  | "/passkey";
 
 /**
  * An order or a strategy version under review is reached from the approvals list; a strategy's
@@ -45,25 +54,25 @@ export const sectionOf = (pathname: string): Section =>
   (/^\/(approve|manifest)\//.test(pathname) ? "/approvals" : "/");
 
 /**
- * The phone's bar (#72): 运行, 审批 and 我. Seven unlabelled icons were too many for a phone, so
+ * The phone's bar: 运行, 看板, 审批 and 我. Seven unlabelled icons were too many for a phone, so
  * the other sections and sign-out are on 我's page.
  */
-export type Tab = "/" | "/approvals" | "/me";
+export type Tab = "/" | "/dashboard" | "/approvals" | "/me";
 
 export const TABS: readonly (readonly [to: Tab, label: string, icon: Icon])[] = [
   ["/", "运行", Home],
+  ["/dashboard", "看板", Monitor],
   ["/approvals", "审批", ListChecks],
   ["/me", "我", Ellipsis],
 ];
 
 /** The sections reached from 我's page rather than from the phone's bar. */
-export const UNDER_ME = NAV.filter(([to]) => to !== "/" && to !== "/approvals");
+export const UNDER_ME = NAV.filter(([to]) => !TABS.some(([tab]) => tab === to));
 
-/** Which of the phone's three tabs a page belongs to. */
 export const tabOf = (pathname: string): Tab => {
   if (pathname === "/me") return "/me";
   const section = sectionOf(pathname);
-  return section === "/" || section === "/approvals" ? section : "/me";
+  return TABS.find(([tab]) => tab === section)?.[0] ?? "/me";
 };
 
 export interface ShellData {
@@ -120,7 +129,6 @@ export function HealthLines(props: { lines: HealthLine[] }) {
   ));
 }
 
-/** Sign-out, as a sidebar menu item. */
 export function SignOutItem(props: { leaving: boolean; onSignOut: () => void }) {
   return (
     <AnimatedSidebarMenuItem>
@@ -135,7 +143,7 @@ export function SignOutItem(props: { leaving: boolean; onSignOut: () => void }) 
   );
 }
 
-/** 我's page on a phone (#72): the sections the bar leaves out, and sign-out. beUI's sidebar
+/** 我's page on a phone: the sections the bar leaves out, and sign-out. beUI's sidebar
  * buttons only work inside its sidebar, which a phone shows as a drawer, so these are plain rows
  * in the sidebar's look. */
 const ROW =
@@ -213,7 +221,7 @@ export function Sidebar(props: NavProps) {
 }
 
 /**
- * The navigation on a phone: beUI's dock at the bottom with three labelled tabs (#72). The
+ * The navigation on a phone: beUI's dock at the bottom with four labelled tabs. The
  * count of what waits stays on 审批.
  */
 export function BottomBar(props: NavProps) {

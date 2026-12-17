@@ -52,7 +52,6 @@ let store: Awaited<ReturnType<typeof freshDatabases>>;
 let main: ReturnType<typeof hop>;
 let items: ReturnType<typeof hop>;
 
-/** The same connection URL, through a hop on `port`. */
 const through = (url: string, port: number) => {
   const u = new URL(url);
   u.hostname = "127.0.0.1";

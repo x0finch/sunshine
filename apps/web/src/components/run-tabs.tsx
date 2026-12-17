@@ -7,11 +7,16 @@ import type { Env } from "@/lib/env";
 type Tab = "run" | "orders";
 
 /**
- * A strategy's pages as tabs under its name (#72 desktop 2): how it runs, its orders, its
- * approved version and review. A phone keeps run and orders (#72 phone 2); the version stays on
- * its own page there.
+ * A strategy's pages as tabs under its name: how it runs, its orders, its approved version and
+ * review. A phone keeps run and orders; the version stays on its own page there.
  */
-export function RunTabs(props: { id: string; current: Tab; version?: string | null }) {
+export function RunTabs(props: {
+  id: string;
+  current: Tab;
+  version?: string | null;
+  /** False for a data source, which places no order and so has no order list. */
+  orders?: boolean;
+}) {
   const navigate = useNavigate();
   const go = (tab: string) => {
     const params = { id: props.id };
@@ -24,7 +29,7 @@ export function RunTabs(props: { id: string; current: Tab; version?: string | nu
     <Tabs value={props.current} onValueChange={go}>
       <TabsList>
         <TabsTrigger value="run">运行</TabsTrigger>
-        <TabsTrigger value="orders">订单</TabsTrigger>
+        {props.orders !== false && <TabsTrigger value="orders">订单</TabsTrigger>}
         {props.version && (
           <TabsTrigger value="version" className="max-md:hidden">
             版本与审核
@@ -36,9 +41,9 @@ export function RunTabs(props: { id: string; current: Tab; version?: string | nu
 }
 
 /**
- * A strategy's head on its run pages (#72 desktop 2): its name and state on the left, the
- * operator actions on the right, its tabs below. No breadcrumb: the tabs and the navigation's
- * 运行 are the way around.
+ * A strategy's head on its run pages: its name and state on the left, the operator actions on
+ * the right, its tabs below. No breadcrumb: the tabs and the navigation's 运行 are the way
+ * around.
  */
 export function RunHead(props: {
   id: string;
@@ -50,6 +55,8 @@ export function RunHead(props: {
   state?: ReactNode;
   actions?: ReactNode;
   version?: string | null;
+  /** False for a data source: no order list. */
+  orders?: boolean;
 }) {
   return (
     <div className="flex flex-col gap-8">
@@ -61,7 +68,12 @@ export function RunHead(props: {
         </div>
         {props.actions !== undefined && <div className="shrink-0">{props.actions}</div>}
       </div>
-      <RunTabs id={props.id} current={props.current} version={props.version} />
+      <RunTabs
+        id={props.id}
+        current={props.current}
+        version={props.version}
+        orders={props.orders}
+      />
     </div>
   );
 }

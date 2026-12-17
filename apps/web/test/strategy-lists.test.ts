@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import definition from "../../../contracts/strategy_lifecycle.json";
 import type { LifecycleId } from "../src/lib/lifecycle";
-import { strategyList, takingOff } from "../src/lib/strategy-lists";
+import { strategyList, takeOffHeld, takingOff } from "../src/lib/strategy-lists";
 
 const STATES = definition.states.map((s) => s.id as LifecycleId);
 
@@ -57,5 +57,37 @@ describe("a take-off the signer has not applied yet", () => {
 
   it("offers 下线 again once an unanswered take-off's signature expired", () => {
     expect(takingOff(off(null), t + 10 * 60_000)).toBe(false);
+  });
+});
+
+describe("a data source's take-off in the supervisor's hold", () => {
+  const sent = "2026-12-11T10:00:00.000Z";
+  const t = Date.parse(sent);
+  const held = (over: object = {}) => ({
+    source: true,
+    approvedManifest: "ab",
+    registration: {
+      action: "disable" as const,
+      manifest: "ab",
+      submittedAt: sent,
+      decision: { status: "held", hold_ends: new Date(t + 10_000).toISOString() },
+      request: "f".repeat(64),
+    },
+    ...over,
+  });
+
+  it("can be undone by its request while the hold lasts", () => {
+    expect(takeOffHeld(held(), t + 2_500)).toEqual({ request: "f".repeat(64), left: 8 });
+  });
+
+  it("offers no undo once the hold is over, was undone, or for a strategy's take-off", () => {
+    expect(takeOffHeld(held(), t + 10_000)).toBeNull();
+    const undone = held();
+    undone.registration.decision = {
+      status: "undone",
+      hold_ends: undone.registration.decision.hold_ends,
+    };
+    expect(takeOffHeld(undone, t + 2_500)).toBeNull();
+    expect(takeOffHeld(held({ source: false }), t + 2_500)).toBeNull();
   });
 });

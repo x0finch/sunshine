@@ -1,8 +1,10 @@
 // The key library page: what a key and a sub-account are called, and when the page reads again
 // by itself while a key waits for its holder.
 import { describe, expect, it } from "vite-plus/test";
+import okxKeyErrors from "../../../contracts/okx_key_errors.json";
 import {
   keyName,
+  keyReason,
   libraryGroups,
   libraryState,
   pendingKeys,
@@ -23,6 +25,19 @@ const key = (k: Partial<LibraryKey>): LibraryKey => ({
   ipBound: null,
   bound: null,
   ...k,
+});
+
+describe("why a holder refused a key, on the page", () => {
+  it("says each reason the contract gives for a key OKX rules out in Chinese", () => {
+    for (const { reason } of Object.values(okxKeyErrors.codes)) {
+      expect(keyReason(reason)).not.toMatch(/[a-z]{2}/);
+    }
+    expect(keyReason("OKX froze the key")).toBe("OKX 冻结了这把密钥");
+  });
+  it("shows a reason the holder wrote in Chinese as it is, and none as nothing", () => {
+    expect(keyReason("密钥可以提币")).toBe("密钥可以提币");
+    expect(keyReason(null)).toBeUndefined();
+  });
 });
 
 describe("a key's name on the page", () => {

@@ -2,11 +2,12 @@
 
 Every warden and remote host runs one: it reports each new fill the signer's receipts show,
 keeps the strategy's opens paused while its pause command says so, and runs the close-all
-facility (立刻平仓, `sunshine.close_all`): one buy at a time for each short the venue
-shows, at the ask. Each close is an ordinary order the human approves at the signer; while
-one runs, the desk takes no order of the strategy's but a cancel.
+facility (立刻平仓, `sunshine.close_all`): one order at a time for each position the venue
+shows, a buy at the ask for a short and a sell at the bid for a long. Each close is an
+ordinary order the human approves at the signer; while one runs, the desk takes no order of
+the strategy's but a cancel.
 
-It judges no risk (#86): every order is approved by a human with a passkey, and what a
+It judges no risk: every order is approved by a human with a passkey, and what a
 strategy may do is its own business. It does not hold the venue's positions against the
 strategy's own orders: a strategy keeps its own book, and the subaccount is its alone.
 """
@@ -24,14 +25,8 @@ from arb.hosted.desk import OWN_PREFIX
 from arb.hosted.router import Rejection, Routed
 from arb.items.broker import chain
 from arb.items.client import AT_VENUE, FINAL, ItemState, Written
-from arb.orders import (
-    Intent,
-    OptionContract,
-    OptionQuote,
-    OrderIntent,
-    Position,
-    new_request_id,
-)
+from arb.obs import zh
+from arb.orders import Instrument, Intent, OrderIntent, Position, Quote, new_request_id
 from arb.store.records import FillRecord, Store
 
 log = logging.getLogger(__name__)
@@ -39,14 +34,13 @@ log = logging.getLogger(__name__)
 # A new close waits this long after the last one ended, so the venue's positions, read
 # again after a few seconds (`restview.FRESH_SECS`), include what it filled.
 SETTLE = timedelta(seconds=10)
-# A close at the venue is repriced to the ask at most this often: each reprice is an item
+# A close at the venue is repriced to the book at most this often: each reprice is an item
 # the signing machine may hold for a human. One not sent yet is never repriced, so a human
 # approving it never has it voided under them.
 REPRICE_EVERY = timedelta(seconds=30)
 # A problem the warden cannot fix alone is said once, then again at this pace while it lasts.
 REMIND_EVERY = timedelta(minutes=15)
-# How many of the strategy's latest items are read for its fills and working closes; an
-# option lives weeks, so its orders are among them.
+# How many of the strategy's latest items are read for its fills and working closes.
 BOOK_ITEMS = 1000
 
 
@@ -57,8 +51,7 @@ class Events(Protocol):
 
 class View(Protocol):
     def positions(self) -> Sequence[Position]: ...
-    def contract(self, instrument_id: str) -> OptionContract | None: ...
-    def quote(self, instrument_id: str) -> OptionQuote | None: ...
+    def quote(self, instrument_id: str) -> Quote | None: ...
 
 
 class Router(Protocol):
@@ -74,8 +67,6 @@ class Orders(Protocol):
     def history(self, limit: int, kind: str | None = None) -> list[Written]: ...
     def replacing(self, parent: str) -> list[Written]: ...
     def cancel_all(self) -> None: ...
-    def submit_limit(self, intent: OrderIntent) -> str: ...
-    def cancel(self, order_id: str, request_id: str | None = None) -> None: ...
 
 
 @dataclass
@@ -83,15 +74,17 @@ class _Working:
     # The close as first sent; `item` is what stands for it now (its chain's last item).
     first: str
     item: str
-    contract: OptionContract
+    instrument: Instrument
+    # Whether it buys a short back; otherwise it sells a long.
+    short: bool
     price: Decimal
     # What this item asks for; a reprice asks for what is left of it.
-    contracts: Decimal
+    size: Decimal
     sent_at: datetime
 
 
 class ForcedClose:
-    """Buys back every short of the strategy, one order at a time, until none is left."""
+    """Closes every position the venue shows, one order at a time, until none is left."""
 
     def __init__(self, view: View, router: Router, orders: Orders, events: Events) -> None:
         self._view = view
@@ -108,7 +101,7 @@ class ForcedClose:
         return self.reason is not None
 
     def start(self, reason: str, now: datetime) -> None:
-        """Called on every sample while the condition holds; one close runs at a time.
+        """One close runs at a time: a call while one is active does nothing.
 
         Each close is an ordinary item: the human approves it at the signer like any other. A
         close never gives up: a refused one is tried again after `SETTLE`, and said again only
@@ -117,7 +110,7 @@ class ForcedClose:
         if self.active:
             return
         self.reason = reason
-        self._say("start", f"forced close: {reason}", now)
+        self._say("start", f"开始平仓：{reason}", now)
         # What the strategy has working must not add to what is being closed.
         self._orders.cancel_all()
         self.tick(now)
@@ -137,41 +130,47 @@ class ForcedClose:
             self._working, self._ended_at = None, now
         if self._ended_at is not None and now - self._ended_at < SETTLE:
             return
-        shorts = [p for p in self._view.positions() if p.contracts < 0]
-        if not shorts:
-            self._events.alert(f"forced close done: {self.reason}")
+        held = [p for p in self._view.positions() if p.size != 0]
+        if not held:
+            self._events.alert(f"平仓完成：{self.reason}")
             self.reason, self._ended_at, self._said = None, None, {}
             return
-        position = shorts[0]
-        price = self._price(position.contract)
+        position = held[0]
+        price = self._price(position)
         if price is None:
             return
         if closes_working(self._orders):
-            # A buy still working (one just canceled, until the signer confirms) may fill.
+            # A close still working (one just canceled, until the signer confirms) may fill.
             return
         # What the venue holds: the signer holds each close to it too.
-        contracts = -position.contracts
-        intent = self._intent(position.contract, contracts, price)
+        size = abs(position.size)
+        intent = self._intent(position, size, price)
         routed = self._router.submit(intent, now)
         if isinstance(routed, Rejection):
             self._say(
                 f"refused {routed.rule}",
-                f"forced close refused, will retry: {routed.rule}: {routed.detail}",
+                f"平仓单被拒绝，稍后重试：{zh.rule(routed.rule)}：{routed.detail}",
                 now,
             )
             self._ended_at = now
             return
         if routed.dry_run:
             # Nothing reached the signer, so no receipt will ever end it: say what it would have
-            # bought back and end here, or the strategy's orders stay refused for good.
+            # closed and end here, or the strategy's orders stay refused for good.
             self._events.alert(
-                f"forced close done (dry run, nothing placed): {self.reason}; would have "
-                f"bought back {contracts} {position.contract.instrument_id} at {price}"
+                f"平仓结束（演练，没有下单）：{self.reason}。本应平掉 "
+                f"{position.instrument.instrument_id} {position.size} 张，价格 {price}"
             )
             self.reason, self._ended_at, self._said = None, None, {}
             return
         self._working = _Working(
-            routed.order_id, routed.order_id, position.contract, price, contracts, now
+            routed.order_id,
+            routed.order_id,
+            position.instrument,
+            position.size < 0,
+            price,
+            size,
+            now,
         )
 
     def _say(self, key: str, text: str, now: datetime) -> None:
@@ -180,53 +179,57 @@ class ForcedClose:
         if said is not None and now - said < REMIND_EVERY:
             return
         self._said[key] = now
-        self._events.alert(text if said is None else f"still: {text}")
+        self._events.alert(text if said is None else f"仍未解决：{text}")
 
     def _reprice_if_moved(self, now: datetime) -> None:
         working = self._working
         assert working is not None
         if now - working.sent_at < REPRICE_EVERY:
             return
-        price = self._price(working.contract)
+        held = next((p for p in self._view.positions() if p.instrument == working.instrument), None)
+        # Only while the venue still holds the side this close reduces.
+        if held is None or held.size == 0 or (held.size < 0) != working.short:
+            return
+        price = self._price(held)
         if price is None or price == working.price:
             return
-        held = next((p for p in self._view.positions() if p.contract == working.contract), None)
-        if held is None or held.contracts >= 0:
-            return
         state = self._orders.states().get(working.item)
-        left = working.contracts - (Decimal(state.filled) if state is not None else Decimal(0))
-        contracts = min(left, -held.contracts)
-        if contracts <= 0:
+        left = working.size - (Decimal(state.filled) if state is not None else Decimal(0))
+        size = min(left, abs(held.size))
+        if size <= 0:
             return
-        intent = self._intent(working.contract, contracts, price)
+        intent = self._intent(held, size, price)
         routed = self._router.reprice(working.item, intent, now)
         if isinstance(routed, Rejection):
             self._say(
                 f"reprice refused {routed.rule}",
-                f"forced close reprice refused: {routed.rule}: {routed.detail}",
+                f"平仓单改价被拒绝：{zh.rule(routed.rule)}：{routed.detail}",
                 now,
             )
             working.sent_at = now
             return
         self._working = _Working(
-            working.first, routed.order_id, working.contract, price, contracts, now
+            working.first, routed.order_id, working.instrument, working.short, price, size, now
         )
 
-    def _price(self, contract: OptionContract) -> Decimal | None:
-        """The ask, or the mark when nobody offers; None without either. The human sees the
-        price when approving each close."""
-        quote = self._view.quote(contract.instrument_id)
+    def _price(self, position: Position) -> Decimal | None:
+        """The price that takes the other side: the ask to buy a short back, the bid to sell
+        a long; the mark when nobody quotes that side; None without either. The human sees
+        the price when approving each close."""
+        quote = self._view.quote(position.instrument.instrument_id)
         if quote is None:
             return None
-        price = quote.ask if quote.ask is not None and quote.ask > 0 else quote.mark
+        book = quote.ask if position.size < 0 else quote.bid
+        price = book if book is not None and book > 0 else quote.mark
         if price is None or price <= 0:
             return None
-        return max(price, contract.price_tick)
+        return max(price, position.instrument.price_tick)
 
-    def _intent(self, contract: OptionContract, contracts: Decimal, price: Decimal) -> OrderIntent:
+    def _intent(self, position: Position, size: Decimal, price: Decimal) -> OrderIntent:
         rid = f"{OWN_PREFIX}close-{new_request_id()}"
+        intent = Intent.BUY_CLOSE if position.size < 0 else Intent.SELL_CLOSE
         return OrderIntent(
-            f"{OWN_PREFIX}close", Intent.BUY_CLOSE, contract, contracts, price, request_id=rid
+            f"{OWN_PREFIX}close", intent, position.instrument, size, price, request_id=rid
         )
 
 
@@ -253,7 +256,6 @@ class Guard:
         events: Events,
     ) -> None:
         self.forced = ForcedClose(view, router, orders, events)
-        self._view = view
         self._orders = orders
         self._store = store
         self._events = events
@@ -278,7 +280,7 @@ class Guard:
     def _close_if_asked(self, now: datetime) -> None:
         if self.close_asked:
             self.close_asked = False
-            self.forced.start("the strategy's close command", now)
+            self.forced.start("策略的平仓命令", now)
 
     def _announce_fills(self, now: datetime) -> None:
         """Each new fill the receipts show, recorded and reported once.
@@ -348,7 +350,7 @@ class Guard:
         if kind == "cancel":
             return None
         if self.forced.reason is not None:
-            return f"the warden is closing the position ({self.forced.reason})"
+            return f"平台正在平仓（{self.forced.reason}）"
         if kind == "open" and self.paused:
-            return "this strategy's opens are paused"
+            return "这个策略已暂停开仓"
         return None

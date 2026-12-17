@@ -27,12 +27,12 @@ from arb.hosted import warden
 from arb.items import route as signer_route
 from arb.items.contracts import library_status_problems
 from arb.okx_rest import DeadKey, key_config_either_env
-from arb.orders import Intent, OptionKind, OrderIntent
+from arb.orders import Intent, OrderIntent
 from arb.supervisor.envelope import ApiKey
 from arb.supervisor.hosted import HostedLauncher
 from arb.supervisor.procs import Supervisor
 from arb.supervisor.strategies import Strategy
-from tests.fakes import RECEIPT_KEY, MemoryItemTables, contract, utc
+from tests.fakes import RECEIPT_KEY, MemoryItemTables, OptionKind, contract, utc
 from tests.test_agent_strategies import World, manifest
 from tests.test_agent_strategies import w as w
 from tests.test_key_library import READ_KEY_ID, Venue
@@ -127,7 +127,6 @@ def test_a_key_whose_live_check_answers_50101_is_found_to_be_a_demo_key(at_okx: 
     at_okx.envs = {"demo-key": "demo", "live-key": "live"}
     demo = key_config_either_env("demo-key", "s", "p")
     assert isinstance(demo, dict) and okx_rest.answered_env(demo) == "demo"
-    # Live first, then demo.
     assert [env for _, _, env in at_okx.seen] == ["live", "demo"]
     at_okx.seen.clear()
     live = key_config_either_env("live-key", "s", "p")

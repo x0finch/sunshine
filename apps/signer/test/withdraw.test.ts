@@ -1,4 +1,4 @@
-// B2: a cancel withdraws an item that still waits for approval, without anyone's approval.
+// A cancel withdraws an item that still waits for approval, without anyone's approval.
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 import { clientOrderId } from "../src/codec.ts";
 import { world } from "./helpers/world.ts";
@@ -19,7 +19,7 @@ describe("a cancel of an item waiting for approval", () => {
     await s.tick();
     expect(w.statuses(waiting)).toEqual(["voided"]);
     expect(w.store.receiptRows.find((r) => r.body.item === waiting)?.body.detail).toMatch(
-      /withdrawn by cancel/,
+      /^已被撤单请求 [0-9a-f]{64} 撤回$/,
     );
     expect(w.statuses(cancel)).toEqual(["accepted", "canceled"]);
     expect(w.venue.calls).toEqual([]);
@@ -51,13 +51,13 @@ describe("a cancel of an item waiting for approval", () => {
     w.venue.query = async () => ({ kind: "failed" });
     await s.tick();
     expect(w.statuses(parent)).toEqual(["accepted"]);
-    expect(w.alerts.at(-1)).toMatch(/cannot tell whether the order exists/);
+    expect(w.alerts.at(-1)).toMatch(/无法确认订单是否已在交易所$/);
     const cancel = w.submit({ kind: "cancel", parent });
     const next = w.open({ price: "0.0156" });
     await s.tick();
     expect(w.statuses(cancel)).toEqual(["rejected"]);
     expect(w.store.receiptRows.find((r) => r.body.item === cancel)?.body.detail).toMatch(
-      /no live order/,
+      /原单在交易所没有挂单/,
     );
     expect(w.venue.calls.filter((c) => c.startsWith("cancel"))).toEqual([]);
     expect(await w.waiting(next)).toBe(true);
@@ -83,7 +83,7 @@ describe("an order whose send outcome is unknown (#48 B6)", () => {
     expect(w.venue.placed()).toHaveLength(2);
     expect(w.venue.calls.filter((c) => c === `query ${ref}`)).toHaveLength(2);
     expect(w.statuses(id)).toEqual(["accepted"]);
-    expect(w.alerts.at(-1)).toMatch(/order not placed after retries/);
+    expect(w.alerts.at(-1)).toMatch(/重试后仍未下单$/);
 
     // Stuck: asked about on every tick, never placed again.
     lost = false;

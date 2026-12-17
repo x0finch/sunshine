@@ -1,4 +1,4 @@
-// B7: every approved item is held before it reaches the venue, and two buttons in the signer's
+// Every approved item is held before it reaches the venue, and two buttons in the signer's
 // own Telegram chat act on it: undo the approval, or place now. A fake clock and a fake Bot API.
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 import { clientOrderId } from "../src/codec.ts";
@@ -50,7 +50,6 @@ describe("the hold", () => {
     const reprice = await held(() => w.submit({ kind: "reprice", parent: open, price: "0.0156" }));
     later(HOLD - 1000);
     await s.tick();
-    // The parent is not canceled during the hold either.
     expect(w.venue.calls.filter((c) => c.startsWith("cancel"))).toEqual([]);
     later(1000);
     await s.tick();
@@ -253,7 +252,7 @@ describe("the hold", () => {
     expect(w.venue.calls).toEqual([]);
     expect(w.statuses(id)).toEqual(["accepted"]);
     await w.bot.idle();
-    expect(w.telegram.sent().at(-1)).toMatch(/未下单：signer halted$/);
+    expect(w.telegram.sent().at(-1)).toMatch(/未下单：签名机已停止$/);
     // The tap is answered, so the button does not spin, and changes nothing.
     expect(w.telegram.answers()).toEqual(["签名机已停止（收据链不符），不做任何改动"]);
   });
@@ -263,7 +262,7 @@ describe("the hold", () => {
     w.db = await freshStateDb();
     const again = w.signer({ holdMs: HOLD });
     await again.start();
-    expect(again.tightenOnly).toMatch(/lost/);
+    expect(again.tightenOnly).toBe("签名机本地存储丢失");
     later(HOLD);
     await again.tick();
     expect(w.venue.placed()).toEqual([]);

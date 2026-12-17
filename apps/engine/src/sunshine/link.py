@@ -6,8 +6,8 @@ is a question the warden answers after its own checks. One question at a time, i
     {"op": "order", "request": <order request>}  ->  the desk's outcome
     {"op": "status", "request_id": ...}          ->  that order's events: the desk's answer,
                                                      then the signer's receipts
-    {"op": "account"}                            ->  equity, positions and placed opens, as the
-                                                     warden reads them with the read-only key
+    {"op": "account"}                            ->  equity and positions, as the warden reads
+                                                     them with the read-only key
     {"op": "book"}                               ->  the strategy's orders still working, for
                                                      the node to know them again after a restart
 """
@@ -44,8 +44,8 @@ def open_action(instrument: str, side: str, size: object, price: object) -> dict
     return {"kind": "open", "order": order}
 
 
-def close_action(instrument: str, size: object, price: object) -> dict[str, Any]:
-    return {**open_action(instrument, "buy", size, price), "kind": "close"}
+def close_action(instrument: str, size: object, price: object, side: str = "buy") -> dict[str, Any]:
+    return {**open_action(instrument, side, size, price), "kind": "close"}
 
 
 def reprice_action(parent: str, price: object) -> dict[str, Any]:
@@ -111,8 +111,10 @@ class WardenLink:
         events = answer.get("events")
         return events if isinstance(events, list) else []
 
-    async def account(self) -> dict[str, Any]:
-        return await self._ask({"op": "account"})
+    async def account(self, currency: str | None = None) -> dict[str, Any]:
+        """Equity in `currency` (the warden's own choice when None) and every position."""
+        message = {"op": "account"} if currency is None else {"op": "account", "currency": currency}
+        return await self._ask(message)
 
     async def book(self) -> list[dict[str, Any]]:
         orders = (await self._ask({"op": "book"})).get("orders")

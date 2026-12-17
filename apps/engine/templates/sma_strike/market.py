@@ -138,12 +138,10 @@ class OkxPublic:
         return quotes
 
     def index_price(self, index_symbol: str) -> Decimal | None:
-        """The index right now, as the venue publishes it."""
         rows = self._get("/api/v5/market/index-tickers", {"instId": index_symbol})
         return _positive(rows[0].get("idxPx")) if rows else None
 
     def snapshot(self, symbol: str) -> Snapshot:
-        """Top of book and mark of one contract, as the venue has them right now."""
         ticker = self._get("/api/v5/market/ticker", {"instId": symbol})
         marks = self._get("/api/v5/public/mark-price", {"instType": "OPTION", "instId": symbol})
         row = ticker[0] if ticker else {}
@@ -238,4 +236,4 @@ class Poller:
             self._failures += 1
             log.warning("venue poll failed: %s", type(exc).__name__)
             if self._failures == FAILURES_BEFORE_ALERT:
-                self._on_error(f"venue polling has failed {self._failures} times in a row")
+                self._on_error(f"连续 {self._failures} 次读不到交易所行情")

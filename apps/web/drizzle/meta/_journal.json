@@ -50,6 +50,20 @@
       "when": 1797140600242,
       "tag": "0006_key_and_subaccount_names",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797498803808,
+      "tag": "0007_dashboard_card",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797534394744,
+      "tag": "0008_dashboard_layout",
+      "breakpoints": true
     }
   ]
 }

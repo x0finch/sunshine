@@ -13,8 +13,8 @@ import {
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 
-// One row. Its absence means the database is new: the signer then imports the old files or,
-// with receipts already in the item store, knows it lost its state and only tightens.
+// One row. Its absence means the database is new: with receipts already in the item store,
+// the signer knows it lost its state and only tightens.
 export const meta = pgTable(
   "meta",
   {
@@ -27,8 +27,8 @@ export const meta = pgTable(
     /** The last registration read from the item store; each is acted on once. */
     registrationPos: bigint("registration_pos", { mode: "number" }).notNull().default(0),
     /**
-     * Set by the one-time import of state.json: the items it listed as waiting or being
-     * placed. The next start rebuilds the item rows from the receipts once, then clears it.
+     * Set by a start that found this database empty. That start, or the next one if it
+     * crashed, rebuilds the item rows from the receipts once, then clears it.
      */
     rebuild: jsonb("rebuild"),
   },

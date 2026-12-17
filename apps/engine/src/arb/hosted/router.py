@@ -1,7 +1,7 @@
 """A strategy's `OrderRouter`: the single way its orders leave the warden.
 
 Every order goes to the broker, which signs it as an item for the signing machine, where a
-human approves it with a passkey. The engine judges no limit of its own (#86): only the kill
+human approves it with a passkey. The engine judges no limit of its own: only the kill
 switch (`TRADING_ENABLED`) and the dry run are checked here.
 """
 
@@ -65,7 +65,7 @@ class OrderRouter:
     def _refused(self, intent: OrderIntent, now: datetime) -> Rejection | None:
         if self._enabled():
             return None
-        rejection = Rejection("kill_switch", "TRADING_ENABLED is not true")
+        rejection = Rejection("kill_switch", "交易总开关未打开")
         self._store.record_risk_event(now, rejection.rule, rejection.detail, "rejected")
         self._events.refused(rejection.rule, intent, rejection.detail)
         return rejection
@@ -83,10 +83,9 @@ class OrderRouter:
         return Routed(order_id, False)
 
     def reprice(self, order_id: str, intent: OrderIntent, now: datetime) -> Routed | Rejection:
-        """A new price for a working order."""
         reprice = getattr(self._broker, "reprice", None)
         if reprice is None:
-            return Rejection("action", "this broker cannot reprice; cancel and open again")
+            return Rejection("action", "这条下单通道不能改价；请撤单后重新下单")
         rejection = self._refused(intent, now)
         if rejection is not None:
             return rejection

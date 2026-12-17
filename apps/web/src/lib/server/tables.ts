@@ -1,9 +1,10 @@
 // Every row the console reads or writes, in one place. The main database holds the strategy
 // list, what agents submitted, what each strategy declares of itself and the answers to presses;
-// the item store holds items, the
-// signing machine's receipts and what the console appends there (approvals, registrations,
-// key requests, order requests). Nothing here decides anything: `service.ts` does.
+// the item store holds items, the signing machine's receipts and what the console appends there
+// (approvals, registrations, key requests, order requests, resumes, command requests, source
+// enables, undos). Nothing here decides anything: `service.ts` does.
 import { and, asc, desc, eq, inArray, isNull, notExists, sql } from "drizzle-orm";
+import { bigserial, char, jsonb, pgTable, text, timestamp } from "drizzle-orm/pg-core";
 import type pg from "pg";
 import {
   approvals,
@@ -20,6 +21,7 @@ import {
   signerStatus,
 } from "@sunshine/signer/store/schema";
 import { reportedEnv, type Env } from "../env.ts";
+import type { Arranged } from "../dashboard-layout.ts";
 import type { Json } from "../json.ts";
 import { libraryState, type Holder, type LibraryKey } from "../library.ts";
 import { manifestHash, type Manifest } from "@sunshine/signer/contracts";
@@ -28,6 +30,33 @@ import type { HeldRequest, Outcome } from "../requests.ts";
 import type { Lifecycle, LifecycleId } from "../lifecycle.ts";
 import type { ReportRow } from "../run-board.ts";
 import type { ItemStore } from "./db.ts";
+
+/**
+ * A human's passkey-signed enable or disable of a data source
+ * (contracts/schemas/source_enable.schema.json; apps/signer/drizzle/0025_source_enables.sql).
+ * The console appends one; the supervisor verifies the passkey, holds it for undo and then runs
+ * or stops the source. The signing machine never reads it, so the table is described here.
+ */
+export const sourceEnables = pgTable("source_enables", {
+  pos: bigserial("pos", { mode: "number" }).primaryKey(),
+  id: char("id", { length: 64 }).notNull().unique(),
+  strategy: text("strategy").notNull(),
+  body: jsonb("body").notNull(),
+  credentialId: text("credential_id").notNull(),
+  authenticatorData: text("authenticator_data").notNull(),
+  clientDataJson: text("client_data_json").notNull(),
+  signature: text("signature").notNull(),
+  submittedAt: timestamp("submitted_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** A source enable the console stored, with its hold's facts as a command press has them. */
+export interface SourceEnableRow extends Pick<
+  HeldRequest,
+  "id" | "at" | "expires" | "undone" | "outcomes"
+> {
+  strategy: string;
+  body: { [key: string]: Json };
+}
 
 export interface StrategyRow {
   id: string;
@@ -39,8 +68,6 @@ export interface StrategyRow {
   itemPublicKey: string | null;
   enabled: boolean;
   approvedHash: string | null;
-  /** The registration the supervisor applied for `approvedHash`. */
-  approvedRegistration: string | null;
   /** The environment its last enable chose, as the engine records it; null before it did. */
   env: Env | null;
   /** The library keys its last enable named, and the subaccount uid both belong to. */
@@ -124,7 +151,7 @@ export interface RecentOrder {
   rejected: boolean;
 }
 
-/** An order the human approved that the signer still holds before placing it (#72). */
+/** An order the human approved that the signer still holds before placing it. */
 export interface HeldItem extends PendingItem {
   /** When the signer wrote its `accepted` receipt, by the signer's clock. */
   approvedAt: string;
@@ -168,6 +195,17 @@ export interface Rejection {
   at: string;
 }
 
+/** A dashboard card an agent proposed, as the console's schema keeps it. */
+export interface CardRow {
+  id: string;
+  source: string;
+  card: Json;
+  submittedBy: string;
+  createdAt: string;
+  /** When a human chose to show it; null while it is only proposed. */
+  shownAt: string | null;
+}
+
 export interface ConsoleTables {
   strategies(): Promise<StrategyRow[]>;
   createAgentStrategy(id: string, agent: string): Promise<void>;
@@ -176,7 +214,6 @@ export interface ConsoleTables {
   manifestsOf(strategy: string): Promise<StoredManifest[]>;
   /** Every manifest's hash by strategy, each strategy's in the order they were submitted. */
   versionOrder(): Promise<{ strategy: string; hash: string }[]>;
-  /** Each strategy's newest manifest, as stored. */
   newestManifests(): Promise<StoredManifest[]>;
   insertContent(kind: ContentKind, hash: string, body: Json, agent: string): Promise<void>;
   content(kind: ContentKind, hash: string): Promise<Json | null>;
@@ -197,7 +234,6 @@ export interface ConsoleTables {
   /** Whether an approval names the item: the signer acts on it whatever the console says. */
   approved(item: string): Promise<boolean>;
   insertApproval(item: string, a: Assertion): Promise<void>;
-  /** The human's rejections of these items or versions. */
   rejections(kind: RejectionKind, targets: string[]): Promise<Rejection[]>;
   /** Writes the rejection unless one is there already; whether this call wrote it. */
   insertRejection(
@@ -223,6 +259,12 @@ export interface ConsoleTables {
   /** What the strategy last declared of its commands; null before it did. */
   panel(strategy: string): Promise<Panel | null>;
   insertCommandRequest(id: string, strategy: string, body: Json, a: Assertion): Promise<void>;
+  insertSourceEnable(id: string, strategy: string, body: Json, a: Assertion): Promise<void>;
+  /**
+   * The latest source enables, newest first, of one source or of all, each with whether a human
+   * undid it and what the supervisor said became of it.
+   */
+  sourceEnables(strategy?: string): Promise<SourceEnableRow[]>;
   /** An undo of a request in its hold; a request undone already keeps its first undo. */
   insertUndo(request: string, by: string): Promise<void>;
   /**
@@ -276,6 +318,28 @@ export interface ConsoleTables {
   lifecycle(strategy: string): Promise<Lifecycle | null>;
   /** A human asked for a new report (刷新); it moves nothing, so it needs no passkey. */
   askReport(strategy: string): Promise<void>;
+  /** The cards no human removed, in the order they were proposed. */
+  cards(): Promise<CardRow[]>;
+  /**
+   * Stores a card as proposed. An id its agent already used is proposed afresh unless a human is
+   * showing it; false when the id is another agent's, or shown.
+   */
+  proposeCard(id: string, source: string, card: Json, agent: string): Promise<boolean>;
+  showCard(id: string): Promise<boolean>;
+  removeCard(id: string): Promise<boolean>;
+  /** The dashboard layouts kept for a human, by breakpoint, as stored. */
+  layouts(user: string): Promise<{ breakpoint: string; items: Json }[]>;
+  saveLayout(user: string, breakpoint: Arranged, items: Json): Promise<void>;
+  clearLayouts(user: string): Promise<void>;
+  /**
+   * The reports a strategy's warden kept since `since`, oldest first: at most `points`, the
+   * latest of each equal stretch of the time, so a long history reads as fast as a short one.
+   */
+  reportHistory(
+    strategy: string,
+    since: Date,
+    points: number,
+  ): Promise<{ madeAt: string; report: Json }[]>;
   /** The latest orders, one row each with its latest receipt, of one strategy or of all. */
   recentOrders(limit: number, strategy?: string): Promise<RecentOrder[]>;
 }
@@ -312,7 +376,6 @@ export class PgConsoleTables implements ConsoleTables {
       item_public_key: string | null;
       enabled: boolean;
       approved_hash: string | null;
-      approved_registration: string | null;
       env: string | null;
       trade_key: string | null;
       read_key: string | null;
@@ -321,7 +384,7 @@ export class PgConsoleTables implements ConsoleTables {
       // The columns an enable sets are read from the row as JSON, so a database the engine has
       // not given them yet reads as null rather than failing.
       "SELECT id, subaccount, kind, agent, config, item_public_key, enabled, approved_hash, " +
-        "approved_registration, to_jsonb(s) ->> 'env' AS env, " +
+        "to_jsonb(s) ->> 'env' AS env, " +
         "to_jsonb(s) ->> 'trade_key' AS trade_key, to_jsonb(s) ->> 'read_key' AS read_key, " +
         "to_jsonb(s) ->> 'subaccount_uid' AS subaccount_uid FROM strategies s ORDER BY id",
     );
@@ -334,7 +397,6 @@ export class PgConsoleTables implements ConsoleTables {
       itemPublicKey: r.item_public_key,
       enabled: r.enabled,
       approvedHash: r.approved_hash,
-      approvedRegistration: r.approved_registration,
       env: reportedEnv(r.env),
       tradeKey: r.trade_key,
       readKey: r.read_key,
@@ -527,7 +589,6 @@ export class PgConsoleTables implements ConsoleTables {
         };
   }
 
-  /** The key library as each holder reported it, and as the human added it here since. */
   async libraryKeys(): Promise<LibraryKey[]> {
     type Row = {
       key_id: string;
@@ -811,6 +872,38 @@ export class PgConsoleTables implements ConsoleTables {
     await this.store.insert(commandRequests).values({ id, strategy, body, ...a });
   }
 
+  async insertSourceEnable(id: string, strategy: string, body: Json, a: Assertion) {
+    await this.store.insert(sourceEnables).values({ id, strategy, body, ...a });
+  }
+
+  async sourceEnables(strategy?: string): Promise<SourceEnableRow[]> {
+    const rows = await this.store
+      .select({
+        id: sourceEnables.id,
+        strategy: sourceEnables.strategy,
+        at: sourceEnables.submittedAt,
+        body: sourceEnables.body,
+        undone: sql<boolean>`EXISTS (SELECT 1 FROM ${requestUndos} WHERE ${requestUndos.request} = ${sourceEnables.id})`,
+      })
+      .from(sourceEnables)
+      .where(strategy === undefined ? undefined : eq(sourceEnables.strategy, strategy))
+      .orderBy(desc(sourceEnables.pos))
+      .limit(200);
+    return this.withOutcomes(
+      rows.map((r) => {
+        const body = r.body as { [key: string]: Json };
+        return {
+          id: r.id,
+          strategy: r.strategy,
+          body,
+          at: r.at.toISOString(),
+          expires: typeof body.expires_at === "string" ? body.expires_at : "",
+          undone: r.undone,
+        };
+      }),
+    );
+  }
+
   async insertUndo(request: string, by: string): Promise<void> {
     // Only these two columns: the role may insert no other (see insertOrderRequest).
     await this.store.execute(
@@ -863,7 +956,7 @@ export class PgConsoleTables implements ConsoleTables {
     );
   }
 
-  /** What the signer and the supervisor each reported became of these requests. */
+  /** What the supervisor reported became of these requests. */
   private async withOutcomes<R extends { id: string }>(
     latest: R[],
   ): Promise<(R & Pick<HeldRequest, "outcomes">)[]> {
@@ -888,7 +981,7 @@ export class PgConsoleTables implements ConsoleTables {
     return latest.map((r) => {
       const outcomes: HeldRequest["outcomes"] = {};
       for (const o of said) {
-        if (o.request !== r.id || (o.writer !== "signer" && o.writer !== "supervisor")) continue;
+        if (o.request !== r.id || o.writer !== "supervisor") continue;
         outcomes[o.writer] = {
           outcome: o.outcome as Outcome["outcome"],
           reason: o.reason,
@@ -1088,6 +1181,94 @@ export class PgConsoleTables implements ConsoleTables {
         "ON CONFLICT (strategy) DO UPDATE SET refresh_asked_at = EXCLUDED.refresh_asked_at",
       [strategy],
     );
+  }
+
+  async reportHistory(
+    strategy: string,
+    since: Date,
+    points: number,
+  ): Promise<{ madeAt: string; report: Json }[]> {
+    const stretch = Math.max(1, (Date.now() - since.getTime()) / 1000 / points);
+    const rows = await this.rows<{ made_at: Date; report: Json }>(
+      "SELECT made_at, report FROM (" +
+        "SELECT DISTINCT ON (stretch) made_at, report FROM (" +
+        // Thinned only when there are more readings than points: a young history is read whole.
+        "SELECT made_at, report, CASE WHEN count(*) OVER () <= $4 THEN extract(epoch FROM made_at) " +
+        "ELSE floor(extract(epoch FROM made_at - $2) / $3) END AS stretch " +
+        "FROM strategy_report_history WHERE strategy = $1 AND made_at >= $2) h " +
+        "ORDER BY stretch, made_at DESC) latest ORDER BY made_at",
+      [strategy, since, stretch, points],
+    );
+    return rows.map((r) => ({ madeAt: iso(r.made_at), report: r.report }));
+  }
+
+  async cards(): Promise<CardRow[]> {
+    const rows = await this.rows<{
+      id: string;
+      source: string;
+      card: Json;
+      submitted_by: string;
+      created_at: Date;
+      shown_at: Date | null;
+    }>(
+      "SELECT id, source, card, submitted_by, created_at, shown_at FROM web.dashboard_card " +
+        "WHERE removed_at IS NULL ORDER BY created_at, id",
+    );
+    return rows.map((r) => ({
+      id: r.id,
+      source: r.source,
+      card: r.card,
+      submittedBy: r.submitted_by,
+      createdAt: iso(r.created_at),
+      shownAt: r.shown_at === null ? null : iso(r.shown_at),
+    }));
+  }
+
+  async proposeCard(id: string, source: string, card: Json, agent: string): Promise<boolean> {
+    const { rowCount } = await this.main.query(
+      "INSERT INTO web.dashboard_card AS c (id, source, card, submitted_by) VALUES ($1, $2, $3, $4) " +
+        "ON CONFLICT (id) DO UPDATE SET source = EXCLUDED.source, card = EXCLUDED.card, " +
+        "created_at = now(), shown_at = NULL, removed_at = NULL " +
+        "WHERE c.submitted_by = EXCLUDED.submitted_by AND (c.shown_at IS NULL OR c.removed_at IS NOT NULL)",
+      [id, source, JSON.stringify(card), agent],
+    );
+    return rowCount === 1;
+  }
+
+  async showCard(id: string): Promise<boolean> {
+    const { rowCount } = await this.main.query(
+      "UPDATE web.dashboard_card SET shown_at = now() " +
+        "WHERE id = $1 AND shown_at IS NULL AND removed_at IS NULL",
+      [id],
+    );
+    return rowCount === 1;
+  }
+
+  async removeCard(id: string): Promise<boolean> {
+    const { rowCount } = await this.main.query(
+      "UPDATE web.dashboard_card SET removed_at = now() WHERE id = $1 AND removed_at IS NULL",
+      [id],
+    );
+    return rowCount === 1;
+  }
+
+  async layouts(user: string): Promise<{ breakpoint: string; items: Json }[]> {
+    return this.rows(
+      "SELECT breakpoint, items FROM web.dashboard_layout WHERE user_id = $1 ORDER BY breakpoint",
+      [user],
+    );
+  }
+
+  async saveLayout(user: string, breakpoint: Arranged, items: Json): Promise<void> {
+    await this.main.query(
+      "INSERT INTO web.dashboard_layout (user_id, breakpoint, items) VALUES ($1, $2, $3) " +
+        "ON CONFLICT (user_id, breakpoint) DO UPDATE SET items = EXCLUDED.items, updated_at = now()",
+      [user, breakpoint, JSON.stringify(items)],
+    );
+  }
+
+  async clearLayouts(user: string): Promise<void> {
+    await this.main.query("DELETE FROM web.dashboard_layout WHERE user_id = $1", [user]);
   }
 
   async recentOrders(limit: number, strategy?: string): Promise<RecentOrder[]> {

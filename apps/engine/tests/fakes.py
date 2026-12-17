@@ -3,17 +3,23 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal
+from enum import StrEnum
 from typing import Any
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from arb.items.client import DuplicateRequest
 from arb.items.codec import GENESIS, ChainHead, seal
-from arb.orders import OptionContract, OptionKind, OptionQuote, OrderIntent, Position
+from arb.orders import Instrument, OrderIntent, Position, Quote
 from arb.store.records import FillRecord
 
 D = Decimal
 FAMILY = "BTC-USD"
+
+
+class OptionKind(StrEnum):
+    PUT = "P"
+    CALL = "C"
 
 
 def utc(y: int, m: int, d: int, hh: int = 8, mm: int = 0, ss: int = 0) -> datetime:
@@ -25,36 +31,24 @@ def contract(
     strike: int,
     kind: OptionKind,
     family: str = FAMILY,
-    multiplier: str = "0.01",
-    lot: str = "1",
-    min_qty: str = "1",
     tick: str = "0.0001",
-) -> OptionContract:
-    return OptionContract(
-        instrument_id=f"{family}-{expiry:%y%m%d}-{strike}-{kind.value}.OKX",
-        family=family,
-        kind=kind,
-        strike=D(strike),
-        expiry=expiry,
-        multiplier=D(multiplier),
-        lot_size=D(lot),
-        min_quantity=D(min_qty),
-        price_tick=D(tick),
-    )
+) -> Instrument:
+    """An option, as the venue names one."""
+    return Instrument(f"{family}-{expiry:%y%m%d}-{strike}-{kind.value}.OKX", D(tick))
 
 
 def quote(
-    c: OptionContract,
+    c: Instrument,
     delta: str,
     bid: str = "0.0100",
     ask: str | None = "0.0110",
     ts: datetime | None = None,
     mark: str | None = None,
-) -> OptionQuote:
+) -> Quote:
     when = ts or utc(2026, 11, 2)
     b, a = D(bid), None if ask is None else D(ask)
     middle = b if a is None else (b + a) / 2
-    return OptionQuote(c, b, a, D(delta), D(mark) if mark else middle, when, when)
+    return Quote(c, b, a, D(mark) if mark else middle, when)
 
 
 @dataclass
@@ -62,7 +56,7 @@ class FakeWorld:
     """One object standing in for the venue: market view, risk view and broker."""
 
     now: datetime
-    chain: dict[str, OptionQuote] = field(default_factory=dict)
+    chain: dict[str, Quote] = field(default_factory=dict)
     held: list[Position] = field(default_factory=list)
     equity_value: Decimal | None = Decimal(1)
     index_time: datetime | None = None
@@ -71,33 +65,33 @@ class FakeWorld:
     repriced: list[tuple[str, str, OrderIntent]] = field(default_factory=list)
     cancel_all_calls: int = 0
 
-    def add(self, *quotes: OptionQuote) -> None:
+    def add(self, *quotes: Quote) -> None:
         for q in quotes:
-            self.chain[q.contract.instrument_id] = q
+            self.chain[q.instrument.instrument_id] = q
 
     def touch(self, now: datetime) -> None:
         """Advance time and keep every feed fresh."""
         self.now = now
         self.index_time = now
         for key, q in self.chain.items():
-            self.chain[key] = OptionQuote(q.contract, q.bid, q.ask, q.delta, q.mark, now, now)
+            self.chain[key] = Quote(q.instrument, q.bid, q.ask, q.mark, now)
 
     def position(self) -> Position | None:
-        live = [p for p in self.held if p.contracts != 0]
+        live = [p for p in self.held if p.size != 0]
         return live[0] if live else None
 
-    def quotes(self) -> list[OptionQuote]:
+    def quotes(self) -> list[Quote]:
         return list(self.chain.values())
 
-    def quote(self, instrument_id: str) -> OptionQuote | None:
+    def quote(self, instrument_id: str) -> Quote | None:
         return self.chain.get(instrument_id)
 
     def equity(self) -> Decimal | None:
         return self.equity_value
 
-    def contract(self, instrument_id: str) -> OptionContract | None:
+    def instrument(self, instrument_id: str) -> Instrument | None:
         q = self.chain.get(instrument_id)
-        return q.contract if q else None
+        return q.instrument if q else None
 
     def positions(self) -> list[Position]:
         return self.held
@@ -124,10 +118,10 @@ class FakeWorld:
     def cancel_all(self) -> None:
         self.cancel_all_calls += 1
 
-    def fill(self, c: OptionContract, signed_contracts: Decimal) -> None:
-        current = next((p for p in self.held if p.contract == c), None)
-        total = (current.contracts if current else D(0)) + signed_contracts
-        self.held = [p for p in self.held if p.contract != c]
+    def fill(self, c: Instrument, signed_contracts: Decimal) -> None:
+        current = next((p for p in self.held if p.instrument == c), None)
+        total = (current.size if current else D(0)) + signed_contracts
+        self.held = [p for p in self.held if p.instrument != c]
         if total != 0:
             self.held.append(Position(c, total))
 

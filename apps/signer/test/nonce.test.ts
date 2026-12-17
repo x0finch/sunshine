@@ -1,4 +1,4 @@
-// B1: a refused item whose signature verified and whose nonce was the expected one uses that
+// A refused item whose signature verified and whose nonce was the expected one uses that
 // nonce up; a forged item or a wrong nonce uses nothing. Otherwise one refusal would stop every
 // later item of the strategy, since the engine moves on to the next nonce either way.
 import { generateKeyPairSync } from "node:crypto";

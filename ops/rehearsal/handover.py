@@ -1,4 +1,4 @@
-"""Checks of decision D12 in the rehearsal: the console and the engine hand over only through
+"""Checks in the rehearsal: the console and the engine hand over only through
 the databases. Prints one line per check for checks.txt.
 
 Run from apps/engine, as root on the rehearsal's host, once the agent has finished:

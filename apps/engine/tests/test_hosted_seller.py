@@ -234,12 +234,12 @@ def test_a_day_decided_is_not_decided_again_after_a_restart(seller: Seller) -> N
     # Too little equity for one contract: the day is decided as a skip.
     seller.warden.equity = "0.001"
     first = seller.start()
-    seller.wait(lambda: any("SKIP" in s for s in seller.said))
+    seller.wait(lambda: any("今天不开仓" in s for s in seller.said))
     assert '"done": true' in seller.tables.state["decision"]
     first.close()
     seller.start()
     time.sleep(15)
-    assert len([s for s in seller.said if "SKIP" in s]) == 1
+    assert len([s for s in seller.said if "今天不开仓" in s]) == 1
     assert seller.warden.requests == []
 
 
@@ -248,7 +248,7 @@ def test_without_its_memory_the_seller_does_not_decide(seller: Seller) -> None:
     seller.start()
     time.sleep(20)
     assert seller.warden.requests == []
-    assert not any("SKIP" in s or "OPEN" in s for s in seller.said)
+    assert not any("今天不开仓" in s or "卖出开仓" in s for s in seller.said)
 
 
 def test_a_restart_while_its_open_waits_for_approval_cancels_it_before_deciding_again(
@@ -293,7 +293,9 @@ def test_on_its_first_start_the_seller_takes_the_short_the_venue_holds_as_its_ow
     seller.wait(lambda: "book" in seller.tables.state)
     assert json.loads(seller.tables.state["book"]) == {f"{seller.put}.OKX": "-3"}
     # Said once the book is kept.
-    seller.wait(lambda: any(f"first start: holding -3 {seller.put}.OKX" in s for s in seller.said))
+    seller.wait(
+        lambda: any(f"首次启动。交易所持仓：{seller.put}.OKX 空 3 张" in s for s in seller.said)
+    )
     # Holding it, it opens nothing beside it.
     time.sleep(10)
     assert seller.warden.opens() == []
@@ -301,7 +303,7 @@ def test_on_its_first_start_the_seller_takes_the_short_the_venue_holds_as_its_ow
     first.close()
     seller.start()
     time.sleep(10)
-    assert len([s for s in seller.said if "first start" in s]) == 1
+    assert len([s for s in seller.said if "首次启动" in s]) == 1
     assert seller.warden.opens() == []
 
 
@@ -318,7 +320,7 @@ def test_the_seller_owns_only_the_short_options_of_its_kind_and_leaves_a_long_al
     seller.wait(lambda: "book" in seller.tables.state)
     assert json.loads(seller.tables.state["book"]) == {f"{seller.put}.OKX": "-3"}
     # It holds its short and decides the day on it: no open beside it, no stall.
-    seller.wait(lambda: any("HOLD" in s for s in seller.said))
+    seller.wait(lambda: any("继续持有" in s for s in seller.said))
     assert seller.warden.opens() == []
 
 
@@ -327,12 +329,12 @@ def test_with_two_shorts_of_its_kind_the_seller_does_not_decide_and_says_why_onc
 ) -> None:
     seller.warden.positions += [_short(seller, "-3"), _short(seller, "-1", seller.other)]
     seller.start()
-    seller.wait(lambda: any("more than one short" in s for s in seller.said))
+    seller.wait(lambda: any("不止一个同类空头持仓" in s for s in seller.said))
     time.sleep(15)
-    assert len([s for s in seller.said if "more than one short" in s]) == 1
+    assert len([s for s in seller.said if "不止一个同类空头持仓" in s]) == 1
     assert "book" not in seller.tables.state
     assert seller.warden.requests == []
-    assert not any("HOLD" in s or "OPEN" in s for s in seller.said)
+    assert not any("继续持有" in s or "卖出开仓" in s for s in seller.said)
 
 
 def test_a_short_whose_instrument_is_not_loaded_is_said_once_and_nothing_is_decided(
@@ -341,9 +343,9 @@ def test_a_short_whose_instrument_is_not_loaded_is_said_once_and_nothing_is_deci
     unlisted = f"BTC-USD-{seller.today + timedelta(days=30):%y%m%d}-50000-P"
     seller.warden.positions.append(_short(seller, "-1", unlisted))
     seller.start()
-    seller.wait(lambda: any("is held but not loaded" in s for s in seller.said))
+    seller.wait(lambda: any("但读不到这个合约的资料" in s for s in seller.said))
     time.sleep(15)
-    assert len([s for s in seller.said if "is held but not loaded" in s]) == 1
+    assert len([s for s in seller.said if "但读不到这个合约的资料" in s]) == 1
     assert "book" not in seller.tables.state
     assert seller.warden.requests == []
 
@@ -351,7 +353,7 @@ def test_a_short_whose_instrument_is_not_loaded_is_said_once_and_nothing_is_deci
 def test_a_close_now_while_it_runs_is_in_its_book_at_its_next_decision(seller: Seller) -> None:
     seller.warden.positions.append(_short(seller, "-3"))
     seller.start()
-    seller.wait(lambda: any("HOLD" in s for s in seller.said))
+    seller.wait(lambda: any("继续持有" in s for s in seller.said))
     # 立刻平仓: the warden's own closes buy the short back; none of them is the seller's order.
     seller.warden.positions.clear()
     time.sleep(5)
@@ -361,7 +363,7 @@ def test_a_close_now_while_it_runs_is_in_its_book_at_its_next_decision(seller: S
     # It reads the venue again before deciding, finds itself flat, and sells the day's put.
     seller.wait(lambda: seller.warden.opens(), secs=90)
     assert json.loads(seller.tables.state["book"]) == {}
-    assert any(f"its book said -3 {seller.put}.OKX" in s for s in seller.said)
+    assert any(f"策略原来记的：{seller.put}.OKX 空 3 张" in s for s in seller.said)
     [request] = seller.warden.requests
     assert request["action"]["order"]["instrument"] == seller.put
 
@@ -380,7 +382,7 @@ def test_an_open_filled_while_the_seller_was_down_is_in_its_book_and_never_sold_
     seller.start()
     seller.wait(lambda: json.loads(seller.tables.state["book"]) != {})
     assert json.loads(seller.tables.state["book"]) == {f"{seller.put}.OKX": "-5"}
-    assert any(f"the venue holds -5 {seller.put}.OKX" in s for s in seller.said)
+    assert any(f"交易所实际持仓：{seller.put}.OKX 空 5 张" in s for s in seller.said)
     time.sleep(10)
     assert seller.warden.opens() == [opened]
 
@@ -389,7 +391,7 @@ def test_a_failed_read_of_the_venue_is_never_taken_as_flat_and_is_tried_again(
     seller: Seller,
 ) -> None:
     seller.warden.positions.append(_short(seller, "-3"))
-    seller.warden.unread = "the account could not be read (ReadTimeout)"
+    seller.warden.unread = "读不到交易所账户（ReadTimeout）"
     node = seller.start()
     seller.wait(lambda: "the venue's positions are not known" in node.tail(200))
     time.sleep(5)
@@ -413,7 +415,7 @@ def test_after_a_close_now_its_restart_finds_its_book_flat_as_the_venue_is(
     seller.warden.positions.clear()
     seller.start()
     seller.wait(lambda: json.loads(seller.tables.state["book"]) == {})
-    assert any(f"its book said -3 {seller.put}.OKX" in s for s in seller.said)
+    assert any(f"策略原来记的：{seller.put}.OKX 空 3 张" in s for s in seller.said)
 
 
 def _panel(seller: Seller) -> dict[str, Any]:
@@ -428,7 +430,7 @@ def test_asked_for_a_report_the_seller_says_what_it_holds_bets_on_and_when_it_de
     # Asked once right after it starts.
     seller.wait(lambda: seller.tables.made_at is not None, secs=30)
     first = seller.tables.made_at
-    seller.wait(lambda: any("HOLD" in s for s in seller.said))
+    seller.wait(lambda: any("继续持有" in s for s in seller.said))
     # 刷新 on the run page, once the day is decided.
     seller.tables.asked_at = datetime.now(UTC)
     seller.wait(lambda: seller.tables.made_at != first, secs=30)
@@ -461,7 +463,7 @@ def test_a_leverage_the_human_chooses_is_kept_and_sizes_its_next_open_even_after
 ) -> None:
     seller.warden.positions.append(_short(seller, "-3"))
     first = seller.start()
-    seller.wait(lambda: any("HOLD" in s for s in seller.said))
+    seller.wait(lambda: any("继续持有" in s for s in seller.said))
     # Its panel: its own commands after the platform's.
     seller.wait(lambda: len(_panel(seller)["commands"]) == 3, secs=30)
     panel = _panel(seller)
@@ -533,10 +535,10 @@ def test_an_open_the_human_undoes_ends_the_day_with_one_notice_and_no_other_open
     seller.wait(lambda: seller.warden.requests)
     [opened] = seller.warden.opens()
     seller.warden.undo(opened)
-    seller.wait(lambda: any("not approved" in s for s in seller.said), secs=60)
+    seller.wait(lambda: any("没有获批" in s for s in seller.said), secs=60)
     time.sleep(4 * STEP_SECS)
     assert seller.warden.kinds() == ["open"]
-    [said] = [s for s in seller.said if "not approved" in s]
-    assert "voided" in said and "no other open today" in said
+    [said] = [s for s in seller.said if "没有获批" in s]
+    assert "已撤销" in said and "今天不再开仓" in said
     kept = seller.tables.state["decision"]
     assert f'"day": "{seller.today}"' in kept and '"done": true' in kept

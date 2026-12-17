@@ -1,4 +1,4 @@
-// What the passkey signs for a press of a strategy's command (#86): the shared contract's
+// What the passkey signs for a press of a strategy's command: the shared contract's
 // vectors, built the same way in this browser, and how the run page tells what became of each.
 import { readFileSync, readdirSync } from "node:fs";
 import { Ajv2020 } from "ajv/dist/2020.js";
@@ -53,6 +53,7 @@ describe("what became of a press", () => {
       });
     }
     expect(waitingWord(["supervisor"])).toBe("等待策略");
+    expect(waitingWord(["supervisor"], "数据源")).toBe("等待数据源");
   });
 
   test("an undo or a refusal ends the countdown at once", () => {
@@ -83,6 +84,9 @@ describe("what became of a press", () => {
     expect(outcomeLine(r, t)).toBe("已拒绝（Sma-001 is not a strategy put live）");
     expect(outcomeLine(press(), t)).toBe("等待中");
     expect(outcomeLine(press({ outcomes: { supervisor: applied } }), t)).toBe("已交给策略");
+    expect(outcomeLine(press({ outcomes: { supervisor: applied } }), t, "数据源")).toBe(
+      "已交给数据源",
+    );
     const undone = { outcome: "undone" as const, reason: null, at: stored };
     expect(outcomeLine(press({ outcomes: { supervisor: undone } }), t)).toBe("已撤销");
   });

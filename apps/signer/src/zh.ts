@@ -6,13 +6,13 @@ import type { ItemBody, Order } from "./types.ts";
 
 const SIDE = { buy: "买入", sell: "卖出" } as const;
 
-/** `#128 7Hq3vKxP`: the nonce, then the short code. */
+/** `#128 7Hq3vKxP`: the order's number, then the short code. */
 // People count orders from 1; the nonce starts at 0. The console prints the same number.
 export const head = (nonce: number, code: string) => `#${nonce + 1} ${code}`;
 
 /**
  * What a strategy sent, in one sentence, as it waits for the human's approval: e.g.
- * `SmaStrike-001 卖出 BTC-USD-261225-100000-C 3 张，价格 0.0215（实盘 · #128 7Hq3vKxP · 待批准）`,
+ * `example-001 卖出 BTC-USD-261225-100000-C 3 张，价格 0.0215（实盘 · #128 7Hq3vKxP · 待批准）`,
  * then, when the console's URL is configured, a line with the link to its approval page.
  */
 export function digest(
@@ -35,7 +35,7 @@ export const confirm = (first: string, holdSeconds: number, restarted: boolean) 
   `${first}\n${restarted ? "签名机重启，等待期重新开始。" : "已批准。"}${holdSeconds} 秒后下单，可撤销或立即下单。`;
 
 export const BUTTONS = { undo: "撤销批准", now: "立即下单" } as const;
-/** The same two buttons on a registration or a key request. */
+/** The same two buttons on a registration or a resume. */
 export const REQUEST_BUTTONS = { undo: "撤销", now: "立即生效" } as const;
 
 const OUTCOME: Record<Exclude<NoticeKind, "digest" | "confirm">, string> = {
@@ -84,10 +84,58 @@ export const wrongSender = (who: string) => `来自未授权的聊天或用户�
 export const ENV: Record<string, string> = {
   demo: "模拟盘",
   live: "实盘",
-  preview: "模拟盘（旧名）",
-  release: "实盘（旧名）",
 };
-const envName = (env: string) => ENV[env] ?? env;
+export const envName = (env: string) => ENV[env] ?? env;
+
+const HOLDER: Record<string, string> = { signer: "签名机", supervisor: "进程管理器" };
+/** Who a request is sealed or addressed to, as the human reads it. */
+export const holder = (name: string) => HOLDER[name] ?? name;
+
+// Why a contract check failed, as contracts/vectors and the three apps spell it. The hand-written
+// ones are said in Chinese; a schema validator's own sentence passes through.
+const PROBLEMS: [RegExp, string][] = [
+  [/^id: not the hash of the body$/, "编号不是内容的哈希"],
+  [/^strategy: differs from the manifest's id$/, "策略名与策略描述里的不一致"],
+  [/^keys: one key as both$/, "交易密钥和只读密钥是同一把"],
+  [/^subaccount uid (\S+) belongs to (.+)$/, "子账户 UID $1 已属于策略 $2"],
+  [/^envelope: not the hash the body names$/, "密钥信封与请求写明的哈希不符"],
+  [
+    /^envelope: sealed to another recipient than the body names$/,
+    "密钥信封的收件方与请求写明的不同",
+  ],
+  [
+    /^key_id: not the hash of the API key in the envelope$/,
+    "密钥编号不是信封里那把 API 密钥的哈希",
+  ],
+  [/^files: (\d+) bytes, more than (\d+)$/, "代码共 $1 字节，超过上限 $2"],
+  [/^(\S+): declared twice$/, "命令 $1 声明了两次"],
+  [/^(\S+): current is none of its buttons$/, "命令 $1 的当前值不是它的任何一个按钮"],
+];
+
+export function problem(text: string): string {
+  for (const [pattern, said] of PROBLEMS) {
+    if (pattern.test(text)) return text.replace(pattern, said);
+  }
+  return text;
+}
+
+// The reason a holder gives for each OKX answer that rules a key out, stored as the contract
+// spells it (contracts/okx_key_errors.json) and said in Chinese here.
+const KEY_REASONS: Record<string, string> = {
+  "OKX blocked the key's account": "OKX 封禁了密钥所属的账户",
+  "OKX says the key's account does not exist": "OKX 说密钥所属的账户不存在",
+  "OKX froze the key": "OKX 冻结了这把密钥",
+  "the key is not for this OKX environment (live or demo)":
+    "密钥不属于这个 OKX 环境（实盘或模拟盘）",
+  "OKX says the key's passphrase is wrong": "OKX 说密钥的口令不对",
+  "the key's IP whitelist does not admit this machine": "密钥的 IP 白名单不包含这台机器",
+  "OKX does not know the key": "OKX 不认识这把密钥",
+  "OKX says the key's secret does not sign": "OKX 说密钥的私钥签名无效",
+  "OKX says the key does not exist": "OKX 说这把密钥不存在",
+  "OKX says the key may not read its account": "OKX 说这把密钥无权读取账户",
+};
+
+export const keyReason = (text: string) => KEY_REASONS[text] ?? text;
 
 export const started = (holdSeconds: number, passkey = true, egress = true) =>
   `签名机已启动，批准后等待 ${holdSeconds} 秒再下单。` +
@@ -98,7 +146,8 @@ const holdLine = (holdSeconds: number) => `${holdSeconds} 秒后生效，可撤�
 
 /**
  * A strategy registration in one sentence: never any key material, only what the signer itself
- * checked: the trade key's fingerprint and the uid. The request's own code ties it to the
+ * checked: the trade key's fingerprint and the uid, and the hosts the approved code may reach
+ * besides the venue. The request's own code ties it to the
  * outcome message that follows.
  */
 export function registrationConfirm(code: string, d: Decision, holdSeconds: number): string {
@@ -106,7 +155,9 @@ export function registrationConfirm(code: string, d: Decision, holdSeconds: numb
     return `停用 ${d.strategy}（${code}），${holdLine(holdSeconds)}。`;
   }
   const kind = d.manifest.code === undefined ? "远程策略，" : "";
-  return `启用 ${d.strategy}（${envName(d.env)}）：${kind}交易密钥 ${d.tradeKey.slice(0, 12)}，子账户 UID ${d.uid}（${code}），${holdLine(holdSeconds)}。`;
+  const hosts = d.manifest.code?.hosts ?? [];
+  const reach = hosts.length === 0 ? "" : `代码可向 ${hosts.join("、")} 发送数据，`;
+  return `启用 ${d.strategy}（${envName(d.env)}）：${kind}${reach}交易密钥 ${d.tradeKey.slice(0, 12)}，子账户 UID ${d.uid}（${code}），${holdLine(holdSeconds)}。`;
 }
 
 export const resumeConfirm = (code: string, seen: string, holdSeconds: number) =>

@@ -1,4 +1,4 @@
-// The signer's own Telegram bot (#39 B7). It sends the digest, confirmations and alerts, and
+// The signer's own Telegram bot. It sends the digest, confirmations and alerts, and
 // reads back only two buttons: undo an approval, or end its hold now. Sending is off the order
 // path: one queue, a bounded timeout per call, no retry; a failure is logged and dropped.
 // Taps arrive by long polling, so the signer still listens on no port.
@@ -29,7 +29,7 @@ export function httpsTransport(token: string): Transport {
 
 export interface Tap {
   kind: "undo" | "now";
-  /** The id (64 hex digits) of the item, registration or key request the button belongs to. */
+  /** The id (64 hex digits) of the item, registration or resume the button belongs to. */
   id: string;
   callbackId: string;
 }

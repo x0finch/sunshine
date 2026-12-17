@@ -27,7 +27,6 @@ from arb.hosted.warden import VenueIds
 from arb.items.broker import SignerBroker
 from arb.items.client import ItemClient
 from arb.items.codec import GENESIS, body_hash, seal
-from arb.orders import OptionKind
 from arb.store.memory import MemoryStore
 from arb.supervisor.agents import AgentRun, prepare
 from arb.supervisor.library import NO_ANSWER
@@ -37,6 +36,7 @@ from tests.fakes import (
     RECEIPT_KEY,
     FakeWorld,
     MemoryItemTables,
+    OptionKind,
     RecordingEvents,
     contract,
     quote,
@@ -116,6 +116,25 @@ class MainDb:
             env=body["env"],
             read_key=body["keys"]["read"],
             subaccount_uid=body["subaccount_uid"],
+        )
+
+    def enable_source(
+        self,
+        sid: str,
+        approved_hash: str,
+        enable: str,
+        env: str,
+        read_key: str | None,
+        subaccount_uid: str | None,
+    ) -> None:
+        self.by_id[sid] = dataclasses.replace(
+            self.by_id[sid],
+            enabled=True,
+            approved_hash=approved_hash,
+            approved_registration=enable,
+            env=env,
+            read_key=read_key,
+            subaccount_uid=subaccount_uid,
         )
 
     def disable(self, sid: str) -> None:
@@ -398,7 +417,6 @@ def test_a_passkey_signed_enable_of_a_version_a_newer_one_overtook_is_refused(
     assert w.book.tick() == {}
     assert not w.db.by_id["Agent-001"].enabled
     assert "is v1 of Agent-001, overtaken by v2" in caplog.text
-    # The newest version goes live.
     w.sign(w.registration("enable", v2))
     live = w.book.tick()
     assert live["Agent-001"].approved_hash == h2
@@ -447,7 +465,7 @@ def test_an_enable_the_signer_undid_or_refused_stops_the_strategy_and_its_read_k
 def test_an_undone_enable_stays_stopped_whatever_row_the_supervisor_refuses_after_it(
     w: World, later: str
 ) -> None:
-    # Review of batch 1: the console's database account can write any registration row; only
+    # The console's database account can write any registration row; only
     # one the supervisor itself applies may change whether the strategy runs.
     m = manifest()
     w.propose(m)
@@ -497,7 +515,8 @@ def test_a_receipt_that_does_not_verify_runs_nothing_and_is_told_once(w: World) 
     w.receipts.chain.append(seal({**body, "registration": rid}, forged))
     assert w.book.tick() == {}
     assert w.book.tick() == {}
-    assert len(alerts) == 1 and "回执链" in alerts[0] and f"receipt {body['seq']}" in alerts[0]
+    said = f"回执 {body['seq']} 验签不通过，或接不上前一条"
+    assert len(alerts) == 1 and "回执链" in alerts[0] and said in alerts[0]
 
 
 def test_two_enabled_strategies_never_share_a_subaccount_uid(
@@ -607,7 +626,7 @@ class RemoteHost:
         router = OrderRouter(VenueIds(self.broker, "OKX"), self.store, RecordingEvents(), dry_run)
 
         def lookup(symbol: str):  # type: ignore[no-untyped-def]
-            found = venue.contract(f"{symbol}.OKX")
+            found = venue.instrument(f"{symbol}.OKX")
             return None if found is None else dataclasses.replace(found, instrument_id=symbol)
 
         self.desk = OrderDesk(m, router, lookup, "OKX", lambda: NOW, self.broker)
@@ -673,7 +692,7 @@ def test_a_request_the_host_cannot_turn_into_an_order_is_refused_once_and_become
     rows.ask(unlisted)
     assert host.round(rows) == [("open-0002", "refused")]
     refused = rows.rows["open-0002"]
-    assert refused.outcome == "refused" and "is not a listed option" in (refused.detail or "")
+    assert refused.outcome == "refused" and refused.detail == "交易所没有挂牌 BTC-USD-261218-1000-P"
     assert tables.items == []
     # Decided once: it is not judged again.
     assert host.round(rows) == [] and host.judged == 1
@@ -682,7 +701,7 @@ def test_a_request_the_host_cannot_turn_into_an_order_is_refused_once_and_become
 def test_a_price_far_from_the_market_goes_to_the_signer_for_the_human_to_judge(
     venue: FakeWorld,
 ) -> None:
-    # No engine limit judges a price (#86): the human approving it at the signer does.
+    # No engine limit judges a price: the human approving it at the signer does.
     tables = MemoryItemTables()
     rows = RequestRows(tables)
     host = RemoteHost(REMOTE, tables, venue)

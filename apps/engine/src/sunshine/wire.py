@@ -2,11 +2,6 @@
 
 Spoken on a hosted strategy's `orders.sock`, whose server is its warden, the process that
 holds the strategy's router and item key; its code is the client.
-
-    {"op": "order", "request": <order request>}  ->  the desk's outcome
-    {"op": "status", "request_id": ...}          ->  that order and its events, from receipts
-    {"op": "recent"}                             ->  the strategy's latest orders
-    {"op": "account"}                            ->  equity, positions and placed opens
 """
 
 from __future__ import annotations
@@ -35,7 +30,7 @@ def ask(path: str, message: Any, timeout: float) -> Any:
         lines.write(message)
         answer = lines.read()
     if answer is None:
-        raise WireError("the connection closed before an answer")
+        raise WireError("平台没有应答就断开了连接")
     return answer
 
 

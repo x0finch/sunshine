@@ -1,4 +1,4 @@
-// What the approval page shows beside an order (#72): the position the order moves, as the
+// What the approval page shows beside an order: the position the order moves, as the
 // strategy's own report last said it.
 
 import { instrumentName } from "./run-board.ts";

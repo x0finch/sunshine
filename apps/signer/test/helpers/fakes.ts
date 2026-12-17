@@ -71,7 +71,6 @@ export class FakeVenue implements Venue {
   restricted(strategy: string): boolean {
     return this.cancelOnly.has(strategy);
   }
-  /** How the next place call behaves. */
   nextPlace: "ok" | "refuse" | "lost-after-create" | "lost-before-create" = "ok";
 
   async place(o: VenueOrder): Promise<PlaceResult> {
@@ -144,12 +143,10 @@ export class FakeTelegram {
     return true;
   };
 
-  /** Texts of new messages, in order. */
   sent(): string[] {
     return this.calls.filter((c) => c.method === "sendMessage").map((c) => String(c.params.text));
   }
 
-  /** Edits: the message they change and its new text. */
   edits(): { messageId: unknown; text: string }[] {
     return this.calls
       .filter((c) => c.method === "editMessageText")
@@ -162,7 +159,6 @@ export class FakeTelegram {
       .map((c) => String(c.params.text));
   }
 
-  /** The buttons of the message with this id, as sent. */
   buttons(messageId: number): { text: string; callback_data: string }[] {
     const sent = this.calls.filter((c) => c.method === "sendMessage")[messageId - 1];
     const markup = sent?.params.reply_markup as
@@ -198,7 +194,7 @@ export class FakeTelegram {
 /**
  * A test's fake OKX as OKX treats demo trading keys: a private call without the demo header
  * gets 50101 ("APIKey does not match current environment"). The signer asks live first, so its
- * keys come out as demo keys, as every key was before strategies chose their environment.
+ * keys come out as demo keys.
  */
 export function demoKeys(opts: { demo?: boolean; fetch?: typeof fetch; baseUrl?: string }): {
   fetch?: typeof fetch;

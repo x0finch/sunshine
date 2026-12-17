@@ -179,7 +179,11 @@ def project_refusal() -> str | None:
 
 
 def hide_project(limits: Limits) -> None:
-    """In the forked child: the service's code directory replaced by the interface alone."""
+    """In the forked child: the service's code directory replaced by the interface alone.
+
+    NautilusTrader imports a strategy by path in the node's own interpreter and restricts
+    nothing of what that module imports, so the mount namespace does.
+    """
     # A descriptor of the interface reaches it once the tmpfs below covers its path.
     interface = os.open(INTERFACE, os.O_PATH | os.O_DIRECTORY)
     try:
@@ -384,8 +388,8 @@ Spawner = Callable[[Sequence[str], Mapping[str, str]], subprocess.Popen[bytes]]
 def child_only_dir(path: Path) -> None:
     """A directory only the unprivileged children's uid may enter.
 
-    Remote strategies' hosts listen there for the control API; hosted code runs under a uid
-    of its own and cannot.
+    Remote strategies' hosts keep their sockets there (remote.py); hosted code runs
+    under a uid of its own and cannot enter.
     """
     path.mkdir(parents=True, exist_ok=True)
     if os.getuid() == 0:
@@ -458,8 +462,8 @@ def kill_uid(uid: int) -> None:
     os.waitpid(pid, 0)
 
 
-# Names of the supervisor's variables that hold a secret; a value shorter than this is too
-# common to mean anything when found.
+# Names of the supervisor's variables that hold a secret; a value shorter than `MIN_SECRET` is
+# too common to mean anything when found.
 SECRET_NAME = re.compile(r"(KEY|SECRET|TOKEN|PASSWORD|PASSPHRASE|SEED|_URL)$")
 PUBLIC_NAME = re.compile(r"PUBLIC_KEY$")
 MIN_SECRET = 12

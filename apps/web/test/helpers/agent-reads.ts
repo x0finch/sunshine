@@ -27,13 +27,19 @@ export const AGENT = "agt_0123456789abcdef01234567";
 
 type AnyManifest = Record<string, any>;
 
-/** The vectors' hosted manifest. */
 export function hosted(over: AnyManifest = {}): AnyManifest {
   return { ...MANIFESTS.valid[0].manifest, ...over };
 }
 
 export function remote(over: AnyManifest = {}): AnyManifest {
   return { ...MANIFESTS.valid[1].manifest, ...over };
+}
+
+const SOURCES = vector("source_manifest.json");
+
+/** A data source's manifest: read on a schedule, holding no key. */
+export function source(over: AnyManifest = {}): AnyManifest {
+  return { ...SOURCES.valid[0].manifest, ...over };
 }
 
 export class MemoryReads {
@@ -60,7 +66,7 @@ export class MemoryReads {
     strategies: () => Promise.resolve(this.rows as any),
     strategy: async (id) => {
       const row = await this.got<any>(`/v1/strategies/${id}`);
-      // The engine lists a strategy's versions in the order they were submitted.
+      // A strategy's versions are listed in the order they were submitted.
       if (row === null || !Array.isArray(row.versions) || row.versions.length > 0) return row;
       return { ...row, versions: this.versionsOf(id).map((hash) => ({ hash, approved: false })) };
     },
@@ -115,7 +121,7 @@ export class MemoryReads {
     return hash;
   }
 
-  /** The strategy as the engine lists it; `approved` is the hash it says was last approved. */
+  /** The strategy as the strategy list holds it; `approved` is the hash it says was last approved. */
   strategy(m: AnyManifest, over: AnyManifest = {}): void {
     const row = {
       id: m.id,
@@ -148,7 +154,7 @@ export class MemoryReads {
     });
   }
 
-  /** An agent's whole submission of a hosted version, as batch 3 stores it. */
+  /** An agent's whole submission of a hosted version. */
   propose(m: AnyManifest, bundle: unknown = BUNDLE): string {
     this.bundle(bundle);
     this.asked(m);

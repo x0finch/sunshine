@@ -1,11 +1,15 @@
 from __future__ import annotations
 
+import json
+import re
+
+from arb.items.contracts import CONTRACTS
 from arb.obs import zh
 from arb.obs.events import EventFanout
 from arb.obs.metrics import Metrics
-from arb.orders import Intent, OptionKind, OrderIntent
+from arb.orders import Intent, OrderIntent
 from arb.store.records import FillRecord
-from tests.fakes import D, contract, utc
+from tests.fakes import D, OptionKind, contract, utc
 
 CALL = contract(utc(2026, 12, 11), 70000, OptionKind.CALL)
 
@@ -42,8 +46,8 @@ def test_fill_refusal_and_alert_messages() -> None:
     assert fill == (
         "<b>✅ 成交</b>\n"
         "<b>卖出</b> 10 张 <code>BTC-USD-261211-70000-C</code>\n"
-        "价格：<code>0.0048</code> BTC\n"
-        "手续费：<code>0.00003</code> BTC"
+        "价格：<code>0.0048</code>\n"
+        "手续费：<code>0.00003</code>"
     )
     assert "规则：<b>总开关</b>" in refusal and "卖出开仓 10 张" in refusal
     assert "详情：交易总开关未打开" in refusal
@@ -58,6 +62,20 @@ def test_a_dry_run_says_so_in_every_message() -> None:
 
 def test_unknown_text_passes_through_untranslated() -> None:
     assert zh.translate("something new") == "something new"
+
+
+def test_every_reason_the_contract_gives_for_a_dead_key_is_told_in_chinese() -> None:
+    codes = json.loads((CONTRACTS / "okx_key_errors.json").read_text())["codes"]
+    for code in codes.values():
+        told = zh.library_key_venue_refused("3ae51df61f2d", code["reason"])
+        assert told.startswith("🔑 密钥库只读密钥复查未通过，已停用 · 3ae51df61f2d\n")
+        assert not re.search(r"[a-z]{2}", told.split("\n")[1]), told
+
+
+def test_a_contract_problem_a_human_can_cause_is_told_in_chinese() -> None:
+    told = zh.library_key_refused("3ae51df61f2d", "subaccount uid 448811 belongs to Other-001")
+    assert told.endswith("\n子账户 UID 448811 已属于策略 Other-001")
+    assert zh.problem("keys: one key as both") == "交易密钥和只读密钥是同一把"
 
 
 def test_venue_text_is_escaped_so_it_cannot_break_the_markup() -> None:

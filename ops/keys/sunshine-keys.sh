@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 生成 sunshine 三台机器要用的全部密钥（docs/v2-setup.md 第 1 节），按应用分组打印出来。
+# 生成 sunshine 三台机器要用的全部密钥，按应用分组打印出来。
 # 只在你自己的电脑上运行；结果只显示在屏幕上，不写任何文件，不联网。
 # 需要 OpenSSL 3（Mac 上先 brew install openssl）。
 set -euo pipefail

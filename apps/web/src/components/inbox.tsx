@@ -7,6 +7,7 @@ import { ArrowUp, Receipt } from "@sunshine/ui/icons";
 import { cn } from "@sunshine/ui/lib/utils";
 import { Link } from "@tanstack/react-router";
 import { Mark, Who } from "@/components/approval-parts";
+import { Badge } from "@/components/badge";
 import type { InboxItem, InboxTab } from "@/lib/inbox";
 
 // The link's box covers the whole row; its outline shows where the keyboard is.
@@ -43,6 +44,7 @@ function row(item: InboxItem, dim: boolean) {
             )}
             {item.title}
           </Link>
+          {item.label !== undefined && <Badge>{item.label}</Badge>}
         </span>
         <span className="truncate text-sm text-muted-foreground">{item.line}</span>
       </div>

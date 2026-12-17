@@ -29,7 +29,6 @@ import {
 } from "./schema.ts";
 
 export class PgItemStore implements ItemStore, KeyRequestStore, ResumeStore, LibraryStatusStore {
-  /** Which of these requests a human undid. */
   async undone(ids: string[]): Promise<Set<string>> {
     if (ids.length === 0) return new Set();
     const rows = await this.db

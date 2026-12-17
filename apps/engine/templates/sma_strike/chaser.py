@@ -22,6 +22,10 @@ class Intent(StrEnum):
     BUY_CLOSE = "BUY_CLOSE"
 
 
+# What the human reads for each intent.
+INTENT_WORDS = {Intent.SELL_OPEN: "卖出开仓", Intent.BUY_CLOSE: "买回平仓"}
+
+
 @dataclass(frozen=True, slots=True)
 class ChaserParams:
     step_secs: int
@@ -153,7 +157,7 @@ class Chaser:
         if timed_out and not self._timeout_alerted:
             self._timeout_alerted = True
             actions.append(
-                Alert(f"{self.intent.value} {self.contract.instrument_id} not filled in time")
+                Alert(f"{INTENT_WORDS[self.intent]} {self.contract.instrument_id} 超时还没成交")
             )
         if timed_out and self.intent is Intent.SELL_OPEN:
             self._abandoning = True
@@ -161,7 +165,7 @@ class Chaser:
                 self._pending_cancel = True
                 actions.append(Cancel(self._order_id))
             elif self._order_id is None and not self._awaiting_ack:
-                actions.append(self._finish(False, "open timed out"))
+                actions.append(self._finish(False, "开仓超时，已放弃"))
             return actions
 
         if self._awaiting_ack or self._pending_cancel:
@@ -179,7 +183,7 @@ class Chaser:
             and not self._cap_alerted
         ):
             self._cap_alerted = True
-            actions.append(Alert(f"close of {self.contract.instrument_id} capped below ask"))
+            actions.append(Alert(f"平仓 {self.contract.instrument_id}：出价受上限限制，低于卖一价"))
 
         if self._order_id is None:
             if step < self._retry_step:
@@ -211,16 +215,15 @@ class Chaser:
         self._venue_since = now
 
     def on_rejected(self, now: datetime, reason: str) -> list[Action]:
-        """A submit refused by the risk gate or the venue, or never approved."""
+        """A submit that was refused or never approved."""
         self._awaiting_ack = False
         self._order_id = None
         self._wait_ends(now)
         if self.intent is Intent.SELL_OPEN:
-            return [self._finish(False, f"rejected: {reason}")]
-        # A close must not be given up; try again on the next step. The gate's daily order
-        # cap bounds how often this can repeat.
+            return [self._finish(False, f"订单没有下出去：{reason}")]
+        # A close must not be given up; try again on the next step.
         self._retry_step = self._step(now) + 1
-        return [Alert(f"close order rejected, will retry: {reason}")]
+        return [Alert(f"平仓单没有下出去，稍后重试：{reason}")]
 
     def on_fill(self, order_id: str, contracts: Decimal, now: datetime) -> list[Action]:
         if order_id != self._order_id:
@@ -246,7 +249,7 @@ class Chaser:
         self._wait_ends(now)
         self._venue_ends(now)
         if self._abandoning:
-            return [self._finish(False, "open timed out")]
+            return [self._finish(False, "开仓超时，已放弃")]
         return []
 
     def on_cancel_rejected(self, order_id: str) -> None:

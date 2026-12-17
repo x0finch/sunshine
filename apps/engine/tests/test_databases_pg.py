@@ -11,13 +11,14 @@ database from the engine's, and each is reached as the role the engine's process
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import threading
 import time
 import uuid
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -198,8 +199,8 @@ def test_the_console_role_reads_and_appends_what_it_shows_and_the_control_api_ro
             "SELECT public_info FROM strategy_secrets WHERE strategy = 'Agent-001'"
         ).fetchone()
         conn.execute("SELECT count(*) FROM strategy_accounts")
-        # It shows how equity changed (#72 phase 2), and a strategy's commands, status lines
-        # and the answers to each press (#86).
+        # It shows how equity changed, and a strategy's commands, status lines
+        # and the answers to each press.
         conn.execute("SELECT count(*) FROM equity_snapshots")
         conn.execute("SELECT panel FROM strategy_panels")
         conn.execute("SELECT request, reply FROM strategy_commands")
@@ -371,6 +372,26 @@ def test_a_strategy_process_role_keeps_its_records_and_reaches_nothing_else(
     warden.publish_report({"version": 1, "summary": "空仓"}, NOW)
     warden.publish_report({"version": 1, "summary": "持仓中"}, NOW)
     assert (warden.take_presses(), warden.refresh_asked()) == ([], None)
+    # Each accepted report is history too; the warden prunes its own rows, the console reads.
+    old = NOW - timedelta(days=91)
+    warden.keep_report({"version": 1, "summary": "很久以前"}, old, old)
+    warden.keep_report({"version": 1, "summary": "空仓"}, NOW, NOW - timedelta(days=90))
+    warden.keep_report({"version": 1, "summary": "持仓中"}, NOW, NOW - timedelta(days=90))
+    with psycopg.connect(_as(main_db, "arb_console")) as conn:
+        history = conn.execute(
+            "SELECT made_at, report FROM strategy_report_history WHERE strategy = %s "
+            "AND made_at >= %s ORDER BY made_at",
+            ("Agent-001", old),
+        ).fetchall()
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute("DELETE FROM strategy_report_history")
+    # One row per moment: a second report of the same instant leaves the first.
+    assert history == [(NOW, {"version": 1, "summary": "空仓"})]
+    with (
+        psycopg.connect(_as(main_db, "arb_supervisor")) as conn,
+        pytest.raises(psycopg.errors.InsufficientPrivilege),
+    ):
+        conn.execute("SELECT count(*) FROM strategy_report_history")
     heads = PgItemTables("unused", url)
     heads.remember_head(ChainHead(3, "r-3"))
     heads.remember_head(ChainHead(4, "r-4"))
@@ -394,7 +415,7 @@ def test_a_strategy_process_role_keeps_its_records_and_reaches_nothing_else(
             conn.execute(f"SELECT count(*) FROM {table}")
     with psycopg.connect(url) as conn, pytest.raises(psycopg.errors.InsufficientPrivilege):
         conn.execute("CREATE TABLE mine (x int)")
-    # What it read of the account for display before #92 stays as history it cannot write.
+    # What it once read of the account for display stays as history it cannot write.
     for statement in (
         "INSERT INTO equity_snapshots (strategy, ts, equity) VALUES ('Agent-001', now(), 1)",
         "UPDATE strategy_accounts SET equity = 0",
@@ -556,7 +577,7 @@ def test_the_key_library_is_held_across_a_restart_and_the_console_reads_only_its
             (key_id("test-library-trading-key"), "refused", "448811", "sun-read"),
         ]
     )
-    assert reason == ("the key can trade",)
+    assert reason == ("密钥可以交易",)
     assert len(refused) == 7
 
 
@@ -743,6 +764,75 @@ def test_the_supervisor_reads_command_presses_and_undos_and_alone_hands_them_ove
             "INSERT INTO strategy_commands (request, strategy, command) "
             f"VALUES ('{'d' * 64}', 'SmaStrike-002', 'Close')"
         )
+
+
+def test_the_supervisor_reads_source_enables_and_alone_puts_a_data_source_live(
+    item_store: str, main_db: str
+) -> None:
+    from arb.supervisor.held import PgSignedRows
+    from arb.supervisor.sources import PgSourceTables
+    from arb.supervisor.strategies import PgStrategyTables
+
+    rid = "a" * 64
+    body = {"type": "source_enable", "strategy": "Funding-001", "action": "enable"}
+    insert = (
+        "INSERT INTO source_enables (id, strategy, body, credential_id, authenticator_data, "
+        "client_data_json, signature) VALUES (%s, 'Funding-001', %s, 'c', 'a', 'd', 's')"
+    )
+    with psycopg.connect(_as(item_store, "item_console"), autocommit=True) as conn:
+        conn.execute(insert, (rid, psycopg.types.json.Jsonb(body)))
+    rows = PgSignedRows(_as(item_store, "item_supervisor"), "source_enables").after(0)
+    assert [(r.id, r.body["action"], r.assertion["credentialId"]) for r in rows] == [
+        (rid, "enable", "c")
+    ]
+    # The supervisor only reads them, and the signing machine's and the engine's roles not even.
+    for role in ("item_supervisor", "item_engine", "item_signer"):
+        with (
+            pytest.raises(psycopg.errors.InsufficientPrivilege),
+            psycopg.connect(_as(item_store, role)) as conn,
+        ):
+            conn.execute(insert, ("b" * 64, psycopg.types.json.Jsonb(body)))
+    for role in ("item_engine", "item_signer"):
+        with (
+            pytest.raises(psycopg.errors.InsufficientPrivilege),
+            psycopg.connect(_as(item_store, role)) as conn,
+        ):
+            conn.execute("SELECT count(*) FROM source_enables")
+
+    migrate(main_db)
+    with psycopg.connect(_as(main_db, "arb_console"), autocommit=True) as conn:
+        # The row the console writes when a source is submitted, as for a strategy.
+        conn.execute(
+            "INSERT INTO strategies (id, strategy_path, config_path, config, kind, agent) "
+            "VALUES ('Funding-001', 'agent', 'agent', '{}', 'agent', 'agt_1')"
+        )
+    strategies = PgStrategyTables(_as(main_db, "arb_supervisor"))
+    sources = PgSourceTables(_as(main_db, "arb_supervisor"), strategies.rows)
+    sources.enable_source("Funding-001", "ab" * 32, rid, "live", "b2" * 32, "448811")
+    [row] = sources.rows()
+    assert row == dataclasses.replace(
+        row,
+        enabled=True,
+        approved_hash="ab" * 32,
+        approved_registration=rid,
+        env="live",
+        read_key="b2" * 32,
+        subaccount_uid="448811",
+        item_public_key=None,
+    )
+    # Enabled again without a key, it holds none; a disable keeps the version named.
+    sources.enable_source("Funding-001", "ab" * 32, "c" * 64, "demo", None, None)
+    sources.disable("Funding-001")
+    [row] = sources.rows()
+    assert (row.enabled, row.approved_hash, row.env, row.read_key, row.subaccount_uid) == (
+        False,
+        "ab" * 32,
+        "demo",
+        None,
+        None,
+    )
+    with psycopg.connect(main_db) as conn:
+        assert conn.execute("SELECT trade_key FROM strategies").fetchall() == [(None,)]
 
 
 def test_a_review_request_the_console_stores_is_told_once_across_a_supervisor_restart(

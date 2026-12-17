@@ -118,7 +118,7 @@ class DailyCycle:
             return
         if now - self._due(day) > self._catchup:
             self._complete(
-                Decision(day, Action.SKIP, "missed the catch-up window", alert=True), Decimal(0)
+                Decision(day, Action.SKIP, "已过了今天还能补做决策的时间", alert=True), Decimal(0)
             )
             return
         self._day = day
@@ -135,12 +135,12 @@ class DailyCycle:
             waited = now - self._due(day)
             if waited > self._catchup:
                 self._complete(
-                    Decision(day, Action.SKIP, "market data never became ready", alert=True),
+                    Decision(day, Action.SKIP, "一直没等到行情数据", alert=True),
                     Decimal(0),
                 )
             elif waited > NOT_READY_ALERT_AFTER and not self._not_ready_alerted:
                 self._not_ready_alerted = True
-                self._host.alert("daily decision is waiting for market data")
+                self._host.alert("今天的决策在等行情数据")
             return
 
         self._reread(True)
@@ -207,7 +207,7 @@ class DailyCycle:
             return
         decision = self._decision
         if not finished.completed:
-            decision = replace(decision, reason=f"{decision.reason}; {finished.reason}")
+            decision = replace(decision, reason=f"{decision.reason}；{finished.reason}")
         self._complete(decision, finished.filled)
 
     def _complete(self, decision: Decision, filled: Decimal) -> None:
@@ -216,7 +216,7 @@ class DailyCycle:
         self._day = None
         self._decision = None
         if decision.alert:
-            self._host.alert(f"{decision.day}: {decision.reason}")
+            self._host.alert(f"{decision.day}：{decision.reason}")
         self._host.decided(record, self._host.position())
 
     def _save(self, decision: Decision, done: bool, filled: Decimal) -> DecisionRecord:
@@ -261,7 +261,6 @@ class DailyCycle:
 
     @property
     def working_contract(self) -> str | None:
-        """The contract an order is being worked on, if any."""
         return self._chaser.contract.instrument_id if self._chaser is not None else None
 
     def on_stop(self) -> None:

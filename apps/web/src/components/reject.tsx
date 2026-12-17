@@ -3,13 +3,9 @@ import { Button, StatefulButton } from "@sunshine/ui/components/motion/button";
 import { useState } from "react";
 import { Dialog, DialogView } from "@/components/dialog";
 import { Field } from "@/components/field";
-import { Row } from "@/components/rows";
 import type { useAction } from "@/lib/use-action";
 
 const KEY = "reject";
-
-/** When the human rejected something, as the pages show it: `2026-12-09 09:10:00 UTC`. */
-const clock = (iso: string) => `${iso.slice(0, 10)} ${iso.slice(11, 19)} UTC`;
 
 /**
  * 拒绝 on a review page, beside the passkey button: it asks again, with an optional reason the
@@ -85,16 +81,6 @@ export function Reject(props: {
           </form>
         )}
       </Dialog>
-    </>
-  );
-}
-
-/** A rejected thing's rows on its review page: when, and the reason when one was given. */
-export function RejectedRows(props: { rejected: { at: string; reason: string | null } }) {
-  return (
-    <>
-      <Row label="拒绝时间">{clock(props.rejected.at)}</Row>
-      {props.rejected.reason !== null && <Row label="拒绝原因">{props.rejected.reason}</Row>}
     </>
   );
 }

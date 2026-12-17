@@ -2,12 +2,12 @@
 // of what they acted on, and where they go next. The rows are faked; words and order are the
 // console's own.
 import { describe, expect, test } from "vite-plus/test";
-import type { EnableRequest } from "@/lib/enable-row";
+import { enableRow, type EnableRequest } from "@/lib/enable-row";
 import { orderItems, versionItems } from "@/lib/inbox";
 import type { Lifecycle } from "@/lib/lifecycle";
 import { nextWaiting } from "@/lib/next-waiting";
 import { orderActivity, orderStage, orderWord, versionStage, versionWord } from "@/lib/story";
-import { AGENT, hashOf, remote } from "./helpers/agent-reads.ts";
+import { AGENT, hashOf, remote, source } from "./helpers/agent-reads.ts";
 
 const NOW = Date.parse("2026-12-14T10:00:00Z");
 const ago = (ms: number) => new Date(NOW - ms).toISOString();
@@ -78,6 +78,22 @@ describe("the strategies tab", () => {
       expect(waiting).toEqual([]);
       expect(history.map((i) => i.line)).toEqual([line]);
     }
+  });
+
+  test("says the process manager refused a data source, which the signing machine never sees", async () => {
+    const manifest = source({ title: "领口提示" });
+    const request = asked(3, {
+      strategy: manifest.id as string,
+      manifest: hashOf(manifest),
+      body: manifest,
+      version: 1,
+      name: "领口提示",
+      approval: { decision: { status: "refused", detail: "x" } },
+    });
+    const rows = new Map([[request.manifest, await enableRow(request)]]);
+    expect(versionItems([request], rows, NOW).history.map((i) => [i.label, i.line])).toEqual([
+      ["数据源", "进程管理器拒绝"],
+    ]);
   });
 
   test("says only how each version's approval went, whatever the strategy does after", () => {

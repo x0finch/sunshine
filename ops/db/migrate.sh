@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Applies every schema migration to the three databases and gives each component role that
-# cannot log in yet a login and a fresh password (#50). A human only creates the databases.
+# cannot log in yet a login and a fresh password. A human only creates the databases.
 #
 #   MAIN_DB_ADMIN_URL=... HANDOFF_DB_ADMIN_URL=... SIGNER_DB_ADMIN_URL=... \
 #     bash ops/db/migrate.sh <urls-file>

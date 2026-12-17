@@ -288,7 +288,7 @@ describe("one book for demo and live strategies", () => {
     const r = await book.place(order("a", "live"));
     expect(r).toEqual({
       kind: "refused",
-      reason: "the trade key of a is a demo key, the order is for live",
+      reason: "a 的交易密钥是模拟盘的，订单是实盘的",
     });
     expect(sent).toEqual([]);
   });
@@ -300,7 +300,7 @@ describe("one book for demo and live strategies", () => {
     sent.length = 0;
     expect(await book.place(order("a", "demo"))).toEqual({
       kind: "refused",
-      reason: "the trade key of a may only query and cancel",
+      reason: "a 的交易密钥只能查询和撤单",
     });
     await book.cancel({ clOrdId: "ca", strategy: "a", instrument: "BTC-USD-261218-100000-P" });
     expect(sent.map((x) => x.path)).toEqual(["/api/v5/trade/cancel-order"]);

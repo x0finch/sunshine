@@ -1,4 +1,4 @@
-"""A human's signed press of a strategy's command, verified and held by the supervisor (#86).
+"""A human's signed press of a strategy's command, verified and held by the supervisor.
 
 The supervisor verifies the passkey itself, holds the press, and hands it to the strategy only
 when the hold ends; a human can undo it in the hold without a signature. It judges no command:
@@ -82,7 +82,7 @@ class World:
     put_live: set[str] = dataclasses.field(default_factory=lambda: {STRATEGY})
     outcomes: Outcomes = dataclasses.field(default_factory=Outcomes)
 
-    def make(self, config: Any = ...) -> CommandPresses:
+    def make(self, config: Any = ..., sources: frozenset[str] = frozenset()) -> CommandPresses:
         return CommandPresses(
             self.rows,
             self.rows,
@@ -94,6 +94,7 @@ class World:
             lambda: self.clock[0],
             self.alerts.append,
             self.outcomes,
+            lambda s: s in sources,
         )
 
     def later(self, by: timedelta = HOLD) -> None:
@@ -144,6 +145,22 @@ def test_a_press_reaches_the_strategy_once_its_hold_ends(w: World) -> None:
     # Acted on once: read again, nothing more happens.
     w.later()
     assert p.tick() == []
+
+
+def test_a_press_of_a_data_source_is_told_as_handed_to_the_data_source(w: World) -> None:
+    p = w.make(sources=frozenset({STRATEGY}))
+    w.sign()
+    p.tick()
+    assert "10 秒后交给数据源" in w.alerts[-1]
+    w.later()
+    p.tick()
+    assert "已交给数据源" in w.alerts[-1]
+    undone = w.sign()
+    p.tick()
+    w.rows.undos.add(undone)
+    p.tick()
+    assert "没有交给数据源" in w.alerts[-1]
+    assert not any("策略" in a for a in w.alerts)
 
 
 def test_a_default_command_is_pressed_like_any_other(w: World) -> None:
@@ -222,7 +239,7 @@ def test_what_became_of_each_press_is_recorded_for_the_console(w: World) -> None
     p.tick()
     assert w.outcomes.rows == [
         (applied, STRATEGY, "applied", None),
-        (refused, STRATEGY, "refused", f"{STRATEGY} is not a strategy put live"),
+        (refused, STRATEGY, "refused", f"{STRATEGY} 不是已上线的策略"),
         (undone, STRATEGY, "undone", None),
         (expired, STRATEGY, "expired", None),
     ]
@@ -256,9 +273,7 @@ def test_a_press_that_failed_until_it_expired_is_recorded_as_expired_with_what_f
     p.tick()
     w.later(timedelta(seconds=30))
     p.tick()
-    assert w.outcomes.rows == [
-        (rid, STRATEGY, "expired", "could not be carried out: main database unreachable")
-    ]
+    assert w.outcomes.rows == [(rid, STRATEGY, "expired", "未能执行：main database unreachable")]
     # Ended once: nothing more happens to it.
     w.presses.failing = 0
     w.later()

@@ -1,7 +1,7 @@
 // A human's passkey-approved resume of the signer from tighten-only (resume.schema.json, target
 // "signer"). Tighten-only has no other way back. A resume loosens, so it passes through the same
 // hold as every other passkey-approved act here: the Telegram message with the short code and
-// the reason, undo and apply now; an undo in the console (request_undos, #72) ends it too. Each request acts once: its id is kept with the other used
+// the reason, undo and apply now; an undo in the console (request_undos) ends it too. Each request acts once: its id is kept with the other used
 // request ids in the signer's own database. A halted signer (receipt chain broken) is never
 // resumed this way.
 import { setup, transition, type SnapshotFrom } from "xstate";
@@ -25,7 +25,7 @@ export interface StoredResume {
 export interface ResumeStore {
   resumes(): Promise<StoredResume[]>;
   publishStatus(state: SignerState, reason: string): Promise<void>;
-  /** Of these request ids, the ones a human undid in the console (#72). */
+  /** Of these request ids, the ones a human undid in the console. */
   undone(ids: string[]): Promise<Set<string>>;
   /** Records an undo; a request undone already keeps its first record. */
   recordUndo(id: string, by: string): Promise<void>;
@@ -51,6 +51,8 @@ export interface ResumeDeps {
   holdMs: number;
 }
 
+// Also the bound on a replay once the signer's own database, and the used request ids in it,
+// were lost.
 const MAX_LIFETIME_MS = 15 * 60 * 1000;
 // A row with no expiry of its own keeps its used mark for good: a mark that was pruned would let
 // the same row be refused and alerted again.
@@ -74,12 +76,14 @@ export type ResumeEvent =
 /** How a resume ended, as the request's Telegram message is edited to say. */
 export type ResumeOutcome = "applied" | "undone" | "refused";
 
+const WHERE = { Telegram: " Telegram ", "the console": "控制台" } as const;
+
 const held = holding({
   RELEASE: {
     target: "applied",
     actions: {
       type: "end",
-      params: { outcome: "applied", detail: "the signer left tighten-only" },
+      params: { outcome: "applied", detail: "签名机已解除只减仓" },
     },
   },
   UNDO: {
@@ -88,13 +92,13 @@ const held = holding({
       type: "end",
       params: ({ event }: { event: ResumeEvent }) => ({
         outcome: "undone" as const,
-        detail: event.type === "UNDO" ? `undone in ${event.where}` : "undone",
+        detail: event.type === "UNDO" ? `在${WHERE[event.where]}撤销` : "已撤销",
       }),
     },
   },
   EXPIRE: {
     target: "refused",
-    actions: { type: "end", params: { outcome: "refused", detail: "expired" } },
+    actions: { type: "end", params: { outcome: "refused", detail: "已过期" } },
   },
 } as const);
 
@@ -187,7 +191,7 @@ export class SignerResumes {
           await this.deps.store.recordUndo(t.row.id, "telegram");
         } catch (e) {
           this.deps.alerts.alert(
-            `resume ${t.row.id.slice(0, 12)}: undo not recorded: ${e instanceof Error ? e.message : String(e)}`,
+            `恢复请求 ${t.row.id.slice(0, 12)}：撤销没有记录下来：${e instanceof Error ? e.message : String(e)}`,
           );
         }
         await this.step(t, { type: "UNDO", where: "Telegram" });
@@ -241,7 +245,7 @@ export class SignerResumes {
         const { reason } = a.params as { reason: string };
         // Marked used: a refused request is never retried; the human asks again with a new one.
         await this.deps.vault.markUsed(id, this.expiry(t.row));
-        this.deps.alerts.alert(`resume ${id.slice(0, 12)}: refused: ${reason}`);
+        this.deps.alerts.alert(`恢复请求 ${id.slice(0, 12)} 已拒绝：${reason}`);
       } else if (a.type === "notify") {
         const text = zh.resumeConfirm(shortCode(id), this.signed(t).body.seen, this.clock.seconds);
         if (bot != null) bot.confirm(id, text, zh.REQUEST_BUTTONS);
@@ -251,7 +255,7 @@ export class SignerResumes {
         await this.deps.vault.markUsed(id, this.signed(t).body.expires_at);
         const text = zh.requestOutcome(shortCode(id), outcome, detail);
         if (bot != null && bot.confirmed(id)) bot.settle(id, text);
-        else this.deps.alerts.alert(`resume ${id.slice(0, 12)}: ${outcome}: ${detail}`);
+        else this.deps.alerts.alert(text);
       }
     }
   }
@@ -263,26 +267,26 @@ export class SignerResumes {
 
   private haltedReason(): string | null {
     const halted = this.deps.signer.halted;
-    return halted === null ? null : `the signer is halted (${halted}); see docs/signer.md`;
+    return halted === null ? null : `签名机已停止（${halted}）：先停签名机，修复回执链后再启动`;
   }
 
   /** Every check before the hold: why the request may not be held, or null. */
   private async verify(row: StoredResume): Promise<string | null> {
     const problems = resumeProblems({ id: row.id, body: row.body });
-    if (problems.length > 0) return `does not match the contract (${problems[0]})`;
+    if (problems.length > 0) return `请求格式不对（${zh.problem(problems[0] ?? "")}）`;
     const body = row.body as ResumeBody;
-    if (body.target !== "signer") return "is not for the signer";
+    if (body.target !== "signer") return "不是发给签名机的";
     const expires = Date.parse(body.expires_at);
     const now = this.deps.now().getTime();
-    if (expires <= now) return "expired";
-    if (expires - now > MAX_LIFETIME_MS) return "expires too late";
+    if (expires <= now) return "已过期";
+    if (expires - now > MAX_LIFETIME_MS) return "有效期过长";
     const halted = this.haltedReason();
     if (halted !== null) return halted;
     const current = this.deps.signer.tightenOnly;
-    if (current === null) return "the signer is not in tighten-only";
-    if (current !== body.seen) return `tighten-only is now for: ${current}`;
+    if (current === null) return "签名机不在只减仓状态";
+    if (current !== body.seen) return `只减仓的原因已变为：${current}`;
     if (!(await verifyApproval(row.id, row.assertion, this.deps.passkey))) {
-      return "passkey did not verify";
+      return "通行密钥验证不通过";
     }
     return null;
   }

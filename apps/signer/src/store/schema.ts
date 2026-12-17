@@ -99,7 +99,7 @@ export const registrations = pgTable("registrations", {
 
 /**
  * A human's passkey-approved resume of the signer (contracts/schemas/resume.schema.json): the
- * console appends one and the signer reads it. Rows for the engine, from before #86, stay.
+ * console appends one and the signer reads it. Older rows for the engine stay.
  */
 export const resumes = pgTable("resumes", {
   pos: bigserial("pos", { mode: "number" }).primaryKey(),
@@ -141,7 +141,7 @@ export const commandRequests = pgTable(
 );
 
 /**
- * A human's undo of a request still in its hold (#72): no signature, recorded. The console
+ * A human's undo of a request still in its hold: no signature, recorded. The console
  * appends one from its undo button and the signer one from its Telegram button; the signer and
  * the supervisor each drop the request from their hold when they see it. One row per request.
  */
@@ -153,8 +153,8 @@ export const requestUndos = pgTable("request_undos", {
 });
 
 /**
- * What became of each passkey-signed request (#72), for the console's run page to show: the
- * signer and the supervisor each append the outcome of a request they held, once each.
+ * What became of each passkey-signed request, for the console's run page to show: the
+ * supervisor appends the outcome of a request it held, once. The signer appends none.
  * Display only: nothing reads it to decide anything. `reason` says why it was refused.
  */
 export const requestOutcomes = pgTable(
@@ -172,7 +172,7 @@ export const requestOutcomes = pgTable(
 );
 
 /**
- * History only (#86): the passkey-signed pauses, resumes and closes from before they became
+ * History only: the passkey-signed pauses, resumes and closes from before they became
  * commands (command_requests). Kept with its rows; no role may append to it any more.
  */
 export const pauseRequests = pgTable("pause_requests", {
@@ -188,7 +188,7 @@ export const pauseRequests = pgTable("pause_requests", {
 });
 
 /**
- * History only (#86): the limit changes humans made while the engine still had limits. Kept
+ * History only: the limit changes humans made while the engine still had limits. Kept
  * with its rows; no role may append to it any more.
  */
 export const limitChanges = pgTable(
@@ -296,7 +296,7 @@ export const libraryStatus = pgTable(
 /**
  * A remote strategy's order in its first state: the console writes the agent's request, and
  * the strategy's host takes it up. The host either writes the signed item (same strategy and
- * request id) or sets `outcome` once: `refused` with the gate's reason, or `expired` when it
+ * request id) or sets `outcome` once: `refused` with the host's reason, or `expired` when it
  * was not taken up within `order_request_ttl()`. The database refuses an item for a request
  * that has an outcome or is older than that, so a request is never placed late
  * (drizzle/0009_order_requests_roles.sql).

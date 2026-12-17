@@ -1,4 +1,3 @@
-// How long ago something happened, in the words a list row shows beside it.
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;

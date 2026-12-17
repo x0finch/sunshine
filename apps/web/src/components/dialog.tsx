@@ -44,7 +44,6 @@ export function Dialog(props: {
   );
 }
 
-/** One view of a dialog: its title and state, what it shows, its error and its buttons. */
 export function DialogView(props: {
   title: ReactNode;
   badge?: ReactNode;
@@ -60,7 +59,7 @@ export function DialogView(props: {
       </div>
       {props.children}
       {props.error && <p className="text-sm text-destructive">{props.error}</p>}
-      {/* A phone stacks the actions full width, the primary one on top (#72 phone 5). */}
+      {/* A phone stacks the actions full width, the primary one on top. */}
       <div className="flex flex-wrap justify-end gap-3 max-lg:flex-col-reverse max-lg:[&>*]:w-full">
         {props.actions}
       </div>

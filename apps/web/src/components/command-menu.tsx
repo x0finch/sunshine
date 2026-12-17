@@ -1,4 +1,4 @@
-// A live strategy's 操作 menu (#86): the platform's default commands (pause or resume opens, close
+// A live strategy's 操作 menu: the platform's default commands (pause or resume opens, close
 // now), then the strategy's own, each a submenu of its buttons with the one in force marked.
 // Every press is signed with the passkey once and stored for the supervisor, which holds it; in
 // the hold a pill beside the menu counts down and undoes it, with no signature. Once this
@@ -27,6 +27,7 @@ import { Dialog, DialogView } from "@/components/dialog";
 import { Row, Rows } from "@/components/rows";
 import { menuOf, pressOf, type MenuEntry, type Panel, type Press } from "@/lib/commands";
 import type { Json } from "@/lib/json";
+import { KIND } from "@/lib/manifest";
 import {
   buildCommandRequest,
   type HeldRequest,
@@ -44,6 +45,8 @@ export interface Commands {
   requests: HeldRequest[];
   /** The server's clock at the read. */
   now: string;
+  /** A data source: it has no pause, resume or close, only the commands it declared. */
+  source?: boolean;
 }
 
 /**
@@ -115,7 +118,10 @@ export function CommandMenu(props: {
   const action = useAction();
   const [ask, setAsk] = useState<Press | null>(null);
   const now = useServerNow(commands.now);
-  const menu = menuOf(commands.panel);
+  const menu = menuOf(commands.panel, commands.source === true);
+  const noun = commands.source === true ? KIND.source : KIND.strategy;
+  // A data source that declared no command has nothing to press: no menu at all.
+  const empty = menu.defaults.length + menu.commands.length === 0;
   const described = new Map(
     [...menu.defaults, ...menu.commands].map((e) => [e.command, e.label] as const),
   );
@@ -183,7 +189,7 @@ export function CommandMenu(props: {
     );
 
   const busy = action.busy || s?.kind === "held" || s?.kind === "waiting";
-  const trigger = (
+  const trigger = empty ? null : (
     <DropdownMenu>
       <DropdownMenuTrigger disabled={action.busy}>
         <button
@@ -217,7 +223,7 @@ export function CommandMenu(props: {
       </StatefulButton>
     ) : s?.kind === "waiting" ? (
       <Button variant="secondary" disabled>
-        {waitingWord(s.on)}
+        {waitingWord(s.on, noun)}
       </Button>
     ) : null;
 
@@ -226,7 +232,7 @@ export function CommandMenu(props: {
   const buttons = (reply?.inline_keyboard ?? []).flat();
   const outcome = last !== null && (
     <div className="flex flex-col items-center gap-2 md:items-end" data-testid="request-outcome">
-      <p className="text-sm text-muted-foreground">{`${last.text}，${outcomeLine(last, now)}`}</p>
+      <p className="text-sm text-muted-foreground">{`${last.text}，${outcomeLine(last, now, noun)}`}</p>
       {reply?.text !== undefined && (
         <p className="text-sm" data-testid="command-reply">
           {reply.text}
@@ -267,16 +273,19 @@ export function CommandMenu(props: {
         </div>
         {outcome}
       </div>
-      <div
-        ref={strip}
-        className="fixed inset-x-0 bottom-[calc(max(1rem,env(safe-area-inset-bottom))+4.5rem)] z-20 flex flex-col items-center gap-2 border-t border-border bg-background px-4 py-3 text-center md:hidden"
-      >
-        <div className="flex justify-center gap-3">
-          {pill}
-          {trigger}
+      {/* Nothing to press and nothing pressed: no strip, and the page pads for none. */}
+      {(!empty || last !== null) && (
+        <div
+          ref={strip}
+          className="fixed inset-x-0 bottom-[calc(max(1rem,env(safe-area-inset-bottom))+4.5rem)] z-20 flex flex-col items-center gap-2 border-t border-border bg-background px-4 py-3 text-center md:hidden"
+        >
+          <div className="flex justify-center gap-3">
+            {pill}
+            {trigger}
+          </div>
+          {outcome}
         </div>
-        {outcome}
-      </div>
+      )}
       {action.error !== null && ask === null && (
         <p className="text-sm text-destructive">{action.error}</p>
       )}
@@ -310,7 +319,9 @@ export function CommandMenu(props: {
             }
           >
             <Rows narrow>
-              <Row label="策略">{props.name ?? strategy}</Row>
+              <Row label={commands.source === true ? KIND.source : KIND.strategy}>
+                {props.name ?? strategy}
+              </Row>
               <Row label="命令">{ask.text}</Row>
             </Rows>
           </DialogView>

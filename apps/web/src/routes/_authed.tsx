@@ -67,7 +67,6 @@ function useShell(promise: Promise<ShellData | null>): ShellData | null {
 // have changed meanwhile. A passkey prompt takes the focus for less.
 const AWAY_MS = 5_000;
 
-/** Reads the current page's data again when the page comes back to the foreground. */
 function useFreshOnReturn() {
   const router = useRouter();
   useEffect(() => {
@@ -117,7 +116,7 @@ function Layout() {
     onSignOut: () => void signOut(),
   };
   return (
-    // 200 px, as #72 lays the run pages out at 1280 px: sidebar, main, right rail.
+    // 200 px, as the run pages are laid out at 1280 px: sidebar, main, right rail.
     <AnimatedSidebarProvider style={{ "--sidebar-width": "12.5rem" }}>
       <Sidebar {...nav} />
       <AnimatedSidebarInset>
@@ -125,9 +124,12 @@ function Layout() {
           className={cn(
             "mx-auto flex w-full flex-col gap-10 px-5 pt-8 pb-[calc(8rem+env(safe-area-inset-bottom)+var(--phone-strip,0px))] md:px-12 md:py-10 xl:px-10",
             // --phone-strip: the height of a run page's fixed strip of controls on a phone
-            // (run-controls.tsx), so the last row scrolls clear of it.
-            // The run board and a strategy's run page have two columns on a wide screen (#72).
-            pathname === "/" || pathname.startsWith("/run/") ? "max-w-7xl" : "max-w-4xl",
+            // (command-menu.tsx), so the last row scrolls clear of it.
+            // The run board, a strategy's run page and the dashboard have two columns on a wide
+            // screen.
+            pathname === "/" || pathname.startsWith("/run/") || pathname === "/dashboard"
+              ? "max-w-7xl"
+              : "max-w-4xl",
           )}
         >
           <NavContext.Provider value={nav}>
@@ -135,7 +137,7 @@ function Layout() {
           </NavContext.Provider>
         </div>
       </AnimatedSidebarInset>
-      {/* A version or an order is a detail page with its own bottom bar: no dock there (#84 design). */}
+      {/* A version or an order is a detail page with its own bottom bar: no dock there. */}
       {!DETAIL.test(pathname) && <BottomBar {...nav} />}
     </AnimatedSidebarProvider>
   );

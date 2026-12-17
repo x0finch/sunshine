@@ -72,7 +72,7 @@ describe("what the signer decides about a registration is a receipt in its chain
         status: "applied",
         registration: reg,
         strategy: "SmaStrike-001",
-        detail: `SmaStrike-001 is live on uid ${UID}`,
+        detail: `SmaStrike-001 已启用，子账户 UID ${UID}`,
       },
     ]);
   });
@@ -87,7 +87,7 @@ describe("what the signer decides about a registration is a receipt in its chain
     expect(decisions().map((d) => [d.registration, d.status, d.detail])).toEqual([
       [reg, "held", undefined],
       [reg, "undone", undefined],
-      [late, "refused", "expires too late"],
+      [late, "refused", "有效期过长"],
     ]);
   });
 

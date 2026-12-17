@@ -275,7 +275,11 @@ describe("the key library at the signer: an add", () => {
   });
 
   /** An add refused: nothing stored, and the status names the reason. */
-  async function refused(t: Awaited<ReturnType<typeof setup>>, why: RegExp | string) {
+  async function refused(
+    t: Awaited<ReturnType<typeof setup>>,
+    why: RegExp | string,
+    said: RegExp | string = why,
+  ) {
     await t.library.tick();
     expect(t.store.rows).toEqual([]);
     expect(await t.db.libraryEntries()).toEqual([]);
@@ -283,28 +287,24 @@ describe("the key library at the signer: an add", () => {
     expect(status?.state).toBe("refused");
     expect(status?.reason).toMatch(why);
     expect(status?.bound).toBeNull();
-    expect(t.alerts.at(-1)).toMatch(why);
+    expect(t.alerts.at(-1)).toMatch(said);
     // Neither the key nor a value OKX reported is in what anyone reads.
-    const said = JSON.stringify([status?.reason, t.alerts]);
-    expect(said).not.toMatch(SECRETS);
-    expect(said).not.toMatch(/448811|448800|198\.51/);
+    const read = JSON.stringify([status?.reason, t.alerts]);
+    expect(read).not.toMatch(SECRETS);
+    expect(read).not.toMatch(/448811|448800|198\.51/);
     return status!;
   }
 
   it.each([
-    ["a main account's key", { uid: "448800" }, "the key is a main account's key"],
-    ["a key that can withdraw", { perm: "read_only,trade,withdraw" }, "the key can withdraw"],
-    ["a read-only key sealed to the signer", { perm: "read_only" }, "the key cannot trade"],
-    ["a key bound to no IP", { ip: "" }, "the key is not bound to an IP"],
-    [
-      "a key bound to another IP",
-      { ip: "198.51.100.1" },
-      "the key's bound IPs are not the signer's egress IPs",
-    ],
+    ["a main account's key", { uid: "448800" }, "密钥是主账户的"],
+    ["a key that can withdraw", { perm: "read_only,trade,withdraw" }, "密钥可以提币"],
+    ["a read-only key sealed to the signer", { perm: "read_only" }, "密钥不能交易"],
+    ["a key bound to no IP", { ip: "" }, "密钥没有绑定 IP"],
+    ["a key bound to another IP", { ip: "198.51.100.1" }, "密钥绑定的 IP 不是签名机的出口 IP"],
     [
       "a key also bound to another IP",
       { ip: `${EGRESS},198.51.100.1` },
-      "the key's bound IPs are not the signer's egress IPs",
+      "密钥绑定的 IP 不是签名机的出口 IP",
     ],
   ])("refuses %s, with OKX's labels in its status", async (_, answer, why) => {
     const t = await setup();
@@ -316,21 +316,25 @@ describe("the key library at the signer: an add", () => {
   });
 
   it.each([
-    ["50111", "OKX does not know the key"],
-    ["50119", "OKX says the key does not exist"],
-    ["50110", "the key's IP whitelist does not admit this machine"],
-    ["50105", "OKX says the key's passphrase is wrong"],
-  ])("refuses a key OKX answers with %s, and the request is used up", async (code, why) => {
+    ["50111", "OKX does not know the key", "已拒绝：OKX 不认识这把密钥"],
+    ["50119", "OKX says the key does not exist", "已拒绝：OKX 说这把密钥不存在"],
+    [
+      "50110",
+      "the key's IP whitelist does not admit this machine",
+      "已拒绝：密钥的 IP 白名单不包含这台机器",
+    ],
+    ["50105", "OKX says the key's passphrase is wrong", "已拒绝：OKX 说密钥的口令不对"],
+  ])("refuses a key OKX answers with %s, and the request is used up", async (code, why, said) => {
     const t = await setup();
     t.venue.answer = code;
     const row = t.add();
-    await refused(t, why);
+    await refused(t, why, said);
     t.venue.answer = { ...SUBACCOUNT };
     t.store.rows.push(row);
     await t.library.tick();
     expect(t.store.status.get(ID)).toMatchObject({
       state: "refused",
-      reason: "request already used",
+      reason: "请求已用过",
     });
   });
 
@@ -340,7 +344,7 @@ describe("the key library at the signer: an add", () => {
       const t = await setup();
       t.venue.answer = { raw, status: 401 };
       const row = t.add();
-      await refused(t, "OKX did not answer the key check");
+      await refused(t, "OKX 没有应答密钥检查");
       t.venue.answer = { ...SUBACCOUNT };
       t.store.rows.push(row);
       await t.library.tick();
@@ -353,7 +357,7 @@ describe("the key library at the signer: an add", () => {
     // 50011: rate limit reached.
     t.venue.answer = "50011";
     const row = t.add();
-    await refused(t, "OKX did not answer the key check");
+    await refused(t, "OKX 没有应答密钥检查");
     t.venue.answer = { ...SUBACCOUNT };
     t.store.rows.push(row);
     await t.library.tick();
@@ -363,13 +367,13 @@ describe("the key library at the signer: an add", () => {
   it("refuses an add or remove that expires more than 15 minutes ahead, before asking OKX", async () => {
     const t = await setup();
     t.add({ expires_at: "2026-12-11T09:15:01Z" });
-    await refused(t, "expires too late");
+    await refused(t, "有效期过长");
     t.add({ expires_at: "2026-12-11T09:15:00Z", nonce: "34".repeat(16) });
     await t.library.tick();
     expect(t.store.status.get(ID)?.state).toBe("stored");
     t.remove({ expires_at: "2026-12-12T09:00:00Z" });
     await t.library.tick();
-    expect(t.alerts.at(-1)).toMatch("expires too late");
+    expect(t.alerts.at(-1)).toMatch("已拒绝：有效期过长");
     expect(t.store.status.get(ID)?.state).toBe("stored");
     expect(t.calls).toEqual(["/api/v5/account/config"]);
   });
@@ -394,25 +398,25 @@ describe("the key library at the signer: an add", () => {
   it("refuses a key bound to an IP while the signer's egress IPs are not configured", async () => {
     const t = await setup({ egressIps: null });
     t.add();
-    await refused(t, "the key is bound to an IP, but the signer's egress IPs are not configured");
+    await refused(t, "密钥绑定了 IP，但签名机没有配置出口 IP");
     expect(t.calls).toEqual(["/api/v5/account/config"]);
   });
 
   it("refuses an envelope holding another key than the key id names, without asking OKX", async () => {
     const t = await setup();
     t.add({ key_id: ID }, { ...KEY, apiKey: "ak-lib-other" });
-    await refused(t, "key_id: not the hash of the API key in the envelope");
+    await refused(t, "密钥编号不是信封里那把 API 密钥的哈希");
     expect(t.calls).toEqual([]);
   });
 
   it("refuses an add the passkey did not sign, an expired one and a replayed one", async () => {
     const forged = await setup();
     forged.add({}, KEY, { sign: false });
-    await refused(forged, "passkey did not verify");
+    await refused(forged, "通行密钥验证不通过");
 
     const expired = await setup();
     expired.add({ expires_at: "2026-12-11T08:59:59Z" });
-    await refused(expired, "expired");
+    await refused(expired, "已过期");
     expect([...forged.calls, ...expired.calls]).toEqual([]);
 
     const replayed = await setup();
@@ -423,10 +427,10 @@ describe("the key library at the signer: an add", () => {
     await replayed.library.tick();
     replayed.store.rows.push(row);
     await replayed.library.tick();
-    expect(replayed.alerts.at(-1)).toMatch("request already used");
+    expect(replayed.alerts.at(-1)).toMatch("已拒绝：请求已用过");
     expect(replayed.store.status.get(ID)).toMatchObject({
       state: "refused",
-      reason: "request already used",
+      reason: "请求已用过",
     });
     expect((await replayed.db.libraryEntries()).map((e) => e.state)).toEqual(["removed"]);
   });
@@ -436,13 +440,13 @@ describe("the key library at the signer: an add", () => {
     const tampered = t.add();
     tampered.body = { ...(tampered.body as object), nonce: "99".repeat(16) };
     await t.library.tick();
-    expect(t.alerts.at(-1)).toMatch("id: not the hash of the body");
+    expect(t.alerts.at(-1)).toMatch("已拒绝：请求格式不对：编号不是内容的哈希");
     t.add({ recipient: "supervisor" });
     await t.library.tick();
-    expect(t.alerts.at(-1)).toMatch(/envelope: sealed to another recipient|addressed to/);
+    expect(t.alerts.at(-1)).toMatch(/密钥信封的收件方与请求写明的不同|请求是发给/);
     t.remove({ recipient: "supervisor" });
     await t.library.tick();
-    expect(t.alerts.at(-1)).toMatch("addressed to the supervisor");
+    expect(t.alerts.at(-1)).toMatch("已拒绝：请求是发给进程管理器的");
     expect(await t.db.libraryEntries()).toEqual([]);
     expect(t.calls).toEqual([]);
   });
@@ -455,14 +459,14 @@ describe("the key library at the signer: an add", () => {
     await t.library.tick();
     expect(t.store.rows).toEqual([]);
     expect(t.store.status.size).toBe(0);
-    expect(t.alerts.at(-1)).toMatch(/library key request \w{12}: refused: /);
+    expect(t.alerts.at(-1)).toMatch(/密钥库请求 \w{12} 已拒绝：/);
   });
 
   it("leaves a request OKX did not answer for unused: entered again, it is decided again", async () => {
     const t = await setup();
     t.venue.answer = null;
     const row = t.add();
-    await refused(t, "OKX did not answer the key check");
+    await refused(t, "OKX 没有应答密钥检查");
     expect(t.store.status.get(ID)?.reported).toBeNull();
     t.venue.answer = { ...SUBACCOUNT };
     t.store.rows.push(row);
@@ -512,7 +516,7 @@ describe("the key library at the signer: a remove", () => {
     await t.library.tick();
     t.remove({}, { sign: false });
     await t.library.tick();
-    expect(t.alerts.at(-1)).toMatch("passkey did not verify");
+    expect(t.alerts.at(-1)).toMatch("已拒绝：通行密钥验证不通过");
     expect(t.store.status.get(ID)?.state).toBe("stored");
     expect((await t.db.libraryEntries())[0]?.sealed).not.toBeNull();
   });
@@ -521,7 +525,7 @@ describe("the key library at the signer: a remove", () => {
     const t = await setup();
     t.remove();
     await t.library.tick();
-    expect(t.alerts.at(-1)).toMatch("the key is not in the library");
+    expect(t.alerts.at(-1)).toMatch("已拒绝：密钥不在密钥库里");
     expect(t.store.status.get(ID)).toMatchObject({ state: "refused" });
   });
 });
@@ -585,17 +589,9 @@ describe("a library key as a strategy's trade key", () => {
   });
 
   it.each([
-    [
-      "a key the library does not hold",
-      { keyId: "0".repeat(64) },
-      "the trade key is not in the library",
-    ],
-    [
-      "a key of another subaccount",
-      { uid: "448899" },
-      "the trade key is not of the subaccount the enable names (uid)",
-    ],
-    ["a key of the other environment", { env: "live" as const }, "the trade key is a demo key"],
+    ["a key the library does not hold", { keyId: "0".repeat(64) }, "交易密钥不在密钥库里"],
+    ["a key of another subaccount", { uid: "448899" }, "交易密钥不属于启用时写明的子账户（UID）"],
+    ["a key of the other environment", { env: "live" as const }, "交易密钥是模拟盘的"],
   ])("refuses an enable with %s", async (_, over, reason) => {
     const t = await withKeys();
     const ask = { keyId: ID, uid: SUBACCOUNT.uid, env: "demo" as const, ...over };
@@ -606,7 +602,7 @@ describe("a library key as a strategy's trade key", () => {
   it("refuses an enable when OKX no longer allows the key, asked at the enable", async () => {
     const t = await withKeys();
     t.venue.answer = { ...SUBACCOUNT, perm: "read_only,trade,withdraw" };
-    expect(await t.enable()).toBe("the key can withdraw");
+    expect(await t.enable()).toBe("密钥可以提币");
     expect(t.venues.has(STRATEGY)).toBe(false);
   });
 
@@ -614,7 +610,7 @@ describe("a library key as a strategy's trade key", () => {
     const t = await withKeys();
     await t.enable();
     expect(await t.keys.enableRefusal("Other-001", ID, SUBACCOUNT.uid, "demo")).toBe(
-      `the trade key serves ${STRATEGY}`,
+      `交易密钥正在给 ${STRATEGY} 用`,
     );
   });
 
@@ -623,16 +619,14 @@ describe("a library key as a strategy's trade key", () => {
     await t.enable();
     t.remove();
     await t.library.tick();
-    expect(t.alerts.at(-1)).toMatch(`the key is the trade key of ${STRATEGY}: take it off first`);
+    expect(t.alerts.at(-1)).toMatch(`这把密钥是 ${STRATEGY} 的交易密钥：先停用该策略`);
     expect((await t.db.libraryEntries())[0]?.sealed).not.toBeNull();
     t.uses.set(STRATEGY, { ...t.uses.get(STRATEGY)!, enabled: false });
     await t.keys.takeOff(STRATEGY, ID);
     t.setAtVenue(1);
     t.remove({ nonce: "12".repeat(16) });
     await t.library.tick();
-    expect(t.alerts.at(-1)).toMatch(
-      `orders of ${STRATEGY} placed with the key are still at the venue`,
-    );
+    expect(t.alerts.at(-1)).toMatch(`${STRATEGY} 用这把密钥下的单还在交易所`);
     t.setAtVenue(0);
     t.remove({ nonce: "13".repeat(16) });
     await t.library.tick();
@@ -655,8 +649,8 @@ describe("a library key as a strategy's trade key", () => {
     expect(t.venues.restricted(STRATEGY)).toBe(true);
     expect(t.store.status.get(ID)).toMatchObject({
       state: "venue_refused",
-      reason: "the key is not bound to an IP",
+      reason: "密钥没有绑定 IP",
     });
-    expect(t.alerts.at(-1)).toMatch("refused by the venue: the key is not bound to an IP");
+    expect(t.alerts.at(-1)).toMatch("复查未通过，已停用：密钥没有绑定 IP");
   });
 });

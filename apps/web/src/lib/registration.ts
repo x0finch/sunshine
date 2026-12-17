@@ -5,7 +5,7 @@
 // of one subaccount. Format: contracts/schemas/registration.v3.schema.json.
 import type { Env } from "./env";
 import { itemHash } from "./item-hash";
-import type { Manifest } from "./manifest";
+import { isSource, type AnyManifest, type Manifest } from "./manifest";
 
 export interface Enable {
   id: string;
@@ -66,12 +66,14 @@ export interface EnableKeys {
  * and the manifest has no say in them. Not built unless both keys are of one subaccount.
  */
 export async function buildEnable(
-  manifest: Manifest,
+  manifest: AnyManifest,
   itemPublicKey: string | null,
   env: Env,
   keys: EnableKeys,
   fresh: Fresh = {},
 ): Promise<Enable> {
+  // A registration carries a strategy's manifest only; a data source has an enable of its own.
+  if (isSource(manifest)) throw new Error("数据源不能按策略启用");
   if (itemPublicKey === null) throw new Error("进程管理器尚未生成该策略的订单签名密钥");
   const uid = keys.trade.uid;
   if (uid === null || keys.read.uid !== uid) throw new Error("两把密钥须属于同一个子账户");

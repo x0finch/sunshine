@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://sunshine.local/contracts/order_request.schema.json",
   "title": "Order request of a hosted or remote strategy",
-  "description": "What a strategy's code (hosted) or agent (remote, over MCP) sends. It is not signed and carries no nonce: the strategy's trusted process turns it into an OrderIntent for the strategy's OrderRouter, so it passes the same gate, and the item is made and signed on the service as for any strategy. Only a wire format: the request is not stored. Its request_id goes into the item, and a second item of the same strategy with the same request_id is refused by the item store and by the signer, so a request is never placed twice.",
+  "description": "What a strategy's code (hosted) or agent (remote, over MCP) sends. It is not signed and carries no nonce: the strategy's trusted process turns it into an OrderIntent for the strategy's OrderRouter, so it takes the same path, and the item is made and signed on the service as for any strategy. Only a wire format: the request is not stored. Its request_id goes into the item, and a second item of the same strategy with the same request_id is refused by the item store and by the signer, so a request is never placed twice.",
   "type": "object",
   "additionalProperties": false,
   "required": ["version", "type", "strategy", "request_id", "action"],

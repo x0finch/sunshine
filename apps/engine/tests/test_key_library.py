@@ -220,7 +220,7 @@ def remove_request(kid: str = READ_KEY_ID, nonce: str = "f" * 32) -> dict[str, A
 def test_an_added_read_only_key_is_held_and_reported_with_the_venues_labels() -> None:
     s = supervisor()
     s.ask(READ_ADD["request"])
-    # No strategy changes: nothing hands a library key to a strategy process.
+    # Adding a key to the library leaves no key request of a strategy.
     s.intake.tick()
     assert s.requests.items == []
     held = s.held_key()
@@ -245,11 +245,11 @@ def test_an_added_read_only_key_is_held_and_reported_with_the_venues_labels() ->
 
 
 REFUSALS = {
-    "a main account's key": ("448800", "read_only", "the key is a main account's key"),
-    "a key that can trade": ("448811", "read_only,trade", "the key can trade"),
-    "a key that can withdraw": ("448811", "read_only,withdraw", "the key can withdraw"),
-    "a key that is not read-only": ("448811", "", "the key is not read-only"),
-    "a venue that does not answer": ("448811", None, "OKX did not answer the key check"),
+    "a main account's key": ("448800", "read_only", "密钥是主账户的"),
+    "a key that can trade": ("448811", "read_only,trade", "密钥可以交易"),
+    "a key that can withdraw": ("448811", "read_only,withdraw", "密钥可以提币"),
+    "a key that is not read-only": ("448811", "", "密钥不是只读的"),
+    "a venue that does not answer": ("448811", None, "OKX 没有应答密钥检查"),
 }
 
 
@@ -272,7 +272,6 @@ def test_a_key_the_venue_does_not_call_a_subaccounts_read_only_key_is_not_held(c
         assert status["reported"]["is_main"] is (uid == "448800")
     assert len(s.alerts) == 1 and reason in s.alerts[0]
     assert READ_ADD["opened"]["secret"] not in s.alerts[0] + json.dumps(status)
-    # Not a key request for a strategy's slot: nothing for the key page's refusal list.
 
 
 def test_an_envelope_holding_another_key_than_the_signed_id_is_not_held() -> None:
@@ -302,7 +301,7 @@ def test_an_add_the_passkey_did_not_approve_in_time_is_not_held(change: str) -> 
     s.intake.tick()
     assert s.held_key() is None
     status = s.status()
-    reason = "expired" if change == "expired" else "passkey did not verify"
+    reason = "已过期" if change == "expired" else "通行密钥验证不通过"
     assert status is not None and (status["state"], status["reason"]) == ("refused", reason)
     assert s.venue.asked == []
     assert len(s.alerts) == 1
@@ -329,7 +328,7 @@ def test_a_remove_takes_the_key_away_and_a_replayed_add_does_not_bring_it_back()
     assert s.held_key() is None
     status = s.status()
     assert status is not None
-    assert (status["state"], status["reason"]) == ("refused", "request already used")
+    assert (status["state"], status["reason"]) == ("refused", "请求已用过")
     # A replayed remove after a new add leaves the new add's key where it is.
     again = add_request(READ_ADD["opened"]["apiKey"])
     s.ask(again)
@@ -423,7 +422,7 @@ def test_a_venue_answer_the_status_cannot_show_is_refused() -> None:
     assert s.held_key() is None
     status = s.status()
     assert status is not None and library_status_problems(status) == []
-    assert status["reason"] == "OKX's answer about the key does not fit the status contract"
+    assert status["reason"] == "OKX 对这把密钥的应答无法显示"
     assert status["reported"] is None
 
 
@@ -439,7 +438,7 @@ def test_a_key_okx_says_cannot_be_used_is_refused_and_the_add_is_used_up() -> No
     s.ask(READ_ADD["request"])
     s.intake.tick()
     assert s.held_key() is None
-    assert s.status()["reason"] == "request already used"  # type: ignore[index]
+    assert s.status()["reason"] == "请求已用过"  # type: ignore[index]
 
 
 def test_an_add_okx_did_not_answer_for_is_not_used_up() -> None:
@@ -461,7 +460,7 @@ def test_an_add_or_remove_that_expires_more_than_15_minutes_ahead_is_refused() -
     s.ask(far)
     s.intake.tick()
     assert s.held_key() is None
-    assert s.status()["reason"] == "expires too late"  # type: ignore[index]
+    assert s.status()["reason"] == "有效期过长"  # type: ignore[index]
     assert s.venue.asked == []
     s.ask(READ_ADD["request"])
     s.intake.tick()
@@ -472,4 +471,4 @@ def test_an_add_or_remove_that_expires_more_than_15_minutes_ahead_is_refused() -
     s.ask(late)
     s.intake.tick()
     assert s.held_key() is not None
-    assert "expires too late" in s.alerts[-1]
+    assert s.alerts[-1].endswith("\n有效期过长")

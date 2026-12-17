@@ -28,7 +28,7 @@ import { createMcpEndpoint } from "@/lib/server/mcp/handler";
 import { createLimits } from "@/lib/server/mcp/limits";
 import { ConsoleService } from "@/lib/server/service";
 import { PgConsoleTables } from "@/lib/server/tables";
-import { remote } from "./helpers/agent-reads.ts";
+import { BUNDLE, hashOf, remote, source } from "./helpers/agent-reads.ts";
 import {
   agentStrategy,
   asAdmin,
@@ -45,10 +45,12 @@ const EXPECTED_TOOLS = [
   "get_code_bundle",
   "get_manifest",
   "get_order_request",
+  "get_report",
   "get_strategy",
   "list_order_requests",
   "list_strategies",
   "request_enable",
+  "submit_card",
   "submit_code_bundle",
   "submit_manifest",
   "submit_order_request",
@@ -461,7 +463,7 @@ describe("an identity that is no longer good", () => {
     const a = await identity();
     await revokeIdentity(HUMAN, a.id);
 
-    await expect(renewToken(HUMAN, a.id)).rejects.toThrow("revoked");
+    await expect(renewToken(HUMAN, a.id)).rejects.toThrow("没有这个 Agent，或它已吊销");
   });
 
   test("is refused without a token, with a made-up token, and with the token in the address", async () => {
@@ -771,6 +773,175 @@ describe("what the human rejected on the approvals page", () => {
   });
 });
 
+describe("a data source and the dashboard, over MCP (2026-12-17)", () => {
+  const card = (id: string, source: string) => ({
+    version: 1,
+    type: "dashboard_card",
+    id,
+    title: "隐含波动率",
+    source,
+    view: { kind: "line", metric: "隐含波动率", days: 30 },
+  });
+  const said = (value: number) => ({
+    version: 1,
+    summary: "领口报价 3 组",
+    metrics: [{ name: "隐含波动率", value, kind: "percent" }],
+  });
+
+  test("an agent reads what its own strategy reported and the reports kept of it, and no other's", async () => {
+    const url = await endpoint();
+    const a = await identity();
+    const b = await identity();
+    await agentStrategy(store.mainAdmin, { id: "Reads-1", agent: a.id });
+    await agentStrategy(store.mainAdmin, { id: "Reads-2", agent: b.id });
+    await sql.query(
+      "INSERT INTO strategy_reports (strategy, report, made_at) VALUES ('Reads-1', $1, now())",
+      [JSON.stringify(said(0.52))],
+    );
+    await sql.query(
+      "INSERT INTO strategy_report_history (strategy, made_at, report) VALUES " +
+        "('Reads-1', now() - interval '2 days', $1), ('Reads-1', now() - interval '20 days', $2)",
+      [JSON.stringify(said(0.5)), JSON.stringify(said(0.4))],
+    );
+    const client = await connect(url, a.token);
+
+    const week = JSON.parse(
+      textOf(await client.callTool({ name: "get_report", arguments: { strategy: "Reads-1" } })),
+    );
+    expect(week).toMatchObject({ strategy: "Reads-1", report: said(0.52), days: 7 });
+    expect(week.made_at).toEqual(expect.any(String));
+    expect(week.history.map((h: { report: unknown }) => h.report)).toEqual([said(0.5)]);
+    const month = JSON.parse(
+      textOf(
+        await client.callTool({ name: "get_report", arguments: { strategy: "Reads-1", days: 30 } }),
+      ),
+    );
+    expect(month.history.map((h: { report: unknown }) => h.report)).toEqual([said(0.4), said(0.5)]);
+
+    const theirs = await client.callTool({
+      name: "get_report",
+      arguments: { strategy: "Reads-2" },
+    });
+    expect(theirs.isError).toBe(true);
+    expect(textOf(theirs)).toContain("not found: Reads-2");
+    const far = await client.callTool({
+      name: "get_report",
+      arguments: { strategy: "Reads-1", days: 91 },
+    });
+    expect(far.isError).toBe(true);
+    expect(calls.filter((c) => c.method === "agentReport").map((c) => c.args)).toEqual([
+      ["Reads-1", undefined],
+      ["Reads-1", 30],
+      ["Reads-2", undefined],
+    ]);
+    expect((await audit(a.id)).filter((r) => r.tool === "get_report").map((r) => r.status)).toEqual(
+      ["ok", "ok", "refused_404", "rejected"],
+    );
+  });
+
+  test("an agent proposes a card over its own source; it is only proposed until a human shows it", async () => {
+    const url = await endpoint();
+    const a = await identity();
+    const b = await identity();
+    await agentStrategy(store.mainAdmin, { id: "Cards-1", agent: a.id });
+    await agentStrategy(store.mainAdmin, { id: "Cards-2", agent: b.id });
+    const client = await connect(url, a.token);
+
+    const stored = await client.callTool({
+      name: "submit_card",
+      arguments: { card: card("iv-line", "Cards-1") },
+    });
+    expect(JSON.parse(textOf(stored))).toEqual({ id: "iv-line", status: "proposed" });
+    expect(
+      (
+        await sql.query(
+          "SELECT source, submitted_by, shown_at FROM web.dashboard_card WHERE id = 'iv-line'",
+        )
+      ).rows,
+    ).toEqual([{ source: "Cards-1", submitted_by: a.id, shown_at: null }]);
+
+    const theirs = await client.callTool({
+      name: "submit_card",
+      arguments: { card: card("iv-theirs", "Cards-2") },
+    });
+    expect(theirs.isError).toBe(true);
+    expect(textOf(theirs)).toContain("not found: Cards-2");
+    const wrong = await client.callTool({
+      name: "submit_card",
+      arguments: { card: { ...card("iv-bar", "Cards-1"), view: { kind: "bar" } } },
+    });
+    expect(textOf(wrong)).toContain("not a card: ");
+    expect(
+      (await sql.query("SELECT id FROM web.dashboard_card WHERE id IN ('iv-theirs', 'iv-bar')"))
+        .rows,
+    ).toEqual([]);
+
+    const rows = (await audit(a.id)).filter((r) => r.tool === "submit_card");
+    expect(rows.map((r) => r.status)).toEqual(["ok", "refused_404", "refused_400"]);
+    expect(rows[0].summary).toMatchObject({ card: { id: "iv-line", type: "dashboard_card" } });
+    // The title is free text: the log keeps its hash, not its words.
+    expect(JSON.stringify(rows)).not.toContain("隐含波动率");
+  });
+
+  test("a read-only token reads a report and cannot propose a card; neither tool shows or removes one", async () => {
+    const url = await endpoint();
+    const a = await identity(["read"]);
+    await agentStrategy(store.mainAdmin, { id: "Cards-3", agent: a.id });
+
+    expect((await post(url, a.token, "get_report", { strategy: "Cards-3" })).status).toBe(200);
+    expect(
+      (await post(url, a.token, "submit_card", { card: card("iv-ro", "Cards-3") })).status,
+    ).toBe(403);
+    const proposer = await identity(["propose"]);
+    expect((await post(url, proposer.token, "get_report", { strategy: "Cards-3" })).status).toBe(
+      403,
+    );
+
+    const { tools } = await (await connect(url, a.token)).listTools();
+    expect(tools.map((t) => t.name).filter((n) => /show|remove|confirm/i.test(n))).toEqual([]);
+    const described = (name: string) => tools.find((t) => t.name === name)?.description ?? "";
+    expect(described("submit_card")).toContain(
+      "a human decides on the console whether the card is shown",
+    );
+    expect(described("submit_manifest")).toContain("A data source's manifest is taken here too");
+    const manifest = String(
+      (
+        tools.find((t) => t.name === "submit_manifest")?.inputSchema?.properties?.manifest as
+          | { description?: string }
+          | undefined
+      )?.description,
+    );
+    for (const field of ["source_manifest", "run", "every_secs", "max_age_secs", "read_key"]) {
+      expect(manifest).toContain(`"${field}"`);
+    }
+  });
+
+  test("a source manifest is stored like a strategy's and listed as a source", async () => {
+    const url = await endpoint();
+    const a = await identity();
+    const client = await connect(url, a.token);
+    const manifest = source({ id: "Source-Mcp-1" });
+    await client.callTool({ name: "submit_code_bundle", arguments: { bundle: BUNDLE } });
+
+    const stored = await client.callTool({ name: "submit_manifest", arguments: { manifest } });
+    expect(JSON.parse(textOf(stored))).toMatchObject({ hash: hashOf(manifest) });
+    const listed = JSON.parse(
+      textOf(await client.callTool({ name: "list_strategies", arguments: {} })),
+    );
+    expect(listed).toEqual([
+      expect.objectContaining({ id: "Source-Mcp-1", source: true, enabled: false, readKey: null }),
+    ]);
+    const asked = await client.callTool({
+      name: "request_enable",
+      arguments: { strategy: "Source-Mcp-1", manifest: hashOf(manifest) },
+    });
+    expect(asked.isError).not.toBe(true);
+    expect(
+      (await sql.query("SELECT enabled FROM strategies WHERE id = 'Source-Mcp-1'")).rows,
+    ).toEqual([{ enabled: false }]);
+  });
+});
+
 describe("what the console refuses", () => {
   test("reaches the agent with the reason", async () => {
     const url = await endpoint();
@@ -1053,19 +1224,19 @@ describe("the console around the endpoint", () => {
       .name;
 
     await expect(createIdentity(HUMAN, { name: "n1", scopes: [], days: 30 })).rejects.toThrow(
-      "scopes",
+      "权限须从 read、propose、trade 中选至少一项",
     );
     await expect(
       createIdentity(HUMAN, { name: "n2", scopes: ["read", "approve"], days: 30 }),
-    ).rejects.toThrow("scopes");
+    ).rejects.toThrow("权限须从 read、propose、trade 中选至少一项");
     await expect(
       createIdentity(HUMAN, { name: taken, scopes: ["read"], days: 30 }),
-    ).rejects.toThrow("name");
+    ).rejects.toThrow(`名称 ${taken} 已被别的 Agent 用过`);
     await expect(createIdentity(HUMAN, { name: "n3", scopes: ["read"], days: 0 })).rejects.toThrow(
-      "expiry",
+      "有效期须为 1 到 365 的整数天数",
     );
     await expect(
       createIdentity(HUMAN, { name: "n4", scopes: ["read"], days: 366 }),
-    ).rejects.toThrow("expiry");
+    ).rejects.toThrow("有效期须为 1 到 365 的整数天数");
   });
 });

@@ -10,7 +10,7 @@ const TONE: Record<Tone, string> = {
 };
 
 /**
- * A run state as words (#72 design): plain text, in the warning or loss colour only when the
+ * A run state as words: plain text, in the warning or loss colour only when the
  * human has something to look at; a strategy that runs normally is plain foreground.
  */
 export function StateWord(props: { tone: Tone; children: string; className?: string }) {

@@ -1,4 +1,4 @@
-// Epic #40, D11: the item is the one record of an order, and a request becomes one item at
+// The item is the one record of an order, and a request becomes one item at
 // most. An item carries its strategy's request_id; the signer refuses a second item
 // of the same strategy with the same one, from its own database, whatever the item store let in.
 import { generateKeyPairSync } from "node:crypto";
@@ -91,7 +91,7 @@ describe("an item's request id", () => {
     await s.tick();
     expect(await w.waiting(first)).toBe(true);
     expect(w.statuses(second)).toEqual(["rejected"]);
-    expect(detail(second)).toBe(`request id req-0001 was used before, by item ${first}`);
+    expect(detail(second)).toBe(`请求编号 req-0001 已被订单 ${first} 用过`);
 
     w.approve(first);
     w.approve(second);
@@ -114,7 +114,7 @@ describe("an item's request id", () => {
     const second = open("req-0001", { price: "0.0156" });
     await again.tick();
     expect(w.statuses(second)).toEqual(["rejected"]);
-    expect(detail(second)).toBe(`request id req-0001 was used before, by item ${first}`);
+    expect(detail(second)).toBe(`请求编号 req-0001 已被订单 ${first} 用过`);
     expect(w.venue.placed()).toEqual([`place ${clientOrderId(first)} sell 1@0.0155`]);
   });
 
@@ -131,13 +131,13 @@ describe("an item's request id", () => {
     w.db = await freshStateDb();
     const again = w.signer();
     await again.start();
-    expect(again.tightenOnly).toMatch(/lost/);
+    expect(again.tightenOnly).toBe("签名机本地存储丢失");
     await again.tick();
     // A close reduces risk, so tighten-only would let it through: only its request id refuses it.
     const close = submit("req-0001", { kind: "close", order: order({ size: "1", side: "buy" }) });
     await again.tick();
     expect(w.statuses(close)).toEqual(["rejected"]);
-    expect(detail(close)).toBe(`request id req-0001 was used before, by item ${first}`);
+    expect(detail(close)).toBe(`请求编号 req-0001 已被订单 ${first} 用过`);
   });
 
   it("takes the strategy's next item, with a request id of its own, after refusing one", async () => {
@@ -154,10 +154,10 @@ describe("an item's request id", () => {
     const s = await live(HOSTED);
     const uncovered = submit("req-0001", { kind: "close", order: order({ side: "buy" }) });
     await s.tick();
-    expect(detail(uncovered)).toMatch(/a close must reduce a position/);
+    expect(detail(uncovered)).toMatch(/^平仓单必须减仓：/);
     const retry = open("req-0001");
     await s.tick();
-    expect(detail(retry)).toBe(`request id req-0001 was used before, by item ${uncovered}`);
+    expect(detail(retry)).toBe(`请求编号 req-0001 已被订单 ${uncovered} 用过`);
   });
 
   it("does not let a record that fails its signature use a request id up", async () => {
@@ -190,7 +190,7 @@ describe("an item's request id", () => {
     await s.tick();
     const reusing = submit("req-0001", { kind: "cancel", parent: first });
     await s.tick();
-    expect(detail(reusing)).toBe(`request id req-0001 was used before, by item ${first}`);
+    expect(detail(reusing)).toBe(`请求编号 req-0001 已被订单 ${first} 用过`);
     expect(w.statuses(first)).toEqual(["accepted", "sent"]);
 
     const cancel = submit("req-0002", { kind: "cancel", parent: first });
@@ -233,7 +233,7 @@ describe("an item's request id", () => {
     w.store.addItem(sealed);
     await s.tick();
     expect(w.statuses(sealed.id)).toEqual(["rejected"]);
-    expect(detail(sealed.id)).toMatch(/^schema: .*request_id/);
+    expect(detail(sealed.id)).toMatch(/^格式不对：.*request_id/);
   });
 
   it("leaves version 1 items, which have none, as they were", async () => {

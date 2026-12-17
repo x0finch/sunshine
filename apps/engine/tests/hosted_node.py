@@ -29,10 +29,13 @@ INTERFACE = Path(sunshine.__file__).resolve().parent
 # path, and the platform interface is found in a directory of its own.
 ISOLATED = """
 import runpy, sys
-source, interface = sys.argv[1:3]
+source, interface, runner = sys.argv[1:4]
 sys.path[:] = [p for p in sys.path if p != source] + [interface]
-del sys.argv[1:3]
-runpy.run_module("sunshine.runner", run_name="__main__", alter_sys=True)
+if runner == "sunshine.source":
+    # A data source runs no node: with the framework there to import or not, it runs the same.
+    sys.modules["nautilus_trader"] = None
+del sys.argv[1:4]
+runpy.run_module(runner, run_name="__main__", alter_sys=True)
 """
 START_SECS = 60.0
 
@@ -101,6 +104,7 @@ class Scripted(Strategy):
             self._instrument.make_qty(Decimal(step["size"])),
             self._instrument.make_price(Decimal(step["price"])),
             time_in_force=TimeInForce.GTC,
+            reduce_only=bool(step.get("reduce_only")),
         )
 
     def _step(self, _event):
@@ -188,7 +192,18 @@ class Scripted(Strategy):
 """
 
 
+# The same strategy, declaring what it trades: its orders open unless they are reduce-only.
+DECLARED = SCRIPTED.replace(
+    "class Scripted(Strategy):",
+    "class Scripted(Strategy):\n"
+    "    INTERFACE_VERSION = 2\n"
+    "    MARKET = __import__('sunshine').Market(['SWAP'], ['BTC-USD'], 'BTC')\n",
+)
+
+
 class HostedNode:
+    runner = "sunshine.runner"
+
     def __init__(
         self,
         directory: Path,
@@ -216,7 +231,15 @@ class HostedNode:
         self._lines: queue.Queue[str | None] = queue.Queue()
         self.output: list[str] = []
         self._process = subprocess.Popen(
-            [sys.executable, "-I", "-c", ISOLATED, str(INTERFACE.parent), str(interface)],
+            [
+                sys.executable,
+                "-I",
+                "-c",
+                ISOLATED,
+                str(INTERFACE.parent),
+                str(interface),
+                self.runner,
+            ],
             env={
                 "PATH": os.environ["PATH"],
                 "HOSTED_SANDBOX": str(directory),

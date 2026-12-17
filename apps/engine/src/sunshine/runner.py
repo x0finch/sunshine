@@ -1,9 +1,9 @@
 """Runs a hosted strategy's code, inside its confinement (`arb.supervisor.sandbox`).
 
 It is part of the platform interface, so nothing it imports is hidden from it there: the
-framework, the standard library and this package. What the node needs to know of the platform
-(the venue, and the option families it loads) the supervisor hands it as `HOSTED_VENUE` and
-`HOSTED_FAMILIES`.
+framework, the standard library and this package. What the node loads is what the strategy
+declares as its `sunshine.Market`; for one that declares none, the options and the perpetual
+of the families the supervisor hands it as `HOSTED_FAMILIES`.
 
 The code is a NautilusTrader strategy: the bundle's entry `module:Class` names a `Strategy`
 subclass, and `module:ClassConfig` its `StrategyConfig`, built from the approved settings.
@@ -12,7 +12,7 @@ the framework's subscriptions, instruments, clock, timers, cache and portfolio.
 
 What the node can reach is what the confinement leaves:
 - market data: the OKX data client, with the strategy's read-only key (OKX_API_*), through
-  the egress proxy, which opens tunnels to the manifest's hosts only;
+  the egress proxy, which opens tunnels only to OKX's hosts and those the manifest declares;
 - orders: one execution client (`exec_client`), which turns every order command into an
   order request to the warden. The `OrderRouter` and the item key are there.
 It has no trading client, no item key, no database and no other network.
@@ -45,9 +45,12 @@ from nautilus_trader.config import LoggerConfig
 from nautilus_trader.live import LiveNode
 from nautilus_trader.model import TraderId
 
-from sunshine.commands import Commands, Panel
+from sunshine import Market
+from sunshine.commands import Commands
 from sunshine.exec_client import CLIENT_NAME, WardenExecConfig, WardenExecutionClientFactory
+from sunshine.panel import Panel
 from sunshine.relay import Relay
+from sunshine.source import entry_class
 
 SANDBOX = Path(os.environ.get("HOSTED_SANDBOX", "/sandbox"))
 CONNECT_TIMEOUT_SECS = 60
@@ -65,12 +68,21 @@ def config_path(entry: str) -> str:
     return f"{entry}Config"
 
 
+def strategy_class(entry: str) -> Any:
+    return entry_class(entry)
+
+
+def declared_market(cls: Any) -> Market | None:
+    market = getattr(cls, "MARKET", None)
+    if market is not None and not isinstance(market, Market):
+        raise SystemExit(f"{cls.__name__}.MARKET must be a sunshine.Market")
+    return market
+
+
 def load_strategy(entry: str, settings: dict[str, Any]) -> Any:
-    """The entry's strategy, configured by its config class from the bundle's settings."""
-    module_name, class_name = entry.split(":")
-    module = importlib.import_module(module_name)
-    config_class = getattr(module, config_path(entry).split(":")[1])
-    return getattr(module, class_name)(config_class(**settings))
+    module_name = entry.split(":")[0]
+    config_class = getattr(importlib.import_module(module_name), config_path(entry).split(":")[1])
+    return strategy_class(entry)(config_class(**settings))
 
 
 def build_node(
@@ -80,7 +92,15 @@ def build_node(
     environment: str,
     proxy_url: str,
     ws_url: str | None = None,
+    market: Market | None = None,
 ) -> LiveNode:
+    # Without a declared market: the options, and the inverse perpetual, which gives the
+    # family's index stream an instrument id.
+    types = (
+        [OKXInstrumentType.OPTION, OKXInstrumentType.SWAP]
+        if market is None
+        else [getattr(OKXInstrumentType, t) for t in market.instrument_types]
+    )
     okx = OKXEnvironment.LIVE if environment == "live" else OKXEnvironment.DEMO
     return (
         LiveNode.builder(f"HOSTED-{strategy}", TraderId(f"HOSTED-{strategy}"), Environment.LIVE)
@@ -93,9 +113,8 @@ def build_node(
             None,
             OKXDataClientFactory(),
             OKXDataClientConfig(
-                # The inverse perpetual gives the family's index stream an instrument id.
-                instrument_types=[OKXInstrumentType.OPTION, OKXInstrumentType.SWAP],
-                instrument_families=families,
+                instrument_types=types,
+                instrument_families=families if market is None else list(market.families),
                 environment=okx,
                 proxy_url=proxy_url,
                 base_url_ws_public=f"{ws_url}/ws/v5/public" if ws_url else None,
@@ -109,6 +128,7 @@ def build_node(
                 strategy=strategy,
                 socket=str(SANDBOX / "sock" / "orders.sock"),
                 venue=venue,
+                currency=None if market is None else market.currency,
             ),
         )
         .build()
@@ -123,6 +143,8 @@ def main() -> None:
     proxy_url = f"http://127.0.0.1:{port}"
     # For the code's own HTTPS (urllib, httpx, websockets read these): the same one way out.
     os.environ["HTTPS_PROXY"] = os.environ["https_proxy"] = proxy_url
+    # Appended, so the bundle cannot replace a module the runner itself uses.
+    sys.path.append(str(SANDBOX / "code"))
     node = build_node(
         strategy,
         os.environ["HOSTED_VENUE"],
@@ -131,9 +153,8 @@ def main() -> None:
         proxy_url,
         # Set by the self-test and the tests only, for their stand-in venue (`fake_okx`).
         os.environ.get("HOSTED_OKX_WS_URL"),
+        declared_market(strategy_class(entry)),
     )
-    # Appended, so the bundle cannot replace a module the runner itself uses.
-    sys.path.append(str(SANDBOX / "code"))
     strategy_code = load_strategy(entry, settings)
     node.add_strategy(strategy_code)
     node.add_actor(Panel(Commands(strategy_code)))
