@@ -1327,7 +1327,8 @@ export class ConsoleService {
 
   async humanOrders(id: string): Promise<OrderView[]> {
     const s = STRATEGY_ID.test(id) ? await this.strategy(id) : null;
-    if (s === null) throw notFound(id);
+    // A data source places no order, so it has no order list to show, not an empty one.
+    if (s === null || (await this.sources()).has(s.id)) throw notFound(id);
     return this.recent(s.id);
   }
 

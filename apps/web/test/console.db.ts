@@ -2045,6 +2045,8 @@ describe("a data source (2026-12-17)", () => {
       );
     }
     expect(await items("SELECT 1 FROM command_requests WHERE strategy = $1", [s.id])).toEqual([]);
+    // Its orders page, reached by typing the address, is no page: the tab is not offered.
+    expect(await told(console_.humanOrders(s.id))).toBe(`找不到 ${s.id}`);
 
     const board = await console_.runBoard();
     expect(board.strategies.find((r) => r.id === s.id)).toMatchObject({ source: true });
@@ -2053,6 +2055,7 @@ describe("a data source (2026-12-17)", () => {
     await agentStrategy(store.mainAdmin, { id: strategy, agent: "agent-a" });
     await main("UPDATE strategies SET enabled = true WHERE id = $1", [strategy]);
     expect((await console_.commands(strategy)).source).toBe(false);
+    expect(await console_.humanOrders(strategy)).toEqual([]);
   });
 });
 
