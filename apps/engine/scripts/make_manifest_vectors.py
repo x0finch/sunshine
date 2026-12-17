@@ -65,6 +65,19 @@ def remote() -> dict[str, Any]:
     }
 
 
+def source() -> dict[str, Any]:
+    """A data source's manifest (make_source_vectors.py writes its vectors)."""
+    return {
+        "version": 1,
+        "type": "source_manifest",
+        "id": "Collars-001",
+        "title": "领口期权报价",
+        "description": "每五分钟读一次期权报价并列出当前可做的领口组合。",
+        "code": {"hash": body_hash(BUNDLE), "entry": "source:Source"},
+        "run": {"every_secs": 300},
+    }
+
+
 def changed(base: dict[str, Any], path: str, value: Any) -> dict[str, Any]:
     """A copy of base with path (a/b/0) set to value, or removed when value is ...."""
     out = copy.deepcopy(base)
@@ -270,6 +283,10 @@ def registrations(key: Ed25519PrivateKey) -> dict[str, Any]:
             invalid("a disable naming an environment", reg(disable | {"env": "demo"})),
             invalid("a disable carrying a manifest", reg(disable | {"manifest": h})),
             invalid("version 2", reg(changed(enable, "version", 2))),
+            invalid(
+                "an enable carrying a data source's manifest",
+                reg(enable | {"strategy": source()["id"], "manifest": source()}),
+            ),
         ],
         "held": [
             {

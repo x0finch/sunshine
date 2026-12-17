@@ -1,5 +1,5 @@
-"""Checks for the contract records: manifest, code bundle, registration, order request, resume,
-and the key library's records.
+"""Checks for the contract records: manifest, source manifest, code bundle, registration, order
+request, resume, and the key library's records.
 
 Each check is the schema plus the rules a schema cannot express. The signer and the console
 run the same rules in TypeScript; /contracts/vectors keeps the three in step.
@@ -69,6 +69,16 @@ def manifest_problems(manifest: Any) -> list[str]:
 def is_hosted(manifest: Mapping[str, Any]) -> bool:
     """A manifest with code runs on the service; one without is a remote strategy's."""
     return "code" in manifest
+
+
+def source_manifest_problems(manifest: Any) -> list[str]:
+    """Empty when a data source's manifest is approvable as far as its own text goes."""
+    return _schema_problems("source_manifest", manifest)
+
+
+def is_source(manifest: Mapping[str, Any]) -> bool:
+    """A data source's manifest: its code only reads and reports, and never trades."""
+    return manifest.get("type") == "source_manifest"
 
 
 def bundle_hash(bundle: Mapping[str, Any]) -> str:

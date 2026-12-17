@@ -15,6 +15,7 @@ from arb.items.contracts import (
     bundle_problems,
     command_request_problems,
     is_hosted,
+    is_source,
     key_id,
     library_key_problems,
     library_status_problems,
@@ -25,6 +26,7 @@ from arb.items.contracts import (
     registration_problems,
     report_problems,
     resume_problems,
+    source_manifest_problems,
     subaccount_uid_problem,
     validator,
 )
@@ -66,6 +68,38 @@ def test_a_manifest_with_code_is_hosted_and_names_the_vector_bundle() -> None:
     hosted, remote = (c["manifest"] for c in MANIFESTS["valid"][:2])
     assert is_hosted(hosted) and not is_hosted(remote)
     assert hosted["code"]["hash"] == BUNDLES["valid"][0]["hash"]
+
+
+SOURCES = load("source_manifest.json")
+
+
+@named(SOURCES["valid"])
+def test_a_valid_source_manifest_is_accepted_and_its_hash_reproduced(case: dict[str, Any]) -> None:
+    assert source_manifest_problems(case["manifest"]) == []
+    assert body_hash(case["manifest"]) == case["hash"]
+    assert is_source(case["manifest"])
+
+
+@named(SOURCES["invalid"])
+def test_an_invalid_source_manifest_is_refused(case: dict[str, Any]) -> None:
+    assert source_manifest_problems(case["record"]) != []
+    assert validator("source_manifest").is_valid(case["record"]) == (case["by"] == "code")
+
+
+def test_a_strategy_and_a_source_never_pass_as_each_other() -> None:
+    for case in MANIFESTS["valid"]:
+        assert not is_source(case["manifest"])
+        assert source_manifest_problems(case["manifest"]) != []
+    for case in SOURCES["valid"]:
+        assert manifest_problems(case["manifest"]) != []
+
+
+def test_a_registration_refuses_a_source_manifest_however_it_is_otherwise_right() -> None:
+    enable = REGISTRATIONS["valid"][0]["registration"]["body"]
+    for case in SOURCES["valid"]:
+        source = case["manifest"]
+        body = {**enable, "strategy": source["id"], "manifest": source}
+        assert registration_problems({"id": body_hash(body), "body": body}) != []
 
 
 def built(case: dict[str, Any]) -> Any:

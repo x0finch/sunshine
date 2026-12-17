@@ -616,6 +616,42 @@
           "expires_at": "2026-12-09T09:10:00Z"
         }
       }
+    },
+    {
+      "name": "an enable carrying a data source's manifest",
+      "by": "schema",
+      "record": {
+        "id": "33e5abc9015870ecbb64b29ff1ae0bbcaaef64690895b53e7836013b2976025e",
+        "body": {
+          "version": 3,
+          "type": "strategy_registration",
+          "action": "enable",
+          "strategy": "Collars-001",
+          "env": "demo",
+          "manifest": {
+            "version": 1,
+            "type": "source_manifest",
+            "id": "Collars-001",
+            "title": "领口期权报价",
+            "description": "每五分钟读一次期权报价并列出当前可做的领口组合。",
+            "code": {
+              "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
+              "entry": "source:Source"
+            },
+            "run": {
+              "every_secs": 300
+            }
+          },
+          "keys": {
+            "trade": "abababababababababababababababababababababababababababababababab",
+            "read": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+          },
+          "subaccount_uid": "448811",
+          "item_public_key": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+          "nonce": "0123456789abcdef0123456789abcdef",
+          "expires_at": "2026-12-09T09:10:00Z"
+        }
+      }
     }
   ],
   "held": [

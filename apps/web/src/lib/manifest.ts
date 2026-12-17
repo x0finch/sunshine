@@ -35,6 +35,38 @@ export function readManifest(body: unknown): Manifest | null {
   return r.success ? r.data : null;
 }
 
+const secs = (min: number) => z.number().int().min(min).max(86_400);
+
+// A data source's manifest (contracts/schemas/source_manifest.schema.json), read as strictly
+// as the contract: a page that takes what the supervisor refuses would have a human sign it.
+const sourceManifest = z.strictObject({
+  version: z.literal(1),
+  type: z.literal("source_manifest"),
+  id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/),
+  title: z.string().min(1).max(120),
+  description: z.string().max(4000),
+  code: z.strictObject({
+    hash,
+    entry: z
+      .string()
+      .max(128)
+      .regex(/^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*:[A-Za-z_][A-Za-z0-9_]*$/),
+    hosts: hosts.optional(),
+  }),
+  read_key: z.boolean().optional(),
+  run: z
+    .strictObject({ every_secs: secs(60).optional(), max_age_secs: secs(10).optional() })
+    .refine((r) => r.every_secs !== undefined || r.max_age_secs !== undefined),
+});
+
+export type SourceManifest = z.infer<typeof sourceManifest>;
+
+/** Null when the record is not a data source's manifest this page can show in full. */
+export function readSourceManifest(body: unknown): SourceManifest | null {
+  const r = sourceManifest.safeParse(body);
+  return r.success ? r.data : null;
+}
+
 /** A strategy with code runs on the service; one without sends its orders from elsewhere. */
 export const hosted = (m: Manifest): boolean => m.code !== undefined;
 

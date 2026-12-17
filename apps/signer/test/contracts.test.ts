@@ -6,6 +6,8 @@ import { bodyHash, clientOrderId, privateKeyFromSeedHex, seal } from "../src/cod
 import {
   bundleHash,
   bundleProblems,
+  isSource,
+  sourceManifestProblems,
   commandRequestProblems,
   panelProblems,
   reportProblems,
@@ -24,6 +26,7 @@ import {
   type CodeBundle,
   type LibraryKeyAdd,
   type Manifest,
+  type SourceManifest,
 } from "../src/contracts.ts";
 import { intakeKeyFromBase64, openEnvelope, type Envelope } from "../src/intake.ts";
 import { validator } from "../src/schema.ts";
@@ -62,6 +65,32 @@ describe("manifest", () => {
   it("names the bundle of the vectors", () => {
     const hosted = manifests.valid[0].manifest as Manifest;
     expect(hosted.code?.hash).toBe(bundles.valid[0].hash);
+  });
+});
+
+describe("source manifest", () => {
+  const sources = read("source_manifest.json");
+  const valid = sources.valid as { name: string; manifest: SourceManifest; hash: string }[];
+  it.each(valid)("accepts $name and reproduces its hash", (c) => {
+    expect(sourceManifestProblems(c.manifest)).toEqual([]);
+    expect(bodyHash({ ...c.manifest })).toBe(c.hash);
+    expect(isSource(c.manifest)).toBe(true);
+  });
+  it.each(sources.invalid as Invalid[])("refuses $name", (c) => {
+    expect(sourceManifestProblems(c.record)).not.toEqual([]);
+    expect(schemaAccepts.source_manifest(c.record)).toBe(c.by === "code");
+  });
+  it("and a strategy manifest never pass as each other", () => {
+    for (const c of manifests.valid as { manifest: Manifest }[]) {
+      expect(isSource(c.manifest)).toBe(false);
+      expect(sourceManifestProblems(c.manifest)).not.toEqual([]);
+    }
+    for (const c of valid) expect(manifestProblems(c.manifest)).not.toEqual([]);
+  });
+  it.each(valid)("is refused by a registration: $name", (c) => {
+    const enable = registrations.valid[0].registration.body;
+    const body = { ...enable, strategy: c.manifest.id, manifest: c.manifest };
+    expect(registrationProblems({ id: bodyHash(body), body })).not.toEqual([]);
   });
 });
 

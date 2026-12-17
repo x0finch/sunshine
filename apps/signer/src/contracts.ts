@@ -18,6 +18,20 @@ export interface Manifest {
   code?: { hash: string; entry: string; hosts?: string[] };
 }
 
+/** A data source's description (source_manifest.schema.json): code that only reads and reports. */
+export interface SourceManifest {
+  version: 1;
+  type: "source_manifest";
+  id: string;
+  title: string;
+  description: string;
+  code: { hash: string; entry: string; hosts?: string[] };
+  /** True when it is handed a read-only key, which its enable then names. */
+  read_key?: boolean;
+  /** At least one: read on this schedule, read again when looked at and older than this. */
+  run: { every_secs?: number; max_age_secs?: number };
+}
+
 export interface CodeBundle {
   version: 1;
   type: "code_bundle";
@@ -54,6 +68,7 @@ export interface Disable {
 export type RegistrationBody = Enable | Disable;
 
 const isManifestSchema = validator<Manifest>("manifest");
+const isSourceManifestSchema = validator<SourceManifest>("source_manifest");
 const isBundleSchema = validator<CodeBundle>("code_bundle");
 const isRegistrationSchema = validator<{ id: string; body: RegistrationBody }>("registration.v3");
 const isOrderRequestSchema = validator("order_request");
@@ -222,6 +237,14 @@ export function manifestProblems(m: unknown): string[] {
   return isManifestSchema(m) ? [] : [errors(isManifestSchema)];
 }
 
+/** Empty when a data source's manifest is approvable as far as its own text goes. */
+export function sourceManifestProblems(m: unknown): string[] {
+  return isSourceManifestSchema(m) ? [] : [errors(isSourceManifestSchema)];
+}
+
+/** A data source's manifest, told from a strategy's by its type. */
+export const isSource = (m: { type: string }): m is SourceManifest => m.type === "source_manifest";
+
 export function bundleProblems(b: unknown): string[] {
   if (!isBundleSchema(b)) return [errors(isBundleSchema)];
   const size = Object.values(b.files).reduce((n, t) => n + Buffer.byteLength(t, "utf8"), 0);
@@ -364,6 +387,7 @@ export function orderRequestProblems(r: unknown): string[] {
 /** The schema alone, for vectors that say which rules refuse a case. */
 export const schemaAccepts = {
   manifest: (m: unknown) => isManifestSchema(m),
+  source_manifest: (m: unknown) => isSourceManifestSchema(m),
   code_bundle: (b: unknown) => isBundleSchema(b),
   "registration.v3": (r: unknown) => isRegistrationSchema(r),
   resume: (r: unknown) => isResumeSchema(r),
