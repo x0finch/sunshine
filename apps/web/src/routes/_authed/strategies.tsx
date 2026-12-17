@@ -305,7 +305,7 @@ function StrategyTable(props: {
                       void navigate({ to: "/manifest/$hash", params: { hash: approved } })
                     }
                   >
-                    查看策略描述
+                    查看{s.source === true ? KIND.source : KIND.strategy}描述
                   </MenuItem>
                   {canTakeOff(a) && (
                     <>
@@ -382,7 +382,7 @@ function StrategyPanel(props: {
               params={{ hash: s.approvedManifest }}
               className={buttonVariants({ variant: "secondary", className: "whitespace-nowrap" })}
             >
-              查看策略描述
+              查看{s.source === true ? KIND.source : KIND.strategy}描述
             </Link>
             {canTakeOff(a) && (
               <Button

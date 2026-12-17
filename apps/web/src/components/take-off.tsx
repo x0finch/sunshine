@@ -58,8 +58,7 @@ export function TakeOffView(props: {
 }) {
   const { a, action } = props;
   const key = `off:${a.strategy.id}`;
-  const manifest = approvedOf(a);
-  const kind = manifest !== null && isSource(manifest) ? KIND.source : KIND.strategy;
+  const kind = a.strategy.source === true ? KIND.source : KIND.strategy;
   return (
     <DialogView
       title={`下线 ${a.strategy.name ?? a.strategy.id}`}
