@@ -8,7 +8,7 @@ import { KIND } from "./manifest";
 import { pendingRow } from "./pending-row";
 import { orderNo } from "./short-code";
 import type { HeldItem, RecentOrder } from "./server/tables";
-import type { Actor, Tone } from "./story";
+import { HOLDER_NAME, type Actor, type Tone } from "./story";
 import { versionApproval } from "./waiting";
 import { deriveApproval, LABEL, orderSigner, todo, type ApprovalState } from "./approval-state";
 import { KIND_WORD, SIDE_WORD } from "./run-board";
@@ -74,7 +74,9 @@ export function versionItems(
           ? `你已批准，${a.left} 秒内可撤销`
           : a.state === "closed"
             ? a.line
-            : LABEL[a.state];
+            : a.state === "refused" && one?.mode === "source"
+              ? `${HOLDER_NAME.supervisor}拒绝`
+              : LABEL[a.state];
     (todo(a) ? waiting : history).push({
       ...base,
       line,
