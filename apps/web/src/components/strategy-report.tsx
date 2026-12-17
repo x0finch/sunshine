@@ -85,24 +85,29 @@ function Detail(props: { parts: Piece[]; now: number }) {
   );
 }
 
+/** One named value of a report, read by its kind. */
+export function FigureValue(props: { figure: ReportFigure; now: number; signed?: boolean }) {
+  const v = valueText(props.figure, props.now, { signed: props.signed });
+  return (
+    <span
+      suppressHydrationWarning
+      title={v.exact}
+      className={props.signed ? changeTone(props.figure.value) : undefined}
+    >
+      {v.text}
+    </span>
+  );
+}
+
 /** Named values of a report, one to a line, each read by its kind. */
 export function Figures(props: { figures: ReportFigure[]; now: number; signed?: boolean }) {
   return (
     <dl className="flex flex-col gap-2">
-      {props.figures.map((f, i) => {
-        const v = valueText(f, props.now, { signed: props.signed });
-        return (
-          <Line key={`${f.name}${i}`} label={f.name} mono={f.kind !== "time"}>
-            <span
-              suppressHydrationWarning
-              title={v.exact}
-              className={props.signed ? changeTone(f.value) : undefined}
-            >
-              {v.text}
-            </span>
-          </Line>
-        );
-      })}
+      {props.figures.map((f, i) => (
+        <Line key={`${f.name}${i}`} label={f.name} mono={f.kind !== "time"}>
+          <FigureValue figure={f} now={props.now} signed={props.signed} />
+        </Line>
+      ))}
     </dl>
   );
 }

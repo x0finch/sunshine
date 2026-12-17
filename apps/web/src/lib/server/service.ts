@@ -7,6 +7,7 @@ import canonicalize from "canonicalize";
 import {
   bundleHash,
   bundleProblems,
+  cardProblems,
   isHosted,
   isSource,
   libraryKeyProblems,
@@ -20,6 +21,7 @@ import {
   sourceManifestProblems,
   subaccountUidProblem,
   type CodeBundle,
+  type DashboardCard,
   type LibraryKeyRequest,
   type Manifest,
   type RegistrationBody,
@@ -30,7 +32,7 @@ import {
   type SourceManifest,
 } from "@sunshine/signer/contracts";
 import { DEFAULT_PANEL, NO_PANEL } from "../commands.ts";
-import { TREND_DAYS, TREND_POINTS, figuresOf, type History } from "../dashboard.ts";
+import { HISTORY_DAYS, TREND_DAYS, TREND_POINTS, figuresOf, type History } from "../dashboard.ts";
 import { envOf, type Env } from "../env.ts";
 import type { Json } from "../json.ts";
 import type { LibraryKey } from "../library.ts";
@@ -42,6 +44,7 @@ import { stage } from "../requests.ts";
 import { live, unstored, type Lifecycle } from "../lifecycle.ts";
 import type {
   Assertion,
+  CardRow,
   ConsoleTables,
   OrderRequestRow,
   HeldItem,
@@ -111,6 +114,8 @@ export interface Limits {
   maxStrategies: number;
   maxStored: number;
   maxWaiting: number;
+  /** Dashboard cards of one agent that no human removed. */
+  maxCards: number;
 }
 
 export function limitsFromEnv(): Limits {
@@ -119,6 +124,7 @@ export function limitsFromEnv(): Limits {
     maxStrategies: n("AGENT_MAX_STRATEGIES", 20),
     maxStored: n("AGENT_MAX_STORED", 500),
     maxWaiting: n("AGENT_MAX_IN_FLIGHT_ORDERS", 4),
+    maxCards: n("AGENT_MAX_CARDS", 20),
   };
 }
 
@@ -1248,14 +1254,52 @@ export class ConsoleService {
           if (age !== undefined) maxAge[s.id] = age;
         }),
     );
-    const history = await Promise.all(strategies.map((s) => this.history(s.id, TREND_DAYS, now)));
+    const cards = (await this.t.cards()).filter((c) => cardProblems(c.card).length === 0);
+    const shown = cards.filter((c) => c.shownAt !== null);
+    // A trend's window is the card's own: each (source, days) is read once.
+    const windows = new Map(strategies.map((s) => [`${s.id} ${TREND_DAYS}`, [s.id, TREND_DAYS]]));
+    for (const c of shown) {
+      const view = (c.card as unknown as DashboardCard).view;
+      if (view.kind === "line" || view.kind === "sparkline")
+        windows.set(`${c.source} ${view.days}`, [c.source, view.days]);
+    }
+    const history = await Promise.all(
+      [...windows.values()].map(([id, days]) => this.history(id as string, days as number, now)),
+    );
+    const drawn = new Set([...enabled, ...shown.map((c) => c.source)]);
+    const names = await this.names();
+    const view = (c: CardRow) => ({
+      card: c.card as unknown as DashboardCard,
+      sourceName: names[c.source]?.name ?? c.source,
+      submittedBy: c.submittedBy,
+      createdAt: c.createdAt,
+    });
     return {
       strategies,
-      reports: board.reports.filter((r) => enabled.has(r.strategy)),
+      reports: board.reports.filter((r) => drawn.has(r.strategy)),
       maxAge,
       history,
+      cards: {
+        shown: shown.map(view),
+        proposed: cards.filter((c) => c.shownAt === null).map(view),
+      },
       now: board.now,
     };
+  }
+
+  /**
+   * A human's choice to show a proposed card or to remove one, proposed or shown. A card draws
+   * only what its source reported and moves nothing, so neither needs a passkey.
+   */
+  async showCard(id: unknown): Promise<void> {
+    if (typeof id !== "string" || !STRATEGY_ID.test(id)) throw notFound(String(id));
+    if (!(await this.t.showCard(id)))
+      throw bad("no proposed card of this id", "这张卡片不在待确认的卡片里");
+  }
+
+  async removeCard(id: unknown): Promise<void> {
+    if (typeof id !== "string" || !STRATEGY_ID.test(id)) throw notFound(String(id));
+    if (!(await this.t.removeCard(id))) throw bad("no card of this id", "这张卡片已不在看板上");
   }
 
   /** 刷新: asks a strategy for a new report. It moves nothing, so it needs no passkey. */
@@ -1296,6 +1340,53 @@ export class ConsoleService {
 
   async agentStrategy(agent: string, id: unknown) {
     return this.detail(await this.owned(id, agent));
+  }
+
+  /**
+   * What one of the agent's strategies or data sources last reported of itself, and the reports
+   * kept of it over the last `days`.
+   */
+  async agentReport(agent: string, id: unknown, days: unknown, now: Date = new Date()) {
+    const s = await this.owned(id, agent);
+    const n = days === undefined ? TREND_DAYS : days;
+    if (typeof n !== "number" || !Number.isInteger(n) || n < 1 || n > HISTORY_DAYS)
+      throw bad(`days: a whole number from 1 to ${HISTORY_DAYS}`);
+    const kept = (await this.t.reports()).find((r) => r.strategy === s.id);
+    const since = new Date(now.getTime() - n * 86_400_000);
+    return {
+      strategy: s.id,
+      report: kept?.report ?? null,
+      made_at: kept?.madeAt ?? null,
+      days: n,
+      history: (await this.t.reportHistory(s.id, since, TREND_POINTS)).map((h) => ({
+        made_at: h.madeAt,
+        report: h.report,
+      })),
+    };
+  }
+
+  /**
+   * An agent's proposal of a dashboard card over one of its own strategies or sources. Stored as
+   * proposed: the dashboard draws it only once a human chose to show it.
+   */
+  async submitCard(agent: string, payload: unknown): Promise<{ id: string; status: "proposed" }> {
+    const card = object(payload) ? payload.card : undefined;
+    const problems = cardProblems(card);
+    if (problems.length > 0) throw bad(`not a card: ${problems[0]}`);
+    const c = card as DashboardCard;
+    await this.owned(c.source, agent);
+    const mine = (await this.t.cards()).filter((x) => x.submittedBy === agent);
+    if (!mine.some((x) => x.id === c.id) && mine.length >= this.limits.maxCards) {
+      throw forbidden(
+        `this agent has ${this.limits.maxCards} cards, the most it may; ask a human to remove one or raise AGENT_MAX_CARDS`,
+      );
+    }
+    if (!(await this.t.proposeCard(c.id, c.source, c as unknown as Json, agent))) {
+      throw forbidden(
+        `card id ${c.id} is taken: it is another agent's, or a human is showing it and only they can remove it`,
+      );
+    }
+    return { id: c.id, status: "proposed" };
   }
 
   async agentManifest(agent: string, h: unknown): Promise<StoredManifest> {

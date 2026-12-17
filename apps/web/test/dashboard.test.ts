@@ -3,14 +3,20 @@
 // reading is older than its manifest allows is read again as the page opens.
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vite-plus/test";
-import type { Report } from "@sunshine/signer/contracts";
+import type { DashboardCard, Report } from "@sunshine/signer/contracts";
 import { NAV, TABS, UNDER_ME, sectionOf } from "@/components/shell";
 import {
+  MISSING,
   NO_CARDS,
+  PROPOSED_TITLE,
   TREND_DAYS,
+  VIEW_WORD,
   defaultCards,
+  donutShares,
+  drawCard,
   freshness,
   needsRefresh,
+  proposedLine,
   trendLabel,
   trendOf,
   type History,
@@ -182,6 +188,125 @@ describe("opening the dashboard", () => {
     expect(freshness("idle", { source: true, madeAt: null }, NOW)).toEqual({ text: "数据源自报" });
     expect(freshness("unanswered", card, NOW)).toEqual({ text: "数据源暂未回应" });
     expect(freshness("failed", card, NOW)).toEqual({ text: "未能发出刷新请求", bad: true });
+  });
+});
+
+describe("a card an agent proposed, once a human shows it", () => {
+  const VECTORS = JSON.parse(
+    readFileSync(new URL("../../../contracts/vectors/card.json", import.meta.url), "utf8"),
+  ) as { valid: { name: string; card: DashboardCard }[] };
+  const card = (name: string) => VECTORS.valid.find((v) => v.name === name)!.card;
+  const said = report({
+    metrics: [
+      { name: "最高年化", value: 0.228, kind: "percent" },
+      { name: "现货", value: 3, kind: "amount", unit: "BTC" },
+      { name: "期权", value: 1, kind: "amount", unit: "BTC" },
+    ],
+    pnl: [{ name: "账户权益", value: 10_500, kind: "amount", unit: "USDT" }],
+    positions: [
+      { instrument: "BTC-USD-270326-90000-P", side: "long", size: { value: 2, kind: "count" } },
+    ],
+    details: [{ format: "plain", text: "只做当周" }],
+  });
+  const kept = (days: number, name: string, values: number[]): History => ({
+    strategy: "Collars-001",
+    days,
+    samples: values.map((value, i) => ({
+      at: at((values.length - i) * 60),
+      figures: [{ name, value, kind: "amount" }],
+    })),
+  });
+
+  test("named figures show their latest values, and one the report lacks says 没有这个数据", () => {
+    expect(drawCard(card("named figures"), said, [])).toEqual({
+      kind: "figures",
+      rows: [
+        { name: "最高年化", figure: { name: "最高年化", value: 0.228, kind: "percent" } },
+        { name: "可做组合", figure: null },
+      ],
+    });
+    expect(MISSING).toBe("没有这个数据");
+  });
+
+  test("a line and a sparkline draw the metric over the card's own days, from metrics or profit", () => {
+    const history = [kept(30, "账户权益", [10_000, 10_200, 10_500]), kept(7, "账户权益", [1, 2])];
+    expect(drawCard(card("a line over 30 days"), said, history)).toEqual({
+      kind: "line",
+      metric: {
+        name: "账户权益",
+        figure: { name: "账户权益", value: 10_500, kind: "amount", unit: "USDT" },
+      },
+      days: 30,
+      trend: { values: [10_000, 10_200, 10_500], at: [at(180), at(120), at(60)] },
+    });
+    // No reading kept for that window yet: the latest value still shows.
+    expect(drawCard(card("a sparkline over a day"), said, history)).toMatchObject({
+      kind: "sparkline",
+      days: 1,
+      metric: { figure: { value: 0.228 } },
+      trend: { values: [] },
+    });
+    expect(drawCard(card("a line over 90 days"), report(), history)).toMatchObject({
+      metric: { name: "账户权益", figure: null },
+    });
+  });
+
+  test("a donut shares out the named figures the report carries above zero", () => {
+    const d = drawCard(card("a donut of two"), said, []);
+    expect(d).toMatchObject({ kind: "donut", rows: [{ name: "现货" }, { name: "期权" }] });
+    expect(d.kind === "donut" && donutShares(d.rows).map((f) => [f.name, f.value])).toEqual([
+      ["现货", 3],
+      ["期权", 1],
+    ]);
+    const lacking = drawCard(card("a donut of two"), report({ metrics: [said.metrics![1]] }), []);
+    expect(lacking.kind === "donut" && lacking.rows.map((r) => r.figure?.name ?? null)).toEqual([
+      "现货",
+      null,
+    ]);
+    expect(
+      donutShares([{ name: "亏损", figure: { name: "亏损", value: -2, kind: "amount" } }]),
+    ).toEqual([]);
+  });
+
+  test("positions and details are the report's own, and missing before any report", () => {
+    expect(drawCard(card("positions"), said, [])).toEqual({
+      kind: "positions",
+      positions: said.positions,
+    });
+    expect(drawCard(card("positions"), report(), [])).toEqual({ kind: "positions", positions: [] });
+    expect(drawCard(card("positions"), null, [])).toEqual({ kind: "positions", positions: null });
+    expect(drawCard(card("details"), said, [])).toEqual({ kind: "details", details: said.details });
+    expect(drawCard(card("details"), report(), [])).toEqual({ kind: "details", details: null });
+    expect(drawCard(card("named figures"), null, [])).toMatchObject({
+      rows: [{ figure: null }, { figure: null }],
+    });
+  });
+
+  test("a proposed card is listed under 待确认的卡片 with what it would draw and who proposed it", () => {
+    const stored = {
+      card: card("a line over 30 days"),
+      sourceName: "领口报价",
+      submittedBy: "agent-7",
+      agentName: "research-agent",
+      createdAt: at(5),
+    };
+    expect(PROPOSED_TITLE).toBe("待确认的卡片");
+    expect(proposedLine(stored)).toEqual({
+      id: "collars-apr",
+      title: "领口组合年化",
+      view: "折线图",
+      source: "领口报价",
+      by: "research-agent",
+    });
+    expect(proposedLine({ ...stored, agentName: null }).by).toBe("agent-7");
+    expect(VIEW_WORD).toEqual({
+      figures: "数值",
+      line: "折线图",
+      sparkline: "趋势线",
+      donut: "占比图",
+      positions: "持仓",
+      details: "说明",
+    });
   });
 });
 

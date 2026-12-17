@@ -194,6 +194,17 @@ export interface Rejection {
   at: string;
 }
 
+/** A dashboard card an agent proposed, as the console's schema keeps it. */
+export interface CardRow {
+  id: string;
+  source: string;
+  card: Json;
+  submittedBy: string;
+  createdAt: string;
+  /** When a human chose to show it; null while it is only proposed. */
+  shownAt: string | null;
+}
+
 export interface ConsoleTables {
   strategies(): Promise<StrategyRow[]>;
   createAgentStrategy(id: string, agent: string): Promise<void>;
@@ -306,6 +317,15 @@ export interface ConsoleTables {
   lifecycle(strategy: string): Promise<Lifecycle | null>;
   /** A human asked for a new report (刷新); it moves nothing, so it needs no passkey. */
   askReport(strategy: string): Promise<void>;
+  /** The cards no human removed, in the order they were proposed. */
+  cards(): Promise<CardRow[]>;
+  /**
+   * Stores a card as proposed. An id its agent already used is proposed afresh unless a human is
+   * showing it; false when the id is another agent's, or shown.
+   */
+  proposeCard(id: string, source: string, card: Json, agent: string): Promise<boolean>;
+  showCard(id: string): Promise<boolean>;
+  removeCard(id: string): Promise<boolean>;
   /**
    * The reports a strategy's warden kept since `since`, oldest first: at most `points`, the
    * latest of each equal stretch of the time, so a long history reads as fast as a short one.
@@ -1173,6 +1193,56 @@ export class PgConsoleTables implements ConsoleTables {
       [strategy, since, stretch],
     );
     return rows.map((r) => ({ madeAt: iso(r.made_at), report: r.report }));
+  }
+
+  async cards(): Promise<CardRow[]> {
+    const rows = await this.rows<{
+      id: string;
+      source: string;
+      card: Json;
+      submitted_by: string;
+      created_at: Date;
+      shown_at: Date | null;
+    }>(
+      "SELECT id, source, card, submitted_by, created_at, shown_at FROM web.dashboard_card " +
+        "WHERE removed_at IS NULL ORDER BY created_at, id",
+    );
+    return rows.map((r) => ({
+      id: r.id,
+      source: r.source,
+      card: r.card,
+      submittedBy: r.submitted_by,
+      createdAt: iso(r.created_at),
+      shownAt: r.shown_at === null ? null : iso(r.shown_at),
+    }));
+  }
+
+  async proposeCard(id: string, source: string, card: Json, agent: string): Promise<boolean> {
+    const { rowCount } = await this.main.query(
+      "INSERT INTO web.dashboard_card AS c (id, source, card, submitted_by) VALUES ($1, $2, $3, $4) " +
+        "ON CONFLICT (id) DO UPDATE SET source = EXCLUDED.source, card = EXCLUDED.card, " +
+        "created_at = now(), shown_at = NULL, removed_at = NULL " +
+        "WHERE c.submitted_by = EXCLUDED.submitted_by AND (c.shown_at IS NULL OR c.removed_at IS NOT NULL)",
+      [id, source, JSON.stringify(card), agent],
+    );
+    return rowCount === 1;
+  }
+
+  async showCard(id: string): Promise<boolean> {
+    const { rowCount } = await this.main.query(
+      "UPDATE web.dashboard_card SET shown_at = now() " +
+        "WHERE id = $1 AND shown_at IS NULL AND removed_at IS NULL",
+      [id],
+    );
+    return rowCount === 1;
+  }
+
+  async removeCard(id: string): Promise<boolean> {
+    const { rowCount } = await this.main.query(
+      "UPDATE web.dashboard_card SET removed_at = now() WHERE id = $1 AND removed_at IS NULL",
+      [id],
+    );
+    return rowCount === 1;
   }
 
   async recentOrders(limit: number, strategy?: string): Promise<RecentOrder[]> {

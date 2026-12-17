@@ -1,7 +1,14 @@
 // The dashboard (看板): one card for every enabled strategy and data source, drawn only from
 // what each reported of itself and from the history of its reports. The console computes
 // nothing of a strategy's: a trend is the reported values in the order they were reported.
-import type { Report, ReportFigure } from "@sunshine/signer/contracts";
+import type {
+  CardView,
+  DashboardCard,
+  Report,
+  ReportDetail,
+  ReportFigure,
+  ReportPosition,
+} from "@sunshine/signer/contracts";
 import { KIND } from "./manifest.ts";
 import { ASK_FAILED, knows, reportedBy, unanswered } from "./report.ts";
 import { runState, type RunRow } from "./run-board.ts";
@@ -9,6 +16,8 @@ import { runState, type RunRow } from "./run-board.ts";
 /** How far back a default card's trend looks, and how many readings one trend draws at most. */
 export const TREND_DAYS = 7;
 export const TREND_POINTS = 120;
+/** How long a warden keeps the reports it accepted. */
+export const HISTORY_DAYS = 90;
 
 export const UPDATING = "更新中";
 export const NO_CARDS = "还没有启用的策略或数据源";
@@ -137,3 +146,80 @@ export function freshness(
   if (asking === "unanswered") return { text: unanswered(noun) };
   return { text: reportedBy(noun, card.madeAt, now) };
 }
+
+// Cards an agent proposed (contracts/schemas/card.schema.json) ------------------------------
+
+export const MISSING = "没有这个数据";
+export const PROPOSED_TITLE = "待确认的卡片";
+
+/** What each view of the catalog is called where a proposed card is listed. */
+export const VIEW_WORD: Record<CardView["kind"], string> = {
+  figures: "数值",
+  line: "折线图",
+  sparkline: "趋势线",
+  donut: "占比图",
+  positions: "持仓",
+  details: "说明",
+};
+
+/** A metric a card names, with the figure the latest report carries for it; null when it lacks it. */
+export interface Named {
+  name: string;
+  figure: ReportFigure | null;
+}
+
+/** What a card draws, from its source's latest report and the readings kept of it. */
+export type Drawing =
+  | { kind: "figures"; rows: Named[] }
+  | { kind: "line" | "sparkline"; metric: Named; days: number; trend: Trend }
+  | { kind: "donut"; rows: Named[] }
+  | { kind: "positions"; positions: ReportPosition[] | null }
+  | { kind: "details"; details: ReportDetail[] | null };
+
+export function drawCard(card: DashboardCard, report: Report | null, history: History[]): Drawing {
+  const named = (name: string): Named => ({ name, figure: metricOf(report, name) });
+  const known = report !== null && knows(report) ? report : null;
+  const { view } = card;
+  switch (view.kind) {
+    case "figures":
+    case "donut":
+      return { kind: view.kind, rows: view.metrics.map(named) };
+    case "line":
+    case "sparkline":
+      return {
+        kind: view.kind,
+        metric: named(view.metric),
+        days: view.days,
+        trend: trendOf(historyOf(history, card.source, view.days), view.metric),
+      };
+    case "positions":
+      return { kind: "positions", positions: known === null ? null : (known.positions ?? []) };
+    case "details":
+      return {
+        kind: "details",
+        details: known?.details === undefined || known.details.length === 0 ? null : known.details,
+      };
+  }
+}
+
+/** The shares a donut draws: the named figures the report carries with a value above zero. */
+export const donutShares = (rows: Named[]): ReportFigure[] =>
+  rows.flatMap((r) => (r.figure !== null && r.figure.value > 0 ? [r.figure] : []));
+
+/** A card as the dashboard holds it: who proposed it, and what its source is called. */
+export interface StoredCard {
+  card: DashboardCard;
+  sourceName: string;
+  submittedBy: string;
+  agentName: string | null;
+  createdAt: string;
+}
+
+/** A proposed card's line under 待确认的卡片: what it would draw, of what, and who proposed it. */
+export const proposedLine = (c: StoredCard) => ({
+  id: c.card.id,
+  title: c.card.title,
+  view: VIEW_WORD[c.card.view.kind],
+  source: c.sourceName,
+  by: c.agentName ?? c.submittedBy,
+});

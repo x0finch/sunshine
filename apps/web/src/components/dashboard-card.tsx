@@ -23,7 +23,7 @@ export function CardFrame(props: {
   children: ReactNode;
 }) {
   return (
-    <section className="flex min-w-0 flex-col gap-6">
+    <section className="group/card flex min-w-0 flex-col gap-6">
       <div className="flex min-h-8 items-center justify-between gap-4">
         <div className="flex min-w-0 items-center gap-2">
           <h2 className="truncate text-lg font-semibold">{props.title}</h2>

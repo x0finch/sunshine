@@ -44,7 +44,7 @@ let host: Host;
 let console_: ConsoleService;
 let n = 0;
 
-const LIMITS: Limits = { maxStrategies: 20, maxStored: 500, maxWaiting: 4 };
+const LIMITS: Limits = { maxStrategies: 20, maxStored: 500, maxWaiting: 4, maxCards: 20 };
 const ASSERTION = {
   credentialId: "cred",
   authenticatorData: "data",
@@ -186,7 +186,7 @@ describe("an agent", () => {
   });
 
   test("cannot take every name or fill the database", async () => {
-    const tight = service({ maxStrategies: 2, maxStored: 4, maxWaiting: 4 });
+    const tight = service({ ...LIMITS, maxStrategies: 2, maxStored: 4 });
     const ids = [id("Agent"), id("Agent"), id("Agent")];
     for (const i of [0, 1]) {
       await tight.submitManifest("agent-c", {
@@ -2085,6 +2085,147 @@ describe("the dashboard (2026-12-17)", () => {
     ).rejects.toThrow(/permission denied/);
     await expect(
       asRole(store.main, "arb_console", "DELETE FROM strategy_report_history"),
+    ).rejects.toThrow(/permission denied/);
+  });
+});
+
+describe("a dashboard card (2026-12-17)", () => {
+  const AGENT = "agent-cards";
+  const CARDS = vector("card.json") as { valid: { name: string; card: Record<string, any> }[] };
+  const own = async () => {
+    const strategy = id("Carded");
+    await agentStrategy(store.mainAdmin, { id: strategy, agent: AGENT });
+    return strategy;
+  };
+  const card = (source: string, over: Record<string, unknown> = {}) => ({
+    ...CARDS.valid[0].card,
+    id: id("card"),
+    source,
+    ...over,
+  });
+  const onBoard = async () => {
+    const { cards } = await console_.dashboard();
+    return {
+      shown: cards.shown.map((c) => c.card.id),
+      proposed: cards.proposed.map((c) => c.card.id),
+    };
+  };
+
+  test("is stored as proposed, drawn only once a human shows it, and gone once removed", async () => {
+    const source = await own();
+    const c = card(source, { view: { kind: "line", metric: "账户权益", days: 30 } });
+    expect(await console_.submitCard(AGENT, { card: c })).toEqual({ id: c.id, status: "proposed" });
+    expect(
+      await main(
+        "SELECT source, submitted_by, shown_at, removed_at FROM web.dashboard_card WHERE id = $1",
+        [c.id],
+      ),
+    ).toEqual([{ source, submitted_by: AGENT, shown_at: null, removed_at: null }]);
+    expect(await onBoard()).toMatchObject({ proposed: expect.arrayContaining([c.id]) });
+    expect((await onBoard()).shown).not.toContain(c.id);
+
+    await console_.showCard(c.id);
+    const d = await console_.dashboard();
+    expect(d.cards.shown.find((x) => x.card.id === c.id)).toMatchObject({
+      card: c,
+      sourceName: source,
+      submittedBy: AGENT,
+    });
+    expect(d.cards.proposed.map((x) => x.card.id)).not.toContain(c.id);
+    // A shown card's trend is read over its own days, though its source is not enabled.
+    expect(d.history.find((h) => h.strategy === source)).toMatchObject({ days: 30, samples: [] });
+    expect(await told(console_.showCard(c.id))).toBe("这张卡片不在待确认的卡片里");
+
+    await console_.removeCard(c.id);
+    expect(await onBoard()).toEqual({
+      shown: expect.not.arrayContaining([c.id]),
+      proposed: expect.not.arrayContaining([c.id]),
+    });
+    expect(await told(console_.removeCard(c.id))).toBe("这张卡片已不在看板上");
+    expect(await told(console_.showCard(c.id))).toBe("这张卡片不在待确认的卡片里");
+  });
+
+  test("is taken only when it is a card over a strategy or source its agent owns", async () => {
+    const source = await own();
+    const theirs = id("Theirs");
+    await agentStrategy(store.mainAdmin, { id: theirs, agent: "agent-other" });
+    expect(await refusal(console_.submitCard(AGENT, { card: card(theirs) }))).toEqual([
+      404,
+      `not found: ${theirs}`,
+    ]);
+    expect(await refusal(console_.submitCard(AGENT, { card: card("Nobody-1") }))).toEqual([
+      404,
+      "not found: Nobody-1",
+    ]);
+    const [status, message] = await refusal(
+      console_.submitCard(AGENT, { card: card(source, { view: { kind: "bar", metrics: ["a"] } }) }),
+    );
+    expect([status, message.startsWith("not a card: ")]).toEqual([400, true]);
+    expect(
+      (await refusal(console_.submitCard(AGENT, { card: { ...card(source), html: "<b>" } })))[0],
+    ).toBe(400);
+    expect(
+      await main("SELECT 1 FROM web.dashboard_card WHERE source = ANY($1)", [[theirs, "Nobody-1"]]),
+    ).toEqual([]);
+  });
+
+  test("its agent may propose an id again until a human shows it; no one else's, and no shown one", async () => {
+    const source = await own();
+    const first = card(source);
+    await console_.submitCard(AGENT, { card: first });
+    const second = { ...first, title: "改过的标题" };
+    await console_.submitCard(AGENT, { card: second });
+    expect(
+      await main("SELECT card ->> 'title' AS title FROM web.dashboard_card WHERE id = $1", [
+        first.id,
+      ]),
+    ).toEqual([{ title: "改过的标题" }]);
+
+    const other = id("Others");
+    await agentStrategy(store.mainAdmin, { id: other, agent: "agent-other" });
+    const taken = `card id ${first.id} is taken: it is another agent's, or a human is showing it and only they can remove it`;
+    expect(
+      await refusal(console_.submitCard("agent-other", { card: { ...first, source: other } })),
+    ).toEqual([403, taken]);
+
+    await console_.showCard(first.id);
+    expect(
+      await refusal(console_.submitCard(AGENT, { card: { ...first, title: "又改" } })),
+    ).toEqual([403, taken]);
+    expect(
+      (await console_.dashboard()).cards.shown.find((x) => x.card.id === first.id)?.card.title,
+    ).toBe("改过的标题");
+
+    // Removed by the human: the agent may propose it afresh, and it waits to be shown again.
+    await console_.removeCard(first.id);
+    await console_.submitCard(AGENT, { card: first });
+    expect(await onBoard()).toMatchObject({ proposed: expect.arrayContaining([first.id]) });
+  });
+
+  test("an agent keeps a bounded number of cards until a human removes one", async () => {
+    const tight = service({ ...LIMITS, maxCards: 2 });
+    const agent = "agent-many-cards";
+    const source = id("Many");
+    await agentStrategy(store.mainAdmin, { id: source, agent });
+    const [a, b, c] = [card(source), card(source), card(source)];
+    await tight.submitCard(agent, { card: a });
+    await tight.submitCard(agent, { card: b });
+    expect(await refusal(tight.submitCard(agent, { card: c }))).toEqual([
+      403,
+      "this agent has 2 cards, the most it may; ask a human to remove one or raise AGENT_MAX_CARDS",
+    ]);
+    // Proposing one of its ids again is no new card.
+    await tight.submitCard(agent, { card: { ...a, title: "换个标题" } });
+    await tight.removeCard(b.id);
+    await tight.submitCard(agent, { card: c });
+  });
+
+  test("the console's role cannot delete a card, and no engine role reads one", async () => {
+    await expect(
+      asRole(store.main, "arb_console", "DELETE FROM web.dashboard_card"),
+    ).rejects.toThrow(/permission denied/);
+    await expect(
+      asAdmin(as(store.mainAdmin, "arb_strategy"), "SELECT 1 FROM web.dashboard_card"),
     ).rejects.toThrow(/permission denied/);
   });
 });
