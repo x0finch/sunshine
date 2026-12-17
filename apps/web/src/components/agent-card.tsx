@@ -22,6 +22,7 @@ import { Muted } from "@/components/table";
 import {
   MISSING,
   donutShares,
+  tickText,
   trendLabel,
   type Drawing,
   type Named,
@@ -61,9 +62,6 @@ function clock(at: string, days: number): string {
     : `${d.getDate()}日 ${two(d.getHours())}:${two(d.getMinutes())}`;
 }
 
-// The chart's own ticks keep one decimal, which repeats on a figure that moves little.
-const TICK = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 2 });
-
 const PLOT = 192;
 
 /** One figure over the card's days. Its times are the viewer's own, so it is drawn in the browser. */
@@ -80,7 +78,7 @@ function Trendline(props: { figure: ReportFigure; trend: Trend; days: number; no
         { id: figure.name, name: figure.name, color: "var(--chart-1)", values: trend.values },
       ]}
       formatValue={read}
-      formatTick={figure.kind === "percent" ? read : (value) => TICK.format(value)}
+      formatTick={figure.kind === "percent" ? read : (value) => tickText(value, trend.values)}
     >
       <LineChartPlot height={PLOT} />
       <LineChartTooltip />

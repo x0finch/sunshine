@@ -64,6 +64,22 @@ export function trendOf(samples: Sample[], name: string): Trend {
 }
 
 /**
+ * A value on a trend's axis, shortened (108.2K), with the decimals that tell the ticks of this
+ * trend apart: a figure that moves little would otherwise repeat one text up the axis.
+ */
+export function tickText(value: number, values: number[]): string {
+  const top = Math.max(...values.map(Math.abs), Math.abs(value));
+  const unit = top >= 1e9 ? 1e9 : top >= 1e6 ? 1e6 : top >= 1e3 ? 1e3 : 1;
+  const span = values.length === 0 ? 0 : Math.max(...values) - Math.min(...values);
+  // About five ticks cross the span.
+  const digits = span > 0 ? Math.min(6, Math.max(1, Math.ceil(-Math.log10(span / unit / 5)))) : 2;
+  return new Intl.NumberFormat("en-US", {
+    notation: "compact",
+    maximumFractionDigits: digits,
+  }).format(value);
+}
+
+/**
  * Whether opening the dashboard asks a data source to read again: only a source whose manifest
  * names how old a reading may be (`run.max_age_secs`), and whose reading is older or missing.
  */

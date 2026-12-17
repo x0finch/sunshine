@@ -17,6 +17,7 @@ import {
   freshness,
   needsRefresh,
   proposedLine,
+  tickText,
   trendLabel,
   trendOf,
   type History,
@@ -134,6 +135,24 @@ describe("the dashboard's default cards", () => {
     const [strategy, silent] = cards({ history });
     expect([strategy.summary, silent.summary, silent.metrics]).toEqual([null, null, []]);
     expect(trendOf([], "隐含波动率")).toEqual({ values: [], at: [] });
+  });
+
+  test("tells apart the axis ticks of a figure that moves little, and keeps a wide one short", () => {
+    const narrow = [108_228, 108_234];
+    expect([108_228, 108_230, 108_232, 108_234].map((v) => tickText(v, narrow))).toEqual([
+      "108.228K",
+      "108.23K",
+      "108.232K",
+      "108.234K",
+    ]);
+    const wide = [90_000, 120_000];
+    expect([90_000, 105_000, 120_000].map((v) => tickText(v, wide))).toEqual([
+      "90K",
+      "105K",
+      "120K",
+    ]);
+    expect(tickText(2_500_000, [1_000_000, 4_000_000])).toBe("2.5M");
+    expect(tickText(0.5, [0.5, 0.5])).toBe("0.5");
   });
 
   test("shows only the summary of a report in a format this console does not know", () => {
