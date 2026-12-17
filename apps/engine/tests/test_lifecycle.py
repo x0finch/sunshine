@@ -397,6 +397,7 @@ def test_the_contract_lists_every_move_the_issue_names() -> None:
         ]
     )
     assert all(t.guard == "runs" for t in TRANSITIONS.values() if t.to == "starting")
+    assert {"strategy", "source"} <= set(CONTRACT["runs"])
 
 
 def test_every_transition_is_stored_with_its_reason_and_time(loop: Loop) -> None:
