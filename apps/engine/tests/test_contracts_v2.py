@@ -26,6 +26,7 @@ from arb.items.contracts import (
     registration_problems,
     report_problems,
     resume_problems,
+    source_enable_problems,
     source_manifest_problems,
     subaccount_uid_problem,
     validator,
@@ -100,6 +101,32 @@ def test_a_registration_refuses_a_source_manifest_however_it_is_otherwise_right(
         source = case["manifest"]
         body = {**enable, "strategy": source["id"], "manifest": source}
         assert registration_problems({"id": body_hash(body), "body": body}) != []
+
+
+SOURCE_ENABLES = load("source_enable.json")
+
+
+@named(SOURCE_ENABLES["valid"])
+def test_a_valid_source_enable_is_accepted_and_names_the_vector_manifest(
+    case: dict[str, Any],
+) -> None:
+    request = case["source_enable"]
+    assert source_enable_problems(request) == []
+    assert request["body"]["manifest_hash"] == SOURCES["valid"][0]["hash"]
+    assert request["body"]["strategy"] == SOURCES["valid"][0]["manifest"]["id"]
+
+
+@named(SOURCE_ENABLES["invalid"])
+def test_an_invalid_source_enable_is_refused(case: dict[str, Any]) -> None:
+    assert source_enable_problems(case["record"]) != []
+    assert validator("source_enable").is_valid(case["record"]) == (case["by"] == "code")
+
+
+def test_a_registration_and_a_source_enable_never_pass_as_each_other() -> None:
+    for case in REGISTRATIONS["valid"]:
+        assert source_enable_problems(case["registration"]) != []
+    for case in SOURCE_ENABLES["valid"]:
+        assert registration_problems(case["source_enable"]) != []
 
 
 def built(case: dict[str, Any]) -> Any:

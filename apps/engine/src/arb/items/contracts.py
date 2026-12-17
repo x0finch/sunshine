@@ -181,6 +181,16 @@ def command_request_problems(request: Any) -> list[str]:
     return problems
 
 
+def source_enable_problems(request: Any) -> list[str]:
+    """Empty when the enable or disable of a data source is well formed and its id is its
+    body's hash. Whether it names a read-only key as its manifest asks is for the reader that
+    holds the manifest."""
+    problems = _schema_problems("source_enable", request)
+    if not problems and body_hash(request["body"]) != request["id"]:
+        problems.append("id: not the hash of the body")
+    return problems
+
+
 def panel_problems(panel: Any) -> list[str]:
     """Empty when a strategy's panel (its commands and status lines) is well formed: each
     command named once, and the button in force one of its own."""

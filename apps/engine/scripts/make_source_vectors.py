@@ -1,4 +1,5 @@
-"""Write the data source contract vectors to /contracts/vectors: source_manifest.json.
+"""Write the data source contract vectors to /contracts/vectors: source_manifest.json and
+source_enable.json.
 
 Run after a change to one of their schemas; review the diff. The cases are read as those of
 make_manifest_vectors.py are: every implementation accepts each valid case, reproduces its
@@ -65,8 +66,75 @@ def source_manifests() -> dict[str, Any]:
     }
 
 
+def source_enables() -> dict[str, Any]:
+    s = source()
+    enable = {
+        "version": 1,
+        "type": "source_enable",
+        "action": "enable",
+        "strategy": s["id"],
+        "manifest_hash": body_hash(s),
+        "env": "demo",
+        "nonce": "0123456789abcdef0123456789abcdef",
+        "expires_at": "2026-12-09T09:10:00Z",
+    }
+    keyed = enable | {"read_key": "cd" * 32, "subaccount_uid": "448811"}
+    disable = {
+        "version": 1,
+        "type": "source_enable",
+        "action": "disable",
+        "strategy": s["id"],
+        "manifest_hash": body_hash(s),
+        "nonce": "fedcba9876543210fedcba9876543210",
+        "expires_at": "2026-12-09T09:20:00Z",
+    }
+
+    def rec(body: dict[str, Any]) -> dict[str, Any]:
+        return {"id": body_hash(body), "body": body}
+
+    return {
+        "description": (
+            "Source enables (contracts/schemas/source_enable.schema.json): the passkey signs "
+            "the id. Each names the first manifest of source_manifest.json by its hash. "
+            "Whether an enable must name a read-only key is the manifest's to say, which the "
+            "supervisor checks from the manifest it holds; no case here covers it."
+        ),
+        "valid": [
+            {"name": "enable a source that holds no key", "source_enable": rec(enable)},
+            {"name": "enable a source with its read-only key", "source_enable": rec(keyed)},
+            {"name": "enable for live", "source_enable": rec(keyed | {"env": "live"})},
+            {"name": "disable", "source_enable": rec(disable)},
+        ],
+        "invalid": [
+            invalid("a read key without its uid", rec(changed(keyed, "subaccount_uid", ...))),
+            invalid("a uid without a read key", rec(changed(keyed, "read_key", ...))),
+            invalid("a uid that is not digits", rec(keyed | {"subaccount_uid": "sub-01"})),
+            invalid("a read key that is not a key id", rec(keyed | {"read_key": "main-read"})),
+            invalid("a trade key", rec(keyed | {"keys": {"trade": "ab" * 32, "read": "cd" * 32}})),
+            invalid("an item key", rec(enable | {"item_public_key": "ab" * 32})),
+            invalid("an enable carrying the manifest", rec(enable | {"manifest": s})),
+            invalid(
+                "an enable without a manifest hash", rec(changed(enable, "manifest_hash", ...))
+            ),
+            invalid("an enable without an environment", rec(changed(enable, "env", ...))),
+            invalid("an enable for a legacy environment name", rec(enable | {"env": "release"})),
+            invalid("a disable naming an environment", rec(disable | {"env": "demo"})),
+            invalid("a disable naming a read key", rec(disable | {"read_key": "cd" * 32})),
+            invalid("no source", rec(changed(enable, "strategy", ...))),
+            invalid("every source", rec(enable | {"strategy": "*"})),
+            invalid("an unknown action", rec(enable | {"action": "restart"})),
+            invalid("no expiry", rec(changed(enable, "expires_at", ...))),
+            invalid("a nonce too short", rec(enable | {"nonce": "0011"})),
+            invalid("a strategy registration", rec(enable | {"type": "strategy_registration"})),
+            invalid("version 2", rec(enable | {"version": 2})),
+            invalid("an id that is not the body's hash", {"id": "0" * 64, "body": enable}, "code"),
+        ],
+    }
+
+
 def main() -> None:
     write("source_manifest.json", source_manifests())
+    write("source_enable.json", source_enables())
 
 
 if __name__ == "__main__":

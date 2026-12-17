@@ -138,6 +138,42 @@ export function commandRequestProblems(r: unknown): string[] {
   return bodyHash({ ...r.body }) === r.id ? [] : ["id: not the hash of the body"];
 }
 
+/**
+ * A human's passkey-signed enable or disable of a data source (source_enable.schema.json), which
+ * the supervisor verifies and holds. `strategy` is the source's id. An enable names `read_key`
+ * and `subaccount_uid` exactly when the manifest says `read_key: true`; the schema keeps the two
+ * together and the supervisor, holding the manifest, checks the rest.
+ */
+export type SourceEnableBody =
+  | {
+      version: 1;
+      type: "source_enable";
+      action: "enable";
+      strategy: string;
+      manifest_hash: string;
+      env: "demo" | "live";
+      read_key?: string;
+      subaccount_uid?: string;
+      nonce: string;
+      expires_at: string;
+    }
+  | {
+      version: 1;
+      type: "source_enable";
+      action: "disable";
+      strategy: string;
+      manifest_hash: string;
+      nonce: string;
+      expires_at: string;
+    };
+const isSourceEnableSchema = validator<{ id: string; body: SourceEnableBody }>("source_enable");
+
+/** Empty when the enable or disable is well formed and its id is its body's hash. */
+export function sourceEnableProblems(r: unknown): string[] {
+  if (!isSourceEnableSchema(r)) return [errors(isSourceEnableSchema)];
+  return bodyHash({ ...r.body }) === r.id ? [] : ["id: not the hash of the body"];
+}
+
 /** One inline button, in Telegram's shape. */
 export interface PanelButton {
   text: string;
@@ -392,6 +428,7 @@ export const schemaAccepts = {
   "registration.v3": (r: unknown) => isRegistrationSchema(r),
   resume: (r: unknown) => isResumeSchema(r),
   command_request: (r: unknown) => isCommandRequestSchema(r),
+  source_enable: (r: unknown) => isSourceEnableSchema(r),
   panel: (p: unknown) => isPanelSchema(p),
   report: (r: unknown) => isReportSchema(r),
   library_key: (r: unknown) => isLibraryKeySchema(r),
