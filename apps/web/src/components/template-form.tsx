@@ -82,7 +82,13 @@ export function TemplateFormView(props: {
       >
         <div className="grid grid-cols-1 gap-y-4">
           {/* beUI's trigger takes no aria-label, so the group carries the name. */}
-          <div role="group" aria-label="模板">
+          {/* The list opens inside the dialog: before a template is picked the dialog is only
+              as tall as this, so room is kept for the list. */}
+          <div
+            role="group"
+            aria-label="模板"
+            className={picked === undefined ? "min-h-48" : undefined}
+          >
             <Select value={form.template} onValueChange={pick}>
               <SelectTrigger className="w-full">
                 <SelectValue placeholder="选择模板" />
