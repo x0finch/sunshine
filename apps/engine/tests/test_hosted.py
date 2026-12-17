@@ -1731,6 +1731,27 @@ def test_a_strategy_reports_after_it_starts_after_each_press_and_when_a_human_as
     assert panel.tables.made_at == NOW + timedelta(minutes=3)
 
 
+def test_a_strategy_reports_again_every_five_minutes_with_nobody_asking(panel: Panel) -> None:
+    clock, code_secs = panel.clock, [0.0]
+    panel.code.clock = lambda: code_secs[0]
+    panel.code.tick()
+    assert panel.tables.made_at == NOW
+    clock[0], code_secs[0] = NOW + timedelta(seconds=299), 299.0
+    panel.code.tick()
+    assert panel.tables.made_at == NOW
+    clock[0], code_secs[0] = NOW + timedelta(seconds=300), 300.0
+    panel.code.tick()
+    panel.code.tick()
+    assert panel.tables.made_at == NOW + timedelta(seconds=300)
+    # The period counts from the last report, whatever asked for it.
+    clock[0], code_secs[0] = NOW + timedelta(seconds=599), 599.0
+    panel.code.tick()
+    assert panel.tables.made_at == NOW + timedelta(seconds=300)
+    clock[0], code_secs[0] = NOW + timedelta(seconds=600), 600.0
+    panel.code.tick()
+    assert panel.tables.made_at == NOW + timedelta(seconds=600)
+
+
 def test_a_report_over_its_caps_is_refused_and_the_last_good_one_stays(panel: Panel) -> None:
     class Wordy(Seller):
         def report(self) -> dict[str, Any]:

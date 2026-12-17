@@ -46,8 +46,9 @@ from nautilus_trader.live import LiveNode
 from nautilus_trader.model import TraderId
 
 from sunshine import INTERFACE_VERSION, Market
-from sunshine.commands import Commands, Panel
+from sunshine.commands import Commands
 from sunshine.exec_client import CLIENT_NAME, WardenExecConfig, WardenExecutionClientFactory
+from sunshine.panel import Panel
 from sunshine.relay import Relay
 
 SANDBOX = Path(os.environ.get("HOSTED_SANDBOX", "/sandbox"))
