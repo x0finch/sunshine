@@ -17,6 +17,10 @@ Inside the strategy's confinement nothing else of the service is on disk
 (`arb.supervisor.sandbox`): the code may import NautilusTrader, the standard library, the
 installed libraries, this package and its own bundle. The rest of this package is the runner
 that starts the strategy's node and speaks to its warden.
+
+A data source is hosted code that only reads and reports (`sunshine.source`): a plain class
+with `read()`, run without a node. It uses `recall`, `remember`, `notify` and `account` (when
+it was enabled with a read-only key) as a strategy does, and has no orders, so no `items`.
 """
 
 from __future__ import annotations
@@ -42,9 +46,10 @@ __all__ = [
     "remember",
 ]
 
-# What this package offers a strategy. A strategy class may state the version it was written
-# for as its own `INTERFACE_VERSION`; its node does not start under an older interface.
-INTERFACE_VERSION = 2
+# What this package offers hosted code. An entry class may state the version it was written
+# for as its own `INTERFACE_VERSION`; it does not start under an older interface. 3 added the
+# data source (`sunshine.source`).
+INTERFACE_VERSION = 3
 
 
 @dataclass(frozen=True)

@@ -45,11 +45,12 @@ from nautilus_trader.config import LoggerConfig
 from nautilus_trader.live import LiveNode
 from nautilus_trader.model import TraderId
 
-from sunshine import INTERFACE_VERSION, Market
+from sunshine import Market
 from sunshine.commands import Commands
 from sunshine.exec_client import CLIENT_NAME, WardenExecConfig, WardenExecutionClientFactory
 from sunshine.panel import Panel
 from sunshine.relay import Relay
+from sunshine.source import entry_class
 
 SANDBOX = Path(os.environ.get("HOSTED_SANDBOX", "/sandbox"))
 CONNECT_TIMEOUT_SECS = 60
@@ -68,14 +69,7 @@ def config_path(entry: str) -> str:
 
 
 def strategy_class(entry: str) -> Any:
-    module_name, class_name = entry.split(":")
-    cls = getattr(importlib.import_module(module_name), class_name)
-    wants = getattr(cls, "INTERFACE_VERSION", 1)
-    if not isinstance(wants, int) or wants > INTERFACE_VERSION:
-        raise SystemExit(
-            f"{entry} is written for platform interface {wants}; this one is {INTERFACE_VERSION}"
-        )
-    return cls
+    return entry_class(entry)
 
 
 def declared_market(cls: Any) -> Market | None:
