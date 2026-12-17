@@ -160,17 +160,23 @@ class CodeCommands:
         return {"presses": [p._asdict() for p in taken], "report": report}
 
     def report(self, message: dict[str, Any]) -> dict[str, Any]:
-        """Keeps the code's report; one that breaks its schema or caps is refused and the last
-        good one stays."""
+        """Keeps the code's report and adds it to its history; one that breaks its schema or
+        caps is refused and the last good one stays."""
         report = message.get("report")
         problems = report_problems(report)
         if problems:
             return refused(f"不是合格的报告：{problems[0]}")
         assert isinstance(report, dict)
+        now = self._clock()
         try:
-            self._tables.publish_report(report, self._clock())
+            self._tables.publish_report(report, now)
         except Exception as e:
             return unavailable(e)
+        try:
+            self._tables.keep_report(report, now, now - HISTORY_KEPT)
+        except Exception:
+            # The latest report is kept; only the trend misses a point.
+            log.exception("the report was kept, but not added to its history")
         return {"stored": True}
 
     def answer(self, message: dict[str, Any]) -> dict[str, Any]:

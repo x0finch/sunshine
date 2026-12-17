@@ -17,7 +17,7 @@ import threading
 import time
 import uuid
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -371,6 +371,26 @@ def test_a_strategy_process_role_keeps_its_records_and_reaches_nothing_else(
     warden.publish_report({"version": 1, "summary": "空仓"}, NOW)
     warden.publish_report({"version": 1, "summary": "持仓中"}, NOW)
     assert (warden.take_presses(), warden.refresh_asked()) == ([], None)
+    # Each accepted report is history too; the warden prunes its own rows, the console reads.
+    old = NOW - timedelta(days=91)
+    warden.keep_report({"version": 1, "summary": "很久以前"}, old, old)
+    warden.keep_report({"version": 1, "summary": "空仓"}, NOW, NOW - timedelta(days=90))
+    warden.keep_report({"version": 1, "summary": "持仓中"}, NOW, NOW - timedelta(days=90))
+    with psycopg.connect(_as(main_db, "arb_console")) as conn:
+        history = conn.execute(
+            "SELECT made_at, report FROM strategy_report_history WHERE strategy = %s "
+            "AND made_at >= %s ORDER BY made_at",
+            ("Agent-001", old),
+        ).fetchall()
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute("DELETE FROM strategy_report_history")
+    # One row per moment: a second report of the same instant leaves the first.
+    assert history == [(NOW, {"version": 1, "summary": "空仓"})]
+    with (
+        psycopg.connect(_as(main_db, "arb_supervisor")) as conn,
+        pytest.raises(psycopg.errors.InsufficientPrivilege),
+    ):
+        conn.execute("SELECT count(*) FROM strategy_report_history")
     heads = PgItemTables("unused", url)
     heads.remember_head(ChainHead(3, "r-3"))
     heads.remember_head(ChainHead(4, "r-4"))

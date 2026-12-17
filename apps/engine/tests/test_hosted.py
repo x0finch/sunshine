@@ -1752,6 +1752,31 @@ def test_a_strategy_reports_again_every_five_minutes_with_nobody_asking(panel: P
     assert panel.tables.made_at == NOW + timedelta(seconds=600)
 
 
+def test_each_accepted_report_is_kept_as_history_for_ninety_days(panel: Panel) -> None:
+    clock, code_secs = panel.clock, [0.0]
+    panel.code.clock = lambda: code_secs[0]
+    panel.code.tick()
+    later = NOW + timedelta(days=89)
+    clock[0], code_secs[0] = later, 300.0
+    panel.strategy.leverage = "2"
+    panel.code.tick()
+    assert {at: r["summary"] for at, r in panel.tables.history.items()} == {
+        NOW: "空仓，杠杆 1 倍",
+        later: "空仓，杠杆 2 倍",
+    }
+    # The first is older than ninety days by the time of the third.
+    last = NOW + timedelta(days=90, seconds=1)
+    clock[0], code_secs[0] = last, 600.0
+    panel.code.tick()
+    assert sorted(panel.tables.history) == [later, last]
+
+
+def test_a_refused_report_adds_nothing_to_the_history(panel: Panel) -> None:
+    commands = Commands(panel.tables, panel.process.guard, lambda: NOW)
+    assert commands.report({"report": {"version": 1}})["status"] == "refused"
+    assert panel.tables.history == {}
+
+
 def test_a_report_over_its_caps_is_refused_and_the_last_good_one_stays(panel: Panel) -> None:
     class Wordy(Seller):
         def report(self) -> dict[str, Any]:
