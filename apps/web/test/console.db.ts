@@ -1943,6 +1943,31 @@ describe("a data source (2026-12-17)", () => {
     expect(await told(send({ id: await itemHash(body), body }))).toBe(`${strategy} 不是数据源`);
   });
 
+  test("can be taken off while its report lists positions, which a strategy cannot", async () => {
+    const report = {
+      version: 1,
+      summary: "读到 2 张空单",
+      state: "读数中",
+      positions: [{ instrument: "BTC-USD-PERP", side: "short", size: { value: 2, kind: "count" } }],
+    };
+    const reports = (strategy: string) =>
+      main("INSERT INTO strategy_reports (strategy, report, made_at) VALUES ($1, $2, now())", [
+        strategy,
+        JSON.stringify(report),
+      ]);
+    const s = await submitted();
+    const enable = await buildSourceEnable(s.manifest, "demo", null);
+    await send(enable);
+    await said(enable.id, s.id, "applied");
+    await live(s.id, s.hash, enable.id);
+    await reports(s.id);
+    const trader = id("Holder");
+    await agentStrategy(store.mainAdmin, { id: trader, agent: "agent-a" });
+    await reports(trader);
+    expect((await console_.humanStrategy(s.id))?.holds).toBe(false);
+    expect((await console_.humanStrategy(trader))?.holds).toBe(true);
+  });
+
   test("shows what became of its enable as the supervisor said it: held, released, refused, undone, never taken", async () => {
     const s = await submitted({ read_key: true });
     const uid = String(448_900_000 + ++n);

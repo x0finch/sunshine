@@ -562,8 +562,9 @@ export class ConsoleService {
       versions,
       // The latest passkey-signed decision about it, for the review page's story.
       registration: await this.decided(s.id, source, now),
-      // What it last reported holding: a strategy is taken off only once it holds none.
-      holds: heldContracts(kept?.report ?? null) > 0,
+      // What it last reported holding: a strategy is taken off only once it holds none. A
+      // data source places no order, so positions in its report are readings, never its own.
+      holds: !source && heldContracts(kept?.report ?? null) > 0,
     };
   }
 
