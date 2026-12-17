@@ -31,6 +31,7 @@ them and review the diff:
 ```
 cd apps/engine && uv run python scripts/make_contract_vectors.py   # signed with the RFC 8032 test key
 cd apps/engine && uv run python scripts/make_manifest_vectors.py
+cd apps/engine && uv run python scripts/make_source_vectors.py     # data sources and dashboard cards
 cd apps/signer && node scripts/make-library-vectors.ts             # after the one above
 pnpm exec vp fmt contracts                                         # from the root
 ```
