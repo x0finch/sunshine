@@ -1,4 +1,4 @@
-"""What the advisor reads, all of it public, through its node's egress proxy: from OKX the
+"""What the advisor reads, all of it public, through its egress proxy: from OKX the
 index at the daily check time and the option chain; from Deribit its 30-day implied
 volatility index (DVOL).
 

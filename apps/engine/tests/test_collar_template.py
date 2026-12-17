@@ -2,8 +2,8 @@
 human and what it remembers.
 
 Only the outside world is stood in for: the venue's and the mood index's HTTP answers
-(`Venue`), the clock, and the strategy's warden on `orders.sock`, which keeps its memory, its
-notices, its panel and its report as a warden does.
+(`Venue`), the clock, and the source's warden on `orders.sock`, which keeps its memory, its
+notices, its panel and its report as a source's warden does and has no order part.
 """
 
 from __future__ import annotations
@@ -16,29 +16,23 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from functools import partial
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 import httpx
 import pytest
 
 import sunshine
-from arb.hosted.commands import Commands as WardenCommands
-from arb.hosted.desk import Outcome
-from arb.hosted.facilities import Facilities
 from arb.hosted.fake_okx import FakeOkx
-from arb.hosted.warden import serve
 from arb.items.contracts import panel_problems, report_problems
 from arb.store.warden_tables import MemoryWardenTables, Press
-from sunshine import runner
-from sunshine.commands import Commands
-from tests.hosted_node import HostedNode, temporary_directory
+from sunshine import source as runner
+from tests.hosted_node import SourceProcess, SourceWarden, temporary_directory
 
 SOURCE = Path(__file__).resolve().parents[1] / "templates" / "collar"
 TEMPLATE = json.loads(
     (Path(__file__).resolve().parents[3] / "contracts" / "templates" / "collar.json").read_text()
 )
-# The bundle's modules import each other by their file names, as in a hosted node.
+# The bundle's modules import each other by their file names, as in its sandbox.
 sys.path.append(str(SOURCE))
 
 import collar_advisor  # noqa: E402
@@ -295,16 +289,10 @@ class Rig:
         self.tables = MemoryWardenTables()
         self.said: list[str] = []
         self.directory = directory
-        (directory / "sock").mkdir()
-        self._server = serve(
-            SimpleNamespace(),  # type: ignore[arg-type]
-            str(directory / "sock" / "orders.sock"),
-            lambda *_: {"currency": "BTC", "equity": "0", "positions": []},
-            # An hour of the test's clock is an hour of the warden's notice limit.
-            facilities=Facilities(
-                "Collar-001", self.tables, self.said.append, lambda: self.now.timestamp()
-            ),
-            commands=WardenCommands(self.tables, SimpleNamespace(paused=False, close_asked=False)),  # type: ignore[arg-type]
+        # It was enabled with no read-only key. An hour of the test's clock is an hour of the
+        # warden's notice limit.
+        self.warden = SourceWarden(
+            directory, "Collar-001", self.tables, self.said, seconds=lambda: self.now.timestamp()
         )
         monkeypatch.setenv("HOSTED_SANDBOX", str(directory))
         monkeypatch.setenv("ARB_ENV", "live")
@@ -331,7 +319,9 @@ class Rig:
         return report
 
     def close(self) -> None:
-        self._server.close()
+        self.warden.close()
+        # Advice only, whatever happened: it asked its warden for nothing of the order path.
+        assert self.warden.order_asks == []
 
 
 @pytest.fixture
@@ -362,8 +352,8 @@ def test_a_signal_sends_the_offers_once(rig: Rig) -> None:
     rig.tick(DUE)
     rig.tick(DUE + timedelta(minutes=1))
     [text] = rig.said
-    # As the warden marks every notice of a strategy's code; the rest is the advisor's words.
-    assert text.startswith("<b>📝 策略代码的消息 · Collar-001</b>\n🛡 领口信号 2026-12-06")
+    # As the warden marks every notice of a source's code; the rest is the advisor's words.
+    assert text.startswith("<b>📝 数据源的消息 · Collar-001</b>\n🛡 领口信号 2026-12-06")
     assert "BTC 100　🤑 贪婪指数 81 · 极度贪婪" in text
     assert "距 4 年高点 100：+0.0%" in text and "近 30 天：+0.0%" in text
     assert "不是见顶信号" in text
@@ -571,24 +561,27 @@ def test_a_list_too_long_for_a_few_notices_drops_the_contract_details(rig: Rig) 
     assert whole.count("保底 ") == 55 and "买 BTC-USD-" not in whole
 
 
-# -- the strategy, as its node's runner loads it ---------------------------------------------
+# -- the source, as its runner loads it -------------------------------------------------------
 
 
 class Hosted:
-    """The template's strategy on the clock of the day, checked at once: its check time is
+    """The template's source on the clock of the day, checked at once: its check time is
     midnight and any hour of the day still counts."""
 
     def __init__(self, rig: Rig) -> None:
         self.rig = rig
         rig.now = datetime.now(UTC)
         self.settings = {**SHIPPED, "check_time_utc": "00:00", "delay_mins": 0, "catchup_hours": 24}
-        self.strategies: list[Any] = []
+        self.sources: list[Any] = []
 
     def start(self, settings: dict[str, Any] | None = None) -> Any:
-        strategy = runner.load_strategy(TEMPLATE["entry"], settings or self.settings)
-        self.strategies.append(strategy)
-        strategy.on_start()
-        return strategy
+        source = runner.load_source(TEMPLATE["entry"], settings or self.settings)
+        self.sources.append(source)
+        return source
+
+    def loop(self, source: Any) -> Any:
+        """The runner's loop, on the schedule the template gives its manifest."""
+        return runner.loop(source, TEMPLATE["run"]["every_secs"])
 
     def wait(self, done: Callable[[], bool], secs: float = 20.0) -> None:
         deadline = time.monotonic() + secs
@@ -603,27 +596,34 @@ class Hosted:
 def hosted(rig: Rig) -> Iterator[Hosted]:
     hosted = Hosted(rig)
     yield hosted
-    for strategy in hosted.strategies:
-        strategy.on_stop()
+    for source in hosted.sources:
+        source.close()
 
 
-def test_the_strategy_declares_the_least_a_node_can_load_and_no_newer_interface() -> None:
-    cls = runner.strategy_class(TEMPLATE["entry"])
-    assert runner.declared_market(cls) == sunshine.Market(["SWAP"], ["BTC-USD"], "BTC")
+def test_the_template_is_a_source_on_a_schedule_with_no_key_and_no_newer_interface() -> None:
+    cls = runner.entry_class(TEMPLATE["entry"])
+    assert cls.INTERFACE_VERSION == sunshine.INTERFACE_VERSION
+    assert TEMPLATE["type"] == "source" and TEMPLATE["run"] == {"every_secs": 300}
+    # It reads public data only.
+    assert "read_key" not in TEMPLATE
 
 
-def test_started_on_a_day_of_a_signal_the_strategy_sends_it_and_reports_itself(
+def test_started_on_a_day_of_a_signal_the_source_sends_it_and_reports_itself(
     hosted: Hosted,
 ) -> None:
-    strategy = hosted.start()
+    source = hosted.start()
     rig = hosted.rig
     hosted.wait(lambda: len(rig.said) == 1)
     assert f"🛡 领口信号 {rig.now:%Y-%m-%d} · 价格在高位停住了" in rig.said[0]
     hosted.wait(lambda: "collar" in rig.tables.state)
-    # As the node's panel actor does every few seconds.
-    Commands(strategy).tick()
+    # As its runner does every few seconds.
+    hosted.loop(source).tick()
     assert rig.tables.panel is not None and panel_problems(rig.tables.panel) == []
-    assert rig.tables.panel["commands"] == [{"command": "offers", "description": "🛡 计算领口方案"}]
+    # A source has no pause, resume or close: its one command is its own.
+    assert rig.tables.panel == {
+        "defaults": [],
+        "commands": [{"command": "offers", "description": "🛡 计算领口方案"}],
+    }
     report = rig.tables.report
     assert report is not None and report["state"] == "已触发"
     assert report["summary"] == f"🟢 信号已触发（{rig.now:%m-%d}）。只提示，不下单。"
@@ -635,8 +635,7 @@ def test_started_on_a_day_of_a_signal_the_strategy_sends_it_and_reports_itself(
 def test_a_press_of_its_command_is_answered_at_once_and_the_list_follows(hosted: Hosted) -> None:
     rig = hosted.rig
     rig.venue.level = 80.0
-    strategy = hosted.start()
-    panel = Commands(strategy)
+    panel = hosted.loop(hosted.start())
     panel.tick()
     rig.tables.presses.append(Press("press-1", "offers", None))
     panel.tick()
@@ -649,16 +648,17 @@ def test_a_press_of_its_command_is_answered_at_once_and_the_list_follows(hosted:
     assert "买 BTC-USD-270226-90-P @ 0.02" in rig.said[0]
 
 
-def test_a_strategy_started_again_the_same_day_sends_no_second_signal(hosted: Hosted) -> None:
+def test_a_source_started_again_the_same_day_sends_no_second_signal(hosted: Hosted) -> None:
     rig = hosted.rig
     first = hosted.start()
     hosted.wait(lambda: "collar" in rig.tables.state)
-    first.on_stop()
+    first.close()
+    hosted.sources.remove(first)
     again = hosted.start()
     # Its first report waits for its first look, which reads the venue without the chain.
     asked = rig.venue.asked("/api/v5/market/index-tickers")
     hosted.wait(lambda: rig.venue.asked("/api/v5/market/index-tickers") > asked)
-    hosted.wait(lambda: again.report()["state"] == "已触发")
+    hosted.wait(lambda: again.read()["state"] == "已触发")
     assert len(rig.said) == 1
 
 
@@ -667,45 +667,23 @@ def test_a_setting_the_advisor_does_not_read_keeps_it_from_starting(hosted: Host
         hosted.start({**hosted.settings, "check_time": "09:00"})
 
 
-# -- the bundle the console offers, in the real runner's node ---------------------------------
+# -- the bundle the console offers, in the real runner's process ------------------------------
 
 
-class Desk:
-    """The warden's desk: it would take the node's orders, and the advisor sends none."""
-
-    def __init__(self) -> None:
-        self.requests: list[Any] = []
-
-    def handle(self, request: Any) -> Outcome:
-        self.requests.append(request)
-        return Outcome(request["request_id"], "submitted", order_id=f"item-{request['request_id']}")
-
-    def status(self, request_id: object) -> dict[str, Any]:
-        return {"request_id": request_id, "events": []}
-
-    def recent(self) -> dict[str, Any]:
-        return {"orders": []}
-
-    def book(self) -> dict[str, Any]:
-        return {"orders": []}
-
-
-def test_the_bundle_runs_in_a_hosted_node_answers_a_press_and_never_sends_an_order() -> None:
+def test_the_bundle_runs_under_the_light_runner_answers_a_press_and_never_asks_for_an_order() -> (
+    None
+):
     # The stand-in venue keeps forty days of index candles: too few to call anything a high,
     # so the advisor has no conclusion and says so. The mood index's host is not reachable.
     okx = FakeOkx([])
-    desk, tables, said = Desk(), MemoryWardenTables(), []
+    tables, said = MemoryWardenTables(), []
     with temporary_directory() as d:
         directory = Path(d)
-        (directory / "sock").mkdir()
-        server = serve(
-            desk,
-            str(directory / "sock" / "orders.sock"),
-            lambda *_: {"currency": "BTC", "equity": "0", "positions": []},
-            facilities=Facilities("Collar-001", tables, said.append),
-            commands=WardenCommands(tables, SimpleNamespace(paused=False, close_asked=False)),  # type: ignore[arg-type]
+        warden = SourceWarden(directory, "Collar-001", tables, said)
+        every = {"SOURCE_EVERY_SECS": str(TEMPLATE["run"]["every_secs"])}
+        process = SourceProcess(
+            directory, TEMPLATE["files"], TEMPLATE["entry"], SHIPPED, okx, env=every
         )
-        node = HostedNode(directory, TEMPLATE["files"], TEMPLATE["entry"], SHIPPED, okx)
 
         def wait(done: Callable[[], bool], secs: float = 90.0) -> None:
             deadline = time.monotonic() + secs
@@ -713,7 +691,7 @@ def test_the_bundle_runs_in_a_hosted_node_answers_a_press_and_never_sends_an_ord
                 if done():
                     return
                 time.sleep(0.2)
-            raise AssertionError(f"timed out; said={said}\n{node.tail(60)}")
+            raise AssertionError(f"timed out; said={said}\n{process.tail(60)}")
 
         try:
             wait(lambda: tables.report is not None and tables.panel is not None)
@@ -727,10 +705,11 @@ def test_the_bundle_runs_in_a_hosted_node_answers_a_press_and_never_sends_an_ord
             assert "已开始计算领口方案" in tables.answers["press-1"]["text"]
             wait(lambda: len(said) == 1)
             assert "⚠️ 领口方案没算出来：行情数据暂时取不到，请稍后再点。" in said[0]
-            # Asked again after the press: by now its first look has failed.
+            # Asked again, as a human's 刷新 does: by now its first look has failed.
+            tables.asked_at = datetime.now(UTC)
             wait(lambda: tables.report is not None and tables.report["state"] == "没取到")
-            assert desk.requests == []
+            assert warden.order_asks == []
         finally:
-            node.close()
-            server.close()
+            process.close()
+            warden.close()
     okx.close()

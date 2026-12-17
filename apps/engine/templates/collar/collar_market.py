@@ -1,4 +1,4 @@
-"""What the collar advisor reads, through its node's egress proxy: from OKX's public REST
+"""What the collar advisor reads, through its egress proxy: from OKX's public REST
 endpoints the index's daily closes, the index now and the option chain; from alternative.me
 the Crypto Fear & Greed index, one public number a day. No key is used and nothing here
 places, amends or cancels an order.

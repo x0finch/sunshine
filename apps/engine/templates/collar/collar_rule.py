@@ -2,7 +2,7 @@
 
 The rule here does not call a top. It marks days when the price sits near its highest
 level while the rise has slowed, which is when a collar has cost little upside (the
-strategy's backtest: seven such spells since 2020, two of them at a cycle high). Everything
+rule's backtest: seven such spells since 2020, two of them at a cycle high). Everything
 is per one coin held. Pure functions and the types they use; nothing here reads the venue.
 """
 

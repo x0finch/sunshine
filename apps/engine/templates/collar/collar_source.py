@@ -1,5 +1,5 @@
-"""Lists collars that cost nothing for a holder of BTC, as a hosted strategy. Advice only: it
-never places an order.
+"""Lists collars that cost nothing for a holder of BTC, as a data source. It only reads and
+reports: a data source has no way to place an order.
 
 The bundle is all its code. It imports nothing of the service but the platform interface
 (`sunshine`).
@@ -23,21 +23,17 @@ from __future__ import annotations
 import os
 from typing import Any
 
-from nautilus_trader.config import StrategyConfig
-from nautilus_trader.trading import Strategy
-
-import sunshine
 from sunshine.commands import Command, Reply
 
 from collar_advisor import Advisor
 from collar_market import Reads
-from collar_settings import SETTINGS, Settings, refuse_unknown
+from collar_settings import Settings, refuse_unknown
 
 OFFERS = "offers"
 
 
-class CollarAdvisorConfig(StrategyConfig):
-    """The bundle's `settings.json`. Values marked "backtest" come from the strategy's
+class CollarAdvisor:
+    """The bundle's `settings.json`. Values marked "backtest" come from the rule's
     backtest (seven spells since 2020, two at a cycle high, one cycle high missed):
 
     - `check_time_utc` ("HH:MM", backtest), `delay_mins` (the wait after it before the day's
@@ -54,41 +50,21 @@ class CollarAdvisorConfig(StrategyConfig):
     - `family` and `index_symbol`: the options it lists and the index it reads.
     """
 
-    def __init__(self, **settings: Any) -> None:
+    INTERFACE_VERSION = 3
+
+    def __init__(self, settings: dict[str, Any]) -> None:
         refuse_unknown(settings)
-        super().__init__()
-        for name in SETTINGS:
-            setattr(self, name, settings.get(name))
-
-
-class CollarAdvisor(Strategy):
-    INTERFACE_VERSION = 2
-    # It trades nothing, and a node cannot load nothing: with no instrument type the venue's
-    # adapter loads every spot pair. The inverse perpetual is one instrument.
-    MARKET = sunshine.Market(["SWAP"], ["BTC-USD"], "BTC")
-
-    def __init__(self, config: CollarAdvisorConfig) -> None:
-        # The framework, refused by the config class, makes it without arguments and sets
-        # each setting on it as an attribute; refused here, the strategy is not added.
-        refuse_unknown(vars(config))
-        super().__init__(config)
-        self._settings = Settings(vars(config))
-        self._fresh_run()
-
-    def _fresh_run(self) -> None:
-        """What one run of the strategy uses, from its start to its stop."""
         self._reads = Reads(os.environ.get("ARB_ENV", "demo") != "live")
-        self._advisor = Advisor(self._settings, self._reads)
-
-    def on_start(self) -> None:
+        self._advisor = Advisor(Settings(settings), self._reads)
+        # It looks and sends on a thread of its own, so a press is answered at once and a
+        # report never waits for the venue.
         self._advisor.start()
 
-    def on_stop(self) -> None:
+    def close(self) -> None:
         self._advisor.close()
         self._reads.close()
-        self._fresh_run()
 
-    # -- its command and report (`sunshine.commands`) -------------------------------------
+    # -- its command and report (`sunshine.commands`, `sunshine.source`) -------------------
 
     def commands(self) -> list[Command]:
         return [Command(OFFERS, "🛡 计算领口方案")]
@@ -99,5 +75,5 @@ class CollarAdvisor(Strategy):
         self._advisor.ask()
         return Reply("已开始计算领口方案。结果稍后发到 Telegram。只提示，不下单。")
 
-    def report(self) -> dict[str, Any]:
+    def read(self) -> dict[str, Any]:
         return self._advisor.report()

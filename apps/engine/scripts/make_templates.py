@@ -27,10 +27,14 @@ def main() -> None:
         template = json.loads(target.read_text())
         template["files"] = bundle_files(source)
         text = json.dumps(template, indent=2, ensure_ascii=False)
-        # The repository's formatter keeps a short list on one line.
+        # The repository's formatter keeps a short list or object on one line.
         if hosts := template.get("hosts"):
             spread = "[\n" + ",\n".join(f"    {json.dumps(h)}" for h in hosts) + "\n  ]"
             text = text.replace(spread, json.dumps(hosts), 1)
+        if run := template.get("run"):
+            spread = "{\n" + ",\n".join(f'    "{k}": {v}' for k, v in run.items()) + "\n  }"
+            short = "{ " + ", ".join(f'"{k}": {v}' for k, v in run.items()) + " }"
+            text = text.replace(spread, short, 1)
         target.write_text(text + "\n")
 
 

@@ -2,9 +2,10 @@
 human sees of it.
 
 Only the outside world is stood in for: the two venues' public HTTP (OKX and Deribit, one
-`httpx.MockTransport`), the wall clock, and the strategy's warden on `orders.sock`, which keeps
-its memory, notices and report as a warden does (`Facilities`, `Commands`) and records any
-order it is handed. The last test starts the bundle in the real runner's node.
+`httpx.MockTransport`), the wall clock, and the source's warden on `orders.sock`, which keeps
+its memory, notices and report as a source's warden does, reads the account for it and records
+any request for the order path, which it has not. The last test starts the bundle in the real
+light runner's process.
 """
 
 from __future__ import annotations
@@ -16,7 +17,6 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -24,25 +24,23 @@ import httpx
 import pytest
 
 import sunshine
-from arb.hosted.commands import Commands
-from arb.hosted.desk import Outcome
-from arb.hosted.facilities import NOTICES_PER_HOUR, Facilities
+from arb.hosted.facilities import NOTICES_PER_HOUR
 from arb.hosted.fake_okx import FakeOkx
-from arb.hosted.warden import serve
 from arb.items.contracts import report_problems
 from arb.store.warden_tables import MemoryWardenTables
+from sunshine import source as runner
 from tests.fakes import D
-from tests.hosted_node import HostedNode, temporary_directory
+from tests.hosted_node import SourceProcess, SourceWarden, temporary_directory
 
 SOURCE = Path(__file__).resolve().parents[1] / "templates" / "trend_options"
 TEMPLATE_FILE = Path(__file__).resolve().parents[3] / "contracts/templates/trend_options.json"
 TEMPLATE = json.loads(TEMPLATE_FILE.read_text())
 BUNDLE: dict[str, str] = TEMPLATE["files"]
 SETTINGS: dict[str, Any] = json.loads((SOURCE / "settings.json").read_text())
-# The bundle's modules import each other by their file names, as in a hosted node.
+# The bundle's modules import each other by their file names, as in its sandbox.
 sys.path.append(str(SOURCE))
 
-import trend_strategy  # noqa: E402
+import trend_source  # noqa: E402
 
 import trend_advisor  # noqa: E402
 import trend_market  # noqa: E402
@@ -53,7 +51,7 @@ DUE = datetime(2026, 12, 3, 9, 5, tzinfo=UTC)
 EXPIRY = datetime(2026, 12, 18, 8, tzinfo=UTC)
 HOUR_MS = 3_600_000
 # How the warden marks a notice as the code's own words.
-MARK = "<b>📝 策略代码的消息 · Agent-001</b>\n"
+MARK = "<b>📝 数据源的消息 · Agent-001</b>\n"
 
 
 def test_the_template_the_console_offers_is_the_code_kept_here() -> None:
@@ -309,31 +307,10 @@ class Venues:
 
 
 @dataclass
-class Desk:
-    """The warden's order path: the advisor must never reach it."""
-
-    requests: list[Any] = field(default_factory=list)
-
-    def handle(self, request: Any) -> Outcome:
-        self.requests.append(request)
-        return Outcome(str(request.get("request_id")), "refused")
-
-    def status(self, request_id: object) -> dict[str, Any]:
-        return {"request_id": request_id, "events": []}
-
-    def recent(self) -> dict[str, Any]:
-        return {"orders": []}
-
-    def book(self) -> dict[str, Any]:
-        return {"orders": []}
-
-
-@dataclass
 class Rig:
     venues: Venues
     tables: MemoryWardenTables
     said: list[str]
-    desk: Desk
     now: datetime = DUE
     # What the warden reads of the venue's account; None when it cannot read it.
     equity: str | None = "5"
@@ -348,11 +325,9 @@ class Rig:
         return {"currency": currency, "equity": self.equity, "positions": []}
 
     def start(self, settings: dict[str, Any] | None = None) -> Any:
-        """The strategy as the runner makes it from the approved settings; `poll` is the turn
-        its own thread takes every half minute."""
-        return trend_strategy.TrendOptions(
-            trend_strategy.TrendOptionsConfig(**(settings or SETTINGS))
-        )
+        """The source as its runner makes it from the approved settings; `poll` is the turn it
+        takes before each report."""
+        return runner.load_source(TEMPLATE["entry"], settings or SETTINGS)
 
     def at(self, now: datetime) -> None:
         self.now = now
@@ -366,25 +341,21 @@ class Rig:
 def rig(monkeypatch: pytest.MonkeyPatch) -> Iterator[Rig]:
     with temporary_directory() as d:
         directory = Path(d)
-        (directory / "sock").mkdir()
         tables, said = MemoryWardenTables(), []
-        r = Rig(Venues(), tables, said, Desk())
-        server = serve(
-            r.desk,  # type: ignore[arg-type]
-            str(directory / "sock" / "orders.sock"),
-            r.account,
-            facilities=Facilities("Agent-001", tables, said.append, clock=lambda: r.warden_secs),
-            commands=Commands(tables, SimpleNamespace(paused=False, close_asked=False)),  # type: ignore[arg-type]
+        r = Rig(Venues(), tables, said)
+        # Enabled with a read-only key, as its template says: its warden reads the account.
+        warden = SourceWarden(
+            directory, "Agent-001", tables, said, r.account, seconds=lambda: r.warden_secs
         )
         monkeypatch.setenv("HOSTED_SANDBOX", str(directory))
-        cls = trend_strategy.TrendOptions
+        cls = trend_source.TrendOptions
         monkeypatch.setattr(cls, "TRANSPORT", httpx.MockTransport(r.venues.handle))
         monkeypatch.setattr(cls, "wall_clock", staticmethod(lambda: r.now))
         monkeypatch.setattr(trend_market, "PAGE_PAUSE_SECS", 0.0)
         yield r
-        server.close()
-        # Advice only, whatever happened: nothing was handed to the warden's order path.
-        assert r.desk.requests == []
+        warden.close()
+        # Advice only, whatever happened: it asked its warden for nothing of the order path.
+        assert warden.order_asks == []
 
 
 def test_nothing_happens_before_the_check_time_and_the_day_is_decided_once(rig: Rig) -> None:
@@ -633,42 +604,54 @@ def test_a_setting_the_advisor_does_not_read_keeps_it_from_starting(rig: Rig) ->
         rig.start({k: v for k, v in SETTINGS.items() if k != "budget"})
 
 
-def test_in_a_hosted_node_the_bundle_starts_reports_itself_and_hands_its_warden_no_order() -> None:
-    # The node's egress allows the stand-in OKX only: the advisor has no volatility index.
+def test_the_template_is_a_source_on_a_schedule_that_is_handed_a_read_only_key() -> None:
+    cls = runner.entry_class(TEMPLATE["entry"])
+    assert cls.INTERFACE_VERSION == sunshine.INTERFACE_VERSION
+    assert TEMPLATE["type"] == "source" and TEMPLATE["run"] == {"every_secs": 300}
+    # It sizes by the account's equity.
+    assert TEMPLATE["read_key"] is True
+
+
+def test_each_read_takes_the_days_turn_and_returns_the_report(rig: Rig) -> None:
+    source = rig.start()
+    report = source.read()
+    assert len(rig.said) == 1 and "买入看涨期权" in rig.said[0]
+    assert report_problems(report) == [] and report["state"] == "有信号"
+    assert source.read() == report and len(rig.said) == 1
+
+
+def test_under_the_light_runner_the_bundle_starts_reports_itself_and_asks_for_no_order() -> None:
+    # The source's egress allows the stand-in OKX only: the advisor has no volatility index.
     okx = FakeOkx([], index=lambda _day: "100")
-    tables, said, desk = MemoryWardenTables(), [], Desk()
-    asked: list[str | None] = []
+    tables, said = MemoryWardenTables(), []
 
     def account(currency: str | None = None) -> dict[str, Any]:
-        asked.append(currency)
         return {"currency": currency, "equity": "5", "positions": []}
 
     with temporary_directory() as d:
         directory = Path(d)
-        (directory / "sock").mkdir()
-        server = serve(
-            desk,  # type: ignore[arg-type]
-            str(directory / "sock" / "orders.sock"),
-            account,
-            facilities=Facilities("Agent-001", tables, said.append),
-            commands=Commands(tables, SimpleNamespace(paused=False, close_asked=False)),  # type: ignore[arg-type]
-        )
-        node = HostedNode(
-            directory, BUNDLE, TEMPLATE["entry"], json.loads(BUNDLE["settings.json"]), okx
+        warden = SourceWarden(directory, "Agent-001", tables, said, account)
+        process = SourceProcess(
+            directory,
+            BUNDLE,
+            TEMPLATE["entry"],
+            json.loads(BUNDLE["settings.json"]),
+            okx,
+            env={"SOURCE_EVERY_SECS": str(TEMPLATE["run"]["every_secs"])},
         )
         try:
             deadline = wall.monotonic() + 90
             while tables.report is None and wall.monotonic() < deadline:
                 wall.sleep(0.2)
-            assert tables.report is not None, node.tail(60)
+            assert tables.report is not None, process.tail(60)
             assert report_problems(tables.report) == []
             assert tables.report["summary"].startswith("只提示，不下单。")
-            # Its node read the account in the coin its market declares.
-            assert "BTC" in asked
+            # No command of its own, and none of a strategy's defaults.
+            assert tables.panel == {"defaults": [], "commands": []}
             wall.sleep(5)
-            assert "Traceback" not in node.tail(400), node.tail(60)
+            assert "Traceback" not in process.tail(400), process.tail(60)
         finally:
-            node.close()
-            server.close()
+            process.close()
+            warden.close()
     okx.close()
-    assert desk.requests == [] and said == []
+    assert warden.order_asks == [] and said == []

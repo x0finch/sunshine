@@ -135,7 +135,7 @@ def offers(
     asked: bool,
 ) -> list[str]:
     """Every zero-cost collar on offer, per coin held, as the notices to send in order.
-    Nothing is ordered by the strategy."""
+    Nothing is ordered."""
     if asked:
         title = "🛡 领口方案 · 手动查询"
         state = "🟢 信号已触发" if reading.fired else "⚪ 信号未触发，以下仅供参考"

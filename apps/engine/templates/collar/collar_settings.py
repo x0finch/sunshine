@@ -26,7 +26,7 @@ SETTINGS = (
 
 
 def refuse_unknown(names: Any) -> None:
-    """An approved setting this strategy does not read would be ignored without a word: a
+    """An approved setting this source does not read would be ignored without a word: a
     misspelt check time would look at another."""
     unknown = sorted(set(names) - set(SETTINGS))
     if unknown:

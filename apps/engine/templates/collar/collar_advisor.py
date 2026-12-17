@@ -1,9 +1,10 @@
 """Looks once a day and lists zero-cost collars, on a signal or on request.
 
 Advice only: it holds no trading client, reads public data, and its only output is text for
-the human. It works on a thread of its own, so a slow read never stalls the node.
+the human. It works on a thread of its own, so a slow read never holds up a report or the
+answer to a press.
 
-What it must not forget across a restart is kept in the strategy's storage: the day it last
+What it must not forget across a restart is kept in its storage: the day it last
 looked, so a day is looked at once, and the day it last sent a signal, so one spell is one
 message. While that storage cannot be read it does not look.
 """
@@ -71,7 +72,7 @@ class Advisor:
         # The full history takes many requests, so it is read once and then topped up
         # with the days that have ended since. The price is read fresh every time.
         self._closes: tuple[date, dict[date, DailyPrice]] | None = None
-        # Written by this thread, read by the report on the node's.
+        # Written by this thread, read by the report on the runner's.
         self._lock = threading.Lock()
         self._seen: Reading | None = None
         self._felt: Mood | None = None
@@ -166,7 +167,7 @@ class Advisor:
         self._finish(day)
 
     def _recall(self) -> bool:
-        """What an earlier run kept; False while the strategy's storage cannot be read."""
+        """What an earlier run kept; False while its storage cannot be read."""
         if self._recalled:
             return True
         try:

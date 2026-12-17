@@ -2,14 +2,13 @@
 
 Advice only: it holds no route to an order. It reads public data and the account's equity,
 and its only outputs are a notice and its report. It keeps the day it last decided and the
-last notice it sent in the strategy's storage, so a restart does not say the day again.
+last notice it sent in its storage, so a restart does not say the day again.
 """
 
 from __future__ import annotations
 
 import json
 import logging
-import threading
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
@@ -33,7 +32,6 @@ from trend_rule import (
 
 log = logging.getLogger(__name__)
 
-POLL_SECS = 30.0
 RETRY_EVERY = timedelta(minutes=5)
 # After this long without a verdict the day is given up and the human is told.
 GIVE_UP_AFTER = timedelta(minutes=45)
@@ -89,7 +87,7 @@ class Settings:
 
 
 class StorageUnread(Exception):
-    """The strategy's storage could not be read: whether today was decided is not known."""
+    """Its storage could not be read: whether today was decided is not known."""
 
 
 class NotSent(Exception):
@@ -148,33 +146,13 @@ class Advisor:
         self._recalled = False
         self._looked = False
         self._retry_at: datetime | None = None
-        # What the report shows; written on the advisor's thread, read on the node's.
-        self._lock = threading.Lock()
         self._done: date | None = None
         self._seen: tuple[TrendSignal, datetime] | None = None
         self._last_notice: words.Notice | None = None
         self._failed = False
-        self._stop = threading.Event()
-        self._thread = threading.Thread(target=self._run, name="trend-advisor", daemon=True)
-
-    def start(self) -> None:
-        self._thread.start()
-
-    def close(self) -> None:
-        self._stop.set()
-
-    def _run(self) -> None:
-        while True:
-            try:
-                self.poll()
-            except Exception:
-                # Nothing here may ever take the process down with it.
-                log.exception("trend advisor failed")
-            if self._stop.wait(POLL_SECS):
-                return
 
     def poll(self) -> None:
-        """One turn of the advisor's thread: the day's decision when it is due, and once
+        """One turn, taken before each report: the day's decision when it is due, and once
         after a start a look, so the report is filled when the day's check is already over
         or not yet due."""
         self.tick(self._now())
@@ -189,8 +167,7 @@ class Advisor:
     def report(self) -> dict[str, Any]:
         now = self._now()
         day = now.astimezone(UTC).date()
-        with self._lock:
-            seen, notice, failed, done = self._seen, self._last_notice, self._failed, self._done
+        seen, notice, failed, done = self._seen, self._last_notice, self._failed, self._done
         due = self._due(day)
         if done == day or now - due > self._settings.catchup:
             next_at = due + timedelta(days=1)
@@ -208,11 +185,9 @@ class Advisor:
             signal = evaluate(self._prices(), self._volatility(now), day, self._settings.params)
         except RETRIED as error:
             log.warning("trend advisor: no data for the report (%s)", type(error).__name__)
-            with self._lock:
-                self._failed = True
+            self._failed = True
             return
-        with self._lock:
-            self._seen, self._failed = (signal, now), False
+        self._seen, self._failed = (signal, now), False
         try:
             self._read_storage()
         except StorageUnread as error:
@@ -228,8 +203,7 @@ class Advisor:
         if now - due > settings.catchup:
             # Started too late in the day: the prices the rule is tested on have moved.
             log.info("trend advisor: past the catch-up window, nothing said for %s", day)
-            with self._lock:
-                self._done = day
+            self._done = day
             return
         if self._retry_at is not None and now < self._retry_at:
             return
@@ -243,16 +217,14 @@ class Advisor:
                 text, notice = advice
                 if not self._send(text):
                     raise NotSent
-                with self._lock:
-                    self._last_notice = notice
+                self._last_notice = notice
         except RETRIED as error:
             why = reason(error)
             log.warning("trend advisor: no verdict yet (%s: %s)", type(error).__name__, error)
             if now - due < GIVE_UP_AFTER:
                 self._retry_at = now + RETRY_EVERY
                 return
-            with self._lock:
-                self._failed = True
+            self._failed = True
             self._send(words.failed(day, why))
         self._retry_at = None
         self._finish(day)
@@ -263,8 +235,7 @@ class Advisor:
         params = settings.params
         signal = evaluate(self._prices(), self._volatility(now), day, params)
         self._log(signal)
-        with self._lock:
-            self._seen, self._failed = (signal, now), False
+        self._seen, self._failed = (signal, now), False
         if signal.verdict is Verdict.QUIET:
             return None
         if signal.verdict is Verdict.TOO_DEAR:
@@ -303,13 +274,11 @@ class Advisor:
         except (KeyError, ValueError, TypeError) as error:
             log.warning("trend advisor: what it kept cannot be read, starting anew (%r)", error)
             return
-        with self._lock:
-            self._done, self._last_notice = done, notice
+        self._done, self._last_notice = done, notice
 
     def _finish(self, day: date) -> None:
-        with self._lock:
-            self._done = day
-            notice = self._last_notice
+        self._done = day
+        notice = self._last_notice
         said = (
             None
             if notice is None

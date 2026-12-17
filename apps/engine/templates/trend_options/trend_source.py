@@ -1,24 +1,23 @@
-"""Tells the human when to buy a BTC option and which one, as a hosted strategy. It never
-places an order: it submits nothing to its node, so nothing reaches its warden's order path.
+"""Tells the human when to buy a BTC option and which one, as a data source. It only reads
+and reports: a data source has no way to place an order.
 
 The bundle is all its code. It imports nothing of the service but the platform interface
 (`sunshine`).
 
-Once a day, a few minutes after the check time, on a thread of its own (the index history is
-many requests): the fast and slow exponential averages of the index at the check time; on the
-day they cross, the rank of Deribit's 30-day volatility index against its last year; when
-that is low enough, the listed OKX option nearest the wanted expiry and Black-Scholes delta
-that has an offer. The human gets one notice: the contract, its offer, the cost of one
-contract and how many a share of the account's equity buys. The option is meant to be held to
-expiry. It does not report how an option it advised ended.
+Each time it is read (its manifest's `run.every_secs`) it takes one turn. Once a day, a few
+minutes after the check time: the fast and slow exponential averages of the index at the check
+time; on the day they cross, the rank of Deribit's 30-day volatility index against its last
+year; when that is low enough, the listed OKX option nearest the wanted expiry and
+Black-Scholes delta that has an offer. The human gets one notice: the contract, its offer, the
+cost of one contract and how many a share of the account's equity buys. The option is meant to
+be held to expiry. It does not report how an option it advised ended.
 
 Without data it tries again every five minutes for 45 minutes, then says once that the day
 has no verdict. Started later than the catch-up window after the check, it says nothing that
 day. The day it decided and the last notice are kept in its storage; its report shows the
 latest verdict, the two averages, how dear options are, what it waits for and that notice.
 
-It declares no command of its own. The platform's pause, resume and close act at its warden
-on orders and positions, of which it has none.
+It declares no command. It is enabled with a read-only key, for the account's equity.
 """
 
 from __future__ import annotations
@@ -30,8 +29,6 @@ from decimal import Decimal
 from typing import Any, ClassVar
 
 import httpx
-from nautilus_trader.config import StrategyConfig
-from nautilus_trader.trading import Strategy
 
 import sunshine
 
@@ -49,7 +46,16 @@ def _refuse_unknown(names: Any) -> None:
         raise ValueError(f"unknown settings for the trend advisor: {', '.join(unknown)}")
 
 
-class TrendOptionsConfig(StrategyConfig):
+def _say(text: str) -> bool:
+    """What the human hears from this source's code, marked as such by the warden."""
+    try:
+        return sunshine.notify(text[: sunshine.MAX_TEXT])
+    except Exception as error:
+        log.warning(f"notice not sent: {error}")
+        return False
+
+
+class TrendOptions:
     """The bundle's `settings.json`. Values marked "backtest" come from the rule's backtest on
     BTC (35 trades, 2020-09 to 2026-11); it is not confirmed on another asset:
 
@@ -69,28 +75,7 @@ class TrendOptionsConfig(StrategyConfig):
     - `display_timezone`: the zone a notice gives the expiry in.
     """
 
-    def __init__(self, **settings: Any) -> None:
-        _refuse_unknown(settings)
-        super().__init__()
-        for name in SETTINGS:
-            setattr(self, name, settings.get(name))
-
-
-def _say(text: str) -> bool:
-    """What the human hears from this strategy's code, marked as such by the warden."""
-    try:
-        return sunshine.notify(text[: sunshine.MAX_TEXT])
-    except Exception as error:
-        log.warning(f"notice not sent: {error}")
-        return False
-
-
-class TrendOptions(Strategy):
-    INTERFACE_VERSION = 2
-    # It trades nothing, and a node cannot load nothing: with no instrument type the venue's
-    # adapter loads every spot pair. The inverse perpetual is one instrument. The node's
-    # account is read in this coin.
-    MARKET = sunshine.Market(["SWAP"], ["BTC-USD"], "BTC")
+    INTERFACE_VERSION = 3
     # Replaced by the tests only, with their stand-in for the two venues' HTTP; they replace
     # `wall_clock` too.
     TRANSPORT: ClassVar[httpx.BaseTransport | None] = None
@@ -99,12 +84,9 @@ class TrendOptions(Strategy):
     def wall_clock() -> datetime:
         return datetime.now(UTC)
 
-    def __init__(self, config: TrendOptionsConfig) -> None:
-        # The framework, refused by the config class, makes it without arguments and sets
-        # each setting on it as an attribute; refused here, the strategy is not added.
-        _refuse_unknown(vars(config))
-        super().__init__(config)
-        settings = Settings(vars(config))
+    def __init__(self, raw: dict[str, Any]) -> None:
+        _refuse_unknown(raw)
+        settings = Settings(raw)
         params, check = settings.params, settings.check_time
         self._okx = OkxPublic(os.environ.get("ARB_ENV", "demo") != "live", check, self.TRANSPORT)
         self._deribit = Deribit(self.TRANSPORT)
@@ -134,17 +116,13 @@ class TrendOptions(Strategy):
             now=self.wall_clock,
         )
 
-    def on_start(self) -> None:
-        self._advisor.start()
-
-    def on_stop(self) -> None:
-        self._advisor.close()
-        self._okx.close()
-        self._deribit.close()
-
     def poll(self) -> None:
-        """One turn of the advisor, as its thread takes every half minute."""
+        """One turn of the advisor, taken before each report."""
         self._advisor.poll()
 
     def report(self) -> dict[str, Any]:
         return self._advisor.report()
+
+    def read(self) -> dict[str, Any]:
+        self.poll()
+        return self.report()
