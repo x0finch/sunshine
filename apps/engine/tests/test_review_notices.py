@@ -166,3 +166,19 @@ def test_a_stored_manifest_that_does_not_match_its_hash_is_named_by_the_strategy
     db.manifests[h] = manifest(title="changed after it was hashed")
     supervisor(db, sent).tick()
     assert sent == [f"SmaStrike-001 v1 由 claude 提交，等你审核：{CONSOLE}/manifest/{h}"]
+
+
+def test_a_data_source_is_named_by_its_title_as_a_strategy_is() -> None:
+    db, sent = MainDb(), []
+    source = {
+        "version": 1,
+        "type": "source_manifest",
+        "id": "Collar-001",
+        "title": "领口提示",
+        "description": "每天读一次，只提示，不下单。",
+        "code": {"hash": "ab" * 32, "entry": "collar:Collar"},
+        "run": {"every_secs": 300},
+    }
+    h = db.request(source)
+    supervisor(db, sent).tick()
+    assert sent == [f"领口提示 v1 由 claude 提交，等你审核：{CONSOLE}/manifest/{h}"]
