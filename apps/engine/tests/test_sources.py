@@ -15,17 +15,25 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 import sunshine
 from arb.hosted import source as source_warden
+from arb.items.codec import body_hash
 from arb.store.warden_tables import MemoryWardenTables, Press
+from arb.supervisor import sandbox
+from arb.supervisor.envelope import ApiKey
+from arb.supervisor.hosted import HostedLauncher, SourceLauncher
+from arb.supervisor.procs import Supervisor
+from arb.supervisor.strategies import Strategy
 from sunshine import source as runner
 from sunshine.commands import Button, Command, Commands, Reply, utc
 from sunshine.wire import ask as ask_socket
 from tests.hosted_node import temporary_directory
+from tests.test_supervisor import FakeProcess
 
 NOW = datetime(2026, 12, 17, 9, tzinfo=UTC)
 ID = "Rates-001"
@@ -372,3 +380,128 @@ def test_a_source_written_for_a_newer_interface_or_without_read_does_not_load(
         runner.load_source("newer_source:Newer", {})
     with pytest.raises(SystemExit, match="is not a data source: it has no read"):
         runner.load_source("newer_source:Mute", {})
+
+
+# The supervisor's launcher ---------------------------------------------------------------
+
+
+class Groups:
+    """Control groups, which need root: the launcher is given one that does nothing."""
+
+    def group(self, *_: object) -> Any:
+        return SimpleNamespace(remove=lambda: None)
+
+
+class Store:
+    """The manifests and code bundles the supervisor reads, by hash."""
+
+    def __init__(self, *manifests: dict[str, Any]) -> None:
+        self.manifests = {body_hash(m): m for m in manifests}
+
+    def manifest(self, hash_: str) -> Any:
+        return self.manifests.get(hash_)
+
+    def bundle(self, hash_: str) -> Any:
+        return BUNDLE if hash_ == body_hash(BUNDLE) else None
+
+    def versions(self, strategy: str) -> list[str]:
+        return [h for h, m in self.manifests.items() if m["id"] == strategy]
+
+
+BUNDLE = {
+    "version": 1,
+    "type": "code_bundle",
+    "files": {"rates.py": "class Rates:\n    pass\n", "settings.json": '{"asset": "BTC"}'},
+}
+
+
+def _manifest(sid: str, **over: Any) -> dict[str, Any]:
+    return {
+        "version": 1,
+        "type": "source_manifest",
+        "id": sid,
+        "title": "资金费率",
+        "description": "",
+        "code": {"hash": body_hash(BUNDLE), "entry": "rates:Rates"},
+        "run": {"max_age_secs": 60},
+    } | over
+
+
+def _row(m: dict[str, Any], read_key: str | None = None) -> Strategy:
+    uid = None if read_key is None else "448811"
+    return Strategy(
+        m["id"], None, True, body_hash(m), "agent", "agent-a", "e" * 64, "live", read_key, uid
+    )
+
+
+def test_the_launcher_starts_a_source_without_a_key_at_once_and_one_with_a_key_once_it_has_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # As root a stop forks to kill what the code's uid left running.
+    monkeypatch.setattr(sandbox, "kill_uid", lambda _uid: None)
+    plain, keyed = _manifest("Rates-001"), _manifest("Keyed-001", read_key=True)
+    held: dict[str, ApiKey] = {}
+    started: dict[str, dict[str, str]] = {}
+
+    def spawn(cmd: Any, env: Any) -> FakeProcess:
+        started[f"{cmd[cmd.index('-m') + 1]}:{env.get('ARB_STRATEGY_ID', '')}"] = dict(env)
+        return FakeProcess()
+
+    sup = Supervisor(spawn)
+    keys: Any = SimpleNamespace(read_key=lambda s: held.get(s.read_key or ""))
+    groups: Any = Groups()
+    launcher = SourceLauncher(
+        sup, Store(plain, keyed), {"DATABASE_URL": "db"}, None, groups, tmp_path, read_keys=keys
+    )
+    assert launcher.start(_row(plain)) is None
+    assert launcher.start(_row(keyed, "cd" * 32)) is None
+    sup.tick()
+    # The source that asks for no key has its proxy and warden; the other waits for its key.
+    assert sorted(started) == ["arb.hosted.egress:", "arb.hosted.source:Rates-001"]
+    assert "OKX_API_KEY" not in started["arb.hosted.source:Rates-001"]
+    assert (tmp_path / "Rates-001" / "code" / "rates.py").exists()
+    assert not (tmp_path / "Keyed-001").exists()
+    held["cd" * 32] = ApiKey("read-key", "s", "p")
+    sup.tick()
+    warden = started["arb.hosted.source:Keyed-001"]
+    assert (warden["OKX_API_KEY"], warden["OKX_ENV"]) == ("read-key", "live")
+    # A source that was enabled without a key is handed none, whatever the library holds.
+    held[""] = ApiKey("someone-elses", "s", "p")
+    launcher.stop("Rates-001")
+    assert launcher.start(_row(plain)) is None
+    started.clear()
+    sup.tick()
+    assert "OKX_API_KEY" not in started["arb.hosted.source:Rates-001"]
+
+
+def test_a_source_and_a_strategy_never_share_a_uid_or_a_launcher(tmp_path: Path) -> None:
+    source = _manifest("Rates-001")
+    strategy = {
+        "version": 2,
+        "type": "strategy_manifest",
+        "id": "Agent-001",
+        "title": "Sell a call",
+        "description": "",
+        "code": {"hash": body_hash(BUNDLE), "entry": "rates:Rates"},
+    }
+    store = Store(source, strategy)
+    uids = sandbox.UidPool()
+    sup = Supervisor(lambda cmd, env: FakeProcess())
+    groups: Any = Groups()
+    sources = SourceLauncher(sup, store, {}, None, groups, tmp_path, uids=uids)
+    hosted = HostedLauncher(sup, store, None, {}, "", None, groups, tmp_path, uids=uids)  # type: ignore[arg-type]
+    # Each starts only what its approved manifest's type says it is.
+    assert (sources.starts(_row(source)), sources.starts(_row(strategy))) == (True, False)
+    assert (hosted.is_hosted(_row(source)), hosted.is_hosted(_row(strategy))) == (False, True)
+    assert sources.start(_row(strategy)) == "approved manifest is not stored"
+    assert sources.start(_row(source)) is None
+    assert hosted.start(_row(strategy, "cd" * 32)) is None
+    confined = sorted(c.name for c in sup.children.values() if c.spawn is not None)
+    assert (uids.taken("Rates-001"), uids.taken("Agent-001")) == (
+        sandbox.HOSTED_UID_FIRST + 1,
+        sandbox.HOSTED_UID_FIRST + 2,
+    )
+    # Only the code runs confined, under the uid that is its alone.
+    assert confined == ["Agent-001", "Rates-001"]
+    assert sup.children["Rates-001"].cmd[-1] == "sunshine.source"
+    assert sup.children["Agent-001"].cmd[-1] == "sunshine.runner"

@@ -22,6 +22,7 @@ from arb.items.contracts import (
     manifest_hash,
     manifest_problems,
     registration_problems,
+    source_manifest_problems,
     subaccount_uid_problem,
 )
 from arb.supervisor import passkey
@@ -78,6 +79,26 @@ def stored_manifest(store: ManifestStore, hash_: str) -> dict[str, Any] | None:
     if not isinstance(body, dict) or manifest_problems(body) or manifest_hash(body) != hash_:
         return None
     return body
+
+
+def stored_source(store: ManifestStore, hash_: str) -> dict[str, Any] | None:
+    """A data source's manifest as stored, hashed again; None for anything else."""
+    body = store.manifest(hash_)
+    if not isinstance(body, dict) or source_manifest_problems(body) or manifest_hash(body) != hash_:
+        return None
+    return body
+
+
+def is_source_id(store: ManifestStore, strategy: str, approved_hash: str | None) -> bool:
+    """Whether an id in the strategy list is a data source's: by the manifest approved for it,
+    or, before any approval, by the newest one submitted under it."""
+    hash_ = approved_hash
+    if hash_ is None:
+        versions = store.versions(strategy)
+        if not versions:
+            return False
+        hash_ = versions[-1]
+    return stored_source(store, hash_) is not None
 
 
 def stored_bundle(store: ManifestStore, hash_: str) -> dict[str, Any] | None:
@@ -204,8 +225,9 @@ class AgentRun:
 
 
 def prepare(approved_hash: str, store: ManifestStore) -> AgentRun | str:
-    """The run of an approved manifest, or why it cannot start."""
-    manifest = stored_manifest(store, approved_hash)
+    """The run of an approved manifest, a strategy's or a data source's, or why it cannot
+    start."""
+    manifest = stored_manifest(store, approved_hash) or stored_source(store, approved_hash)
     if manifest is None:
         return f"approved manifest {approved_hash[:12]} is not stored"
     if not is_hosted(manifest):
