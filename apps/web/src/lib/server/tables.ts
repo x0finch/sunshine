@@ -1187,10 +1187,12 @@ export class PgConsoleTables implements ConsoleTables {
     const rows = await this.rows<{ made_at: Date; report: Json }>(
       "SELECT made_at, report FROM (" +
         "SELECT DISTINCT ON (stretch) made_at, report FROM (" +
-        "SELECT made_at, report, floor(extract(epoch FROM made_at - $2) / $3) AS stretch " +
+        // Thinned only when there are more readings than points: a young history is read whole.
+        "SELECT made_at, report, CASE WHEN count(*) OVER () <= $4 THEN extract(epoch FROM made_at) " +
+        "ELSE floor(extract(epoch FROM made_at - $2) / $3) END AS stretch " +
         "FROM strategy_report_history WHERE strategy = $1 AND made_at >= $2) h " +
         "ORDER BY stretch, made_at DESC) latest ORDER BY made_at",
-      [strategy, since, stretch],
+      [strategy, since, stretch, points],
     );
     return rows.map((r) => ({ madeAt: iso(r.made_at), report: r.report }));
   }

@@ -2118,6 +2118,15 @@ describe("the dashboard (2026-12-17)", () => {
     expect(values.at(-1)).toBe(0);
   });
 
+  test("reads a history shorter than the trend's points whole, however close its readings", async () => {
+    const young = await liveSource({ every_secs: 300 });
+    await kept(young, 11, 0.41);
+    await kept(young, 6, 0.42);
+    await kept(young, 1, 0.43);
+    const samples = (await console_.dashboard()).history.find((h) => h.strategy === young)!.samples;
+    expect(samples.map((x) => x.figures[0].value)).toEqual([0.41, 0.42, 0.43]);
+  });
+
   test("the console only reads the kept readings", async () => {
     const one = await liveSource({ every_secs: 300 });
     await expect(
