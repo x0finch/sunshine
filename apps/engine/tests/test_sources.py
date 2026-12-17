@@ -8,9 +8,12 @@ database's rows, Telegram and the clock.
 from __future__ import annotations
 
 import functools
+import json
 import logging
+import os
 import subprocess
 import sys
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -22,6 +25,7 @@ import pytest
 
 import sunshine
 from arb.hosted import source as source_warden
+from arb.hosted.egress import Egress
 from arb.items.codec import body_hash
 from arb.store.warden_tables import MemoryWardenTables, Press
 from arb.supervisor import sandbox
@@ -505,3 +509,111 @@ def test_a_source_and_a_strategy_never_share_a_uid_or_a_launcher(tmp_path: Path)
     assert confined == ["Agent-001", "Rates-001"]
     assert sup.children["Rates-001"].cmd[-1] == "sunshine.source"
     assert sup.children["Agent-001"].cmd[-1] == "sunshine.runner"
+
+
+# The runner as a process of its own -----------------------------------------------------
+
+# As in the confinement (`arb.supervisor.sandbox`): the service's own code is not on the path,
+# the platform interface is found in a directory of its own, and here the framework cannot be
+# imported at all.
+CONFINED = """
+import runpy, sys
+source, interface = sys.argv[1:3]
+sys.path[:] = [p for p in sys.path if p != source] + [interface]
+sys.modules["nautilus_trader"] = None
+del sys.argv[1:3]
+runpy.run_module("sunshine.source", run_name="__main__", alter_sys=True)
+"""
+SUBMITTED = """
+import sunshine
+from sunshine.commands import Command, Reply
+
+
+class Rates:
+    INTERFACE_VERSION = 3
+
+    def __init__(self, settings):
+        self.asset = settings["asset"]
+
+    def read(self):
+        try:
+            import arb
+            seen = "arb"
+        except ImportError:
+            seen = "sunshine only"
+        return {"version": 1, "summary": f"{self.asset} 资金费率，imports {seen}"}
+
+    def commands(self):
+        return [Command("remember", "记一笔")]
+
+    def on_command(self, command, data):
+        sunshine.remember("last", self.asset)
+        sunshine.notify("记下了")
+        return Reply(f"已记下 {sunshine.recall('last')}")
+"""
+
+
+def _until(done: Any, what: str, process: subprocess.Popen[str], secs: float = 30.0) -> None:
+    deadline = time.monotonic() + secs
+    while not done():
+        if process.poll() is not None or time.monotonic() > deadline:
+            process.kill()
+            raise AssertionError(f"{what}; the runner said:\n{process.communicate()[0]}")
+        time.sleep(0.05)
+
+
+def test_the_runner_started_as_the_supervisor_starts_it_reads_reports_and_answers(
+    tmp_path: Path,
+) -> None:
+    interface = Path(sunshine.__file__).resolve().parent
+    with temporary_directory() as d:
+        own = Path(d)
+        (own / "code").mkdir()
+        (own / "code" / "rates.py").write_text(SUBMITTED)
+        (own / "settings.json").write_text(json.dumps({"asset": "ETH"}))
+        (tmp_path / "interface").mkdir()
+        (tmp_path / "interface" / "sunshine").symlink_to(interface)
+        r, server = _running(d, 600)
+        egress = Egress([]).serve(str(own / "sock" / "egress.sock"))
+        process = subprocess.Popen(
+            [
+                sys.executable,
+                "-I",
+                "-c",
+                CONFINED,
+                str(interface.parent),
+                str(tmp_path / "interface"),
+            ],
+            env={
+                "PATH": os.environ["PATH"],
+                "HOSTED_SANDBOX": d,
+                "ARB_STRATEGY_ID": ID,
+                "HOSTED_ENTRY": "rates:Rates",
+                "SOURCE_EVERY_SECS": "600",
+            },
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+        try:
+            _until(lambda: r.tables.report is not None, "no report", process)
+            # Nothing of the service but the platform interface is there to import.
+            assert r.tables.report == {
+                "version": 1,
+                "summary": "ETH 资金费率，imports sunshine only",
+            }
+            assert r.tables.panel == {
+                "defaults": [],
+                "commands": [{"command": "remember", "description": "记一笔"}],
+            }
+            r.tables.presses.append(Press("ab" * 32, "remember", None))
+            _until(lambda: r.tables.answers, "the press was not answered", process)
+            assert r.tables.answers == {"ab" * 32: {"text": "已记下 ETH"}}
+            assert r.said == ["<b>📝 数据源的消息 · Rates-001</b>\n记下了"]
+            # It runs until it is stopped: a source has no end of its own.
+            assert process.poll() is None
+        finally:
+            process.kill()
+            process.wait()
+            server.close()
+            egress.close()
