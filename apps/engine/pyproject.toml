@@ -49,7 +49,11 @@ select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
 
 [tool.ruff.lint.isort]
 # The option seller template's modules, which import each other as a hosted bundle does.
-known-local-folder = ["chaser", "choices", "cycle", "market", "rule"]
+known-local-folder = [
+    "chaser", "choices", "cycle", "market", "rule",
+    "trend_advisor", "trend_market", "trend_rule", "trend_words",
+    "collar_advisor", "collar_market", "collar_rule", "collar_settings", "collar_words",
+]
 
 [tool.ruff.lint.per-file-ignores]
 # Telegram messages are written in Chinese, full-width punctuation included.
@@ -64,13 +68,17 @@ known-local-folder = ["chaser", "choices", "cycle", "market", "rule"]
 "src/sunshine/commands.py" = ["RUF001", "RUF002", "RUF003"]
 "src/arb/hosted/commands.py" = ["RUF001", "RUF002", "RUF003"]
 "templates/sma_strike/*.py" = ["RUF001", "RUF002", "RUF003"]
+"templates/trend_options/*.py" = ["RUF001", "RUF002", "RUF003"]
+"tests/test_trend_options_template.py" = ["RUF001", "RUF002", "RUF003"]
+"templates/collar/*.py" = ["RUF001", "RUF002", "RUF003"]
+"tests/test_collar_template.py" = ["RUF001", "RUF002", "RUF003"]
 "tests/test_hosted.py" = ["RUF001", "RUF002", "RUF003"]
 "tests/test_hosted_seller.py" = ["RUF001", "RUF002", "RUF003"]
 
 [tool.mypy]
 python_version = "3.13"
 strict = true
-files = ["src", "templates/sma_strike"]
+files = ["src", "templates/sma_strike", "templates/trend_options", "templates/collar"]
 
 [[tool.mypy.overrides]]
 module = ["httpx"]

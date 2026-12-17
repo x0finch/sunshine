@@ -1,0 +1,17 @@
+{
+  "family": "BTC-USD",
+  "index_symbol": "BTC-USD",
+  "volatility_currency": "BTC",
+  "check_time_utc": "09:00",
+  "delay_mins": 5,
+  "catchup_hours": 6,
+  "fast_days": 6,
+  "slow_days": 60,
+  "history_days": 250,
+  "rank_window_days": 365,
+  "max_rank": "0.38",
+  "expiry_days": { "min": 8, "max": 21, "target": 14 },
+  "target_delta": "0.40",
+  "budget": "0.025",
+  "display_timezone": "America/Vancouver"
+}

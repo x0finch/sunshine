@@ -26,7 +26,12 @@ def main() -> None:
         target = OUT / f"{source.name}.json"
         template = json.loads(target.read_text())
         template["files"] = bundle_files(source)
-        target.write_text(json.dumps(template, indent=2, ensure_ascii=False) + "\n")
+        text = json.dumps(template, indent=2, ensure_ascii=False)
+        # The repository's formatter keeps a short list on one line.
+        if hosts := template.get("hosts"):
+            spread = "[\n" + ",\n".join(f"    {json.dumps(h)}" for h in hosts) + "\n  ]"
+            text = text.replace(spread, json.dumps(hosts), 1)
+        target.write_text(text + "\n")
 
 
 if __name__ == "__main__":
