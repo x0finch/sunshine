@@ -1,2 +1,15 @@
 # The deploy pipeline and the release are human-owned.
 /.github/                        @x0finch
+
+# What decides whether a change passes.
+/scripts/check.sh                @x0finch
+/.claude/                        @x0finch
+/CLAUDE.md                       @x0finch
+/REVIEW.md                       @x0finch
+
+# The order path and what the three apps must agree on.
+/apps/signer/                    @x0finch
+/contracts/                      @x0finch
+/apps/engine/src/arb/store/migrations/  @x0finch
+/apps/web/drizzle/               @x0finch
+/ops/db/                         @x0finch
