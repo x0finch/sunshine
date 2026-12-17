@@ -30,7 +30,7 @@ function unb64(text: string): Uint8Array<ArrayBuffer> {
 
 function encode(value: Record<string, unknown>): Uint8Array<ArrayBuffer> {
   const text = canonicalize(value);
-  if (text === undefined) throw new Error("cannot encode");
+  if (text === undefined) throw new Error("内容无法编码");
   return new TextEncoder().encode(text);
 }
 

@@ -5,7 +5,7 @@ import { base58, hex } from "@scure/base";
 
 /** The id's 32 bytes in Base58 (Bitcoin alphabet), first 8 characters. */
 export function shortCode(idHex: string): string {
-  if (!/^[0-9a-f]{64}$/.test(idHex)) throw new Error("an id is 64 lowercase hex characters");
+  if (!/^[0-9a-f]{64}$/.test(idHex)) throw new Error("ID 须为 64 位小写十六进制");
   return base58.encode(hex.decode(idHex)).slice(0, 8);
 }
 

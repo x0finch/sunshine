@@ -176,6 +176,13 @@
       "when": 1797281113848,
       "tag": "0024_signer_status_state",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1797497494551,
+      "tag": "0025_source_enables",
+      "breakpoints": true
     }
   ]
 }

@@ -1,7 +1,7 @@
 // One strategy version under review, as Linear's issue page lays an issue out: the way back,
 // the title and description, its properties, then its activity or its code, and the actions at
 // the bottom. The route reads and checks everything; this only shows it.
-import { buttonVariants } from "@sunshine/ui/components/motion/button";
+import { StatefulButton, buttonVariants } from "@sunshine/ui/components/motion/button";
 import { Tabs, TabsList, TabsTrigger } from "@sunshine/ui/components/motion/tabs";
 import { Link } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
@@ -15,10 +15,18 @@ import {
   Props,
   Who,
 } from "@/components/approval-parts";
+import { CodeHosts } from "@/components/code-hosts";
 import { CodeViewer } from "@/components/code-viewer";
 import { Reject } from "@/components/reject";
 import type { FileDiff } from "@/lib/code-diff";
-import { versionTone, versionWord, type Activity, type VersionStage } from "@/lib/story";
+import {
+  versionBarLine,
+  versionTone,
+  versionWord,
+  type Activity,
+  type Holder,
+  type VersionStage,
+} from "@/lib/story";
 import type { useAction } from "@/lib/use-action";
 
 export interface VersionPageProps {
@@ -38,6 +46,8 @@ export interface VersionPageProps {
   now: number;
   /** The code, file by file, and the file to open first; null for a version without code. */
   code: { files: FileDiff[] | null; first: string; note: string } | null;
+  /** The hosts the code may send data to besides the venue; `added` since the approved version. */
+  hosts: { name: string; added: boolean }[];
   /** Why it cannot be enabled, besides being closed by a newer version. */
   blocked: string[];
   /** Whether a request for it waits on the approvals list: only then may it be rejected. */
@@ -48,6 +58,14 @@ export interface VersionPageProps {
   nothingElse: boolean;
   /** The tab it opens on: its activity, unless asked for the code. */
   initialTab?: "activity" | "code";
+  /** Who holds its enable: the supervisor for a data source; left out, the signing machine. */
+  holder?: Holder;
+  /** What else its manifest says, as property rows: a data source's kind, schedule and key. */
+  facts?: { label: string; value: string }[];
+  /** False for a data source that is handed no key. */
+  holdsKey?: boolean;
+  /** Undoes its enable while the supervisor holds it; the signer's hold is undone in Telegram. */
+  onUndo?: () => Promise<void> | void;
 }
 
 const v = (n: number | null) => (n === null ? "" : `v${n}`);
@@ -82,8 +100,13 @@ export function VersionPage(p: VersionPageProps) {
       <Props>
         <Prop label="状态">
           <Mark tone={versionTone(p.stage)} />
-          {closed ? "已被取代" : versionWord(p.stage)}
+          {closed ? "已被取代" : versionWord(p.stage, p.holder)}
         </Prop>
+        {(p.facts ?? []).map((f) => (
+          <Prop key={f.label} label={f.label}>
+            {f.value}
+          </Prop>
+        ))}
         {closed && p.overtakenBy !== null && (
           <Prop label="取代它">
             <VersionLink hash={p.overtakenBy.hash} version={p.overtakenBy.version} />
@@ -101,6 +124,7 @@ export function VersionPage(p: VersionPageProps) {
         {p.run !== null && <Prop label="运行">{p.run}</Prop>}
       </Props>
       {closed && <p className="text-sm text-muted-foreground">只能查看，不能启用。</p>}
+      <CodeHosts hosts={p.hosts} holdsKey={p.holdsKey} />
 
       {p.code === null ? (
         <ActivityList items={p.activity} now={p.now} />
@@ -203,14 +227,26 @@ function VersionActions(p: VersionPageProps) {
         </div>
       </>
     );
-  } else if (s.kind === "signing") {
-    body = <BarLine>已批准，等签名机</BarLine>;
   } else if (s.kind === "held") {
-    body = <BarLine>{`已批准，${s.left} 秒后放行，可在 Telegram 撤销`}</BarLine>;
-  } else if (s.kind === "starting") {
-    body = <BarLine>签名机已放行，引擎正在启动</BarLine>;
-  } else if (s.kind === "restarting") {
-    body = <BarLine>{`签名机已放行，${s.word}`}</BarLine>;
+    body = (
+      <BarLine
+        action={
+          p.onUndo === undefined ? undefined : (
+            <StatefulButton
+              variant="secondary"
+              {...p.action.button("undo")}
+              onClick={() => void p.onUndo?.()}
+            >
+              撤销
+            </StatefulButton>
+          )
+        }
+      >
+        {versionBarLine(s, p.holder)}
+      </BarLine>
+    );
+  } else if (s.kind === "signing" || s.kind === "starting" || s.kind === "restarting") {
+    body = <BarLine>{versionBarLine(s, p.holder)}</BarLine>;
   } else if (s.kind === "live") {
     body = after("已上线。") ?? <BarLine action={back}>已上线。</BarLine>;
   } else if (s.kind === "rejected") {
@@ -218,10 +254,17 @@ function VersionActions(p: VersionPageProps) {
       <BarLine action={back}>{`已拒绝，${p.agent} 会看到理由。`}</BarLine>
     );
   } else if (s.kind === "refused") {
-    body = <BarLine action={again}>{`签名机拒绝了：${s.reason}`}</BarLine>;
+    body = <BarLine action={again}>{versionBarLine(s, p.holder)}</BarLine>;
   } else if (s.kind === "off") {
     body = <BarLine action={again}>现在没有运行。</BarLine>;
   }
   if (body === null) return null;
-  return <Actions>{body}</Actions>;
+  return (
+    <Actions>
+      {body}
+      {p.action.errorOf("undo") && (
+        <p className="text-sm text-destructive">{p.action.errorOf("undo")}</p>
+      )}
+    </Actions>
+  );
 }

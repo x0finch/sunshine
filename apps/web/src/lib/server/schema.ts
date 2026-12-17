@@ -239,3 +239,28 @@ export const subaccountName = web.table(
     check("subaccount_name_name", sql`char_length(${t.name}) BETWEEN 1 AND 64`),
   ],
 );
+
+/**
+ * A dashboard card an agent proposed over MCP (contracts/schemas/card.schema.json). It is drawn
+ * only once a human chose to show it (`shown_at`) and until they removed it (`removed_at`); the
+ * agent that proposed it cannot change one that is shown.
+ */
+export const dashboardCard = web.table(
+  "dashboard_card",
+  {
+    id: text("id").primaryKey(),
+    source: text("source").notNull(),
+    card: jsonb("card").notNull(),
+    submittedBy: text("submitted_by").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    shownAt: timestamp("shown_at", { withTimezone: true }),
+    removedAt: timestamp("removed_at", { withTimezone: true }),
+  },
+  (t) => [
+    index("dashboard_card_submitted_by_idx").on(t.submittedBy),
+    check(
+      "dashboard_card_card",
+      sql`${t.card} ->> 'type' = 'dashboard_card' AND ${t.card} ->> 'id' = ${t.id} AND ${t.card} ->> 'source' = ${t.source}`,
+    ),
+  ],
+);

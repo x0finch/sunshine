@@ -208,6 +208,23 @@ describe("why the signer refused an order, in Chinese", () => {
     });
     expect(refusalText("expired")).toEqual({ text: "已过期" });
   });
+  test("names the same reasons as the signer now writes them, in Chinese", () => {
+    expect(refusalText("平仓单合计 4 张，超过交易所的 BTC-USD-261225-90000-P 持仓 3 张")).toEqual({
+      text: "平仓数量超过持仓",
+    });
+    expect(refusalText("平仓单必须减仓：交易所的 BTC-USD-261225-90000-P 持仓是 0")).toEqual({
+      text: "不是减仓",
+    });
+    expect(refusalText("交易所未返回 BTC-USD-261225-90000-P 的持仓")).toEqual({
+      text: "交易所未返回 BTC-USD-261225-90000-P 的持仓",
+    });
+    expect(refusalText("签名机只减仓中：签名机本地存储丢失")).toEqual({ text: "签名机只减仓中" });
+    expect(refusalText("已过期")).toEqual({ text: "已过期" });
+    expect(refusalText("策略 SmaStrike-001 未启用")).toEqual({
+      text: "签名机拒绝",
+      original: "策略 SmaStrike-001 未启用",
+    });
+  });
   test("keeps an unknown reason's own words for a tooltip, never shows English", () => {
     expect(refusalText("something new")).toEqual({ text: "签名机拒绝", original: "something new" });
     expect(refusalText(null)).toEqual({ text: "—" });
@@ -225,8 +242,9 @@ describe("where the run board sits", () => {
     expect(titleOf("/approvals")).toBe("审批");
     expect(titleOf("/run/a")).toBe("策略运行");
   });
-  test("a phone's bar has 运行, 审批 and 我; every other section is under 我", () => {
+  test("a phone's bar has 运行, 看板, 审批 and 我; every other section is under 我", () => {
     expect(tabOf("/")).toBe("/");
+    expect(tabOf("/dashboard")).toBe("/dashboard");
     expect(tabOf("/run/a/orders")).toBe("/");
     expect(tabOf("/approve/abc")).toBe("/approvals");
     expect(tabOf("/manifest/abc")).toBe("/approvals");

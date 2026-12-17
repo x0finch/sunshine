@@ -5,6 +5,7 @@ import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import type { Env } from "./types.ts";
+import { envName } from "./zh.ts";
 import type {
   OrderRef,
   PlaceResult,
@@ -344,9 +345,8 @@ export interface KeyConfig {
  * uid the venue reported, is in the reason.
  */
 export function accountRefusal(config: KeyConfig, subaccountUid: string): string | null {
-  if (config.uid === "" || config.uid === config.mainUid) return "the key is a main account's key";
-  if (config.uid !== subaccountUid)
-    return "the key is not of the subaccount the enable names (uid)";
+  if (config.uid === "" || config.uid === config.mainUid) return "密钥是主账户的";
+  if (config.uid !== subaccountUid) return "密钥不属于启用时写明的子账户（UID）";
   return null;
 }
 
@@ -372,21 +372,19 @@ export function libraryKeyRefusal(
   config: KeyConfig | null,
   egressIps: readonly string[] | null,
 ): string | null {
-  if (config === null) return "OKX did not answer the key check";
-  if (config.uid === "" || config.uid === config.mainUid) return "the key is a main account's key";
+  if (config === null) return "OKX 没有应答密钥检查";
+  if (config.uid === "" || config.uid === config.mainUid) return "密钥是主账户的";
   const perms = listOf(config.perm);
-  if (perms.includes("withdraw")) return "the key can withdraw";
-  if (!perms.includes("trade")) return "the key cannot trade";
+  if (perms.includes("withdraw")) return "密钥可以提币";
+  if (!perms.includes("trade")) return "密钥不能交易";
   const bound = listOf(config.ip.toLowerCase());
   if (egressIps === null || egressIps.length === 0) {
-    return bound.length === 0
-      ? null
-      : "the key is bound to an IP, but the signer's egress IPs are not configured";
+    return bound.length === 0 ? null : "密钥绑定了 IP，但签名机没有配置出口 IP";
   }
-  if (bound.length === 0) return "the key is not bound to an IP";
+  if (bound.length === 0) return "密钥没有绑定 IP";
   const egress = new Set(egressIps.map((ip) => ip.toLowerCase()));
   if (bound.length !== egress.size || !bound.every((ip) => egress.has(ip))) {
-    return "the key's bound IPs are not the signer's egress IPs";
+    return "密钥绑定的 IP 不是签名机的出口 IP";
   }
   return null;
 }
@@ -457,18 +455,18 @@ export class VenueBook implements Venue {
 
   async place(o: VenueOrder): Promise<PlaceResult> {
     const e = this.venues.get(o.strategy);
-    if (e === undefined) return { kind: "refused", reason: `no trade key for ${o.strategy}` };
+    if (e === undefined) return { kind: "refused", reason: `${o.strategy} 还没有交易密钥` };
     const v = e.venue;
     if (e.may === "cancel") {
       return {
         kind: "refused",
-        reason: `the trade key of ${o.strategy} may only query and cancel`,
+        reason: `${o.strategy} 的交易密钥只能查询和撤单`,
       };
     }
     if (v.env !== o.env) {
       return {
         kind: "refused",
-        reason: `the trade key of ${o.strategy} is a ${v.env} key, the order is for ${o.env}`,
+        reason: `${o.strategy} 的交易密钥是${envName(v.env)}的，订单是${envName(o.env)}的`,
       };
     }
     return v.place(o);

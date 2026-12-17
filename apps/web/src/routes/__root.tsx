@@ -37,6 +37,31 @@ const BEUI_ZH: LocaleMessages = {
   },
   breadcrumb: { label: "位置", showHidden: "显示隐藏的路径" },
   loader: { label: "正在加载", scramble: "正在加载" },
+  xyChart: {
+    noData: "没有数据",
+    missing: "没有数据",
+    dataCaption: "{label}的数据",
+    category: "时间",
+    total: "合计",
+    series: "数据",
+    seriesValue: "{name} {value}",
+    totalValue: "合计 {value}",
+  },
+  sparkline: {
+    inspect: "{label}：查看各次读数",
+    sample: "第 {index} 次",
+    sampleValue: "{name}：{value}",
+    range: "从 {first} 到 {last}",
+    up: "升 {percent}%",
+    down: "降 {percent}%",
+  },
+  lineChart: {
+    label: "折线图",
+    loading: "正在读取数据",
+    loadingStatus: "读取中",
+    inspect: "{label}：查看各次读数",
+  },
+  donutChart: { label: "占比图", total: "合计" },
 };
 
 // No title of its own: each page's comes from `lib/titles.ts`, also while its data is on the way

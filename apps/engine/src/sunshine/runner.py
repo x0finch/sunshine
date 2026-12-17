@@ -12,7 +12,7 @@ the framework's subscriptions, instruments, clock, timers, cache and portfolio.
 
 What the node can reach is what the confinement leaves:
 - market data: the OKX data client, with the strategy's read-only key (OKX_API_*), through
-  the egress proxy, which opens tunnels to the manifest's hosts only;
+  the egress proxy, which opens tunnels only to OKX's hosts and those the manifest declares;
 - orders: one execution client (`exec_client`), which turns every order command into an
   order request to the warden. The `OrderRouter` and the item key are there.
 It has no trading client, no item key, no database and no other network.
@@ -45,10 +45,12 @@ from nautilus_trader.config import LoggerConfig
 from nautilus_trader.live import LiveNode
 from nautilus_trader.model import TraderId
 
-from sunshine import INTERFACE_VERSION, Market
-from sunshine.commands import Commands, Panel
+from sunshine import Market
+from sunshine.commands import Commands
 from sunshine.exec_client import CLIENT_NAME, WardenExecConfig, WardenExecutionClientFactory
+from sunshine.panel import Panel
 from sunshine.relay import Relay
+from sunshine.source import entry_class
 
 SANDBOX = Path(os.environ.get("HOSTED_SANDBOX", "/sandbox"))
 CONNECT_TIMEOUT_SECS = 60
@@ -67,14 +69,7 @@ def config_path(entry: str) -> str:
 
 
 def strategy_class(entry: str) -> Any:
-    module_name, class_name = entry.split(":")
-    cls = getattr(importlib.import_module(module_name), class_name)
-    wants = getattr(cls, "INTERFACE_VERSION", 1)
-    if not isinstance(wants, int) or wants > INTERFACE_VERSION:
-        raise SystemExit(
-            f"{entry} is written for platform interface {wants}; this one is {INTERFACE_VERSION}"
-        )
-    return cls
+    return entry_class(entry)
 
 
 def declared_market(cls: Any) -> Market | None:

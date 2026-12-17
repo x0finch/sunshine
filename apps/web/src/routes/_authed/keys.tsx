@@ -13,6 +13,7 @@ import { Muted, PHONE, Table, Td, Tr } from "@/components/table";
 import { ENV_LABEL } from "@/lib/env";
 import {
   keyName,
+  keyReason,
   libraryGroups,
   pendingKeys,
   ROLE_OF,
@@ -84,7 +85,7 @@ function Group(props: { group: KeyGroup; onRename: (r: Renaming) => void }) {
                   REFUSED.has(k.state) && "text-neg",
                   (k.state === "pending" || k.state === "removed") && "text-muted-foreground",
                 )}
-                title={k.reason ?? undefined}
+                title={keyReason(k.reason)}
               >
                 {STATE_WORD[k.state]}
                 {k.holder === "signer" && k.ipBound === false && (

@@ -34,10 +34,10 @@ export interface Verified {
 export class BadInput extends Error {}
 
 function scopesOf(value: unknown): Scope[] {
-  if (!Array.isArray(value)) throw new BadInput("scopes: expected a list");
+  if (!Array.isArray(value)) throw new BadInput("权限须为列表");
   const picked = SCOPES.filter((s) => value.includes(s));
   if (picked.length === 0 || picked.length !== new Set(value).size) {
-    throw new BadInput(`scopes: one or more of ${SCOPES.join(", ")}`);
+    throw new BadInput(`权限须从 ${SCOPES.join("、")} 中选至少一项`);
   }
   return picked;
 }
@@ -49,7 +49,7 @@ function daysOf(value: unknown): number {
     value < 1 ||
     value > MAX_TOKEN_DAYS
   ) {
-    throw new BadInput(`expiry: a whole number of days from 1 to ${MAX_TOKEN_DAYS}`);
+    throw new BadInput(`有效期须为 1 到 ${MAX_TOKEN_DAYS} 的整数天数`);
   }
   return value;
 }
@@ -85,7 +85,7 @@ export async function createIdentity(
 ): Promise<{ id: string; token: string }> {
   const name = typeof input.name === "string" ? input.name.trim() : "";
   if (!NAME.test(name)) {
-    throw new BadInput("name: 1 to 32 letters, digits, spaces, dots, dashes or underscores");
+    throw new BadInput("名称须为 1 到 32 个字母、数字、空格、点、横线或下划线");
   }
   const scopes = scopesOf(input.scopes);
   const days = daysOf(input.days);
@@ -96,7 +96,7 @@ export async function createIdentity(
     .onConflictDoNothing({ target: agent.name })
     .returning({ id: agent.id });
   // A revoked identity keeps its name, so the audit log never shows two agents under one.
-  if (taken.length === 0) throw new BadInput(`name: ${name} is or was another identity`);
+  if (taken.length === 0) throw new BadInput(`名称 ${name} 已被别的 Agent 用过`);
   return { id, token: await issue(by, id, name, scopes, days * DAY_SECONDS) };
 }
 
@@ -107,7 +107,7 @@ export async function createIdentity(
  */
 export async function renewToken(by: string, id: string): Promise<{ token: string }> {
   const [row] = await db().select().from(agent).where(eq(agent.id, id));
-  if (!row || row.revokedAt !== null) throw new BadInput("no such identity, or it is revoked");
+  if (!row || row.revokedAt !== null) throw new BadInput("没有这个 Agent，或它已吊销");
   await db().update(apikey).set({ enabled: false }).where(ofAgent(id));
   const token = await issue(by, id, row.name, scopesOf(row.scopes), row.tokenDays * DAY_SECONDS);
   return { token };
@@ -120,7 +120,7 @@ export async function revokeIdentity(by: string, id: string): Promise<void> {
     .set({ revokedBy: by, revokedAt: new Date() })
     .where(sql`${agent.id} = ${id} AND ${agent.revokedAt} IS NULL`)
     .returning({ id: agent.id });
-  if (done.length === 0) throw new BadInput("no such identity, or it is revoked already");
+  if (done.length === 0) throw new BadInput("没有这个 Agent，或它已吊销");
   await db().update(apikey).set({ enabled: false }).where(ofAgent(id));
 }
 

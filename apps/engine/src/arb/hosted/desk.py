@@ -38,6 +38,7 @@ from arb.hosted.router import Rejection, Routed
 from arb.items.broker import chain
 from arb.items.client import FINAL, DuplicateRequest, ItemNotVerified, ItemState, Written
 from arb.items.contracts import order_request_problems
+from arb.obs import zh
 from arb.orders import Instrument, Intent, OrderIntent
 from sunshine.wire import RETRY
 
@@ -123,12 +124,12 @@ class OrderDesk:
         rid = rid if isinstance(rid, str) else ""
         problems = order_request_problems(request)
         if problems:
-            return Outcome(rid, "refused", f"not an order request: {problems[0]}")
+            return Outcome(rid, "refused", f"不是合格的下单请求：{problems[0]}")
         assert isinstance(request, dict)
         if request["strategy"] != self._strategy:
-            return Outcome(rid, "refused", f"this desk is {self._strategy}'s")
+            return Outcome(rid, "refused", f"这里只接 {self._strategy} 的请求")
         if rid.startswith(OWN_PREFIX):
-            return Outcome(rid, "refused", f"request ids starting {OWN_PREFIX} are the warden's")
+            return Outcome(rid, "refused", f"以 {OWN_PREFIX} 开头的请求编号留给平台自己用")
         with self._lock:
             try:
                 found = self._orders.find(rid)
@@ -145,18 +146,18 @@ class OrderDesk:
             except ItemNotVerified as e:
                 # The unique index would refuse our own item under this id: never an order.
                 log.error(f"{self._strategy}: request {rid}: {e}")
-                return Outcome(rid, "refused", f"{e}; nothing was placed under this request id")
+                return Outcome(rid, "refused", f"{e}；这个请求编号下没有下单")
             except Exception as e:
                 # The item may or may not have been written; the same request sent again
                 # finds it or places it, never both.
                 log.exception(f"{self._strategy}: request {rid} could not be placed")
-                return Outcome(rid, RETRY, f"{_AGAIN} ({type(e).__name__})")
+                return Outcome(rid, RETRY, f"{_AGAIN}（{type(e).__name__}）")
 
     def _placed(self, request: dict[str, Any], found: Written) -> Outcome:
         """The answer to a request whose item is already in the item store."""
         rid = request["request_id"]
         if not _same(request["action"], found.action):
-            return Outcome(rid, "refused", f"request_id {rid} was used for another request")
+            return Outcome(rid, "refused", f"请求编号 {rid} 已用于另一个请求")
         self._orders.adopt(found)
         if found.action["kind"] == "cancel":
             return Outcome(rid, "canceled", order_id=found.action["parent"])
@@ -183,11 +184,11 @@ class OrderDesk:
         """The open or close request `parent` names, as the order now standing for it."""
         found = self._orders.find(parent)
         if found is None or found.action["kind"] not in ("open", "close"):
-            return f"no open or close request {parent} on record"
+            return f"没有编号为 {parent} 的开仓或平仓请求"
         order = found.action["order"]
         instrument = self._instrument(order["instrument"])
         if instrument is None:
-            return f"{order['instrument']} is no longer listed at the venue"
+            return f"交易所已不再挂牌 {order['instrument']}"
         return _Open(
             parent,
             instrument,
@@ -222,7 +223,7 @@ class OrderDesk:
     def _order(self, rid: str, kind: str, order: Mapping[str, str]) -> Outcome:
         instrument = self._instrument(order["instrument"])
         if instrument is None:
-            return Outcome(rid, "refused", f"{order['instrument']} is not listed at the venue")
+            return Outcome(rid, "refused", f"交易所没有挂牌 {order['instrument']}")
         # A close names no open: the signer holds it to the position the venue holds.
         intent = Intent.of(kind, order["side"])
         routed = self._router.submit(
@@ -325,10 +326,7 @@ class OrderDesk:
             return {"orders": out}
 
 
-_AGAIN = (
-    "interrupted before its outcome was known, so it may or may not be placed; send the "
-    "same request again: it is never placed twice"
-)
+_AGAIN = "处理中断，结果未知，可能已下单也可能没有；请原样再发一次，不会重复下单"
 
 
 def _same(action: Mapping[str, Any], written: Mapping[str, Any]) -> bool:
@@ -352,5 +350,5 @@ def _same(action: Mapping[str, Any], written: Mapping[str, Any]) -> bool:
 
 def _outcome(rid: str, routed: Routed | Rejection) -> Outcome:
     if isinstance(routed, Rejection):
-        return Outcome(rid, "refused", f"{routed.rule}: {routed.detail}")
-    return Outcome(rid, "submitted", "dry run" if routed.dry_run else "", routed.order_id)
+        return Outcome(rid, "refused", f"{zh.rule(routed.rule)}：{routed.detail}")
+    return Outcome(rid, "submitted", "演练，没有下单" if routed.dry_run else "", routed.order_id)

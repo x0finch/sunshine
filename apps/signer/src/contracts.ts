@@ -14,7 +14,22 @@ export interface Manifest {
   id: string;
   title: string;
   description: string;
-  code?: { hash: string; entry: string };
+  /** `hosts`: what the code reaches besides the venue; absent when nothing. */
+  code?: { hash: string; entry: string; hosts?: string[] };
+}
+
+/** A data source's description (source_manifest.schema.json): code that only reads and reports. */
+export interface SourceManifest {
+  version: 1;
+  type: "source_manifest";
+  id: string;
+  title: string;
+  description: string;
+  code: { hash: string; entry: string; hosts?: string[] };
+  /** True when it is handed a read-only key, which its enable then names. */
+  read_key?: boolean;
+  /** At least one: read on this schedule, read again when looked at and older than this. */
+  run: { every_secs?: number; max_age_secs?: number };
 }
 
 export interface CodeBundle {
@@ -53,6 +68,7 @@ export interface Disable {
 export type RegistrationBody = Enable | Disable;
 
 const isManifestSchema = validator<Manifest>("manifest");
+const isSourceManifestSchema = validator<SourceManifest>("source_manifest");
 const isBundleSchema = validator<CodeBundle>("code_bundle");
 const isRegistrationSchema = validator<{ id: string; body: RegistrationBody }>("registration.v3");
 const isOrderRequestSchema = validator("order_request");
@@ -119,6 +135,42 @@ const isCommandRequestSchema = validator<{ id: string; body: CommandRequestBody 
 /** Empty when the press is well formed and its id is its body's hash. */
 export function commandRequestProblems(r: unknown): string[] {
   if (!isCommandRequestSchema(r)) return [errors(isCommandRequestSchema)];
+  return bodyHash({ ...r.body }) === r.id ? [] : ["id: not the hash of the body"];
+}
+
+/**
+ * A human's passkey-signed enable or disable of a data source (source_enable.schema.json), which
+ * the supervisor verifies and holds. `strategy` is the source's id. An enable names `read_key`
+ * and `subaccount_uid` exactly when the manifest says `read_key: true`; the schema keeps the two
+ * together and the supervisor, holding the manifest, checks the rest.
+ */
+export type SourceEnableBody =
+  | {
+      version: 1;
+      type: "source_enable";
+      action: "enable";
+      strategy: string;
+      manifest_hash: string;
+      env: "demo" | "live";
+      read_key?: string;
+      subaccount_uid?: string;
+      nonce: string;
+      expires_at: string;
+    }
+  | {
+      version: 1;
+      type: "source_enable";
+      action: "disable";
+      strategy: string;
+      manifest_hash: string;
+      nonce: string;
+      expires_at: string;
+    };
+const isSourceEnableSchema = validator<{ id: string; body: SourceEnableBody }>("source_enable");
+
+/** Empty when the enable or disable is well formed and its id is its body's hash. */
+export function sourceEnableProblems(r: unknown): string[] {
+  if (!isSourceEnableSchema(r)) return [errors(isSourceEnableSchema)];
   return bodyHash({ ...r.body }) === r.id ? [] : ["id: not the hash of the body"];
 }
 
@@ -194,6 +246,32 @@ export function reportProblems(r: unknown): string[] {
   return isReportSchema(r) ? [] : [errors(isReportSchema)];
 }
 
+/** What a dashboard card draws, one of the catalog the console can draw (card.schema.json). */
+export type CardView =
+  | { kind: "figures"; metrics: string[] }
+  | { kind: "line"; metric: string; days: number }
+  | { kind: "sparkline"; metric: string; days: number }
+  | { kind: "donut"; metrics: string[] }
+  | { kind: "positions" }
+  | { kind: "details" };
+
+/** A dashboard card an agent proposes; `source` is the strategy or data source it draws from. */
+export interface DashboardCard {
+  version: 1;
+  type: "dashboard_card";
+  id: string;
+  title: string;
+  source: string;
+  view: CardView;
+}
+
+const isCardSchema = validator<DashboardCard>("card");
+
+/** Empty when a dashboard card is well formed; the schema says it all. */
+export function cardProblems(c: unknown): string[] {
+  return isCardSchema(c) ? [] : [errors(isCardSchema)];
+}
+
 const isPanelSchema = validator<Panel>("panel");
 
 /** Empty when a strategy's declaration is well formed: the schema, one command per name, and a
@@ -220,6 +298,14 @@ export const bundleHash = (b: CodeBundle): string => bodyHash({ ...b });
 export function manifestProblems(m: unknown): string[] {
   return isManifestSchema(m) ? [] : [errors(isManifestSchema)];
 }
+
+/** Empty when a data source's manifest is approvable as far as its own text goes. */
+export function sourceManifestProblems(m: unknown): string[] {
+  return isSourceManifestSchema(m) ? [] : [errors(isSourceManifestSchema)];
+}
+
+/** A data source's manifest, told from a strategy's by its type. */
+export const isSource = (m: { type: string }): m is SourceManifest => m.type === "source_manifest";
 
 export function bundleProblems(b: unknown): string[] {
   if (!isBundleSchema(b)) return [errors(isBundleSchema)];
@@ -363,11 +449,14 @@ export function orderRequestProblems(r: unknown): string[] {
 /** The schema alone, for vectors that say which rules refuse a case. */
 export const schemaAccepts = {
   manifest: (m: unknown) => isManifestSchema(m),
+  source_manifest: (m: unknown) => isSourceManifestSchema(m),
   code_bundle: (b: unknown) => isBundleSchema(b),
   "registration.v3": (r: unknown) => isRegistrationSchema(r),
   resume: (r: unknown) => isResumeSchema(r),
   command_request: (r: unknown) => isCommandRequestSchema(r),
+  source_enable: (r: unknown) => isSourceEnableSchema(r),
   panel: (p: unknown) => isPanelSchema(p),
   report: (r: unknown) => isReportSchema(r),
+  card: (c: unknown) => isCardSchema(c),
   library_key: (r: unknown) => isLibraryKeySchema(r),
 };

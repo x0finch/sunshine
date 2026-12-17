@@ -1,0 +1,545 @@
+{
+  "description": "Data source manifests (contracts/schemas/source_manifest.schema.json). Each valid manifest's hash is the SHA-256 of its RFC 8785 encoding; each invalid one is refused.",
+  "valid": [
+    {
+      "name": "stored on a schedule",
+      "manifest": {
+        "version": 1,
+        "type": "source_manifest",
+        "id": "Collars-001",
+        "title": "领口期权报价",
+        "description": "每五分钟读一次期权报价并列出当前可做的领口组合。",
+        "code": {
+          "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
+          "entry": "source:Source"
+        },
+        "run": {
+          "every_secs": 300
+        }
+      },
+      "hash": "6648ad1806793c6f4f07be1619838feffccf02a51cea21d71e511a258b47a83f"
+    },
+    {
+      "name": "read when it is looked at",
+      "manifest": {
+        "version": 1,
+        "type": "source_manifest",
+        "id": "Collars-001",
+        "title": "领口期权报价",
+        "description": "每五分钟读一次期权报价并列出当前可做的领口组合。",
+        "code": {
+          "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
+          "entry": "source:Source"
+        },
+        "run": {
+          "max_age_secs": 60
+        }
+      },
+      "hash": "051d672e88e043a4b6cdd7153294db54b7c99b00e79bc5dfd5b1906dc89bdd3f"
+    },
+    {
+      "name": "both",
+      "manifest": {
+        "version": 1,
+        "type": "source_manifest",
+        "id": "Collars-001",
+        "title": "领口期权报价",
+        "description": "每五分钟读一次期权报价并列出当前可做的领口组合。",
+        "code": {
+          "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
+          "entry": "source:Source"
+        },
+        "run": {
+          "every_secs": 3600,
+          "max_age_secs": 600
+        }
+      },
+      "hash": "99b169bb92d834684c64478d01221183b871eee0b6fb56c52c729ea3cb3cbb55"
+    },
+    {
+      "name": "handed a read-only key",
+      "manifest": {
+        "version": 1,
+        "type": "source_manifest",
+        "id": "Collars-001",
+        "title": "领口期权报价",
+        "description": "每五分钟读一次期权报价并列出当前可做的领口组合。",
+        "code": {
+          "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
+          "entry": "source:Source"
+        },
+        "run": {
+          "every_secs": 300
+        },
+        "read_key": true
+      },
+      "hash": "863ed21ea3789059a8f07ea45b4ce8eacf13c405f784265dfbe6d245f8071552"
+    },
+    {
+      "name": "saying it holds no key",
+      "manifest": {
+        "version": 1,
+        "type": "source_manifest",
+        "id": "Collars-001",
+        "title": "领口期权报价",
+        "description": "每五分钟读一次期权报价并列出当前可做的领口组合。",
+        "code": {
+          "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
+          "entry": "source:Source"
+        },
+        "run": {
+          "every_secs": 300
+        },
+        "read_key": false
+      },
+      "hash": "cb4ee1d32fa0d25de347e02c936f51a6d1bead28b616fc93c20a27ef932f8b8b"
+    },
+    {
+      "name": "reaching two more hosts",
+      "manifest": {
+        "version": 1,
+        "type": "source_manifest",
+        "id": "Collars-001",
+        "title": "领口期权报价",
+        "description": "每五分钟读一次期权报价并列出当前可做的领口组合。",
+        "code": {
+          "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
+          "entry": "source:Source",
+          "hosts": ["www.deribit.com", "api.alternative.me"]
+        },
+        "run": {
+          "every_secs": 300
+        }
+      },
+      "hash": "5a92692dc618d2aa25c35abb379d353f137cbfcf66714a246a5146c0aaf094ec"
+    },
+    {
+      "name": "the shortest schedule and age",
+      "manifest": {
+        "version": 1,
+        "type": "source_manifest",
+        "id": "Collars-001",
+        "title": "领口期权报价",
+        "description": "每五分钟读一次期权报价并列出当前可做的领口组合。",
+        "code": {
+          "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
+          "entry": "source:Source"
+        },
+        "run": {
+          "every_secs": 60,
+          "max_age_secs": 10
+        }
+      },
+      "hash": "e3aae8a56c74a7f0c52930c53511aca7b4e13d0e2efdde8489a18469f93d8199"
+    },
+    {
+      "name": "the longest schedule and age",
+      "manifest": {
+        "version": 1,
+        "type": "source_manifest",
+        "id": "Collars-001",
+        "title": "领口期权报价",
+        "description": "每五分钟读一次期权报价并列出当前可做的领口组合。",
+        "code": {
+          "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
+          "entry": "source:Source"
+        },
+        "run": {
+          "every_secs": 86400,
+          "max_age_secs": 86400
+        }
+      },
+      "hash": "31d49dff90df42b6e8c28c584d71b9363f5ff9bb4a9f7e8b655b5776e1c13cfa"
+    }
+  ],
+  "invalid": [
+    {
+      "name": "no code",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "source_manifest",
+        "id": "Collars-001",
+        "title": "领口期权报价",
+        "description": "每五分钟读一次期权报价并列出当前可做的领口组合。",
+        "run": {
+          "every_secs": 300
+        }
+      }
+    },
+    {
+      "name": "code without an entry",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "source_manifest",
+        "id": "Collars-001",
+        "title": "领口期权报价",
+        "description": "每五分钟读一次期权报价并列出当前可做的领口组合。",
+        "code": {
+          "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed"
+        },
+        "run": {
+          "every_secs": 300
+        }
+      }
+    },
+    {
+      "name": "an entry that leaves the bundle",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "source_manifest",
+        "id": "Collars-001",
+        "title": "领口期权报价",
+        "description": "每五分钟读一次期权报价并列出当前可做的领口组合。",
+        "code": {
+          "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
+          "entry": "../x:Source"
+        },
+        "run": {
+          "every_secs": 300
+        }
+      }
+    },
+    {
+      "name": "a host with a scheme",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "source_manifest",
+        "id": "Collars-001",
+        "title": "领口期权报价",
+        "description": "每五分钟读一次期权报价并列出当前可做的领口组合。",
+        "code": {
+          "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
+          "entry": "source:Source",
+          "hosts": ["https://www.deribit.com"]
+        },
+        "run": {
+          "every_secs": 300
+        }
+      }
+    },
+    {
+      "name": "no run",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "source_manifest",
+        "id": "Collars-001",
+        "title": "领口期权报价",
+        "description": "每五分钟读一次期权报价并列出当前可做的领口组合。",
+        "code": {
+          "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
+          "entry": "source:Source"
+        }
+      }
+    },
+    {
+      "name": "a run that says neither when",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "source_manifest",
+        "id": "Collars-001",
+        "title": "领口期权报价",
+        "description": "每五分钟读一次期权报价并列出当前可做的领口组合。",
+        "code": {
+          "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
+          "entry": "source:Source"
+        },
+        "run": {}
+      }
+    },
+    {
+      "name": "a schedule under a minute",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "source_manifest",
+        "id": "Collars-001",
+        "title": "领口期权报价",
+        "description": "每五分钟读一次期权报价并列出当前可做的领口组合。",
+        "code": {
+          "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
+          "entry": "source:Source"
+        },
+        "run": {
+          "every_secs": 59
+        }
+      }
+    },
+    {
+      "name": "a schedule over a day",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "source_manifest",
+        "id": "Collars-001",
+        "title": "领口期权报价",
+        "description": "每五分钟读一次期权报价并列出当前可做的领口组合。",
+        "code": {
+          "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
+          "entry": "source:Source"
+        },
+        "run": {
+          "every_secs": 86401
+        }
+      }
+    },
+    {
+      "name": "a schedule that is not whole seconds",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "source_manifest",
+        "id": "Collars-001",
+        "title": "领口期权报价",
+        "description": "每五分钟读一次期权报价并列出当前可做的领口组合。",
+        "code": {
+          "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
+          "entry": "source:Source"
+        },
+        "run": {
+          "every_secs": 90.5
+        }
+      }
+    },
+    {
+      "name": "an age under ten seconds",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "source_manifest",
+        "id": "Collars-001",
+        "title": "领口期权报价",
+        "description": "每五分钟读一次期权报价并列出当前可做的领口组合。",
+        "code": {
+          "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
+          "entry": "source:Source"
+        },
+        "run": {
+          "max_age_secs": 9
+        }
+      }
+    },
+    {
+      "name": "an age over a day",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "source_manifest",
+        "id": "Collars-001",
+        "title": "领口期权报价",
+        "description": "每五分钟读一次期权报价并列出当前可做的领口组合。",
+        "code": {
+          "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
+          "entry": "source:Source"
+        },
+        "run": {
+          "max_age_secs": 86401
+        }
+      }
+    },
+    {
+      "name": "a run with a cron line",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "source_manifest",
+        "id": "Collars-001",
+        "title": "领口期权报价",
+        "description": "每五分钟读一次期权报价并列出当前可做的领口组合。",
+        "code": {
+          "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
+          "entry": "source:Source"
+        },
+        "run": {
+          "cron": "*/5 * * * *"
+        }
+      }
+    },
+    {
+      "name": "a read key that is a key id",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "source_manifest",
+        "id": "Collars-001",
+        "title": "领口期权报价",
+        "description": "每五分钟读一次期权报价并列出当前可做的领口组合。",
+        "code": {
+          "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
+          "entry": "source:Source"
+        },
+        "run": {
+          "every_secs": 300
+        },
+        "read_key": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+      }
+    },
+    {
+      "name": "a trade key",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "source_manifest",
+        "id": "Collars-001",
+        "title": "领口期权报价",
+        "description": "每五分钟读一次期权报价并列出当前可做的领口组合。",
+        "code": {
+          "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
+          "entry": "source:Source"
+        },
+        "run": {
+          "every_secs": 300
+        },
+        "trade_key": true
+      }
+    },
+    {
+      "name": "no title",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "source_manifest",
+        "id": "Collars-001",
+        "description": "每五分钟读一次期权报价并列出当前可做的领口组合。",
+        "code": {
+          "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
+          "entry": "source:Source"
+        },
+        "run": {
+          "every_secs": 300
+        }
+      }
+    },
+    {
+      "name": "an empty title",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "source_manifest",
+        "id": "Collars-001",
+        "title": "",
+        "description": "每五分钟读一次期权报价并列出当前可做的领口组合。",
+        "code": {
+          "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
+          "entry": "source:Source"
+        },
+        "run": {
+          "every_secs": 300
+        }
+      }
+    },
+    {
+      "name": "no description",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "source_manifest",
+        "id": "Collars-001",
+        "title": "领口期权报价",
+        "code": {
+          "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
+          "entry": "source:Source"
+        },
+        "run": {
+          "every_secs": 300
+        }
+      }
+    },
+    {
+      "name": "version 2",
+      "by": "schema",
+      "record": {
+        "version": 2,
+        "type": "source_manifest",
+        "id": "Collars-001",
+        "title": "领口期权报价",
+        "description": "每五分钟读一次期权报价并列出当前可做的领口组合。",
+        "code": {
+          "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
+          "entry": "source:Source"
+        },
+        "run": {
+          "every_secs": 300
+        }
+      }
+    },
+    {
+      "name": "a strategy manifest's type",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "strategy_manifest",
+        "id": "Collars-001",
+        "title": "领口期权报价",
+        "description": "每五分钟读一次期权报价并列出当前可做的领口组合。",
+        "code": {
+          "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
+          "entry": "source:Source"
+        },
+        "run": {
+          "every_secs": 300
+        }
+      }
+    },
+    {
+      "name": "a strategy manifest with a run",
+      "by": "schema",
+      "record": {
+        "version": 2,
+        "type": "strategy_manifest",
+        "id": "Collars-001",
+        "title": "领口期权报价",
+        "description": "每五分钟读一次期权报价并列出当前可做的领口组合。",
+        "code": {
+          "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
+          "entry": "source:Source"
+        },
+        "run": {
+          "every_secs": 300
+        }
+      }
+    },
+    {
+      "name": "an id that is a path",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "source_manifest",
+        "id": "../Collars",
+        "title": "领口期权报价",
+        "description": "每五分钟读一次期权报价并列出当前可做的领口组合。",
+        "code": {
+          "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
+          "entry": "source:Source"
+        },
+        "run": {
+          "every_secs": 300
+        }
+      }
+    },
+    {
+      "name": "an unknown field",
+      "by": "schema",
+      "record": {
+        "version": 1,
+        "type": "source_manifest",
+        "id": "Collars-001",
+        "title": "领口期权报价",
+        "description": "每五分钟读一次期权报价并列出当前可做的领口组合。",
+        "code": {
+          "hash": "68ad49924918ffe3cda4f4d1e61f33cb4a9ffe003cdd0dc79c4fb46086674bed",
+          "entry": "source:Source"
+        },
+        "run": {
+          "every_secs": 300
+        },
+        "owner": "agent"
+      }
+    }
+  ]
+}

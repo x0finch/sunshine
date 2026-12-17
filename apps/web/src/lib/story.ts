@@ -179,7 +179,25 @@ export interface VersionFacts {
   keyNames: { trade: string; read: string } | null;
   /** This page sent a passkey-signed enable of it the signer has not answered yet. */
   sent: boolean;
+  /**
+   * Who verifies the enable and holds it: the signing machine for a strategy, and for a data
+   * source, which places no order, the supervisor. Left out, the signing machine.
+   */
+  holder?: Holder;
+  /** A data source's read-only key, by the name the key library gives it; null without one. */
+  readKeyName?: string | null;
 }
+
+export type Holder = "signer" | "supervisor";
+
+/** Who holds an enable, as every page names them. */
+export const HOLDER_NAME: Record<Holder, string> = { signer: "签名机", supervisor: "进程管理器" };
+
+/** How an approval in its hold is undone: at the signer in Telegram, at the supervisor here. */
+export const holdNote = (holder: Holder, secs: number): string =>
+  holder === "signer"
+    ? `批准后签名机先等 ${secs} 秒，这段时间可以在 Telegram 撤销。`
+    : `批准后进程管理器先等 ${secs} 秒，这段时间可以在本页撤销。`;
 
 export type VersionStage =
   | { kind: "waiting" }
@@ -213,7 +231,10 @@ export function versionStage(v: VersionFacts, now: number): VersionStage {
       decided.hold_ends === undefined
         ? 0
         : Math.max(0, Math.ceil((Date.parse(decided.hold_ends) - now) / 1000));
-    return left > 0 ? { kind: "held", left } : runStage(live, s.state);
+    if (left > 0) return { kind: "held", left };
+    // The supervisor's hold is this console's estimate: once it runs out, the enable waits for
+    // the supervisor's own word.
+    return v.holder === "supervisor" ? { kind: "signing" } : runStage(live, s.state);
   }
   if (decided?.status === "applied") return runStage(live, s.state);
   if (live && s.state.state === "running") return { kind: "live" };
@@ -242,7 +263,7 @@ function runStage(live: boolean, l: Lifecycle): VersionStage {
   }
 }
 
-export function versionWord(s: VersionStage): string {
+export function versionWord(s: VersionStage, holder: Holder = "signer"): string {
   switch (s.kind) {
     case "waiting":
       return "等你审核";
@@ -251,7 +272,7 @@ export function versionWord(s: VersionStage): string {
     case "rejected":
       return "已拒绝";
     case "signing":
-      return "已批准，等签名机";
+      return `已批准，等${HOLDER_NAME[holder]}`;
     case "held":
       return "已批准，可撤销";
     case "starting":
@@ -261,7 +282,7 @@ export function versionWord(s: VersionStage): string {
     case "live":
       return "已上线";
     case "refused":
-      return "签名机拒绝";
+      return `${HOLDER_NAME[holder]}拒绝`;
     case "off":
       return "已下线";
   }
@@ -279,6 +300,27 @@ export function versionTone(s: VersionStage): Tone {
 export const versionOpen = (s: VersionStage) => s.kind === "waiting";
 
 const v = (n: number | null) => (n === null ? "这个版本" : `v${n}`);
+
+/** What the page's bottom bar says of a version on its way, by who holds its enable. */
+export function versionBarLine(s: VersionStage, holder: Holder = "signer"): string | null {
+  const who = HOLDER_NAME[holder];
+  switch (s.kind) {
+    case "signing":
+      return `已批准，等${who}`;
+    case "held":
+      return holder === "signer"
+        ? `已批准，${s.left} 秒后放行，可在 Telegram 撤销`
+        : `已批准，${s.left} 秒后放行`;
+    case "starting":
+      return `${who}已放行，引擎正在启动`;
+    case "restarting":
+      return `${who}已放行，${s.word}`;
+    case "refused":
+      return `${who}拒绝了：${s.reason}`;
+    default:
+      return null;
+  }
+}
 
 /**
  * The version's activity: the agent's submissions around it (the one it replaces, its own, and
@@ -320,8 +362,17 @@ export function versionActivity(f: VersionFacts, now: number): Activity[] {
   }
   const enable = enableOf(f);
   if (enable !== null) {
+    const holder = f.holder ?? "signer";
+    const who = HOLDER_NAME[holder];
+    // The supervisor is the engine's: its avatar is the engine's.
+    const actor: Actor = holder === "signer" ? "signer" : "engine";
     const where = ENV_LABEL[enable.env ?? envOf(f.strategy.env)];
-    const keys = f.keyNames === null ? "" : `，密钥 ${f.keyNames.trade} 和 ${f.keyNames.read}`;
+    const keys =
+      f.keyNames !== null
+        ? `，密钥 ${f.keyNames.trade} 和 ${f.keyNames.read}`
+        : f.readKeyName != null
+          ? `，只读密钥 ${f.readKeyName}`
+          : "";
     list.push({
       actor: "human",
       who: "你",
@@ -335,17 +386,22 @@ export function versionActivity(f: VersionFacts, now: number): Activity[] {
           ? 0
           : Math.max(0, Math.ceil((Date.parse(d.hold_ends) - now) / 1000));
       list.push({
-        actor: "signer",
-        who: "签名机",
+        actor,
+        who,
         what: left > 0 ? `${left} 秒后放行` : "放行",
         at: enable.submittedAt,
       });
     } else if (d?.status === "applied") {
-      list.push({ actor: "signer", who: "签名机", what: "放行", at: enable.submittedAt });
+      list.push({ actor, who, what: "放行", at: enable.submittedAt });
     } else if (d?.status === "undone") {
-      list.push({ actor: "human", who: "你", what: "在 Telegram 撤销了批准", at: null });
+      list.push({
+        actor: "human",
+        who: "你",
+        what: holder === "signer" ? "在 Telegram 撤销了批准" : "撤销了批准",
+        at: null,
+      });
     } else if (d?.status === "refused") {
-      list.push({ actor: "signer", who: "签名机", what: `拒绝了：${d.detail ?? ""}`, at: null });
+      list.push({ actor, who, what: `拒绝了：${d.detail ?? ""}`, at: null });
     }
     const s = f.strategy;
     if (s.enabled && s.approvedManifest === f.hash && s.state.state === "running") {

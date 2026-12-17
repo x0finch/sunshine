@@ -118,6 +118,25 @@ class MainDb:
             subaccount_uid=body["subaccount_uid"],
         )
 
+    def enable_source(
+        self,
+        sid: str,
+        approved_hash: str,
+        enable: str,
+        env: str,
+        read_key: str | None,
+        subaccount_uid: str | None,
+    ) -> None:
+        self.by_id[sid] = dataclasses.replace(
+            self.by_id[sid],
+            enabled=True,
+            approved_hash=approved_hash,
+            approved_registration=enable,
+            env=env,
+            read_key=read_key,
+            subaccount_uid=subaccount_uid,
+        )
+
     def disable(self, sid: str) -> None:
         self.by_id[sid] = dataclasses.replace(self.by_id[sid], enabled=False)
 
@@ -496,7 +515,8 @@ def test_a_receipt_that_does_not_verify_runs_nothing_and_is_told_once(w: World) 
     w.receipts.chain.append(seal({**body, "registration": rid}, forged))
     assert w.book.tick() == {}
     assert w.book.tick() == {}
-    assert len(alerts) == 1 and "回执链" in alerts[0] and f"receipt {body['seq']}" in alerts[0]
+    said = f"回执 {body['seq']} 验签不通过，或接不上前一条"
+    assert len(alerts) == 1 and "回执链" in alerts[0] and said in alerts[0]
 
 
 def test_two_enabled_strategies_never_share_a_subaccount_uid(
@@ -672,7 +692,7 @@ def test_a_request_the_host_cannot_turn_into_an_order_is_refused_once_and_become
     rows.ask(unlisted)
     assert host.round(rows) == [("open-0002", "refused")]
     refused = rows.rows["open-0002"]
-    assert refused.outcome == "refused" and "is not listed at the venue" in (refused.detail or "")
+    assert refused.outcome == "refused" and refused.detail == "交易所没有挂牌 BTC-USD-261218-1000-P"
     assert tables.items == []
     # Decided once: it is not judged again.
     assert host.round(rows) == [] and host.judged == 1

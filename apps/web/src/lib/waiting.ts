@@ -3,11 +3,11 @@
 // newer one of the same strategy has overtaken: that one is still listed, closed.
 import { deriveApproval, enableSigner, type ApprovalState } from "./approval-state";
 import type { EnableRequest } from "./enable-row";
-import { readManifest } from "./manifest";
+import { readAnyManifest } from "./manifest";
 
 /** Whether a newer submitted version has closed the version the request names. */
 export function overtaken(r: EnableRequest): boolean {
-  const m = readManifest(r.body);
+  const m = readAnyManifest(r.body);
   // One the page cannot read is shown as such, and the human should look at it.
   if (m === null || m.id !== r.strategy) return false;
   return !r.latest;

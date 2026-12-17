@@ -252,7 +252,7 @@ describe("the hold", () => {
     expect(w.venue.calls).toEqual([]);
     expect(w.statuses(id)).toEqual(["accepted"]);
     await w.bot.idle();
-    expect(w.telegram.sent().at(-1)).toMatch(/未下单：signer halted$/);
+    expect(w.telegram.sent().at(-1)).toMatch(/未下单：签名机已停止$/);
     // The tap is answered, so the button does not spin, and changes nothing.
     expect(w.telegram.answers()).toEqual(["签名机已停止（收据链不符），不做任何改动"]);
   });
@@ -262,7 +262,7 @@ describe("the hold", () => {
     w.db = await freshStateDb();
     const again = w.signer({ holdMs: HOLD });
     await again.start();
-    expect(again.tightenOnly).toMatch(/lost/);
+    expect(again.tightenOnly).toBe("签名机本地存储丢失");
     later(HOLD);
     await again.tick();
     expect(w.venue.placed()).toEqual([]);

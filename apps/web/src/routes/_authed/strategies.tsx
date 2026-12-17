@@ -18,7 +18,7 @@ import { ABOVE, Muted, PHONE, RowOpen, Table, Td, Tr } from "@/components/table"
 import { TakeOffView, approvedOf, canTakeOff, holds, sendTakeOff } from "@/components/take-off";
 import { TemplateFormView } from "@/components/template-form";
 import { agentLabel } from "@/lib/enable-row";
-import { modeOf } from "@/lib/manifest";
+import { isSource, KIND, modeOf, readKeyWord, scheduleText } from "@/lib/manifest";
 import { ENV_LABEL } from "@/lib/env";
 import { buildSignerResume, type Resume } from "@/lib/resume";
 import {
@@ -255,7 +255,7 @@ function StrategyTable(props: {
       {props.agents.map((a) => {
         const s = a.strategy;
         const m = approvedOf(a);
-        const mode = m === null ? "—" : modeOf(m);
+        const mode = s.source === true ? KIND.source : m === null ? "—" : modeOf(m);
         const uid = s.subaccountUid ?? null;
         const approved = s.approvedManifest;
         return (
@@ -280,7 +280,14 @@ function StrategyTable(props: {
             </Td>
             <Td className={`${PHONE.meta} ${PHONE.only}`}>
               {uid === null ? (
-                <Muted>{agentLabel(a.agentName)}</Muted>
+                <Muted>
+                  {/* A data source with no key has no subaccount to stand beside its kind. */}
+                  {s.source === true ? (
+                    <Parts>{[mode, agentLabel(a.agentName)]}</Parts>
+                  ) : (
+                    agentLabel(a.agentName)
+                  )}
+                </Muted>
               ) : (
                 <Muted>
                   <Parts>
@@ -305,7 +312,7 @@ function StrategyTable(props: {
                       void navigate({ to: "/manifest/$hash", params: { hash: approved } })
                     }
                   >
-                    查看策略描述
+                    查看{s.source === true ? KIND.source : KIND.strategy}描述
                   </MenuItem>
                   {canTakeOff(a) && (
                     <>
@@ -382,7 +389,7 @@ function StrategyPanel(props: {
               params={{ hash: s.approvedManifest }}
               className={buttonVariants({ variant: "secondary", className: "whitespace-nowrap" })}
             >
-              查看策略描述
+              查看{s.source === true ? KIND.source : KIND.strategy}描述
             </Link>
             {canTakeOff(a) && (
               <Button
@@ -403,7 +410,17 @@ function StrategyPanel(props: {
             {s.asked === true && s.approvedManifest !== null && (
               <Row label="审批">新版本待审批</Row>
             )}
-            {m !== null && <Row label="模式">{modeOf(m)}</Row>}
+            {s.source === true ? (
+              <Row label="模式">{KIND.source}</Row>
+            ) : (
+              m !== null && <Row label="模式">{modeOf(m)}</Row>
+            )}
+            {m !== null && isSource(m) && (
+              <>
+                <Row label="读取">{scheduleText(m.run)}</Row>
+                <Row label="密钥">{readKeyWord(m)}</Row>
+              </>
+            )}
             <Row label="提交者">{agentLabel(a.agentName)}</Row>
             {s.enabled && s.env !== undefined && <Row label="环境">{ENV_LABEL[s.env]}</Row>}
             {s.subaccountUid != null && (

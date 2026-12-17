@@ -96,14 +96,36 @@ def test_an_enable_hands_the_strategys_process_the_read_key_it_names(w: World) -
     assert w.keys.read_key(other) is None
 
 
+def test_one_read_key_serves_one_hosted_code_a_data_source_as_a_strategy(w: World) -> None:
+    kid = w.add()
+    # A data source's row in the strategy list: no item key, the read key its enable named.
+    assert w.keys.enable_refusal("Funding-001", kid, UID, "demo") is None
+    source = Strategy(
+        "Funding-001", None, True, "02" * 32, "agent", "agent-a", "e" * 64, "demo", kid, UID
+    )
+    w.strategies[source.id] = source
+    handed = w.keys.read_key(source)
+    assert handed is not None and handed.api_key == API_KEY
+    assert w.s.status(kid)["bound"] == {"strategy": "Funding-001"}  # type: ignore[index]
+    # The key serves the source: no strategy is enabled with it, and it cannot be removed.
+    assert w.enable("Agent-001", kid) == f"read key {kid[:12]} serves Funding-001"
+    assert w.keys.removal_refusal(kid) == "密钥正在给已启用的策略 Funding-001 用：先停用该策略"
+    # Another key of the same subaccount serves a strategy that trades it.
+    other = w.add("read-api-key-0002", nonce="2" * 32)
+    assert w.enable("Agent-001", other) is None
+    w.keys.tick()
+    assert w.s.status(kid)["bound"] == {"strategy": "Funding-001"}  # type: ignore[index]
+    assert w.s.status(other)["bound"] == {"strategy": "Agent-001"}  # type: ignore[index]
+
+
 @pytest.mark.parametrize(
     ("change", "reason"),
     [
         ("not in the library", "is not in the library"),
-        ("other uid", "the key is not of the enable's subaccount (uid)"),
-        ("other env", "the key is a demo key and the strategy is enabled for live"),
-        ("can trade", "the key can trade"),
-        ("venue silent", "OKX did not answer the key check"),
+        ("other uid", "密钥不属于启用时写明的子账户（UID）"),
+        ("other env", "密钥是模拟盘的，策略启用的是实盘"),
+        ("can trade", "密钥可以交易"),
+        ("venue silent", "OKX 没有应答密钥检查"),
         ("serves another", "serves Agent-002"),
     ],
 )
@@ -137,7 +159,7 @@ def test_a_key_serving_an_enabled_strategy_cannot_be_removed_until_it_is_taken_o
     w.s.ask(remove_request(kid))
     w.s.intake.tick()
     assert w.s.held_key(kid) is not None
-    assert "serves Agent-001" in w.s.alerts[-1]
+    assert w.s.alerts[-1].endswith("\n密钥正在给已启用的策略 Agent-001 用：先停用该策略")
     # Taken off, the key is free again: the console shows it serving nothing.
     w.strategies["Agent-001"] = dataclasses.replace(w.strategies["Agent-001"], enabled=False)
     assert w.keys.tick() == []

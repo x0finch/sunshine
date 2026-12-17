@@ -249,9 +249,7 @@ class ItemClient:
             or body.get("strategy") != self._strategy
             or not verify(row, self._key.public_key())
         ):
-            raise ItemNotVerified(
-                f"item {str(row.get('id'))[:12]} in the item store does not verify"
-            )
+            raise ItemNotVerified(f"订单库里的订单 {str(row.get('id'))[:12]} 验签不通过")
         return Written(
             str(row["id"]),
             body.get("request_id"),
@@ -270,7 +268,7 @@ class ItemClient:
             return None
         written = self._own(row)
         if written.request_id != request_id:
-            raise ItemNotVerified(f"item {written.id[:12]} answers another request")
+            raise ItemNotVerified(f"订单 {written.id[:12]} 对应的是另一个请求")
         return written
 
     def recent(self, limit: int, kind: str | None = None) -> list[Written]:

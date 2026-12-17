@@ -20,7 +20,7 @@ from typing import Protocol
 import psycopg
 
 from arb.obs import zh
-from arb.supervisor.agents import ManifestStore, stored_manifest, version_of
+from arb.supervisor.agents import ManifestStore, stored_manifest, stored_source, version_of
 
 log = logging.getLogger(__name__)
 
@@ -131,7 +131,11 @@ class ReviewNotices:
     def _name(self, strategy: str, order: list[str]) -> str:
         # Shown only, never acted on: a newest manifest whose hash does not verify leaves the
         # strategy named by its id.
-        newest = stored_manifest(self._manifests, order[-1]) if order else None
+        newest = (
+            stored_manifest(self._manifests, order[-1]) or stored_source(self._manifests, order[-1])
+            if order
+            else None
+        )
         return newest["title"] if newest and newest["id"] == strategy else strategy
 
     def _messages(self, r: EnableRequest) -> list[str]:

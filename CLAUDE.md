@@ -64,7 +64,9 @@ seller and the validation app) lives on the `main` branch and deploys from there
 
 - Talk to the maintainer in Chinese, every reply: plain words, one thing per sentence.
 - Everything in the repository is English: code, comments, docs, test names, commits.
-- The console's user-facing text is Chinese; everything else in the repository stays English.
+- Everything the maintainer is shown or sent is Chinese: the console, every Telegram message
+  from the platform, the signing machine or a strategy, a strategy's report, its commands and
+  their replies, a template's title and description. A test asserts the Chinese text.
 - What code can say gets no comment. A comment says only what the code cannot: the reason
   behind a non-obvious choice, beside the line that depends on it.
 - What a comment can say gets no document. There is no `docs/` directory.

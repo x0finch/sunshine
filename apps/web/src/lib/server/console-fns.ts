@@ -33,7 +33,11 @@ async function shown<T>(work: () => Promise<T>): Promise<T> {
   try {
     return await work();
   } catch (e) {
-    if (e instanceof Refusal) throw new Error(e.message);
+    if (e instanceof Refusal) {
+      // What an agent would be told, kept for whoever reads the log.
+      console.error("console refused:", e.message);
+      throw new Error(e.shown);
+    }
     console.error("console:", e instanceof Error ? e.message : e);
     throw new Error("数据库暂时无法访问，请稍后再试");
   }
@@ -135,6 +139,14 @@ export const submitRegistration = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     await signedIn();
     await shown(() => consoleService().register(data));
+  });
+
+/** A passkey-signed enable or disable of a data source, stored for the supervisor. */
+export const submitSourceEnable = createServerFn({ method: "POST" })
+  .validator((input: { request: { [key: string]: Json }; assertion: Assertion }) => input)
+  .handler(async ({ data }) => {
+    await signedIn();
+    await shown(() => consoleService().sourceEnable(data));
   });
 
 /** Versions agents asked to have enabled. The list alone does nothing; a passkey does. */
@@ -242,6 +254,38 @@ export const getRunBoard = createServerFn({ method: "GET" }).handler(async () =>
   await signedIn();
   return shown(() => consoleService().runBoard());
 });
+
+/** The dashboard's facts; the page puts them together (lib/dashboard.ts). */
+export const getDashboard = createServerFn({ method: "GET" }).handler(async () => {
+  await signedIn();
+  return shown(async () => {
+    const [d, agents] = await Promise.all([consoleService().dashboard(), identityNames()]);
+    const named = <C extends { submittedBy: string }>(c: C) => ({
+      ...c,
+      agentName: agents[c.submittedBy] ?? null,
+    });
+    return {
+      ...d,
+      cards: { shown: d.cards.shown.map(named), proposed: d.cards.proposed.map(named) },
+    };
+  });
+});
+
+/** 显示 on a proposed card: the dashboard draws it from now on. No passkey: it moves nothing. */
+export const showDashboardCard = createServerFn({ method: "POST" })
+  .validator((id: string) => id)
+  .handler(async ({ data }) => {
+    await requireHuman();
+    await shown(() => consoleService().showCard(data));
+  });
+
+/** 移除 on a card, proposed or shown. */
+export const removeDashboardCard = createServerFn({ method: "POST" })
+  .validator((id: string) => id)
+  .handler(async ({ data }) => {
+    await requireHuman();
+    await shown(() => consoleService().removeCard(data));
+  });
 
 /** The latest orders, of every strategy or of the one named. */
 export const listRecentOrders = createServerFn({ method: "GET" })

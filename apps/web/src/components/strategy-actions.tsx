@@ -1,13 +1,15 @@
-import { Button } from "@sunshine/ui/components/motion/button";
+import { Button, StatefulButton } from "@sunshine/ui/components/motion/button";
 import { useRouter } from "@tanstack/react-router";
 import { useState } from "react";
 import { Dialog, DialogView } from "@/components/dialog";
 import { SignerLine } from "@/components/signer-line";
 import { TakeOffView, canTakeOff, holds, sendTakeOff } from "@/components/take-off";
+import { undoRequest } from "@/lib/server/console-fns";
 import type { AgentStrategy } from "@/lib/server/manifests";
 import { shortCode } from "@/lib/short-code";
-import { takingOff } from "@/lib/strategy-lists";
+import { takeOffHeld, takingOff } from "@/lib/strategy-lists";
 import { useAction } from "@/lib/use-action";
+import { useClock } from "@/lib/use-clock";
 
 type View = "off" | "sent";
 
@@ -35,15 +37,39 @@ export function useStrategyActions(props: {
       async (step) => {
         const registration = await sendTakeOff(step, s);
         setCode(shortCode(registration.id));
-        setView("sent");
+        // The code is the signer's, to compare in Telegram; a data source's take-off is held
+        // by the supervisor and undone from the page itself.
+        setView(s.strategy.source === true ? null : "sent");
         await router.invalidate();
       },
       "connecting",
     );
 
+  const now = useClock();
+  const held = a === null ? null : takeOffHeld(a.strategy, now);
+  const undo = (request: string) =>
+    action.run(
+      "undo",
+      async () => {
+        await undoRequest({ data: request });
+        await router.invalidate();
+      },
+      "sending",
+    );
+
   const pills = a !== null && (
     <>
-      {canTakeOff(a) && (
+      {held !== null && (
+        <StatefulButton
+          variant="secondary"
+          {...action.button("undo")}
+          onClick={() => void undo(held.request)}
+        >
+          撤销下线
+          <span className="font-mono tabular-nums text-muted-foreground">{`${held.left} s`}</span>
+        </StatefulButton>
+      )}
+      {canTakeOff(a) && held === null && (
         <Button
           variant="secondary"
           disabled={action.busy || holds(a) || takingOff(a.strategy)}

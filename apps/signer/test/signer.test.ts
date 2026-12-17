@@ -253,7 +253,7 @@ describe("signer", () => {
     now = new Date(now.getTime() + 60_000);
     await s.tick();
     expect(store.statuses(id)).toEqual(["accepted", "sent", "canceled"]);
-    expect(alerts.at(-1)).toMatch(/no such order for 5 minutes/);
+    expect(alerts.at(-1)).toMatch(/交易所已有 5 分钟查不到这张单/);
   });
 
   it("after a crash mid-send, asks the venue instead of sending again", async () => {
@@ -297,8 +297,8 @@ describe("signer", () => {
     store.receiptRows.pop();
     const s2 = signer();
     await s2.start();
-    expect(s2.halted).toMatch(/remembered head/);
-    expect(alerts.at(-1)).toMatch(/chain broken/);
+    expect(s2.halted).toMatch(/签名机记住的链头/);
+    expect(alerts.at(-1)).toMatch(/^回执链不一致，签名机已停止：/);
     approve(open());
     await s2.tick();
     expect(venue.placed()).toHaveLength(1);
@@ -315,7 +315,7 @@ describe("signer", () => {
     db = await freshStateDb();
     const s2 = signer();
     await s2.start();
-    expect(s2.tightenOnly).toMatch(/lost/);
+    expect(s2.tightenOnly).toBe("签名机本地存储丢失");
     // The strategy enabled again on the new storage, and a restart: tighten-only stays.
     await db.commit({
       registry: {
@@ -330,7 +330,7 @@ describe("signer", () => {
     });
     const s3 = signer();
     await s3.start();
-    expect(s3.tightenOnly).toMatch(/lost/);
+    expect(s3.tightenOnly).toBe("签名机本地存储丢失");
     const more = open();
     const close = submit({
       kind: "close",
@@ -414,8 +414,8 @@ describe("strategy registration", () => {
     approve(id);
     await s.tick();
     expect(store.statuses(id)).toEqual(["accepted", "sent"]);
-    expect(alerts.some((a) => /passkey did not verify/.test(a))).toBe(true);
-    expect(alerts.some((a) => /expires too late/.test(a))).toBe(true);
+    expect(alerts.some((a) => /通行密钥验证不通过/.test(a))).toBe(true);
+    expect(alerts.some((a) => /有效期过长/.test(a))).toBe(true);
   });
 
   it("taking a strategy off cancels its orders and refuses its items", async () => {
@@ -470,7 +470,7 @@ describe("strategy registration", () => {
     await s.tick();
     expect(store.statuses(old)).toEqual(["rejected"]);
     expect(store.receiptRows.filter((r) => r.body.item === old).at(-1)?.body.detail).toBe(
-      "strategy Old-001 is not registered",
+      "策略 Old-001 未启用",
     );
     expect(store.receiptRows.filter((r) => r.body.item === v2).at(-1)?.body.detail).toBe(RETIRED);
     register("enable", { strategy: "Old-001" });

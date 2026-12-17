@@ -52,7 +52,7 @@ export class Runner {
       }
       if (this.failing) {
         this.failing = false;
-        this.opts.alerts.alert("signer resumed: its database and the item store answer again");
+        this.opts.alerts.alert("签名机已恢复：它的数据库和订单库又有应答了");
       }
       return;
     }
@@ -62,6 +62,6 @@ export class Runner {
     if (this.failing) return;
     this.failing = true;
     const why = error instanceof Error ? error.message : String(error);
-    this.opts.alerts.alert(`signer paused, placing nothing until it can reach its data: ${why}`);
+    this.opts.alerts.alert(`签名机已暂停，连上数据前不下单：${why}`);
   }
 }

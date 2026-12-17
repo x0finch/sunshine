@@ -82,8 +82,11 @@ export function holdLeft(at: string, holdSecs: number, now: number): number {
 /** Who holds a press: the supervisor, which hands it to the strategy. */
 export const WRITERS: Writer[] = ["supervisor"];
 
+/** What says where a held request stands: a command press, or a data source's enable. */
+export type Held = Pick<HeldRequest, "at" | "expires" | "undone" | "outcomes">;
+
 /** Whether a request has expired, so no holder that has said nothing ever will. */
-const expired = (r: HeldRequest, now: number): boolean => now >= Date.parse(r.expires);
+const expired = (r: Held, now: number): boolean => now >= Date.parse(r.expires);
 
 /**
  * Where a request stands, as its pill shows it. Held: the hold, as this console estimates it, has
@@ -96,7 +99,7 @@ export type Stage =
   | { kind: "waiting"; on: Writer[] }
   | { kind: "settled" };
 
-export function stage(r: HeldRequest, holdSecs: number, now: number): Stage {
+export function stage(r: Held, holdSecs: number, now: number): Stage {
   const missing = WRITERS.filter((w) => r.outcomes[w] === undefined);
   if (missing.length === 0 || expired(r, now)) return { kind: "settled" };
   const ended = Object.values(r.outcomes).some((o) => o.outcome !== "applied");
@@ -105,22 +108,24 @@ export function stage(r: HeldRequest, holdSecs: number, now: number): Stage {
   return { kind: "waiting", on: missing };
 }
 
-const WRITER_WORD: Record<Writer, string> = { supervisor: "策略" };
+/** What takes a press, as the page calls it: a strategy unless the page says a data source. */
+export type Noun = "策略" | "数据源";
+const applied = (noun: Noun): string => `已交给${noun}`;
 export const OUTCOME_WORD: Record<Outcome["outcome"], string> = {
-  applied: "已交给策略",
+  applied: applied("策略"),
   refused: "已拒绝",
   undone: "已撤销",
   expired: "已过期",
 };
 /** "等待策略": what a request waits for once its hold is over. */
-export const waitingWord = (on: Writer[]): string =>
-  `等待${on.map((w) => WRITER_WORD[w]).join("和")}`;
+export const waitingWord = (on: Writer[], noun: Noun = "策略"): string =>
+  `等待${on.map(() => noun).join("和")}`;
 
 /**
  * What became of a press, as one word: "已交给策略" or "已拒绝（…）".
  * A writer that has not said is "等待中", or "没有结果" once the request has expired.
  */
-export function outcomeLine(r: HeldRequest, now: number): string {
+export function outcomeLine(r: HeldRequest, now: number, noun: Noun = "策略"): string {
   const stale = expired(r, now);
   return WRITERS.map((w) => {
     const o = r.outcomes[w];
@@ -130,6 +135,8 @@ export function outcomeLine(r: HeldRequest, now: number): string {
         : "等待中"
       : o.outcome === "refused" && o.reason !== null
         ? `${OUTCOME_WORD.refused}（${o.reason}）`
-        : OUTCOME_WORD[o.outcome];
+        : o.outcome === "applied"
+          ? applied(noun)
+          : OUTCOME_WORD[o.outcome];
   }).join("，");
 }

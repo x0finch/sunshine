@@ -36,7 +36,7 @@ from arb.supervisor.cgroups import Cgroups
 from arb.supervisor.commands import CommandPresses, PgPresses
 from arb.supervisor.envelope import ApiKey, intake_key
 from arb.supervisor.held import PgOutcomes, PgSignedRows, PgUndos
-from arb.supervisor.hosted import OKX_ENV, HostedLauncher, read_key_env
+from arb.supervisor.hosted import OKX_ENV, HostedLauncher, SourceLauncher, read_key_env
 from arb.supervisor.intake import KeyAnswer, KeyRequests, PgKeyRequestTables
 from arb.supervisor.library import LibraryIntake, PgLibraryTables
 from arb.supervisor.lifecycle import Lifecycle, PgBeats, PgLifecycleTables
@@ -45,6 +45,7 @@ from arb.supervisor.readkeys import ReadKeys
 from arb.supervisor.remote import RemoteLauncher
 from arb.supervisor.reviews import PgReviewTables, ReviewNotices, console_url
 from arb.supervisor.secrets import PgSecretTables, SecretStore
+from arb.supervisor.sources import PgSourceTables, SourceEnables
 from arb.supervisor.strategies import (
     Decisions,
     PgReceiptTables,
@@ -98,9 +99,11 @@ class StrategyProcesses:
         remote_env: Callable[[Strategy], dict[str, str] | None],
         ports: dict[str, int],
         waiting: dict[str, str],
+        sources: SourceLauncher | None = None,
     ) -> None:
         self._supervisor = supervisor
         self._hosted = hosted
+        self._sources = sources
         self._remotes = remotes
         self._remote_env = remote_env
         self._ports = ports
@@ -110,7 +113,10 @@ class StrategyProcesses:
         self._refused: dict[str, str] = {}
 
     def start(self, strategy: Strategy) -> None:
-        if self._hosted.is_hosted(strategy):
+        # What it is, is its approved manifest's type; nothing else here knows the kind.
+        if self._sources is not None and self._sources.starts(strategy):
+            refused = self._sources.start(strategy)
+        elif self._hosted.is_hosted(strategy):
             refused = self._hosted.start(strategy)
         else:
             refused = self._remotes.start(
@@ -123,6 +129,8 @@ class StrategyProcesses:
         self._refused.pop(strategy, None)
         # Every child of the strategy; for hosted code, also whatever it forked.
         self._hosted.stop(strategy)
+        if self._sources is not None:
+            self._sources.stop(strategy)
         self._remotes.stop(strategy)
         self._ports.pop(strategy, None)
         self._waiting.pop(strategy, None)
@@ -238,6 +246,7 @@ def run() -> None:
         or sandbox.readable_secret(sandbox.secret_values(os.environ), cgroups)
     )
     log.warning("hosted mode: available" if refusal is None else f"hosted mode refused: {refusal}")
+    uids = sandbox.UidPool()
     launcher = HostedLauncher(
         supervisor,
         manifests,
@@ -248,6 +257,10 @@ def run() -> None:
         cgroups,
         metrics_port=port_of,
         read_keys=read_keys,
+        uids=uids,
+    )
+    sources = SourceLauncher(
+        supervisor, manifests, base, refusal, cgroups, read_keys=read_keys, uids=uids
     )
     python = [sys.executable, "-m"]
     stand_ins = rehearsal_stand_ins(os.environ)
@@ -310,6 +323,21 @@ def run() -> None:
         now,
         outbox.message,
         outcomes,
+        book.is_source,
+    )
+    # A data source is enabled here, not at the signing machine: it places no order.
+    source_enables = SourceEnables(
+        PgSignedRows(item_store, "source_enables"),
+        undos,
+        PgSourceTables(main_dsn, strategy_tables.rows),
+        tables,
+        approval_passkey,
+        hold,
+        now,
+        outbox.message,
+        manifests,
+        read_keys.enable_refusal,
+        outcomes,
     )
     console = console_url(os.environ.get("CONSOLE_URL"))
     if console is None:
@@ -318,13 +346,21 @@ def run() -> None:
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
     signal.signal(signal.SIGINT, lambda *_: stop.set())
-    processes = StrategyProcesses(supervisor, launcher, remotes, remote_env, ports, waiting)
+    processes = StrategyProcesses(
+        supervisor, launcher, remotes, remote_env, ports, waiting, sources
+    )
     lifecycle = Lifecycle(
         PgLifecycleTables(main_dsn), processes, PgBeats(main_dsn), now, outbox.message
     )
     while not stop.is_set():
+        # A human's enable or disable of a data source in its own try, as a press below.
         try:
-            runs = book.tick()
+            source_enables.tick()
+        except Exception:
+            log.exception("source enables failed")
+        try:
+            # The guard into starting, one per kind (contracts/strategy_lifecycle.json `runs`).
+            runs = {**book.tick(), **source_enables.runs()}
             # A read key the venue refused restarts its strategy, which then waits until it has
             # a read key in use again.
             lifecycle.tick(strategy_tables.rows(), runs, read_keys.tick())

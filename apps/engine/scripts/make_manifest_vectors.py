@@ -51,6 +51,10 @@ def hosted() -> dict[str, Any]:
     }
 
 
+def hosted_reaching() -> dict[str, Any]:
+    return changed(hosted(), "code/hosts", ["www.deribit.com", "api.alternative.me"])
+
+
 def remote() -> dict[str, Any]:
     return {
         "version": 2,
@@ -58,6 +62,19 @@ def remote() -> dict[str, Any]:
         "id": "Remote-001",
         "title": "An agent's own strategy, run on its own machine",
         "description": "",
+    }
+
+
+def source() -> dict[str, Any]:
+    """A data source's manifest (make_source_vectors.py writes its vectors)."""
+    return {
+        "version": 1,
+        "type": "source_manifest",
+        "id": "Collars-001",
+        "title": "领口期权报价",
+        "description": "每五分钟读一次期权报价并列出当前可做的领口组合。",
+        "code": {"hash": body_hash(BUNDLE), "entry": "source:Source"},
+        "run": {"every_secs": 300},
     }
 
 
@@ -82,10 +99,22 @@ def invalid(name: str, record: Any, by: str = "schema") -> dict[str, Any]:
 
 def manifests() -> dict[str, Any]:
     h, r = hosted(), remote()
+    with_hosts = hosted_reaching()
+    eight = changed(h, "code/hosts", [f"h{i}.example.com" for i in range(8)])
     valid = [
         {"name": "hosted", "manifest": h, "hash": body_hash(h)},
         {"name": "remote", "manifest": r, "hash": body_hash(r)},
+        {
+            "name": "hosted, reaching two more hosts",
+            "manifest": with_hosts,
+            "hash": body_hash(with_hosts),
+        },
+        {"name": "hosted, reaching eight more hosts", "manifest": eight, "hash": body_hash(eight)},
     ]
+
+    def hosts(name: str, value: Any) -> dict[str, Any]:
+        return invalid(name, changed(h, "code/hosts", value))
+
     bad = [
         invalid("an entry that leaves the bundle", changed(h, "code/entry", "../x:Strategy")),
         invalid("code without an entry", changed(h, "code/entry", ...)),
@@ -101,6 +130,25 @@ def manifests() -> dict[str, Any]:
         invalid("limits, as version 1 had", h | {"limits": {"max_size": "5"}}),
         invalid("hosts, as version 1 had", h | {"hosts": ["www.okx.com"]}),
         invalid("an unknown field", changed(h, "owner", "agent")),
+        hosts("no hosts, listed", []),
+        hosts("nine hosts", [f"h{i}.example.com" for i in range(9)]),
+        hosts("a host twice", ["www.deribit.com", "www.deribit.com"]),
+        hosts("hosts that are not a list", "www.deribit.com"),
+        hosts("a host that is not text", [443]),
+        hosts("a host in capitals", ["WWW.Deribit.com"]),
+        hosts("a host with a scheme", ["https://www.deribit.com"]),
+        hosts("a host with a port", ["www.deribit.com:443"]),
+        hosts("a host with a path", ["www.deribit.com/api"]),
+        hosts("a wildcard", ["*.deribit.com"]),
+        hosts("an IPv4 literal", ["10.0.0.1"]),
+        hosts("an IPv6 literal", ["[::1]"]),
+        hosts("a name of one label", ["localhost"]),
+        hosts("a name ending in a dot", ["www.deribit.com."]),
+        hosts("a label that starts with a hyphen", ["-x.deribit.com"]),
+        hosts("a name over 253 characters", [".".join(["a" * 60] * 4) + ".example.com"]),
+        hosts("a name with a space", ["www.deribit.com evil.example"]),
+        hosts("a name with a line break after it", ["www.deribit.com\n"]),
+        invalid("hosts on a remote strategy", r | {"hosts": ["www.deribit.com"]}),
         invalid("a strategy id that is a path", changed(h, "id", "../SmaStrike")),
     ]
     return {
@@ -178,6 +226,7 @@ def registrations(key: Ed25519PrivateKey) -> dict[str, Any]:
         return {"id": body_hash(body), "body": body}
 
     other = changed(enable, "strategy", "SmaStrike-003")
+    reaching = hosted_reaching()
     return {
         "description": (
             "Version 3 registrations (contracts/schemas/registration.v3.schema.json). An "
@@ -199,6 +248,11 @@ def registrations(key: Ed25519PrivateKey) -> dict[str, Any]:
                 "name": "enable a remote strategy",
                 "registration": reg(enable | {"strategy": "Remote-001", "manifest": remote()}),
                 "manifest_hash": body_hash(remote()),
+            },
+            {
+                "name": "enable a strategy whose code reaches another host",
+                "registration": reg(enable | {"manifest": reaching}),
+                "manifest_hash": body_hash(reaching),
             },
         ],
         "invalid": [
@@ -229,6 +283,10 @@ def registrations(key: Ed25519PrivateKey) -> dict[str, Any]:
             invalid("a disable naming an environment", reg(disable | {"env": "demo"})),
             invalid("a disable carrying a manifest", reg(disable | {"manifest": h})),
             invalid("version 2", reg(changed(enable, "version", 2))),
+            invalid(
+                "an enable carrying a data source's manifest",
+                reg(enable | {"strategy": source()["id"], "manifest": source()}),
+            ),
         ],
         "held": [
             {

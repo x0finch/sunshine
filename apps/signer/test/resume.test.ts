@@ -100,7 +100,7 @@ describe("a resume of the signer", () => {
   it("is held, then leaves tighten-only once, and says so to the console", async () => {
     const id = request();
     await resumes.tick();
-    expect(s.tightenOnly).toMatch(/lost/);
+    expect(s.tightenOnly).toBe("签名机本地存储丢失");
     expect(resumes.holds(id)).toBe(true);
     expect(store.status.at(-1)).toEqual(["tighten_only", s.tightenOnly]);
     later(HOLD_MS);
@@ -123,7 +123,7 @@ describe("a resume of the signer", () => {
     later(HOLD_MS);
     await resumes.tick();
     expect(resumes.holds(id)).toBe(false);
-    expect(s.tightenOnly).toMatch(/lost/);
+    expect(s.tightenOnly).toBe("签名机本地存储丢失");
   });
 
   it("is undone from the console during its hold, and tighten-only stays", async () => {
@@ -134,7 +134,7 @@ describe("a resume of the signer", () => {
     expect(resumes.holds(id)).toBe(false);
     later(HOLD_MS);
     await resumes.tick();
-    expect(s.tightenOnly).toMatch(/lost/);
+    expect(s.tightenOnly).toBe("签名机本地存储丢失");
   });
 
   it("records an undo in Telegram, so the console stops counting down", async () => {
@@ -152,10 +152,10 @@ describe("a resume of the signer", () => {
     await w.tap("undo", id);
     await resumes.tick();
     expect(resumes.holds(id)).toBe(false);
-    expect(w.alerts.some((a) => a.includes("undo not recorded"))).toBe(true);
+    expect(w.alerts.some((a) => a.includes("撤销没有记录下来"))).toBe(true);
     later(HOLD_MS);
     await resumes.tick();
-    expect(s.tightenOnly).toMatch(/lost/);
+    expect(s.tightenOnly).toBe("签名机本地存储丢失");
   });
 
   it.each([
@@ -171,8 +171,8 @@ describe("a resume of the signer", () => {
     await resumes.tick();
     later(HOLD_MS);
     await resumes.tick();
-    expect(s.tightenOnly).toMatch(/lost/);
-    expect(w.alerts.at(-1)).toMatch(/resume .*: refused/);
+    expect(s.tightenOnly).toBe("签名机本地存储丢失");
+    expect(w.alerts.at(-1)).toMatch(/^恢复请求 \w{12} 已拒绝：/);
   });
 
   it("passes over old requests without a word, also after a restart", async () => {
@@ -188,13 +188,13 @@ describe("a resume of the signer", () => {
     later(HOLD_MS);
     await resumes.tick();
     expect(w.alerts.slice(alerts)).toEqual([]);
-    expect(s.tightenOnly).toMatch(/lost/);
+    expect(s.tightenOnly).toBe("签名机本地存储丢失");
   });
 
   it("alerts a request without an expiry once, also after used marks are pruned", async () => {
     request({ expires_at: undefined });
     await resumes.tick();
-    expect(w.alerts.filter((m) => /does not match the contract/.test(m))).toHaveLength(1);
+    expect(w.alerts.filter((m) => /请求格式不对/.test(m))).toHaveLength(1);
     const vault = new DbVault(w.db, () => w.clock.now);
     const soon = new Date(w.clock.now.getTime() + 60_000).toISOString();
     await vault.markUsed("ab".repeat(32), soon);
@@ -204,14 +204,14 @@ describe("a resume of the signer", () => {
     expect(await vault.used("ab".repeat(32))).toBe(false);
     resumes = make();
     await resumes.tick();
-    expect(w.alerts.filter((m) => /does not match the contract/.test(m))).toHaveLength(1);
+    expect(w.alerts.filter((m) => /请求格式不对/.test(m))).toHaveLength(1);
   });
 
   it("never resumes a halted signer", async () => {
     s.halted = "receipt 0: bad signature or id";
     request();
     await resumes.tick();
-    expect(w.alerts.at(-1)).toMatch(/halted/);
+    expect(w.alerts.at(-1)).toMatch(/已拒绝：签名机已停止（.*）：先停签名机，修复回执链后再启动$/);
     expect(store.status.at(-1)?.[0]).toBe("halted");
   });
 

@@ -22,7 +22,13 @@ from arb.obs import zh
 from arb.okx_rest import answered_env
 from arb.supervisor import passkey
 from arb.supervisor.envelope import open_envelope
-from arb.supervisor.intake import KeyAnswer, KeyCheck, KeyRequestRow, library_read_key_refusal
+from arb.supervisor.intake import (
+    NO_ANSWER,
+    KeyAnswer,
+    KeyCheck,
+    KeyRequestRow,
+    library_read_key_refusal,
+)
 from arb.supervisor.secrets import SecretStore
 
 if TYPE_CHECKING:
@@ -33,7 +39,7 @@ log = logging.getLogger(__name__)
 # The longest a library add or remove may stay usable, as for registrations
 # (strategies.py): one the console held back is not acted on much later.
 MAX_LIFETIME = timedelta(minutes=15)
-NO_ANSWER = "OKX did not answer the key check"
+UNREPORTABLE = "OKX 对这把密钥的应答无法显示"
 
 STATUS_COLUMNS = (
     "key_id, state, reason, checked_at, request, uid, is_main, perm, ip, okx_label, acct_type, "
@@ -278,7 +284,7 @@ class LibraryIntake:
                 opened = self._secrets.open_library_key(key_id, sealed)
                 problem = opened_key_problem({"key_id": key_id}, opened.api_key)
             except Exception:
-                problem = "the sealed copy does not open"
+                problem = "封存的密钥打不开"
             if problem is not None:
                 log.error(f"library key {key_id[:12]}: {problem}")
                 self._alert(zh.library_key_unusable(key_id[:12], problem))
@@ -290,26 +296,26 @@ class LibraryIntake:
         if row.envelope is not None:
             record["envelope"] = row.envelope
         if library_key_problems(record):
-            return self._refused(row, None, "does not match the contract")
+            return self._refused(row, None, "请求格式不对")
         body = row.body
         if body["recipient"] != "supervisor":
-            return self._refused(row, None, f"addressed to the {body['recipient']}")
+            return self._refused(row, None, f"请求是发给{zh.holder(body['recipient'])}的")
         key_id = body["key_id"]
         expires = datetime.fromisoformat(body["expires_at"].replace("Z", "+00:00"))
         if expires <= self._now():
-            return self._refused(row, key_id, "expired")
+            return self._refused(row, key_id, "已过期")
         if expires - self._now() > MAX_LIFETIME:
-            return self._refused(row, key_id, "expires too late")
+            return self._refused(row, key_id, "有效期过长")
         if self._tables.used(row.id):
-            return self._refused(row, key_id, "request already used")
+            return self._refused(row, key_id, "请求已用过")
         if not passkey.verify(row.id, row.assertion, self._passkey):
-            return self._refused(row, key_id, "passkey did not verify")
+            return self._refused(row, key_id, "通行密钥验证不通过")
         # The human signed it: from here a refusal uses the request up, unless OKX did not
         # answer, as at the signer.
         if body["action"] == "remove":
             return self._remove(row, key_id, expires)
         if row.envelope is None:
-            return self._refused(row, key_id, "does not match the contract")
+            return self._refused(row, key_id, "请求格式不对")
         return self._add(row, row.envelope, key_id, expires)
 
     def _add(
@@ -318,7 +324,7 @@ class LibraryIntake:
         try:
             key = open_envelope(envelope, self._key, "supervisor")
         except Exception:
-            return self._refused(row, key_id, "envelope did not open", used=expires)
+            return self._refused(row, key_id, "密钥信封打不开", used=expires)
         problem = opened_key_problem(row.body, key.api_key)
         if problem is not None:
             return self._refused(row, key_id, problem, used=expires)
@@ -329,7 +335,7 @@ class LibraryIntake:
         labels = reported(config)
         refusal = library_read_key_refusal(config)
         if refusal is None and labels is None:
-            refusal = "OKX's answer about the key does not fit the status contract"
+            refusal = UNREPORTABLE
         if refusal is not None:
             return self._refused(row, key_id, refusal, labels, used=expires)
         bound = None if self.read_keys is None else self.read_keys.serving(key_id)
@@ -349,7 +355,7 @@ class LibraryIntake:
             # without a fresh signature.
             return self._refused(row, key_id, refusal, used=expires)
         held = key_id in self._tables.sealed()
-        reason = None if held else "the key was not in the library"
+        reason = None if held else "密钥不在密钥库里"
         self._tables.remove(Status(key_id, "removed", reason, self._now(), row.id, None), expires)
         return f"library key {key_id[:12]} " + ("removed" if held else f"not removed: {reason}")
 

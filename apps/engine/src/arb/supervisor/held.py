@@ -260,29 +260,29 @@ class HeldRequests(ABC):
     def _refusal(self, row: SignedRow) -> str | None:
         problems = self.problems(row)
         if problems:
-            return f"does not match the contract ({problems[0]})"
+            return f"请求格式不对（{zh.problem(problems[0])}）"
         now = self._now()
         expires = expires_at(row.body)
         if expires <= now:
-            return "expired"
+            return "已过期"
         if expires - now > MAX_LIFETIME:
-            return "expires too late"
+            return "有效期过长"
         strategy = strategy_of(row.body)
         if any(strategy_of(h.row.body) == strategy for h in self._held.values()):
-            return f"another {self.what} for {strategy} is in its hold"
+            return f"{strategy} 已有一个{self.words}在等待期内"
         refusal = self.refusal(row)
         if refusal is not None:
             return refusal
         if not passkey.verify(row.id, row.assertion, self._config):
-            return "passkey did not verify"
+            return "通行密钥验证不通过"
         return None
 
     def _release(self, held: _Held, now: datetime) -> bool:
         row = held.row
         if expires_at(row.body) <= now:
             # Expired either way; what failed while it was tried, when anything did, is why.
-            why = None if held.failed is None else f"could not be carried out: {held.failed}"
-            self._end(row, "expired", why, self.refused_text(row, why or "expired in its hold"))
+            why = None if held.failed is None else f"未能执行：{held.failed}"
+            self._end(row, "expired", why, self.refused_text(row, why or "在等待期内过期"))
             return False
         refusal = self.release_refusal(row) or self.act(row)
         if refusal is not None:

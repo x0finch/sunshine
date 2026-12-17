@@ -46,6 +46,11 @@ class WardenTables(Protocol):
         """The strategy's latest good report, with when it was made."""
         ...
 
+    def keep_report(self, report: dict[str, Any], made_at: datetime, drop_before: datetime) -> None:
+        """Appends an accepted report to the strategy's history and drops what is older than
+        `drop_before`."""
+        ...
+
     def beat(self, at: datetime) -> None:
         """The warden is alive; the console reads this as the strategy's heartbeat."""
         ...
@@ -189,6 +194,17 @@ class PgWardenTables:
             (self._strategy, json.dumps(report), made_at),
         )
 
+    def keep_report(self, report: dict[str, Any], made_at: datetime, drop_before: datetime) -> None:
+        self._run(
+            "INSERT INTO strategy_report_history (strategy, made_at, report) VALUES (%s, %s, %s) "
+            "ON CONFLICT (strategy, made_at) DO NOTHING",
+            (self._strategy, made_at, json.dumps(report)),
+        )
+        self._run(
+            "DELETE FROM strategy_report_history WHERE strategy = %s AND made_at < %s",
+            (self._strategy, drop_before),
+        )
+
     def beat(self, at: datetime) -> None:
         self._run(
             "INSERT INTO strategy_reports (strategy, beat_at) VALUES (%s, %s) "
@@ -217,6 +233,7 @@ class MemoryWardenTables:
     panel: dict[str, Any] | None = None
     report: dict[str, Any] | None = None
     made_at: datetime | None = None
+    history: dict[datetime, dict[str, Any]] = field(default_factory=dict)
     beat_at: datetime | None = None
     asked_at: datetime | None = None
     pause: bool = False
@@ -295,6 +312,11 @@ class MemoryWardenTables:
     def publish_report(self, report: dict[str, Any], made_at: datetime) -> None:
         self._check()
         self.report, self.made_at = report, made_at
+
+    def keep_report(self, report: dict[str, Any], made_at: datetime, drop_before: datetime) -> None:
+        self._check()
+        self.history.setdefault(made_at, report)
+        self.history = {at: r for at, r in self.history.items() if at >= drop_before}
 
     def beat(self, at: datetime) -> None:
         self._check()

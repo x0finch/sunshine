@@ -83,7 +83,7 @@ def compute_signal(history: Sequence[DailyPrice], today: date, window: int) -> S
     days = [today - timedelta(days=i) for i in range(window)]
     missing = [d for d in days if d not in by_day]
     if missing:
-        raise IncompleteHistory(f"missing {len(missing)} of {window} days, e.g. {missing[0]}")
+        raise IncompleteHistory(f"{window} 天里缺 {len(missing)} 天，例如 {missing[0]}")
     average = sum((by_day[d] for d in days), Decimal(0)) / window
     price = by_day[today]
     # Equality counts as "not above": sell calls.
@@ -188,24 +188,24 @@ def decide(
     try:
         signal = compute_signal(history, today, params.ma_window)
     except IncompleteHistory as exc:
-        return Decision(today, Action.SKIP, f"index history incomplete: {exc}", alert=True)
+        return Decision(today, Action.SKIP, f"指数的每日价格不全：{exc}", alert=True)
 
     if position is not None and position.contracts != 0:
         held = position.contract
         if held.expiry.astimezone(UTC).date() <= today:
-            return Decision(today, Action.AWAIT_SETTLEMENT, "position settles today", signal, held)
+            return Decision(today, Action.AWAIT_SETTLEMENT, "持仓今天到期交割", signal, held)
         # The held strike is the average as it stood at entry, so the test is against that
         # strike and not against today's average.
         if not is_out_of_the_money(held.kind, held.strike, signal.price):
             return Decision(
                 today,
                 Action.CLOSE,
-                f"spot {signal.price} crossed strike {held.strike}",
+                f"现价 {signal.price} 已越过行权价 {held.strike}",
                 signal,
                 held,
                 abs(position.contracts),
             )
-        return Decision(today, Action.HOLD, "strike not breached", signal, held)
+        return Decision(today, Action.HOLD, "现价没有越过行权价", signal, held)
 
     expiry = select_expiry(
         today,
@@ -215,21 +215,21 @@ def decide(
         params.target_days,
     )
     if expiry is None:
-        return Decision(today, Action.SKIP, "no listed expiry in range", signal, alert=True)
+        return Decision(today, Action.SKIP, "没有到期天数合适的期权", signal, alert=True)
     quote = select_contract(
         quotes, expiry, signal.target, signal.moving_average, signal.price, params.max_spread_ratio
     )
     if quote is None:
-        return Decision(today, Action.SKIP, "no quoted out-of-the-money strike", signal, alert=True)
+        return Decision(today, Action.SKIP, "没有报价可用的虚值期权", signal, alert=True)
     contracts = contracts_for_equity(equity, params.leverage, quote.contract)
     if contracts == 0:
         return Decision(
-            today, Action.SKIP, "equity below one minimum order", signal, quote.contract, alert=True
+            today, Action.SKIP, "账户权益不够开最小一笔", signal, quote.contract, alert=True
         )
     return Decision(
         today,
         Action.OPEN,
-        f"strike {quote.contract.strike} nearest to average",
+        f"行权价 {quote.contract.strike} 离均线最近",
         signal,
         quote.contract,
         contracts,

@@ -106,7 +106,7 @@ describe("a version 3 enable", () => {
   it("puts the strategy live on its uid with its trade key, and every order waits for the passkey", async () => {
     const s = await live();
     await w.bot.idle();
-    expect(w.telegram.edits().at(-1)?.text).toMatch(`${STRATEGY} is live on uid ${OTHER_UID}`);
+    expect(w.telegram.edits().at(-1)?.text).toMatch(`${STRATEGY} 已启用，子账户 UID ${OTHER_UID}`);
     // Checked as it is held, and again as the hold ends, before its key is put in use.
     expect(w.keys.calls).toEqual([
       `check ${STRATEGY} efef ${OTHER_UID} demo`,
@@ -146,10 +146,10 @@ describe("a version 3 enable", () => {
     body.manifest.title = "another strategy";
     signed.body = body;
     await s.tick();
-    expect(w.alerts.join("\n")).toMatch(/refused: schema: id: not the hash of the body/);
+    expect(w.alerts.join("\n")).toMatch(/已拒绝：格式不对：编号不是内容的哈希/);
     const refused = open();
     await s.tick();
-    expect(detail(refused)).toMatch(`strategy ${STRATEGY} is not registered`);
+    expect(detail(refused)).toMatch(`策略 ${STRATEGY} 未启用`);
   });
 
   it("is refused when another passkey signed it", async () => {
@@ -157,7 +157,7 @@ describe("a version 3 enable", () => {
     await s.start();
     enable(HOSTED, {}, softPasskey());
     await s.tick();
-    expect(w.alerts.join("\n")).toMatch(/refused: passkey did not verify/);
+    expect(w.alerts.join("\n")).toMatch(/已拒绝：通行密钥验证不通过/);
   });
 
   it("is refused when the venue does not take its trade key now", async () => {
@@ -167,12 +167,12 @@ describe("a version 3 enable", () => {
     enable();
     await s.tick();
     expect(w.alerts.join("\n")).toMatch(
-      /refused: the key is not of the subaccount the enable names \(uid\)/,
+      /已拒绝：the key is not of the subaccount the enable names \(uid\)/,
     );
     expect(w.keys.calls.filter((c) => c.startsWith("use"))).toEqual([]);
     const refused = open();
     await s.tick();
-    expect(detail(refused)).toMatch(`strategy ${STRATEGY} is not registered`);
+    expect(detail(refused)).toMatch(`策略 ${STRATEGY} 未启用`);
   });
 
   it("says in one Telegram sentence what it enables: environment, manifest, code, trade key and uid", async () => {
@@ -195,7 +195,7 @@ describe("one strategy to a subaccount", () => {
     const other = { ...HOSTED, id: "Other-001" };
     enable(other, { subaccount_uid: UID });
     await s.tick();
-    expect(w.alerts.join("\n")).toMatch(`refused: subaccount uid ${UID} belongs to SmaStrike-001`);
+    expect(w.alerts.join("\n")).toMatch(`已拒绝：子账户 UID ${UID} 已属于策略 SmaStrike-001`);
     w.register("disable");
     await s.tick();
     enable(other, { subaccount_uid: UID, nonce: "ff".repeat(16) });
@@ -207,9 +207,7 @@ describe("one strategy to a subaccount", () => {
     const s = await live();
     enable(HOSTED, { env: "live" });
     await s.tick();
-    expect(w.alerts.join("\n")).toMatch(
-      `refused: ${STRATEGY} is live for demo: take it off before enabling it for live`,
-    );
+    expect(w.alerts.join("\n")).toMatch(`已拒绝：${STRATEGY} 正在模拟盘运行：先停用，再启用到实盘`);
     disable();
     await s.tick();
     enable(HOSTED, { env: "live" });
@@ -232,18 +230,18 @@ describe("a disable", () => {
     const s = await live();
     register({ action: "disable", manifest_hash: "cd".repeat(32) });
     await s.tick();
-    expect(w.alerts.join("\n")).toMatch(/refused: names a manifest that is not the live one/);
+    expect(w.alerts.join("\n")).toMatch(/已拒绝：写的策略描述不是正在运行的那一版/);
     disable();
     await s.tick();
     expect(w.keys.calls.at(-1)).toBe(`takeOff ${STRATEGY} efef`);
     const off = open({ size: "1" });
     await s.tick();
-    expect(detail(off)).toMatch(`strategy ${STRATEGY} is not registered`);
+    expect(detail(off)).toMatch(`策略 ${STRATEGY} 未启用`);
     const restarted = w.signer();
     await restarted.start();
     const still = open({ size: "1" }, { nonce: 0 });
     await restarted.tick();
-    expect(detail(still)).toMatch(`strategy ${STRATEGY} is not registered`);
+    expect(detail(still)).toMatch(`策略 ${STRATEGY} 未启用`);
     // Enabled again: the refused items spent no nonce.
     enable();
     await restarted.tick();
@@ -274,8 +272,7 @@ describe("retired registrations", () => {
     old(1, "e1".repeat(16));
     old(2, "e2".repeat(16));
     await s.tick();
-    const retired =
-      "refused: versions 1 and 2 are retired: an enable names the strategy's two keys";
+    const retired = "已拒绝：第 1、2 版已停用：启用须写明策略的两把密钥";
     expect(w.alerts.filter((a) => a.includes(retired))).toHaveLength(2);
     expect(s.manifest(STRATEGY)).toEqual(HOSTED);
   });

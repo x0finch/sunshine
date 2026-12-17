@@ -2,14 +2,15 @@
 
 It listens on a Unix socket in the strategy's directory, the only socket of its kind the
 hosted process can reach (its network namespace has no interface). A tunnel is opened only
-to a host the approved manifest lists, by name, on port 443. An address literal, any other
+to a host the supervisor names (the venue's, and those the approved manifest declares), by
+name, on port 443. An address literal, any other
 port, any other name, and a name that resolves to an address that is not public (loopback,
 private, link-local: the machine's own services and the private network) are refused. The
 proxy does the DNS lookup, so the hosted process has no DNS of its own. It only relays bytes;
 TLS runs end to end between the strategy and the host.
 
 Run by the supervisor as an unprivileged child, one per hosted strategy:
-    python -m arb.hosted.egress <socket path> <manifest hosts, comma separated>
+    python -m arb.hosted.egress <socket path> <allowed hosts, comma separated>
 """
 
 from __future__ import annotations
@@ -76,9 +77,18 @@ def public_addresses(addresses: Iterable[str]) -> list[str]:
             ip = ipaddress.ip_address(a.split("%", 1)[0])
         except ValueError:
             continue
-        if ip.is_global:
+        if ip.is_global and not _embeds_ipv4(ip):
             out.append(a)
     return out
+
+
+# NAT64 (RFC 6052, RFC 8215): an IPv6 address a gateway turns into the IPv4 address in its
+# last 32 bits, which may be a private one. `is_global` is true for the first prefix.
+_NAT64 = (ipaddress.ip_network("64:ff9b::/96"), ipaddress.ip_network("64:ff9b:1::/48"))
+
+
+def _embeds_ipv4(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    return ip.version == 6 and any(ip in net for net in _NAT64)
 
 
 def _resolve(host: str) -> list[str]:
@@ -201,13 +211,16 @@ def _relay(a: socket.socket, b: socket.socket) -> None:
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     path, hosts = sys.argv[1], sys.argv[2]
-    allowed = [h for h in hosts.split(",") if h]
     if sys.argv[3:4] == ["--stand-in"]:
-        egress = stand_in(allowed, Path(sys.argv[4]))
+        egress = stand_in(allowed_hosts(hosts), Path(sys.argv[4]))
     else:
-        egress = Egress(allowed)
+        egress = Egress(allowed_hosts(hosts))
     egress.serve(path)
     threading.Event().wait()
+
+
+def allowed_hosts(argument: str) -> list[str]:
+    return [h for h in argument.split(",") if h]
 
 
 def stand_in(allowed: Iterable[str], ca_path: Path) -> Egress:

@@ -91,7 +91,7 @@ CLIENT_NAME = "WARDEN"
 FOLLOW_SECS = 2.0
 # The account is read again every this many rounds of following receipts.
 ACCOUNT_ROUNDS = 15
-DRY_RUN = "dry run: the order was not sent"
+DRY_RUN = "演练：没有下单"
 
 
 class WardenExecConfig(ExecutionClientConfig):
@@ -261,7 +261,7 @@ class WardenExecutionClient(ExecutionClient):
     async def _submit_order(self, command: Any) -> None:
         order = command.order
         if order.order_type != OrderType.LIMIT:
-            self._reject(order, "only limit orders can be handed to the warden")
+            self._reject(order, "平台只接限价单")
             return
         side = "sell" if order.side == OrderSide.SELL else "buy"
         # A close names no open: the signer holds it to the position the venue holds.
@@ -277,7 +277,7 @@ class WardenExecutionClient(ExecutionClient):
 
     async def _submit_order_list(self, command: Any) -> None:
         for order in command.order_list.orders:
-            self._reject(order, "order lists cannot be handed to the warden")
+            self._reject(order, "平台不接订单组")
 
     async def _modify_order(self, command: Any) -> None:
         order = self.cache.order(command.client_order_id)
@@ -289,7 +289,7 @@ class WardenExecutionClient(ExecutionClient):
             and command.quantity in (None, order.quantity)
         )
         if not only_price:
-            self._modify_rejected(order, "only the price of a working order can change", command)
+            self._modify_rejected(order, "挂单只能改价格", command)
             return
         action = reprice_action(str(order.client_order_id), command.price)
         await self._ask(

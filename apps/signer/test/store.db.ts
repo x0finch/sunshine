@@ -504,6 +504,44 @@ describe("command requests (#86)", () => {
   });
 });
 
+describe("source enables", () => {
+  const insert =
+    "INSERT INTO source_enables (id, strategy, body, credential_id, authenticator_data, " +
+    "client_data_json, signature) VALUES ($1, $2, $3, 'c', 'a', 'd', 's')";
+  const body = { type: "source_enable", strategy: "Funding-001", action: "enable" };
+
+  it("lets the console append, the supervisor read, and nobody change one", async () => {
+    await asRole(store.url, "item_console", insert, ["c".repeat(64), "Funding-001", body]);
+    await expect(
+      asRole(store.url, "item_console", insert, ["d".repeat(64), "Other-001", body]),
+    ).rejects.toThrow(/source_enables_strategy/);
+    await expect(
+      asRole(store.url, "item_console", insert, [
+        "e".repeat(64),
+        "Funding-001",
+        { ...body, type: "command_request" },
+      ]),
+    ).rejects.toThrow(/source_enables_strategy/);
+    await expect(
+      asRole(store.url, "item_console", insert, ["c".repeat(64), "Funding-001", body]),
+    ).rejects.toThrow(/source_enables_id_unique/);
+    const r = await asRole(store.url, "item_supervisor", "SELECT strategy FROM source_enables");
+    expect(r.rows).toEqual([{ strategy: "Funding-001" }]);
+    // The signing machine takes no part in a source: it cannot even read the request.
+    for (const role of ["item_signer", "item_engine"]) {
+      await expect(asRole(store.url, role, "SELECT * FROM source_enables")).rejects.toThrow(
+        /permission denied/,
+      );
+    }
+    await expect(
+      asRole(store.url, "item_supervisor", insert, ["f".repeat(64), "Funding-001", body]),
+    ).rejects.toThrow(/permission denied/);
+    await expect(asRole(store.url, "postgres", "DELETE FROM source_enables")).rejects.toThrow(
+      /append-only/,
+    );
+  });
+});
+
 describe("the pauses and limit changes signed before #86", () => {
   it("stay readable as history, and nobody appends to them any more", async () => {
     for (const table of ["pause_requests", "limit_changes"]) {

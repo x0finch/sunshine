@@ -285,7 +285,7 @@ def test_the_strategy_is_told_what_the_warden_refuses_and_any_limit_order_goes_t
         {"wait": "OrderRejected"},
         {**SELL, "price": "0.005"},
     )
-    assert "only limit orders" in node.expect("OrderRejected", order="m")["reason"]
+    assert node.expect("OrderRejected", order="m")["reason"] == "平台只接限价单"
     # No price band and no limit of the engine's own: the human sees the price when
     # approving it at the signer.
     node.expect("OrderSubmitted", order="a")
@@ -376,7 +376,7 @@ def test_a_new_price_reaches_the_signer_and_the_order_lives_on_under_it(hosted: 
     node.expect("OrderSubmitted", order="a")
     [first] = hosted.items(1)
     hosted.receipts(first, "working")
-    assert "only the price" in node.expect("OrderModifyRejected", order="a")["reason"]
+    assert node.expect("OrderModifyRejected", order="a")["reason"] == "挂单只能改价格"
     updated = node.expect("OrderUpdated", order="a")
     [_, replacement] = hosted.items(2)
     assert _actions(hosted.tables)[1] == {"kind": "reprice", "parent": first, "price": "0.0158"}
@@ -547,7 +547,7 @@ def test_in_a_dry_run_the_strategy_is_told_its_order_was_not_sent(
     hosted_dry_run: Hosted,
 ) -> None:
     node = hosted_dry_run.run(SELL)
-    assert node.expect("OrderRejected", order="a")["reason"].startswith("dry run")
+    assert node.expect("OrderRejected", order="a")["reason"] == "演练：没有下单"
     assert hosted_dry_run.tables.items == []
 
 
@@ -665,7 +665,7 @@ def test_what_the_warden_refuses_leaves_nothing_behind_and_the_same_request_is_j
 ) -> None:
     del hosted.world.chain[PUT.instrument_id]
     gone = hosted.submit("open-0002", sell(price="0.005"))
-    assert gone["status"] == "refused" and "not listed at the venue" in gone["detail"]
+    assert gone["status"] == "refused" and gone["detail"].startswith("交易所没有挂牌 ")
     assert hosted.tables.items == []
     assert hosted.ask({"op": "status", "request_id": "open-0002"})["events"] == []
     # Listed again: the same request id is judged again and becomes the one order.
@@ -725,17 +725,17 @@ def test_a_close_buys_back_what_its_open_sold_and_a_cancel_names_it(hosted: Host
 @pytest.mark.parametrize(
     ("request_id", "action", "fragment"),
     [
-        ("open-0005", {"kind": "open"}, "not an order request"),
-        ("close-0002", {"kind": "cancel", "parent": "never-sent"}, "no open or close request"),
+        ("open-0005", {"kind": "open"}, "不是合格的下单请求："),
+        ("close-0002", {"kind": "cancel", "parent": "never-sent"}, "的开仓或平仓请求"),
         (
             "open-0007",
             {**sell(), "order": {**sell()["order"], "instrument": "BTC-USD-X"}},
-            "not listed at the venue",
+            "交易所没有挂牌 ",
         ),  # type: ignore[dict-item]
         (
             "repr-0001",
             {"kind": "reprice", "parent": "open-0001", "price": "0.016"},
-            "no open or close request",
+            "的开仓或平仓请求",
         ),
     ],
 )
@@ -830,7 +830,7 @@ def test_while_the_item_store_does_not_answer_nothing_is_placed_and_the_caller_t
     request = _request("open-0002", sell())
     tables.down = True
     outcome = desk.handle(request)
-    assert outcome.status == "retry" and "send the same request again" in outcome.detail
+    assert outcome.status == "retry" and "请原样再发一次，不会重复下单" in outcome.detail
     assert outcome.order_id is None and tables.items == []
     tables.down = False
     placed = desk.handle(request)
@@ -907,7 +907,7 @@ def test_an_item_written_while_the_reply_was_lost_is_found_and_not_written_twice
     process = _process(world, tables)
     tables.lose_reply = True
     unknown = process.desk.handle(request)
-    assert unknown.status == "retry" and "may or may not be placed" in unknown.detail
+    assert unknown.status == "retry" and "可能已下单也可能没有" in unknown.detail
     outcome = process.desk.handle(request)
     assert (outcome.status, [outcome.order_id]) == ("submitted", _ids(tables))
     # The broker counts the order it found as working, and the next item takes the next nonce.
@@ -935,7 +935,7 @@ def test_an_item_under_the_request_id_that_the_strategy_did_not_sign_is_never_it
     body = {"strategy": "Agent-001", "request_id": "open-0017", "action": sell()}
     tables.items.append((seal(body, Ed25519PrivateKey.generate()), "Agent-001", 0))
     outcome = _process(world, tables).desk.handle(_request("open-0017", sell()))
-    assert outcome.status == "refused" and "does not verify" in outcome.detail
+    assert outcome.status == "refused" and "验签不通过；这个请求编号下没有下单" in outcome.detail
     assert outcome.order_id is None and len(tables.items) == 1
 
 
@@ -943,7 +943,7 @@ def test_a_request_id_used_again_for_another_request_is_refused(world: FakeWorld
     tables = MemoryItemTables()
     _process(world, tables).desk.handle(_request("open-0004", sell()))
     other = _process(world, tables).desk.handle(_request("open-0004", sell(size="2")))
-    assert other.status == "refused" and "another request" in other.detail
+    assert other.status == "refused" and other.detail == "请求编号 open-0004 已用于另一个请求"
     assert len(tables.items) == 1
 
 
@@ -1113,19 +1113,19 @@ def test_a_close_asked_by_the_strategys_command_buys_back_every_short_at_the_ask
     ]
     [own] = [item for item, _, _ in tables.items][3:]
     assert own["body"]["request_id"].startswith("warden-close-")
-    assert p.events.alerts[0] == "forced close: the strategy's close command"
+    assert p.events.alerts[0] == "开始平仓：策略的平仓命令"
     # Meanwhile the code may cancel but not place.
     refused = p.desk.handle(_request("close-0002", _close()))
-    assert refused.status == "refused" and "the warden is closing" in refused.detail
+    assert refused.status == "refused" and refused.detail == "平台正在平仓（策略的平仓命令）"
     # Bought back: the venue is flat and the strategy's orders are taken again.
     tables.sign("filled", own["id"], fill={"size": "1", "avg_price": "0.016"})
     p.broker.refresh()
     world.fill(PUT, Decimal(1))
     p.guard.round(NOW + timedelta(seconds=30))
     # It waits for the venue's positions to show the fill before it calls the close done.
-    assert not p.events.alerts[-1].startswith("forced close done")
+    assert not p.events.alerts[-1].startswith("平仓完成：")
     p.guard.round(NOW + timedelta(seconds=45))
-    assert p.events.alerts[-1].startswith("forced close done")
+    assert p.events.alerts[-1].startswith("平仓完成：")
     assert p.desk.handle(_request("open-0002", sell())).status == "submitted"
     # Asked once: later rounds close nothing more.
     p.guard.round(NOW + timedelta(seconds=60))
@@ -1151,7 +1151,7 @@ def test_a_close_asked_sells_a_long_at_the_bid_and_is_done_only_once_the_venue_i
     p.broker.refresh()
     p.guard.round(NOW + timedelta(seconds=40))
     assert _actions(tables)[-1] == {"kind": "reprice", "parent": own["id"], "price": "99950"}
-    assert not any(a.startswith("forced close done") for a in p.events.alerts)
+    assert not any(a.startswith("平仓完成：") for a in p.events.alerts)
     [_, repriced] = [item for item, _, _ in tables.items]
     tables.sign("canceled", own["id"])
     tables.sign("filled", repriced["id"], fill={"size": "3", "avg_price": "99950"})
@@ -1159,7 +1159,7 @@ def test_a_close_asked_sells_a_long_at_the_bid_and_is_done_only_once_the_venue_i
     world.fill(PERP, Decimal(-3))
     p.guard.round(NOW + timedelta(seconds=60))
     p.guard.round(NOW + timedelta(seconds=75))
-    assert p.events.alerts[-1].startswith("forced close done")
+    assert p.events.alerts[-1].startswith("平仓完成：")
 
 
 def test_a_close_asked_in_a_dry_run_ends_and_leaves_the_strategys_orders_free(
@@ -1170,7 +1170,7 @@ def test_a_close_asked_in_a_dry_run_ends_and_leaves_the_strategys_orders_free(
     p.broker.refresh()
     world.fill(PUT, Decimal(-1))
     _close_all(p)
-    assert p.events.alerts[-1].startswith("forced close done (dry run, nothing placed)")
+    assert p.events.alerts[-1].startswith("平仓结束（演练，没有下单）：策略的平仓命令。本应平掉 ")
     assert not p.guard.forced.active
     assert p.desk.handle(_request("close-0001", _close())).status == "submitted"
 
@@ -1322,7 +1322,7 @@ def test_a_pause_the_strategys_command_set_refuses_its_opens_and_survives_a_rest
     _filled_open(world, items, p, "open-0001")
     assert commands.opens({"paused": True}) == {"paused": True}
     refused = p.desk.handle(_request("open-0002", sell()))
-    assert refused.status == "refused" and "paused" in refused.detail
+    assert refused.status == "refused" and refused.detail == "这个策略已暂停开仓"
     assert p.desk.handle(_request("close-0001", _close())).status == "submitted"
     # A restarted warden reads the pause back before the code can open.
     restarted = _process(world, items)
@@ -1729,6 +1729,52 @@ def test_a_strategy_reports_after_it_starts_after_each_press_and_when_a_human_as
     clock[0] = NOW + timedelta(minutes=4)
     panel.code.tick()
     assert panel.tables.made_at == NOW + timedelta(minutes=3)
+
+
+def test_a_strategy_reports_again_every_five_minutes_with_nobody_asking(panel: Panel) -> None:
+    clock, code_secs = panel.clock, [0.0]
+    panel.code.clock = lambda: code_secs[0]
+    panel.code.tick()
+    assert panel.tables.made_at == NOW
+    clock[0], code_secs[0] = NOW + timedelta(seconds=299), 299.0
+    panel.code.tick()
+    assert panel.tables.made_at == NOW
+    clock[0], code_secs[0] = NOW + timedelta(seconds=300), 300.0
+    panel.code.tick()
+    panel.code.tick()
+    assert panel.tables.made_at == NOW + timedelta(seconds=300)
+    # The period counts from the last report, whatever asked for it.
+    clock[0], code_secs[0] = NOW + timedelta(seconds=599), 599.0
+    panel.code.tick()
+    assert panel.tables.made_at == NOW + timedelta(seconds=300)
+    clock[0], code_secs[0] = NOW + timedelta(seconds=600), 600.0
+    panel.code.tick()
+    assert panel.tables.made_at == NOW + timedelta(seconds=600)
+
+
+def test_each_accepted_report_is_kept_as_history_for_ninety_days(panel: Panel) -> None:
+    clock, code_secs = panel.clock, [0.0]
+    panel.code.clock = lambda: code_secs[0]
+    panel.code.tick()
+    later = NOW + timedelta(days=89)
+    clock[0], code_secs[0] = later, 300.0
+    panel.strategy.leverage = "2"
+    panel.code.tick()
+    assert {at: r["summary"] for at, r in panel.tables.history.items()} == {
+        NOW: "空仓，杠杆 1 倍",
+        later: "空仓，杠杆 2 倍",
+    }
+    # The first is older than ninety days by the time of the third.
+    last = NOW + timedelta(days=90, seconds=1)
+    clock[0], code_secs[0] = last, 600.0
+    panel.code.tick()
+    assert sorted(panel.tables.history) == [later, last]
+
+
+def test_a_refused_report_adds_nothing_to_the_history(panel: Panel) -> None:
+    commands = Commands(panel.tables, panel.process.guard, lambda: NOW)
+    assert commands.report({"report": {"version": 1}})["status"] == "refused"
+    assert panel.tables.history == {}
 
 
 def test_a_report_over_its_caps_is_refused_and_the_last_good_one_stays(panel: Panel) -> None:

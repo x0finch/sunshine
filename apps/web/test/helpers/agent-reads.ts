@@ -35,6 +35,13 @@ export function remote(over: AnyManifest = {}): AnyManifest {
   return { ...MANIFESTS.valid[1].manifest, ...over };
 }
 
+const SOURCES = vector("source_manifest.json");
+
+/** A data source's manifest: read on a schedule, holding no key. */
+export function source(over: AnyManifest = {}): AnyManifest {
+  return { ...SOURCES.valid[0].manifest, ...over };
+}
+
 export class MemoryReads {
   private records = new Map<string, unknown>();
   private rows: AnyManifest[] = [];

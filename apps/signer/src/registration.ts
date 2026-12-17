@@ -15,6 +15,7 @@ import { verifyApproval } from "./passkey.ts";
 import type { PasskeyConfig } from "./passkey.ts";
 import type { StoredRegistration } from "./ports.ts";
 import type { Env } from "./types.ts";
+import { problem } from "./zh.ts";
 
 /** What the signer takes from a verified registration. */
 export type Decision =
@@ -70,10 +71,10 @@ function decide(body: RegistrationBody): Decision {
 function formProblem(r: StoredRegistration): string | null {
   const version = (r.body as { version?: unknown } | null)?.version;
   if (version === 1 || version === 2) {
-    return "versions 1 and 2 are retired: an enable names the strategy's two keys";
+    return "第 1、2 版已停用：启用须写明策略的两把密钥";
   }
   const problems = registrationProblems({ id: r.id, body: r.body });
-  return problems.length === 0 ? null : `schema: ${problems.join("; ")}`;
+  return problems.length === 0 ? null : `格式不对：${problems.map(problem).join("；")}`;
 }
 
 export async function checkRegistration(
@@ -85,10 +86,10 @@ export async function checkRegistration(
   if (problem !== null) return { ok: false, reason: problem };
   const body = r.body as RegistrationBody;
   const expires = Date.parse(body.expires_at);
-  if (expires <= now.getTime()) return { ok: false, reason: "expired" };
-  if (expires - now.getTime() > MAX_LIFETIME_MS) return { ok: false, reason: "expires too late" };
+  if (expires <= now.getTime()) return { ok: false, reason: "已过期" };
+  if (expires - now.getTime() > MAX_LIFETIME_MS) return { ok: false, reason: "有效期过长" };
   if (!(await verifyApproval(r.id, r.assertion, passkey))) {
-    return { ok: false, reason: "passkey did not verify" };
+    return { ok: false, reason: "通行密钥验证不通过" };
   }
   return { ok: true, decision: decide(body) };
 }
@@ -123,8 +124,8 @@ const held = holding({
   EXPIRE: {
     target: "refused",
     actions: [
-      { type: "receipt", params: { status: "refused", detail: "expired" } },
-      { type: "notify", params: { kind: "refused", detail: "refused: expired" } },
+      { type: "receipt", params: { status: "refused", detail: "已过期" } },
+      { type: "notify", params: { kind: "refused", detail: "已过期" } },
     ],
   },
 });
@@ -164,7 +165,7 @@ export const registrationMachine = setup({
             },
             {
               type: "alert",
-              params: ({ event }) => ({ message: `refused: ${event.reason}` }),
+              params: ({ event }) => ({ message: `已拒绝：${event.reason}` }),
             },
           ],
         },
@@ -188,7 +189,7 @@ export const registrationMachine = setup({
               type: "notify",
               params: ({ event }) => ({
                 kind: "refused" as const,
-                detail: `refused: ${event.type === "DECLINE" ? event.reason : ""}`,
+                detail: event.type === "DECLINE" ? event.reason : "",
               }),
             },
           ],

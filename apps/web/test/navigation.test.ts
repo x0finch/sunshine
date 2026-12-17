@@ -3,6 +3,7 @@
 import { describe, expect, test } from "vite-plus/test";
 import { ago } from "@/lib/ago";
 import type { EnableRequest } from "@/lib/enable-row";
+import { errorText } from "@/lib/error-text";
 import { healthLines } from "@/lib/health";
 import { waitingCount } from "@/lib/waiting";
 import { AGENT, hashOf, remote } from "./helpers/agent-reads.ts";
@@ -82,4 +83,27 @@ describe("how long ago a row's thing happened", () => {
     ["2026-10-01T10:00:00Z", "2026-10-01"],
     ["not a time", ""],
   ])("%s reads %s", (iso, words) => expect(ago(iso, now)).toBe(words));
+});
+
+describe("why an action failed, on the page", () => {
+  test("shows the console's own reason, and never a browser's or a library's English", () => {
+    expect(errorText(new Error("这张单已不在等待期内"))).toBe("这张单已不在等待期内");
+    const dismissed = Object.assign(
+      new Error("The operation either timed out or was not allowed."),
+      {
+        name: "NotAllowedError",
+      },
+    );
+    expect(errorText(dismissed)).toBe("通行密钥验证已取消或超时");
+    const logged: unknown[] = [];
+    const log = console.error;
+    console.error = (e: unknown) => logged.push(e);
+    try {
+      expect(errorText(new TypeError("Failed to fetch"))).toBe("操作失败");
+    } finally {
+      console.error = log;
+    }
+    expect(logged).toHaveLength(1);
+    expect(errorText("anything else")).toBe("操作失败");
+  });
 });

@@ -142,7 +142,7 @@ describe("signer on PostgreSQL", () => {
     );
     const tampered = build(pool, venue, local, alerts);
     await tampered.start();
-    expect(tampered.halted).toMatch(/bad signature/);
+    expect(tampered.halted).toMatch(/签名或编号不对/);
     await pool.end();
     await statePool.end();
   });

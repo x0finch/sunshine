@@ -3,7 +3,7 @@
 // checks everything again before it offers the passkey.
 import { itemHash } from "./item-hash";
 import type { Json } from "./json";
-import { hosted, readManifest } from "./manifest";
+import { hosted, isSource, readAnyManifest } from "./manifest";
 import type { Lifecycle } from "./lifecycle";
 
 /** What the signer said of the latest enable a human signed for a version; null while silent. */
@@ -41,7 +41,7 @@ export interface EnableRow {
   title: string;
   hash: string;
   agent: string;
-  mode: "hosted" | "remote" | null;
+  mode: "hosted" | "remote" | "source" | null;
   state: "待审核" | "已过期" | "已上线" | "已拒绝" | "无法读取";
 }
 
@@ -54,14 +54,14 @@ export async function enableRow(r: EnableRequest): Promise<EnableRow> {
     hash: r.manifest,
     agent: agentLabel(r.agentName),
   };
-  const manifest = readManifest(r.body);
+  const manifest = readAnyManifest(r.body);
   if (manifest === null || manifest.id !== r.strategy || (await itemHash(manifest)) !== r.manifest)
     return { ...base, mode: null, state: "无法读取" };
   const current = r.latest;
   return {
     ...base,
     title: manifest.title,
-    mode: hosted(manifest) ? "hosted" : "remote",
+    mode: isSource(manifest) ? "source" : hosted(manifest) ? "hosted" : "remote",
     state: r.rejected ? "已拒绝" : r.live ? "已上线" : current ? "待审核" : "已过期",
   };
 }
