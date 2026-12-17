@@ -21,6 +21,7 @@ import {
   signerStatus,
 } from "@sunshine/signer/store/schema";
 import { reportedEnv, type Env } from "../env.ts";
+import type { Arranged } from "../dashboard-layout.ts";
 import type { Json } from "../json.ts";
 import { libraryState, type Holder, type LibraryKey } from "../library.ts";
 import { manifestHash, type Manifest } from "@sunshine/signer/contracts";
@@ -326,6 +327,10 @@ export interface ConsoleTables {
   proposeCard(id: string, source: string, card: Json, agent: string): Promise<boolean>;
   showCard(id: string): Promise<boolean>;
   removeCard(id: string): Promise<boolean>;
+  /** The dashboard layouts kept for a human, by breakpoint, as stored. */
+  layouts(user: string): Promise<{ breakpoint: string; items: Json }[]>;
+  saveLayout(user: string, breakpoint: Arranged, items: Json): Promise<void>;
+  clearLayouts(user: string): Promise<void>;
   /**
    * The reports a strategy's warden kept since `since`, oldest first: at most `points`, the
    * latest of each equal stretch of the time, so a long history reads as fast as a short one.
@@ -1245,6 +1250,25 @@ export class PgConsoleTables implements ConsoleTables {
       [id],
     );
     return rowCount === 1;
+  }
+
+  async layouts(user: string): Promise<{ breakpoint: string; items: Json }[]> {
+    return this.rows(
+      "SELECT breakpoint, items FROM web.dashboard_layout WHERE user_id = $1 ORDER BY breakpoint",
+      [user],
+    );
+  }
+
+  async saveLayout(user: string, breakpoint: Arranged, items: Json): Promise<void> {
+    await this.main.query(
+      "INSERT INTO web.dashboard_layout (user_id, breakpoint, items) VALUES ($1, $2, $3) " +
+        "ON CONFLICT (user_id, breakpoint) DO UPDATE SET items = EXCLUDED.items, updated_at = now()",
+      [user, breakpoint, JSON.stringify(items)],
+    );
+  }
+
+  async clearLayouts(user: string): Promise<void> {
+    await this.main.query("DELETE FROM web.dashboard_layout WHERE user_id = $1", [user]);
   }
 
   async recentOrders(limit: number, strategy?: string): Promise<RecentOrder[]> {

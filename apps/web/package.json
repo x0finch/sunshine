@@ -34,6 +34,7 @@
     "rate-limiter-flexible": "^11.7.1",
     "react": "catalog:",
     "react-dom": "catalog:",
+    "react-grid-layout": "^3.1.0",
     "reicon-react": "1.2.6",
     "srvx": "^1.0.8",
     "tailwindcss": "^4.3.5",

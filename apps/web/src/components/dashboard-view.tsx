@@ -4,6 +4,7 @@ import { Button } from "@sunshine/ui/components/motion/button";
 import { cn } from "@sunshine/ui/lib/utils";
 import { AgentCardView } from "@/components/agent-card";
 import { DefaultCardView } from "@/components/dashboard-card";
+import { DashboardGrid, type GridCell } from "@/components/dashboard-grid";
 import { Empty, PageHead, Section } from "@/components/page";
 import { Muted, PHONE, Table, Td, Tr } from "@/components/table";
 import {
@@ -15,6 +16,15 @@ import {
   type History,
   type StoredCard,
 } from "@/lib/dashboard";
+import {
+  ARRANGED,
+  RESET_LAYOUT,
+  agentCardKey,
+  unplaced,
+  type Arranged,
+  type Placed,
+  type StoredLayouts,
+} from "@/lib/dashboard-layout";
 import { runBoard, type LiveStrategy, type ReportRow } from "@/lib/run-board";
 
 export interface DashboardFacts {
@@ -23,6 +33,7 @@ export interface DashboardFacts {
   maxAge: Record<string, number>;
   history: History[];
   cards: { shown: StoredCard[]; proposed: StoredCard[] };
+  layout: StoredLayouts;
   /** The server's clock at the read, ISO. */
   now: string;
 }
@@ -79,10 +90,15 @@ function Proposed(props: {
 /** What every enabled strategy and data source last said of itself, side by side. */
 export function DashboardView(props: {
   facts: DashboardFacts;
+  /** Where the human left the cards: what was kept, then every move since. */
+  layout: StoredLayouts;
   busy: boolean;
   error: string | null;
   onShow: (id: string) => void;
   onRemove: (id: string) => void;
+  onArranged: (bp: Arranged, placed: Placed[]) => void;
+  onSaveLayout: (bp: Arranged, placed: Placed[]) => void;
+  onResetLayout: () => void;
 }) {
   const { facts } = props;
   // The server's clock at the read, so the server's markup and the browser's agree.
@@ -96,36 +112,59 @@ export function DashboardView(props: {
   });
   const reports = new Map(facts.reports.map((r) => [r.strategy, r.report]));
   const { shown, proposed } = facts.cards;
+  const cells: GridCell[] = [
+    ...cards.map((card): GridCell => ({
+      key: card.id,
+      kind: "default",
+      node: (open) => <DefaultCardView card={card} now={now} open={open} />,
+    })),
+    ...shown.map((stored): GridCell => ({
+      key: agentCardKey(stored.card.id),
+      kind: stored.card.view.kind,
+      node: () => (
+        <AgentCardView
+          stored={stored}
+          drawing={drawCard(stored.card, reports.get(stored.card.source) ?? null, facts.history)}
+          now={now}
+          busy={props.busy}
+          onRemove={() => props.onRemove(stored.card.id)}
+        />
+      ),
+    })),
+  ];
+  const arranged = ARRANGED.some((bp) => !unplaced(bp, cells, props.layout));
   return (
     <>
-      <PageHead title="看板" />
+      <PageHead
+        title="看板"
+        action={
+          arranged ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={props.busy}
+              onClick={props.onResetLayout}
+              className="max-sm:hidden"
+            >
+              {RESET_LAYOUT}
+            </Button>
+          ) : undefined
+        }
+      />
       {props.error !== null && (
         <p role="alert" className="text-sm text-destructive">
           {props.error}
         </p>
       )}
-      {cards.length === 0 && shown.length === 0 ? (
+      {cells.length === 0 ? (
         <Empty>{NO_CARDS}</Empty>
       ) : (
-        <div className="grid gap-x-16 gap-y-12 lg:grid-cols-2">
-          {cards.map((card) => (
-            <DefaultCardView key={card.id} card={card} now={now} />
-          ))}
-          {shown.map((stored) => (
-            <AgentCardView
-              key={stored.card.id}
-              stored={stored}
-              drawing={drawCard(
-                stored.card,
-                reports.get(stored.card.source) ?? null,
-                facts.history,
-              )}
-              now={now}
-              busy={props.busy}
-              onRemove={() => props.onRemove(stored.card.id)}
-            />
-          ))}
-        </div>
+        <DashboardGrid
+          cells={cells}
+          stored={props.layout}
+          onArranged={props.onArranged}
+          onSave={props.onSaveLayout}
+        />
       )}
       {proposed.length > 0 && (
         <Proposed

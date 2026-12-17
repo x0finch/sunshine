@@ -63,11 +63,19 @@ function clock(at: string, days: number): string {
 }
 
 const PLOT = 192;
+// beUI's chart draws its times under the plot; the card holds that room before the chart is
+// drawn, so nothing under it moves when it is.
+const LABELS = 40;
 
 /** One figure over the card's days. Its times are the viewer's own, so it is drawn in the browser. */
 function Trendline(props: { figure: ReportFigure; trend: Trend; days: number; now: number }) {
   const hydrated = useHydrated();
-  if (!hydrated) return <Skeleton style={{ height: PLOT }} className="w-full rounded-3xl" />;
+  if (!hydrated)
+    return (
+      <div style={{ height: PLOT + LABELS }}>
+        <Skeleton style={{ height: PLOT }} className="w-full rounded-3xl" />
+      </div>
+    );
   const { figure, trend } = props;
   const read = (value: number) => valueText({ ...figure, value }, props.now).text;
   return (
@@ -102,11 +110,14 @@ function Shares(props: { rows: Named[]; now: number }) {
           }))}
           formatValue={(value) => valueText({ ...first, value }, props.now).text}
         >
-          <div className="grid items-center gap-6 sm:grid-cols-[minmax(0,11rem)_minmax(0,1fr)]">
-            <DonutChartPlot>
-              <DonutChartCenter />
-            </DonutChartPlot>
-            <DonutChartLegend />
+          {/* Side by side only where the card, not the screen, is wide enough for both. */}
+          <div className="@container">
+            <div className="grid items-center gap-6 @min-[24rem]:grid-cols-[minmax(0,11rem)_minmax(0,1fr)]">
+              <DonutChartPlot>
+                <DonutChartCenter />
+              </DonutChartPlot>
+              <DonutChartLegend />
+            </div>
           </div>
         </DonutChart>
       )}

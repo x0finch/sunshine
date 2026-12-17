@@ -1,8 +1,75 @@
 @import "@sunshine/ui/globals.css";
 @import "@fontsource-variable/geist";
 @import "@fontsource-variable/geist-mono";
+@import "react-grid-layout/css/styles.css";
 
 @source "./**/*.{ts,tsx}";
 /* An image build has no .git to hide dist/ from the scan: the server build would read the
    client build and ship a stylesheet name the client never wrote. */
 @source not "../dist";
+
+/* The dashboard's grid (components/dashboard-grid.tsx). react-grid-layout draws three things of
+   its own: where a dragged card will land, the handle a card is resized by, and the card while
+   it moves. Each is restyled here with the console's tokens. */
+
+.dash-grid .react-draggable .dash-handle {
+  cursor: grab;
+}
+.dash-grid .react-draggable-dragging .dash-handle {
+  cursor: grabbing;
+}
+
+/* A card has no box of its own, so while it moves it gets a sheet behind it, and its landing
+   place is the same shape: the card's content and 16px around, not the space under it. */
+.dash-grid .react-grid-item.react-draggable-dragging::before,
+.dash-grid .react-grid-item.resizing::before,
+.dash-grid .react-grid-item.react-grid-placeholder::before {
+  content: "";
+  position: absolute;
+  inset: -16px -16px 32px;
+  border-radius: 24px;
+}
+.dash-grid .react-grid-item.react-draggable-dragging::before,
+.dash-grid .react-grid-item.resizing::before {
+  z-index: -1;
+  background: var(--background);
+  box-shadow: 0 0 0 1px var(--border);
+}
+.dash-grid .react-grid-item.react-grid-placeholder {
+  background: none;
+  opacity: 1;
+}
+.dash-grid .react-grid-item.react-grid-placeholder::before {
+  background: var(--muted);
+}
+
+/* The right edge of a card, in the space beside it: a short bar that shows with the pointer on
+   the card and darkens under it. */
+.dash-grid .react-grid-item > .react-resizable-handle {
+  top: 0;
+  right: -32px;
+  bottom: 48px;
+  width: 32px;
+  height: auto;
+  margin: 0;
+  transform: none;
+  cursor: ew-resize;
+  transition: opacity 150ms var(--ease-out);
+}
+.dash-grid .react-grid-item > .react-resizable-handle::after {
+  top: 0;
+  right: 14px;
+  bottom: auto;
+  width: 4px;
+  height: 32px;
+  border: 0;
+  border-radius: 9999px;
+  background: var(--border-2);
+}
+.dash-grid .react-grid-item > .react-resizable-handle:hover::after,
+.dash-grid .react-grid-item.resizing > .react-resizable-handle::after {
+  background: var(--muted-foreground);
+}
+.dash-grid .react-grid-item.resizing > .react-resizable-handle {
+  opacity: 1;
+}

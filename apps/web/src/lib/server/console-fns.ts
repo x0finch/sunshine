@@ -6,6 +6,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { getRequestHeaders } from "@tanstack/react-start/server";
 import { identityNames } from "./agents.ts";
+import type { Placed } from "../dashboard-layout.ts";
 import type { Json } from "../json.ts";
 import type { StoredManifest, StrategyDetail } from "../review.ts";
 import { auth, initialized } from "./auth.ts";
@@ -257,9 +258,13 @@ export const getRunBoard = createServerFn({ method: "GET" }).handler(async () =>
 
 /** The dashboard's facts; the page puts them together (lib/dashboard.ts). */
 export const getDashboard = createServerFn({ method: "GET" }).handler(async () => {
-  await signedIn();
+  const user = await requireHuman();
   return shown(async () => {
-    const [d, agents] = await Promise.all([consoleService().dashboard(), identityNames()]);
+    const [d, agents, layout] = await Promise.all([
+      consoleService().dashboard(),
+      identityNames(),
+      consoleService().dashboardLayout(user),
+    ]);
     const named = <C extends { submittedBy: string }>(c: C) => ({
       ...c,
       agentName: agents[c.submittedBy] ?? null,
@@ -267,6 +272,7 @@ export const getDashboard = createServerFn({ method: "GET" }).handler(async () =
     return {
       ...d,
       cards: { shown: d.cards.shown.map(named), proposed: d.cards.proposed.map(named) },
+      layout,
     };
   });
 });
@@ -286,6 +292,20 @@ export const removeDashboardCard = createServerFn({ method: "POST" })
     await requireHuman();
     await shown(() => consoleService().removeCard(data));
   });
+
+/** Where the human left the dashboard's cards after a drag or a resize, for one breakpoint. */
+export const saveDashboardLayout = createServerFn({ method: "POST" })
+  .validator((layout: { breakpoint: string; items: Placed[] }) => layout)
+  .handler(async ({ data }) => {
+    const user = await requireHuman();
+    await shown(() => consoleService().saveDashboardLayout(user, data));
+  });
+
+/** 恢复默认布局. */
+export const resetDashboardLayout = createServerFn({ method: "POST" }).handler(async () => {
+  const user = await requireHuman();
+  await shown(() => consoleService().resetDashboardLayout(user));
+});
 
 /** The latest orders, of every strategy or of the one named. */
 export const listRecentOrders = createServerFn({ method: "GET" })
