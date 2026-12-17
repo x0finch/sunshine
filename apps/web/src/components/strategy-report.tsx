@@ -15,6 +15,7 @@ import { KIND } from "@/lib/manifest";
 import {
   ASK_FAILED,
   knows,
+  nextWord,
   pieces,
   reportedBy,
   unanswered,
@@ -228,7 +229,7 @@ export function StrategyReport(props: {
         <p className="text-base">{report.summary}</p>
         <dl className="flex flex-col gap-2">
           {report.state !== undefined && <Line label="状态">{report.state}</Line>}
-          <Line label="下次决策">
+          <Line label={nextWord(props.source === true)}>
             {report.next_at == null ? <Muted>—</Muted> : <At at={report.next_at} now={now} />}
           </Line>
         </dl>

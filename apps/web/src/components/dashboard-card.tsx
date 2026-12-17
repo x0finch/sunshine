@@ -62,13 +62,13 @@ export function Trend(props: {
 /** A report's figures, one to a line: its name, its trend when it has one, its value. */
 export function TrendFigures(props: { metrics: CardMetric[]; days: number; now: number }) {
   return (
-    <dl className="flex flex-col gap-2">
+    <dl className="grid grid-cols-[minmax(0,1fr)_6rem_auto] gap-x-4 gap-y-2">
       {props.metrics.map((m, i) => {
         const v = valueText(m.figure, props.now);
         return (
           <div
             key={`${m.figure.name}${i}`}
-            className="grid min-h-8 grid-cols-[minmax(0,1fr)_6rem_minmax(5rem,auto)] items-center gap-4 text-sm"
+            className="col-span-3 grid min-h-8 grid-cols-subgrid items-center text-sm"
           >
             <dt className="truncate text-muted-foreground">{m.figure.name}</dt>
             <Trend metric={m} days={props.days} now={props.now} className="w-24" />

@@ -47,13 +47,22 @@ function NamedFigures(props: { rows: Named[]; now: number }) {
   );
 }
 
-const CLOCK = new Intl.DateTimeFormat("zh-CN", {
-  month: "2-digit",
-  day: "2-digit",
-  hour: "2-digit",
-  minute: "2-digit",
-  hour12: false,
-});
+const two = (n: number) => String(n).padStart(2, "0");
+
+/**
+ * A reading's time on the chart's axis, in the viewer's zone. The chart keeps one reading per
+ * label and spaces labels for about ten characters, so a window of weeks names the hour and a
+ * shorter one the minute.
+ */
+function clock(at: string, days: number): string {
+  const d = new Date(at);
+  return days > 28
+    ? `${d.getMonth() + 1}/${d.getDate()} ${two(d.getHours())}时`
+    : `${d.getDate()}日 ${two(d.getHours())}:${two(d.getMinutes())}`;
+}
+
+// The chart's own ticks keep one decimal, which repeats on a figure that moves little.
+const TICK = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 2 });
 
 const PLOT = 192;
 
@@ -66,12 +75,12 @@ function Trendline(props: { figure: ReportFigure; trend: Trend; days: number; no
   return (
     <LineChart
       label={trendLabel(figure.name, props.days)}
-      variant="area"
-      categories={trend.at.map((at) => CLOCK.format(new Date(at)))}
+      categories={trend.at.map((at) => clock(at, props.days))}
       series={[
         { id: figure.name, name: figure.name, color: "var(--chart-1)", values: trend.values },
       ]}
       formatValue={read}
+      formatTick={figure.kind === "percent" ? read : (value) => TICK.format(value)}
     >
       <LineChartPlot height={PLOT} />
       <LineChartTooltip />
@@ -166,6 +175,12 @@ export function AgentCardView(props: {
       title={card.title}
       aside={
         <>
+          {/* Hidden until the card is pointed at or focused; always there under a finger. */}
+          <div className="lg:opacity-0 lg:group-focus-within/card:opacity-100 lg:group-hover/card:opacity-100">
+            <Button size="sm" variant="ghost" disabled={props.busy} onClick={props.onRemove}>
+              移除
+            </Button>
+          </div>
           <Link
             to="/run/$id"
             params={{ id: card.source }}
@@ -173,12 +188,6 @@ export function AgentCardView(props: {
           >
             {sourceName}
           </Link>
-          {/* Hidden until the card is pointed at or focused; always there under a finger. */}
-          <div className="lg:opacity-0 lg:group-focus-within/card:opacity-100 lg:group-hover/card:opacity-100">
-            <Button size="sm" variant="ghost" disabled={props.busy} onClick={props.onRemove}>
-              移除
-            </Button>
-          </div>
         </>
       }
     >

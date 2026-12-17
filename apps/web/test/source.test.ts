@@ -19,6 +19,7 @@ import {
   scheduleText,
 } from "@/lib/manifest";
 import { buildDisable, buildEnable } from "@/lib/registration";
+import { nextWord, reportedBy, unanswered } from "@/lib/report";
 import { review, type Review } from "@/lib/review";
 import { runBoard } from "@/lib/run-board";
 import { gatherEnableRequests, gatherReview } from "@/lib/server/manifests";
@@ -381,5 +382,13 @@ describe("a data source's run page", () => {
     };
     expect(menuOf(declared, true).commands.map((c) => c.label)).toEqual(["窗口"]);
     expect(menuOf(declared, true).defaults).toEqual([]);
+  });
+
+  test("calls the report a data source's own word, and its next time a reading", () => {
+    const now = Date.parse("2026-12-17T09:00:00Z");
+    expect(reportedBy("数据源", "2026-12-17T08:57:00Z", now)).toBe("数据源自报 3 分钟前");
+    expect(unanswered("数据源")).toBe("数据源暂未回应");
+    expect(nextWord(true)).toBe("下次读取");
+    expect(nextWord(false)).toBe("下次决策");
   });
 });
