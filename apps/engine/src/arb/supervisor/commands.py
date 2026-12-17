@@ -71,10 +71,16 @@ class CommandPresses(HeldRequests):
         now: Callable[[], datetime],
         alert: Callable[[str], None],
         outcomes: Outcomes | None = None,
+        is_source: Callable[[str], bool] = lambda _: False,
     ) -> None:
         super().__init__(rows, undos, used, config, hold, now, alert, outcomes)
         self._presses = presses
         self._put_live = put_live
+        self._is_source = is_source
+
+    def _noun(self, row: SignedRow) -> str:
+        """What takes the press, as the notices call it."""
+        return "数据源" if self._is_source(strategy_of(row.body)) else "策略"
 
     def problems(self, row: SignedRow) -> list[str]:
         return command_request_problems({"id": row.id, "body": row.body})
@@ -91,16 +97,18 @@ class CommandPresses(HeldRequests):
         return None
 
     def held_text(self, row: SignedRow, seconds: int) -> str:
-        return zh.press_held(strategy_of(row.body), _text(row), row.id[:12], seconds)
+        return zh.press_held(
+            strategy_of(row.body), _text(row), row.id[:12], seconds, self._noun(row)
+        )
 
     def refused_text(self, row: SignedRow, refusal: str) -> str:
         return zh.press_refused(strategy_of(row.body), _text(row), refusal)
 
     def undone_text(self, row: SignedRow) -> str:
-        return zh.press_undone(strategy_of(row.body), _text(row), row.id[:12])
+        return zh.press_undone(strategy_of(row.body), _text(row), row.id[:12], self._noun(row))
 
     def done_text(self, row: SignedRow) -> str:
-        return zh.press_done(strategy_of(row.body), _text(row), row.id[:12])
+        return zh.press_done(strategy_of(row.body), _text(row), row.id[:12], self._noun(row))
 
 
 def _text(row: SignedRow) -> str:

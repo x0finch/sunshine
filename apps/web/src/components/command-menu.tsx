@@ -119,6 +119,7 @@ export function CommandMenu(props: {
   const [ask, setAsk] = useState<Press | null>(null);
   const now = useServerNow(commands.now);
   const menu = menuOf(commands.panel, commands.source === true);
+  const noun = commands.source === true ? KIND.source : KIND.strategy;
   // A data source that declared no command has nothing to press: no menu at all.
   const empty = menu.defaults.length + menu.commands.length === 0;
   const described = new Map(
@@ -222,7 +223,7 @@ export function CommandMenu(props: {
       </StatefulButton>
     ) : s?.kind === "waiting" ? (
       <Button variant="secondary" disabled>
-        {waitingWord(s.on)}
+        {waitingWord(s.on, noun)}
       </Button>
     ) : null;
 
@@ -231,7 +232,7 @@ export function CommandMenu(props: {
   const buttons = (reply?.inline_keyboard ?? []).flat();
   const outcome = last !== null && (
     <div className="flex flex-col items-center gap-2 md:items-end" data-testid="request-outcome">
-      <p className="text-sm text-muted-foreground">{`${last.text}，${outcomeLine(last, now)}`}</p>
+      <p className="text-sm text-muted-foreground">{`${last.text}，${outcomeLine(last, now, noun)}`}</p>
       {reply?.text !== undefined && (
         <p className="text-sm" data-testid="command-reply">
           {reply.text}

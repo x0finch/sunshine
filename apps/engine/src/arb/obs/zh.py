@@ -102,10 +102,10 @@ def translate(text: str) -> str:
 # The process manager (arb.supervisor) -------------------------------------------------
 
 
-def press_held(strategy: str, text: str, code: str, seconds: int) -> str:
+def press_held(strategy: str, text: str, code: str, seconds: int, noun: str = "策略") -> str:
     return (
         f"🎛️ 已收到命令「{escape(text)}」 {escape(strategy)}\n"
-        f"请求 {code}，{seconds} 秒后交给策略，之前可在控制台撤销"
+        f"请求 {code}，{seconds} 秒后交给{noun}，之前可在控制台撤销"
     )
 
 
@@ -113,12 +113,12 @@ def press_refused(strategy: str, text: str, refusal: str) -> str:
     return f"🎛️ 命令「{escape(text)}」被拒绝 {escape(strategy)}\n{escape(refusal)}"
 
 
-def press_undone(strategy: str, text: str, code: str) -> str:
-    return f"↩️ 命令「{escape(text)}」已撤销 {escape(strategy)}\n请求 {code}，没有交给策略"
+def press_undone(strategy: str, text: str, code: str, noun: str = "策略") -> str:
+    return f"↩️ 命令「{escape(text)}」已撤销 {escape(strategy)}\n请求 {code}，没有交给{noun}"
 
 
-def press_done(strategy: str, text: str, code: str) -> str:
-    return f"🎛️ 命令「{escape(text)}」已交给策略 {escape(strategy)}\n请求 {code}"
+def press_done(strategy: str, text: str, code: str, noun: str = "策略") -> str:
+    return f"🎛️ 命令「{escape(text)}」已交给{noun} {escape(strategy)}\n请求 {code}"
 
 
 _SOURCE_ACTIONS = {"enable": "启用", "disable": "停用"}

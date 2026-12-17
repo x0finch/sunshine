@@ -323,6 +323,7 @@ def run() -> None:
         now,
         outbox.message,
         outcomes,
+        book.is_source,
     )
     # A data source is enabled here, not at the signing machine: it places no order.
     source_enables = SourceEnables(

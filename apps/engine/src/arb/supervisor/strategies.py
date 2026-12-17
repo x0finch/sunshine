@@ -382,6 +382,10 @@ class StrategyBook:
                 return s.live_env()
         return None
 
+    def is_source(self, strategy: str) -> bool:
+        """Whether this id in the list is a data source's."""
+        return any(s.id == strategy and self._is_source(s) for s in self._strategies.rows())
+
     def put_live(self, strategy: str) -> bool:
         """Whether this is an agent strategy put live, running or not."""
         return any(
