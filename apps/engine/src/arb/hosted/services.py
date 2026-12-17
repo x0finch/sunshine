@@ -299,7 +299,13 @@ def listen(path: str, answer: Callable[[Any], dict[str, Any]]) -> socket.socket:
                     return
                 if message is None:
                     return
-                lines.write(answer(message))
+                answered = answer(message)
+                try:
+                    lines.write(answered)
+                except OSError as e:
+                    # The asker left before its answer: what was asked is done either way.
+                    log.warning(f"orders socket: {e}")
+                    return
 
     def accept() -> None:
         while True:

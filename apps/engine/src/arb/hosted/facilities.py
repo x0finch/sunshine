@@ -29,6 +29,9 @@ MAX_VALUE = 4096
 KEY = re.compile(r"^[A-Za-z0-9._-]+$")
 NOTICES_PER_HOUR = 20
 UNAVAILABLE = "策略的记忆现在读不到；不要当作没有记录"
+# How a notice names whose words it carries: a strategy's code, or a data source's.
+CODE_NOTICE = "策略代码的消息"
+SOURCE_NOTICE = "数据源的消息"
 
 
 class Facilities:
@@ -38,7 +41,9 @@ class Facilities:
         tables: WardenTables,
         send: Callable[[str], None],
         clock: Callable[[], float] = time.monotonic,
+        label: str = CODE_NOTICE,
     ) -> None:
+        self._label = label
         self._strategy = strategy
         self._tables = tables
         self._send = send
@@ -83,7 +88,7 @@ class Facilities:
                 return _refused(f"每小时最多 {NOTICES_PER_HOUR} 条通知")
             self._sent.append(now)
         # Marked as the code's own words; the platform's alerts never look like this.
-        self._send(f"<b>📝 策略代码的消息 · {escape(self._strategy)}</b>\n{escape(text)}")
+        self._send(f"<b>📝 {self._label} · {escape(self._strategy)}</b>\n{escape(text)}")
         return {"sent": True}
 
 
