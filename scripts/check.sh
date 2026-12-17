@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# What a change passes before a session stops. CI runs this file too, and beside it what is
+# too slow for here: tests/test_hosted_seller.py (over five minutes), the database suites,
+# the image builds and the rehearsal.
+set -uo pipefail
+cd "$(dirname "$0")/.."
+logs=$(mktemp -d)
+
+engine() {
+  set -e
+  cd apps/engine
+  uv sync --frozen --quiet
+  uv run ruff check .
+  uv run ruff format --check .
+  uv run mypy
+  uv run pytest -q -p no:cacheprovider --ignore=tests/test_hosted_seller.py
+}
+
+typescript() {
+  set -e
+  pnpm install --frozen-lockfile --silent
+  pnpm exec vp check
+  pnpm --filter @sunshine/signer typecheck
+  pnpm --filter @sunshine/web typecheck
+  pnpm --filter @sunshine/signer test
+  pnpm --filter @sunshine/web test
+}
+
+(engine) > "$logs/engine" 2>&1 &
+engine_pid=$!
+(typescript) > "$logs/typescript" 2>&1 &
+typescript_pid=$!
+
+failed=0
+for side in engine typescript; do
+  pid=${side}_pid
+  if wait "${!pid}"; then
+    echo "$side: passed"
+  else
+    failed=1
+    echo "$side: FAILED"
+    tail -n 60 "$logs/$side"
+  fi
+done
+exit $failed
