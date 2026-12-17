@@ -96,6 +96,28 @@ def test_an_enable_hands_the_strategys_process_the_read_key_it_names(w: World) -
     assert w.keys.read_key(other) is None
 
 
+def test_one_read_key_serves_one_hosted_code_a_data_source_as_a_strategy(w: World) -> None:
+    kid = w.add()
+    # A data source's row in the strategy list: no item key, the read key its enable named.
+    assert w.keys.enable_refusal("Funding-001", kid, UID, "demo") is None
+    source = Strategy(
+        "Funding-001", None, True, "02" * 32, "agent", "agent-a", "e" * 64, "demo", kid, UID
+    )
+    w.strategies[source.id] = source
+    handed = w.keys.read_key(source)
+    assert handed is not None and handed.api_key == API_KEY
+    assert w.s.status(kid)["bound"] == {"strategy": "Funding-001"}  # type: ignore[index]
+    # The key serves the source: no strategy is enabled with it, and it cannot be removed.
+    assert w.enable("Agent-001", kid) == f"read key {kid[:12]} serves Funding-001"
+    assert w.keys.removal_refusal(kid) == "密钥正在给已启用的策略 Funding-001 用：先停用该策略"
+    # Another key of the same subaccount serves a strategy that trades it.
+    other = w.add("read-api-key-0002", nonce="2" * 32)
+    assert w.enable("Agent-001", other) is None
+    w.keys.tick()
+    assert w.s.status(kid)["bound"] == {"strategy": "Funding-001"}  # type: ignore[index]
+    assert w.s.status(other)["bound"] == {"strategy": "Agent-001"}  # type: ignore[index]
+
+
 @pytest.mark.parametrize(
     ("change", "reason"),
     [

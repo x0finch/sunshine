@@ -326,7 +326,12 @@ class StrategyBook:
                     {
                         s.id: s.subaccount_uid
                         for s in current.values()
-                        if s.enabled and s.kind == "agent" and s.subaccount_uid is not None
+                        if s.enabled
+                        and s.kind == "agent"
+                        and s.subaccount_uid is not None
+                        # Only code that trades holds a subaccount for itself: a data source
+                        # may read the one a strategy trades.
+                        and not self._is_source(s)
                     },
                 )
             reason = check_registration(

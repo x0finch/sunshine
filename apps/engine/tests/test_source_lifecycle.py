@@ -765,3 +765,42 @@ def test_a_read_key_the_library_refuses_is_said_in_chinese_and_a_silent_venue_is
     w.round()
     assert w.take_told() == [f"🛰️ 数据源 {SID} 已启用，开始读数据（模拟盘）\n请求 {rid[:12]}"]
     assert w.db.by_id[SID].enabled is True
+
+
+def test_a_source_reads_the_subaccount_a_strategy_trades_and_two_strategies_still_cannot_share(
+    w: World,
+) -> None:
+    # A source reads subaccount UID with a key of its own.
+    w.enabled(source_manifest(read_key=True), read_key=READ_KEY, subaccount_uid=UID)
+    assert w.db.by_id[SID].subaccount_uid == UID
+    # A strategy is enabled to trade the subaccount the source reads.
+    sw = StrategyWorld(w.db, w.regs, w.book, w.passkey, None, w.receipts, w.library)  # type: ignore[arg-type]
+    trader = manifest(id="Agent-001")
+    sw.propose(trader)
+    sw.sign(
+        sw.registration(
+            "enable", trader, subaccount_uid=UID, keys={"trade": "11" * 32, "read": "12" * 32}
+        )
+    )
+    w.round()
+    assert w.db.by_id["Agent-001"].enabled is True
+    # And a second source may read the subaccount that strategy now trades.
+    basis = source_manifest(id="Basis-001", read_key=True)
+    w.enabled(basis, read_key="13" * 32, subaccount_uid=UID)
+    assert w.db.by_id["Basis-001"].enabled is True
+    # Code that trades still holds its subaccount alone.
+    second = manifest(id="Agent-002")
+    sw.propose(second)
+    sw.sign(
+        sw.registration(
+            "enable", second, subaccount_uid=UID, keys={"trade": "21" * 32, "read": "22" * 32}
+        )
+    )
+    w.round()
+    assert w.db.by_id["Agent-002"].enabled is False
+    # Each key was asked about for the code it serves, a source's as a strategy's.
+    assert w.library.asked == [
+        (SID, READ_KEY, UID, "demo"),
+        ("Agent-001", "12" * 32, UID, "demo"),
+        ("Basis-001", "13" * 32, UID, "demo"),
+    ]
