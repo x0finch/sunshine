@@ -4,9 +4,15 @@ import { useRouter } from "@tanstack/react-router";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Instrument } from "@/components/instrument";
 import { Muted, PHONE, Table, Td, Tr } from "@/components/table";
-import type { Report, ReportFigure } from "@sunshine/signer/contracts";
+import type {
+  Report,
+  ReportDetail,
+  ReportFigure,
+  ReportPosition,
+} from "@sunshine/signer/contracts";
 import { relativeTime } from "@/lib/commands";
 import { changeTone } from "@/lib/run-board";
+import { KIND } from "@/lib/manifest";
 import { knows, pieces, valueText, type Piece } from "@/lib/report";
 import { refreshReport } from "@/lib/server/console-fns";
 
@@ -72,7 +78,8 @@ function Detail(props: { parts: Piece[]; now: number }) {
   );
 }
 
-function Figures(props: { figures: ReportFigure[]; now: number; signed?: boolean }) {
+/** Named values of a report, one to a line, each read by its kind. */
+export function Figures(props: { figures: ReportFigure[]; now: number; signed?: boolean }) {
   return (
     <dl className="flex flex-col gap-2">
       {props.figures.map((f, i) => {
@@ -93,6 +100,59 @@ function Figures(props: { figures: ReportFigure[]; now: number; signed?: boolean
   );
 }
 
+/** A report's positions as a table: what it holds, which way, how much and until when. */
+export function PositionsTable(props: { positions: ReportPosition[]; now: number }) {
+  const { positions, now } = props;
+  return (
+    <Table
+      label="持仓"
+      cols="minmax(14rem,1fr) 3.5rem 5rem 9rem"
+      head={[
+        "合约",
+        "方向",
+        <span key="n" className="block text-right">
+          数量
+        </span>,
+        <span key="e" className="block text-right">
+          到期
+        </span>,
+      ]}
+    >
+      {positions.map((p, i) => (
+        <Tr key={`${p.instrument}${i}`} className="lg:min-h-16">
+          <Td className={cn(PHONE.title, "flex-col items-start gap-1")}>
+            <Instrument name={p.instrument} />
+            {p.note !== undefined && (
+              <span className="text-sm text-muted-foreground">{p.note}</span>
+            )}
+          </Td>
+          <Td className={PHONE.hidden}>{p.side === "short" ? "空" : "多"}</Td>
+          <Td className={cn(PHONE.side, "justify-end gap-1")}>
+            <span className="lg:hidden">{p.side === "short" ? "空" : "多"}</span>
+            <span className="font-mono tabular-nums">{valueText(p.size, now).text}</span>
+          </Td>
+          <Td className={cn(PHONE.hidden, "justify-end")}>
+            {p.expires_at === undefined ? (
+              <Muted>—</Muted>
+            ) : (
+              <Muted>
+                <At at={p.expires_at} now={now} />
+              </Muted>
+            )}
+          </Td>
+        </Tr>
+      ))}
+    </Table>
+  );
+}
+
+/** A report's details, each a paragraph in the strategy's own words. */
+export function Details(props: { details: ReportDetail[]; now: number }) {
+  return props.details.map((d, i) => (
+    <Detail key={i} parts={pieces(d.text, d.format)} now={props.now} />
+  ));
+}
+
 /**
  * 刷新 as it goes: asked, then read again while the strategy answers. It has answered when the
  * kept report is newer than the one shown when the human pressed; when none comes in time, or
@@ -104,7 +164,7 @@ type RefreshState =
   | { kind: "unanswered" }
   | { kind: "failed" };
 
-function Refresh(props: { strategy: string; madeAt: string | null }) {
+function Refresh(props: { strategy: string; madeAt: string | null; noun: string }) {
   const router = useRouter();
   const [state, setState] = useState<RefreshState>({ kind: "idle" });
   const latest = useRef(props.madeAt);
@@ -133,7 +193,7 @@ function Refresh(props: { strategy: string; madeAt: string | null }) {
   };
   return (
     <span className="flex items-center gap-3">
-      {state.kind === "unanswered" && <Muted>策略暂未回应</Muted>}
+      {state.kind === "unanswered" && <Muted>{`${props.noun}暂未回应`}</Muted>}
       {state.kind === "failed" && (
         <span className="text-sm text-destructive">未能发出刷新请求</span>
       )}
@@ -158,25 +218,31 @@ export function StrategyReport(props: {
   report: Report | null;
   madeAt: string | null;
   now: number;
+  /** A data source's report: named as its own, and without a positions block while it has none. */
+  source?: boolean;
 }) {
   const { report, now } = props;
+  const noun = props.source === true ? KIND.source : KIND.strategy;
+  const title = `${noun}报告`;
   const aside = (
     <div className="flex items-center gap-4">
       <span suppressHydrationWarning className="text-xs text-muted-foreground">
-        {props.madeAt === null ? "策略自报" : `策略自报 ${relativeTime(props.madeAt, now).text}`}
+        {props.madeAt === null
+          ? `${noun}自报`
+          : `${noun}自报 ${relativeTime(props.madeAt, now).text}`}
       </span>
-      <Refresh strategy={props.strategy} madeAt={props.madeAt} />
+      <Refresh strategy={props.strategy} madeAt={props.madeAt} noun={noun} />
     </div>
   );
   if (report === null)
     return (
-      <Block title="策略报告" aside={aside}>
+      <Block title={title} aside={aside}>
         <Muted>—</Muted>
       </Block>
     );
   if (!knows(report))
     return (
-      <Block title="策略报告" aside={aside}>
+      <Block title={title} aside={aside}>
         <p className="text-base">{report.summary}</p>
       </Block>
     );
@@ -186,7 +252,7 @@ export function StrategyReport(props: {
   const details = report.details ?? [];
   return (
     <>
-      <Block title="策略报告" aside={aside}>
+      <Block title={title} aside={aside}>
         <p className="text-base">{report.summary}</p>
         <dl className="flex flex-col gap-2">
           {report.state !== undefined && <Line label="状态">{report.state}</Line>}
@@ -194,56 +260,18 @@ export function StrategyReport(props: {
             {report.next_at == null ? <Muted>—</Muted> : <At at={report.next_at} now={now} />}
           </Line>
         </dl>
-        {details.map((d, i) => (
-          <Detail key={i} parts={pieces(d.text, d.format)} now={now} />
-        ))}
+        <Details details={details} now={now} />
       </Block>
 
-      <Block title="持仓">
-        {positions.length === 0 ? (
-          <p className="text-sm text-muted-foreground">无持仓</p>
-        ) : (
-          <Table
-            label="持仓"
-            cols="minmax(14rem,1fr) 3.5rem 5rem 9rem"
-            head={[
-              "合约",
-              "方向",
-              <span key="n" className="block text-right">
-                数量
-              </span>,
-              <span key="e" className="block text-right">
-                到期
-              </span>,
-            ]}
-          >
-            {positions.map((p, i) => (
-              <Tr key={`${p.instrument}${i}`} className="lg:min-h-16">
-                <Td className={cn(PHONE.title, "flex-col items-start gap-1")}>
-                  <Instrument name={p.instrument} />
-                  {p.note !== undefined && (
-                    <span className="text-sm text-muted-foreground">{p.note}</span>
-                  )}
-                </Td>
-                <Td className={PHONE.hidden}>{p.side === "short" ? "空" : "多"}</Td>
-                <Td className={cn(PHONE.side, "justify-end gap-1")}>
-                  <span className="lg:hidden">{p.side === "short" ? "空" : "多"}</span>
-                  <span className="font-mono tabular-nums">{valueText(p.size, now).text}</span>
-                </Td>
-                <Td className={cn(PHONE.hidden, "justify-end")}>
-                  {p.expires_at === undefined ? (
-                    <Muted>—</Muted>
-                  ) : (
-                    <Muted>
-                      <At at={p.expires_at} now={now} />
-                    </Muted>
-                  )}
-                </Td>
-              </Tr>
-            ))}
-          </Table>
-        )}
-      </Block>
+      {(positions.length > 0 || props.source !== true) && (
+        <Block title="持仓">
+          {positions.length === 0 ? (
+            <p className="text-sm text-muted-foreground">无持仓</p>
+          ) : (
+            <PositionsTable positions={positions} now={now} />
+          )}
+        </Block>
+      )}
 
       {pnl.length > 0 && (
         <Block title="收益">
