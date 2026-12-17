@@ -18,6 +18,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -298,6 +299,15 @@ class HostedNode:
         self._process.kill()
         self._process.wait()
         self._egress.close()
+
+
+def off_its_check_hour(settings: dict[str, Any]) -> dict[str, Any]:
+    """An advisor's shipped settings with its daily check twelve hours from now. A source's
+    process runs on the real clock: at the shipped hour it would also make its daily check
+    against the stand-in venue and say how that went, so what it said would turn on the hour
+    the test ran at."""
+    far = datetime.now(UTC) + timedelta(hours=12)
+    return {**settings, "check_time_utc": f"{far:%H:%M}"}
 
 
 class SourceProcess(HostedNode):

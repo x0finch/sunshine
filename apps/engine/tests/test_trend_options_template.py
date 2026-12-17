@@ -30,7 +30,12 @@ from arb.items.contracts import report_problems
 from arb.store.warden_tables import MemoryWardenTables
 from sunshine import source as runner
 from tests.fakes import D
-from tests.hosted_node import SourceProcess, SourceWarden, temporary_directory
+from tests.hosted_node import (
+    SourceProcess,
+    SourceWarden,
+    off_its_check_hour,
+    temporary_directory,
+)
 
 SOURCE = Path(__file__).resolve().parents[1] / "templates" / "trend_options"
 TEMPLATE_FILE = Path(__file__).resolve().parents[3] / "contracts/templates/trend_options.json"
@@ -635,7 +640,7 @@ def test_under_the_light_runner_the_bundle_starts_reports_itself_and_asks_for_no
             directory,
             BUNDLE,
             TEMPLATE["entry"],
-            json.loads(BUNDLE["settings.json"]),
+            off_its_check_hour(json.loads(BUNDLE["settings.json"])),
             okx,
             env={"SOURCE_EVERY_SECS": str(TEMPLATE["run"]["every_secs"])},
         )

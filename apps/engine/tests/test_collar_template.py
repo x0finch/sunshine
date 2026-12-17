@@ -26,7 +26,12 @@ from arb.hosted.fake_okx import FakeOkx
 from arb.items.contracts import panel_problems, report_problems
 from arb.store.warden_tables import MemoryWardenTables, Press
 from sunshine import source as runner
-from tests.hosted_node import SourceProcess, SourceWarden, temporary_directory
+from tests.hosted_node import (
+    SourceProcess,
+    SourceWarden,
+    off_its_check_hour,
+    temporary_directory,
+)
 
 SOURCE = Path(__file__).resolve().parents[1] / "templates" / "collar"
 TEMPLATE = json.loads(
@@ -682,7 +687,12 @@ def test_the_bundle_runs_under_the_light_runner_answers_a_press_and_never_asks_f
         warden = SourceWarden(directory, "Collar-001", tables, said)
         every = {"SOURCE_EVERY_SECS": str(TEMPLATE["run"]["every_secs"])}
         process = SourceProcess(
-            directory, TEMPLATE["files"], TEMPLATE["entry"], SHIPPED, okx, env=every
+            directory,
+            TEMPLATE["files"],
+            TEMPLATE["entry"],
+            off_its_check_hour(SHIPPED),
+            okx,
+            env=every,
         )
 
         def wait(done: Callable[[], bool], secs: float = 90.0) -> None:
