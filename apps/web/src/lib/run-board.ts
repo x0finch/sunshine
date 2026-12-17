@@ -35,6 +35,8 @@ export interface LiveStrategy {
   beatSecs: number | null;
   /** The approved version's hash, for its review page; null without one. */
   version?: string | null;
+  /** A data source: it only reads and reports, and has no orders. */
+  source?: boolean;
 }
 
 export interface Heartbeat {
@@ -54,6 +56,8 @@ export interface RunRow {
   running: boolean;
   lifecycle: Lifecycle;
   version: string | null;
+  /** A data source: it only reads and reports, and has no orders. */
+  source: boolean;
   /** The strategy's own report, and when it was made; null before its first. */
   report: Report | null;
   madeAt: string | null;
@@ -122,6 +126,7 @@ export function runBoard(input: {
       running: live(s.lifecycle),
       lifecycle: s.lifecycle,
       version: s.version ?? null,
+      source: s.source === true,
       report: kept?.report ?? null,
       madeAt: kept?.madeAt ?? null,
       heartbeat: runBeat(s.lifecycle, kept?.beatAt ?? null, s.beatSecs, input.now),

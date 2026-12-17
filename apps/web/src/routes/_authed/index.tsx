@@ -2,7 +2,7 @@ import { Button } from "@sunshine/ui/components/motion/button";
 import { cn } from "@sunshine/ui/lib/utils";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
-import { EnvBadge } from "@/components/badge";
+import { Badge, EnvBadge } from "@/components/badge";
 import { Figure } from "@/components/figure";
 import { trade } from "@/components/order-list";
 import { capped, RailDot, type RailItem } from "@/components/rail-list";
@@ -11,6 +11,7 @@ import { BoardPending } from "@/components/route-states";
 import { StateWord } from "@/components/state-word";
 import { Unread } from "@/components/unread";
 import { Muted, PHONE, RowOpen, Table, Td, TIGHT, Tr } from "@/components/table";
+import { KIND } from "@/lib/manifest";
 import { pendingRow } from "@/lib/pending-row";
 import { relativeTime } from "@/lib/commands";
 import { isRefusal, statusWord } from "@/lib/receipt-status";
@@ -223,10 +224,11 @@ function RunBoard() {
                       const state = runState(r);
                       return (
                         <Tr key={r.id} className={cn("lg:min-h-16", TIGHT)}>
-                          <Td className={PHONE.title}>
+                          <Td className={cn(PHONE.title, "gap-2")}>
                             <RowOpen onOpen={() => open({ kind: "run", id: r.id })}>
                               {r.name}
                             </RowOpen>
+                            {r.source && <Badge>{KIND.source}</Badge>}
                           </Td>
                           <Td className={PHONE.hidden}>
                             <EnvBadge env={r.env} />
@@ -400,6 +402,7 @@ function PhoneRow(props: { row: RunRow; now: number; onOpen: () => void }) {
           >
             {r.name}
           </button>
+          {r.source && <Badge>{KIND.source}</Badge>}
           <EnvBadge env={r.env} />
         </div>
         <StateWord tone={state.tone} className="text-sm">

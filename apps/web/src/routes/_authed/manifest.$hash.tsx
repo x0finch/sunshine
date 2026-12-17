@@ -7,8 +7,9 @@ import { VersionPage } from "@/components/version-page";
 import { agentLabel } from "@/lib/enable-row";
 import { ENV_LABEL } from "@/lib/env";
 import { keyName, subaccountTitle, type LibraryKey } from "@/lib/library";
+import { isSource, KIND, readKeyWord, scheduleText } from "@/lib/manifest";
 import { review, type Review } from "@/lib/review";
-import { getLibrary, getReview, rejectManifest } from "@/lib/server/console-fns";
+import { getLibrary, getReview, rejectManifest, undoRequest } from "@/lib/server/console-fns";
 import { versionActivity, versionStage, type VersionFacts } from "@/lib/story";
 import { useAction } from "@/lib/use-action";
 import { useClock } from "@/lib/use-clock";
@@ -119,6 +120,21 @@ function ManifestPage({ hash }: { hash: string }) {
 
   const m = r.manifest;
   const strategy = loaded.input.strategy;
+  const source = isSource(m);
+  // A data source's enable is held by the supervisor, which takes an undo from this page.
+  const held = strategy.registration?.request;
+  const undo =
+    source && held !== undefined
+      ? () =>
+          action.run(
+            "undo",
+            async () => {
+              await undoRequest({ data: held });
+              await router.invalidate();
+            },
+            "sending",
+          )
+      : undefined;
   const first = strategy.approvedManifest === null;
   const approvedAt = strategy.versions.findIndex((x) => x.hash === strategy.approvedManifest);
   const uid = strategy.subaccountUid ?? null;
@@ -160,6 +176,18 @@ function ManifestPage({ hash }: { hash: string }) {
             }
       }
       hosts={r.hosts}
+      holder={source ? "supervisor" : "signer"}
+      holdsKey={!source || m.read_key === true}
+      facts={
+        source
+          ? [
+              { label: "类型", value: KIND.source },
+              { label: "读取", value: scheduleText(m.run) },
+              { label: "密钥", value: readKeyWord(m) },
+            ]
+          : undefined
+      }
+      onUndo={undo}
       blocked={r.blocked.filter((b) => !b.startsWith("已被 "))}
       rejectable={loaded.waiting}
       action={action}
@@ -189,6 +217,7 @@ type Loaded = NonNullable<ReturnType<typeof Route.useLoaderData>>;
 function factsOf(loaded: Loaded, hash: string, r: Review | null, sent: boolean): VersionFacts {
   const s = loaded.input.strategy;
   const keys = s.registration?.keys ?? null;
+  const readKey = s.registration?.readKey ?? null;
   const library = (loaded.library ?? []) as LibraryKey[];
   const named = (id: string) => {
     const k = library.find((x) => x.keyId === id);
@@ -203,6 +232,8 @@ function factsOf(loaded: Loaded, hash: string, r: Review | null, sent: boolean):
     versions: s.versions,
     strategy: s,
     keyNames: keys === null ? null : { trade: named(keys.trade), read: named(keys.read) },
+    readKeyName: readKey === null ? null : named(readKey),
+    holder: s.source === true ? "supervisor" : "signer",
     sent,
   };
 }

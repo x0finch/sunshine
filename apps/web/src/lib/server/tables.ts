@@ -1,9 +1,10 @@
 // Every row the console reads or writes, in one place. The main database holds the strategy
 // list, what agents submitted, what each strategy declares of itself and the answers to presses;
 // the item store holds items, the signing machine's receipts and what the console appends there
-// (approvals, registrations, key requests, order requests, resumes, command requests, undos).
-// Nothing here decides anything: `service.ts` does.
+// (approvals, registrations, key requests, order requests, resumes, command requests, source
+// enables, undos). Nothing here decides anything: `service.ts` does.
 import { and, asc, desc, eq, inArray, isNull, notExists, sql } from "drizzle-orm";
+import { bigserial, char, jsonb, pgTable, text, timestamp } from "drizzle-orm/pg-core";
 import type pg from "pg";
 import {
   approvals,
@@ -28,6 +29,33 @@ import type { HeldRequest, Outcome } from "../requests.ts";
 import type { Lifecycle, LifecycleId } from "../lifecycle.ts";
 import type { ReportRow } from "../run-board.ts";
 import type { ItemStore } from "./db.ts";
+
+/**
+ * A human's passkey-signed enable or disable of a data source
+ * (contracts/schemas/source_enable.schema.json; apps/signer/drizzle/0025_source_enables.sql).
+ * The console appends one; the supervisor verifies the passkey, holds it for undo and then runs
+ * or stops the source. The signing machine never reads it, so the table is described here.
+ */
+export const sourceEnables = pgTable("source_enables", {
+  pos: bigserial("pos", { mode: "number" }).primaryKey(),
+  id: char("id", { length: 64 }).notNull().unique(),
+  strategy: text("strategy").notNull(),
+  body: jsonb("body").notNull(),
+  credentialId: text("credential_id").notNull(),
+  authenticatorData: text("authenticator_data").notNull(),
+  clientDataJson: text("client_data_json").notNull(),
+  signature: text("signature").notNull(),
+  submittedAt: timestamp("submitted_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** A source enable the console stored, with its hold's facts as a command press has them. */
+export interface SourceEnableRow extends Pick<
+  HeldRequest,
+  "id" | "at" | "expires" | "undone" | "outcomes"
+> {
+  strategy: string;
+  body: { [key: string]: Json };
+}
 
 export interface StrategyRow {
   id: string;
@@ -219,6 +247,12 @@ export interface ConsoleTables {
   /** What the strategy last declared of its commands; null before it did. */
   panel(strategy: string): Promise<Panel | null>;
   insertCommandRequest(id: string, strategy: string, body: Json, a: Assertion): Promise<void>;
+  insertSourceEnable(id: string, strategy: string, body: Json, a: Assertion): Promise<void>;
+  /**
+   * The latest source enables, newest first, of one source or of all, each with whether a human
+   * undid it and what the supervisor said became of it.
+   */
+  sourceEnables(strategy?: string): Promise<SourceEnableRow[]>;
   /** An undo of a request in its hold; a request undone already keeps its first undo. */
   insertUndo(request: string, by: string): Promise<void>;
   /**
@@ -802,6 +836,38 @@ export class PgConsoleTables implements ConsoleTables {
 
   async insertCommandRequest(id: string, strategy: string, body: Json, a: Assertion) {
     await this.store.insert(commandRequests).values({ id, strategy, body, ...a });
+  }
+
+  async insertSourceEnable(id: string, strategy: string, body: Json, a: Assertion) {
+    await this.store.insert(sourceEnables).values({ id, strategy, body, ...a });
+  }
+
+  async sourceEnables(strategy?: string): Promise<SourceEnableRow[]> {
+    const rows = await this.store
+      .select({
+        id: sourceEnables.id,
+        strategy: sourceEnables.strategy,
+        at: sourceEnables.submittedAt,
+        body: sourceEnables.body,
+        undone: sql<boolean>`EXISTS (SELECT 1 FROM ${requestUndos} WHERE ${requestUndos.request} = ${sourceEnables.id})`,
+      })
+      .from(sourceEnables)
+      .where(strategy === undefined ? undefined : eq(sourceEnables.strategy, strategy))
+      .orderBy(desc(sourceEnables.pos))
+      .limit(200);
+    return this.withOutcomes(
+      rows.map((r) => {
+        const body = r.body as { [key: string]: Json };
+        return {
+          id: r.id,
+          strategy: r.strategy,
+          body,
+          at: r.at.toISOString(),
+          expires: typeof body.expires_at === "string" ? body.expires_at : "",
+          undone: r.undone,
+        };
+      }),
+    );
   }
 
   async insertUndo(request: string, by: string): Promise<void> {

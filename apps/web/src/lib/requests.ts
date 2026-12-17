@@ -82,8 +82,11 @@ export function holdLeft(at: string, holdSecs: number, now: number): number {
 /** Who holds a press: the supervisor, which hands it to the strategy. */
 export const WRITERS: Writer[] = ["supervisor"];
 
+/** What says where a held request stands: a command press, or a data source's enable. */
+export type Held = Pick<HeldRequest, "at" | "expires" | "undone" | "outcomes">;
+
 /** Whether a request has expired, so no holder that has said nothing ever will. */
-const expired = (r: HeldRequest, now: number): boolean => now >= Date.parse(r.expires);
+const expired = (r: Held, now: number): boolean => now >= Date.parse(r.expires);
 
 /**
  * Where a request stands, as its pill shows it. Held: the hold, as this console estimates it, has
@@ -96,7 +99,7 @@ export type Stage =
   | { kind: "waiting"; on: Writer[] }
   | { kind: "settled" };
 
-export function stage(r: HeldRequest, holdSecs: number, now: number): Stage {
+export function stage(r: Held, holdSecs: number, now: number): Stage {
   const missing = WRITERS.filter((w) => r.outcomes[w] === undefined);
   if (missing.length === 0 || expired(r, now)) return { kind: "settled" };
   const ended = Object.values(r.outcomes).some((o) => o.outcome !== "applied");

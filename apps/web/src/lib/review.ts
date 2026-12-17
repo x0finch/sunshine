@@ -8,7 +8,15 @@ import { itemHash } from "./item-hash";
 import type { Decision } from "./approval-state";
 import type { Lifecycle } from "./lifecycle";
 import type { Json } from "./json";
-import { hostsOf, manifestChanges, readManifest, type Change, type Manifest } from "./manifest";
+import {
+  hostsOf,
+  isSource,
+  kindOf,
+  manifestChanges,
+  readAnyManifest,
+  type AnyManifest,
+  type Change,
+} from "./manifest";
 
 export interface StoredManifest {
   hash: string;
@@ -24,6 +32,8 @@ export interface StrategyDetail {
   name?: string;
   kind: string;
   agent: string | null;
+  /** A data source: hosted code that only reads and reports, enabled by a source enable. */
+  source?: boolean;
   /** A strategy registered with a retired manifest format: listed, never run again. */
   legacy?: boolean;
   approvedManifest: string | null;
@@ -36,6 +46,8 @@ export interface StrategyDetail {
   subaccountUid?: string | null;
   /** The two keys its last enable chose. */
   keys?: { trade: string; read: string } | null;
+  /** A data source's one key, when its manifest asks for one. */
+  readKey?: string | null;
   /** Whether its host last reported holding a position. */
   holds?: boolean;
   /** What runs of it, as the supervisor stored it (lifecycle.ts). */
@@ -50,6 +62,9 @@ export interface StrategyDetail {
     decision: Decision | null;
     env: Env | null;
     keys: { trade: string; read: string } | null;
+    /** A data source's enable: the read-only key it names, and its id, which an undo names. */
+    readKey?: string | null;
+    request?: string;
   } | null;
   /** In the order they were submitted: v1 first. */
   versions: {
@@ -83,7 +98,7 @@ export interface ReviewInput {
 export interface Review {
   /** The manifest hash computed here; the passkey signs a registration that carries it. */
   hash: string;
-  manifest: Manifest;
+  manifest: AnyManifest;
   /** Why signing is not offered; empty when it may be. */
   blocked: string[];
   /** The version is the one already approved (it may be put live again after a disable). */
@@ -129,18 +144,21 @@ async function hashOf(value: unknown): Promise<string | null> {
 
 /** Null when the content is not a manifest at all; then there is nothing to show. */
 export async function review(pageHash: string, input: ReviewInput): Promise<Review | null> {
-  const manifest = readManifest(input.manifest.body);
+  const manifest = readAnyManifest(input.manifest.body);
   if (manifest === null) return null;
+  const noun = kindOf(manifest);
   const blocked: string[] = [];
   const hash = await itemHash(manifest);
   if (!HASH.test(pageHash) || hash !== pageHash || input.manifest.hash !== hash)
     blocked.push("策略描述的内容与本页地址中的哈希不符。");
 
   const s = input.strategy;
-  if (s.id !== manifest.id || s.kind !== "agent")
-    blocked.push("这份策略描述不属于引擎所指的策略。");
+  if (s.id !== manifest.id || s.kind !== "agent" || (s.source === true) !== isSource(manifest))
+    blocked.push(`这份策略描述不属于引擎所指的${noun}。`);
   if (s.legacy === true) blocked.push("该策略使用旧版策略描述，已停用。");
-  if (s.itemPublicKey === null) blocked.push("进程管理器尚未生成该策略的订单签名密钥。");
+  // A data source signs no order, so it has no order key to wait for.
+  if (!isSource(manifest) && s.itemPublicKey === null)
+    blocked.push("进程管理器尚未生成该策略的订单签名密钥。");
 
   // Numbered in the order they were submitted. A newer version closes this one, whatever was
   // approved before: the supervisor enables only a strategy's newest version.
@@ -154,9 +172,9 @@ export async function review(pageHash: string, input: ReviewInput): Promise<Revi
   if (overtakenBy !== null) blocked.push(`已被 v${overtakenBy.version} 取代，只能查看。`);
 
   const isApproved = s.approvedManifest === hash;
-  let approved: Manifest | null = null;
+  let approved: AnyManifest | null = null;
   if (!isApproved && s.approvedManifest !== null) {
-    approved = input.approved === null ? null : readManifest(input.approved.body);
+    approved = input.approved === null ? null : readAnyManifest(input.approved.body);
     if (approved === null || (await itemHash(approved)) !== s.approvedManifest) {
       approved = null;
       blocked.push("已批准版本未通过核对，无法显示差异。");

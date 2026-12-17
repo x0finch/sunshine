@@ -141,6 +141,14 @@ export const submitRegistration = createServerFn({ method: "POST" })
     await shown(() => consoleService().register(data));
   });
 
+/** A passkey-signed enable or disable of a data source, stored for the supervisor. */
+export const submitSourceEnable = createServerFn({ method: "POST" })
+  .validator((input: { request: { [key: string]: Json }; assertion: Assertion }) => input)
+  .handler(async ({ data }) => {
+    await signedIn();
+    await shown(() => consoleService().sourceEnable(data));
+  });
+
 /** Versions agents asked to have enabled. The list alone does nothing; a passkey does. */
 export const listEnableRequests = createServerFn({ method: "GET" }).handler(async () => {
   await signedIn();

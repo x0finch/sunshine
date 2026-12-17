@@ -8,6 +8,7 @@ import {
   bundleHash,
   bundleProblems,
   isHosted,
+  isSource,
   libraryKeyProblems,
   manifestHash,
   manifestProblems,
@@ -15,6 +16,8 @@ import {
   commandRequestProblems,
   registrationProblems,
   resumeProblems,
+  sourceEnableProblems,
+  sourceManifestProblems,
   subaccountUidProblem,
   type CodeBundle,
   type LibraryKeyRequest,
@@ -22,8 +25,10 @@ import {
   type RegistrationBody,
   type CommandRequestBody,
   type ResumeBody,
+  type SourceEnableBody,
+  type SourceManifest,
 } from "@sunshine/signer/contracts";
-import { DEFAULT_PANEL } from "../commands.ts";
+import { DEFAULT_PANEL, NO_PANEL } from "../commands.ts";
 import { envOf, type Env } from "../env.ts";
 import type { Json } from "../json.ts";
 import type { LibraryKey } from "../library.ts";
@@ -31,6 +36,7 @@ import { positionChange, type ApprovalContext } from "../approval-context.ts";
 import type { StrategyName } from "./manifests.ts";
 import { BEAT_SECS, heldContracts, reportedPositions, type LiveStrategy } from "../run-board.ts";
 import type { Decision } from "../approval-state.ts";
+import { stage } from "../requests.ts";
 import { live, unstored, type Lifecycle } from "../lifecycle.ts";
 import type {
   Assertion,
@@ -42,6 +48,7 @@ import type {
   ReceiptRow,
   RegistrationRow,
   Rejection,
+  SourceEnableRow,
   StoredManifest,
   StrategyRow,
   WrittenItem,
@@ -72,6 +79,9 @@ const forbidden = (m: string, shown?: string) => new Refusal(403, m, shown);
 const notFound = (m: string) => new Refusal(404, `not found: ${m}`, `找不到 ${m}`);
 
 const ROLE = { trade: "交易密钥", read: "只读密钥" } as const;
+
+/** A source enable nobody took up before the human's signature stopped counting. */
+export const NEVER_TAKEN = "签名已过期，进程管理器没有受理";
 
 /** A contract problem a human's enable can meet, as the console says it. */
 const takenText = (problem: string) =>
@@ -110,8 +120,9 @@ export function limitsFromEnv(): Limits {
   };
 }
 
-const object = (v: unknown): v is Record<string, unknown> =>
-  typeof v === "object" && v !== null && !Array.isArray(v);
+function object(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
 
 function hash(value: unknown): string {
   if (typeof value !== "string" || !HASH.test(value)) throw bad("bad hash", "哈希格式不对");
@@ -168,6 +179,7 @@ export function strategyJson(
   asked = false,
   legacy = false,
   name: string = s.id,
+  source = false,
 ): { [key: string]: Json } {
   if (s.kind === "agent" && !legacy) {
     return {
@@ -185,6 +197,9 @@ export function strategyJson(
       subaccountUid: s.subaccountUid,
       keys:
         s.tradeKey === null || s.readKey === null ? null : { trade: s.tradeKey, read: s.readKey },
+      // A data source: hosted code that only reads and reports, and never places an order. Its one
+      // key, when its manifest asks for one; it never has a trade key.
+      ...(source ? { source: true, readKey: s.readKey } : {}),
       // What runs of it, as the supervisor stored it (contracts/strategy_lifecycle.json).
       running: live(state),
       state: { ...state },
@@ -203,9 +218,16 @@ export function strategyJson(
   };
 }
 
+/** A manifest the console stores: a strategy's, or a data source's. */
+type AnyManifest = Manifest | SourceManifest;
+
+const sourceBody = (body: unknown): boolean => object(body) && body.type === "source_manifest";
+
+const anyManifestProblems = (m: unknown): string[] =>
+  sourceBody(m) ? sourceManifestProblems(m) : manifestProblems(m);
+
 /** Older manifest formats are retired. */
-const current = (body: Json): boolean =>
-  typeof body === "object" && body !== null && !Array.isArray(body) && body.version === 2;
+const current = (body: Json): boolean => object(body) && (body.version === 2 || sourceBody(body));
 
 const DECIDED = new Set(["held", "applied", "undone", "refused"]);
 
@@ -255,6 +277,55 @@ export interface RegistrationView {
   decision: Decision | null;
   env: Env | null;
   keys: { trade: string; read: string } | null;
+  /** A data source's enable: the read-only key it names, and its id, which an undo names. */
+  readKey?: string | null;
+  request?: string;
+}
+
+/**
+ * What became of a data source's enable or disable, in the words the signer uses of a
+ * registration, so every page tells both the same way. The supervisor holds it: until it says
+ * what became of it, the hold is this console's estimate, as for a command press.
+ */
+function sourceDecision(r: SourceEnableRow, holdSecs: number, now: number): Decision | null {
+  const said = r.outcomes.supervisor;
+  if (said !== undefined) {
+    if (said.outcome === "applied") return { status: "applied" };
+    if (said.outcome === "undone") return { status: "undone" };
+    return {
+      status: "refused",
+      detail: said.outcome === "expired" ? NEVER_TAKEN : (said.reason ?? ""),
+    };
+  }
+  if (r.undone) return { status: "undone" };
+  const at = stage(r, holdSecs, now);
+  if (at.kind === "held") {
+    return {
+      status: "held",
+      hold_ends: new Date(Date.parse(r.at) + holdSecs * 1000).toISOString(),
+    };
+  }
+  return at.kind === "settled" ? { status: "refused", detail: NEVER_TAKEN } : null;
+}
+
+function sourceEnableView(
+  r: SourceEnableRow | undefined,
+  holdSecs: number,
+  now: number,
+): RegistrationView | null {
+  if (r === undefined) return null;
+  const { action, manifest_hash: manifest, read_key: readKey } = r.body;
+  if ((action !== "enable" && action !== "disable") || typeof manifest !== "string") return null;
+  return {
+    action,
+    manifest,
+    submittedAt: r.at,
+    decision: sourceDecision(r, holdSecs, now),
+    env: action === "enable" ? envOf(r.body.env) : null,
+    keys: null,
+    readKey: typeof readKey === "string" ? readKey : null,
+    request: r.id,
+  };
 }
 
 function registrationView(r: RegistrationRow | null): RegistrationView | null {
@@ -415,7 +486,8 @@ export class ConsoleService {
 
   /**
    * What a person calls each agent strategy: the title of its newest version, when that
-   * version is stored as its hash says; else its id. With the number of that version.
+   * version is stored as its hash says; else its id. With the number of that version, and
+   * whether it is a data source: an id keeps the kind of its first manifest.
    */
   async names(): Promise<Record<string, StrategyName>> {
     const [newest, order] = await Promise.all([this.t.newestManifests(), this.versions()]);
@@ -423,12 +495,13 @@ export class ConsoleService {
     for (const m of newest) {
       const body = m.body as unknown as Manifest;
       const sound =
-        manifestProblems(body).length === 0 &&
+        anyManifestProblems(body).length === 0 &&
         body.id === m.strategy &&
         manifestHash(body) === m.hash;
       names[m.strategy] = {
         name: sound ? body.title : m.strategy,
         newest: order.get(m.strategy)?.length ?? 1,
+        ...(sourceBody(m.body) ? { source: true } : {}),
       };
     }
     return names;
@@ -446,10 +519,10 @@ export class ConsoleService {
     return (await this.t.strategies()).find((s) => s.id === id) ?? null;
   }
 
-  private async approvedManifest(s: StrategyRow): Promise<Manifest | null> {
+  private async approvedManifest(s: StrategyRow): Promise<AnyManifest | null> {
     if (s.kind !== "agent" || s.approvedHash === null) return null;
     const stored = await this.t.manifest(s.approvedHash);
-    return stored === null ? null : (stored.body as unknown as Manifest);
+    return stored === null ? null : (stored.body as unknown as AnyManifest);
   }
 
   /** Another agent's strategy reads as missing: an agent learns nothing of it. */
@@ -459,7 +532,7 @@ export class ConsoleService {
     return s;
   }
 
-  private async detail(s: StrategyRow) {
+  private async detail(s: StrategyRow, now: Date = new Date()) {
     const stored = await this.t.manifestsOf(s.id);
     const refused = await this.rejectedManifests(stored.map((m) => m.hash));
     const versions = stored.map((m) => ({
@@ -470,28 +543,42 @@ export class ConsoleService {
       approved: m.hash === s.approvedHash,
       rejected: rejected(refused.get(m.hash)),
     }));
-    const { state, asked, legacy } = await this.standing(s);
+    const { state, asked, legacy, source } = await this.standing(s);
     const kept = (await this.t.reports()).find((r) => r.strategy === s.id);
     const name = (await this.names())[s.id]?.name;
     return {
-      ...strategyJson(s, state, asked, legacy, name),
+      ...strategyJson(s, state, asked, legacy, name, source),
       state,
       running: live(state),
       asked,
       versions,
       // The latest passkey-signed decision about it, for the review page's story.
-      registration: registrationView(await this.t.latestRegistration(s.id)),
+      registration: await this.decided(s.id, source, now),
       // What it last reported holding: a strategy is taken off only once it holds none.
       holds: heldContracts(kept?.report ?? null) > 0,
     };
+  }
+
+  /**
+   * The latest passkey-signed decision about a strategy, with what the signer said of it; or
+   * about a data source, with what the supervisor said.
+   */
+  private async decided(
+    id: string,
+    source: boolean,
+    now: Date = new Date(),
+  ): Promise<RegistrationView | null> {
+    if (!source) return registrationView(await this.t.latestRegistration(id));
+    const [latest] = await this.t.sourceEnables(id);
+    return sourceEnableView(latest, approvalHoldSecs(), now.getTime());
   }
 
   private async listed(rows: StrategyRow[]) {
     const names = await this.names();
     return Promise.all(
       rows.map(async (s) => {
-        const { state, asked, legacy } = await this.standing(s);
-        return strategyJson(s, state, asked, legacy, names[s.id]?.name);
+        const { state, asked, legacy, source } = await this.standing(s);
+        return strategyJson(s, state, asked, legacy, names[s.id]?.name, source);
       }),
     );
   }
@@ -503,12 +590,13 @@ export class ConsoleService {
    */
   private async standing(
     s: StrategyRow,
-  ): Promise<{ state: Lifecycle; asked: boolean; legacy: boolean }> {
+  ): Promise<{ state: Lifecycle; asked: boolean; legacy: boolean; source: boolean }> {
     const off: Lifecycle = { state: "off" };
-    if (s.kind !== "agent") return { state: off, asked: false, legacy: true };
+    if (s.kind !== "agent") return { state: off, asked: false, legacy: true, source: false };
     const stored = await this.t.manifestsOf(s.id);
     const readable = new Set(stored.filter((m) => current(m.body)).map((m) => m.hash));
-    if (stored.length > 0 && readable.size === 0) return { state: off, asked: false, legacy: true };
+    if (stored.length > 0 && readable.size === 0)
+      return { state: off, asked: false, legacy: true, source: false };
     const refused = await this.rejectedManifests([...readable]);
     // A version the human rejected is asked for no longer; the latest request is open while it
     // names a version other than the approved one.
@@ -521,6 +609,7 @@ export class ConsoleService {
       state: (await this.t.lifecycle(s.id)) ?? unstored(s.approvedHash),
       asked: latest !== null && latest.manifest !== s.approvedHash,
       legacy: false,
+      source: stored.some((m) => sourceBody(m.body)),
     };
   }
 
@@ -530,9 +619,9 @@ export class ConsoleService {
     return this.listed(await this.t.strategies());
   }
 
-  async humanStrategy(id: string) {
+  async humanStrategy(id: string, now: Date = new Date()) {
     const s = STRATEGY_ID.test(id) ? await this.strategy(id) : null;
-    return s === null ? null : this.detail(s);
+    return s === null ? null : this.detail(s, now);
   }
 
   async humanManifest(h: string): Promise<StoredManifest | null> {
@@ -548,16 +637,23 @@ export class ConsoleService {
    * strategy's newest submitted version (`latest`), is not live and was not rejected. Each
    * carries its version's number (v1 the first submitted) and the newest's.
    */
-  async enableRequests() {
+  async enableRequests(now: Date = new Date()) {
     const approved = new Map(
       (await this.t.strategies()).filter((s) => s.enabled).map((s) => [s.id, s.approvedHash]),
     );
     const [requests, order] = await Promise.all([this.t.enableRequests(), this.versions()]);
     const manifests = [...new Set(requests.map((r) => r.manifest))];
-    const [refused, signed] = await Promise.all([
+    const [refused, signed, sources] = await Promise.all([
       this.rejectedManifests(manifests),
       this.t.enableDecisions(manifests),
+      this.t.sourceEnables(),
     ]);
+    // A data source's version is signed for by a source enable, which the supervisor decides.
+    for (const r of sources.toReversed()) {
+      const view = sourceEnableView(r, approvalHoldSecs(), now.getTime());
+      if (view?.action === "enable" && manifests.includes(view.manifest))
+        signed.set(view.manifest, view.decision);
+    }
     return requests.map((r) => {
       const versions = order.get(r.strategy) ?? [];
       const at = versions.indexOf(r.manifest);
@@ -739,8 +835,8 @@ export class ConsoleService {
       (r) => r.strategy === s.id && r.manifest === h && !r.live && r.latest && !r.rejected,
     );
     if (!waiting) throw bad("no request waits for this version", "这个版本没有待审核的请求");
-    const signed = registrationFact(await this.t.latestRegistration(s.id));
-    // A passkey approval the signer has not refused or undone goes ahead whatever the console
+    const signed = await this.decided(s.id, sourceBody(stored.body));
+    // A passkey approval its holder has not refused or undone goes ahead whatever the console
     // says: the version is decided.
     const ahead = signed?.decision == null || ["held", "applied"].includes(signed.decision.status);
     if (signed?.action === "enable" && signed.manifest === h && ahead) {
@@ -774,6 +870,13 @@ export class ConsoleService {
     const all = await this.t.strategies();
     const s = all.find((x) => x.id === r.body.strategy) ?? null;
     if (s === null || s.kind !== "agent") throw notFound(r.body.strategy);
+    const sources = await this.sources();
+    if (sources.has(s.id)) {
+      throw bad(
+        `${s.id} is a data source: it is enabled and taken off with a source enable`,
+        `${s.id} 是数据源，不能按策略启用或下线`,
+      );
+    }
     if (r.body.action === "enable") {
       if (r.body.item_public_key !== s.itemPublicKey) {
         throw bad("item key does not match the strategy's", "订单签名公钥与策略的不一致");
@@ -796,9 +899,11 @@ export class ConsoleService {
       ) {
         throw bad("manifest is not the one stored", "策略描述与存档的不一致");
       }
+      // One subaccount, one enabled strategy binds only code that trades: a data source may
+      // read the subaccount a strategy trades.
       const held = Object.fromEntries(
         all
-          .filter((x) => x.enabled && x.subaccountUid !== null)
+          .filter((x) => x.enabled && x.subaccountUid !== null && !sources.has(x.id))
           .map((x) => [x.id, x.subaccountUid as string]),
       );
       const taken = subaccountUidProblem(r.body, held);
@@ -829,6 +934,84 @@ export class ConsoleService {
       throw bad("names a manifest that is not the live one", "写的策略描述不是正在运行的那一版");
     }
     await this.t.insertRegistration(r.id, s.id, r.body as unknown as Json, clean);
+  }
+
+  /** The ids that are data sources: those whose newest manifest is a source's. */
+  private async sources(): Promise<Set<string>> {
+    return new Set(
+      (await this.t.newestManifests()).filter((m) => sourceBody(m.body)).map((m) => m.strategy),
+    );
+  }
+
+  /**
+   * A human's decision to run a data source or take it off, which the supervisor checks again,
+   * verifies and holds; the signing machine takes no part, since a source places no order. An
+   * enable names where it reads and, exactly when its manifest asks for one, a read-only key of
+   * the library with that key's subaccount. A source may read a subaccount a strategy trades;
+   * a read-only key still serves one hosted code.
+   */
+  async sourceEnable(payload: unknown): Promise<void> {
+    if (!object(payload)) throw bad("expected an object", "请求格式不对");
+    const clean = assertion(payload.assertion);
+    const problems = sourceEnableProblems(payload.request);
+    if (problems.length > 0)
+      throw bad(
+        `not a source enable: ${problems[0]}`,
+        `数据源的启用或下线请求格式不对：${problems[0]}`,
+      );
+    const r = payload.request as { id: string; body: SourceEnableBody };
+    const s = await this.strategy(r.body.strategy);
+    if (s === null || s.kind !== "agent") throw notFound(r.body.strategy);
+    if (r.body.action === "disable") {
+      if (!(await this.sources()).has(s.id))
+        throw bad(`${s.id} is not a data source`, `${s.id} 不是数据源`);
+      if (r.body.manifest_hash !== s.approvedHash)
+        throw bad("names a manifest that is not the live one", "写的描述不是正在运行的那一版");
+    } else {
+      const h = r.body.manifest_hash;
+      const stored = await this.t.manifest(h);
+      if (stored === null || stored.strategy !== s.id)
+        throw bad("manifest is not the one stored", "描述与存档的不一致");
+      if (!sourceBody(stored.body) || sourceManifestProblems(stored.body).length > 0)
+        throw bad(`${s.id} is not a data source`, `${s.id} 不是数据源`);
+      if (await this.rejectedManifest(h))
+        throw forbidden("a human rejected this version", "这个版本已被拒绝");
+      const versions = (await this.versions()).get(s.id) ?? [];
+      if (versions.at(-1) !== h) {
+        throw forbidden(
+          `v${versions.indexOf(h) + 1} was overtaken by v${versions.length}: only the newest version may be enabled`,
+          `v${versions.indexOf(h) + 1} 已被 v${versions.length} 取代：只能启用最新版本`,
+        );
+      }
+      const asks = (stored.body as unknown as SourceManifest).read_key === true;
+      const keyId = r.body.read_key;
+      if (!asks && keyId !== undefined)
+        throw bad("read_key: this source holds no key", "这个数据源不持有密钥，不能给它密钥");
+      if (asks) {
+        if (keyId === undefined)
+          throw bad("read_key: this source needs a read-only key", "这个数据源须选一把只读密钥");
+        const k = (await this.t.libraryKeys()).find(
+          (x) => x.holder === "supervisor" && x.keyId === keyId,
+        );
+        if (k === undefined || k.state !== "stored")
+          throw bad("read key: not in the library", `${ROLE.read}不在密钥库里`);
+        if (k.uid !== r.body.subaccount_uid) {
+          throw bad(
+            `read key: not of subaccount uid ${r.body.subaccount_uid}`,
+            `${ROLE.read}不属于子账户 UID ${r.body.subaccount_uid}`,
+          );
+        }
+        if (k.env !== null && k.env !== r.body.env)
+          throw bad(`read key: not a ${r.body.env} key`, `${ROLE.read}不属于所选的环境`);
+        if (k.bound !== null && k.bound.strategy !== s.id) {
+          throw bad(
+            `read key: serves ${k.bound.strategy}`,
+            `${ROLE.read}正在给 ${k.bound.strategy} 用`,
+          );
+        }
+      }
+    }
+    await this.t.insertSourceEnable(r.id, s.id, r.body as unknown as Json, clean);
   }
 
   approvalPasskeys() {
@@ -869,11 +1052,13 @@ export class ConsoleService {
    */
   async commands(strategy: string, now: Date = new Date()) {
     const holdSecs = approvalHoldSecs();
-    const [panel, requests] = await Promise.all([
+    const [panel, requests, sources] = await Promise.all([
       this.t.panel(strategy),
       this.t.latestRequests(strategy, PRESSES_SHOWN),
+      this.sources(),
     ]);
-    return { panel, holdSecs, requests, now: now.toISOString() };
+    // Pause, resume and close act on orders: a data source has only what it declared itself.
+    return { panel, holdSecs, requests, now: now.toISOString(), source: sources.has(strategy) };
   }
 
   /**
@@ -890,11 +1075,16 @@ export class ConsoleService {
       throw bad(`not a command request: ${problems[0]}`, `命令请求格式不对：${problems[0]}`);
     const r = payload.request as { id: string; body: CommandRequestBody };
     await this.liveStrategy(r.body.strategy);
-    const panel = (await this.t.panel(r.body.strategy)) ?? DEFAULT_PANEL;
-    // The defaults are pressable whatever the strategy declared: its warden answers them.
-    const declared = [...DEFAULT_PANEL.defaults, ...panel.defaults, ...panel.commands].some(
-      (c) => c.command === r.body.command,
-    );
+    const stored = await this.t.panel(r.body.strategy);
+    // The defaults are pressable whatever the strategy declared: its warden answers them. A data
+    // source's warden has no order part, so it has only the commands it declared.
+    const source = (await this.sources()).has(r.body.strategy);
+    const panel = stored ?? (source ? NO_PANEL : DEFAULT_PANEL);
+    const declared = [
+      ...(source ? [] : DEFAULT_PANEL.defaults),
+      ...panel.defaults,
+      ...panel.commands,
+    ].some((c) => c.command === r.body.command);
     if (!declared)
       throw bad(
         `${r.body.strategy} has no command ${r.body.command}`,
@@ -1010,7 +1200,11 @@ export class ConsoleService {
       this.names(),
     ]);
     return {
-      strategies: strategies.map((l) => ({ ...l, name: names[l.id]?.name ?? l.id })),
+      strategies: strategies.map((l) => ({
+        ...l,
+        name: names[l.id]?.name ?? l.id,
+        source: names[l.id]?.source === true,
+      })),
       reports,
       now: now.toISOString(),
     };
@@ -1093,19 +1287,33 @@ export class ConsoleService {
 
   /**
    * Store a manifest version: a strategy's name, title, description and, when it runs on the
-   * service, its code, submitted first. Where it trades and its keys are chosen when a human
-   * enables it.
+   * service, its code, submitted first; or a data source's, which always has code, with when it
+   * reads and whether it is handed a read-only key. Where it runs and its keys are chosen when
+   * a human enables it. A strategy and a data source share the ids and the `strategies` rows.
    */
   async submitManifest(agent: string, payload: unknown) {
     if (!object(payload)) throw bad("expected an object", "请求格式不对");
-    const problems = manifestProblems(payload.manifest);
+    const problems = anyManifestProblems(payload.manifest);
     if (problems.length > 0)
       throw bad(`not a manifest: ${problems[0]}`, `策略描述格式不对：${problems[0]}`);
-    const m = payload.manifest as Manifest;
+    const m = payload.manifest as AnyManifest;
     const all = await this.t.strategies();
     const existing = all.find((s) => s.id === m.id) ?? null;
     if (existing !== null && (existing.kind !== "agent" || existing.agent !== agent)) {
       throw forbidden(`strategy id ${m.id} is taken`, `策略 ID ${m.id} 已被占用`);
+    }
+    // An id keeps its kind: what enables it, and what its versions are compared with, follow it.
+    const earlier = existing === null ? [] : await this.t.manifestsOf(m.id);
+    if (earlier.some((e) => current(e.body) && sourceBody(e.body) !== isSource(m))) {
+      throw isSource(m)
+        ? forbidden(
+            `${m.id} is a strategy: a data source needs an id of its own`,
+            `${m.id} 是策略，数据源须另用一个 ID`,
+          )
+        : forbidden(
+            `${m.id} is a data source: a strategy needs an id of its own`,
+            `${m.id} 是数据源，策略须另用一个 ID`,
+          );
     }
     if (
       existing === null &&
@@ -1116,9 +1324,12 @@ export class ConsoleService {
         `策略数量已到上限 ${this.limits.maxStrategies} 个（AGENT_MAX_STRATEGIES）`,
       );
     }
-    const h = manifestHash(m);
+    const h = manifestHash(m as Manifest);
     if ((await this.t.manifest(h)) === null) await this.room(agent);
-    if (isHosted(m) && !(await this.t.submitted("code_bundle", m.code?.hash ?? "", agent))) {
+    if (
+      isHosted(m as Manifest) &&
+      !(await this.t.submitted("code_bundle", m.code?.hash ?? "", agent))
+    ) {
       throw bad("code: submit the code bundle first", "须先提交代码包");
     }
     if (existing === null) {
@@ -1174,6 +1385,9 @@ export class ConsoleService {
     const manifest = await this.approvedManifest(s);
     if (!s.enabled || manifest === null) {
       throw forbidden(`${s.id} is not live: a human has not approved it`);
+    }
+    if (isSource(manifest)) {
+      throw forbidden(`${s.id} is a data source: it places no order`);
     }
     if (isHosted(manifest)) {
       throw forbidden(`${s.id} is hosted: its code sends its own orders`);

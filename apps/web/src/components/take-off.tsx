@@ -3,16 +3,17 @@ import { Fingerprint } from "@sunshine/ui/icons";
 import { DialogView } from "@/components/dialog";
 import { Row, Rows } from "@/components/rows";
 import { Subaccount } from "@/components/subaccount";
-import { readManifest, type Manifest } from "@/lib/manifest";
-import { buildDisable, type Disable } from "@/lib/registration";
-import { submitRegistration, type Json } from "@/lib/server/console-fns";
+import { isSource, readAnyManifest, type AnyManifest } from "@/lib/manifest";
+import { buildDisable } from "@/lib/registration";
+import { submitRegistration, submitSourceEnable, type Json } from "@/lib/server/console-fns";
+import { buildSourceDisable } from "@/lib/source-enable";
 import type { AgentStrategy } from "@/lib/server/manifests";
 import { shortCode } from "@/lib/short-code";
 import { passkeyOver, type Step, type useAction } from "@/lib/use-action";
 
 /** The manifest the strategy list says is approved; the review page checks its hash. */
-export const approvedOf = (a: AgentStrategy): Manifest | null =>
-  a.approved === null ? null : readManifest(a.approved.body);
+export const approvedOf = (a: AgentStrategy): AnyManifest | null =>
+  a.approved === null ? null : readAnyManifest(a.approved.body);
 
 export const canTakeOff = (a: AgentStrategy) =>
   a.strategy.enabled && a.strategy.approvedManifest !== null;
@@ -24,9 +25,21 @@ export const canTakeOff = (a: AgentStrategy) =>
  */
 export const holds = (a: AgentStrategy) => a.strategy.holds === true;
 
-export async function sendTakeOff(step: (s: Step) => void, a: AgentStrategy): Promise<Disable> {
+export async function sendTakeOff(
+  step: (s: Step) => void,
+  a: AgentStrategy,
+): Promise<{ id: string }> {
   const manifest = approvedOf(a);
   if (manifest === null) throw new Error("无法读取已上线的策略描述");
+  // A data source is taken off by the request that runs it, which the supervisor holds.
+  if (isSource(manifest)) {
+    const request = await buildSourceDisable(manifest, a.strategy.approvedManifest);
+    const assertion = await passkeyOver(step, request.id);
+    await submitSourceEnable({
+      data: { request: request as unknown as { [key: string]: Json }, assertion },
+    });
+    return request;
+  }
   const registration = await buildDisable(manifest, a.strategy.approvedManifest);
   const assertion = await passkeyOver(step, registration.id);
   await submitRegistration({

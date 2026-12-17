@@ -40,6 +40,9 @@ export const DEFAULT_PANEL: Panel = {
   commands: [],
 };
 
+/** A data source before it declared anything: it places no order, so it inherits no default. */
+export const NO_PANEL: Panel = { defaults: [], commands: [] };
+
 /** Commands that act on what the strategy holds, tinted as such. */
 const DESTRUCTIVE = new Set(["close"]);
 
@@ -74,8 +77,8 @@ export function pressOf(c: { command: string; description: string }, b: PanelBut
   return { command: c.command, data: b.callback_data, text: `${c.description} ${b.text}` };
 }
 
-export function menuOf(panel: Panel | null): Menu {
-  const p = panel ?? DEFAULT_PANEL;
+export function menuOf(panel: Panel | null, source = false): Menu {
+  const p = panel ?? (source ? NO_PANEL : DEFAULT_PANEL);
   return { defaults: p.defaults.map(entry), commands: p.commands.map(entry) };
 }
 

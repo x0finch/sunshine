@@ -25,7 +25,9 @@ import { startFromTemplateAs } from "@/lib/server/template-start";
 import { humanSubmitter, type TemplateForm } from "@/lib/template";
 import { ConsoleService, Refusal, type Limits } from "@/lib/server/service";
 import { PgConsoleTables } from "@/lib/server/tables";
-import { BUNDLE, ITEM_KEY, hashOf, hosted, remote, sha256 } from "./helpers/agent-reads.ts";
+import { buildSourceDisable, buildSourceEnable } from "@/lib/source-enable";
+import { readSourceManifest } from "@/lib/manifest";
+import { BUNDLE, ITEM_KEY, hashOf, hosted, remote, sha256, source } from "./helpers/agent-reads.ts";
 import {
   SCHEMA_OWNER,
   agentStrategy,
@@ -63,6 +65,17 @@ async function refusal(p: Promise<unknown>): Promise<[number, string]> {
     await p;
   } catch (e) {
     if (e instanceof Refusal) return [e.status, e.message];
+    throw e;
+  }
+  throw new Error("not refused");
+}
+
+/** What the service refused with, as the human is told it. */
+async function told(p: Promise<unknown>): Promise<string> {
+  try {
+    await p;
+  } catch (e) {
+    if (e instanceof Refusal) return e.shown;
     throw e;
   }
   throw new Error("not refused");
@@ -1656,6 +1669,321 @@ describe("where a strategy trades, and the key library (2026-12-12)", () => {
         400,
       );
     });
+  });
+});
+
+describe("a data source (2026-12-17)", () => {
+  const AGENT = "agent-source";
+  const OUTCOME =
+    "INSERT INTO request_outcomes (request, strategy, writer, outcome, reason) VALUES ($1, $2, 'supervisor', $3, $4)";
+  const said = (request: string, strategy: string, outcome: string, reason: string | null = null) =>
+    asAdmin(as(store.itemsAdmin, "item_supervisor"), OUTCOME, [request, strategy, outcome, reason]);
+
+  /** A source an agent submitted, with its code stored. */
+  const submitted = async (over: Record<string, unknown> = {}) => {
+    const raw = source({ id: id("Source"), ...over });
+    await console_.submitBundle(AGENT, { bundle: BUNDLE });
+    const { hash } = await console_.submitManifest(AGENT, { manifest: raw });
+    return { raw, hash, manifest: readSourceManifest(raw)!, id: raw.id as string };
+  };
+  const send = (request: unknown) => console_.sourceEnable({ request, assertion: ASSERTION });
+  /** As the supervisor records a source it released: live on that version, with no order key. */
+  const live = (strategy: string, hash: string, request: string) =>
+    main(
+      "UPDATE strategies SET enabled = true, approved_hash = $2, approved_registration = $3 WHERE id = $1",
+      [strategy, hash, request],
+    );
+
+  test("is submitted like a strategy, listed as a source, and never changes kind", async () => {
+    const s = await submitted();
+    expect(s.hash).toBe(hashOf(s.raw));
+    expect(
+      await main("SELECT kind, agent, item_public_key, enabled FROM strategies WHERE id = $1", [
+        s.id,
+      ]),
+    ).toEqual([{ kind: "agent", agent: AGENT, item_public_key: null, enabled: false }]);
+    const listed = (await console_.listStrategies()).find((x) => x.id === s.id);
+    expect(listed).toMatchObject({ id: s.id, name: s.raw.title, source: true });
+    expect(await console_.humanStrategy(s.id)).toMatchObject({ source: true });
+
+    expect(await told(console_.submitManifest(AGENT, { manifest: hosted({ id: s.id }) }))).toBe(
+      `${s.id} 是数据源，策略须另用一个 ID`,
+    );
+    const strategy = hosted({ id: id("Strategy") });
+    await console_.submitManifest(AGENT, { manifest: strategy });
+    expect(
+      await told(console_.submitManifest(AGENT, { manifest: source({ id: strategy.id }) })),
+    ).toBe(`${strategy.id} 是策略，数据源须另用一个 ID`);
+    expect(
+      (await refusal(console_.submitManifest(AGENT, { manifest: source({ run: {} }) })))[1],
+    ).toMatch(/^not a manifest/);
+  });
+
+  test("is enabled by a passkey-signed source enable, stored for the supervisor and no one else", async () => {
+    const s = await submitted();
+    const enable = await buildSourceEnable(s.manifest, "demo", null);
+    await send(enable);
+
+    expect(
+      await items("SELECT id, strategy, body, credential_id FROM source_enables WHERE id = $1", [
+        enable.id,
+      ]),
+    ).toEqual([{ id: enable.id, strategy: s.id, body: enable.body, credential_id: "cred" }]);
+    expect(await items("SELECT 1 FROM registrations WHERE strategy = $1", [s.id])).toEqual([]);
+    // Storing it enables nothing: the supervisor verifies the passkey and holds it first.
+    expect(await main("SELECT enabled FROM strategies WHERE id = $1", [s.id])).toEqual([
+      { enabled: false },
+    ]);
+    expect(
+      await asAdmin(
+        as(store.itemsAdmin, "item_supervisor"),
+        "SELECT id FROM source_enables WHERE id = $1",
+        [enable.id],
+      ),
+    ).toEqual([{ id: enable.id }]);
+    await expect(
+      asAdmin(as(store.itemsAdmin, "item_signer"), "SELECT id FROM source_enables"),
+    ).rejects.toThrow(/permission denied/);
+
+    const forged = { ...enable, id: "ab".repeat(32) };
+    expect((await refusal(send(forged)))[1]).toMatch(/^not a source enable/);
+    expect((await refusal(send({ ...enable, body: { ...enable.body, keys: {} } })))[1]).toMatch(
+      /^not a source enable/,
+    );
+  });
+
+  test("is never enabled or taken off as a strategy, and a strategy never as a source", async () => {
+    const s = await submitted();
+    const keys = await libraryPair();
+    const registration = await buildEnable(
+      hosted({ id: s.id }) as unknown as Manifest,
+      ITEM_KEY,
+      "demo",
+      keys,
+    );
+    expect(await told(console_.register({ registration, assertion: ASSERTION }))).toBe(
+      `${s.id} 是数据源，不能按策略启用或下线`,
+    );
+
+    const strategy = hosted({ id: id("Strategy") });
+    const { hash } = await console_.submitManifest(AGENT, { manifest: strategy });
+    const asSource = await buildSourceEnable(
+      { ...s.manifest, id: strategy.id as string },
+      "demo",
+      null,
+    );
+    const wrong = { ...asSource.body, manifest_hash: hash };
+    expect(await told(send({ id: await itemHash(wrong), body: wrong }))).toBe(
+      `${strategy.id} 不是数据源`,
+    );
+    expect(await items("SELECT 1 FROM source_enables WHERE strategy = $1", [strategy.id])).toEqual(
+      [],
+    );
+  });
+
+  test("takes a read-only key exactly when its manifest asks for one, and never a trade key", async () => {
+    const bare = await submitted();
+    const keyed = await submitted({ read_key: true });
+    const pair = await libraryPair();
+    const withKey = (m: typeof keyed.manifest, key: { keyId: string; uid: string | null }) =>
+      buildSourceEnable({ ...m, read_key: true }, "demo", key).then(async (built) => {
+        const body = { ...built.body, manifest_hash: hashOf(m as never) };
+        return send({ id: await itemHash(body), body });
+      });
+
+    expect(await told(withKey(bare.manifest, pair.read))).toBe(
+      "这个数据源不持有密钥，不能给它密钥",
+    );
+    const none = await buildSourceEnable(bare.manifest, "demo", null);
+    const unkeyed = { ...none.body, strategy: keyed.id, manifest_hash: keyed.hash };
+    expect(await told(send({ id: await itemHash(unkeyed), body: unkeyed }))).toBe(
+      "这个数据源须选一把只读密钥",
+    );
+    // The signing machine's key is no read-only key, whoever names it.
+    expect(await told(withKey(keyed.manifest, pair.trade))).toBe("只读密钥不在密钥库里");
+    expect(await told(withKey(keyed.manifest, { ...pair.read, uid: "1" }))).toBe(
+      "只读密钥不属于子账户 UID 1",
+    );
+    const liveKey = await libraryPair("live");
+    expect(await told(withKey(keyed.manifest, liveKey.read))).toBe("只读密钥不属于所选的环境");
+    await main("UPDATE library_status SET bound_strategy = 'Other-1' WHERE key_id = $1", [
+      pair.read.keyId,
+    ]);
+    expect(await told(withKey(keyed.manifest, pair.read))).toBe("只读密钥正在给 Other-1 用");
+    expect(await items("SELECT 1 FROM source_enables WHERE strategy = $1", [keyed.id])).toEqual([]);
+  });
+
+  test("may read a subaccount a strategy trades, and a strategy may trade one a source reads", async () => {
+    // A live strategy trades on the subaccount: a source is given a second read-only key of it.
+    const uid = String(448_900_000 + ++n);
+    const trader = id("Trader");
+    await agentStrategy(store.mainAdmin, { id: trader, agent: "agent-b", uid });
+    await main("UPDATE strategies SET enabled = true WHERE id = $1", [trader]);
+    const second = sha256(`second read ${uid}`);
+    await reported("supervisor", second, uid, "demo");
+    const s = await submitted({ read_key: true });
+    const enable = await buildSourceEnable(s.manifest, "demo", { keyId: second, uid });
+    await send(enable);
+    expect(await items("SELECT body FROM source_enables WHERE id = $1", [enable.id])).toEqual([
+      { body: expect.objectContaining({ read_key: second, subaccount_uid: uid }) },
+    ]);
+
+    // A live source reads a subaccount: a strategy is still enabled on it with its own two keys.
+    const keys = await libraryPair();
+    const other = sha256(`second read ${keys.read.uid}`);
+    await reported("supervisor", other, keys.read.uid!, "demo");
+    const reader = await submitted({ read_key: true });
+    const readerEnable = await buildSourceEnable(reader.manifest, "demo", {
+      keyId: other,
+      uid: keys.read.uid,
+    });
+    await send(readerEnable);
+    await live(reader.id, reader.hash, readerEnable.id);
+    await main("UPDATE strategies SET subaccount_uid = $2 WHERE id = $1", [
+      reader.id,
+      keys.read.uid,
+    ]);
+    const m = hosted({ id: id("Strategy") }) as unknown as Manifest;
+    await console_.submitManifest(AGENT, { manifest: m });
+    await main("UPDATE strategies SET item_public_key = $2 WHERE id = $1", [m.id, ITEM_KEY]);
+    const registration = await buildEnable(m, ITEM_KEY, "demo", keys);
+    await console_.register({ registration, assertion: ASSERTION });
+    expect(
+      await items("SELECT 1 AS one FROM registrations WHERE id = $1", [registration.id]),
+    ).toEqual([{ one: 1 }]);
+  });
+
+  test("only its newest version that no human rejected is enabled", async () => {
+    const s = await submitted();
+    const next = source({ id: s.id, run: { every_secs: 600 } });
+    const { hash } = await console_.submitManifest(AGENT, { manifest: next });
+    const old = await buildSourceEnable(s.manifest, "demo", null);
+    expect(await refusal(send(old))).toEqual([
+      403,
+      "v1 was overtaken by v2: only the newest version may be enabled",
+    ]);
+    await console_.requestEnable(AGENT, { strategy: s.id, manifest: hash });
+    await main(
+      "INSERT INTO web.user (id, name, email) VALUES ('human-source', 'Human', 'src@example.com')",
+    );
+    await console_.rejectManifest("human-source", { manifest: hash, reason: "不需要" });
+    const newest = await buildSourceEnable(readSourceManifest(next)!, "demo", null);
+    expect(await refusal(send(newest))).toEqual([403, "a human rejected this version"]);
+  });
+
+  test("is taken off by the same request naming the running version, and no other", async () => {
+    const s = await submitted();
+    const enable = await buildSourceEnable(s.manifest, "demo", null);
+    await send(enable);
+    const early = await buildSourceDisable(s.manifest, s.hash);
+    expect(await told(send(early))).toBe("写的描述不是正在运行的那一版");
+
+    await said(enable.id, s.id, "applied");
+    await live(s.id, s.hash, enable.id);
+    const off = await buildSourceDisable(s.manifest, s.hash);
+    await send(off);
+    expect(
+      await items("SELECT body->>'action' AS action FROM source_enables WHERE id = $1", [off.id]),
+    ).toEqual([{ action: "disable" }]);
+    expect((await console_.humanStrategy(s.id))?.registration).toMatchObject({
+      action: "disable",
+      manifest: s.hash,
+      request: off.id,
+      env: null,
+    });
+
+    const strategy = id("Live");
+    await agentStrategy(store.mainAdmin, { id: strategy, agent: "agent-a" });
+    await main("UPDATE strategies SET enabled = true WHERE id = $1", [strategy]);
+    const body = { ...off.body, strategy };
+    expect(await told(send({ id: await itemHash(body), body }))).toBe(`${strategy} 不是数据源`);
+  });
+
+  test("shows what became of its enable as the supervisor said it: held, released, refused, undone, never taken", async () => {
+    const s = await submitted({ read_key: true });
+    const uid = String(448_900_000 + ++n);
+    const key = sha256(`read ${uid}`);
+    await reported("supervisor", key, uid, "demo");
+    await console_.requestEnable(AGENT, { strategy: s.id, manifest: s.hash });
+    const enable = await buildSourceEnable(s.manifest, "demo", { keyId: key, uid });
+    await send(enable);
+    const [{ submitted_at: at }] = await items(
+      "SELECT submitted_at FROM source_enables WHERE id = $1",
+      [enable.id],
+    );
+    const sent = new Date(at).getTime();
+    const shown = async (now: number) =>
+      (await console_.humanStrategy(s.id, new Date(now)))?.registration;
+    const listed = async (now: number) =>
+      (await console_.enableRequests(new Date(now))).find((r) => r.manifest === s.hash)?.approval;
+
+    const held = await shown(sent + 2000);
+    expect(held).toMatchObject({
+      action: "enable",
+      manifest: s.hash,
+      env: "demo",
+      keys: null,
+      readKey: key,
+      request: enable.id,
+      decision: { status: "held", hold_ends: new Date(sent + 10_000).toISOString() },
+    });
+    expect((await listed(sent + 2000))?.decision).toEqual(held?.decision);
+    // The hold this console estimates is over and the supervisor has not said: still waiting.
+    expect((await shown(sent + 60_000))?.decision).toBeNull();
+    // Its signature has expired and the supervisor never took it.
+    expect((await shown(sent + 3_600_000))?.decision).toEqual({
+      status: "refused",
+      detail: "签名已过期，进程管理器没有受理",
+    });
+
+    await console_.undoRequest(enable.id, "console:user-1");
+    expect((await shown(sent + 2000))?.decision).toEqual({ status: "undone" });
+
+    const again = await buildSourceEnable(s.manifest, "demo", { keyId: key, uid });
+    await send(again);
+    await said(again.id, s.id, "refused", "只读密钥不属于这个子账户");
+    expect((await shown(Date.now()))?.decision).toEqual({
+      status: "refused",
+      detail: "只读密钥不属于这个子账户",
+    });
+
+    const third = await buildSourceEnable(s.manifest, "demo", { keyId: key, uid });
+    await send(third);
+    await said(third.id, s.id, "applied");
+    expect((await shown(Date.now()))?.decision).toEqual({ status: "applied" });
+    expect((await listed(Date.now()))?.decision).toEqual({ status: "applied" });
+
+    const fourth = await buildSourceEnable(s.manifest, "demo", { keyId: key, uid });
+    await send(fourth);
+    await said(fourth.id, s.id, "expired");
+    expect((await shown(Date.now()))?.decision).toEqual({
+      status: "refused",
+      detail: "签名已过期，进程管理器没有受理",
+    });
+  });
+
+  test("has only the commands it declared, places no order, and is marked on the run board", async () => {
+    const s = await submitted();
+    const enable = await buildSourceEnable(s.manifest, "demo", null);
+    await send(enable);
+    await live(s.id, s.hash, enable.id);
+
+    expect((await console_.commands(s.id)).source).toBe(true);
+    for (const command of ["pause", "resume", "close"]) {
+      const r = await buildCommandRequest(s.id, command, null, "立刻平仓");
+      expect(await told(console_.commandRequest({ request: r, assertion: ASSERTION }))).toBe(
+        `${s.id} 没有命令 ${command}`,
+      );
+    }
+    expect(await items("SELECT 1 FROM command_requests WHERE strategy = $1", [s.id])).toEqual([]);
+
+    const board = await console_.runBoard();
+    expect(board.strategies.find((r) => r.id === s.id)).toMatchObject({ source: true });
+
+    const strategy = id("Live");
+    await agentStrategy(store.mainAdmin, { id: strategy, agent: "agent-a" });
+    await main("UPDATE strategies SET enabled = true WHERE id = $1", [strategy]);
+    expect((await console_.commands(strategy)).source).toBe(false);
   });
 });
 
