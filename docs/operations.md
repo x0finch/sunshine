@@ -13,12 +13,8 @@ and it runs against the live OKX account. Every deploy needs human approval.
 
 ### Store (SQLite on a Fly volume)
 State and history live in `/data/sunshine.db` on the volume `sunshine_data`
-(`DATABASE_PATH`, set in `fly.live.toml`). Create the volume once, before the first
-deploy that mounts it; migrations run automatically at startup:
-
-```
-fly volumes create sunshine_data --app sunshine-live --region sin --size 1
-```
+(`DATABASE_PATH`, set in `fly.live.toml`). The Deploy live workflow creates the volume
+if it is missing, and replaces a machine that has none; migrations run at startup.
 
 Fly snapshots the volume daily and keeps 30 days (`snapshot_retention`); a snapshot may
 miss the last hours. The app still accepts `DATABASE_URL` (PostgreSQL) when
