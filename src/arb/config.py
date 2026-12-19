@@ -91,6 +91,8 @@ class Runtime:
     environment: str
     dry_run: bool
     database_url: str | None
+    # A SQLite file on the app's volume. Takes precedence over database_url.
+    database_path: str | None
     metrics_port: int
     telegram_token: str | None
     telegram_chat_id: str | None
@@ -126,6 +128,7 @@ class Runtime:
             # Unset means dry run: sending orders is always an explicit choice.
             dry_run=env_flag("DRY_RUN", True),
             database_url=os.environ.get("DATABASE_URL") or None,
+            database_path=os.environ.get("DATABASE_PATH") or None,
             metrics_port=int(os.environ.get("METRICS_PORT", "9091")),
             telegram_token=os.environ.get("TELEGRAM_BOT_TOKEN") or None,
             telegram_chat_id=os.environ.get("TELEGRAM_CHAT_ID") or None,
