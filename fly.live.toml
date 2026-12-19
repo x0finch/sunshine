@@ -14,6 +14,14 @@ kill_timeout = 60
 [env]
   ARB_ENV = "live"
   METRICS_PORT = "9091"
+  DATABASE_PATH = "/data/sunshine.db"
+
+# The store. The Deploy live workflow creates the volume when it is missing. Fly snapshots
+# it daily; kept 30 days here instead of the default 5.
+[mounts]
+  source = "sunshine_data"
+  destination = "/data"
+  snapshot_retention = 30
 
 # No [http_service] or [[services]]: the app is not reachable from the internet.
 [metrics]

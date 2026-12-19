@@ -46,6 +46,21 @@ jobs:
       - uses: superfly/flyctl-actions/setup-flyctl@master
         with:
           version: 0.5.18
+      # The store lives on the volume `sunshine_data` (fly.live.toml). Fly's docs do not say
+      # what a deploy does to a machine made before its volume existed, so such a machine is
+      # stopped (it pulls its working orders) and removed; the deploy then creates one with
+      # the volume. Both steps are no-ops once the volume and its machine exist.
+      - name: Prepare the store volume
+        run: |
+          if ! flyctl volumes list --app sunshine-live --json | jq -e 'any(.[]; .name == "sunshine_data")' > /dev/null; then
+            flyctl volumes create sunshine_data --app sunshine-live --region sin --size 1 --snapshot-retention 30 --yes
+          fi
+          for id in $(flyctl machine list --app sunshine-live --json | jq -r '.[] | select((.config.mounts // []) | length == 0) | .id'); do
+            flyctl machine stop "$id" --app sunshine-live || true
+            flyctl machine destroy "$id" --app sunshine-live --force
+          done
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
       - run: >
           flyctl deploy --remote-only --ha=false --strategy rolling
           --config fly.live.toml
