@@ -172,6 +172,7 @@ def run() -> None:
         Runtime.from_env().read_only(),
         dry_run=False,
         database_url=None,
+        database_path=None,
         heartbeat_alive_url=None,
         heartbeat_decision_url=None,
     )

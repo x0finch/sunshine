@@ -55,7 +55,8 @@ src/arb/
   strategies/  one file per strategy; orchestration only
   runtime/     NautilusTrader wiring: live node (`app.py`), validation node
                (`sandbox_app.py`), venue adapters, entry point
-  store/       PostgreSQL store, in-memory store, SQL migrations
+  store/       SQLite store (live, on a Fly volume), PostgreSQL store (before 2026-12),
+               in-memory store, SQL migrations, history backfill
   obs/         metrics, Telegram and heartbeat outbox, event fan-out
   control/     operator commands: tunable parameters, pause, close, halt (Telegram)
 config/        one YAML per strategy, one risk YAML per strategy family, and
@@ -125,7 +126,8 @@ uv run ruff format .    format
 uv run mypy             types
 uv run python -m arb.main          run the live node (reads .env values from the environment)
 ARB_ENV=sandbox TRADING_ENABLED=true uv run python -m arb.main   run the validation node
-uv run python -m arb.cli migrate   apply database migrations
+uv run python -m arb.cli migrate   apply database migrations (DATABASE_PATH, else DATABASE_URL)
+uv run python -m arb.cli backfill  copy PostgreSQL history (DATABASE_URL) into DATABASE_PATH
 ```
 
 ## Git

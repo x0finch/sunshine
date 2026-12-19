@@ -11,9 +11,14 @@ and it runs against the live OKX account. Every deploy needs human approval.
 2. Create an API key with **trade** permission, **withdrawal off**, bound to the Fly
    egress IPs below.
 
-### Neon (PostgreSQL)
-Create a project in the Singapore region and copy the pooled connection string with
-`sslmode=require`. Migrations run automatically at startup.
+### Store (SQLite on a Fly volume)
+State and history live in `/data/sunshine.db` on the volume `sunshine_data`
+(`DATABASE_PATH`, set in `fly.live.toml`). The Deploy live workflow creates the volume
+if it is missing, and replaces a machine that has none; migrations run at startup.
+
+Fly snapshots the volume daily and keeps 30 days (`snapshot_retention`); a snapshot may
+miss the last hours. The app still accepts `DATABASE_URL` (PostgreSQL) when
+`DATABASE_PATH` is unset; that was the store until 2026-12.
 
 ### Telegram and heartbeats
 - Create a bot with BotFather; note the token and the chat id it should post to.
@@ -29,7 +34,7 @@ them before sending real orders.
 fly ips allocate-egress --app sunshine-live -r sin   # IPv4 + IPv6: whitelist both on the OKX key
 fly secrets set --app sunshine-live \
   OKX_API_KEY=... OKX_API_SECRET=... OKX_API_PASSPHRASE=... \
-  DATABASE_URL=... TELEGRAM_BOT_TOKEN=... TELEGRAM_CHAT_ID=... \
+  TELEGRAM_BOT_TOKEN=... TELEGRAM_CHAT_ID=... \
   HEARTBEAT_ALIVE_URL=... HEARTBEAT_DECISION_URL=...
 fly tokens create deploy --app sunshine-live          # -> FLY_API_TOKEN in the GitHub environment
 ```
@@ -38,6 +43,26 @@ fly tokens create deploy --app sunshine-live          # -> FLY_API_TOKEN in the 
 - Environment `live` with required reviewers, holding `FLY_API_TOKEN`. Never a repository
   secret.
 - Branch protection on `main` and `live`: require the CI check and code-owner review.
+
+### Copying the PostgreSQL history in
+
+The old Neon database holds the history from before the move: decisions, fills, equity
+snapshots, risk events, orders sent and the control log. Copy it into the running app's
+store once Neon answers again (a Free-plan project whose compute hours ran out refuses
+every connection until its next billing period, or until it is upgraded):
+
+```
+fly secrets set --app sunshine-live DATABASE_URL=...      # the Neon URL; restarts the app
+fly ssh console --app sunshine-live -C "python -m arb.runtime.start arb.cli backfill"
+fly secrets unset --app sunshine-live DATABASE_URL
+```
+
+`arb.runtime.start` runs the command as the app user, so it leaves no root-owned file on
+the volume. It prints, per table, the rows read, inserted and kept. Rows the app already
+wrote win (a decision day or snapshot time it holds is kept), and everything goes in one
+transaction or not at all. The control state (trading state, overrides, pauses, the
+parameters an open position was opened with) is not copied: the running app owns it. A
+second run of the same source is refused.
 
 ## Deploying
 Deploys follow branches; `main` deploys nothing.

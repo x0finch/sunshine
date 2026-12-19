@@ -53,9 +53,9 @@ from arb.runtime.host import OptionSellerHost
 from arb.runtime.okx_rest import CANDLE_PAGE, OkxRest
 from arb.runtime.poller import VenuePoller
 from arb.runtime.trend_advisor import TrendAdvisor
+from arb.store import postgres, sqlite
 from arb.store.memory import MemoryStore
 from arb.store.mirrored import MirroredStore
-from arb.store.postgres import PostgresStore, migrate
 from arb.strategies import sma_strike
 
 log = logging.getLogger(__name__)
@@ -136,18 +136,21 @@ def _build_node(
 def _build_store(
     runtime: Runtime, on_error: Callable[[str], None]
 ) -> tuple[Store, MirroredStore | None]:
-    if runtime.database_url is None:
+    durable: Store
+    if runtime.database_path is not None:
+        applied = sqlite.migrate(runtime.database_path)
+        durable = sqlite.SqliteStore(runtime.database_path)
+    elif runtime.database_url is not None:
+        applied = postgres.migrate(runtime.database_url)
+        durable = postgres.PostgresStore(runtime.database_url)
+    else:
         if os.environ.get("FLY_APP_NAME"):
-            raise RuntimeError("DATABASE_URL is required when running on Fly")
-        log.warning("no DATABASE_URL: state is kept in memory and lost on restart")
+            raise RuntimeError("DATABASE_PATH or DATABASE_URL is required when running on Fly")
+        log.warning("no database: state is kept in memory and lost on restart")
         return MemoryStore(), None
-    applied = migrate(runtime.database_url)
     if applied:
         log.info("applied migrations: %s", ", ".join(applied))
-    mirrored = MirroredStore(
-        PostgresStore(runtime.database_url),
-        on_error=on_error,
-    )
+    mirrored = MirroredStore(durable, on_error=on_error)
     mirrored.start(datetime.now(UTC).date())
     return mirrored, mirrored
 
