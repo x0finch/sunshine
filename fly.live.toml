@@ -14,6 +14,15 @@ kill_timeout = 60
 [env]
   ARB_ENV = "live"
   METRICS_PORT = "9091"
+  DATABASE_PATH = "/data/sunshine.db"
+
+# The store. Create it once before the first deploy with it (a human):
+#   fly volumes create sunshine_data --app sunshine-live --region sin --size 1
+# Fly snapshots it daily; kept 30 days here instead of the default 5.
+[mounts]
+  source = "sunshine_data"
+  destination = "/data"
+  snapshot_retention = 30
 
 # No [http_service] or [[services]]: the app is not reachable from the internet.
 [metrics]

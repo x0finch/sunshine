@@ -21,7 +21,9 @@ unverified until M0 runs on the demo account.
 
 1. **PostgreSQL is not the framework's cache backend.** The wheel's Postgres client has no
    TLS and aborts the process against an SSL-only server such as Neon. Our own tables
-   (decisions, fills, equity, risk events, trading state) live in Neon through `psycopg`;
+   (decisions, fills, equity, risk events, trading state) lived in Neon through `psycopg`,
+   and since 2026-12 live in SQLite on the app's Fly volume (Neon's Free plan suspends a
+   project once its compute hours run out, and then refuses every connection);
    framework state is rebuilt from venue reconciliation at every start. Revisit when the
    framework ships TLS.
 2. **"Halt" is our gate, not the framework's HALTED state** (see above). The framework

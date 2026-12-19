@@ -20,7 +20,8 @@ RUN uv sync --frozen
 ARG ARB_VERSION=dev
 ENV ARB_VERSION=$ARB_VERSION
 
-RUN useradd --system --uid 10001 arb
-USER arb
+# Starts as root only to hand the volume to this user; arb.runtime.start drops to it
+# before any application code runs.
+RUN useradd --system --uid 10001 --create-home arb
 
-CMD ["python", "-m", "arb.main"]
+CMD ["python", "-m", "arb.runtime.start"]
