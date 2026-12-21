@@ -7,7 +7,9 @@ hours share one price history, so 24 of 24 is far weaker evidence than it sounds
 Result: hourly stop and all filters together halve the drawdown (-12.0% against -23.1% on
 the whole period, smaller in both parts) and earn more overall (17.0% against 12.3% a
 year), all of it before 2023; since then they earn a little less (7.1% against 9.0%), and
-at the live 09:00 much less (8.3% against 17.5%). No single feature does this alone. The
+at the live 09:00 much less (8.3% against 17.5%). No single feature does this alone:
+the filters cut the 2021 drawdown (-17% to -12%) and the hourly stop the 2022 one (-20% to
+-12%). So the halving rests on two episodes, and other years barely change. The
 filters come from a rule fitted on the same years, so this still needs a forward test.
 
     uv run --with numpy python research/ma30_improve_live.py
