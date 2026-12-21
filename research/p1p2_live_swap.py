@@ -3,6 +3,10 @@
 The spread is measured by option price on Deribit's trades since 2024-11: the 09:00 hour
 for 4- to 21-day options, the Friday 16:00 hour for the butterfly's two-day ones.
 
+Result: over the whole period P1 earns about the same either way (36% and 37% a year) with
+a smaller drawdown on scheme 6 (-16% against -23%). The live rule's lead since 2023 (41%
+against 28%) is mostly its lucky 09:00: over all 24 hours the median is 30%.
+
     uv run --with numpy python research/p1p2_live_swap.py
 """
 

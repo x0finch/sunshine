@@ -5,9 +5,18 @@ maximum drawdown, then run it untouched on 2023-01 to 2026-12, against the live 
 spread is measured on Deribit's own trades since 2024-11 (how far from the mark takers sold
 and bought 4- to 21-day options near the money) and also run at three times that.
 
-Result: it does not hold up as an advantage. From 2023 the fitted rule draws down about as
-much as the live one and earns well under half as much; ranks before and after 2023 are
-nearly unrelated. The live rule's 09:00 check is also the luckiest of the 24 hours.
+Result: neither rule is clearly better. The fair comparison is the median over all 24
+check hours, because the live rule's 09:00 is the luckiest hour since 2023 (17.5% a year,
+-8.2%) and the fitted rule's hour was picked to match a chart:
+
+                 2020-02..2022-12    2023-01..2026-12
+    live         18.4%, -22.8%        9.0%, -12.0%
+    fitted       19.0%, -12.7%        6.4%,  -8.2%
+
+The fitted rule draws down less in both periods and earns less since 2023, so return over
+drawdown is about equal since then. Two cautions: its filters were fitted on the whole
+period, so neither column is a clean test of it; and among the 864 rules here, ranks
+before and after 2023 are nearly unrelated, so picking the best past rule does not work.
 
     uv run --with numpy python research/ma30_drawdown_check.py
 """
