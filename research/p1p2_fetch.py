@@ -3,6 +3,10 @@
 - One hour of Deribit BTC option trades from 16:00 UTC every Friday, the weekend
   butterfly's entry time (daily expiries, and so weekend ones, start 2020-02-07).
 - Deribit's daily delivery prices for btc_usd: the price options settle on at 08:00 UTC.
+- Hourly DVOL from 2023-06, for the trend leg's volatility rank.
+
+The venue's public history now serves option trades only from 2024-11-21: earlier
+hours come back empty, by currency or by instrument, with or without `include_old`.
 
     uv run python research/p1p2_fetch.py 2020-02-07 2026-12-18
 """
@@ -23,6 +27,7 @@ CACHE = HERE / ".cache"
 FRIDAY = CACHE / "fri16"
 TRADES = "https://history.deribit.com/api/v2/public/get_last_trades_by_currency_and_time?"
 DELIVERY = "https://www.deribit.com/api/v2/public/get_delivery_prices?"
+VOLATILITY = "https://www.deribit.com/api/v2/public/get_volatility_index_data?"
 ENTRY_HOUR = 16
 WINDOW_MS = 3_600_000
 MAX_PAGES = 6
@@ -90,9 +95,31 @@ def fetch_delivery() -> None:
     target.write_text(json.dumps({r["date"]: r["delivery_price"] for r in rows}))
 
 
+def fetch_dvol(first: dt.date, last: dt.date) -> None:
+    """Hourly closes of Deribit's BTC volatility index (DVOL), keyed by hour in ms.
+
+    The service's trend advisor ranks DVOL at 09:00; the venue pages it newest first.
+    """
+    target = CACHE / "dvol_btc.json"
+    start = int(dt.datetime.combine(first, dt.time(), dt.UTC).timestamp() * 1000)
+    end = int(dt.datetime.combine(last, dt.time(23), dt.UTC).timestamp() * 1000)
+    rows: dict[int, float] = {}
+    while end > start:
+        query = urllib.parse.urlencode(
+            {"currency": "BTC", "start_timestamp": start, "end_timestamp": end, "resolution": 3600}
+        )
+        page = get(VOLATILITY + query)
+        rows.update({ts: close for ts, _o, _h, _l, close in page["data"]})
+        if not page["continuation"] or not page["data"]:
+            break
+        end = page["continuation"]
+    target.write_text(json.dumps(rows))
+
+
 if __name__ == "__main__":
     FRIDAY.mkdir(parents=True, exist_ok=True)
     fetch_delivery()
+    fetch_dvol(dt.date(2023, 6, 1), dt.date.fromisoformat(sys.argv[2]) + dt.timedelta(days=2))
     first, last = dt.date.fromisoformat(sys.argv[1]), dt.date.fromisoformat(sys.argv[2])
     fridays = [first + dt.timedelta(days=i) for i in range(0, (last - first).days + 1, 7)]
     assert all(d.weekday() == 4 for d in fridays)
