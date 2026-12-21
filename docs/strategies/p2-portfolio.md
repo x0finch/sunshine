@@ -51,6 +51,17 @@ hourly. A year / max drawdown:
 | Leg A alone | 21.6 / -10.5 | 4.8 / -9.1 | 11.6 / -10.5 |
 | Leg B alone | 9.3 / -18.7 | 12.6 / -7.0 | 11.2 / -18.7 |
 
+**Other rules for leg A**, full size, median of 24 check hours (`research/p2_account_legs.py`;
+improved = the live 14-day rule with scheme 6's hourly stop and filters):
+
+| P2 with | 2020-02..2022-12 | 2023-01..2026-12 | Whole | Leg A alone since 2023 |
+|---|---|---|---|---|
+| Scheme 6 | 24.5 / -24.1 | 30.4 / -10.3 | 28.1 / -24.1 | 4.2 / -9.7 |
+| Improved | 37.9 / -17.3 | 31.4 / -11.9 | 34.5 / -17.3 | 5.1 / -10.4 |
+| Live rule | 24.4 / -27.8 | 33.8 / -14.1 | 29.2 / -27.8 | 7.1 / -13.7 |
+
+The improved rule's lead is all from before 2023; since then the three are close.
+
 ## 3. What an independent review found
 
 - **Drawdown was understated.** On 2021-04-18 BTC fell from 58,909 to 49,288 within an hour.

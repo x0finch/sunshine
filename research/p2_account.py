@@ -103,9 +103,11 @@ def listed(m: Market, day, at: int):
     return [k for k, created in m.listed.get(day, []) if created <= at]
 
 
-def run(m, signals, fill, settle_fee=0.0002, scale=FULL, hour=0, trend_hour=9, log=None):
+def run(
+    m, signals, fill, settle_fee=0.0002, scale=FULL, hour=0, trend_hour=9, log=None, rule=FITTED
+):
     """Hourly equity. `signals` maps a day to (put, (expiry, strike, price)) of the trend leg."""
-    book, marks, rule = Account(m, fill, settle_fee), [], FITTED
+    book, marks = Account(m, fill, settle_fee), []
     target, first, last = rule["tenor"]
     for day in DAYS:
         for h in range(24):
@@ -115,7 +117,8 @@ def run(m, signals, fill, settle_fee=0.0002, scale=FULL, hour=0, trend_hour=9, l
             short = next((p for p in book.held if p["leg"] == "ma"), None)
             if short and short["opened"] < at <= short["expiry"] - 2 * HOUR:
                 strike, put = short["strike"], short["put"]
-                if spot <= strike if put else spot >= strike:
+                due = rule["hourly_stop"] or h == hour
+                if due and (spot <= strike if put else spot >= strike):
                     price = m.price(short["expiry"], at, strike, put, spot)
                     paid = fill(payoff(strike, put, spot) if price is None else price, False, False)
                     book.cash += short["qty"] * paid - abs(short["qty"]) * fee(paid)
@@ -124,17 +127,19 @@ def run(m, signals, fill, settle_fee=0.0002, scale=FULL, hour=0, trend_hour=9, l
             if h == hour and not short and day < DAYS[-1] and scale[0]:
                 average = sum(m.spot[ms(day - i * DAY, h)] for i in range(30)) / 30
                 put = spot > average
-                near = rule["near"] <= abs(spot / average - 1) <= rule["far"]
+                near = rule.get("near", 0) <= abs(spot / average - 1) <= rule.get("far", 9)
                 tenors = sorted(range(first, last + 1), key=lambda a: (abs(a - target), a))
                 for ahead in tenors if near else []:
                     strikes = listed(m, day + ahead * DAY, at)
+                    if not rule["nearest"]:
+                        strikes = [k for k in strikes if (k < spot if put else k > spot)]
                     if not strikes:
                         continue
                     strike = min(strikes, key=lambda k: abs(k - average))
                     expiry = ms(day + ahead * DAY, 8)
                     price = m.price(expiry, at, strike, put, spot)
                     if price is not None:
-                        if price >= rule["least"]:
+                        if price >= rule.get("least", 0):
                             qty = -scale[0] * book.equity(at, spot)
                             book.open("ma", expiry, strike, put, price, at, qty=qty)
                         break
