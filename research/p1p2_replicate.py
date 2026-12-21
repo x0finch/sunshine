@@ -160,12 +160,25 @@ class Market:
 
 
 def ma30(
-    m: Market, days, tenor, hour, average_hour, hourly_stop, nearest, near=0.0, far=9.0, least=0.0
+    m: Market,
+    days,
+    tenor,
+    hour,
+    average_hour,
+    hourly_stop,
+    nearest,
+    near=0.0,
+    far=9.0,
+    least=0.0,
+    sell=lambda price: price,
+    buy=lambda price: price,
+    stop_delay=0,
 ):
     """Sell the option struck at the 30-day average; buy it back when spot reaches the strike.
 
     No new trade when spot is closer to the average than `near` or further than `far`, or
-    for a premium under `least`. `nearest` lets the strike be slightly in the money."""
+    for a premium under `least`. `nearest` lets the strike be slightly in the money. `sell`
+    and `buy` turn a mid price into a fill; `stop_delay` fills a stop that many hours late."""
     target, first, last = tenor
     equity, held, marks = 1.0, None, []
     for day in days:
@@ -184,8 +197,10 @@ def ma30(
             for at in checks if hourly_stop else [now] if expiry > now else []:
                 price = m.spot.get(at, spot)
                 if crossed(price):
-                    cost = m.price(expiry, at, strike, put, price)
-                    cost = payoff(strike, put, price) if cost is None else cost
+                    done = min(at + stop_delay * HOUR, expiry - 2 * HOUR)
+                    price = m.spot.get(done, price)
+                    cost = m.price(expiry, done, strike, put, price)
+                    cost = buy(payoff(strike, put, price) if cost is None else cost)
                     equity += credit - qty * (cost + fee(cost))
                     held = None
                     break
@@ -207,7 +222,8 @@ def ma30(
                 price = m.price(expiry, now, strike, put, spot)
                 if price is not None:
                     if price >= least:
-                        held = (expiry, strike, put, equity, equity * (price - fee(price)), now)
+                        got = sell(price)
+                        held = (expiry, strike, put, equity, equity * (got - fee(got)), now)
                     break
         value = equity
         if held:
