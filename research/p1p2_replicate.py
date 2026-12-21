@@ -232,7 +232,7 @@ def ma30(
     return np.diff(np.r_[1.0, marks]) / np.r_[1.0, marks][:-1]
 
 
-def fly(m: Market, days, wing: float):
+def fly(m: Market, days, wing: float, sell=lambda price: price, buy=lambda price: price):
     """Friday 16:00 UTC: sell the at-the-money call and put, buy both wings, to Sunday 08:00.
     Notional is the equity on each leg; the result is booked on Sunday."""
     out = np.zeros(len(days))
@@ -253,11 +253,14 @@ def fly(m: Market, days, wing: float):
         for strike, put, sold in ((body, 0, 1), (body, 1, 1), (above, 0, -1), (below, 1, -1)):
             vol = float(np.interp(strike, *smile))
             price = bs(spot, strike, (expiry - now) / YEAR, vol, bool(put)) / spot
-            out[i + 2] += sold * (price - payoff(strike, bool(put), settled)) - fee(price)
+            filled = sell(price) if sold > 0 else buy(price)
+            out[i + 2] += sold * (filled - payoff(strike, bool(put), settled)) - fee(filled)
     return out
 
 
-def trend(m: Market, days, kind: str, hour: int, budget=0.05, rank_below=0.38):
+def trend(
+    m: Market, days, kind: str, hour: int, budget=0.05, rank_below=0.38, buy=lambda price: price
+):
     """Buy the ~14-day 0.40-delta option on a 6/60 cross while volatility ranks low."""
     dvol = {int(k): v for k, v in json.loads((CACHE / "dvol_btc.json").read_text()).items()}
     first = dt.date(2018, 10, 2)
@@ -294,6 +297,7 @@ def trend(m: Market, days, kind: str, hour: int, budget=0.05, rank_below=0.38):
                 chosen = pick_long(m, day, now, spot, put)
                 if chosen:
                     expiry, strike, price = chosen
+                    price = buy(price)
                     held.append((expiry, strike, put, budget * equity / (price + fee(price))))
                     equity -= budget * equity
         marks.append(equity + sum(p[3] * (m.price(*p[:1], now, *p[1:3], spot) or 0) for p in held))
