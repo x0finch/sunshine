@@ -3,10 +3,10 @@
 - One hour of Deribit BTC option trades from 16:00 UTC every Friday, the weekend
   butterfly's entry time (daily expiries, and so weekend ones, start 2020-02-07).
 - Deribit's daily delivery prices for btc_usd: the price options settle on at 08:00 UTC.
-- Hourly DVOL from 2023-06, for the trend leg's volatility rank.
+- Hourly DVOL from 2021-03, for the trend leg's volatility rank.
 
-The venue's public history now serves option trades only from 2024-11-21: earlier
-hours come back empty, by currency or by instrument, with or without `include_old`.
+The venue's trade history now starts at 2024-11-21; older option prices come from the
+chart endpoint instead (`p1p2_fetch_candles.py`).
 
     uv run python research/p1p2_fetch.py 2020-02-07 2026-12-18
 """
@@ -119,7 +119,7 @@ def fetch_dvol(first: dt.date, last: dt.date) -> None:
 if __name__ == "__main__":
     FRIDAY.mkdir(parents=True, exist_ok=True)
     fetch_delivery()
-    fetch_dvol(dt.date(2023, 6, 1), dt.date.fromisoformat(sys.argv[2]) + dt.timedelta(days=2))
+    fetch_dvol(dt.date(2021, 3, 20), dt.date.fromisoformat(sys.argv[2]) + dt.timedelta(days=2))
     first, last = dt.date.fromisoformat(sys.argv[1]), dt.date.fromisoformat(sys.argv[2])
     fridays = [first + dt.timedelta(days=i) for i in range(0, (last - first).days + 1, 7)]
     assert all(d.weekday() == 4 for d in fridays)
