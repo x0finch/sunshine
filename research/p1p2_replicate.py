@@ -173,12 +173,14 @@ def ma30(
     sell=lambda price: price,
     buy=lambda price: price,
     stop_delay=0,
+    stops=None,
 ):
     """Sell the option struck at the 30-day average; buy it back when spot reaches the strike.
 
     No new trade when spot is closer to the average than `near` or further than `far`, or
     for a premium under `least`. `nearest` lets the strike be slightly in the money. `sell`
-    and `buy` turn a mid price into a fill; `stop_delay` fills a stop that many hours late."""
+    and `buy` turn a mid price into a fill; `stop_delay` fills a stop that many hours late;
+    `stops` collects (time, strike, put, expiry) of every stop."""
     target, first, last = tenor
     equity, held, marks = 1.0, None, []
     for day in days:
@@ -197,6 +199,8 @@ def ma30(
             for at in checks if hourly_stop else [now] if expiry > now else []:
                 price = m.spot.get(at, spot)
                 if crossed(price):
+                    if stops is not None:
+                        stops.append((at, strike, put, expiry))
                     done = min(at + stop_delay * HOUR, expiry - 2 * HOUR)
                     price = m.spot.get(done, price)
                     cost = m.price(expiry, done, strike, put, price)
