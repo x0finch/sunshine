@@ -1,0 +1,102 @@
+days 327 2023-01-06 2026-12-18 events 1047
+== 2023 2024
+body open  n  104 listed 78 two-sided 76 | assumed 0.00059 | half mean 0.00069 med 0.00075 p90 0.00112 max 0.0023 | total cost vs model mid mean +0.00096 med +0.00092 | mid bias +0.00023 | top size med 520 min 1 | 10BTC extra 0.00019 short 0
+wing open  n  104 listed 85 two-sided 56 | assumed 0.00013 | half mean 0.00037 med 0.00027 p90 0.00075 max 0.0010 | total cost vs model mid mean +0.00038 med +0.00034 | mid bias +0.00000 | top size med 1045 min 1 | 10BTC extra 0.00007 short 0
+ma   open  n   31 listed 29 two-sided 27 | assumed 0.00046 | half mean 0.00052 med 0.00050 p90 0.00100 max 0.0012 | total cost vs model mid mean +0.00057 med +0.00037 | mid bias +0.00001 | top size med 666 min 2 | 10BTC extra 0.00015 short 0
+ma   stop  n   11 listed 11 two-sided 11 | assumed 0.00050 | half mean 0.00164 med 0.00075 p90 0.00250 max 0.0093 | total cost vs model mid mean +0.00182 med +0.00099 | mid bias +0.00018 | top size med 1303 min 180 | 10BTC extra 0.00012 short 1
+trendopen  n   13 listed 12 two-sided 11 | assumed 0.00050 | half mean 0.00050 med 0.00050 p90 0.00075 max 0.0010 | total cost vs model mid mean -0.00032 med +0.00036 | mid bias -0.00102 | top size med 168 min 1 | 10BTC extra 0.00011 short 0
+== 2024 2025
+body open  n   92 listed 92 two-sided 92 | assumed 0.00059 | half mean 0.00039 med 0.00050 p90 0.00050 max 0.0008 | total cost vs model mid mean +0.00071 med +0.00075 | mid bias +0.00029 | top size med 1253 min 5 | 10BTC extra 0.00017 short 0
+wing open  n   92 listed 84 two-sided 76 | assumed 0.00013 | half mean 0.00011 med 0.00010 p90 0.00020 max 0.0005 | total cost vs model mid mean +0.00007 med +0.00008 | mid bias -0.00005 | top size med 550 min 1 | 10BTC extra 0.00006 short 1
+ma   open  n   34 listed 32 two-sided 32 | assumed 0.00049 | half mean 0.00030 med 0.00025 p90 0.00050 max 0.0005 | total cost vs model mid mean +0.00049 med +0.00053 | mid bias +0.00019 | top size med 2157 min 79 | 10BTC extra 0.00010 short 0
+ma   stop  n   19 listed 18 two-sided 17 | assumed 0.00050 | half mean 0.00049 med 0.00050 p90 0.00075 max 0.0010 | total cost vs model mid mean +0.00013 med +0.00009 | mid bias -0.00036 | top size med 1644 min 131 | 10BTC extra 0.00008 short 1
+trendopen  n    2 listed 2 two-sided 2 | assumed 0.00050 | half mean 0.00025 med 0.00025 p90 0.00025 max 0.0003 | total cost vs model mid mean +0.00014 med +0.00014 | mid bias -0.00019 | top size med 1948 min 66 | 10BTC extra 0.00015 short 0
+== 2025 2026
+body open  n  104 listed 104 two-sided 104 | assumed 0.00057 | half mean 0.00030 med 0.00025 p90 0.00050 max 0.0005 | total cost vs model mid mean +0.00062 med +0.00062 | mid bias +0.00031 | top size med 2038 min 20 | 10BTC extra 0.00008 short 0
+wing open  n  104 listed 98 two-sided 90 | assumed 0.00012 | half mean 0.00006 med 0.00005 p90 0.00010 max 0.0003 | total cost vs model mid mean -0.00008 med -0.00006 | mid bias -0.00015 | top size med 857 min 2 | 10BTC extra 0.00003 short 0
+ma   open  n   43 listed 40 two-sided 39 | assumed 0.00049 | half mean 0.00027 med 0.00025 p90 0.00025 max 0.0005 | total cost vs model mid mean +0.00062 med +0.00064 | mid bias +0.00034 | top size med 2523 min 2 | 10BTC extra 0.00009 short 0
+ma   stop  n   29 listed 29 two-sided 29 | assumed 0.00050 | half mean 0.00035 med 0.00025 p90 0.00050 max 0.0008 | total cost vs model mid mean -0.00010 med -0.00012 | mid bias -0.00046 | top size med 1815 min 50 | 10BTC extra 0.00013 short 0
+trendopen  n    8 listed 6 two-sided 6 | assumed 0.00050 | half mean 0.00029 med 0.00025 p90 0.00038 max 0.0005 | total cost vs model mid mean -0.00010 med -0.00024 | mid bias -0.00044 | top size med 2588 min 50 | 10BTC extra 0.00010 short 0
+== 2026 2027
+body open  n  102 listed 102 two-sided 102 | assumed 0.00054 | half mean 0.00028 med 0.00025 p90 0.00050 max 0.0007 | total cost vs model mid mean +0.00043 med +0.00036 | mid bias +0.00015 | top size med 1572 min 10 | 10BTC extra 0.00006 short 0
+wing open  n  102 listed 97 two-sided 80 | assumed 0.00013 | half mean 0.00007 med 0.00005 p90 0.00010 max 0.0003 | total cost vs model mid mean -0.00011 med -0.00006 | mid bias -0.00018 | top size med 1932 min 29 | 10BTC extra 0.00001 short 1
+ma   open  n   32 listed 30 two-sided 30 | assumed 0.00045 | half mean 0.00023 med 0.00025 p90 0.00025 max 0.0005 | total cost vs model mid mean +0.00060 med +0.00049 | mid bias +0.00037 | top size med 4084 min 92 | 10BTC extra 0.00004 short 0
+ma   stop  n   16 listed 16 two-sided 16 | assumed 0.00050 | half mean 0.00039 med 0.00025 p90 0.00050 max 0.0015 | total cost vs model mid mean -0.00013 med +0.00002 | mid bias -0.00054 | top size med 3092 min 58 | 10BTC extra 0.00003 short 0
+trendopen  n    5 listed 5 two-sided 5 | assumed 0.00050 | half mean 0.00030 med 0.00025 p90 0.00040 max 0.0005 | total cost vs model mid mean -0.00060 med -0.00092 | mid bias -0.00090 | top size med 383 min 291 | 10BTC extra 0.00020 short 0
+== 2023 2027
+body open  n  402 listed 376 two-sided 374 | assumed 0.00057 | half mean 0.00039 med 0.00025 p90 0.00075 max 0.0023 | total cost vs model mid mean +0.00066 med +0.00061 | mid bias +0.00025 | top size med 1278 min 1 | 10BTC extra 0.00012 short 0
+wing open  n  402 listed 364 two-sided 302 | assumed 0.00012 | half mean 0.00013 med 0.00005 p90 0.00025 max 0.0010 | total cost vs model mid mean +0.00004 med -0.00000 | mid bias -0.00010 | top size med 1014 min 1 | 10BTC extra 0.00004 short 2
+ma   open  n  140 listed 131 two-sided 128 | assumed 0.00047 | half mean 0.00032 med 0.00025 p90 0.00050 max 0.0012 | total cost vs model mid mean +0.00057 med +0.00050 | mid bias +0.00024 | top size med 2177 min 2 | 10BTC extra 0.00009 short 0
+ma   stop  n   75 listed 74 two-sided 73 | assumed 0.00050 | half mean 0.00059 med 0.00050 p90 0.00075 max 0.0093 | total cost vs model mid mean +0.00023 med +0.00003 | mid bias -0.00036 | top size med 2100 min 50 | 10BTC extra 0.00010 short 2
+trendopen  n   28 listed 25 two-sided 24 | assumed 0.00050 | half mean 0.00039 med 0.00025 p90 0.00068 max 0.0010 | total cost vs model mid mean -0.00029 med +0.00014 | mid bias -0.00078 | top size med 1428 min 1 | 10BTC extra 0.00013 short 0
+coded                                 37.0 / -17.2 |   32.9 / -11.2 |   34.6 / -17.2
+coded, OKX fee rules                  39.1 / -17.0 |   35.0 / -11.1 |   36.7 / -17.0
+2023+ real book px n=955              39.1 / -17.0 |    9.2 / -58.2 |   21.0 / -58.2
+  only fly real                       39.1 / -17.0 |    8.7 / -58.2 |   20.6 / -58.2
+  only ma real                        39.1 / -17.0 |   35.3 / -11.2 |   36.9 / -17.0
+  only trend real                     39.1 / -17.0 |   35.4 / -11.1 |   37.0 / -17.0
+  ma alone                            27.7 / -13.7 |    6.5 /  -8.4 |   15.0 / -13.7
+  fly alone                           11.0 / -18.1 |   -7.9 / -59.6 |   -0.4 / -59.6
+  trend alone                         -1.8 /  -5.5 |   11.5 /  -6.2 |    5.7 /  -6.2
+2023+ real book px1m n=901            39.1 / -17.0 |   34.6 / -11.8 |   36.5 / -17.0
+2023+ real book px5m n=901            39.1 / -17.0 |   35.7 / -11.9 |   37.2 / -17.0
+2023+ real book px30m n=225           39.1 / -17.0 |   35.8 / -11.0 |   37.2 / -17.0
+2023+ real book px60m n=901           39.1 / -17.0 |   32.0 / -11.3 |   35.0 / -17.0
+model mid +- real half spread         39.1 / -17.0 |   37.9 / -11.1 |   38.4 / -17.0
+2023a weekends 26 four legs priced 17 credit: model mid 0.01992, coded 0.01846, OKX book 0.01627
+2023b weekends 26 four legs priced 9 credit: model mid 0.01825, coded 0.01690, OKX book 0.01638
+2024a weekends 24 four legs priced 15 credit: model mid 0.02047, coded 0.01904, OKX book 0.01938
+2024b weekends 22 four legs priced 16 credit: model mid 0.02069, coded 0.01926, OKX book 0.01933
+2025a weekends 26 four legs priced 23 credit: model mid 0.01816, coded 0.01679, OKX book 0.01687
+2025b weekends 26 four legs priced 23 credit: model mid 0.01522, coded 0.01384, OKX book 0.01428
+2026a weekends 26 four legs priced 24 credit: model mid 0.01580, coded 0.01444, OKX book 0.01492
+2026b weekends 25 four legs priced 22 credit: model mid 0.01437, coded 0.01306, OKX book 0.01397
+no price 2023-01-06 body open 16750.0 0.0091 listed False
+no price 2023-01-06 body open 16750.0 0.0039 listed False
+no price 2023-01-13 body open 19250.0 0.0129 listed False
+no price 2023-01-13 body open 19250.0 0.0115 listed False
+no price 2023-04-21 ma open 28500.0 0.0308 listed True
+no price 2023-04-28 ma open 28500.0 0.0258 listed False
+no price 2023-05-30 trend open 28500.0 0.0264 listed True
+no price 2023-06-09 body open 26500.0 0.0076 listed True
+no price 2023-06-09 body open 26500.0 0.0078 listed True
+no price 2023-06-16 body open 25750.0 0.0123 listed False
+no price 2023-06-16 body open 25750.0 0.0092 listed False
+no price 2023-06-21 trend open 28500.0 0.0454 listed False
+no price 2023-07-07 ma open 28500.0 0.0116 listed False
+no price 2023-07-07 body open 30500.0 0.0072 listed False
+no price 2023-07-07 body open 30500.0 0.0101 listed False
+no price 2023-07-14 body open 31250.0 0.0097 listed False
+no price 2023-07-14 body open 31250.0 0.0091 listed False
+no price 2023-08-04 body open 29250.0 0.006 listed False
+no price 2023-08-04 body open 29250.0 0.0053 listed False
+no price 2023-08-11 body open 29250.0 0.008 listed False
+no price 2023-08-11 body open 29250.0 0.0042 listed False
+no price 2023-09-01 body open 25750.0 0.0081 listed False
+no price 2023-09-01 body open 25750.0 0.006 listed False
+no price 2023-09-08 body open 25750.0 0.0085 listed False
+no price 2023-09-08 body open 25750.0 0.0051 listed False
+no price 2023-09-15 body open 26250.0 0.0086 listed False
+no price 2023-09-15 body open 26250.0 0.0058 listed False
+no price 2023-09-22 body open 26750.0 0.0038 listed False
+no price 2023-09-22 body open 26750.0 0.0077 listed False
+no price 2023-10-13 body open 26750.0 0.0075 listed False
+no price 2023-10-13 body open 26750.0 0.0091 listed False
+no price 2023-11-03 body open 34750.0 0.0111 listed False
+no price 2023-11-03 body open 34750.0 0.0097 listed False
+no price 2023-12-08 ma open 38000.0 0.0043 listed True
+widest stops 2023-03-03 0.0178 0.0105 0.029 0.009250000000000001 {'1m': 0.029000000000000005, '5m': 0.0165, '30m': 0.009, '60m': 0.011}
+widest stops 2023-05-03 0.0423 0.042 0.047 0.0024999999999999988 {'1m': 0.047, '5m': 0.046, '30m': 0.0535, '60m': 0.0455}
+widest stops 2026-04-07 0.0308 0.027 0.03 0.0014999999999999996 {'1m': 0.0305, '5m': 0.0285, '30m': 0.043, '60m': 0.0345}
+widest stops 2023-04-21 0.0277 0.0265 0.0285 0.0010000000000000009 {'1m': 0.028000000000000004, '5m': 0.028000000000000004, '30m': 0.0295, '60m': 0.024}
+widest stops 2024-04-12 0.06 0.059 0.061 0.0010000000000000009 {'1m': 0.061500000000000006, '5m': 0.0605, '30m': 0.0575, '60m': 0.05600000000000001}
+widest stops 2023-01-08 0.0142 0.012 0.014 0.001 {'1m': 0.014000000000000002, '5m': 0.013000000000000001, '30m': 0.0115, '60m': 0.012}
+widest stops 2023-05-06 0.0352 0.0345 0.0365 0.0009999999999999974 {'1m': 0.0365, '5m': 0.037, '30m': 0.0435, '60m': 0.0435}
+widest stops 2023-04-26 0.0351 0.033 0.0345 0.0007500000000000007 {'1m': 0.034, '5m': 0.034, '30m': 0.036, '60m': 0.039}
+stop slippage after 1m mean 0.00031 p90 0.00120 max 0.00229 73
+stop slippage after 5m mean -0.00006 p90 0.00150 max 0.00775 73
+stop slippage after 30m mean 0.00017 p90 0.00340 max 0.01950 73
+stop slippage after 60m mean 0.00049 p90 0.00545 max 0.01200 73
+butterfly credit change after 1m mean 0.00002 p10 -0.00050 min -0.00132 117
+butterfly credit change after 5m mean -0.00006 p10 -0.00062 min -0.00450 117
+butterfly credit change after 60m mean -0.00033 p10 -0.00150 min -0.00441 117

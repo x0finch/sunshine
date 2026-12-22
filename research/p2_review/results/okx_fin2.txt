@@ -1,0 +1,26 @@
+rejected quotes [('2023-01-27', 'wing', 0.572, 0.0016)]
+weekends since 2023 207 missing a leg at that strike 52 archive day missing 6 Counter({'2023': 26, '2024': 15, '2025': 6, '2026': 5})
+A coded                               37.0 / -17.2 |   32.9 / -11.2 |   34.6 / -17.2
+B OKX fees                            39.1 / -17.0 |   35.0 / -11.1 |   36.7 / -17.0
+C coded fees, real books              37.0 / -17.2 |   32.8 / -11.5 |   34.5 / -17.2
+D OKX fees, real books 16:00:00       39.1 / -17.0 |   34.9 / -11.4 |   36.7 / -17.0
+E D, skip weekends lacking a quote    39.1 / -17.0 |   28.9 / -11.4 |   33.1 / -17.0
+F D + 2020-22 and gaps at 2023 cost   27.7 / -18.1 |   33.7 / -11.5 |   31.1 / -18.1
+F with coded fees                     25.7 / -18.3 |   31.6 / -11.6 |   29.1 / -18.3
+G F, no fly before 24 Jul 2020        26.1 / -18.1 |   33.7 / -11.5 |   30.4 / -18.1
+H G and skip weekends lacking quote   26.1 / -18.1 |   28.5 / -11.5 |   27.5 / -18.1
+I G, 2020-22 costs doubled             5.2 / -28.2 |   31.2 / -11.7 |   19.6 / -28.2
+G half size                           12.7 /  -9.4 |   16.0 /  -5.9 |   14.6 /  -9.4
+   G ma                               25.8 / -14.2 |    6.4 /  -8.5 |   14.2 / -14.2
+   G fly                               2.1 / -20.6 |   12.9 /  -6.7 |    8.2 / -20.6
+   G trend                            -1.9 /  -5.6 |   11.5 /  -6.2 |    5.7 /  -6.2
+inhour G (-0.19830098658867978, '2022-03-10 13:00', -0.0210854937719841)
+2023 fly legs unlisted at that strike 45 of 208 ; ma unlisted 2 ; both body legs unlisted weekends 13
+2024 fly legs unlisted at that strike 8 of 184 ; ma unlisted 2 ; both body legs unlisted weekends 0
+2025 fly legs unlisted at that strike 6 of 208 ; ma unlisted 3 ; both body legs unlisted weekends 0
+2026 fly legs unlisted at that strike 5 of 204 ; ma unlisted 2 ; both body legs unlisted weekends 0
+unlisted: expiry itself missing 0 of 76
+body 26 nearest OKX strike off by: median 0.19% max 0.33%
+wing 38 nearest OKX strike off by: median 0.71% max 1.49%
+ma 9 nearest OKX strike off by: median 1.01% max 1.75%
+trend 3 nearest OKX strike off by: median 1.05% max 1.75%

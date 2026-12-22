@@ -1,0 +1,107 @@
+DELTA HEDGED (hourly, free hedge), % of notional, sum by year: raw | hedged net of option costs
+ma all raw 99.9 (t 3.28) hedged -23.1 (t -1.79) hedged before entry cost -3.2
+   2020-2020: n 30 raw +32.3 (se 9.7) | hedged -0.5 (se 7.1) | before entry cost +1.8
+   2021-2021: n 41 raw +37.8 (se 16.9) | hedged -3.3 (se 6.8) | before entry cost +0.0
+   2022-2022: n 41 raw +3.8 (se 14.0) | hedged -2.6 (se 5.7) | before entry cost +0.6
+   2023-2023: n 31 raw +10.7 (se 7.7) | hedged -4.5 (se 3.2) | before entry cost -2.1
+   2024-2024: n 39 raw +14.3 (se 11.9) | hedged -3.1 (se 3.2) | before entry cost -0.0
+   2025-2025: n 43 raw +0.1 (se 9.4) | hedged -6.6 (se 3.3) | before entry cost -3.2
+   2026-2026: n 32 raw +1.0 (se 6.7) | hedged -2.7 (se 2.9) | before entry cost -0.4
+   2020-2022: n 112 raw +73.8 (se 24.2) | hedged -6.3 (se 11.3) | before entry cost +2.5
+   2023-2024: n 70 raw +25.0 (se 14.1) | hedged -7.5 (se 4.5) | before entry cost -2.2
+   2025-2026: n 75 raw +1.1 (se 11.5) | hedged -9.3 (se 4.4) | before entry cost -3.5
+fly all raw 75.7 (t 3.16) hedged 53.6 (t 4.22) hedged before entry cost 144.3
+   2020-2020: n 47 raw +10.9 (se 8.8) | hedged +7.4 (se 5.6) | before entry cost +20.3
+   2021-2021: n 53 raw +8.5 (se 11.9) | hedged +6.6 (se 6.0) | before entry cost +23.9
+   2022-2022: n 52 raw +8.4 (se 10.3) | hedged +12.2 (se 5.5) | before entry cost +25.9
+   2023-2023: n 52 raw +20.7 (se 6.8) | hedged +12.6 (se 3.9) | before entry cost +24.5
+   2024-2024: n 52 raw +12.4 (se 9.5) | hedged +14.0 (se 4.5) | before entry cost +26.5
+   2025-2025: n 52 raw +15.1 (se 7.3) | hedged +5.8 (se 3.1) | before entry cost +17.2
+   2026-2026: n 51 raw -0.1 (se 7.9) | hedged -5.0 (se 4.0) | before entry cost +5.9
+   2020-2022: n 152 raw +27.7 (se 18.0) | hedged +26.2 (se 9.8) | before entry cost +70.1
+   2023-2024: n 104 raw +33.1 (se 11.7) | hedged +26.6 (se 5.9) | before entry cost +51.0
+   2025-2026: n 103 raw +14.9 (se 10.8) | hedged +0.9 (se 5.2) | before entry cost +23.2
+trend all raw 42.1 (t 2.07) hedged 3.9 (t 1.18) hedged before entry cost 5.2
+   2020-2020: n 6 raw -1.3 (se 4.3) | hedged -1.6 (se 0.4) | before entry cost -1.4
+   2022-2022: n 4 raw -4.0 (se 0.0) | hedged -0.4 (se 1.1) | before entry cost -0.3
+   2023-2023: n 13 raw +19.7 (se 12.8) | hedged +5.0 (se 2.4) | before entry cost +5.5
+   2025-2025: n 8 raw +2.7 (se 7.3) | hedged -0.7 (se 1.0) | before entry cost -0.4
+   2026-2026: n 5 raw +23.7 (se 10.3) | hedged +2.1 (se 0.9) | before entry cost +2.2
+   2020-2022: n 10 raw -5.3 (se 4.3) | hedged -2.1 (se 1.1) | before entry cost -1.8
+   2023-2024: n 15 raw +21.1 (se 13.0) | hedged +4.6 (se 2.5) | before entry cost +5.2
+   2025-2026: n 13 raw +26.4 (se 14.3) | hedged +1.4 (se 1.5) | before entry cost +1.9
+
+VOL PREMIUM: 14-day ATM (weekly, Fri 09:00) and weekend ATM (Fri 16:00 -> Sun 08:00)
+  14d 2020-2020: n 45 IV 62.4 RV 68.4 IV-RV -6.1 (se 9.1) IV>RV 53% straddle kept -1.61% of notional per 14d, premium 9.8
+  14d 2021-2021: n 51 IV 86.1 RV 80.3 IV-RV +5.7 (se 5.3) IV>RV 71% straddle kept +1.28% of notional per 14d, premium 13.5
+  14d 2022-2022: n 52 IV 61.5 RV 60.3 IV-RV +1.2 (se 4.2) IV>RV 67% straddle kept +1.34% of notional per 14d, premium 9.6
+  14d 2023-2023: n 52 IV 43.9 RV 42.7 IV-RV +1.2 (se 2.2) IV>RV 54% straddle kept +0.05% of notional per 14d, premium 6.9
+  14d 2024-2024: n 52 IV 54.7 RV 51.3 IV-RV +3.4 (se 2.1) IV>RV 71% straddle kept +0.46% of notional per 14d, premium 8.5
+  14d 2025-2025: n 52 IV 43.2 RV 42.6 IV-RV +0.6 (se 2.1) IV>RV 58% straddle kept +0.76% of notional per 14d, premium 6.7
+  14d 2026-2026: n 49 IV 41.5 RV 44.8 IV-RV -3.3 (se 2.9) IV>RV 61% straddle kept -2.09% of notional per 14d, premium 6.5
+  14d 2020-2022: n 148 IV 70.2 RV 69.7 IV-RV +0.6 (se 3.7) IV>RV 64% straddle kept +0.42% of notional per 14d, premium 11.0
+  14d 2023-2024: n 104 IV 49.3 RV 47.0 IV-RV +2.3 (se 1.5) IV>RV 62% straddle kept +0.26% of notional per 14d, premium 7.7
+  14d 2025-2026: n 101 IV 42.4 RV 43.7 IV-RV -1.3 (se 1.8) IV>RV 59% straddle kept -0.62% of notional per 14d, premium 6.6
+  weekend 2020-2020: n 47 IV 57.8 RV 50.0 IV-RV +7.8 (se 3.3) IV>RV 81%
+  weekend 2021-2021: n 53 IV 83.9 RV 68.8 IV-RV +15.1 (se 3.7) IV>RV 83%
+  weekend 2022-2022: n 52 IV 58.1 RV 40.4 IV-RV +17.7 (se 2.4) IV>RV 92%
+  weekend 2023-2023: n 52 IV 37.3 RV 26.8 IV-RV +10.5 (se 2.0) IV>RV 88%
+  weekend 2024-2024: n 52 IV 44.5 RV 34.0 IV-RV +10.6 (se 2.3) IV>RV 85%
+  weekend 2025-2025: n 52 IV 33.9 RV 27.0 IV-RV +6.9 (se 1.4) IV>RV 81%
+  weekend 2026-2026: n 51 IV 31.2 RV 30.9 IV-RV +0.3 (se 2.6) IV>RV 73%
+  weekend 2020-2022: n 152 IV 67.0 RV 53.3 IV-RV +13.7 (se 1.9) IV>RV 86%
+  weekend 2023-2024: n 104 IV 40.9 RV 30.4 IV-RV +10.5 (se 1.5) IV>RV 87%
+  weekend 2025-2026: n 103 IV 32.6 RV 28.9 IV-RV +3.7 (se 1.5) IV>RV 77%
+
+BENCHMARKS
+                           n   1x: r1/d1 r2/d2 r/d sharpe(1,2,all) | at portfolio's daily vol: x r1 r2 r/d | at -17.2% dd: x r1 r2 r/d
+portfolio [ 37.  -17.2  33.9 -11.3  35.2 -17.2   1.9   1.9   1.9]
+live rule alone            258 8.2/-24.9 15.6/-9.1 12.4/-24.9 S 0.46 1.41 0.86 | 1.16x 9.1 18.2 14.3/-28.4 | 0.67x 5.8 10.3 8.4/-17.2
+improved MA30 alone        257 27.7/-13.7 6.3/-8.3 14.8/-13.7 S 1.97 0.68 1.31 | 1.50x 43.0 9.2 22.4/-19.9 | 1.28x 36.2 7.9 19.1/-17.2
+butterfly alone           1436 9.3/-18.7 12.6/-7.0 11.2/-18.7 S 0.85 1.58 1.19 | 1.78x 16.1 22.9 20.0/-31.1 | 0.91x 8.5 11.4 10.2/-17.2
+trend alone                 38 -1.8/-5.6 12.1/-6.4 6.0/-6.4 S -0.58 1.35 0.86 | 2.44x -4.5 30.1 14.2/-14.3 | 2.98x -5.5 36.9 17.0/-17.2
+live + fly                1694 18.1/-27.0 29.9/-11.5 24.8/-27.0 S 0.80 1.93 1.30 | 0.93x 16.9 27.6 23.0/-25.3 | 0.61x 11.4 17.7 15.0/-17.2
+improved + fly            1693 39.5/-17.2 19.5/-11.3 27.6/-17.2 S 2.05 1.45 1.73 | 1.12x 44.9 21.9 31.1/-19.1 | 1.00x 39.5 19.5 27.6/-17.2
+live+fly+trend            1732 15.9/-27.7 45.5/-11.5 32.2/-27.7 S 0.70 2.34 1.52 | 0.86x 13.9 38.3 27.4/-24.2 | 0.60x 9.9 25.6 18.7/-17.2
+sell straddle ATM 14d      360 -17.0/-107.9 -18.2/-67.5 -17.7/-107.9 S -0.27 -0.57 -0.38 | 0.34x -1.0 -5.3 -3.5/-40.0 | 0.13x 0.1 -2.0 -1.1/-17.2
+sell strangle 7% 14d       356 -10.4/-112.6 -7.8/-55.5 -8.9/-112.6 S -0.15 -0.28 -0.18 | 0.37x -1.3 -2.1 -1.8/-42.2 | 0.15x -0.2 -0.8 -0.5/-17.2
+sell strangle 12% 14d      356 -7.2/-103.5 -12.6/-51.2 -10.3/-103.5 S -0.12 -0.61 -0.25 | 0.43x -1.4 -5.1 -3.6/-44.7 | 0.17x -0.3 -1.9 -1.2/-17.2
+sell puts ATM              180 -30.5/-111.5 -6.8/-71.6 -17.7/-111.5 S -0.51 -0.20 -0.36 | 0.34x -6.1 -1.1 -3.2/-41.3 | 0.14x -2.0 -0.3 -1.0/-17.2
+sell calls ATM             180 8.2/-65.1 -15.6/-61.0 -6.2/-65.1 S 0.21 -0.63 -0.20 | 0.51x 6.0 -7.1 -1.8/-39.5 | 0.20x 2.7 -2.6 -0.4/-17.2
+weekly corr ['ma', 'fly', 'trend', 'live', 'btc']
+[[ 1.   -0.03  0.06  0.67  0.02]
+ [-0.03  1.   -0.09  0.04  0.08]
+ [ 0.06 -0.09  1.    0.05  0.01]
+ [ 0.67  0.04  0.05  1.    0.11]
+ [ 0.02  0.08  0.01  0.11  1.  ]]
+weekly corr 2023+
+[[ 1.    0.21  0.13  0.69  0.  ]
+ [ 0.21  1.   -0.14  0.21  0.14]
+ [ 0.13 -0.14  1.    0.06 -0.05]
+ [ 0.69  0.21  0.06  1.   -0.08]
+ [ 0.    0.14 -0.05 -0.08  1.  ]]
+  portfolio on live whole: alpha 23.1%/yr (t 4.19) betas [0.6] (t [6.9])
+  portfolio on live 2023+: alpha 17.2%/yr (t 2.41) betas [0.84] (t [8.8])
+  portfolio on live, fly whole: alpha 14.2%/yr (t 3.05) betas [0.58 0.87] (t [ 7.7 10.7])
+  portfolio on live, fly 2023+: alpha 8.8%/yr (t 1.32) betas [0.69 0.89] (t [8.1 5.3])
+  improved MA on live whole: alpha 7.4%/yr (t 2.15) betas [0.55] (t [7.3])
+  improved MA on live 2023+: alpha -2.6%/yr (t -0.79) betas [0.6] (t [8.9])
+  fly on live whole: alpha 10.3%/yr (t 2.88) betas [0.03] (t [0.6])
+  fly on live 2023+: alpha 9.5%/yr (t 2.36) betas [0.17] (t [3.5])
+  trend on live, fly whole: alpha 6.3%/yr (t 2.08) betas [ 0.03 -0.07] (t [ 2.4 -1.2])
+  trend on live, fly 2023+: alpha 12.4%/yr (t 2.46) betas [ 0.09 -0.19] (t [ 2.2 -1.5])
+  ma on btc,|btc| whole: alpha 7.2%/yr (t 1.50) betas [0.   0.02] (t [0.4 2. ])
+  ma on btc,|btc| 2023+: alpha 4.2%/yr (t 0.84) betas [-0.    0.01] (t [-0.   0.5])
+  portfolio on btc,|btc| whole: alpha 30.3%/yr (t 4.36) betas [ 0.02 -0.  ] (t [ 1.  -0.1])
+  portfolio on btc,|btc| 2023+: alpha 21.3%/yr (t 1.92) betas [0.01 0.03] (t [0.3 0.6])
+  Sharpe(4w) portfolio minus live rule alone: 1.15 [90% 0.40,1.83]
+  Sharpe(4w) portfolio minus butterfly alone: 0.89 [90% 0.19,1.60]
+  Sharpe(4w) portfolio minus live + fly: 0.60 [90% 0.04,1.13]
+  Sharpe(4w) portfolio minus improved + fly: 0.13 [90% -0.12,0.38]
+  Sharpe(4w) portfolio minus sell straddle ATM 14d: 2.22 [90% 1.34,3.09]
+
+ENTRY/STOP PRICES from later prints only
+later prints 1-3h priced 1730/1731 [ 36.2 -18.7  27.  -11.5  30.8 -18.7   1.8   1.6   1.7] legs [[28.0, 5.9, 14.7], [8.4, 7.4, 7.8], [-1.8, 11.9, 5.9]]
+past prints 0-6h priced 1731/1731 [ 39.8 -17.3  41.7 -11.1  40.9 -17.3   2.    2.3   2.2] legs [[28.1, 6.9, 15.4], [11.2, 18.7, 15.4], [-1.8, 12.0, 5.9]]
+inside hour (-0.1892442571041274, '2022-03-10 13:00', -0.021084014508911175)
+March 2020 replay median/p5/worst [ -4. -23. -35.]

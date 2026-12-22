@@ -1,94 +1,120 @@
-# P2 portfolio with scheme 6: rules and evidence
+# P2 portfolio: conclusion, rules and evidence
 
-Status: a candidate. Nothing here runs in the sandbox or live. The rules were fitted to an
-outside author's chart (`research/p1p2_replicate.py`), so past results flatter them.
+Status: a candidate, frozen on 2026-12-22. Nothing here runs in the sandbox or live. From
+here on it is judged on new market data only, not on further searches of the past.
 
-## 1. Rules
+## 1. Conclusion
 
-One account, BTC-USD coin-margined options, sizes from total equity (cash plus open
-positions at mark) at the moment of the trade, rounded down to whole contracts, never
-adjusted while a position is open. All times are UTC. "Spot" is the BTC perpetual's price
-at the top of the hour, as in the backtest.
+Worth paper-trading. Not ready for real funds, and not at full size.
 
-| | Leg A: scheme 6 | Leg B: weekend butterfly | Leg C: trend buyer |
+| | Full size | Half size |
+|---|---|---|
+| Backtest, 2020-02 to 2026-12: a year / max drawdown | 34.6% / -17.2% | 16.5% / -8.9% |
+| **Expected from here (a judgement, section 4)** | **about 15% a year, 5 to 25** | **about 7 to 8%** |
+| Drawdown to be ready for | 20 to 25%, 35% in a bad case | about half that |
+| March 2020 replayed: worst loss | 35% (42% starting at 10:00) | 18% |
+| March 2020 replayed: starts that fall under OKX's maintenance margin | 13% | 0% |
+
+Returns are in BTC. The recommended size is half. The live strategy stays as it is.
+
+## 2. Rules
+
+One account, BTC-USD coin-margined options, sized from total equity (cash plus open
+positions at mark) at the moment of the trade, never adjusted while open. Times are UTC.
+"Spot" is the BTC perpetual at the top of the hour.
+
+| | Leg A: improved MA30 | Leg B: weekend butterfly | Leg C: trend buyer |
 |---|---|---|---|
-| When | daily 00:00, if flat | Friday 16:00 | daily 09:00 |
-| Trade | sell one put if spot is above the 30-day average, else one call | sell the call and put nearest spot; buy the call nearest 4.5% above and the put nearest 4.5% below that strike | 6-day EMA crosses the 60-day EMA: up buys a call, down a put |
-| Strike | listed strike nearest the average | as above | delta nearest 0.40 |
-| Expiry | nearest 7 days, 4 to 10 allowed | Sunday 08:00 | nearest 14 days, 8 to 21 allowed |
-| Skip when | spot within 1% or beyond 20% of the average, or premium under 0.002 BTC | any of the four legs has no quote | volatility rank over the past 365 days is 38% or higher |
+| When | daily 09:00, if flat | Friday 16:00 | daily 09:00 |
+| Trade | sell a put if spot is above the 30-day average, else a call | sell the call and put nearest spot; buy the call nearest 4.5% above and the put nearest 4.5% below that strike | 6-day EMA crosses the 60-day EMA: up buys a call, down a put |
+| Strike | out of the money, nearest the average | as above | delta nearest 0.40 |
+| Expiry | nearest 14 days, 8 to 21 allowed | Sunday 08:00 | nearest 14 days, 8 to 21 allowed |
+| Skip when | spot within 1% or beyond 20% of the average, or premium under 0.002 BTC | any leg has no sane quote | volatility rank over 365 days is 38% or higher |
 | Exit | hourly: buy back once spot is at or through the strike; else expiry | expiry | expiry |
 | Full size | notional 1.0 x equity | 1.0 x equity on each leg | 1% of equity in premium |
+| Half size | 0.5 x | 0.5 x | 0.5% |
 
-Details the chart never gave, now fixed:
-
-- **Average (A):** the 00:00 prices of today and the 29 days before.
-- **After a stop (A):** no new trade before the next 00:00. No stop in the last two hours.
+- **Average (A):** the 09:00 prices of today and the 29 days before.
+- **After a stop (A):** no new trade before the next 09:00. No stop in the last two hours.
 - **No price (A):** try the next nearest expiry. Premium too small: skip the day.
-- **Volatility rank (C):** DVOL at the hour of the check, strictly below 38%.
-- **Overlap (C):** a new cross may open a second option while the first is held.
+- **Volatility rank (C):** DVOL known at the check, strictly below 38%.
 
-Needed for trading but **not in the backtest**:
+Needed for trading but not in the backtest: every order has a limit price (one archived
+wing worth 0.0016 was offered at 0.572); the butterfly buys both wings before it sells the
+body, and never holds a short body without them.
 
-- **Butterfly order:** buy both wings first, then sell the body. If the body does not fill,
-  sell the wings back; never hold a short body without both wings.
-- **Recommended size: half** (0.5 / 0.5 / 0.1), see section 3.
+## 3. Backtest
 
-## 2. Backtest
-
-`research/p2_account.py`: Deribit prices, 2020-02-06 to 2026-12-20, one account marked
-hourly. A year / max drawdown:
+`research/p2_final.py`: one account, marked hourly, Deribit prices, OKX's spread, 0.03% fee
+capped at 12.5% of the price, 2 bp settlement fee. A year / max drawdown:
 
 | | 2020-02..2022-12 | 2023-01..2026-12 | Whole |
 |---|---|---|---|
-| Earlier scripts (legs added up, Deribit's average spread) | 45.6 / -16.3 | 41.6 / -7.3 | 43.3 / -16.3 |
-| One account, no costs beyond the trading fee | 49.8 / -17.4 | 47.6 / -7.4 | 48.5 / -17.4 |
-| One account, Deribit's average spread | 44.2 / -18.1 | 40.9 / -7.6 | 42.3 / -18.1 |
-| **Main: OKX's spread, full size** | 30.3 / -20.1 | 31.1 / -8.2 | **30.8 / -20.1** |
-| **Main, median of 24 pairs of check hours** | 29.3 / -24.1 | 27.8 / -10.6 | **28.3 / -24.1** |
-| **Main, half size** | 14.5 / -10.4 | 14.8 / -4.2 | **14.7 / -10.4** |
-| Main without leg C | 32.7 / -20.1 | 17.9 / -8.5 | 23.9 / -20.1 |
-| Leg A alone | 21.6 / -10.5 | 4.8 / -9.1 | 11.6 / -10.5 |
-| Leg B alone | 9.3 / -18.7 | 12.6 / -7.0 | 11.2 / -18.7 |
+| Full size | 37.0 / -17.2 | 32.9 / -11.2 | 34.6 / -17.2 |
+| Half size | 17.5 / -8.9 | 15.7 / -5.7 | 16.5 / -8.9 |
+| Full, without leg C | 39.5 / -17.2 | 19.6 / -11.2 | 27.6 / -17.2 |
 
-**Other rules for leg A**, full size, median of 24 check hours (`research/p2_account_legs.py`;
-improved = the live 14-day rule with scheme 6's hourly stop and filters):
+| By year | 2020 | 2021 | 2022 | 2023 | 2024 | 2025 | 2026 |
+|---|---|---|---|---|---|---|---|
+| Full size | +50% | +48% | +12% | +63% | +33% | +17% | +22% |
 
-| P2 with | 2020-02..2022-12 | 2023-01..2026-12 | Whole | Leg A alone since 2023 |
-|---|---|---|---|---|
-| Scheme 6 | 24.5 / -24.1 | 30.4 / -10.3 | 28.1 / -24.1 | 4.2 / -9.7 |
-| Improved | 37.9 / -17.3 | 31.4 / -11.9 | 34.5 / -17.3 | 5.1 / -10.4 |
-| Live rule | 24.4 / -27.8 | 33.8 / -14.1 | 29.2 / -27.8 | 7.1 / -13.7 |
+**Why the number fell from the first 43%.** That was P2 with scheme 6 as leg A, legs added
+up and Deribit's average spread. One account marked hourly gives 42%; paying OKX's spread
+gives 31% (`research/p2_account.py`). Using the improved rule as leg A gives the 34.6%
+above (`research/p2_account_legs.py`).
 
-The improved rule's lead is all from before 2023; since then the three are close.
+## 4. What three independent reviews found
 
-## 3. What an independent review found
+Scripts and outputs: `research/p2_review/`.
 
-- **Drawdown was understated.** On 2021-04-18 BTC fell from 58,909 to 49,288 within an hour.
-  Full size is 29.9% under its peak inside that hour, half size 15.6%.
-- **March 2020 was missed by luck:** leg A happened to be short a call. Replaying that crash
-  from every sixth hour gives a worst loss of 31% at full size and 16% at half size; one
-  start in twenty loses more than 22% or 11%. An instant 50% fall wipes out full size.
-- **Costs were too low.** OKX quotes in steps of 0.0005 from a price of 0.005. Its half
-  spread was 0.0004 to 0.0006 there, against the 0.0001 to 0.0002 assumed before.
-- **Leg C rests on few trades:** 38 in seven years, and most of its profit from five. It
-  adds 13 of the 31 points a year since 2023.
-- **The butterfly's hour matters.** Opened between 09:00 and 14:00 it earns about half
-  or less of what it earns from 16:00.
-- **Harmless:** payoffs and fees match hand checks; no weekend was skipped; margin peaked
-  at 57% of equity. Some volatilities use prints up to three hours after the decision;
-  using only later prints costs 4.5 points a year.
+**The arithmetic holds.** An engine written from the rules alone gave 33.1 / -18.4 before
+its author saw ours. By period it was further off (40.7 and 27.8 against 37.0 and 32.9),
+traced to its fill rule and to one trade. Errors found in ours, all left as they are
+because correcting them would raise the result or barely move it:
 
-## 4. Open questions
+- Before DVOL (2021-03) the volatility rank often uses a stale value, because the chosen
+  expiries were not listed yet. Corrected, the whole period gives 38.7%, nearly all from
+  one put bought before March 2020.
+- DVOL is read one hour ahead: -0.2 points.
+- Some volatilities use prints up to three hours after the decision. With earlier prints
+  only the result is higher (37 to 45% by method), with later prints only about 31%.
 
-1. **OKX's spread on Friday at 16:00.** The main result rests on one look at the book, on a
-   Monday evening. Between the two spreads tested lie 11 points a year. Record it weekly.
-2. OKX's settlement fee, and whether two-day options are exempt (2 bp assumed).
-3. Whether four legs fill together, and at what size.
-4. Whether leg A still has an edge: 4.8% a year since 2023.
+**The cost holds since 2023.** 955 orders since 2023 were priced on OKX's archived order
+books: 32.8% a year against 32.9%, or 34.9% with OKX's published fees. OKX has no public
+books before 2023. At early-2023 costs, and without the butterfly before OKX listed two-day
+options (2020-07-24), 2020-22 falls from 37.0% to 26.1% and the whole to 30.4 / -18.1. At
+twice our spread the whole falls to 20.5%.
 
-## 5. What the live risk layer blocks today
+**Much of it is fitted or lucky.** This is why the expectation is under half the backtest:
+
+- Among 3,000 nearby settings the median is 23.9 / -23.6; the chosen point is at the 83rd
+  percentile of return, and the 90th since 2023.
+- Small changes to leg A hurt: skipping beyond 10% instead of 20% gives 25.4 / -31.8, a
+  10-day tenor 26.8 / -24.4.
+- Leg A earned nothing in 2025 and 2026, the butterfly nothing in 2026. Implied volatility
+  over the weekend exceeded realised by 14 points in 2020-22 and 0.3 in 2026.
+- Leg C made 38 trades in seven years. Without its best five it earns almost nothing, and
+  it supplied nearly all of 2026.
+- In its favour: it beats leverage on the live rule (alpha 23% a year, t 4.2, whole period),
+  because the legs barely move together.
+
+The 15% adds up what each leg's nearby settings earned since 2023 (about 3, 5 to 6 and 3 to
+5 points), rounded up a little because walk-forward tests came out higher (24 to 32%). It
+is a judgement, not a measurement.
+
+**Liquidation.** With bought options not counted as collateral (OKX does not say), a tenth
+to a seventh of starts fall under the maintenance margin at full size when March 2020 is
+replayed. In the backtest itself it never happened. In a crash a stop may find no offer: on
+2025-10-10, 73% of near quotes were one-sided in the worst hour.
+
+## 5. What the sandbox has to show
+
+1. Whether legs A and B still earn anything.
+2. Whether four butterfly legs fill together, at what price against the model.
+3. What stops cost in fast markets, and how many are false alarms.
+
+## 6. What the live risk layer blocks today
 
 `risk/gate.py` allows one position, one new cycle a day, and only selling to open; legs B
-and C need several positions and buying to open. Only a human changes `config/risk*.yaml`.
-The sandbox comes first in any case.
+and C need several positions and buying to open. Only a human changes `config/risk*.yaml`,
+and moving to live needs a human-approved pull request with sandbox results.

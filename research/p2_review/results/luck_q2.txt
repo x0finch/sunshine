@@ -1,0 +1,117 @@
+
+WALK-FORWARD portfolio n 3000
+                           a year / dd(daily) sharpe | by year [2021, 2022, 2023, 2024, 2025, 2026] | rank within neighbourhood that year
+best 1 by sharpe            47.3 / -13.0  2.36 | [91, 54, 58, 54, 32, 7] | [100  97  89  90  99  38] 2023+: 36.5
+best 300 by sharpe          30.9 / -14.0  1.97 | [32, 29, 52, 50, 15, 11] | [61 75 79 86 74 49] 2023+: 31.0
+best 1 by ret               45.1 / -15.8  2.26 | [57, 40, 54, 93, 32, 7] | [ 91  89  83 100  99  38] 2023+: 43.6
+best 300 by ret             32.0 / -13.9  2.00 | [35, 31, 53, 50, 15, 12] | [67 78 79 86 73 51] 2023+: 31.3
+best 1 by calmar            26.4 / -27.6  1.35 | [6, 43, 74, 39, 17, -6] | [13 92 99 73 81  9] 2023+: 28.2
+best 300 by calmar          29.2 / -13.8  1.89 | [32, 26, 51, 46, 15, 10] | [62 70 76 82 72 45] 2023+: 29.4
+fixed rules                 32.2 / -16.6  1.73 | [48, 12, 62, 33, 18, 25] | [84 44 93 64 82 82] 2023+: 33.9
+average of all draws        21.1 / -14.9  1.42 | [27, 16, 41, 25, 8, 12] | [] 2023+: 21.1
+   median single draw 2021-26: [ 20.26 -22.52   1.12]  2023+ 20.2
+   rank corr early vs late: ret 0.65 sharpe 0.67
+   rank corr past vs next year sharpe [0.13 0.36 0.47 0.73 0.57 0.04]
+
+WALK-FORWARD ma alone n 160
+                           a year / dd(daily) sharpe | by year [2021, 2022, 2023, 2024, 2025, 2026] | rank within neighbourhood that year
+best 1 by sharpe             5.9 / -15.7  0.53 | [36, -5, 11, 9, -7, -4] | [92 11 94 51 19 17] 2023+: 2.1
+best 16 by sharpe            7.3 / -10.1  0.75 | [17, 4, 5, 15, 2, 2] | [51 54 57 72 72 56] 2023+: 5.9
+best 1 by ret                6.9 / -14.7  0.61 | [36, 0, 11, 9, -6, -4] | [92 28 94 51 21 17] 2023+: 2.4
+best 16 by ret               8.0 / -10.5  0.79 | [19, 3, 6, 17, 2, 2] | [55 51 60 76 69 59] 2023+: 6.5
+best 1 by calmar             8.5 / -13.0  0.71 | [18, 7, 11, 9, 6, 0] | [54 69 94 51 86 48] 2023+: 6.6
+best 16 by calmar            7.6 / -10.2  0.80 | [19, 4, 7, 15, 0, 2] | [55 52 67 71 62 59] 2023+: 5.9
+fixed rules                 11.2 / -13.4  0.98 | [39, 6, 10, 17, -1, 0] | [94 69 88 76 58 44] 2023+: 6.3
+average of all draws         5.6 / -10.1  0.61 | [18, 3, 4, 10, -1, 1] | [] 2023+: 3.3
+   median single draw 2021-26: [  5.48 -17.28   0.46]  2023+ 2.8
+   rank corr early vs late: ret 0.29 sharpe 0.31
+   rank corr past vs next year sharpe [ 0.08 -0.08  0.19  0.44  0.21 -0.03]
+   mean corr 0.62, participation-ratio N_eff 2.5
+
+WALK-FORWARD fly alone n 81
+                           a year / dd(daily) sharpe | by year [2021, 2022, 2023, 2024, 2025, 2026] | rank within neighbourhood that year
+best 1 by sharpe            24.0 / -13.7  2.24 | [23, 60, 36, 34, 15, -12] | [89 99 96 95 64 36] 2023+: 16.5
+best 8 by sharpe            20.8 / -12.3  2.19 | [23, 41, 32, 30, 16, -11] | [89 88 89 89 70 48] 2023+: 15.6
+best 1 by ret               24.0 / -13.7  2.24 | [23, 60, 36, 34, 15, -12] | [89 99 96 95 64 36] 2023+: 16.5
+best 8 by ret               20.8 / -12.6  2.18 | [22, 41, 31, 32, 17, -11] | [86 88 86 94 80 43] 2023+: 15.9
+best 1 by calmar            24.6 / -13.1  2.33 | [35, 53, 36, 31, 14, -11] | [98 96 98 93 62 38] 2023+: 16.0
+best 8 by calmar            21.1 / -12.6  2.23 | [23, 43, 33, 30, 16, -11] | [90 91 91 88 69 44] 2023+: 15.6
+fixed rules                 11.0 / -15.8  1.21 | [6, 10, 23, 13, 16, 0] | [53 37 67 53 69 96] 2023+: 12.6
+average of all draws         8.7 / -10.9  1.13 | [6, 18, 20, 9, 11, -10] | [] 2023+: 7.0
+   median single draw 2021-26: [  8.36 -16.17   0.98]  2023+ 6.2
+   rank corr early vs late: ret 0.86 sharpe 0.85
+   rank corr past vs next year sharpe [0.47 0.67 0.66 0.89 0.85 0.02]
+   mean corr 0.67, participation-ratio N_eff 2.1
+
+WALK-FORWARD trend alone n 160
+                           a year / dd(daily) sharpe | by year [2021, 2022, 2023, 2024, 2025, 2026] | rank within neighbourhood that year
+best 1 by sharpe             4.5 /  -7.7  0.73 | [2, -7, 12, 3, 1, 18] | [68 19 34 41 69 36] 2023+: 8.1
+best 16 by sharpe            6.9 /  -5.8  1.12 | [2, -5, 13, 5, -2, 31] | [72 47 43 63 39 75] 2023+: 11.3
+best 1 by ret                5.7 /  -8.4  0.79 | [2, -7, 19, 0, -3, 27] | [69 11 88 12 30 64] 2023+: 10.2
+best 16 by ret               6.8 /  -4.7  1.20 | [3, -4, 14, 5, 0, 26] | [82 56 46 58 57 62] 2023+: 10.7
+best 1 by calmar             5.1 / -11.1  0.74 | [2, -7, 12, 3, -6, 31] | [69 11 34 41  6 77] 2023+: 9.3
+best 16 by calmar            5.5 /  -5.8  1.06 | [2, -5, 13, 5, -3, 23] | [68 48 44 58 32 51] 2023+: 9.3
+fixed rules                  7.2 /  -5.8  0.99 | [0, -4, 21, 1, 3, 26] | [ 7 62 92 24 83 59] 2023+: 12.1
+average of all draws         5.8 /  -5.2  1.16 | [1, -5, 14, 5, -1, 23] | [] 2023+: 9.9
+   median single draw 2021-26: [ 5.48 -6.98  0.85]  2023+ 9.5
+   rank corr early vs late: ret 0.17 sharpe 0.16
+   rank corr past vs next year sharpe [-0.06 -0.14 -0.11 -0.12 -0.27  0.07]
+   mean corr 0.55, participation-ratio N_eff 3.0
+
+DEFLATED SHARPE (weekly returns)
+ portfolio whole: SR 1.94 skew -0.1 kurt 6.4 se 0.41; spread of trial SR 0.50, mean trial SR 1.29; PSR(>0) 1.000
+    observed spread, N=20: hurdle 0.95 DSR 0.99, SR left 0.99
+    observed spread, N=1000: hurdle 1.62 DSR 0.78, SR left 0.32
+    observed spread, N=19000: hurdle 2.00 DSR 0.44, SR left -0.06
+    noise-only spread, N=20: hurdle 0.72 DSR 1.00, SR left 1.21
+    noise-only spread, N=1000: hurdle 1.24 DSR 0.96, SR left 0.70
+    noise-only spread, N=19000: hurdle 1.53 DSR 0.84, SR left 0.41
+ ma whole: SR 1.32 skew -1.4 kurt 7.7 se 0.44; spread of trial SR 0.37, mean trial SR 0.86; PSR(>0) 0.999
+    observed spread, N=20: hurdle 0.70 DSR 0.92, SR left 0.63
+    observed spread, N=1000: hurdle 1.19 DSR 0.62, SR left 0.13
+    observed spread, N=19000: hurdle 1.47 DSR 0.37, SR left -0.14
+    noise-only spread, N=20: hurdle 0.72 DSR 0.91, SR left 0.60
+    noise-only spread, N=1000: hurdle 1.24 DSR 0.58, SR left 0.08
+    noise-only spread, N=19000: hurdle 1.53 DSR 0.32, SR left -0.21
+ fly whole: SR 1.16 skew -0.8 kurt 3.7 se 0.41; spread of trial SR 0.70, mean trial SR 0.84; PSR(>0) 0.998
+    observed spread, N=20: hurdle 1.33 DSR 0.34, SR left -0.17
+    observed spread, N=1000: hurdle 2.27 DSR 0.00, SR left -1.11
+    observed spread, N=19000: hurdle 2.80 DSR 0.00, SR left -1.64
+    noise-only spread, N=20: hurdle 0.72 DSR 0.86, SR left 0.44
+    noise-only spread, N=1000: hurdle 1.24 DSR 0.42, SR left -0.08
+    noise-only spread, N=19000: hurdle 1.53 DSR 0.18, SR left -0.37
+ trend whole: SR 0.77 skew 5.4 kurt 41.1 se 0.28; spread of trial SR 0.17, mean trial SR 0.72; PSR(>0) 0.997
+    observed spread, N=20: hurdle 0.32 DSR 0.95, SR left 0.46
+    observed spread, N=1000: hurdle 0.54 DSR 0.80, SR left 0.23
+    observed spread, N=19000: hurdle 0.67 DSR 0.64, SR left 0.10
+    noise-only spread, N=20: hurdle 0.72 DSR 0.57, SR left 0.05
+    noise-only spread, N=1000: hurdle 1.24 DSR 0.05, SR left -0.47
+    noise-only spread, N=19000: hurdle 1.53 DSR 0.00, SR left -0.76
+ portfolio 2023+: SR 1.79 skew 0.7 kurt 10.0 se 0.49; spread of trial SR 0.51, mean trial SR 1.18; PSR(>0) 1.000
+    observed spread, N=20: hurdle 0.96 DSR 0.95, SR left 0.82
+    observed spread, N=1000: hurdle 1.65 DSR 0.61, SR left 0.13
+    observed spread, N=19000: hurdle 2.04 DSR 0.30, SR left -0.25
+    noise-only spread, N=20: hurdle 0.95 DSR 0.95, SR left 0.83
+    noise-only spread, N=1000: hurdle 1.63 DSR 0.62, SR left 0.15
+    noise-only spread, N=19000: hurdle 2.01 DSR 0.32, SR left -0.23
+ ma 2023+: SR 0.77 skew -1.0 kurt 4.6 se 0.53; spread of trial SR 0.42, mean trial SR 0.45; PSR(>0) 0.926
+    observed spread, N=20: hurdle 0.80 DSR 0.48, SR left -0.03
+    observed spread, N=1000: hurdle 1.38 DSR 0.13, SR left -0.61
+    observed spread, N=19000: hurdle 1.70 DSR 0.04, SR left -0.93
+    noise-only spread, N=20: hurdle 0.95 DSR 0.37, SR left -0.18
+    noise-only spread, N=1000: hurdle 1.63 DSR 0.05, SR left -0.86
+    noise-only spread, N=19000: hurdle 2.01 DSR 0.01, SR left -1.24
+ fly 2023+: SR 1.45 skew -1.7 kurt 7.3 se 0.59; spread of trial SR 0.73, mean trial SR 0.83; PSR(>0) 0.993
+    observed spread, N=20: hurdle 1.38 DSR 0.55, SR left 0.07
+    observed spread, N=1000: hurdle 2.36 DSR 0.06, SR left -0.91
+    observed spread, N=19000: hurdle 2.91 DSR 0.01, SR left -1.46
+    noise-only spread, N=20: hurdle 0.95 DSR 0.80, SR left 0.50
+    noise-only spread, N=1000: hurdle 1.63 DSR 0.38, SR left -0.18
+    noise-only spread, N=19000: hurdle 2.01 DSR 0.17, SR left -0.56
+ trend 2023+: SR 1.18 skew 4.6 kurt 26.8 se 0.33; spread of trial SR 0.20, mean trial SR 0.99; PSR(>0) 1.000
+    observed spread, N=20: hurdle 0.38 DSR 0.99, SR left 0.79
+    observed spread, N=1000: hurdle 0.65 DSR 0.94, SR left 0.52
+    observed spread, N=19000: hurdle 0.81 DSR 0.87, SR left 0.37
+    noise-only spread, N=20: hurdle 0.95 DSR 0.75, SR left 0.22
+    noise-only spread, N=1000: hurdle 1.63 DSR 0.08, SR left -0.45
+    noise-only spread, N=19000: hurdle 2.01 DSR 0.01, SR left -0.84

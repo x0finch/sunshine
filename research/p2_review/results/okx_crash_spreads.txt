@@ -1,0 +1,6 @@
+2025-10-10 2d ATM half: median 0.00025 p90 0.00100 max 0.1315 worst hour 22:00 mean 0.00783 one-sided 55% | hour range 2.8%
+2025-10-10 14d ATM half: median 0.00025 p90 0.00050 max 0.0347 worst hour 22:00 mean 0.00908 one-sided 73% | hour range 2.8%
+2025-10-11 2d ATM half: median 0.00025 p90 0.00100 max 0.0540 worst hour 19:00 mean 0.00101 one-sided 7% | hour range 1.0%
+2025-10-11 14d ATM half: median 0.00025 p90 0.00050 max 0.0025 worst hour 00:00 mean 0.00076 one-sided 0% | hour range 1.5%
+2026-02-05 2d ATM half: median 0.00025 p90 0.00075 max 2.4947 worst hour 22:00 mean 0.10579 one-sided 0% | hour range 3.1%
+2026-02-05 14d ATM half: median 0.00025 p90 0.00050 max 0.0025 worst hour 15:00 mean 0.00072 one-sided 0% | hour range 4.4%

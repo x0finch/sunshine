@@ -1,0 +1,4 @@
+ABC [np.float64(37.0), np.float64(-17.2), np.float64(32.9), np.float64(-11.2), np.float64(34.6), np.float64(-17.2)] 1731
+A [np.float64(27.7), np.float64(-13.7), np.float64(6.3), np.float64(-8.3), np.float64(14.9), np.float64(-13.7)] 257
+B [np.float64(9.3), np.float64(-18.7), np.float64(12.6), np.float64(-7.0), np.float64(11.2), np.float64(-18.7)] 1436
+C [np.float64(-1.8), np.float64(-5.5), np.float64(11.2), np.float64(-6.1), np.float64(5.5), np.float64(-6.1)] 38

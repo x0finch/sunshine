@@ -1,0 +1,6 @@
+12-13 Mar 2020 low: median -5 p5 -29 p1 -32 worst -35% | ratio A min 0.60, starts liquidated 9.1% | B min -0.35, 12.5% | eq/MMR min 0.53, 10.0% n 2619
+12-13 Mar 2020, stops pay 10 ticks low: median -5 p5 -29 p1 -32 worst -35% | ratio A min 0.60, starts liquidated 9.1% | B min -0.35, 12.5% | eq/MMR min 0.53, 10.0% n 2619
+12-13 Mar 2020 from 10:00 low: median -7 p5 -27 p1 -31 worst -42% | ratio A min 0.64, starts liquidated 14.4% | B min -0.30, 18.4% | eq/MMR min 0.54, 14.1% n 2619
+19 May 2021 low: median -4 p5 -24 p1 -28 worst -31% | ratio A min 1.17, starts liquidated 0.0% | B min 0.23, 15.5% | eq/MMR min 0.90, 1.1% n 2619
+19 May 2021 from 12:00, stops 10 ticks low: median -7 p5 -22 p1 -26 worst -30% | ratio A min 1.21, starts liquidated 0.0% | B min 0.32, 4.1% | eq/MMR min 0.89, 0.0% n 2619
+Mar 2020 mirrored up low: median -3 p5 -21 p1 -23 worst -27% | ratio A min 1.32, starts liquidated 0.0% | B min 0.42, 10.1% | eq/MMR min 1.12, 0.0% n 2619

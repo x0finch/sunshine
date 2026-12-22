@@ -1,0 +1,18 @@
+IMR/cash: median(held) 0.11 p99 0.45 max 0.53 at 2021-01-29 17
+A hourly min margin ratio 3.40 at 2026-12-05 13 hours<3: 0, <2: 0, <1: 0
+A in hour min margin ratio 2.10 at 2021-04-18 03 hours<3: 4, <2: 0, <1: 0
+B hourly min margin ratio 2.60 at 2026-12-05 13 hours<3: 3, <2: 0, <1: 0
+B in hour min margin ratio 1.28 at 2021-04-18 03 hours<3: 21, <2: 3, <1: 0
+lowest free margin after orders, share of cash: 0.47
+flat/trend share 0.07 | equity 0: down med -100% worst -100%, up med 900% worst 900% | liq A: -100/-100 up 900/900 | liq B: -100/-100 up 900/900
+short call share 0.33 | equity 0: down med -100% worst -100%, up med 900% worst 900% | liq A: -100/-100 up 900/900 | liq B: -100/-100 up 116/94
+short put share 0.37 | equity 0: down med -56% worst -51%, up med 900% worst 900% | liq A: -55/-50 up 900/900 | liq B: -40/-33 up 900/900
+fly only share 0.03 | equity 0: down med -100% worst -95%, up med 900% worst 900% | liq A: -49/-40 up 900/900 | liq B: -33/-20 up 92/76
+short call+fly share 0.10 | equity 0: down med -100% worst -94%, up med 900% worst 900% | liq A: -49/-39 up 98/86 | liq B: -32/-19 up 36/28
+short put+fly share 0.11 | equity 0: down med -53% worst -48%, up med 900% worst 900% | liq A: -35/-30 up 900/900 | liq B: -23/-16 up 88/64
+12-13 Mar 2020 low: median -5 p5 -29 p1 -32 worst -38% | ratio A min 0.56, starts liquidated 10.7% | B min -0.39, 13.0% n 10040
+12-13 Mar 2020, stops pay 10 ticks low: median -5 p5 -29 p1 -32 worst -38% | ratio A min 0.56, starts liquidated 10.7% | B min -0.39, 13.0% n 10040
+12-13 Mar 2020 from 10:00 low: median -7 p5 -27 p1 -31 worst -41% | ratio A min 0.63, starts liquidated 14.2% | B min -0.31, 20.0% n 10040
+19 May 2021 low: median -4 p5 -24 p1 -28 worst -35% | ratio A min 1.17, starts liquidated 0.0% | B min 0.27, 17.1% n 10040
+19 May 2021 from 12:00, stops 10 ticks low: median -7 p5 -22 p1 -26 worst -33% | ratio A min 1.21, starts liquidated 0.0% | B min 0.31, 4.1% n 10040
+Mar 2020 mirrored up low: median -3 p5 -21 p1 -23 worst -27% | ratio A min 1.31, starts liquidated 0.0% | B min 0.41, 11.5% n 10040
