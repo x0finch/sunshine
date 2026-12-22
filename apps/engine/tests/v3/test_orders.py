@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from tests.v3.stage import ORIGIN, Stage, play
+from tests.v3.stage import ORIGIN, SIGN, Stage, play
 
 
 def test_what_the_owner_signed_is_sent_once_and_fills(tmp_path: Path) -> None:
@@ -166,11 +166,16 @@ def test_only_the_owners_passkey_from_the_signing_page_counts(tmp_path: Path) ->
     async def scene(s: Stage) -> None:
         await s.trading()
         o = await s.buy()
-        r, _, sealed = s.signature(o)
         stranger = Stage(tmp_path / "other")
-        for bad in (None, s.passkey(r, ORIGIN), stranger.passkey(r, "https://sign.sunshine.test")):
-            again = r | {"id": f"{r['id'][:-3]}{len(s.front.requests):03d}"}
-            assert "通行密钥" in (await s.send(again, bad, sealed))["text"]
+        forged = (
+            lambda r: None,
+            lambda r: s.passkey(r, ORIGIN),
+            lambda r: stranger.passkey(r, SIGN),
+            lambda r: s.passkey(r | {"target": "9"}, SIGN),
+        )
+        for forge in forged:
+            r, _, sealed = s.signature(o)
+            assert "通行密钥" in (await s.send(r, forge(r), sealed))["text"]
         assert s.okx.sent == []
         await stranger.close()
 
