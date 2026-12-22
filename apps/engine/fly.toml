@@ -1,0 +1,26 @@
+# The v3 engine: one machine only, two would each send what is signed. A name of its own, so the
+# engine of v2 goes on until a human takes it down.
+#
+# A human, once:
+#   fly apps create sunshine-engine-v3
+#   fly volumes create data --size 1 --app sunshine-engine-v3 --region sin
+#   fly machine egress-ip allocate <machine>   the fixed address both exchange keys are bound to
+#   fly secrets set ... --app sunshine-engine-v3   the list is at the top of the Dockerfile
+# A new volume is a new engine: it has no memory of what it sent. Restore a snapshot instead.
+app = "sunshine-engine-v3"
+primary_region = "sin"
+kill_signal = "SIGTERM"
+kill_timeout = 30
+
+[mounts]
+  source = "data"
+  destination = "/data"
+
+# No service at all: the engine connects out and opens no port.
+
+[[restart]]
+  policy = "always"
+
+[[vm]]
+  size = "shared-cpu-2x"
+  memory = "1gb"

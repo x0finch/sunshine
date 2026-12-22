@@ -13,8 +13,5 @@ node_modules/
 .vite/
 dist/
 
-# Console preview pages for screenshots; never committed.
-apps/web/src/routes/zz-*.tsx
-
 # What wrangler keeps for a local run.
 .wrangler/

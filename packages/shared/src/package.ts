@@ -7,7 +7,6 @@ const slug = z
   .regex(/^[a-z][a-z0-9-]{1,38}[a-z0-9]$/, "小写字母、数字和连字符，3 到 40 个字符");
 const key = z.string().regex(/^[a-z][a-z0-9_]{0,39}$/);
 const text = z.string().min(1).max(200);
-// Not z.url(): its "format" is one the signing machine of v2, which reads every schema here, refuses.
 const https = z.string().regex(/^https:\/\/[a-z0-9.-]+$/);
 const scalar = z.union([z.number(), z.string().max(80)]);
 

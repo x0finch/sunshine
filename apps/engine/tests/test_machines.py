@@ -8,16 +8,21 @@ import json
 from collections import defaultdict
 from typing import Any
 
+import jsonschema
 import pytest
 
-from arb.items.contracts import CONTRACTS, validator
+from engine.config import Config
 
 Machine = dict[str, Any]
+CONTRACTS = Config.contracts
+SCHEMA = jsonschema.Draft202012Validator(
+    json.loads((CONTRACTS / "schemas" / "machine.schema.json").read_text())
+)
 MACHINES = {p.stem: json.loads(p.read_text()) for p in (CONTRACTS / "machines").glob("*.json")}
 
 
 def problems(machine: Machine) -> list[str]:
-    found = [e.message for e in validator("machine").iter_errors(machine)]
+    found = [e.message for e in SCHEMA.iter_errors(machine)]
     if found:
         return found
     states, events = machine["states"], machine["events"]

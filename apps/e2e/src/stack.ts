@@ -25,7 +25,7 @@ export const CONSOLE = `https://console.${RP}:${TLS}`;
 export const SIGN = `https://sign.${RP}:${TLS}`;
 const PORTS = { console: 9787, sign: 9788, okx: 9790 };
 export const OKX = `http://127.0.0.1:${PORTS.okx}`;
-/** The phone's trade key, which only the stand-in for OKX knows (tests/v3/fake_okx.py). */
+/** The phone's trade key, which only the stand-in for OKX knows (tests/fake_okx.py). */
 export const TRADE_KEY = {
   "API Key": "trade-key",
   "Secret Key": "trade-secret",
@@ -143,7 +143,7 @@ export class Stack {
     this.run(
       "okx",
       "uv",
-      ["run", "--no-sync", "python", "-m", "tests.v3.fake_okx", String(PORTS.okx)],
+      ["run", "--no-sync", "python", "-m", "tests.fake_okx", String(PORTS.okx)],
       "apps/engine",
     );
     const up = (port: number, path: string) => async () =>

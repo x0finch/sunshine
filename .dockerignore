@@ -1,14 +1,17 @@
-# Context for the signer, console and v2 engine images, built from the repository root.
+# Context for the engine's image, built from the repository root.
 **/node_modules
 **/.venv
 **/__pycache__
 **/dist
 **/.vite
+**/.wrangler
 .git
 .github
-ops
 **/.env
 **/.env.*
-apps/engine/research
+apps/api
+apps/console
+apps/e2e
+apps/sign
 apps/engine/tests
-apps/signer/test
+packages

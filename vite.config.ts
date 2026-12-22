@@ -4,10 +4,8 @@ export default defineConfig({
   lint: {
     plugins: ["typescript"],
     ignorePatterns: [
-      "**/drizzle/**",
       "**/routeTree.gen.ts",
       "apps/engine/**",
-      "packages/ui/**",
       "packages/kit/src/ui/**",
       "packages/kit/src/hooks/**",
     ],
@@ -17,13 +15,7 @@ export default defineConfig({
     },
     overrides: [
       {
-        files: [
-          "apps/web/**",
-          "apps/console/**",
-          "apps/sign/**",
-          "packages/ui/**",
-          "packages/kit/**",
-        ],
+        files: ["apps/console/**", "apps/sign/**", "packages/kit/**"],
         plugins: ["react"],
       },
       {
@@ -34,6 +26,7 @@ export default defineConfig({
       {
         // A drill asserts by waiting for what the person should see.
         files: ["apps/e2e/**"],
+        plugins: ["vitest"],
         rules: { "vitest/expect-expect": "off" },
       },
     ],
@@ -43,11 +36,9 @@ export default defineConfig({
     // Prose and the Python engine keep their own formatting.
     ignorePatterns: [
       "apps/engine/**",
-      "ops/**",
       "**/*.md",
-      "**/drizzle/**",
       "**/routeTree.gen.ts",
-      "packages/ui/**",
+
       // shadcn/ui's own files, kept as they come.
       "packages/kit/src/ui/**",
       "packages/kit/src/*.css",

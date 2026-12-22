@@ -245,6 +245,29 @@ it("a viewer sees the same and can do nothing", async () => {
   await viewer.page.context().close();
 });
 
+it("an agent drives a strategy of its own, and the owner signs what comes of it", async () => {
+  await agent.submit(example("idea-desk", fast(2)), "由 Agent 驱动，按你设的预算和次数提单");
+  await owner.approve("idea-desk@1");
+  await owner.go("/strategies/idea-desk");
+  await owner.sees("运行中", 30);
+  const orders = JSON.parse(await agent.call("read_orders")) as {
+    shown: { request: { body: string } };
+  }[];
+  const { instId } = JSON.parse(orders[0]!.shown.request.body) as { instId: string };
+  const say = (message: object) => agent.call("tell_strategy", { strategy: "idea-desk", message });
+  expect(await say({ do: "nothing", why: "价格在区间中部，没有优势" })).toContain('"heard":true');
+  await owner.sees("价格在区间中部，没有优势");
+  await say({ do: "buy", why: "跨周波动率偏低", instrument: instId, size: "1" });
+  const id = await next();
+  await owner.go(`/orders/${id}`);
+  await owner.sees("claude：跨周波动率偏低");
+  await owner.sign(id);
+  await owner.status("已成交");
+  await owner.go("/strategies/idea-desk");
+  await owner.sees(instId);
+  await shot(owner, "phone-agent-strategy");
+});
+
 it("an agent removed is out at once", async () => {
   await owner.go("/people");
   await owner.confirm("移除 claude", "移除");

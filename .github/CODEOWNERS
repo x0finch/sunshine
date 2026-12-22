@@ -7,9 +7,10 @@
 /CLAUDE.md                       @x0finch
 /REVIEW.md                       @x0finch
 
-# The order path and what the three apps must agree on.
-/apps/signer/                    @x0finch
+# The order path, what the apps must agree on, and the page the trade key is opened on.
+/apps/sign/                      @x0finch
+/apps/engine/src/engine/         @x0finch
+/apps/engine/packages/           @x0finch
+/apps/api/migrations/            @x0finch
 /contracts/                      @x0finch
-/apps/engine/src/arb/store/migrations/  @x0finch
-/apps/web/drizzle/               @x0finch
-/ops/db/                         @x0finch
+/packages/shared/                @x0finch

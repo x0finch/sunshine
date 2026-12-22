@@ -1,6 +1,6 @@
 # Sunshine
 
-A light trading platform on NautilusTrader that strategies extend. Strategies carry their own
+A light trading platform that strategies extend; they may use NautilusTrader. Strategies carry their own
 states, parameters, commands and pages; the platform only hosts them. The owner signs every
 trade on their phone and the engine sends it; neither can trade without the other. The old app
 (`sunshine-live`, its built-in seller and the validation app) lives on the `main` branch and
@@ -11,9 +11,7 @@ data, orders, commands:  human <-> frontend <-> engine <-> venue
 notifications:           engine -> Telegram -> human
 ```
 
-These rules describe v3, which is built in the phases of issue #108. Until Phase 4 replaces it,
-`apps/signer` is still in the tree and works as its own code and tests say: fix it if it breaks,
-add nothing to it, and never deploy v3 with both ways of trading.
+The plan and what is still open are in issue #108.
 
 ## Hard rules (override everything else)
 
@@ -90,40 +88,24 @@ add nothing to it, and never deploy v3 with both ways of trading.
 ## Layout
 
 ```
-apps/engine/       the NautilusTrader engine; every command below runs here
-  src/arb/
-    supervisor/  the process manager: read-only keys, each strategy's lifecycle, confinement
-    hosted/      a hosted strategy's warden, its egress proxy, the self-test
-    items/       hashing, signing and chain checks for items and receipts
-    store/       what a warden records; SQL migrations
-    obs/         metrics, Telegram, heartbeat
-    okx_rest.py  reads of OKX with a read-only key
-  src/sunshine/  the platform interface, the only service code a hosted strategy can import
-  templates/     hosted strategy templates (`scripts/make_templates.py` writes contracts/templates)
-apps/signer/       v2's signing machine (TypeScript, XState, Drizzle); Phase 4 deletes it
-apps/web/          the console (TanStack Start, Better Auth)
-packages/ui/       v2's beUI components; Phase 5 deletes them
-contracts/         what the apps must agree on: schemas, state machines, shared vectors
-  machines/      v3's state machines, one file each
-ops/rehearsal/     the whole v2 path locally against a fake OKX, from the deploy images
+apps/api/        the whole back end: Hono on Workers, D1, sign-in, roles, MCP
+apps/console/    the console: TanStack Start built to static files, no server functions
+apps/sign/       the page the phone signs on, a site of its own; only a human deploys it
+apps/engine/     the engine; every Python command runs here
+  src/engine/    app.py puts it together; orders.py and venue.py are the path of an order
+    confine.py   the kernel's confinement of package code; inside.py runs in there with it
+  packages/      packages an agent could have written: a venue and three strategies
+apps/e2e/        the whole system locally (`stack`) and the drills in a browser (`test`)
+packages/shared/ what the TypeScript apps share: machines, requests, packages, records
+packages/kit/    shadcn/ui components and the theme
+contracts/       what all of them must agree on: state machines, the manifest's schema
 ```
 
-A strategy is never added to the platform's code. An agent submits it, a human reviews that
-exact version and puts it live from the console; a template the release
-ships (`templates/`, `contracts/templates/`) is strategy code too, approved the same way, and
-imports nothing from `arb`. A hosted strategy's approved bundle is all of its code: in its
-sandbox it can import NautilusTrader, the standard library, the installed libraries and the
-platform interface (`sunshine`); the rest of the service is not on disk there, so a platform
-upgrade never changes a strategy. Logic it shares with another strategy is copied into its
-bundle, never imported.
-
-A strategy reports itself through `report()` (`contracts/schemas/report.schema.json`). The
-platform keeps the last good report and shows it as the strategy's own word; it reads nothing
-of the venue to show a strategy's account.
-
-The supervisor still runs v2's two machines, `approval_states.json` and
-`strategy_lifecycle.json`; `machines/package_version.json` and `machines/strategy_run.json`
-replace them in Phase 3. Until then a change to the supervisor follows the v2 files.
+A strategy or venue is never added to the platform's code. An agent submits it over MCP (the tool
+`guide` says how), the owner approves that exact version, and it runs in a process of its own with
+no network, no files and nothing of the engine in sight. What a strategy does during one call is
+stored whole or not at all. The packages in `packages/` are examples and test material; they too
+are submitted and approved like any other.
 
 ## Design rules
 
@@ -134,13 +116,10 @@ replace them in Phase 3. Until then a change to the supervisor follows the v2 fi
   a message, what a restart recovers), and is named for that behaviour. Fakes stand in
   only for the outside world: venue, network, clock. Do not write a test that only
   restates an internal function or a mock's own wiring.
-- Only `sunshine` and `hosted/` run `nautilus_trader` (the supervisor's confinement only
-  locates it on disk). `sunshine` never imports `arb`.
-- A strategy is independent: it records the orders it placed and the positions it holds in
-  its own storage and decides by itself. The platform starts, restarts and stops it only
-  through its lifecycle and does not cross-check its subaccount for it.
-- A warden closes from what it reads of the venue itself, never from numbers a strategy
-  computed. What a strategy holds and earns is shown only as its own report.
+- A strategy is independent: it keeps its own memory and state and decides by itself. What it
+  holds and earns is shown as its own report; what a close may trade comes from the venue.
+- A venue package describes requests; the engine alone sends them, to the hosts and paths the
+  package's manifest names.
 - Only a human lifts an emergency stop.
 - The frontend, its database and Telegram sit off the path of an order already signed: a failure
   there is reported and never blocks, repeats or breaks it. The engine opens no port; it connects
@@ -148,7 +127,7 @@ replace them in Phase 3. Until then a change to the supervisor follows the v2 fi
 - One live order at a time. A reprice is cancel, wait for the confirmation, resubmit.
 - `DRY_RUN` defaults to true and `TRADING_ENABLED` to false. Sending orders is always an
   explicit choice.
-- One node per process, one machine per app. Never run the live node in a notebook.
+- One engine, on one machine.
 
 ## What the framework already provides
 
@@ -165,22 +144,15 @@ Checked against the installed `2.0.0rc9` stubs. Look here before building anythi
 Undocumented parts of a pre-release may be incomplete: prove them with a small experiment
 before a design depends on them.
 
-Known gaps that forced our own code, each checked against the source at the pinned tag: no
-venue equity in the OKX adapter (`okx_rest.py` reads it for a strategy's `account()`); no
-event at option expiry on a live venue; no TLS in the framework's PostgreSQL client; the cache
-reserves full history for every instrument it hears a status for (`sunshine/runner.py` lowers
-it).
-
 ## Commands
 
 ```
-uv sync                 install pinned dependencies
-uv run pytest -q        tests
-uv run ruff check .     lint
-uv run ruff format .    format
-uv run mypy             types
-uv run python -m arb.supervisor     run the process manager (reads .env values from the environment)
-uv run python -m arb.cli migrate    apply database migrations
+uv sync                             install pinned dependencies
+uv run pytest -q                    tests; as root they confine package code as in production
+uv run ruff check .                 lint
+uv run ruff format .                format
+uv run mypy                         types
+uv run python -m engine             run the engine (settings: src/engine/config.py)
 ```
 
 The TypeScript side runs from the repository root with Node 26 and pnpm, on the Vite+
@@ -190,16 +162,15 @@ Node runs `.ts` files directly, so only erasable syntax is allowed.
 ```
 pnpm install                                   install
 pnpm exec vp check                             format, lint, types (`--fix` to fix)
-pnpm --filter @sunshine/signer test            signer unit tests
-ITEM_STORE_TEST_URL=... pnpm --filter @sunshine/signer test:db   role and trigger tests
-pnpm --filter @sunshine/signer typecheck       tsc (catches what vp check does not)
-pnpm --filter @sunshine/web dev                console on :3000
+pnpm --filter @sunshine/api test               the back end, on the real Workers runtime
+pnpm --filter @sunshine/e2e stack              everything locally, with a stand-in for OKX
+pnpm --filter @sunshine/e2e test               the drills in a browser; as root, once a change is done
 ```
 
 Front end: shadcn/ui's `base-vega` components on Base UI, in the manner of Linear. The look comes
 from theme variables only; page code holds no colour value. Compare every page side by side, in
-screenshots, with its reference, list the differences and fix them before calling it done. Pages
-not yet moved keep beUI until Phase 5; never mix the two on one page.
+screenshots, with its reference, list the differences and fix them before calling it done. The
+rules are in `apps/console/DESIGN.md`.
 
 ## Git
 
@@ -207,11 +178,8 @@ not yet moved keep beUI until Phase 5; never mix the two on one page.
   commits, conventional-commit messages.
 - `v3` starts from `v2`, which takes no more work. The old apps live on `main`, and its
   `sandbox` and `live` branches keep deploying them.
-- Nothing deploys `v3` yet. The **Release** workflow still deploys v2 from the `release` branch:
-  do not merge `v3` into it.
+- The **Release** workflow on this branch deploys v3 beside v2, under names of its own. v2 is still
+  deployed from the `release` branch: do not merge `v3` into it.
 - A human approves every deployment in the run; an agent never does. Say which merged pull
   requests a release ships before starting it.
 - Each commit passes tests, lint and types.
-- A console preview for screenshots lives in `apps/web/src/routes/zz-preview.tsx`, ignored by
-  git; it and the `routeTree.gen.ts` change it causes are never committed. Delete it and
-  restore `routeTree.gen.ts` before committing real work.
