@@ -99,7 +99,7 @@ it("the signing page goes through every state it has", async () => {
 
   await d.owner.page.goto(`${SIGN}/#${id}`);
   await d.owner.page.reload();
-  await d.owner.sees("这张单已经不能签名了");
+  await d.owner.sees("这张单已成交，不能再签名");
   seen.signing_page.add("closed");
 
   await d.owner.go("/strategies/call-buyer");

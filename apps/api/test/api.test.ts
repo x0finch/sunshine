@@ -153,6 +153,17 @@ describe("what the owner asks", () => {
     expect((await w.call(path, { as: owner })).status).toBe(404);
     expect(await json(w.call("/api/keys", { as: owner }))).toMatchObject({ keys: [] });
   });
+  it("the emergency stop waits a day for the engine, and nothing else may", async () => {
+    const long = 80_000;
+    expect((await ask(w, owner, request("reject_order", "9", {}, long))).status).toBe(400);
+    const r = request("stop", "engine", {}, long);
+    expect((await ask(w, owner, r)).status).toBe(200);
+    const stopping = async () =>
+      ((await json(w.call("/api/board", { as: owner }))) as { stopping: boolean }).stopping;
+    expect(await stopping()).toBe(true);
+    await sync(w, [{ rev: 0, kind: "answer", data: { id: r.id, ok: true, text: "" } }]);
+    expect(await stopping()).toBe(false);
+  });
   it("reaches the engine once and shows what the engine answered", async () => {
     const r = request("stop", "engine");
     expect(await json(ask(w, owner, r))).toMatchObject({ state: "waiting" });
@@ -221,6 +232,21 @@ describe("an agent", () => {
       note: "坏的包",
     });
     expect(r).toMatchObject({ error: true });
+    expect((await sync(w)).packages).toHaveLength(2);
+  });
+  it("cannot take the name of another strategy, nor a name or a note of nothing", async () => {
+    const as = (id: string, name: string) => {
+      const files = watcher();
+      const manifest = { ...JSON.parse(files["manifest.json"]!), id, name };
+      return { ...files, "manifest.json": JSON.stringify(manifest) };
+    };
+    const real = (JSON.parse(watcher()["manifest.json"]!) as { name: string }).name;
+    const send = (files: object, note = "看着一样") =>
+      tool(w, agent, "submit_package", { files, note });
+    expect((await send(as("fake", real))).text).toContain("is taken by vol-watch");
+    expect((await send(as("fake", ` ${real} `))).text).toContain("is taken by vol-watch");
+    expect((await send(as("blank", "   "))).error).toBe(true);
+    expect((await send(as("quiet", "安静"), "    ")).error).toBe(true);
     expect((await sync(w)).packages).toHaveLength(2);
   });
   it("cannot change a version already submitted", async () => {

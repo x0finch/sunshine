@@ -19,6 +19,9 @@ export interface ShownOrder {
   venue: string;
   /** The trade key it is to be signed with. */
   key: string;
+  /** The account it trades on and the strategy that asks for it, by the names the owner knows. */
+  account: string;
+  strategy: string;
   demo: boolean;
   algorithm: string;
   window: number;
@@ -59,11 +62,17 @@ export interface StrategyRecord {
   params: Record<string, string | number>;
   report: Record<string, unknown>;
   keys: Keys;
+  /** Why it cannot trade although it runs, such as a key that is dead; or empty. */
+  trouble: string;
+  health: string;
+  /** When it last did its work. */
   updated_at: string;
 }
 export interface VersionRecord {
   id: string;
   package: string;
+  /** What its manifest calls it. */
+  name: string;
   n: number;
   state: string;
   hash: string;
@@ -159,7 +168,7 @@ export interface SyncBody {
 export interface SyncAnswer {
   now: string;
   requests: { request: unknown; assertion: unknown; sealed: unknown }[];
-  packages: (Omit<VersionRecord, "state" | "blocked" | "dropped" | "result"> & {
+  packages: (Omit<VersionRecord, "name" | "state" | "blocked" | "dropped" | "result"> & {
     seq: number;
     files: Record<string, string>;
   })[];

@@ -1,8 +1,9 @@
 import { Button, buttonVariants } from "@sunshine/kit/button";
 import { cn } from "@sunshine/kit/utils";
 import { hashOf, hex } from "@sunshine/shared/bytes";
-import { initial, step } from "@sunshine/shared/machine";
+import { initial, label, step } from "@sunshine/shared/machine";
 import type { OrderRecord } from "@sunshine/shared/records";
+import type { OrderPage } from "@sunshine/shared/views";
 import {
   challengeText,
   REQUEST_SECONDS,
@@ -37,6 +38,20 @@ const left = (until: string, ahead: number) => {
 
 const TOO_LATE = "这张单快过期了，不能再签名";
 
+/** What stands in the way of a signature now, in the order a person should hear it. */
+function whyNot(p: OrderPage, submitting: boolean): string {
+  const away = p.link === "offline";
+  if (submitting) return away ? "引擎离线，结果还不清楚。它恢复后会自己查询，不要再签" : "";
+  if (p.signed) return "已签名，引擎还没有回复。结果出来前不要再签";
+  if (away) return "引擎离线，恢复后才能签名";
+  if (!p.engine) return "";
+  if (p.engine.stop === "stopped") return "紧急停止中，解除后才能签名";
+  const { held, total_limit } = p.engine;
+  if (p.order.kind === "open" && Number(held) + Number(p.order.shown.loss) > Number(total_limit))
+    return `超过总限额：已占用 $${held}，上限 $${total_limit}`;
+  return "";
+}
+
 export function Sign() {
   const [state, setState] = useState(() => initial("signing_page"));
   const [o, setOrder] = useState<OrderRecord | null>(null);
@@ -44,7 +59,10 @@ export function Sign() {
   const [key, setKey] = useState<Locked | null>(null);
   const [why, setWhy] = useState("");
   const [out, setOut] = useState("");
-  const [offline, setOffline] = useState(false);
+  /** Why it cannot be signed just now, though it may be again soon. */
+  const [blocked, setBlocked] = useState("");
+  const [trouble, setTrouble] = useState("");
+  const [limit, setLimit] = useState("");
   const [ahead, setAhead] = useState(0);
   const now = useRef(state);
   const [, tick] = useState(0);
@@ -58,6 +76,10 @@ export function Sign() {
   }, []);
 
   const load = useCallback(async () => {
+    if (!id) {
+      setWhy("没有要签的单");
+      return void move("NOT_SIGNABLE");
+    }
     try {
       const who = await me();
       setAhead(who.ahead);
@@ -66,7 +88,10 @@ export function Sign() {
         return;
       }
       const r = await read(id);
-      setOffline(r.link === "offline");
+      setTrouble("");
+      if (r.engine) setLimit(`已占用 $${r.engine.held}，上限 $${r.engine.total_limit}`);
+      setBlocked(whyNot(r, now.current === "submitting"));
+      if (now.current === "submitting") return;
       // The order being read stays as it is: only whether it can still be signed is news.
       if (now.current !== "ready") setOrder(r.order);
       setEngine(r.seal_key);
@@ -74,7 +99,7 @@ export function Sign() {
       if (open_) setKey(await lockedKey(r.order.shown.key));
       const time =
         Date.parse(r.order.shown.expires_at) - Date.now() - who.ahead > r.order.shown.window * 1000;
-      if (!open_) setWhy("这张单已经不能签名了");
+      if (!open_) setWhy(`这张单${label("order", r.order.state)}，不能再签名`);
       else if (!time) setWhy(TOO_LATE);
       move(open_ && time ? "SIGNABLE" : "NOT_SIGNABLE");
     } catch (e) {
@@ -83,8 +108,7 @@ export function Sign() {
         move("NOT_SIGNABLE");
         return;
       }
-      if (now.current === "loading")
-        setWhy(e instanceof ApiError ? e.message : "读不出来，正在重试");
+      setTrouble(e instanceof ApiError ? e.message : "读不出来，正在重试");
       move("LOAD_FAILED");
     }
   }, [move]);
@@ -92,7 +116,8 @@ export function Sign() {
     // It sets state only once the server has answered.
     // oxlint-disable-next-line react/set-state-in-effect
     void load();
-    const t = setInterval(() => ["loading", "ready"].includes(now.current) && void load(), 3000);
+    const reads = ["loading", "ready", "submitting"];
+    const t = setInterval(() => reads.includes(now.current) && void load(), 3000);
     return () => clearInterval(t);
   }, [load]);
   useEffect(() => {
@@ -160,7 +185,7 @@ export function Sign() {
       setWhy(r.state === "failed" ? r.answer : "引擎没有回复。先别重签，回到订单看一下结果");
       move(r.state === "failed" ? "RETURNED" : "NO_ANSWER");
     } catch (e) {
-      setWhy(e instanceof ApiError ? e.message : "提交时出错了");
+      setTrouble(e instanceof ApiError ? e.message : "提交时出错了");
       move("RETURNED");
     }
     await load();
@@ -171,7 +196,7 @@ export function Sign() {
     return (
       <Screen>
         <p role="status" className="text-sm text-muted-foreground">
-          {why || "正在读取"}
+          {why || trouble || "正在读取"}
         </p>
         <a
           href={`${CONSOLE}/orders`}
@@ -201,10 +226,13 @@ export function Sign() {
         <p className="text-sm leading-6 text-muted-foreground">{o.why}</p>
       </div>
       <div className="flex flex-col">
+        <Row name="策略">{shown.strategy}</Row>
+        <Row name="账户">{shown.account}</Row>
         <Row name="价格">{shown.price}</Row>
         <Row name="最大亏损">
           {o.kind === "close" ? "平仓，不增加" : `$${shown.loss}，不含手续费`}
         </Row>
+        {o.kind === "open" && limit && <Row name="总限额">{limit}</Row>}
         <Row name="持仓变化">{shown.position}</Row>
         {state !== "closed" && (
           <Row name="剩余时间">
@@ -234,9 +262,9 @@ export function Sign() {
             {why}
           </p>
         )}
-        {offline && state !== "closed" && (
+        {(trouble || blocked) && state !== "closed" && (
           <p role="status" className="text-sm text-warning">
-            引擎离线，恢复后才能签名
+            {trouble || blocked}
           </p>
         )}
         <div className="flex gap-2">
@@ -250,7 +278,7 @@ export function Sign() {
             <Button
               size="lg"
               className="flex-[2]"
-              disabled={state !== "ready" || offline}
+              disabled={state !== "ready" || blocked !== ""}
               onClick={() => void sign()}
             >
               <Fingerprint data-icon="inline-start" />

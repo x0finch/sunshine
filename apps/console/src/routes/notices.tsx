@@ -8,22 +8,34 @@ import { ago } from "@/words";
 
 export const Route = createFileRoute("/notices")({ component: Notices });
 
-/** The one address a message carries is where to sign. Here it leads to the order, which says
- * whether it can still be signed. */
+const PAGES: [string, string][] = [
+  ["/orders/", "看订单"],
+  ["/orders", "看审批"],
+  ["/versions/", "去审核"],
+  ["/strategies/", "看日志"],
+  ["/keys", "看密钥"],
+];
+/** The address a message ends with, as a link within the console. Where to sign leads to the
+ * order here, which says whether it can still be signed. */
 function Words({ text }: { text: string }) {
-  const sign = useMe()?.sign_origin;
-  const at = sign ? text.indexOf(`${sign}/#`) : -1;
-  if (at < 0) return text;
+  const me = useMe();
+  const at = text.search(/https?:\/\/\S+$/);
+  if (!me || at < 0) return text;
+  const url = text.slice(at);
+  const to = url.startsWith(`${me.sign_origin}/#`)
+    ? url.replace(`${me.sign_origin}/#`, "/orders/")
+    : url.replace(me.origin, "");
+  const word = PAGES.find(([start]) => to.startsWith(start))?.[1];
+  const owner = me.role === "owner";
+  const said = owner ? text.slice(0, at) : text.slice(0, at).replace("等你审核", "等管理员审核");
   return (
     <>
-      {text.slice(0, at)}
-      <Link
-        to="/orders/$id"
-        params={{ id: text.slice(at + sign!.length + 2) }}
-        className="text-info underline-offset-4 hover:underline"
-      >
-        看订单
-      </Link>
+      {said}
+      {word && (owner || !/^\/(keys|strategies)/.test(to)) && (
+        <Link to={to as "/"} className="text-info underline-offset-4 hover:underline">
+          {owner ? word : word.replace("去审核", "看版本")}
+        </Link>
+      )}
     </>
   );
 }

@@ -76,7 +76,7 @@ it("a version rolls back with a position open, and a bad one is banned for good"
   await d.owner.approve("call-buyer@5");
   await d.owner.go("/strategies/call-buyer");
   await d.owner.sees("持仓中", 60);
-  await d.owner.tab("版本");
+  await d.owner.tab("历史");
   await d.owner.link(/^v1/);
   await d.owner.done(/回退到/, "回退");
   await d.owner.go("/strategies/call-buyer");

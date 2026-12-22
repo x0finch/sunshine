@@ -245,7 +245,9 @@ function Rows({ columns, rows }: { columns: string[]; rows: unknown[] }) {
                 key={i}
                 className={cn(
                   "tabular-nums",
-                  i ? "px-1.5! text-right sm:px-2!" : "pl-0! wrap-anywhere whitespace-normal!",
+                  i
+                    ? "px-1.5! text-right whitespace-normal! sm:px-2!"
+                    : "min-w-24 pl-0! wrap-anywhere whitespace-normal!",
                 )}
               >
                 {text(v)}

@@ -7,7 +7,7 @@ import {
   Envelope,
   needsPasskey,
   ON_THE_SIGNING_PAGE,
-  REQUEST_SECONDS,
+  secondsFor,
   type OwnerRequest,
 } from "@sunshine/shared/requests";
 import { DAY, iso, Refusal, type Env } from "./env.ts";
@@ -35,7 +35,7 @@ export async function take(env: Env, body: unknown): Promise<RequestState> {
   if (before !== null) return before;
   const deadline = Date.parse(request.expires_at);
   if (deadline <= Date.now()) throw new Refusal(400, "请求已经过期，请再试一次");
-  if (deadline > Date.now() + (REQUEST_SECONDS + 30) * 1000)
+  if (deadline > Date.now() + (secondsFor(request.kind) + 30) * 1000)
     throw new Refusal(400, "请求的有效期太长");
   if (needsPasskey(request.kind)) {
     const origin = ON_THE_SIGNING_PAGE.has(request.kind) ? env.SIGN_ORIGIN : env.ORIGIN;

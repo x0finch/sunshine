@@ -73,7 +73,9 @@ class Orders:
         return sum((Decimal(o.data["loss"]) for o in orders if o.data["holds"]), Decimal(0))
 
     def _reader(self, o: Thing) -> ReadKey | None:
-        return self._keys.read_key(o.data["reader"])
+        """The key it was proposed with, or another of that account once that one is gone."""
+        id = o.data["reader"]
+        return self._keys.read_key(id) or self._keys.read_key(self._keys.another(id))
 
     def needs_key(self, id: str) -> bool:
         """Whether an order still has to be looked up, or its position read, with this key."""
@@ -109,7 +111,7 @@ class Orders:
             raise Refused("an order is a dict the venue package understands")
         chosen = run.data["keys"]
         if self._keys.problem(manifest, chosen):
-            raise Refused("这个策略的密钥不能用了，要重新选")
+            raise Refused("这个策略的密钥不能用了，先给它换一把")
         reader = self._keys.read_key(chosen["read"])
         try:
             venue = await self._venue(manifest["venue"])
@@ -139,6 +141,8 @@ class Orders:
             "id": id,
             "venue": venue.manifest["name"],
             "key": chosen["trade"],
+            "account": self._keys.account_name(chosen["trade"]),
+            "strategy": manifest["name"],
             "demo": self._config.demo,
             "algorithm": venue.manifest["algorithm"],
             "window": venue.window,
@@ -192,8 +196,8 @@ class Orders:
             name = self._name(thing)
             loss = "" if prepared["kind"] == "close" else f"，最多亏 ${shown['loss']}"
             self._notices.say(
-                f"{name} 要下单：{shown['title']}，{shown['price']}{loss}。"
-                f"{self._config.sign_origin}/#{thing.id}"
+                f"{name} 要下单：{shown['title']}，{shown['price']}{loss}。",
+                link=f"{self._config.sign_origin}/#{thing.id}",
             )
 
     def _name(self, order: Thing) -> str:
@@ -223,12 +227,18 @@ class Orders:
             title = f"{self._name(o)}：{o.data['shown']['title']}"
             if "ask_for_signature" in effects:
                 self._notices.say(
-                    f"{title}，没有成交，要再签一次。{self._config.sign_origin}/#{o.id}"
+                    f"{title}，没有成交，要再签一次。", link=f"{self._config.sign_origin}/#{o.id}"
+                )
+            if event == "EXPIRED" and before != o.state:
+                self._notices.say(f"{title}，没有签名，过期作废了", page=f"/orders/{o.id}")
+            if event == "NO_ANSWER" and before != o.state:
+                self._notices.say(
+                    f"{title}，发出后交易所没有回复。引擎在查询，不会重发", page=f"/orders/{o.id}"
                 )
             if "notify" in effects:
                 said = f"已成交，{o.data['fill']}" if o.state == "filled" else "没有成交"
                 note = f"（{o.data['note']}）" if o.state != "filled" and o.data["note"] else ""
-                self._notices.say(f"{title}，{said}{note}")
+                self._notices.say(f"{title}，{said}{note}", page=f"/orders/{o.id}")
             if "tell_strategy" in effects:
                 told = {k: o.data[k] for k in ("kind", "order", "fill")}
                 self.ended(o.data["strategy"], {"id": o.id, "state": o.state, **told})
@@ -414,7 +424,9 @@ class Orders:
         id: str | None = None,
         venue: str | None = None,
         why: str,
-    ) -> None:
+    ) -> int:
+        """How many it was."""
+        gone = 0
         for o in self._store.all("order", "waiting", "resign"):
             d = o.data
             wanted = (strategy, kind, id, venue)
@@ -425,10 +437,20 @@ class Orders:
                 )
             ):
                 self._move(o, "WITHDRAWN", note=why)
+                gone += 1
+        return gone
 
     def stopped(self) -> None:
         for o in self._store.all("order", "recorded"):
             self._move(o, "STOPPED")
+
+    def lifted(self) -> None:
+        """Why the last signature was not taken no longer holds."""
+        for o in self._store.all("order", "waiting", "resign"):
+            if o.data["note"]:
+                o.data["note"] = ""
+                self._store.save(o)
+                self.report(o)
 
     def restarted(self) -> None:
         """After a restart nothing is sent again: what may be at the venue is looked up."""
@@ -454,7 +476,8 @@ class Orders:
             except Exception as e:
                 log.warning("order %s: its position is not known: %s", o.id, type(e).__name__)
                 continue
-            place = json.dumps([venue.manifest["id"], o.data["reader"], where], sort_keys=True)
+            account = self._keys.account(o.data["reader"])
+            place = json.dumps([venue.manifest["id"], account, where], sort_keys=True)
             together.setdefault(place, (venue, []))[1].append((abs(size or Decimal(0)), o))
         for venue, orders in together.values():
             await self._settle(venue, orders)

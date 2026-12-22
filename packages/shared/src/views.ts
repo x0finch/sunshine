@@ -14,8 +14,14 @@ export interface Board {
   engine: EngineRecord | null;
   strategies: StrategyRecord[];
   orders: OrderRecord[];
+  /** Orders signed and handed over that the engine has not answered for. */
+  signed: string[];
+  /** The emergency stop was pressed and the engine has not had it yet. */
+  stopping: boolean;
   versions: (VersionRecord & { type: string })[];
   sparks: Record<string, number[]>;
+  /** The version in use of each venue. */
+  venues: VersionRecord[];
 }
 
 export interface Series {
@@ -38,6 +44,8 @@ export interface VersionPage {
   version: VersionRecord & { type: string };
   files: Record<string, string>;
   against: { id: string; files: Record<string, string> } | null;
+  /** The other versions of the same package, the newest first. */
+  others: VersionRecord[];
   steps: Transition[];
 }
 
@@ -51,8 +59,11 @@ export interface OrderPage {
   order: OrderRecord;
   steps: Transition[];
   seal_key: string;
-  /** Whether the engine is there to take a signature. */
+  /** Whether the engine is there to take a signature, and what it says of its limit. */
   link: string;
+  engine: EngineRecord | null;
+  /** It was signed and handed over, and the engine has not answered for it. */
+  signed: boolean;
   now: string;
 }
 

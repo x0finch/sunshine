@@ -23,6 +23,8 @@ from engine.versions import Versions, in_range
 
 log = logging.getLogger("engine.runs")
 CALL_SECONDS = 60
+#: How long the owner is kept waiting for what a command came to.
+COMMAND_SECONDS = 15
 #: After this many falls in a row the owner hears of it once more.
 KEEPS_FALLING = 3
 MOST_BYTES = 200_000
@@ -34,6 +36,13 @@ class Live:
     box: Box | None = None
     #: Set when there is something for the strategy to do before its next tick.
     wake: asyncio.Event = field(default_factory=asyncio.Event)
+
+
+def _last_line(e: Failed) -> str:
+    """What a person can use of an error: the platform's own refusal as it is, else that there
+    was one."""
+    kind, _, text = str(e).strip().splitlines()[-1].partition(": ")
+    return text if kind.split(".")[-1] == "Refused" and text else "它的代码出错了，日志里有详情"
 
 
 class Runs:
@@ -55,6 +64,7 @@ class Runs:
         self._notices = notices
         self._keys = keys
         self._checking: asyncio.Task[None] | None = None
+        self._came = asyncio.Event()
         self._venue = venue
         self._hide = hide
         self._live: dict[str, Live] = {}
@@ -66,17 +76,30 @@ class Runs:
         d = run.data
         manifest = d["manifest"]
         switch = self._store.get("opens_switch", run.id)
+        health = self._store.get("strategy_health", run.id)
         self._store.report(
             "strategy",
             {
                 "id": run.id,
                 "state": run.state,
                 "opens": "open" if switch is None else switch.state,
-                "updated_at": iso(self._store.now()),
+                "health": "well" if health is None else health.state,
+                "updated_at": d.get("worked_at", ""),
                 **{k: manifest[k] for k in ("name", "kind", "trades")},
                 **{k: d[k] for k in ("own", "own_label", "version", "params", "report", "keys")},
+                "trouble": self.trouble(run),
             },
         )
+
+    def trouble(self, run: Thing) -> str:
+        """What keeps it from trading although it runs, or an empty text."""
+        return self._keys.problem(run.data["manifest"], run.data["keys"])
+
+    def key_changed(self, key: str) -> list[str]:
+        on = [r for r in self._store.all("strategy_run") if key in r.data["keys"].values()]
+        for run in on:
+            self.report(run)
+        return [r.data["manifest"]["name"] for r in on if r.state != "off"]
 
     def _move(self, id: str, event: str) -> tuple[str, ...]:
         run = self.get(id)
@@ -88,9 +111,14 @@ class Runs:
             # Said when it first falls and once more when it keeps falling, not every time.
             name, before = run.data["manifest"]["name"], run.data["failures"]
             if before == 0:
-                self._notices.say(f"{name} 挂了，正在重启", about=f"down:{id}")
+                self._notices.say(
+                    f"{name} 挂了，正在重启", about=f"down:{id}", page=f"/strategies/{id}?tab=logs"
+                )
             elif before == KEEPS_FALLING:
-                self._notices.say(f"{name} 重启后还是会挂，日志里有详情。引擎会继续重试")
+                self._notices.say(
+                    f"{name} 重启后还是会挂，日志里有详情。引擎会继续重试",
+                    page=f"/strategies/{id}?tab=logs",
+                )
         return effects
 
     # The lifecycle. Each of these stores the state first and then does what it asks for.
@@ -196,7 +224,7 @@ class Runs:
                     await self._call(id, live.box, method, *args, first=bool(todo))
                 except Failed as e:
                     if todo:
-                        self._drop_first(id)
+                        self._drop_first(id, _last_line(e))
                     self.write(id, "error", str(e))
                     self._faulty(id)
                 if loop.time() - began > 600:
@@ -216,18 +244,27 @@ class Runs:
         self._act(id, self._move(id, event))
 
     def _faulty(self, id: str) -> None:
-        """Tells the owner, at most once an hour: a strategy that fails every second fails once."""
-        run = self.get(id)
-        assert run is not None
-        now, told = self._store.now(), run.data.get("told_faulty_at")
-        if told and now - datetime.fromisoformat(told) < timedelta(hours=1):
+        """Shown at once and told at most once an hour: one that fails and works by turns would
+        never be quiet."""
+        store, run = self._store, self.get(id)
+        health = store.get("strategy_health", id)
+        assert run is not None and health is not None
+        effects = store.move(health, "FAILED") or ()
+        if effects:
+            self.report(run)
+            # Often it is the venue that takes the key no more, which is said as what it is.
+            self._recheck()
+        now, told = store.now(), run.data.get("told_faulty_at")
+        if "notify" not in effects or (
+            told and now - datetime.fromisoformat(told) < timedelta(hours=1)
+        ):
             return
         run.data["told_faulty_at"] = iso(now)
-        self._store.save(run)
-        # Often it is the venue that takes the key no more, which is then said as what it is.
-        self._recheck()
+        store.save(run)
         self._notices.say(
-            f"{run.data['manifest']['name']} 的代码出错了，日志里有详情", about=f"error:{id}"
+            f"{run.data['manifest']['name']} 的代码出错了，日志里有详情",
+            about=f"error:{id}",
+            page=f"/strategies/{id}?tab=logs",
         )
 
     def _recheck(self) -> None:
@@ -267,24 +304,50 @@ class Runs:
         first = run.data["todo"][0]
         if first[2] >= (3 if first[0] == "order" else 1):
             self.write(id, "error", f"given up: {first[0]} {str(first[1])[:200]}")
-            self._drop_first(id)
+            self._drop_first(id, "它执行到一半挂了")
             return False
         first[2] += 1
         self._store.save(run)
         return True
 
-    def _drop_first(self, id: str) -> None:
+    def _drop_first(self, id: str, why: str) -> None:
         run = self.get(id)
         assert run is not None
-        del run.data["todo"][0]
+        self._ended(run, False, f"没有做成：{why}")
         self._store.save(run)
 
-    def _give(self, id: str, method: str, *args: Any) -> None:
+    def _ended(self, run: Thing, ok: bool, text: str) -> None:
+        """Crosses the first thing off. What came of a command is kept for who asked, across a
+        restart too, so that asking again never runs it again."""
+        first = run.data["todo"].pop(0)
+        if len(first) > 3:
+            came = run.data.setdefault("came_of", {})
+            came[first[3]] = [ok, text]
+            for old in list(came)[:-20]:
+                del came[old]
+            self._came.set()
+            self._came.clear()
+
+    async def _came_of(self, id: str, request: str) -> tuple[bool, str]:
+        async def wait() -> tuple[bool, str]:
+            while True:
+                run = self.get(id)
+                assert run is not None
+                if found := run.data.get("came_of", {}).get(request):
+                    return bool(found[0]), str(found[1])
+                await self._came.wait()
+
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(COMMAND_SECONDS):
+                return await wait()
+        return True, "它收到了，还没有做完。结果看它的页面"
+
+    def _give(self, id: str, method: str, *args: Any, request: str | None = None) -> None:
         """Something for the strategy to do, kept until it has done it, across restarts too."""
         run = self.get(id)
         if run is None or run.state == "off":
             return
-        run.data["todo"].append([method, list(args), 0])
+        run.data["todo"].append([method, list(args), 0, *([request] if request else [])])
         self._store.save(run)
         live = self._live.get(id)
         if live is not None:
@@ -322,7 +385,7 @@ class Runs:
             self.write(id, "error", f"what {method} did was not stored: {e}")
             self._faulty(id)
             if first:
-                self._drop_first(id)
+                self._drop_first(id, "它的代码出错了，日志里有详情")
 
     def _store_call(
         self, id: str, said: Mapping[str, Any], prepared: dict[str, Any], first: bool
@@ -335,9 +398,10 @@ class Runs:
             raise Refused(f"ctx.memory is a dict of at most {MOST_BYTES} bytes")
         withdrawn: list[str] = []
         with store.tx():
-            d["memory"] = said["memory"]
+            d["memory"], d["worked_at"] = said["memory"], iso(store.now())
             if first:
-                del d["todo"][0]
+                made = next((did[1] for did in said["did"] if did[0] == "propose"), None)
+                self._ended(run, True, f"已提出 #{made}，还要你签名" if made else "")
             for did in said["did"][:500]:
                 match did:
                     case ["move", event]:
@@ -364,6 +428,9 @@ class Runs:
             if len(json.dumps(d["report"])) > MOST_BYTES:
                 raise Refused(f"a report is at most {MOST_BYTES} bytes")
             store.save(run)
+            health = store.get("strategy_health", id)
+            if health is not None and health.state == "failing":
+                store.move(health, "WORKED")
             pnl = d["report"].get("pnl")
             if isinstance(pnl, int | float) and not isinstance(pnl, bool):
                 version = store.get("package_version", d["version"])
@@ -401,8 +468,22 @@ class Runs:
     def order_ended(self, id: str, order: Mapping[str, Any]) -> None:
         self._give(id, "order", dict(order))
 
-    def command(self, id: str, name: str, value: Any) -> str:
-        """A command the owner signed. Returns why not, or an empty text."""
+    async def command(self, request: str, id: str, name: str, value: Any) -> tuple[bool, str]:
+        """A command the owner signed: whether it was done, and what there is to say of it."""
+        run = self.get(id)
+        if run is not None and name in run.data["manifest"]["commands"]:
+            asked = request in run.data.get("came_of", {}) or any(
+                request in t[3:] for t in run.data["todo"]
+            )
+            if not asked:
+                if run.state != "running":
+                    return False, "它现在没有运行，不能执行"
+                self._give(id, "command", name, value, request=request)
+            return await self._came_of(id, request)
+        why = self._platform_command(id, name, value)
+        return not why, why
+
+    def _platform_command(self, id: str, name: str, value: Any) -> str:
         store = self._store
         run = self.get(id)
         if run is None:
@@ -431,11 +512,6 @@ class Runs:
             self._orders.withdraw(
                 strategy=id, why=f"你改了参数“{manifest['params'][name]['label']}”"
             )
-            return ""
-        if name in manifest["commands"]:
-            if run.state != "running":
-                return "它现在没有运行，不能执行"
-            self._give(id, "command", name, value)
             return ""
         return "这个策略没有这个指令"
 

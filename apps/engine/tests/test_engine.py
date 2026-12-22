@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import subprocess
@@ -357,5 +358,98 @@ def test_a_key_the_venue_dropped_is_noticed_when_a_strategy_trips_over_it(tmp_pa
         await s.ask("command", "trader", name="buy", value=None)
         await s.until(lambda: s.front.record("key", read)["state"] == "dead")
         await s.until(lambda: any("密钥“read”失效了" in t for t in s.okx.telegram))
+
+    play(tmp_path, scene)
+
+
+def test_a_command_says_what_came_of_it(tmp_path: Path) -> None:
+    async def scene(s: Stage) -> None:
+        await s.trading()
+        made = await s.ask("command", "trader", name="buy", value=None)
+        assert made["ok"] and made["text"] == "已提出 #1001，还要你签名"
+        again = await s.ask("command", "trader", name="buy", value=None)
+        assert not again["ok"] and "上一张单还没有结束" in again["text"]
+        assert "代码出错了" in (await s.ask("command", "trader", name="raise", value=None))["text"]
+        assert "挂了" in (await s.ask("command", "trader", name="exit", value=None))["text"]
+        # Nothing to say when it did what was asked and proposed nothing.
+        assert (await s.ask("command", "trader", name="earn", value="1"))["text"] == ""
+
+    play(tmp_path, scene)
+
+
+def test_a_command_cut_off_by_a_restart_is_not_run_twice(tmp_path: Path) -> None:
+    async def scene(s: Stage) -> None:
+        await s.trading()
+        assert s.engine is not None
+        reached = asyncio.Event()
+
+        async def never(*args: Any) -> tuple[bool, str]:
+            reached.set()
+            await asyncio.sleep(60)
+            return True, ""
+
+        # The strategy does it, and the engine dies before it answers.
+        s.engine.runs._came_of = never  # type: ignore[method-assign]
+        asked = asyncio.create_task(s.ask("command", "trader", name="buy", value=None))
+        await reached.wait()
+        await s.order("waiting")
+        await s.crash()
+        await s.up()
+        assert (await asked)["text"] == "已提出 #1001，还要你签名"
+        await s.ask("reject_order", "1001")
+        await asyncio.sleep(1)
+        assert [id for kind, id in s.front.records if kind == "order"] == ["1001"]
+
+    play(tmp_path, scene)
+
+
+def test_a_strategy_waits_for_its_venue_to_be_approved(tmp_path: Path) -> None:
+    async def scene(s: Stage) -> None:
+        await s.up()
+        id = s.submit(folder("vol-watch"))
+        await s.until(lambda: s.front.record("version", id)["blocked"] == "先批准交易所包 okx")
+        assert "先批准交易所包" in (await s.approve(id))["text"]
+        assert (await s.approve(s.submit(folder("okx"))))["ok"]
+        await s.until(lambda: s.front.record("version", id)["blocked"] == "")
+        assert (await s.approve(id))["ok"]
+        said = next(t for t in s.okx.telegram if "期权波动率监控" in t)
+        assert said.endswith(f" {s.config.origin}/versions/{id}")
+
+    play(tmp_path, scene)
+
+
+def test_a_message_carries_no_address_but_ours(tmp_path: Path) -> None:
+    async def scene(s: Stage) -> None:
+        await s.up()
+        assert s.engine is not None
+        say = s.engine.notices.say
+        for bad in ("https://evil.test/#1", "evil.example/sign", "HTTP://EVIL.TEST"):
+            say(f"去签名 {bad}")
+        say("波动率 53.0%，价格 $100,000.50，v1.2。", page="/orders/1")
+        await s.until(lambda: len(s.okx.telegram) == 4)
+        assert not [t for t in s.okx.telegram if "evil" in t.lower()]
+        ours = f"波动率 53.0%，价格 $100,000.50，v1.2。 {s.config.origin}/orders/1"
+        assert s.okx.telegram[-1] == ours
+
+    play(tmp_path, scene)
+
+
+def test_a_strategy_that_only_fails_is_shown_so_until_a_good_version_comes(tmp_path: Path) -> None:
+    async def scene(s: Stage) -> None:
+        await s.trading()
+        await s.until(lambda: strategy(s)["health"] == "well" and strategy(s)["updated_at"])
+        bad = trader(
+            code="\ndef _tick(self, ctx):\n    raise ValueError('x')\nStrategy.tick = _tick\n"
+        )
+        assert (await s.approve(s.submit(bad)))["ok"]
+        await s.until(lambda: strategy(s)["health"] == "failing")
+        assert strategy(s)["state"] == "running"
+        worked = strategy(s)["updated_at"]
+        await asyncio.sleep(1.5)
+        assert strategy(s)["updated_at"] == worked
+        assert (await s.approve(s.submit(trader(code="\n# good\n"))))["ok"]
+        await s.until(
+            lambda: strategy(s)["health"] == "well" and strategy(s)["updated_at"] > worked
+        )
 
     play(tmp_path, scene)

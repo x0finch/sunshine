@@ -118,12 +118,36 @@ it("a strategy is given other keys, and what it had proposed goes", async () => 
   await d.owner.go(`/orders/${id}`);
   await d.owner.status("这张单已作废");
   await d.owner.sees("你换了密钥");
-  // It goes on with the new one. The one before reads what was bought with it a little longer.
+  // It goes on with the new one, which also reads what was bought with the one before.
   await d.owner.sign(await close());
   await d.owner.status("已成交");
   await d.owner.go("/keys");
   await d.owner.press(/^管理 很长的名字/);
   await d.owner.page.getByRole("menuitem", { name: "移除" }).click();
   await d.owner.press("移除");
-  await d.owner.sees("等它们结束");
+  await d.owner.sees("已移除");
+});
+
+it("with its key dead a strategy says so, and closing does not pretend", async () => {
+  await d.owner.sign(await d.next());
+  await d.owner.status("已成交");
+  await d.owner.go("/strategies/call-buyer");
+  await d.owner.sees("持仓中");
+  await d.owner.done("立即平仓", "确定");
+  await d.owner.sees(/已提出 #\d+，还要你签名/);
+  await d.owner.press("去看");
+  await d.owner.page.waitForURL("**/orders/*");
+  await d.owner.done("拒绝", "拒绝");
+  await d.s.okx({ gone: ["read-2"] });
+  await d.owner.go("/strategies/call-buyer");
+  await d.owner.confirm("立即平仓", "确定");
+  await d.owner.sees("没有做成");
+  await d.owner.status("只读密钥不能用");
+  await d.shot(d.owner, "phone-dead-key");
+  await d.owner.go("/");
+  await d.owner.sees("密钥不能用");
+  await d.owner.go("/strategies/call-buyer");
+  await d.owner.press("更换密钥");
+  expect(await d.owner.page.getByRole("button", { name: "下一步" }).isDisabled()).toBe(true);
+  await d.owner.press("取消");
 });

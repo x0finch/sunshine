@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any
 
 import httpx
@@ -12,6 +13,10 @@ from engine.store import Store, Thing, iso
 
 log = logging.getLogger("engine.notify")
 RETRIES = 6
+#: What Telegram would make a link of: with a scheme, or a bare name with an ending.
+ADDRESS = re.compile(
+    r"[a-z][a-z0-9+.-]*://\S+|(?<![\w.])(?:[\w-]+\.)+[a-z]{2,}(?::\d+)?(?:/\S*)?", re.IGNORECASE
+)
 
 
 class Notices:
@@ -20,8 +25,14 @@ class Notices:
         self._config = config
         self._http = http
 
-    def say(self, text: str, *, about: str | None = None) -> None:
-        """Queues a message. While one about the same thing still waits, the two are one."""
+    def say(self, text: str, *, about: str | None = None, page: str = "", link: str = "") -> None:
+        """Queues a message, with the page of the console it is about or another address of ours.
+        While one about the same thing still waits, the two are one."""
+        # A strategy or an agent wrote part of it, and a link of theirs could pass for the one
+        # where to sign.
+        text = ADDRESS.sub("（网址已去掉）", text)
+        if page or link:
+            text = f"{text} {link or self._config.origin + page}"
         store = self._store
         with store.tx():
             if about is not None:
@@ -53,7 +64,7 @@ class Notices:
     async def _send(self, t: Thing) -> None:
         config, store = self._config, self._store
         count = t.data["count"]
-        text = t.data["text"] + (f"（{count} 次）" if count > 1 else "")
+        text = (f"（{count} 次）" if count > 1 else "") + t.data["text"]
         ok = False
         if config.telegram_token:
             url = f"{config.telegram_url}/bot{config.telegram_token}/sendMessage"

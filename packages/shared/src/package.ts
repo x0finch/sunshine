@@ -24,7 +24,7 @@ export type Param = z.infer<typeof Param>;
 export const StrategyManifest = z.strictObject({
   type: z.literal("strategy"),
   id: slug,
-  name: z.string().min(1).max(40),
+  name: z.string().max(40).regex(/\S/, "名字不能是空的"),
   kind: z.enum(["code", "agent", "monitor"]),
   trades: z.boolean(),
   venue: slug.describe("The venue package it reads from and trades on."),
@@ -49,7 +49,7 @@ export const StrategyManifest = z.strictObject({
 export const VenueManifest = z.strictObject({
   type: z.literal("venue"),
   id: slug,
-  name: z.string().min(1).max(40),
+  name: z.string().max(40).regex(/\S/, "名字不能是空的"),
   live: https,
   demo: https,
   public: z.array(z.string().regex(/^\//)).max(40).describe("Path prefixes anyone may read."),
@@ -74,9 +74,17 @@ export type StrategyManifest = z.infer<typeof StrategyManifest>;
 
 /** Commands every strategy has, which the platform itself runs. */
 export const PLATFORM_COMMANDS: Record<string, { label: string; text: string; danger: boolean }> = {
-  pause_open: { label: "暂停开仓", text: "它不再提开仓单，还能提平仓单。", danger: false },
+  pause_open: {
+    label: "暂停开仓",
+    text: "它不再提开仓单，还没签名的开仓单会作废。平仓单照常提。",
+    danger: false,
+  },
   resume_open: { label: "恢复开仓", text: "引擎收到后生效。", danger: false },
-  take_off: { label: "下线", text: "它会停止运行，未签名的单会作废。", danger: true },
+  take_off: {
+    label: "下线",
+    text: "它会停止运行，还没签名的单会作废。它持有的仓位不会自动平掉，要你自己处理。",
+    danger: true,
+  },
   start: { label: "重新上线", text: "引擎收到后生效。", danger: false },
 };
 

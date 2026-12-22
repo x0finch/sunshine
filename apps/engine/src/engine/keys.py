@@ -31,6 +31,8 @@ class Keys:
         self._venue = venue
         #: Why a key cannot go: what still uses it. Set by the engine.
         self.used: Callable[[str], str] = lambda id: ""
+        #: Tells the strategies on a key that it changed, and gives their names. Set by the engine.
+        self.changed: Callable[[str], list[str]] = lambda id: []
 
     def _report(self, k: Thing) -> None:
         shown = ("name", "role", "venue", "account", "account_name", "main", "label", "reason")
@@ -156,6 +158,31 @@ class Keys:
         bound = hash_of({"key": k.id, "role": k.data["role"], "venue": k.data["venue"]})
         return ReadKey(**self._seal.open(k.data["sealed"], bound))
 
+    def account(self, id: str) -> str:
+        k = self._store.get("exchange_key", id)
+        return "" if k is None else str(k.data["account"])
+
+    def account_name(self, id: str) -> str:
+        """What the owner calls the account, or its number at the venue."""
+        k = self._store.get("exchange_key", id)
+        return "" if k is None else str(k.data["account_name"] or k.data["account"])
+
+    def another(self, id: str) -> str | None:
+        """A usable read-only key of the same account, other than this one."""
+        k = self._store.get("exchange_key", id)
+        if k is None:
+            return None
+        return next(
+            (
+                o.id
+                for o in self._store.all("exchange_key", "usable")
+                if o.id != id
+                and o.data["role"] == "read"
+                and (o.data["venue"], o.data["account"]) == (k.data["venue"], k.data["account"])
+            ),
+            None,
+        )
+
     def signs(self, id: str, api_key: str) -> bool:
         """Whether this is the trade key the library knows by that entry."""
         k = self._store.get("exchange_key", id)
@@ -172,9 +199,9 @@ class Keys:
                 continue
             k = self._store.get("exchange_key", id)
             if k is None or k.state != "usable" or k.data["role"] != role:
-                return f"选的{word}密钥不可用"
+                return f"{word}密钥不能用，换一把"
             if k.data["venue"] != manifest["venue"]:
-                return f"选的{word}密钥不是这个交易所的"
+                return f"{word}密钥不是这个交易所的"
             accounts.add(k.data["account"])
         if chosen.get("trade") is not None and not manifest["trades"]:
             return "这个策略没有下单权限，不需要交易密钥"
@@ -209,6 +236,7 @@ class Keys:
         k = self._store.get("exchange_key", id)
         if k is None:
             return "密钥库里没有这一项"
+        # A dead one reads nothing any more, so nothing but a strategy can still need it.
         if why := self.used(id):
             return why
         with self._store.tx():
@@ -234,4 +262,6 @@ class Keys:
                 with self._store.tx():
                     self._store.move(k, "VENUE_REFUSED", reason=str(why)[:200])
                     self._report(k)
-                    self._notices.say(f"密钥“{k.data['name']}”失效了：{why}")
+                    names = "、".join(self.changed(k.id))
+                    hit = f"。{names} 要换一把才能继续下单" if names else ""
+                    self._notices.say(f"密钥“{k.data['name']}”失效了：{why}{hit}", page="/keys")

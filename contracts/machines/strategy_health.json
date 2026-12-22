@@ -1,0 +1,23 @@
+{
+  "description": "Whether a running strategy's code does its work. Its process can be up and every call fail.",
+  "owner": "engine",
+  "scope": "one per strategy",
+  "initial": "well",
+  "states": {
+    "well": { "label": "正常", "meaning": "Its last call did what it should." },
+    "failing": {
+      "label": "代码出错",
+      "meaning": "Its last call raised, or what it did could not be stored."
+    }
+  },
+  "events": {
+    "FAILED": "A call raised, or what it did could not be stored.",
+    "WORKED": "A call did its work and was stored.",
+    "NEW_VERSION": "Another version took over."
+  },
+  "transitions": [
+    { "from": ["well"], "on": "FAILED", "to": "failing", "do": ["notify"] },
+    { "from": ["failing"], "on": "WORKED", "to": "well" },
+    { "from": ["failing"], "on": "NEW_VERSION", "to": "well" }
+  ]
+}

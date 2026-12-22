@@ -1,11 +1,18 @@
-import type { Board, KeysPage, People, StrategyPage, VersionPage } from "@sunshine/shared/views";
+import type {
+  Board,
+  KeysPage,
+  OrderPage,
+  People,
+  StrategyPage,
+  VersionPage,
+} from "@sunshine/shared/views";
 import type { RequestState } from "@sunshine/shared/views";
-import type { LogLine, NoticeRecord, OrderRecord, Transition } from "@sunshine/shared/records";
+import type { LogLine, NoticeRecord, OrderRecord } from "@sunshine/shared/records";
 import { startAuthentication } from "@simplewebauthn/browser";
 import {
   challengeText,
   needsPasskey,
-  REQUEST_SECONDS,
+  secondsFor,
   type Assertion,
   type OwnerRequest,
 } from "@sunshine/shared/requests";
@@ -43,6 +50,7 @@ export interface Me {
   name: string;
   setup: boolean;
   rp_id: string;
+  origin: string;
   sign_origin: string;
   now: string;
 }
@@ -59,7 +67,7 @@ export const queries = {
   board: get<Board>("board"),
   orders: (strategy?: string) =>
     get<OrderRecord[]>(strategy ? `orders?strategy=${encodeURIComponent(strategy)}` : "orders"),
-  order: (id: string) => get<{ order: OrderRecord; steps: Transition[] }>("orders", id),
+  order: (id: string) => get<OrderPage>("orders", id),
   strategy: (id: string, days: number) => get<StrategyPage>("strategies", `${id}?days=${days}`),
   version: (id: string) => get<VersionPage>("versions", encodeURIComponent(id)),
   notices: get<NoticeRecord[]>("notices"),
@@ -94,7 +102,7 @@ export async function sign(wish: Wish, me: Me) {
   const request = {
     ...wish,
     id: crypto.randomUUID(),
-    expires_at: new Date(Date.now() + REQUEST_SECONDS * 1000).toISOString(),
+    expires_at: new Date(Date.now() + secondsFor(wish.kind) * 1000).toISOString(),
   } as OwnerRequest;
   return {
     request,

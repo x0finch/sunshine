@@ -217,7 +217,7 @@ export const ROUTES: Route[] = (
       method: "get",
       path: "/api/notices",
       roles: READERS,
-      run: async (c) => c.json(await reads.notices(c.env)),
+      run: async (c) => c.json(await reads.notices(c.env, c.var.caller.role === "owner")),
     },
     {
       method: "get",

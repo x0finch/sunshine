@@ -36,6 +36,15 @@ export async function submit(
       .first()) === null
   )
     throw new Refusal(400, `no version ${base} of ${id} to base this on`);
+  // Two of one name could not be told apart where the owner approves and signs.
+  const taken = await env.DB.prepare(
+    `SELECT package FROM versions WHERE package != ? AND state IN ('submitted', 'current', 'retired')
+       AND trim(json_extract(json_extract(files, '$."manifest.json"'), '$.name')) = ? LIMIT 1`,
+  )
+    .bind(id, r.manifest.name.trim())
+    .first<string>("package");
+  if (taken !== null)
+    throw new Refusal(409, `the name ${r.manifest.name} is taken by ${taken}; choose another`);
   const hash = hex(await hashOf(files));
   await env.DB.prepare(
     `INSERT INTO versions (id, package, type, n, hash, author, base, note, files, created_at, state)
@@ -181,6 +190,7 @@ export const TOOLS = {
         .string()
         .min(4)
         .max(300)
+        .regex(/\S.*\S.*\S.*\S/s, "say it in words")
         .describe("What changed and why, in Chinese: the owner reads it"),
     },
     run: async (a, env, who) => submit(env, who.name, a.files, a.base, a.note),

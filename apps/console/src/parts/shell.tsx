@@ -26,6 +26,7 @@ import {
 } from "@sunshine/kit/sidebar";
 import { cn } from "@sunshine/kit/utils";
 import { label } from "@sunshine/shared/machine";
+import type { Board } from "@sunshine/shared/views";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, Navigate, useNavigate, useRouterState } from "@tanstack/react-router";
 import {
@@ -42,7 +43,7 @@ import {
 } from "lucide-react";
 import { useState, type CSSProperties, type ReactNode } from "react";
 import { post, queries } from "@/api";
-import { useAsk } from "./confirm";
+import { LIFT, useAsk } from "./confirm";
 import { useNewVersion } from "./fresh";
 import { SIGNABLE } from "./page";
 
@@ -112,7 +113,14 @@ export function Shell({ children }: { children: ReactNode }) {
               at === to ? "text-foreground" : "text-muted-foreground",
             )}
           >
-            <Icon className="size-5" />
+            <span className="relative">
+              <Icon className="size-5" />
+              {to === "/orders" && toDo(board) > 0 && (
+                <span className="absolute -top-1.5 left-3 min-w-4 rounded-full bg-primary px-1 text-center text-[0.625rem] leading-4 text-primary-foreground tabular-nums">
+                  {toDo(board)}
+                </span>
+              )}
+            </span>
             {text}
           </Link>
         ))}
@@ -120,6 +128,13 @@ export function Shell({ children }: { children: ReactNode }) {
     </SidebarProvider>
   );
 }
+
+/** What waits for the owner: orders to sign and versions to review. */
+const toDo = (b?: Board): number =>
+  b
+    ? b.orders.filter((o) => SIGNABLE.includes(o.state) && !b.signed.includes(o.id)).length +
+      b.versions.length
+    : 0;
 
 function Side(p: {
   path: string;
@@ -133,22 +148,14 @@ function Side(p: {
   const go = useNavigate();
   const ask = useAsk();
   const [look, setLook] = useState<Look>(savedLook);
-  const waiting =
-    (data?.orders.filter((o) => SIGNABLE.includes(o.state)).length ?? 0) +
-    (data?.versions.filter((v) => v.state === "submitted").length ?? 0);
+  const waiting = toDo(data);
   const stopped = data?.engine?.stop === "stopped";
   const shut = () => setOpenMobile(false);
   const stop = () => {
     shut();
     ask(
       stopped
-        ? {
-            title: "解除紧急停止？",
-            text: "之后签名的订单会照常发送。",
-            button: "解除",
-            wish: { kind: "lift", target: "engine" },
-            done: "已解除紧急停止",
-          }
+        ? LIFT
         : {
             title: "紧急停止？",
             text: "引擎不再发送任何订单。已经发出的单可能仍会成交。",
@@ -245,7 +252,7 @@ function Side(p: {
             <SidebarMenuItem>
               <SidebarMenuButton onClick={stop} className={stopped ? "text-destructive" : ""}>
                 <CircleStop />
-                {stopped ? "已紧急停止" : "紧急停止"}
+                {stopped ? "解除紧急停止" : "紧急停止"}
               </SidebarMenuButton>
             </SidebarMenuItem>
           )}

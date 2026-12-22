@@ -133,3 +133,7 @@ export const challengeText = async (request: OwnerRequest): Promise<string> =>
 /** How long the engine may take a request; a signature on an order lives only as long as OKX
  * accepts it. */
 export const REQUEST_SECONDS = 120;
+/** The emergency stop waits for an engine that is away: letting it lapse would let orders go. */
+export const STOP_SECONDS = 86_400;
+export const secondsFor = (kind: RequestKind): number =>
+  kind === "stop" ? STOP_SECONDS : REQUEST_SECONDS;

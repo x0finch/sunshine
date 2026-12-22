@@ -1,3 +1,4 @@
+import { Button } from "@sunshine/kit/button";
 import { Badge } from "@sunshine/kit/badge";
 import { Mark } from "@sunshine/kit/mark";
 import { SidebarTrigger } from "@sunshine/kit/sidebar";
@@ -6,12 +7,14 @@ import { Tabs, TabsList, TabsTrigger } from "@sunshine/kit/tabs";
 import { cn } from "@sunshine/kit/utils";
 import { label } from "@sunshine/shared/machine";
 import type { OrderRecord } from "@sunshine/shared/records";
+import type { Board } from "@sunshine/shared/views";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { ChevronRight, CircleStop, Radio } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
-import { queries } from "@/api";
-import { ago, left } from "@/words";
+import { queries, useOwner } from "@/api";
+import { LIFT, useAsk } from "./confirm";
+import { ago, date, left } from "@/words";
 
 export const row =
   "group/row flex h-11 w-full items-center gap-3 px-4 text-left text-sm outline-none hover:bg-accent/50 focus-visible:bg-accent md:px-6";
@@ -37,7 +40,10 @@ export function Page(p: {
         <SidebarTrigger className="size-9 md:size-7" />
         <nav aria-label="位置" className="flex min-w-0 flex-1 items-center gap-1 text-sm">
           {p.crumbs.map((c, i) => (
-            <span key={c.text} className="flex min-w-0 items-center gap-1">
+            <span
+              key={c.text}
+              className={cn("flex min-w-0 items-center gap-1", c.to && "shrink-0")}
+            >
               {i > 0 && <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />}
               {c.to ? (
                 <Link
@@ -70,14 +76,24 @@ export function Page(p: {
 
 function Stopped() {
   const { data } = useQuery(queries.board);
-  if (data?.engine?.stop !== "stopped") return null;
+  const owner = useOwner();
+  const ask = useAsk();
+  const stopped = data?.engine?.stop === "stopped";
+  if (!stopped && !data?.stopping) return null;
   return (
     <p
       role="status"
       className="flex items-center gap-2 border-b bg-destructive/10 px-4 py-2 text-sm text-destructive md:px-6"
     >
       <CircleStop className="size-4 shrink-0" />
-      紧急停止中，不发送任何订单
+      <span className="flex-1">
+        {stopped ? "紧急停止中，不发送任何订单" : "已按下紧急停止，引擎一恢复就会停住"}
+      </span>
+      {owner && stopped && (
+        <Button variant="outline" size="sm" onClick={() => ask(LIFT)}>
+          解除
+        </Button>
+      )}
     </p>
   );
 }
@@ -95,7 +111,7 @@ function Offline() {
       {error
         ? "连不上服务，下面可能不是最新的"
         : seen
-          ? `引擎离线，下面是 ${ago(seen)}的数据`
+          ? `引擎离线，下面的数据来自${ago(seen)}`
           : "引擎还没有连接过"}
     </p>
   );
@@ -211,30 +227,57 @@ export const Failed = ({ error }: { error: unknown }) => (
 );
 
 /** A row that on a phone says in a second line what a desktop says at the right. */
-export const tall = cn(row, "h-14 md:h-11");
+export const tall = cn(row, "h-auto min-h-14 py-2 md:h-11 md:min-h-0 md:py-0");
 export const Lines = ({ title, under }: { title: string; under?: string }) => (
   <span className="flex min-w-0 flex-col">
-    <span className="truncate font-medium">{title}</span>
+    <span className="line-clamp-2 font-medium md:truncate">{title}</span>
     {under && <span className="truncate text-xs text-muted-foreground md:hidden">{under}</span>}
   </span>
 );
 
 export const SIGNABLE = ["waiting", "resign"];
-export function OrderRow({ order: o, strategy }: { order: OrderRecord; strategy?: string }) {
-  const open = SIGNABLE.includes(o.state);
+export function OrderRow(p: { order: OrderRecord; strategy?: string; signed?: boolean }) {
+  const { order: o, strategy } = p;
+  const open = SIGNABLE.includes(o.state) && !p.signed;
+  const when = date(o.created_at);
   return (
     <Link to="/orders/$id" params={{ id: o.id }} className={tall}>
       <Meta>#{o.id}</Meta>
-      <Mark state={o.state} />
-      <Lines title={o.shown.title} under={strategy} />
+      <Mark state={p.signed ? "sent" : o.state} />
+      <Lines title={o.shown.title} under={strategy ? `${strategy}，${when}` : when} />
       <span className="ml-auto flex shrink-0 items-center gap-3">
         {strategy && <Meta className="hidden md:inline">{strategy}</Meta>}
-        {o.kind === "open" && <Meta className="hidden md:inline">最多亏 ${o.shown.loss}</Meta>}
-        {o.state === "resign" && <Badge variant="outline">要重签</Badge>}
-        <Meta className={cn("text-right", open && "text-warning")}>
-          {open ? <Tick f={() => left(o.shown.expires_at)} /> : label("order", o.state)}
-        </Meta>
+        {o.state === "resign" && open && <Badge variant="outline">要重签</Badge>}
+        <span className="flex flex-col items-end gap-0.5 md:flex-row-reverse md:items-center md:gap-3">
+          <Meta className={cn("text-right", open && "text-warning")}>
+            {open ? (
+              <Tick f={() => left(o.shown.expires_at)} />
+            ) : p.signed ? (
+              "已签名"
+            ) : (
+              label("order", o.state)
+            )}
+          </Meta>
+          {o.kind === "open" && <Meta>最多亏 ${o.shown.loss}</Meta>}
+        </span>
+        <Meta className="hidden w-12 text-right md:inline">{when}</Meta>
       </span>
     </Link>
+  );
+}
+
+export function VersionsToReview({ versions }: { versions: Board["versions"] }) {
+  return (
+    <Group title="待审核的版本" count={versions.length} state="submitted">
+      {versions.map((v) => (
+        <Link key={v.id} to="/versions/$id" params={{ id: v.id }} className={tall}>
+          <Meta>v{v.n}</Meta>
+          <Mark state={v.state} />
+          <Lines title={v.note} under={v.name} />
+          <Meta className="ml-auto hidden md:inline">{v.name}</Meta>
+          <Meta className="ml-auto md:ml-0">{ago(v.created_at)}</Meta>
+        </Link>
+      ))}
+    </Group>
   );
 }

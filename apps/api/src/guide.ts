@@ -28,7 +28,7 @@ ctx offers:
   ctx.read(path, **query)    the venue's answer to a GET of a path its package allows, parsed
   ctx.report(name=value)     what the page shows under /report/name; report pnl (dollars) if you hold positions
   ctx.metric(name, value)    a point on a declared metric's chart
-  ctx.notify(text)           a Telegram message to the owner; use it sparingly
+  ctx.notify(text)           a Telegram message to the owner; use it sparingly; web addresses are taken out
   ctx.log(text)              a line you can read back with read_logs
   ctx.propose(kind, order, why, minutes)  asks for one order; returns its id
     kind is "open" or "close"; order is what the venue package understands. For okx:

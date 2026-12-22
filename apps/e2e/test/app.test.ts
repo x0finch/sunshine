@@ -34,6 +34,9 @@ it("the look is chosen from the menu and stays", async () => {
 
 it("a notice leads to its order, and an address that is none leads home", async () => {
   await d.owner.go("/notices");
+  await d.owner.link("去审核");
+  await d.owner.page.waitForURL("**/versions/**");
+  await d.owner.go("/notices");
   await d.owner.link("看订单");
   await d.owner.page.waitForURL("**/orders/**");
   await d.owner.sees("经过");
@@ -72,6 +75,14 @@ it("what is done rarely waits for the pointer on a desk", async () => {
   expect(await opacity()).toBe("0");
   await desk.page.getByText("手机下单").hover();
   await expect.poll(opacity).toBe("1");
+});
+
+it("the venue in use is found from the overview, with its other versions", async () => {
+  await d.owner.go("/");
+  await d.owner.sees(/已占用 \$\d+（上限 \$500）/);
+  await d.owner.link(/^OKX/);
+  await d.owner.page.waitForURL(/\/versions\/okx(@|%40)1$/);
+  await d.owner.sees("交易所包");
 });
 
 it("without the server the console says so and recovers by itself", async () => {

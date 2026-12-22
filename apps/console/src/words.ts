@@ -9,6 +9,14 @@ export function ago(at: string): string {
   return `${Math.floor(s / 86_400)} 天前`;
 }
 
+/** The day, with the year only when it is another one. */
+export function date(at: string): string {
+  const d = new Date(at);
+  if (Number.isNaN(d.getTime())) return "";
+  const day = `${d.getMonth() + 1}/${d.getDate()}`;
+  return d.getFullYear() === new Date().getFullYear() ? day : `${d.getFullYear()}/${day}`;
+}
+
 export function left(until: string): string {
   const s = Math.max(0, Math.floor((Date.parse(until) - Date.now()) / 1000));
   if (s >= 3600) return `${Math.floor(s / 3600)} 小时`;

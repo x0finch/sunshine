@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import datetime
@@ -18,6 +19,10 @@ from engine.venue import NoAnswer
 from engine.versions import Versions
 
 log = logging.getLogger("engine.desk")
+
+
+class Done(str):
+    """An answer that says what was done, not why it was not."""
 
 
 class Desk:
@@ -42,19 +47,34 @@ class Desk:
         self._keys = keys
         self._try_venue = try_venue
         self._changed = changed
+        self._tasks: set[asyncio.Task[None]] = set()
 
     async def take(self, given: Mapping[str, Any]) -> None:
         id = str(given["request"]["id"])
         known = self._store.get("command", id)
         if known is None:
-            await self._run(self._store.create("command", id, {**given, "answer": ""}))
+            await self._start(self._store.create("command", id, {**given, "answer": ""}))
         elif known.state != "received":
             self._answer(known)
 
     async def restarted(self) -> None:
         for c in self._store.all("command", "received"):
             self._store.move(c, "RESTARTED")
-            await self._run(c)
+            await self._start(c)
+
+    async def _start(self, c: Thing) -> None:
+        """One request after the other, but a strategy at work on a command holds up no other."""
+        if c.data["request"]["kind"] != "command":
+            return await self._run(c)
+        task = asyncio.create_task(self._run(c), name=f"command-{c.id}")
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    async def stop(self) -> None:
+        tasks = list(self._tasks)
+        for t in tasks:
+            t.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
     async def _run(self, c: Thing) -> None:
         request, assertion = c.data["request"], c.data["assertion"]
@@ -72,7 +92,7 @@ class Desk:
             except Exception:
                 log.exception("request %s (%s)", c.id, kind)
                 why = "引擎处理时出错了，日志里有详情"
-            event = "INVALID" if why else "DONE"
+            event = "INVALID" if why and not isinstance(why, Done) else "DONE"
         # What the phone sealed is needed no more once the request was answered.
         self._store.move(c, event, answer=why, sealed=None, assertion=None)
         self._answer(c)
@@ -99,7 +119,8 @@ class Desk:
             case "ban":
                 return self._versions.drop(target, "BANNED")
             case "command":
-                return self._runs.command(target, r["name"], r["value"])
+                ok, text = await self._runs.command(r["id"], target, r["name"], r["value"])
+                return Done(text) if ok else text
             case "add_key":
                 return await self._keys.add(r, sealed)
             case "set_keys":
@@ -136,6 +157,8 @@ class Desk:
             return "已经是这样了"
         if kind == "stop":
             self._orders.stopped()
+        else:
+            self._orders.lifted()
         self._notices.say("紧急停止：引擎不再发送任何订单" if kind == "stop" else "已解除紧急停止")
         self._changed()
         return ""

@@ -1,15 +1,19 @@
-import { Mark } from "@sunshine/kit/mark";
 import { useQuery } from "@tanstack/react-query";
-import { createFileRoute, Link } from "@tanstack/react-router";
-import { useState } from "react";
+import { createFileRoute } from "@tanstack/react-router";
+import { z } from "zod";
 import { queries } from "@/api";
-import { Empty, Group, Lines, Loading, Meta, OrderRow, Page, Pills, tall } from "@/parts/page";
-import { ago } from "@/words";
+import { Empty, Group, Loading, OrderRow, Page, Pills, VersionsToReview } from "@/parts/page";
 
-export const Route = createFileRoute("/orders/")({ component: Orders });
+export const Route = createFileRoute("/orders/")({
+  validateSearch: z.object({ tab: z.literal("all").optional().catch(undefined) }),
+  component: Orders,
+});
 
 function Orders() {
-  const [tab, setTab] = useState("todo");
+  const { tab = "todo" } = Route.useSearch();
+  const go = Route.useNavigate();
+  const setTab = (to: string) =>
+    void go({ search: { tab: to === "all" ? "all" : undefined }, replace: true });
   const board = useQuery(queries.board).data;
   const all = useQuery({ ...queries.orders(), enabled: tab === "all" }).data;
   const crumbs = [{ text: "审批" }];
@@ -18,11 +22,18 @@ function Orders() {
   const submitted = board.versions.filter((v) => v.state === "submitted");
   const name = (id: string) => board.strategies.find((s) => s.id === id)?.name ?? id;
   const group = (title: string, mark: string, ...states: string[]) => {
-    const list = orders.filter((o) => states.includes(o.state));
+    const list = orders.filter((o) =>
+      states.includes(board.signed.includes(o.id) ? "sent" : o.state),
+    );
     return (
       <Group title={title} count={list.length} state={mark}>
         {list.map((o) => (
-          <OrderRow key={o.id} order={o} strategy={name(o.strategy)} />
+          <OrderRow
+            key={o.id}
+            order={o}
+            strategy={name(o.strategy)}
+            signed={board.signed.includes(o.id)}
+          />
         ))}
       </Group>
     );
@@ -44,19 +55,7 @@ function Orders() {
       {group("待签名", "waiting", "waiting")}
       {group("需要重签", "resign", "resign")}
       {group("处理中", "sent", "recorded", "sent", "checking")}
-      {tab === "todo" && (
-        <Group title="待审核的版本" count={submitted.length} state="submitted">
-          {submitted.map((v) => (
-            <Link key={v.id} to="/versions/$id" params={{ id: v.id }} className={tall}>
-              <Meta>v{v.n}</Meta>
-              <Mark state={v.state} />
-              <Lines title={v.note} under={name(v.package)} />
-              <Meta className="ml-auto hidden md:inline">{name(v.package)}</Meta>
-              <Meta className="ml-auto md:ml-0">{ago(v.created_at)}</Meta>
-            </Link>
-          ))}
-        </Group>
-      )}
+      {tab === "todo" && <VersionsToReview versions={submitted} />}
       {tab === "all" && group("已成交", "filled", "filled")}
       {tab === "all" && group("没有成交", "void", "unfilled", "rejected", "void")}
       {!orders.length && !(tab === "todo" && submitted.length) && (

@@ -105,6 +105,8 @@ def test_the_emergency_stop_during_sending_looks_up_what_may_have_arrived(tmp_pa
         await s.order("checking")
         go.set()
         assert (await signed)["ok"]
+        o = await s.order("filled")
+        assert o["note"] == ""
         await s.order("filled")
         assert len(s.okx.sent) == 1
 
@@ -189,7 +191,7 @@ def test_while_a_strategy_is_not_up(tmp_path: Path, when: str, meanwhile: str) -
         if when == "starting":
             assert (await s.approve(s.submit(trader(code=START.format("time.sleep(20)")))))["ok"]
         else:
-            await s.ask("command", "trader", name="exit", value=None)
+            s.ask_and_go("exit")
         await became(s, when)
         match meanwhile:
             case "a new version":
@@ -238,7 +240,7 @@ def test_a_strategy_that_hangs_is_ended_and_started_again(
 
     async def scene(s: Stage) -> None:
         await s.trading()
-        await s.ask("command", "trader", name="hang", value=None)
+        s.ask_and_go("hang")
         await became(s, "restarting")
         await became(s, "running")
         assert s.front.record("strategy", "trader")["report"]["starts"] == 2

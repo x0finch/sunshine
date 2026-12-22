@@ -338,6 +338,12 @@ class Stage:
         plain = kind in ("reject_order", "reject_version", "ban", "stop", "rename", "remove_key")
         return await self.send(r, None if plain else self.passkey(r, ORIGIN))
 
+    def ask_and_go(self, name: str) -> None:
+        """A command to the trader, without waiting for what comes of it."""
+        r = self.request("command", "trader", name=name, value=None)
+        given = {"request": r, "assertion": self.passkey(r, ORIGIN), "sealed": None}
+        self.front.requests.append(given)
+
     async def send(self, r: dict[str, Any], assertion: Any, sealed: Any = None) -> dict[str, Any]:
         self.front.requests.append({"request": r, "assertion": assertion, "sealed": sealed})
         return await self.answer(r["id"])

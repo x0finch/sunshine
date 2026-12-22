@@ -10,6 +10,7 @@ import order from "../../../contracts/machines/order.json" with { type: "json" }
 import package_version from "../../../contracts/machines/package_version.json" with { type: "json" };
 import request from "../../../contracts/machines/request.json" with { type: "json" };
 import signing_page from "../../../contracts/machines/signing_page.json" with { type: "json" };
+import strategy_health from "../../../contracts/machines/strategy_health.json" with { type: "json" };
 import strategy_run from "../../../contracts/machines/strategy_run.json" with { type: "json" };
 import viewer from "../../../contracts/machines/viewer.json" with { type: "json" };
 
@@ -33,6 +34,7 @@ export const MACHINES = {
   package_version,
   request,
   signing_page,
+  strategy_health,
   strategy_run,
   viewer,
 } as Record<string, Machine>;
@@ -50,6 +52,7 @@ export type MachineName =
   | "package_version"
   | "request"
   | "signing_page"
+  | "strategy_health"
   | "strategy_run"
   | "viewer";
 

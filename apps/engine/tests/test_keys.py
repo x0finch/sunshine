@@ -74,7 +74,7 @@ def test_a_strategy_that_trades_needs_both_keys_of_one_account(tmp_path: Path) -
         assert "同一个账户" in (await s.approve(version))["text"]
         # Neither role stands in for the other.
         s.keys["read"] = s.keys["trade"]
-        assert "不可用" in (await s.approve(version))["text"]
+        assert "不能用" in (await s.approve(version))["text"]
 
     play(tmp_path, scene)
 
@@ -132,7 +132,8 @@ def test_a_key_deleted_at_the_venue_is_seen_said_and_replaced(tmp_path: Path) ->
         s.okx.gone.append(READ[0])
         await s.engine.keys.recheck()
         await s.until(lambda: s.front.record("key", old)["state"] == "dead")
-        await s.until(lambda: any("失效了" in t for t in s.okx.telegram))
+        await s.until(lambda: any("失效了" in t and "试单 要换一把" in t for t in s.okx.telegram))
+        assert "只读密钥不能用" in s.front.record("strategy", "trader")["trouble"]
         await s.ask("command", "trader", name="buy", value=None)
         await s.until(lambda: any("密钥不能用了" in x["text"] for x in s.front.of("log")))
         # A new key of the same account takes its place, and the strategy goes on.

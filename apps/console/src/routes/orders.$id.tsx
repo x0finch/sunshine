@@ -14,12 +14,12 @@ import { left, orderNow, story } from "@/words";
 
 export const Route = createFileRoute("/orders/$id")({ component: Order });
 
-function Facts({ o, name }: { o: OrderRecord; name: string }) {
+function Facts({ o, name, signed }: { o: OrderRecord; name: string; signed: boolean }) {
   return (
     <>
       <Prop label="状态">
-        <Mark state={o.state} />
-        {label("order", o.state)}
+        <Mark state={signed ? "sent" : o.state} />
+        {signed ? "已签名，等引擎回复" : label("order", o.state)}
       </Prop>
       <Prop label="策略">
         <span className="truncate">{name}</span>
@@ -27,6 +27,7 @@ function Facts({ o, name }: { o: OrderRecord; name: string }) {
       </Prop>
       <Prop label="交易所">
         {o.shown.venue}
+        <Meta>账户 {o.shown.account}</Meta>
         {o.shown.demo && <Meta className="text-warning">模拟盘</Meta>}
       </Prop>
       <Prop label="价格">{o.shown.price}</Prop>
@@ -46,7 +47,7 @@ function Facts({ o, name }: { o: OrderRecord; name: string }) {
         </Prop>
       )}
       {o.fill && <Prop label="成交">{o.fill}</Prop>}
-      {o.note && <Prop label="说明">{o.note}</Prop>}
+      {o.note && <Prop label={SIGNABLE.includes(o.state) ? "上次没签成" : "说明"}>{o.note}</Prop>}
     </>
   );
 }
@@ -62,7 +63,7 @@ function Order() {
     return <Loading crumbs={[{ text: "审批", to: "/orders" }, { text: `#${id}` }]} />;
   const { order: o, steps } = data;
   const name = board?.strategies.find((s) => s.id === o.strategy)?.name ?? o.strategy;
-  const open = SIGNABLE.includes(o.state);
+  const open = SIGNABLE.includes(o.state) && !data.signed;
   const reject = () =>
     ask({
       title: `拒绝 #${o.id}？`,
@@ -100,7 +101,7 @@ function Order() {
             </div>
           </Section>
           <div className="flex flex-col lg:hidden">
-            <Facts o={o} name={name} />
+            <Facts o={o} name={name} signed={data.signed} />
           </div>
           <Section title="经过">
             <ol className="flex flex-col">
@@ -136,9 +137,13 @@ function Order() {
               </div>
             ) : (
               <p role="status" className="flex min-h-10 items-center gap-2 text-sm">
-                <Mark state={o.state} />
+                <Mark state={data.signed ? "sent" : o.state} />
                 <span>
-                  {open ? "等管理员签名" : orderNow(o.state, me.role === "owner")}
+                  {data.signed
+                    ? "已签名，引擎还没有回复。结果出来前不要再签"
+                    : open
+                      ? "等管理员签名"
+                      : orderNow(o.state, me.role === "owner")}
                   {o.state === "checking" && o.window_ends && (
                     <Tick
                       f={() => {
@@ -155,7 +160,7 @@ function Order() {
           </div>
         </div>
         <aside className="hidden border-l px-5 py-8 lg:block">
-          <Facts o={o} name={name} />
+          <Facts o={o} name={name} signed={data.signed} />
         </aside>
       </div>
     </Page>

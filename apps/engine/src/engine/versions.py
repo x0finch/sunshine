@@ -68,7 +68,7 @@ class Versions:
         self._schema = jsonschema.Draft202012Validator(schema)
         #: What to do once a strategy's version changed; set by the engine.
         self.switched: Callable[[str], None] = lambda strategy: None
-        self.submitted: Callable[[str, str, str], None] = lambda name, author, note: None
+        self.submitted: Callable[[str, str, str, str], None] = lambda id, name, author, note: None
         self.withdrawn: Callable[[str, str], None] = lambda package, type_: None
 
     # Reading.
@@ -121,7 +121,9 @@ class Versions:
                 store.move(t, "REJECTED")
                 log.error("version %s: %s", p["id"], error.message)
             else:
-                self.submitted(f"{manifest['name']} 第 {p['n']} 版", p["author"], p["note"])
+                self.submitted(
+                    p["id"], f"{manifest['name']} 第 {p['n']} 版", p["author"], p["note"]
+                )
             self.report(t)
 
     # What the owner decides on.
@@ -166,6 +168,8 @@ class Versions:
                 run = self._store.get("strategy_run", thing.data["package"])
                 assert run is not None
                 blocked = f"它没有说明怎么接着“{run.data['own_label']}”继续，现在不能切换"
+            elif why := self._no_venue(thing):
+                blocked = why
             _, dropped = self.parameters(thing)
         self._store.report(
             "version",
@@ -177,6 +181,16 @@ class Versions:
                 "result": thing.data["result"],
             },
         )
+
+    def _no_venue(self, thing: Thing) -> str:
+        venue = self.manifest(thing.id)["venue"]
+        return "" if self.current(venue) else f"先批准交易所包 {venue}"
+
+    def _venues_changed(self) -> None:
+        """Whether a strategy can be approved hangs on its venue."""
+        for t in self._store.all("package_version", "submitted", "retired"):
+            if t.data["type"] == "strategy":
+                self.report(t)
 
     def report_all(self, package: str) -> None:
         for t in self.things(package):
@@ -200,6 +214,8 @@ class Versions:
         venue = thing.data["type"] == "venue"
         own = None if venue else self.continues(thing)
         if not venue:
+            if why := self._no_venue(thing):
+                return why
             run = store.get("strategy_run", thing.data["package"])
             if chosen is None:
                 chosen = {"trade": None, "read": None} if run is None else run.data["keys"]
@@ -223,6 +239,8 @@ class Versions:
                 self._take_over(thing, own, values, chosen or {})
             self.report_all(thing.data["package"])
             self.report(thing)
+            if venue:
+                self._venues_changed()
         if "switch_run" in effects and not venue:
             self.switched(thing.data["package"])
         return ""
@@ -256,10 +274,13 @@ class Versions:
                 {**changes, "memory": {}, "report": {}, "pnl_base": 0, "failures": 0, "todo": []},
             )
             store.create("opens_switch", id, {})
+            store.create("strategy_health", id, {})
             return
         pnl = run.data["report"].get("pnl")
         if run.data["own"] != own:
             store.record("strategy_own", id, "CARRIED", run.data["own"], own)
+        if health := store.get("strategy_health", id):
+            store.move(health, "NEW_VERSION")
         run.data.update(changes, pnl_base=pnl if isinstance(pnl, int | float) else 0, failures=0)
         store.save(run)
 

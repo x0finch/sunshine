@@ -17,8 +17,8 @@
         },
         "name": {
           "type": "string",
-          "minLength": 1,
-          "maxLength": 40
+          "maxLength": 40,
+          "pattern": "\\S"
         },
         "kind": {
           "type": "string",
@@ -233,8 +233,8 @@
         },
         "name": {
           "type": "string",
-          "minLength": 1,
-          "maxLength": 40
+          "maxLength": 40,
+          "pattern": "\\S"
         },
         "live": {
           "type": "string",

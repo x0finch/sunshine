@@ -145,6 +145,7 @@ export function Code(p: { files: Files; before: Files | null }) {
     watch.observe(ref.current!);
     return () => watch.disconnect();
   }, []);
+  const changed = files.filter((f) => f.state !== "same").length;
   const file = files.find((f) => f.path === path) ?? files[0]!;
   return (
     <div
@@ -180,12 +181,14 @@ export function Code(p: { files: Files; before: Files | null }) {
         <div className="flex h-11 shrink-0 items-center gap-2 px-2 text-xs">
           <Button
             variant="ghost"
-            size="icon-sm"
+            size={wide ? "icon-sm" : "sm"}
             aria-label={open ? "收起目录" : "展开目录"}
             aria-expanded={open}
             onClick={() => setChosen(!open)}
           >
             <PanelLeft />
+            {/* On a phone the list is closed, and that more than this file changed must show. */}
+            {!wide && (changed > 1 ? `改了 ${changed} 个文件` : `${files.length} 个文件`)}
           </Button>
           <span className="truncate font-mono">{file.path}</span>
           <span className={cn("shrink-0", TONE[file.state])}>{WORD[file.state]}</span>

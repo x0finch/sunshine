@@ -30,6 +30,15 @@ export function AddKey() {
   );
 }
 
+/** The keys chosen, without those that can be used no more. */
+export function useUsable(keys: Keys, owner: boolean): Keys {
+  const library = useQuery({ ...queries.keys, enabled: owner }).data;
+  if (!library) return keys;
+  const kept = (id: string | null) =>
+    library.keys.some((k) => k.id === id && k.state === "usable") ? id : null;
+  return { trade: kept(keys.trade), read: kept(keys.read) };
+}
+
 /** A picker for each key a strategy needs: the read-only one follows the trade key's account. */
 export function KeyPicker(p: {
   venue: string;

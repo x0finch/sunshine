@@ -26,7 +26,7 @@ import { useCallback, useState } from "react";
 import { z } from "zod";
 import { queries, useOwner } from "@/api";
 import { useAsk } from "@/parts/confirm";
-import { KeyPicker } from "@/parts/keys";
+import { KeyPicker, NO_KEYS, useUsable } from "@/parts/keys";
 import { Empty, Failed, Group, Loading, Meta, OrderRow, Page, Pills, row } from "@/parts/page";
 import { StrategyUI } from "@/parts/strategy-ui";
 import { ago, KINDS, money, tone } from "@/words";
@@ -54,7 +54,9 @@ function Strategy() {
   });
   const owner = useOwner();
   const ask = useAsk();
-  const [keys, setKeys] = useState<Keys | null>(null);
+  const [picked, setKeys] = useState<Keys | null>(null);
+  const usable = useUsable(picked ?? NO_KEYS, owner);
+  const keys = picked && usable;
   const manifest = data?.manifest?.type === "strategy" ? data.manifest : null;
   const params = data?.strategy?.params;
   const command = useCallback(
@@ -65,7 +67,7 @@ function Strategy() {
       ask({
         title: param
           ? `${what}：${params?.[name] ?? "—"}${param.unit} → ${value}${param.unit}？`
-          : `${what}？`,
+          : `${manifest?.name ?? id}：${what}？`,
         text: param
           ? manifest?.trades
             ? "生效后，按旧参数提的、还没签名的单会作废。"
@@ -85,7 +87,7 @@ function Strategy() {
   const tabs: [string, string][] = [
     ["page", "看板"],
     ["orders", "订单"],
-    ["versions", "版本"],
+    ["versions", "历史"],
     ...(owner ? [["logs", "日志"] as [string, string]] : []),
   ];
   return (
@@ -133,10 +135,26 @@ function Strategy() {
             {label("strategy_run", s.state)}
           </span>
           {s.state === "running" && <Badge variant="outline">{s.own_label}</Badge>}
+          {s.state === "running" && s.health === "failing" && (
+            <Badge variant="destructive">{label("strategy_health", s.health)}</Badge>
+          )}
           {s.opens === "paused" && <Badge variant="outline">已暂停开仓</Badge>}
           <Meta>{KINDS[s.kind]}</Meta>
           <Meta>v{s.version.split("@")[1]}</Meta>
           <Meta className="ml-auto">{ago(s.updated_at)}更新</Meta>
+        </div>
+      )}
+      {s && s.state !== "off" && s.trouble && (
+        <div
+          role="status"
+          className="flex items-center gap-3 border-b bg-destructive/10 px-4 py-2 text-sm text-destructive md:px-6"
+        >
+          <span className="flex-1">{s.trouble}，现在不能下单</span>
+          {owner && (
+            <Button variant="outline" size="sm" onClick={() => setKeys(s.keys)}>
+              更换密钥
+            </Button>
+          )}
         </div>
       )}
       {tab === "page" &&
