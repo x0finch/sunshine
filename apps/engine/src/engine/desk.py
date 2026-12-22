@@ -10,7 +10,7 @@ from typing import Any
 from engine.config import Config
 from engine.notify import Notices
 from engine.orders import Orders
-from engine.owner import PLAIN, SIGNED, signed_by_owner
+from engine.owner import PLAIN, SIGNED, TOLD, signed_by_owner
 from engine.runs import Runs
 from engine.store import Store, Thing
 from engine.versions import Versions
@@ -55,7 +55,7 @@ class Desk:
         kind = request["kind"]
         if datetime.fromisoformat(request["expires_at"]) <= self._store.now():
             event, why = "EXPIRED", "引擎收到时已经过期"
-        elif kind not in PLAIN and kind not in SIGNED:
+        elif kind not in PLAIN | SIGNED | TOLD:
             event, why = "INVALID", "引擎不认识这个请求"
         elif kind in SIGNED and not signed_by_owner(request, assertion, self._config):
             log.error("request %s (%s) is not signed by the owner", c.id, kind)
@@ -92,6 +92,8 @@ class Desk:
                 return self._versions.drop(target, "BANNED")
             case "command":
                 return self._runs.command(target, r["name"], r["value"])
+            case "tell":
+                return self._runs.tell(target, r["from"], r["message"])
             case "stop" | "lift":
                 return self._stop(r["kind"])
         return "引擎不认识这个请求"

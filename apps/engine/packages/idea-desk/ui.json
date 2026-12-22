@@ -1,0 +1,22 @@
+{
+  "root": "page",
+  "elements": {
+    "page": { "type": "Stack", "children": ["now", "ideas", "position", "chart", "settings", "actions"] },
+    "now": { "type": "Section", "props": { "title": "现在" }, "children": ["figures"] },
+    "figures": { "type": "Row", "children": ["pnl", "today"] },
+    "pnl": { "type": "Metric", "props": { "label": "持仓现值减成本", "value": { "$state": "/report/pnl" }, "tone": "sign" } },
+    "today": { "type": "Metric", "props": { "label": "今天提过的单", "value": { "$state": "/report/today" } } },
+    "ideas": { "type": "Section", "props": { "title": "最近的判断" }, "children": ["said"] },
+    "said": { "type": "Table", "props": { "columns": ["理由", "结果"], "rows": { "$state": "/report/ideas" } } },
+    "position": { "type": "Section", "props": { "title": "持仓" }, "children": ["held"] },
+    "held": { "type": "Table", "props": { "columns": ["合约", "数量", "成本", "现值"], "rows": { "$state": "/report/position" } } },
+    "chart": { "type": "Section", "props": { "title": "盈亏（美元）" }, "children": ["line"] },
+    "line": { "type": "LineChart", "props": { "metric": "pnl" } },
+    "settings": { "type": "Section", "props": { "title": "参数" }, "children": ["budget", "per_day"] },
+    "budget": { "type": "Setting", "props": { "param": "budget" } },
+    "per_day": { "type": "Setting", "props": { "param": "per_day" } },
+    "actions": { "type": "Section", "props": { "title": "操作" }, "children": ["pause", "resume"] },
+    "pause": { "type": "Button", "props": { "command": "pause_open" }, "visible": { "$state": "/opens", "eq": "open" } },
+    "resume": { "type": "Button", "props": { "command": "resume_open" }, "visible": { "$state": "/opens", "eq": "paused" } }
+  }
+}

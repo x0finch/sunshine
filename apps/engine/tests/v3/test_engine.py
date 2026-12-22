@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 
 from engine.config import Config, from_env
+from tests.v3.fake_okx import expiries
 from tests.v3.stage import Stage, folder, play, trader
 
 
@@ -245,3 +246,32 @@ def test_live_trading_takes_no_shortcuts(tmp_path: Path) -> None:
     config = from_env(env)
     assert config.demo and not config.trading
     assert "s3cret" not in repr(config)
+
+
+def test_an_agent_drives_its_strategy_and_only_the_owner_signs(tmp_path: Path) -> None:
+    async def scene(s: Stage) -> None:
+        await s.trading()
+        assert (await s.approve(s.submit(folder("idea-desk"))))["ok"]
+        run = lambda: s.front.record("strategy", "idea-desk")  # noqa: E731
+        await s.until(lambda: run()["state"] == "running")
+        instrument = f"BTC-USD-{expiries()[2]}-100000-C"
+
+        async def tell(target: str = "idea-desk", **message: Any) -> dict[str, Any]:
+            r = s.request("tell", target, message=message) | {"from": "claude"}
+            return await s.send(r, None)
+
+        assert "only a strategy of kind agent" in (await tell("trader", do="buy"))["text"]
+        assert (await tell(do="buy", why="太贵的", instrument=instrument, size="9"))["ok"]
+        await s.until(lambda: "超过你设的" in str(run()["report"].get("ideas")))
+        assert (await tell(do="buy", why="波动率偏低", instrument=instrument, size="1"))["ok"]
+        o = await s.order("waiting")
+        assert o["strategy"] == "idea-desk" and o["why"] == "claude：波动率偏低"
+        assert s.okx.sent == []
+        assert (await s.sign(o))["ok"]
+        await s.until(lambda: run()["report"]["position"])
+        assert (await tell(do="sell", why="赚够了", instrument=instrument, size="1"))["ok"]
+        assert (await s.sign(await s.order("waiting")))["ok"]
+        await s.until(lambda: run()["report"]["position"] == [] and run()["own"] == "listening")
+        assert any("提交了 Agent 期权分析师 第 1 版" in t for t in s.okx.telegram)
+
+    play(tmp_path, scene)

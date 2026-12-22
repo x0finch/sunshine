@@ -400,6 +400,18 @@ class Runs:
             return ""
         return "这个策略没有这个指令"
 
+    def tell(self, id: str, sender: str, message: Mapping[str, Any]) -> str:
+        """What an agent said to the strategy. Returns why it is not heard, or an empty text."""
+        run = self.get(id)
+        if run is None or run.state != "running":
+            return "this strategy is not running"
+        if run.data["manifest"]["kind"] != "agent":
+            return "only a strategy of kind agent hears an agent"
+        if len(run.data["todo"]) >= 20:
+            return "it has not caught up with what it was told before"
+        self._give(id, "hear", sender, dict(message))
+        return ""
+
     async def stop(self) -> None:
         tasks = [v.task for v in self._live.values() if v.task is not None]
         for t in tasks:

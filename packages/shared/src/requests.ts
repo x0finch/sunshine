@@ -42,6 +42,18 @@ export const OwnerRequest = z.union([Signed, Plain]);
 export type OwnerRequest = z.infer<typeof OwnerRequest>;
 export type RequestKind = OwnerRequest["kind"];
 
+/** What an agent says to an agent-driven strategy. It comes from no human and may do no more than
+ * be heard: the strategy's approved code decides what to make of it. */
+export const Telling = z.strictObject({
+  ...base,
+  kind: z.literal("tell"),
+  target: name,
+  from: name,
+  message: z.record(z.string().max(80), z.json()),
+});
+export type Telling = z.infer<typeof Telling>;
+export const MAX_TELLING = 8_000;
+
 /** These the frontend answers itself; the rest go to the engine. */
 export const ANSWERED_HERE: ReadonlySet<RequestKind> = new Set([
   "add_agent",

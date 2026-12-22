@@ -35,6 +35,7 @@ class Versions:
         self._schema = jsonschema.Draft202012Validator(schema)
         #: What to do once a strategy's version changed; set by the engine.
         self.switched: Callable[[str], None] = lambda strategy: None
+        self.submitted: Callable[[str, str, str], None] = lambda name, author, note: None
         self.withdrawn: Callable[[str, str], None] = lambda package, type_: None
 
     # Reading.
@@ -87,6 +88,8 @@ class Versions:
             if error is not None:
                 store.move(t, "REJECTED")
                 log.error("version %s: %s", p["id"], error.message)
+            else:
+                self.submitted(f"{manifest['name']} 第 {p['n']} 版", p["author"], p["note"])
             self.report(t)
 
     # What the owner decides on.

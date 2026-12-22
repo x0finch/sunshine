@@ -18,6 +18,7 @@ files; it may import the standard library and nautilus_trader. Every method is o
   start(ctx)                 once, when the process starts
   tick(ctx)                  every manifest.every seconds
   command(ctx, name, value)  a command declared in the manifest was sent by the owner
+  hear(ctx, sender, message) kind "agent" only: an agent said something with tell_strategy
   order(ctx, order)          an order you proposed ended: order["state"] is filled, unfilled, rejected or void
 
 ctx offers:
@@ -38,6 +39,11 @@ A strategy whose manifest says "trades": false cannot propose. The platform work
 loss of an order from the venue package; you do not state it. The owner signs every order by hand,
 so propose rarely, say why in one or two sentences, and leave time to answer. After a restart you
 get memory, state and params back: do not propose again what you already proposed.
+
+Kinds: "code" decides by itself, "monitor" only watches, "agent" is driven by you. For the last,
+wake up on your own schedule, read what you need, think, and call tell_strategy; hear() checks
+what you said against the parameters the owner set and proposes. Your words never reach the
+exchange by themselves.
 
 States: declare every state the strategy can be in, and the transitions between them. A move that
 is not declared is refused. \`carries\` says, for each state of the version before, the state this

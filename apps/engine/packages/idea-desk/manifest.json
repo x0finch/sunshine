@@ -1,0 +1,24 @@
+{
+  "type": "strategy",
+  "id": "idea-desk",
+  "name": "Agent 期权分析师",
+  "kind": "agent",
+  "trades": true,
+  "venue": "okx",
+  "every": 60,
+  "params": {
+    "budget": { "label": "一次最多花", "unit": " 美元", "default": 100, "options": [50, 100, 200] },
+    "per_day": { "label": "一天最多提几张单", "unit": " 张", "default": 3, "min": 1, "max": 10, "step": 1 }
+  },
+  "commands": {},
+  "metrics": { "pnl": { "label": "持仓现值减成本", "unit": "$" } },
+  "states": {
+    "initial": "listening",
+    "labels": { "listening": "等 Agent", "asking": "等你签名" },
+    "transitions": [
+      { "from": ["listening"], "on": "proposed", "to": "asking" },
+      { "from": ["asking"], "on": "ended", "to": "listening" }
+    ]
+  },
+  "carries": { "listening": "listening", "asking": "asking" }
+}

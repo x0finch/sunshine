@@ -2,10 +2,12 @@ import { createMcpHandler, McpServer, type CallToolResult } from "@modelcontextp
 import { hashOf, hex } from "@sunshine/shared/bytes";
 import { initial } from "@sunshine/shared/machine";
 import { readPackage } from "@sunshine/shared/package";
+import { MAX_TELLING, REQUEST_SECONDS, Telling } from "@sunshine/shared/requests";
 import { z } from "zod";
 import { iso, Refusal, type Caller, type Env, type Role } from "./env.ts";
 import { GUIDE } from "./guide.ts";
 import * as reads from "./reads.ts";
+import { readRequest } from "./requests.ts";
 
 const Files = z
   .record(z.string().max(60), z.string())
@@ -64,6 +66,34 @@ export async function submit(
   };
 }
 
+/** Hands an agent's words to its strategy and waits a little for what became of them. */
+async function tell(env: Env, from: string, target: string, message: Record<string, unknown>) {
+  if (JSON.stringify(message).length > MAX_TELLING)
+    throw new Refusal(400, "a message is at most 8000 characters");
+  const id = crypto.randomUUID();
+  const deadline = iso(Date.now() + REQUEST_SECONDS * 1000);
+  const telling = Telling.parse({ id, kind: "tell", target, from, message, expires_at: deadline });
+  await env.DB.prepare(
+    "INSERT INTO requests (id, kind, target, request, state, deadline, created_at) VALUES (?, 'tell', ?, ?, ?, ?, ?)",
+  )
+    .bind(id, target, JSON.stringify(telling), initial("request"), deadline, iso())
+    .run();
+  for (let i = 0; i < 12; i++) {
+    await new Promise((done) => setTimeout(done, 1000));
+    const r = await readRequest(env, id);
+    if (r.state === "applied")
+      return {
+        heard: true,
+        next: "Read read_logs and read_orders to see what the strategy made of it.",
+      };
+    if (r.state !== "waiting") throw new Refusal(409, r.answer || "the engine did not answer");
+  }
+  return {
+    heard: false,
+    next: "The engine has not answered yet. Look at the strategy before you say it again.",
+  };
+}
+
 interface Tool<S extends z.ZodRawShape> {
   roles: Role[];
   title: string;
@@ -117,6 +147,18 @@ export const TOOLS = {
     input: { strategy },
     run: async (a, env) => reads.logs(env, a.strategy),
   }),
+  tell_strategy: tool({
+    roles: ["agent"],
+    title: "Tell a strategy",
+    text: "Says something to a strategy of kind agent: its approved code hears it and decides, for instance whether to propose an order. The owner still signs every order.",
+    input: {
+      strategy,
+      message: z
+        .record(z.string().max(80), z.json())
+        .describe("What that strategy's code understands; read its strategy.py"),
+    },
+    run: async (a, env, who) => tell(env, who.name, a.strategy, a.message),
+  }),
   check_package: tool({
     roles: ["agent"],
     title: "Check a package",
@@ -164,9 +206,9 @@ export async function mcp(request: Request, env: Env, who: Caller): Promise<Resp
             description: t.text,
             inputSchema: z.object(t.input),
             annotations: {
-              readOnlyHint: name !== "submit_package",
+              readOnlyHint: name !== "submit_package" && name !== "tell_strategy",
               destructiveHint: false,
-              idempotentHint: true,
+              idempotentHint: name !== "tell_strategy",
             },
           },
           async (args: unknown): Promise<CallToolResult> => {

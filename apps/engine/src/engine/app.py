@@ -68,6 +68,7 @@ class Engine:
             self.store, config, self.versions, self.runs, self.orders, self.notices, self.report
         )
         self.versions.switched = self.runs.switched
+        self.versions.submitted = self._submitted
         self.versions.withdrawn = self._withdrawn
         self.orders.ended = self.runs.order_ended
         self.orders.demo_filled = self._demo_filled
@@ -79,6 +80,9 @@ class Engine:
             self.orders.withdraw(venue=package)
         else:
             self.orders.withdraw(strategy=package)
+
+    def _submitted(self, what: str, author: str, note: str) -> None:
+        self.notices.say(f"{author} 提交了 {what}，等你审核：{note}")
 
     def _demo_filled(self, version: str) -> None:
         if self.versions.passed_demo(version):
@@ -176,7 +180,9 @@ class Engine:
         self.report()
         # The owner compares this with what the phone shows when the trade key is put in.
         mark = hashlib.sha256(self._seal.public()).hexdigest()[:16]
-        log.info("fingerprint of this engine: %s", " ".join(mark[i : i + 4] for i in range(0, 16, 4)))
+        log.info(
+            "fingerprint of this engine: %s", " ".join(mark[i : i + 4] for i in range(0, 16, 4))
+        )
         self.orders.restarted()
         self.runs.restarted()
         await self.desk.restarted()

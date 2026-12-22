@@ -18,6 +18,8 @@ from engine.config import Config
 
 # The same lists as packages/shared/src/requests.ts; a kind in neither is refused.
 SIGNED = frozenset({"approve", "roll_back", "command", "lift", "sign_order"})
+# Said by an agent, not asked by the owner: a strategy hears it, and nothing else may follow.
+TOLD = frozenset({"tell"})
 PLAIN = frozenset({"reject_order", "reject_version", "ban", "stop"})
 
 
