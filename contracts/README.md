@@ -23,5 +23,5 @@ transition that can never be taken.
 
 ## Packages
 
-`schemas/manifest.schema.json` is written from `packages/shared/src/package.ts`:
+`schemas/package_manifest.schema.json` is written from `packages/shared/src/package.ts`:
 `pnpm --filter @sunshine/shared schemas`.
