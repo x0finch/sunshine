@@ -31,7 +31,7 @@ def in_range(param: Mapping[str, Any], value: Any) -> bool:
 class Versions:
     def __init__(self, store: Store, contracts: Path) -> None:
         self._store = store
-        schema = json.loads((contracts / "schemas" / "manifest.schema.json").read_text())
+        schema = json.loads((contracts / "schemas" / "package_manifest.schema.json").read_text())
         self._schema = jsonschema.Draft202012Validator(schema)
         #: What to do once a strategy's version changed; set by the engine.
         self.switched: Callable[[str], None] = lambda strategy: None

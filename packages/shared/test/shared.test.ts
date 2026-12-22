@@ -99,7 +99,7 @@ describe("a package", () => {
 });
 
 it("the engine's manifest schema is the one written from this code", () => {
-  expect(JSON.parse(readFileSync(new URL("schemas/manifest.schema.json", root), "utf8"))).toEqual(
-    JSON.parse(JSON.stringify(manifestSchema())),
-  );
+  expect(
+    JSON.parse(readFileSync(new URL("schemas/package_manifest.schema.json", root), "utf8")),
+  ).toEqual(JSON.parse(JSON.stringify(manifestSchema())));
 });
