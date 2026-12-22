@@ -18,7 +18,6 @@ const MARK: Record<string, [string, number]> = {
   off: ["text-muted-foreground", 0.02],
   draft: ["text-muted-foreground", 0.02],
   submitted: ["text-warning", 0.02],
-  demo: ["text-info", 0.5],
   current: ["text-success", 1],
   retired: ["text-muted-foreground", 0.5],
   closed: ["text-muted-foreground", 1],

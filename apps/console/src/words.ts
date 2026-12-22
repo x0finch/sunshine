@@ -41,7 +41,6 @@ const ORDER: Record<string, [who: string, what: string]> = {
 };
 const VERSION: Record<string, [string, string]> = {
   APPROVED: ["你", "批准"],
-  DEMO_PASSED: ["引擎", "确认它通过了模拟盘"],
   REJECTED: ["你", "拒绝"],
   NEWER_SUBMITTED: ["Agent", "提交了更新的版本，这个关闭"],
   OTHER_CURRENT: ["你", "切换到了别的版本"],

@@ -53,11 +53,29 @@ def _plain(value):
 def needs(order):
     parts, _, _ = _read(order)
     query = {"instType": "OPTION", "instId": order["instrument"], "instFamily": "-".join(parts[:2])}
-    return {"path": "/api/v5/public/instruments", "query": query}
+    return {
+        "instrument": {"path": "/api/v5/public/instruments", "query": query},
+        "account": {"path": "/api/v5/account/config", "query": {}},
+    }
 
 
-def _instrument(order, answer):
-    code, row = _row(answer)
+def _trade_mode(facts):
+    """How the account takes options: spot mode (1) buys them for cash, the others cross."""
+    code, row = _row(facts["account"])
+    if code != "0" or not row.get("acctLv"):
+        raise ValueError("OKX did not say how the account is set up")
+    permissions = {p.strip() for p in str(row.get("perm", "")).split(",")}
+    if permissions - {"read_only"}:
+        raise ValueError(
+            "the engine's OKX key can do more than read; replace it with a read-only one"
+        )
+    if row.get("opAuth") == "0":
+        raise ValueError("options trading is not activated on this OKX account")
+    return "cash" if row["acctLv"] == "1" else "cross"
+
+
+def _instrument(order, facts):
+    code, row = _row(facts["instrument"])
     if code != "0" or row.get("instId") != order["instrument"]:
         raise ValueError(f"OKX does not list {order['instrument']}")
     if row.get("state") != "live":
@@ -68,9 +86,9 @@ def _instrument(order, answer):
     return row
 
 
-def describe(order, instrument):
+def describe(order, facts):
     parts, size, price = _read(order)
-    row = _instrument(order, instrument)
+    row = _instrument(order, facts)
     coin, day, strike, right = parts[0], parts[2], parts[3], parts[4]
     name = f"{coin} {int(strike):,} {RIGHTS[right]} {int(day[2:4])} 月 {int(day[4:6])} 日"
     buying = order["side"] == "buy"
@@ -91,10 +109,10 @@ def describe(order, instrument):
     }
 
 
-def max_loss(order, instrument):
+def max_loss(order, facts):
     """A bought option loses at most what it cost; a sold one is not bounded."""
     _, size, price = _read(order)
-    row = _instrument(order, instrument)
+    row = _instrument(order, facts)
     if order["side"] != "buy":
         return None
     return _plain(price * size * Decimal(row["ctVal"]) * Decimal(row["ctMult"]))
@@ -105,11 +123,11 @@ def change(order):
     return _plain(size if order["side"] == "buy" else -size)
 
 
-def request(order, order_id):
+def request(order, order_id, facts):
     _, size, price = _read(order)
     body = {
         "instId": order["instrument"],
-        "tdMode": "cross",
+        "tdMode": _trade_mode(facts),
         "clOrdId": order_id,
         "side": order["side"],
         "ordType": "ioc",

@@ -1,15 +1,27 @@
 name: Release
 
-# Deploys v3's Worker with its console, and the engine. Started by hand. The `release`
-# environment must require a human reviewer: whoever gets a run approved there can deploy
-# anything to both. A human gives it
-#   secrets  CLOUDFLARE_API_TOKEN (Workers and D1 of the account), CLOUDFLARE_ACCOUNT_ID,
-#            FLY_TOKEN_ENGINE (`fly tokens create deploy -a sunshine-engine-v3`)
-#   vars     RP_ID, CONSOLE_ORIGIN, SIGN_ORIGIN
-# The page the phone signs on is not here on purpose: only a human deploys it, from their own
-# machine (apps/sign/wrangler.jsonc). It belongs in another Cloudflare account, or this token
-# reaches it too.
+# Puts v3 live: the Worker with its console, the signing page and the engine. The `release`
+# environment must require a human reviewer and allow the branch `v3`: whoever gets a run
+# approved there can deploy anything to all three, the page the trade key is opened on included.
+#
+# A human fills in that environment (Settings, Environments, release):
+#   secrets
+#     CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID   may edit Workers, D1 and the zone's routes
+#     FLY_API_TOKEN     `fly tokens create org`: the first run makes the app
+#     SETUP_CODE        `openssl rand -hex 32`; typed once on the console, so keep it
+#     ENGINE_TOKEN      `openssl rand -hex 32`; nobody types it
+#     OKX_READ_KEY      {"key":"...","secret":"...","passphrase":"..."} of a key that may only read
+#     TELEGRAM_TOKEN    the bot's
+#     HEARTBEAT_URL     optional: a dead-man's switch such as healthchecks.io
+#   variables
+#     CONSOLE_HOST, SIGN_HOST   two hosts of one domain on Cloudflare
+#     RP_ID                     that domain
+#     TELEGRAM_CHAT
+#     TOTAL_LIMIT_USD, ORDER_LIMIT_USD
+#     OWNER_KEYS                empty the first time; then what the console's page 用户 shows
 on:
+  push:
+    branches: [v3]
   workflow_dispatch:
 
 permissions:
@@ -18,6 +30,10 @@ permissions:
 concurrency:
   group: release
   cancel-in-progress: false
+
+env:
+  APP: sunshine-engine-v3
+  REGION: sin
 
 jobs:
   drills:
@@ -28,8 +44,27 @@ jobs:
     runs-on: ubuntu-latest
     environment: release
     timeout-minutes: 30
+    env:
+      CONSOLE_HOST: ${{ vars.CONSOLE_HOST }}
+      SIGN_HOST: ${{ vars.SIGN_HOST }}
+      RP_ID: ${{ vars.RP_ID }}
+      OWNER_KEYS: ${{ vars.OWNER_KEYS || '[]' }}
+      TELEGRAM_CHAT: ${{ vars.TELEGRAM_CHAT }}
+      TOTAL_LIMIT_USD: ${{ vars.TOTAL_LIMIT_USD }}
+      ORDER_LIMIT_USD: ${{ vars.ORDER_LIMIT_USD }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      # Before anything is touched: every setting is there and the hosts fit together.
+      - name: Settings
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+          SETUP_CODE: ${{ secrets.SETUP_CODE }}
+          ENGINE_TOKEN: ${{ secrets.ENGINE_TOKEN }}
+          OKX_READ_KEY: ${{ secrets.OKX_READ_KEY }}
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+        run: python3 scripts/release_settings.py
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
@@ -37,24 +72,93 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @sunshine/console build
+      - run: pnpm --filter @sunshine/sign build
+        env:
+          VITE_CONSOLE_ORIGIN: https://${{ vars.CONSOLE_HOST }}
+          VITE_RP_ID: ${{ vars.RP_ID }}
       - uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1 # 1.6
         with:
           version: 0.5.18
-      # The Worker first: it takes what an older engine says, and the other way round it may not.
-      - name: Database and Worker
+      # The Worker before the engine: it understands what an older engine says.
+      - name: Database, Worker and console
         working-directory: apps/api
-        run: |
-          pnpm exec wrangler d1 migrations apply sunshine --remote
-          pnpm exec wrangler deploy --var "RP_ID:$RP_ID" --var "ORIGIN:$CONSOLE_ORIGIN" --var "SIGN_ORIGIN:$SIGN_ORIGIN"
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          RP_ID: ${{ vars.RP_ID }}
-          CONSOLE_ORIGIN: ${{ vars.CONSOLE_ORIGIN }}
-          SIGN_ORIGIN: ${{ vars.SIGN_ORIGIN }}
-      - name: Engine
-        run: >
-          flyctl deploy . --remote-only --ha=false --config apps/engine/fly.toml
-          --dockerfile apps/engine/Dockerfile
+          SETUP_CODE: ${{ secrets.SETUP_CODE }}
+          ENGINE_TOKEN: ${{ secrets.ENGINE_TOKEN }}
+        run: |
+          set -euo pipefail
+          find_db() { pnpm exec wrangler d1 list --json | jq -r '.[] | select(.name == "sunshine") | .uuid'; }
+          id=$(find_db)
+          if [ -z "$id" ]; then
+            pnpm exec wrangler d1 create sunshine
+            id=$(find_db)
+          fi
+          test -n "$id"
+          sed -i "s/\"database_id\": \"local\"/\"database_id\": \"$id\"/" wrangler.jsonc
+          hash() { printf %s "$1" | sha256sum | cut -d' ' -f1; }
+          jq -n --arg s "$(hash "$SETUP_CODE")" --arg e "$(hash "$ENGINE_TOKEN")" \
+            '{SETUP_HASH: $s, ENGINE_HASH: $e}' > "$RUNNER_TEMP/hashes.json"
+          pnpm exec wrangler d1 migrations apply sunshine --remote
+          pnpm exec wrangler deploy --domain "$CONSOLE_HOST" --secrets-file "$RUNNER_TEMP/hashes.json" \
+            --var "RP_ID:$RP_ID" --var "ORIGIN:https://$CONSOLE_HOST" --var "SIGN_ORIGIN:https://$SIGN_HOST"
+      - name: Signing page
+        working-directory: apps/sign
         env:
-          FLY_API_TOKEN: ${{ secrets.FLY_TOKEN_ENGINE }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: pnpm exec wrangler deploy --domain "$SIGN_HOST"
+      - name: Engine
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+          ENGINE_TOKEN: ${{ secrets.ENGINE_TOKEN }}
+          READ_KEY_OKX: ${{ secrets.OKX_READ_KEY }}
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          HEARTBEAT_URL: ${{ secrets.HEARTBEAT_URL }}
+        run: |
+          set -euo pipefail
+          flyctl status --app "$APP" > /dev/null 2>&1 || flyctl apps create "$APP" --org personal
+          # A second volume would be an engine with no memory of what it sent.
+          if [ "$(flyctl volumes list --app "$APP" --json | jq length)" = 0 ]; then
+            flyctl volumes create data --app "$APP" --region "$REGION" --size 1 --yes
+          fi
+          # The app serves nothing and has no other address: one listed is the outgoing one.
+          if ! flyctl ips list --app "$APP" | grep -qE '([0-9]+\.){3}[0-9]+'; then
+            flyctl ips allocate-egress --app "$APP" --region "$REGION" --yes
+          fi
+          grep -v "=$" <<END | flyctl secrets import --stage --app "$APP"
+          CONSOLE_URL=https://$CONSOLE_HOST
+          CONSOLE_ORIGIN=https://$CONSOLE_HOST
+          SIGN_ORIGIN=https://$SIGN_HOST
+          RP_ID=$RP_ID
+          OWNER_KEYS=$OWNER_KEYS
+          TOTAL_LIMIT_USD=$TOTAL_LIMIT_USD
+          ORDER_LIMIT_USD=$ORDER_LIMIT_USD
+          ENGINE_TOKEN=$ENGINE_TOKEN
+          READ_KEY_OKX=$READ_KEY_OKX
+          TELEGRAM_TOKEN=$TELEGRAM_TOKEN
+          TELEGRAM_CHAT=$TELEGRAM_CHAT
+          HEARTBEAT_URL=$HEARTBEAT_URL
+          END
+          flyctl deploy . --remote-only --ha=false --config apps/engine/fly.toml \
+            --dockerfile apps/engine/Dockerfile
+          {
+            echo "## 引擎的出口地址"
+            echo '```'
+            flyctl ips list --app "$APP"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: What is left for the owner
+        run: |
+          {
+            echo "## 接下来"
+            if [ "$OWNER_KEYS" = "[]" ]; then
+              echo "1. 用手机打开 https://$CONSOLE_HOST/setup ，输入 SETUP_CODE，创建通行密钥。"
+              echo "2. 打开“用户”页，复制公钥，存成环境变量 OWNER_KEYS，再运行一次 Release。"
+              echo "3. 在 OKX 建交易密钥：只给交易权限，绑定上面的 IPv4 地址，不给提币权限。它只填进手机的签名页。"
+            else
+              echo "没有要做的了。第一次存交易密钥前，核对引擎指纹："
+              echo '`fly logs --app '"$APP"' | grep fingerprint`'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

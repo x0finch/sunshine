@@ -57,9 +57,8 @@ class Orders:
         self._venue = venue
         self._venue_version = venue_version
         self._tasks: set[asyncio.Task[None]] = set()
-        #: Told when an order of a strategy ended, and when a demo order filled.
+        #: Told when an order of a strategy ended.
         self.ended: Callable[[str, Mapping[str, Any]], None] = lambda strategy, order: None
-        self.demo_filled: Callable[[str], None] = lambda version: None
         self.changed: Callable[[], None] = lambda: None
 
     # The limit.
@@ -97,17 +96,18 @@ class Orders:
             raise Refused("an order is a dict the venue package understands")
         try:
             venue = await self._venue(manifest["venue"])
-            instrument = await venue.look(await venue.ask("needs", order))
-            described = await venue.ask("describe", order, instrument)
+            wanted = await venue.ask("needs", order)
+            facts = {name: await venue.look(where) for name, where in wanted.items()}
+            described = await venue.ask("describe", order, facts)
             if kind == "close":
                 loss, position = Decimal(0), await self._closes(venue, order)
             else:
-                stated = _amount(await venue.ask("max_loss", order, instrument))
+                stated = _amount(await venue.ask("max_loss", order, facts))
                 if stated is None or stated <= 0:
                     raise Refused("the venue package cannot say the largest loss: no order")
                 loss, position = stated, "开仓"
             at_venue = f"sun{secrets.token_hex(10)}"
-            request = await venue.ask("request", order, at_venue)
+            request = await venue.ask("request", order, at_venue, facts)
         except (NoAnswer, Failed, Gone) as e:
             raise Refused(f"the venue did not answer: {str(e)[-300:]}") from None
         problem = venue.request_problem(request)
@@ -332,8 +332,6 @@ class Orders:
             fill = str(found.get("fill", ""))[:120]
             at = iso(self._store.now())
             self._move(o, "FILL_FOUND", fill=fill, note="", filled_at=at)
-            if self._config.demo:
-                self.demo_filled(o.data["venue"])
         elif result == "canceled":
             self._move(o, "CANCEL_FOUND", note=str(found.get("text", ""))[:200])
         elif o.state == "checking":

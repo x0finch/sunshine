@@ -66,7 +66,7 @@ function Version() {
     ask({
       title: `${kind === "approve" ? "批准并切换到" : "回退到"} ${name} v${v.n}？`,
       text: venue
-        ? "先只能用在模拟盘。模拟盘成交一次之后，才能用在实盘。"
+        ? "批准后马上用于实盘。它决定订单怎么写、最大亏损怎么算，请看清代码。"
         : strategy
           ? `现在是 v${strategy.version.split("@")[1]}。切换后，旧版本提的、还没签名的单会作废。`
           : "批准后马上开始运行。",

@@ -3,7 +3,7 @@ import viteReact from "@vitejs/plugin-react";
 import { defineConfig, loadEnv } from "vite-plus";
 
 // The page the trade key is opened on. It is built with the console's address in it, talks to
-// that address alone and runs no script but its own. A human deploys it, never an agent.
+// that address alone and runs no script but its own.
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, import.meta.dirname, "VITE_");
   const console = env.VITE_CONSOLE_ORIGIN;

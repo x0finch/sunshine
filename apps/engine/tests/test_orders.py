@@ -5,14 +5,17 @@ from __future__ import annotations
 
 import asyncio
 import json
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 
-from tests.stage import ORIGIN, SIGN, Stage, play
+from engine.config import Config
+from engine.venue import Venue
+from tests.stage import ORIGIN, SIGN, Stage, folder, play
 
 
 def test_what_the_owner_signed_is_sent_once_and_fills(tmp_path: Path) -> None:
@@ -27,8 +30,6 @@ def test_what_the_owner_signed_is_sent_once_and_fills(tmp_path: Path) -> None:
         assert s.front.record("engine", "")["held"] == "50"
         await s.until(lambda: s.front.record("strategy", "trader")["own"] == "holding")
         await s.until(lambda: any("已成交" in t for t in s.okx.telegram))
-        # The venue package proved itself on demo trading.
-        assert s.front.record("version", "okx@1")["state"] == "current"
 
     play(tmp_path, scene)
 
@@ -283,3 +284,57 @@ def test_with_trading_off_nothing_is_sent(tmp_path: Path) -> None:
         assert s.okx.sent == []
 
     play(tmp_path, scene, trading=False)
+
+
+def test_an_order_is_written_for_the_accounts_mode(tmp_path: Path) -> None:
+    async def scene(s: Stage) -> None:
+        s.okx.account["acctLv"] = "1"
+        await s.trading()
+        o = await s.buy()
+        assert json.loads(o["shown"]["request"]["body"])["tdMode"] == "cash"
+        assert (await s.sign(o))["ok"]
+        await s.order("filled")
+
+    play(tmp_path, scene)
+
+
+@pytest.mark.parametrize(
+    "account, why", [({"perm": "read_only,trade"}, "read-only"), ({"opAuth": "0"}, "not activated")]
+)
+def test_a_wrong_key_or_account_proposes_nothing(
+    tmp_path: Path, account: dict[str, str], why: str
+) -> None:
+    async def scene(s: Stage) -> None:
+        s.okx.account |= account
+        await s.trading()
+        await s.ask("command", "trader", name="buy", value=None)
+        await s.until(lambda: any(why in x["text"] for x in s.front.of("log")))
+        assert not [k for k in s.front.records if k[0] == "order"]
+
+    play(tmp_path, scene)
+
+
+def test_live_an_order_goes_to_the_real_exchange_and_not_to_demo_trading(tmp_path: Path) -> None:
+    seen: list[httpx.Request] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"code": "0", "data": []})
+
+    given = {"data": tmp_path, "url": "", "token": "", "owner": (), "rp_id": "", "origin": ""}
+    limits: dict[str, Any] = {"total_limit": Decimal(10), "order_limit": Decimal(5)}
+    config = Config(**given, **limits, sign_origin="", demo=False)
+    manifest = json.loads(folder("okx")["manifest.json"])
+    at = datetime.now(UTC)
+
+    async def send() -> None:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as http:
+            venue = Venue(config, http, "okx@1", manifest, None, lambda: at)  # type: ignore[arg-type]
+            await venue.send(
+                {"method": "POST", "path": "/api/v5/trade/order", "body": "{}"}, {}, at
+            )
+
+    asyncio.run(send())
+    assert str(seen[0].url) == "https://www.okx.com/api/v5/trade/order"
+    assert "x-simulated-trading" not in seen[0].headers
+    assert int(seen[0].headers["exptime"]) == int(at.timestamp() * 1000) + 30_000

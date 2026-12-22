@@ -5,7 +5,7 @@ A finding is a way this change breaks one of these, with the file and line that 
 - An order reaches the venue that the owner did not sign exactly, or is sent twice.
 - No answer from the venue is taken for a no, or an order is asked to be signed again while the
   old request could still arrive.
-- A trade key leaves the phone, or an agent can deploy the page it is opened on.
+- A trade key leaves the phone, or the page it is opened on is deployed without a human's approval.
 - Something that lets more happen goes without the owner's passkey, or the engine takes the
   frontend's word for it.
 - A viewer or an agent can do more than its role; an endpoint does not name its roles.

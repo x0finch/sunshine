@@ -58,14 +58,8 @@ class Versions:
         found = (self._store.get("package_version", v) for v in self._store.versions_of(package))
         return [t for t in found if t is not None]
 
-    def current(self, package: str, *, demo: bool = False) -> str | None:
-        """The version in use. On demo trading a venue still being proven counts too."""
-        states = ("current", "demo") if demo else ("current",)
-        for state in states[::-1]:
-            for t in self.things(package):
-                if t.state == state:
-                    return t.id
-        return None
+    def current(self, package: str) -> str | None:
+        return next((t.id for t in self.things(package) if t.state == "current"), None)
 
     # Taking a submission.
 
@@ -155,13 +149,13 @@ class Versions:
             return "引擎没有这个版本"
         if package["hash"] != hash:
             return "你看到的内容和引擎收到的不一样，没有批准"
-        if thing.state in ("current", "demo"):
+        if thing.state == "current":
             return ""  # Done before a restart cut the answer off, or asked twice.
         venue = thing.data["type"] == "venue"
         own = None if venue else self.continues(thing)
         with store.tx():
             values = {} if venue else self.parameters(thing)[0]
-            guards = {"venue_package": venue, "state_maps": venue or own is not None}
+            guards = {"state_maps": venue or own is not None}
             before = thing.state
             effects = store.move(thing, event, guards)
             if effects is None:
@@ -170,23 +164,20 @@ class Versions:
             if "tell_owner_missing_state" in effects:
                 self.report(thing)
                 return "它没有说明怎么接着现在的状态继续，不能切换"
-            if "retire_current" in effects or "allow_demo" in effects:
+            if "retire_current" in effects:
                 self._retire(thing)
-            if "switch_run" in effects:
+            if "switch_run" in effects and not venue:
                 assert own is not None
                 self._take_over(thing, own, values)
             self.report_all(thing.data["package"])
             self.report(thing)
-        if "switch_run" in effects:
+        if "switch_run" in effects and not venue:
             self.switched(thing.data["package"])
         return ""
 
     def _retire(self, by: Thing) -> None:
         for t in self.things(by.data["package"]):
-            # A venue on demo replaces another one on demo; the live one goes on until it passed.
-            if t.id != by.id and (
-                t.state == "demo" or (t.state == "current" and by.state != "demo")
-            ):
+            if t.id != by.id and t.state == "current":
                 self._store.move(t, "OTHER_CURRENT")
                 self.report(t)
                 self.withdrawn(t.data["package"], t.data["type"])
@@ -216,16 +207,6 @@ class Versions:
             store.record("strategy_own", id, "CARRIED", run.data["own"], own)
         run.data.update(changes, pnl_base=pnl if isinstance(pnl, int | float) else 0, failures=0)
         store.save(run)
-
-    def passed_demo(self, id: str) -> bool:
-        thing = self._store.get("package_version", id)
-        if thing is None or thing.state != "demo":
-            return False
-        with self._store.tx():
-            self._store.move(thing, "DEMO_PASSED")
-            self._retire(thing)
-            self.report(thing)
-        return True
 
     def drop(self, id: str, event: str) -> str:
         """Rejects or bans a version. Returns why not, or an empty text."""

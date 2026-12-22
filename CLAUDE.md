@@ -44,8 +44,9 @@ The plan and what is still open are in issue #108.
    or a version, banning a version, the emergency stop, removing an agent or a viewer. The
    engine itself checks the passkey, against a public key in its own configuration.
    Package code runs only after the owner has approved that exact
-   version. Deploying a release needs a human's approval of the GitHub environment `release`
-   every time, and no agent may deploy the page the phone signs on.
+   version. Every release, the page the phone signs on
+   included, needs a human's approval of the GitHub environment `release`; an agent never
+   approves one.
 6. **Follow the official docs, not memory.** Read the docs for the pinned version first
    (index: https://nautilustrader.io/llms.txt). The installed `.pyi` stubs are the ground
    truth for signatures. The 1.x API (`TradingNode`, `on_quote_tick`, …) does not apply.
@@ -90,7 +91,7 @@ The plan and what is still open are in issue #108.
 ```
 apps/api/        the whole back end: Hono on Workers, D1, sign-in, roles, MCP
 apps/console/    the console: TanStack Start built to static files, no server functions
-apps/sign/       the page the phone signs on, a site of its own; only a human deploys it
+apps/sign/       the page the phone signs on, a site of its own
 apps/engine/     the engine; every Python command runs here
   src/engine/    app.py puts it together; orders.py and venue.py are the path of an order
     confine.py   the kernel's confinement of package code; inside.py runs in there with it
@@ -125,8 +126,9 @@ are submitted and approved like any other.
   there is reported and never blocks, repeats or breaks it. The engine opens no port; it connects
   out to the frontend.
 - One live order at a time. A reprice is cancel, wait for the confirmation, resubmit.
-- `DRY_RUN` defaults to true and `TRADING_ENABLED` to false. Sending orders is always an
-  explicit choice.
+- `DRY_RUN` defaults to true and `TRADING_ENABLED` to false in the code; `apps/engine/fly.toml`
+  turns both to real trading, by the owner's decision. There is no demo stage: the first order is
+  real.
 - One engine, on one machine.
 
 ## What the framework already provides
@@ -178,7 +180,8 @@ rules are in `apps/console/DESIGN.md`.
   commits, conventional-commit messages.
 - `v3` starts from `v2`, which takes no more work. The old apps live on `main`, and its
   `sandbox` and `live` branches keep deploying them.
-- The **Release** workflow on this branch deploys v3 beside v2, under names of its own. v2 is still
+- A push to `v3` starts the **Release** workflow: drills, then a human's approval, then the console,
+  the signing page and the engine, live. It stands beside v2, under names of its own; v2 is still
   deployed from the `release` branch: do not merge `v3` into it.
 - A human approves every deployment in the run; an agent never does. Say which merged pull
   requests a release ships before starting it.

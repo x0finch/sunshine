@@ -62,11 +62,13 @@ Commands every strategy has: ${Object.keys(PLATFORM_COMMANDS).join(", ")}.
 ## A venue: venue.py, manifest.json
 
 venue.py is functions without network or keys; the engine sends what they describe.
-  describe(order, instrument)  -> {"title", "legs": [{"side","name","size","price"}], "price"}
-  needs(order)                 -> {"path", "query"} of the public instrument definition
-  request(order, order_id)     -> {"method", "path", "body"}; order_id goes in as the client order id
-  max_loss(order, instrument)  -> dollars as a string, or None when it cannot be known: then no order
+  describe(order, facts)       -> {"title", "legs": [{"side","name","size","price"}], "price"}
+  needs(order)                 -> {name: {"path", "query"}} to read first, such as the instrument's
+                                  definition and the account's mode; the answers are \`facts\`
+  request(order, order_id, facts) -> {"method", "path", "body"}; order_id goes in as the client order id
+  max_loss(order, facts)       -> dollars as a string, or None when it cannot be known: then no order
   lookup(order, order_id)      -> {"path", "query"} that finds the order again
+  change(order)                -> the signed size it adds to the position
   position(order)              -> {"path", "query"} that reads what is held
   held(order, answer)          -> the size held, as a signed string
   read_send(answer)            -> {"result": "taken" | "refused" | "expired" | "unknown", "text"}

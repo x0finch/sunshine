@@ -36,6 +36,8 @@ class Okx:
         self.sent: list[dict[str, Any]] = []
         self.orders: dict[str, dict[str, Any]] = {}
         self.positions: dict[str, Decimal] = {}
+        #: The account as OKX describes it: spot mode is 1.
+        self.account = {"acctLv": "2", "opAuth": "1", "perm": "read_only"}
         self.telegram: list[str] = []
         self.telegram_down = False
         #: Seconds this clock is ahead of the real one.
@@ -141,6 +143,8 @@ class Okx:
         who, code = self._who(headers, "GET", full, "")
         if not who:
             return {"code": code, "msg": "auth", "data": []}
+        if path == "/api/v5/account/config":
+            return ok(self.account)
         if path == "/api/v5/account/positions":
             size = self.positions.get(q["instId"], Decimal(0))
             return ok(
@@ -166,6 +170,8 @@ class Okx:
         if self.mode == "lost_absent":
             return None
         o = json.loads(body)
+        if o["tdMode"] != ("cash" if self.account["acctLv"] == "1" else "cross"):
+            return {"code": "1", "msg": "", "data": [{"sCode": "51000", "sMsg": "tdMode error"}]}
         if self.mode == "refuse":
             row = {"sCode": "51008", "sMsg": "Insufficient balance"}
             return {"code": "1", "msg": "", "data": [row]}

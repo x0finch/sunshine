@@ -71,7 +71,6 @@ class Engine:
         self.versions.submitted = self._submitted
         self.versions.withdrawn = self._withdrawn
         self.orders.ended = self.runs.order_ended
-        self.orders.demo_filled = self._demo_filled
         self.orders.changed = self.report
         self._backoff = 0.0
 
@@ -84,14 +83,10 @@ class Engine:
     def _submitted(self, what: str, author: str, note: str) -> None:
         self.notices.say(f"{author} 提交了 {what}，等你审核：{note}")
 
-    def _demo_filled(self, version: str) -> None:
-        if self.versions.passed_demo(version):
-            self.notices.say(f"交易所包 {version} 通过了模拟盘")
-
     # Venues, each package's code in a process of its own.
 
     async def venue(self, package: str) -> Venue:
-        version = self.versions.current(package, demo=self.config.demo)
+        version = self.versions.current(package)
         if version is None:
             raise NoAnswer(f"no approved version of the venue {package}")
         return await self.venue_version(version)

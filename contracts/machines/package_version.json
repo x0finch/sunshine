@@ -8,10 +8,6 @@
       "label": "待审核",
       "meaning": "An agent submitted it."
     },
-    "demo": {
-      "label": "模拟盘中",
-      "meaning": "A venue package on demo trading."
-    },
     "current": {
       "label": "使用中",
       "meaning": "The version in use."
@@ -38,7 +34,6 @@
   },
   "events": {
     "APPROVED": "The owner approved it with a passkey.",
-    "DEMO_PASSED": "The owner accepted its demo trading.",
     "REJECTED": "The owner rejected it.",
     "NEWER_SUBMITTED": "The agent submitted a newer version.",
     "OTHER_CURRENT": "Another version of the package became current.",
@@ -46,13 +41,6 @@
     "BANNED": "The owner banned it."
   },
   "transitions": [
-    {
-      "from": ["submitted"],
-      "on": "APPROVED",
-      "when": "venue_package",
-      "to": "demo",
-      "do": ["allow_demo"]
-    },
     {
       "from": ["submitted"],
       "on": "APPROVED",
@@ -66,13 +54,7 @@
       "do": ["tell_owner_missing_state"]
     },
     {
-      "from": ["demo"],
-      "on": "DEMO_PASSED",
-      "to": "current",
-      "do": ["retire_current", "allow_live"]
-    },
-    {
-      "from": ["submitted", "demo"],
+      "from": ["submitted"],
       "on": "REJECTED",
       "to": "rejected",
       "do": ["tell_agent"]
@@ -80,11 +62,6 @@
     {
       "from": ["submitted"],
       "on": "NEWER_SUBMITTED",
-      "to": "closed"
-    },
-    {
-      "from": ["demo"],
-      "on": "OTHER_CURRENT",
       "to": "closed"
     },
     {

@@ -1,16 +1,18 @@
 # The v3 engine: one machine only, two would each send what is signed. A name of its own, so the
 # engine of v2 goes on until a human takes it down.
 #
-# A human, once:
-#   fly apps create sunshine-engine-v3
-#   fly volumes create data --size 1 --app sunshine-engine-v3 --region sin
-#   fly machine egress-ip allocate <machine>   the fixed address both exchange keys are bound to
-#   fly secrets set ... --app sunshine-engine-v3   the list is at the top of the Dockerfile
+# The Release workflow makes the app, its volume and its fixed outgoing address, and sets its
+# secrets from the GitHub environment.
 # A new volume is a new engine: it has no memory of what it sent. Restore a snapshot instead.
 app = "sunshine-engine-v3"
 primary_region = "sin"
 kill_signal = "SIGTERM"
 kill_timeout = 30
+
+[env]
+  # Real money. Every order still waits for the owner's signature and the limits.
+  DRY_RUN = "false"
+  TRADING_ENABLED = "true"
 
 [mounts]
   source = "data"

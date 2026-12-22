@@ -31,7 +31,7 @@ export async function board(env: Env): Promise<Board> {
     db.prepare("SELECT data FROM records WHERE kind = 'strategy' ORDER BY id"),
     db.prepare(`SELECT data FROM records WHERE kind = 'order' AND state IN ${OPEN} ORDER BY at`),
     db.prepare(
-      `SELECT ${VERSION} FROM versions WHERE state IN ('submitted', 'demo') ORDER BY seq DESC LIMIT 50`,
+      `SELECT ${VERSION} FROM versions WHERE state = 'submitted' ORDER BY seq DESC LIMIT 50`,
     ),
     // One point a day of the metric named pnl, for the line beside a strategy's name.
     db
