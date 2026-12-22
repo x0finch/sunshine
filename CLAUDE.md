@@ -35,8 +35,11 @@ add nothing to it, and never deploy v3 with both ways of trading.
    position the venue holds. Everything else about risk belongs to the strategy. The platform
    defines no strategy settings and hard-codes no strategy type and no venue: agents add both
    over MCP, as packages.
-5. **The owner controls what runs.** There is one owner; every other user is read-only, and the
-   API refuses their writes whatever a page shows. Putting a package version live, rolling one
+5. **The owner controls what runs.** There are three roles: one owner, viewers who only read, and
+   agents, who come in over MCP, read, and submit packages. Every endpoint and MCP tool names the
+   roles it serves; one that names none serves the owner only, whatever a page shows. Each agent
+   has its own name and credential, stored only as a hash and removable on its own. A strategy
+   proposes orders with its own identity, never with an agent's. Putting a package version live, rolling one
    back and sending a command need the owner's passkey, which the engine checks against a public
    key in its own configuration. Package code runs only after the owner has approved that exact
    version. Deploying a release needs a human's approval of the GitHub environment `release`

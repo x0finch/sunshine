@@ -1,0 +1,26 @@
+{
+  "description": "An agent that works over MCP. It reads and submits packages; it never approves, signs or sends a command.",
+  "owner": "frontend",
+  "scope": "one per agent",
+  "initial": "added",
+  "states": {
+    "added": { "label": "等待连接", "meaning": "Its credential was not used yet." },
+    "active": { "label": "已连接", "meaning": "It has called MCP with its credential." },
+    "removed": { "label": "已移除", "meaning": "The owner removed it.", "final": true },
+    "expired": {
+      "label": "凭证过期",
+      "meaning": "The credential was not used in time.",
+      "final": true
+    }
+  },
+  "events": {
+    "FIRST_CALL": "The first MCP call with its credential.",
+    "CREDENTIAL_EXPIRED": "The deadline for the first call passed.",
+    "REMOVED": "The owner removed it."
+  },
+  "transitions": [
+    { "from": ["added"], "on": "FIRST_CALL", "to": "active" },
+    { "from": ["added"], "on": "CREDENTIAL_EXPIRED", "to": "expired", "do": ["revoke_credential"] },
+    { "from": ["added", "active"], "on": "REMOVED", "to": "removed", "do": ["revoke_credential"] }
+  ]
+}
