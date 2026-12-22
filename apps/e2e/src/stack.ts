@@ -52,8 +52,8 @@ export class Stack {
   spki = "";
   /** Requests to the console that are refused, as if Cloudflare were down. */
   consoleDown = false;
-  /** Changes what the browser is told of an order, as someone in between could. */
-  tamper: ((body: string) => string) | undefined;
+  /** Changes what the browser is told of orders and requests, as someone in between could. */
+  tamper: ((body: string, path: string) => string) | undefined;
 
   private run(
     name: string,
@@ -230,14 +230,14 @@ export class Stack {
           },
         },
         (from) => {
-          const change = req.url?.startsWith("/api/orders/") ? this.tamper : undefined;
+          const change = /^\/api\/(orders|requests)/.test(req.url ?? "") ? this.tamper : undefined;
           const { "content-length": _, ...headers } = from.headers;
           res.writeHead(from.statusCode ?? 502, change ? headers : from.headers);
           if (change === undefined) return void from.pipe(res);
           const parts: Buffer[] = [];
           from
             .on("data", (d: Buffer) => parts.push(d))
-            .on("end", () => res.end(change(Buffer.concat(parts).toString())));
+            .on("end", () => res.end(change(Buffer.concat(parts).toString(), req.url!)));
         },
       );
       to.on("error", () => res.writeHead(502).end());

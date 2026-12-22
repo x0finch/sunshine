@@ -1,0 +1,142 @@
+// The two machines that live in a page: every state they can be in is brought about and looked at.
+import { MACHINES } from "@sunshine/shared/machine";
+import { expect, it } from "vite-plus/test";
+import { drill } from "../src/drill.ts";
+import { CONSOLE, SIGN } from "../src/stack.ts";
+
+const d = drill((d) => d.trading());
+const seen = { confirm_dialog: new Set<string>(), signing_page: new Set<string>() };
+/** What the browser is told of a request, whatever became of it. */
+const say = (state: string, answer = "") => {
+  d.s.tamper = (body, path) =>
+    path.startsWith("/api/requests")
+      ? JSON.stringify({ ...JSON.parse(body), state, answer })
+      : body;
+};
+const dialog = () => d.owner.page.getByRole("dialog");
+const button = (name: string) => d.owner.page.getByRole("button", { name, exact: true });
+
+it("the question before a command goes through every state it has", async () => {
+  const ask = async () => {
+    await d.owner.go("/strategies/call-buyer");
+    await d.owner.press("暂停开仓");
+    await dialog().waitFor();
+  };
+  await ask();
+  seen.confirm_dialog.add("asking");
+  await d.owner.press("取消");
+  await dialog().waitFor({ state: "hidden" });
+  seen.confirm_dialog.add("canceled");
+
+  await ask();
+  await d.owner.page.evaluate(() => {
+    navigator.credentials.get = () =>
+      new Promise((_, no) => setTimeout(() => no(new DOMException("", "NotAllowedError")), 1500));
+  });
+  await dialog().getByRole("button", { name: "确定" }).click();
+  await dialog().getByText("签名中").waitFor();
+  seen.confirm_dialog.add("signing");
+  await d.owner.sees("什么都没改");
+  await d.owner.finger(true);
+
+  say("waiting");
+  await dialog().getByRole("button", { name: "确定" }).click();
+  await dialog().getByText("等引擎收到").waitFor();
+  seen.confirm_dialog.add("sending");
+  say("expired");
+  await d.owner.sees("没有收到引擎的回复");
+  seen.confirm_dialog.add("undelivered");
+  d.s.tamper = undefined;
+  await d.owner.press("知道了");
+  await dialog().waitFor({ state: "hidden" });
+
+  // The engine had it all the same: only the browser was told otherwise.
+  await d.owner.done("恢复开仓", "确定");
+  seen.confirm_dialog.add("delivered");
+
+  // Left while the answer is on its way: the answer comes all the same, as a message.
+  await ask();
+  say("waiting");
+  await dialog().getByRole("button", { name: "确定" }).click();
+  await d.owner.press("不等了");
+  await dialog().waitFor({ state: "hidden" });
+  seen.confirm_dialog.add("left");
+  d.s.tamper = undefined;
+  await d.owner.sees("暂停开仓：已生效");
+  await d.owner.done("恢复开仓", "确定");
+});
+
+it("the signing page goes through every state it has", async () => {
+  const id = await d.next();
+  d.s.consoleDown = true;
+  await d.owner.page.goto(`${SIGN}/#${id}`);
+  await d.owner.status(/服务/);
+  seen.signing_page.add("loading");
+  d.s.consoleDown = false;
+  await button("签名并发送").waitFor();
+  seen.signing_page.add("ready");
+
+  await d.owner.page.evaluate(() => {
+    navigator.credentials.get = () =>
+      new Promise((_, no) => setTimeout(() => no(new DOMException("", "NotAllowedError")), 1500));
+  });
+  await d.owner.press("签名并发送");
+  await button("等你验证").waitFor();
+  seen.signing_page.add("signing");
+  await d.owner.sees("什么都没发送");
+  await d.owner.finger(true);
+
+  // Refused by the engine, and no word from it: both lead back to the order as it now is.
+  const { sent } = await d.s.okx();
+  say("waiting");
+  await d.owner.press("签名并发送");
+  await button("引擎正在核对").waitFor();
+  seen.signing_page.add("submitting");
+  say("failed", "引擎说不行");
+  await d.owner.sees("引擎说不行");
+  d.s.tamper = undefined;
+  expect((await d.s.okx()).sent).toBeLessThanOrEqual(sent + 1);
+
+  await d.owner.page.goto(`${SIGN}/#${id}`);
+  await d.owner.page.reload();
+  await d.owner.sees("这张单已经不能签名了");
+  seen.signing_page.add("closed");
+
+  await d.owner.go("/strategies/call-buyer");
+  await d.owner.sees("持仓中");
+  await d.owner.done("立即平仓", "确定");
+  const close = await d.next();
+  await d.owner.toSign(close);
+  await button("签名并发送").waitFor();
+  say("expired");
+  await d.owner.press("签名并发送");
+  await d.owner.sees("引擎没有回复");
+  d.s.tamper = undefined;
+  // It had arrived, as the order itself says.
+  await d.owner.go(`/orders/${close}`);
+  await d.owner.status("已成交");
+
+  await d.owner.sign(await d.next());
+  seen.signing_page.add("done");
+  await d.owner.page.waitForURL(`${CONSOLE}/orders/**`);
+});
+
+it("an order that runs out while it is read can no longer be signed", async () => {
+  await d.owner.go("/strategies/call-buyer");
+  await d.owner.sees("持仓中");
+  await d.owner.done("立即平仓", "确定");
+  await d.owner.toSign(await d.next());
+  await button("签名并发送").waitFor();
+  await d.owner.page.clock.install();
+  await d.owner.page.reload();
+  await button("签名并发送").waitFor();
+  await d.owner.page.clock.fastForward("31:00");
+  await d.owner.sees("快过期了");
+  expect(await button("签名并发送").count()).toBe(0);
+  await d.owner.page.clock.resume();
+});
+
+it("no state was left out", () => {
+  for (const [name, states] of Object.entries(seen))
+    expect([...states].sort()).toEqual(Object.keys(MACHINES[name]!.states).sort());
+});

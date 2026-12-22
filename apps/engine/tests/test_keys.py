@@ -42,7 +42,7 @@ def test_a_key_the_venue_does_not_know_or_already_here_stays_out(tmp_path: Path)
         wrong = (READ[0], "another-secret", READ[2])
         assert "Secret" in (await s.add_key("read", wrong))[1]["text"]
         assert (await s.add_key("read", as_="第一把"))[1]["ok"]
-        assert "第一把" in (await s.add_key("read"))[1]["text"]
+        assert "里已经有这把了，叫“第一把”" in (await s.add_key("read"))[1]["text"]
 
     play(tmp_path, scene)
 
@@ -100,6 +100,8 @@ def test_a_key_in_use_stays_and_one_that_is_not_goes_for_good(tmp_path: Path) ->
         assert "试单" in (await s.ask("remove_key", read))["text"]
         assert (await s.ask("rename", read, name="日常查询"))["ok"]
         assert s.front.record("key", read)["name"] == "日常查询"
+        assert "已经有一把" in (await s.ask("rename", read, name="trade"))["text"]
+        assert "已经有一把" in (await s.add_key("read", as_="trade"))[1]["text"]
         assert (await s.ask("rename", "account:okx:100", name="主账户"))["ok"]
         assert {s.front.record("key", k)["account_name"] for k in (trade, read)} == {"主账户"}
         await s.sign(await s.buy())
@@ -132,7 +134,7 @@ def test_a_key_deleted_at_the_venue_is_seen_said_and_replaced(tmp_path: Path) ->
         await s.until(lambda: s.front.record("key", old)["state"] == "dead")
         await s.until(lambda: any("失效了" in t for t in s.okx.telegram))
         await s.ask("command", "trader", name="buy", value=None)
-        await s.until(lambda: any("cannot be used" in x["text"] for x in s.front.of("log")))
+        await s.until(lambda: any("密钥不能用了" in x["text"] for x in s.front.of("log")))
         # A new key of the same account takes its place, and the strategy goes on.
         s.okx.add(("read-2", "secret-2", "pass-2"), s.okx.keys[READ[0]])
         new, answer = await s.add_key("read", ("read-2", "secret-2", "pass-2"))

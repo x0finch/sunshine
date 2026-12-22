@@ -1,5 +1,6 @@
 import { Badge } from "@sunshine/kit/badge";
 import { cn } from "@sunshine/kit/utils";
+import { label } from "@sunshine/shared/machine";
 import type { StrategyRecord } from "@sunshine/shared/records";
 import type { Board } from "@sunshine/shared/views";
 import { useQuery } from "@tanstack/react-query";
@@ -25,7 +26,15 @@ function Row({ s, board }: { s: StrategyRecord; board: Board }) {
             有新版本
           </Badge>
         )}
-        {s.state !== "off" && <Badge variant="outline">{s.own_label}</Badge>}
+        {s.state === "running" ? (
+          <Badge variant="outline">{s.own_label}</Badge>
+        ) : (
+          s.state !== "off" && (
+            <Badge variant={s.state === "restarting" ? "destructive" : "outline"}>
+              {label("strategy_run", s.state)}
+            </Badge>
+          )
+        )}
         {line && line.length > 1 && (
           <span className="hidden md:block">
             <Spark data={line} tone={tone(pnl)} />
@@ -45,7 +54,19 @@ function Row({ s, board }: { s: StrategyRecord; board: Board }) {
 function Overview() {
   const { data } = useQuery(queries.board);
   if (!data) return <Loading crumbs={[{ text: "总览" }]} />;
+  const orders = (title: string, mark: string, list: Board["orders"]) => (
+    <Group title={title} count={list.length} state={mark}>
+      {list.map((o) => (
+        <OrderRow
+          key={o.id}
+          order={o}
+          strategy={data.strategies.find((s) => s.id === o.strategy)?.name}
+        />
+      ))}
+    </Group>
+  );
   const wait = data.orders.filter((o) => SIGNABLE.includes(o.state));
+  const out = data.orders.filter((o) => !SIGNABLE.includes(o.state));
   const group = (title: string, mark: string, states: string[]) => {
     const list = data.strategies.filter((s) => states.includes(s.state));
     return (
@@ -58,17 +79,11 @@ function Overview() {
   };
   return (
     <Page crumbs={[{ text: "总览" }]}>
-      <Group title="等你签名" count={wait.length} state="waiting">
-        {wait.map((o) => (
-          <OrderRow
-            key={o.id}
-            order={o}
-            strategy={data.strategies.find((s) => s.id === o.strategy)?.name}
-          />
-        ))}
-      </Group>
+      {orders("等你签名", "waiting", wait)}
+      {orders("处理中", "checking", out)}
+      {group("挂了，正在重启", "restarting", ["restarting"])}
       {group("运行中", "running", ["running"])}
-      {group("正在变化", "starting", ["draft", "starting", "restarting", "stopping"])}
+      {group("启动或停止中", "starting", ["draft", "starting", "stopping"])}
       {group("已下线", "off", ["off"])}
       {!data.strategies.length && !wait.length && <Empty>还没有策略</Empty>}
     </Page>

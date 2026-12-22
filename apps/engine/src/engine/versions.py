@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import logging
+import subprocess
+import sys
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
@@ -15,6 +17,35 @@ from engine.owner import hash_of
 from engine.store import Store, Thing
 
 log = logging.getLogger("engine.versions")
+
+
+# Parsing runs none of the code; in a process of its own it cannot take the engine down either.
+PARSE = """
+import ast, sys
+try:
+    ast.parse(sys.stdin.buffer.read())
+except (SyntaxError, ValueError) as e:
+    print(getattr(e, "lineno", None) or 1)
+"""
+
+
+def syntax_fault(files: Mapping[str, str]) -> str:
+    for name, text in files.items():
+        if not name.endswith(".py"):
+            continue
+        try:
+            line = subprocess.run(
+                [sys.executable, "-I", "-c", PARSE],
+                input=text.encode(),
+                capture_output=True,
+                timeout=10,
+                check=True,
+            ).stdout.strip()
+        except (subprocess.SubprocessError, OSError):
+            return f"{name} 读不懂"
+        if line:
+            return f"{name} 第 {line.decode()} 行有语法错误"
+    return ""
 
 
 def in_range(param: Mapping[str, Any], value: Any) -> bool:
@@ -79,7 +110,12 @@ class Versions:
                 if t.state == "submitted":
                     store.move(t, "NEWER_SUBMITTED")
                     self.report(t)
-            data = {"package": p["package"], "type": manifest.get("type"), "result": None}
+            data = {
+                "package": p["package"],
+                "type": manifest.get("type"),
+                "result": None,
+                "fault": syntax_fault(p["files"]),
+            }
             t = store.create("package_version", p["id"], data)
             if error is not None:
                 store.move(t, "REJECTED")
@@ -120,8 +156,12 @@ class Versions:
         return values, dropped
 
     def report(self, thing: Thing) -> None:
-        blocked, dropped = "", list[str]()
-        if thing.data["type"] == "strategy" and thing.state in ("submitted", "retired"):
+        blocked, dropped = thing.data["fault"], list[str]()
+        if (
+            not blocked
+            and thing.data["type"] == "strategy"
+            and thing.state in ("submitted", "retired")
+        ):
             if self.continues(thing) is None:
                 run = self._store.get("strategy_run", thing.data["package"])
                 assert run is not None
@@ -155,6 +195,8 @@ class Versions:
             return "你看到的内容和引擎收到的不一样，没有批准"
         if thing.state == "current":
             return ""  # Done before a restart cut the answer off, or asked twice.
+        if fault := thing.data["fault"]:
+            return f"{fault}，不能切换"
         venue = thing.data["type"] == "venue"
         own = None if venue else self.continues(thing)
         if not venue:

@@ -43,7 +43,7 @@ function Shown({ data }: { data: VersionPage }) {
     ask({
       title: `${kind === "approve" ? "批准并切换到" : "回退到"} ${name} v${v.n}？`,
       text: venue
-        ? "批准后马上用于实盘。它决定订单怎么写、最大亏损怎么算，请看清代码。"
+        ? "它马上生效。它决定订单怎么写、最大亏损怎么算，请看清代码。"
         : strategy
           ? `现在是 v${strategy.version.split("@")[1]}。切换后，旧版本提的、还没签名的单会作废。`
           : "批准后马上开始运行。",
@@ -66,10 +66,10 @@ function Shown({ data }: { data: VersionPage }) {
   return (
     <Page
       crumbs={[
-        strategy
+        strategy && v.state !== "submitted"
           ? { text: strategy.name, to: `/strategies/${strategy.id}` }
           : { text: "审批", to: "/orders" },
-        { text: `${strategy ? "" : `${name} `}v${v.n}` },
+        { text: `${strategy && v.state !== "submitted" ? "" : `${name} `}v${v.n}` },
       ]}
     >
       <div className="mx-auto flex max-w-5xl flex-col gap-8 px-4 py-6 max-md:pb-24 md:px-8 md:py-10">
@@ -113,7 +113,7 @@ function Shown({ data }: { data: VersionPage }) {
           <Section title="经过">
             <ol className="flex flex-col">
               {steps.map((t) => {
-                const [who, what] = story(t);
+                const [who, what] = story(t, owner);
                 return <Step key={t.seq} who={who} what={what} state={t.to} at={t.at} />;
               })}
             </ol>

@@ -15,7 +15,7 @@ import { Fingerprint } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { ALGORITHMS } from "./algorithms.ts";
 import { ApiError, CONSOLE, library, me, RP_ID, settle } from "./api.ts";
-import { NeedsLogin, Screen } from "./screen.tsx";
+import { NotYou, Screen } from "./screen.tsx";
 import { seal } from "./seal.ts";
 import { lock, NoPrf, touch } from "./vault.ts";
 
@@ -34,7 +34,7 @@ type Role = "trade" | "read";
  * key only sealed for the engine. */
 export function AddKey() {
   const [page, setPage] = useState<KeysPage | null>(null);
-  const [out, setOut] = useState(false);
+  const [out, setOut] = useState("");
   const [ahead, setAhead] = useState(0);
   const [role, setRole] = useState<Role>("trade");
   const [venueId, setVenue] = useState("");
@@ -57,7 +57,7 @@ export function AddKey() {
       try {
         const who = await me();
         setAhead(who.ahead);
-        if (who.role !== "owner") return setOut(true);
+        if (who.role !== "owner") return setOut(who.role);
         const p = await library();
         setPage(p);
         setVenue((v) => v || (p.venues[0]?.id ?? ""));
@@ -69,7 +69,7 @@ export function AddKey() {
     void load();
   }, []);
 
-  if (out) return <NeedsLogin then="/keys" />;
+  if (out) return <NotYou role={out} then="/keys" />;
   const venue = page?.venues.find((v) => v.id === venueId);
   const algorithm = venue && ALGORITHMS[venue.algorithm];
   if (!page || !venue || !algorithm || !page.seal_key)
@@ -96,6 +96,8 @@ export function AddKey() {
       algorithm.fields.map((f) => [f.name, (values[f.name] ?? "").trim()]),
     );
     if (!name.trim() || Object.values(key).some((v) => !v)) return setWhy("每一项都要填");
+    if (Object.values(key).some((v) => !/^[ -~]+$/.test(v)))
+      return setWhy("密钥只能是英文字母、数字和符号，请重新复制");
     if (!move("CONFIRM")) return;
     setWhy("");
     const at = stamp(ahead);

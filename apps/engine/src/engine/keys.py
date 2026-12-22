@@ -53,11 +53,15 @@ class Keys:
             data = {name: r[name] for name in ("name", "role", "venue")}
             blank = {"account": "", "account_name": "", "main": False, "label": "", "reason": ""}
             k = store.create("exchange_key", r["target"], {**data, **blank, "sealed": None})
+        found: dict[str, Any] = {}
         try:
-            why, found = await self._check(k, r, sealed or {})
+            why = self._taken(k.data["name"], k.id)
+            if not why:
+                why, found = await self._check(k, r, sealed or {})
         except NoAnswer as e:
             log.warning("key %s: %s", k.id, e)
-            why, found = "交易所没有回应，请重新添加", {}
+            broken = "does not run" in str(e) or "no approved version" in str(e)
+            why = "交易所包不能用，先换一个版本" if broken else "交易所没有回应，请重新添加"
         except (Refused, Failed, Gone, KeyError, TypeError, ValueError) as e:
             log.warning("key %s: %s", k.id, type(e).__name__)
             why, found = "交易所包看不懂这把密钥的回应", {}
@@ -68,6 +72,12 @@ class Keys:
                 store.move(k, "CONFIRMED", **found)
             self._report(k)
         return why
+
+    def _taken(self, name: str, id: str) -> str:
+        for k in self._store.all("exchange_key", "checking", "usable"):
+            if k.id != id and k.data["name"] == name:
+                return f"已经有一把叫“{name}”了，换个名字"
+        return ""
 
     async def _check(
         self, k: Thing, r: Mapping[str, Any], sealed: Mapping[str, str]
@@ -123,6 +133,13 @@ class Keys:
                 return str(k.data["account_name"])
         return ""
 
+    def restarted(self) -> None:
+        """What was being checked was signed for a moment that has passed."""
+        for k in self._store.all("exchange_key", "checking"):
+            with self._store.tx():
+                self._store.move(k, "REFUSED", reason="引擎重启了，请重新添加", sealed=None)
+                self._report(k)
+
     # Using.
 
     def read_key(self, id: str | None) -> ReadKey | None:
@@ -172,6 +189,8 @@ class Keys:
         else:
             one = store.get("exchange_key", target)
             keys, field = [] if one is None else [one], "name"
+            if why := self._taken(name, target):
+                return why
         with store.tx():
             for k in keys:
                 k.data[field] = name

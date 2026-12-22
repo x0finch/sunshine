@@ -1,13 +1,15 @@
+import { buttonVariants } from "@sunshine/kit/button";
 import { Toaster } from "@sunshine/kit/sonner";
 import { applyLook, savedLook } from "@sunshine/kit/look";
 import {
   HeadContent,
+  Link,
   Outlet,
   Scripts,
   createRootRoute,
   useRouterState,
 } from "@tanstack/react-router";
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Confirms } from "@/parts/confirm";
 import { Empty } from "@/parts/page";
 import { Shell } from "@/parts/shell";
@@ -32,8 +34,19 @@ export const Route = createRootRoute({
   }),
   shellComponent: Document,
   component: Root,
-  notFoundComponent: () => <Empty>没有这个页面</Empty>,
+  notFoundComponent: Lost,
 });
+
+function Lost() {
+  return (
+    <div className="flex flex-col items-center">
+      <Empty>没有这个页面</Empty>
+      <Link to="/" className={buttonVariants({ variant: "outline" })}>
+        回总览
+      </Link>
+    </div>
+  );
+}
 
 function Document({ children }: { children: ReactNode }) {
   return (
@@ -53,7 +66,15 @@ const ALONE = ["/login", "/setup", "/invite"];
 function Root() {
   // The page now drawn, not the address: while one page gives way to another the two differ.
   const page = useRouterState({ select: (s) => s.matches.at(-1)?.fullPath ?? "" });
-  useEffect(() => applyLook(savedLook()), []);
+  // One shell is built for every address, so it holds no page: whatever it held would be wrong
+  // for the others.
+  const [here, setHere] = useState(false);
+  useEffect(() => {
+    applyLook(savedLook());
+    // oxlint-disable-next-line react/set-state-in-effect
+    setHere(true);
+  }, []);
+  if (!here) return null;
   return (
     <>
       {ALONE.includes(page) ? (
@@ -65,7 +86,7 @@ function Root() {
           </Shell>
         </Confirms>
       )}
-      <Toaster position="bottom-right" mobileOffset={{ bottom: 140 }} />
+      <Toaster containerAriaLabel="提示" position="bottom-right" mobileOffset={{ bottom: 140 }} />
     </>
   );
 }

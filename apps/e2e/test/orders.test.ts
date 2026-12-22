@@ -1,0 +1,157 @@
+import { expect, it } from "vite-plus/test";
+import { drill } from "../src/drill.ts";
+import { SIGN } from "../src/stack.ts";
+
+const d = drill((d) => d.trading());
+
+it("an order is read, signed on the phone and fills, and is sent once", async () => {
+  const id = await d.next();
+  await d.owner.go(`/orders/${id}`);
+  await d.owner.toSign(id);
+  await d.owner.sees("签名的内容");
+  await d.shot(d.owner, "phone-sign");
+  await d.owner.press("签名并发送");
+  await d.owner.status("已成交");
+  expect((await d.s.okx()).sent).toBe(1);
+});
+
+it("closing takes a second signature and gives the position up", async () => {
+  await d.owner.go("/strategies/call-buyer");
+  await d.owner.sees("持仓中");
+  await d.owner.done("立即平仓", "确定");
+  const id = await d.next();
+  await d.owner.go(`/orders/${id}`);
+  await d.owner.sees("2 → 0");
+  await d.owner.sign(id);
+  await d.owner.status("已成交");
+  expect((await d.s.okx()).sent).toBe(2);
+});
+
+it("an order rejected on its page is never sent, and needs no passkey", async () => {
+  const id = await d.next();
+  const { sent } = await d.s.okx();
+  await d.owner.go(`/orders/${id}`);
+  await d.owner.finger(false);
+  await d.owner.done("拒绝", "拒绝");
+  await d.owner.status("你拒绝了这张单");
+  await d.owner.finger(true);
+  await d.owner.page.goto(`${SIGN}/#${id}`);
+  await d.owner.sees("这张单已经不能签名了");
+  expect(await d.owner.page.getByRole("button", { name: "签名并发送" }).count()).toBe(0);
+  expect((await d.s.okx()).sent).toBe(sent);
+});
+
+it("no answer from the exchange: it looks, does not send again, then asks for a new signature", async () => {
+  const id = await d.next();
+  const { sent } = await d.s.okx({ mode: "lost_absent" });
+  await d.owner.sign(id);
+  await d.owner.status("只查询，不重发");
+  await d.shot(d.owner, "phone-checking");
+  await d.owner.page.getByRole("link", { name: "再签一次" }).waitFor({ timeout: 60_000 });
+  expect((await d.s.okx({ mode: "fill" })).sent).toBe(sent + 1);
+  await d.owner.sign(id);
+  await d.owner.status("已成交");
+  expect((await d.s.okx()).sent).toBe(sent + 2);
+});
+
+it("the engine dies with an order out: after the restart it finds the fill and sends nothing", async () => {
+  await d.owner.go("/strategies/call-buyer");
+  await d.owner.done("立即平仓", "确定");
+  const id = await d.next();
+  const { sent } = await d.s.okx({ mode: "lost_filled", lookups_fail: true });
+  await d.owner.sign(id);
+  await d.owner.status("只查询，不重发");
+  await d.s.kill("engine");
+  await d.owner.sees("引擎离线", 60);
+  await d.shot(d.owner, "phone-offline");
+  await d.s.okx({ mode: "fill", lookups_fail: false });
+  d.s.startEngine();
+  await d.owner.status("已成交");
+  expect((await d.s.okx()).sent).toBe(sent + 1);
+});
+
+it("with the engine gone nothing can be signed, and a command says what will become of it", async () => {
+  const id = await d.next();
+  const { sent } = await d.s.okx();
+  await d.owner.toSign(id);
+  await d.owner.sees("签名并发送");
+  await d.s.kill("engine");
+  await d.owner.status("引擎离线，恢复后才能签名", 60);
+  const sign = d.owner.page.getByRole("button", { name: "签名并发送" });
+  expect(await sign.isDisabled()).toBe(true);
+  await d.owner.go("/strategies/call-buyer");
+  await d.owner.press("暂停开仓");
+  await d.owner.status("分钟内恢复就生效");
+  await d.owner.press("取消");
+  d.s.startEngine();
+  await d.owner.page.goto(`${SIGN}/#${id}`);
+  await expect.poll(() => sign.isEnabled(), { timeout: 60_000 }).toBe(true);
+  expect((await d.s.okx()).sent).toBe(sent);
+});
+
+it("an order changed on its way to the phone is not sent", async () => {
+  const id = await d.next();
+  const { sent } = await d.s.okx();
+  d.s.tamper = (body) => body.replace(String.raw`\"sz\":\"2\"`, String.raw`\"sz\":\"9\"`);
+  await d.owner.toSign(id);
+  await d.owner.sees("9");
+  await d.owner.press("签名并发送");
+  await d.owner.sees("和引擎的建议单不一样");
+  d.s.tamper = undefined;
+  expect((await d.s.okx()).sent).toBe(sent);
+});
+
+it("stopped, nothing is sent; stopping needs no passkey and going on does", async () => {
+  const id = await d.next();
+  const { sent } = await d.s.okx();
+  await d.owner.finger(false);
+  await d.owner.press("切换侧栏");
+  await d.owner.confirm("紧急停止", "停止");
+  await d.owner.sees("已紧急停止");
+  await d.owner.finger(true);
+  await d.owner.go("/");
+  await d.owner.status("紧急停止中");
+  await d.owner.toSign(id);
+  await d.owner.press("签名并发送");
+  await d.owner.sees("引擎不发送订单");
+  expect((await d.s.okx()).sent).toBe(sent);
+  await d.owner.go("/orders");
+  await d.owner.press("切换侧栏");
+  await d.owner.confirm("已紧急停止", "解除");
+  await d.owner.sees("已解除紧急停止");
+});
+
+it("the exchange says no: the reason is shown and the limit is free again", async () => {
+  await d.owner.sign(await d.next());
+  await d.owner.status("已成交");
+  await d.owner.go("/strategies/call-buyer");
+  await d.owner.done("立即平仓", "确定");
+  await d.s.okx({ mode: "no_fill" });
+  await d.owner.sign(await d.next());
+  await d.owner.status("没有成交");
+  await d.owner.sees("这个价格没有人成交");
+  await d.s.okx({ mode: "fill" });
+});
+
+it("every fill has one signature of the owner behind it", async () => {
+  const orders = await d.owner.page.evaluate(async () => {
+    const list = (await (await fetch("/api/orders")).json()) as { id: string; state: string }[];
+    const filled = list.filter((o) => o.state === "filled");
+    return Promise.all(
+      filled.map(async (o) =>
+        (
+          (await (await fetch(`/api/orders/${o.id}`)).json()) as { steps: { event: string }[] }
+        ).steps.map((t) => t.event),
+      ),
+    );
+  });
+  expect(orders.length).toBeGreaterThanOrEqual(4);
+  for (const events of orders) {
+    const [signed, sent] = ["SIGNED", "FILL_FOUND"].map(
+      (e) => events.filter((x) => x === e).length,
+    );
+    expect(sent).toBe(1);
+    // A second signature only after the engine had made sure the first came to nothing.
+    expect(signed).toBe(1 + events.filter((x) => x === "NOT_FOUND" || x === "REFUSED").length);
+  }
+});

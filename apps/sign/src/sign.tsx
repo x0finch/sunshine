@@ -13,7 +13,7 @@ import { Fingerprint } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ALGORITHMS } from "./algorithms.ts";
 import { ApiError, CONSOLE, lockedKey, me, order as read, RP_ID, settle } from "./api.ts";
-import { NeedsLogin, Screen } from "./screen.tsx";
+import { NotYou, Screen } from "./screen.tsx";
 import { seal } from "./seal.ts";
 import { open, touch } from "./vault.ts";
 
@@ -35,13 +35,16 @@ const left = (until: string, ahead: number) => {
     : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 };
 
+const TOO_LATE = "这张单快过期了，不能再签名";
+
 export function Sign() {
   const [state, setState] = useState(() => initial("signing_page"));
   const [o, setOrder] = useState<OrderRecord | null>(null);
   const [engine, setEngine] = useState("");
   const [key, setKey] = useState<Locked | null>(null);
   const [why, setWhy] = useState("");
-  const [out, setOut] = useState(false);
+  const [out, setOut] = useState("");
+  const [offline, setOffline] = useState(false);
   const [ahead, setAhead] = useState(0);
   const now = useRef(state);
   const [, tick] = useState(0);
@@ -59,18 +62,20 @@ export function Sign() {
       const who = await me();
       setAhead(who.ahead);
       if (who.role !== "owner") {
-        setOut(true);
+        setOut(who.role);
         return;
       }
       const r = await read(id);
-      setOrder(r.order);
+      setOffline(r.link === "offline");
+      // The order being read stays as it is: only whether it can still be signed is news.
+      if (now.current !== "ready") setOrder(r.order);
       setEngine(r.seal_key);
       const open_ = ["waiting", "resign"].includes(r.order.state);
       if (open_) setKey(await lockedKey(r.order.shown.key));
       const time =
         Date.parse(r.order.shown.expires_at) - Date.now() - who.ahead > r.order.shown.window * 1000;
       if (!open_) setWhy("这张单已经不能签名了");
-      else if (!time) setWhy(`剩余时间不够 ${r.order.shown.window} 秒，不能签名了`);
+      else if (!time) setWhy(TOO_LATE);
       move(open_ && time ? "SIGNABLE" : "NOT_SIGNABLE");
     } catch (e) {
       if (e instanceof ApiError && e.status === 404) {
@@ -78,7 +83,8 @@ export function Sign() {
         move("NOT_SIGNABLE");
         return;
       }
-      setWhy(e instanceof ApiError ? e.message : "读不出来，正在重试");
+      if (now.current === "loading")
+        setWhy(e instanceof ApiError ? e.message : "读不出来，正在重试");
       move("LOAD_FAILED");
     }
   }, [move]);
@@ -86,14 +92,18 @@ export function Sign() {
     // It sets state only once the server has answered.
     // oxlint-disable-next-line react/set-state-in-effect
     void load();
-    // Read again while the page has nothing to show; once it has, this changes nothing.
-    const t = setInterval(() => now.current === initial("signing_page") && void load(), 3000);
+    const t = setInterval(() => ["loading", "ready"].includes(now.current) && void load(), 3000);
     return () => clearInterval(t);
   }, [load]);
   useEffect(() => {
-    const t = setInterval(() => tick((n) => n + 1), 1000);
+    const t = setInterval(() => {
+      tick((n) => n + 1);
+      const s = o?.shown;
+      if (s && Date.parse(s.expires_at) - Date.now() - ahead <= s.window * 1000)
+        if (move("NOT_SIGNABLE")) setWhy(TOO_LATE);
+    }, 1000);
     return () => clearInterval(t);
-  }, []);
+  }, [o, ahead, move]);
 
   const sign = async () => {
     if (!o || !key || !move("CONFIRM")) return;
@@ -156,13 +166,19 @@ export function Sign() {
     await load();
   };
 
-  if (out) return <NeedsLogin then={`/orders/${id}`} />;
+  if (out) return <NotYou role={out} then={`/orders/${id}`} />;
   if (!o)
     return (
       <Screen>
         <p role="status" className="text-sm text-muted-foreground">
           {why || "正在读取"}
         </p>
+        <a
+          href={`${CONSOLE}/orders`}
+          className={buttonVariants({ variant: "outline", size: "lg" })}
+        >
+          返回
+        </a>
       </Screen>
     );
   const { shown } = o;
@@ -190,9 +206,11 @@ export function Sign() {
           {o.kind === "close" ? "平仓，不增加" : `$${shown.loss}，不含手续费`}
         </Row>
         <Row name="持仓变化">{shown.position}</Row>
-        <Row name="剩余时间">
-          <span className="text-warning">{left(shown.expires_at, ahead)}</span>
-        </Row>
+        {state !== "closed" && (
+          <Row name="剩余时间">
+            <span className="text-warning">{left(shown.expires_at, ahead)}</span>
+          </Row>
+        )}
       </div>
       <section className="flex flex-col gap-2">
         <h2 className="text-xs font-medium text-muted-foreground">签名的内容</h2>
@@ -216,6 +234,11 @@ export function Sign() {
             {why}
           </p>
         )}
+        {offline && state !== "closed" && (
+          <p role="status" className="text-sm text-warning">
+            引擎离线，恢复后才能签名
+          </p>
+        )}
         <div className="flex gap-2">
           <a
             href={back}
@@ -227,7 +250,7 @@ export function Sign() {
             <Button
               size="lg"
               className="flex-[2]"
-              disabled={state !== "ready"}
+              disabled={state !== "ready" || offline}
               onClick={() => void sign()}
             >
               <Fingerprint data-icon="inline-start" />

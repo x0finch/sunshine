@@ -121,7 +121,8 @@ function People() {
       {text}
     </Button>
   );
-  const active = (list: { state: string }[]) => list.filter((x) => x.state === "active").length;
+  const active = (list: { state: string }[]) =>
+    list.filter((x) => ["added", "invited", "active"].includes(x.state)).length;
   const keys = JSON.stringify(data.owner.keys.map((k) => ({ credential_id: k.id, spki: k.spki })));
   return (
     <Page crumbs={crumbs}>
@@ -181,14 +182,15 @@ function People() {
           </DialogContent>
         )}
       </Dialog>
-      <Dialog open={made !== null} onOpenChange={(o) => !o && setMade(null)}>
+      {/* Shown once, so only its own button closes it. */}
+      <Dialog open={made !== null}>
         {made && (
           <DialogContent showCloseButton={false}>
             <DialogHeader>
               <DialogTitle>{made.name} 已添加</DialogTitle>
               <DialogDescription>
                 {made.kind === "add_agent"
-                  ? "7 天内有效，凭证只显示这一次。"
+                  ? "要在 7 天内连上，凭证只显示这一次。"
                   : "7 天内有效，链接只显示这一次。"}
               </DialogDescription>
             </DialogHeader>

@@ -1,4 +1,5 @@
 import { Button, buttonVariants } from "@sunshine/kit/button";
+import { savedLook } from "@sunshine/kit/look";
 import { Mark } from "@sunshine/kit/mark";
 import { cn } from "@sunshine/kit/utils";
 import { label } from "@sunshine/shared/machine";
@@ -9,7 +10,7 @@ import { Bot, Fingerprint } from "lucide-react";
 import { queries, useMe } from "@/api";
 import { useAsk } from "@/parts/confirm";
 import { Failed, Loading, Meta, Page, Prop, Section, SIGNABLE, Step, Tick } from "@/parts/page";
-import { left, ORDER_NOW, story } from "@/words";
+import { left, orderNow, story } from "@/words";
 
 export const Route = createFileRoute("/orders/$id")({ component: Order });
 
@@ -114,7 +115,7 @@ function Order() {
                 }
               />
               {steps.map((t) => {
-                const [who, what] = story(t);
+                const [who, what] = story(t, me.role === "owner");
                 return <Step key={t.seq} who={who} what={what} state={t.to} at={t.at} />;
               })}
             </ol>
@@ -126,7 +127,7 @@ function Order() {
                   拒绝
                 </Button>
                 <a
-                  href={`${me.sign_origin}/#${o.id}`}
+                  href={`${me.sign_origin}/?look=${savedLook()}#${o.id}`}
                   className={cn(buttonVariants({ size: "lg" }), "flex-[2]")}
                 >
                   <Fingerprint data-icon="inline-start" />
@@ -137,7 +138,7 @@ function Order() {
               <p role="status" className="flex min-h-10 items-center gap-2 text-sm">
                 <Mark state={o.state} />
                 <span>
-                  {open ? "等管理员签名" : ORDER_NOW[o.state]}
+                  {open ? "等管理员签名" : orderNow(o.state, me.role === "owner")}
                   {o.state === "checking" && o.window_ends && (
                     <Tick
                       f={() => {

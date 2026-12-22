@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from datetime import datetime
 from typing import Any
 
@@ -14,6 +14,7 @@ from engine.orders import Orders
 from engine.owner import PLAIN, SIGNED, TOLD, signed_by_owner
 from engine.runs import Runs
 from engine.store import Store, Thing
+from engine.venue import NoAnswer
 from engine.versions import Versions
 
 log = logging.getLogger("engine.desk")
@@ -29,6 +30,7 @@ class Desk:
         orders: Orders,
         notices: Notices,
         keys: Keys,
+        try_venue: Callable[[str], Awaitable[object]],
         changed: Callable[[], None],
     ) -> None:
         self._store = store
@@ -38,6 +40,7 @@ class Desk:
         self._orders = orders
         self._notices = notices
         self._keys = keys
+        self._try_venue = try_venue
         self._changed = changed
 
     async def take(self, given: Mapping[str, Any]) -> None:
@@ -86,6 +89,8 @@ class Desk:
             case "reject_order":
                 return self._orders.reject(target)
             case "approve":
+                if why := await self._cannot_start(target, r["hash"]):
+                    return why
                 return self._versions.decide(target, "APPROVED", r["hash"], r["keys"])
             case "roll_back":
                 return self._versions.decide(target, "ROLL_BACK", r["hash"])
@@ -108,6 +113,21 @@ class Desk:
             case "stop" | "lift":
                 return self._stop(r["kind"])
         return "引擎不认识这个请求"
+
+    async def _cannot_start(self, id: str, hash: str) -> str:
+        """A venue nobody can use takes every strategy on it down, so it has to start first."""
+        package = self._store.package(id)
+        thing = self._store.get("package_version", id)
+        if package is None or thing is None or package["hash"] != hash:
+            return ""
+        if thing.data["type"] != "venue" or thing.state != "submitted" or thing.data["fault"]:
+            return ""
+        try:
+            await self._try_venue(id)
+        except NoAnswer as e:
+            log.warning("%s does not start: %s", id, e)
+            return "这个版本启动不了，没有切换。引擎日志里有详情"
+        return ""
 
     def _stop(self, kind: str) -> str:
         thing = self._store.get("emergency_stop", "engine")

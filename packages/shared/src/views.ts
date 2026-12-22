@@ -47,6 +47,15 @@ export interface People {
   viewers: { id: string; name: string; state: string; created_at: string }[];
 }
 
+export interface OrderPage {
+  order: OrderRecord;
+  steps: Transition[];
+  seal_key: string;
+  /** Whether the engine is there to take a signature. */
+  link: string;
+  now: string;
+}
+
 export interface KeysPage {
   keys: KeyRecord[];
   venues: { id: string; name: string; algorithm: string; identity: string }[];

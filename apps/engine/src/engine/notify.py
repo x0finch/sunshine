@@ -28,6 +28,7 @@ class Notices:
                 for t in store.all("notice", "pending"):
                     if t.data["about"] == about:
                         store.move(t, "REPEATED")
+                        self._report(t)
                         text, count = t.data["text"], t.data["count"] + 1
                         break
                 else:

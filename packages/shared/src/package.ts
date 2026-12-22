@@ -24,7 +24,7 @@ export type Param = z.infer<typeof Param>;
 export const StrategyManifest = z.strictObject({
   type: z.literal("strategy"),
   id: slug,
-  name: text,
+  name: z.string().min(1).max(40),
   kind: z.enum(["code", "agent", "monitor"]),
   trades: z.boolean(),
   venue: slug.describe("The venue package it reads from and trades on."),
@@ -49,7 +49,7 @@ export const StrategyManifest = z.strictObject({
 export const VenueManifest = z.strictObject({
   type: z.literal("venue"),
   id: slug,
-  name: text,
+  name: z.string().min(1).max(40),
   live: https,
   demo: https,
   public: z.array(z.string().regex(/^\//)).max(40).describe("Path prefixes anyone may read."),

@@ -8,7 +8,7 @@ import { label } from "@sunshine/shared/machine";
 import type { OrderRecord } from "@sunshine/shared/records";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { ChevronRight, Radio } from "lucide-react";
+import { ChevronRight, CircleStop, Radio } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { queries } from "@/api";
 import { ago, left } from "@/words";
@@ -62,8 +62,23 @@ export function Page(p: {
         </div>
       )}
       <Offline />
+      <Stopped />
       <div className="min-h-0 flex-1 overflow-y-auto pb-20 md:pb-0">{p.children}</div>
     </>
+  );
+}
+
+function Stopped() {
+  const { data } = useQuery(queries.board);
+  if (data?.engine?.stop !== "stopped") return null;
+  return (
+    <p
+      role="status"
+      className="flex items-center gap-2 border-b bg-destructive/10 px-4 py-2 text-sm text-destructive md:px-6"
+    >
+      <CircleStop className="size-4 shrink-0" />
+      紧急停止中，不发送任何订单
+    </p>
   );
 }
 
@@ -117,9 +132,9 @@ export function Group(p: {
     <section>
       <h2 className="group/row flex h-10 items-center gap-2 bg-muted/50 px-4 text-sm font-medium md:px-6">
         {p.state && <Mark state={p.state} />}
-        {p.title}
-        <span className="font-normal text-muted-foreground tabular-nums">{p.count}</span>
-        {p.right && <span className="ml-auto">{p.right}</span>}
+        <span className="min-w-0 truncate">{p.title}</span>
+        <span className="shrink-0 font-normal text-muted-foreground tabular-nums">{p.count}</span>
+        {p.right && <span className="ml-auto shrink-0">{p.right}</span>}
       </h2>
       {p.children}
     </section>
@@ -195,14 +210,23 @@ export const Failed = ({ error }: { error: unknown }) => (
   </Page>
 );
 
+/** A row that on a phone says in a second line what a desktop says at the right. */
+export const tall = cn(row, "h-14 md:h-11");
+export const Lines = ({ title, under }: { title: string; under?: string }) => (
+  <span className="flex min-w-0 flex-col">
+    <span className="truncate font-medium">{title}</span>
+    {under && <span className="truncate text-xs text-muted-foreground md:hidden">{under}</span>}
+  </span>
+);
+
 export const SIGNABLE = ["waiting", "resign"];
 export function OrderRow({ order: o, strategy }: { order: OrderRecord; strategy?: string }) {
   const open = SIGNABLE.includes(o.state);
   return (
-    <Link to="/orders/$id" params={{ id: o.id }} className={row}>
+    <Link to="/orders/$id" params={{ id: o.id }} className={tall}>
       <Meta>#{o.id}</Meta>
       <Mark state={o.state} />
-      <span className="min-w-0 truncate font-medium">{o.shown.title}</span>
+      <Lines title={o.shown.title} under={strategy} />
       <span className="ml-auto flex shrink-0 items-center gap-3">
         {strategy && <Meta className="hidden md:inline">{strategy}</Meta>}
         {o.kind === "open" && <Meta className="hidden md:inline">最多亏 ${o.shown.loss}</Meta>}

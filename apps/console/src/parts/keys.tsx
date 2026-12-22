@@ -6,6 +6,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@sunshine/kit/select";
+import { savedLook } from "@sunshine/kit/look";
 import type { KeyRecord } from "@sunshine/shared/records";
 import type { Keys } from "@sunshine/shared/requests";
 import { useQuery } from "@tanstack/react-query";
@@ -21,7 +22,7 @@ export function AddKey() {
   const me = useMe();
   return (
     <a
-      href={`${me?.sign_origin}/#keys/add`}
+      href={`${me?.sign_origin}/?look=${savedLook()}#keys/add`}
       className={buttonVariants({ variant: "ghost", size: "sm" })}
     >
       添加密钥

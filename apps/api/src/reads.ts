@@ -1,6 +1,7 @@
 import type {
   Board,
   KeysPage,
+  OrderPage,
   People,
   Series,
   StrategyPage,
@@ -76,14 +77,13 @@ export async function orders(env: Env, strategy: string | null): Promise<OrderRe
   return data((await q.all<{ data: string }>()).results);
 }
 
-export async function order(
-  env: Env,
-  id: string,
-): Promise<{ order: OrderRecord; steps: Transition[]; seal_key: string; now: string }> {
-  const [o, s, e] = await env.DB.batch([
+export async function order(env: Env, id: string): Promise<OrderPage> {
+  await sweep(env.DB);
+  const [o, s, e, link] = await env.DB.batch([
     env.DB.prepare("SELECT data FROM records WHERE kind = 'order' AND id = ?").bind(id),
     steps(env, "order", id),
     env.DB.prepare("SELECT data ->> '$.seal_key' AS k FROM records WHERE kind = 'engine'"),
+    env.DB.prepare("SELECT state FROM engine_link"),
   ]);
   const found = data<OrderRecord>(o!.results as { data: string }[])[0];
   if (found === undefined) throw new Refusal(404, "没有这张订单");
@@ -91,6 +91,7 @@ export async function order(
     order: found,
     steps: s!.results as Transition[],
     seal_key: (e!.results[0] as { k: string } | undefined)?.k ?? "",
+    link: (link!.results[0] as { state: string }).state,
     now: iso(),
   };
 }

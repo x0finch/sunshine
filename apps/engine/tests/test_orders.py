@@ -210,9 +210,7 @@ def test_a_close_never_exceeds_the_position_at_the_venue(tmp_path: Path) -> None
         instrument = json.loads((await s.buy())["shown"]["request"]["body"])["instId"]
         await s.ask("reject_order", "1001")
         await s.ask("command", "trader", name="sell", value="1")
-        await s.until(
-            lambda: any("must not exceed the position" in x["text"] for x in s.front.of("log"))
-        )
+        await s.until(lambda: any("超过了现在的持仓" in x["text"] for x in s.front.of("log")))
         s.okx.positions[instrument] = Decimal(2)
         await s.ask("command", "trader", name="sell", value="2")
         o = await s.order("waiting")
@@ -232,7 +230,7 @@ def test_a_close_never_exceeds_the_position_at_the_venue(tmp_path: Path) -> None
 @pytest.mark.parametrize(
     "mode, end, note",
     [
-        ("refuse", "unfilled", "Insufficient balance"),
+        ("refuse", "unfilled", "余额不足"),
         ("no_fill", "unfilled", "没有人成交"),
         ("expired", "resign", "50102"),
     ],
@@ -254,13 +252,13 @@ def test_a_proposal_goes_when_its_ground_does(tmp_path: Path) -> None:
         await s.trading()
         o = await s.buy()
         assert (await s.ask("command", "trader", name="size", value=2))["ok"]
-        await s.order("void")
+        assert (await s.order("void"))["note"] == "你改了参数“大小”"
         assert not (await s.sign(o))["ok"]
         await s.buy()
         assert (await s.ask("command", "trader", name="pause_open", value=None))["ok"]
-        await s.order("void")
+        assert (await s.order("void"))["note"] == "你暂停了开仓"
         await s.ask("command", "trader", name="buy", value=None)
-        await s.until(lambda: any("paused opening" in x["text"] for x in s.front.of("log")))
+        await s.until(lambda: any("已暂停开仓" in x["text"] for x in s.front.of("log")))
         assert s.okx.sent == []
 
     play(tmp_path, scene)
@@ -270,9 +268,7 @@ def test_one_order_may_not_lose_more_than_its_limit(tmp_path: Path) -> None:
     async def scene(s: Stage) -> None:
         await s.trading()
         await s.ask("command", "trader", name="buy", value="3")
-        await s.until(
-            lambda: any("above the limit of one order" in x["text"] for x in s.front.of("log"))
-        )
+        await s.until(lambda: any("超过了单笔上限" in x["text"] for x in s.front.of("log")))
 
     play(tmp_path, scene)
 
@@ -303,7 +299,7 @@ def test_an_account_that_may_not_trade_options_proposes_nothing(tmp_path: Path) 
         s.okx.account["opAuth"] = "0"
         await s.trading()
         await s.ask("command", "trader", name="buy", value=None)
-        await s.until(lambda: any("not activated" in x["text"] for x in s.front.of("log")))
+        await s.until(lambda: any("还没有开通期权" in x["text"] for x in s.front.of("log")))
         assert not [k for k in s.front.records if k[0] == "order"]
 
     play(tmp_path, scene)
@@ -333,3 +329,26 @@ def test_live_an_order_goes_to_the_real_exchange_and_not_to_demo_trading(tmp_pat
     assert str(seen[0].url) == "https://www.okx.com/api/v5/trade/order"
     assert "x-simulated-trading" not in seen[0].headers
     assert int(seen[0].headers["exptime"]) == int(at.timestamp() * 1000) + 30_000
+
+
+def test_closing_a_part_gives_its_part_of_the_limit_back(tmp_path: Path) -> None:
+    async def scene(s: Stage) -> None:
+        await s.trading()
+        for _ in range(2):
+            await s.sign(await s.buy())
+            await s.order("filled")
+        assert s.engine is not None and s.engine.orders.held() == 100
+        assert "超过总限额" in (await s.sign(await s.buy()))["text"]
+        await s.ask("reject_order", (await s.order("waiting"))["id"])
+        assert (await s.ask("command", "trader", name="sell", value="1"))["ok"]
+        await s.sign(await s.order("waiting"))
+        await s.order("filled")
+        s.shift += timedelta(seconds=31)
+        await s.engine.orders.settle()
+        # One of the two is still there, so the half of it stays taken.
+        assert s.engine.orders.held() == 50
+        await s.engine.orders.settle()
+        assert s.engine.orders.held() == 50
+        assert (await s.sign(await s.buy()))["ok"]
+
+    play(tmp_path, scene)

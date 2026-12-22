@@ -30,9 +30,14 @@ class Okx:
         self.spot = Decimal(100000)
         self.vol = 0.50
         #: How the next orders are treated: fill, no_fill, refuse, expired, or an answer lost
-        #: after (lost_filled) or before (lost_absent) the order took effect.
+        #: after (lost_filled, lost_unfilled) or before (lost_absent) the order took effect.
         self.mode = "fill"
         self.lookups_fail = False
+        #: How often an order was looked up.
+        self.looked = 0
+        #: Calls of the dead-man's switch, and whether it answers them with an error.
+        self.beats = 0
+        self.beats_fail = False
         self.sent: list[dict[str, Any]] = []
         self.orders: dict[str, dict[str, Any]] = {}
         self.positions: dict[str, Decimal] = {}
@@ -65,6 +70,9 @@ class Okx:
                 self.wfile.write(body)
 
             def do_GET(self) -> None:
+                if self.path == "/beat":
+                    okx.beats += 1
+                    return self._answer({}, 500 if okx.beats_fail else 200)
                 with okx._lock:
                     self._answer(okx.get(self.path, dict(self.headers.items())))
 
@@ -163,6 +171,7 @@ class Okx:
                 *([{"instId": q["instId"], "pos": str(size), "posSide": "net"}] if size else [])
             )
         if path == "/api/v5/trade/order":
+            self.looked += 1
             if self.lookups_fail:
                 return {"code": "50001", "msg": "Service temporarily unavailable", "data": []}
             order = self.orders.get(q["clOrdId"])
@@ -187,7 +196,7 @@ class Okx:
         if self.mode == "refuse":
             row = {"sCode": "51008", "sMsg": "Insufficient balance"}
             return {"code": "1", "msg": "", "data": [row]}
-        filled = self.mode != "no_fill"
+        filled = self.mode not in ("no_fill", "lost_unfilled")
         size = Decimal(o["sz"])
         if filled:
             change = size if o["side"] == "buy" else -size
@@ -199,7 +208,7 @@ class Okx:
             "accFillSz": o["sz"] if filled else "0",
             "avgPx": str(round(Decimal(o["pxUsd"]) / self.spot, 4)) if filled else "",
         }
-        if self.mode == "lost_filled":
+        if self.mode in ("lost_filled", "lost_unfilled"):
             return None
         row = {"ordId": str(len(self.sent)), "clOrdId": o["clOrdId"], "sCode": "0", "sMsg": ""}
         return {"code": "0", "msg": "", "data": [row]}

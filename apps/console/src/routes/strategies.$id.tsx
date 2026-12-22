@@ -23,6 +23,7 @@ import type { StrategyPage as Data } from "@sunshine/shared/views";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useCallback, useState } from "react";
+import { z } from "zod";
 import { queries, useOwner } from "@/api";
 import { useAsk } from "@/parts/confirm";
 import { KeyPicker } from "@/parts/keys";
@@ -30,11 +31,22 @@ import { Empty, Failed, Group, Loading, Meta, OrderRow, Page, Pills, row } from 
 import { StrategyUI } from "@/parts/strategy-ui";
 import { ago, KINDS, money, tone } from "@/words";
 
-export const Route = createFileRoute("/strategies/$id")({ component: Strategy });
+export const Route = createFileRoute("/strategies/$id")({
+  validateSearch: z.object({
+    tab: z.enum(["orders", "versions", "logs"]).optional().catch(undefined),
+  }),
+  component: Strategy,
+});
 
 function Strategy() {
   const { id } = Route.useParams();
-  const [tab, setTab] = useState("page");
+  const { tab = "page" } = Route.useSearch();
+  const go = Route.useNavigate();
+  const setTab = (to: string) =>
+    void go({
+      search: { tab: to === "page" ? undefined : (to as "orders") },
+      replace: true,
+    });
   const [days, setDays] = useState(30);
   const { data, error } = useQuery({
     ...queries.strategy(id, days),
@@ -54,7 +66,11 @@ function Strategy() {
         title: param
           ? `${what}：${params?.[name] ?? "—"}${param.unit} → ${value}${param.unit}？`
           : `${what}？`,
-        text: param ? "生效后，按旧参数提的、还没签名的单会作废。" : (c?.text ?? ""),
+        text: param
+          ? manifest?.trades
+            ? "生效后，按旧参数提的、还没签名的单会作废。"
+            : undefined
+          : c?.text,
         button: "确定",
         danger: c?.danger,
         wish: { kind: "command", target: id, name, value },
@@ -116,7 +132,7 @@ function Strategy() {
             <Mark state={s.state} />
             {label("strategy_run", s.state)}
           </span>
-          {s.state !== "off" && <Badge variant="outline">{s.own_label}</Badge>}
+          {s.state === "running" && <Badge variant="outline">{s.own_label}</Badge>}
           {s.opens === "paused" && <Badge variant="outline">已暂停开仓</Badge>}
           <Meta>{KINDS[s.kind]}</Meta>
           <Meta>v{s.version.split("@")[1]}</Meta>
@@ -130,7 +146,7 @@ function Strategy() {
               data={data}
               manifest={manifest}
               command={command}
-              readOnly={!owner}
+              readOnly={!owner || s.state === "off"}
               days={days}
               setDays={setDays}
             />
@@ -165,7 +181,7 @@ function Strategy() {
                   setKeys(null);
                   ask({
                     title: `${manifest.name} 换用新密钥？`,
-                    text: "它提的、还没签名的单会作废。",
+                    text: manifest.trades ? "它提的、还没签名的单会作废。" : undefined,
                     button: "确定",
                     wish: { kind: "set_keys", target: id, keys },
                     done: "已更换密钥",

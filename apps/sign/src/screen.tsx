@@ -7,14 +7,15 @@ export const Screen = ({ children }: { children: ReactNode }) => (
     {children}
   </main>
 );
-export const NeedsLogin = ({ then }: { then: string }) => (
+/** For who is not the owner: `role` says whether anyone is signed in at all. */
+export const NotYou = ({ role, then }: { role: string; then: string }) => (
   <Screen>
-    <h1 className="text-xl font-semibold">先登录</h1>
+    <h1 className="text-xl font-semibold">{role === "viewer" ? "只有管理员能用" : "先登录"}</h1>
     <a
-      href={`${CONSOLE}/login?then=${encodeURIComponent(then)}`}
+      href={role === "viewer" ? CONSOLE : `${CONSOLE}/login?then=${encodeURIComponent(then)}`}
       className={buttonVariants({ size: "lg" })}
     >
-      去登录
+      {role === "viewer" ? "返回" : "去登录"}
     </a>
   </Screen>
 );

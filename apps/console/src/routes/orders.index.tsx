@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { queries } from "@/api";
-import { Empty, Group, Loading, Meta, OrderRow, Page, Pills, row } from "@/parts/page";
+import { Empty, Group, Lines, Loading, Meta, OrderRow, Page, Pills, tall } from "@/parts/page";
 import { ago } from "@/words";
 
 export const Route = createFileRoute("/orders/")({ component: Orders });
@@ -47,10 +47,10 @@ function Orders() {
       {tab === "todo" && (
         <Group title="待审核的版本" count={submitted.length} state="submitted">
           {submitted.map((v) => (
-            <Link key={v.id} to="/versions/$id" params={{ id: v.id }} className={row}>
+            <Link key={v.id} to="/versions/$id" params={{ id: v.id }} className={tall}>
               <Meta>v{v.n}</Meta>
               <Mark state={v.state} />
-              <span className="min-w-0 truncate font-medium">{v.note}</span>
+              <Lines title={v.note} under={name(v.package)} />
               <Meta className="ml-auto hidden md:inline">{name(v.package)}</Meta>
               <Meta className="ml-auto md:ml-0">{ago(v.created_at)}</Meta>
             </Link>

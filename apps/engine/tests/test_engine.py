@@ -287,3 +287,75 @@ def test_an_agent_drives_its_strategy_and_only_the_owner_signs(tmp_path: Path) -
         assert any("提交了 Agent 期权分析师 第 1 版" in t for t in s.okx.telegram)
 
     play(tmp_path, scene)
+
+
+def test_a_package_with_a_syntax_error_cannot_be_approved_and_says_where(tmp_path: Path) -> None:
+    async def scene(s: Stage) -> None:
+        await s.up()
+        files = folder("okx")
+        files["venue.py"] = "import json\n\ndef (\n"
+        bad = s.submit(files)
+        await s.until(lambda: "第 3 行有语法错误" in s.front.record("version", bad)["blocked"])
+        assert "语法错误" in (await s.approve(bad))["text"]
+        assert s.front.record("version", bad)["state"] == "submitted"
+
+    play(tmp_path, scene)
+
+
+def test_a_venue_that_does_not_start_leaves_the_one_before_in_place(tmp_path: Path) -> None:
+    async def scene(s: Stage) -> None:
+        await s.trading()
+        files = folder("okx")
+        files["venue.py"] += "\nraise RuntimeError('no')\n"
+        assert "启动不了" in (await s.approve(s.submit(files)))["text"]
+        assert s.front.record("version", "okx@1")["state"] == "current"
+        assert (await s.sign(await s.buy()))["ok"]
+        await s.order("filled")
+
+    play(tmp_path, scene)
+
+
+def test_a_strategy_that_fails_every_time_is_said_once(tmp_path: Path) -> None:
+    async def scene(s: Stage) -> None:
+        await s.trading()
+        for _ in range(4):
+            await s.ask("command", "trader", name="raise", value=None)
+        failed = lambda: [x for x in s.front.of("log") if "坏了" in x["text"]]  # noqa: E731
+        await s.until(lambda: len(failed()) >= 4)
+        await s.until(lambda: any("代码出错了" in t for t in s.okx.telegram))
+        assert len([t for t in s.okx.telegram if "代码出错了" in t]) == 1
+
+    play(tmp_path, scene)
+
+
+def test_a_fault_of_the_engines_own_restarts_the_strategy_and_is_said(tmp_path: Path) -> None:
+    async def scene(s: Stage) -> None:
+        await s.trading()
+        assert s.engine is not None
+        runs = s.engine.runs
+        real = runs._store_call
+
+        def broken(*args: Any) -> None:
+            runs._store_call = real  # type: ignore[method-assign]
+            raise RuntimeError("内部错误")
+
+        runs._store_call = broken  # type: ignore[method-assign]
+        await s.until(lambda: any("挂了" in t for t in s.okx.telegram))
+        await s.until(lambda: strategy(s)["state"] == "running")
+        assert any("内部错误" in x["text"] for x in s.front.of("log"))
+        assert (await s.buy())["state"] == "waiting"
+
+    play(tmp_path, scene)
+
+
+def test_a_key_the_venue_dropped_is_noticed_when_a_strategy_trips_over_it(tmp_path: Path) -> None:
+    async def scene(s: Stage) -> None:
+        await s.trading()
+        read = s.keys["read"]
+        assert read
+        s.okx.gone.append("read-key")
+        await s.ask("command", "trader", name="buy", value=None)
+        await s.until(lambda: s.front.record("key", read)["state"] == "dead")
+        await s.until(lambda: any("密钥“read”失效了" in t for t in s.okx.telegram))
+
+    play(tmp_path, scene)

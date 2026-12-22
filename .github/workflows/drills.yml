@@ -1,7 +1,8 @@
 name: Drills
 
 # The whole of v3 in a browser: the Worker, the console, the signing page and the engine as they
-# are deployed, with stand-ins for OKX and Telegram only.
+# are deployed, with stand-ins for OKX and Telegram only. A pull request runs the drills of what it
+# changes (scripts/drills_for.ts); a release runs all of them.
 on:
   pull_request:
   workflow_call:
@@ -14,9 +15,38 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  drills:
+  which:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    outputs:
+      run: ${{ steps.pick.outputs.run }}
+      files: ${{ steps.pick.outputs.files }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+      - id: pick
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" != pull_request ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit
+          fi
+          files=$(git diff --name-only "origin/$BASE...HEAD" | node scripts/drills_for.ts | xargs)
+          echo "Drills: ${files:-none}"
+          echo "files=$files" >> "$GITHUB_OUTPUT"
+          echo "run=$([ -n "$files" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+  drills:
+    needs: which
+    if: needs.which.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.0
@@ -31,9 +61,11 @@ jobs:
       - run: uv sync --frozen
         working-directory: apps/engine
       - run: pnpm --filter @sunshine/e2e exec playwright install --with-deps chromium
-      # The engine confines package code, which takes root, as on its own machine.
-      - run: sudo -E env "PATH=$PATH" "HOME=$HOME" pnpm --filter @sunshine/e2e test
+      # The engine confines package code, which takes root, as on its own machine. Without a list
+      # every drill runs.
+      - run: sudo -E env "PATH=$PATH" "HOME=$HOME" pnpm --filter @sunshine/e2e test $FILES
         env:
+          FILES: ${{ needs.which.outputs.files }}
           SHOTS: /tmp/shots
       - if: always()
         uses: actions/upload-artifact@v5

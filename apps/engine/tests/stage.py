@@ -139,6 +139,9 @@ class Frontend:
         self.down = False
         #: The next answers are lost after the frontend stored what came.
         self.lose = 0
+        #: While not set, a call waits here before anything of it is stored; `drop_held` loses it.
+        self.hold, self.held, self._drop = threading.Event(), threading.Event(), False
+        self.hold.set()
         self.requests: list[dict[str, Any]] = []
         self.packages: list[dict[str, Any]] = []
         self.uploads: dict[int, dict[str, Any]] = {}
@@ -151,6 +154,12 @@ class Frontend:
 
             def do_POST(self) -> None:
                 raw = self.rfile.read(int(self.headers["content-length"]))
+                if not front.hold.is_set():
+                    front.held.set()
+                    front.hold.wait()
+                    if front._drop:
+                        self.close_connection = True
+                        return
                 front.authorized &= self.headers["authorization"] == "Bearer engine-token"
                 body = b"" if front.down else json.dumps(front.sync(json.loads(raw))).encode()
                 if not front.down and front.lose > 0:
@@ -165,6 +174,10 @@ class Frontend:
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.server.server_port}"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def drop_held(self) -> None:
+        self._drop = True
+        self.hold.set()
 
     def sync(self, body: dict[str, Any]) -> dict[str, Any]:
         for u in body["uploads"]:
@@ -187,8 +200,10 @@ class Frontend:
 
 
 class Stage:
-    def __init__(self, tmp: Path, **config: Any) -> None:
+    def __init__(self, tmp: Path, heartbeat: bool = False, **config: Any) -> None:
         self.okx, self.front = Okx(), Frontend()
+        if heartbeat:
+            config["heartbeat_url"] = f"{self.okx.url}/beat"
         self._shift = timedelta(0)
         self._passkey = ec.generate_private_key(ec.SECP256R1())
         self._credential = b64(os.urandom(16))

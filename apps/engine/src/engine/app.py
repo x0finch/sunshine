@@ -87,6 +87,7 @@ class Engine:
             self.orders,
             self.notices,
             self.keys,
+            self.venue_version,
             self.report,
         )
         self.versions.switched = self.runs.switched
@@ -99,9 +100,9 @@ class Engine:
 
     def _withdrawn(self, package: str, type_: str) -> None:
         if type_ == "venue":
-            self.orders.withdraw(venue=package)
+            self.orders.withdraw(venue=package, why="交易所包换了版本")
         else:
-            self.orders.withdraw(strategy=package)
+            self.orders.withdraw(strategy=package, why="策略换了版本")
 
     def _submitted(self, what: str, author: str, note: str) -> None:
         self.notices.say(f"{author} 提交了 {what}，等你审核：{note}")
@@ -207,6 +208,7 @@ class Engine:
             "fingerprint of this engine: %s", " ".join(mark[i : i + 4] for i in range(0, 16, 4))
         )
         self.orders.restarted()
+        self.keys.restarted()
         self.runs.restarted()
         await self.desk.restarted()
 
@@ -243,7 +245,7 @@ class Engine:
             group.create_task(self._every(1, self.notices.run_once))
             group.create_task(self._every(1, self.orders.expire))
             group.create_task(self._every(30, self.orders.settle))
-            group.create_task(self._every(3600, self.keys.recheck))
+            group.create_task(self._every(300, self.keys.recheck))
             group.create_task(self._every(60, self._beat))
 
     async def close(self) -> None:

@@ -1,3 +1,4 @@
+import { Button } from "@sunshine/kit/button";
 import { applyLook, LOOKS, savedLook, type Look } from "@sunshine/kit/look";
 import {
   DropdownMenu,
@@ -58,14 +59,18 @@ export function Shell({ children }: { children: ReactNode }) {
   useNewVersion();
   // The page now drawn, not the address, which is ahead of it while one page gives way to another.
   const path = useRouterState({ select: (s) => s.matches.at(-1)?.pathname ?? "/" });
-  if (me.error)
+  const { data: board } = useQuery({ ...queries.board, enabled: false });
+  // Once it is known who this is, an outage is said on the page and does not replace it.
+  if (me.error && !me.data)
     return (
-      <p
-        role="alert"
-        className="grid min-h-svh place-items-center p-6 text-sm text-muted-foreground"
-      >
-        {me.error.message}
-      </p>
+      <div className="flex min-h-svh flex-col items-center justify-center gap-4 p-6 text-sm">
+        <p role="alert" className="text-muted-foreground">
+          {me.error.message}
+        </p>
+        <Button variant="outline" disabled={me.isFetching} onClick={() => void me.refetch()}>
+          重试
+        </Button>
+      </div>
     );
   if (!me.data) return null;
   if (me.data.role === "anyone")
@@ -75,15 +80,18 @@ export function Shell({ children }: { children: ReactNode }) {
       <Navigate to="/login" search={{ then: path }} replace />
     );
   const owner = me.data.role === "owner";
+  if (!owner && ["/people", "/keys"].includes(path)) return <Navigate to="/" replace />;
   const nav = NAV.filter(([to]) => owner || (to !== "/people" && to !== "/keys"));
-  const at = path.startsWith("/orders")
-    ? "/orders"
-    : /^\/(strategies|versions)/.test(path)
-      ? "/"
-      : path;
+  const review = board?.versions.some((v) => decodeURIComponent(path) === `/versions/${v.id}`);
+  const at =
+    path.startsWith("/orders") || review
+      ? "/orders"
+      : /^\/(strategies|versions)/.test(path)
+        ? "/"
+        : path;
   return (
     <SidebarProvider style={{ "--sidebar-width": "15.25rem" } as CSSProperties} className="h-svh">
-      <Side path={path} owner={owner} nav={nav} />
+      <Side path={path} at={at} owner={owner} nav={nav} />
       <SidebarInset className="h-svh min-w-0 overflow-hidden md:h-[calc(100svh-1rem)] md:border">
         {children}
       </SidebarInset>
@@ -113,7 +121,12 @@ export function Shell({ children }: { children: ReactNode }) {
   );
 }
 
-function Side(p: { path: string; owner: boolean; nav: readonly (typeof NAV)[number][] }) {
+function Side(p: {
+  path: string;
+  at: string;
+  owner: boolean;
+  nav: readonly (typeof NAV)[number][];
+}) {
   const { data } = useQuery(queries.board);
   const { setOpenMobile } = useSidebar();
   const client = useQueryClient();
@@ -167,7 +180,7 @@ function Side(p: { path: string; owner: boolean; nav: readonly (typeof NAV)[numb
               {p.nav.map(([to, text, Icon]) => (
                 <SidebarMenuItem key={to}>
                   <SidebarMenuButton
-                    isActive={p.path === to || (to === "/orders" && p.path.startsWith(to))}
+                    isActive={p.at === to && (to !== "/" || p.path === "/")}
                     render={<Link to={to} onClick={shut} />}
                   >
                     <Icon />

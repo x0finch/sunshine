@@ -1,6 +1,5 @@
-import type { OrderRecord } from "@sunshine/shared/records";
 import type { Envelope, Locked } from "@sunshine/shared/requests";
-import type { KeysPage, RequestState } from "@sunshine/shared/views";
+import type { KeysPage, OrderPage, RequestState } from "@sunshine/shared/views";
 
 // Fixed when the page is built: nothing it loads can send it elsewhere.
 export const CONSOLE = import.meta.env.VITE_CONSOLE_ORIGIN as string;
@@ -37,8 +36,7 @@ export const me = async (): Promise<{ role: string; ahead: number }> => {
   // How far the server's clock is ahead of this phone's; the exchange allows 30 seconds.
   return { role: r.role, ahead: Date.parse(r.now) - (before + Date.now()) / 2 };
 };
-export const order = (id: string) =>
-  call<{ order: OrderRecord; seal_key: string }>(`/api/orders/${encodeURIComponent(id)}`);
+export const order = (id: string) => call<OrderPage>(`/api/orders/${encodeURIComponent(id)}`);
 export const library = () => call<KeysPage>("/api/keys");
 export const lockedKey = (id: string) => call<Locked>(`/api/keys/${encodeURIComponent(id)}/locked`);
 /** Hands it in and waits for what the engine says to it. */

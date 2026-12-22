@@ -123,14 +123,18 @@ export class Person {
     await this.link(/签名下单|再签一次/);
     await this.page.waitForURL(`${SIGN}/**`);
   }
-  async addKey(role: keyof typeof KEYS, name: string): Promise<void> {
+  /** Types a key in, as it is or with some of it changed. */
+  async fillKey(role: keyof typeof KEYS, name: string, changed: object = {}): Promise<void> {
     await this.go("/keys");
     await this.link("添加密钥");
     await this.page.waitForURL(`${SIGN}/**`);
     await this.tab(role);
     await this.page.getByLabel("名字").fill(name);
-    for (const [label, value] of Object.entries(KEYS[role]))
-      await this.page.getByLabel(label).fill(value);
+    for (const [label, value] of Object.entries({ ...KEYS[role], ...changed }))
+      await this.page.getByLabel(label).fill(value as string);
+  }
+  async addKey(role: keyof typeof KEYS, name: string, changed: object = {}): Promise<void> {
+    await this.fillKey(role, name, changed);
     await this.press("加密保存");
     await this.page.waitForURL(`${CONSOLE}/keys`);
     await this.sees(name);

@@ -8,6 +8,7 @@ import json
 import logging
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +23,8 @@ from engine.versions import Versions, in_range
 
 log = logging.getLogger("engine.runs")
 CALL_SECONDS = 60
+#: After this many falls in a row the owner hears of it once more.
+KEEPS_FALLING = 3
 MOST_BYTES = 200_000
 
 
@@ -51,6 +54,7 @@ class Runs:
         self._orders = orders
         self._notices = notices
         self._keys = keys
+        self._checking: asyncio.Task[None] | None = None
         self._venue = venue
         self._hide = hide
         self._live: dict[str, Live] = {}
@@ -81,7 +85,12 @@ class Runs:
             effects = self._store.move(run, event) or ()
             self.report(run)
         if "notify" in effects:
-            self._notices.say(f"{run.data['manifest']['name']} 挂了，正在重启", about=f"down:{id}")
+            # Said when it first falls and once more when it keeps falling, not every time.
+            name, before = run.data["manifest"]["name"], run.data["failures"]
+            if before == 0:
+                self._notices.say(f"{name} 挂了，正在重启", about=f"down:{id}")
+            elif before == KEEPS_FALLING:
+                self._notices.say(f"{name} 重启后还是会挂，日志里有详情。引擎会继续重试")
         return effects
 
     # The lifecycle. Each of these stores the state first and then does what it asks for.
@@ -103,7 +112,7 @@ class Runs:
 
     def take_off(self, id: str) -> str:
         effects = self._move(id, "TAKEN_OFF")
-        self._orders.withdraw(strategy=id)
+        self._orders.withdraw(strategy=id, why="策略下线了")
         self._act(id, effects)
         return "" if effects else "它已经下线了"
 
@@ -189,9 +198,7 @@ class Runs:
                     if todo:
                         self._drop_first(id)
                     self.write(id, "error", str(e))
-                    self._notices.say(
-                        f"{manifest['name']} 的代码出错了，日志里有详情", about=f"error:{id}"
-                    )
+                    self._faulty(id)
                 if loop.time() - began > 600:
                     self._well(id)
         except Gone as e:
@@ -202,7 +209,30 @@ class Runs:
             self.write(id, "error", str(e))
         except OSError as e:
             self.write(id, "error", f"the process could not be started: {e}")
+        except Exception as e:
+            # A fault of the engine's own: without this the strategy would stand still as running.
+            log.exception("strategy %s", id)
+            self.write(id, "error", f"the engine failed: {type(e).__name__}: {e}")
         self._act(id, self._move(id, event))
+
+    def _faulty(self, id: str) -> None:
+        """Tells the owner, at most once an hour: a strategy that fails every second fails once."""
+        run = self.get(id)
+        assert run is not None
+        now, told = self._store.now(), run.data.get("told_faulty_at")
+        if told and now - datetime.fromisoformat(told) < timedelta(hours=1):
+            return
+        run.data["told_faulty_at"] = iso(now)
+        self._store.save(run)
+        # Often it is the venue that takes the key no more, which is then said as what it is.
+        self._recheck()
+        self._notices.say(
+            f"{run.data['manifest']['name']} 的代码出错了，日志里有详情", about=f"error:{id}"
+        )
+
+    def _recheck(self) -> None:
+        if self._checking is None or self._checking.done():
+            self._checking = asyncio.create_task(self._keys.recheck())
 
     def _well(self, id: str) -> None:
         run = self.get(id)
@@ -290,6 +320,7 @@ class Runs:
             self._store_call(id, said, prepared, first)
         except (KeyError, TypeError, ValueError, Refused) as e:
             self.write(id, "error", f"what {method} did was not stored: {e}")
+            self._faulty(id)
             if first:
                 self._drop_first(id)
 
@@ -344,7 +375,7 @@ class Runs:
                     self._versions.report(version)
             self.report(run)
         for order in withdrawn:
-            self._orders.withdraw(strategy=id, id=order)
+            self._orders.withdraw(strategy=id, id=order, why="策略收回了它")
 
     def _own(self, run: Thing, event: str) -> None:
         d = run.data
@@ -384,7 +415,7 @@ class Runs:
                 moved = store.move(switch, "PAUSE" if name == "pause_open" else "RESUME")
                 self.report(run)
             if name == "pause_open":
-                self._orders.withdraw(strategy=id, kind="open")
+                self._orders.withdraw(strategy=id, kind="open", why="你暂停了开仓")
             return "" if moved is not None else "已经是这样了"
         if name == "take_off":
             return self.take_off(id)
@@ -397,7 +428,9 @@ class Runs:
                 run.data["params"][name] = value
                 store.save(run)
                 self.report(run)
-            self._orders.withdraw(strategy=id)
+            self._orders.withdraw(
+                strategy=id, why=f"你改了参数“{manifest['params'][name]['label']}”"
+            )
             return ""
         if name in manifest["commands"]:
             if run.state != "running":
@@ -413,7 +446,7 @@ class Runs:
         if why := self._keys.problem(run.data["manifest"], chosen):
             return why
         # What was proposed is to be signed with the key before.
-        self._orders.withdraw(strategy=id)
+        self._orders.withdraw(strategy=id, why="你换了密钥")
         run = self.get(id)
         assert run is not None
         with self._store.tx():

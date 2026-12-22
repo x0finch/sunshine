@@ -21,10 +21,11 @@ import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { Ellipsis } from "lucide-react";
 import { useState } from "react";
+import { toast } from "sonner";
 import { queries, useOwner } from "@/api";
 import { useAsk } from "@/parts/confirm";
 import { accountOf, AddKey } from "@/parts/keys";
-import { Empty, Group, Loading, Meta, Page, row, seldom } from "@/parts/page";
+import { Empty, Group, Lines, Loading, Meta, Page, seldom, tall } from "@/parts/page";
 import { ROLE } from "@/words";
 
 export const Route = createFileRoute("/keys")({ component: Keys });
@@ -41,7 +42,7 @@ function Keys() {
   const accounts = Map.groupBy(data.keys, (k) => `account:${k.venue}:${k.account}`);
   const rename = () => {
     const { target, name } = naming!;
-    if (!name.trim()) return;
+    if (!name.trim()) return void toast.error("先写名字");
     setNaming(null);
     ask({
       title: `改名为“${name.trim()}”？`,
@@ -74,12 +75,12 @@ function Keys() {
           {keys.map((k) => {
             const users = strategies.filter((s) => s.keys[k.role] === k.id).map((s) => s.name);
             return (
-              <div key={k.id} className={cn(row, "hover:bg-transparent")}>
+              <div key={k.id} className={cn(tall, "hover:bg-transparent")}>
                 <Mark state={k.state} />
-                <span className="min-w-0 truncate font-medium">{k.name}</span>
+                <Lines title={k.name} under={users.join("、")} />
                 <Meta>{ROLE[k.role]}</Meta>
-                <span className="ml-auto flex min-w-0 items-center gap-3">
-                  <Meta className="hidden truncate md:inline">{users.join("、")}</Meta>
+                <span className="ml-auto flex shrink-0 items-center gap-3">
+                  <Meta className="hidden max-w-80 truncate md:inline">{users.join("、")}</Meta>
                   <Meta className={cn(k.state === "dead" && "text-destructive")}>
                     {label("exchange_key", k.state)}
                   </Meta>

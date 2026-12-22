@@ -8,6 +8,7 @@ import {
   COMPONENTS,
   PLATFORM_COMMANDS,
   type ComponentName,
+  type PageSpec,
   type Param,
   type StrategyManifest,
 } from "@sunshine/shared/package";
@@ -103,6 +104,27 @@ const catalog = defineCatalog(schema, {
 } as never);
 const { registry } = defineRegistry(catalog, { components: PARTS } as never);
 
+/** The page for who may press nothing: no button, and no heading over nothing. */
+function withoutButtons(page: PageSpec): PageSpec {
+  const gone = new Set<string>();
+  const empty = (id: string): boolean => {
+    const e = page.elements[id];
+    const left = (e?.children ?? []).filter((c) => !empty(c));
+    const none =
+      e?.type === "Button" || (["Section", "Row", "Stack"].includes(e?.type ?? "") && !left.length);
+    if (none) gone.add(id);
+    return none;
+  };
+  empty(page.root);
+  const elements = Object.fromEntries(
+    Object.entries(page.elements).map(([id, e]) => [
+      id,
+      { ...e, ...(e.children && { children: e.children.filter((c) => !gone.has(c)) }) },
+    ]),
+  );
+  return { ...page, elements };
+}
+
 export function StrategyUI(p: Given) {
   const s = p.data.strategy!;
   const state = useMemo(
@@ -110,11 +132,16 @@ export function StrategyUI(p: Given) {
     [s.report, s.params, s.own, s.opens],
   );
   const stamp = JSON.stringify(state);
+  const { page } = p.data;
+  const spec = useMemo(
+    () => (p.readOnly ? withoutButtons(page!) : page) as unknown as Spec,
+    [page, p.readOnly],
+  );
   return (
     <Context value={p}>
       {/* The provider reads its state once, so new figures are a new provider. */}
       <JSONUIProvider key={stamp} registry={registry} initialState={state}>
-        <Renderer spec={p.data.page as unknown as Spec} registry={registry} />
+        <Renderer spec={spec} registry={registry} />
       </JSONUIProvider>
     </Context>
   );
@@ -201,7 +228,7 @@ function Rows({ columns, rows }: { columns: string[]; rows: unknown[] }) {
       <TableHeader>
         <TableRow>
           {columns.map((c, i) => (
-            <TableHead key={c} className={i ? "text-right!" : ""}>
+            <TableHead key={c} className={i ? "px-1.5! text-right! sm:px-2!" : "pl-0!"}>
               {c}
             </TableHead>
           ))}
@@ -214,7 +241,13 @@ function Rows({ columns, rows }: { columns: string[]; rows: unknown[] }) {
           <TableRow key={k}>
             {list(r).map((v, i) => (
               // oxlint-disable-next-line react/no-array-index-key
-              <TableCell key={i} className={cn("tabular-nums", i && "text-right")}>
+              <TableCell
+                key={i}
+                className={cn(
+                  "tabular-nums",
+                  i ? "px-1.5! text-right sm:px-2!" : "pl-0! wrap-anywhere whitespace-normal!",
+                )}
+              >
                 {text(v)}
               </TableCell>
             ))}
@@ -317,6 +350,13 @@ function Candles({
           name: title,
           // ECharts wants open, close, low, high.
           data: data.map(([, o, h, l, x]) => [o, x, l, h]),
+          tooltip: {
+            renderMode: "richText",
+            formatter: ({ dataIndex }: { dataIndex: number }) => {
+              const [at, o, h, l, x] = data[dataIndex]!;
+              return `${day(at)}\n开 ${o}\n高 ${h}\n低 ${l}\n收 ${x}`;
+            },
+          },
           itemStyle: {
             color: c("gain"),
             color0: c("loss"),

@@ -25,26 +25,35 @@ DEAD = {
 }
 
 
+# What a person has to know of the refusals met most; the rest are shown in OKX's own words.
+REFUSED = {
+    "50011": "请求太频繁",
+    "51008": "余额不足",
+    "51010": "账户模式不支持这种订单",
+    "51020": "数量低于最小下单量",
+}
+
+
 def _number(order, name):
     try:
         value = Decimal(str(order[name]))
     except (KeyError, InvalidOperation):
-        raise ValueError(f"{name} is not a number") from None
+        raise ValueError(f"{name} 不是数字") from None
     if not value.is_finite() or value <= 0:
-        raise ValueError(f"{name} must be above 0")
+        raise ValueError(f"{name} 要大于 0")
     return value
 
 
 def _read(order):
     if "legs" in order:
-        raise ValueError("OKX cannot fill several legs as one; propose one leg")
+        raise ValueError("OKX 不能把几条腿当一张单成交，一次只能提一条")
     if set(order) != {"instrument", "side", "size", "price_usd"}:
-        raise ValueError("an order has instrument, side, size and price_usd")
+        raise ValueError("订单要正好有 instrument、side、size、price_usd")
     parts = str(order["instrument"]).split("-")
     if len(parts) != 5 or parts[4] not in RIGHTS:
-        raise ValueError("only options are supported, such as BTC-USD-270108-100000-C")
+        raise ValueError("只支持期权，比如 BTC-USD-270108-100000-C")
     if order["side"] not in SIDES:
-        raise ValueError("side is buy or sell")
+        raise ValueError("side 只能是 buy 或 sell")
     return parts, _number(order, "size"), _number(order, "price_usd")
 
 
@@ -58,6 +67,10 @@ def _row(answer):
 
 def _plain(value):
     return f"{Decimal(str(value)).normalize():f}"
+
+
+def _dollars(value):
+    return f"${Decimal(str(value)).normalize():,f}"
 
 
 def needs(order):
@@ -92,21 +105,21 @@ def _trade_mode(facts):
     """How the account takes options: spot mode (1) buys them for cash, the others cross."""
     code, row = _row(facts["account"])
     if code != "0" or not row.get("acctLv"):
-        raise ValueError("OKX did not say how the account is set up")
+        raise ValueError("OKX 没有说明账户的设置")
     if row.get("opAuth") == "0":
-        raise ValueError("options trading is not activated on this OKX account")
+        raise ValueError("这个 OKX 账户还没有开通期权交易")
     return "cash" if row["acctLv"] == "1" else "cross"
 
 
 def _instrument(order, facts):
     code, row = _row(facts["instrument"])
     if code != "0" or row.get("instId") != order["instrument"]:
-        raise ValueError(f"OKX does not list {order['instrument']}")
+        raise ValueError(f"OKX 没有 {order['instrument']}")
     if row.get("state") != "live":
-        raise ValueError(f"{order['instrument']} is not trading")
+        raise ValueError(f"{order['instrument']} 现在不能交易")
     size, lot, least = (Decimal(str(v)) for v in (order["size"], row["lotSz"], row["minSz"]))
     if size < least or size % lot:
-        raise ValueError(f"size must be a multiple of {lot}, at least {least}")
+        raise ValueError(f"数量要是 {lot} 的倍数，至少 {least}")
     return row
 
 
@@ -117,7 +130,7 @@ def describe(order, facts):
     name = f"{coin} {int(strike):,} {RIGHTS[right]} {int(day[2:4])} 月 {int(day[4:6])} 日"
     buying = order["side"] == "buy"
     unit = Decimal(row["ctVal"]) * Decimal(row["ctMult"])
-    total = _plain(price * size * unit)
+    total = _dollars(price * size * unit)
     return {
         "title": f"{SIDES[order['side']]} {name} × {_plain(size)}",
         "legs": [
@@ -125,11 +138,11 @@ def describe(order, facts):
                 "side": order["side"],
                 "name": name,
                 "size": _plain(size),
-                "price": f"${_plain(price)}",
+                "price": _dollars(price),
             }
         ],
-        "price": f"每 {coin} {'不高于' if buying else '不低于'} ${_plain(price)}，"
-        f"合计{'不超过' if buying else '不少于'} ${total}，不含手续费",
+        "price": f"每 {coin} {'不高于' if buying else '不低于'} {_dollars(price)}，"
+        f"合计{'不超过' if buying else '不少于'} {total}，不含手续费",
     }
 
 
@@ -192,7 +205,11 @@ def read_send(answer):
     if code == "0" and inner == "0":
         return {"result": "taken", "text": ""}
     said = inner if inner not in ("", "0") else code
-    text = f"OKX {said} {row.get('sMsg') or answer.get('msg', '')}".strip() if said else ""
+    words = row.get("sMsg") or answer.get("msg", "")
+    if said in REFUSED:
+        text = f"{REFUSED[said]}（OKX {said}）"
+    else:
+        text = f"OKX {said} {words}".strip() if said else ""
     if said in EXPIRED:
         return {"result": "expired", "text": text}
     if said in ("", "0") or said in NOT_FINISHED:

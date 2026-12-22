@@ -168,7 +168,8 @@ pnpm install                                   install
 pnpm exec vp check                             format, lint, types (`--fix` to fix)
 pnpm --filter @sunshine/api test               the back end, on the real Workers runtime
 pnpm --filter @sunshine/e2e stack              everything locally, with a stand-in for OKX
-pnpm --filter @sunshine/e2e test               the drills in a browser; as root, once a change is done
+pnpm --filter @sunshine/e2e test [file]        the drills in a browser, as root: those a change needs, which
+                                               scripts/drills_for.ts names; a release runs all
 ```
 
 Front end: shadcn/ui's `base-vega` components on Base UI, in the manner of Linear. The look comes
@@ -187,4 +188,5 @@ rules are in `apps/console/DESIGN.md`.
   deployed from the `release` branch: do not merge `v3` into it.
 - A human approves every deployment in the run; an agent never does. Say which merged pull
   requests a release ships before starting it.
-- Each commit passes tests, lint and types.
+- Each commit passes tests, lint and types. A new feature brings its drill, and a new file its line in
+  `scripts/drills_for.ts`.

@@ -26,6 +26,11 @@
       "meaning": "The owner closed it.",
       "final": true
     },
+    "left": {
+      "label": "不再等待",
+      "meaning": "The owner closed it after signing; the answer comes as a message.",
+      "final": true
+    },
     "undelivered": {
       "label": "没送到",
       "meaning": "Its deadline passed first; nothing changed.",
@@ -38,7 +43,8 @@
     "SIGNED": "The passkey signed.",
     "SIGN_FAILED": "The passkey prompt was cancelled or failed.",
     "RECEIVED": "The engine reported the command.",
-    "EXPIRED": "The command's deadline passed."
+    "EXPIRED": "The command's deadline passed.",
+    "LEAVE": "The owner closed the dialog while the answer was on its way."
   },
   "transitions": [
     {
@@ -74,6 +80,11 @@
       "on": "EXPIRED",
       "to": "undelivered",
       "do": ["show_nothing_changed"]
+    },
+    {
+      "from": ["sending"],
+      "on": "LEAVE",
+      "to": "left"
     }
   ]
 }

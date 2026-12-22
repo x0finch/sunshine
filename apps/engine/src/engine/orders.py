@@ -7,6 +7,7 @@ request is sent once; no answer is never taken for a no; the limits are the engi
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import secrets
 from collections.abc import Callable, Mapping
@@ -94,21 +95,21 @@ class Orders:
         assert run is not None
         manifest = run.data["manifest"]
         if not manifest["trades"]:
-            raise Refused("this strategy has no order permission")
+            raise Refused("这个策略没有下单权限")
         if kind not in ("open", "close"):
             raise Refused('kind is "open" or "close"')
         switch = store.get("opens_switch", strategy)
         if kind == "open" and switch is not None and switch.state == "paused":
-            raise Refused("the owner paused opening orders")
+            raise Refused("已暂停开仓")
         if self.live(strategy):
-            raise Refused("one live order at a time: the last one has not ended")
+            raise Refused("上一张单还没有结束，一次只能有一张")
         if not why.strip() or len(why) > 400:
-            raise Refused("say why in 1 to 400 characters")
+            raise Refused("要写明理由，1 到 400 个字")
         if not isinstance(order, dict):
             raise Refused("an order is a dict the venue package understands")
         chosen = run.data["keys"]
         if self._keys.problem(manifest, chosen):
-            raise Refused("this strategy's exchange keys cannot be used; the owner has to choose")
+            raise Refused("这个策略的密钥不能用了，要重新选")
         reader = self._keys.read_key(chosen["read"])
         try:
             venue = await self._venue(manifest["venue"])
@@ -120,17 +121,17 @@ class Orders:
             else:
                 stated = _amount(await venue.ask("max_loss", order, facts))
                 if stated is None or stated <= 0:
-                    raise Refused("the venue package cannot say the largest loss: no order")
+                    raise Refused("算不出这张单最多亏多少，不能提")
                 loss, position = stated, "开仓"
             at_venue = f"sun{secrets.token_hex(10)}"
             request = await venue.ask("request", order, at_venue, facts)
         except (NoAnswer, Failed, Gone) as e:
-            raise Refused(f"the venue did not answer: {str(e)[-300:]}") from None
+            raise Refused(f"交易所没有回应：{str(e)[-300:]}") from None
         problem = venue.request_problem(request)
         if problem is not None:
             raise Refused(problem)
         if loss > self._config.order_limit:
-            raise Refused(f"largest loss {loss} is above the limit of one order")
+            raise Refused(f"最多亏 ${loss}，超过了单笔上限 ${self._config.order_limit}")
         now = store.now()
         keep = min(max(minutes, 2), LONGEST_MINUTES)
         id = str(store.next("order"))
@@ -178,9 +179,9 @@ class Orders:
         answer = await venue.look(await venue.ask("position", order), reader)
         held = _amount(await venue.ask("held", order, answer))
         if change is None or held is None:
-            raise Refused("the position could not be read")
+            raise Refused("读不到现在的持仓")
         if held == 0 or change == 0 or (held > 0) == (change > 0) or abs(change) > abs(held):
-            raise Refused(f"a close must not exceed the position held ({held})")
+            raise Refused(f"平仓数量超过了现在的持仓（{held}）")
         return f"{held.normalize():f} → {(held + change).normalize():f}"
 
     def commit(self, prepared: dict[str, Any]) -> None:
@@ -407,10 +408,12 @@ class Orders:
 
     def withdraw(
         self,
+        *,
         strategy: str | None = None,
         kind: str | None = None,
         id: str | None = None,
         venue: str | None = None,
+        why: str,
     ) -> None:
         for o in self._store.all("order", "waiting", "resign"):
             d = o.data
@@ -421,7 +424,7 @@ class Orders:
                     wanted, (d["strategy"], d["kind"], o.id, d["venue"].split("@")[0]), strict=True
                 )
             ):
-                self._move(o, "WITHDRAWN")
+                self._move(o, "WITHDRAWN", note=why)
 
     def stopped(self) -> None:
         for o in self._store.all("order", "recorded"):
@@ -439,28 +442,52 @@ class Orders:
                 self._move(o, "EXPIRED")
 
     async def settle(self) -> None:
-        """Gives a filled order's part of the limit back once the venue holds nothing of it."""
+        """Gives back the part of the limit that the venue's positions no longer need."""
+        together: dict[str, tuple[Venue, list[tuple[Decimal, Thing]]]] = {}
         for o in self._store.all("order", "filled"):
-            filled_at = o.data.get("filled_at")
-            age = (
-                timedelta(0)
-                if filled_at is None
-                else self._store.now() - datetime.fromisoformat(filled_at)
-            )
-            if not o.data["holds"] or age < timedelta(seconds=30):
+            if not o.data["holds"]:
                 continue
             try:
                 venue = await self._venue_version(o.data["venue"])
                 where = await venue.ask("position", o.data["order"])
-                answer = await venue.look(where, self._reader(o))
-                held = _amount(await venue.ask("held", o.data["order"], answer))
+                size = _amount(await venue.ask("change", o.data["order"]))
             except Exception as e:
-                log.warning("order %s: its position could not be read: %s", o.id, type(e).__name__)
+                log.warning("order %s: its position is not known: %s", o.id, type(e).__name__)
                 continue
-            if held == 0:
+            place = json.dumps([venue.manifest["id"], o.data["reader"], where], sort_keys=True)
+            together.setdefault(place, (venue, []))[1].append((abs(size or Decimal(0)), o))
+        for venue, orders in together.values():
+            await self._settle(venue, orders)
+
+    async def _settle(self, venue: Venue, orders: list[tuple[Decimal, Thing]]) -> None:
+        """All of one instrument. What is left there may be of any of them, so the dearest are
+        taken to be the ones still held."""
+        now = self._store.now()
+        for _, o in orders:
+            filled_at = o.data.get("filled_at")
+            # The venue may not count a fill this fresh yet.
+            if filled_at and now - datetime.fromisoformat(filled_at) < timedelta(seconds=30):
+                return
+        order = orders[0][1]
+        try:
+            answer = await venue.look(
+                await venue.ask("position", order.data["order"]), self._reader(order)
+            )
+            held = _amount(await venue.ask("held", order.data["order"], answer))
+        except Exception as e:
+            log.warning("order %s: its position could not be read: %s", order.id, type(e).__name__)
+            return
+        if held is None or any(size == 0 for size, _ in orders):
+            return
+        left = abs(held)
+        for size, o in sorted(
+            orders, key=lambda x: Decimal(x[1].data["loss"]) / x[0], reverse=True
+        ):
+            if left <= 0:
                 o.data["holds"] = False
                 self._store.save(o)
                 self.changed()
+            left -= size
 
     async def stop(self) -> None:
         tasks = list(self._tasks)

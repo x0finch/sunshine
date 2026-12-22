@@ -66,7 +66,14 @@ function Lines({ file }: { file: File }) {
     if (change && box) box.scrollTop = Math.max(0, change.offsetTop - 60);
   }, []);
   return (
-    <pre ref={ref} className="relative w-max min-w-full pt-1 pb-6 font-mono text-xs leading-5">
+    <pre
+      ref={ref}
+      className={cn(
+        "relative w-max min-w-full pt-1 pb-6 font-mono text-xs leading-5",
+        // Room to bring a change in the last lines to the top as well.
+        file.state === "changed" && "pb-[28rem]",
+      )}
+    >
       {file.lines.map((l, i) => (
         <div
           // A file's lines never move: the index is the line's place.
@@ -125,7 +132,14 @@ export function Code(p: { files: Files; before: Files | null }) {
   const [chosen, setChosen] = useState<boolean | null>(null);
   const open = chosen ?? wide;
   useLayoutEffect(() => {
-    const measure = () => setWide(ref.current!.getBoundingClientRect().width >= WIDE);
+    let was: boolean | null = null;
+    // Across that width the list follows the new size again, whatever was chosen before.
+    const measure = () => {
+      const is = ref.current!.getBoundingClientRect().width >= WIDE;
+      if (was !== null && was !== is) setChosen(null);
+      was = is;
+      setWide(is);
+    };
     measure();
     const watch = new ResizeObserver(measure);
     watch.observe(ref.current!);
