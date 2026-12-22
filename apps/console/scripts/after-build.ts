@@ -1,4 +1,4 @@
-// Runs after the build: the page may run its own files and the two short scripts in its shell,
+// Runs after the build. The page may run its own files and the two short scripts in its shell,
 // known by their hashes, and nothing else.
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -16,6 +16,7 @@ const policy = [
   "font-src 'self'",
   "img-src 'self' data:",
   "connect-src 'self'",
+  "manifest-src 'self'",
   "base-uri 'none'",
   "form-action 'none'",
   "frame-ancestors 'none'",
@@ -30,4 +31,31 @@ writeFileSync(
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
 `,
+);
+
+// What a phone needs to put the console on the home screen. There is no service worker: the
+// console is of no use without the network, and so the app is always the version last released.
+const theme = readFileSync(new URL("../../../packages/kit/src/theme.css", import.meta.url), "utf8");
+const colour = /--sidebar: (#[0-9a-f]{6})/.exec(theme)![1]!;
+writeFileSync(
+  new URL("app.webmanifest", dist),
+  JSON.stringify({
+    id: "/",
+    name: "Sunshine",
+    short_name: "Sunshine",
+    lang: "zh-CN",
+    start_url: "/",
+    scope: "/",
+    display: "standalone",
+    background_color: colour,
+    theme_color: colour,
+    icons: [192, 512].flatMap((n) =>
+      ["any", "maskable"].map((purpose) => ({
+        src: `/icon-${n}.png`,
+        sizes: `${n}x${n}`,
+        type: "image/png",
+        purpose,
+      })),
+    ),
+  }),
 );

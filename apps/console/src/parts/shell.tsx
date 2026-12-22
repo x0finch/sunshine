@@ -42,6 +42,7 @@ import {
 import { useState, type CSSProperties, type ReactNode } from "react";
 import { post, queries } from "@/api";
 import { useAsk } from "./confirm";
+import { useNewVersion } from "./fresh";
 import { SIGNABLE } from "./page";
 
 const NAV = [
@@ -54,6 +55,7 @@ const NAV = [
 
 export function Shell({ children }: { children: ReactNode }) {
   const me = useQuery(queries.me);
+  useNewVersion();
   // The page now drawn, not the address, which is ahead of it while one page gives way to another.
   const path = useRouterState({ select: (s) => s.matches.at(-1)?.pathname ?? "/" });
   if (me.error)

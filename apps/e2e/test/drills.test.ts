@@ -323,6 +323,47 @@ it("signed out and in again, one lands where one was going", async () => {
   await owner.page.waitForURL(`${CONSOLE}/people`);
 });
 
+it("the console goes on a home screen, and comes back from it as the version last released", async () => {
+  const cdp = await owner.page.context().newCDPSession(owner.page);
+  await owner.go("/notices");
+  await owner.page.getByRole("navigation", { name: "位置" }).waitFor();
+  const { errors } = await cdp.send("Page.getAppManifest");
+  expect(errors).toEqual([]);
+  const { installabilityErrors } = await cdp.send("Page.getInstallabilityErrors");
+  // The drills' browser is a private window, which is all that stands in the way.
+  expect(installabilityErrors.map((e) => e.errorId)).toEqual(["in-incognito"]);
+
+  // A mark of this very page: it is gone once the page was loaded anew.
+  const comeBack = () =>
+    owner.page.evaluate(() => {
+      document.body.dataset.old = "";
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+  const old = () => owner.page.locator("body[data-old]").count();
+  await comeBack();
+  await owner.page.waitForTimeout(1000);
+  expect(await old()).toBe(1);
+
+  const page = await owner.page.evaluate(async () => (await fetch("/")).text());
+  const body = page.replace(/index-[\w-]+\.js/g, "index-newer.js");
+  expect(body).not.toBe(page);
+  await owner.page.route(`${CONSOLE}/`, (route) =>
+    route.fulfill({ contentType: "text/html", body }),
+  );
+  // Not while a question is open.
+  await owner.press("切换侧栏");
+  await owner.press("紧急停止");
+  await comeBack();
+  await owner.page.waitForTimeout(1000);
+  expect(await old()).toBe(1);
+  await owner.press("取消");
+  await owner.go("/notices");
+  await owner.page.getByRole("navigation", { name: "位置" }).waitFor();
+  await comeBack();
+  await owner.page.locator("body[data-old]").waitFor({ state: "detached" });
+  await owner.page.unroute(`${CONSOLE}/`);
+});
+
 it("every fill has one signature of the owner behind it", async () => {
   const orders = await owner.page.evaluate(async () => {
     const list = (await (await fetch("/api/orders")).json()) as { id: string; state: string }[];
