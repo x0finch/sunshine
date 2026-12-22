@@ -3,14 +3,26 @@ import { defineConfig } from "vite-plus";
 export default defineConfig({
   lint: {
     plugins: ["typescript"],
-    ignorePatterns: ["**/drizzle/**", "**/routeTree.gen.ts", "apps/engine/**", "packages/ui/**"],
+    ignorePatterns: [
+      "**/drizzle/**",
+      "**/routeTree.gen.ts",
+      "apps/engine/**",
+      "packages/ui/**",
+      "packages/kit/src/ui/**",
+    ],
     options: { typeAware: true, typeCheck: true },
     rules: {
       "no-unused-vars": ["warn", { argsIgnorePattern: "^_", varsIgnorePattern: "^_" }],
     },
     overrides: [
       {
-        files: ["apps/web/**", "packages/ui/**"],
+        files: [
+          "apps/web/**",
+          "apps/console/**",
+          "apps/sign/**",
+          "packages/ui/**",
+          "packages/kit/**",
+        ],
         plugins: ["react"],
       },
       {
@@ -30,6 +42,9 @@ export default defineConfig({
       "**/drizzle/**",
       "**/routeTree.gen.ts",
       "packages/ui/**",
+      // shadcn/ui's own files, kept as they come.
+      "packages/kit/src/ui/**",
+      "packages/kit/src/*.css",
     ],
   },
 });

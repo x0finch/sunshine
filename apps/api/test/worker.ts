@@ -2,7 +2,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { secretHash } from "@sunshine/shared/bytes";
-import type { RequestState } from "../src/requests.ts";
+import type { RequestState } from "@sunshine/shared/views";
 import { type OwnerRequest, type RequestKind, needsPasskey } from "@sunshine/shared/requests";
 import { build } from "esbuild";
 import { Miniflare } from "miniflare";

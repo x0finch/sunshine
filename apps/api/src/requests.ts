@@ -1,3 +1,4 @@
+import type { RequestState } from "@sunshine/shared/views";
 import { newSecret, secretHash } from "@sunshine/shared/bytes";
 import { initial } from "@sunshine/shared/machine";
 import {
@@ -11,14 +12,6 @@ import {
 import { DAY, iso, Refusal, type Env } from "./env.ts";
 import { signer } from "./passkeys.ts";
 import { move } from "./state.ts";
-
-export interface RequestState {
-  id: string;
-  state: string;
-  answer: string;
-  /** A credential or link just made; given in this one answer and stored nowhere. */
-  secret?: string;
-}
 
 const stored = (env: Env, id: string) =>
   env.DB.prepare("SELECT id, state, answer FROM requests WHERE id = ?")

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
+import hashlib
 import json
 import logging
 from collections.abc import Callable
@@ -33,8 +35,6 @@ MOST_UPLOADS, MOST_BYTES = 300, 700_000
 
 
 def _b64(data: bytes) -> str:
-    import base64
-
     return base64.urlsafe_b64encode(data).decode().rstrip("=")
 
 
@@ -174,6 +174,9 @@ class Engine:
         for n in self.store.all("notice", "pending", "retrying"):
             self.store.move(n, "RESTARTED")
         self.report()
+        # The owner compares this with what the phone shows when the trade key is put in.
+        mark = hashlib.sha256(self._seal.public()).hexdigest()[:16]
+        log.info("fingerprint of this engine: %s", " ".join(mark[i : i + 4] for i in range(0, 16, 4)))
         self.orders.restarted()
         self.runs.restarted()
         await self.desk.restarted()

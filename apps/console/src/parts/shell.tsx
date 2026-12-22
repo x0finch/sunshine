@@ -1,0 +1,254 @@
+import { applyLook, LOOKS, savedLook, type Look } from "@sunshine/kit/look";
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuTrigger,
+} from "@sunshine/kit/dropdown-menu";
+import { Mark } from "@sunshine/kit/mark";
+import {
+  Sidebar,
+  SidebarContent,
+  SidebarFooter,
+  SidebarGroup,
+  SidebarGroupContent,
+  SidebarGroupLabel,
+  SidebarHeader,
+  SidebarInset,
+  SidebarMenu,
+  SidebarMenuBadge,
+  SidebarMenuButton,
+  SidebarMenuItem,
+  SidebarProvider,
+  useSidebar,
+} from "@sunshine/kit/sidebar";
+import { cn } from "@sunshine/kit/utils";
+import { label } from "@sunshine/shared/machine";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link, Navigate, useNavigate, useRouterState } from "@tanstack/react-router";
+import {
+  Activity,
+  Bell,
+  CircleStop,
+  House,
+  ListChecks,
+  LogOut,
+  Palette,
+  Radio,
+  Users,
+} from "lucide-react";
+import { useState, type CSSProperties, type ReactNode } from "react";
+import { post, queries } from "@/api";
+import { useAsk } from "./confirm";
+import { SIGNABLE } from "./page";
+
+const NAV = [
+  ["/", "总览", House],
+  ["/orders", "审批", ListChecks],
+  ["/notices", "通知", Bell],
+  ["/people", "用户", Users],
+] as const;
+
+export function Shell({ children }: { children: ReactNode }) {
+  const me = useQuery(queries.me);
+  const path = useRouterState({ select: (s) => s.location.pathname });
+  if (me.error)
+    return (
+      <p
+        role="alert"
+        className="grid min-h-svh place-items-center p-6 text-sm text-muted-foreground"
+      >
+        {me.error.message}
+      </p>
+    );
+  if (!me.data) return null;
+  if (me.data.role === "anyone")
+    return me.data.setup ? (
+      <Navigate to="/setup" replace />
+    ) : (
+      <Navigate to="/login" search={{ then: path }} replace />
+    );
+  const owner = me.data.role === "owner";
+  const nav = NAV.filter(([to]) => owner || to !== "/people");
+  const at = path.startsWith("/orders")
+    ? "/orders"
+    : /^\/(strategies|versions)/.test(path)
+      ? "/"
+      : path;
+  return (
+    <SidebarProvider style={{ "--sidebar-width": "15.25rem" } as CSSProperties} className="h-svh">
+      <Side path={path} owner={owner} nav={nav} />
+      <SidebarInset className="h-svh min-w-0 overflow-hidden md:h-[calc(100svh-1rem)] md:border">
+        {children}
+      </SidebarInset>
+      <nav
+        aria-label="主导航"
+        className={cn(
+          "fixed inset-x-0 bottom-0 z-20 grid border-t bg-sidebar pb-[env(safe-area-inset-bottom)] md:hidden",
+          owner ? "grid-cols-4" : "grid-cols-3",
+        )}
+      >
+        {nav.map(([to, text, Icon]) => (
+          <Link
+            key={to}
+            to={to}
+            aria-current={at === to ? "page" : undefined}
+            className={cn(
+              "flex h-14 flex-col items-center justify-center gap-1 text-xs outline-none focus-visible:bg-accent",
+              at === to ? "text-foreground" : "text-muted-foreground",
+            )}
+          >
+            <Icon className="size-5" />
+            {text}
+          </Link>
+        ))}
+      </nav>
+    </SidebarProvider>
+  );
+}
+
+function Side(p: { path: string; owner: boolean; nav: readonly (typeof NAV)[number][] }) {
+  const { data } = useQuery(queries.board);
+  const { setOpenMobile } = useSidebar();
+  const client = useQueryClient();
+  const go = useNavigate();
+  const ask = useAsk();
+  const [look, setLook] = useState<Look>(savedLook);
+  const waiting =
+    (data?.orders.filter((o) => SIGNABLE.includes(o.state)).length ?? 0) +
+    (data?.versions.filter((v) => v.state === "submitted").length ?? 0);
+  const stopped = data?.engine?.stop === "stopped";
+  const shut = () => setOpenMobile(false);
+  const stop = () => {
+    shut();
+    ask(
+      stopped
+        ? {
+            title: "解除紧急停止？",
+            text: "之后签名的订单会照常发送。",
+            button: "解除",
+            wish: { kind: "lift", target: "engine" },
+            done: "已解除紧急停止",
+          }
+        : {
+            title: "紧急停止？",
+            text: "引擎不再发送任何订单。已经发出的单可能仍会成交。",
+            button: "停止",
+            danger: true,
+            wish: { kind: "stop", target: "engine" },
+            done: "已紧急停止",
+          },
+    );
+  };
+  const leave = async () => {
+    await post("/api/session/end");
+    client.clear();
+    await go({ to: "/login" });
+  };
+  return (
+    <Sidebar variant="inset">
+      <SidebarHeader className="h-12 flex-row items-center gap-2 px-3">
+        <span className="flex size-5 items-center justify-center rounded-sm bg-primary text-primary-foreground">
+          <Activity className="size-3.5" />
+        </span>
+        <span className="text-sm font-medium text-sidebar-accent-foreground">Sunshine</span>
+        {data?.engine?.demo && <span className="ml-auto text-xs text-warning">模拟盘</span>}
+      </SidebarHeader>
+      <SidebarContent>
+        <SidebarGroup>
+          <SidebarGroupContent>
+            <SidebarMenu>
+              {p.nav.map(([to, text, Icon]) => (
+                <SidebarMenuItem key={to}>
+                  <SidebarMenuButton
+                    isActive={p.path === to || (to === "/orders" && p.path.startsWith(to))}
+                    render={<Link to={to} onClick={shut} />}
+                  >
+                    <Icon />
+                    {text}
+                  </SidebarMenuButton>
+                  {to === "/orders" && waiting > 0 && (
+                    <SidebarMenuBadge>{waiting}</SidebarMenuBadge>
+                  )}
+                </SidebarMenuItem>
+              ))}
+            </SidebarMenu>
+          </SidebarGroupContent>
+        </SidebarGroup>
+        {!!data?.strategies.length && (
+          <SidebarGroup>
+            <SidebarGroupLabel>策略</SidebarGroupLabel>
+            <SidebarGroupContent>
+              <SidebarMenu>
+                {data.strategies.map((s) => (
+                  <SidebarMenuItem key={s.id}>
+                    <SidebarMenuButton
+                      isActive={p.path === `/strategies/${s.id}`}
+                      render={<Link to="/strategies/$id" params={{ id: s.id }} onClick={shut} />}
+                    >
+                      <Mark state={s.state} />
+                      <span className="truncate">{s.name}</span>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                ))}
+              </SidebarMenu>
+            </SidebarGroupContent>
+          </SidebarGroup>
+        )}
+      </SidebarContent>
+      <SidebarFooter>
+        <SidebarMenu>
+          <SidebarMenuItem>
+            <DropdownMenu>
+              <DropdownMenuTrigger render={<SidebarMenuButton />}>
+                <Palette />
+                外观：{LOOKS.find(([k]) => k === look)?.[1]}
+              </DropdownMenuTrigger>
+              <DropdownMenuContent side="top" align="start">
+                <DropdownMenuGroup>
+                  {LOOKS.map(([k, t]) => (
+                    <DropdownMenuCheckboxItem
+                      key={k}
+                      checked={k === look}
+                      onCheckedChange={() => {
+                        setLook(k);
+                        applyLook(k);
+                      }}
+                    >
+                      {t}
+                    </DropdownMenuCheckboxItem>
+                  ))}
+                </DropdownMenuGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </SidebarMenuItem>
+          {p.owner && (
+            <SidebarMenuItem>
+              <SidebarMenuButton onClick={stop} className={stopped ? "text-destructive" : ""}>
+                <CircleStop />
+                {stopped ? "已紧急停止" : "紧急停止"}
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          )}
+          <SidebarMenuItem>
+            <SidebarMenuButton onClick={() => void leave()}>
+              <LogOut />
+              退出登录
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+          <li className="flex items-center gap-2 px-2 pt-1 text-xs text-muted-foreground">
+            <Radio
+              className={cn(
+                "size-3.5",
+                data?.link.state === "online" ? "text-success" : "text-warning",
+              )}
+            />
+            引擎{label("engine_link", data?.link.state ?? "offline")}
+            {!p.owner && "，只读"}
+          </li>
+        </SidebarMenu>
+      </SidebarFooter>
+    </Sidebar>
+  );
+}

@@ -1,5 +1,8 @@
 packages:
   - "apps/api"
+  - "apps/console"
+  - "apps/e2e"
+  - "apps/sign"
   - "apps/signer"
   - "apps/web"
   - "packages/*"

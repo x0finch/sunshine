@@ -1,0 +1,9 @@
+{
+  // The signing page, a site of its own on another host under the console's domain. It has no
+  // code on Cloudflare's side. Only a human deploys it:
+  //   VITE_CONSOLE_ORIGIN=https://... VITE_RP_ID=... pnpm --filter @sunshine/sign build
+  //   pnpm --filter @sunshine/sign exec wrangler deploy
+  "name": "sunshine-sign",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "dist" },
+}

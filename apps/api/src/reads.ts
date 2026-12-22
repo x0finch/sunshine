@@ -1,3 +1,4 @@
+import type { Board, People, Series, StrategyPage, VersionPage } from "@sunshine/shared/views";
 import type {
   EngineRecord,
   LogLine,
@@ -21,14 +22,6 @@ const version = (r: VersionRow): VersionRecord & { type: string } => ({
 const data = <T>(rows: { data: string }[]): T[] => rows.map((r) => JSON.parse(r.data) as T);
 const OPEN = "('waiting', 'recorded', 'sent', 'checking', 'resign')";
 
-export interface Board {
-  link: { state: string; last_seen: string };
-  engine: EngineRecord | null;
-  strategies: StrategyRecord[];
-  orders: OrderRecord[];
-  versions: (VersionRecord & { type: string })[];
-  sparks: Record<string, number[]>;
-}
 export async function board(env: Env): Promise<Board> {
   await sweep(env.DB);
   const db = env.DB;
@@ -104,20 +97,6 @@ const parse = (files: string) => {
   };
 };
 
-export interface Series {
-  at: string[];
-  value: number[];
-}
-export interface StrategyPage {
-  strategy: StrategyRecord | null;
-  manifest: Manifest | null;
-  page: PageSpec | null;
-  metrics: Record<string, Series>;
-  versions: (VersionRecord & { type: string })[];
-  steps: Transition[];
-  switches: { at: string; version: string }[];
-  params: { at: string; name: string; value: unknown }[];
-}
 /** `days` of each metric in at most 300 points: the last value of each equal stretch of time. */
 export async function strategy(env: Env, id: string, days: number): Promise<StrategyPage> {
   await sweep(env.DB);
@@ -174,12 +153,6 @@ export async function strategy(env: Env, id: string, days: number): Promise<Stra
   };
 }
 
-export interface VersionPage {
-  version: VersionRecord & { type: string };
-  files: Record<string, string>;
-  against: { id: string; files: Record<string, string> } | null;
-  steps: Transition[];
-}
 /** A version beside the one now running: what a reviewer decides on is that difference. */
 export async function versionPage(env: Env, id: string): Promise<VersionPage> {
   const v = await VERSION_ROW(env, "id = ?", id).first<VersionRow>();
@@ -225,11 +198,6 @@ export const logs = async (env: Env, strategy: string): Promise<LogLine[]> =>
       .all<LogLine>()
   ).results;
 
-export interface People {
-  owner: { name: string; keys: { id: string; spki: string }[] };
-  agents: { id: string; name: string; state: string; created_at: string; submitted: number }[];
-  viewers: { id: string; name: string; state: string; created_at: string }[];
-}
 export async function people(env: Env): Promise<People> {
   await sweep(env.DB);
   const [owner, keys, agents, viewers] = await env.DB.batch([

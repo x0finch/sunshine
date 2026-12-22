@@ -48,6 +48,8 @@ export async function registrationOptions(env: Env, purpose: string, name: strin
     challenge: fromBase64Url(await newChallenge(env, purpose)),
     // ES256 alone: the engine checks the same key.
     supportedAlgorithmIDs: [-7],
+    // Asked for now or never: the phone keeps the trade key under a secret of this passkey.
+    extensions: { prf: {} } as never,
     authenticatorSelection: { residentKey: "required", userVerification: "required" },
   });
 }
