@@ -2,7 +2,6 @@
 // command it declared and nothing more; the platform asks the owner before anything happens.
 import { Button } from "@sunshine/kit/button";
 import { Slider } from "@sunshine/kit/slider";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@sunshine/kit/table";
 import { cn } from "@sunshine/kit/utils";
 import {
   COMPONENTS,
@@ -17,14 +16,17 @@ import { defineCatalog, type Spec } from "@json-render/core";
 import { defineRegistry, JSONUIProvider, Renderer } from "@json-render/react";
 import { schema } from "@json-render/react/schema";
 import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
-import { money, tone } from "@/words";
+import { tone } from "@/words";
+import { FigureOf, FundsOf } from "./areas";
 import { axes, Chart, type Colour } from "./charts";
+import { Label, Pick, Warn } from "./frame";
 
-type Command = (name: string, value?: string | number | null) => void;
+type Value = string | number;
 interface Given {
   data: StrategyPage;
   manifest: StrategyManifest;
-  command: Command;
+  command: (name: string) => void;
+  change: (param: string, value: Value) => void;
   readOnly: boolean;
   days: number;
   setDays: (days: number) => void;
@@ -39,51 +41,52 @@ const text = (v: unknown): string => {
 };
 const list = (v: unknown): any[] => (Array.isArray(v) ? v : []);
 const Quiet = ({ children }: { children: ReactNode }) => (
-  <p className="py-6 text-center text-sm text-muted-foreground">{children}</p>
+  <p className="px-5 py-1.5 text-[0.9375rem] leading-6 text-dim">{children}</p>
 );
 
 const PARTS: Record<ComponentName, (p: Of<ComponentName>) => ReactNode> = {
-  Stack: ({ children }) => <div className="flex flex-col">{children}</div>,
+  Funds: () => <Having />,
+  Stack: ({ children }) => <div>{children}</div>,
   Row: ({ children }) => (
-    <div className="grid grid-cols-2 gap-x-6 gap-y-4 sm:flex sm:flex-wrap sm:gap-x-10">
+    <div className="flex flex-wrap gap-x-10 gap-y-3 px-5 py-2 [&:has(>button)]:gap-2">
       {children}
     </div>
   ),
   Section: ({ props, children }) => (
-    <section className="flex flex-col gap-3 border-b px-4 py-4 last:border-b-0 md:px-6">
-      <h2 className="text-xs font-medium text-muted-foreground">{props.title}</h2>
+    <section>
+      <Label>{props.title}</Label>
       {children}
     </section>
   ),
-  Text: ({ props }) => <p className="text-sm leading-6 whitespace-pre-wrap">{text(props.text)}</p>,
+  Text: ({ props }) => (
+    <p className="px-5 py-1.5 text-[0.9375rem] leading-6 whitespace-pre-wrap">{text(props.text)}</p>
+  ),
   Alert: ({ props }) =>
     props.text ? (
-      <p role="status" className="rounded-lg border bg-warning/10 px-3 py-2 text-sm text-warning">
-        {text(props.text)}
-      </p>
+      <div className="pt-4">
+        <Warn>{text(props.text)}</Warn>
+      </div>
     ) : null,
   Metric: ({ props }) => (
-    <div className="flex flex-col gap-1">
-      <span className="text-xs text-muted-foreground">{props.label}</span>
+    <div className="flex flex-col">
+      <span className="text-[0.8125rem] text-muted-foreground">{props.label}</span>
       <span
         className={cn(
-          "text-lg font-medium tabular-nums",
+          "text-[1.0625rem] leading-7 tabular-nums",
           props.tone === "sign" && tone(props.value),
         )}
       >
-        {props.tone === "sign" && typeof props.value === "number"
-          ? money(props.value)
-          : text(props.value)}
+        {text(props.value)}
       </span>
     </div>
   ),
   Status: ({ props }) => (
-    <div className="flex min-h-9 items-center justify-between gap-4 text-sm">
+    <div className="flex min-h-11 items-center justify-between gap-4 px-5 text-[0.9375rem]">
       <span className="text-muted-foreground">{props.label}</span>
       <span>{text(props.value)}</span>
     </div>
   ),
-  LineChart: ({ props }) => <Line metric={props.metric} />,
+  LineChart: ({ props }) => <Line metric={props.metric} unit={props.unit ?? ""} />,
   CandleChart: ({ props }) => <Candles title={props.title} data={list(props.data)} />,
   Heatmap: ({ props }) => (
     <Heat title={props.title} x={list(props.x)} y={list(props.y)} data={list(props.data)} />
@@ -147,116 +150,112 @@ export function StrategyUI(p: Given) {
   );
 }
 
+function Having() {
+  const { data } = useGiven();
+  return <FundsOf s={data.strategy!} hue={["bg-info", "text-info"]} />;
+}
+
 function Press({ name }: { name: string }) {
   const { manifest, command, readOnly } = useGiven();
   const c = PLATFORM_COMMANDS[name] ?? manifest.commands[name];
   if (readOnly || !c) return null;
   return (
-    <Button
-      size="sm"
-      className="w-fit"
-      variant={c.danger ? "destructive" : "outline"}
-      onClick={() => command(name)}
-    >
+    <Button variant={c.danger ? "destructive" : "secondary"} onClick={() => command(name)}>
       {c.label}
     </Button>
   );
 }
 
+/** A range of few steps is a list as well; one of many is a slider. */
+function steps({ min, max, step = 1 }: Param): number[] | null {
+  if (min === undefined || max === undefined) return null;
+  const n = Math.round((max - min) / step) + 1;
+  const digits = String(step).split(".")[1]?.length ?? 0;
+  return n > 100 ? null : Array.from({ length: n }, (_, i) => +(min + i * step).toFixed(digits));
+}
+
 function Setting({ name }: { name: string }) {
-  const { data, manifest, command, readOnly } = useGiven();
+  const { data, manifest, change, readOnly } = useGiven();
   const p = manifest.params[name]!;
-  const value = data.strategy!.params[name];
+  const was = data.strategy!.params[name]!;
+  const choices = p.options ?? steps(p);
+  const [held, setHeld] = useState<number | null>(null);
+  const fixed = readOnly || (!choices && (p.min === undefined || p.max === undefined));
   return (
-    <div className="flex min-h-9 flex-wrap items-center justify-between gap-x-4 gap-y-1">
-      <span className="text-sm">{p.label}</span>
-      {readOnly || (!p.options && (p.min === undefined || p.max === undefined)) ? (
-        <span className="text-sm tabular-nums">
-          {value}
+    <div className="flex min-h-[3.25rem] items-center justify-between gap-4 py-1.5 pr-4 pl-5 text-[0.9375rem]">
+      <span>{p.label}</span>
+      {fixed ? (
+        <span className="text-muted-foreground tabular-nums">
+          {was}
           {p.unit}
         </span>
-      ) : p.options ? (
-        <div role="group" aria-label={p.label} className="flex flex-wrap gap-1">
-          {p.options.map((o) => (
-            <Button
-              key={o}
-              size="sm"
-              variant={o === value ? "secondary" : "ghost"}
-              aria-pressed={o === value}
-              className="tabular-nums"
-              onClick={() => o !== value && command(name, o)}
-            >
-              {o}
-              {p.unit}
-            </Button>
-          ))}
-        </div>
+      ) : choices ? (
+        <Pick
+          label={p.label}
+          value={was}
+          items={choices.map((v) => [v, `${v}${p.unit}`] as const)}
+          set={(v) => change(name, v)}
+        />
       ) : (
-        <Range key={value} p={p} value={Number(value)} set={(v) => command(name, v)} />
+        <span className="flex w-44 items-center gap-3">
+          <Slider
+            aria-label={p.label}
+            value={[held ?? Number(was)]}
+            min={p.min}
+            max={p.max}
+            step={p.step ?? 1}
+            onValueChange={(v) => setHeld([v].flat()[0]!)}
+            onValueCommitted={(v) => {
+              setHeld(null);
+              change(name, [v].flat()[0]!);
+            }}
+          />
+          <span className="w-12 shrink-0 text-right text-sm tabular-nums">
+            {held ?? was}
+            {p.unit}
+          </span>
+        </span>
       )}
     </div>
   );
 }
 
-function Range({ p, value, set }: { p: Param; value: number; set: (v: number) => void }) {
-  const [at, setAt] = useState(value);
-  return (
-    <div className="flex w-full max-w-xs items-center gap-3">
-      <Slider
-        aria-label={p.label}
-        value={[at]}
-        min={p.min}
-        max={p.max}
-        step={p.step ?? 1}
-        onValueChange={(v) => setAt(Array.isArray(v) ? v[0] : (v as number))}
-      />
-      <span className="w-14 shrink-0 text-right text-sm tabular-nums">
-        {at}
-        {p.unit}
-      </span>
-      <Button size="sm" variant="outline" disabled={at === value} onClick={() => set(at)}>
-        改
-      </Button>
-    </div>
-  );
-}
-
+/** Each row in two lines: its first cell and its last side by side, the others named beneath. */
 function Rows({ columns, rows }: { columns: string[]; rows: unknown[] }) {
   if (!rows.length) return <Quiet>现在没有</Quiet>;
   return (
-    <Table>
-      <TableHeader>
-        <TableRow>
-          {columns.map((c, i) => (
-            <TableHead key={c} className={i ? "px-1.5! text-right! sm:px-2!" : "pl-0!"}>
-              {c}
-            </TableHead>
-          ))}
-        </TableRow>
-      </TableHeader>
-      <TableBody>
-        {rows.slice(0, 100).map((r, k) => (
+    <ul>
+      {rows.slice(0, 100).map((r, k) => {
+        const cells = list(r).map(text);
+        const [first, ...rest] = cells;
+        const last = rest.pop();
+        // Words at the end are read, figures are compared: the first go beneath, whole.
+        const words = columns.length === 2 && (last ?? "").length > 14;
+        return (
           // Rows are the strategy's list in its own order and have no id.
           // oxlint-disable-next-line react/no-array-index-key
-          <TableRow key={k}>
-            {list(r).map((v, i) => (
-              // oxlint-disable-next-line react/no-array-index-key
-              <TableCell
-                key={i}
-                className={cn(
-                  "tabular-nums",
-                  i
-                    ? "px-1.5! text-right whitespace-normal! sm:px-2!"
-                    : "min-w-24 pl-0! wrap-anywhere whitespace-normal!",
-                )}
-              >
-                {text(v)}
-              </TableCell>
-            ))}
-          </TableRow>
-        ))}
-      </TableBody>
-    </Table>
+          <li key={k} className="flex items-baseline gap-4 px-5 py-2.5">
+            <span className="min-w-0 flex-1">
+              <span className="block text-[0.9375rem] leading-6 wrap-anywhere">{first}</span>
+              <span className="block text-[0.8125rem] leading-5 wrap-anywhere text-muted-foreground tabular-nums">
+                {words
+                  ? last
+                  : rest.map((v, i) => (
+                      <span key={columns[i + 1]} className="mr-3 inline-block">
+                        {columns[i + 1]} {v}
+                      </span>
+                    ))}
+              </span>
+            </span>
+            {!words && last !== undefined && (
+              <span className="max-w-[50%] shrink-0 text-right text-[0.9375rem] leading-6 tabular-nums">
+                {last}
+              </span>
+            )}
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
@@ -264,72 +263,21 @@ const day = (at: string | number) => {
   const d = new Date(at);
   return `${d.getMonth() + 1}/${d.getDate()}`;
 };
-const clock = (at: string | number) =>
-  `${day(at)} ${new Date(at).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}`;
 
-function Line({ metric }: { metric: string }) {
-  const { data, manifest, days, setDays } = useGiven();
-  const m = manifest.metrics[metric]!;
+function Line({ metric, unit }: { metric: string; unit: string }) {
+  const { data, days, setDays } = useGiven();
   const s = data.metrics[metric];
-  const make = useMemo(
-    () => (c: Colour) => {
-      if (!s) return {};
-      const a = axes(c, []);
-      const dollars = m.unit === "$";
-      const short = Date.parse(s.at.at(-1)!) - Date.parse(s.at[0]!) < 2 * 86_400_000;
-      return {
-        ...a,
-        xAxis: {
-          ...a.xAxis,
-          type: "time",
-          data: undefined,
-          axisLabel: {
-            ...a.xAxis.axisLabel,
-            formatter: (v: number) => (short ? clock(v).split(" ")[1] : day(v)),
-          },
-        },
-        series: [
-          {
-            type: "line",
-            name: m.label,
-            data: s.at.map((at, i) => [at, s.value[i]]),
-            showSymbol: s.at.length < 3,
-            lineStyle: { width: 1.75, color: c("info") },
-            itemStyle: { color: c("info") },
-            tooltip: { valueFormatter: (v: number) => (dollars ? money(v) : `${v}${m.unit}`) },
-            // Where another version took over.
-            markLine: {
-              silent: true,
-              symbol: "none",
-              lineStyle: { color: c("muted-foreground"), type: "dashed", width: 1 },
-              label: { color: c("muted-foreground"), fontSize: 11 },
-              data: data.switches
-                .filter((x) => x.at >= s.at[0]! && x.at <= s.at.at(-1)!)
-                .map((x) => ({ xAxis: x.at, label: { formatter: `v${x.version.split("@")[1]}` } })),
-            },
-          },
-        ],
-      };
-    },
-    [s, m, data.switches],
-  );
+  if (!s?.at.length) return <Quiet>还没有数据</Quiet>;
+  const version = (at: number) => {
+    const from = data.switches.findLast((x) => Date.parse(x.at) <= at) ?? data.switches[0];
+    return `v${(from?.version ?? data.strategy!.version).split("@")[1]}`;
+  };
   return (
-    <div className="flex flex-col gap-2">
-      {s ? <Chart make={make} height={200} title={m.label} /> : <Quiet>这段时间没有数据</Quiet>}
-      <div role="group" aria-label="时间范围" className="flex justify-end gap-1">
-        {[1, 7, 30, 90].map((d) => (
-          <Button
-            key={d}
-            size="xs"
-            variant={d === days ? "secondary" : "ghost"}
-            aria-pressed={d === days}
-            onClick={() => setDays(d)}
-          >
-            {d} 天
-          </Button>
-        ))}
-      </div>
-    </div>
+    <FigureOf
+      {...{ name: metric, unit, version, at: s.at, value: s.value }}
+      span={days}
+      setSpan={setDays}
+    />
   );
 }
 
@@ -404,14 +352,14 @@ function Heat({
           show: false,
           min: Math.min(...values),
           max: Math.max(...values),
-          inRange: { color: [c("muted"), c("primary")] },
+          inRange: { color: [c("card"), c("info")] },
         },
         series: [
           {
             type: "heatmap",
             data,
             label: { show: true, color: c("foreground"), fontSize: 11 },
-            itemStyle: { borderColor: c("background"), borderWidth: 2, borderRadius: 4 },
+            itemStyle: { borderColor: c("background"), borderWidth: 3, borderRadius: 8 },
           },
         ],
       };

@@ -33,10 +33,19 @@ const Signed = z.discriminatedUnion("kind", [
     ...base,
     kind: z.literal("add_key"),
     target: id,
-    name: label,
+    /** Empty when the owner gave none: the engine then finds one. */
+    name: z.string().trim().max(40),
     role: z.enum(["trade", "read"]),
     venue: name,
     signed_at: z.iso.datetime({ precision: 3 }),
+  }),
+  z.strictObject({
+    ...base,
+    kind: z.literal("set_params"),
+    target: name,
+    params: z
+      .record(z.string().max(40), z.union([z.string().max(80), z.number()]))
+      .refine((p) => Object.keys(p).length > 0),
   }),
   z.strictObject({ ...base, kind: z.literal("set_keys"), target: name, keys: Keys }),
   z.strictObject({ ...base, kind: z.literal("add_agent"), target: name }),
@@ -48,7 +57,7 @@ const Plain = z.discriminatedUnion("kind", [
   z.strictObject({ ...base, kind: z.literal("ban"), target: name }),
   z.strictObject({ ...base, kind: z.literal("stop"), target: z.literal("engine") }),
   z.strictObject({ ...base, kind: z.literal("rename"), target: name, name: label }),
-  z.strictObject({ ...base, kind: z.literal("remove_key"), target: id }),
+  z.strictObject({ ...base, kind: z.literal("remove_key"), target: name }),
   z.strictObject({ ...base, kind: z.literal("remove_agent"), target: name }),
   z.strictObject({ ...base, kind: z.literal("remove_viewer"), target: name }),
 ]);
@@ -86,8 +95,8 @@ const PLAIN: ReadonlySet<RequestKind> = new Set([
   "remove_agent",
   "remove_viewer",
 ]);
-/** Asked on the signing page, where keys are typed and opened, with something sealed for the engine. */
-export const ON_THE_SIGNING_PAGE: ReadonlySet<RequestKind> = new Set(["sign_order", "add_key"]);
+/** These carry something the phone sealed for the engine: a signed order or a key. */
+export const SEALED: ReadonlySet<RequestKind> = new Set(["sign_order", "add_key"]);
 export const needsPasskey = (kind: RequestKind): boolean => !PLAIN.has(kind);
 
 export const Assertion = z.strictObject({

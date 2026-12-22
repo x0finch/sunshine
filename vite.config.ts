@@ -7,7 +7,7 @@ export default defineConfig({
       "**/routeTree.gen.ts",
       "apps/engine/**",
       "packages/kit/src/ui/**",
-      "packages/kit/src/hooks/**",
+      "apps/console/src/glass/**",
     ],
     options: { typeAware: true, typeCheck: true },
     rules: {
@@ -15,7 +15,7 @@ export default defineConfig({
     },
     overrides: [
       {
-        files: ["apps/console/**", "apps/sign/**", "packages/kit/**"],
+        files: ["apps/console/**", "packages/kit/**"],
         plugins: ["react"],
       },
       {
@@ -39,8 +39,9 @@ export default defineConfig({
       "**/*.md",
       "**/routeTree.gen.ts",
 
-      // shadcn/ui's own files, kept as they come.
+      // Others' files, kept as they come: shadcn/ui's, and the glass (apps/console/src/glass/LICENSE).
       "packages/kit/src/ui/**",
+      "apps/console/src/glass/**",
       "packages/kit/src/*.css",
     ],
   },

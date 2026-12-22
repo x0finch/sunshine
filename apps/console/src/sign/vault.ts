@@ -8,12 +8,6 @@ import type { TradeKey } from "./algorithms.ts";
 import { stretch } from "./seal.ts";
 
 const SALT = utf8("sunshine trade key 1");
-/** The key and the engine it is used with, fixed together when the key was added. */
-export interface Opened {
-  key: TradeKey;
-  engine: string;
-}
-
 export class NoPrf extends Error {}
 
 /** One fingerprint: the passkey signs `challenge` and gives out the secret the keys are under. */
@@ -56,7 +50,7 @@ const purpose = (id: string) => `sunshine trade key ${id}`;
 
 export async function lock(
   id: string,
-  opened: Opened,
+  key: TradeKey,
   secret: ArrayBuffer | null,
   credential: string,
 ): Promise<Locked> {
@@ -65,17 +59,17 @@ export async function lock(
   const data = await crypto.subtle.encrypt(
     { name: "AES-GCM", iv, additionalData: utf8(id) },
     await stretch(secret, purpose(id), ["encrypt"]),
-    utf8(JSON.stringify(opened)),
+    utf8(JSON.stringify(key)),
   );
   return { credential, iv: toBase64Url(iv), data: toBase64Url(new Uint8Array(data)) };
 }
 
-export async function open(id: string, k: Locked, secret: ArrayBuffer | null): Promise<Opened> {
+export async function open(id: string, k: Locked, secret: ArrayBuffer | null): Promise<TradeKey> {
   if (secret === null) throw new NoPrf();
   const plain = await crypto.subtle.decrypt(
     { name: "AES-GCM", iv: fromBase64Url(k.iv), additionalData: utf8(id) },
     await stretch(secret, purpose(id), ["decrypt"]),
     fromBase64Url(k.data),
   );
-  return JSON.parse(new TextDecoder().decode(plain)) as Opened;
+  return JSON.parse(new TextDecoder().decode(plain)) as TradeKey;
 }

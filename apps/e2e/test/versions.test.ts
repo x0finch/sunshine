@@ -40,7 +40,7 @@ it("a change in the last lines is in sight as well when the page opens", async (
   await d.owner.link(/只改最后一行/);
   const change = d.owner.page.locator("[data-change]").first();
   await change.waitFor();
-  const bar = d.owner.page.getByRole("button", { name: "拒绝" });
+  const bar = d.owner.page.getByRole("button", { name: "批准并切换" });
   const bottom = async (l: typeof change) => (await l.boundingBox())!;
   await expect.poll(async () => (await bottom(change)).y + 20 < (await bottom(bar)).y).toBe(true);
 });
@@ -48,12 +48,12 @@ it("a change in the last lines is in sight as well when the page opens", async (
 it("a version rejected stays out, and needs no passkey", async () => {
   await d.owner.go("/versions/call-buyer@3");
   await d.owner.finger(false);
-  await d.owner.done("拒绝", "拒绝");
+  await d.owner.chosen("拒绝这个版本", "拒绝");
   await d.owner.sees("已拒绝");
   await d.owner.finger(true);
   expect(await d.owner.page.getByRole("button", { name: "批准并切换" }).count()).toBe(0);
   await d.owner.go("/orders");
-  await d.owner.page.getByRole("navigation", { name: "位置" }).waitFor();
+  await d.owner.page.getByRole("navigation", { name: "主导航" }).waitFor();
   expect(await d.owner.page.getByText("只改最后一行").count()).toBe(0);
 });
 
@@ -76,14 +76,14 @@ it("a version rolls back with a position open, and a bad one is banned for good"
   await d.owner.approve("call-buyer@5");
   await d.owner.go("/strategies/call-buyer");
   await d.owner.sees("持仓中", 60);
-  await d.owner.tab("历史");
-  await d.owner.link(/^v1/);
+  await d.owner.menu("历史版本");
+  await d.owner.link(/第 1 版/);
   await d.owner.done(/回退到/, "回退");
   await d.owner.go("/strategies/call-buyer");
   await d.owner.sees("运行中", 60);
   await d.owner.sees("持仓中");
   await d.owner.go("/versions/call-buyer@5");
-  await d.owner.confirm("禁用", "禁用");
+  await d.owner.chosen("禁用这个版本", "禁用");
   await d.owner.sees("已禁用");
   expect(await d.owner.page.getByRole("button", { name: /回退到/ }).count()).toBe(0);
 });

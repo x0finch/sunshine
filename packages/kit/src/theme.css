@@ -21,38 +21,28 @@
   --color-muted: var(--muted); --color-muted-foreground: var(--muted-foreground);
   --color-accent: var(--accent); --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive); --color-border: var(--border); --color-input: var(--input); --color-ring: var(--ring);
+  --color-title: var(--title); --color-dim: var(--dim); --color-faint: var(--faint); --color-glass: var(--glass); --color-new: var(--new);
   --color-success: var(--success); --color-warning: var(--warning); --color-info: var(--info);
   --color-gain: var(--gain); --color-loss: var(--loss);
-  --color-sidebar: var(--sidebar); --color-sidebar-foreground: var(--sidebar-foreground);
-  --color-sidebar-accent: var(--sidebar-accent); --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
-  --color-sidebar-border: var(--sidebar-border); --color-sidebar-ring: var(--sidebar-ring);
 }
-:root { --radius: 1rem; }
-/* The only place a colour is written. Three looks; every page uses their names. */
-:root,
-[data-look="graphite"] {
-  --background: #111112; --foreground: #eeeeef; --card: #161617; --card-foreground: #eeeeef; --popover: #1b1b1d; --popover-foreground: #eeeeef;
-  --primary: #5e6ad2; --primary-foreground: #ffffff; --secondary: #222224; --secondary-foreground: #eeeeef;
-  --muted: #1e1e20; --muted-foreground: #9b9ba1; --accent: #222224; --accent-foreground: #eeeeef;
-  --destructive: #f0716a; --border: #242427; --input: #2c2c30; --ring: #7d87e0;
-  --success: #4cb782; --warning: #e8b43c; --info: #7d87e0; --gain: #4cb782; --loss: #f0716a;
-  --sidebar: #09090a; --sidebar-foreground: #b4b4ba; --sidebar-accent: #1b1b1d; --sidebar-accent-foreground: #eeeeef; --sidebar-border: #1e1e20; --sidebar-ring: #7d87e0;
-}
-[data-look="midnight"] {
-  --background: #0f1011; --foreground: #f7f8f8; --card: #141516; --card-foreground: #f7f8f8; --popover: #18191a; --popover-foreground: #f7f8f8;
-  --primary: #5e6ad2; --primary-foreground: #ffffff; --secondary: #1f2126; --secondary-foreground: #f7f8f8;
-  --muted: #191a1d; --muted-foreground: #8f949d; --accent: #1f2126; --accent-foreground: #f7f8f8;
-  --destructive: #eb6b68; --border: #23252a; --input: #2b2d33; --ring: #828fff;
-  --success: #3fb96a; --warning: #e2b23a; --info: #828fff; --gain: #3fb96a; --loss: #eb6b68;
-  --sidebar: #010102; --sidebar-foreground: #a9aeb8; --sidebar-accent: #18191c; --sidebar-accent-foreground: #f7f8f8; --sidebar-border: #1b1c20; --sidebar-ring: #828fff;
+:root { --radius: 1rem; --top: max(env(safe-area-inset-top), 14px); --low: max(env(safe-area-inset-bottom), 22px); }
+/* The only place a colour is written. The dark values were measured in Linear's own app; every page uses their names.
+   The second and third coin differ in brightness too, for who confuses red and green. */
+:root {
+  --background: #0f0f0f; --foreground: #e2e2e2; --title: #ffffff; --card: #1e1e1e; --card-foreground: #e2e2e2; --popover: #1f1f20; --popover-foreground: #e2e2e2;
+  --primary: #5e6ad2; --primary-foreground: #ffffff; --secondary: #2c2c2d; --secondary-foreground: #ffffff;
+  --muted: #1e1e1e; --muted-foreground: #909090; --dim: #6e6e6e; --faint: #565656; --accent: #ffffff0d; --accent-foreground: #ffffff;
+  --destructive: #ea5a5a; --border: #2a2a2a; --input: #2a2a2a; --ring: #7d87e0; --glass: #1e1e1f; --new: #0a85ff;
+  --success: #4cb782; --warning: #e0a83a; --info: #7d87e0; --gain: #4cb782; --loss: #ea5a5a;
+  --coin-1: var(--info); --coin-2: #5fb8a8; --coin-3: #b8587c;
 }
 [data-look="light"] {
-  --background: #ffffff; --foreground: #1b1b1d; --card: #fafafa; --card-foreground: #1b1b1d; --popover: #ffffff; --popover-foreground: #1b1b1d;
-  --primary: #5e6ad2; --primary-foreground: #ffffff; --secondary: #efeff1; --secondary-foreground: #1b1b1d;
-  --muted: #f3f3f5; --muted-foreground: #65656c; --accent: #efeff1; --accent-foreground: #1b1b1d;
-  --destructive: #c83c35; --border: #e6e6e9; --input: #dcdce0; --ring: #5e6ad2;
+  --background: #ffffff; --foreground: #232326; --title: #0f0f10; --card: #f3f3f5; --card-foreground: #232326; --popover: #ffffff; --popover-foreground: #232326;
+  --primary: #5e6ad2; --primary-foreground: #ffffff; --secondary: #e5e5e8; --secondary-foreground: #0f0f10;
+  --muted: #f3f3f5; --muted-foreground: #68686e; --dim: #85858b; --faint: #9c9ca2; --accent: #0000000a; --accent-foreground: #0f0f10;
+  --destructive: #c83c35; --border: #e6e6e9; --input: #dcdce0; --ring: #5e6ad2; --glass: #f7f7f8; --new: #0a6fe0;
   --success: #1f7f4f; --warning: #96690a; --info: #5e6ad2; --gain: #1f7f4f; --loss: #c83c35;
-  --sidebar: #f5f5f6; --sidebar-foreground: #515157; --sidebar-accent: #e8e8eb; --sidebar-accent-foreground: #1b1b1d; --sidebar-border: #e6e6e9; --sidebar-ring: #5e6ad2;
+  --coin-1: var(--info); --coin-2: #3fa08f; --coin-3: #a8436b;
 }
 /* Code, in the few functional colours there are. The names are the ones shiki writes. */
 :root {
@@ -64,7 +54,7 @@ html:not(.dark) { color-scheme: light; }
 html.dark { color-scheme: dark; }
 @layer base {
   * { @apply border-border outline-ring/50; }
-  body { @apply bg-sidebar text-foreground font-sans antialiased; font-feature-settings: "cv11", "ss03"; overflow-x: clip; }
+  body { @apply bg-background text-foreground font-sans antialiased; font-feature-settings: "cv11", "ss03"; overflow-x: clip; }
   button:not(:disabled), [role="button"] { cursor: pointer; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }

@@ -1,0 +1,149 @@
+import { Button } from "@sunshine/kit/button";
+import { Drawer } from "@sunshine/kit/drawer";
+import { cn } from "@sunshine/kit/utils";
+import { Fingerprint, type LucideIcon } from "lucide-react";
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { floats, Pane } from "./glass";
+
+/** iOS lays its keyboard over what is fixed at the lower edge: how much of it is covered now. */
+function useKeyboard(open: boolean) {
+  useEffect(() => {
+    const seen = window.visualViewport;
+    if (!open || !seen) return;
+    const root = document.documentElement;
+    const measure = () => {
+      const under = Math.max(0, innerHeight - seen.height - seen.offsetTop);
+      root.style.setProperty("--keyboard", `${under}px`);
+    };
+    measure();
+    seen.addEventListener("resize", measure);
+    seen.addEventListener("scroll", measure);
+    return () => {
+      seen.removeEventListener("resize", measure);
+      seen.removeEventListener("scroll", measure);
+      root.style.removeProperty("--keyboard");
+    };
+  }, [open]);
+}
+
+/** Set where a page has already let go of a sheet that is still on its way down. */
+const Leaving = createContext<(() => void) | null>(null);
+/** Keeps a sheet that a page shows or leaves out, until it has gone down. */
+export function Sheets({ children }: { children: ReactNode }) {
+  const [kept, keep] = useState(children);
+  if (children && children !== kept) keep(children);
+  return <Leaving value={children ? null : () => keep(null)}>{kept}</Leaving>;
+}
+
+interface Sheet {
+  open: boolean;
+  /** Left out where only a button of its own may close it. */
+  onClose?: () => void;
+  title: string;
+  /** What is done rarely, beside the title. */
+  beside?: ReactNode;
+  children?: ReactNode;
+  /** What to do, under the words that scroll. */
+  foot?: ReactNode;
+}
+/** The one way a page asks something or shows more of it: glass that rises from the lower edge, and
+ * goes back when pulled down. */
+export function Sheet(p: Sheet) {
+  const leaving = useContext(Leaving);
+  const open = p.open && !leaving;
+  // Going down it still says what it said.
+  const [said, say] = useState(p);
+  if (open && said !== p) say(p);
+  const it = open ? p : said;
+  useKeyboard(open);
+  return (
+    <Drawer.Root
+      open={open}
+      onOpenChange={(o) => !o && p.onClose?.()}
+      onOpenChangeComplete={(o) => !o && leaving?.()}
+      disablePointerDismissal={!it.onClose}
+    >
+      <Drawer.Portal>
+        <Drawer.Backdrop className="sheet-dim" />
+        <Drawer.Viewport>
+          <Drawer.Popup data-glass-host="" className={cn("sheet", floats)}>
+            <Pane />
+            <div className="relative flex min-h-0 flex-col">
+              {it.onClose && (
+                <i
+                  aria-hidden
+                  className="absolute top-1.5 left-1/2 h-1 w-15 -translate-x-1/2 rounded-full bg-title/25"
+                />
+              )}
+              <div className="flex items-start gap-2.5 pt-7 pr-5 pb-1 pl-6">
+                <Drawer.Title className="flex-1 text-[1.0625rem] leading-snug font-semibold wrap-anywhere text-title">
+                  {it.title}
+                </Drawer.Title>
+                {it.beside}
+              </div>
+              {it.children && (
+                <div className="min-h-0 overflow-y-auto overscroll-contain px-6 pt-3 pb-1 text-[0.9375rem]">
+                  {it.children}
+                </div>
+              )}
+              <div className="flex flex-col gap-2.5 px-4 pt-6 pb-[max(1rem,env(safe-area-inset-bottom)-0.5rem)] empty:p-0 empty:pb-[max(1.5rem,env(safe-area-inset-bottom)-0.5rem)]">
+                {it.foot}
+              </div>
+            </div>
+          </Drawer.Popup>
+        </Drawer.Viewport>
+      </Drawer.Portal>
+    </Drawer.Root>
+  );
+}
+
+/** One of the few things beside a sheet's title. */
+export const Aside = (p: {
+  icon: LucideIcon;
+  label: string;
+  danger?: boolean;
+  onClick: () => void;
+}) => (
+  <button
+    type="button"
+    aria-label={p.label}
+    onClick={p.onClick}
+    className={cn(
+      "-mt-2 flex size-10 shrink-0 items-center justify-center rounded-full bg-secondary outline-none focus-visible:ring-2 focus-visible:ring-ring",
+      p.danger ? "text-loss" : "text-title",
+    )}
+  >
+    <p.icon className="size-[1.125rem]" />
+  </button>
+);
+
+/** A button at the foot of a sheet. The fingerprint stands on what the passkey signs. */
+export function Do(p: {
+  children: ReactNode;
+  onClick?: () => void;
+  form?: string;
+  second?: boolean;
+  danger?: boolean;
+  signs?: boolean;
+  disabled?: boolean;
+}) {
+  return (
+    <Button
+      type={p.form ? "submit" : "button"}
+      form={p.form}
+      variant={p.second ? "secondary" : p.danger ? "destructive" : "default"}
+      disabled={p.disabled}
+      onClick={p.onClick}
+      className="h-13! text-base!"
+    >
+      {p.signs && <Fingerprint className="size-[1.1875rem]!" />}
+      {p.children}
+    </Button>
+  );
+}
+/** Why it did not work, or cannot. */
+export const Why = ({ children }: { children: ReactNode }) => (
+  <p role="alert" className="px-4 pb-1 text-center text-sm text-warning">
+    {children}
+  </p>
+);

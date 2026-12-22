@@ -1,6 +1,5 @@
 import { expect, it } from "vite-plus/test";
 import { drill } from "../src/drill.ts";
-import { SIGN } from "../src/stack.ts";
 
 const d = drill((d) => d.trading());
 
@@ -8,7 +7,7 @@ it("an order is read, signed on the phone and fills, and is sent once", async ()
   const id = await d.next();
   await d.owner.go(`/orders/${id}`);
   await d.owner.toSign(id);
-  await d.owner.sees("签名的内容");
+  await d.owner.sees("真正签名的内容");
   await d.shot(d.owner, "phone-sign");
   await d.owner.press("签名并发送");
   await d.owner.status("已成交");
@@ -32,10 +31,10 @@ it("an order rejected on its page is never sent, and needs no passkey", async ()
   const { sent } = await d.s.okx();
   await d.owner.go(`/orders/${id}`);
   await d.owner.finger(false);
-  await d.owner.done("拒绝", "拒绝");
-  await d.owner.status("你拒绝了这张单");
+  await d.owner.chosen("拒绝这张单", "拒绝");
+  await d.owner.status("已拒绝");
   await d.owner.finger(true);
-  await d.owner.page.goto(`${SIGN}/#${id}`);
+  await d.owner.go(`/orders/${id}?sign=true`);
   await d.owner.sees("这张单已拒绝，不能再签名");
   expect(await d.owner.page.getByRole("button", { name: "签名并发送" }).count()).toBe(0);
   expect((await d.s.okx()).sent).toBe(sent);
@@ -47,7 +46,7 @@ it("no answer from the exchange: it looks, does not send again, then asks for a 
   await d.owner.sign(id);
   await d.owner.status("只查询，不重发");
   await d.shot(d.owner, "phone-checking");
-  await d.owner.page.getByRole("link", { name: "再签一次" }).waitFor({ timeout: 60_000 });
+  await d.owner.page.getByRole("button", { name: "再签一次" }).waitFor({ timeout: 60_000 });
   expect((await d.s.okx({ mode: "fill" })).sent).toBe(sent + 1);
   await d.owner.sign(id);
   await d.owner.status("已成交");
@@ -80,11 +79,11 @@ it("with the engine gone nothing can be signed, and a command says what will bec
   const sign = d.owner.page.getByRole("button", { name: "签名并发送" });
   expect(await sign.isDisabled()).toBe(true);
   await d.owner.go("/strategies/call-buyer");
-  await d.owner.press("暂停开仓");
+  await d.owner.menu("暂停开仓");
   await d.owner.status("分钟内恢复就生效");
   await d.owner.press("取消");
   d.s.startEngine();
-  await d.owner.page.goto(`${SIGN}/#${id}`);
+  await d.owner.go(`/orders/${id}?sign=true`);
   await expect.poll(() => sign.isEnabled(), { timeout: 60_000 }).toBe(true);
   expect((await d.s.okx()).sent).toBe(sent);
 });
@@ -100,12 +99,15 @@ it("signed as the engine died, it is not offered to be signed again until the en
   await d.owner.status("不要再签", 60);
   await d.owner.go(`/orders/${id}`);
   await d.owner.status("已签名，引擎还没有回复");
-  expect(await d.owner.page.getByRole("link", { name: "签名下单" }).count()).toBe(0);
-  expect(await d.owner.page.getByRole("button", { name: "拒绝" }).count()).toBe(0);
+  expect(await d.owner.page.getByRole("button", { name: "签名下单" }).count()).toBe(0);
+  expect(await d.owner.page.getByRole("button", { name: "再签一次" }).count()).toBe(0);
+  await d.owner.press("更多");
+  await d.owner.page.getByRole("menuitem", { name: "看策略" }).waitFor();
+  expect(await d.owner.page.getByRole("menuitem", { name: "拒绝这张单" }).count()).toBe(0);
   await d.shot(d.owner, "phone-signed-unanswered");
   // It never had it, and the signature is too old by now: the order can be signed after all.
   d.s.startEngine();
-  await d.owner.page.getByRole("link", { name: "签名下单" }).waitFor({ timeout: 60_000 });
+  await d.owner.page.getByRole("button", { name: "签名下单" }).waitFor({ timeout: 60_000 });
   expect((await d.s.okx()).sent).toBe(sent);
 });
 
@@ -125,49 +127,56 @@ it("stopped, nothing is sent; stopping needs no passkey and going on does", asyn
   const id = await d.next();
   const { sent } = await d.s.okx();
   await d.owner.finger(false);
-  await d.owner.press("切换侧栏");
-  await d.owner.confirm("紧急停止", "停止");
+  await d.owner.go("/");
+  await d.owner.menu("紧急停止");
   await d.owner.sees("已紧急停止");
   await d.owner.finger(true);
   await d.owner.go("/");
   await d.owner.status("紧急停止中");
-  await d.owner.toSign(id);
+  await d.owner.sees("暂停中策略");
+  await d.owner.go(`/orders/${id}?sign=true`);
   await d.owner.status("解除后才能签名");
   expect(await d.owner.page.getByRole("button", { name: "签名并发送" }).isDisabled()).toBe(true);
   expect((await d.s.okx()).sent).toBe(sent);
-  // The way back stands where the stop is said.
+  // What says so is the way back.
   await d.owner.go("/orders");
-  await d.owner.press("解除");
+  await d.owner.press("紧急停止中");
   await d.owner.page.getByRole("dialog").getByRole("button", { name: "解除" }).click();
   await d.owner.sees("已解除紧急停止");
+  // Twice more from one and the same page.
+  for (let i = 0; i < 2; i++) {
+    await d.owner.press("总览");
+    await d.owner.menu("紧急停止");
+    await d.owner.status("紧急停止中");
+    await d.owner.done("紧急停止中", "解除");
+    await d.owner.sees("运行中策略");
+  }
 });
 
 it("stopped while the engine is away, it stands still as soon as it is back", async () => {
   await d.s.kill("engine");
   await d.owner.go("/");
   await d.owner.status("引擎离线", 60);
-  await d.owner.press("切换侧栏");
-  await d.owner.press("紧急停止");
+  await d.owner.menu("紧急停止");
   await d.owner.status("它一恢复就会停住");
-  await d.owner.page.getByRole("dialog").getByRole("button", { name: "停止" }).last().click();
   await d.owner.press("不等了");
   await d.owner.go("/");
   await d.owner.status("已按下紧急停止");
   d.s.startEngine();
   await d.owner.status("紧急停止中");
-  await d.owner.press("解除");
+  await d.owner.press("紧急停止中");
   await d.owner.page.getByRole("dialog").getByRole("button", { name: "解除" }).click();
   await d.owner.sees("已解除紧急停止");
 });
 
-it("the exchange says no: the reason is shown and the limit is free again", async () => {
+it("the exchange says no: the reason is shown", async () => {
   await d.owner.sign(await d.next());
   await d.owner.status("已成交");
   await d.owner.go("/strategies/call-buyer");
   await d.owner.done("立即平仓", "确定");
   await d.s.okx({ mode: "no_fill" });
   await d.owner.sign(await d.next());
-  await d.owner.status("没有成交");
+  await d.owner.status("未成交");
   await d.owner.sees("这个价格没有人成交");
   await d.s.okx({ mode: "fill" });
 });

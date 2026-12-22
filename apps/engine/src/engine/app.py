@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
-import hashlib
 import json
 import logging
 from collections.abc import Callable
@@ -103,21 +102,25 @@ class Engine:
         if type_ == "venue":
             gone = self.orders.withdraw(venue=package, why="交易所包换了版本")
             if gone:
-                self.notices.say(f"交易所包换了版本，{gone} 张还没签名的单作废了", page="/orders")
+                self.notices.say(
+                    "order", f"交易所包换了版本，{gone} 张还没签名的单作废了", page="/orders"
+                )
         else:
             self.orders.withdraw(strategy=package, why="策略换了版本")
 
     def _submitted(self, id: str, what: str, author: str, note: str) -> None:
-        self.notices.say(f"{author} 提交了 {what}，等你审核：{note}", page=f"/versions/{id}")
+        self.notices.say(
+            "code", f"{author} 提交了 {what}，等你审核：{note}", page=f"/versions/{id}"
+        )
 
-    def _key_used(self, id: str) -> str:
+    def _key_used(self, id: str, going: set[str]) -> str:
         if names := self.runs.with_key(id):
             return f"{'、'.join(names)} 还在用它，先给它换一把"
         # An open order was made for this trade key; to look one up, any key of its account will do.
         k = self.store.get("exchange_key", id)
         if k is None or k.state == "dead" or not self.orders.needs_key(id):
             return ""
-        if k.data["role"] == "read" and self.keys.another(id):
+        if k.data["role"] == "read" and self.keys.another(id, going):
             return ""
         return "还有订单或持仓要用它查询，等它们结束"
 
@@ -164,8 +167,6 @@ class Engine:
             "engine",
             {
                 "stop": stop.state,
-                "total_limit": str(self.config.total_limit),
-                "held": str(self.orders.held()),
                 "demo": self.config.demo,
                 "seal_key": _b64(self._seal.public()),
                 "version": "3",
@@ -211,11 +212,6 @@ class Engine:
         for n in self.store.all("notice", "pending", "retrying"):
             self.store.move(n, "RESTARTED")
         self.report()
-        # The owner compares this with what the phone shows when the trade key is put in.
-        mark = hashlib.sha256(self._seal.public()).hexdigest()[:16]
-        log.info(
-            "fingerprint of this engine: %s", " ".join(mark[i : i + 4] for i in range(0, 16, 4))
-        )
         self.orders.restarted()
         self.keys.restarted()
         self.runs.restarted()
@@ -253,7 +249,6 @@ class Engine:
             group.create_task(self._keep_syncing())
             group.create_task(self._every(1, self.notices.run_once))
             group.create_task(self._every(1, self.orders.expire))
-            group.create_task(self._every(30, self.orders.settle))
             group.create_task(self._every(300, self.keys.recheck))
             group.create_task(self._every(60, self._beat))
 

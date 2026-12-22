@@ -29,8 +29,8 @@ class Keys:
         self._seal = seal
         self._notices = notices
         self._venue = venue
-        #: Why a key cannot go: what still uses it. Set by the engine.
-        self.used: Callable[[str], str] = lambda id: ""
+        #: Why a key cannot go, with those that go too: what still uses it. Set by the engine.
+        self.used: Callable[[str, set[str]], str] = lambda id, going: ""
         #: Tells the strategies on a key that it changed, and gives their names. Set by the engine.
         self.changed: Callable[[str], list[str]] = lambda id: []
 
@@ -57,7 +57,7 @@ class Keys:
             k = store.create("exchange_key", r["target"], {**data, **blank, "sealed": None})
         found: dict[str, Any] = {}
         try:
-            why = self._taken(k.data["name"], k.id)
+            why = self._taken(k.data["name"], k.id) if k.data["name"] else ""
             if not why:
                 why, found = await self._check(k, r, sealed or {})
         except NoAnswer as e:
@@ -127,14 +127,25 @@ class Keys:
         for other in self._store.all("exchange_key", "usable", "dead"):
             if other.data.get("mark") == mark and other.data["role"] == k.data["role"]:
                 return f"密钥库里已经有这把了，叫“{other.data['name']}”", {}
+        label = str(said.get("label", "")).strip()[:40]
         return "", {
+            "name": k.data["name"] or self._name(label, k),
             "account": account,
             "account_name": self._account_name(venue.manifest["id"], account),
             "main": main,
-            "label": str(said.get("label", ""))[:80],
+            "label": label,
             "mark": mark,
             "sealed": dict(sealed) if k.data["role"] == "read" else None,
         }
+
+    def _name(self, label: str, k: Thing) -> str:
+        """For a key the owner did not name: the venue's own name, or its role and a number."""
+        if label and not self._taken(label, k.id):
+            return label
+        role, n = ROLES[k.data["role"]], 1
+        while self._taken(f"{role} {n}", k.id):
+            n += 1
+        return f"{role} {n}"
 
     def _account_name(self, venue: str, account: str) -> str:
         for k in self._store.all("exchange_key", "usable", "dead"):
@@ -167,8 +178,8 @@ class Keys:
         k = self._store.get("exchange_key", id)
         return "" if k is None else str(k.data["account_name"] or k.data["account"])
 
-    def another(self, id: str) -> str | None:
-        """A usable read-only key of the same account, other than this one."""
+    def another(self, id: str, besides: set[str]) -> str | None:
+        """A usable read-only key of the same account, other than these."""
         k = self._store.get("exchange_key", id)
         if k is None:
             return None
@@ -176,7 +187,7 @@ class Keys:
             (
                 o.id
                 for o in self._store.all("exchange_key", "usable")
-                if o.id != id
+                if o.id not in besides
                 and o.data["role"] == "read"
                 and (o.data["venue"], o.data["account"]) == (k.data["venue"], k.data["account"])
             ),
@@ -213,13 +224,7 @@ class Keys:
         """A key by its id, or an account as `account:<venue>:<its number at the venue>`."""
         store = self._store
         if target.startswith("account:"):
-            _, venue, account = target.split(":", 2)
-            keys = [
-                k
-                for k in store.all("exchange_key", "usable", "dead")
-                if (k.data["venue"], k.data["account"]) == (venue, account)
-            ]
-            field = "account_name"
+            keys, field = self._of(target), "account_name"
         else:
             one = store.get("exchange_key", target)
             keys, field = [] if one is None else [one], "name"
@@ -232,17 +237,29 @@ class Keys:
                 self._report(k)
         return "" if keys else "密钥库里没有这一项"
 
-    def remove(self, id: str) -> str:
-        k = self._store.get("exchange_key", id)
-        if k is None:
+    def _of(self, account: str) -> list[Thing]:
+        _, venue, number = account.split(":", 2)
+        return [
+            k
+            for k in self._store.all("exchange_key", "usable", "dead")
+            if (k.data["venue"], k.data["account"]) == (venue, number)
+        ]
+
+    def remove(self, target: str) -> str:
+        """A key, or every key of an account: all of them or none."""
+        one = None if target.startswith("account:") else self._store.get("exchange_key", target)
+        keys = self._of(target) if target.startswith("account:") else [one] if one else []
+        if not keys:
             return "密钥库里没有这一项"
-        # A dead one reads nothing any more, so nothing but a strategy can still need it.
-        if why := self.used(id):
-            return why
+        for k in keys:
+            # A dead one reads nothing any more, so nothing but a strategy can still need it.
+            if why := self.used(k.id, {k.id for k in keys}):
+                return why
         with self._store.tx():
-            if self._store.move(k, "REMOVED", sealed=None) is None:
-                return "这把密钥已经不在了"
-            self._report(k)
+            for k in keys:
+                if self._store.move(k, "REMOVED", sealed=None) is None:
+                    return "这把密钥已经不在了"
+                self._report(k)
         return ""
 
     async def recheck(self) -> None:
@@ -264,4 +281,6 @@ class Keys:
                     self._report(k)
                     names = "、".join(self.changed(k.id))
                     hit = f"。{names} 要换一把才能继续下单" if names else ""
-                    self._notices.say(f"密钥“{k.data['name']}”失效了：{why}{hit}", page="/keys")
+                    self._notices.say(
+                        "key", f"密钥“{k.data['name']}”失效了：{why}{hit}", page="/keys"
+                    )

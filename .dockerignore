@@ -12,6 +12,5 @@
 apps/api
 apps/console
 apps/e2e
-apps/sign
 apps/engine/tests
 packages

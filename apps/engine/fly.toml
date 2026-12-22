@@ -10,7 +10,7 @@ kill_signal = "SIGTERM"
 kill_timeout = 30
 
 [env]
-  # Real money. Every order still waits for the owner's signature and the limits.
+  # Real money. Every order still waits for the owner's signature.
   DRY_RUN = "false"
   TRADING_ENABLED = "true"
 

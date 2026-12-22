@@ -42,10 +42,6 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @sunshine/console build
       - run: pnpm --filter @sunshine/api build
-      - run: pnpm --filter @sunshine/sign build
-        env:
-          VITE_CONSOLE_ORIGIN: https://console.example
-          VITE_RP_ID: example
 
   engine:
     # As root, so every test runs package code confined, as the engine's own machine does.

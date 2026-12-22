@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 
@@ -13,6 +13,7 @@ from engine.store import Store, Thing, iso
 
 log = logging.getLogger("engine.notify")
 RETRIES = 6
+Topic = Literal["order", "code", "strategy", "alert", "key"]
 #: What Telegram would make a link of: with a scheme, or a bare name with an ending.
 ADDRESS = re.compile(
     r"[a-z][a-z0-9+.-]*://\S+|(?<![\w.])(?:[\w-]+\.)+[a-z]{2,}(?::\d+)?(?:/\S*)?", re.IGNORECASE
@@ -25,14 +26,14 @@ class Notices:
         self._config = config
         self._http = http
 
-    def say(self, text: str, *, about: str | None = None, page: str = "", link: str = "") -> None:
-        """Queues a message, with the page of the console it is about or another address of ours.
+    def say(self, topic: Topic, text: str, *, about: str | None = None, page: str = "") -> None:
+        """Queues a message, with what it is about and the page of the console that shows it.
         While one about the same thing still waits, the two are one."""
         # A strategy or an agent wrote part of it, and a link of theirs could pass for the one
         # where to sign.
         text = ADDRESS.sub("（网址已去掉）", text)
-        if page or link:
-            text = f"{text} {link or self._config.origin + page}"
+        if page:
+            text = f"{text} {self._config.origin}{page}"
         store = self._store
         with store.tx():
             if about is not None:
@@ -49,10 +50,11 @@ class Notices:
             id = f"n{store.next('notice')}"
             at = iso(store.now())
             data = {"text": text, "about": about, "count": count, "tries": 0, "at": at, "due": at}
+            data["topic"] = topic
             self._report(store.create("notice", id, data))
 
     def _report(self, t: Thing) -> None:
-        shown: dict[str, Any] = {k: t.data[k] for k in ("text", "count", "at")}
+        shown: dict[str, Any] = {k: t.data[k] for k in ("topic", "text", "count", "at")}
         self._store.report("notice", {"id": t.id, "state": t.state, **shown})
 
     async def run_once(self) -> None:

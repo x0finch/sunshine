@@ -36,7 +36,7 @@ writeFileSync(
 // What a phone needs to put the console on the home screen. There is no service worker: the
 // console is of no use without the network, and so the app is always the version last released.
 const theme = readFileSync(new URL("../../../packages/kit/src/theme.css", import.meta.url), "utf8");
-const colour = /--sidebar: (#[0-9a-f]{6})/.exec(theme)![1]!;
+const colour = /--background: (#[0-9a-f]{6})/.exec(theme)![1]!;
 writeFileSync(
   new URL("app.webmanifest", dist),
   JSON.stringify({
@@ -44,7 +44,7 @@ writeFileSync(
     name: "Sunshine",
     short_name: "Sunshine",
     lang: "zh-CN",
-    start_url: "/",
+    start_url: "/orders",
     scope: "/",
     display: "standalone",
     background_color: colour,

@@ -1,35 +1,45 @@
-import { Button } from "@sunshine/kit/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@sunshine/kit/dialog";
 import type { RequestState } from "@sunshine/shared/views";
 import { initial, label, step } from "@sunshine/shared/machine";
 import { ANSWERED_HERE, needsPasskey, REQUEST_SECONDS } from "@sunshine/shared/requests";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { Fingerprint } from "lucide-react";
-import { createContext, useCallback, useContext, useRef, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { toast } from "sonner";
 import { queries, send, sign, useMe, type Wish } from "@/api";
+import { Do, Sheet, Why } from "./sheet";
 
 export interface Ask {
   title: string;
-  text?: string;
+  /** What it is and what it will be. */
+  change?: readonly [from: string, to: string];
   button: string;
   danger?: boolean;
   wish: Wish;
   /** Said once the engine has done it. */
   done: string;
   then?: (r: RequestState) => void;
+  /** The page asked already and showed what will happen: this only does it and says what came of it. */
+  asked?: boolean;
 }
+/** Stopping is never held up by a question; lifting it takes the passkey. */
+export const STOP: Ask = {
+  title: "紧急停止",
+  button: "停止",
+  danger: true,
+  wish: { kind: "stop", target: "engine" },
+  done: "已紧急停止",
+  asked: true,
+};
 export const LIFT: Ask = {
   title: "解除紧急停止？",
-  text: "之后签名的订单会照常发送。",
   button: "解除",
   wish: { kind: "lift", target: "engine" },
   done: "已解除紧急停止",
@@ -63,7 +73,8 @@ export function Confirms({ children }: { children: ReactNode }) {
     now.current = initial("confirm_dialog");
     setState(now.current);
     setWhy("");
-    setAsk(a);
+    // A question of its own each time, also when the same is asked again.
+    setAsk({ ...a });
   }, []);
   const close = () => (move("CANCEL") || move("LEAVE")) && setAsk(null);
 
@@ -82,7 +93,7 @@ export function Confirms({ children }: { children: ReactNode }) {
     }
     move("SIGNED");
     try {
-      const r = await send(signed, () => {});
+      const r = await send(signed);
       if (r.state === "expired") {
         if (answered("EXPIRED")) setWhy(LOST);
         else toast.error(`${a.title.replace(/？$/, "")}：${LOST}`);
@@ -108,59 +119,65 @@ export function Confirms({ children }: { children: ReactNode }) {
     }
   };
 
+  // Asked on the page itself, it starts as it opens; put off or failed, it can be asked again here.
+  const started = useRef<Ask | null>(null);
+  useEffect(() => {
+    if (!ask?.asked || started.current === ask) return;
+    started.current = ask;
+    void go(ask);
+  });
+
   const offline = useQuery(queries.board).data?.link.state === "offline";
   const passkey = ask !== null && needsPasskey(ask.wish.kind);
   return (
     <Context value={open}>
       {children}
-      <Dialog
+      <Sheet
         open={ask !== null}
-        onOpenChange={(o) => !o && (state === "undelivered" ? setAsk(null) : close())}
-      >
-        {ask && (
-          <DialogContent showCloseButton={false}>
-            <DialogHeader>
-              <DialogTitle>{ask.title}</DialogTitle>
-              {ask.text && <DialogDescription>{ask.text}</DialogDescription>}
-            </DialogHeader>
-            {why && (
-              <p role="alert" className="text-sm text-warning">
-                {why}
-              </p>
-            )}
-            {offline && toEngine(ask.wish.kind) && state !== "undelivered" && (
-              <p role="status" className="text-sm text-warning">
-                {ask.wish.kind === "stop"
-                  ? "引擎离线。它一恢复就会停住"
-                  : `引擎离线。${REQUEST_SECONDS / 60} 分钟内恢复就生效，否则作废`}
-              </p>
-            )}
-            <DialogFooter>
+        onClose={() => (state === "undelivered" ? setAsk(null) : close())}
+        title={ask?.title ?? ""}
+        foot={
+          ask && (
+            <>
+              {why && <Why>{why}</Why>}
+              {offline && toEngine(ask.wish.kind) && state !== "undelivered" && (
+                <p role="status" className="px-4 pb-1 text-center text-sm text-warning">
+                  {ask.wish.kind === "stop"
+                    ? "引擎离线。它一恢复就会停住"
+                    : `引擎离线。${REQUEST_SECONDS / 60} 分钟内恢复就生效，否则作废`}
+                </p>
+              )}
               {state === "undelivered" ? (
-                <Button onClick={() => setAsk(null)}>知道了</Button>
+                <Do onClick={() => setAsk(null)}>知道了</Do>
               ) : (
                 <>
-                  <Button variant="outline" disabled={state === "signing"} onClick={close}>
-                    {state === "sending" ? "不等了" : "取消"}
-                  </Button>
-                  <Button
-                    variant={ask.danger ? "destructive" : "default"}
+                  <Do
+                    signs={passkey}
+                    danger={ask.danger}
                     disabled={state !== "asking"}
                     onClick={() => void go(ask)}
                   >
-                    {passkey && <Fingerprint data-icon="inline-start" />}
                     {state === "asking"
                       ? ask.button
                       : passkey || state === "sending"
                         ? label("confirm_dialog", state)
                         : ask.button}
-                  </Button>
+                  </Do>
+                  <Do second disabled={state === "signing"} onClick={close}>
+                    {state === "sending" ? "不等了" : "取消"}
+                  </Do>
                 </>
               )}
-            </DialogFooter>
-          </DialogContent>
+            </>
+          )
+        }
+      >
+        {ask?.change && (
+          <p className="text-xl font-medium text-title tabular-nums">
+            <span className="text-dim">{ask.change[0]} →</span> {ask.change[1]}
+          </p>
         )}
-      </Dialog>
+      </Sheet>
     </Context>
   );
 }

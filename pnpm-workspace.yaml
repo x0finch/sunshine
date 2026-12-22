@@ -2,7 +2,6 @@ packages:
   - "apps/api"
   - "apps/console"
   - "apps/e2e"
-  - "apps/sign"
   - "packages/*"
 
 # A dependency used by 2+ packages is written here once; packages say `catalog:`.

@@ -13,7 +13,6 @@ import {
   post,
   request,
   setUp,
-  SIGN,
   start,
   sync,
   tool,
@@ -109,7 +108,7 @@ describe("what the owner asks", () => {
     );
     expect((await send(await owner.key.sign(r))).status).toBe(200);
   });
-  it("a signature on an order counts only from the signing page", async () => {
+  it("a signature on an order made on another site does not count", async () => {
     const r = request("sign_order", "1", {
       hash: "0".repeat(64),
       signed_at: new Date().toISOString(),
@@ -122,8 +121,8 @@ describe("what the owner asks", () => {
           as: owner,
         })
       ).status;
-    expect(await from(ORIGIN)).toBe(403);
-    expect(await from(SIGN)).toBe(200);
+    expect(await from("https://sign.sunshine.test")).toBe(403);
+    expect(await from(ORIGIN)).toBe(200);
   });
   it("a trade key is kept locked for the owner alone, and goes when the engine drops the key", async () => {
     const add = (role: string) =>
@@ -222,6 +221,8 @@ describe("an agent", () => {
         })
       ).text,
     ).toContain("vol-watch@2");
+    // Nobody has decided on either yet.
+    expect(await json(w.call("/api/versions", { as: viewer }))).toEqual([]);
     const page = await json<VersionPage>(w.call("/api/versions/vol-watch@2", { as: viewer }));
     expect(page.version).toMatchObject({ author: "claude", n: 2, base: "vol-watch@1" });
     expect(page.against?.id).toBe("vol-watch@1");
@@ -306,7 +307,11 @@ describe("what the engine reports", () => {
       kind: "version",
       data: { id: "vol-watch@1", state: "current", blocked: "", dropped: [], result: 12.5 },
     },
-    { rev: 15, kind: "notice", data: { id: "n1", text: "开始运行", state: "sent", count: 1, at } },
+    {
+      rev: 15,
+      kind: "notice",
+      data: { id: "n1", topic: "strategy", text: "开始运行", state: "sent", count: 1, at },
+    },
   ];
   it("sent twice is stored once, and an older report never replaces a newer one", async () => {
     await sync(w, uploads);
@@ -315,13 +320,39 @@ describe("what the engine reports", () => {
     const page = await json<StrategyPage>(w.call("/api/strategies/vol-watch", { as: viewer }));
     expect(page.strategy?.state).toBe("running");
     expect(page.steps).toHaveLength(1);
-    expect(page.metrics.iv).toEqual({ at: [at], value: [52.4] });
+    expect(page.metrics.iv).toEqual({ at: [at.replace(/:.*/, ":00:00.000Z")], value: [52.4] });
     expect(page.versions.find((v) => v.id === "vol-watch@1")).toMatchObject({
       state: "current",
       result: 12.5,
     });
     expect(await json(w.call("/api/logs/vol-watch", { as: owner }))).toHaveLength(1);
     expect(await json(w.call("/api/notices", { as: viewer }))).toHaveLength(1);
+  });
+  it("what a strategy has is one figure a day, its last, by the reader's own midnight", async () => {
+    const funds = { metric: "funds", coin: "BTC", now: 0.03 };
+    const said = (rev: number, at: string, value: number) => ({
+      rev,
+      kind: "metric",
+      data: { strategy: "vol-watch", name: "funds", at, value },
+    });
+    const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+    const before = new Date(Date.now() - 2 * 86_400_000).toISOString().slice(0, 10);
+    await sync(w, [
+      { ...strategy(20, "running"), data: { ...strategy(20, "running").data, funds } },
+      said(21, `${before}T10:00:00.000Z`, 0.01),
+      said(22, `${before}T17:05:00.000Z`, 0.02),
+      said(23, `${before}T17:50:00.000Z`, 0.03),
+    ]);
+    const read = (offset: number) => json(w.call(`/api/funds?offset=${offset}`, { as: viewer }));
+    expect(await read(0)).toEqual({ "vol-watch": [{ day: before, value: 0.03 }] });
+    // In Beijing 17:00 UTC is already the next day.
+    expect(await read(480)).toEqual({
+      "vol-watch": [
+        { day: before, value: 0.01 },
+        { day: yesterday, value: 0.03 },
+      ],
+    });
+    expect((await w.call("/api/funds?offset=x", { as: viewer })).status).toBe(400);
   });
   it("stops: the console says the engine is offline, and online again after its next call", async () => {
     await w.db.prepare("UPDATE engine_link SET last_seen = '2026-01-01T00:00:00.000Z'").run();

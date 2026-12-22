@@ -31,10 +31,7 @@ export const StrategyManifest = z.strictObject({
   every: z.int().min(1).max(86_400).describe("Seconds between two calls of tick()."),
   params: z.record(key, Param).default({}),
   commands: z
-    .record(key, z.strictObject({ label: text, text, danger: z.boolean().default(false) }))
-    .default({}),
-  metrics: z
-    .record(key, z.strictObject({ label: text, unit: z.string().max(12).default("") }))
+    .record(key, z.strictObject({ label: text, danger: z.boolean().default(false) }))
     .default({}),
   states: z.strictObject({
     initial: key,
@@ -73,24 +70,19 @@ export type Manifest = z.infer<typeof Manifest>;
 export type StrategyManifest = z.infer<typeof StrategyManifest>;
 
 /** Commands every strategy has, which the platform itself runs. */
-export const PLATFORM_COMMANDS: Record<string, { label: string; text: string; danger: boolean }> = {
-  pause_open: {
-    label: "暂停开仓",
-    text: "它不再提开仓单，还没签名的开仓单会作废。平仓单照常提。",
-    danger: false,
-  },
-  resume_open: { label: "恢复开仓", text: "引擎收到后生效。", danger: false },
-  take_off: {
-    label: "下线",
-    text: "它会停止运行，还没签名的单会作废。它持有的仓位不会自动平掉，要你自己处理。",
-    danger: true,
-  },
-  start: { label: "重新上线", text: "引擎收到后生效。", danger: false },
+export const PLATFORM_COMMANDS: Record<string, { label: string; danger: boolean }> = {
+  pause_open: { label: "暂停开仓", danger: false },
+  resume_open: { label: "恢复开仓", danger: false },
+  take_off: { label: "下线", danger: true },
+  start: { label: "重新上线", danger: false },
 };
 
 const value = z.unknown();
+const coin = z.string().regex(/^[A-Z0-9]{2,10}$/);
 /** What a strategy's page may be built from. A page names these; it never brings code. */
 export const COMPONENTS = {
+  /** What the strategy has, in its own coin. The overview shows the same figures. */
+  Funds: z.strictObject({ metric: key, coin }),
   Stack: z.strictObject({}),
   Row: z.strictObject({}),
   Section: z.strictObject({ title: text }),
@@ -98,7 +90,7 @@ export const COMPONENTS = {
   Alert: z.strictObject({ text: value }),
   Metric: z.strictObject({ label: text, value, tone: z.enum(["plain", "sign"]).optional() }),
   Status: z.strictObject({ label: text, value }),
-  LineChart: z.strictObject({ metric: key }),
+  LineChart: z.strictObject({ metric: key, unit: z.string().max(12).optional() }),
   CandleChart: z.strictObject({ title: text, data: value }),
   Heatmap: z.strictObject({ title: text, x: value, y: value, data: value }),
   Table: z.strictObject({ columns: z.array(text).min(1).max(12), rows: value }),
@@ -142,8 +134,6 @@ export function pageProblems(page: PageSpec, m: StrategyManifest): string[] {
       out.push(`ui.json ${id}: command ${p.command} is not declared`);
     if (e.type === "Setting" && !(p.param! in m.params))
       out.push(`ui.json ${id}: parameter ${p.param} is not declared`);
-    if (e.type === "LineChart" && !(p.metric! in m.metrics))
-      out.push(`ui.json ${id}: metric ${p.metric} is not declared`);
   }
   const seen = new Set<string>();
   const walk = (id: string): void => {
@@ -154,6 +144,9 @@ export function pageProblems(page: PageSpec, m: StrategyManifest): string[] {
     e.children?.forEach(walk);
   };
   walk(page.root);
+  const funds = [...seen].filter((id) => page.elements[id]?.type === "Funds").length;
+  if (funds > 1) out.push("ui.json: more than one Funds");
+  if (m.trades && funds === 0) out.push("ui.json: a strategy that trades shows its Funds");
   return out;
 }
 

@@ -21,11 +21,9 @@
   ],
   "triggers": { "crons": ["* * * * *"] },
   "vars": {
-    // The passkey's domain covers both the console and the page the phone signs on. The two
-    // addresses must be different hosts under it.
+    // The domain the passkeys belong to: the console's host, or one above it.
     "RP_ID": "localhost",
     "ORIGIN": "http://localhost:8787",
-    "SIGN_ORIGIN": "http://sign.localhost:8788",
   },
   // Two secrets, each the SHA-256 in hex of a random text a human keeps; the Release workflow
   // makes them of SETUP_CODE and ENGINE_TOKEN:

@@ -123,6 +123,8 @@ class Desk:
                 return Done(text) if ok else text
             case "add_key":
                 return await self._keys.add(r, sealed)
+            case "set_params":
+                return self._runs.set_params(target, r["params"])
             case "set_keys":
                 return self._runs.set_keys(target, r["keys"])
             case "rename":
@@ -159,6 +161,8 @@ class Desk:
             self._orders.stopped()
         else:
             self._orders.lifted()
-        self._notices.say("紧急停止：引擎不再发送任何订单" if kind == "stop" else "已解除紧急停止")
+        self._notices.say(
+            "alert", "紧急停止：引擎不再发送任何订单" if kind == "stop" else "已解除紧急停止"
+        )
         self._changed()
         return ""

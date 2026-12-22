@@ -8,10 +8,9 @@
 # Its settings (src/engine/config.py), which the Release workflow takes from the GitHub
 # environment a human filled in:
 #   CONSOLE_URL, CONSOLE_ORIGIN  the console's address, twice the same outside a rehearsal
-#   SIGN_ORIGIN, RP_ID           the signing page's address; the domain both are under
+#   RP_ID                        the domain the owner's passkey belongs to
 #   ENGINE_TOKEN                 the text whose SHA-256 is the Worker's ENGINE_HASH
 #   OWNER_KEYS                   copied from the console's page 用户
-#   TOTAL_LIMIT_USD, ORDER_LIMIT_USD
 #   TELEGRAM_TOKEN, TELEGRAM_CHAT, HEARTBEAT_URL (a dead-man's switch such as healthchecks.io)
 #   DRY_RUN, TRADING_ENABLED     fly.toml turns both to real trading; without them neither is
 FROM python:3.13.18-slim

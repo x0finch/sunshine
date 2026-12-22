@@ -17,14 +17,17 @@ const NEEDS: [RegExp, string[]][] = [
 
   [/^apps\/console\/src\/(routes\/versions|parts\/(code|highlight))/, ["versions", "app"]],
   [/^apps\/console\/src\/(routes\/keys|parts\/keys)/, ["keys", "versions", "app"]],
-  [/^apps\/console\/src\/routes\/orders/, ["orders", "app"]],
-  [/^apps\/console\/src\/(routes\/strategies|parts\/(strategy-ui|charts))/, ["strategies", "app"]],
+  [/^apps\/console\/src\/(routes\/orders|parts\/rows)/, ["orders", "app"]],
+  [
+    /^apps\/console\/src\/(routes\/strategies|parts\/(strategy-ui|charts|areas))/,
+    ["strategies", "app"],
+  ],
   [/^apps\/console\/src\/(routes\/(people|login|setup|invite)|parts\/door)/, ["people", "app"]],
-  [/^apps\/console\/src\/(routes\/(index|notices)|parts\/fresh)/, ["app"]],
+  [/^apps\/console\/src\/(routes\/(index|notices|settings)|parts\/(fresh|seen)|glass\/)/, ["app"]],
   [/^apps\/console\/src\/parts\/confirm/, ["machines", "strategies"]],
   [/^apps\/console\/(public|scripts)\//, ["app"]],
-  [/^apps\/sign\/src\/add-key/, ["keys"]],
-  [/^apps\/sign\/src\/sign\.tsx$/, ["machines", "orders"]],
+  [/^apps\/console\/src\/sign\/add-key/, ["keys"]],
+  [/^apps\/console\/src\/sign\/sign-order/, ["machines", "orders"]],
 
   [/^apps\/api\/src\/(mcp|guide|example)\.ts$/, ["strategies", "people"]],
   [/^apps\/api\/src\/passkeys\.ts$/, ["people", "machines"]],

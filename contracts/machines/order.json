@@ -10,7 +10,7 @@
     },
     "recorded": {
       "label": "准备发送",
-      "meaning": "The signed request passed every check and is stored; its maximum loss is reserved. It may or may not have left."
+      "meaning": "The signed request passed every check and is stored. It may or may not have left."
     },
     "sent": {
       "label": "已发出",
@@ -66,7 +66,7 @@
       "on": "SIGNED",
       "when": "acceptable",
       "to": "recorded",
-      "do": ["reserve_limit", "store_request", "send_request"]
+      "do": ["store_request", "send_request"]
     },
     {
       "from": ["waiting", "resign"],
@@ -124,27 +124,27 @@
       "from": ["sent", "checking"],
       "on": "CANCEL_FOUND",
       "to": "unfilled",
-      "do": ["release_limit", "notify", "tell_strategy"]
+      "do": ["notify", "tell_strategy"]
     },
     {
       "from": ["sent"],
       "on": "REFUSED",
       "when": "signature_expired",
       "to": "resign",
-      "do": ["release_limit", "ask_for_signature"]
+      "do": ["ask_for_signature"]
     },
     {
       "from": ["sent"],
       "on": "REFUSED",
       "to": "unfilled",
-      "do": ["release_limit", "notify", "tell_strategy"]
+      "do": ["notify", "tell_strategy"]
     },
     {
       "from": ["checking"],
       "on": "NOT_FOUND",
       "when": "request_window_closed",
       "to": "resign",
-      "do": ["release_limit", "ask_for_signature"]
+      "do": ["ask_for_signature"]
     },
     {
       "from": ["checking"],

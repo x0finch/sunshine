@@ -87,6 +87,7 @@ class Runs:
                 "updated_at": d.get("worked_at", ""),
                 **{k: manifest[k] for k in ("name", "kind", "trades")},
                 **{k: d[k] for k in ("own", "own_label", "version", "params", "report", "keys")},
+                "funds": None if d["funds"] is None else d["funds"] | {"now": d["has"]},
                 "trouble": self.trouble(run),
             },
         )
@@ -112,10 +113,14 @@ class Runs:
             name, before = run.data["manifest"]["name"], run.data["failures"]
             if before == 0:
                 self._notices.say(
-                    f"{name} 挂了，正在重启", about=f"down:{id}", page=f"/strategies/{id}?tab=logs"
+                    "strategy",
+                    f"{name} 挂了，正在重启",
+                    about=f"down:{id}",
+                    page=f"/strategies/{id}?tab=logs",
                 )
             elif before == KEEPS_FALLING:
                 self._notices.say(
+                    "strategy",
                     f"{name} 重启后还是会挂，日志里有详情。引擎会继续重试",
                     page=f"/strategies/{id}?tab=logs",
                 )
@@ -129,7 +134,8 @@ class Runs:
         run = self.get(id)
         assert run is not None
         self._notices.say(
-            f"{run.data['manifest']['name']} 已切换到第 {run.data['version'].split('@')[1]} 版"
+            "strategy",
+            f"{run.data['manifest']['name']} 已切换到第 {run.data['version'].split('@')[1]} 版",
         )
 
     def restarted(self) -> None:
@@ -262,6 +268,7 @@ class Runs:
         run.data["told_faulty_at"] = iso(now)
         store.save(run)
         self._notices.say(
+            "strategy",
             f"{run.data['manifest']['name']} 的代码出错了，日志里有详情",
             about=f"error:{id}",
             page=f"/strategies/{id}?tab=logs",
@@ -409,14 +416,18 @@ class Runs:
                     case ["report", dict() as values]:
                         d["report"] |= values
                     case ["metric", name, int() | float() as value]:
-                        if name not in manifest["metrics"]:
-                            raise Refused(f"metric {name} is not declared")
+                        if name not in d["metrics"]:
+                            raise Refused(f"ui.json shows no metric {name}")
+                        if d["funds"] is not None and name == d["funds"]["metric"]:
+                            d["has"] = value
+                            if d["began"] is None:
+                                d["began"] = value
                         at = iso(store.now())
                         store.report(
                             "metric", {"strategy": id, "name": name, "at": at, "value": value}
                         )
                     case ["notify", str() as text]:
-                        self._notices.say(f"{manifest['name']}：{text[:500]}")
+                        self._notices.say("alert", f"{manifest['name']}：{text[:500]}")
                     case ["log", str() as text]:
                         self.write(id, "info", text)
                     case ["propose", str() as order]:
@@ -431,11 +442,10 @@ class Runs:
             health = store.get("strategy_health", id)
             if health is not None and health.state == "failing":
                 store.move(health, "WORKED")
-            pnl = d["report"].get("pnl")
-            if isinstance(pnl, int | float) and not isinstance(pnl, bool):
+            if d["began"] is not None:
                 version = store.get("package_version", d["version"])
                 assert version is not None
-                result = round(pnl - d["pnl_base"], 2)
+                result = round(d["has"] - d["began"], 8)
                 if version.data["result"] != result:
                     version.data["result"] = result
                     store.save(version)
@@ -480,15 +490,14 @@ class Runs:
                     return False, "它现在没有运行，不能执行"
                 self._give(id, "command", name, value, request=request)
             return await self._came_of(id, request)
-        why = self._platform_command(id, name, value)
+        why = self._platform_command(id, name)
         return not why, why
 
-    def _platform_command(self, id: str, name: str, value: Any) -> str:
+    def _platform_command(self, id: str, name: str) -> str:
         store = self._store
         run = self.get(id)
         if run is None:
             return "引擎没有这个策略"
-        manifest = run.data["manifest"]
         switch = store.get("opens_switch", id)
         assert switch is not None
         if name in ("pause_open", "resume_open"):
@@ -502,18 +511,26 @@ class Runs:
             return self.take_off(id)
         if name == "start":
             return self.start(id)
-        if name in manifest["params"]:
-            if not in_range(manifest["params"][name], value):
-                return "这个值不在允许的范围里"
-            with store.tx():
-                run.data["params"][name] = value
-                store.save(run)
-                self.report(run)
-            self._orders.withdraw(
-                strategy=id, why=f"你改了参数“{manifest['params'][name]['label']}”"
-            )
-            return ""
         return "这个策略没有这个指令"
+
+    def set_params(self, id: str, given: Mapping[str, Any]) -> str:
+        """All of them or none: they were signed as one."""
+        run = self.get(id)
+        if run is None:
+            return "引擎没有这个策略"
+        declared = run.data["manifest"]["params"]
+        for name, value in given.items():
+            if name not in declared:
+                return f"这个策略没有参数 {name}"
+            if not in_range(declared[name], value):
+                return f"“{declared[name]['label']}”的这个值不在允许的范围里"
+        with self._store.tx():
+            run.data["params"] |= given
+            self._store.save(run)
+            self.report(run)
+        labels = "、".join(f"“{declared[name]['label']}”" for name in given)
+        self._orders.withdraw(strategy=id, why=f"你改了参数{labels}")
+        return ""
 
     def set_keys(self, id: str, chosen: Mapping[str, Any]) -> str:
         run = self.get(id)

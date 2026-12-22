@@ -2,7 +2,6 @@ import { secretHash } from "@sunshine/shared/bytes";
 import { Assertion } from "@sunshine/shared/requests";
 import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
-import { cors } from "hono/cors";
 import { sync } from "./engine.ts";
 import { iso, Refusal, type App, type Caller, type Env, type Role } from "./env.ts";
 import { mcp } from "./mcp.ts";
@@ -16,8 +15,6 @@ export interface Route {
   method: "get" | "post";
   path: string;
   roles: Role[];
-  /** The signing page may call it from its own address. */
-  signing?: boolean;
   run: (c: C) => Promise<Response>;
 }
 
@@ -71,7 +68,6 @@ export const ROUTES: Route[] = (
       method: "get",
       path: "/api/me",
       roles: ANYONE,
-      signing: true,
       run: async (c) => {
         const { role, name } = c.var.caller;
         const owner = await c.env.DB.prepare("SELECT 1 FROM users WHERE role = 'owner'").first();
@@ -81,7 +77,6 @@ export const ROUTES: Route[] = (
           setup: owner === null,
           rp_id: c.env.RP_ID,
           origin: c.env.ORIGIN,
-          sign_origin: c.env.SIGN_ORIGIN,
           now: iso(),
         });
       },
@@ -183,6 +178,17 @@ export const ROUTES: Route[] = (
     },
     {
       method: "get",
+      path: "/api/funds",
+      roles: READERS,
+      run: async (c) => {
+        const offset = Number(c.req.query("offset") ?? 0);
+        if (!Number.isInteger(offset) || Math.abs(offset) > 840)
+          throw new Refusal(400, "看不懂这个时区");
+        return c.json(await reads.funds(c.env, offset));
+      },
+    },
+    {
+      method: "get",
       path: "/api/orders",
       roles: READERS,
       run: async (c) => c.json(await reads.orders(c.env, c.req.query("strategy") ?? null)),
@@ -191,7 +197,6 @@ export const ROUTES: Route[] = (
       method: "get",
       path: "/api/orders/:id",
       roles: READERS,
-      signing: true,
       run: async (c) => c.json(await reads.order(c.env, c.req.param("id")!)),
     },
     {
@@ -206,6 +211,12 @@ export const ROUTES: Route[] = (
             Math.min(90, Math.max(1, Number(c.req.query("days")) || 30)),
           ),
         ),
+    },
+    {
+      method: "get",
+      path: "/api/versions",
+      roles: READERS,
+      run: async (c) => c.json(await reads.reviewed(c.env)),
     },
     {
       method: "get",
@@ -227,26 +238,22 @@ export const ROUTES: Route[] = (
     {
       method: "get",
       path: "/api/keys",
-      signing: true,
       run: async (c) => c.json(await reads.keys(c.env)),
     },
     {
       method: "get",
       path: "/api/keys/:id/locked",
-      signing: true,
       run: async (c) => c.json(await reads.lockedKey(c.env, c.req.param("id")!)),
     },
     { method: "get", path: "/api/people", run: async (c) => c.json(await reads.people(c.env)) },
     {
       method: "post",
       path: "/api/requests",
-      signing: true,
       run: async (c) => c.json(await take(c.env, await body(c))),
     },
     {
       method: "get",
       path: "/api/requests/:id",
-      signing: true,
       run: async (c) => {
         await sweep(c.env.DB);
         return c.json(await readRequest(c.env, c.req.param("id")!));
@@ -300,16 +307,6 @@ app.onError((e, c) => {
 });
 app.notFound((c) => c.json({ error: "没有这个地址" }, 404));
 for (const r of ROUTES) {
-  if (r.signing)
-    app.use(r.path, (c, next) =>
-      cors({
-        origin: c.env.SIGN_ORIGIN,
-        credentials: true,
-        allowMethods: ["GET", "POST"],
-        allowHeaders: ["content-type"],
-        maxAge: 600,
-      })(c, next),
-    );
   app[r.method](r.path, async (c) => {
     c.header("cache-control", "no-store");
     const caller = await whoIs(c);
@@ -324,8 +321,7 @@ for (const r of ROUTES) {
       (caller.role === "owner" || caller.role === "viewer" || caller.role === "anyone")
     ) {
       const from = c.req.header("origin");
-      if (from !== c.env.ORIGIN && !(r.signing && from === c.env.SIGN_ORIGIN))
-        throw new Refusal(403, "请求来自别的网站");
+      if (from !== c.env.ORIGIN) throw new Refusal(403, "请求来自别的网站");
     }
     c.set("caller", caller);
     return r.run(c);

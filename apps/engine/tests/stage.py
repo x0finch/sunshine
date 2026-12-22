@@ -13,7 +13,6 @@ import time
 import uuid
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -36,7 +35,7 @@ PACKAGES = Path(__file__).resolve().parents[1] / "packages"
 # The pace of a test; what the engine does does not depend on it.
 engine.app.SYNC_SECONDS = 0.1
 engine.orders.POLL_SECONDS = 0.5
-RP, ORIGIN, SIGN = "sunshine.test", "https://console.sunshine.test", "https://sign.sunshine.test"
+RP, ORIGIN = "sunshine.test", "https://console.sunshine.test"
 # A trader that does what its commands say, so a test decides when it proposes.
 TRADER = """
 import os, time
@@ -45,14 +44,15 @@ class Strategy:
         ctx.memory["starts"] = ctx.memory.get("starts", 0) + 1
     def tick(self, ctx):
         seen = {"starts": ctx.memory["starts"], "ended": ctx.memory.get("ended", [])}
-        ctx.report(pnl=ctx.memory.get("pnl", 0), **seen)
+        ctx.report(**seen)
+        ctx.metric("funds", 0.02 + ctx.memory.get("made", 0))
     def order(self, ctx, order):
         ctx.memory.setdefault("ended", []).append([order["id"], order["state"]])
         if order["state"] == "filled":
             ctx.move("bought" if order["kind"] == "open" else "sold")
         self.tick(ctx)
     def command(self, ctx, name, value):
-        order = {"instrument": INSTRUMENT, "side": "buy", "size": "1", "price_usd": "5000"}
+        order = {"instrument": INSTRUMENT, "side": "buy", "size": "1", "price": "0.05"}
         if name == "buy":
             ctx.propose("open", order | (value and {"size": value} or {}), "测试", 10)
         elif name == "sell":
@@ -65,7 +65,7 @@ class Strategy:
             ctx.memory["never"] = True
             raise RuntimeError("坏了")
         elif name == "earn":
-            ctx.memory["pnl"] = float(value)
+            ctx.memory["made"] = float(value)
             self.tick(ctx)
         elif name == "try":
             try:
@@ -105,8 +105,7 @@ def trader(**changes: Any) -> dict[str, str]:
         "venue": "okx",
         "every": 1,
         "params": {"size": {"label": "大小", "default": 1, "options": [1, 2, 3]}},
-        "commands": {n: {"label": n, "text": n} for n in names},
-        "metrics": {},
+        "commands": {n: {"label": n} for n in names},
         "states": {
             "initial": "flat",
             "labels": {"flat": "空仓", "holding": "持仓中"},
@@ -119,7 +118,8 @@ def trader(**changes: Any) -> dict[str, str]:
     }
     code = f'INSTRUMENT = "BTC-USD-{expiries()[2]}-100000-C"\n' + TRADER
     code += changes.pop("code", "")
-    page = {"root": "p", "elements": {"p": {"type": "Stack"}}}
+    funds = {"type": "Funds", "props": {"metric": "funds", "coin": "BTC"}}
+    page = {"root": "p", "elements": {"p": {"type": "Stack", "children": ["f"]}, "f": funds}}
     return {
         "strategy.py": code,
         "manifest.json": json.dumps(manifest | changes),
@@ -218,9 +218,6 @@ class Stage:
                 "owner": (OwnerKey(self._credential, b64(spki)),),
                 "rp_id": RP,
                 "origin": ORIGIN,
-                "sign_origin": SIGN,
-                "total_limit": Decimal(120),
-                "order_limit": Decimal(100),
                 "trading": True,
                 "venue_urls": {"okx": self.okx.url},
                 "telegram_url": self.okx.url,
@@ -311,7 +308,7 @@ class Stage:
 
     # The owner.
 
-    def passkey(self, request: dict[str, Any], origin: str) -> dict[str, str]:
+    def passkey(self, request: dict[str, Any], origin: str = ORIGIN) -> dict[str, str]:
         auth = hashlib.sha256(RP.encode()).digest() + b"\x05\0\0\0\0"
         client = json.dumps(
             {"type": "webauthn.get", "challenge": b64(hash_of(request)), "origin": origin}
@@ -364,13 +361,14 @@ class Stage:
         return await self.ask(kind, version, hash=hash, **keys)
 
     async def add_key(
-        self, role: str, typed: tuple[str, str, str] | None = None, as_: str = ""
+        self, role: str, typed: tuple[str, str, str] | None = None, as_: str | None = None
     ) -> tuple[str, dict[str, Any]]:
-        """What the signing page does with a key typed in: a read-only one is sealed to the
+        """What the console does with a key typed in: a read-only one is sealed to the
         engine, of a trade key only one signed question. Returns its entry and the answer."""
         key = typed or (TRADE if role == "trade" else READ)
         at, id = iso(self.now()), str(uuid.uuid4())
-        r = self.request("add_key", id, name=as_ or role, role=role, venue="okx", signed_at=at)
+        name = role if as_ is None else as_
+        r = self.request("add_key", id, name=name, role=role, venue="okx", signed_at=at)
         value = (
             signed(key, at, "GET", "/api/v5/account/config", "")
             if role == "trade"
@@ -378,7 +376,7 @@ class Stage:
         )
         bound = hash_of({"key": id, "role": role, "venue": "okx"})
         await self.until(lambda: self.front.record("engine", ""))
-        return id, await self.send(r, self.passkey(r, SIGN), self.seal(value, bound))
+        return id, await self.send(r, self.passkey(r), self.seal(value, bound))
 
     def seal(self, value: Any, bound: bytes) -> dict[str, str]:
         own = ec.generate_private_key(ec.SECP256R1())
@@ -408,7 +406,7 @@ class Stage:
         content = hash_of(shown)
         sealed = self.seal(headers, content)
         r = self.request("sign_order", order["id"], hash=content.hex(), signed_at=at)
-        return r, self.passkey(r, SIGN), sealed
+        return r, self.passkey(r), sealed
 
     async def sign(self, order: dict[str, Any]) -> dict[str, Any]:
         return await self.send(*self.signature(order))

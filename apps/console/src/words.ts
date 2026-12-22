@@ -1,4 +1,5 @@
-import type { Transition } from "@sunshine/shared/records";
+import type { StrategyRecord, Transition } from "@sunshine/shared/records";
+import type { Board } from "@sunshine/shared/views";
 
 export function ago(at: string): string {
   const s = (Date.now() - Date.parse(at)) / 1000;
@@ -23,13 +24,25 @@ export function left(until: string): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
-export function money(n: unknown): string {
-  if (typeof n !== "number") return "";
-  const text = Math.abs(n).toLocaleString("en-US", { maximumFractionDigits: 2 });
-  return n === 0 ? "$0" : `${n > 0 ? "+" : "−"}$${text}`;
+/** A moment as one says it, to the hour. */
+export function hour(at: number): string {
+  const d = new Date(at);
+  return `${d.getMonth() + 1} 月 ${d.getDate()} 日 ${d.getHours()} 点`;
+}
+/** A day so many days back, as one says it. */
+export function dayBack(back: number): string {
+  const d = new Date(Date.now() - back * 86_400_000);
+  return back ? `${d.getMonth() + 1} 月 ${d.getDate()} 日` : "今天";
 }
 export const tone = (n: unknown): string =>
   typeof n !== "number" || n === 0 ? "text-muted-foreground" : n > 0 ? "text-gain" : "text-loss";
+
+/** The engine has it: until then orders may still go out. */
+export const isStopped = (b?: Board): boolean => b?.engine?.stop === "stopped";
+/** The three a list of strategies is sorted into; paused is whatever may not open a position. */
+export const STANDING = { running: "运行中", paused: "暂停中", off: "已下线" } as const;
+export const standing = (s: StrategyRecord, stopped: boolean): keyof typeof STANDING =>
+  s.state === "off" ? "off" : stopped || s.opens === "paused" ? "paused" : "running";
 
 export const KINDS = { code: "代码策略", agent: "Agent 策略", monitor: "监控" } as const;
 
@@ -68,7 +81,7 @@ const ORDER_NOW: Record<string, string> = {
   sent: "已发出，等交易所回复",
   checking: "没收到回复。只查询，不重发",
   filled: "已成交",
-  unfilled: "没有成交，额度已释放",
+  unfilled: "没有成交",
   rejected: "你拒绝了这张单",
   void: "这张单已作废",
 };

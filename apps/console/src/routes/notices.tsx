@@ -1,68 +1,78 @@
-import { Mark } from "@sunshine/kit/mark";
 import { label } from "@sunshine/shared/machine";
+import type { NoticeRecord } from "@sunshine/shared/records";
 import { useQuery } from "@tanstack/react-query";
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
+import { CheckCheck } from "lucide-react";
 import { queries, useMe } from "@/api";
-import { Empty, Loading, Meta, Page } from "@/parts/page";
+import { Empty, Item, Loading, Page, Parts, Row } from "@/parts/frame";
+import { useSeen } from "@/parts/seen";
 import { ago } from "@/words";
 
 export const Route = createFileRoute("/notices")({ component: Notices });
 
-const PAGES: [string, string][] = [
-  ["/orders/", "看订单"],
-  ["/orders", "看审批"],
-  ["/versions/", "去审核"],
-  ["/strategies/", "看日志"],
-  ["/keys", "看密钥"],
-];
-/** The address a message ends with, as a link within the console. Where to sign leads to the
- * order here, which says whether it can still be signed. */
-function Words({ text }: { text: string }) {
-  const me = useMe();
-  const at = text.search(/https?:\/\/\S+$/);
-  if (!me || at < 0) return text;
-  const url = text.slice(at);
-  const to = url.startsWith(`${me.sign_origin}/#`)
-    ? url.replace(`${me.sign_origin}/#`, "/orders/")
-    : url.replace(me.origin, "");
-  const word = PAGES.find(([start]) => to.startsWith(start))?.[1];
-  const owner = me.role === "owner";
-  const said = owner ? text.slice(0, at) : text.slice(0, at).replace("等你审核", "等管理员审核");
-  return (
-    <>
-      {said}
-      {word && (owner || !/^\/(keys|strategies)/.test(to)) && (
-        <Link to={to as "/"} className="text-info underline-offset-4 hover:underline">
-          {owner ? word : word.replace("去审核", "看版本")}
-        </Link>
-      )}
-    </>
-  );
-}
+const query = (path: string) => ({
+  sign: path.endsWith("sign=true") || undefined,
+  tab: new URL(path, location.origin).searchParams.get("tab") ?? undefined,
+});
 
 function Notices() {
   const { data } = useQuery(queries.notices);
-  const crumbs = [{ text: "通知" }];
-  if (!data) return <Loading crumbs={crumbs} />;
+  const strategies = useQuery(queries.board).data?.strategies ?? [];
+  const me = useMe();
+  const { fresh, see, seeAll } = useSeen();
+  if (!data || !me) return <Loading title="通知" />;
+  const owner = me.role === "owner";
   const shown = data.filter((n) => n.state !== "merged");
+  const row = (n: NoticeRecord) => {
+    const cut = n.text.search(/\s*https?:\/\/\S+$/);
+    const url = cut < 0 ? "" : n.text.slice(cut).trim();
+    const path = url.replace(me.origin, "");
+    const said = (cut < 0 ? n.text : n.text.slice(0, cut)).replace(/[，。]$/, "");
+    const text = owner ? said : said.replace("等你审核", "等管理员审核");
+    const s = strategies.find((x) => text.startsWith(x.name));
+    const open = path !== "" && (owner || !/^\/(keys|strategies)/.test(path));
+    const dim = !fresh(n);
+    return (
+      <Row
+        key={n.id}
+        {...(open && { to: path.split("?")[0], search: query(path) })}
+        onClick={() => see(n.id)}
+        of={n.topic}
+        fresh={!dim}
+        dim={dim}
+        whole
+        title={s ? text.slice(s.name.length).replace(/^[：，\s]+/, "") : text}
+        under={
+          <Parts>
+            {s && <span>{s.name}</span>}
+            {n.count > 1 && <span>{n.count} 次</span>}
+            {n.state !== "sent" && <span className="text-warning">{label("notice", n.state)}</span>}
+          </Parts>
+        }
+        end={ago(n.at)}
+      />
+    );
+  };
+  const unread = shown.filter(fresh);
+  const read = shown.filter((n) => !fresh(n));
   return (
-    <Page crumbs={crumbs}>
-      {shown.map((n) => (
-        <div
-          key={n.id}
-          className="flex min-h-11 items-start gap-3 border-b px-4 py-3 text-sm md:px-6"
-        >
-          {n.state !== "sent" && <Mark state={n.state} className="mt-1" />}
-          <p className="min-w-0 flex-1 leading-6 break-words">
-            <Words text={n.text} />
-            {n.count > 1 && <Meta className="ml-2">{n.count} 次</Meta>}
-          </p>
-          <Meta className="leading-6">
-            {n.state !== "sent" && `${label("notice", n.state)}，`}
-            {ago(n.at)}
-          </Meta>
+    <Page
+      title="通知"
+      more={
+        <Item icon={CheckCheck} onSelect={seeAll}>
+          全部标为已读
+        </Item>
+      }
+    >
+      {unread.map(row)}
+      {unread.length > 0 && read.length > 0 && (
+        <div className="flex items-center gap-3 px-5 py-3 text-xs text-dim">
+          <i className="h-px flex-1 bg-border" />
+          以下已读
+          <i className="h-px flex-1 bg-border" />
         </div>
-      ))}
+      )}
+      {read.map(row)}
       {!shown.length && <Empty>还没有通知</Empty>}
     </Page>
   );

@@ -6,7 +6,6 @@ import json
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from decimal import Decimal
 from pathlib import Path
 
 
@@ -26,9 +25,6 @@ class Config:
     owner: tuple[OwnerKey, ...]
     rp_id: str
     origin: str
-    sign_origin: str
-    total_limit: Decimal
-    order_limit: Decimal
     demo: bool = True
     trading: bool = False
     # Where a venue is really found; only a rehearsal points it at a stand-in.
@@ -46,8 +42,6 @@ class Config:
             raise ValueError("live trading never runs package code unconfined")
         if not self.demo and self.venue_urls:
             raise ValueError("live trading never talks to a stand-in for the venue")
-        if self.order_limit > self.total_limit or self.order_limit <= 0:
-            raise ValueError("ORDER_LIMIT_USD must be above 0 and at most TOTAL_LIMIT_USD")
 
 
 def _on(env: Mapping[str, str], name: str, default: bool) -> bool:
@@ -66,9 +60,6 @@ def from_env(env: Mapping[str, str] = os.environ) -> Config:
         owner=tuple(OwnerKey(**k) for k in json.loads(env.get("OWNER_KEYS", "[]"))),
         rp_id=env["RP_ID"],
         origin=env["CONSOLE_ORIGIN"],
-        sign_origin=env["SIGN_ORIGIN"],
-        total_limit=Decimal(env["TOTAL_LIMIT_USD"]),
-        order_limit=Decimal(env["ORDER_LIMIT_USD"]),
         demo=_on(env, "DRY_RUN", True),
         trading=_on(env, "TRADING_ENABLED", False),
         venue_urls=json.loads(env.get("VENUE_URLS", "{}")),

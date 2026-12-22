@@ -15,6 +15,7 @@ import { Route as KeysRouteImport } from './routes/keys'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as NoticesRouteImport } from './routes/notices'
 import { Route as PeopleRouteImport } from './routes/people'
+import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as SetupRouteImport } from './routes/setup'
 import { Route as OrdersIndexRouteImport } from './routes/orders.index'
 import { Route as OrdersIdRouteImport } from './routes/orders.$id'
@@ -51,6 +52,11 @@ const PeopleRoute = PeopleRouteImport.update({
   path: '/people',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SettingsRoute = SettingsRouteImport.update({
+  id: '/settings',
+  path: '/settings',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SetupRoute = SetupRouteImport.update({
   id: '/setup',
   path: '/setup',
@@ -84,6 +90,7 @@ export interface FileRoutesByFullPath {
   '/login': typeof LoginRoute
   '/notices': typeof NoticesRoute
   '/people': typeof PeopleRoute
+  '/settings': typeof SettingsRoute
   '/setup': typeof SetupRoute
   '/orders/$id': typeof OrdersIdRoute
   '/strategies/$id': typeof StrategiesIdRoute
@@ -97,6 +104,7 @@ export interface FileRoutesByTo {
   '/login': typeof LoginRoute
   '/notices': typeof NoticesRoute
   '/people': typeof PeopleRoute
+  '/settings': typeof SettingsRoute
   '/setup': typeof SetupRoute
   '/orders/$id': typeof OrdersIdRoute
   '/strategies/$id': typeof StrategiesIdRoute
@@ -111,6 +119,7 @@ export interface FileRoutesById {
   '/login': typeof LoginRoute
   '/notices': typeof NoticesRoute
   '/people': typeof PeopleRoute
+  '/settings': typeof SettingsRoute
   '/setup': typeof SetupRoute
   '/orders/$id': typeof OrdersIdRoute
   '/strategies/$id': typeof StrategiesIdRoute
@@ -126,6 +135,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/notices'
     | '/people'
+    | '/settings'
     | '/setup'
     | '/orders/$id'
     | '/strategies/$id'
@@ -139,6 +149,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/notices'
     | '/people'
+    | '/settings'
     | '/setup'
     | '/orders/$id'
     | '/strategies/$id'
@@ -152,6 +163,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/notices'
     | '/people'
+    | '/settings'
     | '/setup'
     | '/orders/$id'
     | '/strategies/$id'
@@ -166,6 +178,7 @@ export interface RootRouteChildren {
   LoginRoute: typeof LoginRoute
   NoticesRoute: typeof NoticesRoute
   PeopleRoute: typeof PeopleRoute
+  SettingsRoute: typeof SettingsRoute
   SetupRoute: typeof SetupRoute
   OrdersIdRoute: typeof OrdersIdRoute
   StrategiesIdRoute: typeof StrategiesIdRoute
@@ -217,6 +230,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PeopleRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/settings': {
+      id: '/settings'
+      path: '/settings'
+      fullPath: '/settings'
+      preLoaderRoute: typeof SettingsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/setup': {
       id: '/setup'
       path: '/setup'
@@ -262,6 +282,7 @@ const rootRouteChildren: RootRouteChildren = {
   LoginRoute: LoginRoute,
   NoticesRoute: NoticesRoute,
   PeopleRoute: PeopleRoute,
+  SettingsRoute: SettingsRoute,
   SetupRoute: SetupRoute,
   OrdersIdRoute: OrdersIdRoute,
   StrategiesIdRoute: StrategiesIdRoute,

@@ -28,7 +28,7 @@ export function Door(p: {
       await p.go();
       // Who one is now, before the page that asks for it is drawn.
       await client.fetchQuery({ ...queries.me, staleTime: 0 });
-      await go({ href: p.to ?? "/", replace: true });
+      await go({ href: p.to ?? "/orders", replace: true });
     } catch (e) {
       setWhy(e instanceof ApiError ? e.message : "没有通过通行密钥验证，请再试一次");
       setBusy(false);
@@ -46,7 +46,7 @@ export function Door(p: {
         <span className="flex size-9 items-center justify-center rounded-full bg-primary text-primary-foreground">
           <Activity className="size-5" />
         </span>
-        <h1 className="text-xl font-semibold">{p.title}</h1>
+        <h1 className="text-[1.4375rem] font-semibold text-title">{p.title}</h1>
         {p.children}
         {why && (
           <p role="alert" className="text-sm text-destructive">

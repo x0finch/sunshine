@@ -23,7 +23,6 @@ class Strategy:
         atm, strikes = near[0], sorted(near[:STRIKES])
         iv = vols[(month, atm)]
         ctx.report(
-            iv=f"{iv}%",
             price=f"${spot:,.0f}",
             expiry=self._name(month),
             strikes=[f"{s // 1000}k" for s in strikes],

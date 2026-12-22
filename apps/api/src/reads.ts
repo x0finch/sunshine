@@ -1,5 +1,6 @@
 import type {
   Board,
+  Funds,
   KeysPage,
   OrderPage,
   People,
@@ -30,6 +31,8 @@ const version = (r: VersionRow): VersionRecord & { type: string } => ({
   dropped: JSON.parse(r.dropped) as string[],
 });
 const data = <T>(rows: { data: string }[]): T[] => rows.map((r) => JSON.parse(r.data) as T);
+/** A day more than the longest span shown, for what the first of it changed. */
+const FUNDS_DAYS = 62;
 const OPEN = "('waiting', 'recorded', 'sent', 'checking', 'resign')";
 
 /** Signed, handed over and not answered. Once its deadline passed with the engine there, the
@@ -40,29 +43,18 @@ const SIGNED = `SELECT DISTINCT target FROM requests WHERE kind = 'sign_order' A
 export async function board(env: Env): Promise<Board> {
   await sweep(env.DB);
   const db = env.DB;
-  const [link, engine, strategies, orders, signed, versions, sparks, venues, stop] = await db.batch(
-    [
-      db.prepare("SELECT state, last_seen FROM engine_link"),
-      db.prepare("SELECT data FROM records WHERE kind = 'engine'"),
-      db.prepare("SELECT data FROM records WHERE kind = 'strategy' ORDER BY id"),
-      db.prepare(`SELECT data FROM records WHERE kind = 'order' AND state IN ${OPEN} ORDER BY at`),
-      db.prepare(SIGNED),
-      db.prepare(
-        `SELECT ${VERSION} FROM versions WHERE state = 'submitted' ORDER BY seq DESC LIMIT 50`,
-      ),
-      // One point a day of the metric named pnl, for the line beside a strategy's name.
-      db
-        .prepare(
-          "SELECT strategy, substr(at, 1, 10) day, value, MAX(at) FROM metrics WHERE name = 'pnl' AND at > ? GROUP BY 1, 2 ORDER BY 1, 2",
-        )
-        .bind(iso(Date.now() - 30 * DAY)),
-      VERSION_ROW(env, "type = 'venue' AND state = 'current' ORDER BY package"),
-      db.prepare("SELECT 1 FROM requests WHERE kind = 'stop' AND state = 'waiting' LIMIT 1"),
-    ],
-  );
-  const lines: Record<string, number[]> = {};
-  for (const p of sparks!.results as { strategy: string; value: number }[])
-    (lines[p.strategy] ??= []).push(p.value);
+  const [link, engine, strategies, orders, signed, versions, venues, stop] = await db.batch([
+    db.prepare("SELECT state, last_seen FROM engine_link"),
+    db.prepare("SELECT data FROM records WHERE kind = 'engine'"),
+    db.prepare("SELECT data FROM records WHERE kind = 'strategy' ORDER BY id"),
+    db.prepare(`SELECT data FROM records WHERE kind = 'order' AND state IN ${OPEN} ORDER BY at`),
+    db.prepare(SIGNED),
+    db.prepare(
+      `SELECT ${VERSION} FROM versions WHERE state = 'submitted' ORDER BY seq DESC LIMIT 50`,
+    ),
+    VERSION_ROW(env, "type = 'venue' AND state = 'current' ORDER BY package"),
+    db.prepare("SELECT 1 FROM requests WHERE kind = 'stop' AND state = 'waiting' LIMIT 1"),
+  ]);
   return {
     link: link!.results[0] as Board["link"],
     engine: data<EngineRecord>(engine!.results as { data: string }[])[0] ?? null,
@@ -70,10 +62,29 @@ export async function board(env: Env): Promise<Board> {
     orders: data(orders!.results as { data: string }[]),
     signed: (signed!.results as { target: string }[]).map((r) => r.target),
     versions: (versions!.results as VersionRow[]).map(version),
-    sparks: lines,
     stopping: stop!.results.length > 0,
     venues: (venues!.results as VersionRow[]).map(version),
   };
+}
+
+/** The versions somebody has decided on, the newest first. */
+export const reviewed = async (env: Env): Promise<Board["versions"]> =>
+  (
+    await VERSION_ROW(env, "state != 'submitted' ORDER BY seq DESC LIMIT 100").all<VersionRow>()
+  ).results.map(version);
+
+/** What each strategy had at the end of each day of a reader whose clock is `offset` minutes ahead of UTC. */
+export async function funds(env: Env, offset: number): Promise<Funds> {
+  const { results } = await env.DB.prepare(
+    `SELECT m.strategy, date(m.at, ?1) day, m.value, MAX(m.at) FROM records r
+       JOIN metrics m ON m.strategy = r.id AND m.name = r.data ->> '$.funds.metric' AND m.at > ?2
+     WHERE r.kind = 'strategy' GROUP BY 1, 2 ORDER BY 1, 2`,
+  )
+    .bind(`${offset} minutes`, iso(Date.now() - FUNDS_DAYS * DAY))
+    .all<{ strategy: string; day: string; value: number }>();
+  const out: Funds = {};
+  for (const { strategy, day, value } of results) (out[strategy] ??= []).push({ day, value });
+  return out;
 }
 
 const steps = (env: Env, machine: string, id: string) =>
@@ -146,8 +157,8 @@ export async function strategy(env: Env, id: string, days: number): Promise<Stra
       .bind(id),
     db
       .prepare(
-        `SELECT created_at at, request ->> '$.name' name, request -> '$.value' value FROM requests
-         WHERE kind = 'command' AND target = ? AND state = 'applied' AND request -> '$.value' != 'null' ORDER BY created_at DESC LIMIT 50`,
+        `SELECT created_at at, j.key name, json_quote(j.value) value FROM requests, json_each(request, '$.params') j
+         WHERE kind = 'set_params' AND target = ? AND state = 'applied' ORDER BY created_at DESC LIMIT 50`,
       )
       .bind(id),
   ]);

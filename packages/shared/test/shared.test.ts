@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vite-plus/test";
+import { amount, daily, decimals, together } from "../src/funds.ts";
 import { MACHINES, step, type MachineName } from "../src/machine.ts";
 import { readPackage } from "../src/package.ts";
 import { manifestSchema } from "../src/schemas.ts";
@@ -60,6 +61,21 @@ describe("a package", () => {
       "Unrecognized key",
     ],
     [
+      "its funds shown twice",
+      "ui.json",
+      (v: any) => {
+        v.elements.a = v.elements.b = { type: "Funds", props: { metric: "funds", coin: "BTC" } };
+        v.elements.page.children.push("a", "b");
+      },
+      "more than one Funds",
+    ],
+    [
+      "trades and no funds to show",
+      "manifest.json",
+      (v: any) => Object.assign(v, { kind: "code", trades: true }),
+      "shows its Funds",
+    ],
+    [
       "a page that contains itself",
       "ui.json",
       (v: any) => (v.elements.now.children = ["page"]),
@@ -102,4 +118,34 @@ it("the engine's manifest schema is the one written from this code", () => {
   expect(
     JSON.parse(readFileSync(new URL("schemas/package_manifest.schema.json", root), "utf8")),
   ).toEqual(JSON.parse(JSON.stringify(manifestSchema())));
+});
+
+describe("what a strategy has, day by day", () => {
+  const said = [
+    { day: "2026-12-18", value: 0.02 },
+    { day: "2026-12-21", value: 0.03 },
+  ];
+  it("keeps a silent day at the figure before it and ends with what there is now", () => {
+    expect(daily(said, 0.05, "2026-12-22", 4)).toEqual({
+      list: [0.02, 0.02, 0.03, 0.05],
+      before: 0.02,
+    });
+  });
+  it("starts with the first day it said anything", () => {
+    expect(daily(said, null, "2026-12-22", 30)).toEqual({
+      list: [0.02, 0.02, 0.02, 0.03, 0.03],
+      before: null,
+    });
+    expect(daily(undefined, null, "2026-12-22", 30)).toEqual({ list: [], before: null });
+  });
+  it("adds strategies up by the day, the younger from its first", () => {
+    expect(together([[1, 2, 3], [10]])).toEqual([1, 2, 13]);
+    expect(together([])).toEqual([]);
+  });
+  it("is written with as many figures as it takes to tell", () => {
+    expect(amount(0.02048, decimals(0.02048))).toBe("0.02048");
+    expect(amount(-0.00006, decimals(0.02048), "+")).toBe("−0.00006");
+    expect(amount(1234.5, decimals(1234.5), "+")).toBe("+1234.50");
+    expect(amount(0.000001, decimals(0.02048), "+")).toBe("0");
+  });
 });

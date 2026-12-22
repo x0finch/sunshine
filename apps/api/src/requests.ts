@@ -6,7 +6,7 @@ import {
   challengeText,
   Envelope,
   needsPasskey,
-  ON_THE_SIGNING_PAGE,
+  SEALED,
   secondsFor,
   type OwnerRequest,
 } from "@sunshine/shared/requests";
@@ -38,12 +38,11 @@ export async function take(env: Env, body: unknown): Promise<RequestState> {
   if (deadline > Date.now() + (secondsFor(request.kind) + 30) * 1000)
     throw new Refusal(400, "请求的有效期太长");
   if (needsPasskey(request.kind)) {
-    const origin = ON_THE_SIGNING_PAGE.has(request.kind) ? env.SIGN_ORIGIN : env.ORIGIN;
-    const who = assertion && (await signer(env, assertion, await challengeText(request), origin));
+    const who =
+      assertion && (await signer(env, assertion, await challengeText(request), env.ORIGIN));
     if (who?.role !== "owner") throw new Refusal(403, "没有管理员的通行密钥验证");
   }
-  if (ON_THE_SIGNING_PAGE.has(request.kind) !== (sealed !== null))
-    throw new Refusal(400, "签名和请求对不上");
+  if (SEALED.has(request.kind) !== (sealed !== null)) throw new Refusal(400, "签名和请求对不上");
   const keeps = request.kind === "add_key" && request.role === "trade";
   if (keeps !== (locked !== null)) throw new Refusal(400, "密钥和请求对不上");
   const insert = env.DB.prepare(

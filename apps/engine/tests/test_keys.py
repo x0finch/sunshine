@@ -104,22 +104,52 @@ def test_a_key_in_use_stays_and_one_that_is_not_goes_for_good(tmp_path: Path) ->
         assert "已经有一把" in (await s.add_key("read", as_="trade"))[1]["text"]
         assert (await s.ask("rename", "account:okx:100", name="主账户"))["ok"]
         assert {s.front.record("key", k)["account_name"] for k in (trade, read)} == {"主账户"}
+        s.okx.mode, s.okx.lookups_fail = "lost_filled", True
         await s.sign(await s.buy())
-        await s.order("filled")
+        await s.order("checking")
         await s.ask("command", "trader", name="take_off", value=None)
         await s.until(lambda: s.front.record("strategy", "trader")["state"] == "off")
-        # The position is still read with it.
+        # What became of the order is still asked with it.
         assert "等它们结束" in (await s.ask("remove_key", read))["text"]
-        assert s.engine is not None
-        s.okx.positions.clear()
-        from datetime import timedelta
-
-        s.shift += timedelta(seconds=31)
-        await s.engine.orders.settle()
+        s.okx.lookups_fail = False
+        await s.order("filled")
         assert (await s.ask("remove_key", read))["ok"]
         assert s.front.record("key", read)["state"] == "removed"
         started = await s.ask("command", "trader", name="start", value=None)
         assert not started["ok"], "it would run on a key that is gone"
+
+    play(tmp_path, scene)
+
+
+def test_a_key_without_a_name_gets_the_venues_or_a_number(tmp_path: Path) -> None:
+    async def scene(s: Stage) -> None:
+        await s.up()
+        await s.approve(s.submit(folder("okx")))
+        first, _ = await s.add_key("read", as_="")
+        assert s.front.record("key", first)["name"] == "engine"
+        for n, label in enumerate(("engine", "", ""), 1):
+            typed = (f"read-{n}", f"secret-{n}", f"pass-{n}")
+            s.okx.add(typed, {**s.okx.keys[READ[0]], "label": label})
+            id, answer = await s.add_key("read", typed, as_="")
+            assert answer["ok"], answer
+            assert s.front.record("key", id)["name"] == f"只读 {n}"
+
+    play(tmp_path, scene)
+
+
+def test_an_account_goes_with_all_its_keys_or_with_none(tmp_path: Path) -> None:
+    async def scene(s: Stage) -> None:
+        await s.trading()
+        trade, read = s.keys["trade"], s.keys["read"]
+        assert trade and read
+        state = lambda: {s.front.record("key", k)["state"] for k in (trade, read)}  # noqa: E731
+        assert "试单" in (await s.ask("remove_key", "account:okx:100"))["text"]
+        assert state() == {"usable"}
+        await s.ask("command", "trader", name="take_off", value=None)
+        await s.until(lambda: s.front.record("strategy", "trader")["state"] == "off")
+        assert (await s.ask("remove_key", "account:okx:100"))["ok"]
+        assert state() == {"removed"}
+        assert "没有这一项" in (await s.ask("remove_key", "account:okx:100"))["text"]
 
     play(tmp_path, scene)
 
@@ -148,17 +178,18 @@ def test_a_key_deleted_at_the_venue_is_seen_said_and_replaced(tmp_path: Path) ->
     play(tmp_path, scene)
 
 
-def test_keys_are_taken_only_from_the_signing_page(tmp_path: Path) -> None:
+def test_a_key_typed_on_another_site_is_refused(tmp_path: Path) -> None:
     async def scene(s: Stage) -> None:
-        from tests.stage import ORIGIN
-
         await s.up()
         await s.approve(s.submit(folder("okx")))
         r = s.request(
             "add_key", "k", name="x", role="read", venue="okx", signed_at="2026-01-01T00:00:00.000Z"
         )
         sealed = s.seal(dict(zip(("key", "secret", "passphrase"), READ, strict=True)), b"")
-        assert "通行密钥" in (await s.send(r, s.passkey(r, ORIGIN), sealed))["text"]
+        # A site under the same domain, for which the owner's passkey would answer too.
+        elsewhere = s.passkey(r, "https://other.sunshine.test")
+        assert "通行密钥" in (await s.send(r, elsewhere, sealed))["text"]
+        assert not s.engine.store.all("exchange_key")  # type: ignore[union-attr]
 
     play(tmp_path, scene)
 

@@ -50,39 +50,40 @@ it("a phone that has nothing but the passkey opens the trade key", async () => {
     ...Object.keys(localStorage),
     ...(await indexedDB.databases()).map((d) => d.name),
   ]);
-  expect(stored).toEqual(["look"]);
+  // What it keeps is the look and what was read, and nothing of a key.
+  expect(stored.filter((name) => name !== "look" && name !== "seen")).toEqual([]);
+  const kept = await d.owner.page.evaluate(() => Object.values(localStorage).join());
+  expect(kept).not.toMatch(/trade-(key|secret|pass)/);
   await d.owner.press("签名并发送");
   await d.owner.status("已成交");
 });
 
 it("a key is renamed, and one in use cannot be removed", async () => {
   await d.owner.go("/keys");
-  await d.owner.press("管理 日常查询");
-  await d.owner.page.getByRole("menuitem", { name: "重命名" }).click();
+  await d.owner.ofKey("日常查询", "重命名");
   await d.owner.page.getByLabel("名字").fill("引擎查询");
-  await d.owner.press("下一步");
-  await d.owner.press("确定");
+  await d.owner.press("保存");
   await d.owner.sees("引擎查询");
-  await d.owner.press("管理 引擎查询");
-  await d.owner.page.getByRole("menuitem", { name: "移除" }).click();
-  await d.owner.press("移除");
+  await d.owner.ofKey("引擎查询", "删除");
+  await d.owner.press("删除");
+  await d.owner.sees("还在用它");
+  await d.owner.menu("全部删除", /^管理 OKX/);
+  await d.owner.press("全部删除");
   await d.owner.sees("还在用它");
 });
 
 it("a name as long as allowed leaves the page whole", async () => {
   const long = "很长的名字".repeat(8);
   await d.owner.go("/keys");
-  await d.owner.press("管理 引擎查询");
-  await d.owner.page.getByRole("menuitem", { name: "重命名" }).click();
+  await d.owner.ofKey("引擎查询", "重命名");
   await d.owner.page.getByLabel("名字").fill("");
-  await d.owner.press("下一步");
+  await d.owner.press("保存");
   await d.owner.sees("先写名字");
   await d.owner.page.getByLabel("名字").fill(long);
-  await d.owner.press("下一步");
-  await d.owner.press("确定");
-  const menu = d.owner.page.getByRole("button", { name: `管理 ${long}` });
-  await menu.waitFor();
-  const box = (await menu.boundingBox())!;
+  await d.owner.press("保存");
+  const row = d.owner.page.getByRole("button", { name: new RegExp(`^${long}`) });
+  await row.waitFor();
+  const box = (await row.boundingBox())!;
   expect(box.x + box.width).toBeLessThanOrEqual(PHONE.viewport!.width);
 });
 
@@ -108,24 +109,20 @@ it("a strategy is given other keys, and what it had proposed goes", async () => 
   };
   const id = await close();
   await d.owner.go("/strategies/call-buyer");
-  await d.owner.press("管理");
-  await d.owner.page.getByRole("menuitem", { name: "更换密钥" }).click();
-  await d.owner.page.getByRole("combobox", { name: "只读密钥" }).click();
-  await d.owner.page.getByRole("option", { name: "备用查询" }).click();
-  await d.owner.press("下一步");
-  await d.owner.press("确定");
+  await d.owner.menu("更换密钥");
+  await d.owner.pick("只读密钥", "备用查询");
+  await d.owner.press("更换");
   await d.owner.sees("已更换密钥");
   await d.owner.go(`/orders/${id}`);
-  await d.owner.status("这张单已作废");
+  await d.owner.status("已作废");
   await d.owner.sees("你换了密钥");
   // It goes on with the new one, which also reads what was bought with the one before.
   await d.owner.sign(await close());
   await d.owner.status("已成交");
   await d.owner.go("/keys");
-  await d.owner.press(/^管理 很长的名字/);
-  await d.owner.page.getByRole("menuitem", { name: "移除" }).click();
-  await d.owner.press("移除");
-  await d.owner.sees("已移除");
+  await d.owner.ofKey("很长的名字", "删除");
+  await d.owner.press("删除");
+  await d.owner.sees("已删除");
 });
 
 it("with its key dead a strategy says so, and closing does not pretend", async () => {
@@ -137,7 +134,7 @@ it("with its key dead a strategy says so, and closing does not pretend", async (
   await d.owner.sees(/已提出 #\d+，还要你签名/);
   await d.owner.press("去看");
   await d.owner.page.waitForURL("**/orders/*");
-  await d.owner.done("拒绝", "拒绝");
+  await d.owner.chosen("拒绝这张单", "拒绝");
   await d.s.okx({ gone: ["read-2"] });
   await d.owner.go("/strategies/call-buyer");
   await d.owner.confirm("立即平仓", "确定");
@@ -148,6 +145,7 @@ it("with its key dead a strategy says so, and closing does not pretend", async (
   await d.owner.sees("密钥不能用");
   await d.owner.go("/strategies/call-buyer");
   await d.owner.press("更换密钥");
-  expect(await d.owner.page.getByRole("button", { name: "下一步" }).isDisabled()).toBe(true);
-  await d.owner.press("取消");
+  expect(await d.owner.page.getByRole("button", { name: "更换", exact: true }).isDisabled()).toBe(
+    true,
+  );
 });

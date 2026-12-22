@@ -2,7 +2,6 @@ export interface Env {
   DB: D1Database;
   RP_ID: string;
   ORIGIN: string;
-  SIGN_ORIGIN: string;
   SETUP_HASH: string;
   ENGINE_HASH: string;
 }

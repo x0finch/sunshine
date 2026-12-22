@@ -1,5 +1,5 @@
-// The whole of v3 on one machine: the Worker, the console, the signing page and the engine as
-// they are deployed. Only OKX and Telegram are stand-ins. `pnpm --filter @sunshine/e2e stack`
+// The whole of v3 on one machine: the Worker, the console and the engine as they are
+// deployed. Only OKX and Telegram are stand-ins. `pnpm --filter @sunshine/e2e stack`
 // runs it until it is stopped; the drills in test/ start their own.
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { createHash, randomBytes, X509Certificate } from "node:crypto";
@@ -22,8 +22,7 @@ const RP = "sunshine.test";
 const TLS = 9443;
 const QUIET = { WRANGLER_SEND_METRICS: "false", CLOUDFLARE_CF_FETCH_ENABLED: "false", CI: "1" };
 export const CONSOLE = `https://console.${RP}:${TLS}`;
-export const SIGN = `https://sign.${RP}:${TLS}`;
-const PORTS = { console: 9787, sign: 9788, okx: 9790 };
+const PORTS = { console: 9787, okx: 9790 };
 export const OKX = `http://127.0.0.1:${PORTS.okx}`;
 /** The keys the stand-in for OKX knows (tests/fake_okx.py). */
 export const KEYS = {
@@ -83,13 +82,7 @@ export class Stack {
   log = (name: string): string => readFileSync(join(this.dir, `${name}.log`), "utf8");
 
   build(): void {
-    const env = { ...process.env, VITE_CONSOLE_ORIGIN: CONSOLE, VITE_RP_ID: RP };
-    for (const app of ["console", "sign"])
-      execFileSync("pnpm", ["run", "build"], {
-        cwd: join(ROOT, "apps", app),
-        env,
-        stdio: "pipe",
-      });
+    execFileSync("pnpm", ["run", "build"], { cwd: join(ROOT, "apps/console"), stdio: "pipe" });
   }
 
   async start(): Promise<void> {
@@ -104,7 +97,6 @@ export class Stack {
     const vars = Object.entries({
       RP_ID: RP,
       ORIGIN: CONSOLE,
-      SIGN_ORIGIN: SIGN,
       SETUP_HASH: sha256(this.setupCode),
       ENGINE_HASH: sha256(this.engineToken),
     });
@@ -124,22 +116,6 @@ export class Stack {
       "apps/api",
     );
     this.run(
-      "sign",
-      join(ROOT, "apps/sign/node_modules/.bin/wrangler"),
-      [
-        "dev",
-        "--port",
-        String(PORTS.sign),
-        "--inspector-port",
-        "9239",
-        "--ip",
-        "127.0.0.1",
-        "--show-interactive-dev-session=false",
-        ...kept,
-      ],
-      "apps/sign",
-    );
-    this.run(
       "okx",
       "uv",
       ["run", "--no-sync", "python", "-m", "tests.fake_okx", String(PORTS.okx)],
@@ -148,7 +124,6 @@ export class Stack {
     const up = (port: number, path: string) => async () =>
       (await fetch(`http://127.0.0.1:${port}${path}`, { signal: AbortSignal.timeout(5000) })).ok;
     await until(up(PORTS.console, "/api/me"), "the Worker", () => this.log("api"));
-    await until(up(PORTS.sign, "/"), "the signing page", () => this.log("sign"));
     await until(
       up(PORTS.okx, "/api/v5/market/index-tickers?instId=BTC-USD"),
       "the stand-in for OKX",
@@ -164,9 +139,6 @@ export class Stack {
       OWNER_KEYS: this.ownerKeys,
       RP_ID: RP,
       CONSOLE_ORIGIN: CONSOLE,
-      SIGN_ORIGIN: SIGN,
-      TOTAL_LIMIT_USD: "500",
-      ORDER_LIMIT_USD: "200",
       TRADING_ENABLED: "true",
       VENUE_URLS: JSON.stringify({ okx: OKX }),
       TELEGRAM_URL: OKX,
@@ -214,18 +186,17 @@ export class Stack {
     });
     this.spki = createHash("sha256").update(der).digest("base64");
     this.proxy = createServer({ key: readFileSync(key), cert: readFileSync(cert) }, (req, res) => {
-      const signing = req.headers.host?.startsWith("sign.");
-      if (!signing && this.consoleDown) return void res.writeHead(503).end();
+      if (this.consoleDown) return void res.writeHead(503).end();
       const to = request(
         {
-          port: signing ? PORTS.sign : PORTS.console,
+          port: PORTS.console,
           host: "127.0.0.1",
           method: req.method,
           path: req.url,
           // With another host in it, `wrangler dev` changes the Origin header too.
           headers: {
             ...req.headers,
-            host: `127.0.0.1:${signing ? PORTS.sign : PORTS.console}`,
+            host: `127.0.0.1:${PORTS.console}`,
             "accept-encoding": "identity",
           },
         },

@@ -17,9 +17,9 @@ from webauthn import verify_authentication_response
 from engine.config import Config
 
 # The same lists as packages/shared/src/requests.ts; a kind in neither is refused.
-SIGNED = frozenset({"approve", "roll_back", "command", "lift", "sign_order", "add_key", "set_keys"})
-# These two are signed on the signing page, where a trade key is typed and opened.
-ON_THE_SIGNING_PAGE = frozenset({"sign_order", "add_key"})
+SIGNED = frozenset(
+    {"approve", "roll_back", "command", "set_params", "set_keys", "lift", "sign_order", "add_key"}
+)
 # Said by an agent, not asked by the owner: a strategy hears it, and nothing else may follow.
 TOLD = frozenset({"tell"})
 PLAIN = frozenset({"reject_order", "reject_version", "ban", "stop", "rename", "remove_key"})
@@ -49,8 +49,6 @@ def signed_by_owner(
     key = next((k for k in config.owner if k.credential_id == assertion["credentialId"]), None)
     if key is None:
         return False
-    # A console someone took over cannot collect a signature meant for the signing page.
-    origin = config.sign_origin if request["kind"] in ON_THE_SIGNING_PAGE else config.origin
     try:
         verify_authentication_response(
             credential={
@@ -65,7 +63,7 @@ def signed_by_owner(
             },
             expected_challenge=hash_of(request),
             expected_rp_id=config.rp_id,
-            expected_origin=origin,
+            expected_origin=config.origin,
             credential_public_key=_cose(key.spki),
             credential_current_sign_count=0,
             require_user_verification=True,

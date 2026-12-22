@@ -8,7 +8,7 @@ const files = Object.entries(example)
 export const GUIDE = `# Writing a package for Sunshine
 
 You submit packages; the owner reviews each version, and nothing runs before that. You cannot
-approve, sign, send a command or change a limit. Words the owner reads (names, labels, notes,
+approve, sign, send a command or change a parameter. Words the owner reads (names, labels, notes,
 reasons) are Chinese.
 
 ## A strategy: strategy.py, manifest.json, ui.json
@@ -26,13 +26,14 @@ ctx offers:
   ctx.memory                 a dict of JSON values, kept across restarts and versions
   ctx.state                  the strategy's own state; ctx.move("event") follows a declared transition
   ctx.read(path, **query)    the venue's answer to a GET of a path its package allows, parsed
-  ctx.report(name=value)     what the page shows under /report/name; report pnl (dollars) if you hold positions
-  ctx.metric(name, value)    a point on a declared metric's chart
+  ctx.report(name=value)     what the page shows under /report/name
+  ctx.metric(name, value)    a point of a metric that ui.json shows; the last of each hour is kept
   ctx.notify(text)           a Telegram message to the owner; use it sparingly; web addresses are taken out
   ctx.log(text)              a line you can read back with read_logs
   ctx.propose(kind, order, why, minutes)  asks for one order; returns its id
     kind is "open" or "close"; order is what the venue package understands. For okx:
-    {"instrument": "BTC-USD-270108-100000-C", "side": "buy", "size": "1", "price_usd": "480"}
+    {"instrument": "BTC-USD-270108-100000-C", "side": "buy", "size": "1", "price": "0.0048"}
+    where the price is of one coin's worth, in that coin
   ctx.withdraw(id)           takes back a proposal that is not signed yet
 
 A strategy whose manifest says "trades": false cannot propose. The platform works out the largest
@@ -55,6 +56,13 @@ condition on them. There are no colours and no code. Components and their props:
 ${Object.entries(COMPONENTS)
   .map(([name, shape]) => `  ${name}: ${Object.keys(shape.shape).join(", ") || "children only"}`)
   .join("\n")}
+Funds is the one component the platform reads too: {"metric": "funds", "coin": "BTC"} says which
+metric is all the strategy has now, and in which coin. A strategy that trades has exactly one, at
+the top, and calls ctx.metric("funds", ...) at every tick; the overview, the lists and the charts
+show that figure, and the platform works out what a day changed. What it has is what the owner gave
+it (a parameter), what it made, and what its positions are worth now less what they cost. Say
+nothing while a price is missing. Count, report and name amounts in that one coin, never in
+dollars; when the coin changes, give the metric another name. Do not draw it a second time.
 Metric's tone "sign" colours a gain or a loss. CandleChart data is [[time, open, high, low, close], ...],
 oldest first. Heatmap data is [[xIndex, yIndex, value], ...]. Table rows are lists of cells.
 Commands every strategy has: ${Object.keys(PLATFORM_COMMANDS).join(", ")}.
@@ -66,7 +74,8 @@ venue.py is functions without network or keys; the engine sends what they descri
   needs(order)                 -> {name: {"path", "query"}} to read first, such as the instrument's
                                   definition and the account's mode; the answers are \`facts\`
   request(order, order_id, facts) -> {"method", "path", "body"}; order_id goes in as the client order id
-  max_loss(order, facts)       -> dollars as a string, or None when it cannot be known: then no order
+  max_loss(order, facts)       -> {"amount": "0.001", "coin": "BTC"}, or None when it cannot be known:
+                                  then no order
   lookup(order, order_id)      -> {"path", "query"} that finds the order again
   change(order)                -> the signed size it adds to the position
   position(order)              -> {"path", "query"} that reads what is held

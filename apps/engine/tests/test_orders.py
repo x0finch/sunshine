@@ -15,19 +15,20 @@ import pytest
 
 from engine.config import Config
 from engine.venue import Venue
-from tests.stage import ORIGIN, SIGN, Stage, folder, play
+from tests.stage import Stage, folder, play
 
 
 def test_what_the_owner_signed_is_sent_once_and_fills(tmp_path: Path) -> None:
     async def scene(s: Stage) -> None:
         await s.trading()
         o = await s.buy()
-        assert o["shown"]["loss"] == "50"
+        assert o["shown"]["loss"] == "0.0005 BTC"
+        assert o["shown"]["price"].startswith("每 BTC 不高于 0.05 BTC，合计不超过 0.0005 BTC")
+        assert json.loads(o["shown"]["request"]["body"])["px"] == "0.05"
         assert (await s.sign(o))["ok"]
         o = await s.order("filled")
         assert len(s.okx.sent) == 1
         assert s.okx.sent[0]["body"] == o["shown"]["request"]["body"]
-        assert s.front.record("engine", "")["held"] == "50"
         await s.until(lambda: s.front.record("strategy", "trader")["own"] == "holding")
         await s.until(lambda: any("已成交" in t for t in s.okx.telegram))
 
@@ -62,11 +63,9 @@ def test_no_answer_is_looked_up_and_never_sent_again(tmp_path: Path, mode: str, 
             await asyncio.sleep(3)
             # Not there, but the signed request could still arrive: no new signature yet.
             assert (await s.order("checking"))["state"] == "checking"
-            assert s.front.record("engine", "")["held"] == "50"
             s.shift += timedelta(seconds=36)
         await s.order(end)
         assert len(s.okx.sent) == 1
-        assert s.front.record("engine", "")["held"] == ("50" if end == "filled" else "0")
         if end == "resign":
             s.okx.mode = "fill"
             assert (await s.sign(o))["ok"]
@@ -129,50 +128,16 @@ def test_a_signature_on_something_else_is_not_sent(tmp_path: Path) -> None:
     play(tmp_path, scene)
 
 
-def test_two_orders_signed_at_once_cannot_exceed_the_limit(tmp_path: Path) -> None:
-    async def scene(s: Stage) -> None:
-        await s.trading()
-        # 50 is held; of two more orders of 50, the limit of 120 takes one.
-        await s.sign(await s.buy())
-        await s.order("filled")
-        first = await s.buy()
-        assert (await s.sign(first))["ok"]
-        await s.order("filled")
-        text = (await s.sign(await s.buy()))["text"]
-        assert "超过总限额" in text
-        assert len(s.okx.sent) == 2
-        assert Decimal(s.front.record("engine", "")["held"]) == 100
-        assert "超过总限额" in (await s.order("waiting"))["note"]
-
-    play(tmp_path, scene)
-
-
-def test_the_limit_comes_back_when_the_venue_holds_nothing_more(tmp_path: Path) -> None:
-    async def scene(s: Stage) -> None:
-        await s.trading()
-        await s.sign(await s.buy())
-        await s.order("filled")
-        assert s.engine is not None
-        s.shift += timedelta(seconds=31)
-        await s.engine.orders.settle()
-        assert s.engine.orders.held() == 50
-        s.okx.positions.clear()
-        await s.engine.orders.settle()
-        assert s.engine.orders.held() == 0
-
-    play(tmp_path, scene)
-
-
-def test_only_the_owners_passkey_from_the_signing_page_counts(tmp_path: Path) -> None:
+def test_only_the_owners_passkey_on_his_console_counts(tmp_path: Path) -> None:
     async def scene(s: Stage) -> None:
         await s.trading()
         o = await s.buy()
         stranger = Stage(tmp_path / "other")
         forged = (
             lambda r: None,
-            lambda r: s.passkey(r, ORIGIN),
-            lambda r: stranger.passkey(r, SIGN),
-            lambda r: s.passkey(r | {"target": "9"}, SIGN),
+            lambda r: s.passkey(r, "https://sign.sunshine.test"),
+            lambda r: stranger.passkey(r),
+            lambda r: s.passkey(r | {"target": "9"}),
         )
         for forge in forged:
             r, _, sealed = s.signature(o)
@@ -215,7 +180,7 @@ def test_a_close_never_exceeds_the_position_at_the_venue(tmp_path: Path) -> None
         await s.ask("command", "trader", name="sell", value="2")
         o = await s.order("waiting")
         assert o["shown"]["position"] == "2 → 0"
-        assert o["shown"]["loss"] == "0"
+        assert o["shown"]["loss"] == ""
         # Part of it was closed elsewhere between the proposal and the signature.
         s.okx.positions[instrument] = Decimal(1)
         assert "对不上" in (await s.sign(o))["text"]
@@ -241,7 +206,6 @@ def test_the_venue_says_no(tmp_path: Path, mode: str, end: str, note: str) -> No
         s.okx.mode = mode
         assert (await s.sign(await s.buy()))["ok"]
         assert note in (await s.order(end))["note"]
-        assert s.front.record("engine", "")["held"] == "0"
         assert len(s.okx.sent) == 1
 
     play(tmp_path, scene)
@@ -251,7 +215,7 @@ def test_a_proposal_goes_when_its_ground_does(tmp_path: Path) -> None:
     async def scene(s: Stage) -> None:
         await s.trading()
         o = await s.buy()
-        assert (await s.ask("command", "trader", name="size", value=2))["ok"]
+        assert (await s.ask("set_params", "trader", params={"size": 2}))["ok"]
         assert (await s.order("void"))["note"] == "你改了参数“大小”"
         assert not (await s.sign(o))["ok"]
         await s.buy()
@@ -260,15 +224,6 @@ def test_a_proposal_goes_when_its_ground_does(tmp_path: Path) -> None:
         await s.ask("command", "trader", name="buy", value=None)
         await s.until(lambda: any("已暂停开仓" in x["text"] for x in s.front.of("log")))
         assert s.okx.sent == []
-
-    play(tmp_path, scene)
-
-
-def test_one_order_may_not_lose_more_than_its_limit(tmp_path: Path) -> None:
-    async def scene(s: Stage) -> None:
-        await s.trading()
-        await s.ask("command", "trader", name="buy", value="3")
-        await s.until(lambda: any("超过了单笔上限" in x["text"] for x in s.front.of("log")))
 
     play(tmp_path, scene)
 
@@ -313,8 +268,7 @@ def test_live_an_order_goes_to_the_real_exchange_and_not_to_demo_trading(tmp_pat
         return httpx.Response(200, json={"code": "0", "data": []})
 
     given = {"data": tmp_path, "url": "", "token": "", "owner": (), "rp_id": "", "origin": ""}
-    limits: dict[str, Any] = {"total_limit": Decimal(10), "order_limit": Decimal(5)}
-    config = Config(**given, **limits, sign_origin="", demo=False)
+    config = Config(**given, demo=False)
     manifest = json.loads(folder("okx")["manifest.json"])
     at = datetime.now(UTC)
 
@@ -331,24 +285,24 @@ def test_live_an_order_goes_to_the_real_exchange_and_not_to_demo_trading(tmp_pat
     assert int(seen[0].headers["exptime"]) == int(at.timestamp() * 1000) + 30_000
 
 
-def test_closing_a_part_gives_its_part_of_the_limit_back(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "order, why",
+    [
+        ({"price": "0.05005"}, "0.0001 的倍数"),
+        ({"settles": "USDC"}, "只支持币本位期权"),
+        ({"side": "sell"}, "算不出这张单最多亏多少"),
+    ],
+)
+def test_what_cannot_be_priced_or_bounded_is_not_proposed(
+    tmp_path: Path, order: dict[str, str], why: str
+) -> None:
     async def scene(s: Stage) -> None:
+        s.okx.settles = order.pop("settles", "")
         await s.trading()
-        for _ in range(2):
-            await s.sign(await s.buy())
-            await s.order("filled")
-        assert s.engine is not None and s.engine.orders.held() == 100
-        assert "超过总限额" in (await s.sign(await s.buy()))["text"]
-        await s.ask("reject_order", (await s.order("waiting"))["id"])
-        assert (await s.ask("command", "trader", name="sell", value="1"))["ok"]
-        await s.sign(await s.order("waiting"))
-        await s.order("filled")
-        s.shift += timedelta(seconds=31)
-        await s.engine.orders.settle()
-        # One of the two is still there, so the half of it stays taken.
-        assert s.engine.orders.held() == 50
-        await s.engine.orders.settle()
-        assert s.engine.orders.held() == 50
-        assert (await s.sign(await s.buy()))["ok"]
+        given = {"side": "buy", "size": "1", "price": "0.05"} | order
+        tried = f'ctx.propose("open", {{"instrument": INSTRUMENT}} | {given}, "测试", 10)'
+        await s.ask("command", "trader", name="try", value=tried)
+        await s.until(lambda: any(why in x["text"] for x in s.front.of("log")))
+        assert not [k for k in s.front.records if k[0] == "order"]
 
     play(tmp_path, scene)

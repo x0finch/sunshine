@@ -2,7 +2,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { chromium, type Browser, type BrowserContextOptions, type Page } from "playwright";
-import { CONSOLE, KEYS, SIGN, type Stack } from "./stack.ts";
+import { CONSOLE, KEYS, type Stack } from "./stack.ts";
 
 export const PHONE: BrowserContextOptions = {
   viewport: { width: 390, height: 844 },
@@ -16,6 +16,8 @@ export const launch = (s: Stack): Promise<Browser> =>
     ...(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : {}),
     args: [
       "--no-proxy-server",
+      // The glass over a page is drawn with WebGL; pictures of it are only wanted with `SHOTS`.
+      ...(process.env.SHOTS ? ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] : []),
       "--host-resolver-rules=MAP *.sunshine.test 127.0.0.1",
       `--ignore-certificate-errors-spki-list=${s.spki}`,
     ],
@@ -64,6 +66,21 @@ export class Person {
       .click();
   link = (name: string | RegExp) =>
     this.page.getByRole("link", { name }).filter({ visible: true }).first().click();
+  /** Something of a menu: the page's own, unless another is named. */
+  async menu(item: string, which: string | RegExp = "更多"): Promise<void> {
+    await this.press(which);
+    await this.page.locator("[role^=menuitem]").filter({ hasText: item }).click();
+  }
+  /** Another value for something with several, by the end of its name. */
+  async pick(what: string, value: string): Promise<void> {
+    await this.press(new RegExp(`^${what}：`));
+    await this.page.getByRole("menuitemradio", { name: value }).click();
+  }
+  /** One of the things beside the title of the sheet that a key opens. */
+  async ofKey(name: string, what: "重命名" | "删除"): Promise<void> {
+    await this.press(new RegExp(`^${name}`));
+    await this.dialog().getByRole("button", { name: what, exact: true }).click();
+  }
   tab = (name: string) => this.page.getByRole("tab", { name }).click();
   sees = (text: string | RegExp, seconds = 20) =>
     this.page
@@ -77,6 +94,11 @@ export class Person {
       .filter({ hasText: text })
       .first()
       .waitFor({ timeout: seconds * 1000 });
+  /** Something of a menu that asks: answers the dialog with yes and waits until it is done. */
+  async chosen(item: string, yes: string): Promise<void> {
+    await this.menu(item);
+    await this.answer(yes);
+  }
   /** Presses a button that asks, and answers the dialog with yes. */
   async confirm(name: string | RegExp, yes: string): Promise<void> {
     await this.press(name);
@@ -84,8 +106,12 @@ export class Person {
   }
   /** The same, and waits until it is done. */
   async done(name: string | RegExp, yes: string): Promise<void> {
-    await this.confirm(name, yes);
-    await this.page.getByRole("dialog").waitFor({ state: "hidden", timeout: 60_000 });
+    await this.press(name);
+    await this.answer(yes);
+  }
+  private async answer(yes: string): Promise<void> {
+    await this.page.getByRole("dialog").getByRole("button", { name: yes, exact: true }).click();
+    await this.gone();
     await this.page.locator("[data-sonner-toast][data-type=success]").first().waitFor();
   }
   async setUp(s: Stack): Promise<void> {
@@ -93,16 +119,18 @@ export class Person {
     await this.page.waitForURL("**/setup**");
     await this.page.getByLabel("设置码").fill(s.setupCode);
     await this.press("创建管理员的通行密钥");
-    await this.sees("还没有策略");
+    await this.sees("没有等你处理的");
     await this.go("/people");
-    s.ownerKeys = (await this.page.locator("code").first().textContent())!;
+    await this.page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    await this.press("复制公钥");
+    await this.sees("填到引擎的 OWNER_KEYS");
+    s.ownerKeys = await this.page.evaluate(() => navigator.clipboard.readText());
   }
   async addAgent(name: string): Promise<string> {
     await this.go("/people");
-    await this.press("添加");
+    await this.menu("添加 Agent", "添加");
     await this.page.getByLabel("名字").fill(name);
-    await this.press("下一步");
-    await this.press("确定");
+    await this.dialog().getByRole("button", { name: "添加" }).click();
     await this.sees(`${name} 已添加`);
     const secret = (await this.page.getByRole("dialog").locator("code").nth(1).textContent())!;
     await this.press("我已经存好了");
@@ -112,23 +140,23 @@ export class Person {
     await this.go(`/versions/${version}`);
     await this.sees("待审核");
     if (account) {
-      await this.page.getByRole("combobox", { name: "交易密钥" }).click();
-      await this.page.getByRole("option", { name: account }).click();
+      await this.pick("交易密钥", account);
     }
     await this.done("批准并切换", "批准");
   }
-  /** From the order's page to the signing page. */
+  private dialog = () => this.page.getByRole("dialog");
+  private gone = () => this.dialog().waitFor({ state: "hidden", timeout: 60_000 });
+  /** From the order's page to the question whether to sign it. */
   async toSign(id: string): Promise<void> {
     await this.go(`/orders/${id}`);
-    await this.link(/签名下单|再签一次/);
-    await this.page.waitForURL(`${SIGN}/**`);
+    await this.press(/签名下单|再签一次/);
+    await this.dialog().getByText("真正签名的内容").waitFor();
   }
   /** Types a key in, as it is or with some of it changed. */
   async fillKey(role: keyof typeof KEYS, name: string, changed: object = {}): Promise<void> {
     await this.go("/keys");
-    await this.link("添加密钥");
-    await this.page.waitForURL(`${SIGN}/**`);
-    await this.tab(role);
+    await this.press("添加密钥");
+    if (role === "交易") await this.page.getByRole("switch", { name: "用来下单" }).click();
     await this.page.getByLabel("名字").fill(name);
     for (const [label, value] of Object.entries({ ...KEYS[role], ...changed }))
       await this.page.getByLabel(label).fill(value as string);
@@ -136,13 +164,13 @@ export class Person {
   async addKey(role: keyof typeof KEYS, name: string, changed: object = {}): Promise<void> {
     await this.fillKey(role, name, changed);
     await this.press("加密保存");
-    await this.page.waitForURL(`${CONSOLE}/keys`);
+    await this.gone();
     await this.sees(name);
   }
   async sign(id: string): Promise<void> {
     await this.toSign(id);
     await this.press("签名并发送");
-    await this.page.waitForURL(`${CONSOLE}/orders/**`);
+    await this.gone();
   }
 }
 

@@ -23,7 +23,7 @@ interface Line {
 const WORD = { added: "新增", changed: "已修改", same: "" };
 const TONE = { added: "text-success", changed: "text-warning", same: "text-muted-foreground" };
 // Below this width the list covers the code while it is open, and starts closed.
-const WIDE = 720;
+const WIDE = 600;
 
 /** Every line of both versions in order, each change where it was made. */
 function compare(path: string, before: string | undefined, now: string): File {
@@ -150,14 +150,14 @@ export function Code(p: { files: Files; before: Files | null }) {
   return (
     <div
       ref={ref}
-      className="relative flex h-[35rem] max-h-[75svh] overflow-hidden rounded-2xl border bg-card"
+      className="relative flex h-[35rem] max-h-[75svh] overflow-hidden rounded-[1.375rem] bg-card"
     >
       {open && (
         <nav
           aria-label="文件"
           className={cn(
-            "flex w-48 shrink-0 flex-col gap-0.5 overflow-auto border-r p-2",
-            !wide && "absolute inset-x-0 top-11 bottom-0 z-10 w-auto border-r-0 bg-card",
+            "flex w-44 shrink-0 flex-col gap-0.5 overflow-auto p-2",
+            !wide && "absolute inset-x-0 top-11 bottom-0 z-10 w-auto bg-card",
           )}
         >
           {files.map((f) => (

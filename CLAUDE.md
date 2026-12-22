@@ -25,30 +25,30 @@ The plan and what is still open are in issue #108.
    it by the page a human typed them on. An agent never enters, reads or replaces a key. `.env` stays in
    `.gitignore`.
 3. **A human signs every trade.** There is no exception and no setting for one. The phone signs
-   the exact request; the engine checks that it equals the proposal, checks the limits, records
-   it, then sends it once. No answer from the venue never causes a resend: the engine looks the
+   the exact request; the engine checks that it equals the proposal, records it, then sends it
+   once. No answer from the venue never causes a resend: the engine looks the
    order up, and asks for a new signature only once the old request can no longer be accepted
    and the order is not there. A strategy never calls a trading client; it proposes.
-4. **The engine keeps the total limit.** The limit lives in the engine's own configuration, and
-   no strategy, agent or page can change it. The maximum loss of an order comes from its venue
-   package, never from the strategy; no figure, no order. A close never trades more than the
-   position the venue holds. Everything else about risk belongs to the strategy. The platform
-   defines no strategy settings and hard-codes no strategy type and no venue: agents add both
-   over MCP, as packages.
+4. **What an order can lose is said before it is signed.** The maximum loss of an order, an
+   amount in a coin, comes from its venue package, never from the strategy; no figure, no order.
+   A close never trades more than the position the venue holds. The platform sets no limit of its
+   own, by the owner's decision: he signs every order and keeps little money at the venue.
+   Everything else about risk belongs to the strategy. Every amount is in the strategy's own coin
+   and the platform converts none. It defines no strategy settings and hard-codes no strategy type
+   and no venue: agents add both over MCP, as packages.
 5. **The owner controls what runs.** There are three roles: one owner, viewers who only read, and
    agents, who come in over MCP, read, and submit packages. Every endpoint and MCP tool names the
    roles it serves; one that names none serves the owner only, whatever a page shows. Each agent
    has its own name and credential, stored only as a hash and removable on its own. A strategy
    proposes orders with its own identity, never with an agent's.
    What lets more happen needs the owner's passkey: signing an order, putting a package version
-   live, rolling one back, adding a key or changing a strategy's keys, sending a command, lifting
+   live, rolling one back, adding a key or changing a strategy's keys, changing its parameters, sending a command, lifting
    an emergency stop, adding an agent or a viewer. What only stops something does not, so stopping is never held up: rejecting an order
    or a version, banning a version, the emergency stop, removing an agent, a viewer or a key. The
    engine itself checks the passkey, against a public key in its own configuration.
    Package code runs only after the owner has approved that exact
-   version. Every release, the page the phone signs on
-   included, needs a human's approval of the GitHub environment `release`; an agent never
-   approves one.
+   version. Every release needs a human's approval of the GitHub environment `release`; an agent
+   never approves one.
 6. **Follow the official docs, not memory.** Read the docs for the pinned version first
    (index: https://nautilustrader.io/llms.txt). The installed `.pyi` stubs are the ground
    truth for signatures. The 1.x API (`TradingNode`, `on_quote_tick`, …) does not apply.
@@ -93,7 +93,7 @@ The plan and what is still open are in issue #108.
 ```
 apps/api/        the whole back end: Hono on Workers, D1, sign-in, roles, MCP
 apps/console/    the console: TanStack Start built to static files, no server functions
-apps/sign/       the page the phone signs on, a site of its own
+  src/sign/      where a trade key is typed, opened and used; it never leaves the phone unlocked
 apps/engine/     the engine; every Python command runs here
   src/engine/    app.py puts it together; orders.py and venue.py are the path of an order
     confine.py   the kernel's confinement of package code; inside.py runs in there with it
@@ -172,7 +172,8 @@ pnpm --filter @sunshine/e2e test [file]        the drills in a browser, as root:
                                                scripts/drills_for.ts names; a release runs all
 ```
 
-Front end: shadcn/ui's `base-vega` components on Base UI, in the manner of Linear. The look comes
+Front end: shadcn/ui's `base-vega` components on Base UI, floating controls of glass
+(`apps/console/src/glass`) and what slides under a finger (`apps/console/src/liquid`), in the manner of Linear's phone app. The look comes
 from theme variables only; page code holds no colour value. Compare every page side by side, in
 screenshots, with its reference, list the differences and fix them before calling it done. The
 rules are in `apps/console/DESIGN.md`.
@@ -183,8 +184,8 @@ rules are in `apps/console/DESIGN.md`.
   commits, conventional-commit messages.
 - `v3` starts from `v2`, which takes no more work. The old apps live on `main`, and its
   `sandbox` and `live` branches keep deploying them.
-- A push to `v3` starts the **Release** workflow: drills, then a human's approval, then the console,
-  the signing page and the engine, live. It stands beside v2, under names of its own; v2 is still
+- A push to `v3` starts the **Release** workflow: drills, then a human's approval, then the console
+  and the engine, live. It stands beside v2, under names of its own; v2 is still
   deployed from the `release` branch: do not merge `v3` into it.
 - A human approves every deployment in the run; an agent never does. Say which merged pull
   requests a release ships before starting it.

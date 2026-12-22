@@ -1,6 +1,6 @@
 import { buttonVariants } from "@sunshine/kit/button";
 import { Toaster } from "@sunshine/kit/sonner";
-import { applyLook, savedLook } from "@sunshine/kit/look";
+import { followLook } from "@sunshine/kit/look";
 import {
   HeadContent,
   Link,
@@ -11,7 +11,7 @@ import {
 } from "@tanstack/react-router";
 import { useEffect, useState, type ReactNode } from "react";
 import { Confirms } from "@/parts/confirm";
-import { Empty } from "@/parts/page";
+import { Empty } from "@/parts/frame";
 import { Shell } from "@/parts/shell";
 import css from "../styles.css?url";
 
@@ -41,7 +41,7 @@ function Lost() {
   return (
     <div className="flex flex-col items-center">
       <Empty>没有这个页面</Empty>
-      <Link to="/" className={buttonVariants({ variant: "outline" })}>
+      <Link to="/" className={buttonVariants({ variant: "secondary" })}>
         回总览
       </Link>
     </div>
@@ -70,7 +70,7 @@ function Root() {
   // for the others.
   const [here, setHere] = useState(false);
   useEffect(() => {
-    applyLook(savedLook());
+    followLook();
     // oxlint-disable-next-line react/set-state-in-effect
     setHere(true);
   }, []);
@@ -86,7 +86,7 @@ function Root() {
           </Shell>
         </Confirms>
       )}
-      <Toaster containerAriaLabel="提示" position="bottom-right" mobileOffset={{ bottom: 140 }} />
+      <Toaster containerAriaLabel="提示" position="top-center" />
     </>
   );
 }

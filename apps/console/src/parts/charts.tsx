@@ -1,19 +1,12 @@
 import { useEffect, useRef } from "react";
 import * as echarts from "echarts/core";
-import { LineChart, CandlestickChart, HeatmapChart } from "echarts/charts";
-import {
-  GridComponent,
-  MarkLineComponent,
-  TooltipComponent,
-  VisualMapComponent,
-} from "echarts/components";
+import { CandlestickChart, HeatmapChart } from "echarts/charts";
+import { GridComponent, TooltipComponent, VisualMapComponent } from "echarts/components";
 import { CanvasRenderer } from "echarts/renderers";
 echarts.use([
-  LineChart,
   CandlestickChart,
   HeatmapChart,
   GridComponent,
-  MarkLineComponent,
   TooltipComponent,
   VisualMapComponent,
   CanvasRenderer,
@@ -67,35 +60,20 @@ export function Chart({
   return <div ref={ref} role="img" aria-label={title} style={{ height }} className="w-full" />;
 }
 export const axes = (c: Colour, x: string[]) => ({
-  grid: { left: 8, right: 8, top: 12, bottom: 4, containLabel: true },
+  grid: { left: 12, right: 12, top: 4, bottom: 4, containLabel: true },
   xAxis: {
     type: "category",
     data: x,
-    axisLine: { lineStyle: { color: c("border") } },
+    axisLine: { show: false },
     axisTick: { show: false },
-    axisLabel: { color: c("muted-foreground"), fontSize: 11, hideOverlap: true },
+    axisLabel: { color: c("dim"), fontSize: 11, hideOverlap: true },
   },
   yAxis: {
     type: "value",
     scale: true,
-    splitLine: { lineStyle: { color: c("border") } },
-    axisLabel: { color: c("muted-foreground"), fontSize: 11 },
+    axisLine: { show: false },
+    axisTick: { show: false },
+    splitLine: { show: false },
+    axisLabel: { color: c("dim"), fontSize: 11 },
   },
 });
-export function Spark({ data, tone }: { data: number[]; tone: string }) {
-  const a = Math.min(...data),
-    b = Math.max(...data) || 1;
-  return (
-    <svg viewBox="0 0 64 20" className={"h-5 w-16 " + tone} aria-hidden>
-      <polyline
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.25"
-        strokeLinejoin="round"
-        points={data
-          .map((v, i) => `${(i / (data.length - 1)) * 64},${18 - ((v - a) / (b - a || 1)) * 16}`)
-          .join(" ")}
-      />
-    </svg>
-  );
-}

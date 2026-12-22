@@ -24,13 +24,11 @@ for name in ("SETUP_CODE", "ENGINE_TOKEN"):
         problems.append(f"{name} 太短，用 openssl rand -hex 32 生成")
 
 domain = need("RP_ID")
-hosts = [need("CONSOLE_HOST"), need("SIGN_HOST")]
-if all((domain, *hosts)):
-    for name, host in zip(("CONSOLE_HOST", "SIGN_HOST"), hosts, strict=True):
-        if not re.fullmatch(r"[a-z0-9.-]+", host) or not host.endswith("." + domain):
-            problems.append(f"{name} 要是 {domain} 下面的一个主机名，不带 https://")
-    if hosts[0] == hosts[1]:
-        problems.append("CONSOLE_HOST 和 SIGN_HOST 不能一样")
+host = need("CONSOLE_HOST")
+if domain and host:
+    under = host == domain or host.endswith("." + domain)
+    if not re.fullmatch(r"[a-z0-9.-]+", host) or not under:
+        problems.append(f"CONSOLE_HOST 要是 {domain} 或它下面的一个主机名，不带 https://")
 
 
 def fields(name, value, wanted):
@@ -47,13 +45,6 @@ def fields(name, value, wanted):
 
 
 fields("OWNER_KEYS", os.environ.get("OWNER_KEYS", "[]"), {"credential_id", "spki"})
-
-try:
-    total, order = (float(need(n) or "nan") for n in ("TOTAL_LIMIT_USD", "ORDER_LIMIT_USD"))
-    if not 0 < order <= total and order == order and total == total:
-        problems.append("ORDER_LIMIT_USD 要大于 0，并且不超过 TOTAL_LIMIT_USD")
-except ValueError:
-    problems.append("限额要是数字")
 
 for p in problems:
     print(f"::error::{p}")

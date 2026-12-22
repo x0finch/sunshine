@@ -19,10 +19,12 @@ export interface Board {
   /** The emergency stop was pressed and the engine has not had it yet. */
   stopping: boolean;
   versions: (VersionRecord & { type: string })[];
-  sparks: Record<string, number[]>;
   /** The version in use of each venue. */
   venues: VersionRecord[];
 }
+
+/** By strategy, the last figure of each day it said one, in its own coin; the oldest first. */
+export type Funds = Record<string, { day: string; value: number }[]>;
 
 export interface Series {
   at: string[];
@@ -59,7 +61,7 @@ export interface OrderPage {
   order: OrderRecord;
   steps: Transition[];
   seal_key: string;
-  /** Whether the engine is there to take a signature, and what it says of its limit. */
+  /** Whether the engine is there to take a signature, and what it says of itself. */
   link: string;
   engine: EngineRecord | null;
   /** It was signed and handed over, and the engine has not answered for it. */

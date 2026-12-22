@@ -9,8 +9,7 @@
   .cn-select-trigger,
   .cn-tabs-list,
   .cn-tabs-trigger,
-  .cn-badge,
-  .cn-sidebar-menu-button {
+  .cn-badge {
     border-radius: 9999px;
   }
   .cn-button {
@@ -28,8 +27,5 @@
   .cn-input,
   .cn-select-trigger {
     @apply px-4;
-  }
-  .cn-sidebar-menu-button {
-    @apply px-3;
   }
 }

@@ -37,7 +37,7 @@ export class Drill {
   /** The newest order waiting for a signature. */
   async next(): Promise<string> {
     await this.owner.go("/orders");
-    const row = this.owner.page.getByRole("link", { name: /^#\d+/ }).first();
+    const row = this.owner.page.getByRole("link", { name: /#\d{4,}/ }).first();
     await row.waitFor({ timeout: 60_000 });
     return /#(\d+)/.exec((await row.textContent())!)![1]!;
   }

@@ -1,9 +1,9 @@
 ---
 name: verify
-description: Run the whole of v3 locally the way a user meets it (console, passkey, signing page, engine, a stand-in for OKX) to see a change work beyond the tests.
+description: Run the whole of v3 locally the way a user meets it (console, passkey, engine, a stand-in for OKX) to see a change work beyond the tests.
 ---
 
-`pnpm --filter @sunshine/e2e test` builds the pages, starts the Worker, the signing page and the
+`pnpm --filter @sunshine/e2e test` builds the pages, starts the Worker and the
 engine as they are deployed, and drives them in a browser with a passkey in software.
 
 1. Run it as root: the engine confines package code, and does not start it otherwise.

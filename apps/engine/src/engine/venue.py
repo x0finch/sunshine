@@ -26,7 +26,7 @@ class ReadKey:
     passphrase: str = field(repr=False)
 
 
-# The fixed set of ways to sign, the same as the phone's (apps/sign/src/algorithms.ts). A venue
+# The fixed ways to sign, the same as the phone's (apps/console/src/sign/algorithms.ts). A venue
 # package names one and never brings its own.
 def _okx(key: ReadKey, at: datetime, method: str, path: str, body: str) -> dict[str, str]:
     stamp = iso(at)

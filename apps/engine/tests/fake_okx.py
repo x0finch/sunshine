@@ -48,6 +48,8 @@ class Okx:
             TRADE[0]: {"perm": "read_only,trade", "ip": "10.0.0.1", "label": "phone"},
             READ[0]: {"perm": "read_only", "ip": "", "label": "engine"},
         }
+        #: The coin every option settles in; empty: its own.
+        self.settles = ""
         #: What OKX answers to any question about the account instead, such as that it is busy.
         self.account_code = "0"
         #: Keys deleted at the venue.
@@ -161,7 +163,12 @@ class Okx:
             )
         if path == "/api/v5/public/instruments":
             row = {"instId": q["instId"], "state": "live", "lotSz": "1", "minSz": "1"}
-            return ok({**row, "ctVal": "1", "ctMult": "0.01", "tickSz": "0.0001"})
+            row |= {
+                "settleCcy": self.settles or q["instId"].split("-")[0],
+                "ctVal": "1",
+                "ctMult": "0.01",
+            }
+            return ok({**row, "tickSz": "0.0001"})
         who, code = self._who(headers, "GET", full, "")
         if not who:
             return {"code": code, "msg": "auth", "data": []}
@@ -210,7 +217,7 @@ class Okx:
             "ordId": str(len(self.sent)),
             "state": "filled" if filled else "canceled",
             "accFillSz": o["sz"] if filled else "0",
-            "avgPx": str(round(Decimal(o["pxUsd"]) / self.spot, 4)) if filled else "",
+            "avgPx": o["px"] if filled else "",
         }
         if self.mode in ("lost_filled", "lost_unfilled"):
             return None

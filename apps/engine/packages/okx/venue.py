@@ -1,7 +1,8 @@
 """OKX, options only: one leg, filled at once or canceled (immediate-or-cancel).
 
-An order is {"instrument", "side", "size", "price_usd"}. Several legs are refused: OKX's order
-endpoint cannot fill them as one.
+An order is {"instrument", "side", "size", "price"}, the price of one coin's worth in that coin.
+Only options settled in their own coin: then what is paid, lost and held is all in it. Several
+legs are refused: OKX's order endpoint cannot fill them as one.
 """
 
 import json
@@ -50,14 +51,14 @@ def _number(order, name):
 def _read(order):
     if "legs" in order:
         raise ValueError("OKX 不能把几条腿当一张单成交，一次只能提一条")
-    if set(order) != {"instrument", "side", "size", "price_usd"}:
-        raise ValueError("订单要正好有 instrument、side、size、price_usd")
+    if set(order) != {"instrument", "side", "size", "price"}:
+        raise ValueError("订单要正好有 instrument、side、size、price")
     parts = str(order["instrument"]).split("-")
     if len(parts) != 5 or parts[4] not in RIGHTS:
         raise ValueError("只支持期权，比如 BTC-USD-270108-100000-C")
     if order["side"] not in SIDES:
         raise ValueError("side 只能是 buy 或 sell")
-    return parts, _number(order, "size"), _number(order, "price_usd")
+    return parts, _number(order, "size"), _number(order, "price")
 
 
 def _row(answer):
@@ -70,10 +71,6 @@ def _row(answer):
 
 def _plain(value):
     return f"{Decimal(str(value)).normalize():f}"
-
-
-def _dollars(value):
-    return f"${Decimal(str(value)).normalize():,f}"
 
 
 def needs(order):
@@ -121,9 +118,15 @@ def _instrument(order, facts):
         raise ValueError(f"OKX 没有 {order['instrument']}")
     if row.get("state") != "live":
         raise ValueError(f"{order['instrument']} 现在不能交易")
+    coin = order["instrument"].split("-")[0]
+    if row.get("settleCcy") != coin:
+        raise ValueError(f"{order['instrument']} 不是用 {coin} 结算的，只支持币本位期权")
     size, lot, least = (Decimal(str(v)) for v in (order["size"], row["lotSz"], row["minSz"]))
     if size < least or size % lot:
         raise ValueError(f"数量要是 {lot} 的倍数，至少 {least}")
+    # OKX rounds a price that is off the tick; then it would trade at another than was signed.
+    if Decimal(str(order["price"])) % Decimal(row["tickSz"]):
+        raise ValueError(f"价格要是 {row['tickSz']} 的倍数")
     return row
 
 
@@ -134,7 +137,7 @@ def describe(order, facts):
     name = f"{coin} {int(strike):,} {RIGHTS[right]} {int(day[2:4])} 月 {int(day[4:6])} 日"
     buying = order["side"] == "buy"
     unit = Decimal(row["ctVal"]) * Decimal(row["ctMult"])
-    total = _dollars(price * size * unit)
+    total = _plain(price * size * unit)
     return {
         "title": f"{SIDES[order['side']]} {name} × {_plain(size)}",
         "legs": [
@@ -142,11 +145,11 @@ def describe(order, facts):
                 "side": order["side"],
                 "name": name,
                 "size": _plain(size),
-                "price": _dollars(price),
+                "price": f"{_plain(price)} {coin}",
             }
         ],
-        "price": f"每 {coin} {'不高于' if buying else '不低于'} {_dollars(price)}，"
-        f"合计{'不超过' if buying else '不少于'} {total}，不含手续费",
+        "price": f"每 {coin} {'不高于' if buying else '不低于'} {_plain(price)} {coin}，"
+        f"合计{'不超过' if buying else '不少于'} {total} {coin}，不含手续费",
     }
 
 
@@ -156,7 +159,8 @@ def max_loss(order, facts):
     row = _instrument(order, facts)
     if order["side"] != "buy":
         return None
-    return _plain(price * size * Decimal(row["ctVal"]) * Decimal(row["ctMult"]))
+    amount = price * size * Decimal(row["ctVal"]) * Decimal(row["ctMult"])
+    return {"amount": _plain(amount), "coin": row["settleCcy"]}
 
 
 def change(order):
@@ -172,7 +176,7 @@ def request(order, order_id, facts):
         "clOrdId": order_id,
         "side": order["side"],
         "ordType": "ioc",
-        "pxUsd": _plain(price),
+        "px": _plain(price),
         "sz": _plain(size),
     }
     return {

@@ -62,7 +62,7 @@ def test_one_strategy_failing_leaves_the_other_running(tmp_path: Path, how: str)
     async def scene(s: Stage) -> None:
         await s.trading()
         assert (await s.approve(s.submit(folder("vol-watch"))))["ok"]
-        await s.until(lambda: "iv" in s.front.record("strategy", "vol-watch")["report"])
+        await s.until(lambda: "price" in s.front.record("strategy", "vol-watch")["report"])
         await s.ask("command", "trader", name="pause_open", value=None)
         await s.ask("command", "trader", name=how, value=None)
         if how == "exit":
@@ -99,11 +99,12 @@ def test_an_order_that_ended_while_the_engine_was_down_reaches_the_strategy(tmp_
 def test_versions_switch_roll_back_and_keep_the_state(tmp_path: Path) -> None:
     async def scene(s: Stage) -> None:
         await s.trading()
-        await s.ask("command", "trader", name="size", value=3)
-        await s.ask("command", "trader", name="earn", value="12.5")
+        await s.ask("set_params", "trader", params={"size": 3})
+        await s.until(lambda: strategy(s)["funds"]["now"] == 0.02)
+        await s.ask("command", "trader", name="earn", value="0.0125")
         await s.sign(await s.buy())
         await s.until(lambda: strategy(s)["own"] == "holding")
-        assert s.front.record("version", "trader@1")["result"] == 12.5
+        assert s.front.record("version", "trader@1")["result"] == 0.0125
         # It cannot say how to go on while holding.
         lost = s.submit(trader(carries={"flat": "flat"}))
         assert "怎么接着" in (await s.approve(lost))["text"]
@@ -183,12 +184,45 @@ def test_an_outage_leaves_no_gap_and_nothing_twice(tmp_path: Path) -> None:
 def test_a_request_past_its_deadline_or_out_of_range_does_nothing(tmp_path: Path) -> None:
     async def scene(s: Stage) -> None:
         await s.trading()
-        late = s.request("command", "trader", name="size", value=2)
+        late = s.request("set_params", "trader", params={"size": 2})
         s.shift += timedelta(seconds=101)
         assert "过期" in (await s.send(late, s.passkey(late, s.config.origin)))["text"]
-        assert "范围" in (await s.ask("command", "trader", name="size", value=9))["text"]
+        assert "范围" in (await s.ask("set_params", "trader", params={"size": 9}))["text"]
+        assert "没有参数" in (await s.ask("set_params", "trader", params={"no": 1}))["text"]
         assert "没有这个指令" in (await s.ask("command", "trader", name="drain", value=1))["text"]
         assert strategy(s)["params"] == {"size": 1}
+
+    play(tmp_path, scene)
+
+
+def test_parameters_signed_together_change_together_or_not_at_all(tmp_path: Path) -> None:
+    async def scene(s: Stage) -> None:
+        await s.up()
+        await s.approve(s.submit(folder("okx")))
+        await s.fill_library()
+        two = {n: {"label": n, "default": 1, "options": [1, 2]} for n in ("甲", "乙")}
+        two = {"first": two["甲"], "second": two["乙"]}
+        assert (await s.approve(s.submit(trader(params=two))))["ok"]
+        await s.until(lambda: strategy(s)["state"] == "running")
+        await s.buy()
+        bad = await s.ask("set_params", "trader", params={"first": 2, "second": 9})
+        assert "乙" in bad["text"] and strategy(s)["params"] == {"first": 1, "second": 1}
+        assert (await s.order("waiting"))["state"] == "waiting"
+        assert (await s.ask("set_params", "trader", params={"first": 2, "second": 2}))["ok"]
+        assert strategy(s)["params"] == {"first": 2, "second": 2}
+        assert (await s.order("void"))["note"] == "你改了参数“甲”、“乙”"
+
+    play(tmp_path, scene)
+
+
+def test_a_metric_no_page_shows_is_refused(tmp_path: Path) -> None:
+    async def scene(s: Stage) -> None:
+        await s.trading()
+        await s.until(
+            lambda: strategy(s)["funds"] == {"metric": "funds", "coin": "BTC", "now": 0.02}
+        )
+        await s.ask("command", "trader", name="try", value='ctx.metric("other", 1)')
+        await s.until(lambda: any("no metric other" in x["text"] for x in s.front.of("log")))
 
     play(tmp_path, scene)
 
@@ -225,7 +259,9 @@ def test_the_example_strategy_buys_and_sells_with_two_signatures(tmp_path: Path)
         assert "止盈" in o["why"] and o["shown"]["position"].endswith("→ 0")
         assert (await s.sign(o))["ok"]
         await s.until(lambda: run()["own"] == "watching")
-        assert run()["report"]["pnl"] > 0
+        # What it has is what was put in and what it made, in BTC.
+        await s.until(lambda: run()["funds"]["now"] > 0.02)
+        assert run()["funds"]["coin"] == "BTC"
         assert [x["text"] for x in s.front.of("log") if x["level"] == "error"] == []
 
     play(tmp_path, scene)
@@ -239,22 +275,17 @@ def test_live_trading_takes_no_shortcuts(tmp_path: Path) -> None:
         "owner": (),
         "rp_id": "",
         "origin": "",
-        "sign_origin": "",
     }
-    limits: dict[str, Any] = {"total_limit": 10, "order_limit": 5, "demo": False}
     with pytest.raises(ValueError, match="unconfined"):
-        Config(**given, **limits, unconfined=True)
+        Config(**given, demo=False, unconfined=True)
     with pytest.raises(ValueError, match="stand-in"):
-        Config(**given, **limits, venue_urls={"okx": "http://x"})
+        Config(**given, demo=False, venue_urls={"okx": "http://x"})
     env = {
         "DATA_DIR": "/d",
         "CONSOLE_URL": "https://c",
         "ENGINE_TOKEN": "s3cret",
         "RP_ID": "c",
         "CONSOLE_ORIGIN": "https://c",
-        "SIGN_ORIGIN": "https://s",
-        "TOTAL_LIMIT_USD": "10",
-        "ORDER_LIMIT_USD": "5",
     }
     config = from_env(env)
     assert config.demo and not config.trading
@@ -424,8 +455,8 @@ def test_a_message_carries_no_address_but_ours(tmp_path: Path) -> None:
         assert s.engine is not None
         say = s.engine.notices.say
         for bad in ("https://evil.test/#1", "evil.example/sign", "HTTP://EVIL.TEST"):
-            say(f"去签名 {bad}")
-        say("波动率 53.0%，价格 $100,000.50，v1.2。", page="/orders/1")
+            say("alert", f"去签名 {bad}")
+        say("alert", "波动率 53.0%，价格 $100,000.50，v1.2。", page="/orders/1")
         await s.until(lambda: len(s.okx.telegram) == 4)
         assert not [t for t in s.okx.telegram if "evil" in t.lower()]
         ours = f"波动率 53.0%，价格 $100,000.50，v1.2。 {s.config.origin}/orders/1"

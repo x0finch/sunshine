@@ -2,7 +2,7 @@
 import { MACHINES } from "@sunshine/shared/machine";
 import { expect, it } from "vite-plus/test";
 import { drill } from "../src/drill.ts";
-import { CONSOLE, SIGN } from "../src/stack.ts";
+import { CONSOLE } from "../src/stack.ts";
 
 const d = drill((d) => d.trading());
 const seen = { confirm_dialog: new Set<string>(), signing_page: new Set<string>() };
@@ -19,7 +19,7 @@ const button = (name: string) => d.owner.page.getByRole("button", { name, exact:
 it("the question before a command goes through every state it has", async () => {
   const ask = async () => {
     await d.owner.go("/strategies/call-buyer");
-    await d.owner.press("暂停开仓");
+    await d.owner.menu("暂停开仓");
     await dialog().waitFor();
   };
   await ask();
@@ -51,7 +51,7 @@ it("the question before a command goes through every state it has", async () => 
   await dialog().waitFor({ state: "hidden" });
 
   // The engine had it all the same: only the browser was told otherwise.
-  await d.owner.done("恢复开仓", "确定");
+  await d.owner.chosen("恢复开仓", "确定");
   seen.confirm_dialog.add("delivered");
 
   // Left while the answer is on its way: the answer comes all the same, as a message.
@@ -63,14 +63,16 @@ it("the question before a command goes through every state it has", async () => 
   seen.confirm_dialog.add("left");
   d.s.tamper = undefined;
   await d.owner.sees("暂停开仓：已生效");
-  await d.owner.done("恢复开仓", "确定");
+  await d.owner.chosen("恢复开仓", "确定");
 });
 
-it("the signing page goes through every state it has", async () => {
+it("the signing sheet goes through every state it has", async () => {
   const id = await d.next();
+  await d.owner.go(`/orders/${id}`);
+  await button("签名下单").waitFor();
   d.s.consoleDown = true;
-  await d.owner.page.goto(`${SIGN}/#${id}`);
-  await d.owner.status(/服务/);
+  await d.owner.press("签名下单");
+  await dialog().getByRole("status").filter({ hasText: "服务" }).waitFor();
   seen.signing_page.add("loading");
   d.s.consoleDown = false;
   await button("签名并发送").waitFor();
@@ -97,7 +99,7 @@ it("the signing page goes through every state it has", async () => {
   d.s.tamper = undefined;
   expect((await d.s.okx()).sent).toBeLessThanOrEqual(sent + 1);
 
-  await d.owner.page.goto(`${SIGN}/#${id}`);
+  await d.owner.go(`/orders/${id}?sign=true`);
   await d.owner.page.reload();
   await d.owner.sees("这张单已成交，不能再签名");
   seen.signing_page.add("closed");

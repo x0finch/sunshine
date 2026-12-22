@@ -1,6 +1,6 @@
 name: Drills
 
-# The whole of v3 in a browser: the Worker, the console, the signing page and the engine as they
+# The whole of v3 in a browser: the Worker, the console and the engine as they
 # are deployed, with stand-ins for OKX and Telegram only. A pull request runs the drills of what it
 # changes (scripts/drills_for.ts); a release runs all of them.
 on:

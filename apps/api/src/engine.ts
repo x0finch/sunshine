@@ -55,9 +55,12 @@ export async function sync(env: Env, text: string): Promise<SyncAnswer> {
            ${from} = 'transition'`,
         )
         .bind(list),
+      // One point an hour, its last: a strategy says a figure at every tick, and a chart reads months.
       db
         .prepare(
-          `INSERT OR IGNORE INTO metrics SELECT ${f("strategy")}, ${f("name")}, ${f("at")}, ${f("value")} ${from} = 'metric'`,
+          `INSERT INTO metrics SELECT ${f("strategy")}, ${f("name")}, strftime('%Y-%m-%dT%H:00:00.000Z', ${f("at")}), ${f("value")}
+           ${from} = 'metric' ORDER BY j.value ->> '$.rev'
+           ON CONFLICT DO UPDATE SET value = excluded.value`,
         )
         .bind(list),
       db

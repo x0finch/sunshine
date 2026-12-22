@@ -7,14 +7,14 @@
   "venue": "okx",
   "every": 30,
   "params": {
-    "budget": { "label": "一次最多花", "unit": " 美元", "default": 100, "options": [50, 100, 200] },
-    "buy_below": { "label": "波动率低于多少才买", "unit": "%", "default": 55, "min": 20, "max": 100, "step": 1 },
+    "capital": { "label": "给它的资金", "unit": " BTC", "default": 0.02, "options": [0.01, 0.02, 0.05, 0.1] },
+    "budget": { "label": "一次最多花", "unit": " BTC", "default": 0.001, "options": [0.0005, 0.001, 0.002] },
+    "buy_below": { "label": "波动率低于多少才买", "unit": "%", "default": 55, "options": [40, 45, 50, 55, 60, 65, 70] },
     "take_profit": { "label": "止盈", "unit": "%", "default": 50, "options": [30, 50, 100] }
   },
   "commands": {
-    "close_now": { "label": "立即平仓", "text": "会提一张平仓单，还要你再签一次名才会成交。", "danger": true }
+    "close_now": { "label": "立即平仓", "danger": true }
   },
-  "metrics": { "pnl": { "label": "盈亏", "unit": "$" }, "iv": { "label": "平值波动率", "unit": "%" } },
   "states": {
     "initial": "watching",
     "labels": { "watching": "等机会", "opening": "等开仓", "holding": "持仓中", "closing": "等平仓" },

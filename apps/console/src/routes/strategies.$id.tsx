@@ -1,287 +1,321 @@
-import { Badge } from "@sunshine/kit/badge";
-import { Button } from "@sunshine/kit/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@sunshine/kit/dropdown-menu";
-import {
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@sunshine/kit/dialog";
 import { Mark } from "@sunshine/kit/mark";
 import { cn } from "@sunshine/kit/utils";
 import { label } from "@sunshine/shared/machine";
-import { PLATFORM_COMMANDS } from "@sunshine/shared/package";
+import { PLATFORM_COMMANDS, type StrategyManifest } from "@sunshine/shared/package";
+import type { StrategyRecord } from "@sunshine/shared/records";
 import type { Keys } from "@sunshine/shared/requests";
+import { amount, decimals } from "@sunshine/shared/funds";
 import type { StrategyPage as Data } from "@sunshine/shared/views";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import {
+  CirclePause,
+  CirclePlay,
+  GitBranch,
+  KeyRound,
+  Power,
+  ScrollText,
+  TriangleAlert,
+} from "lucide-react";
 import { useCallback, useState } from "react";
 import { z } from "zod";
 import { queries, useOwner } from "@/api";
 import { useAsk } from "@/parts/confirm";
-import { KeyPicker, NO_KEYS, useUsable } from "@/parts/keys";
-import { Empty, Failed, Group, Loading, Meta, OrderRow, Page, Pills, row } from "@/parts/page";
+import {
+  Chip,
+  Chips,
+  Failed,
+  Item,
+  Label,
+  Loading,
+  Parts,
+  Row,
+  Thing,
+  Warn,
+  warnButton,
+} from "@/parts/frame";
+import { KeyPicker, useUsable } from "@/parts/keys";
+import { OrderRow } from "@/parts/rows";
+import { Do, Sheet, Sheets } from "@/parts/sheet";
 import { StrategyUI } from "@/parts/strategy-ui";
-import { ago, KINDS, money, tone } from "@/words";
+import { ago, isStopped, KINDS, STANDING, standing, tone } from "@/words";
 
 export const Route = createFileRoute("/strategies/$id")({
   validateSearch: z.object({
-    tab: z.enum(["orders", "versions", "logs"]).optional().catch(undefined),
+    tab: z.enum(["versions", "logs", "keys"]).optional().catch(undefined),
   }),
   component: Strategy,
 });
 
 function Strategy() {
   const { id } = Route.useParams();
-  const { tab = "page" } = Route.useSearch();
-  const go = Route.useNavigate();
-  const setTab = (to: string) =>
-    void go({
-      search: { tab: to === "page" ? undefined : (to as "orders") },
-      replace: true,
-    });
+  const { tab } = Route.useSearch();
   const [days, setDays] = useState(30);
   const { data, error } = useQuery({
     ...queries.strategy(id, days),
     placeholderData: keepPreviousData,
   });
+  const board = useQuery(queries.board).data;
   const owner = useOwner();
   const ask = useAsk();
-  const [picked, setKeys] = useState<Keys | null>(null);
-  const usable = useUsable(picked ?? NO_KEYS, owner);
-  const keys = picked && usable;
+  const go = useNavigate();
   const manifest = data?.manifest?.type === "strategy" ? data.manifest : null;
-  const params = data?.strategy?.params;
   const command = useCallback(
-    (name: string, value: string | number | null = null) => {
-      const param = manifest?.params[name];
-      const c = PLATFORM_COMMANDS[name] ?? manifest?.commands[name];
-      const what = param?.label ?? c?.label ?? name;
+    (name: string) => {
+      const c = PLATFORM_COMMANDS[name] ?? manifest!.commands[name]!;
       ask({
-        title: param
-          ? `${what}：${params?.[name] ?? "—"}${param.unit} → ${value}${param.unit}？`
-          : `${manifest?.name ?? id}：${what}？`,
-        text: param
-          ? manifest?.trades
-            ? "生效后，按旧参数提的、还没签名的单会作废。"
-            : undefined
-          : c?.text,
+        // The one thing nobody would guess: what it holds stays open.
+        title: `${manifest!.name}：${c.label}${name === "take_off" && manifest!.trades ? "，持仓不会自动平掉" : ""}？`,
         button: "确定",
-        danger: c?.danger,
-        wish: { kind: "command", target: id, name, value },
-        done: `${what}：已生效`,
+        danger: c.danger,
+        wish: { kind: "command", target: id, name, value: null },
+        done: `${c.label}：已生效`,
       });
     },
-    [ask, id, manifest, params],
+    [ask, id, manifest],
   );
+  const change = (name: string, value: string | number) => {
+    const { label: title, unit } = manifest!.params[name]!;
+    ask({
+      title,
+      change: [`${data!.strategy!.params[name]}${unit}`, `${value}${unit}`],
+      button: "签名确认",
+      wish: { kind: "set_params", target: id, params: { [name]: value } },
+      done: "参数已修改",
+    });
+  };
   if (error && !data) return <Failed error={error} />;
-  if (!data || !manifest) return <Loading crumbs={[{ text: "总览", to: "/" }, { text: id }]} />;
+  if (!data || !manifest) return <Loading title="策略" back="/" />;
   const s = data.strategy;
-  const tabs: [string, string][] = [
-    ["page", "看板"],
-    ["orders", "订单"],
-    ["versions", "历史"],
-    ...(owner ? [["logs", "日志"] as [string, string]] : []),
-  ];
-  return (
-    <Page
-      crumbs={[{ text: "总览", to: "/" }, { text: manifest.name }]}
-      tabs={<Pills value={tab} set={setTab} items={tabs} />}
-      right={
-        owner &&
-        s && (
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              render={
-                <Button variant="ghost" size="sm" className="shrink-0 text-muted-foreground" />
-              }
-            >
-              管理
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuGroup>
-                {s.trades && (
-                  <DropdownMenuItem
-                    onClick={() => command(s.opens === "paused" ? "resume_open" : "pause_open")}
-                  >
-                    {s.opens === "paused" ? "恢复开仓" : "暂停开仓"}
-                  </DropdownMenuItem>
-                )}
-                <DropdownMenuItem onClick={() => setKeys(s.keys)}>更换密钥</DropdownMenuItem>
-                {s.state === "off" ? (
-                  <DropdownMenuItem onClick={() => command("start")}>重新上线</DropdownMenuItem>
-                ) : (
-                  <DropdownMenuItem variant="destructive" onClick={() => command("take_off")}>
-                    下线
-                  </DropdownMenuItem>
-                )}
-              </DropdownMenuGroup>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        )
-      }
-    >
-      {s && (
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b px-4 py-3 text-sm md:px-6">
-          <span className="flex items-center gap-2">
-            <Mark state={s.state} />
-            {label("strategy_run", s.state)}
-          </span>
-          {s.state === "running" && <Badge variant="outline">{s.own_label}</Badge>}
-          {s.state === "running" && s.health === "failing" && (
-            <Badge variant="destructive">{label("strategy_health", s.health)}</Badge>
-          )}
-          {s.opens === "paused" && <Badge variant="outline">已暂停开仓</Badge>}
-          <Meta>{KINDS[s.kind]}</Meta>
-          <Meta>v{s.version.split("@")[1]}</Meta>
-          <Meta className="ml-auto">{ago(s.updated_at)}更新</Meta>
-        </div>
-      )}
-      {s && s.state !== "off" && s.trouble && (
-        <div
-          role="status"
-          className="flex items-center gap-3 border-b bg-destructive/10 px-4 py-2 text-sm text-destructive md:px-6"
-        >
-          <span className="flex-1">{s.trouble}，现在不能下单</span>
-          {owner && (
-            <Button variant="outline" size="sm" onClick={() => setKeys(s.keys)}>
-              更换密钥
-            </Button>
-          )}
-        </div>
-      )}
-      {tab === "page" &&
-        (s && data.page ? (
-          <div className="mx-auto max-w-4xl">
-            <StrategyUI
-              data={data}
-              manifest={manifest}
-              command={command}
-              readOnly={!owner || s.state === "off"}
-              days={days}
-              setDays={setDays}
-            />
-          </div>
-        ) : (
-          <Empty>还没有上线</Empty>
-        ))}
-      {tab === "orders" && <Orders id={id} trades={manifest.trades} />}
-      {tab === "versions" && <Versions data={data} names={manifest.params} />}
-      {tab === "logs" && <Logs id={id} />}
-      <Dialog open={keys !== null} onOpenChange={(o) => !o && setKeys(null)}>
-        {keys && (
-          <DialogContent>
-            <DialogHeader>
-              <DialogTitle>更换密钥</DialogTitle>
-            </DialogHeader>
-            <div className="flex flex-col">
-              <KeyPicker
-                venue={manifest.venue}
-                trades={manifest.trades}
-                value={keys}
-                set={setKeys}
-              />
-            </div>
-            <DialogFooter>
-              <Button variant="outline" onClick={() => setKeys(null)}>
-                取消
-              </Button>
-              <Button
-                disabled={manifest.trades && !(keys.trade && keys.read)}
-                onClick={() => {
-                  setKeys(null);
-                  ask({
-                    title: `${manifest.name} 换用新密钥？`,
-                    text: manifest.trades ? "它提的、还没签名的单会作废。" : undefined,
-                    button: "确定",
-                    wish: { kind: "set_keys", target: id, keys },
-                    done: "已更换密钥",
-                  });
-                }}
-              >
-                下一步
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        )}
-      </Dialog>
-    </Page>
-  );
-}
-
-function Orders({ id, trades }: { id: string; trades: boolean }) {
-  const { data } = useQuery(queries.orders(id));
-  if (!data) return null;
-  if (!data.length) return <Empty>{trades ? "还没有订单" : "这个策略没有下单权限"}</Empty>;
-  return data.map((o) => <OrderRow key={o.id} order={o} />);
-}
-
-function Versions({
-  data,
-  names,
-}: {
-  data: Data;
-  names: Record<string, { label: string; unit: string }>;
-}) {
+  const paused = s?.state === "running" && standing(s, isStopped(board)) === "paused";
+  const to = (which?: "versions" | "logs" | "keys") =>
+    void go({ to: "/strategies/$id", params: { id }, search: { tab: which }, replace: true });
+  const close = () => to();
   return (
     <>
-      {data.versions.map((v) => (
-        <Link
-          key={v.id}
-          to="/versions/$id"
-          params={{ id: v.id }}
-          className={cn(row, "h-auto min-h-11 py-2.5")}
-        >
-          <Meta className="w-6">v{v.n}</Meta>
-          <Mark state={v.state} />
-          <span className="min-w-0 flex-1 truncate font-medium">{v.note}</span>
-          <Meta className="hidden md:inline">{v.author}</Meta>
-          {v.result !== null && <Meta className={tone(v.result)}>{money(v.result)}</Meta>}
-          <Meta>{label("package_version", v.state)}</Meta>
-        </Link>
-      ))}
-      <Group title="改过的参数" count={data.params.length}>
-        {data.params.map((p) => (
-          <div key={p.at + p.name} className={cn(row, "hover:bg-transparent")}>
-            <span>{names[p.name]?.label ?? p.name}</span>
-            <span className="text-muted-foreground tabular-nums">
-              改成 {String(p.value)}
-              {names[p.name]?.unit}
-            </span>
-            <Meta className="ml-auto">{ago(p.at)}</Meta>
+      <Thing
+        of="strategy"
+        title={manifest.name}
+        back="/"
+        more={
+          <>
+            {owner && s?.trades && s.state !== "off" && (
+              <Item
+                icon={s.opens === "paused" ? CirclePlay : CirclePause}
+                onSelect={() => command(s.opens === "paused" ? "resume_open" : "pause_open")}
+              >
+                {s.opens === "paused" ? "恢复开仓" : "暂停开仓"}
+              </Item>
+            )}
+            {owner && s && (
+              <Item icon={KeyRound} onSelect={() => to("keys")}>
+                更换密钥
+              </Item>
+            )}
+            <Item icon={GitBranch} onSelect={() => to("versions")}>
+              历史版本
+            </Item>
+            {owner && (
+              <Item icon={ScrollText} onSelect={() => to("logs")}>
+                日志
+              </Item>
+            )}
+            {owner &&
+              s &&
+              (s.state === "off" ? (
+                <Item icon={Power} onSelect={() => command("start")}>
+                  重新上线
+                </Item>
+              ) : (
+                <Item icon={Power} danger onSelect={() => command("take_off")}>
+                  下线
+                </Item>
+              ))}
+          </>
+        }
+      >
+        {s && (
+          <Chips>
+            <Chip live>
+              {paused ? (
+                <span className="text-warning">{STANDING.paused}</span>
+              ) : (
+                <>
+                  <Mark state={s.state} />
+                  {label("strategy_run", s.state)}
+                </>
+              )}
+            </Chip>
+            {s.state === "running" && <Chip>{s.own_label}</Chip>}
+            {s.state === "running" && s.health === "failing" && (
+              <Chip warn>{label("strategy_health", s.health)}</Chip>
+            )}
+            <Chip dim to={`/versions/${encodeURIComponent(s.version)}`}>
+              v{s.version.split("@")[1]}
+            </Chip>
+            <Chip dim>{KINDS[s.kind]}</Chip>
+            <Chip dim>{ago(s.updated_at)}更新</Chip>
+          </Chips>
+        )}
+        {s && s.state !== "off" && s.trouble && (
+          <div className="pt-3">
+            <Warn
+              bad
+              icon={TriangleAlert}
+              right={
+                owner && (
+                  <button type="button" className={warnButton} onClick={() => to("keys")}>
+                    更换密钥
+                  </button>
+                )
+              }
+            >
+              {s.trouble}，现在不能下单
+            </Warn>
           </div>
-        ))}
-      </Group>
+        )}
+        {s && data.page ? (
+          <StrategyUI
+            data={data}
+            manifest={manifest}
+            command={command}
+            change={change}
+            readOnly={!owner || s.state === "off"}
+            days={days}
+            setDays={setDays}
+          />
+        ) : (
+          <p className="px-5 pt-6 text-sm text-dim">还没有上线</p>
+        )}
+        {manifest.trades && <Orders id={id} signed={board?.signed ?? []} />}
+      </Thing>
+      <Sheets>{tab === "versions" && <Versions data={data} onClose={close} />}</Sheets>
+      <Sheets>{tab === "logs" && owner && <Logs id={id} onClose={close} />}</Sheets>
+      <Sheets>
+        {tab === "keys" && owner && s && <ChangeKeys s={s} manifest={manifest} onClose={close} />}
+      </Sheets>
     </>
   );
 }
 
-function Logs({ id }: { id: string }) {
-  const { data } = useQuery(queries.logs(id));
-  if (!data) return null;
-  if (!data.length) return <Empty>还没有日志</Empty>;
+function ChangeKeys(p: { s: StrategyRecord; manifest: StrategyManifest; onClose: () => void }) {
+  const { s, manifest } = p;
+  const ask = useAsk();
+  const [picked, setKeys] = useState<Keys>(s.keys);
+  const keys = useUsable(picked, true);
+  const same = keys.trade === s.keys.trade && keys.read === s.keys.read;
   return (
-    <ol className="font-mono text-xs">
-      {data.map((l, i) => (
-        <li key={`${l.at}-${data.length - i}`} className="flex gap-3 border-b px-4 py-2 md:px-6">
-          <Meta className="w-20">{ago(l.at)}</Meta>
-          <pre
-            className={cn(
-              "min-w-0 flex-1 break-words whitespace-pre-wrap",
-              l.level === "error" && "text-destructive",
-            )}
-          >
-            {l.text}
-          </pre>
-        </li>
+    <Sheet
+      open
+      onClose={p.onClose}
+      title="更换密钥"
+      foot={
+        <Do
+          signs
+          disabled={same || (manifest.trades && !(keys.trade && keys.read))}
+          onClick={() => {
+            p.onClose();
+            ask({
+              title: "更换密钥",
+              button: "更换",
+              wish: { kind: "set_keys", target: s.id, keys },
+              done: "已更换密钥",
+              asked: true,
+            });
+          }}
+        >
+          更换
+        </Do>
+      }
+    >
+      <KeyPicker venue={manifest.venue} trades={manifest.trades} value={keys} set={setKeys} />
+    </Sheet>
+  );
+}
+
+const FEW = 5;
+function Orders({ id, signed }: { id: string; signed: string[] }) {
+  const { data } = useQuery(queries.orders(id));
+  const [all, setAll] = useState(false);
+  if (!data?.length) return null;
+  return (
+    <section>
+      <Label>订单</Label>
+      {data.slice(0, all ? undefined : FEW).map((o) => (
+        <OrderRow key={o.id} order={o} signed={signed.includes(o.id)} />
       ))}
-    </ol>
+      {data.length > FEW && !all && (
+        <Row onClick={() => setAll(true)} title={`看全部 ${data.length} 张`} dim />
+      )}
+    </section>
+  );
+}
+
+const VERSION_TONE: Record<string, string> = { current: "text-gain", submitted: "text-warning" };
+function Versions({ data, onClose }: { data: Data; onClose: () => void }) {
+  const params = data.manifest?.type === "strategy" ? data.manifest.params : {};
+  const funds = data.strategy?.funds;
+  const digits = decimals(funds?.now ?? 0);
+  return (
+    <Sheet open onClose={onClose} title="历史版本">
+      <div className="-mx-6">
+        {data.versions.map((v) => (
+          <Row
+            key={v.id}
+            to={`/versions/${encodeURIComponent(v.id)}`}
+            dim={!["current", "submitted"].includes(v.state)}
+            title={v.note}
+            under={
+              <Parts>
+                <span>第 {v.n} 版</span>
+                <span className={VERSION_TONE[v.state]}>{label("package_version", v.state)}</span>
+                <span>{v.author}</span>
+              </Parts>
+            }
+            end={ago(v.created_at)}
+            aside={
+              v.result !== null &&
+              funds && (
+                <span className={cn("shrink-0 tabular-nums", tone(v.result))}>
+                  {amount(v.result, digits, "+")} {funds.coin}
+                </span>
+              )
+            }
+          />
+        ))}
+        {data.params.length > 0 && <Label>改过的参数</Label>}
+        {data.params.map((p) => (
+          <Row
+            key={p.at + p.name}
+            title={`${params[p.name]?.label ?? p.name} 改成 ${String(p.value)}${params[p.name]?.unit ?? ""}`}
+            under={ago(p.at)}
+          />
+        ))}
+      </div>
+    </Sheet>
+  );
+}
+
+function Logs({ id, onClose }: { id: string; onClose: () => void }) {
+  const { data } = useQuery(queries.logs(id));
+  return (
+    <Sheet open onClose={onClose} title="日志">
+      {data?.length === 0 && <p className="text-dim">还没有</p>}
+      <ol className="font-mono text-xs leading-5">
+        {data?.map((l, i) => (
+          <li key={`${l.at}-${data.length - i}`} className="py-2">
+            <span className="block font-sans text-faint">{ago(l.at)}</span>
+            <pre
+              className={cn(
+                "wrap-anywhere whitespace-pre-wrap",
+                l.level === "error" && "text-destructive",
+              )}
+            >
+              {l.text}
+            </pre>
+          </li>
+        ))}
+      </ol>
+    </Sheet>
   );
 }

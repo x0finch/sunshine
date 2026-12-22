@@ -7,14 +7,13 @@ import {
   type OwnerRequest,
   type RequestKind,
   needsPasskey,
-  ON_THE_SIGNING_PAGE,
+  SEALED,
 } from "@sunshine/shared/requests";
 import { build } from "esbuild";
 import { Miniflare } from "miniflare";
 import { SoftPasskey } from "../../../packages/shared/test/passkey.ts";
 
 export const ORIGIN = "https://console.sunshine.test";
-export const SIGN = "https://sign.sunshine.test";
 const CODE = "the-code-a-human-typed-once-000000";
 export const ENGINE = "the-engine-credential-0000000000000";
 const at = (path: string) => fileURLToPath(new URL(path, import.meta.url).href);
@@ -45,7 +44,6 @@ export async function start() {
             DB: { type: "d1" },
             RP_ID: text("sunshine.test"),
             ORIGIN: text(ORIGIN),
-            SIGN_ORIGIN: text(SIGN),
             SETUP_HASH: text(await secretHash(CODE)),
             ENGINE_HASH: text(await secretHash(ENGINE)),
           },
@@ -121,17 +119,15 @@ export const request = (
   }) as OwnerRequest;
 
 export async function ask(w: Worker, owner: Session, r: OwnerRequest): Promise<Response> {
-  const signing = ON_THE_SIGNING_PAGE.has(r.kind);
-  const assertion = needsPasskey(r.kind) ? await owner.key.sign(r, signing ? SIGN : ORIGIN) : null;
+  const assertion = needsPasskey(r.kind) ? await owner.key.sign(r) : null;
   const locked =
     r.kind === "add_key" && r.role === "trade"
       ? { credential: "c", iv: "i", data: "locked" }
       : null;
-  const sealed = signing ? { key: "k", iv: "i", data: "d" } : null;
+  const sealed = SEALED.has(r.kind) ? { key: "k", iv: "i", data: "d" } : null;
   return w.call("/api/requests", {
     ...post({ request: r, assertion, sealed, locked }),
     as: owner,
-    headers: { origin: signing ? SIGN : ORIGIN },
   });
 }
 export async function add(

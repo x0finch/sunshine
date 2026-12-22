@@ -7,11 +7,11 @@
   "venue": "okx",
   "every": 60,
   "params": {
-    "budget": { "label": "一次最多花", "unit": " 美元", "default": 100, "options": [50, 100, 200] },
+    "capital": { "label": "给它的资金", "unit": " BTC", "default": 0.02, "options": [0.01, 0.02, 0.05, 0.1] },
+    "budget": { "label": "一次最多花", "unit": " BTC", "default": 0.001, "options": [0.0005, 0.001, 0.002] },
     "per_day": { "label": "一天最多提几张单", "unit": " 张", "default": 3, "min": 1, "max": 10, "step": 1 }
   },
   "commands": {},
-  "metrics": { "pnl": { "label": "持仓现值减成本", "unit": "$" } },
   "states": {
     "initial": "listening",
     "labels": { "listening": "等 Agent", "asking": "等你签名" },

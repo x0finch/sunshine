@@ -60,6 +60,17 @@ def in_range(param: Mapping[str, Any], value: Any) -> bool:
     return bool(low <= value <= high)
 
 
+def shown_metrics(files: Mapping[str, str]) -> tuple[list[str], dict[str, str] | None]:
+    """The metrics a strategy's page draws, and which of them is its funds, in which coin."""
+    elements = json.loads(files["ui.json"])["elements"].values()
+    props = [(e["type"], e.get("props", {})) for e in elements]
+    funds = next((p for kind, p in props if kind == "Funds"), None)
+    return (
+        [p["metric"] for kind, p in props if kind in ("LineChart", "Funds")],
+        None if funds is None else {"metric": funds["metric"], "coin": funds["coin"]},
+    )
+
+
 class Versions:
     def __init__(self, store: Store, contracts: Path, keys: Keys) -> None:
         self._store = store
@@ -78,7 +89,7 @@ class Versions:
         assert package is not None
         m: dict[str, Any] = json.loads(package["files"]["manifest.json"])
         if m["type"] == "strategy":
-            for name in ("params", "commands", "metrics", "carries"):
+            for name in ("params", "commands", "carries"):
                 m.setdefault(name, {})
         return m
 
@@ -266,22 +277,26 @@ class Versions:
             "params": values,
             "keys": {"trade": chosen.get("trade"), "read": chosen.get("read")},
         }
+        changes["metrics"], changes["funds"] = shown_metrics(self.files(thing.id))
+        #: What it has now, and what it had when this version took over.
+        new = {"has": None, "began": None}
         run = store.get("strategy_run", id)
         if run is None:
             store.create(
                 "strategy_run",
                 id,
-                {**changes, "memory": {}, "report": {}, "pnl_base": 0, "failures": 0, "todo": []},
+                {**changes, "memory": {}, "report": {}, **new, "failures": 0, "todo": []},
             )
             store.create("opens_switch", id, {})
             store.create("strategy_health", id, {})
             return
-        pnl = run.data["report"].get("pnl")
         if run.data["own"] != own:
             store.record("strategy_own", id, "CARRIED", run.data["own"], own)
         if health := store.get("strategy_health", id):
             store.move(health, "NEW_VERSION")
-        run.data.update(changes, pnl_base=pnl if isinstance(pnl, int | float) else 0, failures=0)
+        # What it has goes on, unless it is counted in another coin now.
+        same = changes["funds"] == run.data["funds"]
+        run.data.update(changes, failures=0, **({"began": run.data["has"]} if same else new))
         store.save(run)
 
     def drop(self, id: str, event: str) -> str:

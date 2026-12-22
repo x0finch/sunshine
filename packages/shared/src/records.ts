@@ -28,6 +28,7 @@ export interface ShownOrder {
   title: string;
   legs: Leg[];
   price: string;
+  /** The most it can lose and in which coin; empty for an order that closes. */
   loss: string;
   position: string;
   expires_at: string;
@@ -62,6 +63,8 @@ export interface StrategyRecord {
   params: Record<string, string | number>;
   report: Record<string, unknown>;
   keys: Keys;
+  /** What it says it has, under the metric and in the coin its page names; null when it names none. */
+  funds: { metric: string; coin: string; now: number | null } | null;
   /** Why it cannot trade although it runs, such as a key that is dead; or empty. */
   trouble: string;
   health: string;
@@ -84,7 +87,7 @@ export interface VersionRecord {
   blocked: string;
   /** Parameters that fall back to the default because the present value is out of range. */
   dropped: string[];
-  /** Profit the strategy reported while this version ran; null before it said any. */
+  /** How much its funds changed while this version ran, in its coin; null before it said any. */
   result: number | null;
 }
 export interface VersionFiles {
@@ -107,6 +110,7 @@ export interface KeyRecord {
 }
 export interface NoticeRecord {
   id: string;
+  topic: "order" | "code" | "strategy" | "alert" | "key";
   text: string;
   state: string;
   count: number;
@@ -114,8 +118,6 @@ export interface NoticeRecord {
 }
 export interface EngineRecord {
   stop: string;
-  total_limit: string;
-  held: string;
   demo: boolean;
   /** P-256 public key the phone seals to, base64url of the uncompressed point. */
   seal_key: string;

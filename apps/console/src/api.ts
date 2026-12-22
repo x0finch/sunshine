@@ -2,6 +2,7 @@ import type {
   Board,
   KeysPage,
   OrderPage,
+  Funds,
   People,
   StrategyPage,
   VersionPage,
@@ -14,6 +15,8 @@ import {
   needsPasskey,
   secondsFor,
   type Assertion,
+  type Envelope,
+  type Locked,
   type OwnerRequest,
 } from "@sunshine/shared/requests";
 import { queryOptions, useQuery } from "@tanstack/react-query";
@@ -51,7 +54,6 @@ export interface Me {
   setup: boolean;
   rp_id: string;
   origin: string;
-  sign_origin: string;
   now: string;
 }
 const get = <T>(...path: string[]) =>
@@ -65,10 +67,18 @@ export const queries = {
     staleTime: 30_000,
   }),
   board: get<Board>("board"),
+  // A day ends by the clock of who reads it.
+  funds: queryOptions({
+    queryKey: ["funds"],
+    queryFn: () => call<Funds>(`/api/funds?offset=${-new Date().getTimezoneOffset()}`),
+    refetchInterval: 60_000,
+    staleTime: 30_000,
+  }),
   orders: (strategy?: string) =>
     get<OrderRecord[]>(strategy ? `orders?strategy=${encodeURIComponent(strategy)}` : "orders"),
   order: (id: string) => get<OrderPage>("orders", id),
   strategy: (id: string, days: number) => get<StrategyPage>("strategies", `${id}?days=${days}`),
+  reviewed: get<Board["versions"]>("versions"),
   version: (id: string) => get<VersionPage>("versions", encodeURIComponent(id)),
   notices: get<NoticeRecord[]>("notices"),
   logs: (id: string) => get<LogLine[]>("logs", id),
@@ -77,6 +87,15 @@ export const queries = {
 };
 export const useMe = (): Me | undefined => useQuery(queries.me).data;
 export const useOwner = (): boolean => useMe()?.role === "owner";
+
+export const lockedKey = (id: string) => call<Locked>(`/api/keys/${encodeURIComponent(id)}/locked`);
+/** How far the server's clock is ahead of this device's; an exchange allows 30 seconds. */
+export async function clockAhead(): Promise<number> {
+  const before = Date.now();
+  const { now } = await call<Me>("/api/me");
+  return Date.parse(now) - (before + Date.now()) / 2;
+}
+export const readOrder = (id: string) => call<OrderPage>(`/api/orders/${encodeURIComponent(id)}`);
 
 /** What the owner asks for, before it has an id and a deadline. */
 export type Wish = OwnerRequest extends infer R
@@ -114,13 +133,9 @@ export async function sign(wish: Wish, me: Me) {
   };
 }
 
-export async function send(
-  signed: Awaited<ReturnType<typeof sign>>,
-  waiting: (r: RequestState) => void,
-): Promise<RequestState> {
+export async function send(signed: Envelope): Promise<RequestState> {
   let r = await post<RequestState>("/api/requests", signed);
   while (r.state === "waiting") {
-    waiting(r);
     await new Promise((done) => setTimeout(done, 700));
     r = { ...r, ...(await call<RequestState>(`/api/requests/${r.id}`).catch(() => ({}))) };
   }

@@ -1,8 +1,8 @@
 name: Release
 
-# Puts v3 live: the Worker with its console, the signing page and the engine. The `release`
+# Puts v3 live: the Worker with its console, and the engine. The `release`
 # environment must require a human reviewer and allow the branch `v3`: whoever gets a run
-# approved there can deploy anything to all three, the page the trade key is opened on included.
+# approved there can deploy anything to both, the page the trade key is opened on included.
 #
 # A human fills in that environment (Settings, Environments, release):
 #   secrets
@@ -13,10 +13,9 @@ name: Release
 #     TELEGRAM_TOKEN    the bot's
 #     HEARTBEAT_URL     optional: a dead-man's switch such as healthchecks.io
 #   variables
-#     CONSOLE_HOST, SIGN_HOST   two hosts of one domain on Cloudflare
-#     RP_ID                     that domain
+#     CONSOLE_HOST              a host of a domain on Cloudflare
+#     RP_ID                     that domain, or the host itself
 #     TELEGRAM_CHAT
-#     TOTAL_LIMIT_USD, ORDER_LIMIT_USD
 #     OWNER_KEYS                empty the first time; then what the console's page 用户 shows
 on:
   push:
@@ -45,12 +44,9 @@ jobs:
     timeout-minutes: 30
     env:
       CONSOLE_HOST: ${{ vars.CONSOLE_HOST }}
-      SIGN_HOST: ${{ vars.SIGN_HOST }}
       RP_ID: ${{ vars.RP_ID }}
       OWNER_KEYS: ${{ vars.OWNER_KEYS || '[]' }}
       TELEGRAM_CHAT: ${{ vars.TELEGRAM_CHAT }}
-      TOTAL_LIMIT_USD: ${{ vars.TOTAL_LIMIT_USD }}
-      ORDER_LIMIT_USD: ${{ vars.ORDER_LIMIT_USD }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       # Before anything is touched: every setting is there and the hosts fit together.
@@ -70,10 +66,8 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @sunshine/console build
-      - run: pnpm --filter @sunshine/sign build
         env:
-          VITE_CONSOLE_ORIGIN: https://${{ vars.CONSOLE_HOST }}
-          VITE_RP_ID: ${{ vars.RP_ID }}
+          VITE_BUILD: ${{ github.sha }}
       - uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1 # 1.6
         with:
           version: 0.5.18
@@ -100,13 +94,7 @@ jobs:
             '{SETUP_HASH: $s, ENGINE_HASH: $e}' > "$RUNNER_TEMP/hashes.json"
           pnpm exec wrangler d1 migrations apply sunshine --remote
           pnpm exec wrangler deploy --domain "$CONSOLE_HOST" --secrets-file "$RUNNER_TEMP/hashes.json" \
-            --var "RP_ID:$RP_ID" --var "ORIGIN:https://$CONSOLE_HOST" --var "SIGN_ORIGIN:https://$SIGN_HOST"
-      - name: Signing page
-        working-directory: apps/sign
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: pnpm exec wrangler deploy --domain "$SIGN_HOST"
+            --var "RP_ID:$RP_ID" --var "ORIGIN:https://$CONSOLE_HOST"
       - name: Engine
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
@@ -127,11 +115,8 @@ jobs:
           grep -v "=$" <<END | flyctl secrets import --stage --app "$APP"
           CONSOLE_URL=https://$CONSOLE_HOST
           CONSOLE_ORIGIN=https://$CONSOLE_HOST
-          SIGN_ORIGIN=https://$SIGN_HOST
           RP_ID=$RP_ID
           OWNER_KEYS=$OWNER_KEYS
-          TOTAL_LIMIT_USD=$TOTAL_LIMIT_USD
-          ORDER_LIMIT_USD=$ORDER_LIMIT_USD
           ENGINE_TOKEN=$ENGINE_TOKEN
           TELEGRAM_TOKEN=$TELEGRAM_TOKEN
           TELEGRAM_CHAT=$TELEGRAM_CHAT
@@ -156,7 +141,6 @@ jobs:
               echo "   交易密钥给读取和交易权限，不给提币权限；只读密钥只给读取权限。"
               echo "4. 批准交易所包后，在“密钥”页添加这两把。"
             else
-              echo "没有要做的了。第一次添加密钥前，核对引擎指纹："
-              echo '`fly logs --app '"$APP"' | grep fingerprint`'
+              echo "没有要做的了。"
             fi
           } >> "$GITHUB_STEP_SUMMARY"

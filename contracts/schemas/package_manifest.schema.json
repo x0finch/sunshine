@@ -115,39 +115,9 @@
                 "minLength": 1,
                 "maxLength": 200
               },
-              "text": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 200
-              },
               "danger": {
                 "default": false,
                 "type": "boolean"
-              }
-            },
-            "required": ["label", "text"],
-            "additionalProperties": false
-          }
-        },
-        "metrics": {
-          "default": {},
-          "type": "object",
-          "propertyNames": {
-            "type": "string",
-            "pattern": "^[a-z][a-z0-9_]{0,39}$"
-          },
-          "additionalProperties": {
-            "type": "object",
-            "properties": {
-              "label": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 200
-              },
-              "unit": {
-                "default": "",
-                "type": "string",
-                "maxLength": 12
               }
             },
             "required": ["label"],

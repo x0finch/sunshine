@@ -1,43 +1,51 @@
-import { Button } from "@sunshine/kit/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@sunshine/kit/dialog";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@sunshine/kit/dropdown-menu";
 import { Input } from "@sunshine/kit/input";
-import { Mark } from "@sunshine/kit/mark";
 import { cn } from "@sunshine/kit/utils";
 import { label } from "@sunshine/shared/machine";
+import type { KeyRecord } from "@sunshine/shared/records";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
-import { Ellipsis } from "lucide-react";
+import { Eye, FingerprintPattern, Pencil, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { z } from "zod";
 import { queries, useOwner } from "@/api";
 import { useAsk } from "@/parts/confirm";
-import { accountOf, AddKey } from "@/parts/keys";
-import { Empty, Group, Lines, Loading, Meta, Page, seldom, tall } from "@/parts/page";
+import { Glass, floats } from "@/parts/glass";
+import { accountOf } from "@/parts/keys";
+import { Aside, Do, Sheet, Sheets } from "@/parts/sheet";
+import { AddKey } from "@/sign/add-key";
+import {
+  Beside,
+  beside,
+  Emblem,
+  Empty,
+  Facts,
+  Item,
+  Label,
+  Loading,
+  More,
+  Parts,
+  Row,
+  Sub,
+} from "@/parts/frame";
 import { ROLE } from "@/words";
 
-export const Route = createFileRoute("/keys")({ component: Keys });
+export const Route = createFileRoute("/keys")({
+  validateSearch: z.object({ add: z.literal(true).optional().catch(undefined) }),
+  component: Keys,
+});
 
 function Keys() {
+  const { add } = Route.useSearch();
+  const go = Route.useNavigate();
+  const adding = (add: true | undefined) => void go({ search: { add }, replace: true });
   const owner = useOwner();
   const { data } = useQuery({ ...queries.keys, enabled: owner });
   const strategies = useQuery(queries.board).data?.strategies ?? [];
   const ask = useAsk();
+  const [open, setOpen] = useState<string | null>(null);
   const [naming, setNaming] = useState<{ target: string; name: string } | null>(null);
-  const crumbs = [{ text: "密钥" }];
-  if (!data) return <Loading crumbs={crumbs} />;
+  if (!data) return <Loading title="密钥" back="/settings" />;
   const venue = (id: string) => data.venues.find((v) => v.id === id)?.name ?? id;
   const accounts = Map.groupBy(data.keys, (k) => `account:${k.venue}:${k.account}`);
   const rename = () => {
@@ -45,120 +53,167 @@ function Keys() {
     if (!name.trim()) return void toast.error("先写名字");
     setNaming(null);
     ask({
-      title: `改名为“${name.trim()}”？`,
-      button: "确定",
+      title: "重命名",
+      button: "保存",
       wish: { kind: "rename", target, name: name.trim() },
       done: "已改名",
+      asked: true,
     });
   };
+  const usersOf = (k: KeyRecord) =>
+    strategies.filter((s) => s.keys[k.role] === k.id).map((s) => s.name);
+  const nameOf = (k: KeyRecord) => k.name || "新密钥";
+  const shown = data.keys.find((k) => k.id === open);
   return (
-    <Page crumbs={crumbs} right={<AddKey />}>
-      {[...accounts].map(([id, keys]) => (
-        <Group
-          key={id}
-          title={keys[0]!.account ? `${venue(keys[0]!.venue)} ${accountOf(keys[0]!)}` : "核验中"}
-          count={keys.length}
-          right={
-            keys[0]!.account && (
-              <Button
-                variant="ghost"
-                size="sm"
-                className={seldom}
-                aria-label={`重命名账户 ${accountOf(keys[0]!)}`}
-                onClick={() => setNaming({ target: id, name: keys[0]!.account_name })}
-              >
-                重命名
-              </Button>
-            )
-          }
-        >
-          {keys.map((k) => {
-            const users = strategies.filter((s) => s.keys[k.role] === k.id).map((s) => s.name);
-            return (
-              <div key={k.id} className={cn(tall, "hover:bg-transparent")}>
-                <Mark state={k.state} />
-                <Lines title={k.name} under={users.join("、")} />
-                <Meta>{ROLE[k.role]}</Meta>
-                <span className="ml-auto flex shrink-0 items-center gap-3">
-                  <Meta className="hidden max-w-80 truncate md:inline">{users.join("、")}</Meta>
-                  <Meta className={cn(k.state === "dead" && "text-destructive")}>
-                    {label("exchange_key", k.state)}
-                  </Meta>
-                  <DropdownMenu>
-                    <DropdownMenuTrigger
-                      render={
-                        <Button
-                          variant="ghost"
-                          size="icon-sm"
-                          className={seldom}
-                          aria-label={`管理 ${k.name}`}
-                        />
+    <Sub title="密钥" back="/settings">
+      {[...accounts].map(([id, keys]) => {
+        const [first] = keys;
+        const title = `${venue(first!.venue)} ${accountOf(first!)}`;
+        return (
+          <section key={id}>
+            <Label
+              right={
+                first!.account && (
+                  <More label={`管理 ${title}`} small>
+                    <Item
+                      icon={Pencil}
+                      onSelect={() => setNaming({ target: id, name: first!.account_name })}
+                    >
+                      重命名
+                    </Item>
+                    <Item
+                      icon={Trash2}
+                      danger
+                      onSelect={() =>
+                        ask({
+                          title: `删除 ${title} 的 ${keys.length} 把密钥？`,
+                          button: "全部删除",
+                          danger: true,
+                          wish: { kind: "remove_key", target: id },
+                          done: "已删除",
+                        })
                       }
                     >
-                      <Ellipsis />
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end">
-                      <DropdownMenuGroup>
-                        <DropdownMenuItem onClick={() => setNaming({ target: k.id, name: k.name })}>
-                          重命名
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          variant="destructive"
-                          onClick={() =>
-                            ask({
-                              title: `移除“${k.name}”？`,
-                              text: "移除后要用就得重新添加。",
-                              button: "移除",
-                              danger: true,
-                              wish: { kind: "remove_key", target: k.id },
-                              done: "已移除",
-                            })
-                          }
-                        >
-                          移除
-                        </DropdownMenuItem>
-                      </DropdownMenuGroup>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                </span>
-              </div>
-            );
-          })}
-        </Group>
-      ))}
-      {!data.keys.length && <Empty>还没有密钥</Empty>}
-      <Dialog open={naming !== null} onOpenChange={(o) => !o && setNaming(null)}>
-        {naming && (
-          <DialogContent>
-            <DialogHeader>
-              <DialogTitle>重命名</DialogTitle>
-            </DialogHeader>
-            <form
-              id="name-it"
-              onSubmit={(e) => {
-                e.preventDefault();
-                rename();
-              }}
+                      全部删除
+                    </Item>
+                  </More>
+                )
+              }
             >
-              <Input
-                autoFocus
-                maxLength={40}
-                aria-label="名字"
-                value={naming.name}
-                onChange={(e) => setNaming({ ...naming, name: e.target.value })}
+              {first!.account ? title : "核验中"}
+            </Label>
+            {keys.map((k) => {
+              const users = usersOf(k).length;
+              return (
+                <Row
+                  key={k.id}
+                  onClick={() => setOpen(k.id)}
+                  face={<Emblem icon={k.role === "trade" ? FingerprintPattern : Eye} />}
+                  title={nameOf(k)}
+                  under={
+                    <Parts>
+                      <span>{ROLE[k.role]}</span>
+                      {k.state !== "usable" && (
+                        <span className={k.state === "dead" ? "text-destructive" : ""}>
+                          {label("exchange_key", k.state)}
+                        </span>
+                      )}
+                      <span>{users ? `${users} 个策略在用` : "没有策略在用"}</span>
+                    </Parts>
+                  }
+                />
+              );
+            })}
+          </section>
+        );
+      })}
+      <Sheet
+        open={shown !== undefined}
+        onClose={() => setOpen(null)}
+        title={shown ? nameOf(shown) : ""}
+        beside={
+          shown &&
+          shown.state !== "checking" && (
+            <>
+              <Aside
+                icon={Pencil}
+                label="重命名"
+                onClick={() => {
+                  setOpen(null);
+                  setNaming({ target: shown.id, name: shown.name });
+                }}
               />
-            </form>
-            <DialogFooter>
-              <Button variant="outline" onClick={() => setNaming(null)}>
-                取消
-              </Button>
-              <Button type="submit" form="name-it">
-                下一步
-              </Button>
-            </DialogFooter>
-          </DialogContent>
+              <Aside
+                icon={Trash2}
+                label="删除"
+                danger
+                onClick={() => {
+                  setOpen(null);
+                  ask({
+                    title: `删除“${shown.name}”？`,
+                    button: "删除",
+                    danger: true,
+                    wish: { kind: "remove_key", target: shown.id },
+                    done: "已删除",
+                  });
+                }}
+              />
+            </>
+          )
+        }
+      >
+        {shown && (
+          <div className="-mx-5 -mt-4">
+            <Facts
+              list={[
+                ["用途", ROLE[shown.role]],
+                [
+                  "状态",
+                  `${label("exchange_key", shown.state)}${shown.reason ? `，${shown.reason}` : ""}`,
+                ],
+                ["在用它的", usersOf(shown).join("、") || "没有"],
+              ]}
+            />
+          </div>
         )}
-      </Dialog>
-    </Page>
+      </Sheet>
+      {!data.keys.length && <Empty>还没有密钥</Empty>}
+      <Beside>
+        <button
+          type="button"
+          aria-label="添加密钥"
+          data-glass-host=""
+          onClick={() => adding(true)}
+          className={cn(beside, floats)}
+        >
+          <Glass />
+          <Plus />
+        </button>
+      </Beside>
+      <Sheets>{add && <AddKey library={data} onClose={() => adding(undefined)} />}</Sheets>
+      <Sheet
+        open={naming !== null}
+        onClose={() => setNaming(null)}
+        title="重命名"
+        foot={<Do form="name-it">保存</Do>}
+      >
+        <form
+          id="name-it"
+          onSubmit={(e) => {
+            e.preventDefault();
+            rename();
+          }}
+        >
+          <Input
+            autoFocus
+            className="h-11"
+            maxLength={40}
+            aria-label="名字"
+            value={naming?.name ?? ""}
+            onChange={(e) => naming && setNaming({ ...naming, name: e.target.value })}
+          />
+        </form>
+      </Sheet>
+    </Sub>
   );
 }

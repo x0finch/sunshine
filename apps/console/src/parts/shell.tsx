@@ -1,66 +1,39 @@
 import { Button } from "@sunshine/kit/button";
-import { applyLook, LOOKS, savedLook, type Look } from "@sunshine/kit/look";
-import {
-  DropdownMenu,
-  DropdownMenuCheckboxItem,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuTrigger,
-} from "@sunshine/kit/dropdown-menu";
-import { Mark } from "@sunshine/kit/mark";
-import {
-  Sidebar,
-  SidebarContent,
-  SidebarFooter,
-  SidebarGroup,
-  SidebarGroupContent,
-  SidebarGroupLabel,
-  SidebarHeader,
-  SidebarInset,
-  SidebarMenu,
-  SidebarMenuBadge,
-  SidebarMenuButton,
-  SidebarMenuItem,
-  SidebarProvider,
-  useSidebar,
-} from "@sunshine/kit/sidebar";
-import { cn } from "@sunshine/kit/utils";
-import { label } from "@sunshine/shared/machine";
-import type { Board } from "@sunshine/shared/views";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, Navigate, useNavigate, useRouterState } from "@tanstack/react-router";
-import {
-  Activity,
-  Bell,
-  CircleStop,
-  House,
-  KeyRound,
-  ListChecks,
-  LogOut,
-  Palette,
-  Radio,
-  Users,
-} from "lucide-react";
-import { useState, type CSSProperties, type ReactNode } from "react";
-import { post, queries } from "@/api";
+import { useQuery } from "@tanstack/react-query";
+import { Navigate, useNavigate, useRouterState } from "@tanstack/react-router";
+import { Bell, CircleStop, House, Inbox, Radio, Settings } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
+import { queries } from "@/api";
+import { LiquidBar } from "@/liquid/bar";
+import { ago } from "@/words";
+import { About } from "./about";
 import { LIFT, useAsk } from "./confirm";
+import { State, toDo } from "./frame";
 import { useNewVersion } from "./fresh";
-import { SIGNABLE } from "./page";
+import { useSeen } from "./seen";
 
+/** Four places, each with its name, none behind another: a bar is for going, not for doing. */
 const NAV = [
+  ["/orders", "审批", Inbox],
   ["/", "总览", House],
-  ["/orders", "审批", ListChecks],
   ["/notices", "通知", Bell],
-  ["/keys", "密钥", KeyRound],
-  ["/people", "用户", Users],
+  ["/settings", "设置", Settings],
 ] as const;
+type Place = (typeof NAV)[number][0];
 
 export function Shell({ children }: { children: ReactNode }) {
   const me = useQuery(queries.me);
   useNewVersion();
   // The page now drawn, not the address, which is ahead of it while one page gives way to another.
   const path = useRouterState({ select: (s) => s.matches.at(-1)?.pathname ?? "/" });
-  const { data: board } = useQuery({ ...queries.board, enabled: false });
+  const known = me.data !== undefined && me.data.role !== "anyone";
+  const { data: board } = useQuery({ ...queries.board, enabled: known });
+  useEffect(() => {
+    const look = () => document.documentElement.toggleAttribute("data-scrolled", scrollY > 4);
+    look();
+    addEventListener("scroll", look, { passive: true });
+    return () => removeEventListener("scroll", look);
+  }, []);
   // Once it is known who this is, an outage is said on the page and does not replace it.
   if (me.error && !me.data)
     return (
@@ -68,7 +41,7 @@ export function Shell({ children }: { children: ReactNode }) {
         <p role="alert" className="text-muted-foreground">
           {me.error.message}
         </p>
-        <Button variant="outline" disabled={me.isFetching} onClick={() => void me.refetch()}>
+        <Button variant="secondary" disabled={me.isFetching} onClick={() => void me.refetch()}>
           重试
         </Button>
       </div>
@@ -82,198 +55,91 @@ export function Shell({ children }: { children: ReactNode }) {
     );
   const owner = me.data.role === "owner";
   if (!owner && ["/people", "/keys"].includes(path)) return <Navigate to="/" replace />;
-  const nav = NAV.filter(([to]) => owner || (to !== "/people" && to !== "/keys"));
-  const review = board?.versions.some((v) => decodeURIComponent(path) === `/versions/${v.id}`);
-  const at =
+  const review = [...(board?.versions ?? []), ...(board?.venues ?? [])].some(
+    (v) => decodeURIComponent(path) === `/versions/${v.id}`,
+  );
+  const at: Place =
     path.startsWith("/orders") || review
       ? "/orders"
-      : /^\/(strategies|versions)/.test(path)
-        ? "/"
-        : path;
+      : ["/settings", "/keys", "/people"].includes(path)
+        ? "/settings"
+        : path === "/notices"
+          ? "/notices"
+          : "/";
   return (
-    <SidebarProvider style={{ "--sidebar-width": "15.25rem" } as CSSProperties} className="h-svh">
-      <Side path={path} at={at} owner={owner} nav={nav} />
-      <SidebarInset className="h-svh min-w-0 overflow-hidden md:h-[calc(100svh-1rem)] md:border">
-        {children}
-      </SidebarInset>
-      <nav
-        aria-label="主导航"
-        className={cn(
-          "fixed inset-x-0 bottom-0 z-20 grid border-t bg-sidebar pb-[env(safe-area-inset-bottom)] md:hidden",
-          owner ? "grid-cols-5" : "grid-cols-3",
-        )}
-      >
-        {nav.map(([to, text, Icon]) => (
-          <Link
-            key={to}
-            to={to}
-            aria-current={at === to ? "page" : undefined}
-            className={cn(
-              "flex h-14 flex-col items-center justify-center gap-1 text-xs outline-none focus-visible:bg-accent",
-              at === to ? "text-foreground" : "text-muted-foreground",
-            )}
-          >
-            <span className="relative">
-              <Icon className="size-5" />
-              {to === "/orders" && toDo(board) > 0 && (
-                <span className="absolute -top-1.5 left-3 min-w-4 rounded-full bg-primary px-1 text-center text-[0.625rem] leading-4 text-primary-foreground tabular-nums">
-                  {toDo(board)}
-                </span>
-              )}
-            </span>
-            {text}
-          </Link>
-        ))}
-      </nav>
-    </SidebarProvider>
+    <div className="min-h-svh">
+      {children}
+      <Whole owner={owner} />
+      <Bar at={at} />
+    </div>
   );
 }
 
-/** What waits for the owner: orders to sign and versions to review. */
-const toDo = (b?: Board): number =>
-  b
-    ? b.orders.filter((o) => SIGNABLE.includes(o.state) && !b.signed.includes(o.id)).length +
-      b.versions.length
-    : 0;
-
-function Side(p: {
-  path: string;
-  at: string;
-  owner: boolean;
-  nav: readonly (typeof NAV)[number][];
-}) {
-  const { data } = useQuery(queries.board);
-  const { setOpenMobile } = useSidebar();
-  const client = useQueryClient();
-  const go = useNavigate();
+/** What is wrong with the whole of it: only the worst is said. */
+function Whole({ owner }: { owner: boolean }) {
+  const { data, error } = useQuery(queries.board);
   const ask = useAsk();
-  const [look, setLook] = useState<Look>(savedLook);
-  const waiting = toDo(data);
-  const stopped = data?.engine?.stop === "stopped";
-  const shut = () => setOpenMobile(false);
-  const stop = () => {
-    shut();
-    ask(
-      stopped
-        ? LIFT
-        : {
-            title: "紧急停止？",
-            text: "引擎不再发送任何订单。已经发出的单可能仍会成交。",
-            button: "停止",
-            danger: true,
-            wish: { kind: "stop", target: "engine" },
-            done: "已紧急停止",
-          },
-    );
-  };
-  const leave = async () => {
-    await post("/api/session/end");
-    client.clear();
-    await go({ to: "/login" });
-  };
+  const [about, setAbout] = useState(false);
+  const seen = data?.link.last_seen;
+  const state =
+    data?.engine?.stop === "stopped" ? (
+      <State icon={CircleStop} bad onClick={owner ? () => ask(LIFT) : undefined}>
+        紧急停止中
+      </State>
+    ) : data?.stopping ? (
+      <State icon={CircleStop} bad>
+        已按下紧急停止，等引擎恢复
+      </State>
+    ) : error ? (
+      <State icon={Radio}>连不上服务</State>
+    ) : data?.link.state === "offline" ? (
+      <State icon={Radio} onClick={() => setAbout(true)}>
+        {seen ? `引擎离线，${ago(seen)}连接过` : "引擎还没有连接过"}
+      </State>
+    ) : null;
   return (
-    <Sidebar variant="inset">
-      <SidebarHeader className="h-12 flex-row items-center gap-2 px-3">
-        <span className="flex size-5 items-center justify-center rounded-full bg-primary text-primary-foreground">
-          <Activity className="size-3.5" />
-        </span>
-        <span className="text-sm font-medium text-sidebar-accent-foreground">Sunshine</span>
-        {data?.engine?.demo && <span className="ml-auto text-xs text-warning">模拟盘</span>}
-      </SidebarHeader>
-      <SidebarContent>
-        <SidebarGroup>
-          <SidebarGroupContent>
-            <SidebarMenu>
-              {p.nav.map(([to, text, Icon]) => (
-                <SidebarMenuItem key={to}>
-                  <SidebarMenuButton
-                    isActive={p.at === to && (to !== "/" || p.path === "/")}
-                    render={<Link to={to} onClick={shut} />}
-                  >
-                    <Icon />
-                    {text}
-                  </SidebarMenuButton>
-                  {to === "/orders" && waiting > 0 && (
-                    <SidebarMenuBadge>{waiting}</SidebarMenuBadge>
-                  )}
-                </SidebarMenuItem>
-              ))}
-            </SidebarMenu>
-          </SidebarGroupContent>
-        </SidebarGroup>
-        {!!data?.strategies.length && (
-          <SidebarGroup>
-            <SidebarGroupLabel>策略</SidebarGroupLabel>
-            <SidebarGroupContent>
-              <SidebarMenu>
-                {data.strategies.map((s) => (
-                  <SidebarMenuItem key={s.id}>
-                    <SidebarMenuButton
-                      isActive={p.path === `/strategies/${s.id}`}
-                      render={<Link to="/strategies/$id" params={{ id: s.id }} onClick={shut} />}
-                    >
-                      <Mark state={s.state} />
-                      <span className="truncate">{s.name}</span>
-                    </SidebarMenuButton>
-                  </SidebarMenuItem>
-                ))}
-              </SidebarMenu>
-            </SidebarGroupContent>
-          </SidebarGroup>
-        )}
-      </SidebarContent>
-      <SidebarFooter>
-        <SidebarMenu>
-          <SidebarMenuItem>
-            <DropdownMenu>
-              <DropdownMenuTrigger render={<SidebarMenuButton />}>
-                <Palette />
-                外观：{LOOKS.find(([k]) => k === look)?.[1]}
-              </DropdownMenuTrigger>
-              <DropdownMenuContent side="top" align="start">
-                <DropdownMenuGroup>
-                  {LOOKS.map(([k, t]) => (
-                    <DropdownMenuCheckboxItem
-                      key={k}
-                      checked={k === look}
-                      onCheckedChange={() => {
-                        setLook(k);
-                        applyLook(k);
-                      }}
-                    >
-                      {t}
-                    </DropdownMenuCheckboxItem>
-                  ))}
-                </DropdownMenuGroup>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </SidebarMenuItem>
-          {p.owner && (
-            <SidebarMenuItem>
-              <SidebarMenuButton onClick={stop} className={stopped ? "text-destructive" : ""}>
-                <CircleStop />
-                {stopped ? "解除紧急停止" : "紧急停止"}
-              </SidebarMenuButton>
-            </SidebarMenuItem>
-          )}
-          <SidebarMenuItem>
-            <SidebarMenuButton onClick={() => void leave()}>
-              <LogOut />
-              退出登录
-            </SidebarMenuButton>
-          </SidebarMenuItem>
-          <li className="flex items-center gap-2 px-2 pt-1 text-xs text-muted-foreground">
-            <Radio
-              className={cn(
-                "size-3.5",
-                data?.link.state === "online" ? "text-success" : "text-warning",
-              )}
-            />
-            引擎{label("engine_link", data?.link.state ?? "offline")}
-            {!p.owner && "，只读"}
-          </li>
-        </SidebarMenu>
-      </SidebarFooter>
-    </Sidebar>
+    <>
+      {state}
+      <About open={about} onClose={() => setAbout(false)} />
+    </>
+  );
+}
+
+const Count = ({ n }: { n: number }) => (
+  <b className="absolute -top-1.5 left-3 min-w-[1.0625rem] rounded-full bg-new px-1 text-center text-[0.6875rem] leading-[1.0625rem] font-semibold text-white tabular-nums">
+    {n}
+  </b>
+);
+
+function Bar({ at }: { at: Place }) {
+  const waiting = toDo(useQuery(queries.board).data);
+  const { news } = useSeen();
+  const go = useNavigate();
+  return (
+    <>
+      <div aria-hidden className="veil-low" />
+      <div className="fixed inset-x-0 bottom-(--low) z-30 mx-auto flex max-w-md items-center gap-2.5 px-[1.3125rem]">
+        <LiquidBar
+          label="主导航"
+          at={at}
+          go={(to) => void go({ to })}
+          items={NAV.map(([to, text, Icon]) => ({
+            to,
+            text,
+            icon: (
+              <span className="relative flex">
+                <Icon strokeWidth={1.9} className="size-[1.375rem]" />
+                {to === "/orders" && waiting > 0 && <Count n={waiting} />}
+                {to === "/notices" && news > 0 && (
+                  <i className="absolute -top-0.5 -right-0.5 size-[0.5625rem] rounded-full bg-new ring-2 ring-glass" />
+                )}
+              </span>
+            ),
+          }))}
+        />
+        {/* A page may put one thing to do here (`Beside`). */}
+        <div id="beside" className="flex empty:hidden" />
+      </div>
+    </>
   );
 }

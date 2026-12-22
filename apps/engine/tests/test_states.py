@@ -58,15 +58,11 @@ def test_an_order_to_sign_again_can_still_come_to_nothing(tmp_path: Path, how: s
                 assert "紧急停止" in (await s.sign(o))["text"]
                 assert "紧急停止" in (await s.order("resign"))["note"]
         assert len(s.okx.sent) == sent
-        # Nothing of the limit stays taken.
-        assert s.engine is not None and s.engine.orders.held() == 0
 
     play(tmp_path, scene)
 
 
-def test_no_answer_and_a_canceled_order_frees_the_limit_and_asks_for_nothing(
-    tmp_path: Path,
-) -> None:
+def test_no_answer_and_a_canceled_order_asks_for_nothing(tmp_path: Path) -> None:
     async def scene(s: Stage) -> None:
         await s.trading()
         s.okx.mode, s.okx.lookups_fail = "lost_unfilled", True
@@ -79,7 +75,6 @@ def test_no_answer_and_a_canceled_order_frees_the_limit_and_asks_for_nothing(
         s.okx.lookups_fail = False
         await s.order("unfilled")
         assert len(s.okx.sent) == 1
-        assert s.engine is not None and s.engine.orders.held() == 0
         await s.until(lambda: any("没有成交" in t for t in s.okx.telegram))
 
     play(tmp_path, scene)
@@ -284,7 +279,7 @@ def test_a_request_cut_off_is_done_once_after_the_restart(tmp_path: Path) -> Non
             return ""
 
         s.engine.desk._do = never  # type: ignore[method-assign]
-        r = s.request("command", "trader", name="size", value=2)
+        r = s.request("set_params", "trader", params={"size": 2})
         asked = asyncio.create_task(s.send(r, s.passkey(r, s.config.origin)))
         await reached.wait()
         await s.crash()
@@ -350,7 +345,7 @@ def test_the_same_news_twice_is_one_message(tmp_path: Path) -> None:
         await s.up()
         assert s.engine is not None
         for _ in range(3):
-            s.engine.notices.say("试单 挂了", about="down:trader")
+            s.engine.notices.say("strategy", "试单 挂了", about="down:trader")
         await s.until(lambda: any("3 次" in t for t in s.okx.telegram))
         assert len([t for t in s.okx.telegram if "挂了" in t]) == 1
         # The console is told too, so it does not show the ones merged as still to come.
@@ -367,7 +362,7 @@ def test_a_message_telegram_never_takes_is_given_up_and_shown(tmp_path: Path) ->
         s.okx.telegram_down = True
         await s.up()
         assert s.engine is not None
-        s.engine.notices.say("第一条")
+        s.engine.notices.say("alert", "第一条")
         states = lambda: [n["state"] for n in s.front.of("notice")]  # noqa: E731
         await s.until(lambda: "retrying" in states())
         for _ in range(engine.notify.RETRIES):
@@ -386,11 +381,11 @@ def test_a_message_not_sent_yet_survives_a_restart(tmp_path: Path, tried: bool) 
         await s.up()
         assert s.engine is not None
         if tried:
-            s.engine.notices.say("断电前说的")
+            s.engine.notices.say("alert", "断电前说的")
             await s.until(lambda: "retrying" in [n["state"] for n in s.front.of("notice")])
         else:
             await s.until(lambda: s.front.record("engine", ""))
-            s.engine.notices.say("断电前说的")
+            s.engine.notices.say("alert", "断电前说的")
         await s.crash()
         s.okx.telegram_down = False
         s.okx.telegram.clear()
