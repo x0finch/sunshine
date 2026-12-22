@@ -48,6 +48,8 @@ class Okx:
             TRADE[0]: {"perm": "read_only,trade", "ip": "10.0.0.1", "label": "phone"},
             READ[0]: {"perm": "read_only", "ip": "", "label": "engine"},
         }
+        #: What OKX answers to any question about the account instead, such as that it is busy.
+        self.account_code = "0"
         #: Keys deleted at the venue.
         self.gone: list[str] = []
         self.known = [TRADE, READ]
@@ -163,6 +165,8 @@ class Okx:
         who, code = self._who(headers, "GET", full, "")
         if not who:
             return {"code": code, "msg": "auth", "data": []}
+        if path == "/api/v5/account/config" and self.account_code != "0":
+            return {"code": self.account_code, "msg": "", "data": []}
         if path == "/api/v5/account/config":
             return ok(self.account | self.keys[who])
         if path == "/api/v5/account/positions":

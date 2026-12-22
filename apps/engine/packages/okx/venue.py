@@ -15,6 +15,8 @@ EXPIRED = {"50102"}
 NO_SUCH_ORDER = "51603"
 # What OKX answers for a key that can never be used here.
 DEAD = {
+    "50007": "OKX 冻结了这个账户",
+    "50008": "OKX 说这个账户不存在",
     "50100": "OKX 冻结了这把密钥",
     "50101": "这把密钥不是实盘的",
     "50105": "OKX 说密钥的口令不对",
@@ -22,6 +24,7 @@ DEAD = {
     "50111": "OKX 不认识这把密钥",
     "50113": "OKX 说密钥的 Secret 不对",
     "50119": "OKX 说这把密钥不存在",
+    "50120": "OKX 说这把密钥没有读取权限",
 }
 
 
@@ -88,7 +91,8 @@ def read_identity(answer):
     if code in DEAD:
         return {"refused": DEAD[code]}
     if code != "0" or not row.get("uid"):
-        return {"refused": f"OKX 没有认出这把密钥（{code}）"}
+        # A clock that is off, too many requests, OKX being busy: that says nothing of the key.
+        return {"unknown": code}
     words = {"read_only": "read", "trade": "trade", "withdraw": "withdraw"}
     given = [p.strip() for p in str(row.get("perm", "")).split(",") if p.strip()]
     return {

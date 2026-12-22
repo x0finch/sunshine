@@ -73,6 +73,13 @@ class Keys:
             self._report(k)
         return why
 
+    async def _who(self, venue: Venue, raw: Any) -> dict[str, Any]:
+        """Whose key it is, or that the venue refuses it for good. Anything else is no answer."""
+        said: dict[str, Any] = await venue.ask("read_identity", raw)
+        if "unknown" in said:
+            raise NoAnswer(f"the venue said {str(said['unknown'])[:80]} of the key")
+        return said
+
     def _taken(self, name: str, id: str) -> str:
         for k in self._store.all("exchange_key", "checking", "usable"):
             if k.id != id and k.data["name"] == name:
@@ -100,7 +107,7 @@ class Keys:
                 return "签名的格式不对，请重新添加", {}
             raw = await venue.fetch(path, opened)
             api_key = opened[venue.algorithm.name]
-        said = await venue.ask("read_identity", raw)
+        said = await self._who(venue, raw)
         if said.get("refused"):
             return str(said["refused"])[:200], {}
         may, main = set(said["can"]), bool(said["main"])
@@ -219,7 +226,7 @@ class Keys:
             try:
                 venue: Venue = await self._venue(k.data["venue"])
                 raw = await venue.read(venue.manifest["identity"], {}, key)
-                said = await venue.ask("read_identity", raw)
+                said = await self._who(venue, raw)
             except (NoAnswer, Refused, Failed, Gone) as e:
                 log.warning("key %s: %s", k.id, type(e).__name__)
                 continue

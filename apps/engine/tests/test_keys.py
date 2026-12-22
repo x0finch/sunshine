@@ -160,3 +160,22 @@ def test_keys_are_taken_only_from_the_signing_page(tmp_path: Path) -> None:
         assert "通行密钥" in (await s.send(r, s.passkey(r, ORIGIN), sealed))["text"]
 
     play(tmp_path, scene)
+
+
+@pytest.mark.parametrize("code", ["50001", "50011", "50102"])
+def test_a_venue_that_is_busy_says_nothing_of_a_key(tmp_path: Path, code: str) -> None:
+    async def scene(s: Stage) -> None:
+        await s.trading()
+        read = s.keys["read"]
+        assert read and s.engine is not None
+        s.okx.account_code = code
+        await s.engine.keys.recheck()
+        assert s.engine.keys.read_key(read) is not None
+        s.okx.add(("read-2", "secret-2", "pass-2"), s.okx.keys[READ[0]])
+        typed = ("read-2", "secret-2", "pass-2")
+        assert "没有回应" in (await s.add_key("read", typed, as_="新的"))[1]["text"]
+        s.okx.account_code = "0"
+        assert (await s.sign(await s.buy()))["ok"]
+        await s.order("filled")
+
+    play(tmp_path, scene)
