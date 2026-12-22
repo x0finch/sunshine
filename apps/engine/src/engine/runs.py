@@ -1,0 +1,410 @@
+"""Strategies running, each in a process of its own that can fall without the others."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import logging
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from engine.box import Box, Failed, Gone, Refused
+from engine.config import Config
+from engine.notify import Notices
+from engine.orders import Orders
+from engine.store import Store, Thing, iso
+from engine.venue import GetVenue, NoAnswer
+from engine.versions import Versions, in_range
+
+log = logging.getLogger("engine.runs")
+CALL_SECONDS = 60
+MOST_BYTES = 200_000
+
+
+@dataclass
+class Live:
+    task: asyncio.Task[None] | None = None
+    box: Box | None = None
+    #: Set when there is something for the strategy to do before its next tick.
+    wake: asyncio.Event = field(default_factory=asyncio.Event)
+
+
+class Runs:
+    def __init__(
+        self,
+        store: Store,
+        config: Config,
+        versions: Versions,
+        orders: Orders,
+        notices: Notices,
+        venue: GetVenue,
+        hide: list[Path],
+    ) -> None:
+        self._store = store
+        self._config = config
+        self._versions = versions
+        self._orders = orders
+        self._notices = notices
+        self._venue = venue
+        self._hide = hide
+        self._live: dict[str, Live] = {}
+
+    def get(self, id: str) -> Thing | None:
+        return self._store.get("strategy_run", id)
+
+    def report(self, run: Thing) -> None:
+        d = run.data
+        manifest = d["manifest"]
+        switch = self._store.get("opens_switch", run.id)
+        self._store.report(
+            "strategy",
+            {
+                "id": run.id,
+                "state": run.state,
+                "opens": "open" if switch is None else switch.state,
+                "updated_at": iso(self._store.now()),
+                **{k: manifest[k] for k in ("name", "kind", "trades")},
+                **{k: d[k] for k in ("own", "own_label", "version", "params", "report")},
+            },
+        )
+
+    def _move(self, id: str, event: str) -> tuple[str, ...]:
+        run = self.get(id)
+        assert run is not None
+        with self._store.tx():
+            effects = self._store.move(run, event) or ()
+            self.report(run)
+        if "notify" in effects:
+            self._notices.say(f"{run.data['manifest']['name']} 挂了，正在重启", about=f"down:{id}")
+        return effects
+
+    # The lifecycle. Each of these stores the state first and then does what it asks for.
+
+    def switched(self, id: str) -> None:
+        """A version became current: run it, whatever ran before."""
+        self._act(id, self._move(id, "VERSION_CURRENT"))
+        run = self.get(id)
+        assert run is not None
+        self._notices.say(
+            f"{run.data['manifest']['name']} 已切换到第 {run.data['version'].split('@')[1]} 版"
+        )
+
+    def restarted(self) -> None:
+        for run in self._store.all("strategy_run"):
+            # Still a draft: the version became current just before the engine went down.
+            event = "VERSION_CURRENT" if run.state == "draft" else "RESTARTED"
+            self._act(run.id, self._move(run.id, event))
+
+    def take_off(self, id: str) -> str:
+        effects = self._move(id, "TAKEN_OFF")
+        self._orders.withdraw(strategy=id)
+        self._act(id, effects)
+        return "" if effects else "它已经下线了"
+
+    def start(self, id: str) -> str:
+        run = self.get(id)
+        assert run is not None
+        if run.state != "off":
+            return "它已经在运行"
+        self._act(id, self._move(id, "VERSION_CURRENT"))
+        return ""
+
+    def _act(self, id: str, effects: tuple[str, ...]) -> None:
+        live = self._live.setdefault(id, Live())
+        if "start_process" in effects or "replace_process" in effects:
+            self._replace(live, self._life(id, live))
+        elif "wind_down" in effects:
+            self._replace(live, self._end(id, live))
+        elif "start_backoff" in effects:
+            self._replace(live, self._back_off(id, live))
+
+    def _replace(self, live: Live, work: Any) -> None:
+        old = live.task
+
+        async def after_old() -> None:
+            if old is not None and old is not asyncio.current_task():
+                old.cancel()
+                await asyncio.gather(old, return_exceptions=True)
+            if live.box is not None:
+                await live.box.stop()
+                live.box = None
+            await work
+
+        live.task = asyncio.create_task(after_old())
+
+    async def _end(self, id: str, live: Live) -> None:
+        self._move(id, "EXITED")
+
+    async def _back_off(self, id: str, live: Live) -> None:
+        run = self.get(id)
+        assert run is not None
+        run.data["failures"] += 1
+        self._store.save(run)
+        await asyncio.sleep(min(300, 2 ** run.data["failures"]))
+        self._act(id, self._move(id, "BACKOFF_ENDED"))
+
+    async def _life(self, id: str, live: Live) -> None:
+        """One process from its start to its end."""
+        run = self.get(id)
+        assert run is not None
+        manifest = run.data["manifest"]
+        event = "EXITED"
+        try:
+            live.box = await Box.start(
+                "strategy",
+                self._versions.files(run.data["version"]),
+                self._config.data / "packages",
+                self._hide,
+                self._config.unconfined,
+            )
+            await self._call(id, live.box, "start")
+            self._move(id, "HEARTBEAT")
+            loop = asyncio.get_running_loop()
+            began = due = loop.time()
+            while True:
+                live.wake.clear()
+                run = self.get(id)
+                assert run is not None
+                todo = run.data["todo"]
+                if not todo:
+                    with contextlib.suppress(TimeoutError):
+                        async with asyncio.timeout_at(due):
+                            await live.wake.wait()
+                            continue
+                    due = max(due + manifest["every"], loop.time() + 0.5)
+                try:
+                    method, args = todo[0][:2] if todo else ("tick", [])
+                    if todo and not self._try_first(id):
+                        continue
+                    await self._call(id, live.box, method, *args, first=bool(todo))
+                except Failed as e:
+                    if todo:
+                        self._drop_first(id)
+                    self.write(id, "error", str(e))
+                    self._notices.say(
+                        f"{manifest['name']} 的代码出错了，日志里有详情", about=f"error:{id}"
+                    )
+                if loop.time() - began > 600:
+                    self._well(id)
+        except Gone as e:
+            why = "\n".join((str(e), *(live.box.last_words if live.box else ())))
+            self.write(id, "error", why)
+            event = "BEAT_LOST" if "in time" in str(e) else "EXITED"
+        except (Failed, Refused) as e:
+            self.write(id, "error", str(e))
+        except OSError as e:
+            self.write(id, "error", f"the process could not be started: {e}")
+        self._act(id, self._move(id, event))
+
+    def _well(self, id: str) -> None:
+        run = self.get(id)
+        if run is not None and run.data["failures"]:
+            run.data["failures"] = 0
+            self._store.save(run)
+
+    # One call into the strategy: it sees a snapshot, and what it did is stored whole or not at all.
+
+    def _context(self, run: Thing) -> dict[str, Any]:
+        d = run.data
+        switch = self._store.get("opens_switch", run.id)
+        orders = self._orders.live(run.id)
+        return {
+            "params": d["params"],
+            "memory": d["memory"],
+            "state": d["own"],
+            "now": self._store.now().isoformat(),
+            "opens": switch is None or switch.state == "open",
+            "transitions": d["manifest"]["states"]["transitions"],
+            "orders": {
+                o.id: {"state": o.state, "kind": o.data["kind"], "order": o.data["order"]}
+                for o in orders
+            },
+        }
+
+    def _try_first(self, id: str) -> bool:
+        """Counts a try before it is made: what brings the process down is not tried for ever.
+        A command is run once at most; how an order ended is told up to three times."""
+        run = self.get(id)
+        assert run is not None
+        first = run.data["todo"][0]
+        if first[2] >= (3 if first[0] == "order" else 1):
+            self.write(id, "error", f"given up: {first[0]} {str(first[1])[:200]}")
+            self._drop_first(id)
+            return False
+        first[2] += 1
+        self._store.save(run)
+        return True
+
+    def _drop_first(self, id: str) -> None:
+        run = self.get(id)
+        assert run is not None
+        del run.data["todo"][0]
+        self._store.save(run)
+
+    def _give(self, id: str, method: str, *args: Any) -> None:
+        """Something for the strategy to do, kept until it has done it, across restarts too."""
+        run = self.get(id)
+        if run is None or run.state == "off":
+            return
+        run.data["todo"].append([method, list(args), 0])
+        self._store.save(run)
+        live = self._live.get(id)
+        if live is not None:
+            live.wake.set()
+
+    async def _call(self, id: str, box: Box, method: str, *args: Any, first: bool = False) -> None:
+        """`first`: this is the first thing of the strategy's list, crossed off with the answer."""
+        run = self.get(id)
+        assert run is not None
+        prepared: dict[str, dict[str, Any]] = {}
+
+        async def answers(what: str, given: list[Any]) -> Any:
+            if what == "read":
+                try:
+                    venue = await self._venue(run.data["manifest"]["venue"])
+                    return await venue.read(given[0], given[1])
+                except NoAnswer as e:
+                    raise Refused(str(e)) from None
+            if what == "propose":
+                if prepared:
+                    raise Refused("one live order at a time")
+                kind, order, why, minutes = given
+                made = await self._orders.prepare(id, kind, order, why, minutes)
+                prepared[made["id"]] = made
+                return made["id"]
+            raise Refused(f"no such thing to ask: {what}")
+
+        said = await box.call(
+            method, *args, context=self._context(run), answers=answers, seconds=CALL_SECONDS
+        )
+        try:
+            self._store_call(id, said, prepared, first)
+        except (KeyError, TypeError, ValueError, Refused) as e:
+            self.write(id, "error", f"what {method} did was not stored: {e}")
+            if first:
+                self._drop_first(id)
+
+    def _store_call(
+        self, id: str, said: Mapping[str, Any], prepared: dict[str, Any], first: bool
+    ) -> None:
+        store = self._store
+        run = self.get(id)
+        assert run is not None
+        d, manifest = run.data, run.data["manifest"]
+        if len(json.dumps(said["memory"])) > MOST_BYTES or not isinstance(said["memory"], dict):
+            raise Refused(f"ctx.memory is a dict of at most {MOST_BYTES} bytes")
+        withdrawn: list[str] = []
+        with store.tx():
+            d["memory"] = said["memory"]
+            if first:
+                del d["todo"][0]
+            for did in said["did"][:500]:
+                match did:
+                    case ["move", event]:
+                        self._own(run, event)
+                    case ["report", dict() as values]:
+                        d["report"] |= values
+                    case ["metric", name, int() | float() as value]:
+                        if name not in manifest["metrics"]:
+                            raise Refused(f"metric {name} is not declared")
+                        at = iso(store.now())
+                        store.report(
+                            "metric", {"strategy": id, "name": name, "at": at, "value": value}
+                        )
+                    case ["notify", str() as text]:
+                        self._notices.say(f"{manifest['name']}：{text[:500]}")
+                    case ["log", str() as text]:
+                        self.write(id, "info", text)
+                    case ["propose", str() as order]:
+                        self._orders.commit(prepared[order])
+                    case ["withdraw", str() as order]:
+                        withdrawn.append(order)
+                    case _:
+                        raise Refused(f"nothing the platform knows: {str(did)[:100]}")
+            if len(json.dumps(d["report"])) > MOST_BYTES:
+                raise Refused(f"a report is at most {MOST_BYTES} bytes")
+            store.save(run)
+            pnl = d["report"].get("pnl")
+            if isinstance(pnl, int | float) and not isinstance(pnl, bool):
+                version = store.get("package_version", d["version"])
+                assert version is not None
+                result = round(pnl - d["pnl_base"], 2)
+                if version.data["result"] != result:
+                    version.data["result"] = result
+                    store.save(version)
+                    self._versions.report(version)
+            self.report(run)
+        for order in withdrawn:
+            self._orders.withdraw(strategy=id, id=order)
+
+    def _own(self, run: Thing, event: str) -> None:
+        d = run.data
+        states = d["manifest"]["states"]
+        for t in states["transitions"]:
+            if t["on"] == event and d["own"] in t["from"]:
+                self._store.record("strategy_own", run.id, event, d["own"], t["to"])
+                d["own"], d["own_label"] = t["to"], states["labels"][t["to"]]
+                self._store.save(run)
+                # Whether another version could take over depends on this state.
+                self._versions.report_all(run.id)
+                return
+        raise Refused(f"{event} from {d['own']} is not declared")
+
+    def write(self, id: str, level: str, text: str) -> None:
+        run = self.get(id)
+        version = "" if run is None else run.data["version"]
+        line = {"strategy": id, "version": version, "at": iso(self._store.now()), "level": level}
+        self._store.report("log", {**line, "text": text[:4000]})
+
+    # What comes from outside.
+
+    def order_ended(self, id: str, order: Mapping[str, Any]) -> None:
+        self._give(id, "order", dict(order))
+
+    def command(self, id: str, name: str, value: Any) -> str:
+        """A command the owner signed. Returns why not, or an empty text."""
+        store = self._store
+        run = self.get(id)
+        if run is None:
+            return "引擎没有这个策略"
+        manifest = run.data["manifest"]
+        switch = store.get("opens_switch", id)
+        assert switch is not None
+        if name in ("pause_open", "resume_open"):
+            with store.tx():
+                moved = store.move(switch, "PAUSE" if name == "pause_open" else "RESUME")
+                self.report(run)
+            if name == "pause_open":
+                self._orders.withdraw(strategy=id, kind="open")
+            return "" if moved is not None else "已经是这样了"
+        if name == "take_off":
+            return self.take_off(id)
+        if name == "start":
+            return self.start(id)
+        if name in manifest["params"]:
+            if not in_range(manifest["params"][name], value):
+                return "这个值不在允许的范围里"
+            with store.tx():
+                run.data["params"][name] = value
+                store.save(run)
+                self.report(run)
+            self._orders.withdraw(strategy=id)
+            return ""
+        if name in manifest["commands"]:
+            if run.state != "running":
+                return "它现在没有运行，不能执行"
+            self._give(id, "command", name, value)
+            return ""
+        return "这个策略没有这个指令"
+
+    async def stop(self) -> None:
+        tasks = [v.task for v in self._live.values() if v.task is not None]
+        for t in tasks:
+            t.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        for v in self._live.values():
+            if v.box is not None:
+                await v.box.stop()

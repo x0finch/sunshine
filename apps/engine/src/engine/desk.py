@@ -1,0 +1,108 @@
+"""What the owner asked, taken once each and answered."""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable, Mapping
+from datetime import datetime
+from typing import Any
+
+from engine.config import Config
+from engine.notify import Notices
+from engine.orders import Orders
+from engine.owner import PLAIN, SIGNED, signed_by_owner
+from engine.runs import Runs
+from engine.store import Store, Thing
+from engine.versions import Versions
+
+log = logging.getLogger("engine.desk")
+
+
+class Desk:
+    def __init__(
+        self,
+        store: Store,
+        config: Config,
+        versions: Versions,
+        runs: Runs,
+        orders: Orders,
+        notices: Notices,
+        changed: Callable[[], None],
+    ) -> None:
+        self._store = store
+        self._config = config
+        self._versions = versions
+        self._runs = runs
+        self._orders = orders
+        self._notices = notices
+        self._changed = changed
+
+    async def take(self, given: Mapping[str, Any]) -> None:
+        id = str(given["request"]["id"])
+        known = self._store.get("command", id)
+        if known is None:
+            await self._run(self._store.create("command", id, {**given, "answer": ""}))
+        elif known.state != "received":
+            self._answer(known)
+
+    async def restarted(self) -> None:
+        for c in self._store.all("command", "received"):
+            self._store.move(c, "RESTARTED")
+            await self._run(c)
+
+    async def _run(self, c: Thing) -> None:
+        request, assertion = c.data["request"], c.data["assertion"]
+        kind = request["kind"]
+        if datetime.fromisoformat(request["expires_at"]) <= self._store.now():
+            event, why = "EXPIRED", "引擎收到时已经过期"
+        elif kind not in PLAIN and kind not in SIGNED:
+            event, why = "INVALID", "引擎不认识这个请求"
+        elif kind in SIGNED and not signed_by_owner(request, assertion, self._config):
+            log.error("request %s (%s) is not signed by the owner", c.id, kind)
+            event, why = "INVALID", "引擎没有认出主人的通行密钥"
+        else:
+            try:
+                why = await self._do(request, c.data["sealed"])
+            except Exception:
+                log.exception("request %s (%s)", c.id, kind)
+                why = "引擎处理时出错了，日志里有详情"
+            event = "INVALID" if why else "DONE"
+        # What the phone sealed is needed no more once the request was answered.
+        self._store.move(c, event, answer=why, sealed=None, assertion=None)
+        self._answer(c)
+
+    def _answer(self, c: Thing) -> None:
+        data = {"id": c.id, "ok": c.state == "applied", "text": c.data["answer"]}
+        self._store.report("answer", data)
+
+    async def _do(self, r: Mapping[str, Any], sealed: Mapping[str, str] | None) -> str:
+        target = r["target"]
+        match r["kind"]:
+            case "sign_order":
+                return await self._orders.sign(r, sealed or {})
+            case "reject_order":
+                return self._orders.reject(target)
+            case "approve":
+                return self._versions.decide(target, "APPROVED", r["hash"])
+            case "roll_back":
+                return self._versions.decide(target, "ROLL_BACK", r["hash"])
+            case "reject_version":
+                return self._versions.drop(target, "REJECTED")
+            case "ban":
+                return self._versions.drop(target, "BANNED")
+            case "command":
+                return self._runs.command(target, r["name"], r["value"])
+            case "stop" | "lift":
+                return self._stop(r["kind"])
+        return "引擎不认识这个请求"
+
+    def _stop(self, kind: str) -> str:
+        thing = self._store.get("emergency_stop", "engine")
+        assert thing is not None
+        if self._store.move(thing, "STOP" if kind == "stop" else "LIFT") is None:
+            return "已经是这样了"
+        if kind == "stop":
+            self._orders.stopped()
+        self._notices.say("紧急停止：引擎不再发送任何订单" if kind == "stop" else "已解除紧急停止")
+        self._changed()
+        return ""

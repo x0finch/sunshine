@@ -1,0 +1,27 @@
+{
+  "root": "page",
+  "elements": {
+    "page": { "type": "Stack", "children": ["now", "surface", "chart", "settings", "actions"] },
+    "now": { "type": "Section", "props": { "title": "现在" }, "children": ["figures"] },
+    "figures": { "type": "Row", "children": ["iv", "price", "expiry"] },
+    "iv": { "type": "Metric", "props": { "label": "BTC 平值波动率", "value": { "$state": "/report/iv" } } },
+    "price": { "type": "Metric", "props": { "label": "BTC 价格", "value": { "$state": "/report/price" } } },
+    "expiry": { "type": "Metric", "props": { "label": "取自到期日", "value": { "$state": "/report/expiry" } } },
+    "surface": { "type": "Section", "props": { "title": "隐含波动率（%），按到期日和行权价" }, "children": ["heat"] },
+    "heat": {
+      "type": "Heatmap",
+      "props": {
+        "title": "BTC 隐含波动率",
+        "x": { "$state": "/report/strikes" },
+        "y": { "$state": "/report/expiries" },
+        "data": { "$state": "/report/cells" }
+      }
+    },
+    "chart": { "type": "Section", "props": { "title": "平值波动率（%）" }, "children": ["line"] },
+    "line": { "type": "LineChart", "props": { "metric": "iv" } },
+    "settings": { "type": "Section", "props": { "title": "参数" }, "children": ["limit"] },
+    "limit": { "type": "Setting", "props": { "param": "alert_iv" } },
+    "actions": { "type": "Section", "props": { "title": "操作" }, "children": ["check"] },
+    "check": { "type": "Button", "props": { "command": "check" } }
+  }
+}

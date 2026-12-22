@@ -32,7 +32,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/arb", "src/sunshine"]
+packages = ["src/arb", "src/sunshine", "src/engine"]
 
 [tool.uv]
 prerelease = "allow"
@@ -74,6 +74,9 @@ known-local-folder = [
 "src/arb/supervisor/*.py" = ["RUF001", "RUF002", "RUF003"]
 "src/arb/items/client.py" = ["RUF001", "RUF002", "RUF003"]
 "src/sunshine/*.py" = ["RUF001", "RUF002", "RUF003"]
+"src/engine/*.py" = ["RUF001", "RUF002", "RUF003"]
+"packages/**/*.py" = ["RUF001", "RUF002", "RUF003", "B904"]
+"tests/v3/*.py" = ["RUF001", "RUF002", "RUF003"]
 "tests/*.py" = ["RUF001", "RUF002", "RUF003"]
 
 [tool.mypy]
