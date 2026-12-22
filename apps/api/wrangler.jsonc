@@ -1,0 +1,32 @@
+{
+  // The whole back end of v3. Pages are static files and never run this Worker.
+  "name": "sunshine",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "../console/dist/client",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/engine/*", "/mcp"],
+  },
+  "d1_databases": [
+    // A human creates it (`wrangler d1 create sunshine`) and puts its id here.
+    {
+      "binding": "DB",
+      "database_name": "sunshine",
+      "database_id": "local",
+      "migrations_dir": "migrations",
+    },
+  ],
+  "triggers": { "crons": ["* * * * *"] },
+  "vars": {
+    // The passkey's domain covers both the console and the page the phone signs on. The two
+    // addresses must be different hosts under it.
+    "RP_ID": "localhost",
+    "ORIGIN": "http://localhost:8787",
+    "SIGN_ORIGIN": "http://sign.localhost:8788",
+  },
+  // Two secrets, each the SHA-256 in hex of a random text a human keeps (`openssl rand -hex 32`):
+  //   SETUP_HASH   the code typed once to register the owner's passkey
+  //   ENGINE_HASH  the credential the engine connects with
+  // Set them with `wrangler secret put`.
+}

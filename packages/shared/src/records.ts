@@ -1,0 +1,147 @@
+// What the engine reports and the frontend stores and shows as it came.
+import type { Manifest } from "./package.ts";
+
+export interface Leg {
+  side: "buy" | "sell";
+  name: string;
+  size: string;
+  price: string;
+}
+export interface VenueRequest {
+  method: string;
+  path: string;
+  body: string;
+}
+/** Everything the owner sees before signing; its hash is what the passkey signs. */
+export interface ShownOrder {
+  id: string;
+  venue: string;
+  demo: boolean;
+  algorithm: string;
+  window: number;
+  title: string;
+  legs: Leg[];
+  price: string;
+  loss: string;
+  position: string;
+  expires_at: string;
+  request: VenueRequest;
+}
+export interface OrderRecord {
+  id: string;
+  strategy: string;
+  version: string;
+  kind: "open" | "close";
+  state: string;
+  why: string;
+  shown: ShownOrder;
+  hash: string;
+  created_at: string;
+  /** Why the engine did not take the last signature, or what the venue said. */
+  note: string;
+  fill: string;
+  /** When the last signed request stops being valid at the venue. */
+  window_ends: string | null;
+}
+export interface StrategyRecord {
+  id: string;
+  name: string;
+  kind: "code" | "agent" | "monitor";
+  trades: boolean;
+  state: string;
+  opens: string;
+  own: string;
+  own_label: string;
+  version: string;
+  params: Record<string, string | number>;
+  report: Record<string, unknown>;
+  updated_at: string;
+}
+export interface VersionRecord {
+  id: string;
+  package: string;
+  n: number;
+  state: string;
+  hash: string;
+  author: string;
+  base: string;
+  note: string;
+  created_at: string;
+  /** Why the engine would refuse to switch to it now; empty when it would not. */
+  blocked: string;
+  /** Parameters that fall back to the default because the present value is out of range. */
+  dropped: string[];
+  /** Profit the strategy reported while this version ran; null before it said any. */
+  result: number | null;
+}
+export interface VersionFiles {
+  files: Record<string, string>;
+  manifest: Manifest;
+}
+export interface NoticeRecord {
+  id: string;
+  text: string;
+  state: string;
+  count: number;
+  at: string;
+}
+export interface EngineRecord {
+  stop: string;
+  total_limit: string;
+  held: string;
+  demo: boolean;
+  /** P-256 public key the phone seals to, base64url of the uncompressed point. */
+  seal_key: string;
+  version: string;
+}
+export interface Transition {
+  machine: string;
+  id: string;
+  seq: number;
+  event: string;
+  from: string;
+  to: string;
+  at: string;
+}
+export interface LogLine {
+  strategy: string;
+  version: string;
+  at: string;
+  level: "info" | "warning" | "error";
+  text: string;
+}
+export interface MetricPoint {
+  strategy: string;
+  name: string;
+  at: string;
+  value: number;
+}
+
+export type Upload =
+  | { rev: number; kind: "order"; data: OrderRecord }
+  | { rev: number; kind: "strategy"; data: StrategyRecord }
+  | {
+      rev: number;
+      kind: "version";
+      data: Pick<VersionRecord, "id" | "state" | "blocked" | "dropped" | "result">;
+    }
+  | { rev: number; kind: "notice"; data: NoticeRecord }
+  | { rev: number; kind: "engine"; data: EngineRecord }
+  | { rev: number; kind: "transition"; data: Transition }
+  | { rev: number; kind: "log"; data: LogLine }
+  | { rev: number; kind: "metric"; data: MetricPoint }
+  | { rev: number; kind: "answer"; data: { id: string; ok: boolean; text: string } };
+
+export interface SyncBody {
+  /** The last package version the engine has. */
+  after: number;
+  uploads: Upload[];
+}
+export interface SyncAnswer {
+  now: string;
+  requests: { request: unknown; assertion: unknown; sealed: unknown }[];
+  packages: (Omit<VersionRecord, "state" | "blocked" | "dropped" | "result"> & {
+    seq: number;
+    files: Record<string, string>;
+  })[];
+}

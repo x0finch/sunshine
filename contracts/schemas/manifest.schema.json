@@ -1,34 +1,300 @@
 {
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://sunshine.local/contracts/manifest.schema.json",
-  "title": "Strategy manifest",
-  "description": "One strategy's description: its name, what it is and, for a strategy whose code runs on the service, that code and the hosts it reaches. Its hash (SHA-256 of its RFC 8785 encoding) is what a human approves with a passkey when enabling it. Nothing else of a strategy is here: demo or live and its two keys are chosen when it is enabled, its settings are commands its code declares. A manifest with code is hosted (the code runs on the service); one without is remote (its orders arrive as order requests over MCP). Version 1, which also named a subaccount, key slots, limits, top-level hosts, a risk file and a previous manifest, is retired.",
-  "type": "object",
-  "additionalProperties": false,
-  "required": ["version", "type", "id", "title", "description"],
-  "properties": {
-    "version": {
-      "const": 2
+  "title": "A package's manifest",
+  "description": "Written by `pnpm --filter @sunshine/shared schemas`; edit packages/shared/src/package.ts.",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "strategy"
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{1,38}[a-z0-9]$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["code", "agent", "monitor"]
+        },
+        "trades": {
+          "type": "boolean"
+        },
+        "venue": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{1,38}[a-z0-9]$",
+          "description": "The venue package it reads from and trades on."
+        },
+        "every": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 86400,
+          "description": "Seconds between two calls of tick()."
+        },
+        "params": {
+          "default": {},
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,39}$"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "unit": {
+                "default": "",
+                "type": "string",
+                "maxLength": 12
+              },
+              "default": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "maxLength": 80
+                  }
+                ]
+              },
+              "options": {
+                "minItems": 2,
+                "maxItems": 12,
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "maxLength": 80
+                    }
+                  ]
+                }
+              },
+              "min": {
+                "type": "number"
+              },
+              "max": {
+                "type": "number"
+              },
+              "step": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              }
+            },
+            "required": ["label", "default"],
+            "additionalProperties": false
+          }
+        },
+        "commands": {
+          "default": {},
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,39}$"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "text": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "danger": {
+                "default": false,
+                "type": "boolean"
+              }
+            },
+            "required": ["label", "text"],
+            "additionalProperties": false
+          }
+        },
+        "metrics": {
+          "default": {},
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,39}$"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "unit": {
+                "default": "",
+                "type": "string",
+                "maxLength": 12
+              }
+            },
+            "required": ["label"],
+            "additionalProperties": false
+          }
+        },
+        "states": {
+          "type": "object",
+          "properties": {
+            "initial": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,39}$"
+            },
+            "labels": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,39}$"
+              },
+              "additionalProperties": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              }
+            },
+            "transitions": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "from": {
+                    "minItems": 1,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9_]{0,39}$"
+                    }
+                  },
+                  "on": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_]{0,39}$"
+                  },
+                  "to": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_]{0,39}$"
+                  }
+                },
+                "required": ["from", "on", "to"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": ["initial", "labels", "transitions"],
+          "additionalProperties": false
+        },
+        "carries": {
+          "default": {},
+          "description": "Which state of this version each state of the version before continues in.",
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,39}$"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,39}$"
+          }
+        }
+      },
+      "required": ["type", "id", "name", "kind", "trades", "venue", "every", "states"],
+      "additionalProperties": false
     },
-    "type": {
-      "const": "strategy_manifest"
-    },
-    "id": {
-      "description": "The strategy's name, unique on the service.",
-      "$ref": "defs.schema.json#/$defs/strategy"
-    },
-    "title": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 120
-    },
-    "description": {
-      "type": "string",
-      "maxLength": 4000
-    },
-    "code": {
-      "description": "The code bundle to run and where to start it. Absent for a remote strategy.",
-      "$ref": "defs.schema.json#/$defs/code"
+    {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "venue"
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{1,38}[a-z0-9]$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "live": {
+          "type": "string",
+          "pattern": "^https:\\/\\/[a-z0-9.-]+$"
+        },
+        "demo": {
+          "type": "string",
+          "pattern": "^https:\\/\\/[a-z0-9.-]+$"
+        },
+        "public": {
+          "maxItems": 40,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^\\/"
+          },
+          "description": "Path prefixes anyone may read."
+        },
+        "private": {
+          "maxItems": 40,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^\\/"
+          },
+          "description": "Path prefixes read with the read-only key."
+        },
+        "orders": {
+          "maxItems": 10,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^\\/"
+          },
+          "description": "Exact paths a signed order may go to."
+        },
+        "algorithm": {
+          "type": "string",
+          "enum": ["okx-hmac-sha256"]
+        },
+        "window": {
+          "type": "integer",
+          "minimum": 5,
+          "maximum": 60,
+          "description": "Seconds a signed request stays valid."
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "name",
+        "live",
+        "demo",
+        "public",
+        "private",
+        "orders",
+        "algorithm",
+        "window"
+      ],
+      "additionalProperties": false
     }
-  }
+  ]
 }
