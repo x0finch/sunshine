@@ -2,7 +2,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { chromium, type Browser, type BrowserContextOptions, type Page } from "playwright";
-import { CONSOLE, SIGN, TRADE_KEY, type Stack } from "./stack.ts";
+import { CONSOLE, KEYS, SIGN, type Stack } from "./stack.ts";
 
 export const PHONE: BrowserContextOptions = {
   viewport: { width: 390, height: 844 },
@@ -92,7 +92,7 @@ export class Person {
     await this.go("/");
     await this.page.waitForURL("**/setup**");
     await this.page.getByLabel("设置码").fill(s.setupCode);
-    await this.press("创建主人的通行密钥");
+    await this.press("创建管理员的通行密钥");
     await this.sees("还没有策略");
     await this.go("/people");
     s.ownerKeys = (await this.page.locator("code").first().textContent())!;
@@ -108,9 +108,13 @@ export class Person {
     await this.press("我已经存好了");
     return secret;
   }
-  async approve(version: string): Promise<void> {
+  async approve(version: string, account?: string): Promise<void> {
     await this.go(`/versions/${version}`);
     await this.sees("待审核");
+    if (account) {
+      await this.page.getByRole("combobox", { name: "交易密钥" }).click();
+      await this.page.getByRole("option", { name: account }).click();
+    }
     await this.done("批准并切换", "批准");
   }
   /** From the order's page to the signing page. */
@@ -119,11 +123,17 @@ export class Person {
     await this.link(/签名下单|再签一次/);
     await this.page.waitForURL(`${SIGN}/**`);
   }
-  async putKey(): Promise<void> {
-    for (const [label, value] of Object.entries(TRADE_KEY))
+  async addKey(role: keyof typeof KEYS, name: string): Promise<void> {
+    await this.go("/keys");
+    await this.link("添加密钥");
+    await this.page.waitForURL(`${SIGN}/**`);
+    await this.tab(role);
+    await this.page.getByLabel("名字").fill(name);
+    for (const [label, value] of Object.entries(KEYS[role]))
       await this.page.getByLabel(label).fill(value);
-    await this.press("指纹一样，加密保存");
-    await this.sees("真正签名的内容");
+    await this.press("加密保存");
+    await this.page.waitForURL(`${CONSOLE}/keys`);
+    await this.sees(name);
   }
   async sign(id: string): Promise<void> {
     await this.toSign(id);

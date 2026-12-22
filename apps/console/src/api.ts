@@ -1,4 +1,4 @@
-import type { Board, People, StrategyPage, VersionPage } from "@sunshine/shared/views";
+import type { Board, KeysPage, People, StrategyPage, VersionPage } from "@sunshine/shared/views";
 import type { RequestState } from "@sunshine/shared/views";
 import type { LogLine, NoticeRecord, OrderRecord, Transition } from "@sunshine/shared/records";
 import { startAuthentication } from "@simplewebauthn/browser";
@@ -65,6 +65,7 @@ export const queries = {
   notices: get<NoticeRecord[]>("notices"),
   logs: (id: string) => get<LogLine[]>("logs", id),
   people: get<People>("people"),
+  keys: get<KeysPage>("keys"),
 };
 export const useMe = (): Me | undefined => useQuery(queries.me).data;
 export const useOwner = (): boolean => useMe()?.role === "owner";
@@ -101,6 +102,7 @@ export async function sign(wish: Wish, me: Me) {
       ? await assertion(await challengeText(request), me.rp_id)
       : null,
     sealed: null,
+    locked: null,
   };
 }
 

@@ -8,6 +8,7 @@ from datetime import datetime
 from typing import Any
 
 from engine.config import Config
+from engine.keys import Keys
 from engine.notify import Notices
 from engine.orders import Orders
 from engine.owner import PLAIN, SIGNED, TOLD, signed_by_owner
@@ -27,6 +28,7 @@ class Desk:
         runs: Runs,
         orders: Orders,
         notices: Notices,
+        keys: Keys,
         changed: Callable[[], None],
     ) -> None:
         self._store = store
@@ -35,6 +37,7 @@ class Desk:
         self._runs = runs
         self._orders = orders
         self._notices = notices
+        self._keys = keys
         self._changed = changed
 
     async def take(self, given: Mapping[str, Any]) -> None:
@@ -59,7 +62,7 @@ class Desk:
             event, why = "INVALID", "引擎不认识这个请求"
         elif kind in SIGNED and not signed_by_owner(request, assertion, self._config):
             log.error("request %s (%s) is not signed by the owner", c.id, kind)
-            event, why = "INVALID", "引擎没有认出主人的通行密钥"
+            event, why = "INVALID", "引擎没有认出管理员的通行密钥"
         else:
             try:
                 why = await self._do(request, c.data["sealed"])
@@ -83,7 +86,7 @@ class Desk:
             case "reject_order":
                 return self._orders.reject(target)
             case "approve":
-                return self._versions.decide(target, "APPROVED", r["hash"])
+                return self._versions.decide(target, "APPROVED", r["hash"], r["keys"])
             case "roll_back":
                 return self._versions.decide(target, "ROLL_BACK", r["hash"])
             case "reject_version":
@@ -92,6 +95,14 @@ class Desk:
                 return self._versions.drop(target, "BANNED")
             case "command":
                 return self._runs.command(target, r["name"], r["value"])
+            case "add_key":
+                return await self._keys.add(r, sealed)
+            case "set_keys":
+                return self._runs.set_keys(target, r["keys"])
+            case "rename":
+                return self._keys.rename(target, r["name"])
+            case "remove_key":
+                return self._keys.remove(target)
             case "tell":
                 return self._runs.tell(target, r["from"], r["message"])
             case "stop" | "lift":

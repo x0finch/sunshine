@@ -71,6 +71,8 @@ venue.py is functions without network or keys; the engine sends what they descri
   change(order)                -> the signed size it adds to the position
   position(order)              -> {"path", "query"} that reads what is held
   held(order, answer)          -> the size held, as a signed string
+  read_identity(answer)        -> {"account", "main", "can": ["read", "trade", "withdraw"], "bound",
+                                  "label"} of the key that read manifest.identity, or {"refused": why}
   read_send(answer)            -> {"result": "taken" | "refused" | "expired" | "unknown", "text"}
   read_lookup(answer)          -> {"result": "filled" | "canceled" | "live" | "absent" | "unknown", "fill", "text"}
 An order whose legs cannot fill as one must be refused (raise ValueError), never split.

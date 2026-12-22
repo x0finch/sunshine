@@ -3,7 +3,7 @@
   "include": ["src", "scripts", "vite.config.ts"],
   "compilerOptions": {
     "jsx": "react-jsx",
-    "lib": ["es2023", "dom", "dom.iterable"],
+    "lib": ["es2024", "dom", "dom.iterable"],
     "types": ["node", "vite-plus/client"],
     "paths": { "@/*": ["./src/*"] },
     "noUncheckedIndexedAccess": false

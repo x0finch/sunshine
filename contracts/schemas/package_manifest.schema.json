@@ -262,6 +262,11 @@
           },
           "description": "Path prefixes read with the read-only key."
         },
+        "identity": {
+          "type": "string",
+          "pattern": "^\\/",
+          "description": "A private path whose answer says whose key asks and what it may do."
+        },
         "orders": {
           "maxItems": 10,
           "type": "array",
@@ -290,6 +295,7 @@
         "demo",
         "public",
         "private",
+        "identity",
         "orders",
         "algorithm",
         "window"

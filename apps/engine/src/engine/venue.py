@@ -7,7 +7,7 @@ import hashlib
 import hmac
 import json
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 from urllib.parse import urlencode, urlsplit
@@ -15,8 +15,15 @@ from urllib.parse import urlencode, urlsplit
 import httpx
 
 from engine.box import Box, Refused
-from engine.config import Config, ReadKey
+from engine.config import Config
 from engine.store import iso
+
+
+@dataclass(frozen=True)
+class ReadKey:
+    key: str = field(repr=False)
+    secret: str = field(repr=False)
+    passphrase: str = field(repr=False)
 
 
 # The fixed set of ways to sign, the same as the phone's (apps/sign/src/algorithms.ts). A venue
@@ -41,6 +48,8 @@ def _okx_deadline(at: datetime, seconds: int) -> dict[str, str]:
 class Algorithm:
     headers: tuple[str, ...]
     stamp: str
+    #: The header that names the key.
+    name: str
     sign: Callable[[ReadKey, datetime, str, str, str], dict[str, str]]
     deadline: Callable[[datetime, int], dict[str, str]]
     demo: Mapping[str, str]
@@ -55,6 +64,7 @@ ALGORITHMS = {
             "OK-ACCESS-PASSPHRASE",
         ),
         stamp="OK-ACCESS-TIMESTAMP",
+        name="OK-ACCESS-KEY",
         sign=_okx,
         deadline=_okx_deadline,
         demo={"x-simulated-trading": "1"},
@@ -104,18 +114,20 @@ class Venue:
             for p in self.manifest[among]
         )
 
-    async def read(self, path: str, query: Mapping[str, str]) -> Any:
-        """A GET the package's manifest allows; a private one with the read-only key."""
+    async def read(self, path: str, query: Mapping[str, str], key: ReadKey | None) -> Any:
+        """A GET the package's manifest allows; a private one with this read-only key."""
         private = self._allowed(path, "private")
         if not private and not self._allowed(path, "public"):
             raise Refused(f"{self.manifest['id']} does not allow reading {path}")
         full = path + (f"?{urlencode(query)}" if query else "")
-        headers = dict(AGENT)
-        if private:
-            key = self._config.read_keys.get(self.manifest["id"])
-            if key is None:
-                raise NoAnswer(f"no read-only key for {self.manifest['id']}")
-            headers |= self.algorithm.sign(key, self._now(), "GET", full, "")
+        if not private:
+            return await self.fetch(full, {})
+        if key is None:
+            raise Refused(f"no read-only key to read {path} with")
+        return await self.fetch(full, self.algorithm.sign(key, self._now(), "GET", full, ""))
+
+    async def fetch(self, full: str, signed: Mapping[str, str]) -> Any:
+        headers = {**AGENT, **signed}
         if self._config.demo:
             headers |= self.algorithm.demo
         try:
@@ -126,8 +138,9 @@ class Venue:
         except (httpx.HTTPError, ValueError) as e:
             raise NoAnswer(f"{type(e).__name__} from {self.manifest['id']}") from None
 
-    async def look(self, where: Mapping[str, Any]) -> Any:
-        return await self.read(where["path"], {k: str(v) for k, v in where["query"].items()})
+    async def look(self, where: Mapping[str, Any], key: ReadKey | None) -> Any:
+        query = {k: str(v) for k, v in where["query"].items()}
+        return await self.read(where["path"], query, key)
 
     def request_problem(self, request: Any) -> str | None:
         """Why a request the package built may not be sent; the engine's own check."""

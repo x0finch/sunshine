@@ -32,6 +32,7 @@ import {
   Bell,
   CircleStop,
   House,
+  KeyRound,
   ListChecks,
   LogOut,
   Palette,
@@ -47,6 +48,7 @@ const NAV = [
   ["/", "总览", House],
   ["/orders", "审批", ListChecks],
   ["/notices", "通知", Bell],
+  ["/keys", "密钥", KeyRound],
   ["/people", "用户", Users],
 ] as const;
 
@@ -71,7 +73,7 @@ export function Shell({ children }: { children: ReactNode }) {
       <Navigate to="/login" search={{ then: path }} replace />
     );
   const owner = me.data.role === "owner";
-  const nav = NAV.filter(([to]) => owner || to !== "/people");
+  const nav = NAV.filter(([to]) => owner || (to !== "/people" && to !== "/keys"));
   const at = path.startsWith("/orders")
     ? "/orders"
     : /^\/(strategies|versions)/.test(path)
@@ -87,7 +89,7 @@ export function Shell({ children }: { children: ReactNode }) {
         aria-label="主导航"
         className={cn(
           "fixed inset-x-0 bottom-0 z-20 grid border-t bg-sidebar pb-[env(safe-area-inset-bottom)] md:hidden",
-          owner ? "grid-cols-4" : "grid-cols-3",
+          owner ? "grid-cols-5" : "grid-cols-3",
         )}
       >
         {nav.map(([to, text, Icon]) => (
@@ -150,7 +152,7 @@ function Side(p: { path: string; owner: boolean; nav: readonly (typeof NAV)[numb
   return (
     <Sidebar variant="inset">
       <SidebarHeader className="h-12 flex-row items-center gap-2 px-3">
-        <span className="flex size-5 items-center justify-center rounded-sm bg-primary text-primary-foreground">
+        <span className="flex size-5 items-center justify-center rounded-full bg-primary text-primary-foreground">
           <Activity className="size-3.5" />
         </span>
         <span className="text-sm font-medium text-sidebar-accent-foreground">Sunshine</span>

@@ -3,7 +3,12 @@ import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { secretHash } from "@sunshine/shared/bytes";
 import type { RequestState } from "@sunshine/shared/views";
-import { type OwnerRequest, type RequestKind, needsPasskey } from "@sunshine/shared/requests";
+import {
+  type OwnerRequest,
+  type RequestKind,
+  needsPasskey,
+  ON_THE_SIGNING_PAGE,
+} from "@sunshine/shared/requests";
 import { build } from "esbuild";
 import { Miniflare } from "miniflare";
 import { SoftPasskey } from "../../../packages/shared/test/passkey.ts";
@@ -116,11 +121,15 @@ export const request = (
   }) as OwnerRequest;
 
 export async function ask(w: Worker, owner: Session, r: OwnerRequest): Promise<Response> {
-  const signing = r.kind === "sign_order";
+  const signing = ON_THE_SIGNING_PAGE.has(r.kind);
   const assertion = needsPasskey(r.kind) ? await owner.key.sign(r, signing ? SIGN : ORIGIN) : null;
+  const locked =
+    r.kind === "add_key" && r.role === "trade"
+      ? { credential: "c", iv: "i", data: "locked" }
+      : null;
   const sealed = signing ? { key: "k", iv: "i", data: "d" } : null;
   return w.call("/api/requests", {
-    ...post({ request: r, assertion, sealed }),
+    ...post({ request: r, assertion, sealed, locked }),
     as: owner,
     headers: { origin: signing ? SIGN : ORIGIN },
   });

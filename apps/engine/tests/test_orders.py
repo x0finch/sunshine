@@ -298,17 +298,12 @@ def test_an_order_is_written_for_the_accounts_mode(tmp_path: Path) -> None:
     play(tmp_path, scene)
 
 
-@pytest.mark.parametrize(
-    "account, why", [({"perm": "read_only,trade"}, "read-only"), ({"opAuth": "0"}, "not activated")]
-)
-def test_a_wrong_key_or_account_proposes_nothing(
-    tmp_path: Path, account: dict[str, str], why: str
-) -> None:
+def test_an_account_that_may_not_trade_options_proposes_nothing(tmp_path: Path) -> None:
     async def scene(s: Stage) -> None:
-        s.okx.account |= account
+        s.okx.account["opAuth"] = "0"
         await s.trading()
         await s.ask("command", "trader", name="buy", value=None)
-        await s.until(lambda: any(why in x["text"] for x in s.front.of("log")))
+        await s.until(lambda: any("not activated" in x["text"] for x in s.front.of("log")))
         assert not [k for k in s.front.records if k[0] == "order"]
 
     play(tmp_path, scene)

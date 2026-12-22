@@ -1,5 +1,6 @@
 // What the engine reports and the frontend stores and shows as it came.
 import type { Manifest } from "./package.ts";
+import type { Keys } from "./requests.ts";
 
 export interface Leg {
   side: "buy" | "sell";
@@ -16,6 +17,8 @@ export interface VenueRequest {
 export interface ShownOrder {
   id: string;
   venue: string;
+  /** The trade key it is to be signed with. */
+  key: string;
   demo: boolean;
   algorithm: string;
   window: number;
@@ -55,6 +58,7 @@ export interface StrategyRecord {
   version: string;
   params: Record<string, string | number>;
   report: Record<string, unknown>;
+  keys: Keys;
   updated_at: string;
 }
 export interface VersionRecord {
@@ -77,6 +81,20 @@ export interface VersionRecord {
 export interface VersionFiles {
   files: Record<string, string>;
   manifest: Manifest;
+}
+export interface KeyRecord {
+  id: string;
+  state: string;
+  name: string;
+  role: "trade" | "read";
+  venue: string;
+  /** The account's own number at the venue, and what the administrator calls it. */
+  account: string;
+  account_name: string;
+  main: boolean;
+  /** The key's name at the venue. */
+  label: string;
+  reason: string;
 }
 export interface NoticeRecord {
   id: string;
@@ -126,6 +144,7 @@ export type Upload =
       data: Pick<VersionRecord, "id" | "state" | "blocked" | "dropped" | "result">;
     }
   | { rev: number; kind: "notice"; data: NoticeRecord }
+  | { rev: number; kind: "key"; data: KeyRecord }
   | { rev: number; kind: "engine"; data: EngineRecord }
   | { rev: number; kind: "transition"; data: Transition }
   | { rev: number; kind: "log"; data: LogLine }

@@ -1,0 +1,35 @@
+/* Fully round wherever the shape allows. What cannot be a pill takes its radius from --radius. */
+.style-vega {
+  .cn-button,
+  .cn-button-size-xs,
+  .cn-button-size-sm,
+  .cn-button-size-icon-xs,
+  .cn-button-size-icon-sm,
+  .cn-input,
+  .cn-select-trigger,
+  .cn-tabs-list,
+  .cn-tabs-trigger,
+  .cn-badge,
+  .cn-sidebar-menu-button {
+    border-radius: 9999px;
+  }
+  .cn-button {
+    @apply px-4;
+  }
+  .cn-button-size-xs,
+  .cn-button-size-sm {
+    @apply px-3;
+  }
+  .cn-button-size-icon,
+  .cn-button-size-icon-xs,
+  .cn-button-size-icon-sm {
+    @apply px-0;
+  }
+  .cn-input,
+  .cn-select-trigger {
+    @apply px-4;
+  }
+  .cn-sidebar-menu-button {
+    @apply px-3;
+  }
+}

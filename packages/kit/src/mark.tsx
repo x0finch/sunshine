@@ -30,6 +30,9 @@ const MARK: Record<string, [string, number]> = {
   pending: ["text-info", 0.02],
   retrying: ["text-warning", 0.5],
   merged: ["text-muted-foreground", 1],
+  usable: ["text-success", 1],
+  refused: ["text-destructive", 1],
+  dead: ["text-destructive", 1],
   failed: ["text-destructive", 1],
 };
 export function Mark({ state, className }: { state: string; className?: string }) {

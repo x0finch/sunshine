@@ -1,6 +1,6 @@
 import type { OrderRecord } from "@sunshine/shared/records";
-import type { Envelope } from "@sunshine/shared/requests";
-import type { RequestState } from "@sunshine/shared/views";
+import type { Envelope, Locked } from "@sunshine/shared/requests";
+import type { KeysPage, RequestState } from "@sunshine/shared/views";
 
 // Fixed when the page is built: nothing it loads can send it elsewhere.
 export const CONSOLE = import.meta.env.VITE_CONSOLE_ORIGIN as string;
@@ -39,5 +39,14 @@ export const me = async (): Promise<{ role: string; ahead: number }> => {
 };
 export const order = (id: string) =>
   call<{ order: OrderRecord; seal_key: string }>(`/api/orders/${encodeURIComponent(id)}`);
-export const submit = (e: Envelope) => call<RequestState>("/api/requests", e);
-export const answer = (id: string) => call<RequestState>(`/api/requests/${id}`);
+export const library = () => call<KeysPage>("/api/keys");
+export const lockedKey = (id: string) => call<Locked>(`/api/keys/${encodeURIComponent(id)}/locked`);
+/** Hands it in and waits for what the engine says to it. */
+export async function settle(e: Envelope): Promise<RequestState> {
+  let r = await call<RequestState>("/api/requests", e);
+  while (r.state === "waiting") {
+    await new Promise((done) => setTimeout(done, 500));
+    r = await call<RequestState>(`/api/requests/${e.request.id}`).catch(() => r);
+  }
+  return r;
+}

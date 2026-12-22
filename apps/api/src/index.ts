@@ -40,7 +40,7 @@ const setSession = (c: C, secret: string) =>
 
 const setupCode = async (c: C, code: unknown) => {
   if ((await c.env.DB.prepare("SELECT 1 FROM users WHERE role = 'owner'").first()) !== null)
-    throw new Refusal(409, "已经有主人了");
+    throw new Refusal(409, "已经设置过了");
   if (typeof code !== "string" || (await secretHash(code)) !== c.env.SETUP_HASH)
     throw new Refusal(403, "设置码不对");
 };
@@ -126,7 +126,7 @@ export const ROUTES: Route[] = (
       roles: ANYONE,
       run: async (c) => {
         await setupCode(c, (await body(c)).code);
-        return c.json(await passkeys.registrationOptions(c.env, "setup", "主人", "owner"));
+        return c.json(await passkeys.registrationOptions(c.env, "setup", "管理员", "owner"));
       },
     },
     {
@@ -139,7 +139,7 @@ export const ROUTES: Route[] = (
         const key = await passkeys.readRegistration(c.env, "setup", b.response as Registration);
         await c.env.DB.batch([
           c.env.DB.prepare(
-            "INSERT INTO users (id, role, name, state, created_at) VALUES ('owner', 'owner', '主人', 'active', ?)",
+            "INSERT INTO users (id, role, name, state, created_at) VALUES ('owner', 'owner', '管理员', 'active', ?)",
           ).bind(iso()),
           addKey(c.env, "owner", key),
         ]);
@@ -223,6 +223,18 @@ export const ROUTES: Route[] = (
       method: "get",
       path: "/api/logs/:id",
       run: async (c) => c.json(await reads.logs(c.env, c.req.param("id")!)),
+    },
+    {
+      method: "get",
+      path: "/api/keys",
+      signing: true,
+      run: async (c) => c.json(await reads.keys(c.env)),
+    },
+    {
+      method: "get",
+      path: "/api/keys/:id/locked",
+      signing: true,
+      run: async (c) => c.json(await reads.lockedKey(c.env, c.req.param("id")!)),
     },
     { method: "get", path: "/api/people", run: async (c) => c.json(await reads.people(c.env)) },
     {

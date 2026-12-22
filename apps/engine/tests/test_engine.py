@@ -132,11 +132,12 @@ def test_a_version_changed_on_the_way_is_not_approved(tmp_path: Path) -> None:
         await s.up()
         id = s.submit(trader())
         await s.until(lambda: s.front.record("version", id))
-        assert "不一样" in (await s.ask("approve", id, hash="0" * 64))["text"]
+        assert "不一样" in (await s.ask("approve", id, hash="0" * 64, keys=s.keys))["text"]
         # Files that do not fit their hash are not even taken.
         s.submit(trader(code="# x"))
         s.front.packages[-1]["files"]["strategy.py"] = "evil"
         await s.approve(s.submit(folder("okx")))
+        await s.fill_library()
         assert ("version", "trader@2") not in s.front.records
 
     play(tmp_path, scene)
@@ -208,6 +209,7 @@ def test_the_example_strategy_buys_and_sells_with_two_signatures(tmp_path: Path)
     async def scene(s: Stage) -> None:
         await s.up()
         await s.approve(s.submit(folder("okx")))
+        await s.fill_library()
         fast = folder("call-buyer")
         fast["manifest.json"] = json.dumps(json.loads(fast["manifest.json"]) | {"every": 1})
         assert (await s.approve(s.submit(fast)))["ok"]

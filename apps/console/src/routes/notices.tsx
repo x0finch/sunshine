@@ -46,7 +46,7 @@ function Notices() {
           </Meta>
         </div>
       ))}
-      {!shown.length && <Empty>还没有通知。发到 Telegram 的每一条都会留在这里</Empty>}
+      {!shown.length && <Empty>还没有通知</Empty>}
     </Page>
   );
 }

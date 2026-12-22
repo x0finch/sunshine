@@ -13,6 +13,7 @@ from typing import Any
 
 from engine.box import Box, Failed, Gone, Refused
 from engine.config import Config
+from engine.keys import Keys
 from engine.notify import Notices
 from engine.orders import Orders
 from engine.store import Store, Thing, iso
@@ -40,6 +41,7 @@ class Runs:
         versions: Versions,
         orders: Orders,
         notices: Notices,
+        keys: Keys,
         venue: GetVenue,
         hide: list[Path],
     ) -> None:
@@ -48,6 +50,7 @@ class Runs:
         self._versions = versions
         self._orders = orders
         self._notices = notices
+        self._keys = keys
         self._venue = venue
         self._hide = hide
         self._live: dict[str, Live] = {}
@@ -67,7 +70,7 @@ class Runs:
                 "opens": "open" if switch is None else switch.state,
                 "updated_at": iso(self._store.now()),
                 **{k: manifest[k] for k in ("name", "kind", "trades")},
-                **{k: d[k] for k in ("own", "own_label", "version", "params", "report")},
+                **{k: d[k] for k in ("own", "own_label", "version", "params", "report", "keys")},
             },
         )
 
@@ -109,6 +112,8 @@ class Runs:
         assert run is not None
         if run.state != "off":
             return "它已经在运行"
+        if why := self._keys.problem(run.data["manifest"], run.data["keys"]):
+            return why
         self._act(id, self._move(id, "VERSION_CURRENT"))
         return ""
 
@@ -265,7 +270,8 @@ class Runs:
             if what == "read":
                 try:
                     venue = await self._venue(run.data["manifest"]["venue"])
-                    return await venue.read(given[0], given[1])
+                    reader = self._keys.read_key(run.data["keys"]["read"])
+                    return await venue.read(given[0], given[1], reader)
                 except NoAnswer as e:
                     raise Refused(str(e)) from None
             if what == "propose":
@@ -399,6 +405,27 @@ class Runs:
             self._give(id, "command", name, value)
             return ""
         return "这个策略没有这个指令"
+
+    def set_keys(self, id: str, chosen: Mapping[str, Any]) -> str:
+        run = self.get(id)
+        if run is None:
+            return "引擎没有这个策略"
+        if why := self._keys.problem(run.data["manifest"], chosen):
+            return why
+        # What was proposed is to be signed with the key before.
+        self._orders.withdraw(strategy=id)
+        run = self.get(id)
+        assert run is not None
+        with self._store.tx():
+            run.data["keys"] = {"trade": chosen["trade"], "read": chosen["read"]}
+            self._store.save(run)
+            self.report(run)
+        return ""
+
+    def with_key(self, id: str) -> list[str]:
+        """The names of the strategies that run on this key."""
+        runs = (r for r in self._store.all("strategy_run") if r.state != "off")
+        return [r.data["manifest"]["name"] for r in runs if id in r.data["keys"].values()]
 
     def tell(self, id: str, sender: str, message: Mapping[str, Any]) -> str:
         """What an agent said to the strategy. Returns why it is not heard, or an empty text."""

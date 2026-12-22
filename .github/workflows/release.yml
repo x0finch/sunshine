@@ -10,7 +10,6 @@ name: Release
 #     FLY_API_TOKEN     `fly tokens create org`: the first run makes the app
 #     SETUP_CODE        `openssl rand -hex 32`; typed once on the console, so keep it
 #     ENGINE_TOKEN      `openssl rand -hex 32`; nobody types it
-#     OKX_READ_KEY      {"key":"...","secret":"...","passphrase":"..."} of a key that may only read
 #     TELEGRAM_TOKEN    the bot's
 #     HEARTBEAT_URL     optional: a dead-man's switch such as healthchecks.io
 #   variables
@@ -62,7 +61,6 @@ jobs:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
           SETUP_CODE: ${{ secrets.SETUP_CODE }}
           ENGINE_TOKEN: ${{ secrets.ENGINE_TOKEN }}
-          OKX_READ_KEY: ${{ secrets.OKX_READ_KEY }}
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
         run: python3 scripts/release_settings.py
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
@@ -113,7 +111,6 @@ jobs:
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
           ENGINE_TOKEN: ${{ secrets.ENGINE_TOKEN }}
-          READ_KEY_OKX: ${{ secrets.OKX_READ_KEY }}
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           HEARTBEAT_URL: ${{ secrets.HEARTBEAT_URL }}
         run: |
@@ -136,7 +133,6 @@ jobs:
           TOTAL_LIMIT_USD=$TOTAL_LIMIT_USD
           ORDER_LIMIT_USD=$ORDER_LIMIT_USD
           ENGINE_TOKEN=$ENGINE_TOKEN
-          READ_KEY_OKX=$READ_KEY_OKX
           TELEGRAM_TOKEN=$TELEGRAM_TOKEN
           TELEGRAM_CHAT=$TELEGRAM_CHAT
           HEARTBEAT_URL=$HEARTBEAT_URL
@@ -156,9 +152,11 @@ jobs:
             if [ "$OWNER_KEYS" = "[]" ]; then
               echo "1. 用手机打开 https://$CONSOLE_HOST/setup ，输入 SETUP_CODE，创建通行密钥。"
               echo "2. 打开“用户”页，复制公钥，存成环境变量 OWNER_KEYS，再运行一次 Release。"
-              echo "3. 在 OKX 建交易密钥：只给交易权限，绑定上面的 IPv4 地址，不给提币权限。它只填进手机的签名页。"
+              echo "3. 在 OKX 同一个账户下建两把密钥，都绑定上面的 IPv4 地址："
+              echo "   交易密钥给读取和交易权限，不给提币权限；只读密钥只给读取权限。"
+              echo "4. 批准交易所包后，在“密钥”页添加这两把。"
             else
-              echo "没有要做的了。第一次存交易密钥前，核对引擎指纹："
+              echo "没有要做的了。第一次添加密钥前，核对引擎指纹："
               echo '`fly logs --app '"$APP"' | grep fingerprint`'
             fi
           } >> "$GITHUB_STEP_SUMMARY"

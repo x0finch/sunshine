@@ -4,7 +4,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vite-plus/
 import { mkdirSync } from "node:fs";
 import type { Browser } from "playwright";
 import { Agent, DESK, example, launch, Person, PHONE } from "../src/people.ts";
-import { CONSOLE, Stack } from "../src/stack.ts";
+import { CONSOLE, SIGN, Stack } from "../src/stack.ts";
 
 const s = new Stack();
 let browser: Browser;
@@ -54,10 +54,18 @@ it("an agent submits, the owner approves, signs on the phone, and the order fill
   await agent.submit(example("okx"), "OKX 交易所包，只支持期权");
   await agent.submit(example("vol-watch", fast(2)), "监控 BTC 期权波动率");
   await agent.submit(example("call-buyer", fast(1)), "波动率低时买看涨期权");
-  for (const v of ["okx@1", "vol-watch@1", "call-buyer@1"]) await owner.approve(v);
+  await owner.approve("okx@1");
+  await owner.addKey("交易", "手机下单");
+  await owner.addKey("只读", "日常查询");
+  await owner.approve("vol-watch@1");
+  await owner.go("/versions/call-buyer@1");
+  await owner.page.getByRole("button", { name: "先选密钥" }).waitFor();
+  await shot(owner, "phone-choose-key");
+  await owner.approve("call-buyer@1", "手机下单");
   const id = await next();
   await owner.toSign(id);
-  await owner.putKey();
+  await owner.sees("签名的内容");
+  await shot(owner, "phone-sign");
   await owner.press("签名并发送");
   await owner.status("已成交");
   expect((await s.okx()).sent).toBe(1);
@@ -177,12 +185,14 @@ describe("when something goes wrong", () => {
     await owner.sees("已解除紧急停止");
   });
 
-  it("the trade key wiped from the phone is put in again", async () => {
+  it("a phone that has nothing but the passkey opens the trade key", async () => {
     const id = await next();
     await owner.toSign(id);
-    await owner.press("删除这台手机上的交易密钥");
-    await owner.sees("存到这台手机");
-    await owner.putKey();
+    const stored = await owner.page.evaluate(async () => [
+      ...Object.keys(localStorage),
+      ...(await indexedDB.databases()).map((d) => d.name),
+    ]);
+    expect(stored).toEqual(["look"]);
     await owner.press("签名并发送");
     await owner.status("已成交");
   });
@@ -196,6 +206,20 @@ describe("when something goes wrong", () => {
     await owner.sees("这个价格没有人成交");
     await s.okx({ mode: "fill" });
   });
+});
+
+it("a key is renamed, and one in use cannot be removed", async () => {
+  await owner.go("/keys");
+  await owner.press("管理 日常查询");
+  await owner.page.getByRole("menuitem", { name: "重命名" }).click();
+  await owner.page.getByLabel("名字").fill("引擎查询");
+  await owner.press("下一步");
+  await owner.press("确定");
+  await owner.sees("引擎查询");
+  await owner.press("管理 引擎查询");
+  await owner.page.getByRole("menuitem", { name: "移除" }).click();
+  await owner.press("移除");
+  await owner.sees("还在用它");
 });
 
 it("a version rolls back with a position open, and a bad one is banned for good", async () => {
@@ -247,7 +271,7 @@ it("a viewer sees the same and can do nothing", async () => {
 
 it("an agent drives a strategy of its own, and the owner signs what comes of it", async () => {
   await agent.submit(example("idea-desk", fast(2)), "由 Agent 驱动，按你设的预算和次数提单");
-  await owner.approve("idea-desk@1");
+  await owner.approve("idea-desk@1", "手机下单");
   await owner.go("/strategies/idea-desk");
   await owner.sees("运行中", 30);
   const orders = JSON.parse(await agent.call("read_orders")) as {
@@ -333,6 +357,7 @@ it("every page fits a phone and a desk, in every look", async () => {
     "/strategies/vol-watch",
     "/versions/call-buyer@2",
     "/notices",
+    "/keys",
     "/people",
   ];
   for (const p of [owner, desk])
@@ -346,6 +371,10 @@ it("every page fits a phone and a desk, in every look", async () => {
         expect(`${path} ${await sideways(p)}`).toBe(`${path} false`);
         await shot(p, `${p === owner ? "phone" : "desk"}-${look}-${path.replace(/\W+/g, "_")}`);
       }
+  await owner.page.goto(`${SIGN}/#keys/add`);
+  await owner.sees("引擎指纹");
+  expect(await sideways(owner)).toBe(false);
+  await shot(owner, "phone-add-key");
   const unexpected = [...owner.errors, ...desk.errors].filter(
     (e) => !/status of (401|403|404|409|5\d\d)/.test(e),
   );

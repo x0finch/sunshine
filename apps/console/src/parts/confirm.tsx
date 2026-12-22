@@ -18,7 +18,7 @@ import { send, sign, useMe, type Wish } from "@/api";
 
 export interface Ask {
   title: string;
-  text: string;
+  text?: string;
   button: string;
   danger?: boolean;
   wish: Wish;
@@ -99,7 +99,7 @@ export function Confirms({ children }: { children: ReactNode }) {
           <DialogContent showCloseButton={false}>
             <DialogHeader>
               <DialogTitle>{ask.title}</DialogTitle>
-              <DialogDescription>{ask.text}</DialogDescription>
+              {ask.text && <DialogDescription>{ask.text}</DialogDescription>}
             </DialogHeader>
             {why && (
               <p role="alert" className="text-sm text-warning">

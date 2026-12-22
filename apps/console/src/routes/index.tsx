@@ -70,13 +70,7 @@ function Overview() {
       {group("运行中", "running", ["running"])}
       {group("正在变化", "starting", ["draft", "starting", "restarting", "stopping"])}
       {group("已下线", "off", ["off"])}
-      {!data.strategies.length && !wait.length && (
-        <Empty>
-          {data.versions.length
-            ? "还没有策略在运行，审批里有版本等你审核"
-            : "还没有策略。在“用户”里添加 Agent，让它提交一个"}
-        </Empty>
-      )}
+      {!data.strategies.length && !wait.length && <Empty>还没有策略</Empty>}
     </Page>
   );
 }

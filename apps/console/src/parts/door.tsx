@@ -12,7 +12,6 @@ import { ApiError, post, queries } from "@/api";
 /** The page before one is let in: one question, one button. */
 export function Door(p: {
   title: string;
-  text: string;
   button: string;
   go: () => Promise<void>;
   to?: string;
@@ -44,13 +43,10 @@ export function Door(p: {
           void run();
         }}
       >
-        <span className="flex size-9 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+        <span className="flex size-9 items-center justify-center rounded-full bg-primary text-primary-foreground">
           <Activity className="size-5" />
         </span>
-        <div className="flex flex-col gap-2">
-          <h1 className="text-xl font-semibold">{p.title}</h1>
-          <p className="text-sm leading-6 text-muted-foreground">{p.text}</p>
-        </div>
+        <h1 className="text-xl font-semibold">{p.title}</h1>
         {p.children}
         {why && (
           <p role="alert" className="text-sm text-destructive">
@@ -79,7 +75,7 @@ export const register =
     if (path === "setup" && !prf?.enabled)
       throw new ApiError(
         0,
-        "这个通行密钥不能用来加密交易密钥，以后签不了单。请换手机系统自带的通行密钥（iOS 18 或 Android 14 以上）",
+        "这个通行密钥不能用来加密交易密钥，以后签不了单。请存到 iCloud 钥匙串（iOS 18.4 以上）或 Google 密码管理工具",
       );
     await post(`/api/${path}`, { ...proof, response });
   };

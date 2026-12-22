@@ -137,7 +137,7 @@ function Order() {
               <p role="status" className="flex min-h-10 items-center gap-2 text-sm">
                 <Mark state={o.state} />
                 <span>
-                  {open ? "等主人签名" : ORDER_NOW[o.state]}
+                  {open ? "等管理员签名" : ORDER_NOW[o.state]}
                   {o.state === "checking" && o.window_ends && (
                     <Tick
                       f={() => {

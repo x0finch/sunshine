@@ -25,11 +25,10 @@ export const CONSOLE = `https://console.${RP}:${TLS}`;
 export const SIGN = `https://sign.${RP}:${TLS}`;
 const PORTS = { console: 9787, sign: 9788, okx: 9790 };
 export const OKX = `http://127.0.0.1:${PORTS.okx}`;
-/** The phone's trade key, which only the stand-in for OKX knows (tests/fake_okx.py). */
-export const TRADE_KEY = {
-  "API Key": "trade-key",
-  "Secret Key": "trade-secret",
-  Passphrase: "trade-pass",
+/** The keys the stand-in for OKX knows (tests/fake_okx.py). */
+export const KEYS = {
+  交易: { "API Key": "trade-key", "Secret Key": "trade-secret", Passphrase: "trade-pass" },
+  只读: { "API Key": "read-key", "Secret Key": "read-secret", Passphrase: "read-pass" },
 };
 
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
@@ -158,7 +157,6 @@ export class Stack {
   }
 
   startEngine(env: Record<string, string> = {}): void {
-    const read = { key: "read-key", secret: "read-secret", passphrase: "read-pass" };
     this.run("engine", "uv", ["run", "--no-sync", "python", "-m", "engine"], "apps/engine", {
       DATA_DIR: join(this.dir, "engine"),
       CONSOLE_URL: `http://127.0.0.1:${PORTS.console}`,
@@ -170,7 +168,6 @@ export class Stack {
       TOTAL_LIMIT_USD: "500",
       ORDER_LIMIT_USD: "200",
       TRADING_ENABLED: "true",
-      READ_KEY_OKX: JSON.stringify(read),
       VENUE_URLS: JSON.stringify({ okx: OKX }),
       TELEGRAM_URL: OKX,
       TELEGRAM_TOKEN: "bot",

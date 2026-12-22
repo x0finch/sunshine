@@ -18,7 +18,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { queries, useOwner } from "@/api";
 import { useAsk } from "@/parts/confirm";
-import { Empty, Group, Loading, Meta, Page, row, Section } from "@/parts/page";
+import { Empty, Group, Loading, Meta, Page, row, seldom, Section } from "@/parts/page";
 
 export const Route = createFileRoute("/people")({ component: People });
 
@@ -28,10 +28,10 @@ const copy = (text: string) =>
     () => toast.success("已复制"),
     () => toast.error("复制不了，请长按选中"),
   );
-function Secret({ name, value }: { name: string; value: string }) {
+function Secret({ name, value, alone }: { name: string; value: string; alone?: boolean }) {
   return (
-    <div className="flex items-center gap-2 border-b px-3 py-2 text-sm last:border-b-0">
-      <span className="w-10 shrink-0 text-muted-foreground">{name}</span>
+    <div className="flex items-center gap-2 py-2 text-sm">
+      {!alone && <span className="w-10 shrink-0 text-muted-foreground">{name}</span>}
       <code className="min-w-0 flex-1 font-mono text-xs break-all">{value}</code>
       <Button
         variant="ghost"
@@ -94,6 +94,7 @@ function People() {
           <Button
             variant="ghost"
             size="sm"
+            className={seldom}
             aria-label={`移除 ${u.name}`}
             onClick={() =>
               ask({
@@ -124,28 +125,24 @@ function People() {
   const keys = JSON.stringify(data.owner.keys.map((k) => ({ credential_id: k.id, spki: k.spki })));
   return (
     <Page crumbs={crumbs}>
-      <Group title="主人" count={1}>
+      <Group title="管理员" count={1}>
         <div className={still}>
           <Mark state="active" />
           <span className="font-medium">你</span>
-          <Meta className="ml-auto">批准、签名、发指令</Meta>
         </div>
       </Group>
       <Group title="Agent" count={active(data.agents)} always right={button("add_agent", "添加")}>
         {data.agents.map((a) => line("remove_agent", a, `提交过 ${a.submitted} 个版本`))}
-        {!data.agents.length && <Empty>还没有 Agent。添加之后，它才能提交策略</Empty>}
+        {!data.agents.length && <Empty>还没有 Agent</Empty>}
       </Group>
       <Group title="只读用户" count={active(data.viewers)} always right={button("invite", "邀请")}>
         {data.viewers.map((v) => line("remove_viewer", v))}
-        {!data.viewers.length && <Empty>还没有邀请过别人</Empty>}
+        {!data.viewers.length && <Empty>还没有只读用户</Empty>}
       </Group>
       <div className="px-4 py-6 md:px-6">
-        <Section title="引擎认主人用的公钥">
-          <p className="text-sm text-muted-foreground">
-            把它填进引擎的 OWNER_KEYS。引擎自己核对你的通行密钥，不靠这个网站说了算。
-          </p>
-          <div className="max-w-2xl rounded-lg border bg-card">
-            <Secret name="公钥" value={keys} />
+        <Section title="引擎认管理员用的公钥（OWNER_KEYS）">
+          <div className="max-w-2xl">
+            <Secret name="公钥" value={keys} alone />
           </div>
         </Section>
       </div>
@@ -155,11 +152,6 @@ function People() {
           <DialogContent>
             <DialogHeader>
               <DialogTitle>{adding === "add_agent" ? "添加 Agent" : "邀请只读用户"}</DialogTitle>
-              <DialogDescription>
-                {adding === "add_agent"
-                  ? "名字会记在它提交的每个版本上。"
-                  : "写一个你认得出的名字。"}
-              </DialogDescription>
             </DialogHeader>
             <form
               id="add"
@@ -196,11 +188,11 @@ function People() {
               <DialogTitle>{made.name} 已添加</DialogTitle>
               <DialogDescription>
                 {made.kind === "add_agent"
-                  ? "把下面两项填进它的 MCP 设置，7 天内有效。凭证只显示这一次。"
-                  : "把链接发给对方，7 天内有效。链接只显示这一次。"}
+                  ? "7 天内有效，凭证只显示这一次。"
+                  : "7 天内有效，链接只显示这一次。"}
               </DialogDescription>
             </DialogHeader>
-            <div className="rounded-lg border bg-card">
+            <div>
               {made.kind === "add_agent" ? (
                 <>
                   <Secret name="地址" value={`${location.origin}/mcp`} />

@@ -19,6 +19,7 @@ import engine
 from engine.box import Box
 from engine.config import Config
 from engine.desk import Desk
+from engine.keys import Keys
 from engine.machine import Machines
 from engine.notify import Notices
 from engine.orders import Orders
@@ -57,18 +58,40 @@ class Engine:
         self._hide = [Path(engine.__file__).resolve().parents[1], config.contracts, config.data]
         self._venues: dict[str, asyncio.Task[Venue]] = {}
         self.notices = Notices(self.store, config, http)
-        self.versions = Versions(self.store, config.contracts)
+        self.keys = Keys(self.store, self._seal, self.notices, self.venue)
+        self.versions = Versions(self.store, config.contracts, self.keys)
         self.orders = Orders(
-            self.store, config, self._seal, self.notices, self.venue, self.venue_version
+            self.store,
+            config,
+            self._seal,
+            self.notices,
+            self.keys,
+            self.venue,
+            self.venue_version,
         )
         self.runs = Runs(
-            self.store, config, self.versions, self.orders, self.notices, self.venue, self._hide
+            self.store,
+            config,
+            self.versions,
+            self.orders,
+            self.notices,
+            self.keys,
+            self.venue,
+            self._hide,
         )
         self.desk = Desk(
-            self.store, config, self.versions, self.runs, self.orders, self.notices, self.report
+            self.store,
+            config,
+            self.versions,
+            self.runs,
+            self.orders,
+            self.notices,
+            self.keys,
+            self.report,
         )
         self.versions.switched = self.runs.switched
         self.versions.submitted = self._submitted
+        self.keys.used = self._key_used
         self.versions.withdrawn = self._withdrawn
         self.orders.ended = self.runs.order_ended
         self.orders.changed = self.report
@@ -82,6 +105,11 @@ class Engine:
 
     def _submitted(self, what: str, author: str, note: str) -> None:
         self.notices.say(f"{author} 提交了 {what}，等你审核：{note}")
+
+    def _key_used(self, id: str) -> str:
+        if names := self.runs.with_key(id):
+            return f"{'、'.join(names)} 还在用它，先给它换一把"
+        return "还有订单或持仓要用它查询，等它们结束" if self.orders.needs_key(id) else ""
 
     # Venues, each package's code in a process of its own.
 
@@ -215,6 +243,7 @@ class Engine:
             group.create_task(self._every(1, self.notices.run_once))
             group.create_task(self._every(1, self.orders.expire))
             group.create_task(self._every(30, self.orders.settle))
+            group.create_task(self._every(3600, self.keys.recheck))
             group.create_task(self._every(60, self._beat))
 
     async def close(self) -> None:

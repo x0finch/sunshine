@@ -10,6 +10,7 @@ from typing import Any
 
 import jsonschema
 
+from engine.keys import Keys
 from engine.owner import hash_of
 from engine.store import Store, Thing
 
@@ -29,8 +30,9 @@ def in_range(param: Mapping[str, Any], value: Any) -> bool:
 
 
 class Versions:
-    def __init__(self, store: Store, contracts: Path) -> None:
+    def __init__(self, store: Store, contracts: Path, keys: Keys) -> None:
         self._store = store
+        self._keys = keys
         schema = json.loads((contracts / "schemas" / "package_manifest.schema.json").read_text())
         self._schema = jsonschema.Draft202012Validator(schema)
         #: What to do once a strategy's version changed; set by the engine.
@@ -141,8 +143,10 @@ class Versions:
             if t.state in ("submitted", "retired", "current"):
                 self.report(t)
 
-    def decide(self, id: str, event: str, hash: str) -> str:
-        """Approves or rolls back. Returns why not, or an empty text."""
+    def decide(
+        self, id: str, event: str, hash: str, chosen: Mapping[str, Any] | None = None
+    ) -> str:
+        """Approves or rolls back, on these keys or those it has. Returns why not, or nothing."""
         store = self._store
         thing, package = store.get("package_version", id), store.package(id)
         if thing is None or package is None:
@@ -153,6 +157,12 @@ class Versions:
             return ""  # Done before a restart cut the answer off, or asked twice.
         venue = thing.data["type"] == "venue"
         own = None if venue else self.continues(thing)
+        if not venue:
+            run = store.get("strategy_run", thing.data["package"])
+            if chosen is None:
+                chosen = {"trade": None, "read": None} if run is None else run.data["keys"]
+            if why := self._keys.problem(self.manifest(id), chosen):
+                return why
         with store.tx():
             values = {} if venue else self.parameters(thing)[0]
             guards = {"state_maps": venue or own is not None}
@@ -168,7 +178,7 @@ class Versions:
                 self._retire(thing)
             if "switch_run" in effects and not venue:
                 assert own is not None
-                self._take_over(thing, own, values)
+                self._take_over(thing, own, values, chosen or {})
             self.report_all(thing.data["package"])
             self.report(thing)
         if "switch_run" in effects and not venue:
@@ -182,7 +192,9 @@ class Versions:
                 self.report(t)
                 self.withdrawn(t.data["package"], t.data["type"])
 
-    def _take_over(self, thing: Thing, own: str, values: dict[str, Any]) -> None:
+    def _take_over(
+        self, thing: Thing, own: str, values: dict[str, Any], chosen: Mapping[str, Any]
+    ) -> None:
         store = self._store
         id = thing.data["package"]
         manifest = self.manifest(thing.id)
@@ -192,6 +204,7 @@ class Versions:
             "own": own,
             "own_label": manifest["states"]["labels"][own],
             "params": values,
+            "keys": {"trade": chosen.get("trade"), "read": chosen.get("read")},
         }
         run = store.get("strategy_run", id)
         if run is None:

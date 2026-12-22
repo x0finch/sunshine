@@ -95,7 +95,10 @@ describe("what the owner asks", () => {
   it("is refused without the passkey, with another's, and when one field was changed after signing", async () => {
     const r = request("lift", "engine");
     const send = (assertion: unknown, req = r) =>
-      w.call("/api/requests", { ...post({ request: req, assertion, sealed: null }), as: owner });
+      w.call("/api/requests", {
+        ...post({ request: req, assertion, sealed: null, locked: null }),
+        as: owner,
+      });
     expect((await send(null)).status).toBe(403);
     expect((await send(await viewer.key.sign(r))).status).toBe(403);
     expect(
@@ -115,12 +118,40 @@ describe("what the owner asks", () => {
     const from = async (origin: string) =>
       (
         await w.call("/api/requests", {
-          ...post({ request: r, assertion: await owner.key.sign(r, origin), sealed }),
+          ...post({ request: r, assertion: await owner.key.sign(r, origin), sealed, locked: null }),
           as: owner,
         })
       ).status;
     expect(await from(ORIGIN)).toBe(403);
     expect(await from(SIGN)).toBe(200);
+  });
+  it("a trade key is kept locked for the owner alone, and goes when the engine drops the key", async () => {
+    const add = (role: string) =>
+      request("add_key", crypto.randomUUID(), {
+        name: "主账户",
+        role,
+        venue: "okx",
+        signed_at: new Date().toISOString(),
+      });
+    const [trade, read] = [add("trade"), add("read")];
+    for (const r of [trade, read]) expect((await ask(w, owner, r)).status).toBe(200);
+    const path = `/api/keys/${trade.target}/locked`;
+    expect(await json(w.call(path, { as: owner }))).toMatchObject({ data: "locked" });
+    expect((await w.call(path, { as: viewer })).status).toBe(403);
+    expect((await w.call(`/api/keys/${read.target}/locked`, { as: owner })).status).toBe(404);
+    // The engine is handed what was sealed for it, and never the locked key.
+    expect(JSON.stringify(await sync(w))).not.toContain("locked");
+    const said = (rev: number, state: string) => ({
+      rev,
+      kind: "key",
+      data: { id: trade.target, state, name: "主账户", role: "trade", venue: "okx", account: "1" },
+    });
+    await sync(w, [said(900, "usable")]);
+    const page = (await json(w.call("/api/keys", { as: owner }))) as { keys: { id: string }[] };
+    expect(page.keys.map((k) => k.id)).toEqual([trade.target]);
+    await sync(w, [said(901, "removed")]);
+    expect((await w.call(path, { as: owner })).status).toBe(404);
+    expect(await json(w.call("/api/keys", { as: owner }))).toMatchObject({ keys: [] });
   });
   it("reaches the engine once and shows what the engine answered", async () => {
     const r = request("stop", "engine");

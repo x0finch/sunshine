@@ -17,10 +17,12 @@ The plan and what is still open are in issue #108.
 
 1. **Never modify framework source.** NautilusTrader is installed from the package index
    at a pinned version. All extensions live in this repository.
-2. **Never touch secrets.** Do not read, print or commit API keys or passphrases. The trade key
-   exists only on the owner's phone, encrypted there, bound to the engine's IP and without the
-   right to withdraw. The engine holds read-only keys, which a human puts there. Cloudflare
-   holds no venue key. An agent never enters, reads or replaces a key. `.env` stays in
+2. **Never touch secrets.** Do not read, print or commit API keys or passphrases. A trade key
+   is opened only on the owner's phone. It is stored locked under a secret that only the owner's
+   passkey gives out (the passkey syncs through iCloud Keychain or Google's), so Cloudflare keeps
+   it and cannot open it, and the engine never gets it. It is bound to the engine's IP and may
+   not withdraw; the engine refuses one that is not. The engine holds read-only keys, sealed to
+   it by the page a human typed them on. An agent never enters, reads or replaces a key. `.env` stays in
    `.gitignore`.
 3. **A human signs every trade.** There is no exception and no setting for one. The phone signs
    the exact request; the engine checks that it equals the proposal, checks the limits, records
@@ -39,9 +41,9 @@ The plan and what is still open are in issue #108.
    has its own name and credential, stored only as a hash and removable on its own. A strategy
    proposes orders with its own identity, never with an agent's.
    What lets more happen needs the owner's passkey: signing an order, putting a package version
-   live, rolling one back, sending a command, lifting an emergency stop, adding an agent or a
-   viewer. What only stops something does not, so stopping is never held up: rejecting an order
-   or a version, banning a version, the emergency stop, removing an agent or a viewer. The
+   live, rolling one back, adding a key or changing a strategy's keys, sending a command, lifting
+   an emergency stop, adding an agent or a viewer. What only stops something does not, so stopping is never held up: rejecting an order
+   or a version, banning a version, the emergency stop, removing an agent, a viewer or a key. The
    engine itself checks the passkey, against a public key in its own configuration.
    Package code runs only after the owner has approved that exact
    version. Every release, the page the phone signs on

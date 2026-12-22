@@ -2,6 +2,7 @@
 import type { Manifest, PageSpec } from "./package.ts";
 import type {
   EngineRecord,
+  KeyRecord,
   OrderRecord,
   StrategyRecord,
   Transition,
@@ -44,6 +45,13 @@ export interface People {
   owner: { name: string; keys: { id: string; spki: string }[] };
   agents: { id: string; name: string; state: string; created_at: string; submitted: number }[];
   viewers: { id: string; name: string; state: string; created_at: string }[];
+}
+
+export interface KeysPage {
+  keys: KeyRecord[];
+  venues: { id: string; name: string; algorithm: string; identity: string }[];
+  /** P-256 public key keys are sealed to; empty before the engine first called. */
+  seal_key: string;
 }
 
 export interface RequestState {

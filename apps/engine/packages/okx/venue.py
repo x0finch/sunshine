@@ -13,6 +13,16 @@ RIGHTS = {"C": "看涨", "P": "看跌"}
 NOT_FINISHED = {"50001", "50004", "50013", "50026"}
 EXPIRED = {"50102"}
 NO_SUCH_ORDER = "51603"
+# What OKX answers for a key that can never be used here.
+DEAD = {
+    "50100": "OKX 冻结了这把密钥",
+    "50101": "这把密钥不是实盘的",
+    "50105": "OKX 说密钥的口令不对",
+    "50110": "密钥绑定的 IP 不是引擎的出口 IP",
+    "50111": "OKX 不认识这把密钥",
+    "50113": "OKX 说密钥的 Secret 不对",
+    "50119": "OKX 说这把密钥不存在",
+}
 
 
 def _number(order, name):
@@ -59,16 +69,30 @@ def needs(order):
     }
 
 
+def read_identity(answer):
+    """Whose key it is and what it may do, from /api/v5/account/config."""
+    code, row = _row(answer)
+    if code in DEAD:
+        return {"refused": DEAD[code]}
+    if code != "0" or not row.get("uid"):
+        return {"refused": f"OKX 没有认出这把密钥（{code}）"}
+    words = {"read_only": "read", "trade": "trade", "withdraw": "withdraw"}
+    given = [p.strip() for p in str(row.get("perm", "")).split(",") if p.strip()]
+    return {
+        "account": row["uid"],
+        "main": row["uid"] == row.get("mainUid"),
+        # A permission not known here counts, so a key that may do more is seen as such.
+        "can": sorted({"read", *(words.get(p, p) for p in given)}),
+        "bound": bool(str(row.get("ip", "")).strip()),
+        "label": str(row.get("label", "")),
+    }
+
+
 def _trade_mode(facts):
     """How the account takes options: spot mode (1) buys them for cash, the others cross."""
     code, row = _row(facts["account"])
     if code != "0" or not row.get("acctLv"):
         raise ValueError("OKX did not say how the account is set up")
-    permissions = {p.strip() for p in str(row.get("perm", "")).split(",")}
-    if permissions - {"read_only"}:
-        raise ValueError(
-            "the engine's OKX key can do more than read; replace it with a read-only one"
-        )
     if row.get("opAuth") == "0":
         raise ValueError("options trading is not activated on this OKX account")
     return "cash" if row["acctLv"] == "1" else "cross"

@@ -14,7 +14,12 @@ import { queries } from "@/api";
 import { ago, left } from "@/words";
 
 export const row =
-  "flex h-11 w-full items-center gap-3 px-4 text-left text-sm outline-none hover:bg-accent/50 focus-visible:bg-accent md:px-6";
+  "group/row flex h-11 w-full items-center gap-3 px-4 text-left text-sm outline-none hover:bg-accent/50 focus-visible:bg-accent md:px-6";
+
+/** What one does rarely: out of sight until the pointer or the focus is on its row, always there
+ * for a finger. */
+export const seldom =
+  "opacity-0 transition-opacity group-hover/row:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100 pointer-coarse:opacity-100";
 
 export interface Crumb {
   text: string;
@@ -110,7 +115,7 @@ export function Group(p: {
   if (p.count === 0 && !p.always) return null;
   return (
     <section>
-      <h2 className="flex h-10 items-center gap-2 bg-muted/50 px-4 text-sm font-medium md:px-6">
+      <h2 className="group/row flex h-10 items-center gap-2 bg-muted/50 px-4 text-sm font-medium md:px-6">
         {p.state && <Mark state={p.state} />}
         {p.title}
         <span className="font-normal text-muted-foreground tabular-nums">{p.count}</span>

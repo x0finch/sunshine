@@ -30,7 +30,7 @@ export async function sync(env: Env, text: string): Promise<SyncAnswer> {
         .prepare(
           `INSERT INTO records SELECT j.value ->> '$.kind', COALESCE(${f("id")}, 'engine'), j.value ->> '$.rev',
              ${f("strategy")}, ${f("state")}, COALESCE(${f("created_at")}, ${f("at")}), j.value -> '$.data'
-           ${from} IN ('order', 'strategy', 'notice', 'engine')
+           ${from} IN ('order', 'strategy', 'notice', 'engine', 'key')
            ON CONFLICT DO UPDATE SET rev = excluded.rev, strategy = excluded.strategy, state = excluded.state,
              at = excluded.at, data = excluded.data WHERE excluded.rev > records.rev`,
         )
@@ -41,6 +41,12 @@ export async function sync(env: Env, text: string): Promise<SyncAnswer> {
            FROM (SELECT ${f("id")} id, ${f("state")} state, ${f("blocked")} blocked, j.value -> '$.data.dropped' dropped,
                    ${f("result")} result, MAX(j.value ->> '$.rev') rev ${from} = 'version' GROUP BY 1) u
            WHERE versions.id = u.id AND u.rev > versions.rev`,
+        )
+        .bind(list),
+      // A locked key outlives its entry in the library by nothing.
+      db
+        .prepare(
+          `DELETE FROM locked_keys WHERE id IN (SELECT ${f("id")} ${from} = 'key' AND ${f("state")} IN ('refused', 'removed'))`,
         )
         .bind(list),
       db

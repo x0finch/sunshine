@@ -1,7 +1,7 @@
 import { fromBase64Url, toBase64Url, utf8, type Bytes } from "@sunshine/shared/bytes";
 import type { Sealed } from "@sunshine/shared/requests";
 
-/** Seals for the engine alone, bound to one order's content: whoever carries it reads nothing. */
+/** Seals for the engine alone, bound to what it is for: whoever carries it reads nothing. */
 export async function seal(to: string, value: unknown, bound: Bytes): Promise<Sealed> {
   const curve = { name: "ECDH", namedCurve: "P-256" };
   const own = (await crypto.subtle.generateKey(curve, false, ["deriveBits"])) as CryptoKeyPair;

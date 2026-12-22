@@ -12,7 +12,6 @@
 #   ENGINE_TOKEN                 the text whose SHA-256 is the Worker's ENGINE_HASH
 #   OWNER_KEYS                   copied from the console's page 用户
 #   TOTAL_LIMIT_USD, ORDER_LIMIT_USD
-#   READ_KEY_OKX                 {"key","secret","passphrase"} of a key that may only read
 #   TELEGRAM_TOKEN, TELEGRAM_CHAT, HEARTBEAT_URL (a dead-man's switch such as healthchecks.io)
 #   DRY_RUN, TRADING_ENABLED     fly.toml turns both to real trading; without them neither is
 FROM python:3.13.18-slim

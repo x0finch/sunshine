@@ -19,13 +19,6 @@ class OwnerKey:
 
 
 @dataclass(frozen=True)
-class ReadKey:
-    key: str = field(repr=False)
-    secret: str = field(repr=False)
-    passphrase: str = field(repr=False)
-
-
-@dataclass(frozen=True)
 class Config:
     data: Path
     url: str
@@ -38,7 +31,6 @@ class Config:
     order_limit: Decimal
     demo: bool = True
     trading: bool = False
-    read_keys: Mapping[str, ReadKey] = field(default_factory=dict, repr=False)
     # Where a venue is really found; only a rehearsal points it at a stand-in.
     venue_urls: Mapping[str, str] = field(default_factory=dict)
     telegram_url: str = "https://api.telegram.org"
@@ -66,11 +58,6 @@ def _on(env: Mapping[str, str], name: str, default: bool) -> bool:
 
 
 def from_env(env: Mapping[str, str] = os.environ) -> Config:
-    keys = {
-        name.removeprefix("READ_KEY_").lower(): ReadKey(**json.loads(value))
-        for name, value in env.items()
-        if name.startswith("READ_KEY_") and value
-    }
     return Config(
         data=Path(env["DATA_DIR"]),
         url=env["CONSOLE_URL"].rstrip("/"),
@@ -84,7 +71,6 @@ def from_env(env: Mapping[str, str] = os.environ) -> Config:
         order_limit=Decimal(env["ORDER_LIMIT_USD"]),
         demo=_on(env, "DRY_RUN", True),
         trading=_on(env, "TRADING_ENABLED", False),
-        read_keys=keys,
         venue_urls=json.loads(env.get("VENUE_URLS", "{}")),
         telegram_url=env.get("TELEGRAM_URL", "https://api.telegram.org"),
         telegram_token=env.get("TELEGRAM_TOKEN", ""),

@@ -16,11 +16,12 @@ from typing import Any
 
 from engine.box import Failed, Gone, Refused
 from engine.config import Config
+from engine.keys import Keys
 from engine.notify import Notices
 from engine.owner import hash_of
 from engine.seal import Seal
 from engine.store import Store, Thing, iso
-from engine.venue import GetVenue, NoAnswer, Venue
+from engine.venue import GetVenue, NoAnswer, ReadKey, Venue
 
 log = logging.getLogger("engine.orders")
 
@@ -47,6 +48,7 @@ class Orders:
         config: Config,
         seal: Seal,
         notices: Notices,
+        keys: Keys,
         venue: GetVenue,
         venue_version: GetVenue,
     ) -> None:
@@ -54,6 +56,7 @@ class Orders:
         self._config = config
         self._seal = seal
         self._notices = notices
+        self._keys = keys
         self._venue = venue
         self._venue_version = venue_version
         self._tasks: set[asyncio.Task[None]] = set()
@@ -67,6 +70,15 @@ class Orders:
         """The largest loss of everything sent and still held, reserved before sending."""
         orders = self._store.all("order", *AT_VENUE, "filled")
         return sum((Decimal(o.data["loss"]) for o in orders if o.data["holds"]), Decimal(0))
+
+    def _reader(self, o: Thing) -> ReadKey | None:
+        return self._keys.read_key(o.data["reader"])
+
+    def needs_key(self, id: str) -> bool:
+        """Whether an order still has to be looked up, or its position read, with this key."""
+        orders = self._store.all("order", *OPEN, "filled")
+        ours = (o for o in orders if id in (o.data["reader"], o.data["shown"]["key"]))
+        return any(o.state != "filled" or o.data["holds"] for o in ours)
 
     # A strategy proposes.
 
@@ -94,13 +106,17 @@ class Orders:
             raise Refused("say why in 1 to 400 characters")
         if not isinstance(order, dict):
             raise Refused("an order is a dict the venue package understands")
+        chosen = run.data["keys"]
+        if self._keys.problem(manifest, chosen):
+            raise Refused("this strategy's exchange keys cannot be used; the owner has to choose")
+        reader = self._keys.read_key(chosen["read"])
         try:
             venue = await self._venue(manifest["venue"])
             wanted = await venue.ask("needs", order)
-            facts = {name: await venue.look(where) for name, where in wanted.items()}
+            facts = {name: await venue.look(where, reader) for name, where in wanted.items()}
             described = await venue.ask("describe", order, facts)
             if kind == "close":
-                loss, position = Decimal(0), await self._closes(venue, order)
+                loss, position = Decimal(0), await self._closes(venue, order, reader)
             else:
                 stated = _amount(await venue.ask("max_loss", order, facts))
                 if stated is None or stated <= 0:
@@ -121,6 +137,7 @@ class Orders:
         shown = {
             "id": id,
             "venue": venue.manifest["name"],
+            "key": chosen["trade"],
             "demo": self._config.demo,
             "algorithm": venue.manifest["algorithm"],
             "window": venue.window,
@@ -140,6 +157,7 @@ class Orders:
             "strategy": strategy,
             "version": run.data["version"],
             "venue": venue.version,
+            "reader": chosen["read"],
             "kind": kind,
             "order": order,
             "why": why.strip(),
@@ -154,10 +172,10 @@ class Orders:
             "at_venue": at_venue,
         }
 
-    async def _closes(self, venue: Venue, order: Mapping[str, Any]) -> str:
+    async def _closes(self, venue: Venue, order: Mapping[str, Any], reader: ReadKey | None) -> str:
         """What the position becomes. Raises when the order would do more than close it."""
         change = _amount(await venue.ask("change", order))
-        answer = await venue.look(await venue.ask("position", order))
+        answer = await venue.look(await venue.ask("position", order), reader)
         held = _amount(await venue.ask("held", order, answer))
         if change is None or held is None:
             raise Refused("the position could not be read")
@@ -244,9 +262,11 @@ class Orders:
         fits = isinstance(signed, dict) and set(signed) == set(algorithm.headers)
         if not fits or signed[algorithm.stamp] != request["signed_at"]:
             return "签名的格式不对，没有发送"
+        if not self._keys.signs(o.data["shown"]["key"], signed[algorithm.name]):
+            return "签名用的不是这个策略的交易密钥，没有发送"
         if o.data["kind"] == "close":
             try:
-                await self._closes(venue, o.data["order"])
+                await self._closes(venue, o.data["order"], self._reader(o))
             except (Refused, NoAnswer, Failed, Gone) as e:
                 log.warning("order %s: %s", o.id, e)
                 return "现在的持仓和这张平仓单对不上，没有发送"
@@ -322,7 +342,8 @@ class Orders:
         closed = self._store.now() > ends + timedelta(seconds=MARGIN)
         try:
             venue = await self._venue_version(o.data["venue"])
-            raw = await venue.look(await venue.ask("lookup", o.data["order"], o.data["at_venue"]))
+            where = await venue.ask("lookup", o.data["order"], o.data["at_venue"])
+            raw = await venue.look(where, self._reader(o))
             found = await venue.ask("read_lookup", raw)
         except Exception as e:
             log.warning("order %s: looking it up failed: %s", o.id, type(e).__name__)
@@ -430,7 +451,8 @@ class Orders:
                 continue
             try:
                 venue = await self._venue_version(o.data["venue"])
-                answer = await venue.look(await venue.ask("position", o.data["order"]))
+                where = await venue.ask("position", o.data["order"])
+                answer = await venue.look(where, self._reader(o))
                 held = _amount(await venue.ask("held", o.data["order"], answer))
             except Exception as e:
                 log.warning("order %s: its position could not be read: %s", o.id, type(e).__name__)

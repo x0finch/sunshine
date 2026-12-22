@@ -57,6 +57,10 @@ export const VenueManifest = z.strictObject({
     .array(z.string().regex(/^\//))
     .max(40)
     .describe("Path prefixes read with the read-only key."),
+  identity: z
+    .string()
+    .regex(/^\//)
+    .describe("A private path whose answer says whose key asks and what it may do."),
   orders: z
     .array(z.string().regex(/^\//))
     .max(10)

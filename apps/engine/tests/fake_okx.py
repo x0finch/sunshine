@@ -37,7 +37,15 @@ class Okx:
         self.orders: dict[str, dict[str, Any]] = {}
         self.positions: dict[str, Decimal] = {}
         #: The account as OKX describes it: spot mode is 1.
-        self.account = {"acctLv": "2", "opAuth": "1", "perm": "read_only"}
+        self.account = {"acctLv": "2", "opAuth": "1", "uid": "100", "mainUid": "100"}
+        #: What differs from key to key: what it may do, the IPs it is bound to, its account.
+        self.keys = {
+            TRADE[0]: {"perm": "read_only,trade", "ip": "10.0.0.1", "label": "phone"},
+            READ[0]: {"perm": "read_only", "ip": "", "label": "engine"},
+        }
+        #: Keys deleted at the venue.
+        self.gone: list[str] = []
+        self.known = [TRADE, READ]
         self.telegram: list[str] = []
         self.telegram_down = False
         #: Seconds this clock is ahead of the real one.
@@ -84,6 +92,10 @@ class Okx:
         self.url = f"http://127.0.0.1:{self._server.server_port}"
         threading.Thread(target=self._server.serve_forever, daemon=True).start()
 
+    def add(self, key: tuple[str, str, str], like: dict[str, str]) -> None:
+        self.known.append(key)
+        self.keys[key[0]] = dict(like)
+
     def close(self) -> None:
         self._server.shutdown()
         self._server.server_close()
@@ -94,8 +106,8 @@ class Okx:
     def _who(self, headers: dict[str, str], method: str, path: str, body: str) -> tuple[str, str]:
         """Who signed this, or the venue's code for why not."""
         h = {k.lower(): v for k, v in headers.items()}
-        for key, secret, phrase in (TRADE, READ):
-            if h.get("ok-access-key") == key:
+        for key, secret, phrase in self.known:
+            if h.get("ok-access-key") == key and key not in self.gone:
                 stamp = h["ok-access-timestamp"]
                 mac = hmac.new(
                     secret.encode(), (stamp + method + path + body).encode(), hashlib.sha256
@@ -144,7 +156,7 @@ class Okx:
         if not who:
             return {"code": code, "msg": "auth", "data": []}
         if path == "/api/v5/account/config":
-            return ok(self.account)
+            return ok(self.account | self.keys[who])
         if path == "/api/v5/account/positions":
             size = self.positions.get(q["instId"], Decimal(0))
             return ok(

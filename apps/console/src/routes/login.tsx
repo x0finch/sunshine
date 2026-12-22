@@ -16,7 +16,6 @@ function Login() {
   return (
     <Door
       title="登录 Sunshine"
-      text="用你注册过的通行密钥登录。"
       button="用通行密钥登录"
       to={then?.startsWith("//") ? "/" : then}
       go={async () => {

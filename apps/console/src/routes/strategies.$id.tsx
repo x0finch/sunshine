@@ -7,16 +7,25 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@sunshine/kit/dropdown-menu";
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@sunshine/kit/dialog";
 import { Mark } from "@sunshine/kit/mark";
 import { cn } from "@sunshine/kit/utils";
 import { label } from "@sunshine/shared/machine";
 import { PLATFORM_COMMANDS } from "@sunshine/shared/package";
+import type { Keys } from "@sunshine/shared/requests";
 import type { StrategyPage as Data } from "@sunshine/shared/views";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useCallback, useState } from "react";
 import { queries, useOwner } from "@/api";
 import { useAsk } from "@/parts/confirm";
+import { KeyPicker } from "@/parts/keys";
 import { Empty, Failed, Group, Loading, Meta, OrderRow, Page, Pills, row } from "@/parts/page";
 import { StrategyUI } from "@/parts/strategy-ui";
 import { ago, KINDS, money, tone } from "@/words";
@@ -33,6 +42,7 @@ function Strategy() {
   });
   const owner = useOwner();
   const ask = useAsk();
+  const [keys, setKeys] = useState<Keys | null>(null);
   const manifest = data?.manifest?.type === "strategy" ? data.manifest : null;
   const params = data?.strategy?.params;
   const command = useCallback(
@@ -86,6 +96,7 @@ function Strategy() {
                     {s.opens === "paused" ? "恢复开仓" : "暂停开仓"}
                   </DropdownMenuItem>
                 )}
+                <DropdownMenuItem onClick={() => setKeys(s.keys)}>更换密钥</DropdownMenuItem>
                 {s.state === "off" ? (
                   <DropdownMenuItem onClick={() => command("start")}>重新上线</DropdownMenuItem>
                 ) : (
@@ -125,11 +136,48 @@ function Strategy() {
             />
           </div>
         ) : (
-          <Empty>这个策略还没有上线。先在“版本”里审核</Empty>
+          <Empty>还没有上线</Empty>
         ))}
       {tab === "orders" && <Orders id={id} trades={manifest.trades} />}
       {tab === "versions" && <Versions data={data} names={manifest.params} />}
       {tab === "logs" && <Logs id={id} />}
+      <Dialog open={keys !== null} onOpenChange={(o) => !o && setKeys(null)}>
+        {keys && (
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>更换密钥</DialogTitle>
+            </DialogHeader>
+            <div className="flex flex-col">
+              <KeyPicker
+                venue={manifest.venue}
+                trades={manifest.trades}
+                value={keys}
+                set={setKeys}
+              />
+            </div>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setKeys(null)}>
+                取消
+              </Button>
+              <Button
+                disabled={manifest.trades && !(keys.trade && keys.read)}
+                onClick={() => {
+                  setKeys(null);
+                  ask({
+                    title: `${manifest.name} 换用新密钥？`,
+                    text: "它提的、还没签名的单会作废。",
+                    button: "确定",
+                    wish: { kind: "set_keys", target: id, keys },
+                    done: "已更换密钥",
+                  });
+                }}
+              >
+                下一步
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        )}
+      </Dialog>
     </Page>
   );
 }

@@ -6,6 +6,7 @@ import {
   challengeText,
   Envelope,
   needsPasskey,
+  ON_THE_SIGNING_PAGE,
   REQUEST_SECONDS,
   type OwnerRequest,
 } from "@sunshine/shared/requests";
@@ -29,7 +30,7 @@ export async function take(env: Env, body: unknown): Promise<RequestState> {
   const parsed = Envelope.safeParse(body);
   if (!parsed.success)
     throw new Refusal(400, `请求的格式不对：${parsed.error.issues[0]?.message ?? ""}`);
-  const { request, assertion, sealed } = parsed.data;
+  const { request, assertion, sealed, locked } = parsed.data;
   const before = await stored(env, request.id);
   if (before !== null) return before;
   const deadline = Date.parse(request.expires_at);
@@ -37,27 +38,39 @@ export async function take(env: Env, body: unknown): Promise<RequestState> {
   if (deadline > Date.now() + (REQUEST_SECONDS + 30) * 1000)
     throw new Refusal(400, "请求的有效期太长");
   if (needsPasskey(request.kind)) {
-    const origin = request.kind === "sign_order" ? env.SIGN_ORIGIN : env.ORIGIN;
+    const origin = ON_THE_SIGNING_PAGE.has(request.kind) ? env.SIGN_ORIGIN : env.ORIGIN;
     const who = assertion && (await signer(env, assertion, await challengeText(request), origin));
-    if (who?.role !== "owner") throw new Refusal(403, "没有主人的通行密钥验证");
+    if (who?.role !== "owner") throw new Refusal(403, "没有管理员的通行密钥验证");
   }
-  if ((request.kind === "sign_order") !== (sealed !== null))
+  if (ON_THE_SIGNING_PAGE.has(request.kind) !== (sealed !== null))
     throw new Refusal(400, "签名和请求对不上");
-  await env.DB.prepare(
+  const keeps = request.kind === "add_key" && request.role === "trade";
+  if (keeps !== (locked !== null)) throw new Refusal(400, "密钥和请求对不上");
+  const insert = env.DB.prepare(
     "INSERT INTO requests (id, kind, target, request, assertion, sealed, state, deadline, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-  )
-    .bind(
-      request.id,
-      request.kind,
-      request.target,
-      JSON.stringify(request),
-      assertion && JSON.stringify(assertion),
-      sealed && JSON.stringify(sealed),
-      initial("request"),
-      request.expires_at,
-      iso(),
-    )
-    .run();
+  ).bind(
+    request.id,
+    request.kind,
+    request.target,
+    JSON.stringify(request),
+    assertion && JSON.stringify(assertion),
+    sealed && JSON.stringify(sealed),
+    initial("request"),
+    request.expires_at,
+    iso(),
+  );
+  const keep =
+    locked === null
+      ? []
+      : [
+          env.DB.prepare("INSERT INTO locked_keys VALUES (?, ?, ?, ?)").bind(
+            request.target,
+            locked.credential,
+            locked.iv,
+            locked.data,
+          ),
+        ];
+  await env.DB.batch([insert, ...keep]);
   if (!ANSWERED_HERE.has(request.kind)) return readRequest(env, request.id);
   let secret: string | undefined;
   let why = "";

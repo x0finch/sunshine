@@ -1,6 +1,14 @@
-import type { Board, People, Series, StrategyPage, VersionPage } from "@sunshine/shared/views";
+import type {
+  Board,
+  KeysPage,
+  People,
+  Series,
+  StrategyPage,
+  VersionPage,
+} from "@sunshine/shared/views";
 import type {
   EngineRecord,
+  KeyRecord,
   LogLine,
   NoticeRecord,
   OrderRecord,
@@ -8,6 +16,7 @@ import type {
   Transition,
   VersionRecord,
 } from "@sunshine/shared/records";
+import type { Locked } from "@sunshine/shared/requests";
 import type { Manifest, PageSpec } from "@sunshine/shared/package";
 import { DAY, iso, Refusal, type Env } from "./env.ts";
 import { sweep } from "./state.ts";
@@ -198,6 +207,36 @@ export const logs = async (env: Env, strategy: string): Promise<LogLine[]> =>
       .bind(strategy)
       .all<LogLine>()
   ).results;
+
+export async function keys(env: Env): Promise<KeysPage> {
+  const [found, venues, engine] = await env.DB.batch([
+    env.DB.prepare(
+      "SELECT data FROM records WHERE kind = 'key' AND state IN ('checking', 'usable', 'dead') ORDER BY data ->> '$.venue', data ->> '$.account', data ->> '$.role' DESC, id",
+    ),
+    env.DB.prepare(
+      "SELECT files FROM versions WHERE type = 'venue' AND state = 'current' ORDER BY package",
+    ),
+    env.DB.prepare("SELECT data FROM records WHERE kind = 'engine'"),
+  ]);
+  return {
+    keys: data<KeyRecord>(found!.results as { data: string }[]),
+    venues: (venues!.results as { files: string }[]).flatMap((v) => {
+      const m = parse(v.files).manifest;
+      return m.type === "venue"
+        ? [{ id: m.id, name: m.name, algorithm: m.algorithm, identity: m.identity }]
+        : [];
+    }),
+    seal_key: data<EngineRecord>(engine!.results as { data: string }[])[0]?.seal_key ?? "",
+  };
+}
+
+export async function lockedKey(env: Env, id: string): Promise<Locked> {
+  const k = await env.DB.prepare("SELECT credential, iv, data FROM locked_keys WHERE id = ?")
+    .bind(id)
+    .first<Locked>();
+  if (k === null) throw new Refusal(404, "这把交易密钥不在了");
+  return k;
+}
 
 export async function people(env: Env): Promise<People> {
   await sweep(env.DB);

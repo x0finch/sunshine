@@ -17,10 +17,12 @@ from webauthn import verify_authentication_response
 from engine.config import Config
 
 # The same lists as packages/shared/src/requests.ts; a kind in neither is refused.
-SIGNED = frozenset({"approve", "roll_back", "command", "lift", "sign_order"})
+SIGNED = frozenset({"approve", "roll_back", "command", "lift", "sign_order", "add_key", "set_keys"})
+# These two are signed on the signing page, where a trade key is typed and opened.
+ON_THE_SIGNING_PAGE = frozenset({"sign_order", "add_key"})
 # Said by an agent, not asked by the owner: a strategy hears it, and nothing else may follow.
 TOLD = frozenset({"tell"})
-PLAIN = frozenset({"reject_order", "reject_version", "ban", "stop"})
+PLAIN = frozenset({"reject_order", "reject_version", "ban", "stop", "rename", "remove_key"})
 
 
 def b64url(text: str) -> bytes:
@@ -48,7 +50,7 @@ def signed_by_owner(
     if key is None:
         return False
     # A console someone took over cannot collect a signature meant for the signing page.
-    origin = config.sign_origin if request["kind"] == "sign_order" else config.origin
+    origin = config.sign_origin if request["kind"] in ON_THE_SIGNING_PAGE else config.origin
     try:
         verify_authentication_response(
             credential={

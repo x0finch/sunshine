@@ -3,18 +3,22 @@ import { cn } from "@sunshine/kit/utils";
 import { hashOf, hex } from "@sunshine/shared/bytes";
 import { initial, step } from "@sunshine/shared/machine";
 import type { OrderRecord } from "@sunshine/shared/records";
-import { challengeText, REQUEST_SECONDS, type OwnerRequest } from "@sunshine/shared/requests";
+import {
+  challengeText,
+  REQUEST_SECONDS,
+  type Locked,
+  type OwnerRequest,
+} from "@sunshine/shared/requests";
 import { Fingerprint } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ALGORITHMS } from "./algorithms.ts";
-import { answer, ApiError, CONSOLE, me, order as read, RP_ID, submit } from "./api.ts";
-import { KeyForm } from "./key-form.tsx";
+import { ApiError, CONSOLE, lockedKey, me, order as read, RP_ID, settle } from "./api.ts";
+import { NeedsLogin, Screen } from "./screen.tsx";
 import { seal } from "./seal.ts";
-import { forget, kept, open, touch, type Kept } from "./vault.ts";
+import { open, touch } from "./vault.ts";
 
 const id = decodeURIComponent(location.hash.slice(1));
 const back = `${CONSOLE}/orders/${encodeURIComponent(id)}`;
-const login = `${CONSOLE}/login?then=${encodeURIComponent(`/orders/${id}`)}`;
 
 function Row({ name, children }: { name: string; children: ReactNode }) {
   return (
@@ -35,8 +39,7 @@ export function Sign() {
   const [state, setState] = useState(() => initial("signing_page"));
   const [o, setOrder] = useState<OrderRecord | null>(null);
   const [engine, setEngine] = useState("");
-  const [key, setKey] = useState<Kept | null>(null);
-  const [asking, setAsking] = useState(false);
+  const [key, setKey] = useState<Locked | null>(null);
   const [why, setWhy] = useState("");
   const [out, setOut] = useState(false);
   const [ahead, setAhead] = useState(0);
@@ -62,8 +65,8 @@ export function Sign() {
       const r = await read(id);
       setOrder(r.order);
       setEngine(r.seal_key);
-      setKey((await kept(r.order.shown.algorithm)) ?? null);
       const open_ = ["waiting", "resign"].includes(r.order.state);
+      if (open_) setKey(await lockedKey(r.order.shown.key));
       const time =
         Date.parse(r.order.shown.expires_at) - Date.now() - who.ahead > r.order.shown.window * 1000;
       if (!open_) setWhy("这张单已经不能签名了");
@@ -71,7 +74,7 @@ export function Sign() {
       move(open_ && time ? "SIGNABLE" : "NOT_SIGNABLE");
     } catch (e) {
       if (e instanceof ApiError && e.status === 404) {
-        setWhy("没有这张订单");
+        setWhy(e.message);
         move("NOT_SIGNABLE");
         return;
       }
@@ -107,15 +110,30 @@ export function Sign() {
       signed_at: at.toISOString(),
       expires_at: new Date(at.getTime() + REQUEST_SECONDS * 1000).toISOString(),
     };
-    let envelope: Parameters<typeof submit>[0];
+    let envelope: Parameters<typeof settle>[0];
     try {
-      const { assertion, secret } = await touch(await challengeText(request), RP_ID);
+      const { assertion, secret } = await touch(
+        await challengeText(request),
+        RP_ID,
+        key.credential,
+      );
+      const opened = await open(shown.key, key, secret);
+      if (opened.engine !== engine) {
+        setWhy("引擎的指纹变了，没有签名。确认是你重装了引擎，再重新添加这把密钥");
+        move("SIGN_FAILED");
+        return;
+      }
       const headers = await ALGORITHMS[shown.algorithm]!.sign(
-        await open(shown.algorithm, key, secret),
+        opened.key,
         request.signed_at,
         shown.request,
       );
-      envelope = { request, assertion, sealed: await seal(key.engine, headers, content) };
+      envelope = {
+        request,
+        assertion,
+        sealed: await seal(opened.engine, headers, content),
+        locked: null,
+      };
     } catch {
       setWhy("没有通过验证，什么都没发送");
       move("SIGN_FAILED");
@@ -123,11 +141,7 @@ export function Sign() {
     }
     move("SIGNED");
     try {
-      let r = await submit(envelope);
-      while (r.state === "waiting") {
-        await new Promise((done) => setTimeout(done, 500));
-        r = await answer(request.id).catch(() => r);
-      }
+      const r = await settle(envelope);
       if (r.state === "applied") {
         move("TAKEN");
         location.replace(back);
@@ -142,52 +156,26 @@ export function Sign() {
     await load();
   };
 
-  const page = (children: ReactNode) => (
-    <main className="mx-auto flex min-h-svh w-full max-w-lg flex-col gap-6 bg-background px-4 py-6">
-      {children}
-    </main>
-  );
-  if (out)
-    return page(
-      <>
-        <h1 className="text-xl font-semibold">先登录</h1>
-        <p className="text-sm text-muted-foreground">用主人的通行密钥登录后，再回来签名。</p>
-        <a href={login} className={buttonVariants({ size: "lg" })}>
-          去登录
-        </a>
-      </>,
-    );
+  if (out) return <NeedsLogin then={`/orders/${id}`} />;
   if (!o)
-    return page(
-      <p role="status" className="text-sm text-muted-foreground">
-        {why || "正在读取"}
-      </p>,
+    return (
+      <Screen>
+        <p role="status" className="text-sm text-muted-foreground">
+          {why || "正在读取"}
+        </p>
+      </Screen>
     );
   const { shown } = o;
   const algorithm = ALGORITHMS[shown.algorithm];
   if (!algorithm)
-    return page(<p role="alert">这个页面不支持 {shown.venue} 的签名方式，要先更新签名页。</p>);
-  if (asking || (!key && state === "ready"))
-    return page(
-      <>
-        <KeyForm
-          algorithm={shown.algorithm}
-          a={algorithm}
-          engine={engine}
-          done={() => {
-            setAsking(false);
-            void kept(shown.algorithm).then((k) => setKey(k ?? null));
-          }}
-        />
-        <a href={back} className="text-center text-sm text-muted-foreground">
-          返回订单
-        </a>
-      </>,
+    return (
+      <Screen>
+        <p role="alert">要先更新签名页</p>
+      </Screen>
     );
-  const moved = key !== null && key.engine !== engine;
   const body = Object.entries(JSON.parse(shown.request.body) as Record<string, unknown>);
-  return page(
-    <>
+  return (
+    <Screen>
       <div className="flex flex-col gap-2">
         <p className="text-sm text-muted-foreground">
           #{o.id} {shown.venue}
@@ -207,9 +195,7 @@ export function Sign() {
         </Row>
       </div>
       <section className="flex flex-col gap-2">
-        <h2 className="text-xs font-medium text-muted-foreground">
-          真正签名的内容，会原样发给交易所
-        </h2>
+        <h2 className="text-xs font-medium text-muted-foreground">签名的内容</h2>
         <div className="rounded-lg border bg-card px-3 py-2 font-mono text-xs leading-6">
           <div className="break-all">
             {shown.request.method} {shown.request.path}
@@ -230,11 +216,6 @@ export function Sign() {
             {why}
           </p>
         )}
-        {moved && (
-          <p role="alert" className="text-sm text-destructive">
-            引擎的指纹变了，和存密钥时不一样。如果你没有重装过引擎，不要签名。确认没问题的话，删除密钥再重新存一次。
-          </p>
-        )}
         <div className="flex gap-2">
           <a
             href={back}
@@ -246,7 +227,7 @@ export function Sign() {
             <Button
               size="lg"
               className="flex-[2]"
-              disabled={state !== "ready" || moved}
+              disabled={state !== "ready"}
               onClick={() => void sign()}
             >
               <Fingerprint data-icon="inline-start" />
@@ -259,16 +240,7 @@ export function Sign() {
             </Button>
           )}
         </div>
-        {key && (
-          <button
-            type="button"
-            className="self-center text-xs text-muted-foreground underline-offset-4 hover:underline"
-            onClick={() => void forget(shown.algorithm).then(() => setKey(null))}
-          >
-            删除这台手机上的交易密钥
-          </button>
-        )}
       </div>
-    </>,
+    </Screen>
   );
 }

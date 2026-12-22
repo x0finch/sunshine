@@ -27,7 +27,7 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 import engine.app
 import engine.orders
 from engine.app import Engine
-from engine.config import Config, OwnerKey, ReadKey
+from engine.config import Config, OwnerKey
 from engine.owner import b64url, hash_of
 from engine.store import iso
 from tests.fake_okx import READ, TRADE, Okx
@@ -77,6 +77,19 @@ class Strategy:
 
 def b64(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).decode().rstrip("=")
+
+
+def signed(
+    typed: tuple[str, str, str], at: str, method: str, path: str, body: str
+) -> dict[str, str]:
+    key, secret, phrase = typed
+    mac = hmac.new(secret.encode(), (at + method + path + body).encode(), hashlib.sha256)
+    return {
+        "OK-ACCESS-KEY": key,
+        "OK-ACCESS-SIGN": base64.b64encode(mac.digest()).decode(),
+        "OK-ACCESS-TIMESTAMP": at,
+        "OK-ACCESS-PASSPHRASE": phrase,
+    }
 
 
 def trader(**changes: Any) -> dict[str, str]:
@@ -194,7 +207,6 @@ class Stage:
                 "total_limit": Decimal(120),
                 "order_limit": Decimal(100),
                 "trading": True,
-                "read_keys": {"okx": ReadKey(*READ)},
                 "venue_urls": {"okx": self.okx.url},
                 "telegram_url": self.okx.url,
                 "telegram_token": "bot-token",
@@ -206,6 +218,8 @@ class Stage:
         )
         self.http = httpx.AsyncClient()
         self.engine: Engine | None = None
+        #: The library's keys a strategy approved here gets.
+        self.keys: dict[str, str | None] = {"trade": None, "read": None}
         self._task: Any = None
 
     @property
@@ -306,7 +320,7 @@ class Stage:
 
     async def ask(self, kind: str, target: str, **more: Any) -> dict[str, Any]:
         r = self.request(kind, target, **more)
-        plain = kind in ("reject_order", "reject_version", "ban", "stop")
+        plain = kind in ("reject_order", "reject_version", "ban", "stop", "rename", "remove_key")
         return await self.send(r, None if plain else self.passkey(r, ORIGIN))
 
     async def send(self, r: dict[str, Any], assertion: Any, sealed: Any = None) -> dict[str, Any]:
@@ -319,29 +333,33 @@ class Stage:
 
     async def approve(self, version: str, kind: str = "approve") -> dict[str, Any]:
         await self.until(lambda: self.front.record("version", version))
-        hash = next(p["hash"] for p in self.front.packages if p["id"] == version)
-        return await self.ask(kind, version, hash=hash)
-
-    def signature(
-        self, order: dict[str, Any], tamper: Callable[[dict[str, Any]], None] = lambda r: None
-    ) -> tuple[Any, Any, Any]:
-        """What the phone makes of an order: it signs exactly what it shows."""
-        shown = json.loads(json.dumps(order["shown"]))
-        tamper(shown)
-        at, req = iso(self.now()), shown["request"]
-        key, secret, phrase = TRADE
-        mac = hmac.new(
-            secret.encode(),
-            (at + req["method"] + req["path"] + req["body"]).encode(),
-            hashlib.sha256,
+        found = next(p for p in self.front.packages if p["id"] == version)
+        hash, trades = found["hash"], json.loads(found["files"]["manifest.json"]).get("trades")
+        keys = (
+            {}
+            if kind == "roll_back"
+            else {"keys": self.keys if trades else self.keys | {"trade": None}}
         )
-        headers = {
-            "OK-ACCESS-KEY": key,
-            "OK-ACCESS-SIGN": base64.b64encode(mac.digest()).decode(),
-            "OK-ACCESS-TIMESTAMP": at,
-            "OK-ACCESS-PASSPHRASE": phrase,
-        }
-        content = hash_of(shown)
+        return await self.ask(kind, version, hash=hash, **keys)
+
+    async def add_key(
+        self, role: str, typed: tuple[str, str, str] | None = None, as_: str = ""
+    ) -> tuple[str, dict[str, Any]]:
+        """What the signing page does with a key typed in: a read-only one is sealed to the
+        engine, of a trade key only one signed question. Returns its entry and the answer."""
+        key = typed or (TRADE if role == "trade" else READ)
+        at, id = iso(self.now()), str(uuid.uuid4())
+        r = self.request("add_key", id, name=as_ or role, role=role, venue="okx", signed_at=at)
+        value = (
+            signed(key, at, "GET", "/api/v5/account/config", "")
+            if role == "trade"
+            else dict(zip(("key", "secret", "passphrase"), key, strict=True))
+        )
+        bound = hash_of({"key": id, "role": role, "venue": "okx"})
+        await self.until(lambda: self.front.record("engine", ""))
+        return id, await self.send(r, self.passkey(r, SIGN), self.seal(value, bound))
+
+    def seal(self, value: Any, bound: bytes) -> dict[str, str]:
         own = ec.generate_private_key(ec.SECP256R1())
         seal = b64url(self.front.record("engine", "")["seal_key"])
         shared = own.exchange(
@@ -352,11 +370,22 @@ class Stage:
         point = own.public_key().public_bytes(
             serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint
         )
-        sealed = {
-            "key": b64(point),
-            "iv": b64(iv),
-            "data": b64(AESGCM(aes).encrypt(iv, json.dumps(headers).encode(), content)),
-        }
+        data = AESGCM(aes).encrypt(iv, json.dumps(value).encode(), bound)
+        return {"key": b64(point), "iv": b64(iv), "data": b64(data)}
+
+    def signature(
+        self,
+        order: dict[str, Any],
+        tamper: Callable[[dict[str, Any]], None] = lambda r: None,
+        typed: tuple[str, str, str] = TRADE,
+    ) -> tuple[Any, Any, Any]:
+        """What the phone makes of an order: it signs exactly what it shows."""
+        shown = json.loads(json.dumps(order["shown"]))
+        tamper(shown)
+        at, req = iso(self.now()), shown["request"]
+        headers = signed(typed, at, req["method"], req["path"], req["body"])
+        content = hash_of(shown)
+        sealed = self.seal(headers, content)
         r = self.request("sign_order", order["id"], hash=content.hex(), signed_at=at)
         return r, self.passkey(r, SIGN), sealed
 
@@ -378,9 +407,15 @@ class Stage:
     async def trading(self) -> None:
         """The engine up with OKX and the trader running."""
         await self.up()
-        for files in (folder("okx"), trader()):
-            assert (await self.approve(self.submit(files)))["ok"]
+        assert (await self.approve(self.submit(folder("okx"))))["ok"]
+        await self.fill_library()
+        assert (await self.approve(self.submit(trader())))["ok"]
         await self.until(lambda: self.front.record("strategy", "trader")["state"] == "running")
+
+    async def fill_library(self) -> None:
+        for role in ("trade", "read"):
+            self.keys[role], answer = await self.add_key(role)
+            assert answer["ok"], answer
 
     async def buy(self, size: str | None = None) -> dict[str, Any]:
         assert (await self.ask("command", "trader", name="buy", value=size))["ok"]

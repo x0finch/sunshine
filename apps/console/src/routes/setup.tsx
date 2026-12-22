@@ -10,8 +10,7 @@ function Setup() {
   return (
     <Door
       title="第一次设置"
-      text="输入部署时你自己生成的设置码，然后创建通行密钥。这个通行密钥就是主人，以后批准、签名和发指令都靠它。"
-      button="创建主人的通行密钥"
+      button="创建管理员的通行密钥"
       go={() => register("setup")({ code: code.trim() })}
     >
       <Input
@@ -19,7 +18,7 @@ function Setup() {
         type="password"
         autoComplete="off"
         aria-label="设置码"
-        placeholder="设置码"
+        placeholder="部署时生成的设置码"
         value={code}
         onChange={(e) => setCode(e.target.value)}
       />

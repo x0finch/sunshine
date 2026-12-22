@@ -46,8 +46,6 @@ def fields(name, value, wanted):
         problems.append(f"{name} 要写在一行里")
 
 
-if key := need("OKX_READ_KEY"):
-    fields("OKX_READ_KEY", key, {"key", "secret", "passphrase"})
 fields("OWNER_KEYS", os.environ.get("OWNER_KEYS", "[]"), {"credential_id", "spki"})
 
 try:

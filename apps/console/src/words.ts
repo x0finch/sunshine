@@ -50,6 +50,8 @@ const VERSION: Record<string, [string, string]> = {
 export const story = (t: Transition): [string, string] =>
   (t.machine === "order" ? ORDER : VERSION)[t.event] ?? ["引擎", t.event];
 
+export const ROLE = { trade: "交易", read: "只读" } as const;
+
 export const ORDER_NOW: Record<string, string> = {
   recorded: "已签名，引擎正在发送",
   sent: "已发出，等交易所回复",

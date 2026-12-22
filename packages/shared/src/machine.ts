@@ -3,6 +3,7 @@ import command from "../../../contracts/machines/command.json" with { type: "jso
 import confirm_dialog from "../../../contracts/machines/confirm_dialog.json" with { type: "json" };
 import emergency_stop from "../../../contracts/machines/emergency_stop.json" with { type: "json" };
 import engine_link from "../../../contracts/machines/engine_link.json" with { type: "json" };
+import exchange_key from "../../../contracts/machines/exchange_key.json" with { type: "json" };
 import notice from "../../../contracts/machines/notice.json" with { type: "json" };
 import opens_switch from "../../../contracts/machines/opens_switch.json" with { type: "json" };
 import order from "../../../contracts/machines/order.json" with { type: "json" };
@@ -25,6 +26,7 @@ export const MACHINES = {
   confirm_dialog,
   emergency_stop,
   engine_link,
+  exchange_key,
   notice,
   opens_switch,
   order,
@@ -41,6 +43,7 @@ export type MachineName =
   | "confirm_dialog"
   | "emergency_stop"
   | "engine_link"
+  | "exchange_key"
   | "notice"
   | "opens_switch"
   | "order"
