@@ -39,9 +39,13 @@ add nothing to it, and never deploy v3 with both ways of trading.
    agents, who come in over MCP, read, and submit packages. Every endpoint and MCP tool names the
    roles it serves; one that names none serves the owner only, whatever a page shows. Each agent
    has its own name and credential, stored only as a hash and removable on its own. A strategy
-   proposes orders with its own identity, never with an agent's. Putting a package version live, rolling one
-   back and sending a command need the owner's passkey, which the engine checks against a public
-   key in its own configuration. Package code runs only after the owner has approved that exact
+   proposes orders with its own identity, never with an agent's.
+   What lets more happen needs the owner's passkey: signing an order, putting a package version
+   live, rolling one back, sending a command, lifting an emergency stop, adding an agent or a
+   viewer. What only stops something does not, so stopping is never held up: rejecting an order
+   or a version, banning a version, the emergency stop, removing an agent or a viewer. The
+   engine itself checks the passkey, against a public key in its own configuration.
+   Package code runs only after the owner has approved that exact
    version. Deploying a release needs a human's approval of the GitHub environment `release`
    every time, and no agent may deploy the page the phone signs on.
 6. **Follow the official docs, not memory.** Read the docs for the pinned version first
