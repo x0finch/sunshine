@@ -135,7 +135,7 @@ class Strategy:
             price, value = self._value(ctx, market)
             held = ctx.memory["held"]
             pnl += value - ctx.memory["cost"]
-            now = "没有买价" if price is None else f"${price:,}"
+            now = "没有买价" if price is None else f"${value:.2f}"
             rows.append([held["instrument"], held["size"], f"${ctx.memory['cost']:.2f}", now])
         ctx.report(
             pnl=round(pnl, 2),

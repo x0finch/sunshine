@@ -1,6 +1,7 @@
 // The whole system in a real browser. Each drill starts from where the one before left it, as a
 // day of use would.
-import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vite-plus/test";
+import { mkdirSync } from "node:fs";
 import type { Browser } from "playwright";
 import { Agent, DESK, example, launch, Person, PHONE } from "../src/people.ts";
 import { CONSOLE, Stack } from "../src/stack.ts";
@@ -10,8 +11,10 @@ let browser: Browser;
 let owner: Person;
 let agent: Agent;
 const shots = process.env.SHOTS;
-const shot = async (p: Person, name: string) =>
-  void (shots && (await p.page.screenshot({ path: `${shots}/${name}.png` })));
+if (shots) mkdirSync(shots, { recursive: true });
+const shot = async (p: Person, name: string) => {
+  if (shots) await p.page.screenshot({ path: `${shots}/${name}.png` });
+};
 const fast =
   (every: number, more: object = {}) =>
   (m: object) => ({ ...m, every, ...more });
@@ -24,10 +27,7 @@ async function next(): Promise<string> {
   await row.waitFor({ timeout: 60_000 });
   return /#(\d+)/.exec((await row.textContent())!)![1]!;
 }
-const command = async (name: string | RegExp, yes = "确定") => {
-  await owner.confirm(name, yes);
-  await owner.sees("已生效");
-};
+const command = (name: string | RegExp, yes = "确定") => owner.done(name, yes);
 
 beforeAll(async () => {
   s.build();
@@ -41,6 +41,13 @@ beforeAll(async () => {
 afterAll(async () => {
   await browser?.close();
   await s.stop();
+});
+
+afterEach(async (t) => {
+  if (t.task.result?.state === "fail") {
+    await shot(owner, "failed");
+    console.log(owner.page.url(), owner.errors.slice(-5), s.log("engine").slice(-3000));
+  }
 });
 
 it("an agent submits, the owner approves, signs on the phone, and the order fills", async () => {
@@ -87,7 +94,7 @@ it("with the wrong finger nothing changes", async () => {
 });
 
 it("closing takes a second signature and gives the position up", async () => {
-  await owner.confirm("立即平仓", "确定");
+  await command("立即平仓");
   const id = await next();
   await owner.go(`/orders/${id}`);
   await owner.sees("2 → 0");
@@ -100,7 +107,10 @@ describe("when something goes wrong", () => {
   // A trader that asks again soon, so each drill has an order.
   beforeAll(async () => {
     const files = example("call-buyer", fast(1));
-    files["strategy.py"] = files["strategy.py"]!.replaceAll("+ 3600", "+ 1");
+    files["strategy.py"] = files["strategy.py"]!.replaceAll(
+      'ctx.memory.get("quiet_until", 0)',
+      "0",
+    );
     await agent.submit(files, "成交或作废后马上再看机会", "call-buyer@1");
     await owner.go("/versions/call-buyer@2");
     await owner.sees("和 v1 的差异");
@@ -123,7 +133,7 @@ describe("when something goes wrong", () => {
 
   it("the engine dies with an order out: after the restart it finds the fill and sends nothing", async () => {
     await owner.go("/strategies/call-buyer");
-    await owner.confirm("立即平仓", "确定");
+    await command("立即平仓");
     const id = await next();
     const { sent } = await s.okx({ mode: "lost_filled", lookups_fail: true });
     await owner.sign(id);
@@ -140,17 +150,12 @@ describe("when something goes wrong", () => {
   it("an order changed on its way to the phone is not sent", async () => {
     const id = await next();
     const { sent } = await s.okx();
-    await owner.page.route("**/api/orders/*", async (route) => {
-      const r = await route.fetch();
-      await route.fulfill({
-        response: r,
-        body: (await r.text()).replace(String.raw`\"sz\":\"2\"`, String.raw`\"sz\":\"9\"`),
-      });
-    });
+    s.tamper = (body) => body.replace(String.raw`\"sz\":\"2\"`, String.raw`\"sz\":\"9\"`);
     await owner.toSign(id);
+    await owner.sees("9");
     await owner.press("签名并发送");
     await owner.sees("和引擎的建议单不一样");
-    await owner.page.unrouteAll();
+    s.tamper = undefined;
     expect((await s.okx()).sent).toBe(sent);
   });
 
@@ -184,7 +189,7 @@ describe("when something goes wrong", () => {
 
   it("the exchange says no: the reason is shown and the limit is free again", async () => {
     await owner.go("/strategies/call-buyer");
-    await owner.confirm("立即平仓", "确定");
+    await command("立即平仓");
     await s.okx({ mode: "no_fill" });
     await owner.sign(await next());
     await owner.status("没有成交");
@@ -198,8 +203,7 @@ it("a version rolls back with a position open, and a bad one is banned for good"
   await owner.sees("持仓中", 60);
   await owner.tab("版本");
   await owner.link(/^v1/);
-  await owner.confirm(/回退到/, "回退");
-  await owner.sees("已生效", 60);
+  await command(/回退到/, "回退");
   await owner.go("/strategies/call-buyer");
   await owner.sees("运行中", 60);
   await owner.sees("持仓中");

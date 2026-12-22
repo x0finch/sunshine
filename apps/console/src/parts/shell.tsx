@@ -52,7 +52,8 @@ const NAV = [
 
 export function Shell({ children }: { children: ReactNode }) {
   const me = useQuery(queries.me);
-  const path = useRouterState({ select: (s) => s.location.pathname });
+  // The page now drawn, not the address, which is ahead of it while one page gives way to another.
+  const path = useRouterState({ select: (s) => s.matches.at(-1)?.pathname ?? "/" });
   if (me.error)
     return (
       <p

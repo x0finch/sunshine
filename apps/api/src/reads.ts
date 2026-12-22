@@ -105,10 +105,11 @@ export async function strategy(env: Env, id: string, days: number): Promise<Stra
     db.prepare("SELECT data FROM records WHERE kind = 'strategy' AND id = ?").bind(id),
     db
       .prepare(
-        `SELECT name, MAX(at) at, value FROM metrics WHERE strategy = ?1 AND at > ?2
-         GROUP BY name, CAST(unixepoch(at) / ?3 AS INTEGER) ORDER BY name, at`,
+        `WITH m AS (SELECT name, at, value FROM metrics WHERE strategy = ?1 AND at > ?2),
+           s AS (SELECT MAX(1, (unixepoch(MAX(at)) - unixepoch(MIN(at))) / 300) stretch FROM m)
+         SELECT name, MAX(at) at, value FROM m, s GROUP BY name, unixepoch(at) / stretch ORDER BY name, at`,
       )
-      .bind(id, iso(Date.now() - days * DAY), Math.ceil((days * 86_400) / 300)),
+      .bind(id, iso(Date.now() - days * DAY)),
     VERSION_ROW(env, "package = ? ORDER BY n DESC LIMIT 100", id),
     steps(env, "strategy_run", id),
     db

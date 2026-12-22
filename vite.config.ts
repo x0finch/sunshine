@@ -9,6 +9,7 @@ export default defineConfig({
       "apps/engine/**",
       "packages/ui/**",
       "packages/kit/src/ui/**",
+      "packages/kit/src/hooks/**",
     ],
     options: { typeAware: true, typeCheck: true },
     rules: {
@@ -29,6 +30,11 @@ export default defineConfig({
         files: ["**/*.test.ts", "**/*.test.tsx"],
         plugins: ["vitest"],
         rules: { "vitest/no-disabled-tests": "error" },
+      },
+      {
+        // A drill asserts by waiting for what the person should see.
+        files: ["apps/e2e/**"],
+        rules: { "vitest/expect-expect": "off" },
       },
     ],
   },

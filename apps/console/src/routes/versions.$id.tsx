@@ -93,7 +93,7 @@ function Version() {
         { text: `${strategy ? "" : `${name} `}v${v.n}` },
       ]}
     >
-      <div className="mx-auto flex max-w-3xl flex-col gap-8 px-4 py-6 md:px-8 md:py-10">
+      <div className="mx-auto flex max-w-3xl flex-col gap-8 px-4 py-6 max-md:pb-24 md:px-8 md:py-10">
         <h2 className="text-xl font-semibold text-balance md:text-2xl">{v.note}</h2>
         <div className="flex flex-col">
           <Prop label="状态">
@@ -143,7 +143,7 @@ function Version() {
           </Section>
         ))}
         {owner && (v.state === "submitted" || v.state === "retired") && (
-          <div className="flex flex-wrap gap-2">
+          <div className="fixed inset-x-0 bottom-[calc(3.5rem+env(safe-area-inset-bottom))] z-10 flex gap-2 border-t bg-background px-4 py-3 *:last:flex-[2] max-md:*:flex-1 md:sticky md:bottom-0 md:px-0 md:*:last:flex-none">
             {v.state === "submitted" ? (
               <>
                 <Button variant="outline" size="lg" onClick={() => drop("reject_version")}>

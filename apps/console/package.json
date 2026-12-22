@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vp dev --port 3000",
-    "build": "vp build",
+    "build": "vp build && node scripts/headers.ts",
     "test": "vp test",
     "typecheck": "tsc --noEmit"
   },

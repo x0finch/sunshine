@@ -289,3 +289,18 @@ it("signs in again with the passkey, and a challenge is answered once", async ()
   );
   expect((await w.call("/api/session", post(a))).status).toBe(400);
 });
+it("the guide shows the example the engine's tests run, and it passes the check it tells of", async () => {
+  const guide = (await tool(w, agent, "guide")).text;
+  const { example } = await import("../src/example.ts");
+  const { source } = await import("../scripts/write-example.ts");
+  const { runInNewContext } = await import("node:vm");
+  const fresh = runInNewContext(
+    source().replace(/export const example.*? = /, "x = "),
+    {},
+  ) as object;
+  expect(JSON.stringify(fresh)).toBe(JSON.stringify(example));
+  expect(guide).toContain(example["strategy.py"]);
+  expect(
+    JSON.parse((await tool(w, agent, "check_package", { files: example })).text),
+  ).toMatchObject({ ok: true });
+});

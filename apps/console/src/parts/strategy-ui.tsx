@@ -32,7 +32,10 @@ const Context = createContext<Given | null>(null);
 const useGiven = () => useContext(Context)!;
 
 type Of<N extends ComponentName> = { props: Record<string, any>; children?: ReactNode; name?: N };
-const text = (v: unknown): string => (v === null || v === undefined || v === "" ? "—" : String(v));
+const text = (v: unknown): string => {
+  if (v === null || v === undefined || v === "") return "—";
+  return typeof v === "string" ? v : JSON.stringify(v);
+};
 const list = (v: unknown): any[] => (Array.isArray(v) ? v : []);
 const Quiet = ({ children }: { children: ReactNode }) => (
   <p className="py-6 text-center text-sm text-muted-foreground">{children}</p>
@@ -238,6 +241,7 @@ function Line({ metric }: { metric: string }) {
       if (!s) return {};
       const a = axes(c, []);
       const dollars = m.unit === "$";
+      const short = Date.parse(s.at.at(-1)!) - Date.parse(s.at[0]!) < 2 * 86_400_000;
       return {
         ...a,
         xAxis: {
@@ -246,7 +250,7 @@ function Line({ metric }: { metric: string }) {
           data: undefined,
           axisLabel: {
             ...a.xAxis.axisLabel,
-            formatter: (v: number) => (days === 1 ? clock(v).split(" ")[1] : day(v)),
+            formatter: (v: number) => (short ? clock(v).split(" ")[1] : day(v)),
           },
         },
         series: [
@@ -272,7 +276,7 @@ function Line({ metric }: { metric: string }) {
         ],
       };
     },
-    [s, m, data.switches, days],
+    [s, m, data.switches],
   );
   return (
     <div className="flex flex-col gap-2">

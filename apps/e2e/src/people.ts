@@ -25,7 +25,6 @@ export class Person {
   readonly page: Page;
   /** What the browser complained about; a drill ends with none it did not expect. */
   readonly errors: string[] = [];
-  private touches!: (yes: boolean) => Promise<void>;
   private constructor(page: Page) {
     this.page = page;
   }
@@ -46,13 +45,16 @@ export class Person {
       isUserVerified: true,
       automaticPresenceSimulation: true,
     } as const;
-    const { authenticatorId } = await cdp.send("WebAuthn.addVirtualAuthenticator", { options });
-    p.touches = async (isUserVerified) =>
-      void (await cdp.send("WebAuthn.setUserVerified", { authenticatorId, isUserVerified }));
+    await cdp.send("WebAuthn.addVirtualAuthenticator", { options });
     return p;
   }
-  /** Whether the finger is the right one from now on. */
-  finger = (right: boolean) => this.touches(right);
+  /** Whether the finger is the right one, on the page now open. Played here and not by the virtual
+   * authenticator, which locks itself for good after a few wrong ones. */
+  finger = (right: boolean) =>
+    this.page.evaluate((ok) => {
+      if (ok) return void Reflect.deleteProperty(navigator.credentials, "get");
+      navigator.credentials.get = () => Promise.reject(new DOMException("", "NotAllowedError"));
+    }, right);
   go = (path: string) => this.page.goto(CONSOLE + path);
   press = (name: string | RegExp) =>
     this.page
@@ -80,6 +82,12 @@ export class Person {
     await this.press(name);
     await this.page.getByRole("dialog").getByRole("button", { name: yes, exact: true }).click();
   }
+  /** The same, and waits until it is done. */
+  async done(name: string | RegExp, yes: string): Promise<void> {
+    await this.confirm(name, yes);
+    await this.page.getByRole("dialog").waitFor({ state: "hidden", timeout: 60_000 });
+    await this.page.locator("[data-sonner-toast][data-type=success]").first().waitFor();
+  }
   async setUp(s: Stack): Promise<void> {
     await this.go("/");
     await this.page.waitForURL("**/setup**");
@@ -103,8 +111,7 @@ export class Person {
   async approve(version: string): Promise<void> {
     await this.go(`/versions/${version}`);
     await this.sees("待审核");
-    await this.confirm("批准并切换", "批准");
-    await this.sees("已生效", 60);
+    await this.done("批准并切换", "批准");
   }
   /** From the order's page to the signing page. */
   async toSign(id: string): Promise<void> {

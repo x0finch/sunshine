@@ -39,7 +39,7 @@ export function Sign() {
   const [asking, setAsking] = useState(false);
   const [why, setWhy] = useState("");
   const [out, setOut] = useState(false);
-  const ahead = useRef(0);
+  const [ahead, setAhead] = useState(0);
   const now = useRef(state);
   const [, tick] = useState(0);
 
@@ -54,7 +54,7 @@ export function Sign() {
   const load = useCallback(async () => {
     try {
       const who = await me();
-      ahead.current = who.ahead;
+      setAhead(who.ahead);
       if (who.role !== "owner") {
         setOut(true);
         return;
@@ -77,10 +77,16 @@ export function Sign() {
       }
       setWhy(e instanceof ApiError ? e.message : "读不出来，正在重试");
       move("LOAD_FAILED");
-      setTimeout(() => void load(), 3000);
     }
   }, [move]);
-  useEffect(() => void load(), [load]);
+  useEffect(() => {
+    // It sets state only once the server has answered.
+    // oxlint-disable-next-line react/set-state-in-effect
+    void load();
+    // Read again while the page has nothing to show; once it has, this changes nothing.
+    const t = setInterval(() => now.current === initial("signing_page") && void load(), 3000);
+    return () => clearInterval(t);
+  }, [load]);
   useEffect(() => {
     const t = setInterval(() => tick((n) => n + 1), 1000);
     return () => clearInterval(t);
@@ -92,7 +98,7 @@ export function Sign() {
     const { shown } = o;
     const content = await hashOf(shown);
     // The exchange's 30 seconds start here; the engine's clock and this one were just compared.
-    const at = new Date(Date.now() + ahead.current);
+    const at = new Date(Date.now() + ahead);
     const request: OwnerRequest = {
       id: crypto.randomUUID(),
       kind: "sign_order",
@@ -197,7 +203,7 @@ export function Sign() {
         </Row>
         <Row name="持仓变化">{shown.position}</Row>
         <Row name="剩余时间">
-          <span className="text-warning">{left(shown.expires_at, ahead.current)}</span>
+          <span className="text-warning">{left(shown.expires_at, ahead)}</span>
         </Row>
       </div>
       <section className="flex flex-col gap-2">

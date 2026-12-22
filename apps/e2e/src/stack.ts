@@ -53,6 +53,8 @@ export class Stack {
   spki = "";
   /** Requests to the console that are refused, as if Cloudflare were down. */
   consoleDown = false;
+  /** Changes what the browser is told of an order, as someone in between could. */
+  tamper: ((body: string) => string) | undefined;
 
   private run(
     name: string,
@@ -84,7 +86,7 @@ export class Stack {
   build(): void {
     const env = { ...process.env, VITE_CONSOLE_ORIGIN: CONSOLE, VITE_RP_ID: RP };
     for (const app of ["console", "sign"])
-      execFileSync("pnpm", ["exec", "vp", "build"], {
+      execFileSync("pnpm", ["run", "build"], {
         cwd: join(ROOT, "apps", app),
         env,
         stdio: "pipe",
@@ -223,11 +225,21 @@ export class Stack {
           method: req.method,
           path: req.url,
           // With another host in it, `wrangler dev` changes the Origin header too.
-          headers: { ...req.headers, host: `127.0.0.1:${signing ? PORTS.sign : PORTS.console}` },
+          headers: {
+            ...req.headers,
+            host: `127.0.0.1:${signing ? PORTS.sign : PORTS.console}`,
+            "accept-encoding": "identity",
+          },
         },
         (from) => {
-          res.writeHead(from.statusCode ?? 502, from.headers);
-          from.pipe(res);
+          const change = req.url?.startsWith("/api/orders/") ? this.tamper : undefined;
+          const { "content-length": _, ...headers } = from.headers;
+          res.writeHead(from.statusCode ?? 502, change ? headers : from.headers);
+          if (change === undefined) return void from.pipe(res);
+          const parts: Buffer[] = [];
+          from
+            .on("data", (d: Buffer) => parts.push(d))
+            .on("end", () => res.end(change(Buffer.concat(parts).toString())));
         },
       );
       to.on("error", () => res.writeHead(502).end());

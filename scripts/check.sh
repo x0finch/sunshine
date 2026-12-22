@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # What a change passes before a session stops. CI runs this file too, and beside it what is
 # too slow for here: tests/test_hosted_seller.py (over five minutes), the database suites,
-# the image builds and the rehearsal.
+# the image builds, the rehearsal and the browser drills (apps/e2e).
 set -uo pipefail
 cd "$(dirname "$0")/.."
 logs=$(mktemp -d)
@@ -13,7 +13,10 @@ engine() {
   uv run ruff check .
   uv run ruff format --check .
   uv run mypy
-  uv run pytest -q -p no:cacheprovider --ignore=tests/test_hosted_seller.py
+  uv run pytest -q -p no:cacheprovider --ignore=tests/test_hosted_seller.py --ignore=tests/v3
+  # The v3 engine confines package code, which takes root, as on its own machine.
+  as_root=$([ "$(id -u)" = 0 ] || echo "sudo -n -E env PATH=$PATH")
+  $as_root "$(command -v uv)" run --frozen pytest -q -p no:cacheprovider tests/v3
 }
 
 typescript() {
@@ -22,8 +25,13 @@ typescript() {
   pnpm exec vp check
   pnpm --filter @sunshine/signer typecheck
   pnpm --filter @sunshine/web typecheck
+  for app in shared kit api console sign e2e; do
+    pnpm --filter "@sunshine/$app" typecheck
+  done
   pnpm --filter @sunshine/signer test
   pnpm --filter @sunshine/web test
+  pnpm --filter @sunshine/shared test
+  pnpm --filter @sunshine/api test
 }
 
 (engine) > "$logs/engine" 2>&1 &
