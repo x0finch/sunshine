@@ -206,7 +206,12 @@ it("every page fits a phone and a desk, in every look", async () => {
         await p.go("/notices");
         await p.page.evaluate((l) => localStorage.setItem("look", l), look);
         await p.go(path);
-        await p.page.getByRole("navigation", { name: "主导航" }).waitFor();
+        // An open sheet hides the rest of the page from a screen reader, the bar with it.
+        await (
+          path.endsWith("tab=versions")
+            ? p.page.getByRole("dialog", { name: "历史版本" })
+            : p.page.getByRole("navigation", { name: "主导航" })
+        ).waitFor();
         await p.page.waitForLoadState("networkidle").catch(() => {});
         expect(`${path} ${await sideways(p)}`).toBe(`${path} false`);
         await d.shot(p, `${p === d.owner ? "phone" : "desk"}-${look}-${path.replace(/\W+/g, "_")}`);

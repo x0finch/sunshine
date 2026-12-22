@@ -72,7 +72,13 @@ export function drill(prepare: (d: Drill) => Promise<void> = async () => {}): Dr
   afterEach(async (t) => {
     if (t.task.result?.state !== "fail") return;
     await d.shot(d.owner, "failed");
-    console.log(d.owner.page.url(), d.owner.errors.slice(-5), d.s.log("engine").slice(-3000));
+    const page = await d.owner.page.locator("body").ariaSnapshot();
+    console.log(
+      page.slice(0, 6000),
+      d.owner.page.url(),
+      d.owner.errors.slice(-5),
+      d.s.log("engine").slice(-3000),
+    );
   });
   afterAll(async () => {
     const unexpected = d.people

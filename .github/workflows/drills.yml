@@ -64,7 +64,7 @@ jobs:
       - run: pnpm --filter @sunshine/e2e exec playwright install --with-deps chromium
       # The engine confines package code, which takes root, as on its own machine. Without a list
       # every drill runs.
-      - run: sudo -E env "PATH=$PATH" "HOME=$HOME" pnpm --filter @sunshine/e2e test $FILES
+      - run: sudo -E env "PATH=$PATH" "HOME=$HOME" "SHOTS=$SHOTS" pnpm --filter @sunshine/e2e test $FILES
         env:
           FILES: ${{ needs.which.outputs.files }}
           SHOTS: /tmp/shots
