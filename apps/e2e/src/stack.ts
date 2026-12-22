@@ -34,12 +34,12 @@ export const TRADE_KEY = {
 
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
-async function until(what: () => Promise<boolean>, name: string): Promise<void> {
+async function until(what: () => Promise<boolean>, name: string, log: () => string): Promise<void> {
   for (let i = 0; i < 300; i++) {
     if (await what().catch(() => false)) return;
     await wait(200);
   }
-  throw new Error(`${name} did not come up`);
+  throw new Error(`${name} did not come up:\n${log().slice(-3000)}`);
 }
 
 export class Stack {
@@ -147,12 +147,13 @@ export class Stack {
       "apps/engine",
     );
     const up = (port: number, path: string) => async () =>
-      (await fetch(`http://127.0.0.1:${port}${path}`)).ok;
-    await until(up(PORTS.console, "/api/me"), "the Worker");
-    await until(up(PORTS.sign, "/"), "the signing page");
+      (await fetch(`http://127.0.0.1:${port}${path}`, { signal: AbortSignal.timeout(5000) })).ok;
+    await until(up(PORTS.console, "/api/me"), "the Worker", () => this.log("api"));
+    await until(up(PORTS.sign, "/"), "the signing page", () => this.log("sign"));
     await until(
       up(PORTS.okx, "/api/v5/market/index-tickers?instId=BTC-USD"),
       "the stand-in for OKX",
+      () => this.log("okx"),
     );
   }
 
