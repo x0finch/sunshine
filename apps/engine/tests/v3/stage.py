@@ -199,6 +199,8 @@ class Stage:
                 "telegram_url": self.okx.url,
                 "telegram_token": "bot-token",
                 "telegram_chat": "1",
+                # Confining takes root; the test of the confinement itself always has it.
+                "unconfined": os.getuid() != 0,
             }
             | config
         )

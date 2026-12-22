@@ -44,7 +44,7 @@ jobs:
       - name: pytest (shard ${{ matrix.shard }})
         run: |
           slow='test_a_restart_while_its_open_waits_for_approval_cancels_it_before_deciding_again'
-          uv run pytest --collect-only -q --ignore=tests/v3 | grep '::' | grep -v "::$slow\$" \
+          uv run pytest --collect-only -q | grep '::' | grep -v "::$slow\$" \
             | awk -v k=${{ matrix.shard }} '(NR - 1) % 8 == k' > shard.txt
           test -s shard.txt
           tr '\n' '\0' < shard.txt | xargs -0 uv run pytest -q
@@ -92,6 +92,8 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @sunshine/web build
+      - run: pnpm --filter @sunshine/shared test
+      - run: pnpm --filter @sunshine/api test
       - run: pnpm --filter @sunshine/console build
       - run: pnpm --filter @sunshine/api build
 

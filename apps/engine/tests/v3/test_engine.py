@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -26,6 +29,13 @@ async def said(s: Stage, code: str) -> str:
 
 
 def test_package_code_reaches_nothing_but_its_own(tmp_path: Path) -> None:
+    if os.getuid() != 0:
+        # Never skipped: run again by itself as root, which confining takes.
+        name = "tests/v3/test_engine.py::test_package_code_reaches_nothing_but_its_own"
+        again = ["sudo", "-n", "-E", sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"]
+        subprocess.run([*again, name], check=True)
+        return
+
     async def scene(s: Stage) -> None:
         await s.trading()
         assert "unreachable" in await said(
