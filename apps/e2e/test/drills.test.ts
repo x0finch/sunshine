@@ -330,8 +330,9 @@ it("the console goes on a home screen, and comes back from it as the version las
   const { errors } = await cdp.send("Page.getAppManifest");
   expect(errors).toEqual([]);
   const { installabilityErrors } = await cdp.send("Page.getInstallabilityErrors");
-  // The drills' browser is a private window, which is all that stands in the way.
-  expect(installabilityErrors.map((e) => e.errorId)).toEqual(["in-incognito"]);
+  // The drills use a private window, which some builds of Chromium name as the one obstacle.
+  const inTheWay = installabilityErrors.map((e) => e.errorId).filter((e) => e !== "in-incognito");
+  expect(inTheWay).toEqual([]);
 
   // A mark of this very page: it is gone once the page was loaded anew.
   const comeBack = () =>
