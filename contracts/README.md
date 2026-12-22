@@ -23,6 +23,14 @@ Every reader runs them in code: `arb.items.contracts` and `apps/signer/src/contr
 vector such a rule refuses is marked `"by": "code"`; one a reader refuses from what it already
 holds is marked `"by": "held"`.
 
+## State machines
+
+`machines/` holds one file per state machine of v3 (`schemas/machine.schema.json`). For an event,
+the first transition that names the state and whose guard holds is taken; one without `to` stays
+where it is; an event with no transition changes nothing and is logged. `label` is what the
+console shows. `apps/engine/tests/test_machines.py` refuses a state nothing reaches, a dead end
+and a transition that can never be taken.
+
 ## Vectors
 
 Every implementation's tests reproduce every case in `vectors/`. After a schema change, rebuild

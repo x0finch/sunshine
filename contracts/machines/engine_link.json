@@ -1,0 +1,34 @@
+{
+  "description": "Whether the frontend hears from the engine.",
+  "owner": "frontend",
+  "scope": "one for the engine",
+  "initial": "offline",
+  "states": {
+    "offline": {
+      "label": "离线",
+      "meaning": "No heartbeat; what is shown is old."
+    },
+    "online": {
+      "label": "在线",
+      "meaning": "Heartbeats arrive."
+    }
+  },
+  "events": {
+    "HEARTBEAT": "The engine reported.",
+    "BEAT_LOST": "No heartbeat for too long."
+  },
+  "transitions": [
+    {
+      "from": ["offline"],
+      "on": "HEARTBEAT",
+      "to": "online",
+      "do": ["show_recovered"]
+    },
+    {
+      "from": ["online"],
+      "on": "BEAT_LOST",
+      "to": "offline",
+      "do": ["show_age_of_data"]
+    }
+  ]
+}

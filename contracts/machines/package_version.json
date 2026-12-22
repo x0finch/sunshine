@@ -1,0 +1,114 @@
+{
+  "description": "Where one version of a strategy or venue package stands. A version's content never changes; exactly one version of a package is current.",
+  "owner": "engine",
+  "scope": "one per submitted version",
+  "initial": "submitted",
+  "states": {
+    "submitted": {
+      "label": "待审核",
+      "meaning": "An agent submitted it."
+    },
+    "demo": {
+      "label": "模拟盘中",
+      "meaning": "A venue package on demo trading."
+    },
+    "current": {
+      "label": "使用中",
+      "meaning": "The version in use."
+    },
+    "retired": {
+      "label": "已停用",
+      "meaning": "It was current once; the owner may roll back to it."
+    },
+    "rejected": {
+      "label": "已拒绝",
+      "meaning": "The owner rejected it.",
+      "final": true
+    },
+    "closed": {
+      "label": "已被取代",
+      "meaning": "A newer version arrived before it was used.",
+      "final": true
+    },
+    "banned": {
+      "label": "已禁用",
+      "meaning": "The owner ruled out going back to it.",
+      "final": true
+    }
+  },
+  "events": {
+    "APPROVED": "The owner approved it with a passkey.",
+    "DEMO_PASSED": "The owner accepted its demo trading.",
+    "REJECTED": "The owner rejected it.",
+    "NEWER_SUBMITTED": "The agent submitted a newer version.",
+    "OTHER_CURRENT": "Another version of the package became current.",
+    "ROLL_BACK": "The owner chose to go back to it.",
+    "BANNED": "The owner banned it."
+  },
+  "transitions": [
+    {
+      "from": ["submitted"],
+      "on": "APPROVED",
+      "when": "venue_package",
+      "to": "demo",
+      "do": ["allow_demo"]
+    },
+    {
+      "from": ["submitted"],
+      "on": "APPROVED",
+      "when": "state_maps",
+      "to": "current",
+      "do": ["retire_current", "switch_run"]
+    },
+    {
+      "from": ["submitted"],
+      "on": "APPROVED",
+      "do": ["tell_owner_missing_state"]
+    },
+    {
+      "from": ["demo"],
+      "on": "DEMO_PASSED",
+      "to": "current",
+      "do": ["retire_current", "allow_live"]
+    },
+    {
+      "from": ["submitted", "demo"],
+      "on": "REJECTED",
+      "to": "rejected",
+      "do": ["tell_agent"]
+    },
+    {
+      "from": ["submitted"],
+      "on": "NEWER_SUBMITTED",
+      "to": "closed"
+    },
+    {
+      "from": ["demo"],
+      "on": "OTHER_CURRENT",
+      "to": "closed"
+    },
+    {
+      "from": ["current"],
+      "on": "OTHER_CURRENT",
+      "to": "retired",
+      "do": ["withdraw_unsigned_orders"]
+    },
+    {
+      "from": ["retired"],
+      "on": "ROLL_BACK",
+      "when": "state_maps",
+      "to": "current",
+      "do": ["retire_current", "switch_run"]
+    },
+    {
+      "from": ["retired"],
+      "on": "ROLL_BACK",
+      "do": ["tell_owner_missing_state"]
+    },
+    {
+      "from": ["retired"],
+      "on": "BANNED",
+      "to": "banned"
+    }
+  ]
+}

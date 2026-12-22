@@ -1,0 +1,79 @@
+{
+  "description": "The platform's own question before a command leaves the page. A strategy's page cannot skip it.",
+  "owner": "frontend",
+  "scope": "one per button press",
+  "initial": "asking",
+  "states": {
+    "asking": {
+      "label": "待确认",
+      "meaning": "The old and the new value are shown."
+    },
+    "signing": {
+      "label": "签名中",
+      "meaning": "The passkey prompt is open."
+    },
+    "sending": {
+      "label": "等引擎收到",
+      "meaning": "Signed and handed over."
+    },
+    "delivered": {
+      "label": "已送达",
+      "meaning": "The engine has it; its own machine goes on.",
+      "final": true
+    },
+    "canceled": {
+      "label": "已取消",
+      "meaning": "The owner closed it.",
+      "final": true
+    },
+    "undelivered": {
+      "label": "没送到",
+      "meaning": "Its deadline passed first; nothing changed.",
+      "final": true
+    }
+  },
+  "events": {
+    "CONFIRM": "The owner pressed confirm.",
+    "CANCEL": "The owner closed the dialog.",
+    "SIGNED": "The passkey signed.",
+    "SIGN_FAILED": "The passkey prompt was cancelled or failed.",
+    "RECEIVED": "The engine reported the command.",
+    "EXPIRED": "The command's deadline passed."
+  },
+  "transitions": [
+    {
+      "from": ["asking"],
+      "on": "CONFIRM",
+      "to": "signing",
+      "do": ["ask_passkey"]
+    },
+    {
+      "from": ["asking"],
+      "on": "CANCEL",
+      "to": "canceled"
+    },
+    {
+      "from": ["signing"],
+      "on": "SIGNED",
+      "to": "sending",
+      "do": ["hand_over"]
+    },
+    {
+      "from": ["signing"],
+      "on": "SIGN_FAILED",
+      "to": "asking",
+      "do": ["show_why"]
+    },
+    {
+      "from": ["sending"],
+      "on": "RECEIVED",
+      "to": "delivered"
+    },
+    {
+      "from": ["sending"],
+      "on": "EXPIRED",
+      "to": "undelivered",
+      "do": ["show_nothing_changed"]
+    }
+  ]
+}

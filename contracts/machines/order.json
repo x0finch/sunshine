@@ -1,0 +1,160 @@
+{
+  "description": "What became of an order a strategy proposed. No transition leads from sent or checking back to recorded, so nothing is ever resent without a new signature.",
+  "owner": "engine",
+  "scope": "one per proposal",
+  "initial": "waiting",
+  "states": {
+    "waiting": {
+      "label": "待签名",
+      "meaning": "Proposed; the owner has not signed."
+    },
+    "recorded": {
+      "label": "准备发送",
+      "meaning": "The signed request passed every check and is stored; its maximum loss is reserved. It may or may not have left."
+    },
+    "sent": {
+      "label": "已发出",
+      "meaning": "The request left the engine; the venue has not given a final answer."
+    },
+    "checking": {
+      "label": "查询中",
+      "meaning": "It is not known whether the venue has the order. The engine only asks; it never sends."
+    },
+    "resign": {
+      "label": "需要重签",
+      "meaning": "The last signed request is certain never to fill; a new signature may follow."
+    },
+    "filled": {
+      "label": "已成交",
+      "meaning": "The venue reports a fill, in part or in full.",
+      "final": true
+    },
+    "unfilled": {
+      "label": "未成交",
+      "meaning": "The venue ended or refused the order without a fill.",
+      "final": true
+    },
+    "rejected": {
+      "label": "已拒绝",
+      "meaning": "The owner rejected it.",
+      "final": true
+    },
+    "void": {
+      "label": "已作废",
+      "meaning": "It expired or was withdrawn before it was sent.",
+      "final": true
+    }
+  },
+  "events": {
+    "SIGNED": "A signed request arrived.",
+    "REJECTED": "The owner rejected the proposal.",
+    "EXPIRED": "The proposal's own deadline passed.",
+    "WITHDRAWN": "The strategy, a pause, a parameter change or a version switch took it back.",
+    "SEND_DONE": "The request was handed to the network.",
+    "RESTARTED": "The engine started and found the order in this state.",
+    "STOPPED": "The emergency stop was pressed.",
+    "NO_ANSWER": "The venue did not answer in time.",
+    "FILL_FOUND": "The venue reports a fill.",
+    "CANCEL_FOUND": "The venue reports the order ended without a fill.",
+    "REFUSED": "The venue refused the request.",
+    "NOT_FOUND": "The venue does not know the order.",
+    "QUERY_FAILED": "The venue could not be asked."
+  },
+  "transitions": [
+    {
+      "from": ["waiting", "resign"],
+      "on": "SIGNED",
+      "when": "acceptable",
+      "to": "recorded",
+      "do": ["reserve_limit", "store_request", "send_request"]
+    },
+    {
+      "from": ["waiting", "resign"],
+      "on": "SIGNED",
+      "do": ["tell_owner_why"]
+    },
+    {
+      "from": ["waiting", "resign"],
+      "on": "REJECTED",
+      "to": "rejected",
+      "do": ["tell_strategy"]
+    },
+    {
+      "from": ["waiting", "resign"],
+      "on": "EXPIRED",
+      "to": "void",
+      "do": ["tell_strategy"]
+    },
+    {
+      "from": ["waiting", "resign"],
+      "on": "WITHDRAWN",
+      "to": "void",
+      "do": ["tell_strategy"]
+    },
+    {
+      "from": ["recorded"],
+      "on": "SEND_DONE",
+      "to": "sent"
+    },
+    {
+      "from": ["recorded"],
+      "on": "STOPPED",
+      "to": "checking",
+      "do": ["query_venue"]
+    },
+    {
+      "from": ["recorded", "sent", "checking"],
+      "on": "RESTARTED",
+      "to": "checking",
+      "do": ["query_venue"]
+    },
+    {
+      "from": ["sent"],
+      "on": "NO_ANSWER",
+      "to": "checking",
+      "do": ["query_venue"]
+    },
+    {
+      "from": ["sent", "checking"],
+      "on": "FILL_FOUND",
+      "to": "filled",
+      "do": ["record_fill", "notify", "tell_strategy"]
+    },
+    {
+      "from": ["sent", "checking"],
+      "on": "CANCEL_FOUND",
+      "to": "unfilled",
+      "do": ["release_limit", "notify", "tell_strategy"]
+    },
+    {
+      "from": ["sent"],
+      "on": "REFUSED",
+      "when": "signature_expired",
+      "to": "resign",
+      "do": ["release_limit", "ask_for_signature"]
+    },
+    {
+      "from": ["sent"],
+      "on": "REFUSED",
+      "to": "unfilled",
+      "do": ["release_limit", "notify", "tell_strategy"]
+    },
+    {
+      "from": ["checking"],
+      "on": "NOT_FOUND",
+      "when": "request_window_closed",
+      "to": "resign",
+      "do": ["release_limit", "ask_for_signature"]
+    },
+    {
+      "from": ["checking"],
+      "on": "NOT_FOUND",
+      "do": ["query_later"]
+    },
+    {
+      "from": ["checking"],
+      "on": "QUERY_FAILED",
+      "do": ["query_later"]
+    }
+  ]
+}
