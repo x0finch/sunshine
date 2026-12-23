@@ -119,11 +119,11 @@ export class Person {
     await this.page.waitForURL("**/setup**");
     await this.page.getByLabel("设置码").fill(s.setupCode);
     await this.press("创建管理员的通行密钥");
-    await this.sees("没有等你处理的");
-    await this.go("/people");
+    await this.page.waitForURL("**/connect");
+    await this.status("引擎还没有连接过");
     await this.page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
     await this.press("复制公钥");
-    await this.sees("填到引擎的 OWNER_KEYS");
+    await this.sees("已复制公钥");
     s.ownerKeys = await this.page.evaluate(() => navigator.clipboard.readText());
   }
   async addAgent(name: string): Promise<string> {

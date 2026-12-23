@@ -12,6 +12,8 @@ import type {
 export interface Board {
   link: { state: string; last_seen: string };
   engine: EngineRecord | null;
+  /** The engine has the public key of the owner's passkey, so it does what he signs. */
+  knows_owner: boolean;
   strategies: StrategyRecord[];
   orders: OrderRecord[];
   /** Orders signed and handed over that the engine has not answered for. */

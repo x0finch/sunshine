@@ -82,7 +82,11 @@ export class Stack {
   log = (name: string): string => readFileSync(join(this.dir, `${name}.log`), "utf8");
 
   build(): void {
-    execFileSync("pnpm", ["run", "build"], { cwd: join(ROOT, "apps/console"), stdio: "pipe" });
+    execFileSync("pnpm", ["run", "build"], {
+      cwd: join(ROOT, "apps/console"),
+      stdio: "pipe",
+      env: { ...process.env, VITE_REPO: "https://github.test/owner/repo" },
+    });
   }
 
   async start(): Promise<void> {

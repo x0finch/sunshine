@@ -124,6 +124,8 @@ export interface EngineRecord {
   /** P-256 public key the phone seals to, base64url of the uncompressed point. */
   seal_key: string;
   version: string;
+  /** Whose passkeys it takes orders from, by credential id; an older engine does not say. */
+  owner?: string[];
 }
 export interface Transition {
   machine: string;

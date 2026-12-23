@@ -11,6 +11,7 @@ function Setup() {
     <Door
       title="第一次设置"
       button="创建管理员的通行密钥"
+      to="/connect"
       go={() => register("setup")({ code: code.trim() })}
     >
       <Input

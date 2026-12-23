@@ -15,6 +15,29 @@ it("a wrong setup code or a wrong finger makes no owner, and nobody sets it up t
   await other.page.waitForURL("**/login**");
 });
 
+it("the owner is led to give the engine his public key, and sees when it knows him", async () => {
+  await d.owner.go("/connect");
+  await d.owner.status("引擎已经认出你");
+  await d.shot(d.owner, "phone-connected");
+  await d.owner.link("开始使用");
+  await d.owner.page.waitForURL("**/orders");
+  await d.s.kill("engine");
+  d.s.startEngine({ OWNER_KEYS: "[]" });
+  await d.owner.go("/orders");
+  await d.owner.press("引擎还不认识你");
+  await d.owner.page.waitForURL("**/connect");
+  await d.owner.status("引擎已连接，还不认识你");
+  expect(await d.owner.page.getByRole("link", { name: "开始使用" }).count()).toBe(0);
+  const at = (name: string) =>
+    d.owner.page.getByRole("link", { name, exact: true }).getAttribute("href");
+  expect(await at("打开 GitHub 环境")).toMatch(/owner\/repo\/settings\/environments$/);
+  expect(await at("打开发布")).toMatch(/owner\/repo\/actions\/workflows\/release\.yml$/);
+  await d.shot(d.owner, "phone-connect");
+  await d.s.kill("engine");
+  d.s.startEngine();
+  await d.owner.status("引擎已经认出你");
+});
+
 it("an agent's name is used once", async () => {
   await d.owner.go("/people");
   const add = d.owner.page.getByRole("dialog").getByRole("button", { name: "添加" });
@@ -57,7 +80,7 @@ it("a viewer sees the same and can do nothing", async () => {
     async () => (await fetch("/api/requests", { method: "POST", body: "{}" })).status,
   );
   expect(refused).toBe(403);
-  for (const closed of ["/keys", "/people"]) {
+  for (const closed of ["/keys", "/people", "/connect"]) {
     await viewer.go(closed);
     await viewer.page.waitForURL(`${CONSOLE}/`);
   }

@@ -54,14 +54,14 @@ export function Shell({ children }: { children: ReactNode }) {
       <Navigate to="/login" search={{ then: path }} replace />
     );
   const owner = me.data.role === "owner";
-  if (!owner && ["/people", "/keys"].includes(path)) return <Navigate to="/" replace />;
+  if (!owner && ["/people", "/keys", "/connect"].includes(path)) return <Navigate to="/" replace />;
   const review = [...(board?.versions ?? []), ...(board?.venues ?? [])].some(
     (v) => decodeURIComponent(path) === `/versions/${v.id}`,
   );
   const at: Place =
     path.startsWith("/orders") || review
       ? "/orders"
-      : ["/settings", "/keys", "/people"].includes(path)
+      : ["/settings", "/keys", "/people", "/connect"].includes(path)
         ? "/settings"
         : path === "/notices"
           ? "/notices"
@@ -69,7 +69,7 @@ export function Shell({ children }: { children: ReactNode }) {
   return (
     <div className="min-h-svh">
       {children}
-      <Whole owner={owner} />
+      {path !== "/connect" && <Whole owner={owner} />}
       <Bar at={at} />
     </div>
   );
@@ -79,6 +79,7 @@ export function Shell({ children }: { children: ReactNode }) {
 function Whole({ owner }: { owner: boolean }) {
   const { data, error } = useQuery(queries.board);
   const ask = useAsk();
+  const go = useNavigate();
   const [about, setAbout] = useState(false);
   const seen = data?.link.last_seen;
   const state =
@@ -92,6 +93,10 @@ function Whole({ owner }: { owner: boolean }) {
       </State>
     ) : error ? (
       <State icon={Radio}>连不上服务</State>
+    ) : owner && data && !data.knows_owner ? (
+      <State icon={Radio} onClick={() => void go({ to: "/connect" })}>
+        {data.engine ? "引擎还不认识你" : "引擎还没有连接过"}
+      </State>
     ) : data?.link.state === "offline" ? (
       <State icon={Radio} onClick={() => setAbout(true)}>
         {seen ? `引擎离线，${ago(seen)}连接过` : "引擎还没有连接过"}

@@ -10,6 +10,7 @@ import { toast } from "sonner";
 import { queries, useOwner } from "@/api";
 import { GlassMenu, GlassMenuContent, GlassMenuTrigger } from "@/glass/glass-menu";
 import { useAsk } from "@/parts/confirm";
+import { copy, ownerKeys } from "@/parts/copy";
 import {
   Beside,
   beside,
@@ -27,11 +28,6 @@ import { Do, Sheet } from "@/parts/sheet";
 
 export const Route = createFileRoute("/people")({ component: People });
 
-const copy = (text: string, done = "已复制") =>
-  navigator.clipboard.writeText(text).then(
-    () => toast.success(done),
-    () => toast.error("复制不了，请长按选中"),
-  );
 function Secret({ name, value }: { name: string; value: string }) {
   return (
     <div className="flex items-center gap-2 py-2 text-sm">
@@ -118,7 +114,6 @@ function People() {
       />
     );
   };
-  const keys = JSON.stringify(data.owner.keys.map((k) => ({ credential_id: k.id, spki: k.spki })));
   return (
     <Sub title="用户" back="/settings">
       <Label>管理员</Label>
@@ -128,7 +123,9 @@ function People() {
         right={
           <Quiet
             label="复制公钥"
-            onClick={() => void copy(keys, "已复制公钥。填到引擎的 OWNER_KEYS，它才认你的签名")}
+            onClick={() =>
+              void copy(ownerKeys(data), "已复制公钥。填到引擎的 OWNER_KEYS，它才认你的签名")
+            }
           >
             <Copy className="size-[1.125rem]" />
           </Quiet>
