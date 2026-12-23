@@ -23,12 +23,9 @@ for name in ("SETUP_CODE", "ENGINE_TOKEN"):
     if 0 < len(need(name)) < 32:
         problems.append(f"{name} 太短，用 openssl rand -hex 32 生成")
 
-domain = need("RP_ID")
 host = need("CONSOLE_HOST")
-if domain and host:
-    under = host == domain or host.endswith("." + domain)
-    if not re.fullmatch(r"[a-z0-9.-]+", host) or not under:
-        problems.append(f"CONSOLE_HOST 要是 {domain} 或它下面的一个主机名，不带 https://")
+if host and not re.fullmatch(r"[a-z0-9-]+(\.[a-z0-9-]+)+", host):
+    problems.append("CONSOLE_HOST 要是一个主机名，例如 sunshine.example.com，不带 https://")
 
 
 def fields(name, value, wanted):
