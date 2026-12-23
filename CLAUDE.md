@@ -168,8 +168,9 @@ pnpm install                                   install
 pnpm exec vp check                             format, lint, types (`--fix` to fix)
 pnpm --filter @sunshine/api test               the back end, on the real Workers runtime
 pnpm --filter @sunshine/e2e stack              everything locally, with a stand-in for OKX
-pnpm --filter @sunshine/e2e test [file]        the drills in a browser, as root: those a change needs, which
-                                               scripts/drills_for.ts names; a release runs all
+pnpm --filter @sunshine/e2e test [file]        the drills in a browser, as root; scripts/drills_for.ts names
+                                               those a change needs. No pull request runs them in
+                                               CI, by the owner's decision; a release runs all
 ```
 
 Front end: shadcn/ui's `base-vega` components on Base UI, floating controls of glass

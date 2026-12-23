@@ -1,51 +1,27 @@
 name: Drills
 
 # The whole of v3 in a browser: the Worker, the console and the engine as they
-# are deployed, with stand-ins for OKX and Telegram only. A pull request runs the drills of what it
-# changes (scripts/drills_for.ts); a release runs all of them.
+# are deployed, with stand-ins for OKX and Telegram only. A release runs all of them before
+# it asks for approval; a pull request runs none.
 on:
-  pull_request:
   workflow_call:
 
 permissions:
   contents: read
 
-concurrency:
-  group: drills-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
-
 jobs:
   which:
     runs-on: ubuntu-latest
     outputs:
-      run: ${{ steps.pick.outputs.run }}
-      files: ${{ steps.pick.outputs.files }}
+      files: ${{ steps.list.outputs.files }}
     steps:
       - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-node@v5
-        with:
-          node-version-file: .node-version
-          package-manager-cache: false
-      - id: pick
-        env:
-          EVENT: ${{ github.event_name }}
-          BASE: ${{ github.base_ref }}
-        run: |
-          set -euo pipefail
-          if [ "$EVENT" = pull_request ]; then
-            files=$(git diff --name-only "origin/$BASE...HEAD" | node scripts/drills_for.ts | xargs)
-          else
-            files=$(cd apps/e2e && ls test/*.test.ts | xargs)
-          fi
-          echo "Drills: ${files:-none}"
-          echo "files=$(jq -cn --arg f "$files" '$f | split(" ")')" >> "$GITHUB_OUTPUT"
-          echo "run=$([ -n "$files" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      - id: list
+        working-directory: apps/e2e
+        run: echo "files=$(ls test/*.test.ts | jq -Rnc '[inputs]')" >> "$GITHUB_OUTPUT"
 
   drills:
     needs: which
-    if: needs.which.outputs.run == 'true'
     # Each file on a machine of its own, all at once.
     strategy:
       fail-fast: false
