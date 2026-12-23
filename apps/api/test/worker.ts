@@ -16,6 +16,8 @@ import { SoftPasskey } from "../../../packages/shared/test/passkey.ts";
 export const ORIGIN = "https://console.sunshine.test";
 const CODE = "the-code-a-human-typed-once-000000";
 export const ENGINE = "the-engine-credential-0000000000000";
+export const SETUP_HASH = await secretHash(CODE);
+export const ENGINE_HASH = await secretHash(ENGINE);
 const at = (path: string) => fileURLToPath(new URL(path, import.meta.url).href);
 
 export async function start() {
@@ -44,8 +46,8 @@ export async function start() {
             DB: { type: "d1" },
             RP_ID: text("sunshine.test"),
             ORIGIN: text(ORIGIN),
-            SETUP_HASH: text(await secretHash(CODE)),
-            ENGINE_HASH: text(await secretHash(ENGINE)),
+            SETUP_HASH: text(SETUP_HASH),
+            ENGINE_HASH: text(ENGINE_HASH),
           },
         },
       },

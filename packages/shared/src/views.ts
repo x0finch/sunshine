@@ -31,11 +31,13 @@ export interface Series {
   value: number[];
 }
 
+/** By name, what a strategy's charts draw. */
+export type Metrics = Record<string, Series>;
+
 export interface StrategyPage {
   strategy: StrategyRecord | null;
   manifest: Manifest | null;
   page: PageSpec | null;
-  metrics: Record<string, Series>;
   versions: (VersionRecord & { type: string })[];
   steps: Transition[];
   switches: { at: string; version: string }[];

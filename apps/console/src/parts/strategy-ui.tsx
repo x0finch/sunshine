@@ -11,7 +11,7 @@ import {
   type Param,
   type StrategyManifest,
 } from "@sunshine/shared/package";
-import type { StrategyPage } from "@sunshine/shared/views";
+import type { Metrics, StrategyPage } from "@sunshine/shared/views";
 import { defineCatalog, type Spec } from "@json-render/core";
 import { defineRegistry, JSONUIProvider, Renderer } from "@json-render/react";
 import { schema } from "@json-render/react/schema";
@@ -24,6 +24,7 @@ import { Label, Pick, Warn } from "./frame";
 type Value = string | number;
 interface Given {
   data: StrategyPage;
+  metrics: Metrics;
   manifest: StrategyManifest;
   command: (name: string) => void;
   change: (param: string, value: Value) => void;
@@ -265,8 +266,8 @@ const day = (at: string | number) => {
 };
 
 function Line({ metric, unit }: { metric: string; unit: string }) {
-  const { data, days, setDays } = useGiven();
-  const s = data.metrics[metric];
+  const { data, metrics, days, setDays } = useGiven();
+  const s = metrics[metric];
   if (!s?.at.length) return <Quiet>还没有数据</Quiet>;
   const version = (at: number) => {
     const from = data.switches.findLast((x) => Date.parse(x.at) <= at) ?? data.switches[0];

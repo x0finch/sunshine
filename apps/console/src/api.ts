@@ -4,6 +4,7 @@ import type {
   OrderPage,
   Funds,
   People,
+  Metrics,
   StrategyPage,
   VersionPage,
 } from "@sunshine/shared/views";
@@ -77,7 +78,14 @@ export const queries = {
   orders: (strategy?: string) =>
     get<OrderRecord[]>(strategy ? `orders?strategy=${encodeURIComponent(strategy)}` : "orders"),
   order: (id: string) => get<OrderPage>("orders", id),
-  strategy: (id: string, days: number) => get<StrategyPage>("strategies", `${id}?days=${days}`),
+  strategy: (id: string) => get<StrategyPage>("strategies", id),
+  // One point an hour, looked for among all of them: nothing to ask for every three seconds.
+  metrics: (id: string, days: number) =>
+    queryOptions({
+      ...get<Metrics>("strategies", id, `metrics?days=${days}`),
+      refetchInterval: 300_000,
+      staleTime: 30_000,
+    }),
   reviewed: get<Board["versions"]>("versions"),
   version: (id: string) => get<VersionPage>("versions", encodeURIComponent(id)),
   notices: get<NoticeRecord[]>("notices"),

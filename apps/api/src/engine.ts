@@ -1,9 +1,11 @@
 import type { SyncAnswer, SyncBody } from "@sunshine/shared/records";
 import { iso, Refusal, type Env } from "./env.ts";
 import { finish } from "./requests.ts";
-import { move, sweep } from "./state.ts";
+import { BEAT_MS, move, sweep } from "./state.ts";
 
 export const MAX_SYNC_BYTES = 1_000_000;
+/** No further package goes into an answer that already holds this much; the next call brings it. */
+const PACKAGE_CHARACTERS = 100_000;
 
 /**
  * The engine's one call: what happened there, for what was asked here. Sent again after a lost
@@ -60,7 +62,7 @@ export async function sync(env: Env, text: string): Promise<SyncAnswer> {
         .prepare(
           `INSERT INTO metrics SELECT ${f("strategy")}, ${f("name")}, strftime('%Y-%m-%dT%H:00:00.000Z', ${f("at")}), ${f("value")}
            ${from} = 'metric' ORDER BY j.value ->> '$.rev'
-           ON CONFLICT DO UPDATE SET value = excluded.value`,
+           ON CONFLICT DO UPDATE SET value = excluded.value WHERE excluded.value != value`,
         )
         .bind(list),
       db
@@ -72,21 +74,29 @@ export async function sync(env: Env, text: string): Promise<SyncAnswer> {
     for (const u of body.uploads)
       if (u.kind === "answer") await finish(env, u.data.id, u.data.ok, u.data.text);
   }
-  await db.prepare("UPDATE engine_link SET last_seen = ? WHERE id = 'engine'").bind(iso()).run();
+  // D1 counts every row written, and the engine calls every second or two.
+  await db
+    .prepare("UPDATE engine_link SET last_seen = ?1 WHERE id = 'engine' AND last_seen < ?2")
+    .bind(iso(), iso(Date.now() - BEAT_MS / 3))
+    .run();
   if ((await db.prepare("SELECT state FROM engine_link").first<string>("state")) === "offline")
     await move(db, "engine_link", "engine", "HEARTBEAT");
   await sweep(db);
+  // A few requests at a time, for each answer is stored with several questions of its own. A stop
+  // goes before whatever else waits.
   const [requests, packages] = await db.batch<Record<string, string | null>>([
     db
       .prepare(
-        "SELECT request, assertion, sealed FROM requests WHERE state = 'waiting' AND deadline > ? ORDER BY created_at LIMIT 20",
+        "SELECT request, assertion, sealed FROM requests WHERE state = 'waiting' AND deadline > ? ORDER BY kind = 'stop' DESC, created_at LIMIT 5",
       )
       .bind(iso()),
     db
       .prepare(
-        "SELECT seq, id, package, n, hash, author, base, note, created_at, files FROM versions WHERE seq > ? ORDER BY seq LIMIT 5",
+        `SELECT seq, id, package, n, hash, author, base, note, created_at, files FROM (
+           SELECT *, SUM(length(files)) OVER (ORDER BY seq) - length(files) before
+           FROM (SELECT * FROM versions WHERE seq > ?1 ORDER BY seq LIMIT 5)) WHERE before < ?2`,
       )
-      .bind(body.after),
+      .bind(body.after, PACKAGE_CHARACTERS),
   ]);
   const read = (v: string | null | undefined): unknown => (v == null ? null : JSON.parse(v));
   return {

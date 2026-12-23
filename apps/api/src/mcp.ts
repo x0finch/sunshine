@@ -1,4 +1,9 @@
-import { createMcpHandler, McpServer, type CallToolResult } from "@modelcontextprotocol/server";
+import {
+  createMcpHandler,
+  McpServer,
+  preloadSchemas,
+  type CallToolResult,
+} from "@modelcontextprotocol/server";
 import { hashOf, hex } from "@sunshine/shared/bytes";
 import { initial } from "@sunshine/shared/machine";
 import { readPackage } from "@sunshine/shared/package";
@@ -133,7 +138,10 @@ export const TOOLS = {
     title: "Read a strategy",
     text: "One strategy: its page, metrics, versions and history.",
     input: { strategy, days: z.int().min(1).max(90).default(7) },
-    run: async (a, env) => reads.strategy(env, a.strategy, a.days),
+    run: async (a, env) => ({
+      ...(await reads.strategy(env, a.strategy)),
+      metrics: await reads.metrics(env, a.strategy, a.days),
+    }),
   }),
   read_version: tool({
     roles: ["agent"],
@@ -197,6 +205,11 @@ export const TOOLS = {
   }),
 };
 
+// Made once and not in every request.
+const INPUTS: Record<string, z.ZodObject> = Object.fromEntries(
+  Object.entries(TOOLS).map(([name, t]) => [name, z.object(t.input)]),
+);
+
 export async function mcp(request: Request, env: Env, who: Caller): Promise<Response> {
   const handler = createMcpHandler(
     () => {
@@ -214,7 +227,7 @@ export async function mcp(request: Request, env: Env, who: Caller): Promise<Resp
           {
             title: t.title,
             description: t.text,
-            inputSchema: z.object(t.input),
+            inputSchema: INPUTS[name]!,
             annotations: {
               readOnlyHint: name !== "submit_package" && name !== "tell_strategy",
               destructiveHint: false,
@@ -242,3 +255,7 @@ export async function mcp(request: Request, env: Env, who: Caller): Promise<Resp
   );
   return handler.fetch(request);
 }
+
+// Otherwise the SDK builds its checks in the first request, at more CPU than the free plan allows
+// one. Starting up has a second of its own.
+preloadSchemas();

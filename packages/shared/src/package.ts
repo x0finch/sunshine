@@ -184,7 +184,7 @@ export function inRange(p: Param, v: unknown): boolean {
 }
 
 const CODE = { strategy: "strategy.py", venue: "venue.py" } as const;
-export const MAX_PACKAGE_BYTES = 256 * 1024;
+export const MAX_PACKAGE_BYTES = 128 * 1024;
 
 /** The files of a package read and checked; every problem at once, so an agent fixes them in one go. */
 export function readPackage(
@@ -192,7 +192,7 @@ export function readPackage(
 ): { ok: true; manifest: Manifest } | { ok: false; problems: string[] } {
   const no = (...problems: string[]) => ({ ok: false as const, problems });
   if (Object.values(files).reduce((n, f) => n + f.length, 0) > MAX_PACKAGE_BYTES)
-    return no("larger than 256 KB");
+    return no("larger than 128 KB");
   const parse = (name: string): unknown => {
     const source = files[name];
     if (source === undefined) throw new Error(`${name} is missing`);

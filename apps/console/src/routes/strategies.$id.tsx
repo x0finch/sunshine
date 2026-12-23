@@ -51,10 +51,8 @@ function Strategy() {
   const { id } = Route.useParams();
   const { tab } = Route.useSearch();
   const [days, setDays] = useState(30);
-  const { data, error } = useQuery({
-    ...queries.strategy(id, days),
-    placeholderData: keepPreviousData,
-  });
+  const { data, error } = useQuery(queries.strategy(id));
+  const figures = useQuery({ ...queries.metrics(id, days), placeholderData: keepPreviousData });
   const board = useQuery(queries.board).data;
   const owner = useOwner();
   const ask = useAsk();
@@ -85,7 +83,7 @@ function Strategy() {
     });
   };
   if (error && !data) return <Failed error={error} />;
-  if (!data || !manifest) return <Loading title="策略" back="/" />;
+  if (!data || !manifest || figures.isPending) return <Loading title="策略" back="/" />;
   const s = data.strategy;
   const paused = s?.state === "running" && standing(s, isStopped(board)) === "paused";
   const to = (which?: "versions" | "logs" | "keys") =>
@@ -177,6 +175,7 @@ function Strategy() {
         {s && data.page ? (
           <StrategyUI
             data={data}
+            metrics={figures.data ?? {}}
             manifest={manifest}
             command={command}
             change={change}
