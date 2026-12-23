@@ -8,7 +8,8 @@ name: Release
 #   secrets
 #     CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID   may edit Workers, D1 and the zone's routes
 #     FLY_API_TOKEN     `fly tokens create org`: the first run makes the app
-#     SETUP_CODE        `openssl rand -hex 32`; typed once on the console, so keep it
+#     SETUP_CODE        any password; typed once on the console and worth nothing after that, so
+#                       make the passkey as soon as the first release is up
 #     ENGINE_TOKEN      `openssl rand -hex 32`; nobody types it
 #     TELEGRAM_TOKEN    the bot's
 #     HEARTBEAT_URL     optional: a dead-man's switch such as healthchecks.io

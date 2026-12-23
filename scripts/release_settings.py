@@ -19,9 +19,9 @@ def need(name):
 for name in ("CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "FLY_API_TOKEN", "TELEGRAM_TOKEN"):
     need(name)
 need("TELEGRAM_CHAT")
-for name in ("SETUP_CODE", "ENGINE_TOKEN"):
-    if 0 < len(need(name)) < 32:
-        problems.append(f"{name} 太短，用 openssl rand -hex 32 生成")
+need("SETUP_CODE")
+if 0 < len(need("ENGINE_TOKEN")) < 32:
+    problems.append("ENGINE_TOKEN 太短，用 openssl rand -hex 32 生成")
 
 host = need("CONSOLE_HOST")
 if host and not re.fullmatch(r"[a-z0-9-]+(\.[a-z0-9-]+)+", host):
