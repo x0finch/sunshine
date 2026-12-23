@@ -1,10 +1,10 @@
-# The v3 engine: one machine only, two would each send what is signed. A name of its own, so the
-# engine of v2 goes on until a human takes it down.
+# The engine: one machine only, two would each send what is signed. The app was v2's, which is
+# given up.
 #
-# The Release workflow makes the app, its volume and its fixed outgoing address, and sets its
-# secrets from the GitHub environment.
+# The Release workflow makes its volume and its fixed outgoing address, and sets its secrets from
+# the GitHub environment.
 # A new volume is a new engine: it has no memory of what it sent. Restore a snapshot instead.
-app = "sunshine-engine-v3"
+app = "sunshine-engine"
 primary_region = "sin"
 kill_signal = "SIGTERM"
 kill_timeout = 30
