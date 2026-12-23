@@ -1,6 +1,7 @@
 import { Input } from "@sunshine/kit/input";
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
+import { afterSetup } from "@/parts/connect";
 import { Door, register } from "@/parts/door";
 
 export const Route = createFileRoute("/setup")({ component: Setup });
@@ -11,8 +12,10 @@ function Setup() {
     <Door
       title="第一次设置"
       button="创建管理员的通行密钥"
-      to="/connect"
-      go={() => register("setup")({ code: code.trim() })}
+      go={async () => {
+        await register("setup")({ code: code.trim() });
+        afterSetup.yes = true;
+      }}
     >
       <Input
         id="code"

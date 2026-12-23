@@ -24,7 +24,7 @@ const NEEDS: [RegExp, string[]][] = [
     ["strategies", "app"],
   ],
   [
-    /^apps\/console\/src\/(routes\/(people|login|setup|invite|connect)|parts\/(door|copy))/,
+    /^apps\/console\/src\/(routes\/(people|login|setup|invite)|parts\/(door|copy|connect))/,
     ["people", "app"],
   ],
   [/^apps\/console\/src\/(routes\/(index|notices|settings)|parts\/(fresh|seen)|glass\/)/, ["app"]],

@@ -1,14 +1,15 @@
 import { Button } from "@sunshine/kit/button";
 import { useQuery } from "@tanstack/react-query";
 import { Navigate, useNavigate, useRouterState } from "@tanstack/react-router";
-import { Bell, CircleStop, House, Inbox, Radio, Settings } from "lucide-react";
+import { Bell, CircleStop, House, Inbox, KeyRound, Radio, Settings } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { queries } from "@/api";
 import { LiquidBar } from "@/liquid/bar";
 import { ago } from "@/words";
 import { About } from "./about";
+import { afterSetup, ConnectEngine } from "./connect";
 import { LIFT, useAsk } from "./confirm";
-import { State, toDo } from "./frame";
+import { Act, State, toDo } from "./frame";
 import { useNewVersion } from "./fresh";
 import { useSeen } from "./seen";
 
@@ -54,14 +55,14 @@ export function Shell({ children }: { children: ReactNode }) {
       <Navigate to="/login" search={{ then: path }} replace />
     );
   const owner = me.data.role === "owner";
-  if (!owner && ["/people", "/keys", "/connect"].includes(path)) return <Navigate to="/" replace />;
+  if (!owner && ["/people", "/keys"].includes(path)) return <Navigate to="/" replace />;
   const review = [...(board?.versions ?? []), ...(board?.venues ?? [])].some(
     (v) => decodeURIComponent(path) === `/versions/${v.id}`,
   );
   const at: Place =
     path.startsWith("/orders") || review
       ? "/orders"
-      : ["/settings", "/keys", "/people", "/connect"].includes(path)
+      : ["/settings", "/keys", "/people"].includes(path)
         ? "/settings"
         : path === "/notices"
           ? "/notices"
@@ -69,7 +70,7 @@ export function Shell({ children }: { children: ReactNode }) {
   return (
     <div className="min-h-svh">
       {children}
-      {path !== "/connect" && <Whole owner={owner} />}
+      <Whole owner={owner} />
       <Bar at={at} />
     </div>
   );
@@ -79,7 +80,13 @@ export function Shell({ children }: { children: ReactNode }) {
 function Whole({ owner }: { owner: boolean }) {
   const { data, error } = useQuery(queries.board);
   const ask = useAsk();
-  const go = useNavigate();
+  const [connect, setConnect] = useState<"first" | "again" | null>(null);
+  useEffect(() => {
+    if (!afterSetup.yes) return;
+    afterSetup.yes = false;
+    // oxlint-disable-next-line react/set-state-in-effect
+    setConnect("first");
+  }, []);
   const [about, setAbout] = useState(false);
   const seen = data?.link.last_seen;
   const state =
@@ -94,9 +101,9 @@ function Whole({ owner }: { owner: boolean }) {
     ) : error ? (
       <State icon={Radio}>连不上服务</State>
     ) : owner && data && !data.knows_owner ? (
-      <State icon={Radio} onClick={() => void go({ to: "/connect" })}>
-        {data.engine ? "引擎还不认识你" : "引擎还没有连接过"}
-      </State>
+      <Act whole icon={KeyRound} onClick={() => setConnect("again")}>
+        连接引擎
+      </Act>
     ) : data?.link.state === "offline" ? (
       <State icon={Radio} onClick={() => setAbout(true)}>
         {seen ? `引擎离线，${ago(seen)}连接过` : "引擎还没有连接过"}
@@ -105,6 +112,13 @@ function Whole({ owner }: { owner: boolean }) {
   return (
     <>
       {state}
+      {owner && (
+        <ConnectEngine
+          open={connect !== null}
+          first={connect === "first"}
+          onClose={() => setConnect(null)}
+        />
+      )}
       <About open={about} onClose={() => setAbout(false)} />
     </>
   );

@@ -85,7 +85,6 @@ export class Stack {
     execFileSync("pnpm", ["run", "build"], {
       cwd: join(ROOT, "apps/console"),
       stdio: "pipe",
-      env: { ...process.env, VITE_REPO: "https://github.test/owner/repo" },
     });
   }
 
