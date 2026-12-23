@@ -2,7 +2,6 @@ name: CI
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, labeled]
   push:
     branches: [main]
   workflow_call:
@@ -16,56 +15,6 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  test:
-    runs-on: ubuntu-latest
-    # The node tests each start a real NautilusTrader process: the suite runs in eight shards,
-    # each test going to shard (its position in the collection) mod 8, so the slow ones spread.
-    # The one test that takes over a minute by itself runs in its own job (`slow`).
-    strategy:
-      matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7]
-    # For tests/test_databases_pg.py, which is skipped without ITEM_STORE_TEST_URL.
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_HOST_AUTH_METHOD: trust
-        ports: ["5432:5432"]
-        options: --health-cmd pg_isready --health-interval 5s --health-retries 10
-    defaults:
-      run:
-        working-directory: apps/engine
-    steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.4.0
-        with:
-          version: "0.11.32"
-      - run: uv sync --frozen
-      - name: pytest (shard ${{ matrix.shard }})
-        run: |
-          slow='test_a_restart_while_its_open_waits_for_approval_cancels_it_before_deciding_again'
-          uv run pytest --collect-only -q | grep '::' | grep -v "::$slow\$" \
-            | awk -v k=${{ matrix.shard }} '(NR - 1) % 8 == k' > shard.txt
-          test -s shard.txt
-          tr '\n' '\0' < shard.txt | xargs -0 uv run pytest -q
-        env:
-          ITEM_STORE_TEST_URL: postgresql://postgres@localhost:5432/postgres
-
-  slow:
-    # A restarted seller node cancelling its waiting open and deciding again: over a minute by
-    # itself, and it needs no database. Its name here must match the one excluded above.
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: apps/engine
-    steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.4.0
-        with:
-          version: "0.11.32"
-      - run: uv sync --frozen
-      - run: uv run pytest -q "tests/test_hosted_seller.py::test_a_restart_while_its_open_waits_for_approval_cancels_it_before_deciding_again"
-
   check:
     # The same file a session runs before it stops (.claude/hooks/on-stop.sh).
     runs-on: ubuntu-latest
@@ -81,7 +30,7 @@ jobs:
           cache: pnpm
       - run: bash scripts/check.sh
 
-  build:
+  builds:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -91,56 +40,32 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @sunshine/web build
+      - run: pnpm --filter @sunshine/console build
+      - run: pnpm --filter @sunshine/api build
 
-  ts:
+  engine:
+    # As root, so every test runs package code confined, as the engine's own machine does.
     runs-on: ubuntu-latest
-    # The signer's unit tests run in two shards; the database tests in the second.
-    strategy:
-      matrix:
-        shard: [1, 2]
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_HOST_AUTH_METHOD: trust
-        ports: ["5432:5432"]
-        options: --health-cmd pg_isready --health-interval 5s --health-retries 10
+    defaults:
+      run:
+        working-directory: apps/engine
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v5
+      - uses: astral-sh/setup-uv@v10.4.0
         with:
-          node-version-file: .node-version
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @sunshine/signer test --shard=${{ matrix.shard }}/2
-      - if: matrix.shard == 2
-        run: pnpm --filter @sunshine/signer test:db
-        env:
-          ITEM_STORE_TEST_URL: postgresql://postgres@localhost:5432/postgres
-      - if: matrix.shard == 2
-        run: pnpm --filter @sunshine/web test:db
-        env:
-          WEB_TEST_URL: postgresql://postgres@localhost:5432/postgres
+          version: "0.11.32"
+      - run: uv sync --frozen
+      - run: sudo -E env "PATH=$PATH" uv run --frozen pytest -q -p no:cacheprovider
 
-  images:
-    # The deploy images must build; nothing is pushed.
+  image:
+    # The deploy image must build; nothing is pushed.
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        include:
-          - { dockerfile: apps/signer/Dockerfile, scope: signer }
-          - { dockerfile: apps/web/Dockerfile, scope: web }
-          - { dockerfile: apps/engine/Dockerfile.v2, scope: engine }
     steps:
       - uses: actions/checkout@v7
       - uses: docker/setup-buildx-action@v3
-      # Layers are cached in GitHub's Actions cache, one scope per image; the rehearsal reads the
-      # same scopes, so an unchanged layer is built once.
       - uses: docker/build-push-action@v6
         with:
           context: .
-          file: ${{ matrix.dockerfile }}
-          cache-from: type=gha,scope=${{ matrix.scope }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.scope }}
+          file: apps/engine/Dockerfile
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

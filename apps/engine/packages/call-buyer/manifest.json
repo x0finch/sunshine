@@ -1,0 +1,32 @@
+{
+  "type": "strategy",
+  "id": "call-buyer",
+  "name": "BTC 看涨期权",
+  "kind": "code",
+  "trades": true,
+  "venue": "okx",
+  "every": 30,
+  "params": {
+    "capital": { "label": "给它的资金", "unit": " BTC", "default": 0.02, "options": [0.01, 0.02, 0.05, 0.1] },
+    "budget": { "label": "一次最多花", "unit": " BTC", "default": 0.001, "options": [0.0005, 0.001, 0.002] },
+    "buy_below": { "label": "波动率低于多少才买", "unit": "%", "default": 55, "options": [40, 45, 50, 55, 60, 65, 70] },
+    "take_profit": { "label": "止盈", "unit": "%", "default": 50, "options": [30, 50, 100] }
+  },
+  "commands": {
+    "close_now": { "label": "立即平仓", "danger": true }
+  },
+  "states": {
+    "initial": "watching",
+    "labels": { "watching": "等机会", "opening": "等开仓", "holding": "持仓中", "closing": "等平仓" },
+    "transitions": [
+      { "from": ["watching"], "on": "proposed", "to": "opening" },
+      { "from": ["opening"], "on": "bought", "to": "holding" },
+      { "from": ["opening"], "on": "gave_up", "to": "watching" },
+      { "from": ["holding"], "on": "proposed_close", "to": "closing" },
+      { "from": ["closing"], "on": "sold", "to": "watching" },
+      { "from": ["closing"], "on": "kept", "to": "holding" },
+      { "from": ["holding"], "on": "expired", "to": "watching" }
+    ]
+  },
+  "carries": { "watching": "watching", "opening": "opening", "holding": "holding", "closing": "closing" }
+}

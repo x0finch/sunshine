@@ -1,0 +1,78 @@
+import agent from "../../../contracts/machines/agent.json" with { type: "json" };
+import command from "../../../contracts/machines/command.json" with { type: "json" };
+import confirm_dialog from "../../../contracts/machines/confirm_dialog.json" with { type: "json" };
+import emergency_stop from "../../../contracts/machines/emergency_stop.json" with { type: "json" };
+import engine_link from "../../../contracts/machines/engine_link.json" with { type: "json" };
+import exchange_key from "../../../contracts/machines/exchange_key.json" with { type: "json" };
+import notice from "../../../contracts/machines/notice.json" with { type: "json" };
+import opens_switch from "../../../contracts/machines/opens_switch.json" with { type: "json" };
+import order from "../../../contracts/machines/order.json" with { type: "json" };
+import package_version from "../../../contracts/machines/package_version.json" with { type: "json" };
+import request from "../../../contracts/machines/request.json" with { type: "json" };
+import signing_page from "../../../contracts/machines/signing_page.json" with { type: "json" };
+import strategy_health from "../../../contracts/machines/strategy_health.json" with { type: "json" };
+import strategy_run from "../../../contracts/machines/strategy_run.json" with { type: "json" };
+import viewer from "../../../contracts/machines/viewer.json" with { type: "json" };
+
+export interface Machine {
+  initial: string;
+  states: Record<string, { label: string; meaning: string; final?: boolean }>;
+  events: Record<string, string>;
+  transitions: { from: string[]; on: string; when?: string; to?: string; do?: string[] }[];
+}
+
+export const MACHINES = {
+  agent,
+  command,
+  confirm_dialog,
+  emergency_stop,
+  engine_link,
+  exchange_key,
+  notice,
+  opens_switch,
+  order,
+  package_version,
+  request,
+  signing_page,
+  strategy_health,
+  strategy_run,
+  viewer,
+} as Record<string, Machine>;
+
+export type MachineName =
+  | "agent"
+  | "command"
+  | "confirm_dialog"
+  | "emergency_stop"
+  | "engine_link"
+  | "exchange_key"
+  | "notice"
+  | "opens_switch"
+  | "order"
+  | "package_version"
+  | "request"
+  | "signing_page"
+  | "strategy_health"
+  | "strategy_run"
+  | "viewer";
+
+export const initial = (machine: MachineName): string => MACHINES[machine]!.initial;
+
+/** The word a human reads for a state. */
+export const label = (machine: MachineName, state: string): string =>
+  MACHINES[machine]!.states[state]?.label ?? state;
+
+/** Where an event leads, and the effects to run once that is stored; null when it changes nothing. */
+export function step(
+  machine: MachineName,
+  state: string,
+  event: string,
+  guards: Record<string, boolean> = {},
+): { state: string; effects: string[] } | null {
+  const m = MACHINES[machine]!;
+  if (!(event in m.events)) throw new Error(`${machine} has no event ${event}`);
+  const t = m.transitions.find(
+    (x) => x.on === event && x.from.includes(state) && (x.when === undefined || guards[x.when]),
+  );
+  return t === undefined ? null : { state: t.to ?? state, effects: t.do ?? [] };
+}

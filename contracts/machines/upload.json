@@ -1,0 +1,51 @@
+{
+  "description": "A batch of data on its way to the frontend. Its id makes storing it twice the same as once.",
+  "owner": "engine",
+  "scope": "one per batch",
+  "initial": "buffered",
+  "states": {
+    "buffered": {
+      "label": "待上传",
+      "meaning": "Kept on the engine."
+    },
+    "uploading": {
+      "label": "上传中",
+      "meaning": "Sent; not confirmed."
+    },
+    "stored": {
+      "label": "已保存",
+      "meaning": "The frontend confirmed it.",
+      "final": true
+    }
+  },
+  "events": {
+    "LINK_UP": "The frontend can be reached.",
+    "CONFIRMED": "The frontend stored it.",
+    "ERROR": "It failed or timed out.",
+    "RESTARTED": "The engine started and found it here."
+  },
+  "transitions": [
+    {
+      "from": ["buffered"],
+      "on": "LINK_UP",
+      "to": "uploading",
+      "do": ["upload"]
+    },
+    {
+      "from": ["uploading"],
+      "on": "CONFIRMED",
+      "to": "stored",
+      "do": ["delete_local_copy"]
+    },
+    {
+      "from": ["uploading"],
+      "on": "ERROR",
+      "to": "buffered"
+    },
+    {
+      "from": ["uploading"],
+      "on": "RESTARTED",
+      "to": "buffered"
+    }
+  ]
+}

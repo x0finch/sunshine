@@ -1,0 +1,34 @@
+{
+  // The whole back end of v3. Pages are static files and never run this Worker.
+  "name": "sunshine",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "assets": {
+    "directory": "../console/dist/client",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/engine/*", "/mcp"],
+  },
+  "d1_databases": [
+    // The Release workflow creates it once and puts its id in place of "local".
+    {
+      "binding": "DB",
+      "database_name": "sunshine",
+      "database_id": "local",
+      "migrations_dir": "migrations",
+    },
+  ],
+  "triggers": { "crons": ["* * * * *"] },
+  "vars": {
+    // The domain the passkeys belong to: the console's host, or one above it.
+    "RP_ID": "localhost",
+    "ORIGIN": "http://localhost:8787",
+  },
+  // Two secrets, each the SHA-256 in hex of a random text a human keeps; the Release workflow
+  // makes them of SETUP_CODE and ENGINE_TOKEN:
+  //   SETUP_HASH   the code typed once to register the owner's passkey
+  //   ENGINE_HASH  the credential the engine connects with
+  // A lost phone: delete the owner's rows in `passkeys` and `users` of D1, open /setup with the
+  // setup code, put the new public key in OWNER_KEYS and release again.
+}

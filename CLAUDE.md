@@ -1,51 +1,54 @@
 # Sunshine
 
-A light trading platform on NautilusTrader that strategies extend. The platform ships no
-strategy, no strategy logic and no risk layer of its own: every strategy is code a human
-reviewed and approved (a hosted bundle or a remote agent's), and every order it places waits
-for a human's passkey at the signing machine. The old app (`sunshine-live`, its built-in
-seller and the validation app) lives on the `main` branch and deploys from there.
+A light trading platform that strategies extend; they may use NautilusTrader. Strategies carry their own
+states, parameters, commands and pages; the platform only hosts them. The owner signs every
+trade on their phone and the engine sends it; neither can trade without the other. The old app
+(`sunshine-live`, its built-in seller and the validation app) lives on the `main` branch and
+deploys from there.
+
+```
+data, orders, commands:  human <-> frontend <-> engine <-> venue
+notifications:           engine -> Telegram -> human
+```
+
+The plan and what is still open are in issue #108.
 
 ## Hard rules (override everything else)
 
 1. **Never modify framework source.** NautilusTrader is installed from the package index
    at a pinned version. All extensions live in this repository.
-2. **Never touch secrets.** Do not read, print or commit API keys or passphrases. Each
-   strategy has exactly two exchange keys, a trade key and a read-only key of one
-   subaccount: a human adds them to the key library in the web console, encrypted in the
-   browser, and names them when enabling the strategy. The subaccount a strategy trades on
-   is the one its keys belong to. The trade key is held and decrypted only by the signing
-   machine. Binding it to the signing machine's egress IP is the human's choice: once the
-   signing machine's egress IPs are configured, it takes only trade keys bound to exactly
-   those; until then, only trade keys bound to no IP. The read-only key is decrypted by the process
-   manager, which hands each live strategy process its own key only. Master keys arrive
-   only through environment variables; `.env` stays in `.gitignore`. Adding or removing a
-   key, and naming a strategy's keys, needs a passkey-signed approval. No other component, the web layer included, ever
-   sees a plaintext key. An agent never enters, reads or replaces a key. Each component
-   connects to the database with its own role, granted only the tables it needs.
-3. **Every order goes to the signing machine.** A live strategy never calls a trading
-   client; it hands an `OrderIntent` to `OrderRouter`, which passes it to the signing
-   machine, where a human approves it with a passkey. An agent strategy is a strategy,
-   and its orders follow the same path.
-4. **The platform judges no strategy's risk.** A strategy carries no platform limits and
-   no engine trading state: every order waits for a human's passkey at the signing machine,
-   and a strategy's own settings are commands it declares (`sunshine.commands`), each press
-   of which needs a passkey-signed approval. The platform defines no strategy settings and
-   holds no strategy-specific text. The signing machine has no limits of its own.
-5. **The live app is human-controlled.** Enabling a strategy (choosing demo or live and its
-   two keys), putting a strategy code version live and resuming the signing machine need a human's
-   passkey-signed approval every time.
-   Deploying a release needs a human reviewer's approval of the GitHub environment `release`
-   every time (workflow **Release**); whoever can get a run approved there can deploy to
-   every app, the signing machine included. Strategy code an agent submits runs on the service
-   only after a human has reviewed that exact version; agents test their code outside the
-   service, on machines that hold no key. A live strategy trades only through its own
-   `OrderRouter`. The `OrderRouter` hands every order to
-   the signing machine, the only component that holds a key able to trade. The signing
-   machine verifies every signature, says in one Telegram sentence what it received, and
-   places every order only after a human's passkey approval, always; there is no automatic
-   approval. It keeps its checks of each key at OKX, HALTED and tighten-only, and one floor:
-   a close never trades more than the position the venue holds.
+2. **Never touch secrets.** Do not read, print or commit API keys or passphrases. A trade key
+   is opened only on the owner's phone. It is stored locked under a secret that only the owner's
+   passkey gives out (the passkey syncs through iCloud Keychain or Google's), so Cloudflare keeps
+   it and cannot open it, and the engine never gets it. It is bound to the engine's IP and may
+   not withdraw; the engine refuses one that is not. The engine holds read-only keys, sealed to
+   it by the page a human typed them on. An agent never enters, reads or replaces a key. `.env` stays in
+   `.gitignore`.
+3. **A human signs every trade.** There is no exception and no setting for one. The phone signs
+   the exact request; the engine checks that it equals the proposal, records it, then sends it
+   once. No answer from the venue never causes a resend: the engine looks the
+   order up, and asks for a new signature only once the old request can no longer be accepted
+   and the order is not there. A strategy never calls a trading client; it proposes.
+4. **What an order can lose is said before it is signed.** The maximum loss of an order, an
+   amount in a coin, comes from its venue package, never from the strategy; no figure, no order.
+   A close never trades more than the position the venue holds. The platform sets no limit of its
+   own, by the owner's decision: he signs every order and keeps little money at the venue.
+   Everything else about risk belongs to the strategy. Every amount is in the strategy's own coin
+   and the platform converts none. It defines no strategy settings and hard-codes no strategy type
+   and no venue: agents add both over MCP, as packages.
+5. **The owner controls what runs.** There are three roles: one owner, viewers who only read, and
+   agents, who come in over MCP, read, and submit packages. Every endpoint and MCP tool names the
+   roles it serves; one that names none serves the owner only, whatever a page shows. Each agent
+   has its own name and credential, stored only as a hash and removable on its own. A strategy
+   proposes orders with its own identity, never with an agent's.
+   What lets more happen needs the owner's passkey: signing an order, putting a package version
+   live, rolling one back, adding a key or changing a strategy's keys, changing its parameters, sending a command, lifting
+   an emergency stop, adding an agent or a viewer. What only stops something does not, so stopping is never held up: rejecting an order
+   or a version, banning a version, the emergency stop, removing an agent, a viewer or a key. The
+   engine itself checks the passkey, against a public key in its own configuration.
+   Package code runs only after the owner has approved that exact
+   version. Every release needs a human's approval of the GitHub environment `release`; an agent
+   never approves one.
 6. **Follow the official docs, not memory.** Read the docs for the pinned version first
    (index: https://nautilustrader.io/llms.txt). The installed `.pyi` stubs are the ground
    truth for signatures. The 1.x API (`TradingNode`, `on_quote_tick`, …) does not apply.
@@ -60,12 +63,23 @@ seller and the validation app) lives on the `main` branch and deploys from there
     Never claim something is "best practice" without a source; say when the docs are
     silent.
 
+11. **Every state is explicit.** Anything that changes over time is a state machine defined in
+    `contracts/machines/`, and every app reads that file.
+    - One owner per machine: only it changes the state, the others show what it stored.
+    - One stored `state` field, written in one transaction with the log of the transition. Never
+      piece a state together from booleans, timestamps or missing rows.
+    - Restarts, timeouts and lost answers are events. An event with no transition changes
+      nothing and is logged.
+    - Store the state before running its effect.
+    - Two things that vary independently are two machines.
+    - Test every state with every event, the ignored ones included.
+
 ## Language
 
 - Talk to the maintainer in Chinese, every reply: plain words, one thing per sentence.
 - Everything in the repository is English: code, comments, docs, test names, commits.
 - Everything the maintainer is shown or sent is Chinese: the console, every Telegram message
-  from the platform, the signing machine or a strategy, a strategy's report, its commands and
+  from the platform or a strategy, a strategy's report, its commands and
   their replies, a template's title and description. A test asserts the Chinese text.
 - What code can say gets no comment. A comment says only what the code cannot: the reason
   behind a non-obvious choice, beside the line that depends on it.
@@ -77,41 +91,24 @@ seller and the validation app) lives on the `main` branch and deploys from there
 ## Layout
 
 ```
-apps/engine/       the NautilusTrader engine; every command below runs here
-  src/arb/
-    supervisor/  the process manager: read-only keys, each strategy's lifecycle, confinement
-    hosted/      a hosted strategy's warden, its egress proxy, the self-test
-    items/       hashing, signing and chain checks for items and receipts
-    store/       what a warden records; SQL migrations
-    obs/         metrics, Telegram, heartbeat
-    okx_rest.py  reads of OKX with a read-only key
-  src/sunshine/  the platform interface, the only service code a hosted strategy can import
-  templates/     hosted strategy templates (`scripts/make_templates.py` writes contracts/templates)
-apps/signer/       the signing machine (TypeScript, XState, Drizzle)
-apps/web/          the console (TanStack Start, Better Auth)
-packages/ui/       beUI components vendored from folio2; never edit them, compose them
-contracts/         what the three apps must agree on: schemas, state machines, shared vectors
-ops/rehearsal/     the whole v2 path locally against a fake OKX, from the deploy images
+apps/api/        the whole back end: Hono on Workers, D1, sign-in, roles, MCP
+apps/console/    the console: TanStack Start built to static files, no server functions
+  src/sign/      where a trade key is typed, opened and used; it never leaves the phone unlocked
+apps/engine/     the engine; every Python command runs here
+  src/engine/    app.py puts it together; orders.py and venue.py are the path of an order
+    confine.py   the kernel's confinement of package code; inside.py runs in there with it
+  packages/      packages an agent could have written: a venue and three strategies
+apps/e2e/        the whole system locally (`stack`) and the drills in a browser (`test`)
+packages/shared/ what the TypeScript apps share: machines, requests, packages, records
+packages/kit/    shadcn/ui components and the theme
+contracts/       what all of them must agree on: state machines, the manifest's schema
 ```
 
-A strategy is never added to the platform's code. An agent submits it, a human reviews that
-exact version and puts it live from the console; a template the release
-ships (`templates/`, `contracts/templates/`) is strategy code too, approved the same way, and
-imports nothing from `arb`. A hosted strategy's approved bundle is all of its code: in its
-sandbox it can import NautilusTrader, the standard library, the installed libraries and the
-platform interface (`sunshine`); the rest of the service is not on disk there, so a platform
-upgrade never changes a strategy. Logic it shares with another strategy is copied into its
-bundle, never imported.
-
-A strategy reports itself through `report()` (`contracts/schemas/report.schema.json`). The
-platform keeps the last good report and shows it as the strategy's own word; it reads nothing
-of the venue to show a strategy's account.
-
-Two state machines say where a strategy stands, each defined in `contracts/`:
-`approval_states.json` is how a human's approval of a version went, and
-`strategy_lifecycle.json` is what runs. The supervisor is the lifecycle: entering a state
-starts, restarts or stops the processes, and no other code path does. The console and MCP read
-the stored state and derive nothing.
+A strategy or venue is never added to the platform's code. An agent submits it over MCP (the tool
+`guide` says how), the owner approves that exact version, and it runs in a process of its own with
+no network, no files and nothing of the engine in sight. What a strategy does during one call is
+stored whole or not at all. The packages in `packages/` are examples and test material; they too
+are submitted and approved like any other.
 
 ## Design rules
 
@@ -122,23 +119,19 @@ the stored state and derive nothing.
   a message, what a restart recovers), and is named for that behaviour. Fakes stand in
   only for the outside world: venue, network, clock. Do not write a test that only
   restates an internal function or a mock's own wiring.
-- Only `sunshine` and `hosted/` run `nautilus_trader` (the supervisor's confinement only
-  locates it on disk). `sunshine` never imports `arb`.
-- A strategy is independent: it records the orders it placed and the positions it holds in
-  its own storage and decides by itself. The platform starts, restarts and stops it only
-  through its lifecycle and does not cross-check its subaccount for it.
-- A warden closes from what it reads of the venue itself, never from numbers a strategy
-  computed. What a strategy holds and earns is shown only as its own report.
-- Only the signing machine tightens automatically (normal → tighten-only, or HALTED). Only a
-  human moves it back, with a passkey-signed resume from the console.
-- The main database, dashboards and alerts sit off the order path: a failure there is
-  reported and never blocks or breaks an order. The item store is the one database on it:
-  the signing machine trusts nothing there that it cannot verify by signature, and when its
-  receipt chain does not match, it only tightens.
+- A strategy is independent: it keeps its own memory and state and decides by itself. What it
+  holds and earns is shown as its own report; what a close may trade comes from the venue.
+- A venue package describes requests; the engine alone sends them, to the hosts and paths the
+  package's manifest names.
+- Only a human lifts an emergency stop.
+- The frontend, its database and Telegram sit off the path of an order already signed: a failure
+  there is reported and never blocks, repeats or breaks it. The engine opens no port; it connects
+  out to the frontend.
 - One live order at a time. A reprice is cancel, wait for the confirmation, resubmit.
-- `DRY_RUN` defaults to true and `TRADING_ENABLED` to false. Sending orders is always an
-  explicit choice.
-- One node per process, one machine per app. Never run the live node in a notebook.
+- `DRY_RUN` defaults to true and `TRADING_ENABLED` to false in the code; `apps/engine/fly.toml`
+  turns both to real trading, by the owner's decision. There is no demo stage: the first order is
+  real.
+- One engine, on one machine.
 
 ## What the framework already provides
 
@@ -155,22 +148,15 @@ Checked against the installed `2.0.0rc9` stubs. Look here before building anythi
 Undocumented parts of a pre-release may be incomplete: prove them with a small experiment
 before a design depends on them.
 
-Known gaps that forced our own code, each checked against the source at the pinned tag: no
-venue equity in the OKX adapter (`okx_rest.py` reads it for a strategy's `account()`); no
-event at option expiry on a live venue; no TLS in the framework's PostgreSQL client; the cache
-reserves full history for every instrument it hears a status for (`sunshine/runner.py` lowers
-it).
-
 ## Commands
 
 ```
-uv sync                 install pinned dependencies
-uv run pytest -q        tests
-uv run ruff check .     lint
-uv run ruff format .    format
-uv run mypy             types
-uv run python -m arb.supervisor     run the process manager (reads .env values from the environment)
-uv run python -m arb.cli migrate    apply database migrations
+uv sync                             install pinned dependencies
+uv run pytest -q                    tests; as root they confine package code as in production
+uv run ruff check .                 lint
+uv run ruff format .                format
+uv run mypy                         types
+uv run python -m engine             run the engine (settings: src/engine/config.py)
 ```
 
 The TypeScript side runs from the repository root with Node 26 and pnpm, on the Vite+
@@ -180,29 +166,28 @@ Node runs `.ts` files directly, so only erasable syntax is allowed.
 ```
 pnpm install                                   install
 pnpm exec vp check                             format, lint, types (`--fix` to fix)
-pnpm --filter @sunshine/signer test            signer unit tests
-ITEM_STORE_TEST_URL=... pnpm --filter @sunshine/signer test:db   role and trigger tests
-pnpm --filter @sunshine/signer typecheck       tsc (catches what vp check does not)
-pnpm --filter @sunshine/web dev                console on :3000
+pnpm --filter @sunshine/api test               the back end, on the real Workers runtime
+pnpm --filter @sunshine/e2e stack              everything locally, with a stand-in for OKX
+pnpm --filter @sunshine/e2e test [file]        the drills in a browser, as root: those a change needs, which
+                                               scripts/drills_for.ts names; a release runs all
 ```
 
-Front end: use only beUI components and follow `apps/web/DESIGN.md`. Compare every page
-with https://beui.dev in a screenshot before calling it done.
+Front end: shadcn/ui's `base-vega` components on Base UI, floating controls of glass
+(`apps/console/src/glass`) and what slides under a finger (`apps/console/src/liquid`), in the manner of Linear's phone app. The look comes
+from theme variables only; page code holds no colour value. Compare every page side by side, in
+screenshots, with its reference, list the differences and fix them before calling it done. The
+rules are in `apps/console/DESIGN.md`.
 
 ## Git
 
-- Branch from `main`; never push to `main`. Small commits, conventional-commit messages.
-- Two environments: preview, temporary while the platform is being built, and release,
-  which deploys only with a human's approval. Agent strategy code is not deployed this
-  way; it follows the reviewed-version flow.
-- `v2` collects the platform described in the design doc. The old apps live on `main`,
-  and its `sandbox` and `live` branches keep deploying them; nothing on `v2` builds them.
-- To deploy v2: merge `v2` into the `release` branch ("Merge v2 into release", a merge commit,
-  never a rebase or force-push), push it, then start the **Release** workflow on `release`.
-  The `release` environment refuses every other branch, `v2` included. A human then approves
-  the environment in the run; an agent never does. Release deploys whatever `v2` holds, so
-  say which merged pull requests a release ships before starting it.
-- Each commit passes tests, lint and types.
-- A console preview for screenshots lives in `apps/web/src/routes/zz-preview.tsx`, ignored by
-  git; it and the `routeTree.gen.ts` change it causes are never committed. Delete it and
-  restore `routeTree.gen.ts` before committing real work.
+- Work on v3 branches from `v3` and is merged into it by the owner. Never push to `main`. Small
+  commits, conventional-commit messages.
+- `v3` starts from `v2`, which takes no more work. The old apps live on `main`, and its
+  `sandbox` and `live` branches keep deploying them.
+- A push to `v3` starts the **Release** workflow: drills, then a human's approval, then the console
+  and the engine, live. It stands beside v2, under names of its own; v2 is still
+  deployed from the `release` branch: do not merge `v3` into it.
+- A human approves every deployment in the run; an agent never does. Say which merged pull
+  requests a release ships before starting it.
+- Each commit passes tests, lint and types. A new feature brings its drill, and a new file its line in
+  `scripts/drills_for.ts`.

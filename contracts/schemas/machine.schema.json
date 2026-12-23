@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sunshine.local/contracts/machine.schema.json",
+  "title": "A state machine",
+  "description": "One file of machines/. Only its owner changes the state, stores it in one field together with a line of its history, and stores it before running the effects. An event with no transition from the current state changes nothing and is logged. Several transitions from one state on one event are tried in order: each but the last names a guard in `when`, and the last may leave it out. Without `to` the state stays.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["description", "owner", "scope", "initial", "states", "events", "transitions"],
+  "properties": {
+    "description": { "$ref": "#/$defs/text" },
+    "owner": { "enum": ["engine", "frontend", "phone"] },
+    "scope": { "description": "What there is one machine of.", "$ref": "#/$defs/text" },
+    "initial": { "$ref": "#/$defs/name" },
+    "states": {
+      "type": "object",
+      "minProperties": 2,
+      "propertyNames": { "$ref": "#/$defs/name" },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["label", "meaning"],
+        "properties": {
+          "label": {
+            "description": "The one word a human reads, in Chinese.",
+            "$ref": "#/$defs/text"
+          },
+          "meaning": { "$ref": "#/$defs/text" },
+          "final": { "const": true }
+        }
+      }
+    },
+    "events": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": { "$ref": "#/$defs/event" },
+      "additionalProperties": { "$ref": "#/$defs/text" }
+    },
+    "transitions": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["from", "on"],
+        "properties": {
+          "from": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": { "$ref": "#/$defs/name" }
+          },
+          "on": { "$ref": "#/$defs/event" },
+          "when": { "$ref": "#/$defs/name" },
+          "to": { "$ref": "#/$defs/name" },
+          "do": {
+            "description": "Named effects, run in order after the state is stored.",
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": { "$ref": "#/$defs/name" }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "text": { "type": "string", "minLength": 1 },
+    "name": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+    "event": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" }
+  }
+}

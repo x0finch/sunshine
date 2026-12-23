@@ -1,0 +1,33 @@
+{
+  "description": "Whether a strategy may propose orders that open a position. Closing is always allowed.",
+  "owner": "engine",
+  "scope": "one per strategy",
+  "initial": "open",
+  "states": {
+    "open": {
+      "label": "允许开仓",
+      "meaning": "It may propose opens and closes."
+    },
+    "paused": {
+      "label": "已暂停",
+      "meaning": "It may propose closes only."
+    }
+  },
+  "events": {
+    "PAUSE": "The owner paused it.",
+    "RESUME": "The owner resumed it."
+  },
+  "transitions": [
+    {
+      "from": ["open"],
+      "on": "PAUSE",
+      "to": "paused",
+      "do": ["withdraw_unsigned_opens"]
+    },
+    {
+      "from": ["paused"],
+      "on": "RESUME",
+      "to": "open"
+    }
+  ]
+}

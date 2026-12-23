@@ -1,0 +1,370 @@
+// A strategy's own page: its ui.json, drawn from the platform's components. The page can name a
+// command it declared and nothing more; the platform asks the owner before anything happens.
+import { Button } from "@sunshine/kit/button";
+import { Slider } from "@sunshine/kit/slider";
+import { cn } from "@sunshine/kit/utils";
+import {
+  COMPONENTS,
+  PLATFORM_COMMANDS,
+  type ComponentName,
+  type PageSpec,
+  type Param,
+  type StrategyManifest,
+} from "@sunshine/shared/package";
+import type { StrategyPage } from "@sunshine/shared/views";
+import { defineCatalog, type Spec } from "@json-render/core";
+import { defineRegistry, JSONUIProvider, Renderer } from "@json-render/react";
+import { schema } from "@json-render/react/schema";
+import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
+import { tone } from "@/words";
+import { FigureOf, FundsOf } from "./areas";
+import { axes, Chart, type Colour } from "./charts";
+import { Label, Pick, Warn } from "./frame";
+
+type Value = string | number;
+interface Given {
+  data: StrategyPage;
+  manifest: StrategyManifest;
+  command: (name: string) => void;
+  change: (param: string, value: Value) => void;
+  readOnly: boolean;
+  days: number;
+  setDays: (days: number) => void;
+}
+const Context = createContext<Given | null>(null);
+const useGiven = () => useContext(Context)!;
+
+type Of<N extends ComponentName> = { props: Record<string, any>; children?: ReactNode; name?: N };
+const text = (v: unknown): string => {
+  if (v === null || v === undefined || v === "") return "—";
+  return typeof v === "string" ? v : JSON.stringify(v);
+};
+const list = (v: unknown): any[] => (Array.isArray(v) ? v : []);
+const Quiet = ({ children }: { children: ReactNode }) => (
+  <p className="px-5 py-1.5 text-[0.9375rem] leading-6 text-dim">{children}</p>
+);
+
+const PARTS: Record<ComponentName, (p: Of<ComponentName>) => ReactNode> = {
+  Funds: () => <Having />,
+  Stack: ({ children }) => <div>{children}</div>,
+  Row: ({ children }) => (
+    <div className="flex flex-wrap gap-x-10 gap-y-3 px-5 py-2 [&:has(>button)]:gap-2">
+      {children}
+    </div>
+  ),
+  Section: ({ props, children }) => (
+    <section>
+      <Label>{props.title}</Label>
+      {children}
+    </section>
+  ),
+  Text: ({ props }) => (
+    <p className="px-5 py-1.5 text-[0.9375rem] leading-6 whitespace-pre-wrap">{text(props.text)}</p>
+  ),
+  Alert: ({ props }) =>
+    props.text ? (
+      <div className="pt-4">
+        <Warn>{text(props.text)}</Warn>
+      </div>
+    ) : null,
+  Metric: ({ props }) => (
+    <div className="flex flex-col">
+      <span className="text-[0.8125rem] text-muted-foreground">{props.label}</span>
+      <span
+        className={cn(
+          "text-[1.0625rem] leading-7 tabular-nums",
+          props.tone === "sign" && tone(props.value),
+        )}
+      >
+        {text(props.value)}
+      </span>
+    </div>
+  ),
+  Status: ({ props }) => (
+    <div className="flex min-h-11 items-center justify-between gap-4 px-5 text-[0.9375rem]">
+      <span className="text-muted-foreground">{props.label}</span>
+      <span>{text(props.value)}</span>
+    </div>
+  ),
+  LineChart: ({ props }) => <Line metric={props.metric} unit={props.unit ?? ""} />,
+  CandleChart: ({ props }) => <Candles title={props.title} data={list(props.data)} />,
+  Heatmap: ({ props }) => (
+    <Heat title={props.title} x={list(props.x)} y={list(props.y)} data={list(props.data)} />
+  ),
+  Table: ({ props }) => <Rows columns={props.columns} rows={list(props.rows)} />,
+  Button: ({ props }) => <Press name={props.command} />,
+  Setting: ({ props }) => <Setting name={props.param} />,
+};
+
+const catalog = defineCatalog(schema, {
+  components: Object.fromEntries(
+    Object.entries(COMPONENTS).map(([name, props]) => [
+      name,
+      { props, slots: ["default"], description: name },
+    ]),
+  ),
+  actions: {},
+} as never);
+const { registry } = defineRegistry(catalog, { components: PARTS } as never);
+
+/** The page for who may press nothing: no button, and no heading over nothing. */
+function withoutButtons(page: PageSpec): PageSpec {
+  const gone = new Set<string>();
+  const empty = (id: string): boolean => {
+    const e = page.elements[id];
+    const left = (e?.children ?? []).filter((c) => !empty(c));
+    const none =
+      e?.type === "Button" || (["Section", "Row", "Stack"].includes(e?.type ?? "") && !left.length);
+    if (none) gone.add(id);
+    return none;
+  };
+  empty(page.root);
+  const elements = Object.fromEntries(
+    Object.entries(page.elements).map(([id, e]) => [
+      id,
+      { ...e, ...(e.children && { children: e.children.filter((c) => !gone.has(c)) }) },
+    ]),
+  );
+  return { ...page, elements };
+}
+
+export function StrategyUI(p: Given) {
+  const s = p.data.strategy!;
+  const state = useMemo(
+    () => ({ report: s.report, params: s.params, own: s.own, opens: s.opens }),
+    [s.report, s.params, s.own, s.opens],
+  );
+  const stamp = JSON.stringify(state);
+  const { page } = p.data;
+  const spec = useMemo(
+    () => (p.readOnly ? withoutButtons(page!) : page) as unknown as Spec,
+    [page, p.readOnly],
+  );
+  return (
+    <Context value={p}>
+      {/* The provider reads its state once, so new figures are a new provider. */}
+      <JSONUIProvider key={stamp} registry={registry} initialState={state}>
+        <Renderer spec={spec} registry={registry} />
+      </JSONUIProvider>
+    </Context>
+  );
+}
+
+function Having() {
+  const { data } = useGiven();
+  return <FundsOf s={data.strategy!} hue={["bg-info", "text-info"]} />;
+}
+
+function Press({ name }: { name: string }) {
+  const { manifest, command, readOnly } = useGiven();
+  const c = PLATFORM_COMMANDS[name] ?? manifest.commands[name];
+  if (readOnly || !c) return null;
+  return (
+    <Button variant={c.danger ? "destructive" : "secondary"} onClick={() => command(name)}>
+      {c.label}
+    </Button>
+  );
+}
+
+/** A range of few steps is a list as well; one of many is a slider. */
+function steps({ min, max, step = 1 }: Param): number[] | null {
+  if (min === undefined || max === undefined) return null;
+  const n = Math.round((max - min) / step) + 1;
+  const digits = String(step).split(".")[1]?.length ?? 0;
+  return n > 100 ? null : Array.from({ length: n }, (_, i) => +(min + i * step).toFixed(digits));
+}
+
+function Setting({ name }: { name: string }) {
+  const { data, manifest, change, readOnly } = useGiven();
+  const p = manifest.params[name]!;
+  const was = data.strategy!.params[name]!;
+  const choices = p.options ?? steps(p);
+  const [held, setHeld] = useState<number | null>(null);
+  const fixed = readOnly || (!choices && (p.min === undefined || p.max === undefined));
+  return (
+    <div className="flex min-h-[3.25rem] items-center justify-between gap-4 py-1.5 pr-4 pl-5 text-[0.9375rem]">
+      <span>{p.label}</span>
+      {fixed ? (
+        <span className="text-muted-foreground tabular-nums">
+          {was}
+          {p.unit}
+        </span>
+      ) : choices ? (
+        <Pick
+          label={p.label}
+          value={was}
+          items={choices.map((v) => [v, `${v}${p.unit}`] as const)}
+          set={(v) => change(name, v)}
+        />
+      ) : (
+        <span className="flex w-44 items-center gap-3">
+          <Slider
+            aria-label={p.label}
+            value={[held ?? Number(was)]}
+            min={p.min}
+            max={p.max}
+            step={p.step ?? 1}
+            onValueChange={(v) => setHeld([v].flat()[0]!)}
+            onValueCommitted={(v) => {
+              setHeld(null);
+              change(name, [v].flat()[0]!);
+            }}
+          />
+          <span className="w-12 shrink-0 text-right text-sm tabular-nums">
+            {held ?? was}
+            {p.unit}
+          </span>
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** Each row in two lines: its first cell and its last side by side, the others named beneath. */
+function Rows({ columns, rows }: { columns: string[]; rows: unknown[] }) {
+  if (!rows.length) return <Quiet>现在没有</Quiet>;
+  return (
+    <ul>
+      {rows.slice(0, 100).map((r, k) => {
+        const cells = list(r).map(text);
+        const [first, ...rest] = cells;
+        const last = rest.pop();
+        // Words at the end are read, figures are compared: the first go beneath, whole.
+        const words = columns.length === 2 && (last ?? "").length > 14;
+        return (
+          // Rows are the strategy's list in its own order and have no id.
+          // oxlint-disable-next-line react/no-array-index-key
+          <li key={k} className="flex items-baseline gap-4 px-5 py-2.5">
+            <span className="min-w-0 flex-1">
+              <span className="block text-[0.9375rem] leading-6 wrap-anywhere">{first}</span>
+              <span className="block text-[0.8125rem] leading-5 wrap-anywhere text-muted-foreground tabular-nums">
+                {words
+                  ? last
+                  : rest.map((v, i) => (
+                      <span key={columns[i + 1]} className="mr-3 inline-block">
+                        {columns[i + 1]} {v}
+                      </span>
+                    ))}
+              </span>
+            </span>
+            {!words && last !== undefined && (
+              <span className="max-w-[50%] shrink-0 text-right text-[0.9375rem] leading-6 tabular-nums">
+                {last}
+              </span>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+const day = (at: string | number) => {
+  const d = new Date(at);
+  return `${d.getMonth() + 1}/${d.getDate()}`;
+};
+
+function Line({ metric, unit }: { metric: string; unit: string }) {
+  const { data, days, setDays } = useGiven();
+  const s = data.metrics[metric];
+  if (!s?.at.length) return <Quiet>还没有数据</Quiet>;
+  const version = (at: number) => {
+    const from = data.switches.findLast((x) => Date.parse(x.at) <= at) ?? data.switches[0];
+    return `v${(from?.version ?? data.strategy!.version).split("@")[1]}`;
+  };
+  return (
+    <FigureOf
+      {...{ name: metric, unit, version, at: s.at, value: s.value }}
+      span={days}
+      setSpan={setDays}
+    />
+  );
+}
+
+function Candles({
+  title,
+  data,
+}: {
+  title: string;
+  data: [string, number, number, number, number][];
+}) {
+  const make = useMemo(
+    () => (c: Colour) => ({
+      ...axes(
+        c,
+        data.map((d) => day(d[0])),
+      ),
+      series: [
+        {
+          type: "candlestick",
+          name: title,
+          // ECharts wants open, close, low, high.
+          data: data.map(([, o, h, l, x]) => [o, x, l, h]),
+          tooltip: {
+            renderMode: "richText",
+            formatter: ({ dataIndex }: { dataIndex: number }) => {
+              const [at, o, h, l, x] = data[dataIndex]!;
+              return `${day(at)}\n开 ${o}\n高 ${h}\n低 ${l}\n收 ${x}`;
+            },
+          },
+          itemStyle: {
+            color: c("gain"),
+            color0: c("loss"),
+            borderColor: c("gain"),
+            borderColor0: c("loss"),
+          },
+        },
+      ],
+    }),
+    [data, title],
+  );
+  return data.length ? <Chart make={make} height={220} title={title} /> : <Quiet>还没有数据</Quiet>;
+}
+
+function Heat({
+  title,
+  x,
+  y,
+  data,
+}: {
+  title: string;
+  x: string[];
+  y: string[];
+  data: [number, number, number][];
+}) {
+  const make = useMemo(
+    () => (c: Colour) => {
+      const a = axes(c, x);
+      const values = data.map((d) => d[2]);
+      return {
+        ...a,
+        yAxis: { ...a.yAxis, type: "category", data: y, inverse: true, splitLine: { show: false } },
+        tooltip: {
+          backgroundColor: c("popover"),
+          borderColor: c("border"),
+          textStyle: { color: c("popover-foreground"), fontSize: 12 },
+          // As text, never as HTML: these words come from the strategy.
+          renderMode: "richText",
+          formatter: (p: { value: number[] }) =>
+            `${y[p.value[1]!]}，${x[p.value[0]!]}：${p.value[2]}`,
+        },
+        visualMap: {
+          show: false,
+          min: Math.min(...values),
+          max: Math.max(...values),
+          inRange: { color: [c("card"), c("info")] },
+        },
+        series: [
+          {
+            type: "heatmap",
+            data,
+            label: { show: true, color: c("foreground"), fontSize: 11 },
+            itemStyle: { borderColor: c("background"), borderWidth: 3, borderRadius: 8 },
+          },
+        ],
+      };
+    },
+    [x, y, data],
+  );
+  return data.length ? <Chart make={make} height={210} title={title} /> : <Quiet>还没有数据</Quiet>;
+}

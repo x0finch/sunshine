@@ -1,0 +1,32 @@
+{
+  "name": "@sunshine/api",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --port 8787",
+    "build": "wrangler deploy --dry-run --outdir dist",
+    "test": "vp test",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/server": "^2.5.0",
+    "@simplewebauthn/server": "^14.2.1",
+    "@sunshine/shared": "workspace:*",
+    "hono": "^5.0.4",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261217.1",
+    "@modelcontextprotocol/client": "^2.5.0",
+    "@types/node": "catalog:",
+    "esbuild": "^0.28.0",
+    "miniflare": "^5.20261217.1",
+    "typescript": "catalog:",
+    "vite-plus": "^1.9.0",
+    "wrangler": "^4.176.2"
+  },
+  "engines": {
+    "node": ">=26.14.0"
+  }
+}

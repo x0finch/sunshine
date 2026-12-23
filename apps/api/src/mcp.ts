@@ -1,0 +1,244 @@
+import { createMcpHandler, McpServer, type CallToolResult } from "@modelcontextprotocol/server";
+import { hashOf, hex } from "@sunshine/shared/bytes";
+import { initial } from "@sunshine/shared/machine";
+import { readPackage } from "@sunshine/shared/package";
+import { MAX_TELLING, REQUEST_SECONDS, Telling } from "@sunshine/shared/requests";
+import { z } from "zod";
+import { iso, Refusal, type Caller, type Env, type Role } from "./env.ts";
+import { GUIDE } from "./guide.ts";
+import * as reads from "./reads.ts";
+import { readRequest } from "./requests.ts";
+
+const Files = z
+  .record(z.string().max(60), z.string())
+  .describe(
+    "File name to its whole text: strategy.py or venue.py, manifest.json, and for a strategy ui.json",
+  );
+
+export async function submit(
+  env: Env,
+  author: string,
+  files: Record<string, string>,
+  base: string,
+  note: string,
+) {
+  const r = readPackage(files);
+  if (!r.ok) throw new Refusal(400, r.problems.join("\n"));
+  const { id, type } = r.manifest;
+  const other = await env.DB.prepare("SELECT type FROM versions WHERE package = ? LIMIT 1")
+    .bind(id)
+    .first<string>("type");
+  if (other !== null && other !== type) throw new Refusal(409, `${id} is already a ${other}`);
+  if (
+    base !== "" &&
+    (await env.DB.prepare("SELECT 1 FROM versions WHERE id = ? AND package = ?")
+      .bind(base, id)
+      .first()) === null
+  )
+    throw new Refusal(400, `no version ${base} of ${id} to base this on`);
+  // Two of one name could not be told apart where the owner approves and signs.
+  const taken = await env.DB.prepare(
+    `SELECT package FROM versions WHERE package != ? AND state IN ('submitted', 'current', 'retired')
+       AND trim(json_extract(json_extract(files, '$."manifest.json"'), '$.name')) = ? LIMIT 1`,
+  )
+    .bind(id, r.manifest.name.trim())
+    .first<string>("package");
+  if (taken !== null)
+    throw new Refusal(409, `the name ${r.manifest.name} is taken by ${taken}; choose another`);
+  const hash = hex(await hashOf(files));
+  await env.DB.prepare(
+    `INSERT INTO versions (id, package, type, n, hash, author, base, note, files, created_at, state)
+     SELECT ?1 || '@' || n, ?1, ?2, n, ?3, ?4, ?5, ?6, ?7, ?8, ?9 FROM (SELECT COALESCE(MAX(n), 0) + 1 n FROM versions WHERE package = ?1) WHERE true
+     ON CONFLICT DO NOTHING`,
+  )
+    .bind(
+      id,
+      type,
+      hash,
+      author,
+      base,
+      note,
+      JSON.stringify(files),
+      iso(),
+      initial("package_version"),
+    )
+    .run();
+  const v = await env.DB.prepare("SELECT id, state FROM versions WHERE package = ? AND hash = ?")
+    .bind(id, hash)
+    .first<{ id: string; state: string }>();
+  if (v === null)
+    throw new Refusal(409, "another version was submitted at the same moment; send it again");
+  return {
+    version: v.id,
+    state: v.state,
+    next: "The owner reviews it on the console. Nothing runs before that.",
+  };
+}
+
+/** Hands an agent's words to its strategy and waits a little for what became of them. */
+async function tell(env: Env, from: string, target: string, message: Record<string, unknown>) {
+  if (JSON.stringify(message).length > MAX_TELLING)
+    throw new Refusal(400, "a message is at most 8000 characters");
+  const id = crypto.randomUUID();
+  const deadline = iso(Date.now() + REQUEST_SECONDS * 1000);
+  const telling = Telling.parse({ id, kind: "tell", target, from, message, expires_at: deadline });
+  await env.DB.prepare(
+    "INSERT INTO requests (id, kind, target, request, state, deadline, created_at) VALUES (?, 'tell', ?, ?, ?, ?, ?)",
+  )
+    .bind(id, target, JSON.stringify(telling), initial("request"), deadline, iso())
+    .run();
+  for (let i = 0; i < 12; i++) {
+    await new Promise((done) => setTimeout(done, 1000));
+    const r = await readRequest(env, id);
+    if (r.state === "applied")
+      return {
+        heard: true,
+        next: "Read read_logs and read_orders to see what the strategy made of it.",
+      };
+    if (r.state !== "waiting") throw new Refusal(409, r.answer || "the engine did not answer");
+  }
+  return {
+    heard: false,
+    next: "The engine has not answered yet. Look at the strategy before you say it again.",
+  };
+}
+
+interface Tool<S extends z.ZodRawShape> {
+  roles: Role[];
+  title: string;
+  text: string;
+  input: S;
+  run: (args: z.infer<z.ZodObject<S>>, env: Env, who: Caller) => Promise<unknown>;
+}
+const tool = <S extends z.ZodRawShape>(t: Tool<S>): Tool<S> => t;
+const strategy = z.string().max(60).describe("A strategy's id, such as vol-watch");
+
+export const TOOLS = {
+  guide: tool({
+    roles: ["agent"],
+    title: "How to write a package",
+    text: "Read this first: what a strategy or venue package is, with a whole example.",
+    input: {},
+    run: async () => GUIDE,
+  }),
+  list_strategies: tool({
+    roles: ["agent"],
+    title: "List strategies",
+    text: "Every strategy with its state, own state and parameters, and what waits for the owner.",
+    input: {},
+    run: async (_, env) => reads.board(env),
+  }),
+  read_strategy: tool({
+    roles: ["agent"],
+    title: "Read a strategy",
+    text: "One strategy: its page, metrics, versions and history.",
+    input: { strategy, days: z.int().min(1).max(90).default(7) },
+    run: async (a, env) => reads.strategy(env, a.strategy, a.days),
+  }),
+  read_version: tool({
+    roles: ["agent"],
+    title: "Read a version",
+    text: "The files of one version, and of the one it would replace.",
+    input: { version: z.string().max(80).describe("Such as vol-watch@3") },
+    run: async (a, env) => reads.versionPage(env, a.version),
+  }),
+  read_orders: tool({
+    roles: ["agent"],
+    title: "Read orders",
+    text: "The last 200 orders, of one strategy or of all.",
+    input: { strategy: strategy.optional() },
+    run: async (a, env) => reads.orders(env, a.strategy ?? null),
+  }),
+  read_logs: tool({
+    roles: ["agent"],
+    title: "Read logs",
+    text: "The last 200 log lines of one strategy, errors included.",
+    input: { strategy },
+    run: async (a, env) => reads.logs(env, a.strategy),
+  }),
+  tell_strategy: tool({
+    roles: ["agent"],
+    title: "Tell a strategy",
+    text: "Says something to a strategy of kind agent: its approved code hears it and decides, for instance whether to propose an order. The owner still signs every order.",
+    input: {
+      strategy,
+      message: z
+        .record(z.string().max(80), z.json())
+        .describe("What that strategy's code understands; read its strategy.py"),
+    },
+    run: async (a, env, who) => tell(env, who.name, a.strategy, a.message),
+  }),
+  check_package: tool({
+    roles: ["agent"],
+    title: "Check a package",
+    text: "Says everything wrong with a package without submitting it.",
+    input: { files: Files },
+    run: async (a) => readPackage(a.files),
+  }),
+  submit_package: tool({
+    roles: ["agent"],
+    title: "Submit a package",
+    text: "Submits a new version for the owner to review. A submitted version never changes; send a change as a new one.",
+    input: {
+      files: Files,
+      base: z
+        .string()
+        .max(80)
+        .default("")
+        .describe("The version this one is based on; empty for the first"),
+      note: z
+        .string()
+        .min(4)
+        .max(300)
+        .regex(/\S.*\S.*\S.*\S/s, "say it in words")
+        .describe("What changed and why, in Chinese: the owner reads it"),
+    },
+    run: async (a, env, who) => submit(env, who.name, a.files, a.base, a.note),
+  }),
+};
+
+export async function mcp(request: Request, env: Env, who: Caller): Promise<Response> {
+  const handler = createMcpHandler(
+    () => {
+      const server = new McpServer(
+        { name: "sunshine", version: "3.0.0" },
+        {
+          instructions:
+            "You write strategies and venues for Sunshine as packages. You read and submit; the owner approves, signs and commands. Call guide first.",
+        },
+      );
+      for (const [name, t] of Object.entries(TOOLS) as [string, Tool<z.ZodRawShape>][]) {
+        if (!t.roles.includes(who.role)) continue;
+        server.registerTool(
+          name,
+          {
+            title: t.title,
+            description: t.text,
+            inputSchema: z.object(t.input),
+            annotations: {
+              readOnlyHint: name !== "submit_package" && name !== "tell_strategy",
+              destructiveHint: false,
+              idempotentHint: name !== "tell_strategy",
+            },
+          },
+          async (args: unknown): Promise<CallToolResult> => {
+            try {
+              const out = await t.run(args as never, env, who);
+              return {
+                content: [
+                  { type: "text", text: typeof out === "string" ? out : JSON.stringify(out) },
+                ],
+              };
+            } catch (e) {
+              if (!(e instanceof Refusal)) throw e;
+              return { content: [{ type: "text", text: e.message }], isError: true };
+            }
+          },
+        );
+      }
+      return server;
+    },
+    { legacy: "stateless", onerror: (e) => console.error("mcp:", e.message) },
+  );
+  return handler.fetch(request);
+}

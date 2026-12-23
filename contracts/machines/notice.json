@@ -1,0 +1,74 @@
+{
+  "description": "A Telegram message to the owner.",
+  "owner": "engine",
+  "scope": "one per message",
+  "initial": "pending",
+  "states": {
+    "pending": {
+      "label": "已产生",
+      "meaning": "Not sent yet."
+    },
+    "retrying": {
+      "label": "重试中",
+      "meaning": "Sending failed; it is tried again."
+    },
+    "sent": {
+      "label": "已发送",
+      "meaning": "Telegram took it.",
+      "final": true
+    },
+    "merged": {
+      "label": "已合并",
+      "meaning": "The same thing was said a moment ago; it was only counted.",
+      "final": true
+    },
+    "failed": {
+      "label": "发送失败",
+      "meaning": "Given up; the console shows it in red.",
+      "final": true
+    }
+  },
+  "events": {
+    "REPEATED": "The same message was sent within the cooldown.",
+    "ACCEPTED": "Telegram took it.",
+    "ERROR": "Sending failed.",
+    "RESTARTED": "The engine started and found it here."
+  },
+  "transitions": [
+    {
+      "from": ["pending"],
+      "on": "REPEATED",
+      "to": "merged",
+      "do": ["count_repeat"]
+    },
+    {
+      "from": ["pending", "retrying"],
+      "on": "ACCEPTED",
+      "to": "sent",
+      "do": ["store_copy"]
+    },
+    {
+      "from": ["pending"],
+      "on": "ERROR",
+      "to": "retrying",
+      "do": ["send_later"]
+    },
+    {
+      "from": ["retrying"],
+      "on": "ERROR",
+      "when": "tries_left",
+      "do": ["send_later"]
+    },
+    {
+      "from": ["retrying"],
+      "on": "ERROR",
+      "to": "failed",
+      "do": ["show_on_console"]
+    },
+    {
+      "from": ["pending", "retrying"],
+      "on": "RESTARTED",
+      "do": ["send_now"]
+    }
+  ]
+}
