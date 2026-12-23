@@ -238,7 +238,8 @@ def test_a_strategy_that_hangs_is_ended_and_started_again(
         s.ask_and_go("hang")
         await became(s, "restarting")
         await became(s, "running")
-        assert s.front.record("strategy", "trader")["report"]["starts"] == 2
+        # What it reports comes after its state.
+        await s.until(lambda: s.front.record("strategy", "trader")["report"].get("starts") == 2)
 
     play(tmp_path, scene)
 
