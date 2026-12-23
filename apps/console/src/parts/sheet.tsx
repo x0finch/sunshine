@@ -40,6 +40,8 @@ interface Sheet {
   /** Left out where only a button of its own may close it. */
   onClose?: () => void;
   title: string;
+  /** A picture over the title. */
+  art?: ReactNode;
   /** What is done rarely, beside the title. */
   beside?: ReactNode;
   children?: ReactNode;
@@ -75,7 +77,10 @@ export function Sheet(p: Sheet) {
                   className="absolute top-1.5 left-1/2 h-1 w-15 -translate-x-1/2 rounded-full bg-title/25"
                 />
               )}
-              <div className="flex items-start gap-2.5 pt-7 pr-5 pb-1 pl-6">
+              {it.art && <div className="px-6 pt-9 pb-2">{it.art}</div>}
+              <div
+                className={cn("flex items-start gap-2.5 pr-5 pb-1 pl-6", it.art ? "pt-4" : "pt-7")}
+              >
                 <Drawer.Title className="flex-1 text-[1.0625rem] leading-snug font-semibold wrap-anywhere text-title">
                   {it.title}
                 </Drawer.Title>

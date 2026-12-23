@@ -411,3 +411,14 @@ def test_the_engine_says_it_is_alive_and_goes_on_when_nobody_listens(tmp_path: P
         await s.order("filled")
 
     play(tmp_path, scene, heartbeat=True)
+
+
+def test_the_engine_says_whose_signature_it_takes(tmp_path: Path) -> None:
+    async def scene(s: Stage) -> None:
+        await s.up()
+        await s.until(lambda: s.front.record("engine", ""))
+        assert s.engine is not None
+        [key] = s.engine.config.owner
+        assert s.front.record("engine", "")["owner"] == [key.credential_id]
+
+    play(tmp_path, scene)

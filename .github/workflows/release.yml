@@ -17,7 +17,7 @@ name: Release
 #     CONSOLE_HOST              a host of a domain on Cloudflare; the passkeys belong to it, so
 #                               another host later means new passkeys and trade keys added again
 #     TELEGRAM_CHAT
-#     OWNER_KEYS                empty the first time; then what the console's page 用户 shows
+#     OWNER_KEYS                empty the first time; then what the console shows at 连接引擎
 on:
   push:
     branches: [release]
@@ -153,7 +153,7 @@ jobs:
             echo "## 接下来"
             if [ "$OWNER_KEYS" = "[]" ]; then
               echo "1. 用手机打开 https://$CONSOLE_HOST/setup ，输入 SETUP_CODE，创建通行密钥。"
-              echo "2. 打开“用户”页，复制公钥，存成环境变量 OWNER_KEYS，再运行一次 Release。"
+              echo "2. 点“连接引擎”，把里面的值存成环境变量 OWNER_KEYS，再运行一次 Release。"
               echo "3. 在 OKX 同一个账户下建两把密钥，都绑定上面的 IPv4 地址："
               echo "   交易密钥给读取和交易权限，不给提币权限；只读密钥只给读取权限。"
               echo "4. 批准交易所包后，在“密钥”页添加这两把。"

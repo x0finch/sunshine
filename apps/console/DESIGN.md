@@ -21,7 +21,8 @@ column in the middle.
   springs are UiUi's, at four fifths of their time; change them there and nowhere else.
 - **Adding** is a round button level with the bar and apart from it (`Beside`).
 - **What is wrong with the whole**, such as an emergency stop, stands where the main action would
-  (`State`), and nothing is said at the top.
+  (`State`), and nothing is said at the top. Where the owner can put it right, it is a button that
+  names what to do (`Act whole`), not a sentence about what is missing.
 - **A list** is rows of two lines: what it is, and beneath that whose it is and where it stands, the
   time at the right end. What is over is dim. No row has a letter for a face; only things of the
   platform itself (settings, users, keys) have a sign.

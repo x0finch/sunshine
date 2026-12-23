@@ -1,15 +1,16 @@
-import { Button } from "@sunshine/kit/button";
 import { Input } from "@sunshine/kit/input";
 import { cn } from "@sunshine/kit/utils";
 import { label } from "@sunshine/shared/machine";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
-import { Bot, Copy, Eye, Plus, User } from "lucide-react";
+import { Bot, Eye, KeyRound, Plus, User } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { queries, useOwner } from "@/api";
 import { GlassMenu, GlassMenuContent, GlassMenuTrigger } from "@/glass/glass-menu";
 import { useAsk } from "@/parts/confirm";
+import { ConnectEngine } from "@/parts/connect";
+import { Secret } from "@/parts/copy";
 import {
   Beside,
   beside,
@@ -27,34 +28,13 @@ import { Do, Sheet } from "@/parts/sheet";
 
 export const Route = createFileRoute("/people")({ component: People });
 
-const copy = (text: string, done = "已复制") =>
-  navigator.clipboard.writeText(text).then(
-    () => toast.success(done),
-    () => toast.error("复制不了，请长按选中"),
-  );
-function Secret({ name, value }: { name: string; value: string }) {
-  return (
-    <div className="flex items-center gap-2 py-2 text-sm">
-      <span className="w-10 shrink-0 text-muted-foreground">{name}</span>
-      <code className="min-w-0 flex-1 font-mono text-xs break-all">{value}</code>
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        aria-label={`复制${name}`}
-        onClick={() => void copy(value)}
-      >
-        <Copy />
-      </Button>
-    </div>
-  );
-}
-
 function People() {
   const owner = useOwner();
   const { data } = useQuery({ ...queries.people, enabled: owner });
   const ask = useAsk();
   const [adding, setAdding] = useState<"add_agent" | "invite" | null>(null);
   const [name, setName] = useState("");
+  const [connecting, setConnecting] = useState(false);
   const [made, setMade] = useState<{
     kind: "add_agent" | "invite";
     name: string;
@@ -118,7 +98,6 @@ function People() {
       />
     );
   };
-  const keys = JSON.stringify(data.owner.keys.map((k) => ({ credential_id: k.id, spki: k.spki })));
   return (
     <Sub title="用户" back="/settings">
       <Label>管理员</Label>
@@ -126,11 +105,8 @@ function People() {
         face={<Emblem icon={User} />}
         title="你"
         right={
-          <Quiet
-            label="复制公钥"
-            onClick={() => void copy(keys, "已复制公钥。填到引擎的 OWNER_KEYS，它才认你的签名")}
-          >
-            <Copy className="size-[1.125rem]" />
+          <Quiet label="连接引擎" onClick={() => setConnecting(true)}>
+            <KeyRound className="size-[1.125rem]" />
           </Quiet>
         }
       />
@@ -181,6 +157,7 @@ function People() {
           />
         </form>
       </Sheet>
+      <ConnectEngine open={connecting} onClose={() => setConnecting(false)} />
       {/* Shown once, so only its own button closes it. */}
       <Sheet
         open={made !== null}

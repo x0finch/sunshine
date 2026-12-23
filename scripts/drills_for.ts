@@ -23,7 +23,10 @@ const NEEDS: [RegExp, string[]][] = [
     /^apps\/console\/src\/(routes\/strategies|parts\/(strategy-ui|charts|areas))/,
     ["strategies", "app"],
   ],
-  [/^apps\/console\/src\/(routes\/(people|login|setup|invite)|parts\/door)/, ["people", "app"]],
+  [
+    /^apps\/console\/src\/(routes\/(people|login|setup|invite)|parts\/(door|copy|connect))/,
+    ["people", "app"],
+  ],
   [/^apps\/console\/src\/(routes\/(index|notices|settings)|parts\/(fresh|seen)|glass\/)/, ["app"]],
   [/^apps\/console\/src\/parts\/confirm/, ["machines", "strategies"]],
   [/^apps\/console\/(public|scripts)\//, ["app"]],

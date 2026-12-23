@@ -259,9 +259,19 @@ export function Thing(p: {
 
 const act =
   "flex h-12 w-full items-center justify-center gap-2 rounded-full bg-primary text-[0.9375rem] font-medium text-primary-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:bg-secondary disabled:text-dim";
-/** The one thing to do on a page, over the bar. The fingerprint stands on what the passkey signs. */
-export const Act = (p: { children: ReactNode; onClick: () => void; disabled?: boolean }) => (
-  <div className={cn(over, "act acts pointer-events-none z-20")}>
+/** The one thing to do on a page, over the bar. The fingerprint stands on what the passkey signs.
+ * What is to be done for the `whole` of it gives way to a page's own. */
+export const Act = ({
+  icon: Icon = Fingerprint,
+  ...p
+}: {
+  children: ReactNode;
+  onClick: () => void;
+  disabled?: boolean;
+  icon?: LucideIcon;
+  whole?: boolean;
+}) => (
+  <div className={cn(over, "act pointer-events-none z-20", p.whole ? "states" : "acts")}>
     <div className={cn(column, "pointer-events-auto px-6 md:max-w-sm")}>
       <button
         type="button"
@@ -272,7 +282,7 @@ export const Act = (p: { children: ReactNode; onClick: () => void; disabled?: bo
       >
         {!p.disabled && <GlassLayer material="tinted" />}
         <span className="flex items-center gap-2">
-          <Fingerprint className="size-[1.125rem]" />
+          <Icon className="size-[1.125rem]" />
           {p.children}
         </span>
       </button>

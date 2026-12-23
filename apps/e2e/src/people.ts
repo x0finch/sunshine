@@ -119,13 +119,19 @@ export class Person {
     await this.page.waitForURL("**/setup**");
     await this.page.getByLabel("设置码").fill(s.setupCode);
     await this.press("创建管理员的通行密钥");
-    await this.sees("没有等你处理的");
-    await this.go("/people");
+    await this.knownToEngine(false);
     await this.page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
-    await this.press("复制公钥");
-    await this.sees("填到引擎的 OWNER_KEYS");
+    await this.press("复制值");
+    await this.sees("已复制");
     s.ownerKeys = await this.page.evaluate(() => navigator.clipboard.readText());
+    await this.press("进入");
+    await this.dialog().waitFor({ state: "hidden" });
   }
+  /** What the picture over 让引擎认出你 shows. */
+  knownToEngine = (yes: boolean) =>
+    this.dialog()
+      .getByRole("img", { name: yes ? "引擎已经认出你" : "引擎还没有认出你" })
+      .waitFor({ timeout: 60_000 });
   async addAgent(name: string): Promise<string> {
     await this.go("/people");
     await this.menu("添加 Agent", "添加");
