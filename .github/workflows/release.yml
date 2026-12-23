@@ -7,7 +7,7 @@ name: Release
 # A human fills in that environment (Settings, Environments, release):
 #   secrets
 #     CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID   may edit Workers, D1 and the zone's routes
-#     FLY_API_TOKEN     `fly tokens create org`: the first run makes the app
+#     FLY_API_TOKEN     `fly tokens create deploy -a sunshine-engine`, the whole line with FlyV1
 #     SETUP_CODE        any password; typed once on the console and worth nothing after that, so
 #                       make the passkey as soon as the first release is up
 #     ENGINE_TOKEN      `openssl rand -hex 32`; nobody types it
@@ -36,7 +36,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  APP: sunshine-engine-v3
+  APP: sunshine-engine
   REGION: sin
 
 jobs:
@@ -110,13 +110,23 @@ jobs:
           HEARTBEAT_URL: ${{ secrets.HEARTBEAT_URL }}
         run: |
           set -euo pipefail
-          flyctl status --app "$APP" > /dev/null 2>&1 || flyctl apps create "$APP" --org personal
+          if ! names=$(flyctl secrets list --app "$APP" --json); then
+            echo "::error::FLY_API_TOKEN 打不开 $APP，用 fly tokens create deploy -a $APP 重新生成"
+            exit 1
+          fi
+          # The app was v2's, and a secret of these names would win over fly.toml.
+          for name in DRY_RUN TRADING_ENABLED; do
+            if jq -e --arg n "$name" 'any(.[]; .name == $n)' <<< "$names" > /dev/null; then
+              flyctl secrets unset "$name" --stage --app "$APP"
+            fi
+          done
           # A second volume would be an engine with no memory of what it sent.
           if [ "$(flyctl volumes list --app "$APP" --json | jq length)" = 0 ]; then
             flyctl volumes create data --app "$APP" --region "$REGION" --size 1 --yes
           fi
-          # The app serves nothing and has no other address: one listed is the outgoing one.
-          if ! flyctl ips list --app "$APP" | grep -qE '([0-9]+\.){3}[0-9]+'; then
+          # The keys at the exchange are bound to this address: never a second one.
+          ips=$(flyctl ips list --app "$APP" --json)
+          if ! jq -e 'any(.[]; any(.[]; . == "egress_v4"))' <<< "$ips" > /dev/null; then
             flyctl ips allocate-egress --app "$APP" --region "$REGION" --yes
           fi
           grep -v "=$" <<END | flyctl secrets import --stage --app "$APP"
