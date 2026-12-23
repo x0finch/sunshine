@@ -1,7 +1,7 @@
 name: Release
 
 # Puts v3 live: the Worker with its console, and the engine. The `release`
-# environment must require a human reviewer and allow the branch `v3`: whoever gets a run
+# environment must require a human reviewer and allow the branch `release` alone: whoever gets a run
 # approved there can deploy anything to both, the page the trade key is opened on included.
 #
 # A human fills in that environment (Settings, Environments, release):
@@ -19,7 +19,7 @@ name: Release
 #     OWNER_KEYS                empty the first time; then what the console's page 用户 shows
 on:
   push:
-    branches: [v3]
+    branches: [release]
   workflow_dispatch:
 
 permissions:

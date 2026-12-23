@@ -183,11 +183,10 @@ rules are in `apps/console/DESIGN.md`.
 
 - Work on v3 branches from `v3` and is merged into it by the owner. Never push to `main`. Small
   commits, conventional-commit messages.
-- `v3` starts from `v2`, which takes no more work. The old apps live on `main`, and its
-  `sandbox` and `live` branches keep deploying them.
-- A push to `v3` starts the **Release** workflow: drills, then a human's approval, then the console
-  and the engine, live. It stands beside v2, under names of its own; v2 is still
-  deployed from the `release` branch: do not merge `v3` into it.
+- `v2` is given up and its apps are stopped. The old apps live on `main`, and its `sandbox` and
+  `live` branches keep deploying them.
+- `v3` is merged into `release` to ship it. A push to `release` starts the **Release** workflow:
+  drills, then a human's approval, then the console and the engine, live.
 - A human approves every deployment in the run; an agent never does. Say which merged pull
   requests a release ships before starting it.
 - Each commit passes tests, lint and types. A new feature brings its drill, and a new file its line in
