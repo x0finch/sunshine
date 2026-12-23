@@ -110,7 +110,10 @@ class Engine:
 
     def _submitted(self, id: str, what: str, author: str, note: str) -> None:
         self.notices.say(
-            "code", f"{author} 提交了 {what}，等你审核：{note}", page=f"/versions/{id}"
+            "code",
+            f"{author} 提交了 {what}，等你审核：{note}",
+            page=f"/versions/{id}",
+            asks=True,
         )
 
     def _key_used(self, id: str, going: set[str]) -> str:

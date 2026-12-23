@@ -227,12 +227,13 @@ export async function versionPage(env: Env, id: string): Promise<VersionPage> {
   };
 }
 
-/** What is said of keys is the owner's alone, as the keys are. */
+/** What there is to know. What asks for a decision waits among the approvals and is not here
+    again; what is said of keys is the owner's alone, as the keys are. */
 export const notices = async (env: Env, owner: boolean): Promise<NoticeRecord[]> =>
   data(
     (
       await env.DB.prepare(
-        "SELECT data FROM records WHERE kind = 'notice' AND (? OR data ->> '$.text' NOT LIKE '%/keys') ORDER BY at DESC LIMIT 100",
+        "SELECT data FROM records WHERE kind = 'notice' AND NOT data ->> '$.asks' AND (? OR data ->> '$.text' NOT LIKE '%/keys') ORDER BY at DESC LIMIT 100",
       )
         .bind(owner ? 1 : 0)
         .all<{ data: string }>()

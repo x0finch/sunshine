@@ -26,8 +26,18 @@ class Notices:
         self._config = config
         self._http = http
 
-    def say(self, topic: Topic, text: str, *, about: str | None = None, page: str = "") -> None:
+    def say(
+        self,
+        topic: Topic,
+        text: str,
+        *,
+        about: str | None = None,
+        page: str = "",
+        asks: bool = False,
+    ) -> None:
         """Queues a message, with what it is about and the page of the console that shows it.
+        One that `asks` for a decision waits among the approvals, so the console does not list it
+        as news; Telegram gets it like any other.
         While one about the same thing still waits, the two are one."""
         # A strategy or an agent wrote part of it, and a link of theirs could pass for the one
         # where to sign.
@@ -50,11 +60,11 @@ class Notices:
             id = f"n{store.next('notice')}"
             at = iso(store.now())
             data = {"text": text, "about": about, "count": count, "tries": 0, "at": at, "due": at}
-            data["topic"] = topic
+            data |= {"topic": topic, "asks": asks}
             self._report(store.create("notice", id, data))
 
     def _report(self, t: Thing) -> None:
-        shown: dict[str, Any] = {k: t.data[k] for k in ("topic", "text", "count", "at")}
+        shown: dict[str, Any] = {k: t.data[k] for k in ("topic", "asks", "text", "count", "at")}
         self._store.report("notice", {"id": t.id, "state": t.state, **shown})
 
     async def run_once(self) -> None:

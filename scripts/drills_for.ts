@@ -1,5 +1,6 @@
 // Which drills a change needs: `git diff --name-only <base> | node scripts/drills_for.ts`. Prints
-// the files to run, one a line, or nothing. A release runs all of them and does not ask.
+// the files to run, one a line, or nothing. A release runs all of them and does not ask; a pull
+// request runs none in CI, so run these before opening one.
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 

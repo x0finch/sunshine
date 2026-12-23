@@ -194,6 +194,7 @@ class Orders:
                 "order",
                 f"{name} 要下单：{shown['title']}，{shown['price']}{loss}。",
                 page=f"/orders/{thing.id}?sign=true",
+                asks=True,
             )
 
     def _name(self, order: Thing) -> str:
@@ -220,7 +221,10 @@ class Orders:
             title = f"{self._name(o)}：{o.data['shown']['title']}"
             if "ask_for_signature" in effects:
                 self._notices.say(
-                    "order", f"{title}，没有成交，要再签一次。", page=f"/orders/{o.id}?sign=true"
+                    "order",
+                    f"{title}，没有成交，要再签一次。",
+                    page=f"/orders/{o.id}?sign=true",
+                    asks=True,
                 )
             if event == "EXPIRED" and before != o.state:
                 self._notices.say("order", f"{title}，没有签名，过期作废了", page=f"/orders/{o.id}")
