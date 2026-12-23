@@ -18,7 +18,7 @@ function Setup() {
         type="password"
         autoComplete="off"
         aria-label="设置码"
-        placeholder="部署时生成的设置码"
+        placeholder="部署时填的设置码"
         value={code}
         onChange={(e) => setCode(e.target.value)}
       />
