@@ -11,7 +11,6 @@ import { ago } from "@/words";
 export const Route = createFileRoute("/notices")({ component: Notices });
 
 const query = (path: string) => ({
-  sign: path.endsWith("sign=true") || undefined,
   tab: new URL(path, location.origin).searchParams.get("tab") ?? undefined,
 });
 
@@ -27,8 +26,7 @@ function Notices() {
     const cut = n.text.search(/\s*https?:\/\/\S+$/);
     const url = cut < 0 ? "" : n.text.slice(cut).trim();
     const path = url.replace(me.origin, "");
-    const said = (cut < 0 ? n.text : n.text.slice(0, cut)).replace(/[，。]$/, "");
-    const text = owner ? said : said.replace("等你审核", "等管理员审核");
+    const text = (cut < 0 ? n.text : n.text.slice(0, cut)).replace(/[，。]$/, "");
     const s = strategies.find((x) => text.startsWith(x.name));
     const open = path !== "" && (owner || !/^\/(keys|strategies)/.test(path));
     const dim = !fresh(n);

@@ -111,6 +111,8 @@ export interface KeyRecord {
 export interface NoticeRecord {
   id: string;
   topic: "order" | "code" | "strategy" | "alert" | "key";
+  /** It asks for a decision, so it waits among the approvals and is no news. */
+  asks: boolean;
   text: string;
   state: string;
   count: number;

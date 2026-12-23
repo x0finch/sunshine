@@ -310,7 +310,20 @@ describe("what the engine reports", () => {
     {
       rev: 15,
       kind: "notice",
-      data: { id: "n1", topic: "strategy", text: "开始运行", state: "sent", count: 1, at },
+      data: {
+        id: "n1",
+        topic: "strategy",
+        asks: false,
+        text: "开始运行",
+        state: "sent",
+        count: 1,
+        at,
+      },
+    },
+    {
+      rev: 16,
+      kind: "notice",
+      data: { id: "n2", topic: "code", asks: true, text: "等你审核", state: "sent", count: 1, at },
     },
   ];
   it("sent twice is stored once, and an older report never replaces a newer one", async () => {
@@ -326,7 +339,9 @@ describe("what the engine reports", () => {
       result: 12.5,
     });
     expect(await json(w.call("/api/logs/vol-watch", { as: owner }))).toHaveLength(1);
-    expect(await json(w.call("/api/notices", { as: viewer }))).toHaveLength(1);
+    // What asks for a decision waits among the approvals and is no news.
+    for (const as of [owner, viewer])
+      expect(await json(w.call("/api/notices", { as }))).toMatchObject([{ id: "n1" }]);
   });
   it("what a strategy has is one figure a day, its last, by the reader's own midnight", async () => {
     const funds = { metric: "funds", coin: "BTC", now: 0.03 };
