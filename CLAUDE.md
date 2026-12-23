@@ -186,7 +186,8 @@ rules are in `apps/console/DESIGN.md`.
 - `v2` is given up and its apps are stopped. The old apps live on `main`, and its `sandbox` and
   `live` branches keep deploying them.
 - `v3` is merged into `release` to ship it. A push to `release` starts the **Release** workflow:
-  drills, then a human's approval, then the console and the engine, live.
+  drills, then a human's approval, then the console and the engine, live. Started by hand it can
+  leave the drills out (`skip_drills`), only when the owner says so.
 - A human approves every deployment in the run; an agent never does. Say which merged pull
   requests a release ships before starting it.
 - Each commit passes tests, lint and types. A new feature brings its drill, and a new file its line in
