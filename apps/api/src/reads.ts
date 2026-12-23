@@ -43,7 +43,7 @@ const SIGNED = `SELECT DISTINCT target FROM requests WHERE kind = 'sign_order' A
 export async function board(env: Env): Promise<Board> {
   await sweep(env.DB);
   const db = env.DB;
-  const [link, engine, strategies, orders, signed, versions, venues, stop] = await db.batch([
+  const [link, engine, strategies, orders, signed, versions, venues, stop, known] = await db.batch([
     db.prepare("SELECT state, last_seen FROM engine_link"),
     db.prepare("SELECT data FROM records WHERE kind = 'engine'"),
     db.prepare("SELECT data FROM records WHERE kind = 'strategy' ORDER BY id"),
@@ -56,6 +56,10 @@ export async function board(env: Env): Promise<Board> {
     ),
     VERSION_ROW(env, "type = 'venue' AND state = 'current' ORDER BY package"),
     db.prepare("SELECT 1 FROM requests WHERE kind = 'stop' AND state = 'waiting' LIMIT 1"),
+    db.prepare(
+      `SELECT 1 FROM records e, json_each(e.data, '$.owner') k JOIN passkeys p ON p.id = k.value
+         JOIN users u ON u.id = p.user_id WHERE e.kind = 'engine' AND u.role = 'owner' LIMIT 1`,
+    ),
   ]);
   return {
     link: link!.results[0] as Board["link"],
@@ -65,6 +69,7 @@ export async function board(env: Env): Promise<Board> {
     signed: (signed!.results as { target: string }[]).map((r) => r.target),
     versions: (versions!.results as VersionRow[]).map(version),
     stopping: stop!.results.length > 0,
+    knows_owner: known!.results.length > 0,
     venues: (venues!.results as VersionRow[]).map(version),
   };
 }

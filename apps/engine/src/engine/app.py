@@ -173,6 +173,7 @@ class Engine:
                 "demo": self.config.demo,
                 "seal_key": _b64(self._seal.public()),
                 "version": "3",
+                "owner": [k.credential_id for k in self.config.owner],
             },
         )
 

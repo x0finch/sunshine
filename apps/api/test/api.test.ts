@@ -394,6 +394,17 @@ describe("what the engine reports", () => {
     }
     expect(answered.size).toBeGreaterThanOrEqual(8);
   });
+  it("says whom it knows: an older one says nothing, and another's key is not the owner's", async () => {
+    const engine = { stop: "running", demo: false, seal_key: "k", version: "3" };
+    let rev = 500;
+    const knows = async (data: object) => {
+      await sync(w, [{ rev: rev++, kind: "engine", data: { ...engine, ...data } }]);
+      return (await json<Board>(w.call("/api/board", { as: owner }))).knows_owner;
+    };
+    expect(await knows({})).toBe(false);
+    expect(await knows({ owner: [viewer.key.id] })).toBe(false);
+    expect(await knows({ owner: [owner.key.id] })).toBe(true);
+  });
   it("stops: the console says the engine is offline, and online again after its next call", async () => {
     await w.db.prepare("UPDATE engine_link SET last_seen = '2026-01-01T00:00:00.000Z'").run();
     expect((await json<Board>(w.call("/api/board", { as: viewer }))).link.state).toBe("offline");
