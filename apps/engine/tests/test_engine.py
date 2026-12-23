@@ -33,7 +33,18 @@ def test_package_code_reaches_nothing_but_its_own(tmp_path: Path) -> None:
     if os.getuid() != 0:
         # Never skipped: run again by itself as root, which confining takes.
         name = "tests/test_engine.py::test_package_code_reaches_nothing_but_its_own"
-        again = ["sudo", "-n", "-E", sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"]
+        again = [
+            "sudo",
+            "-n",
+            "-E",
+            sys.executable,
+            "-m",
+            "pytest",
+            "-q",
+            "-n0",
+            "-p",
+            "no:cacheprovider",
+        ]
         subprocess.run([*again, name], check=True)
         return
 
@@ -373,8 +384,9 @@ def test_a_fault_of_the_engines_own_restarts_the_strategy_and_is_said(tmp_path: 
 
         runs._store_call = broken  # type: ignore[method-assign]
         await s.until(lambda: any("挂了" in t for t in s.okx.telegram))
-        await s.until(lambda: strategy(s)["state"] == "running")
-        assert any("内部错误" in x["text"] for x in s.front.of("log"))
+        await s.until(lambda: strategy(s)["report"].get("starts") == 2)
+        await s.until(lambda: any("内部错误" in x["text"] for x in s.front.of("log")))
+        assert strategy(s)["state"] == "running"
         assert (await s.buy())["state"] == "waiting"
 
     play(tmp_path, scene)

@@ -34,20 +34,25 @@ jobs:
           BASE: ${{ github.base_ref }}
         run: |
           set -euo pipefail
-          if [ "$EVENT" != pull_request ]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            exit
+          if [ "$EVENT" = pull_request ]; then
+            files=$(git diff --name-only "origin/$BASE...HEAD" | node scripts/drills_for.ts | xargs)
+          else
+            files=$(cd apps/e2e && ls test/*.test.ts | xargs)
           fi
-          files=$(git diff --name-only "origin/$BASE...HEAD" | node scripts/drills_for.ts | xargs)
           echo "Drills: ${files:-none}"
-          echo "files=$files" >> "$GITHUB_OUTPUT"
+          echo "files=$(jq -cn --arg f "$files" '$f | split(" ")')" >> "$GITHUB_OUTPUT"
           echo "run=$([ -n "$files" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
 
   drills:
     needs: which
     if: needs.which.outputs.run == 'true'
+    # Each file on a machine of its own, all at once.
+    strategy:
+      fail-fast: false
+      matrix:
+        file: ${{ fromJSON(needs.which.outputs.files) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.0
@@ -62,15 +67,14 @@ jobs:
       - run: uv sync --frozen
         working-directory: apps/engine
       - run: pnpm --filter @sunshine/e2e exec playwright install --with-deps chromium
-      # The engine confines package code, which takes root, as on its own machine. Without a list
-      # every drill runs.
-      - run: sudo -E env "PATH=$PATH" "HOME=$HOME" "SHOTS=$SHOTS" pnpm --filter @sunshine/e2e test $FILES
+      # The engine confines package code, which takes root, as on its own machine.
+      - run: sudo -E env "PATH=$PATH" "HOME=$HOME" "SHOTS=$SHOTS" pnpm --filter @sunshine/e2e test "$FILE"
         env:
-          FILES: ${{ needs.which.outputs.files }}
+          FILE: ${{ matrix.file }}
           SHOTS: /tmp/shots
       - if: always()
         uses: actions/upload-artifact@v5
         with:
-          name: screenshots
+          name: screenshots-${{ strategy.job-index }}
           path: /tmp/shots
           if-no-files-found: ignore

@@ -20,6 +20,7 @@ dev = [
     "ruff>=0.8",
     "mypy>=1.13",
     "types-jsonschema>=4.26.0.20261006",
+    "pytest-xdist>=3.9.0",
 ]
 
 [build-system]
@@ -34,6 +35,8 @@ prerelease = "allow"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Most of a test is waiting, so more run at once than there are cores.
+addopts = "-n 8"
 
 [tool.ruff]
 line-length = 100
