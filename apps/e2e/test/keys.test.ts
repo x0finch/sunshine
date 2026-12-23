@@ -123,6 +123,9 @@ it("a strategy is given other keys, and what it had proposed goes", async () => 
   await d.owner.press(/^只读密钥：/);
   await whole(d.owner.page.getByRole("menu"));
   await d.shot(d.owner, "phone-pick-key");
+  // Where nothing under the menu scrolls, the sheet would take the press for a pull of its own.
+  const content = "[role=dialog] * { overflow-y: visible !important }";
+  await d.owner.page.addStyleTag({ content });
   await d.owner.page.getByRole("menuitemradio", { name: "备用查询" }).click();
   await d.owner.press("更换");
   await d.owner.sees("已更换密钥");

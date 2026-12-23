@@ -59,6 +59,8 @@ export function More(p: {
         <Icon />
       </GlassMenuTrigger>
       <GlassMenuContent
+        // A press in here is never the start of pulling down the sheet around it.
+        data-base-ui-swipe-ignore=""
         align="end"
         side="bottom"
         sideOffset={p.small ? -36 : -44}
@@ -132,6 +134,8 @@ export function Pick<T extends string | number>(p: Values<T> & { label: string }
         <ChevronsUpDown className="text-dim" />
       </GlassMenuTrigger>
       <GlassMenuContent
+        // A press in here is never the start of pulling down the sheet around it.
+        data-base-ui-swipe-ignore=""
         align="end"
         side="bottom"
         sideOffset={-36}
