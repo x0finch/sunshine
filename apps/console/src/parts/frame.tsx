@@ -107,10 +107,10 @@ export const Choices = <T extends string | number>({ value, items, set }: Values
         value={String(v)}
         closeOnSelect
         data-glass-item=""
-        className="flex h-11 shrink-0 cursor-pointer items-center gap-3 rounded-full px-3.5 text-[0.9375rem] whitespace-nowrap outline-none select-none data-[highlighted]:bg-current/10"
+        className="flex min-h-11 shrink-0 cursor-pointer items-center gap-3 rounded-[1.375rem] px-3.5 py-2 text-[0.9375rem] leading-snug outline-none select-none data-[highlighted]:bg-current/10"
       >
         <Check className={cn("size-[1.0625rem] shrink-0", v !== value && "invisible")} />
-        {t}
+        <span className="min-w-0 wrap-anywhere">{t}</span>
       </MenuRadioItem>
     ))}
   </GlassMenuRadioGroup>
@@ -124,7 +124,7 @@ export function Pick<T extends string | number>(p: Values<T> & { label: string }
       <GlassMenuTrigger
         aria-label={`${p.label}：${now}`}
         className={cn(
-          "h-9! max-w-full min-w-0 gap-1.5! pr-3! pl-4! text-[0.9375rem]! font-normal! tabular-nums [&_svg]:size-3.5!",
+          "h-9! max-w-full min-w-0 shrink! gap-1.5! pr-3! pl-4! text-[0.9375rem]! font-normal! tabular-nums [&_svg]:size-3.5!",
           floats,
         )}
       >
@@ -135,7 +135,7 @@ export function Pick<T extends string | number>(p: Values<T> & { label: string }
         align="end"
         side="bottom"
         sideOffset={-36}
-        className="min-w-44 rounded-3xl! p-2!"
+        className="w-max max-w-[calc(100vw-1rem)] min-w-44 rounded-3xl! p-2!"
       >
         <Choices value={p.value} items={p.items} set={(v) => v !== p.value && p.set(v)} />
       </GlassMenuContent>

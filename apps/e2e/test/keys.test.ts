@@ -1,3 +1,4 @@
+import type { Locator } from "playwright";
 import { expect, it } from "vite-plus/test";
 import { drill, eager } from "../src/drill.ts";
 import { PHONE } from "../src/people.ts";
@@ -110,7 +111,19 @@ it("a strategy is given other keys, and what it had proposed goes", async () => 
   const id = await close();
   await d.owner.go("/strategies/call-buyer");
   await d.owner.menu("更换密钥");
-  await d.owner.pick("只读密钥", "备用查询");
+  // Neither the name chosen nor the names to choose from push anything off the screen.
+  const whole = async (it: Locator) => {
+    const box = (await it.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(PHONE.viewport!.width);
+  };
+  const sheet = d.owner.page.getByRole("dialog");
+  await whole(sheet.getByText("只读密钥", { exact: true }));
+  await whole(sheet.getByRole("button", { name: /^只读密钥：/ }));
+  await d.owner.press(/^只读密钥：/);
+  await whole(d.owner.page.getByRole("menu"));
+  await d.shot(d.owner, "phone-pick-key");
+  await d.owner.page.getByRole("menuitemradio", { name: "备用查询" }).click();
   await d.owner.press("更换");
   await d.owner.sees("已更换密钥");
   await d.owner.go(`/orders/${id}`);
