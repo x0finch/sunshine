@@ -57,17 +57,18 @@ export const BEAT_MS = 30_000;
 /** The engine takes no request after its deadline, but its answer may still be on the way. */
 const ANSWER_MS = 15_000;
 
-/** Deadlines, turned into the events they stand for. Runs every minute and before what they touch is read. */
+/** Deadlines, turned into the events they stand for. Runs every minute and before what they touch is
+ * read. A few at a time: a call may ask D1 fifty things on the free plan, and each costs four. */
 export async function sweep(db: D1Database, at = Date.now()): Promise<void> {
   const [requests, invites, credentials, beat] = await db.batch<{ id: string }>([
     db
-      .prepare("SELECT id FROM requests WHERE state = 'waiting' AND deadline < ? LIMIT 20")
+      .prepare("SELECT id FROM requests WHERE state = 'waiting' AND deadline < ? LIMIT 4")
       .bind(iso(at - ANSWER_MS)),
     db
-      .prepare("SELECT id FROM users WHERE state = 'invited' AND deadline < ? LIMIT 20")
+      .prepare("SELECT id FROM users WHERE state = 'invited' AND deadline < ? LIMIT 2")
       .bind(iso(at)),
     db
-      .prepare("SELECT id FROM agents WHERE state = 'added' AND deadline < ? LIMIT 20")
+      .prepare("SELECT id FROM agents WHERE state = 'added' AND deadline < ? LIMIT 2")
       .bind(iso(at)),
     db
       .prepare("SELECT id FROM engine_link WHERE state = 'online' AND last_seen < ?")

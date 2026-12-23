@@ -4,7 +4,7 @@ import type {
   KeysPage,
   OrderPage,
   People,
-  Series,
+  Metrics,
   StrategyPage,
   VersionPage,
 } from "@sunshine/shared/views";
@@ -47,7 +47,9 @@ export async function board(env: Env): Promise<Board> {
     db.prepare("SELECT state, last_seen FROM engine_link"),
     db.prepare("SELECT data FROM records WHERE kind = 'engine'"),
     db.prepare("SELECT data FROM records WHERE kind = 'strategy' ORDER BY id"),
-    db.prepare(`SELECT data FROM records WHERE kind = 'order' AND state IN ${OPEN} ORDER BY at`),
+    db.prepare(
+      `SELECT data FROM records INDEXED BY records_state WHERE kind = 'order' AND state IN ${OPEN} ORDER BY at`,
+    ),
     db.prepare(SIGNED),
     db.prepare(
       `SELECT ${VERSION} FROM versions WHERE state = 'submitted' ORDER BY seq DESC LIMIT 50`,
@@ -73,14 +75,20 @@ export const reviewed = async (env: Env): Promise<Board["versions"]> =>
     await VERSION_ROW(env, "state != 'submitted' ORDER BY seq DESC LIMIT 100").all<VersionRow>()
   ).results.map(version);
 
+// The figures are many and D1 counts every row it looks at, so each day's last is looked up on its
+// own and not found by reading all of them.
 /** What each strategy had at the end of each day of a reader whose clock is `offset` minutes ahead of UTC. */
 export async function funds(env: Env, offset: number): Promise<Funds> {
   const { results } = await env.DB.prepare(
-    `SELECT m.strategy, date(m.at, ?1) day, m.value, MAX(m.at) FROM records r
-       JOIN metrics m ON m.strategy = r.id AND m.name = r.data ->> '$.funds.metric' AND m.at > ?2
-     WHERE r.kind = 'strategy' GROUP BY 1, 2 ORDER BY 1, 2`,
+    `WITH RECURSIVE n(n) AS (SELECT 0 UNION ALL SELECT n + 1 FROM n WHERE n < ?2),
+       day AS MATERIALIZED (SELECT date('now', ?1, -n || ' days') day FROM n),
+       span AS MATERIALIZED (SELECT day, strftime('%Y-%m-%dT%H:%M:%fZ', day, ?3) a,
+         strftime('%Y-%m-%dT%H:%M:%fZ', day, '+1 day', ?3) b FROM day)
+     SELECT * FROM (SELECT r.id strategy, day, (SELECT value FROM metrics WHERE strategy = r.id
+         AND name = r.data ->> '$.funds.metric' AND at >= a AND at < b ORDER BY at DESC LIMIT 1) value
+       FROM records r CROSS JOIN span WHERE r.kind = 'strategy') WHERE value IS NOT NULL ORDER BY 1, 2`,
   )
-    .bind(`${offset} minutes`, iso(Date.now() - FUNDS_DAYS * DAY))
+    .bind(`${offset} minutes`, FUNDS_DAYS, `${-offset} minutes`)
     .all<{ strategy: string; day: string; value: number }>();
   const out: Funds = {};
   for (const { strategy, day, value } of results) (out[strategy] ??= []).push({ day, value });
@@ -136,18 +144,29 @@ const parse = (files: string) => {
 };
 
 /** `days` of each metric in at most 300 points: the last value of each equal stretch of time. */
-export async function strategy(env: Env, id: string, days: number): Promise<StrategyPage> {
+export async function metrics(env: Env, id: string, days: number): Promise<Metrics> {
+  // Without MATERIALIZED SQLite works out the stretch again for every row.
+  const { results } = await env.DB.prepare(
+    `WITH m AS MATERIALIZED (SELECT name, at, value FROM metrics WHERE strategy = ?1 AND at > ?2),
+       s AS MATERIALIZED (SELECT MAX(1, (unixepoch(MAX(at)) - unixepoch(MIN(at))) / 300) stretch FROM m)
+     SELECT name, MAX(at) at, value FROM m, s GROUP BY name, unixepoch(at) / stretch ORDER BY name, at`,
+  )
+    .bind(id, iso(Date.now() - days * DAY))
+    .all<{ name: string; at: string; value: number }>();
+  const out: Metrics = {};
+  for (const m of results) {
+    const to = (out[m.name] ??= { at: [], value: [] });
+    to.at.push(m.at);
+    to.value.push(m.value);
+  }
+  return out;
+}
+
+export async function strategy(env: Env, id: string): Promise<StrategyPage> {
   await sweep(env.DB);
   const db = env.DB;
-  const [s, metrics, versions, history, switched, params] = await db.batch([
+  const [s, versions, history, switched, params] = await db.batch([
     db.prepare("SELECT data FROM records WHERE kind = 'strategy' AND id = ?").bind(id),
-    db
-      .prepare(
-        `WITH m AS (SELECT name, at, value FROM metrics WHERE strategy = ?1 AND at > ?2),
-           s AS (SELECT MAX(1, (unixepoch(MAX(at)) - unixepoch(MIN(at))) / 300) stretch FROM m)
-         SELECT name, MAX(at) at, value FROM m, s GROUP BY name, unixepoch(at) / stretch ORDER BY name, at`,
-      )
-      .bind(id, iso(Date.now() - days * DAY)),
     VERSION_ROW(env, "package = ? ORDER BY n DESC LIMIT 100", id),
     steps(env, "strategy_run", id),
     db
@@ -171,17 +190,10 @@ export async function strategy(env: Env, id: string, days: number): Promise<Stra
       .bind(shown.id)
       .first<string>("files"))!,
   );
-  const series: Record<string, Series> = {};
-  for (const m of metrics!.results as { name: string; at: string; value: number }[]) {
-    const to = (series[m.name] ??= { at: [], value: [] });
-    to.at.push(m.at);
-    to.value.push(m.value);
-  }
   return {
     strategy: data<StrategyRecord>(s!.results as { data: string }[])[0] ?? null,
     manifest: files.manifest,
     page: files.page,
-    metrics: series,
     versions: rows,
     steps: history!.results as Transition[],
     switches: switched!.results as StrategyPage["switches"],
@@ -240,12 +252,17 @@ export const notices = async (env: Env, owner: boolean): Promise<NoticeRecord[]>
     ).results,
   );
 
+/** How much of the logs one call reads: the Worker's CPU goes by the length. */
+const LOG_CHARACTERS = 200_000;
+
+/** The last lines, at most 200, and fewer when they are long. */
 export const logs = async (env: Env, strategy: string): Promise<LogLine[]> =>
   (
     await env.DB.prepare(
-      "SELECT strategy, version, at, level, text FROM logs WHERE strategy = ? ORDER BY rev DESC LIMIT 200",
+      `SELECT strategy, version, at, level, text FROM (SELECT *, SUM(length(text)) OVER (ORDER BY rev DESC) upto
+         FROM (SELECT * FROM logs WHERE strategy = ?1 ORDER BY rev DESC LIMIT 200)) WHERE upto <= ?2`,
     )
-      .bind(strategy)
+      .bind(strategy, LOG_CHARACTERS)
       .all<LogLine>()
   ).results;
 

@@ -203,9 +203,15 @@ export const ROUTES: Route[] = (
       method: "get",
       path: "/api/strategies/:id",
       roles: READERS,
+      run: async (c) => c.json(await reads.strategy(c.env, c.req.param("id")!)),
+    },
+    {
+      method: "get",
+      path: "/api/strategies/:id/metrics",
+      roles: READERS,
       run: async (c) =>
         c.json(
-          await reads.strategy(
+          await reads.metrics(
             c.env,
             c.req.param("id")!,
             Math.min(90, Math.max(1, Number(c.req.query("days")) || 30)),

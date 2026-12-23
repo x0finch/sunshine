@@ -1,0 +1,73 @@
+// The back end called in this process, its database answering for real once and from memory after
+// that: what is left is the Worker's own work.
+import { app } from "../src/index.ts";
+import type { Env } from "../src/env.ts";
+import type { Call } from "./load.ts";
+import { ORIGIN } from "./worker.ts";
+
+export interface Cost {
+  queries: number;
+  read: number;
+  written: number;
+}
+/** What the database answered to one call, in order, as the text the Worker had to read. */
+export interface Tape {
+  answers: string[];
+  cost: Cost;
+}
+
+function database(ask: (list: [string, unknown[]][]) => Promise<string>): D1Database {
+  const send = async (list: [string, unknown[]][]) => JSON.parse(await ask(list)) as D1Result[];
+  const prepare = (sql: string, values: unknown[] = []) => {
+    const all = async () => (await send([[sql, values]]))[0]!;
+    return {
+      asked: [sql, values] as [string, unknown[]],
+      bind: (...v: unknown[]) => prepare(sql, v),
+      all,
+      run: all,
+      first: async (column?: string) => {
+        const row = (await all()).results[0] as Record<string, unknown> | undefined;
+        return row === undefined ? null : column === undefined ? row : row[column];
+      },
+    };
+  };
+  return {
+    prepare,
+    batch: (list: { asked: [string, unknown[]] }[]) => send(list.map((s) => s.asked)),
+  } as unknown as D1Database;
+}
+
+export const requestOf = ({ url, init: { as, ...init } }: Call): Request => {
+  const headers = new Headers(init.headers as Record<string, string>);
+  if (typeof as === "string") headers.set("authorization", `Bearer ${as}`);
+  else {
+    if (as) headers.set("cookie", as.cookie);
+    headers.set("origin", ORIGIN);
+  }
+  if (init.body) headers.set("content-type", "application/json");
+  return new Request(ORIGIN + url, { ...init, headers });
+};
+
+type Vars = Omit<Env, "DB">;
+export async function record(db: D1Database, vars: Vars, call: Call) {
+  const tape: Tape = { answers: [], cost: { queries: 0, read: 0, written: 0 } };
+  const DB = database(async (list) => {
+    const out = await db.batch(list.map(([sql, v]) => db.prepare(sql).bind(...v)));
+    for (const { meta } of out) {
+      tape.cost.queries++;
+      tape.cost.read += meta.rows_read;
+      tape.cost.written += meta.rows_written;
+    }
+    const text = JSON.stringify(out);
+    tape.answers.push(text);
+    return text;
+  });
+  const r = await app.fetch(requestOf(call), { ...vars, DB });
+  return { tape, status: r.status, bytes: (await r.arrayBuffer()).byteLength };
+}
+
+export async function replay(tape: Tape, vars: Vars, request: Request): Promise<void> {
+  let i = 0;
+  const DB = database(async () => tape.answers[i++]!);
+  await (await app.fetch(request, { ...vars, DB })).arrayBuffer();
+}

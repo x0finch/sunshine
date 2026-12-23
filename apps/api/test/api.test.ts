@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import { SoftPasskey } from "../../../packages/shared/test/passkey.ts";
 import { watcher } from "../../../packages/shared/test/samples.ts";
-import type { Board, People, StrategyPage, VersionPage } from "@sunshine/shared/views";
+import type { Board, Metrics, People, StrategyPage, VersionPage } from "@sunshine/shared/views";
 import { ROUTES } from "../src/index.ts";
 import { TOOLS } from "../src/mcp.ts";
 import {
@@ -333,7 +333,9 @@ describe("what the engine reports", () => {
     const page = await json<StrategyPage>(w.call("/api/strategies/vol-watch", { as: viewer }));
     expect(page.strategy?.state).toBe("running");
     expect(page.steps).toHaveLength(1);
-    expect(page.metrics.iv).toEqual({ at: [at.replace(/:.*/, ":00:00.000Z")], value: [52.4] });
+    expect(
+      (await json<Metrics>(w.call("/api/strategies/vol-watch/metrics", { as: viewer }))).iv,
+    ).toEqual({ at: [at.replace(/:.*/, ":00:00.000Z")], value: [52.4] });
     expect(page.versions.find((v) => v.id === "vol-watch@1")).toMatchObject({
       state: "current",
       result: 12.5,
@@ -368,6 +370,29 @@ describe("what the engine reports", () => {
       ],
     });
     expect((await w.call("/api/funds?offset=x", { as: viewer })).status).toBe(400);
+  });
+  it("has an emergency stop before whatever else waits", async () => {
+    for (let i = 0; i < 7; i++) await ask(w, owner, request("reject_order", String(2000 + i)));
+    const stop = request("stop", "engine");
+    await ask(w, owner, stop);
+    const { requests } = await sync(w);
+    const id = (r: { request: unknown }) => (r.request as { id: string }).id;
+    expect(id(requests[0]!)).toBe(stop.id);
+    // The rest comes as the first are answered.
+    let rev = 100;
+    const answered = new Set<string>();
+    for (let left = requests; left.length; left = (await sync(w)).requests) {
+      left.forEach((r) => answered.add(id(r)));
+      await sync(
+        w,
+        left.map((r) => ({
+          rev: rev++,
+          kind: "answer",
+          data: { id: id(r), ok: true, text: "" },
+        })),
+      );
+    }
+    expect(answered.size).toBeGreaterThanOrEqual(8);
   });
   it("stops: the console says the engine is offline, and online again after its next call", async () => {
     await w.db.prepare("UPDATE engine_link SET last_seen = '2026-01-01T00:00:00.000Z'").run();

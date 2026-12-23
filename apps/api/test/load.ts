@@ -1,0 +1,421 @@
+// As much stored as there can be, and a call of every endpoint and tool, for `cost.test.ts` and
+// `cpu.ts`.
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { secretHash } from "@sunshine/shared/bytes";
+import { MAX_PACKAGE_BYTES } from "@sunshine/shared/package";
+import { SoftPasskey } from "../../../packages/shared/test/passkey.ts";
+import * as h from "./worker.ts";
+
+export type Call = { url: string; init: RequestInit & { as?: h.Session | string } };
+export interface Case {
+  name: string;
+  calls: (n: number) => Promise<Call[]>;
+}
+
+const example = (id: string) =>
+  Object.fromEntries(
+    ["strategy.py", "venue.py", "manifest.json", "ui.json"].flatMap((f) => {
+      try {
+        const at = new URL(`../../engine/packages/${id}/${f}`, import.meta.url);
+        return [[f, readFileSync(fileURLToPath(at.href), "utf8")]];
+      } catch {
+        return [];
+      }
+    }),
+  );
+/** A strategy's package of a given size; the example is about 10 KB, the most is 128 KB. */
+const sized = (id: string, name: string, bytes: number, salt: string) => {
+  const f = example("call-buyer");
+  f["manifest.json"] = JSON.stringify({ ...JSON.parse(f["manifest.json"]!), id, name });
+  const line = `# ${salt} "why" \\ ${"x".repeat(60)}\n`;
+  const left = bytes - Object.values(f).reduce((n, t) => n + t.length, 0) - 1000;
+  if (left > 0) f["strategy.py"] += line.repeat(Math.floor(left / line.length));
+  return f;
+};
+
+let rev = 10_000;
+const HOUR = 3600_000;
+const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+
+export async function fill(w: h.Worker) {
+  const owner = await h.setUp(w);
+  const agent = await h.add(w, owner, "add_agent", "claude");
+  await h.tool(w, agent, "list_strategies");
+  const put = async (sql: string, rows: unknown[][]) => {
+    for (let i = 0; i < rows.length; i += 50)
+      await w.db.batch(rows.slice(i, i + 50).map((r) => w.db.prepare(sql).bind(...r)) as never);
+  };
+  const venue = example("okx");
+  const V =
+    "INSERT INTO versions (id, package, type, n, hash, author, base, note, files, created_at, state) VALUES (?,?,?,?,?,'claude',?,?,?,?,?)";
+  await put(V, [
+    [
+      "okx@1",
+      "okx",
+      "venue",
+      1,
+      "h",
+      "",
+      "OKX 交易所包",
+      JSON.stringify(venue),
+      ago(HOUR),
+      "current",
+    ],
+  ]);
+  // Ten strategies with a hundred versions each; one of them as large as a package may be.
+  for (let s = 0; s < 10; s++) {
+    const id = `strategy-${s}`;
+    const rows = Array.from({ length: s < 2 ? 100 : 3 }, (_, i) => {
+      const f = sized(id, `策略 ${s}`, s === 1 && i > 96 ? MAX_PACKAGE_BYTES - 2000 : 0, `v${i}`);
+      const last = s < 2 ? 98 : 1;
+      return [
+        `${id}@${i + 1}`,
+        id,
+        "strategy",
+        i + 1,
+        `${s}-${i}`,
+        `${id}@${i}`,
+        "把买卖之间的等待时间改长一点，避免来回交易",
+        JSON.stringify(f),
+        ago((200 - i) * HOUR),
+        i === last ? "current" : i > last ? "submitted" : "retired",
+      ];
+    });
+    await put(V, rows);
+  }
+  const R = "INSERT INTO records VALUES (?,?,?,?,?,?,?)";
+  const manifest = JSON.parse(example("call-buyer")["manifest.json"]!) as { params: object };
+  await put(
+    R,
+    Array.from({ length: 10 }, (_, s) => [
+      "strategy",
+      `strategy-${s}`,
+      s + 1,
+      `strategy-${s}`,
+      "running",
+      null,
+      JSON.stringify({
+        id: `strategy-${s}`,
+        name: `策略 ${s}`,
+        state: "running",
+        own: "holding",
+        version: `strategy-${s}@99`,
+        funds: { metric: "funds", coin: "BTC", now: 0.03 },
+        params: manifest.params,
+        keys: { trade: crypto.randomUUID(), read: crypto.randomUUID() },
+        report: Object.fromEntries(
+          Array.from({ length: 30 }, (_, i) => [
+            `k${i}`,
+            Array.from({ length: 20 }, (_, j) => j * 1.5),
+          ]),
+        ),
+      }),
+    ]),
+  );
+  await put(
+    R,
+    Array.from({ length: 1000 }, (_, i) => [
+      "order",
+      String(1000 + i),
+      i + 1,
+      `strategy-${i % 10}`,
+      i > 989 ? "waiting" : "filled",
+      ago((1000 - i) * HOUR),
+      JSON.stringify({
+        id: String(1000 + i),
+        state: i > 989 ? "waiting" : "filled",
+        strategy: `strategy-${i % 10}`,
+        version: "strategy-0@99",
+        kind: "open",
+        why: "平值波动率低于门槛，买入看涨期权。".repeat(5),
+        shown: {
+          title: "买入 BTC 100,000 看涨 1 月 22 日 × 2",
+          price: "0.05 BTC",
+          loss: "0.1 BTC",
+          lines: Array.from({ length: 12 }, (_, j) => [`第 ${j} 项`, "0.0512 BTC"]),
+          method: "POST",
+          path: "/api/v5/trade/order",
+          body: JSON.stringify({ instId: "BTC-USD-270122-100000-C", px: "0.05", sz: "2" }),
+        },
+        hash: "f".repeat(64),
+        created_at: ago((1000 - i) * HOUR),
+        note: "",
+        fill: "2 张，均价 0.05 BTC",
+        window_ends: ago(0),
+      }),
+    ]),
+  );
+  await put(
+    R,
+    Array.from({ length: 2000 }, (_, i) => [
+      "notice",
+      `n${i}`,
+      i + 1,
+      null,
+      "sent",
+      ago(i * HOUR),
+      JSON.stringify({
+        id: `n${i}`,
+        topic: "alert",
+        asks: i % 3 === 0,
+        text: "期权波动率监控：BTC 平值波动率升到 98.0%，超过了 65%".repeat(4),
+        state: "sent",
+        count: 1,
+        at: ago(i * HOUR),
+      }),
+    ]),
+  );
+  const keyIds = Array.from({ length: 20 }, () => crypto.randomUUID());
+  await put(
+    R,
+    keyIds.map((id, i) => [
+      "key",
+      id,
+      i + 1,
+      null,
+      "usable",
+      ago(HOUR),
+      JSON.stringify({
+        id,
+        name: `密钥 ${i}`,
+        role: i % 2 ? "read" : "trade",
+        venue: "okx",
+        account: String(i >> 1),
+        state: "usable",
+        label: "x",
+        reason: "",
+      }),
+    ]),
+  );
+  await put("INSERT INTO locked_keys VALUES (?,?,?,?)", [
+    [keyIds[0], "c".repeat(60), "i".repeat(16), "d".repeat(600)],
+  ]);
+  await h.sync(
+    w,
+    [
+      {
+        rev: 5000,
+        kind: "engine",
+        data: { stop: "running", demo: false, seal_key: "k".repeat(88), version: "3" },
+      },
+    ],
+    1e6,
+  );
+  // Three months of eight figures an hour.
+  const at = Array.from({ length: 24 * 90 }, (_, i) => ago(i * HOUR).replace(/:.*/, ":00:00.000Z"));
+  for (let s = 0; s < 10; s++)
+    for (let m = 0; m < (s < 2 ? 8 : 1); m++)
+      await w.db
+        .prepare(
+          "INSERT OR IGNORE INTO metrics SELECT ?1, ?2, value, 0.03 + key * 0.0001 FROM json_each(?3)",
+        )
+        .bind(`strategy-${s}`, m === 0 ? "funds" : `m${m}`, JSON.stringify(at))
+        .run();
+  for (const [machine, id] of [
+    ["order", "1995"],
+    ["strategy_run", "strategy-0"],
+    ["package_version", "strategy-1@99"],
+  ])
+    await put(
+      "INSERT INTO transitions VALUES (?,?,?,?,?,?,?)",
+      Array.from({ length: 250 }, (_, i) => [
+        machine,
+        id,
+        i + 1,
+        "TICK",
+        "running",
+        "running",
+        ago(HOUR),
+      ]),
+    );
+  // The longest a line can be is 4000 characters: a traceback.
+  await put(
+    "INSERT INTO logs VALUES (?,?,?,?,?,?)",
+    Array.from({ length: 400 }, (_, i) => [
+      i + 1,
+      i < 200 ? "strategy-0" : "strategy-1",
+      "strategy-0@99",
+      ago(HOUR),
+      "error",
+      i < 200 ? "看过行情，没有机会，继续等。" : 'Traceback "x" 出错了\n'.repeat(200),
+    ]),
+  );
+  await put(
+    "INSERT INTO requests (id, kind, target, request, state, deadline, created_at) VALUES (?,'set_params','strategy-0',?,'applied',?,?)",
+    Array.from({ length: 60 }, () => [
+      crypto.randomUUID(),
+      JSON.stringify({ params: { size: 2, iv: 50 } }),
+      ago(HOUR),
+      ago(HOUR),
+    ]),
+  );
+  return { owner, agent, key: keyIds[0]! };
+}
+
+export function cases(w: h.Worker, o: Awaited<ReturnType<typeof fill>>): Case[] {
+  const same = (name: string, url: string, init: Call["init"]): Case => ({
+    name,
+    calls: async (n) => Array.from({ length: n }, () => ({ url, init })),
+  });
+  const get = (url: string, of = "") => same(`GET ${url.split("?")[0]}${of}`, url, { as: o.owner });
+  const each = (name: string, url: string, make: (i: number) => Promise<Call["init"]>): Case => ({
+    name,
+    calls: async (n) => {
+      const out: Call[] = [];
+      for (let i = 0; i < n; i++) out.push({ url, init: await make(i) });
+      return out;
+    },
+  });
+  const request = (kind: never, target: (i: number) => string, more: object = {}) =>
+    each(`POST /api/requests ${kind as string}`, "/api/requests", async (i) => {
+      const r = h.request(kind, target(i), more, 100);
+      const signs = !["stop", "rename", "remove_agent"].includes(kind);
+      const seals = ["sign_order", "add_key"].includes(kind);
+      return {
+        ...h.post({
+          request: r,
+          assertion: signs ? await o.owner.key.sign(r) : null,
+          sealed: seals ? { key: "k".repeat(88), iv: "i".repeat(16), data: "d".repeat(800) } : null,
+          locked: null,
+        }),
+        as: o.owner,
+      };
+    });
+  const mcp = (name: string, args: (i: number) => object, of = "") =>
+    each(`MCP ${name}${of}`, "/mcp", async (i) => ({
+      ...h.post({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name, arguments: args(i) },
+      }),
+      as: o.agent,
+      headers: {
+        accept: "application/json, text/event-stream",
+        "mcp-protocol-version": "2025-06-18",
+      },
+    }));
+  const uploads = (n: number, bytes: number) =>
+    Array.from({ length: n }, (_, i) =>
+      i % 3
+        ? {
+            rev: ++rev,
+            kind: "metric",
+            data: { strategy: "strategy-0", name: `m${i % 8}`, at: ago(0), value: i },
+          }
+        : {
+            rev: ++rev,
+            kind: "log",
+            data: {
+              strategy: "strategy-0",
+              version: "strategy-0@99",
+              at: ago(0),
+              level: "info",
+              text: "看".repeat(Math.max(1, Math.floor(bytes / (n / 3)) - 200)),
+            },
+          },
+    );
+  const engine = (name: string, after: number, n: number, bytes = 0) =>
+    each(`POST /engine/sync ${name}`, "/engine/sync", async () => ({
+      ...h.post({ after, uploads: uploads(n, bytes) }),
+      as: h.ENGINE,
+    }));
+  const key = o.owner.key;
+  const challenge = async () =>
+    ((await (await w.call("/api/session/challenge", h.post({}))).json()) as { challenge: string })
+      .challenge;
+  const guest = async (i: number) => {
+    const token = `invited-${rev++}-${i}-${"x".repeat(30)}`;
+    const id = crypto.randomUUID();
+    await w.db
+      .prepare("INSERT INTO users VALUES (?,'viewer',?,'invited',?,?,?)")
+      .bind(id, id, await secretHash(token), ago(-HOUR), ago(0))
+      .run();
+    return token;
+  };
+  return [
+    same("GET /api/me", "/api/me", { as: o.owner }),
+    same("GET /api/board, not signed in", "/api/board", {}),
+    same("POST /api/session/challenge", "/api/session/challenge", h.post({})),
+    each("POST /api/session", "/api/session", async () =>
+      h.post(await key.assert(await challenge())),
+    ),
+    same("POST /api/session/end", "/api/session/end", {
+      ...h.post({}),
+      as: { ...o.owner, cookie: "__Host-session=none" },
+    }),
+    same("POST /api/setup/options, done before", "/api/setup/options", h.post({ code: "x" })),
+    each("POST /api/invite/options", "/api/invite/options", async (i) =>
+      h.post({ token: await guest(i) }),
+    ),
+    each("POST /api/invite", "/api/invite", async (i) => {
+      const token = await guest(i);
+      const k = await SoftPasskey.create("sunshine.test", h.ORIGIN);
+      const c = (await (await w.call("/api/invite/options", h.post({ token }))).json()) as {
+        challenge: string;
+      };
+      return h.post({ token, response: await k.register(c.challenge) });
+    }),
+    get("/api/board"),
+    get("/api/funds?offset=480"),
+    get("/api/orders"),
+    get("/api/orders/1995"),
+    get("/api/strategies/strategy-0"),
+    get("/api/strategies/strategy-1", ", 128 KB"),
+    get("/api/strategies/strategy-0/metrics?days=30"),
+    get("/api/strategies/strategy-0/metrics?days=90", ", 90 days"),
+    get("/api/versions"),
+    get("/api/versions/strategy-0@100"),
+    get("/api/versions/strategy-1@100", ", 2 × 128 KB"),
+    get("/api/notices"),
+    get("/api/logs/strategy-0"),
+    get("/api/logs/strategy-1", ", 200 tracebacks"),
+    get("/api/keys"),
+    get(`/api/keys/${o.key}/locked`),
+    get("/api/people"),
+    request("sign_order" as never, () => "1995", { hash: "f".repeat(64), signed_at: ago(0) }),
+    request("add_agent" as never, (i) => `agent-${rev++}-${i}`),
+    request("stop" as never, () => "engine"),
+    get("/api/requests/none"),
+    engine("empty", 1e6, 0),
+    engine("10 reports", 1e6, 10),
+    engine("300 reports, 700 KB", 1e6, 300, 230_000),
+    engine("5 packages of 10 KB", 1, 0),
+    engine("5 packages, 3 of 128 KB", 199, 0),
+    each("MCP tools/list", "/mcp", async () => ({
+      ...h.post({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+      as: o.agent,
+      headers: {
+        accept: "application/json, text/event-stream",
+        "mcp-protocol-version": "2025-06-18",
+      },
+    })),
+    mcp("guide", () => ({})),
+    mcp("list_strategies", () => ({})),
+    mcp("read_strategy", () => ({ strategy: "strategy-0", days: 90 })),
+    mcp("read_version", () => ({ version: "strategy-0@100" })),
+    mcp("read_version", () => ({ version: "strategy-1@100" }), ", 2 × 128 KB"),
+    mcp("read_orders", () => ({})),
+    mcp("read_logs", () => ({ strategy: "strategy-0" })),
+    mcp("read_logs", () => ({ strategy: "strategy-1" }), ", 200 tracebacks"),
+    mcp("check_package", (i) => ({ files: sized("new-one", "新的", 0, `c${i}`) })),
+    mcp(
+      "check_package",
+      (i) => ({ files: sized("new-one", "新的", MAX_PACKAGE_BYTES - 2000, `c${i}`) }),
+      ", 128 KB",
+    ),
+    mcp("submit_package", (i) => ({
+      files: sized("new-one", "新的", 0, `s${rev++}${i}`),
+      note: "多等一会儿再买",
+    })),
+    mcp(
+      "submit_package",
+      (i) => ({
+        files: sized("new-big", "大的", MAX_PACKAGE_BYTES - 2000, `s${rev++}${i}`),
+        note: "多等一会儿再买",
+      }),
+      ", 128 KB",
+    ),
+  ];
+}
