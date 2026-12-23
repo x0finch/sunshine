@@ -13,8 +13,8 @@ name: Release
 #     TELEGRAM_TOKEN    the bot's
 #     HEARTBEAT_URL     optional: a dead-man's switch such as healthchecks.io
 #   variables
-#     CONSOLE_HOST              a host of a domain on Cloudflare
-#     RP_ID                     that domain, or the host itself
+#     CONSOLE_HOST              a host of a domain on Cloudflare; the passkeys belong to it, so
+#                               another host later means new passkeys and trade keys added again
 #     TELEGRAM_CHAT
 #     OWNER_KEYS                empty the first time; then what the console's page 用户 shows
 on:
@@ -44,7 +44,6 @@ jobs:
     timeout-minutes: 30
     env:
       CONSOLE_HOST: ${{ vars.CONSOLE_HOST }}
-      RP_ID: ${{ vars.RP_ID }}
       OWNER_KEYS: ${{ vars.OWNER_KEYS || '[]' }}
       TELEGRAM_CHAT: ${{ vars.TELEGRAM_CHAT }}
     steps:
@@ -94,7 +93,7 @@ jobs:
             '{SETUP_HASH: $s, ENGINE_HASH: $e}' > "$RUNNER_TEMP/hashes.json"
           pnpm exec wrangler d1 migrations apply sunshine --remote
           pnpm exec wrangler deploy --domain "$CONSOLE_HOST" --secrets-file "$RUNNER_TEMP/hashes.json" \
-            --var "RP_ID:$RP_ID" --var "ORIGIN:https://$CONSOLE_HOST"
+            --var "RP_ID:$CONSOLE_HOST" --var "ORIGIN:https://$CONSOLE_HOST"
       - name: Engine
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
@@ -115,7 +114,7 @@ jobs:
           grep -v "=$" <<END | flyctl secrets import --stage --app "$APP"
           CONSOLE_URL=https://$CONSOLE_HOST
           CONSOLE_ORIGIN=https://$CONSOLE_HOST
-          RP_ID=$RP_ID
+          RP_ID=$CONSOLE_HOST
           OWNER_KEYS=$OWNER_KEYS
           ENGINE_TOKEN=$ENGINE_TOKEN
           TELEGRAM_TOKEN=$TELEGRAM_TOKEN
