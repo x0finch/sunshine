@@ -1,0 +1,151 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vite-plus/test";
+import { amount, daily, decimals, together } from "../src/funds.ts";
+import { MACHINES, step, type MachineName } from "../src/machine.ts";
+import { readPackage } from "../src/package.ts";
+import { manifestSchema } from "../src/schemas.ts";
+import { watcher } from "./samples.ts";
+
+const root = new URL("../../../contracts/", import.meta.url);
+
+describe("a state machine", () => {
+  for (const [name, m] of Object.entries(MACHINES)) {
+    it(`${name}: every event from every state moves as defined or changes nothing`, () => {
+      const guards = Object.fromEntries(
+        m.transitions.flatMap((t) => (t.when ? [[t.when, true]] : [])),
+      );
+      for (const state of Object.keys(m.states))
+        for (const event of Object.keys(m.events))
+          for (const g of [{}, guards]) {
+            const first = m.transitions.find(
+              (t) => t.from.includes(state) && t.on === event && (!t.when || t.when in g),
+            );
+            expect(step(name as MachineName, state, event, g)?.state).toBe(
+              first && (first.to ?? state),
+            );
+          }
+    });
+  }
+  it("refuses an event it does not know", () => {
+    expect(() => step("order", "waiting", "HOPE")).toThrow("no event HOPE");
+  });
+});
+
+describe("a package", () => {
+  const change = (file: string, edit: (v: any) => void) => {
+    const files = watcher();
+    const v = JSON.parse(files[file]!);
+    edit(v);
+    return readPackage({ ...files, [file]: JSON.stringify(v) });
+  };
+  it("is taken when its three files agree", () => {
+    expect(readPackage(watcher())).toMatchObject({ ok: true, manifest: { id: "vol-watch" } });
+  });
+  it.each([
+    [
+      "a component the platform does not have",
+      "ui.json",
+      (v: any) => (v.elements.now.type = "Script"),
+      "no component Script",
+    ],
+    [
+      "a command it did not declare",
+      "ui.json",
+      (v: any) => (v.elements.go.props.command = "drain"),
+      "command drain is not declared",
+    ],
+    [
+      "a colour of its own",
+      "ui.json",
+      (v: any) => (v.elements.iv.props.color = "#ff0000"),
+      "Unrecognized key",
+    ],
+    [
+      "its funds shown twice",
+      "ui.json",
+      (v: any) => {
+        v.elements.a = v.elements.b = { type: "Funds", props: { metric: "funds", coin: "BTC" } };
+        v.elements.page.children.push("a", "b");
+      },
+      "more than one Funds",
+    ],
+    [
+      "trades and no funds to show",
+      "manifest.json",
+      (v: any) => Object.assign(v, { kind: "code", trades: true }),
+      "shows its Funds",
+    ],
+    [
+      "a page that contains itself",
+      "ui.json",
+      (v: any) => (v.elements.now.children = ["page"]),
+      "used twice",
+    ],
+    [
+      "a state it did not declare",
+      "manifest.json",
+      (v: any) => (v.states.initial = "lost"),
+      "no state lost",
+    ],
+    [
+      "a monitor that trades",
+      "manifest.json",
+      (v: any) => (v.trades = true),
+      "a monitor does not trade",
+    ],
+    [
+      "a command named like the platform's",
+      "manifest.json",
+      (v: any) => (v.commands.start = v.commands.check),
+      "command start is taken",
+    ],
+    [
+      "a default out of range",
+      "manifest.json",
+      (v: any) => (v.params.alert_iv.default = 1),
+      "default is out of range",
+    ],
+  ])("is refused with %s", (_, file, edit, why) => {
+    const r = change(file, edit);
+    expect(r.ok ? "" : r.problems.join("\n")).toContain(why);
+  });
+  it("is refused with a file that is not part of it", () => {
+    expect(readPackage({ ...watcher(), "extra.py": "x" })).toMatchObject({ ok: false });
+  });
+});
+
+it("the engine's manifest schema is the one written from this code", () => {
+  expect(
+    JSON.parse(readFileSync(new URL("schemas/package_manifest.schema.json", root), "utf8")),
+  ).toEqual(JSON.parse(JSON.stringify(manifestSchema())));
+});
+
+describe("what a strategy has, day by day", () => {
+  const said = [
+    { day: "2026-12-18", value: 0.02 },
+    { day: "2026-12-21", value: 0.03 },
+  ];
+  it("keeps a silent day at the figure before it and ends with what there is now", () => {
+    expect(daily(said, 0.05, "2026-12-22", 4)).toEqual({
+      list: [0.02, 0.02, 0.03, 0.05],
+      before: 0.02,
+    });
+  });
+  it("starts with the first day it said anything", () => {
+    expect(daily(said, null, "2026-12-22", 30)).toEqual({
+      list: [0.02, 0.02, 0.02, 0.03, 0.03],
+      before: null,
+    });
+    expect(daily(undefined, null, "2026-12-22", 30)).toEqual({ list: [], before: null });
+  });
+  it("adds strategies up by the day, the younger from its first", () => {
+    expect(together([[1, 2, 3], [10]])).toEqual([1, 2, 13]);
+    expect(together([])).toEqual([]);
+  });
+  it("is written with as many figures as it takes to tell", () => {
+    expect(amount(0.02048, decimals(0.02048))).toBe("0.02048");
+    expect(amount(-0.00006, decimals(0.02048), "+")).toBe("−0.00006");
+    expect(amount(1234.5, decimals(1234.5), "+")).toBe("+1234.50");
+    expect(amount(0.000001, decimals(0.02048), "+")).toBe("0");
+  });
+});

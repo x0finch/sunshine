@@ -1,0 +1,50 @@
+{
+  "description": "A user other than the owner. A viewer only reads.",
+  "owner": "frontend",
+  "scope": "one per viewer",
+  "initial": "invited",
+  "states": {
+    "invited": {
+      "label": "已邀请",
+      "meaning": "The link was not used yet."
+    },
+    "active": {
+      "label": "可查看",
+      "meaning": "Signed up with a passkey."
+    },
+    "removed": {
+      "label": "已移除",
+      "meaning": "The owner removed them.",
+      "final": true
+    },
+    "expired": {
+      "label": "邀请过期",
+      "meaning": "The link ran out.",
+      "final": true
+    }
+  },
+  "events": {
+    "PASSKEY_ADDED": "They registered a passkey.",
+    "INVITE_EXPIRED": "The link's deadline passed.",
+    "REMOVED": "The owner removed them."
+  },
+  "transitions": [
+    {
+      "from": ["invited"],
+      "on": "PASSKEY_ADDED",
+      "to": "active",
+      "do": ["start_session"]
+    },
+    {
+      "from": ["invited"],
+      "on": "INVITE_EXPIRED",
+      "to": "expired"
+    },
+    {
+      "from": ["invited", "active"],
+      "on": "REMOVED",
+      "to": "removed",
+      "do": ["end_sessions"]
+    }
+  ]
+}

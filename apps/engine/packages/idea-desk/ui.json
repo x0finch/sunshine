@@ -1,0 +1,18 @@
+{
+  "root": "page",
+  "elements": {
+    "page": { "type": "Stack", "children": ["funds", "ideas", "position", "now", "settings"] },
+    "funds": { "type": "Funds", "props": { "metric": "funds", "coin": "BTC" } },
+    "now": { "type": "Section", "props": { "title": "现在" }, "children": ["figures"] },
+    "figures": { "type": "Row", "children": ["today"] },
+    "today": { "type": "Metric", "props": { "label": "今天提过的单", "value": { "$state": "/report/today" } } },
+    "ideas": { "type": "Section", "props": { "title": "最近的判断" }, "children": ["said"] },
+    "said": { "type": "Table", "props": { "columns": ["理由", "结果"], "rows": { "$state": "/report/ideas" } } },
+    "position": { "type": "Section", "props": { "title": "持仓" }, "children": ["held"] },
+    "held": { "type": "Table", "props": { "columns": ["合约", "数量", "成本", "现值"], "rows": { "$state": "/report/position" } } },
+    "settings": { "type": "Section", "props": { "title": "参数" }, "children": ["capital", "budget", "per_day"] },
+    "capital": { "type": "Setting", "props": { "param": "capital" } },
+    "budget": { "type": "Setting", "props": { "param": "budget" } },
+    "per_day": { "type": "Setting", "props": { "param": "per_day" } }
+  }
+}

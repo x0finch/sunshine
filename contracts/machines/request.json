@@ -1,0 +1,48 @@
+{
+  "description": "One thing the owner asked of the engine, on its way through the frontend.",
+  "owner": "frontend",
+  "scope": "one per request",
+  "initial": "waiting",
+  "states": {
+    "waiting": {
+      "label": "等引擎收到",
+      "meaning": "Stored; the engine has not answered."
+    },
+    "applied": {
+      "label": "已生效",
+      "meaning": "The engine did it.",
+      "final": true
+    },
+    "failed": {
+      "label": "没有生效",
+      "meaning": "The engine refused it and said why.",
+      "final": true
+    },
+    "expired": {
+      "label": "没有回复",
+      "meaning": "The deadline passed unanswered. The engine takes it no more, but may have answered before a lost connection: a late answer still counts."
+    }
+  },
+  "events": {
+    "APPLIED": "The engine reported it done.",
+    "REFUSED": "The engine reported why not.",
+    "DEADLINE": "The deadline passed."
+  },
+  "transitions": [
+    {
+      "from": ["waiting", "expired"],
+      "on": "APPLIED",
+      "to": "applied"
+    },
+    {
+      "from": ["waiting", "expired"],
+      "on": "REFUSED",
+      "to": "failed"
+    },
+    {
+      "from": ["waiting"],
+      "on": "DEADLINE",
+      "to": "expired"
+    }
+  ]
+}

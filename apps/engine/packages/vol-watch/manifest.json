@@ -1,0 +1,22 @@
+{
+  "type": "strategy",
+  "id": "vol-watch",
+  "name": "期权波动率监控",
+  "kind": "monitor",
+  "trades": false,
+  "venue": "okx",
+  "every": 60,
+  "params": {
+    "alert_iv": { "label": "超过多少提醒", "unit": "%", "default": 65, "options": [55, 65, 75, 85] }
+  },
+  "commands": { "check": { "label": "马上检查" } },
+  "states": {
+    "initial": "normal",
+    "labels": { "normal": "正常", "high": "偏高" },
+    "transitions": [
+      { "from": ["normal"], "on": "rose", "to": "high" },
+      { "from": ["high"], "on": "fell", "to": "normal" }
+    ]
+  },
+  "carries": { "normal": "normal", "high": "high" }
+}

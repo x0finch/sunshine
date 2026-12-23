@@ -1,0 +1,101 @@
+{
+  "description": "What runs of a strategy. Whether it may open positions is another machine (opens_switch): a paused strategy that crashes comes back paused.",
+  "owner": "engine",
+  "scope": "one per strategy",
+  "initial": "draft",
+  "states": {
+    "draft": {
+      "label": "草稿",
+      "meaning": "No version was ever approved; nothing runs."
+    },
+    "starting": {
+      "label": "启动中",
+      "meaning": "Its process was started; no heartbeat yet."
+    },
+    "running": {
+      "label": "运行中",
+      "meaning": "Its heartbeat arrives."
+    },
+    "restarting": {
+      "label": "重启中",
+      "meaning": "Its process ended or went silent; the engine waits before starting it again."
+    },
+    "stopping": {
+      "label": "停止中",
+      "meaning": "It is winding down."
+    },
+    "off": {
+      "label": "已下线",
+      "meaning": "Nothing runs; it can be put live again."
+    }
+  },
+  "events": {
+    "VERSION_CURRENT": "A version became current.",
+    "HEARTBEAT": "Its process reported.",
+    "EXITED": "Its process ended.",
+    "BEAT_LOST": "No heartbeat for too long.",
+    "BACKOFF_ENDED": "The wait before a restart is over.",
+    "TAKEN_OFF": "The owner took it off.",
+    "RESTARTED": "The engine started; every process died with the one before."
+  },
+  "transitions": [
+    {
+      "from": ["draft", "off"],
+      "on": "VERSION_CURRENT",
+      "to": "starting",
+      "do": ["start_process"]
+    },
+    {
+      "from": ["starting", "running", "restarting"],
+      "on": "VERSION_CURRENT",
+      "to": "starting",
+      "do": ["replace_process"]
+    },
+    {
+      "from": ["starting"],
+      "on": "HEARTBEAT",
+      "to": "running",
+      "do": ["reconcile_positions"]
+    },
+    {
+      "from": ["starting", "running"],
+      "on": "EXITED",
+      "to": "restarting",
+      "do": ["notify", "start_backoff"]
+    },
+    {
+      "from": ["starting", "running"],
+      "on": "BEAT_LOST",
+      "to": "restarting",
+      "do": ["kill_process", "notify", "start_backoff"]
+    },
+    {
+      "from": ["restarting"],
+      "on": "BACKOFF_ENDED",
+      "to": "starting",
+      "do": ["start_process"]
+    },
+    {
+      "from": ["starting", "running", "restarting"],
+      "on": "RESTARTED",
+      "to": "starting",
+      "do": ["start_process"]
+    },
+    {
+      "from": ["starting", "running", "restarting"],
+      "on": "TAKEN_OFF",
+      "to": "stopping",
+      "do": ["wind_down"]
+    },
+    {
+      "from": ["stopping"],
+      "on": "EXITED",
+      "to": "off"
+    },
+    {
+      "from": ["stopping"],
+      "on": "RESTARTED",
+      "to": "off"
+    }
+  ]
+}

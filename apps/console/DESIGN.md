@@ -1,0 +1,78 @@
+# Design
+
+For every page of the console. The manner is that of Linear's phone app: text on
+one ground, bright where something waits, dim where it is done. A desk shows the same pages, in a
+column in the middle.
+
+## Pages
+
+- **No bars, no lines.** Content runs under everything; what floats over it is glass and fades it
+  out beneath. A page has one hairline at most, above 动态. No card around what alignment already
+  holds together. Space parts one thing from the next.
+- **The bar at the bottom goes places and does nothing else**: four of them, each with its word, as
+  Apple asks of a tab bar (https://developer.apple.com/design/human-interface-guidelines/tab-bars).
+  A desk has the same bar. The app opens on what waits for a hand.
+- **One main action a page**, floating above the bar. Everything else, the dangerous included, is
+  in the round "…" at the top right, which only stands where it holds something.
+- **A sheet** (`Sheet`) is the one way to ask something or to show more of the page: glass from the
+  lower edge, pulled down to close. Signing, keys, versions and logs come up in it. A page that shows
+  one or leaves it out wraps it in `Sheets`, so that it goes down before it is gone.
+- **What slides under a finger** (`liquid/`: the bar, a switch) is a drop that rises when held. Its
+  springs are UiUi's, at four fifths of their time; change them there and nowhere else.
+- **Adding** is a round button level with the bar and apart from it (`Beside`).
+- **What is wrong with the whole**, such as an emergency stop, stands where the main action would
+  (`State`), and nothing is said at the top.
+- **A list** is rows of two lines: what it is, and beneath that whose it is and where it stands, the
+  time at the right end. What is over is dim. No row has a letter for a face; only things of the
+  platform itself (settings, users, keys) have a sign.
+- **What kind of thing it is** is a word before its title (`Tag`), the same in every list and on its
+  own page. What was not read is bold and stands above the line "以下已读".
+- **The title of a filtered list** says the filter, and a list of all says each row's state.
+- **A thing's own page** (`Thing`): its number, its title, which moves into the top as one reads
+  on, a panel of chips for its state and what it belongs to, the words, facts as name and value,
+  and 动态 for what happened to it.
+- **Funds**: a chart is its own title and its own tooltip. At rest the figures over it are today's;
+  pointed at, they and the title are that day's. Coins are never added up or converted: each has its
+  colour and its own height. A figure of a strategy's own is drawn the same way: no axes, no lines
+  across, the picker of days lying in the lower right corner.
+- **One of several** is always `Pick`: the present value at the right in glass, which grows into
+  the list. A strategy's setting asks for its signature at once, on what it was and will be.
+
+## Words
+
+- No slogans, subtitles or explaining the interface, in a dialog no more than on a page. A dialog is
+  its question and its buttons; a consequence nobody would guess goes into the question. When a page
+  seems to need an explanation, change the page.
+- Nothing is said twice on a page.
+- No separator glyphs between the parts of a line (`·`, `|`, `/`): space parts them, and a sentence
+  has its own punctuation.
+- Words are Chinese and short. The person is `你`, the role is `管理员`; no other word for either.
+- **State** is a mark that fills as the thing moves on (`packages/kit/src/mark.tsx`) and the
+  machine's own label, never words of the page's own.
+
+## Look
+
+- **Colour** is written in `packages/kit/src/theme.css` and nowhere else: dark and light, and the
+  phone's choice until one is made. A page uses the names (`text-dim`, `text-gain`), never a value.
+  Three brightnesses of text do what lines and weights would. Colour is for the main action, what is
+  new, whose it is, gain and loss, and a warning. The first coin and
+  every other chart are lavender; the second and third coin a soft teal and a soft rose.
+- **Glass** is only what floats: round buttons, the bar, menus, the main action. Dark, hardly
+  bending what is under it, and never two layers.
+- **Components**: shadcn/ui's `base-vega` on Base UI, in `packages/kit/src/ui`, and the glass in
+  `src/glass`, kept close to how they come. Icons are Lucide. Candles and heat maps are ECharts.
+- **Radius**: fully round wherever the shape allows; else from `--radius`.
+- **Sizes**: a page's title 24px, a thing's 23px, rows 15px over 13px and 68px high, labels 13px.
+  Text starts 20px from the edge, panels 12px. Nothing to press is under 36px, nothing that
+  matters under 44px. At most 672px wide on a desk.
+- Code is shown in the light editor (`parts/code.tsx`), opened at the first change.
+
+## Interaction
+
+- **Actions** all go through `useAsk`, one sheet that follows `confirm_dialog`. A fingerprint icon
+  stands on what needs the passkey and on nothing else. Stopping asks nothing.
+
+## Done means seen
+
+Look at the page itself, at 390×844 and 1440×900 and in both looks, beside the one it follows:
+alignment, wrapping, whitespace, overlap. The drills write the pictures (`SHOTS`).

@@ -1,0 +1,98 @@
+{
+  "description": "Signing one order on the phone. The order itself is the engine's machine (order).",
+  "owner": "phone",
+  "scope": "one per visit",
+  "initial": "loading",
+  "states": {
+    "loading": {
+      "label": "读取中",
+      "meaning": "Reading the order and aligning the clock."
+    },
+    "ready": {
+      "label": "等你决定",
+      "meaning": "The whole order is shown."
+    },
+    "signing": {
+      "label": "签名中",
+      "meaning": "The local key signs the whole request."
+    },
+    "submitting": {
+      "label": "提交中",
+      "meaning": "Handed over once; not answered."
+    },
+    "done": {
+      "label": "已提交",
+      "meaning": "The engine took it; the order's own state is shown.",
+      "final": true
+    },
+    "closed": {
+      "label": "不可签",
+      "meaning": "The order can no longer be signed.",
+      "final": true
+    }
+  },
+  "events": {
+    "SIGNABLE": "The order may be signed and the clock is aligned.",
+    "NOT_SIGNABLE": "The order has moved on.",
+    "LOAD_FAILED": "It could not be read.",
+    "CONFIRM": "The owner pressed sign.",
+    "SIGNED": "The key signed.",
+    "SIGN_FAILED": "Signing was cancelled or failed.",
+    "TAKEN": "The engine took the request.",
+    "RETURNED": "The engine did not take it.",
+    "NO_ANSWER": "Nothing came back in time."
+  },
+  "transitions": [
+    {
+      "from": ["loading"],
+      "on": "SIGNABLE",
+      "to": "ready"
+    },
+    {
+      "from": ["loading", "ready"],
+      "on": "NOT_SIGNABLE",
+      "to": "closed",
+      "do": ["show_why"]
+    },
+    {
+      "from": ["loading"],
+      "on": "LOAD_FAILED",
+      "do": ["load_later"]
+    },
+    {
+      "from": ["ready"],
+      "on": "CONFIRM",
+      "to": "signing",
+      "do": ["sign_request"]
+    },
+    {
+      "from": ["signing"],
+      "on": "SIGNED",
+      "to": "submitting",
+      "do": ["submit_once"]
+    },
+    {
+      "from": ["signing"],
+      "on": "SIGN_FAILED",
+      "to": "ready",
+      "do": ["show_why"]
+    },
+    {
+      "from": ["submitting"],
+      "on": "TAKEN",
+      "to": "done"
+    },
+    {
+      "from": ["submitting"],
+      "on": "RETURNED",
+      "to": "loading",
+      "do": ["load"]
+    },
+    {
+      "from": ["submitting"],
+      "on": "NO_ANSWER",
+      "to": "loading",
+      "do": ["load"]
+    }
+  ]
+}

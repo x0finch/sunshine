@@ -1,0 +1,89 @@
+import { expect, it } from "vite-plus/test";
+import { drill, eager } from "../src/drill.ts";
+import { DESK, PHONE } from "../src/people.ts";
+
+const d = drill((d) => d.trading());
+
+it("a version is read in the editor: its changes, its other files, and the list folded away", async () => {
+  await d.agent.submit(eager({ name: "看涨期权" }), "换一个名字", "call-buyer@1");
+  await d.owner.go("/orders");
+  await d.owner.link(/换一个名字/);
+  await d.owner.sees("和 v1 的差异");
+  const code = d.owner.page.getByRole("region", { name: "代码" });
+  // It opens at the file and the line that changed.
+  await d.owner.sees("manifest.json");
+  await d.owner.sees("已修改");
+  await code.getByText('"name": "看涨期权"').waitFor();
+  await d.shot(d.owner, "phone-version");
+  await d.owner.press("展开目录");
+  const files = d.owner.page.getByRole("navigation", { name: "文件" });
+  await files.getByRole("button", { name: "strategy.py" }).click();
+  await code.getByText("class Strategy").waitFor();
+  expect(await files.count()).toBe(0);
+  await d.owner.press("展开目录");
+  await d.owner.press("收起目录");
+  expect(await files.count()).toBe(0);
+  await d.owner.page.setViewportSize(DESK.viewport!);
+  await files.getByRole("button", { name: "ui.json" }).click();
+  await code.getByText('"root"').waitFor();
+  await d.owner.page.setViewportSize(PHONE.viewport!);
+});
+
+it("a change in the last lines is in sight as well when the page opens", async () => {
+  const files = eager();
+  await d.agent.submit(
+    { ...files, "strategy.py": `${files["strategy.py"]!.trimEnd()}\n\n# the last line\n` },
+    "只改最后一行",
+    "call-buyer@1",
+  );
+  await d.owner.go("/orders");
+  await d.owner.link(/只改最后一行/);
+  const change = d.owner.page.locator("[data-change]").first();
+  await change.waitFor();
+  const bar = d.owner.page.getByRole("button", { name: "批准并切换" });
+  const bottom = async (l: typeof change) => (await l.boundingBox())!;
+  await expect.poll(async () => (await bottom(change)).y + 20 < (await bottom(bar)).y).toBe(true);
+});
+
+it("a version rejected stays out, and needs no passkey", async () => {
+  await d.owner.go("/versions/call-buyer@3");
+  await d.owner.finger(false);
+  await d.owner.chosen("拒绝这个版本", "拒绝");
+  await d.owner.sees("已拒绝");
+  await d.owner.finger(true);
+  expect(await d.owner.page.getByRole("button", { name: "批准并切换" }).count()).toBe(0);
+  await d.owner.go("/orders");
+  await d.owner.page.getByRole("navigation", { name: "主导航" }).waitFor();
+  expect(await d.owner.page.getByText("只改最后一行").count()).toBe(0);
+});
+
+it("code with a syntax error says where and cannot be approved", async () => {
+  await d.agent.submit(
+    { ...eager(), "strategy.py": "class Strategy:\n    def (\n" },
+    "有语法错误",
+    "call-buyer@1",
+  );
+  await d.owner.go("/versions/call-buyer@4");
+  await d.owner.sees("第 2 行有语法错误");
+  expect(await d.owner.page.getByRole("button", { name: "批准并切换" }).isDisabled()).toBe(true);
+});
+
+it("a version rolls back with a position open, and a bad one is banned for good", async () => {
+  await d.owner.sign(await d.next());
+  await d.owner.status("已成交");
+  await d.agent.submit(eager({ every: 2 }), "慢一点再看机会", "call-buyer@1");
+  // The keys chosen before are chosen still.
+  await d.owner.approve("call-buyer@5");
+  await d.owner.go("/strategies/call-buyer");
+  await d.owner.sees("持仓中", 60);
+  await d.owner.menu("历史版本");
+  await d.owner.link(/第 1 版/);
+  await d.owner.done(/回退到/, "回退");
+  await d.owner.go("/strategies/call-buyer");
+  await d.owner.sees("运行中", 60);
+  await d.owner.sees("持仓中");
+  await d.owner.go("/versions/call-buyer@5");
+  await d.owner.chosen("禁用这个版本", "禁用");
+  await d.owner.sees("已禁用");
+  expect(await d.owner.page.getByRole("button", { name: /回退到/ }).count()).toBe(0);
+});

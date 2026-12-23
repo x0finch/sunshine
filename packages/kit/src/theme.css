@@ -1,0 +1,60 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@source ".";
+@import "./shadcn-tailwind.css";
+@import "@fontsource-variable/inter/wght.css";
+@custom-variant dark (&:is(.dark *));
+@custom-variant style-vega (&:where(.style-vega *));
+@import "./style-vega.css";
+@import "./round.css";
+@theme inline {
+  --font-sans: "Inter Variable", "PingFang SC", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+  --font-heading: var(--font-sans);
+  --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
+  --radius-sm: calc(var(--radius) * 0.6); --radius-md: calc(var(--radius) * 0.8); --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4); --radius-2xl: calc(var(--radius) * 1.8); --radius-3xl: calc(var(--radius) * 2.2); --radius-4xl: calc(var(--radius) * 2.6);
+  --color-background: var(--background); --color-foreground: var(--foreground);
+  --color-card: var(--card); --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover); --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary); --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary); --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted); --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent); --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive); --color-border: var(--border); --color-input: var(--input); --color-ring: var(--ring);
+  --color-title: var(--title); --color-dim: var(--dim); --color-faint: var(--faint); --color-glass: var(--glass); --color-new: var(--new);
+  --color-success: var(--success); --color-warning: var(--warning); --color-info: var(--info);
+  --color-gain: var(--gain); --color-loss: var(--loss);
+}
+:root { --radius: 1rem; --top: max(env(safe-area-inset-top), 14px); --low: max(env(safe-area-inset-bottom), 22px); }
+/* The only place a colour is written. The dark values were measured in Linear's own app; every page uses their names.
+   The second and third coin differ in brightness too, for who confuses red and green. */
+:root {
+  --background: #0f0f0f; --foreground: #e2e2e2; --title: #ffffff; --card: #1e1e1e; --card-foreground: #e2e2e2; --popover: #1f1f20; --popover-foreground: #e2e2e2;
+  --primary: #5e6ad2; --primary-foreground: #ffffff; --secondary: #2c2c2d; --secondary-foreground: #ffffff;
+  --muted: #1e1e1e; --muted-foreground: #909090; --dim: #6e6e6e; --faint: #565656; --accent: #ffffff0d; --accent-foreground: #ffffff;
+  --destructive: #ea5a5a; --border: #2a2a2a; --input: #2a2a2a; --ring: #7d87e0; --glass: #1e1e1f; --new: #0a85ff;
+  --success: #4cb782; --warning: #e0a83a; --info: #7d87e0; --gain: #4cb782; --loss: #ea5a5a;
+  --coin-1: var(--info); --coin-2: #5fb8a8; --coin-3: #b8587c;
+}
+[data-look="light"] {
+  --background: #ffffff; --foreground: #232326; --title: #0f0f10; --card: #f3f3f5; --card-foreground: #232326; --popover: #ffffff; --popover-foreground: #232326;
+  --primary: #5e6ad2; --primary-foreground: #ffffff; --secondary: #e5e5e8; --secondary-foreground: #0f0f10;
+  --muted: #f3f3f5; --muted-foreground: #68686e; --dim: #85858b; --faint: #9c9ca2; --accent: #0000000a; --accent-foreground: #0f0f10;
+  --destructive: #c83c35; --border: #e6e6e9; --input: #dcdce0; --ring: #5e6ad2; --glass: #f7f7f8; --new: #0a6fe0;
+  --success: #1f7f4f; --warning: #96690a; --info: #5e6ad2; --gain: #1f7f4f; --loss: #c83c35;
+  --coin-1: var(--info); --coin-2: #3fa08f; --coin-3: #a8436b;
+}
+/* Code, in the few functional colours there are. The names are the ones shiki writes. */
+:root {
+  --code-foreground: var(--foreground); --code-background: transparent;
+  --code-token-comment: var(--muted-foreground); --code-token-keyword: var(--info); --code-token-string: var(--success); --code-token-string-expression: var(--success);
+  --code-token-constant: var(--warning); --code-token-function: var(--foreground); --code-token-parameter: var(--foreground); --code-token-punctuation: var(--muted-foreground); --code-token-link: var(--info);
+}
+html:not(.dark) { color-scheme: light; }
+html.dark { color-scheme: dark; }
+@layer base {
+  * { @apply border-border outline-ring/50; }
+  body { @apply bg-background text-foreground font-sans antialiased; font-feature-settings: "cv11", "ss03"; overflow-x: clip; }
+  button:not(:disabled), [role="button"] { cursor: pointer; }
+}
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }

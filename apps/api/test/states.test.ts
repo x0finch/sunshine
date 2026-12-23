@@ -1,0 +1,177 @@
+// The four machines the back end owns, on the real database.
+import { MACHINES } from "@sunshine/shared/machine";
+import type { Board, People } from "@sunshine/shared/views";
+import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+import { move, sweep } from "../src/state.ts";
+import {
+  add,
+  ask,
+  join,
+  request,
+  setUp,
+  start,
+  sync,
+  type Session,
+  type Worker,
+} from "./worker.ts";
+
+let w: Worker;
+let owner: Session;
+beforeAll(async () => {
+  w = await start();
+  owner = await setUp(w);
+});
+afterAll(() => w.mf.dispose());
+const db = () => w.db as unknown as D1Database;
+const all = async <T>(sql: string, ...values: unknown[]) =>
+  (
+    await db()
+      .prepare(sql)
+      .bind(...values)
+      .all<T>()
+  ).results;
+
+const PAST = "2026-01-01T00:00:00.000Z";
+const PUT = {
+  viewer: (id: string, state: string) =>
+    db()
+      .prepare(
+        "INSERT INTO users (id, role, name, state, created_at) VALUES (?, 'viewer', ?, ?, ?)",
+      )
+      .bind(id, id, state, PAST),
+  agent: (id: string, state: string) =>
+    db()
+      .prepare("INSERT INTO agents VALUES (?, ?, ?, ?, ?, ?)")
+      .bind(id, id, state, `hash of ${id}`, PAST, PAST),
+  request: (id: string, state: string) =>
+    db()
+      .prepare(
+        "INSERT INTO requests (id, kind, target, request, state, deadline, created_at) VALUES (?, 'stop', 'engine', '{}', ?, ?, ?)",
+      )
+      .bind(id, state, PAST, PAST),
+  engine_link: (id: string, state: string) =>
+    db().prepare("INSERT INTO engine_link VALUES (?, ?, '')").bind(id, state),
+};
+const TABLE = {
+  viewer: "users",
+  agent: "agents",
+  request: "requests",
+  engine_link: "engine_link",
+} as const;
+
+describe("every event in every state moves as defined or leaves no trace", () => {
+  for (const name of Object.keys(PUT) as (keyof typeof PUT)[])
+    it(`${name}`, async () => {
+      const m = MACHINES[name]!;
+      for (const from of Object.keys(m.states))
+        for (const event of Object.keys(m.events)) {
+          const id = `${name} ${from} ${event}`;
+          await PUT[name](id, from).run();
+          const rule = m.transitions.find((t) => t.from.includes(from) && t.on === event);
+          expect([id, await move(db(), name, id, event)]).toEqual([
+            id,
+            rule ? (rule.to ?? from) : null,
+          ]);
+          const [now] = await all<{ state: string }>(
+            `SELECT state FROM ${TABLE[name]} WHERE id = ?`,
+            id,
+          );
+          expect([id, now!.state]).toEqual([id, rule?.to ?? from]);
+          const steps = await all<{ event: string; from_state: string; to_state: string }>(
+            "SELECT event, from_state, to_state FROM transitions WHERE machine = ? AND id = ?",
+            name,
+            id,
+          );
+          expect([id, steps]).toEqual([
+            id,
+            rule ? [{ event, from_state: from, to_state: rule.to ?? from }] : [],
+          ]);
+          await db().prepare(`DELETE FROM ${TABLE[name]} WHERE id = ?`).bind(id).run();
+          await db().prepare("DELETE FROM transitions WHERE id = ?").bind(id).run();
+        }
+    });
+  it("moved by two at once, it moves once", async () => {
+    await PUT.request("twice", "waiting").run();
+    const both = await Promise.all([
+      move(db(), "request", "twice", "APPLIED"),
+      move(db(), "request", "twice", "DEADLINE"),
+    ]);
+    expect(both.filter(Boolean)).toHaveLength(1);
+    expect(await all("SELECT 1 FROM transitions WHERE id = 'twice'")).toHaveLength(1);
+    await db().prepare("DELETE FROM requests WHERE id = 'twice'").run();
+    await db().prepare("DELETE FROM transitions WHERE id = 'twice'").run();
+  });
+});
+
+it("in use, each of them takes every turn it has", async () => {
+  const late = (table: string, name: string) =>
+    db().prepare(`UPDATE ${table} SET deadline = ? WHERE name = ?`).bind(PAST, name).run();
+  const people = async () => (await (await w.call("/api/people", { as: owner })).json()) as People;
+  const link = async () =>
+    ((await (await w.call("/api/board", { as: owner })).json()) as Board).link.state;
+
+  // Viewers: one comes in and is removed, one is removed before that, one never comes.
+  const ken = await join(w, await add(w, owner, "invite", "Ken"));
+  await add(w, owner, "invite", "Mia");
+  await add(w, owner, "invite", "Leo");
+  await late("users", "Leo");
+  const viewer = async (n: string) => (await people()).viewers.find((v) => v.name === n)!;
+  expect((await viewer("Leo")).state).toBe("expired");
+  for (const n of ["Ken", "Mia"]) {
+    await ask(w, owner, request("remove_viewer", (await viewer(n)).id));
+    expect((await viewer(n)).state).toBe("removed");
+  }
+  expect((await w.call("/api/board", { as: ken })).status).toBe(401);
+
+  // Agents, the same.
+  const mcp = (credential: string) =>
+    w.call("/mcp", { method: "POST", body: "{}", as: credential });
+  const one = await add(w, owner, "add_agent", "one");
+  await add(w, owner, "add_agent", "two");
+  const three = await add(w, owner, "add_agent", "three");
+  expect((await mcp(one)).status).not.toBe(401);
+  await late("agents", "three");
+  expect((await mcp(three)).status).toBe(401);
+  const agent = async (n: string) => (await people()).agents.find((a) => a.name === n)!;
+  expect((await agent("one")).state).toBe("active");
+  expect((await agent("three")).state).toBe("expired");
+  for (const n of ["one", "two"]) await ask(w, owner, request("remove_agent", (await agent(n)).id));
+  expect((await mcp(one)).status).toBe(401);
+  expect((await agent("two")).state).toBe("removed");
+
+  // Requests: answered in time and too late, with a yes and with a no.
+  expect(await link()).toBe("offline");
+  let rev = 1;
+  for (const waits of [false, true])
+    for (const ok of [true, false]) {
+      const r = request("reject_order", "1001");
+      await ask(w, owner, r);
+      if (waits) {
+        await db().prepare("UPDATE requests SET deadline = ? WHERE id = ?").bind(PAST, r.id).run();
+        await sweep(db());
+      }
+      const read = async () =>
+        ((await (await w.call(`/api/requests/${r.id}`, { as: owner })).json()) as { state: string })
+          .state;
+      expect(await read()).toBe(waits ? "expired" : "waiting");
+      await sync(w, [{ rev: rev++, kind: "answer", data: { id: r.id, ok, text: "" } }]);
+      expect(await read()).toBe(ok ? "applied" : "failed");
+    }
+
+  // The engine's link.
+  expect(await link()).toBe("online");
+  await db().prepare("UPDATE engine_link SET last_seen = ?").bind(PAST).run();
+  expect(await link()).toBe("offline");
+
+  const made = new Set(
+    (
+      await all<{ machine: string; from_state: string; event: string }>(
+        "SELECT DISTINCT machine, from_state, event FROM transitions",
+      )
+    ).map((t) => `${t.machine} ${t.from_state} ${t.event}`),
+  );
+  const defined = Object.keys(PUT).flatMap((name) =>
+    MACHINES[name]!.transitions.flatMap((t) => t.from.map((from) => `${name} ${from} ${t.on}`)),
+  );
+  expect(defined.filter((t) => !made.has(t))).toEqual([]);
+});

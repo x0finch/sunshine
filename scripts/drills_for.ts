@@ -1,0 +1,60 @@
+// Which drills a change needs: `git diff --name-only <base> | node scripts/drills_for.ts`. Prints
+// the files to run, one a line, or nothing. A release runs all of them and does not ask; a pull
+// request runs none in CI, so run these before opening one.
+import { readdirSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
+export const ALL = readdirSync(new URL("../apps/e2e/test/", import.meta.url))
+  .filter((f) => f.endsWith(".test.ts"))
+  .map((f) => f.replace(".test.ts", ""))
+  .sort();
+
+// The first line that fits decides. What none names could touch anything, so it runs all.
+const NEEDS: [RegExp, string[]][] = [
+  [/^apps\/e2e\/test\/(\w+)\.test\.ts$/, ["$1"]],
+  [/\.md$|^\.claude\/|^apps\/[^/]+\/tests?\/|^packages\/[^/]+\/test\//, []],
+  [/^\.github\/workflows\/drills\.yml$|^scripts\/drills_for\.ts$/, ALL],
+  [/^\.github\/|^scripts\/|^apps\/engine\/(Dockerfile|fly\.toml|\.env\.example)$/, []],
+
+  [/^apps\/console\/src\/(routes\/versions|parts\/(code|highlight))/, ["versions", "app"]],
+  [/^apps\/console\/src\/(routes\/keys|parts\/keys)/, ["keys", "versions", "app"]],
+  [/^apps\/console\/src\/(routes\/orders|parts\/rows)/, ["orders", "app"]],
+  [
+    /^apps\/console\/src\/(routes\/strategies|parts\/(strategy-ui|charts|areas))/,
+    ["strategies", "app"],
+  ],
+  [/^apps\/console\/src\/(routes\/(people|login|setup|invite)|parts\/door)/, ["people", "app"]],
+  [/^apps\/console\/src\/(routes\/(index|notices|settings)|parts\/(fresh|seen)|glass\/)/, ["app"]],
+  [/^apps\/console\/src\/parts\/confirm/, ["machines", "strategies"]],
+  [/^apps\/console\/(public|scripts)\//, ["app"]],
+  [/^apps\/console\/src\/sign\/add-key/, ["keys"]],
+  [/^apps\/console\/src\/sign\/sign-order/, ["machines", "orders"]],
+
+  [/^apps\/api\/src\/(mcp|guide|example)\.ts$/, ["strategies", "people"]],
+  [/^apps\/api\/src\/passkeys\.ts$/, ["people", "machines"]],
+  [
+    /^apps\/engine\/src\/engine\/(orders|venue)\.py$|^apps\/engine\/packages\/okx\//,
+    ["orders", "keys"],
+  ],
+  [/^apps\/engine\/src\/engine\/keys\.py$/, ["keys", "orders"]],
+  [/^apps\/engine\/src\/engine\/versions\.py$/, ["versions"]],
+  [/^apps\/engine\/src\/engine\/(runs|box|inside|confine)\.py$/, ["strategies", "orders"]],
+  [/^apps\/engine\/src\/engine\/notify\.py$/, ["app", "strategies"]],
+  [/^apps\/engine\/packages\//, ["strategies"]],
+];
+
+export function drillsFor(changed: string[]): string[] {
+  const run = new Set<string>();
+  for (const path of changed) {
+    const rule = NEEDS.find(([fits]) => fits.test(path));
+    const names = rule?.[1] ?? ALL;
+    for (const n of names) run.add(n === "$1" ? rule![0].exec(path)![1]! : n);
+  }
+  // A file of drills that was removed is no longer there to run.
+  return [...run].filter((n) => ALL.includes(n)).sort();
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const changed = readFileSync(0, "utf8").split("\n").filter(Boolean);
+  for (const n of drillsFor(changed)) console.log(`test/${n}.test.ts`);
+}

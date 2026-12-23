@@ -1,0 +1,34 @@
+{
+  "description": "Whether the engine may send any order.",
+  "owner": "engine",
+  "scope": "one for the engine",
+  "initial": "normal",
+  "states": {
+    "normal": {
+      "label": "正常",
+      "meaning": "Signed orders are sent."
+    },
+    "stopped": {
+      "label": "已停止",
+      "meaning": "Nothing is sent."
+    }
+  },
+  "events": {
+    "STOP": "The owner pressed stop.",
+    "LIFT": "The owner lifted it."
+  },
+  "transitions": [
+    {
+      "from": ["normal"],
+      "on": "STOP",
+      "to": "stopped",
+      "do": ["tell_orders", "notify"]
+    },
+    {
+      "from": ["stopped"],
+      "on": "LIFT",
+      "to": "normal",
+      "do": ["notify"]
+    }
+  ]
+}

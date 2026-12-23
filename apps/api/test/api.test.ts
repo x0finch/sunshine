@@ -1,0 +1,434 @@
+import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+import { SoftPasskey } from "../../../packages/shared/test/passkey.ts";
+import { watcher } from "../../../packages/shared/test/samples.ts";
+import type { Board, Metrics, People, StrategyPage, VersionPage } from "@sunshine/shared/views";
+import { ROUTES } from "../src/index.ts";
+import { TOOLS } from "../src/mcp.ts";
+import {
+  add,
+  ask,
+  ENGINE,
+  join,
+  ORIGIN,
+  post,
+  request,
+  setUp,
+  start,
+  sync,
+  tool,
+  type Session,
+  type Worker,
+} from "./worker.ts";
+
+let w: Worker;
+let owner: Session;
+let viewer: Session;
+let agent: string;
+const json = async <T>(r: Promise<Response> | Response) => (await (await r).json()) as T;
+
+beforeAll(async () => {
+  w = await start();
+  owner = await setUp(w);
+  viewer = await join(w, await add(w, owner, "invite", "林晓"));
+  agent = await add(w, owner, "add_agent", "claude");
+  await tool(w, agent, "list_strategies");
+}, 60_000);
+afterAll(() => w.mf.dispose());
+
+describe("who may do what", () => {
+  it("every endpoint serves the roles it names and refuses the rest", async () => {
+    const as = { owner, viewer, agent, engine: ENGINE, anyone: undefined };
+    for (const r of ROUTES)
+      for (const [role, who] of Object.entries(as)) {
+        // Ending the session here would log the test out.
+        if (r.path === "/api/session/end") continue;
+        const res = await w.call(r.path.replace(":id", "none"), {
+          ...(r.method === "post" ? post({}) : {}),
+          ...(who ? { as: who } : {}),
+        });
+        const refused =
+          res.status === 401 ||
+          (res.status === 403 && (await res.clone().text()).includes("没有这个权限"));
+        expect(`${role} ${r.path} ${refused}`).toBe(
+          `${role} ${r.path} ${!r.roles.includes(role as never)}`,
+        );
+        await res.arrayBuffer();
+      }
+  });
+  it("only the owner writes: every write but signing in and sending what one holds", () => {
+    const open = new Set([
+      "/api/session/challenge",
+      "/api/session",
+      "/api/session/end",
+      "/api/setup/options",
+      "/api/setup",
+      "/api/invite/options",
+      "/api/invite",
+    ]);
+    for (const r of ROUTES.filter((r) => r.method === "post" && !open.has(r.path)))
+      expect([["owner"], ["engine"], ["agent"]]).toContainEqual(r.roles);
+    for (const t of Object.values(TOOLS)) expect(t.roles).toEqual(["agent"]);
+  });
+  it("a write sent from another site is refused though the cookie comes with it", async () => {
+    const r = await w.call("/api/requests", {
+      ...post({}),
+      as: owner,
+      headers: { origin: "https://evil.test" },
+    });
+    expect(r.status).toBe(403);
+  });
+  it("the setup code works once", async () => {
+    expect(
+      (await w.call("/api/setup/options", post({ code: "the-code-a-human-typed-once-000000" })))
+        .status,
+    ).toBe(409);
+  });
+  it("an invitation is used once", async () => {
+    const token = await add(w, owner, "invite", "Ken");
+    await join(w, token);
+    expect((await w.call("/api/invite/options", post({ token }))).status).toBe(404);
+  });
+});
+
+describe("what the owner asks", () => {
+  it("is refused without the passkey, with another's, and when one field was changed after signing", async () => {
+    const r = request("lift", "engine");
+    const send = (assertion: unknown, req = r) =>
+      w.call("/api/requests", {
+        ...post({ request: req, assertion, sealed: null, locked: null }),
+        as: owner,
+      });
+    expect((await send(null)).status).toBe(403);
+    expect((await send(await viewer.key.sign(r))).status).toBe(403);
+    expect(
+      (await send(await (await SoftPasskey.create("sunshine.test", ORIGIN)).sign(r))).status,
+    ).toBe(403);
+    expect((await send(await owner.key.sign(r), { ...r, id: crypto.randomUUID() })).status).toBe(
+      403,
+    );
+    expect((await send(await owner.key.sign(r))).status).toBe(200);
+  });
+  it("a signature on an order made on another site does not count", async () => {
+    const r = request("sign_order", "1", {
+      hash: "0".repeat(64),
+      signed_at: new Date().toISOString(),
+    });
+    const sealed = { key: "k", iv: "i", data: "d" };
+    const from = async (origin: string) =>
+      (
+        await w.call("/api/requests", {
+          ...post({ request: r, assertion: await owner.key.sign(r, origin), sealed, locked: null }),
+          as: owner,
+        })
+      ).status;
+    expect(await from("https://sign.sunshine.test")).toBe(403);
+    expect(await from(ORIGIN)).toBe(200);
+  });
+  it("a trade key is kept locked for the owner alone, and goes when the engine drops the key", async () => {
+    const add = (role: string) =>
+      request("add_key", crypto.randomUUID(), {
+        name: "主账户",
+        role,
+        venue: "okx",
+        signed_at: new Date().toISOString(),
+      });
+    const [trade, read] = [add("trade"), add("read")];
+    for (const r of [trade, read]) expect((await ask(w, owner, r)).status).toBe(200);
+    const path = `/api/keys/${trade.target}/locked`;
+    expect(await json(w.call(path, { as: owner }))).toMatchObject({ data: "locked" });
+    expect((await w.call(path, { as: viewer })).status).toBe(403);
+    expect((await w.call(`/api/keys/${read.target}/locked`, { as: owner })).status).toBe(404);
+    // The engine is handed what was sealed for it, and never the locked key.
+    expect(JSON.stringify(await sync(w))).not.toContain("locked");
+    const said = (rev: number, state: string) => ({
+      rev,
+      kind: "key",
+      data: { id: trade.target, state, name: "主账户", role: "trade", venue: "okx", account: "1" },
+    });
+    await sync(w, [said(900, "usable")]);
+    const page = (await json(w.call("/api/keys", { as: owner }))) as { keys: { id: string }[] };
+    expect(page.keys.map((k) => k.id)).toEqual([trade.target]);
+    await sync(w, [said(901, "removed")]);
+    expect((await w.call(path, { as: owner })).status).toBe(404);
+    expect(await json(w.call("/api/keys", { as: owner }))).toMatchObject({ keys: [] });
+  });
+  it("the emergency stop waits a day for the engine, and nothing else may", async () => {
+    const long = 80_000;
+    expect((await ask(w, owner, request("reject_order", "9", {}, long))).status).toBe(400);
+    const r = request("stop", "engine", {}, long);
+    expect((await ask(w, owner, r)).status).toBe(200);
+    const stopping = async () =>
+      ((await json(w.call("/api/board", { as: owner }))) as { stopping: boolean }).stopping;
+    expect(await stopping()).toBe(true);
+    await sync(w, [{ rev: 0, kind: "answer", data: { id: r.id, ok: true, text: "" } }]);
+    expect(await stopping()).toBe(false);
+  });
+  it("reaches the engine once and shows what the engine answered", async () => {
+    const r = request("stop", "engine");
+    expect(await json(ask(w, owner, r))).toMatchObject({ state: "waiting" });
+    expect(await json(ask(w, owner, r))).toMatchObject({ state: "waiting" });
+    const { requests } = await sync(w);
+    expect(requests.filter((q) => (q.request as { id: string }).id === r.id)).toHaveLength(1);
+    await sync(w, [{ rev: 1, kind: "answer", data: { id: r.id, ok: false, text: "已经停止了" } }]);
+    expect(await json(w.call(`/api/requests/${r.id}`, { as: owner }))).toMatchObject({
+      state: "failed",
+      answer: "已经停止了",
+    });
+    expect((await sync(w)).requests.some((q) => (q.request as { id: string }).id === r.id)).toBe(
+      false,
+    );
+  });
+  it("past its deadline is not handed to the engine, and an answer that comes late still counts", async () => {
+    const r = request("stop", "engine");
+    await ask(w, owner, r);
+    await w.db
+      .prepare("UPDATE requests SET deadline = '2026-01-01T00:00:00.000Z' WHERE id = ?")
+      .bind(r.id)
+      .run();
+    expect((await sync(w)).requests.some((q) => (q.request as { id: string }).id === r.id)).toBe(
+      false,
+    );
+    expect(await json(w.call(`/api/requests/${r.id}`, { as: owner }))).toMatchObject({
+      state: "expired",
+    });
+    await sync(w, [{ rev: 2, kind: "answer", data: { id: r.id, ok: true, text: "" } }]);
+    expect(await json(w.call(`/api/requests/${r.id}`, { as: owner }))).toMatchObject({
+      state: "applied",
+    });
+  });
+});
+
+describe("an agent", () => {
+  it("submits a version; the same files again are the same version, a change is the next one", async () => {
+    const first = await tool(w, agent, "submit_package", {
+      files: watcher(),
+      note: "第一版：监控波动率",
+    });
+    expect(first.text).toContain('"version":"vol-watch@1","state":"submitted"');
+    expect(
+      (await tool(w, agent, "submit_package", { files: watcher(), note: "又发一次" })).text,
+    ).toContain("vol-watch@1");
+    const changed = {
+      ...watcher(),
+      "strategy.py": `${watcher()["strategy.py"]}        ctx.log("看过了")\n`,
+    };
+    expect(
+      (
+        await tool(w, agent, "submit_package", {
+          files: changed,
+          base: "vol-watch@1",
+          note: "多写一行日志",
+        })
+      ).text,
+    ).toContain("vol-watch@2");
+    // Nobody has decided on either yet.
+    expect(await json(w.call("/api/versions", { as: viewer }))).toEqual([]);
+    const page = await json<VersionPage>(w.call("/api/versions/vol-watch@2", { as: viewer }));
+    expect(page.version).toMatchObject({ author: "claude", n: 2, base: "vol-watch@1" });
+    expect(page.against?.id).toBe("vol-watch@1");
+  });
+  it("hears everything wrong with a package, and nothing is stored", async () => {
+    const r = await tool(w, agent, "submit_package", {
+      files: { ...watcher(), "manifest.json": "{}" },
+      note: "坏的包",
+    });
+    expect(r).toMatchObject({ error: true });
+    expect((await sync(w)).packages).toHaveLength(2);
+  });
+  it("cannot take the name of another strategy, nor a name or a note of nothing", async () => {
+    const as = (id: string, name: string) => {
+      const files = watcher();
+      const manifest = { ...JSON.parse(files["manifest.json"]!), id, name };
+      return { ...files, "manifest.json": JSON.stringify(manifest) };
+    };
+    const real = (JSON.parse(watcher()["manifest.json"]!) as { name: string }).name;
+    const send = (files: object, note = "看着一样") =>
+      tool(w, agent, "submit_package", { files, note });
+    expect((await send(as("fake", real))).text).toContain("is taken by vol-watch");
+    expect((await send(as("fake", ` ${real} `))).text).toContain("is taken by vol-watch");
+    expect((await send(as("blank", "   "))).error).toBe(true);
+    expect((await send(as("quiet", "安静"), "    ")).error).toBe(true);
+    expect((await sync(w)).packages).toHaveLength(2);
+  });
+  it("cannot change a version already submitted", async () => {
+    await expect(
+      w.db.prepare("UPDATE versions SET files = '{}' WHERE id = 'vol-watch@1'").run(),
+    ).rejects.toThrow("never changes");
+  });
+  it("removed, its credential stops at once and what it submitted stays", async () => {
+    const codex = await add(w, owner, "add_agent", "codex");
+    expect((await tool(w, codex, "guide")).error).toBe(false);
+    const { agents } = await json<People>(w.call("/api/people", { as: owner }));
+    const id = agents.find((a) => a.name === "codex")!.id;
+    expect(await json(ask(w, owner, request("remove_agent", id)))).toMatchObject({
+      state: "applied",
+    });
+    expect((await tool(w, codex, "guide")).text).toContain("401");
+  });
+  it("whose credential was never used in time cannot use it", async () => {
+    const late = await add(w, owner, "add_agent", "late");
+    await w.db
+      .prepare("UPDATE agents SET deadline = '2026-01-01T00:00:00.000Z' WHERE name = 'late'")
+      .run();
+    expect((await tool(w, late, "guide")).text).toContain("401");
+  });
+});
+
+describe("what the engine reports", () => {
+  const at = new Date().toISOString();
+  const strategy = (rev: number, state: string) => ({
+    rev,
+    kind: "strategy",
+    data: { id: "vol-watch", name: "监控", state, params: {}, report: {}, updated_at: at },
+  });
+  const uploads = [
+    strategy(10, "running"),
+    {
+      rev: 11,
+      kind: "transition",
+      data: {
+        machine: "strategy_run",
+        id: "vol-watch",
+        seq: 1,
+        event: "HEARTBEAT",
+        from: "starting",
+        to: "running",
+        at,
+      },
+    },
+    { rev: 12, kind: "metric", data: { strategy: "vol-watch", name: "iv", at, value: 52.4 } },
+    {
+      rev: 13,
+      kind: "log",
+      data: { strategy: "vol-watch", version: "vol-watch@1", at, level: "info", text: "看过了" },
+    },
+    {
+      rev: 14,
+      kind: "version",
+      data: { id: "vol-watch@1", state: "current", blocked: "", dropped: [], result: 12.5 },
+    },
+    {
+      rev: 15,
+      kind: "notice",
+      data: {
+        id: "n1",
+        topic: "strategy",
+        asks: false,
+        text: "开始运行",
+        state: "sent",
+        count: 1,
+        at,
+      },
+    },
+    {
+      rev: 16,
+      kind: "notice",
+      data: { id: "n2", topic: "code", asks: true, text: "等你审核", state: "sent", count: 1, at },
+    },
+  ];
+  it("sent twice is stored once, and an older report never replaces a newer one", async () => {
+    await sync(w, uploads);
+    await sync(w, uploads);
+    await sync(w, [strategy(9, "starting")]);
+    const page = await json<StrategyPage>(w.call("/api/strategies/vol-watch", { as: viewer }));
+    expect(page.strategy?.state).toBe("running");
+    expect(page.steps).toHaveLength(1);
+    expect(
+      (await json<Metrics>(w.call("/api/strategies/vol-watch/metrics", { as: viewer }))).iv,
+    ).toEqual({ at: [at.replace(/:.*/, ":00:00.000Z")], value: [52.4] });
+    expect(page.versions.find((v) => v.id === "vol-watch@1")).toMatchObject({
+      state: "current",
+      result: 12.5,
+    });
+    expect(await json(w.call("/api/logs/vol-watch", { as: owner }))).toHaveLength(1);
+    // What asks for a decision waits among the approvals and is no news.
+    for (const as of [owner, viewer])
+      expect(await json(w.call("/api/notices", { as }))).toMatchObject([{ id: "n1" }]);
+  });
+  it("what a strategy has is one figure a day, its last, by the reader's own midnight", async () => {
+    const funds = { metric: "funds", coin: "BTC", now: 0.03 };
+    const said = (rev: number, at: string, value: number) => ({
+      rev,
+      kind: "metric",
+      data: { strategy: "vol-watch", name: "funds", at, value },
+    });
+    const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+    const before = new Date(Date.now() - 2 * 86_400_000).toISOString().slice(0, 10);
+    await sync(w, [
+      { ...strategy(20, "running"), data: { ...strategy(20, "running").data, funds } },
+      said(21, `${before}T10:00:00.000Z`, 0.01),
+      said(22, `${before}T17:05:00.000Z`, 0.02),
+      said(23, `${before}T17:50:00.000Z`, 0.03),
+    ]);
+    const read = (offset: number) => json(w.call(`/api/funds?offset=${offset}`, { as: viewer }));
+    expect(await read(0)).toEqual({ "vol-watch": [{ day: before, value: 0.03 }] });
+    // In Beijing 17:00 UTC is already the next day.
+    expect(await read(480)).toEqual({
+      "vol-watch": [
+        { day: before, value: 0.01 },
+        { day: yesterday, value: 0.03 },
+      ],
+    });
+    expect((await w.call("/api/funds?offset=x", { as: viewer })).status).toBe(400);
+  });
+  it("has an emergency stop before whatever else waits", async () => {
+    for (let i = 0; i < 7; i++) await ask(w, owner, request("reject_order", String(2000 + i)));
+    const stop = request("stop", "engine");
+    await ask(w, owner, stop);
+    const { requests } = await sync(w);
+    const id = (r: { request: unknown }) => (r.request as { id: string }).id;
+    expect(id(requests[0]!)).toBe(stop.id);
+    // The rest comes as the first are answered.
+    let rev = 100;
+    const answered = new Set<string>();
+    for (let left = requests; left.length; left = (await sync(w)).requests) {
+      left.forEach((r) => answered.add(id(r)));
+      await sync(
+        w,
+        left.map((r) => ({
+          rev: rev++,
+          kind: "answer",
+          data: { id: id(r), ok: true, text: "" },
+        })),
+      );
+    }
+    expect(answered.size).toBeGreaterThanOrEqual(8);
+  });
+  it("stops: the console says the engine is offline, and online again after its next call", async () => {
+    await w.db.prepare("UPDATE engine_link SET last_seen = '2026-01-01T00:00:00.000Z'").run();
+    expect((await json<Board>(w.call("/api/board", { as: viewer }))).link.state).toBe("offline");
+    await sync(w);
+    expect((await json<Board>(w.call("/api/board", { as: viewer }))).link.state).toBe("online");
+  });
+});
+
+it("a viewer removed is out at once", async () => {
+  const { viewers } = await json<People>(w.call("/api/people", { as: owner }));
+  await ask(w, owner, request("remove_viewer", viewers.find((v) => v.name === "林晓")!.id));
+  expect((await w.call("/api/board", { as: viewer })).status).toBe(401);
+});
+it("signs in again with the passkey, and a challenge is answered once", async () => {
+  const { challenge } = await json<{ challenge: string }>(
+    w.call("/api/session/challenge", post({})),
+  );
+  const a = await owner.key.assert(challenge);
+  expect((await w.call("/api/session", post(a))).headers.get("set-cookie")).toMatch(
+    /^__Host-session=.*HttpOnly; Secure; SameSite=Strict/,
+  );
+  expect((await w.call("/api/session", post(a))).status).toBe(400);
+});
+it("the guide shows the example the engine's tests run, and it passes the check it tells of", async () => {
+  const guide = (await tool(w, agent, "guide")).text;
+  const { example } = await import("../src/example.ts");
+  const { source } = await import("../scripts/write-example.ts");
+  const { runInNewContext } = await import("node:vm");
+  const fresh = runInNewContext(
+    source().replace(/export const example.*? = /, "x = "),
+    {},
+  ) as object;
+  expect(JSON.stringify(fresh)).toBe(JSON.stringify(example));
+  expect(guide).toContain(example["strategy.py"]);
+  expect(
+    JSON.parse((await tool(w, agent, "check_package", { files: example })).text),
+  ).toMatchObject({ ok: true });
+});

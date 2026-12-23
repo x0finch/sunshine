@@ -1,1 +1,0 @@
-ALTER TABLE "signer_status" ADD CONSTRAINT "signer_status_state" CHECK ("signer_status"."state" IN ('normal', 'tighten_only', 'halted'));

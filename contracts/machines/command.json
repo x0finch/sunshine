@@ -1,0 +1,53 @@
+{
+  "description": "What became of a command the owner confirmed. Its confirmation on the page is another machine (confirm_dialog).",
+  "owner": "engine",
+  "scope": "one per command",
+  "initial": "received",
+  "states": {
+    "received": {
+      "label": "已收到",
+      "meaning": "It arrived; its id makes running it twice the same as once."
+    },
+    "applied": {
+      "label": "已生效",
+      "meaning": "It took effect.",
+      "final": true
+    },
+    "failed": {
+      "label": "失败",
+      "meaning": "It changed nothing; the reason is kept.",
+      "final": true
+    }
+  },
+  "events": {
+    "DONE": "It was carried out.",
+    "INVALID": "It is out of range, undeclared or badly signed.",
+    "EXPIRED": "It arrived after its deadline.",
+    "RESTARTED": "The engine started and found it here."
+  },
+  "transitions": [
+    {
+      "from": ["received"],
+      "on": "DONE",
+      "to": "applied",
+      "do": ["withdraw_orders_of_old_parameters", "notify"]
+    },
+    {
+      "from": ["received"],
+      "on": "INVALID",
+      "to": "failed",
+      "do": ["notify"]
+    },
+    {
+      "from": ["received"],
+      "on": "EXPIRED",
+      "to": "failed",
+      "do": ["notify"]
+    },
+    {
+      "from": ["received"],
+      "on": "RESTARTED",
+      "do": ["run_command"]
+    }
+  ]
+}

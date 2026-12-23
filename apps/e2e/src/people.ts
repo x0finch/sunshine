@@ -1,0 +1,231 @@
+// Who uses it: the owner with a browser and a passkey, a viewer, an agent over MCP.
+import { readdirSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { chromium, type Browser, type BrowserContextOptions, type Page } from "playwright";
+import { CONSOLE, KEYS, type Stack } from "./stack.ts";
+
+export const PHONE: BrowserContextOptions = {
+  viewport: { width: 390, height: 844 },
+  isMobile: true,
+  hasTouch: true,
+};
+export const DESK: BrowserContextOptions = { viewport: { width: 1440, height: 900 } };
+
+export const launch = (s: Stack): Promise<Browser> =>
+  chromium.launch({
+    ...(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : {}),
+    args: [
+      "--no-proxy-server",
+      // The glass over a page is drawn with WebGL; pictures of it are only wanted with `SHOTS`.
+      ...(process.env.SHOTS ? ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] : []),
+      "--host-resolver-rules=MAP *.sunshine.test 127.0.0.1",
+      `--ignore-certificate-errors-spki-list=${s.spki}`,
+    ],
+  });
+
+export class Person {
+  readonly page: Page;
+  /** What the browser complained about; a drill ends with none it did not expect. */
+  readonly errors: string[] = [];
+  private constructor(page: Page) {
+    this.page = page;
+  }
+  static async open(browser: Browser, how: BrowserContextOptions): Promise<Person> {
+    const page = await (await browser.newContext({ ...how, locale: "zh-CN" })).newPage();
+    const p = new Person(page);
+    page.on("pageerror", (e) => p.errors.push(e.message));
+    page.on("console", (m) => m.type() === "error" && p.errors.push(m.text()));
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("WebAuthn.enable");
+    const options = {
+      protocol: "ctap2",
+      ctap2Version: "ctap2_1",
+      transport: "internal",
+      hasResidentKey: true,
+      hasUserVerification: true,
+      hasPrf: true,
+      isUserVerified: true,
+      automaticPresenceSimulation: true,
+    } as const;
+    await cdp.send("WebAuthn.addVirtualAuthenticator", { options });
+    return p;
+  }
+  /** Whether the finger is the right one, on the page now open. Played here and not by the virtual
+   * authenticator, which locks itself for good after a few wrong ones. */
+  finger = (right: boolean) =>
+    this.page.evaluate((ok) => {
+      if (ok) return void Reflect.deleteProperty(navigator.credentials, "get");
+      navigator.credentials.get = () => Promise.reject(new DOMException("", "NotAllowedError"));
+    }, right);
+  go = (path: string) => this.page.goto(CONSOLE + path);
+  press = (name: string | RegExp) =>
+    this.page
+      .getByRole("button", { name, exact: typeof name === "string" })
+      .filter({ visible: true })
+      .first()
+      .click();
+  link = (name: string | RegExp) =>
+    this.page.getByRole("link", { name }).filter({ visible: true }).first().click();
+  /** Something of a menu: the page's own, unless another is named. */
+  async menu(item: string, which: string | RegExp = "更多"): Promise<void> {
+    await this.press(which);
+    await this.page.locator("[role^=menuitem]").filter({ hasText: item }).click();
+  }
+  /** Another value for something with several, by the end of its name. */
+  async pick(what: string, value: string): Promise<void> {
+    await this.press(new RegExp(`^${what}：`));
+    await this.page.getByRole("menuitemradio", { name: value }).click();
+  }
+  /** One of the things beside the title of the sheet that a key opens. */
+  async ofKey(name: string, what: "重命名" | "删除"): Promise<void> {
+    await this.press(new RegExp(`^${name}`));
+    await this.dialog().getByRole("button", { name: what, exact: true }).click();
+  }
+  tab = (name: string) => this.page.getByRole("tab", { name }).click();
+  sees = (text: string | RegExp, seconds = 20) =>
+    this.page
+      .getByText(text)
+      .filter({ visible: true })
+      .first()
+      .waitFor({ timeout: seconds * 1000 });
+  status = (text: string | RegExp, seconds = 60) =>
+    this.page
+      .getByRole("status")
+      .filter({ hasText: text })
+      .first()
+      .waitFor({ timeout: seconds * 1000 });
+  /** Something of a menu that asks: answers the dialog with yes and waits until it is done. */
+  async chosen(item: string, yes: string): Promise<void> {
+    await this.menu(item);
+    await this.answer(yes);
+  }
+  /** Presses a button that asks, and answers the dialog with yes. */
+  async confirm(name: string | RegExp, yes: string): Promise<void> {
+    await this.press(name);
+    await this.page.getByRole("dialog").getByRole("button", { name: yes, exact: true }).click();
+  }
+  /** The same, and waits until it is done. */
+  async done(name: string | RegExp, yes: string): Promise<void> {
+    await this.press(name);
+    await this.answer(yes);
+  }
+  private async answer(yes: string): Promise<void> {
+    await this.page.getByRole("dialog").getByRole("button", { name: yes, exact: true }).click();
+    await this.gone();
+    await this.page.locator("[data-sonner-toast][data-type=success]").first().waitFor();
+  }
+  async setUp(s: Stack): Promise<void> {
+    await this.go("/");
+    await this.page.waitForURL("**/setup**");
+    await this.page.getByLabel("设置码").fill(s.setupCode);
+    await this.press("创建管理员的通行密钥");
+    await this.sees("没有等你处理的");
+    await this.go("/people");
+    await this.page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    await this.press("复制公钥");
+    await this.sees("填到引擎的 OWNER_KEYS");
+    s.ownerKeys = await this.page.evaluate(() => navigator.clipboard.readText());
+  }
+  async addAgent(name: string): Promise<string> {
+    await this.go("/people");
+    await this.menu("添加 Agent", "添加");
+    await this.page.getByLabel("名字").fill(name);
+    await this.dialog().getByRole("button", { name: "添加" }).click();
+    await this.sees(`${name} 已添加`);
+    const secret = (await this.page.getByRole("dialog").locator("code").nth(1).textContent())!;
+    await this.press("我已经存好了");
+    return secret;
+  }
+  async approve(version: string, account?: string): Promise<void> {
+    await this.go(`/versions/${version}`);
+    await this.sees("待审核");
+    if (account) {
+      await this.pick("交易密钥", account);
+    }
+    await this.done("批准并切换", "批准");
+  }
+  private dialog = () => this.page.getByRole("dialog");
+  private gone = () => this.dialog().waitFor({ state: "hidden", timeout: 60_000 });
+  /** From the order's page to the question whether to sign it. */
+  async toSign(id: string): Promise<void> {
+    await this.go(`/orders/${id}`);
+    await this.press(/签名下单|再签一次/);
+    await this.dialog().getByText("真正签名的内容").waitFor();
+  }
+  /** Types a key in, as it is or with some of it changed. */
+  async fillKey(role: keyof typeof KEYS, name: string, changed: object = {}): Promise<void> {
+    await this.go("/keys");
+    await this.press("添加密钥");
+    if (role === "交易") await this.page.getByRole("switch", { name: "用来下单" }).click();
+    await this.page.getByLabel("名字").fill(name);
+    for (const [label, value] of Object.entries({ ...KEYS[role], ...changed }))
+      await this.page.getByLabel(label).fill(value as string);
+  }
+  async addKey(role: keyof typeof KEYS, name: string, changed: object = {}): Promise<void> {
+    await this.fillKey(role, name, changed);
+    await this.press("加密保存");
+    await this.gone();
+    await this.sees(name);
+  }
+  async sign(id: string): Promise<void> {
+    await this.toSign(id);
+    await this.press("签名并发送");
+    await this.gone();
+  }
+}
+
+export class Agent {
+  private readonly credential: string;
+  constructor(credential: string) {
+    this.credential = credential;
+  }
+  async call(name: string, args: object = {}): Promise<string> {
+    const r = await fetch("http://127.0.0.1:9787/mcp", {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${this.credential}`,
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        "mcp-protocol-version": "2025-06-18",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name, arguments: args },
+      }),
+    });
+    const text = await r.text();
+    if (!r.ok) return `${r.status} ${text}`;
+    const json = JSON.parse(
+      text.startsWith("{")
+        ? text
+        : text
+            .split("\n")
+            .find((l) => l.startsWith("data: "))!
+            .slice(6),
+    ) as { result: { content: { text: string }[] } };
+    return json.result.content[0]!.text;
+  }
+  submit = async (files: Record<string, string>, note: string, base = ""): Promise<string> => {
+    const said = await this.call("submit_package", { files, note, base });
+    if (!said.startsWith("{")) throw new Error(said);
+    return (JSON.parse(said) as { version: string }).version;
+  };
+}
+
+export function example(
+  name: string,
+  change: (manifest: any) => object = (m) => m,
+): Record<string, string> {
+  const dir = fileURLToPath(new URL(`../../engine/packages/${name}/`, import.meta.url).href);
+  const files = Object.fromEntries(
+    readdirSync(dir)
+      .filter((f) => /\.(py|json)$/.test(f))
+      .map((f) => [f, readFileSync(dir + f, "utf8")]),
+  );
+  return {
+    ...files,
+    "manifest.json": JSON.stringify(change(JSON.parse(files["manifest.json"]!)), null, 2),
+  };
+}
