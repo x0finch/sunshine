@@ -56,9 +56,7 @@ export function Shell({ children }: { children: ReactNode }) {
     );
   const owner = me.data.role === "owner";
   if (!owner && ["/people", "/keys"].includes(path)) return <Navigate to="/" replace />;
-  const review = [...(board?.versions ?? []), ...(board?.venues ?? [])].some(
-    (v) => decodeURIComponent(path) === `/versions/${v.id}`,
-  );
+  const review = board?.versions.some((v) => decodeURIComponent(path) === `/versions/${v.id}`);
   const at: Place =
     path.startsWith("/orders") || review
       ? "/orders"

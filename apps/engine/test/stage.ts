@@ -402,10 +402,9 @@ export class Stage {
       this.keys[role] = id;
     }
   }
-  /** An engine with OKX and its keys. */
+  /** An engine with its keys. */
   async open(): Promise<void> {
     await this.up();
-    await this.done(this.approve(await this.submit(folder("okx"))));
     await this.fillLibrary();
   }
   /** The same with the trader running. */

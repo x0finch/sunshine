@@ -63,6 +63,9 @@ export class Okx {
   };
   /** The coin every option settles in; empty: its own. */
   settles = "";
+  /** An instrument it does not have, and whether it leaves out what one is made of. */
+  unknown = "";
+  broken = false;
   /** What OKX answers to any question about the account instead, such as that it is busy. */
   account_code = "0";
   /** Keys deleted at the venue. */
@@ -189,6 +192,8 @@ export class Okx {
           ...{ settleCcy: this.settles || coin, ctVal: "1", ctMult: "0.01" },
         };
       };
+      if (q.instId && q.instId === this.unknown) return no("51001", "Instrument ID doesn't exist.");
+      if (q.instId && this.broken) return ok({ ...named(q.instId), lotSz: "?" });
       if (q.instId) return ok(named(q.instId));
       const strikes = Array.from({ length: 21 }, (_, i) => 80_000 + i * 2000);
       return ok(

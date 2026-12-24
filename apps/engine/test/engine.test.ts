@@ -143,7 +143,6 @@ play("a version changed on the way is not approved", async (s) => {
   // Files that do not fit their hash are not even taken.
   await s.submit(trader({ code: "// x" }));
   s.front.packages.at(-1)!.files["strategy.ts"] = "evil";
-  await s.approve(await s.submit(folder("okx")));
   await s.fillLibrary();
   expect(s.front.find("version", "trader@2")).toBeUndefined();
 });
@@ -310,29 +309,14 @@ play("an agent drives its strategy and only the owner signs", async (s) => {
 
 play("a package with a syntax error cannot be approved and says where", async (s) => {
   await s.up();
-  const files = folder("okx");
-  files["venue.ts"] = "const a = 1;\n\nfunction (\n";
+  const files = folder("vol-watch");
+  files["strategy.ts"] = "const a = 1;\n\nfunction (\n";
   const bad = await s.submit(files);
-  await s.until(() => s.front.find("version", bad)?.blocked.includes("venue.ts 第 3 行有语法错误"));
+  await s.until(() =>
+    s.front.find("version", bad)?.blocked.includes("strategy.ts 第 3 行有语法错误"),
+  );
   expect((await s.approve(bad)).text).toContain("语法错误");
   expect(s.front.record("version", bad).state).toBe("submitted");
-});
-
-play("a venue that does not start leaves the one before in place", async (s) => {
-  await s.trading();
-  const files = folder("okx");
-  files["venue.ts"] += "\nthrow new Error('no');\n";
-  expect((await s.approve(await s.submit(files))).text).toContain("启动不了");
-  expect(s.front.record("version", "okx@1").state).toBe("current");
-  expect(await s.sign(await s.buy())).toMatchObject(DONE);
-  await s.order("filled");
-});
-
-play("a venue whose process fell is started again when it is needed", async (s) => {
-  await s.trading();
-  const { box } = await s.engine.venue("okx");
-  await box.stop();
-  expect((await s.buy()).state).toBe("waiting");
 });
 
 play("a strategy that fails every time is said once", async (s) => {
@@ -398,16 +382,14 @@ play("a command cut off by a restart is not run twice", async (s) => {
   expect(s.front.ids("order")).toEqual(["1001"]);
 });
 
-play("a strategy waits for its venue to be approved", async (s) => {
+play("a package for an exchange, as they were before, can no longer be used", async (s) => {
   await s.up();
-  const id = await s.submit(folder("vol-watch"));
-  await s.until(() => s.front.find("version", id)?.blocked === "先批准交易所包 okx");
-  expect((await s.approve(id)).text).toContain("先批准交易所包");
-  await s.done(s.approve(await s.submit(folder("okx"))));
-  await s.until(() => s.front.record("version", id).blocked === "");
-  await s.done(s.approve(id));
-  const text = s.front.said.find((t) => t.includes("期权波动率监控"));
-  expect(text).toEndWith(` ${ORIGIN}/versions/${id}`);
+  const manifest = { type: "venue", id: "okx", name: "OKX" };
+  const old = { "venue.ts": "export {};", "manifest.json": JSON.stringify(manifest) };
+  const id = await s.submit(old);
+  await s.until(() => s.front.find("version", id)?.state === "rejected");
+  expect(s.front.record("version", id).blocked).toBe("它没有 strategy.ts");
+  expect((await s.approve(id)).ok).toBe(false);
 });
 
 play("a message carries no address but ours", async (s) => {

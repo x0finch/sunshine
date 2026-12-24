@@ -114,7 +114,7 @@ export class Strategy {
     ctx.propose(
       "open",
       { instrument, side: "buy", size: plain(size), price: plain(price) },
-      `平值波动率 ${iv}%，低于你设的 ${ctx.params.buy_below}%。`,
+      `平值波动率 ${iv}%，低于你设的 ${ctx.params.buy_below}%。最多亏掉付的权利金。`,
       30,
     );
     ctx.memory.asked = {

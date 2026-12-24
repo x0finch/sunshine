@@ -1,5 +1,5 @@
 // What the engine reports and the frontend stores and shows as it came.
-import type { Manifest } from "./package.ts";
+import type { StrategyManifest } from "./package.ts";
 import type { Keys } from "./requests.ts";
 
 export interface Leg {
@@ -28,8 +28,6 @@ export interface ShownOrder {
   title: string;
   legs: Leg[];
   price: string;
-  /** The most it can lose and in which coin; empty for an order that closes. */
-  loss: string;
   position: string;
   expires_at: string;
   request: VenueRequest;
@@ -92,7 +90,7 @@ export interface VersionRecord {
 }
 export interface VersionFiles {
   files: Record<string, string>;
-  manifest: Manifest;
+  manifest: StrategyManifest;
 }
 export interface KeyRecord {
   id: string;

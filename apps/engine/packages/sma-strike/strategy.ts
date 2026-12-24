@@ -52,6 +52,13 @@ function parts(instrument: string): { day: string; strike: Decimal; right: Right
   const [, , day, strike, right] = instrument.split("-");
   return { day: day!, strike: new Decimal(strike!), right: right as Right };
 }
+/** From where on a sold option costs more at expiry than it brought, both counted in coin. */
+function risk(instrument: string, price: Decimal): string {
+  const { strike, right } = parts(instrument);
+  return right === "P"
+    ? `到期价低于 ${whole(strike.div(price.plus(1)))} 开始亏，跌得越多亏得越多，没有上限。`
+    : `到期价高于 ${whole(strike.div(new Decimal(1).minus(price)))} 开始亏，涨得越多亏得越多，最多亏掉名义本金。`;
+}
 /** Options end at 08:00 UTC of the day in their name. */
 function expiryOf(instrument: string): number {
   const { day } = parts(instrument);
@@ -286,7 +293,8 @@ export class Strategy {
     const side = right === "P" ? "高于" : "不高于";
     const why =
       `09:00 UTC 价格 ${whole(price)} ${side} 30 天均线 ${whole(average)}，卖${RIGHTS[right]}。` +
-      `标记价 ${plain(mark)}，名义 ${plain(size.mul(unit))} ${COIN}，权益 ${equity.toFixed(4)} ${COIN}。`;
+      `标记价 ${plain(mark)}，名义 ${plain(size.mul(unit))} ${COIN}，权益 ${equity.toFixed(4)} ${COIN}。` +
+      risk(instrument, found.limit);
     const left = (due + p.window * HOUR - now) / MINUTE;
     const order = { instrument, side: "sell", size: plain(size), price: plain(found.limit) };
     if (!this.propose(ctx, "open", order, why, Math.min(60, Math.max(5, left)))) return;

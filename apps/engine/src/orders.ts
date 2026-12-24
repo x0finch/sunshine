@@ -1,26 +1,26 @@
 // Orders: from a strategy's proposal to the venue's last word.
 //
 // What holds here whatever happens: nothing is sent that the owner did not sign exactly; a signed
-// request is sent once; no answer is never taken for a no. How much is the owner's to judge, so what
-// an order can lose is in what is signed, worked out by the venue's package.
+// request is sent once; no answer is never taken for a no; a close never trades more than is held. How
+// much to risk is between the strategy and the owner: the platform works out no figure for it.
 import { randomBytes } from "node:crypto";
 import type { VenueKey } from "@sunshine/shared/algorithms";
 import { hashOf, hex, type Bytes } from "@sunshine/shared/bytes";
 import { label } from "@sunshine/shared/machine";
 import { trades } from "@sunshine/shared/package";
-import type { ShownOrder, VenueRequest } from "@sunshine/shared/records";
+import type { ShownOrder } from "@sunshine/shared/records";
 import type { OwnerRequest, Sealed } from "@sunshine/shared/requests";
+import { VENUES } from "@sunshine/shared/venues";
 import type { Config } from "./config.ts";
 import type { Keys } from "./keys.ts";
 import type { Notices } from "./notify.ts";
-import { amount, plain } from "./number.ts";
+import { plain } from "./number.ts";
+import * as okx from "./okx.ts";
 import type { Seal } from "./seal.ts";
 import type { Store } from "./store.ts";
 import type { EndedOrder, Order, OrderData, Thing } from "./things.ts";
 import {
   cut,
-  Failed,
-  Gone,
   iso,
   logger,
   messageOf,
@@ -31,7 +31,7 @@ import {
   sleep,
   Tasks,
 } from "./util.ts";
-import type { GetVenue, Venue } from "./venue.ts";
+import type { Venue } from "./venue.ts";
 
 const log = logger("engine.orders");
 const OPEN = ["waiting", "recorded", "sent", "checking", "resign"];
@@ -46,23 +46,13 @@ type SignOrder = Extract<OwnerRequest, { kind: "sign_order" }>;
 const object = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
-/** The most an order can lose, in the coin it is lost in. Without it there is no order. */
-function lossOf(stated: unknown): string {
-  if (object(stated) && /^[A-Z0-9]{2,10}$/.test(String(stated.coin))) {
-    const value = amount(stated.amount);
-    if (value !== null && value.gt(0)) return `${plain(value)} ${String(stated.coin)}`;
-  }
-  throw new Refused("算不出这张单最多亏多少，不能提");
-}
-
 export class Orders {
   readonly #store: Store;
   readonly #config: Config;
   readonly #seal: Seal;
   readonly #notices: Notices;
   readonly #keys: Keys;
-  readonly #venue: GetVenue;
-  readonly #venueVersion: GetVenue;
+  readonly #venue: Venue;
   readonly #tasks = new Tasks("engine.orders");
   /** Told when an order of a strategy ended. */
   ended: (strategy: string, order: EndedOrder) => void = () => {};
@@ -74,8 +64,7 @@ export class Orders {
     seal: Seal,
     notices: Notices,
     keys: Keys,
-    venue: GetVenue,
-    venueVersion: GetVenue,
+    venue: Venue,
   ) {
     this.#store = store;
     this.#config = config;
@@ -83,7 +72,6 @@ export class Orders {
     this.#notices = notices;
     this.#keys = keys;
     this.#venue = venue;
-    this.#venueVersion = venueVersion;
   }
 
   /** The key it was proposed with, or another of that account once that one is gone. */
@@ -126,61 +114,50 @@ export class Orders {
     if (kind === "open" && this.#paused(strategy)) throw new Refused("已暂停开仓");
     if (this.live(strategy).length) throw new Refused("上一张单还没有结束，一次只能有一张");
     if (!why.trim() || why.length > 400) throw new Refused("要写明理由，1 到 400 个字");
-    if (!object(order)) throw new Refused("an order is an object the venue package understands");
+    if (!object(order)) throw new Refused("an order is an object");
     if (this.#keys.problem(manifest, chosen))
       throw new Refused("这个策略的密钥不能用了，先给它换一把");
     const reader = await this.#keys.readKey(chosen.read);
     const trade = chosen.trade!;
     const at_venue = `sun${randomBytes(10).toString("hex")}`;
-    let venue: Venue, request: unknown, described: Record<string, unknown>;
-    let loss = "";
+    let request: ShownOrder["request"], described: ReturnType<typeof okx.describe>;
     let position = "开仓";
     try {
-      venue = await this.#venue(manifest.venue);
-      const facts: Record<string, unknown> = {};
-      for (const [name, where] of Object.entries(await venue.askFor("needs", order)))
-        facts[name] = await venue.look(where as Record<string, unknown>, reader);
-      described = await venue.askFor("describe", order, facts);
-      if (kind === "close") position = await this.#closes(venue, order, reader);
-      else loss = lossOf(await venue.ask("maxLoss", order, facts));
-      request = await venue.ask("request", order, at_venue, facts);
+      const needs = okx.needs(order);
+      const facts = {
+        instrument: await this.#venue.read(needs.instrument, reader),
+        account: await this.#venue.read(needs.account, reader),
+      };
+      described = okx.describe(order, facts);
+      if (kind === "close") position = await this.#closes(order, reader);
+      request = okx.request(order, at_venue, facts);
     } catch (e) {
-      if (e instanceof NoAnswer || e instanceof Failed || e instanceof Gone)
-        throw new Refused(`交易所没有回应：${messageOf(e).slice(0, 300)}`);
-      throw e;
+      if (e instanceof Refused) throw e;
+      if (e instanceof NoAnswer) throw new Refused(`交易所没有回应：${messageOf(e)}`);
+      log.error(`an order of ${strategy}`, e);
+      throw new Refused("交易所的回答看不懂，没有提单");
     }
-    const problem = venue.requestProblem(request);
-    if (problem !== null) throw new Refused(problem);
     const now = store.now();
     const keep = Math.min(Math.max(minutes || 0, 2), LONGEST_MINUTES);
     const id = String(store.next("order"));
     const shown: ShownOrder = {
       id,
-      venue: venue.manifest.name,
+      venue: VENUES.okx.name,
       key: trade,
       account: this.#keys.accountName(trade),
       strategy: manifest.name,
       demo: this.#config.demo,
-      algorithm: venue.manifest.algorithm,
-      window: venue.window,
-      title: cut(described.title, 120),
-      legs: (described.legs as Record<string, unknown>[]).map((leg) => ({
-        side: leg.side === "buy" ? "buy" : "sell",
-        name: cut(leg.name, 120),
-        size: cut(leg.size, 120),
-        price: cut(leg.price, 120),
-      })),
-      price: cut(described.price, 120),
-      loss,
+      algorithm: VENUES.okx.algorithm,
+      window: okx.WINDOW,
+      ...described,
       position,
       expires_at: iso(plus(now, keep * 60)),
-      request: request as VenueRequest,
+      request,
     };
     return {
       id,
       strategy,
       version,
-      venue: venue.version,
       reader: chosen.read,
       kind,
       order,
@@ -196,11 +173,10 @@ export class Orders {
   }
 
   /** What the position becomes. Raises when the order would do more than close it. */
-  async #closes(venue: Venue, order: Order, reader: VenueKey | null): Promise<string> {
-    const change = amount(await venue.ask("change", order));
-    const answer = await venue.look(await venue.askFor("position", order), reader);
-    const held = amount(await venue.ask("held", order, answer));
-    if (change === null || held === null) throw new Refused("读不到现在的持仓");
+  async #closes(order: Order, reader: VenueKey | null): Promise<string> {
+    const change = okx.change(order);
+    const held = okx.held(order, await this.#venue.read(okx.position(order), reader));
+    if (held === null) throw new Refused("读不到现在的持仓");
     if (
       held.isZero() ||
       change.isZero() ||
@@ -215,13 +191,11 @@ export class Orders {
     this.#store.tx(() => {
       const o = this.#store.create("order", prepared.id, prepared);
       this.report(o);
-      const { shown, kind } = prepared;
-      const loss = kind === "close" ? "" : `，最多亏 ${shown.loss}`;
-      this.#notices.say(
-        "order",
-        `${this.#name(o)} 要下单：${shown.title}，${shown.price}${loss}。`,
-        { page: `/orders/${o.id}?sign=true`, asks: true },
-      );
+      const { shown } = prepared;
+      this.#notices.say("order", `${this.#name(o)} 要下单：${shown.title}，${shown.price}。`, {
+        page: `/orders/${o.id}?sign=true`,
+        asks: true,
+      });
     });
   }
 
@@ -301,8 +275,7 @@ export class Orders {
     } catch {
       return "签名的内容打不开，没有发送";
     }
-    const venue = await this.#venueVersion(o.data.venue);
-    const { algorithm } = venue;
+    const { algorithm } = this.#venue;
     const fits =
       object(signed) &&
       Object.keys(signed).sort().join() === [...algorithm.headers].sort().join() &&
@@ -312,7 +285,7 @@ export class Orders {
       return "签名用的不是这个策略的交易密钥，没有发送";
     if (o.data.kind === "close")
       try {
-        await this.#closes(venue, o.data.order, await this.#reader(o));
+        await this.#closes(o.data.order, await this.#reader(o));
       } catch (e) {
         log.warn(`order ${o.id}: ${messageOf(e)}`);
         return "现在的持仓和这张平仓单对不上，没有发送";
@@ -320,7 +293,7 @@ export class Orders {
     // Reading the position took a while; it is judged as it is now, and nothing below waits.
     o = store.the("order", o.id);
     const signedAt = new Date(request.signed_at);
-    const why = this.#refusal(o, signedAt, venue.window);
+    const why = this.#refusal(o, signedAt, okx.WINDOW);
     if (why) {
       this.#move(o, "SIGNED", { acceptable: false }, { note: why });
       return why;
@@ -329,13 +302,11 @@ export class Orders {
       o,
       "SIGNED",
       { acceptable: true },
-      { note: "", signed_by: request.id, window_ends: iso(plus(signedAt, venue.window)) },
+      { note: "", signed_by: request.id, window_ends: iso(plus(signedAt, okx.WINDOW)) },
     );
     if (!effects.includes("send_request")) return "这张单已经不能签名";
     const recorded = o;
-    void this.#tasks.run(`send ${o.id}`, () =>
-      this.#send(recorded, venue, signed, request.signed_at),
-    );
+    void this.#tasks.run(`send ${o.id}`, () => this.#send(recorded, signed, request.signed_at));
     return "";
   }
 
@@ -352,10 +323,10 @@ export class Orders {
     return "";
   }
 
-  async #send(o: Stored, venue: Venue, signed: Record<string, string>, at: string): Promise<void> {
-    let answer: Record<string, unknown> = {};
+  async #send(o: Stored, signed: Record<string, string>, at: string): Promise<void> {
+    let answer: ReturnType<typeof okx.readSend> = { result: "unknown", text: "" };
     try {
-      answer = await venue.askFor("readSend", await venue.send(o.data.shown.request, signed, at));
+      answer = okx.readSend(await this.#venue.send(o.data.shown.request, signed, at));
     } catch (e) {
       // Whatever failed here, the request may have arrived.
       const what = e instanceof NoAnswer ? messageOf(e) : nameOf(e);
@@ -383,24 +354,21 @@ export class Orders {
     // Read before asking: "not there" counts only when asked after the window had closed.
     const ends = Date.parse(o.data.window_ends!) + MARGIN * 1000;
     const closed = this.#store.now().getTime() > ends;
-    let found: Record<string, unknown> = {};
+    let found: ReturnType<typeof okx.readLookup> = { result: "unknown" };
     try {
-      const venue = await this.#venueVersion(o.data.venue);
-      const where = await venue.askFor("lookup", o.data.order, o.data.at_venue);
-      const raw = await venue.look(where, await this.#reader(o));
-      found = await venue.askFor("readLookup", raw);
+      const where = okx.lookup(o.data.order, o.data.at_venue);
+      found = okx.readLookup(await this.#venue.read(where, await this.#reader(o)));
     } catch (e) {
       log.warn(`order ${o.id}: looking it up failed: ${nameOf(e)}`);
     }
     // It may have moved while the venue was asked, as at an emergency stop.
     o.state = this.#store.the("order", o.id).state;
-    const { result } = found;
-    if (result === "filled")
+    if (found.result === "filled")
       this.#move(o, "FILL_FOUND", {}, { fill: cut(found.fill, 120), note: "" });
-    else if (result === "canceled")
+    else if (found.result === "canceled")
       this.#move(o, "CANCEL_FOUND", {}, { note: cut(found.text, 200) });
     else if (o.state === "checking") {
-      if (result === "absent") this.#move(o, "NOT_FOUND", { request_window_closed: closed });
+      if (found.result === "absent") this.#move(o, "NOT_FOUND", { request_window_closed: closed });
       else this.#move(o, "QUERY_FAILED");
     } else if (closed) this.#move(o, "NO_ANSWER");
   }
@@ -437,7 +405,7 @@ export class Orders {
 
   /** Takes back what fits and is not signed yet. How many it was. */
   withdraw(
-    which: { strategy?: string; kind?: "open" | "close"; id?: string; venue?: string },
+    which: { strategy?: string; kind?: "open" | "close"; id?: string },
     why: string,
   ): number {
     const fits = (wanted: string | undefined, has: string): boolean =>
@@ -448,8 +416,7 @@ export class Orders {
         (o) =>
           fits(which.strategy, o.data.strategy) &&
           fits(which.kind, o.data.kind) &&
-          fits(which.id, o.id) &&
-          fits(which.venue, o.data.venue.split("@")[0]!),
+          fits(which.id, o.id),
       );
     for (const o of gone) this.#move(o, "WITHDRAWN", {}, { note: why });
     return gone.length;

@@ -1,5 +1,5 @@
 // What the frontend's endpoints answer.
-import type { Manifest, PageSpec } from "./package.ts";
+import type { PageSpec, StrategyManifest } from "./package.ts";
 import type {
   EngineRecord,
   KeyRecord,
@@ -21,8 +21,6 @@ export interface Board {
   /** The emergency stop was pressed and the engine has not had it yet. */
   stopping: boolean;
   versions: (VersionRecord & { type: string })[];
-  /** The version in use of each venue. */
-  venues: VersionRecord[];
 }
 
 /** By strategy, the last figure of each day it said one, in its own coin; the oldest first. */
@@ -38,7 +36,7 @@ export type Metrics = Record<string, Series>;
 
 export interface StrategyPage {
   strategy: StrategyRecord | null;
-  manifest: Manifest | null;
+  manifest: StrategyManifest | null;
   page: PageSpec | null;
   versions: (VersionRecord & { type: string })[];
   steps: Transition[];
@@ -50,8 +48,6 @@ export interface VersionPage {
   version: VersionRecord & { type: string };
   files: Record<string, string>;
   against: { id: string; files: Record<string, string> } | null;
-  /** The other versions of the same package, the newest first. */
-  others: VersionRecord[];
   steps: Transition[];
 }
 
@@ -75,7 +71,6 @@ export interface OrderPage {
 
 export interface KeysPage {
   keys: KeyRecord[];
-  venues: { id: string; name: string; algorithm: string; identity: string }[];
   /** P-256 public key keys are sealed to; empty before the engine first called. */
   seal_key: string;
 }

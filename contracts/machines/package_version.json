@@ -1,5 +1,5 @@
 {
-  "description": "Where one version of a strategy or venue package stands. A version's content never changes; exactly one version of a package is current.",
+  "description": "Where one version of a strategy stands. A version's content never changes; exactly one version of a package is current.",
   "owner": "engine",
   "scope": "one per submitted version",
   "initial": "submitted",

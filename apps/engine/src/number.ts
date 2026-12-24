@@ -2,7 +2,7 @@ import Decimal from "decimal.js";
 
 Decimal.set({ precision: 40, toExpNeg: -40, toExpPos: 40 });
 
-export type { Decimal };
+export { Decimal };
 /** An amount as a package writes it, or null when it is none. */
 export function amount(text: unknown): Decimal | null {
   if (typeof text !== "string" && typeof text !== "number") return null;

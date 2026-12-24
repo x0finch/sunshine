@@ -29,13 +29,15 @@ The plan and what is still open are in issue #108.
    once. No answer from the venue never causes a resend: the engine looks the
    order up, and asks for a new signature only once the old request can no longer be accepted
    and the order is not there. A strategy never calls a trading client; it proposes.
-4. **What an order can lose is said before it is signed.** The maximum loss of an order, an
-   amount in a coin, comes from its venue package, never from the strategy; no figure, no order.
+4. **Risk is between the strategy and the owner.** The platform shows exactly what will be sent and
+   works out no maximum loss; what an order risks is said by the strategy in its reason, which the
+   pages mark as not checked by the platform.
    A close never trades more than the position the venue holds. The platform sets no limit of its
    own, by the owner's decision: he signs every order and keeps little money at the venue.
    Everything else about risk belongs to the strategy. Every amount is in the strategy's own coin
-   and the platform converts none. It defines no strategy settings and hard-codes no strategy type
-   and no venue: agents add both over MCP, as packages.
+   and the platform converts none. It defines no strategy settings and hard-codes no strategy type:
+   agents add strategies over MCP, as packages. OKX is built into the engine, by the owner's
+   decision, and released with it; another exchange would be too.
 5. **The owner controls what runs.** There are three roles: one owner, viewers who only read, and
    agents, who come in over MCP, read, and submit packages. Every endpoint and MCP tool names the
    roles it serves; one that names none serves the owner only, whatever a page shows. Each agent
@@ -93,16 +95,16 @@ apps/api/        the whole back end: Hono on Workers, D1, sign-in, roles, MCP
 apps/console/    the console: TanStack Start built to static files, no server functions
   src/sign/      where a trade key is typed, opened and used; it never leaves the phone unlocked
 apps/engine/     the engine, on Bun
-  src/           app.ts puts it together; orders.ts and venue.ts are the path of an order
+  src/           app.ts puts it together; orders.ts, okx.ts and venue.ts are the path of an order
     confine.sh   the kernel's confinement of package code; inside.ts runs in there with it
-  packages/      packages an agent could have written: a venue and four strategies
+  packages/      four strategies an agent could have written
 apps/e2e/        the whole system locally (`stack`) and the drills in a browser (`test`)
 packages/shared/ what the TypeScript apps share: machines, requests, packages, records
 packages/kit/    shadcn/ui components and the theme
 contracts/       what all of them must agree on: state machines
 ```
 
-A strategy or venue is never added to the platform's code. An agent submits it over MCP (the tool
+A strategy is never added to the platform's code. An agent submits it over MCP (the tool
 `guide` says how), the owner approves that exact version, and it runs in a process of its own with
 no network, no files and nothing of the engine in sight. What a strategy does during one call is
 stored whole or not at all. The packages in `packages/` are examples and test material; they too
@@ -119,8 +121,9 @@ are submitted and approved like any other.
   restates an internal function or a mock's own wiring.
 - A strategy is independent: it keeps its own memory and state and decides by itself. What it
   holds and earns is shown as its own report; what a close may trade comes from the venue.
-- A venue package describes requests; the engine alone sends them, to the hosts and paths the
-  package's manifest names.
+- `okx.ts` alone knows how OKX writes things, and `venue.ts` alone talks to it. How each answer of
+  OKX is read is tested against answers it really gave or documents (`test/answers/`); one that was
+  read wrongly is added there with its fix.
 - Only a human lifts an emergency stop.
 - The frontend, its database and Telegram sit off the path of an order already signed: a failure
   there is reported and never blocks, repeats or breaks it. The engine opens no port; it connects

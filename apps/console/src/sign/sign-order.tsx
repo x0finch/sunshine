@@ -13,7 +13,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, clockAhead, lockedKey, readOrder, send, useMe } from "@/api";
 import { Do, Sheet, Why } from "@/parts/sheet";
-import { left } from "@/words";
+import { left, UNCHECKED } from "@/words";
 import { ALGORITHMS } from "@sunshine/shared/algorithms";
 import { seal } from "@sunshine/shared/seal";
 import { open as unlock, touch } from "./vault";
@@ -190,8 +190,8 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
           <dl className="grid grid-cols-[4.5rem_1fr] gap-x-4 gap-y-2 leading-6 tabular-nums [&_dt]:text-muted-foreground">
             <dt>价格</dt>
             <dd>{o.shown.price}</dd>
-            <dt>最大亏损</dt>
-            <dd>{o.kind === "close" ? "平仓，不增加" : `${o.shown.loss}，不含手续费`}</dd>
+            <dt>持仓</dt>
+            <dd>{o.shown.position}</dd>
             <dt>账户</dt>
             <dd>
               {o.shown.venue}，{o.shown.account}
@@ -206,6 +206,8 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
               </>
             )}
           </dl>
+          <h3 className="pt-5 pb-1 text-[0.8125rem] text-dim">{UNCHECKED}</h3>
+          <p className="leading-6">{o.why}</p>
           <h3 className="pt-5 pb-2 text-[0.8125rem] text-dim">真正签名的内容</h3>
           <div className="-mx-2 rounded-[1.375rem] bg-title/6 px-4 py-3 font-mono text-xs leading-[1.375rem]">
             <div className="break-all">

@@ -89,3 +89,6 @@ const ORDER_NOW: Record<string, string> = {
 
 export const orderNow = (state: string, owner: boolean): string =>
   (ORDER_NOW[state] ?? "").replace("你", owner ? "你" : "管理员");
+
+/** Above what a strategy says of its own order: the risk it names is its word and no figure of ours. */
+export const UNCHECKED = "策略的说明，平台没有核对";

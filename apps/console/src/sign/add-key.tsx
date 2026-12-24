@@ -10,6 +10,7 @@ import {
 } from "@sunshine/shared/requests";
 import { seal } from "@sunshine/shared/seal";
 import type { KeysPage } from "@sunshine/shared/views";
+import { VENUES } from "@sunshine/shared/venues";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { toast } from "sonner";
@@ -35,7 +36,6 @@ export function AddKey(p: { library: KeysPage; role: Role; onClose: () => void }
   const client = useQueryClient();
   const [role, setRole] = useState(p.role);
   const trade = role === "trade";
-  const [venueId, setVenue] = useState(library.venues[0]?.id ?? null);
   const [name, setName] = useState("");
   const [values, setValues] = useState<Record<string, string>>({});
   const [why, setWhy] = useState("");
@@ -48,22 +48,9 @@ export function AddKey(p: { library: KeysPage; role: Role; onClose: () => void }
     setState(next.state);
     return true;
   };
-  const venue = library.venues.find((v) => v.id === venueId);
-  const algorithm = venue && ALGORITHMS[venue.algorithm];
-  if (!venue || !algorithm || !library.seal_key)
-    return (
-      <Sheet
-        open
-        onClose={onClose}
-        title={
-          !library.seal_key
-            ? "引擎还没有连接过，不能添加密钥"
-            : !venue
-              ? "先批准一个交易所包，才能添加密钥"
-              : "这个版本的页面还不认识这个交易所，请刷新"
-        }
-      />
-    );
+  const algorithm = ALGORITHMS[VENUES.okx.algorithm]!;
+  if (!library.seal_key)
+    return <Sheet open onClose={onClose} title="引擎还没有连接过，不能添加密钥" />;
 
   const save = async () => {
     const key = Object.fromEntries(
@@ -84,7 +71,7 @@ export function AddKey(p: { library: KeysPage; role: Role; onClose: () => void }
         target: crypto.randomUUID(),
         name: name.trim(),
         role,
-        venue: venue.id,
+        venue: "okx",
         ...times,
       };
       const { assertion, secret } = await touch(await challengeText(request), me.rp_id);
@@ -92,7 +79,7 @@ export function AddKey(p: { library: KeysPage; role: Role; onClose: () => void }
       const told = trade
         ? await algorithm.sign(key, request.signed_at, {
             method: "GET",
-            path: venue.identity,
+            path: VENUES.okx.identity,
             body: "",
           })
         : key;
@@ -155,17 +142,6 @@ export function AddKey(p: { library: KeysPage; role: Role; onClose: () => void }
           void save();
         }}
       >
-        {library.venues.length > 1 && (
-          <div className="flex items-center justify-between">
-            交易所
-            <Pick
-              label="交易所"
-              value={venueId}
-              items={library.venues.map((v) => [v.id, v.name] as const)}
-              set={setVenue}
-            />
-          </div>
-        )}
         <div className="flex items-center justify-between">
           用途
           <Pick

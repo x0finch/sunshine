@@ -19,7 +19,7 @@ import type {
   VersionRecord,
 } from "@sunshine/shared/records";
 import type { Locked } from "@sunshine/shared/requests";
-import type { Manifest, PageSpec } from "@sunshine/shared/package";
+import type { PageSpec, StrategyManifest } from "@sunshine/shared/package";
 import { DAY, iso, Refusal, type Env } from "./env.ts";
 import { sweep } from "./state.ts";
 
@@ -43,7 +43,7 @@ const SIGNED = `SELECT DISTINCT target FROM requests WHERE kind = 'sign_order' A
 export async function board(env: Env): Promise<Board> {
   await sweep(env.DB);
   const db = env.DB;
-  const [link, engine, strategies, orders, signed, versions, venues, stop, known] = await db.batch([
+  const [link, engine, strategies, orders, signed, versions, stop, known] = await db.batch([
     db.prepare("SELECT state, last_seen FROM engine_link"),
     db.prepare("SELECT data FROM records WHERE kind = 'engine'"),
     db.prepare("SELECT data FROM records WHERE kind = 'strategy' ORDER BY id"),
@@ -54,7 +54,6 @@ export async function board(env: Env): Promise<Board> {
     db.prepare(
       `SELECT ${VERSION} FROM versions WHERE state = 'submitted' ORDER BY seq DESC LIMIT 50`,
     ),
-    VERSION_ROW(env, "type = 'venue' AND state = 'current' ORDER BY package"),
     db.prepare("SELECT 1 FROM requests WHERE kind = 'stop' AND state = 'waiting' LIMIT 1"),
     db.prepare(
       `SELECT 1 FROM records e, json_each(e.data, '$.owner') k JOIN passkeys p ON p.id = k.value
@@ -70,7 +69,6 @@ export async function board(env: Env): Promise<Board> {
     versions: (versions!.results as VersionRow[]).map(version),
     stopping: stop!.results.length > 0,
     knows_owner: known!.results.length > 0,
-    venues: (venues!.results as VersionRow[]).map(version),
   };
 }
 
@@ -143,7 +141,7 @@ const parse = (files: string) => {
   const f = JSON.parse(files) as Record<string, string>;
   return {
     files: f,
-    manifest: JSON.parse(f["manifest.json"]!) as Manifest,
+    manifest: JSON.parse(f["manifest.json"]!) as StrategyManifest,
     page: f["ui.json"] ? (JSON.parse(f["ui.json"]) as PageSpec) : null,
   };
 };
@@ -233,14 +231,6 @@ export async function versionPage(env: Env, id: string): Promise<VersionPage> {
     files: await files(id),
     against: other === null ? null : { id: other, files: await files(other) },
     steps: (await steps(env, "package_version", id).all<Transition>()).results,
-    others: (
-      await VERSION_ROW(
-        env,
-        "package = ? AND id != ? ORDER BY n DESC LIMIT 50",
-        v.package,
-        id,
-      ).all<VersionRow>()
-    ).results.map(version),
   };
 }
 
@@ -272,23 +262,14 @@ export const logs = async (env: Env, strategy: string): Promise<LogLine[]> =>
   ).results;
 
 export async function keys(env: Env): Promise<KeysPage> {
-  const [found, venues, engine] = await env.DB.batch([
+  const [found, engine] = await env.DB.batch([
     env.DB.prepare(
       "SELECT data FROM records WHERE kind = 'key' AND state IN ('checking', 'usable', 'dead') ORDER BY data ->> '$.venue', data ->> '$.account', data ->> '$.role' DESC, id",
-    ),
-    env.DB.prepare(
-      "SELECT files FROM versions WHERE type = 'venue' AND state = 'current' ORDER BY package",
     ),
     env.DB.prepare("SELECT data FROM records WHERE kind = 'engine'"),
   ]);
   return {
     keys: data<KeyRecord>(found!.results as { data: string }[]),
-    venues: (venues!.results as { files: string }[]).flatMap((v) => {
-      const m = parse(v.files).manifest;
-      return m.type === "venue"
-        ? [{ id: m.id, name: m.name, algorithm: m.algorithm, identity: m.identity }]
-        : [];
-    }),
     seal_key: data<EngineRecord>(engine!.results as { data: string }[])[0]?.seal_key ?? "",
   };
 }

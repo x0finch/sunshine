@@ -30,8 +30,7 @@ async function hmac(secret: string, message: string): Promise<string> {
   return btoa(String.fromCharCode(...mac));
 }
 
-// The fixed set of ways to sign: the phone signs orders with them, the engine what it reads. A
-// venue package names one and never brings its own.
+// The fixed set of ways to sign: the phone signs orders with them, the engine what it reads.
 export const ALGORITHMS: Record<string, Algorithm> = {
   "okx-hmac-sha256": {
     name: "OKX",

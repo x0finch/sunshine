@@ -15,7 +15,7 @@ export interface Case {
 
 const example = (id: string) =>
   Object.fromEntries(
-    ["strategy.ts", "venue.ts", "manifest.json", "ui.json"].flatMap((f) => {
+    ["strategy.ts", "manifest.json", "ui.json"].flatMap((f) => {
       try {
         const at = new URL(`../../engine/packages/${id}/${f}`, import.meta.url);
         return [[f, readFileSync(fileURLToPath(at.href), "utf8")]];
@@ -46,23 +46,8 @@ export async function fill(w: h.Worker) {
     for (let i = 0; i < rows.length; i += 50)
       await w.db.batch(rows.slice(i, i + 50).map((r) => w.db.prepare(sql).bind(...r)) as never);
   };
-  const venue = example("okx");
   const V =
     "INSERT INTO versions (id, package, type, n, hash, author, base, note, files, created_at, state) VALUES (?,?,?,?,?,'claude',?,?,?,?,?)";
-  await put(V, [
-    [
-      "okx@1",
-      "okx",
-      "venue",
-      1,
-      "h",
-      "",
-      "OKX 交易所包",
-      JSON.stringify(venue),
-      ago(HOUR),
-      "current",
-    ],
-  ]);
   // Ten strategies with a hundred versions each; one of them as large as a package may be.
   for (let s = 0; s < 10; s++) {
     const id = `strategy-${s}`;
@@ -132,7 +117,6 @@ export async function fill(w: h.Worker) {
         shown: {
           title: "买入 BTC 100,000 看涨 1 月 22 日 × 2",
           price: "0.05 BTC",
-          loss: "0.1 BTC",
           lines: Array.from({ length: 12 }, (_, j) => [`第 ${j} 项`, "0.0512 BTC"]),
           method: "POST",
           path: "/api/v5/trade/order",

@@ -3,13 +3,9 @@ import { expect } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { READ, TRADE, typed } from "./okx.ts";
-import { folder, play, trader, type Stage } from "./stage.ts";
+import { play, trader, type Stage } from "./stage.ts";
 
 const OTHER = typed("read-2", "secret-2", "pass-2");
-const venueOnly = async (s: Stage): Promise<void> => {
-  await s.up();
-  await s.done(s.approve(await s.submit(folder("okx"))));
-};
 const off = async (s: Stage): Promise<void> => {
   await s.command("take_off");
   await s.until(() => s.trader.state === "off");
@@ -23,7 +19,7 @@ for (const [role, okx, why] of [
   ["read", { perm: "read_only,something_new" }, "不只能读"],
 ] as const)
   play(`a key that may do too much or too little stays out: ${role} ${why}`, async (s) => {
-    await venueOnly(s);
+    await s.up();
     Object.assign(s.okx.keys[(role === "trade" ? TRADE : READ).key!]!, okx);
     const [id, answer] = await s.addKey(role);
     expect(answer.text).toContain(why);
@@ -31,7 +27,7 @@ for (const [role, okx, why] of [
   });
 
 play("a key the venue does not know or already here stays out", async (s) => {
-  await venueOnly(s);
+  await s.up();
   const wrong = { ...READ, secret: "another-secret" };
   expect((await s.addKey("read", wrong))[1].text).toContain("Secret");
   expect((await s.addKey("read", READ, "第一把"))[1]).toMatchObject({ ok: true });
@@ -58,7 +54,7 @@ play("the engine never holds the trade key nor the read key in the open", async 
 });
 
 play("a strategy that trades needs both keys of one account", async (s) => {
-  await venueOnly(s);
+  await s.up();
   const version = await s.submit(trader());
   expect((await s.approve(version)).text).toBe("要选一把交易密钥");
   [s.keys.trade] = await s.addKey("trade");
@@ -133,7 +129,7 @@ play("a key in use stays and one that is not goes for good", async (s) => {
 });
 
 play("a key without a name gets the venue's or a number", async (s) => {
-  await venueOnly(s);
+  await s.up();
   const [first] = await s.addKey("read", READ, "");
   expect(s.front.record("key", first).name).toBe("engine");
   for (const [n, label] of [
@@ -184,7 +180,7 @@ play("a key deleted at the venue is seen, said and replaced", async (s) => {
 });
 
 play("a key typed on another site is refused", async (s) => {
-  await venueOnly(s);
+  await s.up();
   const more = { name: "x", role: "read", venue: "okx", signed_at: "2026-01-01T00:00:00.000Z" };
   const r = s.request("add_key", crypto.randomUUID(), more);
   const sealed = await s.seal(READ, new Uint8Array());

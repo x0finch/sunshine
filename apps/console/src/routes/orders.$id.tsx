@@ -13,6 +13,7 @@ import {
   Facts,
   Failed,
   Item,
+  Label,
   Loading,
   SIGNABLE,
   Step,
@@ -23,7 +24,7 @@ import {
 } from "@/parts/frame";
 import { Sheets } from "@/parts/sheet";
 import { SignOrder } from "@/sign/sign-order";
-import { isStopped, left, orderNow, story } from "@/words";
+import { isStopped, left, orderNow, story, UNCHECKED } from "@/words";
 
 export const Route = createFileRoute("/orders/$id")({
   // A message leads here with the question already asked.
@@ -45,7 +46,6 @@ function Order() {
   if (!data || !me) return <Loading title={`#${id}`} back="/orders" />;
   const { order: o, steps, signed } = data;
   const { shown } = o;
-  const venue = board?.venues.find((v) => v.name === shown.venue);
   const owner = me.role === "owner";
   const signable = SIGNABLE.includes(o.state);
   const open = signable && !signed;
@@ -102,7 +102,7 @@ function Order() {
             <span className="truncate">{shown.strategy}</span>
           </Chip>
           <Chip dim>v{o.version.split("@")[1]}</Chip>
-          <Chip dim to={venue && `/versions/${encodeURIComponent(venue.id)}`}>
+          <Chip dim>
             {shown.venue}，{shown.account}
           </Chip>
           {shown.demo && <Chip warn>模拟盘</Chip>}
@@ -120,6 +120,7 @@ function Order() {
             )}
           </p>
         )}
+        <Label>{UNCHECKED}</Label>
         <Words>{o.why}</Words>
         <Facts
           list={[
@@ -132,7 +133,6 @@ function Order() {
               )),
             ],
             ["价格", shown.price],
-            ["最大亏损", o.kind === "close" ? "平仓，不增加" : `${shown.loss}，不含手续费`],
             ["持仓", shown.position],
             o.fill !== "" && ["成交", o.fill],
             o.note !== "" && [
