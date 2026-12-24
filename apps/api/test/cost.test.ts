@@ -5,9 +5,9 @@ import { ROUTES } from "../src/index.ts";
 import { TOOLS } from "../src/mcp.ts";
 import { cases, fill, type Case } from "./load.ts";
 import { record, replay, requestOf } from "./replay.ts";
-import { ENGINE_HASH, ORIGIN, SETUP_HASH, start, type Worker } from "./worker.ts";
+import { ENGINE_HASH, ORIGIN, SETUP_HASH, start, TELEGRAM, type Worker } from "./worker.ts";
 
-const vars = { ORIGIN, RP_ID: "sunshine.test", ENGINE_HASH, SETUP_HASH };
+const vars = { ORIGIN, RP_ID: "sunshine.test", ENGINE_HASH, SETUP_HASH, ...TELEGRAM };
 let w: Worker;
 let all: Case[];
 beforeAll(async () => {

@@ -56,7 +56,7 @@ class Engine:
         # Package code never sees the engine's own code, contracts or data.
         self._hide = [Path(engine.__file__).resolve().parents[1], config.contracts, config.data]
         self._venues: dict[str, asyncio.Task[Venue]] = {}
-        self.notices = Notices(self.store, config, http)
+        self.notices = Notices(self.store, config)
         self.keys = Keys(self.store, self._seal, self.notices, self.venue)
         self.versions = Versions(self.store, config.contracts, self.keys)
         self.orders = Orders(
@@ -213,8 +213,6 @@ class Engine:
         self.store.uploads("RESTARTED")
         if self.store.get("emergency_stop", "engine") is None:
             self.store.create("emergency_stop", "engine", {})
-        for n in self.store.all("notice", "pending", "retrying"):
-            self.store.move(n, "RESTARTED")
         self.report()
         self.orders.restarted()
         self.keys.restarted()
@@ -251,7 +249,6 @@ class Engine:
         await self.begin()
         async with asyncio.TaskGroup() as group:
             group.create_task(self._keep_syncing())
-            group.create_task(self._every(1, self.notices.run_once))
             group.create_task(self._every(1, self.orders.expire))
             group.create_task(self._every(300, self.keys.recheck))
             group.create_task(self._every(60, self._beat))

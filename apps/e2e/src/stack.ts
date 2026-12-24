@@ -102,6 +102,9 @@ export class Stack {
       ORIGIN: CONSOLE,
       SETUP_HASH: sha256(this.setupCode),
       ENGINE_HASH: sha256(this.engineToken),
+      TELEGRAM_URL: OKX,
+      TELEGRAM_TOKEN: "bot",
+      TELEGRAM_CHAT: "1",
     });
     this.run(
       "api",
@@ -144,9 +147,6 @@ export class Stack {
       CONSOLE_ORIGIN: CONSOLE,
       TRADING_ENABLED: "true",
       VENUE_URLS: JSON.stringify({ okx: OKX }),
-      TELEGRAM_URL: OKX,
-      TELEGRAM_TOKEN: "bot",
-      TELEGRAM_CHAT: "1",
       ...env,
     });
   }

@@ -86,6 +86,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           SETUP_CODE: ${{ secrets.SETUP_CODE }}
           ENGINE_TOKEN: ${{ secrets.ENGINE_TOKEN }}
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
         run: |
           set -euo pipefail
           find_db() { pnpm exec wrangler d1 list --json | jq -r '.[] | select(.name == "sunshine") | .uuid'; }
@@ -98,15 +99,16 @@ jobs:
           sed -i "s/\"database_id\": \"local\"/\"database_id\": \"$id\"/" wrangler.jsonc
           hash() { printf %s "$1" | sha256sum | cut -d' ' -f1; }
           jq -n --arg s "$(hash "$SETUP_CODE")" --arg e "$(hash "$ENGINE_TOKEN")" \
-            '{SETUP_HASH: $s, ENGINE_HASH: $e}' > "$RUNNER_TEMP/hashes.json"
+            '{SETUP_HASH: $s, ENGINE_HASH: $e, TELEGRAM_TOKEN: env.TELEGRAM_TOKEN}' \
+            > "$RUNNER_TEMP/secrets.json"
           pnpm exec wrangler d1 migrations apply sunshine --remote
-          pnpm exec wrangler deploy --domain "$CONSOLE_HOST" --secrets-file "$RUNNER_TEMP/hashes.json" \
-            --var "RP_ID:$CONSOLE_HOST" --var "ORIGIN:https://$CONSOLE_HOST"
+          pnpm exec wrangler deploy --domain "$CONSOLE_HOST" --secrets-file "$RUNNER_TEMP/secrets.json" \
+            --var "RP_ID:$CONSOLE_HOST" --var "ORIGIN:https://$CONSOLE_HOST" \
+            --var "TELEGRAM_CHAT:$TELEGRAM_CHAT"
       - name: Engine
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
           ENGINE_TOKEN: ${{ secrets.ENGINE_TOKEN }}
-          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           HEARTBEAT_URL: ${{ secrets.HEARTBEAT_URL }}
         run: |
           set -euo pipefail
@@ -114,8 +116,9 @@ jobs:
             echo "::error::FLY_API_TOKEN 打不开 $APP，用 fly tokens create deploy -a $APP 重新生成"
             exit 1
           fi
-          # The app was v2's, and a secret of these names would win over fly.toml.
-          for name in DRY_RUN TRADING_ENABLED; do
+          # The app was v2's, and a secret of the first two names would win over fly.toml. Telegram's
+          # belong to the console alone.
+          for name in DRY_RUN TRADING_ENABLED TELEGRAM_TOKEN TELEGRAM_CHAT; do
             if jq -e --arg n "$name" 'any(.[]; .name == $n)' <<< "$names" > /dev/null; then
               flyctl secrets unset "$name" --stage --app "$APP"
             fi
@@ -135,8 +138,6 @@ jobs:
           RP_ID=$CONSOLE_HOST
           OWNER_KEYS=$OWNER_KEYS
           ENGINE_TOKEN=$ENGINE_TOKEN
-          TELEGRAM_TOKEN=$TELEGRAM_TOKEN
-          TELEGRAM_CHAT=$TELEGRAM_CHAT
           HEARTBEAT_URL=$HEARTBEAT_URL
           END
           flyctl deploy . --remote-only --ha=false --config apps/engine/fly.toml \

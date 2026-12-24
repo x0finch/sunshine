@@ -49,6 +49,16 @@ export const requestOf = ({ url, init: { as, ...init } }: Call): Request => {
 };
 
 type Vars = Omit<Env, "DB">;
+/** Answers a call and ends what it left for later, which counts as its work too. */
+async function answer(request: Request, env: Env): Promise<Response> {
+  const later: Promise<unknown>[] = [];
+  const r = await app.fetch(request, env, {
+    waitUntil: (work: Promise<unknown>) => later.push(work),
+    passThroughOnException: () => {},
+  } as unknown as ExecutionContext);
+  await Promise.all(later);
+  return r;
+}
 export async function record(db: D1Database, vars: Vars, call: Call) {
   const tape: Tape = { answers: [], cost: { queries: 0, read: 0, written: 0 } };
   const DB = database(async (list) => {
@@ -62,12 +72,12 @@ export async function record(db: D1Database, vars: Vars, call: Call) {
     tape.answers.push(text);
     return text;
   });
-  const r = await app.fetch(requestOf(call), { ...vars, DB });
+  const r = await answer(requestOf(call), { ...vars, DB });
   return { tape, status: r.status, bytes: (await r.arrayBuffer()).byteLength };
 }
 
 export async function replay(tape: Tape, vars: Vars, request: Request): Promise<void> {
   let i = 0;
   const DB = database(async () => tape.answers[i++]!);
-  await (await app.fetch(request, { ...vars, DB })).arrayBuffer();
+  await (await answer(request, { ...vars, DB })).arrayBuffer();
 }

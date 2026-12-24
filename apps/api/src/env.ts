@@ -4,6 +4,9 @@ export interface Env {
   ORIGIN: string;
   SETUP_HASH: string;
   ENGINE_HASH: string;
+  TELEGRAM_URL: string;
+  TELEGRAM_CHAT: string;
+  TELEGRAM_TOKEN: string;
 }
 
 export type Role = "owner" | "viewer" | "agent" | "engine" | "anyone";

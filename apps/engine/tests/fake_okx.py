@@ -56,7 +56,6 @@ class Okx:
         self.gone: list[str] = []
         self.known = [TRADE, READ]
         self.telegram: list[str] = []
-        self.telegram_down = False
         #: Seconds this clock is ahead of the real one.
         self.ahead = 0.0
         self._lock = threading.Lock()
@@ -84,7 +83,7 @@ class Okx:
                 body = self.rfile.read(int(self.headers.get("content-length", 0))).decode()
                 if self.path.startswith("/bot"):
                     okx.telegram.append(json.loads(body)["text"])
-                    return self._answer({"ok": True}, 500 if okx.telegram_down else 200)
+                    return self._answer({"ok": True})
                 if self.path == "/control":
                     for name, value in json.loads(body).items():
                         kind = type(getattr(okx, name))

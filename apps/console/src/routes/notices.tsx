@@ -21,7 +21,6 @@ function Notices() {
   const { fresh, see, seeAll } = useSeen();
   if (!data || !me) return <Loading title="通知" />;
   const owner = me.role === "owner";
-  const shown = data.filter((n) => n.state !== "merged");
   const row = (n: NoticeRecord) => {
     const cut = n.text.search(/\s*https?:\/\/\S+$/);
     const url = cut < 0 ? "" : n.text.slice(cut).trim();
@@ -51,8 +50,8 @@ function Notices() {
       />
     );
   };
-  const unread = shown.filter(fresh);
-  const read = shown.filter((n) => !fresh(n));
+  const unread = data.filter(fresh);
+  const read = data.filter((n) => !fresh(n));
   return (
     <Page
       title="通知"
@@ -71,7 +70,7 @@ function Notices() {
         </div>
       )}
       {read.map(row)}
-      {!shown.length && <Empty>还没有通知</Empty>}
+      {!data.length && <Empty>还没有通知</Empty>}
     </Page>
   );
 }

@@ -147,23 +147,12 @@ export async function fill(w: h.Worker) {
     ]),
   );
   await put(
-    R,
+    "INSERT INTO notices (id, topic, asks, text, state, at, due) VALUES (?1, 'alert', ?2, ?3, 'sent', ?4, ?4)",
     Array.from({ length: 2000 }, (_, i) => [
-      "notice",
       `n${i}`,
-      i + 1,
-      null,
-      "sent",
+      i % 3 === 0 ? 1 : 0,
+      "期权波动率监控：BTC 平值波动率升到 98.0%，超过了 65%".repeat(4),
       ago(i * HOUR),
-      JSON.stringify({
-        id: `n${i}`,
-        topic: "alert",
-        asks: i % 3 === 0,
-        text: "期权波动率监控：BTC 平值波动率升到 98.0%，超过了 65%".repeat(4),
-        state: "sent",
-        count: 1,
-        at: ago(i * HOUR),
-      }),
     ]),
   );
   const keyIds = Array.from({ length: 20 }, () => crypto.randomUUID());
@@ -321,6 +310,17 @@ export function cases(w: h.Worker, o: Awaited<ReturnType<typeof fill>>): Case[] 
       ...h.post({ after, uploads: uploads(n, bytes) }),
       as: h.ENGINE,
     }));
+  const news = each("POST /engine/sync news", "/engine/sync", async () => ({
+    ...h.post({
+      after: 1e6,
+      uploads: Array.from({ length: 3 }, () => ({
+        rev: ++rev,
+        kind: "notice",
+        data: { id: `new${rev}`, topic: "alert", asks: false, text: "x", about: "x", at: ago(0) },
+      })),
+    }),
+    as: h.ENGINE,
+  }));
   const key = o.owner.key;
   const challenge = async () =>
     ((await (await w.call("/api/session/challenge", h.post({}))).json()) as { challenge: string })
@@ -379,6 +379,7 @@ export function cases(w: h.Worker, o: Awaited<ReturnType<typeof fill>>): Case[] 
     request("stop" as never, () => "engine"),
     get("/api/requests/none"),
     engine("empty", 1e6, 0),
+    news,
     engine("10 reports", 1e6, 10),
     engine("300 reports, 700 KB", 1e6, 300, 230_000),
     engine("5 packages of 10 KB", 1, 0),

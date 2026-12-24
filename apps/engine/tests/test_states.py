@@ -75,7 +75,7 @@ def test_no_answer_and_a_canceled_order_asks_for_nothing(tmp_path: Path) -> None
         s.okx.lookups_fail = False
         await s.order("unfilled")
         assert len(s.okx.sent) == 1
-        await s.until(lambda: any("没有成交" in t for t in s.okx.telegram))
+        await s.until(lambda: any("没有成交" in t for t in s.front.said))
 
     play(tmp_path, scene)
 
@@ -217,7 +217,7 @@ def test_a_strategy_that_cannot_start_is_said_and_tried_again(
     async def scene(s: Stage) -> None:
         await s.trading()
         assert (await s.approve(s.submit(trader(code=START.format(fault)))))["ok"]
-        await s.until(lambda: any("挂了" in t for t in s.okx.telegram))
+        await s.until(lambda: any("挂了" in t for t in s.front.said))
         # Up to fall again: it is tried more than once.
         turns = lambda: [t["to"] for t in s.front.of("transition") if t["id"] == "trader"]  # noqa: E731
         await s.until(lambda: turns().count("restarting") >= 2, 40)
@@ -341,57 +341,18 @@ def test_reports_on_their_way_when_the_engine_died_are_sent_again(tmp_path: Path
 # Messages.
 
 
-def test_the_same_news_twice_is_one_message(tmp_path: Path) -> None:
+def test_a_message_not_handed_over_yet_survives_a_restart(tmp_path: Path) -> None:
     async def scene(s: Stage) -> None:
         await s.up()
         assert s.engine is not None
-        for _ in range(3):
-            s.engine.notices.say("strategy", "试单 挂了", about="down:trader")
-        await s.until(lambda: any("3 次" in t for t in s.okx.telegram))
-        assert len([t for t in s.okx.telegram if "挂了" in t]) == 1
-        # The console is told too, so it does not show the ones merged as still to come.
-        states = lambda: sorted(  # noqa: E731
-            str(r["data"]["state"]) for (kind, _), r in s.front.records.items() if kind == "notice"
-        )
-        await s.until(lambda: states() == ["merged", "merged", "sent"])
-
-    play(tmp_path, scene)
-
-
-def test_a_message_telegram_never_takes_is_given_up_and_shown(tmp_path: Path) -> None:
-    async def scene(s: Stage) -> None:
-        s.okx.telegram_down = True
-        await s.up()
-        assert s.engine is not None
-        s.engine.notices.say("alert", "第一条")
-        states = lambda: [n["state"] for n in s.front.of("notice")]  # noqa: E731
-        await s.until(lambda: "retrying" in states())
-        for _ in range(engine.notify.RETRIES):
-            s.shift += timedelta(minutes=11)
-            await asyncio.sleep(1.2)
-        await s.until(lambda: states()[-1] == "failed")
-        assert len(s.okx.telegram) == engine.notify.RETRIES
-
-    play(tmp_path, scene)
-
-
-@pytest.mark.parametrize("tried", [False, True])
-def test_a_message_not_sent_yet_survives_a_restart(tmp_path: Path, tried: bool) -> None:
-    async def scene(s: Stage) -> None:
-        s.okx.telegram_down = tried
-        await s.up()
-        assert s.engine is not None
-        if tried:
-            s.engine.notices.say("alert", "断电前说的")
-            await s.until(lambda: "retrying" in [n["state"] for n in s.front.of("notice")])
-        else:
-            await s.until(lambda: s.front.record("engine", ""))
-            s.engine.notices.say("alert", "断电前说的")
+        await s.until(lambda: s.front.record("engine", ""))
+        s.front.down = True
+        s.engine.notices.say("alert", "断电前说的", about="power")
         await s.crash()
-        s.okx.telegram_down = False
-        s.okx.telegram.clear()
+        s.front.down = False
         await s.up()
-        await s.until(lambda: s.okx.telegram == ["断电前说的"], 40)
+        await s.until(lambda: s.front.said == ["断电前说的"])
+        assert s.front.of("notice")[0]["about"] == "power"
 
     play(tmp_path, scene)
 

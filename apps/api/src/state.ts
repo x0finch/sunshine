@@ -1,4 +1,4 @@
-import { step, type MachineName } from "@sunshine/shared/machine";
+import { initial, step, type MachineName } from "@sunshine/shared/machine";
 import { iso } from "./env.ts";
 
 const TABLE = {
@@ -6,25 +6,28 @@ const TABLE = {
   agent: "agents",
   request: "requests",
   engine_link: "engine_link",
+  notice: "notices",
 } as const satisfies Partial<Record<MachineName, string>>;
 type Owned = keyof typeof TABLE;
 
 /**
  * Moves one of the frontend's own machines: the state and the line of history in one
  * transaction, and only if nobody moved it in between. Null when the event changes nothing.
+ * What is stored with it, `and`, goes by `changes() > 0`: whether it moved.
  */
 export async function move(
   db: D1Database,
   machine: Owned,
   id: string,
   event: string,
+  { guards, and }: { guards?: Record<string, boolean>; and?: D1PreparedStatement } = {},
 ): Promise<string | null> {
   const table = TABLE[machine];
   const now = await db
     .prepare(`SELECT state FROM ${table} WHERE id = ?`)
     .bind(id)
     .first<string>("state");
-  const next = now === null ? null : step(machine, now, event);
+  const next = now === null ? null : step(machine, now, event, guards);
   if (next === null || now === null) {
     console.log(JSON.stringify({ ignored: event, machine, id, state: now }));
     return null;
@@ -40,6 +43,9 @@ export async function move(
            ?3, ?4, ?5, ?6 WHERE changes() > 0`,
       )
       .bind(machine, id, event, now, next.state, iso()),
+    ...(and ? [and] : []),
+    ...(next.effects.includes("say_gone") ? [say(db, "gone", GONE, GONE_MS)] : []),
+    ...(next.effects.includes("say_back") ? [say(db, "back", BACK, 0)] : []),
   ]);
   if (!changed?.meta.changes) return null;
   if (next.effects.includes("end_sessions"))
@@ -52,23 +58,38 @@ export async function move(
   return next.state;
 }
 
+/** A release restarts the engine, which is no news; what lasts longer is. */
+export const GONE_MS = 90_000;
+const GONE = "引擎离线了，已经几分钟没有消息。恢复之前，你的签名送不到它那里；它一恢复就告诉你。";
+const BACK = "引擎连上了。";
+/** News of the engine's link, unless the news of its going still waits: then neither is any. */
+const say = (db: D1Database, what: string, text: string, wait: number): D1PreparedStatement =>
+  db
+    .prepare(
+      `INSERT INTO notices (id, topic, asks, text, about, state, at, due)
+       SELECT ?1 || '-' || ?2, 'alert', 0, ?3, 'engine_link', ?4, ?2, ?5 WHERE changes() > 0
+         AND NOT EXISTS (SELECT 1 FROM notices WHERE state = 'pending' AND id LIKE 'gone-%')`,
+    )
+    .bind(what, iso(), text, initial("notice"), iso(Date.now() + wait));
+
 /** How long the engine may be silent before the console calls it offline. */
 export const BEAT_MS = 30_000;
 /** The engine takes no request after its deadline, but its answer may still be on the way. */
 const ANSWER_MS = 15_000;
 
 /** Deadlines, turned into the events they stand for. Runs every minute and before what they touch is
- * read. A few at a time: a call may ask D1 fifty things on the free plan, and each costs four. */
+ * read. A few at a time: a call may ask D1 fifty things on the free plan, each costs four, and the
+ * one every minute sends a message too. */
 export async function sweep(db: D1Database, at = Date.now()): Promise<void> {
   const [requests, invites, credentials, beat] = await db.batch<{ id: string }>([
     db
-      .prepare("SELECT id FROM requests WHERE state = 'waiting' AND deadline < ? LIMIT 4")
+      .prepare("SELECT id FROM requests WHERE state = 'waiting' AND deadline < ? LIMIT 2")
       .bind(iso(at - ANSWER_MS)),
     db
-      .prepare("SELECT id FROM users WHERE state = 'invited' AND deadline < ? LIMIT 2")
+      .prepare("SELECT id FROM users WHERE state = 'invited' AND deadline < ? LIMIT 1")
       .bind(iso(at)),
     db
-      .prepare("SELECT id FROM agents WHERE state = 'added' AND deadline < ? LIMIT 2")
+      .prepare("SELECT id FROM agents WHERE state = 'added' AND deadline < ? LIMIT 1")
       .bind(iso(at)),
     db
       .prepare("SELECT id FROM engine_link WHERE state = 'online' AND last_seen < ?")

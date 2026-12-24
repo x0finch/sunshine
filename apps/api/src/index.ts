@@ -9,6 +9,7 @@ import * as passkeys from "./passkeys.ts";
 import * as reads from "./reads.ts";
 import { readRequest, take } from "./requests.ts";
 import { move, prune, sweep } from "./state.ts";
+import { tell } from "./tell.ts";
 
 type C = Context<App>;
 export interface Route {
@@ -269,7 +270,8 @@ export const ROUTES: Route[] = (
       method: "post",
       path: "/engine/sync",
       roles: ["engine"],
-      run: async (c) => c.json(await sync(c.env, await c.req.text())),
+      run: async (c) =>
+        c.json(await sync(c.env, await c.req.text(), (work) => c.executionCtx.waitUntil(work))),
     },
     {
       method: "post",
@@ -338,6 +340,7 @@ export default {
   fetch: app.fetch,
   async scheduled(_event, env) {
     await sweep(env.DB);
+    await tell(env);
     await prune(env.DB);
   },
 } satisfies ExportedHandler<Env>;

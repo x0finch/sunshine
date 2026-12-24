@@ -8,7 +8,7 @@ deploys from there.
 
 ```
 data, orders, commands:  human <-> frontend <-> engine <-> venue
-notifications:           engine -> Telegram -> human
+notifications:           engine -> frontend -> Telegram -> human
 ```
 
 The plan and what is still open are in issue #108.

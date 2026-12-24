@@ -108,15 +108,21 @@ export interface KeyRecord {
   label: string;
   reason: string;
 }
-export interface NoticeRecord {
+/** A message to the owner, as the engine hands it over. */
+export interface Notice {
   id: string;
   topic: "order" | "code" | "strategy" | "alert" | "key";
   /** It asks for a decision, so it waits among the approvals and is no news. */
   asks: boolean;
   text: string;
+  /** Two that wait and are about the same thing become one. */
+  about: string | null;
+  at: string;
+}
+/** The same, as the console shows it. */
+export interface NoticeRecord extends Pick<Notice, "id" | "topic" | "text" | "at"> {
   state: string;
   count: number;
-  at: string;
 }
 export interface EngineRecord {
   stop: string;
@@ -158,7 +164,7 @@ export type Upload =
       kind: "version";
       data: Pick<VersionRecord, "id" | "state" | "blocked" | "dropped" | "result">;
     }
-  | { rev: number; kind: "notice"; data: NoticeRecord }
+  | { rev: number; kind: "notice"; data: Notice }
   | { rev: number; kind: "key"; data: KeyRecord }
   | { rev: number; kind: "engine"; data: EngineRecord }
   | { rev: number; kind: "transition"; data: Transition }

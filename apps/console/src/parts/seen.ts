@@ -42,8 +42,7 @@ const subscribe = (l: () => void) => {
 export function useSeen() {
   const seen = useSyncExternalStore(subscribe, read, read);
   const { data } = useQuery({ ...queries.notices, refetchInterval: 10_000 });
-  const fresh = (n: NoticeRecord) =>
-    n.state !== "merged" && n.at > seen.upTo && !seen.ids.includes(n.id);
+  const fresh = (n: NoticeRecord) => n.at > seen.upTo && !seen.ids.includes(n.id);
   return {
     fresh,
     news: data?.filter(fresh).length ?? 0,
