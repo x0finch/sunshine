@@ -1,7 +1,9 @@
 import type { SyncAnswer, SyncBody } from "@sunshine/shared/records";
 import { iso, Refusal, type Env } from "./env.ts";
 import { finish } from "./requests.ts";
+import { initial } from "@sunshine/shared/machine";
 import { BEAT_MS, move, sweep } from "./state.ts";
+import { anyDue, tell } from "./tell.ts";
 
 export const MAX_SYNC_BYTES = 1_000_000;
 /** No further package goes into an answer that already holds this much; the next call brings it. */
@@ -10,8 +12,13 @@ const PACKAGE_CHARACTERS = 100_000;
 /**
  * The engine's one call: what happened there, for what was asked here. Sent again after a lost
  * answer it stores nothing twice: a record gives way only to a later one, the rest are keyed.
+ * The owner is told of it `later`, so the engine never waits for Telegram.
  */
-export async function sync(env: Env, text: string): Promise<SyncAnswer> {
+export async function sync(
+  env: Env,
+  text: string,
+  later: (work: Promise<unknown>) => void,
+): Promise<SyncAnswer> {
   if (text.length > MAX_SYNC_BYTES) throw new Refusal(413, "sync body too large");
   let body: SyncBody;
   try {
@@ -32,7 +39,7 @@ export async function sync(env: Env, text: string): Promise<SyncAnswer> {
         .prepare(
           `INSERT INTO records SELECT j.value ->> '$.kind', COALESCE(${f("id")}, 'engine'), j.value ->> '$.rev',
              ${f("strategy")}, ${f("state")}, COALESCE(${f("created_at")}, ${f("at")}), j.value -> '$.data'
-           ${from} IN ('order', 'strategy', 'notice', 'engine', 'key')
+           ${from} IN ('order', 'strategy', 'engine', 'key')
            ON CONFLICT DO UPDATE SET rev = excluded.rev, strategy = excluded.strategy, state = excluded.state,
              at = excluded.at, data = excluded.data WHERE excluded.rev > records.rev`,
         )
@@ -45,6 +52,15 @@ export async function sync(env: Env, text: string): Promise<SyncAnswer> {
            WHERE versions.id = u.id AND u.rev > versions.rev`,
         )
         .bind(list),
+      // An older engine says the state of a message, for it has sent it itself.
+      db
+        .prepare(
+          `INSERT INTO notices (id, topic, asks, text, about, state, at, due)
+           SELECT ${f("id")}, ${f("topic")}, ${f("asks")}, ${f("text")}, ${f("about")},
+             CASE WHEN ${f("state")} IS NULL THEN ?2 ELSE 'sent' END, ${f("at")}, ?3
+           ${from} = 'notice' ORDER BY j.value ->> '$.rev' ON CONFLICT DO NOTHING`,
+        )
+        .bind(list, initial("notice"), iso()),
       // A locked key outlives its entry in the library by nothing.
       db
         .prepare(
@@ -84,7 +100,7 @@ export async function sync(env: Env, text: string): Promise<SyncAnswer> {
   await sweep(db);
   // A few requests at a time, for each answer is stored with several questions of its own. A stop
   // goes before whatever else waits.
-  const [requests, packages] = await db.batch<Record<string, string | null>>([
+  const [requests, packages, due] = await db.batch<Record<string, string | null>>([
     db
       .prepare(
         "SELECT request, assertion, sealed FROM requests WHERE state = 'waiting' AND deadline > ? ORDER BY kind = 'stop' DESC, created_at LIMIT 5",
@@ -97,7 +113,9 @@ export async function sync(env: Env, text: string): Promise<SyncAnswer> {
            FROM (SELECT * FROM versions WHERE seq > ?1 ORDER BY seq LIMIT 5)) WHERE before < ?2`,
       )
       .bind(body.after, PACKAGE_CHARACTERS),
+    anyDue(db),
   ]);
+  if (due!.results.length) later(tell(env));
   const read = (v: string | null | undefined): unknown => (v == null ? null : JSON.parse(v));
   return {
     now: iso(),

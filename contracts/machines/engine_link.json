@@ -22,13 +22,13 @@
       "from": ["offline"],
       "on": "HEARTBEAT",
       "to": "online",
-      "do": ["show_recovered"]
+      "do": ["show_recovered", "say_back"]
     },
     {
       "from": ["online"],
       "on": "BEAT_LOST",
       "to": "offline",
-      "do": ["show_age_of_data"]
+      "do": ["show_age_of_data", "say_gone"]
     }
   ]
 }

@@ -18,9 +18,15 @@ const CODE = "the-code-a-human-typed-once-000000";
 export const ENGINE = "the-engine-credential-0000000000000";
 export const SETUP_HASH = await secretHash(CODE);
 export const ENGINE_HASH = await secretHash(ENGINE);
+/** Nobody listens there. */
+export const TELEGRAM = {
+  TELEGRAM_URL: "http://127.0.0.1:9",
+  TELEGRAM_CHAT: "1",
+  TELEGRAM_TOKEN: "bot-token",
+};
 const at = (path: string) => fileURLToPath(new URL(path, import.meta.url).href);
 
-export async function start() {
+export async function start(telegram = TELEGRAM.TELEGRAM_URL) {
   const out = await build({
     entryPoints: [at("../src/index.ts")],
     bundle: true,
@@ -48,6 +54,9 @@ export async function start() {
             ORIGIN: text(ORIGIN),
             SETUP_HASH: text(SETUP_HASH),
             ENGINE_HASH: text(ENGINE_HASH),
+            TELEGRAM_URL: text(telegram),
+            TELEGRAM_CHAT: text(TELEGRAM.TELEGRAM_CHAT),
+            TELEGRAM_TOKEN: text(TELEGRAM.TELEGRAM_TOKEN),
           },
         },
       },
@@ -56,7 +65,7 @@ export async function start() {
   const db = await mf.getD1Database("DB");
   for (const f of readdirSync(at("../migrations")).sort()) {
     const sql = readFileSync(at(`../migrations/${f}`), "utf8").replace(/^\s*--.*$/gm, "");
-    for (const s of sql.split(/;\s*\n(?=CREATE|INSERT|\s*$)/).filter((x) => x.trim()))
+    for (const s of sql.split(/;\s*\n(?=CREATE|INSERT|DELETE|\s*$)/).filter((x) => x.trim()))
       await db.prepare(s).run();
   }
   const call = async (path: string, init: RequestInit & { as?: Session | string } = {}) => {

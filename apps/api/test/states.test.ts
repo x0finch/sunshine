@@ -1,4 +1,4 @@
-// The four machines the back end owns, on the real database.
+// The machines the back end owns, on the real database.
 import { MACHINES } from "@sunshine/shared/machine";
 import type { Board, People } from "@sunshine/shared/views";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
@@ -51,12 +51,19 @@ const PUT = {
       .bind(id, state, PAST, PAST),
   engine_link: (id: string, state: string) =>
     db().prepare("INSERT INTO engine_link VALUES (?, ?, '')").bind(id, state),
+  notice: (id: string, state: string) =>
+    db()
+      .prepare(
+        "INSERT INTO notices (id, topic, asks, text, state, at, due) VALUES (?1, 'alert', 0, ?1, ?2, ?3, ?3)",
+      )
+      .bind(id, state, PAST),
 };
 const TABLE = {
   viewer: "users",
   agent: "agents",
   request: "requests",
   engine_link: "engine_link",
+  notice: "notices",
 } as const;
 
 describe("every event in every state moves as defined or leaves no trace", () => {
@@ -67,7 +74,9 @@ describe("every event in every state moves as defined or leaves no trace", () =>
         for (const event of Object.keys(m.events)) {
           const id = `${name} ${from} ${event}`;
           await PUT[name](id, from).run();
-          const rule = m.transitions.find((t) => t.from.includes(from) && t.on === event);
+          const rule = m.transitions.find(
+            (t) => t.from.includes(from) && t.on === event && t.when === undefined,
+          );
           expect([id, await move(db(), name, id, event)]).toEqual([
             id,
             rule ? (rule.to ?? from) : null,
@@ -170,7 +179,9 @@ it("in use, each of them takes every turn it has", async () => {
       )
     ).map((t) => `${t.machine} ${t.from_state} ${t.event}`),
   );
-  const defined = Object.keys(PUT).flatMap((name) =>
+  // A message takes its turns in tell.test.ts.
+  const used = Object.keys(PUT).filter((name) => name !== "notice");
+  const defined = used.flatMap((name) =>
     MACHINES[name]!.transitions.flatMap((t) => t.from.map((from) => `${name} ${from} ${t.on}`)),
   );
   expect(defined.filter((t) => !made.has(t))).toEqual([]);

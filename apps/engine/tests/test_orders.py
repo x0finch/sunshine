@@ -30,7 +30,7 @@ def test_what_the_owner_signed_is_sent_once_and_fills(tmp_path: Path) -> None:
         assert len(s.okx.sent) == 1
         assert s.okx.sent[0]["body"] == o["shown"]["request"]["body"]
         await s.until(lambda: s.front.record("strategy", "trader")["own"] == "holding")
-        await s.until(lambda: any("已成交" in t for t in s.okx.telegram))
+        await s.until(lambda: any("已成交" in t for t in s.front.said))
 
     play(tmp_path, scene)
 

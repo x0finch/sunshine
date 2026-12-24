@@ -42,7 +42,7 @@ const NEEDS: [RegExp, string[]][] = [
   [/^apps\/engine\/src\/engine\/keys\.py$/, ["keys", "orders"]],
   [/^apps\/engine\/src\/engine\/versions\.py$/, ["versions"]],
   [/^apps\/engine\/src\/engine\/(runs|box|inside|confine)\.py$/, ["strategies", "orders"]],
-  [/^apps\/engine\/src\/engine\/notify\.py$/, ["app", "strategies"]],
+  [/^apps\/(engine\/src\/engine\/notify\.py|api\/src\/tell\.ts)$/, ["app", "strategies"]],
   [/^apps\/engine\/packages\//, ["strategies"]],
 ];
 

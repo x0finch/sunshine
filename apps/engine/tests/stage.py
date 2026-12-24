@@ -195,6 +195,11 @@ class Frontend:
     def of(self, kind: str) -> list[dict[str, Any]]:
         return [u["data"] for _, u in sorted(self.uploads.items()) if u["kind"] == kind]
 
+    @property
+    def said(self) -> list[str]:
+        """What the owner is told."""
+        return [n["text"] for n in self.of("notice")]
+
     def record(self, kind: str, id: str) -> dict[str, Any]:
         return self.records[(kind, id)]["data"]
 
@@ -220,9 +225,6 @@ class Stage:
                 "origin": ORIGIN,
                 "trading": True,
                 "venue_urls": {"okx": self.okx.url},
-                "telegram_url": self.okx.url,
-                "telegram_token": "bot-token",
-                "telegram_chat": "1",
                 # Confining takes root; the test of the confinement itself always has it.
                 "unconfined": os.getuid() != 0,
             }

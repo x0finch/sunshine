@@ -38,7 +38,7 @@ CREATE INDEX IF NOT EXISTS outbox_id ON outbox (kind, id);
 CREATE TABLE IF NOT EXISTS counters (name TEXT PRIMARY KEY, value INTEGER NOT NULL);
 """
 # A later report of one of these replaces an earlier one still waiting to be sent.
-REPLACED = frozenset({"order", "strategy", "version", "notice", "engine"})
+REPLACED = frozenset({"order", "strategy", "version", "engine"})
 
 
 def iso(at: datetime) -> str:

@@ -29,9 +29,6 @@ class Config:
     trading: bool = False
     # Where a venue is really found; only a rehearsal points it at a stand-in.
     venue_urls: Mapping[str, str] = field(default_factory=dict)
-    telegram_url: str = "https://api.telegram.org"
-    telegram_token: str = field(default="", repr=False)
-    telegram_chat: str = ""
     heartbeat_url: str = field(default="", repr=False)
     # Package code without the kernel's confinement: for a test on a machine that refuses it.
     unconfined: bool = False
@@ -64,9 +61,6 @@ def from_env(env: Mapping[str, str] = os.environ) -> Config:
         demo=_on(env, "DRY_RUN", True),
         trading=_on(env, "TRADING_ENABLED", False),
         venue_urls=json.loads(env.get("VENUE_URLS", "{}")),
-        telegram_url=env.get("TELEGRAM_URL", "https://api.telegram.org"),
-        telegram_token=env.get("TELEGRAM_TOKEN", ""),
-        telegram_chat=env.get("TELEGRAM_CHAT", ""),
         heartbeat_url=env.get("HEARTBEAT_URL", ""),
         unconfined=_on(env, "UNCONFINED", False),
         contracts=Path(env["CONTRACTS_DIR"]) if "CONTRACTS_DIR" in env else Config.contracts,

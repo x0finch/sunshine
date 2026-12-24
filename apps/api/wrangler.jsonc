@@ -24,9 +24,12 @@
     // The domain the passkeys belong to: the console's host, or one above it.
     "RP_ID": "localhost",
     "ORIGIN": "http://localhost:8787",
+    "TELEGRAM_URL": "https://api.telegram.org",
+    // The chat the owner reads; the Release workflow sets it.
+    "TELEGRAM_CHAT": "",
   },
-  // Two secrets, each the SHA-256 in hex of a random text a human keeps; the Release workflow
-  // makes them of SETUP_CODE and ENGINE_TOKEN:
+  // Three secrets. TELEGRAM_TOKEN is the bot's. The others are the SHA-256 in hex of a random text
+  // a human keeps; the Release workflow makes them of SETUP_CODE and ENGINE_TOKEN:
   //   SETUP_HASH   the code typed once to register the owner's passkey
   //   ENGINE_HASH  the credential the engine connects with
   // A lost phone: delete the owner's rows in `passkeys` and `users` of D1, open /setup with the

@@ -78,7 +78,7 @@ def test_one_strategy_failing_leaves_the_other_running(tmp_path: Path, how: str)
         await s.ask("command", "trader", name=how, value=None)
         if how == "exit":
             await s.until(lambda: strategy(s)["report"].get("starts") == 2)
-            await s.until(lambda: any("挂了" in t for t in s.okx.telegram))
+            await s.until(lambda: any("挂了" in t for t in s.front.said))
         else:
             await s.until(lambda: any("坏了" in x["text"] for x in s.front.of("log")))
             assert "never" not in json.dumps(s.engine.store.get("strategy_run", "trader").data)  # type: ignore[union-attr]
@@ -238,19 +238,6 @@ def test_a_metric_no_page_shows_is_refused(tmp_path: Path) -> None:
     play(tmp_path, scene)
 
 
-def test_telegram_down_is_shown_and_the_message_arrives_later(tmp_path: Path) -> None:
-    async def scene(s: Stage) -> None:
-        s.okx.telegram_down = True
-        await s.trading()
-        await s.until(lambda: any(n["state"] == "retrying" for n in s.front.of("notice")))
-        s.okx.telegram_down = False
-        s.shift += timedelta(seconds=10)
-        await s.until(lambda: any(n["state"] == "sent" for n in s.front.of("notice")))
-        assert strategy(s)["state"] == "running"
-
-    play(tmp_path, scene)
-
-
 def test_the_example_strategy_buys_and_sells_with_two_signatures(tmp_path: Path) -> None:
     async def scene(s: Stage) -> None:
         await s.up()
@@ -327,7 +314,7 @@ def test_an_agent_drives_its_strategy_and_only_the_owner_signs(tmp_path: Path) -
         assert (await tell(do="sell", why="赚够了", instrument=instrument, size="1"))["ok"]
         assert (await s.sign(await s.order("waiting")))["ok"]
         await s.until(lambda: run()["report"]["position"] == [] and run()["own"] == "listening")
-        assert any("提交了 Agent 期权分析师 第 1 版" in t for t in s.okx.telegram)
+        assert any("提交了 Agent 期权分析师 第 1 版" in t for t in s.front.said)
 
     play(tmp_path, scene)
 
@@ -365,8 +352,8 @@ def test_a_strategy_that_fails_every_time_is_said_once(tmp_path: Path) -> None:
             await s.ask("command", "trader", name="raise", value=None)
         failed = lambda: [x for x in s.front.of("log") if "坏了" in x["text"]]  # noqa: E731
         await s.until(lambda: len(failed()) >= 4)
-        await s.until(lambda: any("代码出错了" in t for t in s.okx.telegram))
-        assert len([t for t in s.okx.telegram if "代码出错了" in t]) == 1
+        await s.until(lambda: any("代码出错了" in t for t in s.front.said))
+        assert len([t for t in s.front.said if "代码出错了" in t]) == 1
 
     play(tmp_path, scene)
 
@@ -383,7 +370,7 @@ def test_a_fault_of_the_engines_own_restarts_the_strategy_and_is_said(tmp_path: 
             raise RuntimeError("内部错误")
 
         runs._store_call = broken  # type: ignore[method-assign]
-        await s.until(lambda: any("挂了" in t for t in s.okx.telegram))
+        await s.until(lambda: any("挂了" in t for t in s.front.said))
         await s.until(lambda: strategy(s)["report"].get("starts") == 2)
         await s.until(lambda: any("内部错误" in x["text"] for x in s.front.of("log")))
         assert strategy(s)["state"] == "running"
@@ -400,7 +387,7 @@ def test_a_key_the_venue_dropped_is_noticed_when_a_strategy_trips_over_it(tmp_pa
         s.okx.gone.append("read-key")
         await s.ask("command", "trader", name="buy", value=None)
         await s.until(lambda: s.front.record("key", read)["state"] == "dead")
-        await s.until(lambda: any("密钥“read”失效了" in t for t in s.okx.telegram))
+        await s.until(lambda: any("密钥“read”失效了" in t for t in s.front.said))
 
     play(tmp_path, scene)
 
@@ -455,7 +442,7 @@ def test_a_strategy_waits_for_its_venue_to_be_approved(tmp_path: Path) -> None:
         assert (await s.approve(s.submit(folder("okx"))))["ok"]
         await s.until(lambda: s.front.record("version", id)["blocked"] == "")
         assert (await s.approve(id))["ok"]
-        said = next(t for t in s.okx.telegram if "期权波动率监控" in t)
+        said = next(t for t in s.front.said if "期权波动率监控" in t)
         assert said.endswith(f" {s.config.origin}/versions/{id}")
 
     play(tmp_path, scene)
@@ -469,10 +456,10 @@ def test_a_message_carries_no_address_but_ours(tmp_path: Path) -> None:
         for bad in ("https://evil.test/#1", "evil.example/sign", "HTTP://EVIL.TEST"):
             say("alert", f"去签名 {bad}")
         say("alert", "波动率 53.0%，价格 $100,000.50，v1.2。", page="/orders/1")
-        await s.until(lambda: len(s.okx.telegram) == 4)
-        assert not [t for t in s.okx.telegram if "evil" in t.lower()]
+        await s.until(lambda: len(s.front.said) == 4)
+        assert not [t for t in s.front.said if "evil" in t.lower()]
         ours = f"波动率 53.0%，价格 $100,000.50，v1.2。 {s.config.origin}/orders/1"
-        assert s.okx.telegram[-1] == ours
+        assert s.front.said[-1] == ours
 
     play(tmp_path, scene)
 
