@@ -5,34 +5,28 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 logs=$(mktemp -d)
 
-engine() {
-  set -e
-  cd apps/engine
-  uv sync --frozen --quiet
-  uv run ruff check .
-  uv run ruff format --check .
-  uv run mypy
-  uv run pytest -q -p no:cacheprovider
-}
+bun install --frozen-lockfile --silent || exit 1
 
-typescript() {
+code() {
   set -e
-  pnpm install --frozen-lockfile --silent
-  pnpm exec vp check
-  pnpm -r typecheck
-  pnpm --filter @sunshine/shared test
-  pnpm --filter @sunshine/api test
+  bunx vp check
+  bun run --filter '*' typecheck
 }
+shared() (cd packages/shared && bun run test)
+api() (cd apps/api && bun run test)
+engine() (cd apps/engine && bun run test)
 
-(engine) > "$logs/engine" 2>&1 &
-engine_pid=$!
-(typescript) > "$logs/typescript" 2>&1 &
-typescript_pid=$!
+pids=()
+sides=(code shared api engine)
+for side in "${sides[@]}"; do
+  ("$side") > "$logs/$side" 2>&1 &
+  pids+=($!)
+done
 
 failed=0
-for side in engine typescript; do
-  pid=${side}_pid
-  if wait "${!pid}"; then
+for i in "${!sides[@]}"; do
+  side=${sides[$i]}
+  if wait "${pids[$i]}"; then
     echo "$side: passed"
   else
     failed=1
