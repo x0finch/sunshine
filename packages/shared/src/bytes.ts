@@ -21,7 +21,7 @@ export function fromBase64Url(text: string): Bytes {
 export const sha256 = async (bytes: Bytes): Promise<Bytes> =>
   new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
 
-/** SHA-256 of a value's RFC 8785 encoding: Python and TypeScript get the same bytes. */
+/** SHA-256 of a value's RFC 8785 encoding. */
 export async function hashOf(value: unknown): Promise<Bytes> {
   const text = canonicalize(value);
   if (text === undefined) throw new Error("not a JSON value");

@@ -1,4 +1,5 @@
 import { Input } from "@sunshine/kit/input";
+import { ALGORITHMS } from "@sunshine/shared/algorithms";
 import { initial, label, step } from "@sunshine/shared/machine";
 import {
   challengeText,
@@ -7,16 +8,15 @@ import {
   type Envelope,
   type OwnerRequest,
 } from "@sunshine/shared/requests";
+import { seal } from "@sunshine/shared/seal";
 import type { KeysPage } from "@sunshine/shared/views";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { ApiError, clockAhead, send, useMe } from "@/api";
-import { Switch } from "@/liquid/switch";
 import { Pick } from "@/parts/frame";
 import { Do, Sheet, Why } from "@/parts/sheet";
-import { ALGORITHMS } from "./algorithms";
-import { seal } from "./seal";
+import { ROLE, type Role } from "@/words";
 import { lock, NoPrf, touch } from "./vault";
 
 const timed = (ahead: number) => {
@@ -29,10 +29,12 @@ const timed = (ahead: number) => {
 
 /** Puts one exchange key into the library. A trade key leaves this device only locked; a read-only
  * key only sealed for the engine. */
-export function AddKey({ library, onClose }: { library: KeysPage; onClose: () => void }) {
+export function AddKey(p: { library: KeysPage; role: Role; onClose: () => void }) {
+  const { library, onClose } = p;
   const me = useMe();
   const client = useQueryClient();
-  const [trade, setTrade] = useState(false);
+  const [role, setRole] = useState(p.role);
+  const trade = role === "trade";
   const [venueId, setVenue] = useState(library.venues[0]?.id ?? null);
   const [name, setName] = useState("");
   const [values, setValues] = useState<Record<string, string>>({});
@@ -81,7 +83,7 @@ export function AddKey({ library, onClose }: { library: KeysPage; onClose: () =>
         kind: "add_key",
         target: crypto.randomUUID(),
         name: name.trim(),
-        role: trade ? "trade" : "read",
+        role,
         venue: venue.id,
         ...times,
       };
@@ -164,6 +166,18 @@ export function AddKey({ library, onClose }: { library: KeysPage; onClose: () =>
             />
           </div>
         )}
+        <div className="flex items-center justify-between">
+          用途
+          <Pick
+            label="用途"
+            value={role}
+            items={[
+              ["read", `${ROLE.read}，引擎用来查询`],
+              ["trade", `${ROLE.trade}，你签名时用`],
+            ]}
+            set={setRole}
+          />
+        </div>
         {algorithm.fields.map((f) => (
           <label key={f.name} className={field}>
             {f.label}
@@ -186,10 +200,6 @@ export function AddKey({ library, onClose }: { library: KeysPage; onClose: () =>
             value={name}
             onChange={(e) => setName(e.target.value)}
           />
-        </label>
-        <label className="flex min-h-11 items-center justify-between">
-          用来下单
-          <Switch checked={trade} set={setTrade} />
         </label>
       </form>
     </Sheet>

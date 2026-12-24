@@ -14,11 +14,6 @@ export class Sprung {
     this.value = this.target = at;
     this.velocity = 0;
   }
-  /** `response` in seconds; a push of `impulse` at each new target starts it faster. */
-  aim(target: number, response: number, impulse = 0): void {
-    this.velocity += (target - this.target) * ((2 * Math.PI) / response) ** 2 * impulse;
-    this.target = target;
-  }
   /** Returns whether it still moves. */
   step(dt: number, response: number, damping: number): boolean {
     const decay = (2 * Math.PI * damping) / response;
@@ -36,16 +31,13 @@ export class Sprung {
   }
 }
 
-/** How fast a lens grows and shrinks, by its size: [response, damping, impulse]. All times here are
- * some four fifths of UiUi's, by the owner's wish. */
-const GROW = {
-  large: { up: [0.2, 1, 0], down: [0.22, 1, 0] },
-  small: { up: [0.22, 0.66, 0.026], down: [0.4, 0.75, 0.013] },
-} as const;
+/** How fast a lens grows and shrinks: [response, damping]. All times here are some four fifths of
+ * UiUi's, by the owner's wish. */
+const GROW = { up: [0.2, 1], down: [0.22, 1] } as const;
 /** It stays up at least this long, so that a tap is seen too. */
 const HANG = 160;
-/** What it follows, and how: under a finger, on its way after one, and the knob of a switch. */
-const FOLLOW = { dragged: [0.16, 0.87], released: [0.33, 0.85], knob: [0.25, 1] } as const;
+/** What it follows, and how: under a finger, and on its way after one. */
+const FOLLOW = { dragged: [0.16, 0.87], released: [0.33, 0.85] } as const;
 
 /** A drop that lies flat on what is chosen, rises under a finger and follows it. */
 export class Lens {
@@ -57,10 +49,8 @@ export class Lens {
   private last = 0;
   private rose = 0;
   private fall = 0;
-  private readonly size: keyof typeof GROW;
   private readonly draw: (at: number, up: number, speed: number) => void;
-  constructor(size: keyof typeof GROW, draw: (at: number, up: number, speed: number) => void) {
-    this.size = size;
+  constructor(draw: (at: number, up: number, speed: number) => void) {
     this.draw = draw;
   }
   /** There at once: the first time, and for who asked for less motion. */
@@ -84,8 +74,7 @@ export class Lens {
       return;
     }
     if (up) this.rose = performance.now();
-    const [response, , impulse] = GROW[this.size][up ? "up" : "down"];
-    this.up.aim(up ? 1 : 0, response, impulse);
+    this.up.target = up ? 1 : 0;
     this.run();
   }
   stop(): void {
@@ -100,7 +89,7 @@ export class Lens {
       const dt = Math.min(0.05, Math.max(0, (now - this.last) / 1000));
       this.last = now;
       const moves = this.at.step(dt, FOLLOW[this.follow][0], FOLLOW[this.follow][1]);
-      const [response, damping] = GROW[this.size][this.up.target ? "up" : "down"];
+      const [response, damping] = GROW[this.up.target ? "up" : "down"];
       const grows = this.up.step(dt, response, damping);
       this.draw(this.at.value, this.up.value, this.at.velocity);
       this.frame = moves || grows ? requestAnimationFrame(tick) : 0;

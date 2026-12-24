@@ -217,8 +217,8 @@ it("every page fits a phone and a desk, in every look", async () => {
         expect(`${path} ${await sideways(p)}`).toBe(`${path} false`);
         await d.shot(p, `${p === d.owner ? "phone" : "desk"}-${look}-${path.replace(/\W+/g, "_")}`);
       }
-  await d.owner.go("/keys?add=true");
-  await d.owner.sees("用来下单");
+  await d.owner.go("/keys?add=trade");
+  await d.owner.sees("交易，你签名时用");
   expect(await sideways(d.owner)).toBe(false);
   await d.shot(d.owner, "phone-add-key");
 });

@@ -162,7 +162,7 @@ export class Person {
   async fillKey(role: keyof typeof KEYS, name: string, changed: object = {}): Promise<void> {
     await this.go("/keys");
     await this.press("添加密钥");
-    if (role === "交易") await this.page.getByRole("switch", { name: "用来下单" }).click();
+    if (role === "交易") await this.pick("用途", "交易");
     await this.page.getByLabel("名字").fill(name);
     for (const [label, value] of Object.entries({ ...KEYS[role], ...changed }))
       await this.page.getByLabel(label).fill(value as string);
@@ -227,7 +227,7 @@ export function example(
   const dir = fileURLToPath(new URL(`../../engine/packages/${name}/`, import.meta.url).href);
   const files = Object.fromEntries(
     readdirSync(dir)
-      .filter((f) => /\.(py|json)$/.test(f))
+      .filter((f) => /\.(ts|json)$/.test(f))
       .map((f) => [f, readFileSync(dir + f, "utf8")]),
   );
   return {

@@ -3,13 +3,30 @@
   "id": "idea-desk",
   "name": "Agent 期权分析师",
   "kind": "agent",
-  "trades": true,
+  "keys": ["trade"],
   "venue": "okx",
   "every": 60,
   "params": {
-    "capital": { "label": "给它的资金", "unit": " BTC", "default": 0.02, "options": [0.01, 0.02, 0.05, 0.1] },
-    "budget": { "label": "一次最多花", "unit": " BTC", "default": 0.001, "options": [0.0005, 0.001, 0.002] },
-    "per_day": { "label": "一天最多提几张单", "unit": " 张", "default": 3, "min": 1, "max": 10, "step": 1 }
+    "capital": {
+      "label": "给它的资金",
+      "unit": " BTC",
+      "default": 0.02,
+      "options": [0.01, 0.02, 0.05, 0.1]
+    },
+    "budget": {
+      "label": "一次最多花",
+      "unit": " BTC",
+      "default": 0.001,
+      "options": [0.0005, 0.001, 0.002]
+    },
+    "per_day": {
+      "label": "一天最多提几张单",
+      "unit": " 张",
+      "default": 3,
+      "min": 1,
+      "max": 10,
+      "step": 1
+    }
   },
   "commands": {},
   "states": {

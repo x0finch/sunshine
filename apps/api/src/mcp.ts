@@ -17,7 +17,7 @@ import { readRequest } from "./requests.ts";
 const Files = z
   .record(z.string().max(60), z.string())
   .describe(
-    "File name to its whole text: strategy.py or venue.py, manifest.json, and for a strategy ui.json",
+    "File name to its whole text: strategy.ts or venue.ts, manifest.json, and for a strategy ui.json",
   );
 
 export async function submit(
@@ -172,7 +172,7 @@ export const TOOLS = {
       strategy,
       message: z
         .record(z.string().max(80), z.json())
-        .describe("What that strategy's code understands; read its strategy.py"),
+        .describe("What that strategy's code understands; read its strategy.ts"),
     },
     run: async (a, env, who) => tell(env, who.name, a.strategy, a.message),
   }),

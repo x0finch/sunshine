@@ -56,6 +56,10 @@ jobs:
       TELEGRAM_CHAT: ${{ vars.TELEGRAM_CHAT }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version-file: .node-version
+      - run: npm install --global "$(jq -r .packageManager package.json)"
       # Before anything is touched: every setting is there and the hosts fit together.
       - name: Settings
         env:
@@ -65,14 +69,9 @@ jobs:
           SETUP_CODE: ${{ secrets.SETUP_CODE }}
           ENGINE_TOKEN: ${{ secrets.ENGINE_TOKEN }}
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
-        run: python3 scripts/release_settings.py
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
-        with:
-          node-version-file: .node-version
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @sunshine/console build
+        run: node scripts/release_settings.ts
+      - run: bun install --frozen-lockfile
+      - run: bun run --filter @sunshine/console build
         env:
           VITE_BUILD: ${{ github.sha }}
       - uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1 # 1.6
@@ -89,10 +88,10 @@ jobs:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
         run: |
           set -euo pipefail
-          find_db() { pnpm exec wrangler d1 list --json | jq -r '.[] | select(.name == "sunshine") | .uuid'; }
+          find_db() { bunx wrangler d1 list --json | jq -r '.[] | select(.name == "sunshine") | .uuid'; }
           id=$(find_db)
           if [ -z "$id" ]; then
-            pnpm exec wrangler d1 create sunshine
+            bunx wrangler d1 create sunshine
             id=$(find_db)
           fi
           test -n "$id"
@@ -101,8 +100,8 @@ jobs:
           jq -n --arg s "$(hash "$SETUP_CODE")" --arg e "$(hash "$ENGINE_TOKEN")" \
             '{SETUP_HASH: $s, ENGINE_HASH: $e, TELEGRAM_TOKEN: env.TELEGRAM_TOKEN}' \
             > "$RUNNER_TEMP/secrets.json"
-          pnpm exec wrangler d1 migrations apply sunshine --remote
-          pnpm exec wrangler deploy --domain "$CONSOLE_HOST" --secrets-file "$RUNNER_TEMP/secrets.json" \
+          bunx wrangler d1 migrations apply sunshine --remote
+          bunx wrangler deploy --domain "$CONSOLE_HOST" --secrets-file "$RUNNER_TEMP/secrets.json" \
             --var "RP_ID:$CONSOLE_HOST" --var "ORIGIN:https://$CONSOLE_HOST" \
             --var "TELEGRAM_CHAT:$TELEGRAM_CHAT"
       - name: Engine
@@ -152,7 +151,7 @@ jobs:
           sleep 45
           if ! machines | jq -e --argjson since "$since" 'length > 0 and all(.[]; .state == "started"
               and all(.events[]?; .type != "exit" or .timestamp < $since))' > /dev/null; then
-            flyctl logs --app "$APP" --no-tail | grep -A 30 Traceback | tail -40 || true
+            flyctl logs --app "$APP" --no-tail | grep -A 30 -iE "error|panic" | tail -40 || true
             echo "::error::引擎启动后没有留在运行状态，看上面的日志"
             exit 1
           fi

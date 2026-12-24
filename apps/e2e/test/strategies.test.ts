@@ -123,9 +123,9 @@ it("taken off and put back", async () => {
 
 it("a strategy that falls is shown as fallen, and said once", async () => {
   const files = example("vol-watch", fast(1));
-  files["strategy.py"] = files["strategy.py"]!.replace(
-    "def tick(self, ctx):",
-    "def tick(self, ctx):\n        import os; os._exit(3)",
+  files["strategy.ts"] = files["strategy.ts"]!.replace(
+    "tick(ctx: Context): void {",
+    "tick(ctx: Context): void {\n    process.exit(3);",
   );
   await d.agent.submit(files, "会挂的版本", "vol-watch@1");
   await d.owner.approve("vol-watch@2");

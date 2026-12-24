@@ -28,17 +28,17 @@ import {
   Row,
   Sub,
 } from "@/parts/frame";
-import { ROLE } from "@/words";
+import { ROLE, type Role } from "@/words";
 
 export const Route = createFileRoute("/keys")({
-  validateSearch: z.object({ add: z.literal(true).optional().catch(undefined) }),
+  validateSearch: z.object({ add: z.enum(["read", "trade"]).optional().catch(undefined) }),
   component: Keys,
 });
 
 function Keys() {
   const { add } = Route.useSearch();
   const go = Route.useNavigate();
-  const adding = (add: true | undefined) => void go({ search: { add }, replace: true });
+  const adding = (add: Role | undefined) => void go({ search: { add }, replace: true });
   const owner = useOwner();
   const { data } = useQuery({ ...queries.keys, enabled: owner });
   const strategies = useQuery(queries.board).data?.strategies ?? [];
@@ -183,14 +183,16 @@ function Keys() {
           type="button"
           aria-label="添加密钥"
           data-glass-host=""
-          onClick={() => adding(true)}
+          onClick={() => adding("read")}
           className={cn(beside, floats)}
         >
           <Glass />
           <Plus />
         </button>
       </Beside>
-      <Sheets>{add && <AddKey library={data} onClose={() => adding(undefined)} />}</Sheets>
+      <Sheets>
+        {add && <AddKey library={data} role={add} onClose={() => adding(undefined)} />}
+      </Sheets>
       <Sheet
         open={naming !== null}
         onClose={() => setNaming(null)}

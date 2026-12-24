@@ -16,7 +16,11 @@ const KEYS_THAT_WITHDRAW = {
 it("a trading strategy needs a key chosen before it is approved", async () => {
   await d.agent.submit(eager(), "波动率低时买看涨期权");
   await d.owner.go("/versions/call-buyer@1");
-  const no = d.owner.page.getByRole("button", { name: "先选密钥" });
+  // Both are named from the start, and whose the second one is.
+  await d.owner.sees("交易密钥");
+  await d.owner.sees("平台用");
+  await d.owner.sees("先选交易密钥");
+  const no = d.owner.page.getByRole("button", { name: "还缺交易密钥" });
   await no.waitFor();
   expect(await no.isDisabled()).toBe(true);
   await d.shot(d.owner, "phone-choose-key");
@@ -91,9 +95,9 @@ it("a name as long as allowed leaves the page whole", async () => {
 it("a strategy is given other keys, and what it had proposed goes", async () => {
   await d.s.okx({
     known: [
-      ["trade-key", "trade-secret", "trade-pass"],
-      ["read-key", "read-secret", "read-pass"],
-      ["read-2", "secret-2", "pass-2"],
+      { key: "trade-key", secret: "trade-secret", passphrase: "trade-pass" },
+      { key: "read-key", secret: "read-secret", passphrase: "read-pass" },
+      { key: "read-2", secret: "secret-2", passphrase: "pass-2" },
     ],
     keys: { ...KEYS_AS_THEY_ARE, "read-2": KEYS_AS_THEY_ARE["read-key"] },
   });

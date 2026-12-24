@@ -17,7 +17,7 @@ it("a version is read in the editor: its changes, its other files, and the list 
   await d.shot(d.owner, "phone-version");
   await d.owner.press("展开目录");
   const files = d.owner.page.getByRole("navigation", { name: "文件" });
-  await files.getByRole("button", { name: "strategy.py" }).click();
+  await files.getByRole("button", { name: "strategy.ts" }).click();
   await code.getByText("class Strategy").waitFor();
   expect(await files.count()).toBe(0);
   await d.owner.press("展开目录");
@@ -32,7 +32,7 @@ it("a version is read in the editor: its changes, its other files, and the list 
 it("a change in the last lines is in sight as well when the page opens", async () => {
   const files = eager();
   await d.agent.submit(
-    { ...files, "strategy.py": `${files["strategy.py"]!.trimEnd()}\n\n# the last line\n` },
+    { ...files, "strategy.ts": `${files["strategy.ts"]!.trimEnd()}\n\n// the last line\n` },
     "只改最后一行",
     "call-buyer@1",
   );
@@ -59,7 +59,7 @@ it("a version rejected stays out, and needs no passkey", async () => {
 
 it("code with a syntax error says where and cannot be approved", async () => {
   await d.agent.submit(
-    { ...eager(), "strategy.py": "class Strategy:\n    def (\n" },
+    { ...eager(), "strategy.ts": "export class Strategy {\n  1 (\n" },
     "有语法错误",
     "call-buyer@1",
   );
