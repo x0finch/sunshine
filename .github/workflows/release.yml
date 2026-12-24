@@ -141,6 +141,20 @@ jobs:
           END
           flyctl deploy . --remote-only --ha=false --config apps/engine/fly.toml \
             --dockerfile apps/engine/Dockerfile
+          # Fly calls a deployment good that leaves a stopped machine stopped, or one that falls
+          # over right after its start.
+          machines() { flyctl machine list --app "$APP" --json; }
+          for id in $(machines | jq -r '.[] | select(.state != "started") | .id'); do
+            flyctl machine start "$id" --app "$APP" || true
+          done
+          since=$(date +%s%3N)
+          sleep 45
+          if ! machines | jq -e --argjson since "$since" 'length > 0 and all(.[]; .state == "started"
+              and all(.events[]?; .type != "exit" or .timestamp < $since))' > /dev/null; then
+            flyctl logs --app "$APP" --no-tail | grep -A 30 Traceback | tail -40 || true
+            echo "::error::引擎启动后没有留在运行状态，看上面的日志"
+            exit 1
+          fi
           {
             echo "## 引擎的出口地址"
             echo '```'

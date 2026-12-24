@@ -35,7 +35,10 @@ class Config:
     heartbeat_url: str = field(default="", repr=False)
     # Package code without the kernel's confinement: for a test on a machine that refuses it.
     unconfined: bool = False
-    contracts: Path = Path(__file__).resolve().parents[4] / "contracts"
+    # Worked out only where it is not given: the image has no repository around the code.
+    contracts: Path = field(
+        default_factory=lambda: Path(__file__).resolve().parents[4] / "contracts"
+    )
 
     def __post_init__(self) -> None:
         if not self.demo and self.unconfined:
@@ -68,5 +71,5 @@ def from_env(env: Mapping[str, str] = os.environ) -> Config:
         telegram_chat=env.get("TELEGRAM_CHAT", ""),
         heartbeat_url=env.get("HEARTBEAT_URL", ""),
         unconfined=_on(env, "UNCONFINED", False),
-        contracts=Path(env["CONTRACTS_DIR"]) if "CONTRACTS_DIR" in env else Config.contracts,
+        **({"contracts": Path(env["CONTRACTS_DIR"])} if "CONTRACTS_DIR" in env else {}),
     )
