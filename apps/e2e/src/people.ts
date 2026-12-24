@@ -16,8 +16,11 @@ export const launch = (s: Stack): Promise<Browser> =>
     ...(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : {}),
     args: [
       "--no-proxy-server",
-      // The glass over a page is drawn with WebGL; pictures of it are only wanted with `SHOTS`.
-      ...(process.env.SHOTS ? ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] : []),
+      // The glass over a page is drawn with WebGL, which takes seconds a page without a graphics
+      // card. It is only wanted in pictures (`SHOTS`); without it the glass is a frosted panel.
+      ...(process.env.SHOTS
+        ? ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"]
+        : ["--disable-3d-apis"]),
       "--host-resolver-rules=MAP *.sunshine.test 127.0.0.1",
       `--ignore-certificate-errors-spki-list=${s.spki}`,
     ],
