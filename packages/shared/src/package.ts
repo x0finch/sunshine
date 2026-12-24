@@ -1,7 +1,7 @@
 // What an agent submits: a strategy, as three small files. The same rules run where
 // a package is submitted and in the engine, which takes nobody's word for it.
 import { z } from "zod";
-import { VENUES, type VenueId } from "./venues.ts";
+import { EXCHANGES, type ExchangeId } from "./exchange.ts";
 
 const slug = z
   .string()
@@ -31,7 +31,9 @@ export const StrategyManifest = z.strictObject({
     .max(2)
     .refine((k) => new Set(k).size === k.length, "写重了")
     .describe("What it does with keys: read the account, propose orders, both or neither."),
-  venue: z.enum(Object.keys(VENUES) as VenueId[]).describe("The exchange it reads and trades on."),
+  venue: z
+    .enum(Object.keys(EXCHANGES) as ExchangeId[])
+    .describe("The exchange it reads and trades on."),
   every: z.int().min(1).max(86_400).describe("Seconds between two calls of tick()."),
   params: z.record(key, Param).default({}),
   commands: z

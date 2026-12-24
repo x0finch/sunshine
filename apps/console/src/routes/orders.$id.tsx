@@ -1,5 +1,7 @@
 import { Mark } from "@sunshine/kit/mark";
+import { exchangeName, summaryOf, titleOfOrder } from "@sunshine/shared/exchange";
 import { label } from "@sunshine/shared/machine";
+import { priceOf } from "@sunshine/shared/summary";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { Activity, X } from "lucide-react";
@@ -46,6 +48,7 @@ function Order() {
   if (!data || !me) return <Loading title={`#${id}`} back="/orders" />;
   const { order: o, steps, signed } = data;
   const { shown } = o;
+  const summary = summaryOf(shown);
   const owner = me.role === "owner";
   const signable = SIGNABLE.includes(o.state);
   const open = signable && !signed;
@@ -73,7 +76,7 @@ function Order() {
       <Thing
         of="order"
         no={`#${o.id}`}
-        title={shown.title}
+        title={titleOfOrder(shown)}
         back="/orders"
         more={
           <>
@@ -103,7 +106,7 @@ function Order() {
           </Chip>
           <Chip dim>v{o.version.split("@")[1]}</Chip>
           <Chip dim>
-            {shown.venue}，{shown.account}
+            {exchangeName(shown.venue)}，{shown.account}
           </Chip>
           {shown.demo && <Chip warn>模拟盘</Chip>}
         </Chips>
@@ -124,15 +127,9 @@ function Order() {
         <Words>{o.why}</Words>
         <Facts
           list={[
-            shown.legs.length > 1 && [
-              `${shown.legs.length} 条腿`,
-              shown.legs.map((l) => (
-                <span key={l.side + l.name} className="block">
-                  {l.side === "buy" ? "买入" : "卖出"} {l.name} × {l.size}，{l.price}
-                </span>
-              )),
-            ],
-            ["价格", shown.price],
+            summary !== null && ["价格", priceOf(summary)],
+            summary !== null && ["方式", summary.terms.join("；")],
+            ...shown.estimate,
             ["持仓", shown.position],
             o.fill !== "" && ["成交", o.fill],
             o.note !== "" && [

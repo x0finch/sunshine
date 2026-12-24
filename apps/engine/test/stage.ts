@@ -7,8 +7,8 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { text } from "node:stream/consumers";
-import { ALGORITHMS, type VenueKey } from "@sunshine/shared/algorithms";
 import { hashOf, hex, type Bytes } from "@sunshine/shared/bytes";
+import { EXCHANGES, type ExchangeKey } from "@sunshine/shared/exchange";
 import type { SyncBody } from "@sunshine/shared/records";
 import { keyBinding, type Assertion, type Sealed } from "@sunshine/shared/requests";
 import { seal } from "@sunshine/shared/seal";
@@ -24,7 +24,7 @@ export const RP = "sunshine.test";
 export const ORIGIN = "https://console.sunshine.test";
 type Json = Record<string, any>;
 export type Files = Record<string, string>;
-const OKX = ALGORITHMS["okx-hmac-sha256"]!;
+const OKX = EXCHANGES.okx;
 
 /** A trader that does what its commands say, so a test decides when it proposes. */
 const TRADER = `
@@ -350,14 +350,13 @@ export class Stage {
    * trade key only one signed question. Returns its entry and the answer. */
   async addKey(
     role: "trade" | "read",
-    key: VenueKey = role === "trade" ? TRADE : READ,
+    key: ExchangeKey = role === "trade" ? TRADE : READ,
     name: string = role,
   ): Promise<[id: string, answer: Json]> {
     const at = iso(this.now());
     const id = crypto.randomUUID();
     const r = this.request("add_key", id, { name, role, venue: "okx", signed_at: at });
-    const asked = { method: "GET", path: "/api/v5/account/config", body: "" };
-    const value = role === "trade" ? await OKX.sign(key, at, asked) : key;
+    const value = role === "trade" ? await OKX.signQuery(OKX.buildKeyInfoQuery(), key, at) : key;
     const bound = await keyBinding({ target: id, role, venue: "okx" });
     const sealed = await this.seal(value, bound);
     return [id, await this.send(r, await this.passkey(r), sealed)];
@@ -371,13 +370,13 @@ export class Stage {
   /** What the phone makes of an order: it signs exactly what it shows. */
   async signature(
     order: Json,
-    { tamper = () => {}, key = TRADE }: { tamper?: (shown: Json) => void; key?: VenueKey } = {},
+    { tamper = () => {}, key = TRADE }: { tamper?: (shown: Json) => void; key?: ExchangeKey } = {},
   ): Promise<[request: Json, assertion: Assertion, sealed: Sealed]> {
     const shown = structuredClone(order.shown) as Json;
     tamper(shown);
     const at = iso(this.now());
     const content = await hashOf(shown);
-    const sealed = await this.seal(await OKX.sign(key, at, shown.request), content);
+    const sealed = await this.seal(await OKX.signOrder(shown.request, key, at), content);
     const r = this.request("sign_order", order.id, { hash: hex(content), signed_at: at });
     return [r, await this.passkey(r), sealed];
   }

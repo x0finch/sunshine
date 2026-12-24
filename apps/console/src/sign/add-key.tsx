@@ -1,5 +1,5 @@
 import { Input } from "@sunshine/kit/input";
-import { ALGORITHMS } from "@sunshine/shared/algorithms";
+import { EXCHANGES } from "@sunshine/shared/exchange";
 import { initial, label, step } from "@sunshine/shared/machine";
 import {
   challengeText,
@@ -10,7 +10,6 @@ import {
 } from "@sunshine/shared/requests";
 import { seal } from "@sunshine/shared/seal";
 import type { KeysPage } from "@sunshine/shared/views";
-import { VENUES } from "@sunshine/shared/venues";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { toast } from "sonner";
@@ -48,16 +47,16 @@ export function AddKey(p: { library: KeysPage; role: Role; onClose: () => void }
     setState(next.state);
     return true;
   };
-  const algorithm = ALGORITHMS[VENUES.okx.algorithm]!;
+  const exchange = EXCHANGES.okx;
   if (!library.seal_key)
     return <Sheet open onClose={onClose} title="引擎还没有连接过，不能添加密钥" />;
 
   const save = async () => {
     const key = Object.fromEntries(
-      algorithm.fields.map((f) => [f.name, (values[f.name] ?? "").trim()]),
+      exchange.keyFields.map((f) => [f.name, (values[f.name] ?? "").trim()]),
     );
     if (Object.values(key).some((v) => !v))
-      return setWhy(`${algorithm.fields.map((f) => f.label).join("、")} 都要填`);
+      return setWhy(`${exchange.keyFields.map((f) => f.label).join("、")} 都要填`);
     if (Object.values(key).some((v) => !/^[ -~]+$/.test(v)))
       return setWhy("密钥只能是英文字母、数字和符号，请重新复制");
     if (!me || !move("CONFIRM")) return;
@@ -77,11 +76,7 @@ export function AddKey(p: { library: KeysPage; role: Role; onClose: () => void }
       const { assertion, secret } = await touch(await challengeText(request), me.rp_id);
       // The engine learns whose trade key it is from one signed question, never from the key.
       const told = trade
-        ? await algorithm.sign(key, request.signed_at, {
-            method: "GET",
-            path: VENUES.okx.identity,
-            body: "",
-          })
+        ? await exchange.signQuery(exchange.buildKeyInfoQuery(), key, request.signed_at)
         : key;
       envelope = {
         request,
@@ -154,7 +149,7 @@ export function AddKey(p: { library: KeysPage; role: Role; onClose: () => void }
             set={setRole}
           />
         </div>
-        {algorithm.fields.map((f) => (
+        {exchange.keyFields.map((f) => (
           <label key={f.name} className={field}>
             {f.label}
             <Input

@@ -72,10 +72,10 @@ play("no answer and a canceled order asks for nothing", async (s) => {
 play("the emergency stop during sending looks up what may have arrived", async (s) => {
   await s.trading();
   const o = await s.buy();
-  const { venue } = s.engine;
-  const real = venue.send.bind(venue);
+  const venue = s.engine.venues.okx;
+  const real = venue.submitOrder.bind(venue);
   const [reached, go] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
-  venue.send = async (...args) => {
+  venue.submitOrder = async (...args) => {
     reached.resolve();
     await go.promise;
     return real(...args);

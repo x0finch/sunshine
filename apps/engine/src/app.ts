@@ -12,7 +12,7 @@ import { Seal } from "./seal.ts";
 import { Store } from "./store.ts";
 import type { CommandData } from "./things.ts";
 import { logger, messageOf, nameOf, NoAnswer, sleep, Tasks } from "./util.ts";
-import { Venue, type Http } from "./venue.ts";
+import { Venue, type Http, type Venues } from "./venue.ts";
 import { Versions } from "./versions.ts";
 
 const log = logger("engine");
@@ -23,7 +23,7 @@ export class Engine {
   readonly config: Config;
   readonly store: Store;
   readonly notices: Notices;
-  readonly venue: Venue;
+  readonly venues: Venues;
   readonly keys: Keys;
   readonly versions: Versions;
   readonly orders: Orders;
@@ -41,13 +41,21 @@ export class Engine {
     this.#http = http;
     this.store = new Store(join(data, "engine.db"), now);
     this.#seal = new Seal(join(data, "seal.key"));
-    this.venue = new Venue(config, http, now, this.#tasks.signal);
-    const { store, venue } = this;
+    this.venues = { okx: new Venue("okx", config, http, now, this.#tasks.signal) };
+    const { store, venues } = this;
     this.notices = new Notices(store, config);
-    this.keys = new Keys(store, this.#seal, this.notices, venue);
+    this.keys = new Keys(store, this.#seal, this.notices, venues);
     this.versions = new Versions(store, this.keys);
-    this.orders = new Orders(store, config, this.#seal, this.notices, this.keys, venue);
-    this.runs = new Runs(store, config, this.versions, this.orders, this.notices, this.keys, venue);
+    this.orders = new Orders(store, config, this.#seal, this.notices, this.keys, venues);
+    this.runs = new Runs(
+      store,
+      config,
+      this.versions,
+      this.orders,
+      this.notices,
+      this.keys,
+      venues,
+    );
     this.desk = new Desk(
       store,
       config,

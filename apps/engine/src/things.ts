@@ -5,7 +5,7 @@ import type { ShownOrder } from "@sunshine/shared/records";
 import type { Assertion, Keys, Sealed } from "@sunshine/shared/requests";
 
 export type Role = "trade" | "read";
-/** An order as a strategy writes it: okx.ts says what is in it. */
+/** An order as a strategy writes it: the exchange it is for says what is in it. */
 export type Order = Record<string, unknown>;
 export interface EndedOrder {
   id: string;

@@ -1,4 +1,6 @@
 // Strategies, versions, the link and what a restart recovers.
+import { titleOfOrder } from "@sunshine/shared/exchange";
+import type { ShownOrder } from "@sunshine/shared/records";
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { inspect } from "node:util";
@@ -250,7 +252,7 @@ play("the example strategy buys and sells with two signatures", async (s) => {
   fast["manifest.json"] = JSON.stringify({ ...JSON.parse(fast["manifest.json"]!), every: 1 });
   await s.done(s.approve(await s.submit(fast)));
   let o = await s.order("waiting");
-  expect(o.shown.title).toContain("买入 BTC 100,000 看涨");
+  expect(titleOfOrder(o.shown as ShownOrder)).toContain("买入 BTC 看涨期权，行权价 100,000");
   expect(await s.sign(o)).toMatchObject(DONE);
   const run = (): Json => s.front.record("strategy", "call-buyer");
   await s.until(() => run().own === "holding");

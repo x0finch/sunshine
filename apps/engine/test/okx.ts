@@ -4,7 +4,7 @@ import { createHmac } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { text } from "node:stream/consumers";
-import type { VenueKey } from "@sunshine/shared/algorithms";
+import type { ExchangeKey } from "@sunshine/shared/exchange";
 
 type Row = Record<string, string>;
 type Headers = IncomingMessage["headers"];
@@ -13,7 +13,7 @@ interface Answer {
   msg: string;
   data: Row[];
 }
-export const typed = (key: string, secret: string, passphrase: string): VenueKey => ({
+export const typed = (key: string, secret: string, passphrase: string): ExchangeKey => ({
   key,
   secret,
   passphrase,
@@ -53,7 +53,9 @@ export class Okx {
   orders = new Map<string, Row>();
   positions = new Map<string, number>();
   /** The account as OKX describes it: spot mode is 1. */
-  account: Row = { acctLv: "2", opAuth: "1", uid: "100", mainUid: "100" };
+  account: Row = {
+    ...{ acctLv: "2", posMode: "net_mode", opAuth: "1", uid: "100", mainUid: "100" },
+  };
   /** Equity by coin: the amount and what it is worth in dollars. */
   equity: Record<string, [amount: string, usd: string]> = { BTC: ["0.02", "2000"] };
   /** What differs from key to key: what it may do, the IPs it is bound to, its account. */
@@ -86,7 +88,7 @@ export class Okx {
     this.#server.close();
     this.#server.closeAllConnections();
   }
-  add(key: VenueKey, like: Row): void {
+  add(key: ExchangeKey, like: Row): void {
     this.known.push(key);
     this.keys[key.key!] = { ...like };
   }
@@ -180,6 +182,16 @@ export class Okx {
     }
     if (path === "/api/v5/public/instruments") {
       const named = (instId: string): Row => {
+        const live = { instId, state: "live" };
+        if (instId === "BTC-USDT-SWAP")
+          return {
+            ...{ ...live, instType: "SWAP", settleCcy: "USDT", ctVal: "0.01", ctMult: "1" },
+            ...{ ctValCcy: "BTC", lotSz: "0.01", minSz: "0.01", tickSz: "0.1" },
+          };
+        if (instId === "BTC-USDT")
+          return {
+            ...{ ...live, instType: "SPOT", lotSz: "0.00000001", minSz: "0.00001", tickSz: "0.1" },
+          };
         const [coin, , , stk, optType] = instId.split("-") as [
           string,
           string,
@@ -190,6 +202,7 @@ export class Okx {
         return {
           ...{ instId, stk, optType, state: "live", lotSz: "1", minSz: "1", tickSz: "0.0001" },
           ...{ settleCcy: this.settles || coin, ctVal: "1", ctMult: "0.01" },
+          ...{ instType: "OPTION", ctValCcy: coin },
         };
       };
       if (q.instId && q.instId === this.unknown) return no("51001", "Instrument ID doesn't exist.");
@@ -214,6 +227,7 @@ export class Okx {
       const details = Object.entries(this.equity).map(([ccy, [eq, eqUsd]]) => ({
         ccy,
         eq,
+        availBal: eq,
         eqUsd,
       }));
       return ok({ details } as unknown as Row);
@@ -251,11 +265,19 @@ export class Okx {
       msg: "",
       data: [{ sCode, sMsg }],
     });
-    if (o.tdMode !== (this.account.acctLv === "1" ? "cash" : "cross"))
+    const spot = o.instId!.split("-").length === 2;
+    const mode = this.account.acctLv!;
+    if (o.tdMode !== (mode === "1" || (spot && mode === "2") ? "cash" : "cross"))
       return refuse("51000", "tdMode error");
+    const hedged = this.account.posMode === "long_short_mode" && o.instId!.endsWith("-SWAP");
+    if (hedged !== (o.posSide !== undefined)) return refuse("51000", "posSide error");
     if (this.mode === "refuse") return refuse("51008", "Insufficient balance");
     const filled = this.mode !== "no_fill" && this.mode !== "lost_unfilled";
-    if (filled) {
+    if (filled && spot) {
+      const [coin] = o.instId!.split("-") as [string];
+      const [eq, usd] = this.equity[coin] ?? ["0", "0"];
+      this.equity[coin] = [String(Number(eq) + Number(o.sz) * (o.side === "buy" ? 1 : -1)), usd];
+    } else if (filled) {
       const change = Number(o.sz) * (o.side === "buy" ? 1 : -1);
       this.positions.set(o.instId!, (this.positions.get(o.instId!) ?? 0) + change);
     }

@@ -1,18 +1,31 @@
 // An order from proposal to the venue's last word. The first nine are the protections of the model
 // checked in TLA+: take one away and money is lost.
 import { expect, test } from "bun:test";
-import type { VenueRequest } from "@sunshine/shared/records";
+import { EXCHANGES, summaryOf } from "@sunshine/shared/exchange";
+import type { ShownOrder } from "@sunshine/shared/records";
+import { priceOf, titleOf } from "@sunshine/shared/summary";
 import { Config } from "../src/config.ts";
 import { Venue } from "../src/venue.ts";
+import { TRADE } from "./okx.ts";
 import { INSTRUMENT, play, Stage, temporary } from "./stage.ts";
 
 type Json = Record<string, any>;
 const bodyOf = (o: Json): Json => JSON.parse(o.shown.request.body) as Json;
+/** What the phone reads out of the request, and what the engine adds to it. */
+const read = (o: Json): string[] => {
+  const s = summaryOf(o.shown as ShownOrder)!;
+  return [titleOf(s), priceOf(s), ...o.shown.estimate.map((e: string[]) => e.join(" "))];
+};
 
 play("what the owner signed is sent once and fills", async (s) => {
   await s.trading();
   let o = await s.buy();
-  expect(o.shown.price).toStartWith("每 BTC 不高于 0.05 BTC，合计不超过 0.0005 BTC");
+  expect(read(o).slice(1)).toEqual([
+    "每 BTC 不高于 0.05 BTC",
+    "折合 0.01 BTC",
+    "合计 不超过 0.0005 BTC，不含手续费",
+  ]);
+  await s.told("每 BTC 不高于 0.05 BTC，折合 0.01 BTC，合计 不超过 0.0005 BTC");
   expect(bodyOf(o).px).toBe("0.05");
   expect(await s.sign(o)).toMatchObject({ ok: true });
   o = await s.order("filled");
@@ -65,9 +78,9 @@ for (const arrived of [true, false])
     await s.trading();
     const o = await s.buy();
     const reached = Promise.withResolvers<void>();
-    const { venue } = s.engine;
-    const real = venue.send.bind(venue);
-    venue.send = async (...args) => {
+    const venue = s.engine.venues.okx;
+    const real = venue.submitOrder.bind(venue);
+    venue.submitOrder = async (...args) => {
       if (arrived) await real(...args);
       reached.resolve();
       return new Promise(() => {});
@@ -219,9 +232,14 @@ test("live an order goes to the real exchange and not to demo trading", async ()
   const config = new Config({ ...given, demo: false });
   const at = new Date();
   const stop = new AbortController().signal;
-  const venue = new Venue(config, http, () => at, stop);
-  const request: VenueRequest = { method: "POST", path: "/api/v5/trade/order", body: "{}" };
-  await venue.send(request, {}, at.toISOString());
+  const venue = new Venue("okx", config, http, () => at, stop);
+  const url = "https://www.okx.com/api/v5/trade/order";
+  const order = { method: "POST", url, body: "{}" } as const;
+  const signed = await EXCHANGES.okx.signOrder(order, TRADE, at.toISOString());
+  await venue.submitOrder(signed);
+  const elsewhere = { ...signed, url: url.replace("okx", "0kx") };
+  await expect(venue.submitOrder(elsewhere)).rejects.toThrow("is not okx");
+  expect(seen).toHaveLength(1);
   const headers = seen[0]![1].headers as Record<string, string>;
   expect(seen[0]![0]).toBe("https://www.okx.com/api/v5/trade/order");
   expect(Object.keys(headers).map((h) => h.toLowerCase())).not.toContain("x-simulated-trading");
@@ -235,12 +253,17 @@ const opening = (order: Json): string =>
 
 for (const [what, why, order, change] of [
   ["a price off the tick", "0.0001 的倍数", { price: "0.05005" }],
-  ["another coin", "只支持币本位期权", {}, (s: Stage) => void (s.okx.settles = "USDC")],
+  [
+    "another coin than its name says",
+    "和名字对不上",
+    {},
+    (s: Stage) => void (s.okx.settles = "USDC"),
+  ],
   ["a contract OKX does not have", "OKX 没有", {}, (s: Stage) => void (s.okx.unknown = INSTRUMENT)],
   ["half a contract", "数量要是 1 的倍数", { size: "1.5" }],
   ["no size", "size 要大于 0", { size: "0" }],
   ["a size that is no number", "size 不是数字", { size: "一张" }],
-  ["something that is no option", "只支持期权", { instrument: "BTC-USDT" }],
+  ["something that is no product", "看不懂这个产品", { instrument: "BTC-USD-SPREAD" }],
   ["a side that is none", "side 只能是", { side: "constructor" }],
   ["a field too many", "订单要正好有", { tdMode: "isolated" }],
   ["more than one leg", "一次只能提一条", { legs: [] }],
@@ -261,7 +284,7 @@ for (const right of ["C", "P"])
       await s.command("try", opening({ side: "sell", instrument: option(right) }));
       const o = await s.order("waiting");
       expect(o.why).toBe("测试");
-      expect(o.shown.price).toStartWith("每 BTC 不低于 0.05 BTC，合计不少于 0.0005 BTC");
+      expect(read(o)[0]).toContain(right === "C" ? "卖出 BTC 看涨期权" : "卖出 BTC 看跌期权");
       expect(await s.sign(o)).toMatchObject({ ok: true });
       await s.order("filled");
       expect(s.okx.positions.get(option(right))).toBe(-1);
@@ -277,4 +300,51 @@ play("an answer of OKX that cannot be read proposes nothing and hurts no strateg
   s.okx.broken = false;
   expect((await s.buy()).state).toBe("waiting");
   expect(s.trader.report.starts).toBe(1);
+});
+
+const wanted = (kind: string, order: Json): string =>
+  `ctx.propose("${kind}", ${JSON.stringify(order)}, "测试", 10)`;
+const SWAP = { instrument: "BTC-USDT-SWAP", size: "2", price: "100000" };
+
+play("a swap is opened and closed, and closing only reduces", async (s) => {
+  await s.trading();
+  await s.command("try", wanted("open", { ...SWAP, side: "sell" }));
+  let o = await s.order("waiting");
+  expect(read(o)[0]).toBe("卖出 BTC/USDT 永续合约，2 张");
+  expect(await s.sign(o)).toMatchObject({ ok: true });
+  await s.order("filled");
+  expect(s.okx.positions.get(SWAP.instrument)).toBe(-2);
+  await s.command("try", wanted("close", { ...SWAP, side: "buy", size: "3" }));
+  await s.logged("超过了现在的持仓（-2）");
+  await s.command("try", wanted("close", { ...SWAP, side: "buy" }));
+  o = await s.order("waiting");
+  expect(bodyOf(o).reduceOnly).toBe(true);
+  expect(o.shown.position).toBe("-2 → 0");
+  expect(await s.sign(o)).toMatchObject({ ok: true });
+  expect((await s.order("filled")).fill).toBe("均价 100000 USDT");
+  expect(s.okx.positions.get(SWAP.instrument)).toBe(0);
+});
+
+play("where long and short are held side by side, an order says which it is", async (s) => {
+  s.okx.account.posMode = "long_short_mode";
+  await s.trading();
+  await s.command("try", wanted("open", { ...SWAP, side: "sell" }));
+  const o = await s.order("waiting");
+  expect(bodyOf(o)).toMatchObject({ side: "sell", posSide: "short" });
+  expect(await s.sign(o)).toMatchObject({ ok: true });
+  await s.order("filled");
+});
+
+play("of a coin no more is sold than there is", async (s) => {
+  await s.trading();
+  const spot = { instrument: "BTC-USDT", side: "sell", price: "100000" };
+  await s.command("try", wanted("close", { ...spot, size: "0.03" }));
+  await s.logged("超过了现在的持仓（0.02）");
+  await s.command("try", wanted("close", { ...spot, size: "0.01" }));
+  const o = await s.order("waiting");
+  expect(o.shown.position).toBe("0.02 → 0.01");
+  expect(bodyOf(o).tdMode).toBe("cash");
+  expect(await s.sign(o)).toMatchObject({ ok: true });
+  await s.order("filled");
+  expect(s.okx.equity.BTC![0]).toBe("0.01");
 });

@@ -25,7 +25,8 @@ The plan and what is still open are in issue #108.
    it by the page a human typed them on. An agent never enters, reads or replaces a key. `.env` stays in
    `.gitignore`.
 3. **A human signs every trade.** There is no exception and no setting for one. The phone signs
-   the exact request; the engine checks that it equals the proposal, records it, then sends it
+   the exact request, and what it shows of the order it reads out of that request itself: with a
+   field in it that it does not know, it does not sign. The engine checks that it equals the proposal, records it, then sends it
    once. No answer from the venue never causes a resend: the engine looks the
    order up, and asks for a new signature only once the old request can no longer be accepted
    and the order is not there. A strategy never calls a trading client; it proposes.
@@ -96,6 +97,7 @@ apps/console/    the console: TanStack Start built to static files, no server fu
   src/sign/      where a trade key is typed, opened and used; it never leaves the phone unlocked
 apps/engine/     the engine, on Bun
   src/           app.ts puts it together; orders.ts, okx.ts and venue.ts are the path of an order
+    exchange.ts  what the engine asks of an exchange; okx.ts is the only one so far
     confine.sh   the kernel's confinement of package code; inside.ts runs in there with it
   packages/      four strategies an agent could have written
 apps/e2e/        the whole system locally (`stack`) and the drills in a browser (`test`)
@@ -121,7 +123,10 @@ are submitted and approved like any other.
   restates an internal function or a mock's own wiring.
 - A strategy is independent: it keeps its own memory and state and decides by itself. What it
   holds and earns is shown as its own report; what a close may trade comes from the venue.
-- `okx.ts` alone knows how OKX writes things, and `venue.ts` alone talks to it. How each answer of
+- The two files `okx.ts` alone know how OKX writes things, and `venue.ts` alone talks to it: in
+  `packages/shared` what the phone needs too (reading a request out, signing it), in the engine the
+  rest. They say what a request or an answer means; `orders.ts` decides what follows, the same for
+  every exchange. What is written for each product, and how it reads, is kept in tests. How each answer of
   OKX is read is tested against answers it really gave or documents (`test/answers/`); one that was
   read wrongly is added there with its fix.
 - Only a human lifts an emergency stop.

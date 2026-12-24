@@ -1,9 +1,15 @@
-// The one door to the exchange: it reads what may be read and sends what the phone signed.
-import { ALGORITHMS, type VenueKey } from "@sunshine/shared/algorithms";
-import type { VenueRequest } from "@sunshine/shared/records";
-import { VENUES } from "@sunshine/shared/venues";
+// The one door to an exchange: it reads what may be read and sends what the phone signed.
+import type {
+  ExchangeId,
+  ExchangeKey,
+  Query,
+  Signed,
+  SignedOrderRequest,
+  SignedQuery,
+} from "@sunshine/shared/exchange";
+import { urlOf } from "@sunshine/shared/urls";
 import type { Config } from "./config.ts";
-import { HOST, WINDOW, type Answer, type Where } from "./okx.ts";
+import { exchanges, type Exchange } from "./exchange.ts";
 import { iso, nameOf, NoAnswer, Refused } from "./util.ts";
 
 export type Http = (url: string, init?: BunFetchRequestInit) => Promise<Response>;
@@ -19,13 +25,16 @@ const under = (path: string, places: readonly string[]): boolean =>
   places.some((p) => path === p || path.startsWith(`${p}/`));
 
 export class Venue {
-  readonly algorithm = ALGORITHMS[VENUES.okx.algorithm]!;
+  readonly id: ExchangeId;
+  readonly exchange: Exchange;
   readonly #config: Config;
   readonly #http: Http;
   readonly #now: () => Date;
   readonly #stop: AbortSignal;
 
-  constructor(config: Config, http: Http, now: () => Date, stop: AbortSignal) {
+  constructor(id: ExchangeId, config: Config, http: Http, now: () => Date, stop: AbortSignal) {
+    this.id = id;
+    this.exchange = exchanges[id];
     this.#config = config;
     this.#http = http;
     this.#now = now;
@@ -34,62 +43,62 @@ export class Venue {
 
   /** Whether a path is read with a key: its answer is about the owner's account. */
   isPrivate(path: string): boolean {
-    return under(path, VENUES.okx.private);
+    return under(path, this.exchange.privatePaths);
   }
 
   /** A GET of what may be read; what is private with this read-only key. */
-  async read({ path, query }: Where, key: VenueKey | null): Promise<Answer> {
+  async fetchQuery(query: Query, key: ExchangeKey | null): Promise<unknown> {
+    const { path } = query;
+    const { hosts, publicPaths } = this.exchange;
     const own = this.isPrivate(path);
-    if (!own && !under(path, VENUES.okx.public))
-      throw new Refused(`reading ${path} is not allowed`);
-    const words = new URLSearchParams(
-      Object.entries(query).map(([k, v]) => [k, String(v)]),
-    ).toString();
-    const full = words ? `${path}?${words}` : path;
-    if (!own) return this.fetch(full, {});
+    if (!own && !under(path, publicPaths)) throw new Refused(`reading ${path} is not allowed`);
+    if (!own) return this.#exchange({ url: urlOf(hosts, query), headers: {} });
     if (key === null) throw new Refused(`no read-only key to read ${path} with`);
-    const asked = { method: "GET", path: full, body: "" };
-    return this.fetch(full, await this.algorithm.sign(key, iso(this.#now()), asked));
+    return this.fetchSigned(await this.exchange.signQuery(query, key, iso(this.#now())));
   }
 
-  fetch(full: string, signed: Record<string, string>): Promise<Answer> {
-    return this.#exchange(full, { headers: signed });
-  }
-
-  async #exchange(full: string, how: BunFetchRequestInit): Promise<Answer> {
-    const headers = {
-      ...AGENT,
-      ...(how.headers as Record<string, string>),
-      ...(this.#config.demo ? this.algorithm.demo : {}),
-    };
-    try {
-      const r = await this.#http((this.#config.venueUrls.okx ?? HOST) + full, {
-        ...how,
-        headers,
-        redirect: "manual",
-        signal: AbortSignal.any([this.#stop, AbortSignal.timeout(SECONDS * 1000)]),
-      });
-      if (r.status >= 500) throw new NoAnswer(`${r.status} from okx`);
-      return (await r.json()) as Answer;
-    } catch (e) {
-      if (e instanceof NoAnswer) throw e;
-      throw new NoAnswer(`${nameOf(e)} from okx`);
-    }
+  fetchSigned({ url, headers }: SignedQuery): Promise<unknown> {
+    return this.#exchange({ url, headers });
   }
 
   /** Sends what the phone signed, once. Raises NoAnswer when it may have arrived. */
-  send(request: VenueRequest, signed: Record<string, string>, at: string): Promise<Answer> {
-    return this.#exchange(request.path, {
-      method: "POST",
-      body: request.body,
-      headers: {
-        "content-type": "application/json",
-        ...signed,
-        ...this.algorithm.deadline(at, WINDOW),
-      },
-      // A connection of its own: on a used one that the venue just closed, a client may send again
-      // by itself.
-      keepalive: false,
-    });
+  submitOrder({ method, url, headers, body }: SignedOrderRequest): Promise<unknown> {
+    // A connection of its own: on a used one that the exchange just closed, a client may send again
+    // by itself.
+    const how = { method, body, keepalive: false };
+    return this.#exchange(
+      { url, headers: { "content-type": "application/json", ...headers } },
+      how,
+    );
+  }
+
+  /** Nothing goes anywhere but to the exchange's own hosts; a rehearsal has a stand-in for them. */
+  #where(url: string): string {
+    const { origin } = new URL(url);
+    if (!Object.values(this.exchange.hosts).includes(origin))
+      throw new Refused(`${origin} is not ${this.id}`);
+    return (this.#config.venueUrls[this.id] ?? origin) + url.slice(origin.length);
+  }
+
+  async #exchange({ url, headers }: Signed, how: BunFetchRequestInit = {}): Promise<unknown> {
+    const where = this.#where(url);
+    try {
+      const r = await this.#http(where, {
+        ...how,
+        headers: {
+          ...AGENT,
+          ...headers,
+          ...(this.#config.demo ? this.exchange.demoHeaders : {}),
+        },
+        redirect: "manual",
+        signal: AbortSignal.any([this.#stop, AbortSignal.timeout(SECONDS * 1000)]),
+      });
+      if (r.status >= 500) throw new NoAnswer(`${r.status} from ${this.id}`);
+      return await r.json();
+    } catch (e) {
+      if (e instanceof NoAnswer) throw e;
+      throw new NoAnswer(`${nameOf(e)} from ${this.id}`);
+    }
   }
 }
+export type Venues = Record<ExchangeId, Venue>;

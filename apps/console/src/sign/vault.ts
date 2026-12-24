@@ -1,8 +1,8 @@
 // A trade key is stored locked under a secret that only the administrator's passkey gives out.
 // A passkey kept in iCloud Keychain or Google Password Manager gives the same secret on each of
 // the person's devices, so a new phone opens the key and the server that stores it never can.
-import type { VenueKey } from "@sunshine/shared/algorithms";
 import { fromBase64Url, toBase64Url, utf8 } from "@sunshine/shared/bytes";
+import type { ExchangeKey } from "@sunshine/shared/exchange";
 import type { Assertion, Locked } from "@sunshine/shared/requests";
 import { stretch } from "@sunshine/shared/seal";
 import { startAuthentication } from "@simplewebauthn/browser";
@@ -50,7 +50,7 @@ const purpose = (id: string) => `sunshine trade key ${id}`;
 
 export async function lock(
   id: string,
-  key: VenueKey,
+  key: ExchangeKey,
   secret: ArrayBuffer | null,
   credential: string,
 ): Promise<Locked> {
@@ -64,12 +64,16 @@ export async function lock(
   return { credential, iv: toBase64Url(iv), data: toBase64Url(new Uint8Array(data)) };
 }
 
-export async function open(id: string, k: Locked, secret: ArrayBuffer | null): Promise<VenueKey> {
+export async function open(
+  id: string,
+  k: Locked,
+  secret: ArrayBuffer | null,
+): Promise<ExchangeKey> {
   if (secret === null) throw new NoPrf();
   const plain = await crypto.subtle.decrypt(
     { name: "AES-GCM", iv: fromBase64Url(k.iv), additionalData: utf8(id) },
     await stretch(secret, purpose(id), ["decrypt"]),
     fromBase64Url(k.data),
   );
-  return JSON.parse(new TextDecoder().decode(plain)) as VenueKey;
+  return JSON.parse(new TextDecoder().decode(plain)) as ExchangeKey;
 }

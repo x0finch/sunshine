@@ -1,3 +1,4 @@
+import { titleOfOrder } from "@sunshine/shared/exchange";
 import { label } from "@sunshine/shared/machine";
 import type { OrderRecord } from "@sunshine/shared/records";
 import type { Board } from "@sunshine/shared/views";
@@ -16,7 +17,7 @@ export function OrderRow(p: { order: OrderRecord; name?: string; signed: boolean
       to={`/orders/${o.id}`}
       dim={done}
       of="order"
-      title={o.shown.title}
+      title={titleOfOrder(o.shown)}
       under={
         <Parts>
           <span>#{o.id}</span>
