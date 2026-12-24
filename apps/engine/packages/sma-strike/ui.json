@@ -1,0 +1,72 @@
+{
+  "root": "page",
+  "elements": {
+    "page": { "type": "Stack", "children": ["funds", "halted", "position", "now", "settings"] },
+    "funds": { "type": "Funds", "props": { "metric": "funds", "coin": "BTC" } },
+    "halted": {
+      "type": "Section",
+      "props": { "title": "停手" },
+      "children": ["halt", "clear"],
+      "visible": { "$state": "/report/halted", "eq": "yes" }
+    },
+    "halt": { "type": "Alert", "props": { "text": { "$state": "/report/halt" } } },
+    "clear": { "type": "Button", "props": { "command": "clear_halt" } },
+    "position": {
+      "type": "Section",
+      "props": { "title": "持仓" },
+      "children": ["held", "closing", "close"]
+    },
+    "held": {
+      "type": "Table",
+      "props": {
+        "columns": ["合约", "张数", "开仓均价", "标记价", "浮动盈亏 BTC", "剩余"],
+        "rows": { "$state": "/report/position" }
+      }
+    },
+    "closing": {
+      "type": "Status",
+      "props": { "label": "平仓", "value": { "$state": "/report/closing" } }
+    },
+    "close": {
+      "type": "Row",
+      "children": ["buy_back"],
+      "visible": { "$state": "/own", "eq": "holding" }
+    },
+    "buy_back": { "type": "Button", "props": { "command": "close_now" } },
+    "now": {
+      "type": "Section",
+      "props": { "title": "行情和决策" },
+      "children": ["figures", "decision"]
+    },
+    "figures": { "type": "Row", "children": ["spot", "average", "distance"] },
+    "spot": {
+      "type": "Metric",
+      "props": { "label": "BTC 价格", "value": { "$state": "/report/price" } }
+    },
+    "average": {
+      "type": "Metric",
+      "props": { "label": "30 天均线", "value": { "$state": "/report/average" } }
+    },
+    "distance": {
+      "type": "Metric",
+      "props": { "label": "离行权价", "value": { "$state": "/report/distance" } }
+    },
+    "decision": {
+      "type": "Status",
+      "props": { "label": "最近决策", "value": { "$state": "/report/decision" } }
+    },
+    "settings": {
+      "type": "Section",
+      "props": { "title": "参数" },
+      "children": ["p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8"]
+    },
+    "p1": { "type": "Setting", "props": { "param": "leverage" } },
+    "p2": { "type": "Setting", "props": { "param": "target_days" } },
+    "p3": { "type": "Setting", "props": { "param": "min_days" } },
+    "p4": { "type": "Setting", "props": { "param": "max_days" } },
+    "p5": { "type": "Setting", "props": { "param": "max_spread" } },
+    "p6": { "type": "Setting", "props": { "param": "emergency_loss" } },
+    "p7": { "type": "Setting", "props": { "param": "max_daily_loss" } },
+    "p8": { "type": "Setting", "props": { "param": "window" } }
+  }
+}
