@@ -7,7 +7,6 @@
     "./*": "./src/*.ts"
   },
   "scripts": {
-    "schemas": "node src/write-schemas.ts",
     "test": "vp test",
     "typecheck": "tsc --noEmit"
   },

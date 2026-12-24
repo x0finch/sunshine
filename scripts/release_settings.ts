@@ -1,0 +1,48 @@
+// Says everything wrong with the release's settings at once, before anything is deployed. Prints
+// names and reasons, never a value.
+import { appendFileSync } from "node:fs";
+
+const { env } = process;
+const problems: string[] = [];
+const need = (name: string): string => {
+  const value = (env[name] ?? "").trim();
+  if (!value) problems.push(`${name} 没有设置`);
+  return value;
+};
+
+for (const name of [
+  "CLOUDFLARE_API_TOKEN",
+  "CLOUDFLARE_ACCOUNT_ID",
+  "FLY_API_TOKEN",
+  "TELEGRAM_TOKEN",
+  "TELEGRAM_CHAT",
+  "SETUP_CODE",
+])
+  need(name);
+const token = need("ENGINE_TOKEN");
+if (token && token.length < 32) problems.push("ENGINE_TOKEN 太短，用 openssl rand -hex 32 生成");
+const host = need("CONSOLE_HOST");
+if (host && !/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(host))
+  problems.push("CONSOLE_HOST 要是一个主机名，例如 sunshine.example.com，不带 https://");
+
+const keys = env.OWNER_KEYS ?? "[]";
+const wanted = ["credential_id", "spki"];
+try {
+  const found: unknown = JSON.parse(keys);
+  for (const item of Array.isArray(found) ? found : [found]) {
+    const o = (item ?? {}) as Record<string, unknown>;
+    if (Object.keys(o).sort().join() !== wanted.join() || !Object.values(o).every(Boolean))
+      problems.push(`OWNER_KEYS 要正好有这几项：${wanted.join("、")}`);
+  }
+} catch {
+  problems.push("OWNER_KEYS 不是 JSON");
+}
+if (keys.includes("\n")) problems.push("OWNER_KEYS 要写在一行里");
+
+for (const p of problems) console.log(`::error::${p}`);
+if (problems.length && env.GITHUB_STEP_SUMMARY)
+  appendFileSync(
+    env.GITHUB_STEP_SUMMARY,
+    `## 还没部署：设置不全\n${problems.map((p) => `- ${p}\n`).join("")}`,
+  );
+process.exitCode = problems.length ? 1 : 0;

@@ -30,7 +30,7 @@ export function LiquidBar<T extends string>(p: {
   };
 
   useLayoutEffect(() => {
-    const it = new Lens("large", (at, up, speed) => {
+    const it = new Lens((at, up, speed) => {
       const el = drop.current;
       if (!el || !bar.current) return;
       const { item } = measure();

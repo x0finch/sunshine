@@ -1,5 +1,5 @@
 // The machines the back end owns, on the real database.
-import { MACHINES } from "@sunshine/shared/machine";
+import { MACHINES, type MachineName } from "@sunshine/shared/machine";
 import type { Board, People } from "@sunshine/shared/views";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import { move, sweep } from "../src/state.ts";
@@ -182,7 +182,9 @@ it("in use, each of them takes every turn it has", async () => {
   // A message takes its turns in tell.test.ts.
   const used = Object.keys(PUT).filter((name) => name !== "notice");
   const defined = used.flatMap((name) =>
-    MACHINES[name]!.transitions.flatMap((t) => t.from.map((from) => `${name} ${from} ${t.on}`)),
+    MACHINES[name as MachineName].transitions.flatMap((t) =>
+      t.from.map((from) => `${name} ${from} ${t.on}`),
+    ),
   );
   expect(defined.filter((t) => !made.has(t))).toEqual([]);
 });

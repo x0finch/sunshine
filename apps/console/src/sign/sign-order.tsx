@@ -14,8 +14,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, clockAhead, lockedKey, readOrder, send, useMe } from "@/api";
 import { Do, Sheet, Why } from "@/parts/sheet";
 import { left } from "@/words";
-import { ALGORITHMS } from "./algorithms";
-import { seal } from "./seal";
+import { ALGORITHMS } from "@sunshine/shared/algorithms";
+import { seal } from "@sunshine/shared/seal";
 import { open as unlock, touch } from "./vault";
 
 const TOO_LATE = "这张单快过期了，不能再签名";

@@ -17,7 +17,7 @@ column in the middle.
 - **A sheet** (`Sheet`) is the one way to ask something or to show more of the page: glass from the
   lower edge, pulled down to close. Signing, keys, versions and logs come up in it. A page that shows
   one or leaves it out wraps it in `Sheets`, so that it goes down before it is gone.
-- **What slides under a finger** (`liquid/`: the bar, a switch) is a drop that rises when held. Its
+- **What slides under a finger** (`liquid/`: the bar) is a drop that rises when held. Its
   springs are UiUi's, at four fifths of their time; change them there and nowhere else.
 - **Adding** is a round button level with the bar and apart from it (`Beside`).
 - **What is wrong with the whole**, such as an emergency stop, stands where the main action would

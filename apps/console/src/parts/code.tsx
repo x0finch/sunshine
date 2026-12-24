@@ -122,7 +122,7 @@ export function Code(p: { files: Files; before: Files | null }) {
         .sort(
           (a, b) =>
             Number(a.state === "same") - Number(b.state === "same") ||
-            Number(b.path.endsWith(".py")) - Number(a.path.endsWith(".py")),
+            Number(b.path.endsWith(".ts")) - Number(a.path.endsWith(".ts")),
         ),
     [p.files, p.before],
   );

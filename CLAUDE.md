@@ -1,6 +1,6 @@
 # Sunshine
 
-A light trading platform that strategies extend; they may use NautilusTrader. Strategies carry their own
+A light trading platform that strategies extend, all of it in TypeScript. Strategies carry their own
 states, parameters, commands and pages; the platform only hosts them. The owner signs every
 trade on their phone and the engine sends it; neither can trade without the other. The old app
 (`sunshine-live`, its built-in seller and the validation app) lives on the `main` branch and
@@ -15,8 +15,8 @@ The plan and what is still open are in issue #108.
 
 ## Hard rules (override everything else)
 
-1. **Never modify framework source.** NautilusTrader is installed from the package index
-   at a pinned version. All extensions live in this repository.
+1. **TypeScript only.** No Python, by the owner's decision: not in an app, a package, a script or a
+   workflow. A dependency is installed at the version in `bun.lock` and its source is never modified.
 2. **Never touch secrets.** Do not read, print or commit API keys or passphrases. A trade key
    is opened only on the owner's phone. It is stored locked under a secret that only the owner's
    passkey gives out (the passkey syncs through iCloud Keychain or Google's), so Cloudflare keeps
@@ -49,16 +49,14 @@ The plan and what is still open are in issue #108.
    Package code runs only after the owner has approved that exact
    version. Every release needs a human's approval of the GitHub environment `release`; an agent
    never approves one.
-6. **Follow the official docs, not memory.** Read the docs for the pinned version first
-   (index: https://nautilustrader.io/llms.txt). The installed `.pyi` stubs are the ground
-   truth for signatures. The 1.x API (`TradingNode`, `on_quote_tick`, …) does not apply.
+6. **Follow the official docs, not memory.** Read the docs of the installed version first. The
+   installed `.d.ts` files are the ground truth for signatures.
 7. **No merge with failing tests.** Never skip, delete or loosen a test to get green.
 8. **Stop and ask when unsure.** List every assumption in the pull request description.
 9. **No hard-coded contract numbers.** Multiplier, minimum size and price tick come from
    the venue's instrument definition.
 10. **Reuse before you build.** Before writing any component, check what already exists,
-    in this order: the pinned NautilusTrader version (the installed `.pyi` stubs are the
-    truth, then the docs), then a mature, maintained library. Build your own only when
+    in this order: Bun and the web platform, then a mature, maintained library. Build your own only when
     nothing fits, and say in the pull request what you checked and why it did not fit.
     Never claim something is "best practice" without a source; say when the docs are
     silent.
@@ -94,14 +92,14 @@ The plan and what is still open are in issue #108.
 apps/api/        the whole back end: Hono on Workers, D1, sign-in, roles, MCP
 apps/console/    the console: TanStack Start built to static files, no server functions
   src/sign/      where a trade key is typed, opened and used; it never leaves the phone unlocked
-apps/engine/     the engine; every Python command runs here
-  src/engine/    app.py puts it together; orders.py and venue.py are the path of an order
-    confine.py   the kernel's confinement of package code; inside.py runs in there with it
-  packages/      packages an agent could have written: a venue and three strategies
+apps/engine/     the engine, on Bun
+  src/           app.ts puts it together; orders.ts and venue.ts are the path of an order
+    confine.sh   the kernel's confinement of package code; inside.ts runs in there with it
+  packages/      packages an agent could have written: a venue and four strategies
 apps/e2e/        the whole system locally (`stack`) and the drills in a browser (`test`)
 packages/shared/ what the TypeScript apps share: machines, requests, packages, records
 packages/kit/    shadcn/ui components and the theme
-contracts/       what all of them must agree on: state machines, the manifest's schema
+contracts/       what all of them must agree on: state machines
 ```
 
 A strategy or venue is never added to the platform's code. An agent submits it over MCP (the tool
@@ -113,7 +111,7 @@ are submitted and approved like any other.
 ## Design rules
 
 - The platform holds no strategy logic. Anything of its own that can be tested without
-  starting the framework must be.
+  starting the engine must be.
 - Test behaviour, not units for their own sake. A test drives the code from the outside
   the way production does and asserts what an outsider can observe (an order, a receipt,
   a message, what a restart recovers), and is named for that behaviour. Fakes stand in
@@ -133,42 +131,21 @@ are submitted and approved like any other.
   real.
 - One engine, on one machine.
 
-## What the framework already provides
-
-Checked against the installed `2.0.0rc9` stubs. Look here before building anything similar.
-
-| Need | Already in NautilusTrader | Documented? |
-|---|---|---|
-| Strategies chosen by configuration | `trading.ImportableStrategyConfig`, `LiveNode.add_strategy_from_config` | no |
-| Adding or stopping strategies at runtime | `trading.Controller`, `LiveNodeBuilder.with_controller` | no |
-| Backtests | `backtest.BacktestEngine`, option fee models | yes |
-| Account equity and floating profit, computed | `Portfolio.equity`, `Portfolio.unrealized_pnls` (balance plus positions at mark; not the venue's own figure) | yes |
-| Strategy state across restarts | `on_save` / `on_load` with `with_save_state`; needs a cache database (Redis with TLS, or Postgres without), so a confined hosted strategy keeps its book through its warden instead | yes |
-
-Undocumented parts of a pre-release may be incomplete: prove them with a small experiment
-before a design depends on them.
-
 ## Commands
 
-```
-uv sync                             install pinned dependencies
-uv run pytest -q                    tests; as root they confine package code as in production
-uv run ruff check .                 lint
-uv run ruff format .                format
-uv run mypy                         types
-uv run python -m engine             run the engine (settings: src/engine/config.py)
-```
-
-The TypeScript side runs from the repository root with Node 26 and pnpm, on the Vite+
-toolchain (`vp`: Vite 8, Rolldown, Vitest, Oxlint, Oxfmt). TypeScript 7 checks types;
-Node runs `.ts` files directly, so only erasable syntax is allowed.
+Everything runs from the repository root. Bun installs, and runs the engine and its tests; the rest
+is on the Vite+ toolchain (`vp`: Vite 8, Rolldown, Vitest, Oxlint, Oxfmt) with Node 26. TypeScript 7
+checks types; Bun and Node run `.ts` files directly, so only erasable syntax is allowed.
 
 ```
-pnpm install                                   install
-pnpm exec vp check                             format, lint, types (`--fix` to fix)
-pnpm --filter @sunshine/api test               the back end, on the real Workers runtime
-pnpm --filter @sunshine/e2e stack              everything locally, with a stand-in for OKX
-pnpm --filter @sunshine/e2e test [file]        the drills in a browser, as root; scripts/drills_for.ts names
+bun install                                    install
+bunx vp check                                  format, lint, types (`--fix` to fix)
+bun run --filter @sunshine/engine test         the engine; as root it confines package code as in
+                                               production
+bun run --filter @sunshine/shared test         what the apps share, and that every machine is whole
+bun run --filter @sunshine/api test            the back end, on the real Workers runtime
+bun run --filter @sunshine/e2e stack           everything locally, with a stand-in for OKX
+bun run --filter @sunshine/e2e test [file]     the drills in a browser, as root; scripts/drills_for.ts names
                                                those a change needs. No pull request runs them in
                                                CI, by the owner's decision; a release runs all
 ```

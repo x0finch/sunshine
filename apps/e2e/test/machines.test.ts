@@ -1,5 +1,5 @@
 // The two machines that live in a page: every state they can be in is brought about and looked at.
-import { MACHINES } from "@sunshine/shared/machine";
+import { MACHINES, type MachineName } from "@sunshine/shared/machine";
 import { expect, it } from "vite-plus/test";
 import { drill } from "../src/drill.ts";
 import { CONSOLE } from "../src/stack.ts";
@@ -140,5 +140,5 @@ it("an order that runs out while it is read can no longer be signed", async () =
 
 it("no state was left out", () => {
   for (const [name, states] of Object.entries(seen))
-    expect([...states].sort()).toEqual(Object.keys(MACHINES[name]!.states).sort());
+    expect([...states].sort()).toEqual(Object.keys(MACHINES[name as MachineName].states).sort());
 });

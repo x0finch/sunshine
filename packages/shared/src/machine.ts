@@ -12,9 +12,11 @@ import request from "../../../contracts/machines/request.json" with { type: "jso
 import signing_page from "../../../contracts/machines/signing_page.json" with { type: "json" };
 import strategy_health from "../../../contracts/machines/strategy_health.json" with { type: "json" };
 import strategy_run from "../../../contracts/machines/strategy_run.json" with { type: "json" };
+import upload from "../../../contracts/machines/upload.json" with { type: "json" };
 import viewer from "../../../contracts/machines/viewer.json" with { type: "json" };
 
 export interface Machine {
+  owner: string;
   initial: string;
   states: Record<string, { label: string; meaning: string; final?: boolean }>;
   events: Record<string, string>;
@@ -36,8 +38,9 @@ export const MACHINES = {
   signing_page,
   strategy_health,
   strategy_run,
+  upload,
   viewer,
-} as Record<string, Machine>;
+} as Record<MachineName, Machine>;
 
 export type MachineName =
   | "agent"
@@ -54,13 +57,14 @@ export type MachineName =
   | "signing_page"
   | "strategy_health"
   | "strategy_run"
+  | "upload"
   | "viewer";
 
-export const initial = (machine: MachineName): string => MACHINES[machine]!.initial;
+export const initial = (machine: MachineName): string => MACHINES[machine].initial;
 
 /** The word a human reads for a state. */
 export const label = (machine: MachineName, state: string): string =>
-  MACHINES[machine]!.states[state]?.label ?? state;
+  MACHINES[machine].states[state]?.label ?? state;
 
 /** Where an event leads, and the effects to run once that is stored; null when it changes nothing. */
 export function step(
@@ -69,7 +73,7 @@ export function step(
   event: string,
   guards: Record<string, boolean> = {},
 ): { state: string; effects: string[] } | null {
-  const m = MACHINES[machine]!;
+  const m = MACHINES[machine];
   if (!(event in m.events)) throw new Error(`${machine} has no event ${event}`);
   const t = m.transitions.find(
     (x) => x.on === event && x.from.includes(state) && (x.when === undefined || guards[x.when]),

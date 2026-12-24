@@ -12,7 +12,9 @@ export const ALL = readdirSync(new URL("../apps/e2e/test/", import.meta.url))
 // The first line that fits decides. What none names could touch anything, so it runs all.
 const NEEDS: [RegExp, string[]][] = [
   [/^apps\/e2e\/test\/(\w+)\.test\.ts$/, ["$1"]],
-  [/\.md$|^\.claude\/|^apps\/[^/]+\/tests?\/|^packages\/[^/]+\/test\//, []],
+  // The stand-in for OKX that every drill trades with.
+  [/^apps\/engine\/test\/okx\.ts$/, ALL],
+  [/\.md$|^\.claude\/|^apps\/[^/]+\/test\/|^packages\/[^/]+\/test\//, []],
   [/^\.github\/workflows\/drills\.yml$|^scripts\/drills_for\.ts$/, ALL],
   [/^\.github\/|^scripts\/|^apps\/engine\/(Dockerfile|fly\.toml|\.env\.example)$/, []],
 
@@ -36,13 +38,15 @@ const NEEDS: [RegExp, string[]][] = [
   [/^apps\/api\/src\/(mcp|guide|example)\.ts$/, ["strategies", "people"]],
   [/^apps\/api\/src\/passkeys\.ts$/, ["people", "machines"]],
   [
-    /^apps\/engine\/src\/engine\/(orders|venue)\.py$|^apps\/engine\/packages\/okx\//,
+    /^apps\/engine\/src\/(orders|venue|number)\.ts$|^apps\/engine\/packages\/okx\//,
     ["orders", "keys"],
   ],
-  [/^apps\/engine\/src\/engine\/keys\.py$/, ["keys", "orders"]],
-  [/^apps\/engine\/src\/engine\/versions\.py$/, ["versions"]],
-  [/^apps\/engine\/src\/engine\/(runs|box|inside|confine)\.py$/, ["strategies", "orders"]],
-  [/^apps\/(engine\/src\/engine\/notify\.py|api\/src\/tell\.ts)$/, ["app", "strategies"]],
+  [/^apps\/engine\/src\/keys\.ts$/, ["keys", "orders"]],
+  [/^apps\/engine\/src\/(versions|syntax)\.ts$/, ["versions"]],
+  [/^apps\/engine\/src\/(runs\.ts|box\.ts|inside\.ts|confine\.sh)$/, ["strategies", "orders"]],
+  [/^apps\/(engine\/src\/notify|api\/src\/tell)\.ts$/, ["app", "strategies"]],
+  // No drill runs it; the engine's own tests do.
+  [/^apps\/engine\/packages\/sma-strike\//, []],
   [/^apps\/engine\/packages\//, ["strategies"]],
 ];
 

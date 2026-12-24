@@ -15,7 +15,7 @@ export interface Case {
 
 const example = (id: string) =>
   Object.fromEntries(
-    ["strategy.py", "venue.py", "manifest.json", "ui.json"].flatMap((f) => {
+    ["strategy.ts", "venue.ts", "manifest.json", "ui.json"].flatMap((f) => {
       try {
         const at = new URL(`../../engine/packages/${id}/${f}`, import.meta.url);
         return [[f, readFileSync(fileURLToPath(at.href), "utf8")]];
@@ -28,9 +28,9 @@ const example = (id: string) =>
 const sized = (id: string, name: string, bytes: number, salt: string) => {
   const f = example("call-buyer");
   f["manifest.json"] = JSON.stringify({ ...JSON.parse(f["manifest.json"]!), id, name });
-  const line = `# ${salt} "why" \\ ${"x".repeat(60)}\n`;
+  const line = `// ${salt} "why" \\ ${"x".repeat(60)}\n`;
   const left = bytes - Object.values(f).reduce((n, t) => n + t.length, 0) - 1000;
-  if (left > 0) f["strategy.py"] += line.repeat(Math.floor(left / line.length));
+  if (left > 0) f["strategy.ts"] += line.repeat(Math.floor(left / line.length));
   return f;
 };
 
@@ -218,7 +218,7 @@ export async function fill(w: h.Worker) {
         ago(HOUR),
       ]),
     );
-  // The longest a line can be is 4000 characters: a traceback.
+  // The longest a line can be is 4000 characters: a trace.
   await put(
     "INSERT INTO logs VALUES (?,?,?,?,?,?)",
     Array.from({ length: 400 }, (_, i) => [
@@ -227,7 +227,7 @@ export async function fill(w: h.Worker) {
       "strategy-0@99",
       ago(HOUR),
       "error",
-      i < 200 ? "看过行情，没有机会，继续等。" : 'Traceback "x" 出错了\n'.repeat(200),
+      i < 200 ? "看过行情，没有机会，继续等。" : 'TypeError "x" 出错了\n'.repeat(200),
     ]),
   );
   await put(
@@ -370,7 +370,7 @@ export function cases(w: h.Worker, o: Awaited<ReturnType<typeof fill>>): Case[] 
     get("/api/versions/strategy-1@100", ", 2 × 128 KB"),
     get("/api/notices"),
     get("/api/logs/strategy-0"),
-    get("/api/logs/strategy-1", ", 200 tracebacks"),
+    get("/api/logs/strategy-1", ", 200 traces"),
     get("/api/keys"),
     get(`/api/keys/${o.key}/locked`),
     get("/api/people"),
@@ -399,7 +399,7 @@ export function cases(w: h.Worker, o: Awaited<ReturnType<typeof fill>>): Case[] 
     mcp("read_version", () => ({ version: "strategy-1@100" }), ", 2 × 128 KB"),
     mcp("read_orders", () => ({})),
     mcp("read_logs", () => ({ strategy: "strategy-0" })),
-    mcp("read_logs", () => ({ strategy: "strategy-1" }), ", 200 tracebacks"),
+    mcp("read_logs", () => ({ strategy: "strategy-1" }), ", 200 traces"),
     mcp("check_package", (i) => ({ files: sized("new-one", "新的", 0, `c${i}`) })),
     mcp(
       "check_package",

@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 
 const at = (path: string) => fileURLToPath(new URL(path, import.meta.url).href);
 export const source = (): string => {
-  const files = ["strategy.py", "manifest.json", "ui.json"].map((f) => [
+  const files = ["strategy.ts", "manifest.json", "ui.json"].map((f) => [
     f,
     readFileSync(at(`../../engine/packages/vol-watch/${f}`), "utf8"),
   ]);

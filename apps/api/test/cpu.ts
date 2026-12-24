@@ -1,5 +1,5 @@
 // What each endpoint and tool costs in CPU with as much stored as there can be, in milliseconds:
-// `pnpm --filter @sunshine/api cpu [part of a name]`. Cloudflare allows 10 on the free plan, and
+// `bun run --filter @sunshine/api cpu [part of a name]`. Cloudflare allows 10 on the free plan, and
 // waiting for the database is not counted. The first figure is the usual, the second that of the
 // first call in a new process, where nothing is compiled yet.
 import { spawnSync } from "node:child_process";

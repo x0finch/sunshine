@@ -10,7 +10,7 @@ import { useState } from "react";
 import { queries, useOwner } from "@/api";
 import { Code } from "@/parts/code";
 import { useAsk } from "@/parts/confirm";
-import { KeyPicker, NO_KEYS, useUsable } from "@/parts/keys";
+import { KeyPicker, needed, NO_KEYS, useUsable } from "@/parts/keys";
 import {
   Act,
   Chip,
@@ -46,13 +46,9 @@ function Shown({ data }: { data: VersionPage }) {
   const strategy = board?.strategies.find((s) => s.id === v.package);
   const manifest = JSON.parse(files["manifest.json"]!) as Manifest;
   const venue = manifest.type === "venue";
-  const trades = !venue && manifest.trades;
   const [chosen, choose] = useState<typeof NO_KEYS | null>(null);
-  const picked = venue
-    ? NO_KEYS
-    : (chosen ?? { ...(strategy?.keys ?? NO_KEYS), ...(trades ? {} : { trade: null }) });
-  const keys = useUsable(picked, owner);
-  const short = trades && !(keys.trade && keys.read);
+  const picked = useUsable(chosen ?? strategy?.keys ?? NO_KEYS, owner);
+  const { keys, missing } = venue ? { keys: NO_KEYS, missing: "" } : needed(manifest, picked);
   const name = manifest.name;
   const change = (kind: "approve" | "roll_back") =>
     ask({
@@ -130,7 +126,7 @@ function Shown({ data }: { data: VersionPage }) {
           ]}
         />
         {owner && !venue && v.state === "submitted" && (
-          <KeyPicker venue={manifest.venue} trades={trades} value={keys} set={choose} />
+          <KeyPicker manifest={manifest} value={keys} set={choose} />
         )}
         <Label>{against ? `和 v${against.id.split("@")[1]} 的差异` : "代码"}</Label>
         <div className="mx-3 pt-1">
@@ -162,8 +158,8 @@ function Shown({ data }: { data: VersionPage }) {
       </Thing>
       {mine &&
         (v.state === "submitted" ? (
-          <Act disabled={!!v.blocked || short} onClick={() => change("approve")}>
-            {short ? "先选密钥" : "批准并切换"}
+          <Act disabled={!!v.blocked || !!missing} onClick={() => change("approve")}>
+            {missing || "批准并切换"}
           </Act>
         ) : (
           <Act disabled={!!v.blocked} onClick={() => change("roll_back")}>

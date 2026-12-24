@@ -10,19 +10,19 @@ kill_signal = "SIGTERM"
 kill_timeout = 30
 
 [env]
-  # Real money. Every order still waits for the owner's signature.
-  DRY_RUN = "false"
-  TRADING_ENABLED = "true"
+# Real money. Every order still waits for the owner's signature.
+DRY_RUN = "false"
+TRADING_ENABLED = "true"
 
 [mounts]
-  source = "data"
-  destination = "/data"
+source = "data"
+destination = "/data"
 
 # No service at all: the engine connects out and opens no port.
 
 [[restart]]
-  policy = "always"
+policy = "always"
 
 [[vm]]
-  size = "shared-cpu-2x"
-  memory = "1gb"
+size = "shared-cpu-2x"
+memory = "1gb"
