@@ -58,7 +58,8 @@ jobs:
       - run: sudo -E env "PATH=$PATH" uv run --frozen pytest -q -p no:cacheprovider
 
   image:
-    # The deploy image must build; nothing is pushed.
+    # The deploy image must build and its engine must stay up, though it finds no console here;
+    # nothing is pushed.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -67,5 +68,15 @@ jobs:
         with:
           context: .
           file: apps/engine/Dockerfile
+          load: true
+          tags: engine
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      - run: |
+          docker run -d --name engine -e DRY_RUN=false -e TRADING_ENABLED=true \
+            -e CONSOLE_URL=https://console.invalid -e CONSOLE_ORIGIN=https://console.invalid \
+            -e RP_ID=console.invalid -e ENGINE_TOKEN=nobody engine
+          sleep 10
+          docker logs engine
+          test "$(docker inspect -f '{{.State.Running}}' engine)" = true
+          docker logs engine 2>&1 | grep -q "sync: ConnectError"

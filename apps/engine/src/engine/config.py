@@ -35,7 +35,8 @@ class Config:
     heartbeat_url: str = field(default="", repr=False)
     # Package code without the kernel's confinement: for a test on a machine that refuses it.
     unconfined: bool = False
-    contracts: Path = Path(__file__).resolve().parents[4] / "contracts"
+    # In the repository; the image has none around the code and names its own in CONTRACTS_DIR.
+    contracts: Path = Path(__file__).parent / "../../../../contracts"
 
     def __post_init__(self) -> None:
         if not self.demo and self.unconfined:
