@@ -88,6 +88,9 @@ export type KeyInfo =
 /** The rest of a venue, as trading.ts lists it. build… writes what is to be sent, parse… reads what
  * came back. */
 export interface VenueTrading {
+  /** Days without use after which it stops a trade key that is bound to no IP. */
+  idleDays: number;
+
   buildPreTradeQueries(intent: Intent): Record<string, Query>;
   /** Throws Refused when the venue would not take it exactly as it is meant; nothing is rounded. */
   buildOrderRequest(intent: Intent, orderId: string, data: PreTradeData): OrderRequest;

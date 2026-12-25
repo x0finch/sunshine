@@ -63,6 +63,24 @@ it("a phone that has nothing but the passkey opens the trade key", async () => {
   await d.owner.status("已成交");
 });
 
+it("a trade key is used once with the passkey, so the exchange does not stop it", async () => {
+  await d.owner.go("/keys");
+  await d.owner.press(/^手机下单/);
+  await d.owner.sees("可用");
+  const id = await d.owner.page.evaluate(async () => {
+    const { keys } = (await (await fetch("/api/keys")).json()) as {
+      keys: { id: string; name: string }[];
+    };
+    return keys.find((k) => k.name === "手机下单")!.id;
+  });
+  // As the message in Telegram leads there.
+  await d.owner.go(`/keys?use=${id}`);
+  await d.owner.sees("不下单");
+  await d.shot(d.owner, "phone-use-key");
+  await d.owner.press("验证一次");
+  await d.owner.sees("用过一次了");
+});
+
 it("a key is renamed, and one in use cannot be removed", async () => {
   await d.owner.go("/keys");
   await d.owner.ofKey("日常查询", "重命名");

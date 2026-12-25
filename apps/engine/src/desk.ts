@@ -148,6 +148,8 @@ export class Desk {
         return this.#versions.drop(r.target, "BANNED");
       case "add_key":
         return this.#keys.add(r, sealed);
+      case "use_key":
+        return this.#keys.use(r, sealed);
       case "set_params":
         return this.#runs.setParams(r.target, r.params);
       case "set_keys":

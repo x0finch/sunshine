@@ -197,6 +197,7 @@ export class Engine {
     await this.begin();
     void this.#tasks.run("sync", () => this.#keepSyncing());
     this.#every(1, "expire", () => this.orders.expire());
+    this.#every(300, "remind", () => this.keys.remind());
     this.#every(300, "recheck", () => this.keys.recheck());
     this.#every(60, "beat", () => this.beat());
   }

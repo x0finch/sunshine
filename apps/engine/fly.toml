@@ -1,7 +1,7 @@
 # The engine: one machine only, two would each send what is signed. The app was v2's, which is
 # given up.
 #
-# The Release workflow makes its volume and its fixed outgoing address, and sets its secrets from
+# The Release workflow makes its volume and sets its secrets from
 # the GitHub environment.
 # A new volume is a new engine: it has no memory of what it sent. Restore a snapshot instead.
 app = "sunshine-engine"
@@ -24,5 +24,5 @@ destination = "/data"
 policy = "always"
 
 [[vm]]
-size = "shared-cpu-2x"
-memory = "1gb"
+size = "shared-cpu-1x"
+memory = "256mb"

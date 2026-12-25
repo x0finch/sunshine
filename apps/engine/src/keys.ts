@@ -13,7 +13,7 @@ import type { Notices } from "./notify.ts";
 import type { Seal } from "./seal.ts";
 import type { Store } from "./store.ts";
 import type { KeyData, Role, Thing } from "./things.ts";
-import { cut, logger, messageOf, nameOf, NoAnswer } from "./util.ts";
+import { cut, iso, logger, messageOf, nameOf, NoAnswer } from "./util.ts";
 import type { Venue, Venues } from "./venue.ts";
 
 const log = logger("engine.keys");
@@ -23,8 +23,15 @@ const ROLES: [Role, string][] = [
 ];
 type Key = Thing<"exchange_key">;
 type AddKey = Extract<OwnerRequest, { kind: "add_key" }>;
+type UseKey = Extract<OwnerRequest, { kind: "use_key" }>;
 type Found = Partial<KeyData>;
+/** Whether the venue stops it when it lies unused. */
+type Checked = [why: string, found: Found, stops?: boolean];
 type Said = Exclude<KeyInfo, { kind: "unknown" }>;
+
+const DAY = 86_400_000;
+/** How many days before the venue stops an unused key the owner is told. */
+const DAYS_LEFT = 4;
 
 const fingerprint = (id: string): string => createHash("sha256").update(id).digest("hex");
 
@@ -48,7 +55,8 @@ export class Keys {
   #report(k: Key): void {
     const { name, role, venue, account, account_name, main, label, reason } = k.data;
     const shown = { name, role, venue, account, account_name, main, label, reason };
-    this.#store.report("key", { id: k.id, state: k.state, ...shown });
+    const use = this.#store.get("key_use", k.id)?.state ?? null;
+    this.#store.report("key", { id: k.id, state: k.state, ...shown, use });
   }
 
   // Adding.
@@ -64,15 +72,19 @@ export class Keys {
     });
     let why = k.data.name ? this.#taken(k.data.name, k.id) : "";
     let found: Found = {};
+    let stops: boolean | undefined;
     try {
-      if (!why) [why, found] = await this.check(k, r, sealed);
+      if (!why) [why, found, stops] = await this.check(k, r, sealed);
     } catch (e) {
       log.warn(`key ${k.id}: ${e instanceof NoAnswer ? messageOf(e) : nameOf(e)}`);
       why = e instanceof NoAnswer ? "交易所没有回应，请重新添加" : "看不懂交易所对这把密钥的回答";
     }
     store.tx(() => {
       if (why) store.move(k, "REFUSED", {}, { reason: why, sealed: null });
-      else store.move(k, "CONFIRMED", {}, found);
+      else {
+        store.move(k, "CONFIRMED", {}, found);
+        if (stops) store.create("key_use", k.id, { used_at: iso(store.now()) });
+      }
       this.#report(k);
     });
     return why;
@@ -94,7 +106,7 @@ export class Keys {
   }
 
   /** Why it may not come in, or what the venue says of it. */
-  async check(k: Key, r: AddKey, sealed: Sealed | null): Promise<[why: string, found: Found]> {
+  async check(k: Key, r: AddKey, sealed: Sealed | null): Promise<Checked> {
     const { role } = k.data;
     if (!isVenue(k.data.venue)) return ["引擎不认识这个交易所", {}];
     const venue = this.#venues[k.data.venue];
@@ -128,7 +140,6 @@ export class Keys {
     if (role === "trade") {
       if (may.has("withdraw")) return ["这把密钥可以提币，请去掉提币权限", {}];
       if (!may.has("trade")) return ["这把密钥不能交易", {}];
-      if (!said.bound) return ["这把密钥没有绑定 IP，请绑定引擎的出口 IP", {}];
     }
     const mark = fingerprint(id);
     for (const other of this.#store.all("exchange_key", "usable", "dead"))
@@ -147,6 +158,7 @@ export class Keys {
         mark,
         sealed: role === "read" ? sealed : null,
       },
+      role === "trade" && !said.bound,
     ];
   }
 
@@ -282,6 +294,78 @@ export class Keys {
     });
   }
 
+  /** The venue answered something this key signed. */
+  answered(id: string): void {
+    const store = this.#store;
+    const use = store.get("key_use", id);
+    if (use === null) return;
+    store.tx(() => {
+      store.move(use, "USED", {}, { used_at: iso(store.now()) });
+      this.#report(store.the("exchange_key", id));
+    });
+  }
+
+  /** Passes on the one question the phone signed with a trade key, which counts as a use. */
+  async use(r: UseKey, sealed: Sealed | null): Promise<string> {
+    const k = this.#store.get("exchange_key", r.target);
+    if (k === null || k.state !== "usable" || k.data.role !== "trade" || !isVenue(k.data.venue))
+      return "这把交易密钥不能用了";
+    const venue = this.#venues[k.data.venue];
+    const { trading } = venue;
+    let opened: unknown;
+    try {
+      opened = await this.#seal.open(sealed!, await this.#binding(k));
+    } catch {
+      return "签名的内容打不开，请再试一次";
+    }
+    const signer = trading.readSigner(trading.buildKeyInfoQuery(), opened, r.signed_at);
+    if (signer === null || !this.signs(k.id, signer)) return "签名用的不是这把密钥";
+    let said: Said;
+    try {
+      said = this.#who(venue, await venue.fetchSigned(opened as SignedQuery));
+    } catch (e) {
+      log.warn(`key ${k.id}: ${e instanceof NoAnswer ? messageOf(e) : nameOf(e)}`);
+      return "交易所没有回应，请再试一次";
+    }
+    if (said.kind === "refused") {
+      this.#died(k, said.reason);
+      return said.reason;
+    }
+    this.answered(k.id);
+    return "";
+  }
+
+  /** Tells the owner of trade keys the venue will soon stop, once each time. */
+  remind(): void {
+    const store = this.#store;
+    for (const use of store.all("key_use", "recent")) {
+      const k = store.the("exchange_key", use.id);
+      if (k.state !== "usable" || !isVenue(k.data.venue)) continue;
+      const most = this.#venues[k.data.venue].trading.idleDays;
+      const days = Math.floor((store.now().getTime() - Date.parse(use.data.used_at)) / DAY);
+      if (days < most - DAYS_LEFT) continue;
+      store.tx(() => {
+        store.move(use, "UNUSED");
+        this.#report(k);
+        this.#notices.say(
+          "key",
+          `交易密钥“${k.data.name}”已经 ${days} 天没用了，满 ${most} 天交易所会停用它。打开后验证一次，就能继续用`,
+          { page: `/keys?use=${k.id}` },
+        );
+      });
+    }
+  }
+
+  #died(k: Key, why: string): void {
+    this.#store.tx(() => {
+      if (this.#store.move(k, "VENUE_REFUSED", {}, { reason: why }) === null) return;
+      this.#report(k);
+      const names = this.changed(k.id).join("、");
+      const hit = names ? `。${names} 要换一把才能继续下单` : "";
+      this.#notices.say("key", `密钥“${k.data.name}”失效了：${why}${hit}`, { page: "/keys" });
+    });
+  }
+
   /** Asks the venue about the keys the engine can ask with; no answer changes nothing. */
   async recheck(): Promise<void> {
     for (const k of this.#store.all("exchange_key", "usable")) {
@@ -296,15 +380,7 @@ export class Keys {
         log.warn(`key ${k.id}: ${nameOf(e)}`);
         continue;
       }
-      if (said.kind !== "refused") continue;
-      const why = said.reason;
-      this.#store.tx(() => {
-        if (this.#store.move(k, "VENUE_REFUSED", {}, { reason: why }) === null) return;
-        this.#report(k);
-        const names = this.changed(k.id).join("、");
-        const hit = names ? `。${names} 要换一把才能继续下单` : "";
-        this.#notices.say("key", `密钥“${k.data.name}”失效了：${why}${hit}`, { page: "/keys" });
-      });
+      if (said.kind === "refused") this.#died(k, said.reason);
     }
   }
 }

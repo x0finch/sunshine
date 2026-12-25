@@ -17,13 +17,14 @@ The plan and what is still open are in issue #108.
 
 1. **TypeScript only.** No Python, by the owner's decision: not in an app, a package, a script or a
    workflow. A dependency is installed at the version in `bun.lock` and its source is never modified.
-2. **Never touch secrets.** Do not read, print or commit API keys or passphrases. A trade key
-   is opened only on the owner's phone. It is stored locked under a secret that only the owner's
-   passkey gives out (the passkey syncs through iCloud Keychain or Google's), so Cloudflare keeps
-   it and cannot open it, and the engine never gets it. It is bound to the engine's IP and may
-   not withdraw; the engine refuses one that is not. The engine holds read-only keys, sealed to
-   it by the page a human typed them on. An agent never enters, reads or replaces a key. `.env` stays in
-   `.gitignore`.
+2. **Never touch secrets.** Do not read, print or commit API keys or passphrases. A trade key is
+   opened only on the owner's phone. It is stored locked under a secret that only the owner's
+   passkey gives out (the passkey syncs through iCloud Keychain or Google's), so Cloudflare keeps it
+   and cannot open it, and the engine never gets it. It may not withdraw; the engine refuses one
+   that may. It need not be bound to an IP, by the owner's decision: OKX stops one that is not after
+   14 days without use, so the engine tells the owner in time and one signed question renews it. The
+   engine holds read-only keys, sealed to it by the page a human typed them on. An agent never
+   enters, reads or replaces a key. `.env` stays in `.gitignore`.
 3. **A human signs every trade.** There is no exception and no setting for one. The phone signs
    the exact request, and what it shows of the order it reads out of that request itself: with a
    field in it that it does not know, it does not sign. The engine checks that it equals the proposal, records it, then sends it
@@ -45,10 +46,11 @@ The plan and what is still open are in issue #108.
    has its own name and credential, stored only as a hash and removable on its own. A strategy
    proposes orders with its own identity, never with an agent's.
    What lets more happen needs the owner's passkey: signing an order, putting a package version
-   live, rolling one back, adding a key or changing a strategy's keys, changing its parameters, sending a command, lifting
-   an emergency stop, adding an agent or a viewer. What only stops something does not, so stopping is never held up: rejecting an order
-   or a version, banning a version, the emergency stop, removing an agent, a viewer or a key. The
-   engine itself checks the passkey, against a public key in its own configuration.
+   live, rolling one back, adding a key, using a trade key to keep it alive, changing a strategy's
+   keys, changing its parameters, sending a command, lifting an emergency stop, adding an agent or a
+   viewer. What only stops something does not, so stopping is never held up: rejecting an order or a
+   version, banning a version, the emergency stop, removing an agent, a viewer or a key. The engine
+   itself checks the passkey, against a public key in its own configuration.
    Package code runs only after the owner has approved that exact
    version. Every release needs a human's approval of the GitHub environment `release`; an agent
    never approves one.

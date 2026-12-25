@@ -76,6 +76,9 @@ export interface KeyData {
   sealed: Sealed | null;
   mark?: string;
 }
+export interface KeyUse {
+  used_at: string;
+}
 
 /** A request as the frontend hands it over; the engine believes none of it. */
 export interface Asked {
@@ -97,6 +100,7 @@ export interface Kinds {
   strategy_run: RunData;
   package_version: VersionData;
   exchange_key: KeyData;
+  key_use: KeyUse;
   command: CommandData;
   emergency_stop: object;
   opens_switch: object;

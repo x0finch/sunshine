@@ -377,6 +377,7 @@ export class Orders {
         );
         return;
       case "accepted":
+        this.#keys.answered(o.data.shown.key);
         await this.#look(o);
         if (o.state === "sent") this.#watch(o.id);
         return;
