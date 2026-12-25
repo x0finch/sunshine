@@ -11,7 +11,7 @@ import {
 } from "@sunshine/shared/requests";
 import type { OrderPage } from "@sunshine/shared/views";
 import { useQueryClient } from "@tanstack/react-query";
-import { Check, ChevronRight, Fingerprint, LoaderCircle } from "lucide-react";
+import { ArrowRight, Check, ChevronRight, LoaderCircle } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { ApiError, clockAhead, lockedKey, readOrder, send, useMe } from "@/api";
@@ -241,7 +241,7 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
                 ) : gone ? (
                   <LoaderCircle className="animate-spin" />
                 ) : (
-                  <Fingerprint />
+                  <ArrowRight />
                 )
               }
               gone={gone}
