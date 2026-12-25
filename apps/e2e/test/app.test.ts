@@ -234,6 +234,8 @@ it("strategies taken off are listed when asked for", async () => {
   await d.owner.menu("已下线", "过滤策略");
   await d.owner.sees("已下线策略");
   await d.owner.link(/期权波动率监控/);
+  // The list has a "更多" of its own, there until the strategy's page has come.
+  await d.owner.page.getByRole("heading", { name: "期权波动率监控", level: 1 }).waitFor();
   await d.owner.chosen("重新上线", "确定");
 });
 
