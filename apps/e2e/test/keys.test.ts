@@ -3,7 +3,7 @@ import { expect, it } from "vite-plus/test";
 import { drill, eager } from "../src/drill.ts";
 import { PHONE } from "../src/people.ts";
 
-const d = drill((d) => d.ready());
+const d = drill();
 const KEYS_AS_THEY_ARE = {
   "trade-key": { perm: "read_only,trade", ip: "10.0.0.1", label: "phone" },
   "read-key": { perm: "read_only", ip: "", label: "engine" },
@@ -13,18 +13,34 @@ const KEYS_THAT_WITHDRAW = {
   "trade-key": { ...KEYS_AS_THEY_ARE["trade-key"], perm: "read_only,trade,withdraw" },
 };
 
-it("a trading strategy needs a key chosen before it is approved", async () => {
+it("a trading strategy needs its keys, which are added without leaving its page", async () => {
   await d.agent.submit(eager(), "波动率低时买看涨期权");
   await d.owner.go("/versions/call-buyer@1");
   // Both are named from the start, and whose the second one is.
   await d.owner.sees("交易密钥");
   await d.owner.sees("平台用");
+  const add = d.owner.page.getByRole("button", { name: "添加密钥" });
+  await add.nth(1).click();
+  await d.owner.sees("只读，引擎用来查询");
+  await d.shot(d.owner, "phone-add-key-in-place");
+  await d.owner.typeKey("只读", "日常查询");
+  await d.owner.press("加密保存");
+  await d.owner.sees("只读密钥“日常查询” 已添加", 60);
+  // Whose account it is to be of, the trade key says.
   await d.owner.sees("先选交易密钥");
   const no = d.owner.page.getByRole("button", { name: "还缺交易密钥" });
   await no.waitFor();
   expect(await no.isDisabled()).toBe(true);
   await d.shot(d.owner, "phone-choose-key");
-  await d.owner.approve("call-buyer@1", "手机下单");
+  await add.click();
+  await d.owner.sees("交易，你签名时用");
+  await d.owner.typeKey("交易", "手机下单");
+  await d.owner.press("加密保存");
+  // Both are chosen, and it is still the same page.
+  await d.owner.sees(/，手机下单$/);
+  await d.owner.sees(/，日常查询$/);
+  expect(new URL(d.owner.page.url()).pathname).toMatch(/^\/versions\//);
+  await d.owner.done("批准并切换", "批准");
 });
 
 it("a key that may do too much, is mistyped or is here already does not come in", async () => {
@@ -183,7 +199,14 @@ it("with its key dead a strategy says so, and closing does not pretend", async (
   await d.owner.sees("密钥不能用");
   await d.owner.go("/strategies/call-buyer");
   await d.owner.press("更换密钥");
-  expect(await d.owner.page.getByRole("button", { name: "更换", exact: true }).isDisabled()).toBe(
-    true,
-  );
+  const change = d.owner.page.getByRole("button", { name: "更换", exact: true });
+  expect(await change.isDisabled()).toBe(true);
+  // The form opens over this sheet, and what was added is chosen in it.
+  await d.owner.press("添加密钥");
+  await d.owner.typeKey("只读", "新的查询");
+  await d.shot(d.owner, "phone-add-key-over");
+  await d.owner.press("加密保存");
+  await d.owner.sees(/，新的查询$/);
+  await change.click();
+  await d.owner.sees("已更换密钥");
 });

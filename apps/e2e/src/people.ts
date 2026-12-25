@@ -166,6 +166,10 @@ export class Person {
     await this.go("/keys");
     await this.press("添加密钥");
     if (role === "交易") await this.pick("用途", "交易");
+    await this.typeKey(role, name, changed);
+  }
+  /** The same where the form is open already. */
+  async typeKey(role: keyof typeof KEYS, name: string, changed: object = {}): Promise<void> {
     await this.page.getByLabel("名字").fill(name);
     for (const [label, value] of Object.entries({ ...KEYS[role], ...changed }))
       await this.page.getByLabel(label).fill(value as string);

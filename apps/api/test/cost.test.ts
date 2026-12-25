@@ -51,6 +51,8 @@ it("every call keeps to what the free plan allows, and what is asked often reads
 
 it("the engine calling again and again with nothing to say writes nothing", async () => {
   const sync = all.find((c) => c.name === "POST /engine/sync empty")!;
+  // Nothing to say, so no message either that Telegram did not take and that comes due again.
+  await w.db.prepare("DELETE FROM notices WHERE state != 'sent'").run();
   const [call] = await sync.calls(1);
   await record(w.db, vars, call!);
   expect((await record(w.db, vars, call!)).tape.cost.written).toBe(0);

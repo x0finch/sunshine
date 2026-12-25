@@ -20,7 +20,13 @@ import { lock, NoPrf, timed, touch } from "./vault";
 
 /** Puts one exchange key into the library. A trade key leaves this device only locked; a read-only
  * key only sealed for the engine. */
-export function AddKey(p: { library: KeysPage; role: Role; onClose: () => void }) {
+export function AddKey(p: {
+  library: KeysPage;
+  role: Role;
+  onClose: () => void;
+  /** Called once the library shows it. */
+  onAdded?: (id: string) => void;
+}) {
   const { library, onClose } = p;
   const me = useMe();
   const client = useQueryClient();
@@ -88,8 +94,9 @@ export function AddKey(p: { library: KeysPage; role: Role; onClose: () => void }
     try {
       const r = await send(envelope);
       if (r.state === "applied") {
-        toast.success(`密钥“${name.trim()}” 已添加`);
+        toast.success(`${ROLE[role]}密钥${name.trim() && `“${name.trim()}”`} 已添加`);
         await client.invalidateQueries();
+        p.onAdded?.(envelope.request.target);
         return onClose();
       }
       move(r.state === "expired" ? "EXPIRED" : "RECEIVED");
